@@ -77,7 +77,9 @@ public object PortalWorkerArgs {
                 duplicateMessage = "duplicate $WORKER_MAX_CONCURRENCY flag",
                 missingMessage = "missing value for $WORKER_MAX_CONCURRENCY",
             ) ?: return 1
-        val parsed = raw.toIntOrNull()?.takeIf { it >= 1 && it.toString() == raw }
+        val parsed = raw.toIntOrNull()?.takeIf { it in 1..MAX_CONCURRENCY_PER_WORKER && it.toString() == raw }
         return requireNotNull(parsed) { "invalid $WORKER_MAX_CONCURRENCY value: $raw" }
     }
+
+    public const val MAX_CONCURRENCY_PER_WORKER: Int = 256
 }

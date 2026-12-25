@@ -98,7 +98,11 @@ internal class SealedSpawnerPortalWorkerLaunch(
             val handle = processHandle ?: return false
             if (!handle.isAlive) return false
             val observed = handle.info().startInstant().orElse(null)
-            return startInstant == null || observed == startInstant
+            return if (startInstant == null) {
+                spawner.queryStatusAlive(handleId)
+            } else {
+                observed == startInstant
+            }
         }
 
     override fun exitCodeOrNull(): Int? = spawner.queryExitCode(handleId)
@@ -240,13 +244,35 @@ public class PortalSealedSpawner internal constructor(
         }
     }
 
+    internal fun queryStatusAlive(handleId: Long): Boolean {
+        if (!isOpen) return false
+        return try {
+            val packet =
+                exchange(
+                    request = PortalSealedSpawnerRequest.WorkerStatus(handleId),
+                    maxFds = 0,
+                    rejectAnyAncillary = true,
+                )
+            val response = PortalSealedSpawnerProtocol.decodeResponse(packet.payload)
+            (response as? PortalSealedSpawnerResponse.Status)?.alive ?: false
+        } catch (_: IOException) {
+            false
+        } catch (_: IllegalStateException) {
+            false
+        }
+    }
+
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         val retirement = ResourceRetirement()
+        var shutdownSent = false
         retirement.attempt {
-            val shutdownSent = sendShutdownQuietly()
-            if (!shutdownSent) {
-                reapHelper()
+            try {
+                shutdownSent = sendShutdownQuietly()
+            } finally {
+                if (!shutdownSent) {
+                    reapHelper()
+                }
             }
         }
         retirement.attempt { child.closeAllStreams() }
@@ -470,8 +496,13 @@ public class PortalSealedSpawner internal constructor(
             javaExecutableOverride: Path?,
         ): PortalSealedSpawner {
             ContainmentChildLaunch.requireUnfiltered("PortalSealedSpawner")
-            val javaHome = Path.of(System.getProperty("java.home")).toRealPath()
-            val javaExecutable = (javaExecutableOverride ?: javaHome.resolve("bin").resolve("java")).toRealPath()
+            val defaultJavaHome = Path.of(System.getProperty("java.home")).toRealPath()
+            val javaExecutable = (javaExecutableOverride ?: defaultJavaHome.resolve("bin").resolve("java")).toRealPath()
+            val javaHome =
+                javaExecutable.parent
+                    ?.parent
+                    ?.takeIf { Files.isRegularFile(it.resolve("release")) || Files.isRegularFile(it.resolve("lib/modules")) }
+                    ?: defaultJavaHome
             val javaPin = PortalFilePin.capture(javaExecutable)
             val entries = groups.map(::pinGroup)
             val helperModulePath = entries.first().modulePath

@@ -66,6 +66,8 @@ internal object PortalPreExecLauncher {
         result.addAll(extraJvmArgs)
         result.add(NO_PERF_DATA_FLAG)
         result.add(NO_CONTAINER_SUPPORT_FLAG)
+        result.add("-XX:+DisableAttachMechanism")
+        result.add("-XX:-EnableDynamicAgentLoading")
         if (extraJvmArgs.none { it.startsWith(ACTIVE_PROCESSOR_COUNT_PREFIX) }) {
             result.add("$ACTIVE_PROCESSOR_COUNT_PREFIX$defaultActiveProcessors")
         }

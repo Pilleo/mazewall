@@ -274,6 +274,7 @@ internal class PortalWorkerSeccompComposerTest {
                 Syscall.SENDMSG,
                 Syscall.SENDMMSG,
                 Syscall.RECVMMSG,
+                Syscall.MEMFD_CREATE,
                 Syscall.SPLICE,
                 Syscall.TEE,
                 Syscall.VMSPLICE,

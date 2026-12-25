@@ -62,7 +62,9 @@ internal class PortalWorkerDriver(
     private val maxCallbackHops: Int = PortalWorkerMachine.DEFAULT_MAX_CALLBACK_HOPS,
 ) {
     init {
-        require(maxConcurrency >= 1) { "portal worker maxConcurrency must be at least 1" }
+        require(maxConcurrency in 1..io.mazewall.portal.spi.PortalWorkerArgs.MAX_CONCURRENCY_PER_WORKER) {
+            "portal worker maxConcurrency must be in 1..${io.mazewall.portal.spi.PortalWorkerArgs.MAX_CONCURRENCY_PER_WORKER}"
+        }
         require(maxCallbackHops >= 0) { "portal worker maxCallbackHops must be non-negative" }
     }
 

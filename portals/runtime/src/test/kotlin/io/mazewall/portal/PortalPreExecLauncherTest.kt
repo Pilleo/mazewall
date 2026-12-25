@@ -95,13 +95,13 @@ internal class PortalPreExecLauncherTest {
     fun `buildPreExecJvmArgs adds hardening flags and preserves explicit processor count`() {
         val defaulted = PortalPreExecLauncher.buildPreExecJvmArgs(listOf("-Dfoo=bar"), defaultActiveProcessors = 4)
         assertEquals(
-            listOf("-Dfoo=bar", "-XX:-UsePerfData", "-XX:-UseContainerSupport", "-XX:ActiveProcessorCount=4"),
+            listOf("-Dfoo=bar", "-XX:-UsePerfData", "-XX:-UseContainerSupport", "-XX:+DisableAttachMechanism", "-XX:-EnableDynamicAgentLoading", "-XX:ActiveProcessorCount=4"),
             defaulted,
         )
 
         val explicit = PortalPreExecLauncher.buildPreExecJvmArgs(listOf("-XX:ActiveProcessorCount=2"), defaultActiveProcessors = 8)
         assertEquals(
-            listOf("-XX:ActiveProcessorCount=2", "-XX:-UsePerfData", "-XX:-UseContainerSupport"),
+            listOf("-XX:ActiveProcessorCount=2", "-XX:-UsePerfData", "-XX:-UseContainerSupport", "-XX:+DisableAttachMechanism", "-XX:-EnableDynamicAgentLoading"),
             explicit,
         )
     }

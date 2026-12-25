@@ -44,7 +44,9 @@ public data class PortalWorkerProfile(
     public constructor() : this(maxTasks = null)
 
     init {
-        require(maxConcurrencyPerWorker >= 1) { "portal worker maxConcurrencyPerWorker must be at least 1" }
+        require(maxConcurrencyPerWorker in 1..MAX_CONCURRENCY_PER_WORKER) {
+            "portal worker maxConcurrencyPerWorker must be in 1..$MAX_CONCURRENCY_PER_WORKER"
+        }
         require(maxTasks == null || maxTasks > 0) { "portal worker maxTasks must be positive" }
         require(memoryMaxBytes == null || maxHeapBytes != null) {
             "portal worker memoryMaxBytes requires an explicit maxHeapBytes limit"
@@ -103,6 +105,7 @@ public data class PortalWorkerProfile(
         const val MINIMUM_HEAP_BYTES: Long = 2L * 1024L * 1024L
         const val HEAP_ALIGNMENT_BYTES: Long = 1024L
         const val MINIMUM_NON_HEAP_HEADROOM_BYTES: Long = 32L * 1024L * 1024L
+        const val MAX_CONCURRENCY_PER_WORKER: Int = io.mazewall.portal.spi.PortalWorkerArgs.MAX_CONCURRENCY_PER_WORKER
     }
 }
 

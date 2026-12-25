@@ -160,9 +160,15 @@ internal class PortalIsolatedLinuxLauncherBackend(
         val unshareReal = registry.unsharePath.toRealPath()
         val javaReal = registry.javaPath.toRealPath()
         val setprivReal = registry.setprivPath.toRealPath()
+        val defaultJavaHome = Path.of(System.getProperty("java.home")).toRealPath()
+        val targetJavaHome =
+            javaReal.parent
+                ?.parent
+                ?.takeIf { Files.isRegularFile(it.resolve("release")) || Files.isRegularFile(it.resolve("lib/modules")) }
+                ?: defaultJavaHome
         val readOnlyPaths =
             buildSet {
-                add(Path.of(System.getProperty("java.home")).toRealPath())
+                add(targetJavaHome)
                 add(javaReal)
                 add(unshareReal)
                 add(setprivReal)

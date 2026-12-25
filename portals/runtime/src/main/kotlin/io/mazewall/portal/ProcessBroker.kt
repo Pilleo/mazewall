@@ -145,6 +145,10 @@ public class ProcessBroker internal constructor(
         require(launchProfile.isolatedEndpoint == null || policy.scratchPolicy is PortalScratchPolicy.Disabled) {
             "isolated portal launch does not support ephemeral scratch directories"
         }
+        require(launchProfile.sealedSpawnerOverride == null || policy.audit == null) { "sealed spawner does not support a denial collector" }
+        require(launchProfile.sealedSpawnerOverride == null || policy.scratchPolicy is PortalScratchPolicy.Disabled) {
+            "sealed spawner does not support broker ephemeral scratch"
+        }
         policy.validateLaunchPolicy(
             hasWorkerLaunch = workerLaunch != null,
             hasIsolatedEndpoint = launchProfile.isolatedEndpoint != null,
@@ -337,6 +341,7 @@ public class ProcessBroker internal constructor(
                     }
                 },
                 rollback = { failure ->
+                    attempt { multiplexedPool?.stopAll() }
                     acquired.forEach { worker -> attempt { slotDestroyer.destroySlot(worker.slot) } }
                     synchronized(registries.lifecycleGate) {
                         val current = runtimeState

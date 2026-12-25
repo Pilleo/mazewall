@@ -543,6 +543,11 @@ public object PortalSealedSpawnerMain {
         }
 
         fun cleanupResources() {
+            try {
+                process.inputStream.close()
+            } catch (_: IOException) {
+                // Best effort so grandchildren holding stdout cannot leak the pipe FD.
+            }
             drainThread.join(PortalSealedSpawnerSupport.DRAIN_JOIN_TIMEOUT_MS)
             try {
                 process.outputStream.close()

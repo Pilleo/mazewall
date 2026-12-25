@@ -55,6 +55,9 @@ internal object PortalSealedSpawnerSupport {
                 "cgroupRoot is not a cgroup v2 filesystem: $rootRaw"
             }
         }
+        require(group.maxConcurrency in 1..io.mazewall.portal.spi.PortalWorkerArgs.MAX_CONCURRENCY_PER_WORKER) {
+            "maxConcurrency out of bounds for '${group.groupId}': ${group.maxConcurrency}"
+        }
         require(group.rawHandlerClassName == null || group.runtimeContractClassName == null) {
             "Group '${group.groupId}' cannot mix raw handler and runtime contract modes"
         }
@@ -88,6 +91,8 @@ internal object PortalSealedSpawnerSupport {
             add("-XX:-UsePerfData")
             add("-XX:-UseContainerSupport")
             add("-XX:+DisableAttachMechanism")
+            add("-XX:-EnableDynamicAgentLoading")
+            add("--illegal-native-access=deny")
             group.activeProcessorCount?.let { add("-XX:ActiveProcessorCount=$it") }
             scratchDir?.let { add("-Djava.io.tmpdir=$it") }
             add("--module-path")

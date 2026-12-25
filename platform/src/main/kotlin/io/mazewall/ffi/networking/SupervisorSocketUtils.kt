@@ -257,7 +257,8 @@ public object SupervisorSocketUtils {
         val iovSeg = nativeArena.allocate(IOVEC_BYTE_SIZE * iovcnt)
         val _ = populateWriteIov(iovSeg, headerSeg, header.size, payloadSeg, payload.size, 0)
         val controlLen = CmsghdrSegment.cmsgLen(descriptors.size)
-        val controlBuf = arena.allocate(CmsghdrSegment.cmsgSpace(descriptors.size)).also { buf ->
+        val controlSpace = CmsghdrSegment.cmsgSpace(descriptors.size)
+        val controlBuf = arena.allocate(controlSpace).also { buf ->
             buf.fill(0)
             CmsghdrSegment(buf).apply {
                 setCmsgLen(controlLen)
@@ -269,7 +270,7 @@ public object SupervisorSocketUtils {
             setMsgIov(iovSeg.unwrap)
             setMsgIovlen(iovcnt.toLong())
             setMsgControl(controlBuf)
-            setMsgControllen(controlLen)
+            setMsgControllen(controlSpace)
             setMsgFlags(0)
         }
         return PreparedFrameSend(
@@ -355,7 +356,7 @@ public object SupervisorSocketUtils {
         val rejection =
             when {
                 truncated -> "stream message or control buffer truncated"
-                bytesRead == 0L && decodedFds.isNotEmpty() -> "unexpected SCM_RIGHTS descriptors on EOF"
+                bytesRead == 0L && controlLength != 0L -> "unexpected SCM_RIGHTS descriptors on EOF"
                 controlLength > 0L && !hasOnlyRightsHeaders(controlBuf, controlLength) ->
                     "unexpected non-SCM_RIGHTS control header on stream channel"
                 decodedFds.size > maxFds -> "too many SCM_RIGHTS descriptors received: ${decodedFds.size} > $maxFds"
