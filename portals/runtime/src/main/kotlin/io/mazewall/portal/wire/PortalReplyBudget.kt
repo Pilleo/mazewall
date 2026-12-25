@@ -41,7 +41,7 @@ internal class PortalReplyBudget(
 
         fun <T> runWithMeter(action: () -> T): T {
             val reservation = acquired ?: return action()
-            return ScopedValue.where(active, Meter(reservation.decodeBytes)).call<T, RuntimeException> { action() }
+            return ScopedValue.where(active, reservation.meter).call<T, RuntimeException> { action() }
         }
 
         override fun retire() {
@@ -56,6 +56,7 @@ internal class PortalReplyBudget(
         private val reserved: Long,
         val decodeBytes: Long,
     ) : Retireable {
+        val meter: Meter = Meter(decodeBytes)
         private var retired = false
 
         override fun retire() {

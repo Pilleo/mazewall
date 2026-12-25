@@ -30,6 +30,7 @@ import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
@@ -116,6 +117,29 @@ class PortalConcurrencyAndLoomPinningTest {
     }
 
     @Test
+    fun `sequential runWithMeter calls on the same ReplyLease share one cumulative Meter allowance`() {
+        val group = PortalReplyBudget(groupLimit = 1024L, runtimeLimit = 1024L).group()
+        val lease = group.newLease(raw = true, deadline = Deadline.afterMillis(5_000L))
+        try {
+            lease.acquire(payloadBytes = 100)
+            val firstMeter =
+                lease.runWithMeter {
+                    val meter = checkNotNull(PortalReplyBudget.current())
+                    assertTrue(meter.tryCharge(bytes = 60L, work = 60L))
+                    meter
+                }
+            lease.runWithMeter {
+                val meter = checkNotNull(PortalReplyBudget.current())
+                assertTrue(meter === firstMeter, "decodeReply and finish must share the same Meter instance")
+                assertTrue(meter.tryCharge(bytes = 40L, work = 40L))
+                assertEquals(false, meter.tryCharge(bytes = 1L, work = 1L))
+            }
+        } finally {
+            lease.retire()
+        }
+    }
+
+    @Test
     fun `request byte budget reserves incrementally instead of pre-reserving 4x maxRequestBytes`() {
         val group = PortalRequestByteBudget(PortalSubmissionLimits(maxRetainedRequestBytes = 8 * 1024, maxRuntimeRequestBytes = 8 * 1024)).group()
         val reservations =
@@ -138,8 +162,15 @@ class PortalConcurrencyAndLoomPinningTest {
     fun `32 concurrent virtual-thread RPCs emit zero VirtualThreadPinned events in PortalIo`() {
         val jfrFile = Files.createTempFile("portal-loom-pin-", ".jfr")
         val payload = ByteArray(1024) { (it and 0x7f).toByte() }
-        // Warm up one RPC so cold class initialization (<clinit>) is excluded before strict 0ms JFR capture.
-        runEchoRoundTrip(0, payload)
+        // Warm up one RPC and TimeoutException.<clinit> inside a discarded recording so cold VM
+        // class initialization (incl. JFR ThrowableTracer and TimeoutException) is excluded before 0ms capture.
+        assertTrue(TimeoutException("warmup").message != null)
+        Recording().use { warmup ->
+            warmup.enable("jdk.VirtualThreadPinned").withThreshold(Duration.ofMillis(0))
+            warmup.start()
+            runEchoRoundTrip(0, payload)
+            warmup.stop()
+        }
         val pairs = (0 until 32).map { createSocketPair() }
         val closed = AtomicBoolean(false)
         try {

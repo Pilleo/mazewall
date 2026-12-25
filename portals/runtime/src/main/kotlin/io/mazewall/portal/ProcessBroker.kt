@@ -548,7 +548,8 @@ public class ProcessBroker internal constructor(
                     val payload = writer.toByteArray()
                     reservation.shrinkTo(OWNED_WIRE_COPIES * payload.size.toLong())
                     admission.withReplyLease(raw = false, deadline = deadline) { lease ->
-                        lease.runWithMeter { finish(callAdmitted(method, payload, granted.toList(), decodeReply, deadline, lease)) }
+                        val decoded = callAdmitted(method, payload, granted.toList(), decodeReply, deadline, lease)
+                        lease.runWithMeter { finish(decoded) }
                     }
                 }
             }
@@ -593,7 +594,8 @@ public class ProcessBroker internal constructor(
             admission.withAdmission(payload.size, fds.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
                 policy.requestBytes.reserve((OWNED_WIRE_COPIES - 1) * payload.size).retireAfter {
                     admission.withReplyLease(raw = raw, deadline = deadline) { lease ->
-                        lease.runWithMeter { finish(callAdmitted(method, payload, fds, decodeReply, deadline, lease)) }
+                        val decoded = callAdmitted(method, payload, fds, decodeReply, deadline, lease)
+                        lease.runWithMeter { finish(decoded) }
                     }
                 }
             }
