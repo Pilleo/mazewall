@@ -55,6 +55,7 @@ mkdir -p "$checkout/scripts" "$checkout/infra/dev" "$checkout/gradle/wrapper"
 cp "$root/scripts/"{run_containerized_tests,confined_build_lane}.sh "$checkout/scripts/"
 cp "$root/infra/dev/Containerfile" "$checkout/infra/dev/"
 cp "$root/gradle/wrapper/gradle-wrapper.properties" "$checkout/gradle/wrapper/"
+printf '// cache retention init script fixture\n' > "$checkout/gradle/ci-cache-retention.init.gradle.kts"
 printf 'must stay out of build context\n' > "$checkout/unrelated-input"
 runner="$checkout/scripts/run_containerized_tests.sh"
 
@@ -193,8 +194,9 @@ if [[ $status != 1 ]] ||
     exit 1
 fi
 
-# Verify fail-open local LRU GC keeps the active key + 1 newest sibling outside CI,
-# leaves non-hex directories and symlinks untouched, and skips pruning in CI.
+# Verify fail-open local LRU GC keeps only the active key (default keep_count=1) outside CI,
+# installs ci-cache-retention.init.gradle.kts into init.d/, leaves non-hex directories and
+# symlinks untouched, and skips pruning in CI.
 parent_cache_dir="${cache_home%/*}"
 mkdir -p \
     "$parent_cache_dir/000000000001" \
@@ -209,13 +211,16 @@ ln -s "$parent_cache_dir/keep-me" "$parent_cache_dir/000000000004"
 env -u CI -u GITHUB_ACTIONS FIXTURE_ENDPOINT=unix:///tmp/local-fixture.sock \
     "$runner" :enforcer:test > "$fixture/cache-gc.log" 2>&1
 [[ -d "$cache_home" ]] || { echo 'LRU GC removed active cache dir' >&2; exit 1; }
-[[ -d "$parent_cache_dir/000000000003" ]] || { echo 'LRU GC removed newest sibling cache dir' >&2; exit 1; }
-[[ ! -e "$parent_cache_dir/000000000001" && ! -e "$parent_cache_dir/000000000002" ]] || {
-    echo 'LRU GC failed to prune stale 12-hex sibling cache dirs' >&2
+[[ ! -e "$parent_cache_dir/000000000001" && ! -e "$parent_cache_dir/000000000002" && ! -e "$parent_cache_dir/000000000003" ]] || {
+    echo 'LRU GC failed to prune stale 12-hex sibling cache dirs with default keep_count=1' >&2
     exit 1
 }
 [[ -d "$parent_cache_dir/keep-me" && -L "$parent_cache_dir/000000000004" ]] || {
     echo 'LRU GC touched non-hex directory or symlink' >&2
+    exit 1
+}
+diff -u "$checkout/gradle/ci-cache-retention.init.gradle.kts" "$cache_home/init.d/mazewall-ci-cache-retention.init.gradle.kts" || {
+    echo 'install_container_cache_retention did not copy ci-cache-retention.init.gradle.kts into init.d/' >&2
     exit 1
 }
 

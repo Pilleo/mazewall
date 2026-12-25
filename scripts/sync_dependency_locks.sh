@@ -4,6 +4,20 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+CLEAN_VERIFICATION=false
+for arg in "$@"; do
+    case "$arg" in
+        --clean-verification)
+            CLEAN_VERIFICATION=true
+            ;;
+        *)
+            echo "Unknown option: $arg" >&2
+            echo "Usage: $0 [--clean-verification]" >&2
+            exit 2
+            ;;
+    esac
+done
+
 MANAGED_LOCKFILES=(
     "gradle.lockfile"
     "settings-gradle.lockfile"
@@ -119,9 +133,11 @@ rm -f "${MANAGED_LOCKFILES[@]}"
 ./gradlew -I "$INIT_SCRIPT" -PincludeSpringIntegration=true -PincludeTierE=true "${RESOLVE_TASKS[@]}" \
     --write-locks --dependency-verification=off --no-configuration-cache --console=plain
 
-reset_verification_metadata "build-logic/gradle/verification-metadata.xml"
-reset_verification_metadata "tools/ci/gradle/verification-metadata.xml"
-reset_verification_metadata "gradle/verification-metadata.xml"
+if [[ "$CLEAN_VERIFICATION" == true ]]; then
+    reset_verification_metadata "build-logic/gradle/verification-metadata.xml"
+    reset_verification_metadata "tools/ci/gradle/verification-metadata.xml"
+    reset_verification_metadata "gradle/verification-metadata.xml"
+fi
 
 ./gradlew -p build-logic -I "$INIT_SCRIPT" resolveVerificationArtifacts \
     --write-verification-metadata sha256 --refresh-dependencies --max-workers=2 --no-configuration-cache --console=plain

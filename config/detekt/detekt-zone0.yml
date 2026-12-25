@@ -47,3 +47,5 @@ style:
               value: "java.lang.String.toUpperCase()"
             - reason: "kotlin.runCatching catches Throwable (including Error and CancellationException) and hides failure control flow in Zone 0; use explicit typed try/catch or CleanupFailures.merge/runWithCleanup."
               value: "kotlin.runCatching"
+            - reason: "Runtime.exec spawns processes through legacy string-splitting without explicit argv/env/FD discipline; use ProcessBuilder with explicit argv arrays or mazewall's managed subprocess helpers."
+              value: "java.lang.Runtime.exec"

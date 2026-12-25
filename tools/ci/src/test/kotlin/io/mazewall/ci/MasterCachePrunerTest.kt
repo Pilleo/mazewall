@@ -52,17 +52,45 @@ class MasterCachePrunerTest {
         assertTrue(confined is CacheFamily.Partitioned)
         assertEquals("Linux-X64-sha256:$hash64a-$k1", (confined as CacheFamily.Partitioned).bucketKey)
 
+        assertEquals(2, MasterCachePruner.opaqueMinKeep("gradle-build-cache-v2"))
+        assertEquals(2, MasterCachePruner.opaqueMinKeep("gradle-transforms-v2"))
+        assertEquals(1, MasterCachePruner.opaqueMinKeep("gradle-dependencies-v2"))
+        assertEquals(1, MasterCachePruner.opaqueMinKeep("gradle-wrapper-zips-v2"))
+
         val gradleHome =
             MasterCachePruner.classifyMasterCacheKey(
                 "gradle-home-v2|Linux-X64|core-quality[b8a35c2f917259958c9abe8f2ff1b5ff]-$sha40",
             )
         assertTrue(gradleHome is CacheFamily.Partitioned)
         assertEquals("Linux-X64|core-quality", (gradleHome as CacheFamily.Partitioned).bucketKey)
+        assertEquals(4, gradleHome.maxBuckets)
+        assertEquals(3L, gradleHome.deadBucketDays)
+
+        val codeqlJavaKotlin = MasterCachePruner.classifyMasterCacheKey("codeql-trap-Linux-X64-java-kotlin-1234")
+        assertTrue(codeqlJavaKotlin is CacheFamily.Partitioned)
+        assertEquals("java-kotlin", (codeqlJavaKotlin as CacheFamily.Partitioned).bucketKey)
+        assertEquals(1, codeqlJavaKotlin.keepPerBucket)
+        assertEquals(4, codeqlJavaKotlin.maxBuckets)
+        assertEquals(7L, codeqlJavaKotlin.deadBucketDays)
+
+        val codeqlGo = MasterCachePruner.classifyMasterCacheKey("codeql-trap-go-5678")
+        assertTrue(codeqlGo is CacheFamily.Partitioned)
+        assertEquals("go", (codeqlGo as CacheFamily.Partitioned).bucketKey)
+        assertEquals(1, codeqlGo.keepPerBucket)
+
+        val codeqlUnknown = MasterCachePruner.classifyMasterCacheKey("codeql-trap-mystery-9999")
+        assertTrue(codeqlUnknown is CacheFamily.Partitioned)
+        assertEquals("unknown", (codeqlUnknown as CacheFamily.Partitioned).bucketKey)
+        assertEquals(2, codeqlUnknown.keepPerBucket)
 
         val opaque = MasterCachePruner.classifyMasterCacheKey("gradle-build-cache-v2-7ecd939a4d9bef482411f40091abc698")
         assertTrue(opaque is CacheFamily.OpaqueGradleSubcache)
         assertEquals("gradle-build-cache-v2", opaque.familyName)
 
+        assertTrue(MasterCachePruner.classifyMasterCacheKey("confined-dependencies-v5-$hash64a") is CacheFamily.SingleActive)
+        assertTrue(MasterCachePruner.classifyMasterCacheKey("confined-dependencies-v4-$hash64a") is CacheFamily.Retired)
+        assertTrue(MasterCachePruner.classifyMasterCacheKey("confined-cc-v1-Linux-X64-sha256:$hash64a-$k1-full-$hash64b") is CacheFamily.Retired)
+        assertTrue(MasterCachePruner.classifyMasterCacheKey("setup-go-Linux-x64-1.23") is CacheFamily.Retired)
         assertTrue(MasterCachePruner.classifyMasterCacheKey("podman-runner-v2-$hash64a") is CacheFamily.SingleActive)
         assertTrue(MasterCachePruner.classifyMasterCacheKey("mystery-future-cache-v9-abc") is CacheFamily.Unclassified)
     }
@@ -84,9 +112,12 @@ class MasterCachePrunerTest {
                 entry(1L, "container-gradle-build-cache-v2-Linux-X64-$k1-$h1-$h2-$shaOld", 400_000_000L, createdHoursAgo = 12, accessedHoursAgo = 8),
                 entry(2L, "container-gradle-build-cache-v2-Linux-X64-$k1-$h1-$h2-$shaNew", 410_000_000L, createdHoursAgo = 3, accessedHoursAgo = 3),
                 entry(3L, "container-gradle-build-cache-v2-Linux-X64-$k2-$h1-$h2-$shaNew", 405_000_000L, createdHoursAgo = 4, accessedHoursAgo = 4),
-                // 3 separate gradle-home-v2 jobs + old superseded core-quality (one within grace window, one old)
-                entry(4L, "gradle-home-v2|Linux-X64|core-quality[b8a35c2f917259958c9abe8f2ff1b5ff]-$shaOld", 18_000_000L, createdHoursAgo = 20, accessedHoursAgo = 10),
+                // 3 separate gradle-home-v2 jobs + old superseded core-quality (grace window uses createdAt)
+                entry(4L, "gradle-home-v2|Linux-X64|core-quality[b8a35c2f917259958c9abe8f2ff1b5ff]-$shaOld", 18_000_000L, createdHoursAgo = 20, accessedHoursAgo = 10).copy(
+                    lastAccessedAt = now.minusSeconds(5L * 60L), // recent restore-keys hit must not immunize old createdAt
+                ),
                 entry(5L, "gradle-home-v2|Linux-X64|core-quality[b8a35c2f917259958c9abe8f2ff1b5ff]-$shaGrace", 18_000_000L, createdHoursAgo = 5, accessedHoursAgo = 1).copy(
+                    createdAt = now.minusSeconds(15L * 60L),
                     lastAccessedAt = now.minusSeconds(15L * 60L),
                 ),
                 entry(6L, "gradle-home-v2|Linux-X64|core-quality[b8a35c2f917259958c9abe8f2ff1b5ff]-$shaNew", 18_000_000L, createdHoursAgo = 0, accessedHoursAgo = 0),
@@ -108,8 +139,8 @@ class MasterCachePrunerTest {
         assertTrue(byId.getValue(1L).delete)
         assertFalse(byId.getValue(2L).delete)
         assertFalse(byId.getValue(3L).delete) // preserves second kernel
-        assertTrue(byId.getValue(4L).delete)
-        assertFalse(byId.getValue(5L).delete) // <30m last_accessed grace window
+        assertTrue(byId.getValue(4L).delete) // old createdAt is deleted despite recent lastAccessedAt
+        assertFalse(byId.getValue(5L).delete) // <30m createdAt grace window
         assertTrue(byId.getValue(5L).reason is PruneDecisionReason.SkipGraceWindow)
         assertFalse(byId.getValue(6L).delete)
         assertFalse(byId.getValue(7L).delete) // preserves integrations-and-consumers
@@ -123,7 +154,7 @@ class MasterCachePrunerTest {
     }
 
     @Test
-    fun `protects top-3 opaque setup-gradle subcaches and 1h age floor above 6_0 GB`() {
+    fun `protects top-2 opaque build-cache and transforms subcaches, top-1 others, and 1h age floor above 6_0 GB`() {
         val caches =
             (1L..6L).map { idx ->
                 entry(
@@ -131,7 +162,7 @@ class MasterCachePrunerTest {
                     key = "gradle-build-cache-v2-${idx.toString().padStart(32, 'a')}",
                     size = 1_500_000_000L,
                     createdHoursAgo = 10L + idx,
-                    accessedHoursAgo = idx, // id=1..3 most recently accessed, id=4..6 older >= 4h
+                    accessedHoursAgo = idx, // id=1..2 most recently accessed, id=3..6 older >= 3h
                 )
             } +
                 entry(
@@ -142,18 +173,44 @@ class MasterCachePrunerTest {
                     accessedHoursAgo = 0L,
                 ).copy(
                     createdAt = now.minusSeconds(30L * 60L),
-                    lastAccessedAt = now.minusSeconds(30L * 60L), // beyond top-3 but protected by < 1h age floor
+                    lastAccessedAt = now.minusSeconds(30L * 60L), // beyond top-2 but protected by < 1h age floor
+                ) +
+                listOf(
+                    entry(8L, "gradle-dependencies-v2-${"8".padStart(32, 'b')}", 500_000_000L, createdHoursAgo = 10L, accessedHoursAgo = 1L),
+                    entry(9L, "gradle-dependencies-v2-${"9".padStart(32, 'b')}", 500_000_000L, createdHoursAgo = 12L, accessedHoursAgo = 8L),
                 )
-        // Total = 9.5 GB > 6.0 GB. Order of overflow trimming (oldest accessed first): id=6, id=5, id=4.
-        // After deleting 6 (1.5 GB), 5 (1.5 GB), and 4 (1.5 GB): 9.5 - 4.5 = 5.0 GB <= 6.0 GB.
+        // Total = 10.5 GB > 6.0 GB. Oldest accessed eligible: id=9 (0.5), id=6 (1.5), id=5 (1.5), id=4 (1.5) -> 5.5 GB <= 6.0 GB.
         val plan = MasterCachePruner.planPrune(caches, "master", now)
         val byId = plan.decisions.associateBy { it.entry.id }
         assertFalse(byId.getValue(1L).delete)
-        assertFalse(byId.getValue(3L).delete)
-        assertFalse(byId.getValue(7L).delete) // < 1h age floor protects recent entry beyond top-3
+        assertFalse(byId.getValue(2L).delete)
+        assertFalse(byId.getValue(7L).delete) // < 1h age floor protects recent entry beyond top-2
+        assertFalse(byId.getValue(8L).delete) // top-1 in gradle-dependencies-v2
+        assertTrue(byId.getValue(9L).delete)
         assertTrue(byId.getValue(6L).delete)
         assertTrue(byId.getValue(5L).delete)
         assertTrue(byId.getValue(4L).delete)
+    }
+
+    @Test
+    fun `retired prefixes are deleted after createdAt grace window`() {
+        val caches =
+            listOf(
+                entry(1L, "confined-dependencies-v4-${"a".repeat(64)}", 100_000_000L, createdHoursAgo = 2L, accessedHoursAgo = 0L).copy(
+                    lastAccessedAt = now.minusSeconds(5L * 60L),
+                ),
+                entry(2L, "confined-cc-v1-Linux-X64-sha256:${"b".repeat(64)}-936071e43cbe311a-full-${"c".repeat(64)}", 50_000_000L, createdHoursAgo = 0L, accessedHoursAgo = 0L).copy(
+                    createdAt = now.minusSeconds(10L * 60L),
+                    lastAccessedAt = now.minusSeconds(10L * 60L),
+                ),
+                entry(3L, "setup-go-Linux-x64-1.23", 40_000_000L, createdHoursAgo = 5L, accessedHoursAgo = 1L),
+            )
+        val plan = MasterCachePruner.planPrune(caches, "master", now)
+        val byId = plan.decisions.associateBy { it.entry.id }
+        assertTrue(byId.getValue(1L).delete)
+        assertFalse(byId.getValue(2L).delete)
+        assertTrue(byId.getValue(2L).reason is PruneDecisionReason.SkipGraceWindow)
+        assertTrue(byId.getValue(3L).delete)
     }
 
     @Test

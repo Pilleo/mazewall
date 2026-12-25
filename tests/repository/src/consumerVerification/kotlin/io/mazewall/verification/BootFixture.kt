@@ -43,7 +43,7 @@ internal object BootFixture {
         check(Files.isRegularFile(jar)) { "Missing actual finished Boot executable: $jar" }
         return JarFile(jar.toFile()).use { archive ->
             check(archive.manifest.mainAttributes.getValue("Main-Class") == "org.springframework.boot.loader.launch.JarLauncher") { "Unexpected Boot launcher" }
-            check(archive.manifest.mainAttributes.getValue("Spring-Boot-Version") == "4.1.1") { "Unexpected Boot version" }
+            check(archive.manifest.mainAttributes.getValue("Spring-Boot-Version") == "4.2.1") { "Unexpected Boot version" }
             val names = archive
                 .entries()
                 .asSequence()

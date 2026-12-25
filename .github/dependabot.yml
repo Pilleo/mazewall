@@ -1,27 +1,5 @@
 version: 2
 updates:
-  - package-ecosystem: "gradle"
-    directory: "/"
-    exclude-paths:
-      - "demos/**"
-      - "tests/consumers/**"
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 7
-    open-pull-requests-limit: 1
-    groups:
-      gradle-dependencies:
-        patterns:
-          - "*"
-    ignore:
-      # Safety net (including Dependabot security updates) for intentionally vulnerable / demo-only libraries
-      - dependency-name: "org.apache.logging.log4j:*"
-      - dependency-name: "com.thoughtworks.xstream:*"
-      - dependency-name: "org.yaml:snakeyaml"
-      - dependency-name: "dev.langchain4j:*"
-      - dependency-name: "org.springframework.boot:org.springframework.boot.gradle.plugin"
-
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

@@ -26,6 +26,7 @@ import org.gradle.kotlin.dsl.extra
 import org.gradle.testing.jacoco.tasks.JacocoCoverageVerification
 import org.gradle.testing.jacoco.tasks.JacocoReport
 import java.io.File
+import java.util.Locale
 
 plugins {
     id("mazewall.quality-conventions")
@@ -601,6 +602,58 @@ tasks.register<Delete>("cleanAllTestResults") {
                 layout.buildDirectory.dir("test-results")
         },
     )
+}
+
+tasks.register("pruneLocalCaches") {
+    group = "maintenance"
+    description = "Deletes unbounded mazewall-test-kit and retired Gradle version caches from GRADLE_USER_HOME."
+    val cachesDir = gradle.gradleUserHomeDir.resolve("caches")
+    val currentGradleVersion = gradle.gradleVersion
+    val versionDirPattern = Regex("""^\d+\.\d+(\.\d+)?$""")
+    doLast {
+        fun directorySizeBytes(dir: File): Long =
+            if (!dir.exists()) {
+                0L
+            } else {
+                dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            }
+
+        fun formatBytes(bytes: Long): String {
+            val gib = 1024.0 * 1024.0 * 1024.0
+            val mib = 1024.0 * 1024.0
+            return if (bytes >= gib.toLong()) {
+                String.format(Locale.ROOT, "%.2f GiB", bytes / gib)
+            } else {
+                String.format(Locale.ROOT, "%.2f MiB", bytes / mib)
+            }
+        }
+
+        val candidates = mutableListOf<File>()
+        val legacyTestKit = cachesDir.resolve("mazewall-test-kit")
+        if (legacyTestKit.exists()) {
+            candidates.add(legacyTestKit)
+        }
+        cachesDir
+            .listFiles { file -> file.isDirectory && versionDirPattern.matches(file.name) && file.name != currentGradleVersion }
+            ?.sortedBy { it.name }
+            ?.let(candidates::addAll)
+
+        if (candidates.isEmpty()) {
+            println("No legacy TestKit or retired Gradle version caches found under $cachesDir.")
+        } else {
+            var totalReclaimed = 0L
+            for (candidate in candidates) {
+                val size = directorySizeBytes(candidate)
+                if (candidate.deleteRecursively()) {
+                    totalReclaimed += size
+                    println("Removed ${candidate.absolutePath} (${formatBytes(size)})")
+                } else {
+                    println("WARNING: Could not fully remove ${candidate.absolutePath}")
+                }
+            }
+            println("Total reclaimed: ${formatBytes(totalReclaimed)}")
+        }
+    }
 }
 
 if (findProject(":platform") != null && findProject(":enforcer") != null) {

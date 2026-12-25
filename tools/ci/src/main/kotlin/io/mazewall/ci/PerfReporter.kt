@@ -88,11 +88,14 @@ internal data class PreCommitStats(
 )
 
 internal data class LocalDiskStats(
+    val gradleCachesTotalBytes: Long,
     val gradleBuildCacheBytes: Long,
     val gradleModulesBytes: Long,
+    val gradleTestKitBytes: Long,
     val containerGradleBytes: Long,
+    val containerTestKitBytes: Long,
 ) {
-    val totalBytes: Long get() = gradleBuildCacheBytes + gradleModulesBytes + containerGradleBytes
+    val totalBytes: Long get() = gradleCachesTotalBytes + containerGradleBytes + containerTestKitBytes
 }
 
 internal data class ScorecardCheck(
@@ -138,6 +141,7 @@ internal object PerfReporter {
         "Mutation Validation (core)" to setOf("Run PIT Mutation Coverage"),
         "Mutation Validation (portals-sbob)" to setOf("Run PIT Mutation Coverage"),
         "Mutation Validation (portals)" to setOf("Run PIT Mutation Coverage"),
+        "Mutation Validation (sbob)" to setOf("Run PIT Mutation Coverage"),
         "Mutation Validation (sbob-spring)" to setOf("Run PIT Mutation Coverage"),
         "Tier E Host Quality" to setOf("Run Tier E Host Quality Checks"),
         "Integrations, Demos & Packaged Consumers" to setOf(
@@ -229,7 +233,7 @@ internal object PerfReporter {
         for (run in nonCancelled) {
             val jobs = jobsByRunId[run.id].orEmpty()
             for (job in jobs) {
-                if (job.name.startsWith("Publish ")) continue
+                if (job.name.startsWith("Publish ") || "\${{" in job.name) continue
                 val active = isJobActive(job)
                 grouped.getOrPut(run.event to job.name) { mutableListOf() }.add(job to active)
             }
@@ -329,6 +333,10 @@ internal object PerfReporter {
         addLaneP90Check(checks, laneStats, "Baseline Privileged Kernel", thresholds.baselineKernelP90WarnSeconds)
         addLaneP90Check(checks, laneStats, "Core Host Quality", thresholds.coreQualityP90WarnSeconds)
         addLaneP90Check(checks, laneStats, "Integrations, Demos & Packaged Consumers", thresholds.integrationsP90WarnSeconds)
+        addLaneP90Check(checks, laneStats, "Mutation Validation (core)", 600L)
+        addLaneP90Check(checks, laneStats, "Mutation Validation (portals)", 600L)
+        addLaneP90Check(checks, laneStats, "Mutation Validation (sbob)", 600L)
+        addLaneP90Check(checks, laneStats, "Confined Helper Kernel", 600L)
 
         if (preCommitStats != null) {
             val status =
@@ -342,7 +350,10 @@ internal object PerfReporter {
                     name = "Local Pre-Commit p50 (last 20 pass)",
                     value = formatDuration(preCommitStats.recentPassP50Seconds),
                     status = status,
-                    detail = "p90=${formatDuration(preCommitStats.recentPassP90Seconds)}, fail=${preCommitStats.failCount}/${preCommitStats.totalRows}",
+                    detail =
+                        "p90=${formatDuration(preCommitStats.recentPassP90Seconds)}, " +
+                            "max=${formatDuration(preCommitStats.recentPassMaxSeconds)}, " +
+                            "fail=${preCommitStats.failCount}/${preCommitStats.totalRows}",
                 ),
             )
         }
@@ -354,9 +365,12 @@ internal object PerfReporter {
                     value = MasterCachePruner.formatGiB(localDiskStats.totalBytes),
                     status = status,
                     detail =
-                        "build-cache=${MasterCachePruner.formatGiB(localDiskStats.gradleBuildCacheBytes)}, " +
+                        "caches=${MasterCachePruner.formatGiB(localDiskStats.gradleCachesTotalBytes)} " +
+                            "(build-cache=${MasterCachePruner.formatGiB(localDiskStats.gradleBuildCacheBytes)}, " +
                             "modules=${MasterCachePruner.formatGiB(localDiskStats.gradleModulesBytes)}, " +
-                            "container=${MasterCachePruner.formatGiB(localDiskStats.containerGradleBytes)}",
+                            "test-kit=${MasterCachePruner.formatGiB(localDiskStats.gradleTestKitBytes)}), " +
+                            "container=${MasterCachePruner.formatGiB(localDiskStats.containerGradleBytes)}, " +
+                            "container-test-kit=${MasterCachePruner.formatGiB(localDiskStats.containerTestKitBytes)}",
                 ),
             )
         }
@@ -558,10 +572,44 @@ internal object PerfReporter {
         val home = env["HOME"]?.takeIf { it.isNotBlank() } ?: return null
         val gradleUserHome = env["GRADLE_USER_HOME"]?.takeIf { it.isNotBlank() } ?: "$home/.gradle"
         val xdgCache = env["XDG_CACHE_HOME"]?.takeIf { it.isNotBlank() } ?: "$home/.cache"
+        val cachesDir = Path.of(gradleUserHome, "caches")
+        var cachesTotal = 0L
+        var buildCache = 0L
+        var modules = 0L
+        var testKit = 0L
+        if (cachesDir.isDirectory()) {
+            try {
+                Files.list(cachesDir).use { children ->
+                    children.forEach { child ->
+                        val size =
+                            if (child.isRegularFile()) {
+                                try {
+                                    Files.size(child)
+                                } catch (_: IOException) {
+                                    0L
+                                }
+                            } else {
+                                directorySizeBytes(child)
+                            }
+                        cachesTotal += size
+                        when (child.fileName?.toString()) {
+                            "build-cache-1" -> buildCache = size
+                            "modules-2" -> modules = size
+                            "mazewall-test-kit" -> testKit = size
+                        }
+                    }
+                }
+            } catch (_: IOException) {
+                // Best-effort local disk telemetry.
+            }
+        }
         return LocalDiskStats(
-            gradleBuildCacheBytes = directorySizeBytes(Path.of(gradleUserHome, "caches/build-cache-1")),
-            gradleModulesBytes = directorySizeBytes(Path.of(gradleUserHome, "caches/modules-2")),
+            gradleCachesTotalBytes = cachesTotal,
+            gradleBuildCacheBytes = buildCache,
+            gradleModulesBytes = modules,
+            gradleTestKitBytes = testKit,
             containerGradleBytes = directorySizeBytes(Path.of(xdgCache, "mazewall/container-gradle")),
+            containerTestKitBytes = directorySizeBytes(Path.of(xdgCache, "mazewall/test-kit")),
         )
     }
 

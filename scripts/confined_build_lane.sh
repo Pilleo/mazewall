@@ -97,12 +97,12 @@ build_runner_image() (
 # Fail-open LRU pruning for local container-Gradle caches keyed by 12-hex toolchain_key.
 # Skips CI runs, symlinks, non-hex directories, and entries not owned by the caller.
 prune_stale_container_gradle_caches() (
-  local parent_dir=$1 active_key=$2 keep_count="${3:-${MAZEWALL_CONTAINER_CACHE_KEEP:-2}}"
+  local parent_dir=$1 active_key=$2 keep_count="${3:-${MAZEWALL_CONTAINER_CACHE_KEEP:-1}}"
   if [[ -n "${CI:-}" || -n "${GITHUB_ACTIONS:-}" ]]; then
     return 0
   fi
   if [[ ! "$keep_count" =~ ^[1-9][0-9]*$ ]]; then
-    keep_count=2
+    keep_count=1
   fi
   if [[ ! -d "$parent_dir" || -L "$parent_dir" || ! -O "$parent_dir" ]]; then
     return 0
@@ -138,6 +138,17 @@ prune_stale_container_gradle_caches() (
   done < <(printf '%s\n' "${entries[@]}" | sort -rn -k1,1 -k2,2)
 )
 
+install_container_cache_retention() {
+  local root=$1 cache_home=$2
+  local src="$root/gradle/ci-cache-retention.init.gradle.kts"
+  if [[ -f "$src" && -d "$cache_home" && ! -L "$cache_home" && -O "$cache_home" ]]; then
+    if [[ ! -L "$cache_home/init.d" ]]; then
+      mkdir -p -- "$cache_home/init.d"
+      cp -- "$src" "$cache_home/init.d/mazewall-ci-cache-retention.init.gradle.kts"
+    fi
+  fi
+}
+
 run_confined_build_lane() {
   local canonical_root containerfile_sha image_sha image_id project_key toolchain_key confined_gradle_home
   local docker_sock="${MAZEWALL_DOCKER_SOCK:-/var/run/docker.sock}"
@@ -157,5 +168,6 @@ run_confined_build_lane() {
   if [[ -O "$confined_gradle_home" ]]; then
     prune_stale_container_gradle_caches "${confined_gradle_home%/*}" "$toolchain_key"
   fi
+  install_container_cache_retention "$canonical_root" "$confined_gradle_home"
   "$canonical_root/scripts/run_confined_helper_tests.sh" --image "$image_id" --gradle-home "$confined_gradle_home"
 }

@@ -3,8 +3,125 @@
 # and the fingerprint-cached rootful Docker CONFINED kernel lane before pushing.
 set -euo pipefail
 
-# Drain ref-update lines from stdin so child Gradle/Docker calls never consume them.
-cat >/dev/null || true
+PREPUSH_MAIN_PID="$BASHPID"
+PREPUSH_START_S="$(date +%s)"
+PREPUSH_MODE="full"
+
+record_prepush_timing() {
+  local exit_rc=$?
+  if [[ "${BASHPID:-}" != "$PREPUSH_MAIN_PID" ]]; then
+    exit "$exit_rc"
+  fi
+  trap - EXIT
+  set +e
+  {
+    local end_s total_s history_file history_dir history_lock max_rows branch outcome line_count tmp_file ts_utc header row
+    end_s="$(date +%s 2>/dev/null || echo "$PREPUSH_START_S")"
+    total_s=$((end_s - PREPUSH_START_S))
+    if (( total_s < 0 )); then total_s=0; fi
+    if (( exit_rc == 0 )); then
+      outcome="pass"
+    else
+      outcome="fail"
+    fi
+    branch="$(git --no-optional-locks rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
+    branch="${branch//$'\t'/ }"
+    branch="${branch//$'\n'/ }"
+    [[ -n "$branch" ]] || branch="unknown"
+
+    history_file="${MAZEWALL_PREPUSH_HISTORY_FILE:-${XDG_CACHE_HOME:-$HOME/.cache}/mazewall/prepush-history.tsv}"
+    max_rows="${MAZEWALL_PREPUSH_HISTORY_MAX_ROWS:-500}"
+    [[ "$max_rows" =~ ^[0-9]+$ ]] || max_rows=500
+    if (( max_rows < 1 )); then max_rows=1; fi
+
+    history_dir="$(dirname "$history_file")"
+    mkdir -p "$history_dir" || return 0
+    history_lock="${history_file}.lock"
+
+    ts_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "1970-01-01T00:00:00Z")"
+    header=$'timestamp_utc\tbranch\toutcome\tmode\ttotal_s'
+    row="${ts_utc}"$'\t'"${branch}"$'\t'"${outcome}"$'\t'"${PREPUSH_MODE}"$'\t'"${total_s}"
+
+    (
+      flock -w 5 9 || exit 0
+      if [[ ! -s "$history_file" ]]; then
+        printf '%s\n' "$header" > "$history_file" || exit 0
+      fi
+      printf '%s\n' "$row" >> "$history_file" || exit 0
+
+      line_count="$(wc -l < "$history_file" 2>/dev/null | tr -d ' ' || echo 0)"
+      if [[ "$line_count" =~ ^[0-9]+$ ]] && (( line_count > max_rows + 1 )); then
+        tmp_file="$(mktemp "${history_file}.tmp.XXXXXX" 2>/dev/null || true)"
+        if [[ -n "$tmp_file" ]]; then
+          if {
+            printf '%s\n' "$header"
+            tail -n "$max_rows" "$history_file"
+          } > "$tmp_file" && mv -f "$tmp_file" "$history_file"; then
+            :
+          else
+            rm -f "$tmp_file"
+          fi
+        fi
+      fi
+    ) 9>"$history_lock"
+  } >/dev/null 2>&1 || true
+  exit "$exit_rc"
+}
+
+trap record_prepush_timing EXIT
+
+ZERO_OID="0000000000000000000000000000000000000000"
+ref_count=0
+non_delete_count=0
+docs_only=true
+changed_file_count=0
+
+# Read pushed ref updates from stdin before child Gradle/Docker calls run.
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+  if [[ -z "${local_sha:-}" || -z "${remote_sha:-}" ]]; then
+    continue
+  fi
+  ref_count=$((ref_count + 1))
+  if [[ "$local_sha" =~ ^0+$ ]]; then
+    continue
+  fi
+  non_delete_count=$((non_delete_count + 1))
+  if [[ "$remote_sha" == "$ZERO_OID" || "$remote_sha" =~ ^0+$ ]]; then
+    docs_only=false
+    continue
+  fi
+  if ! git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
+    docs_only=false
+    continue
+  fi
+  if [[ "$docs_only" == true ]]; then
+    range_files=""
+    if ! range_files="$(git diff --name-only "${remote_sha}..${local_sha}" 2>/dev/null)"; then
+      docs_only=false
+      continue
+    fi
+    while IFS= read -r changed_path; do
+      [[ -n "$changed_path" ]] || continue
+      changed_file_count=$((changed_file_count + 1))
+      if ! [[ "$changed_path" =~ ^(docs/|\.agents/|[^/]+\.md$) ]]; then
+        docs_only=false
+        break
+      fi
+    done <<< "$range_files"
+  fi
+done
+
+if (( ref_count > 0 && non_delete_count == 0 )); then
+  PREPUSH_MODE="delete-skip"
+  echo "==> Only branch deletion(s) pushed; skipping kernelCheck and CONFINED verification."
+  exit 0
+fi
+
+if (( non_delete_count > 0 && changed_file_count > 0 )) && [[ "$docs_only" == true ]]; then
+  PREPUSH_MODE="docs-skip"
+  echo "==> Pure-doc push (${changed_file_count} file(s) matching docs/, .agents/, or root *.md); skipping kernelCheck and CONFINED verification."
+  exit 0
+fi
 
 ROOT_DIR="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 

@@ -270,13 +270,20 @@ class CommandLineArgumentProvidersTest {
         )
 
         val testKitProvider = TestKitCacheArguments(tempDir.toFile())
+        val expectedTestKitDir =
+            System.getenv("XDG_CACHE_HOME")?.takeIf(String::isNotBlank)?.let { Path.of(it, "mazewall/test-kit") }
+                ?: System.getenv("HOME")?.takeIf(String::isNotBlank)?.let { Path.of(it, ".cache/mazewall/test-kit") }
+                ?: tempDir.parent.resolve(".cache/mazewall/test-kit")
         assertEquals(
             listOf(
-                "-Dorg.gradle.testkit.dir=${tempDir.resolve("caches/mazewall-test-kit").toAbsolutePath()}",
+                "-Dorg.gradle.testkit.dir=${expectedTestKitDir.toAbsolutePath()}",
                 "-Dmazewall.test.gradleUserHome=${tempDir.toAbsolutePath()}",
             ),
             testKitProvider.asArguments().toList(),
         )
+        val initScript = expectedTestKitDir.resolve("init.d/mazewall-ci-cache-retention.init.gradle.kts")
+        assertTrue(Files.isRegularFile(initScript), "Expected TestKit retention init script at $initScript")
+        assertTrue(Files.readString(initScript).contains("cleanup.set(Cleanup.ALWAYS)"))
     }
 
     @Test

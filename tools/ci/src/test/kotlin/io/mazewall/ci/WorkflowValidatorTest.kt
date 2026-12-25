@@ -110,9 +110,9 @@ class WorkflowValidatorTest {
         }
 
         val validStrictMatch =
-            "\${{ inputs.cache-read-only != 'true' && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) }}"
+            "\${{ inputs.cache-read-only != 'true' && (github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) }}"
         val validReadOnly =
-            "\${{ inputs.cache-read-only == 'true' || !((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) }}"
+            "\${{ inputs.cache-read-only == 'true' || !(github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) }}"
 
         val validViolations = mutableListOf<String>()
         WorkflowValidator.validateSetupJdkGradleAction(
@@ -125,16 +125,16 @@ class WorkflowValidatorTest {
         )
         assertEquals(emptyList<String>(), validViolations)
 
-        val forkAllowed = mutableListOf<String>()
+        val prAllowed = mutableListOf<String>()
         WorkflowValidator.validateSetupJdkGradleAction(
             actionDoc(
-                "\${{ inputs.cache-read-only == 'true' || (github.event_name != 'push' || github.ref_name != github.event.repository.default_branch) }}",
+                "\${{ inputs.cache-read-only == 'true' || !((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')) }}",
                 validStrictMatch,
                 "caches/mazewall-test-kit",
             ),
-            forkAllowed,
+            prAllowed,
         )
-        assertTrue(forkAllowed.single().contains("cache-read-only"))
+        assertTrue(prAllowed.single().contains("cache-read-only"))
 
         val missingReadOnly = mutableListOf<String>()
         WorkflowValidator.validateSetupJdkGradleAction(
@@ -154,7 +154,7 @@ class WorkflowValidatorTest {
         WorkflowValidator.validateSetupJdkGradleAction(
             actionDoc(
                 validReadOnly,
-                "\${{ github.event.repository.default_branch && !github.event.pull_request.head.repo.fork && dependabot[bot] }}",
+                "\${{ inputs.cache-read-only != 'true' && (github.event.repository.default_branch || github.event_name == 'pull_request') }}",
                 "caches/mazewall-test-kit",
             ),
             looseStrictMatch,
@@ -195,7 +195,6 @@ class WorkflowValidatorTest {
                 "tasks",
                 "verify_baseline",
                 "build_logic",
-                "tools_ci",
                 "spring_demos",
                 "consumers",
                 "tier_e",

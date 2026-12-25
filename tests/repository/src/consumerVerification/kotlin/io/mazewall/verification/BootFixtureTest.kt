@@ -39,7 +39,7 @@ class BootFixtureTest {
                     zip.write(bytes)
                     zip.closeEntry()
                 }
-                entry("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\nMain-Class: $launcher\nSpring-Boot-Version: 4.1.1\n\n".toByteArray())
+                entry("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\nMain-Class: $launcher\nSpring-Boot-Version: 4.2.1\n\n".toByteArray())
                 entry("BOOT-INF/classes/demo/boot/ReportService.class", byteArrayOf(1))
                 for ((index, module) in modules.withIndex()) entry("BOOT-INF/lib/$module-0.1-fixture.jar", byteArrayOf(if (module == changed) 99 else index.toByte()))
                 if (security) entry("BOOT-INF/lib/spring-security-core.jar", byteArrayOf(1))

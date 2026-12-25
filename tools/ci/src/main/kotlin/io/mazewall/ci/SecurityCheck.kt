@@ -15,6 +15,18 @@ internal object SecurityCheck {
     private val FIXTURE_AUTHOR_RE = Regex(FIXTURE_AUTHOR_REGEX_RAW)
     private val BANNED_PATH_RE = Regex(BANNED_PATH_REGEX_RAW)
     private val ALLOWED_BANNED_EXCEPTION_RE = Regex("""^\.codex/rules/""")
+    private val ZONE0_JVM_DIR_RE = Regex("""^(platform|enforcer|profiler|portals/[^/]+|sbob/[^/]+)/src/main/.*\.(kt|java)$""")
+    private val ZONE0_NATIVE_DIR_RE = Regex("""^profiler/native/(src|include)/.*\.(c|cc|cpp|h|hpp)$""")
+    private const val FLAG_TSYNC = "SECCOMP_FILTER_FLAG_TSYNC"
+    private const val FLAG_NEW_LISTENER = "SECCOMP_FILTER_FLAG_NEW_LISTENER"
+    private val TSYNC_NEW_LISTENER_OR_RE =
+        Regex("""$FLAG_TSYNC\s*(?:\||\bor\b)\s*$FLAG_NEW_LISTENER|$FLAG_NEW_LISTENER\s*(?:\||\bor\b)\s*$FLAG_TSYNC""")
+    private val WIDENED_FFI_LAYOUT_RE = Regex("""ValueLayout\.JAVA_LONG\.withName\("(k|code)"\)""")
+    private val RUNTIME_EXEC_RE = Regex("""Runtime\.getRuntime\(\)\.exec\(""")
+    private val JVM_GITHUB_TOKEN_ENV_RE = Regex("""System\.getenv\("GITHUB_TOKEN"\)""")
+    private val NATIVE_GITHUB_TOKEN_ENV_RE = Regex("""getenv\("GITHUB_TOKEN"\)""")
+    private val UNSAFE_NATIVE_STR_RE = Regex("""\b(strcpy|strcat|sprintf|vsprintf|gets)\s*\(""")
+    private val NATIVE_ARENA_SCOPE_RE = Regex("""NativeArena\.of(Confined|Shared)\(\)\.(apply|also)\b""")
 
     fun checkFixtureAuthors(
         repoRoot: Path,
@@ -112,6 +124,67 @@ internal object SecurityCheck {
         return errors
     }
 
+    fun checkZone0SourcePatterns(repoRoot: Path): List<String> {
+        val outcome = GitProcess.runGit(repoRoot, "-c", "core.quotePath=false", "ls-files", "-z")
+        if (outcome.exitCode != 0) {
+            val stderrText = decodeStrictUtf8(outcome.stderr).getOrElse { "<non-UTF-8 stderr>" }.trim()
+            return listOf("git ls-files failed while checking Zone 0 patterns (exit ${outcome.exitCode}): $stderrText")
+        }
+        val trackedPaths = splitNullDelimitedStrictUtf8(outcome.stdout).getOrElse {
+            return listOf("non-UTF-8 tracked path in git index while checking Zone 0 patterns")
+        }
+        val violations = mutableListOf<String>()
+        for (rel in trackedPaths) {
+            val isJvm = ZONE0_JVM_DIR_RE.matches(rel)
+            val isNative = ZONE0_NATIVE_DIR_RE.matches(rel)
+            if (!isJvm && !isNative) continue
+            val file = repoRoot.resolve(rel)
+            if (!Files.isRegularFile(file)) continue
+            val content =
+                try {
+                    Files.readString(file, Charsets.UTF_8)
+                } catch (failure: IOException) {
+                    violations.add("Unable to read $rel for Zone 0 pattern check: ${failure.message ?: "I/O error"}")
+                    continue
+                }
+            val lines = content.lineSequence().toList()
+            for ((idx, line) in lines.withIndex()) {
+                val lineNo = idx + 1
+                val trimmed = line.trimStart()
+                val isCommentOnly = trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")
+                if (isJvm) {
+                    if (TSYNC_NEW_LISTENER_OR_RE.containsMatchIn(line)) {
+                        violations.add("$rel:$lineNo: forbidden combination $FLAG_TSYNC / $FLAG_NEW_LISTENER")
+                    }
+                    if (rel.startsWith("platform/src/main/kotlin/io/mazewall/ffi/") && WIDENED_FFI_LAYOUT_RE.containsMatchIn(line)) {
+                        violations.add("$rel:$lineNo: widened sock_filter field layout (JAVA_LONG for k/code)")
+                    }
+                    if (RUNTIME_EXEC_RE.containsMatchIn(line)) {
+                        violations.add("$rel:$lineNo: forbidden Runtime.getRuntime().exec( in production code")
+                    }
+                    if (JVM_GITHUB_TOKEN_ENV_RE.containsMatchIn(line)) {
+                        violations.add("$rel:$lineNo: forbidden System.getenv(\"GITHUB_TOKEN\") access")
+                    }
+                    if (rel.endsWith(".kt") && NATIVE_ARENA_SCOPE_RE.containsMatchIn(line)) {
+                        violations.add("$rel:$lineNo: forbidden NativeArena.ofConfined/Shared().apply/also scope leak pattern")
+                    }
+                }
+                if (isNative) {
+                    if (TSYNC_NEW_LISTENER_OR_RE.containsMatchIn(line)) {
+                        violations.add("$rel:$lineNo: forbidden combination $FLAG_TSYNC / $FLAG_NEW_LISTENER")
+                    }
+                    if (NATIVE_GITHUB_TOKEN_ENV_RE.containsMatchIn(line)) {
+                        violations.add("$rel:$lineNo: forbidden getenv(\"GITHUB_TOKEN\") access")
+                    }
+                    if (!isCommentOnly && UNSAFE_NATIVE_STR_RE.containsMatchIn(line)) {
+                        violations.add("$rel:$lineNo: forbidden unsafe C string function (strcpy/strcat/sprintf/vsprintf/gets)")
+                    }
+                }
+            }
+        }
+        return violations
+    }
+
     fun runAll(
         repoRoot: Path,
         env: Map<String, String>,
@@ -157,6 +230,12 @@ internal object SecurityCheck {
         if (yamlViolations.isEmpty() && policyViolations.isEmpty() && hookViolations.isEmpty()) {
             out.println("Validated YAML syntax and pinned action references for $count workflows and actions (policy + hook parity OK)")
         }
+        out.println("::endgroup::")
+
+        out.println("::group::Check Zone 0 Source Security Patterns")
+        val zone0Violations = checkZone0SourcePatterns(repoRoot)
+        allViolations.addAll(zone0Violations)
+        out.println(if (zone0Violations.isEmpty()) "Zone 0 source pattern check passed." else "Zone 0 source pattern check FAILED.")
         out.println("::endgroup::")
 
         if (allViolations.isNotEmpty()) {

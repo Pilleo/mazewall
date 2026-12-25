@@ -67,7 +67,7 @@ jobs:
                   :sbob:spring-boot:publishMavenJavaPublicationToStagingRepository
                   :enforcer:publishMavenJavaPublicationToStagingRepository
                   :profiler:publishMavenJavaPublicationToStagingRepository
-                  --build-cache --configuration-cache --no-daemon --console=plain
+                  --no-build-cache --no-configuration-cache --no-daemon --console=plain
             - name: Verify Staged Preview Quickstarts
               env:
                   PREVIEW_VERSION: ${{ steps.release.outputs.version }}

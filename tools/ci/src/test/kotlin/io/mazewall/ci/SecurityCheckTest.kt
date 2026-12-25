@@ -143,6 +143,44 @@ class SecurityCheckTest {
         assertTrue("::group::Reject Fixture Commit Authors" in fullOut.toString())
         assertTrue("::group::Reject Banned Artifact Paths" in fullOut.toString())
         assertTrue("::group::Validate Workflows, Composite Actions, Policy & Hook Parity" in fullOut.toString())
+        assertTrue("::group::Check Zone 0 Source Security Patterns" in fullOut.toString())
         assertTrue("ERROR:" in fullErr.toString())
+    }
+
+    @Test
+    fun `zone 0 source pattern check catches violations and ignores C comments`(
+        @TempDir tempDir: Path,
+    ) {
+        val cleanRepo = TestGitRepo.create(
+            tempDir.resolve("clean"),
+            mapOf(
+                "enforcer/src/main/kotlin/Safe.kt" to "fun ok() = Unit\n",
+                "profiler/native/src/safe.c" to "// strcpy(a, b) is forbidden\n/* sprintf(a, b) */\n * strcat(a, b)\nint main() { return 0; }\n",
+            ),
+        )
+        assertEquals(emptyList<String>(), SecurityCheck.checkZone0SourcePatterns(cleanRepo.root))
+
+        val tsync = "SECCOMP_FILTER_FLAG_TSYNC"
+        val newListener = "SECCOMP_FILTER_FLAG_NEW_LISTENER"
+        val badRepo = TestGitRepo.create(
+            tempDir.resolve("bad"),
+            mapOf(
+                "enforcer/src/main/kotlin/BadFlags.kt" to "val f = $tsync or $newListener\n",
+                "platform/src/main/kotlin/io/mazewall/ffi/BadLayout.kt" to "val l = ValueLayout.JAVA_LONG.withName(\"k\")\n",
+                "enforcer/src/main/kotlin/BadExec.kt" to "fun f() { Runtime.getRuntime().exec(\"id\") }\n",
+                "enforcer/src/main/kotlin/BadEnv.kt" to "val t = System.getenv(\"GITHUB_TOKEN\")\n",
+                "enforcer/src/main/kotlin/BadArena.kt" to "val a = NativeArena.ofConfined().apply { }\n",
+                "profiler/native/src/bad.c" to "int main() { int f = $tsync | $newListener; strcpy(a, b); getenv(\"GITHUB_TOKEN\"); return 0; }\n",
+            ),
+        )
+        val violations = SecurityCheck.checkZone0SourcePatterns(badRepo.root)
+        assertEquals(8, violations.size, "Expected 8 violations, got: $violations")
+        assertTrue(violations.any { "TSYNC" in it && "NEW_LISTENER" in it })
+        assertTrue(violations.any { "sock_filter" in it })
+        assertTrue(violations.any { "Runtime.getRuntime().exec(" in it })
+        assertTrue(violations.any { "System.getenv(\"GITHUB_TOKEN\")" in it })
+        assertTrue(violations.any { "NativeArena.ofConfined/Shared()" in it })
+        assertTrue(violations.any { "unsafe C string function" in it })
+        assertTrue(violations.any { "getenv(\"GITHUB_TOKEN\")" in it })
     }
 }

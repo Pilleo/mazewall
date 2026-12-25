@@ -74,6 +74,31 @@ class PerfReporterTest {
                             steps = listOf(JobStepSummary("Run Privileged Kernel Gate", "failure")),
                         ),
                         WorkflowJobSummary(31L, "Publish Verified Packages", "skipped", null, null, emptyList()),
+                        WorkflowJobSummary(32L, "Mutation Validation (\${{ matrix.shard }})", "success", now.minusSeconds(1200), now.minusSeconds(1000), emptyList()),
+                        WorkflowJobSummary(
+                            id = 33L,
+                            name = "Mutation Validation (core)",
+                            conclusion = "success",
+                            startedAt = now.minusSeconds(1200),
+                            completedAt = now.minusSeconds(500),
+                            steps = listOf(JobStepSummary("Run PIT Mutation Coverage", "success")),
+                        ),
+                        WorkflowJobSummary(
+                            id = 34L,
+                            name = "Mutation Validation (sbob)",
+                            conclusion = "success",
+                            startedAt = now.minusSeconds(1200),
+                            completedAt = now.minusSeconds(900),
+                            steps = listOf(JobStepSummary("Run PIT Mutation Coverage", "success")),
+                        ),
+                        WorkflowJobSummary(
+                            id = 35L,
+                            name = "Confined Helper Kernel",
+                            conclusion = "success",
+                            startedAt = now.minusSeconds(1200),
+                            completedAt = now.minusSeconds(850),
+                            steps = listOf(JobStepSummary("Run Fresh Confined Helper Kernel Tests", "success")),
+                        ),
                     ),
             )
         val caches =
@@ -104,7 +129,15 @@ class PerfReporterTest {
                 caches = caches,
                 defaultBranch = "master",
                 preCommitStats = preCommit,
-                localDiskStats = LocalDiskStats(1_000_000_000L, 500_000_000L, 200_000_000L),
+                localDiskStats =
+                    LocalDiskStats(
+                        gradleCachesTotalBytes = 1_800_000_000L,
+                        gradleBuildCacheBytes = 1_000_000_000L,
+                        gradleModulesBytes = 500_000_000L,
+                        gradleTestKitBytes = 200_000_000L,
+                        containerGradleBytes = 200_000_000L,
+                        containerTestKitBytes = 50_000_000L,
+                    ),
                 now = now,
             )
 
@@ -113,11 +146,18 @@ class PerfReporterTest {
         assertEquals(1, prBaseline.activeCount)
         assertEquals(1, prBaseline.fastSkippedCount)
         assertEquals(360L, prBaseline.activeP50Seconds) // 10s fast-skip excluded from active durations
+        assertTrue(report.laneStats.none { "\${{" in it.jobName })
+        assertTrue(report.checks.any { it.name == "Active p90: Mutation Validation (core)" && it.status == MetricStatus.WARN })
+        assertTrue(report.checks.any { it.name == "Active p90: Mutation Validation (sbob)" && it.status == MetricStatus.PASS })
+        assertTrue(report.checks.any { it.name == "Active p90: Confined Helper Kernel" && it.status == MetricStatus.PASS })
 
         val md = PerfReporter.renderMarkdown(report)
         assertTrue("Actions Cache Total" in md)
         assertTrue("CI Active vs Fast-Skipped Lanes" in md)
         assertTrue("GitHub Actions Cache Breakdown" in md)
+        assertTrue("max=2m30s" in md)
+        assertTrue("test-kit=" in md)
+        assertTrue("container-test-kit=" in md)
     }
 
     @Test
@@ -211,8 +251,20 @@ class PerfReporterTest {
         // 3. LOCAL mode reads local pre-commit TSV and local disk cache directories
         val gradleHome = tempDir.resolve("gradle-home")
         val bcFile = gradleHome.resolve("caches/build-cache-1/sample.bin")
+        val modFile = gradleHome.resolve("caches/modules-2/dep.jar")
+        val tkFile = gradleHome.resolve("caches/mazewall-test-kit/tk.bin")
+        val otherFile = gradleHome.resolve("caches/journal-1/lock.bin")
         Files.createDirectories(bcFile.parent)
+        Files.createDirectories(modFile.parent)
+        Files.createDirectories(tkFile.parent)
+        Files.createDirectories(otherFile.parent)
         Files.write(bcFile, ByteArray(4096))
+        Files.write(modFile, ByteArray(2048))
+        Files.write(tkFile, ByteArray(1024))
+        Files.write(otherFile, ByteArray(512))
+        val containerTkFile = tempDir.resolve(".cache/mazewall/test-kit/c.bin")
+        Files.createDirectories(containerTkFile.parent)
+        Files.write(containerTkFile, ByteArray(256))
         val histFile = tempDir.resolve("precommit-history.tsv")
         Files.writeString(
             histFile,

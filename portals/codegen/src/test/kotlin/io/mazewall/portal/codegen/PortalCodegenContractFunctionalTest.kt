@@ -39,7 +39,10 @@ class PortalCodegenContractFunctionalTest : PortalCodegenFunctionalTestBase() {
     fun `independent fixture copies reuse compilation while changed guest bytes rebuild the bundle`() {
         val home = System.getProperty("mazewall.test.gradleUserHome")
         assertTrue(home != null, "Portal TestKit must use the cache-owned Gradle home")
-        assertEquals(Path.of(home).resolve("caches/mazewall-test-kit"), Path.of(System.getProperty("org.gradle.testkit.dir")))
+        val testKitDir = Path.of(System.getProperty("org.gradle.testkit.dir"))
+        assertTrue(testKitDir.endsWith("mazewall/test-kit"), "TestKit dir must live under mazewall/test-kit: $testKitDir")
+        assertTrue(!testKitDir.startsWith(Path.of(home).resolve("caches")), "TestKit dir must not be nested inside GRADLE_USER_HOME/caches: $testKitDir")
+        assertTrue(testKitDir.resolve("init.d/mazewall-ci-cache-retention.init.gradle.kts").exists(), "TestKit retention init script must exist in $testKitDir")
         val fixtureRoot = projectDir
         val cache = fixtureRoot.resolve("cache")
         var previousBundle: String? = null
