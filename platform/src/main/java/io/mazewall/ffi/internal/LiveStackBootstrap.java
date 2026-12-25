@@ -107,7 +107,7 @@ final class LiveStackBootstrap {
 
     // Routing only: the captured native snapshot, never this value, authorizes managed preparation.
     private static boolean managedIdentity(LiveDeploymentIdentity identity) {
-        if (identity == null || identity.artifacts().size() > 128) return true;
+        if (identity == null || identity.artifacts().size() > 640) return true;
         return identity.artifacts().stream().anyMatch(a ->
                 a.role().equals("enforcer") || a.role().equals("kotlin_stdlib") || a.role().equals("jetbrains_annotations"));
     }

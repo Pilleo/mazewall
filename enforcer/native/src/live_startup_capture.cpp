@@ -94,7 +94,7 @@ ReadResult process_cmdline() {
         const auto n = ::read(fd, block.data(), block.size());
         if (n < 0) { const int failure = errno; if (failure == EINTR) continue; result.error = failure; break; }
         if (!n) break;
-        if (static_cast<std::size_t>(n) > 262144 - result.bytes.size()) { result.error = E2BIG; break; }
+        if (static_cast<std::size_t>(n) > 1048576 - result.bytes.size()) { result.error = E2BIG; break; }
         result.bytes.append(block.data(), static_cast<std::size_t>(n));
     }
     result.error = close_once(fd, result.error);
@@ -157,8 +157,8 @@ bool is_absent_conditional(const Manifest& manifest, const std::string& role_nam
 bool supported_launch_v2(const Manifest& manifest) {
     std::size_t java_idx = 0, agent_idx = 0;
     if (!find_role(manifest, "java", java_idx) || !find_role(manifest, "agent", agent_idx)) return false;
-    if (manifest.artifacts.size() < 9 || manifest.artifacts.size() > 128
-            || manifest.classpath_indices.size() < 2 || manifest.classpath_indices.size() > 64
+    if (manifest.artifacts.size() < 9 || manifest.artifacts.size() > 640
+            || manifest.classpath_indices.size() < 2 || manifest.classpath_indices.size() > 512
             || manifest.jvm_args.size() < 6 || manifest.jvm_args.size() > 64
             || manifest.process_args.size() < manifest.jvm_args.size() + 4
             || manifest.process_args.size() > 128
@@ -236,7 +236,7 @@ CaptureResult capture_startup(StartupSnapshot& result) {
     if (binding_bytes.error) return {CaptureDisposition::Invalid, binding_bytes.error};
     StartupSnapshot candidate;
     if (!parse_binding(binding_bytes.bytes, candidate.binding)) return {CaptureDisposition::Invalid, EINVAL};
-    const auto manifest_bytes = read_fixed("distribution.v1", 262144);
+    const auto manifest_bytes = read_fixed("distribution.v1", 1048576);
     if (manifest_bytes.error) return {CaptureDisposition::Invalid, manifest_bytes.error};
     if (digest(manifest_bytes.bytes) != candidate.binding.manifest_sha256
             || !parse_manifest(manifest_bytes.bytes, candidate.manifest)) return {CaptureDisposition::Invalid, EINVAL};
@@ -247,7 +247,7 @@ CaptureResult capture_startup(StartupSnapshot& result) {
     std::size_t offset = 0;
     while (offset < process.bytes.size()) {
         const auto end = process.bytes.find('\0', offset);
-        if (end == std::string::npos || end == offset || end - offset > 4096 || args.size() >= 128)
+        if (end == std::string::npos || end == offset || end - offset > 65536 || args.size() >= 128)
             return {CaptureDisposition::Invalid, EINVAL};
         args.push_back(process.bytes.substr(offset, end - offset));
         offset = end + 1;
@@ -331,7 +331,7 @@ bool artifact_size_allowed(std::int64_t size) noexcept {
     return size >= 0 && static_cast<std::uint64_t>(size) <= (std::uint64_t{1} << 30);
 }
 bool verify_artifacts_v2(const Manifest& manifest, std::vector<FileIdentity>& measured) {
-    if (manifest.artifacts.size() < 9 || manifest.artifacts.size() > 128) return false;
+    if (manifest.artifacts.size() < 9 || manifest.artifacts.size() > 640) return false;
     std::vector<std::pair<dev_t, ino_t>> identities;
     std::vector<FileIdentity> candidate;
     identities.reserve(manifest.artifacts.size());
