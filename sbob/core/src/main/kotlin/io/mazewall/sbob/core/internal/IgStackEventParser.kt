@@ -23,12 +23,18 @@ internal object IgStackEventParser {
 
     fun looksLikeIgEvent(obj: JsonObject): Boolean =
         obj.str("schema") == MW_IG_EVENT_SCHEMA ||
-            obj.containsKey("syscall") ||
             obj.containsKey("ustack") ||
+            obj.containsKey("user_stack") ||
+            (obj.containsKey("syscall") && hasIgContextField(obj))
+
+    private fun hasIgContextField(obj: JsonObject): Boolean =
+        obj.containsKey("frames") ||
             obj.containsKey("k8s") ||
             obj.containsKey("runtime") ||
             obj.containsKey("k8s.containerName") ||
-            obj.containsKey("runtime.containerName")
+            obj.containsKey("runtime.containerName") ||
+            obj.containsKey("path") ||
+            extraPathKeys.any(obj::containsKey)
 
     fun parse(
         rawJson: String,
@@ -119,7 +125,7 @@ internal object IgStackEventParser {
             }
             return matched
         }
-        val distinctContainers = events.mapNotNull(::extractContainerName).distinct()
+        val distinctContainers = events.map { extractContainerName(it) ?: "<unattributed>" }.distinct()
         if (distinctContainers.size > 1) {
             throw SbobFailureException(
                 ExitCode.ERR_INVALID_CONFIGURATION,

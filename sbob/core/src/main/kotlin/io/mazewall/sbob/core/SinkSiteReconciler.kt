@@ -615,8 +615,14 @@ public object SinkSiteReconciler {
                 resources = obs.resources,
             )
         } else {
+            val prefix =
+                if (obs.stackTrace.isEmpty()) {
+                    "Unattributed/native-only stack"
+                } else {
+                    "JDK-only stack"
+                }
             ReconciledObservation.OutOfModelEscape(
-                reason = "JDK-only stack with no static primary SinkSite covering effects=${obs.effects}",
+                reason = "$prefix with no static primary SinkSite covering effects=${obs.effects}",
                 syscall = obs.syscall,
                 effects = obs.effects,
                 resources = obs.resources,
@@ -694,7 +700,8 @@ public object SinkSiteReconciler {
     ): AttributionRoot? {
         for (idx in startIndex until stack.size) {
             val roots = rootsByMethodKey[frameKey(stack[idx])] ?: continue
-            return roots.firstOrNull { root -> root.reachableSinkSiteIds.any { it in matchedSiteIds } } ?: roots.first()
+            val matched = roots.firstOrNull { root -> root.reachableSinkSiteIds.any { it in matchedSiteIds } }
+            if (matched != null) return matched
         }
         return null
     }
