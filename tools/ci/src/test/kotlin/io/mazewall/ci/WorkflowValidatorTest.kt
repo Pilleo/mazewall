@@ -218,6 +218,7 @@ class WorkflowValidatorTest {
                 "native",
                 "go",
                 "jvm_enricher",
+                "ig_enricher",
                 "run",
                 "tasks",
                 "verify_baseline",

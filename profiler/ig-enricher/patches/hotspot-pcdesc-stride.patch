@@ -1,0 +1,170 @@
+diff --git a/interpreter/hotspot/method.go b/interpreter/hotspot/method.go
+index 1ae4e6a..12c6ac3 100644
+--- a/interpreter/hotspot/method.go
++++ b/interpreter/hotspot/method.go
+@@ -5,6 +5,7 @@ package hotspot // import "go.opentelemetry.io/ebpf-profiler/interpreter/hotspot
+ 
+ import (
+ 	"bytes"
++	"errors"
+ 	"fmt"
+ 
+ 	"go.opentelemetry.io/ebpf-profiler/libpf"
+@@ -93,7 +94,12 @@ func (ji *hotspotJITInfo) symbolize(ripDelta int32, ii *hotspotInstance,
+ 	bestPCDelta := int32(-2)
+ 	scopeOff := uint32(0)
+ 	vms := &ii.d.Get().vmStructs
+-	for i := uint(0); i < uint(len(ji.scopesPcs)); i += vms.PcDesc.Sizeof {
++	stride := vms.PcDesc.Sizeof
++	if stride == 0 || vms.PcDesc.PcOffset > stride || stride-vms.PcDesc.PcOffset < 4 ||
++		vms.PcDesc.ScopeDecodeOffset > stride || stride-vms.PcDesc.ScopeDecodeOffset < 4 {
++		return errors.New("invalid HotSpot PC descriptor layout")
++	}
++	for i := uint(0); i+stride <= uint(len(ji.scopesPcs)); i += stride {
+ 		pcDelta := int32(npsr.Uint32(ji.scopesPcs, i+vms.PcDesc.PcOffset))
+ 		if pcDelta >= bestPCDelta && pcDelta <= ripDelta {
+ 			bestPCDelta = pcDelta
+diff --git a/interpreter/hotspot/method_test.go b/interpreter/hotspot/method_test.go
+new file mode 100644
+index 0000000..1ab0890
+--- /dev/null
++++ b/interpreter/hotspot/method_test.go
+@@ -0,0 +1,138 @@
++// Copyright The OpenTelemetry Authors
++// SPDX-License-Identifier: Apache-2.0
++
++package hotspot
++
++import (
++	"bytes"
++	"encoding/binary"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++
++	"go.opentelemetry.io/ebpf-profiler/libpf"
++	"go.opentelemetry.io/ebpf-profiler/remotememory"
++)
++
++func newTestHotSpotInstance(t *testing.T, stride, pcOff, scopeOff uint, mem []byte) *hotspotInstance {
++	t.Helper()
++	d := &hotspotData{}
++	_, err := d.GetOrInit(func() (hotspotVMData, error) {
++		v := hotspotVMData{unsigned5X: 1}
++		v.vmStructs.PcDesc.Sizeof = stride
++		v.vmStructs.PcDesc.PcOffset = pcOff
++		v.vmStructs.PcDesc.ScopeDecodeOffset = scopeOff
++		v.vmStructs.ConstMethod.Sizeof = 16
++		v.vmStructs.ConstMethod.Constants = 0
++		v.vmStructs.ConstMethod.NameIndex = 8
++		v.vmStructs.ConstMethod.SignatureIndex = 10
++		v.vmStructs.ConstMethod.CodeSize = 12
++		v.vmStructs.ConstMethod.Flags = 14
++		v.vmStructs.ConstantPool.Sizeof = 24
++		v.vmStructs.ConstantPool.PoolHolder = 0
++		v.vmStructs.ConstantPool.SourceFileNameIndex = 8
++		v.vmStructs.InstanceKlass.Sizeof = 16
++		v.vmStructs.Klass.Name = 0
++		v.vmStructs.Symbol.Length = 0
++		v.vmStructs.Symbol.Body = 2
++		return v, nil
++	})
++	require.NoError(t, err)
++
++	inst, err := d.Attach(nil, 0, 0, remotememory.RemoteMemory{ReaderAt: bytes.NewReader(mem)})
++	require.NoError(t, err)
++	return inst.(*hotspotInstance)
++}
++
++func TestHotSpotJITInfoSymbolizePcDescBoundsAndSentinel(t *testing.T) {
++	t.Run("zero_stride_returns_error_without_looping", func(t *testing.T) {
++		ii := newTestHotSpotInstance(t, 0, 0, 4, make([]byte, 64))
++		ji := &hotspotJITInfo{
++			method:    &hotspotMethod{methodName: libpf.Intern("fallback")},
++			scopesPcs: make([]byte, 8),
++		}
++		var frames libpf.Frames
++		err := ji.symbolize(10, ii, &frames)
++		require.Error(t, err)
++		assert.Empty(t, frames)
++	})
++
++	t.Run("offset_out_of_stride_returns_error", func(t *testing.T) {
++		for _, tc := range []struct {
++			name     string
++			pcOff    uint
++			scopeOff uint
++		}{
++			{name: "pc_offset_overflow", pcOff: 6, scopeOff: 0},
++			{name: "scope_offset_overflow", pcOff: 0, scopeOff: 6},
++			{name: "pc_offset_past_stride", pcOff: 12, scopeOff: 0},
++		} {
++			t.Run(tc.name, func(t *testing.T) {
++				ii := newTestHotSpotInstance(t, 8, tc.pcOff, tc.scopeOff, make([]byte, 64))
++				ji := &hotspotJITInfo{
++					method:    &hotspotMethod{methodName: libpf.Intern("fallback")},
++					scopesPcs: make([]byte, 8),
++				}
++				var frames libpf.Frames
++				err := ji.symbolize(10, ii, &frames)
++				require.Error(t, err)
++				assert.Empty(t, frames)
++			})
++		}
++	})
++
++	t.Run("minus_one_sentinel_pc_delta_matches", func(t *testing.T) {
++		const methodAddr = uint64(0x100)
++		const constMethodAddr = uint64(0x200)
++		mem := make([]byte, 0x800)
++		binary.LittleEndian.PutUint64(mem[methodAddr:], constMethodAddr)
++		binary.LittleEndian.PutUint64(mem[constMethodAddr:], 0x300) // constants
++		binary.LittleEndian.PutUint16(mem[constMethodAddr+8:], 1)   // name idx
++		binary.LittleEndian.PutUint16(mem[constMethodAddr+10:], 2)  // sig idx
++		binary.LittleEndian.PutUint16(mem[constMethodAddr+12:], 16) // code size
++		binary.LittleEndian.PutUint16(mem[constMethodAddr+14:], 0)  // flags
++		binary.LittleEndian.PutUint64(mem[0x300:], 0x400)           // pool holder
++		binary.LittleEndian.PutUint16(mem[0x308:], 3)               // source file idx
++		binary.LittleEndian.PutUint64(mem[0x320:], 0x580)           // name symbol
++		binary.LittleEndian.PutUint64(mem[0x328:], 0x600)           // sig symbol
++		binary.LittleEndian.PutUint64(mem[0x330:], 0x680)           // source symbol
++		binary.LittleEndian.PutUint64(mem[0x400:], 0x500)           // klass name symbol
++		for addr, s := range map[int]string{
++			0x500: "SentinelClass",
++			0x580: "entry",
++			0x600: "()V",
++			0x680: "SentinelClass.java",
++		} {
++			binary.LittleEndian.PutUint16(mem[addr:], uint16(len(s)))
++			copy(mem[addr+2:], s)
++		}
++
++		// Two PcDesc entries: [-1 -> scopeOff 1] and [20 -> scopeOff 0]
++		// Trailing incomplete bytes (3 bytes) must be ignored safely.
++		scopesPcs := make([]byte, 19)
++		binary.LittleEndian.PutUint32(scopesPcs[0:4], ^uint32(0)) // -1 sentinel
++		binary.LittleEndian.PutUint32(scopesPcs[4:8], 1)          // scopeOff = 1
++		binary.LittleEndian.PutUint32(scopesPcs[8:12], 20)
++		binary.LittleEndian.PutUint32(scopesPcs[12:16], 0)
++
++		// scopesData: offset 0 unused, offset 1 = unsigned5([nextScope=0, methodIdx=1, bci=1])
++		// With unsigned5X=1, value v is encoded as v+1.
++		scopesData := []byte{0x00, 0x01, 0x02, 0x02}
++		metadata := make([]byte, 8)
++		binary.LittleEndian.PutUint64(metadata, methodAddr)
++
++		ii := newTestHotSpotInstance(t, 8, 0, 4, mem)
++		ji := &hotspotJITInfo{
++			method:     &hotspotMethod{methodName: libpf.Intern("fallback")},
++			scopesPcs:  scopesPcs,
++			scopesData: scopesData,
++			metadata:   metadata,
++		}
++		var frames libpf.Frames
++		err := ji.symbolize(5, ii, &frames)
++		require.NoError(t, err)
++		require.Len(t, frames, 1)
++		assert.Equal(t, "void SentinelClass.entry()", frames[0].Value().FunctionName.String())
++	})
++}

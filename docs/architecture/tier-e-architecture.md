@@ -27,7 +27,7 @@ For historical design rationale and deferred decisions, see [profiler-tier-e.md]
 | Project Loom (`ADR-003`) | Prohibited (`Thread.isVirtual()` fails closed) | Prohibited (`Thread.isVirtual()` fails closed) |
 | Status (`2026-12-25`) | Frozen; A-0/A-1/A-2 passing; Mode A hygiene synced | B7 qualified + automated confined E2E (`LiveStackModeBConfinedIntegrationTest`) |
 
-This combined document carries `status: experimental` because it spans two modes with distinct lifecycles: **Mode A** is `frozen` (`policy_eligibility = false`), while **Mode B** is `B7 real-kernel qualified` and **intentionally `internal`/package-private through `0.1.0-alpha.1`** (`0` public API changes in `platform.api` / `enforcer.api`). Note that `MazewallContext.withContext(ContextId)` in `:platform` (`io.mazewall.platform.lifecycle`) currently remains a pure-JVM `ThreadLocal<ContextId>` scope; no `mazewall:context_switch` USDT probe exists in the repository.
+This combined document carries `status: experimental` because it spans two modes with distinct lifecycles: **Mode A** is `frozen` (`policy_eligibility = false`), while **Mode B** is `B7 real-kernel qualified` and **intentionally `internal`/package-private through `0.1.0-alpha.1`** (`0` public API changes in `platform.api` / `enforcer.api`). Note that `MazewallContext.withContext(ContextId)` in `:platform` (`io.mazewall.platform.lifecycle`) currently remains a pure-JVM JDK 25 `ScopedValue<ContextId>` scope; no `mazewall:context_switch` USDT probe exists in the repository. See [ADR-008](../decisions/ADR-008-observational-seeding-of-live-corridor-plans.md) for the accepted boundary allowing observational profiles to seed operator-reviewed Live Corridor plans.
 
 ## 2. System Topology & Module Ownership
 
