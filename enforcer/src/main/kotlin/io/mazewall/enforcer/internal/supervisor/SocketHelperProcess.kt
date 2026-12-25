@@ -245,19 +245,41 @@ internal class SocketHelperProcess internal constructor(
 
     companion object {
         fun startConfined(
-            classpath: String = System.getProperty("java.class.path"),
+            classpath: String? = null,
             observations: HelperSecurityObservation = HelperSecurityObservation(),
             retainOnIncompleteReap: (SocketHelper) -> Unit = {},
             launch: ((InheritedChildLaunchSpec) -> HelperChildProcess)? = null,
         ): SocketHelperProcess {
             check(!Thread.currentThread().isVirtual) { "Confined helper must start on a platform thread" }
+            val helperModule =
+                SocketHelperMain::class.java.module
+                    .takeIf { it.isNamed }
+                    ?.name
+            if (classpath == null && helperModule != null) {
+                val mp = System.getProperty("jdk.module.path").orEmpty()
+                require(
+                    mp.isNotEmpty() &&
+                        mp.split(File.pathSeparator).all {
+                            it.isNotEmpty() && Files.isRegularFile(Path.of(it))
+                        },
+                ) { "Confined runtime needs exact module path files" }
+                return start(
+                    confinedClasspath = null,
+                    confinedModulePath = mp,
+                    confinedMainModule = helperModule,
+                    observations = observations,
+                    retainOnIncompleteReap = retainOnIncompleteReap,
+                    launch = launch,
+                )
+            }
+            val resolvedClasspath = classpath ?: System.getProperty("java.class.path")
             require(
-                classpath.split(File.pathSeparator).all {
+                resolvedClasspath.split(File.pathSeparator).all {
                     it.isNotEmpty() && Files.isRegularFile(Path.of(it))
                 },
             ) { "Confined runtime needs exact classpath files" }
             return start(
-                confinedClasspath = classpath,
+                confinedClasspath = resolvedClasspath,
                 observations = observations,
                 retainOnIncompleteReap = retainOnIncompleteReap,
                 launch = launch,
@@ -274,10 +296,13 @@ internal class SocketHelperProcess internal constructor(
         @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Rolls back startup owners and reports incomplete reap via typed callback.
         private fun start(
             confinedClasspath: String?,
+            confinedModulePath: String? = null,
+            confinedMainModule: String? = null,
             observations: HelperSecurityObservation = HelperSecurityObservation(),
             retainOnIncompleteReap: (SocketHelper) -> Unit = {},
             launch: ((InheritedChildLaunchSpec) -> HelperChildProcess)? = null,
         ): SocketHelperProcess {
+            val isConfined = confinedClasspath != null || confinedMainModule != null
             val native = LinuxNative.snapshot()
             val parentPid = ProcessHandle.current().pid()
             var child: HelperChildProcess? = null
@@ -285,14 +310,16 @@ internal class SocketHelperProcess internal constructor(
             try {
                 val mainArgs =
                     listOf(SocketHelperMain.FD3_ARG, parentPid.toString()) +
-                        if (confinedClasspath == null) emptyList() else listOf(SocketHelperMain.CONFINED_ARG)
+                        if (!isConfined) emptyList() else listOf(SocketHelperMain.CONFINED_ARG)
                 val command =
                     JvmChildProcess.commandLine(
                         JvmChildSpec(
                             SocketHelperMain::class.java.name,
                             mainArgs,
                             javaAgents = JavaAgentSelection.None,
-                            classpath = confinedClasspath,
+                            classpath = if (confinedMainModule != null) "" else confinedClasspath,
+                            modulePath = confinedModulePath,
+                            mainModule = confinedMainModule,
                             extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS,
                         ),
                     )
@@ -300,12 +327,12 @@ internal class SocketHelperProcess internal constructor(
                     InheritedChildLaunchSpec(
                         executablePath = command[0],
                         argv = command,
-                        stdin = if (confinedClasspath == null) ChildStdio.Pipe else ChildStdio.DevNull,
-                        stdout = if (confinedClasspath == null) ChildStdio.Pipe else ChildStdio.DevNull,
+                        stdin = if (!isConfined) ChildStdio.Pipe else ChildStdio.DevNull,
+                        stdout = if (!isConfined) ChildStdio.Pipe else ChildStdio.DevNull,
                         stderr = ChildStdio.DevNull,
                     )
                 val parent =
-                    if (confinedClasspath == null) {
+                    if (!isConfined) {
                         null
                     } else {
                         val pid = Pid(parentPid.toInt())

@@ -31,7 +31,9 @@ class ProductionDeploymentVerifierTest {
             "-XX:-EnableDynamicAgentLoading",
             "-Xshare:off",
             "-XX:-EnableJVMCI",
-            "--enable-native-access=ALL-UNNAMED",
+            "--enable-native-access=io.mazewall.platform",
+            "--illegal-native-access=deny",
+            "--sun-misc-unsafe-memory-access=deny",
         )
 
     @Test
@@ -90,7 +92,17 @@ class ProductionDeploymentVerifierTest {
                 "-XX:SharedArchiveFile=/tmp/a.jsa",
                 "-Djava.system.class.loader=com.example.Loader",
                 "--patch-module=java.base=/tmp",
-                "--module-path=/tmp",
+                "--module-path",
+                "--add-modules",
+                "--upgrade-module-path=/tmp",
+                "--add-exports=java.base/sun.nio.fs=ALL-UNNAMED",
+                "--add-reads=java.base=ALL-UNNAMED",
+                "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED",
+                "--enable-native-access=ALL-UNNAMED",
+                "--illegal-native-access=warn",
+                "--illegal-native-access=permit",
+                "--sun-misc-unsafe-memory-access=allow",
+                "--sun-misc-unsafe-memory-access=warn",
                 "-p=/tmp",
                 "-Xbootclasspath/a:/tmp",
             )
@@ -396,6 +408,51 @@ class ProductionDeploymentVerifierTest {
         }
         assertFailsWith<UnsupportedOperationException> {
             LiveDeploymentHandles.fromProtectedStartup(requiredV2Flags + "-agentpath:$agent=live-stack=only", agent)
+        }
+    }
+
+    @Test
+    fun `validateModularFlags and measureJarEntries enforce strict JPMS boundaries`(
+        @TempDir dir: Path,
+    ) {
+        val mp1 = writeJar(dir.resolve("platform.jar"), entries = mapOf("io/mazewall/platform/A.class" to byteArrayOf(1)))
+        val mp2 = writeJar(dir.resolve("enforcer.jar"), entries = mapOf("io/mazewall/enforcer/B.class" to byteArrayOf(2)))
+        val appJar = writeJar(dir.resolve("app.jar"), entries = mapOf("com/example/App.class" to byteArrayOf(3)))
+        val badAppJar = writeJar(dir.resolve("bad-app.jar"), entries = mapOf("io/mazewall/Spoof.class" to byteArrayOf(4)))
+
+        val mpList = listOf(mp1.toString(), mp2.toString())
+        val mpFlag = "--module-path=" + mpList.joinToString(":")
+        ProductionDeploymentVerifier.validateModularFlags(listOf(mpFlag, "--add-modules=io.mazewall.enforcer"), mpList)
+        ProductionDeploymentVerifier.validateModularFlags(listOf(mpFlag, "--add-modules=io.mazewall.enforcer,java.logging"), mpList)
+        ProductionDeploymentVerifier.checkNoForbiddenVmArguments(listOf("--add-opens=java.base/sun.nio.fs=io.mazewall.enforcer"), false, "forbidden")
+
+        for (badArgs in listOf(
+            listOf("--module-path=$mp1", "--add-modules=io.mazewall.enforcer"),
+            listOf(mpFlag, "--add-modules=ALL-MODULE-PATH"),
+            listOf(mpFlag, "--add-modules=java.base"),
+            listOf(mpFlag, "--add-modules=io.mazewall.enforcer", "--add-modules=io.mazewall.enforcer"),
+            listOf(mpFlag, "--add-modules=io.mazewall.enforcer,io.mazewall.enforcer"),
+        )) {
+            assertFailsWith<UnsupportedOperationException>("expected rejection for $badArgs") {
+                ProductionDeploymentVerifier.validateModularFlags(badArgs, mpList)
+            }
+        }
+
+        val seen = mutableListOf<Path>()
+        val protectedNames = mutableSetOf<String>()
+        val mpOut = mutableListOf<Path>()
+        val mpHashes = mutableListOf<String>()
+        ProductionDeploymentVerifier.measureJarEntries(mpList, mpOut, mpHashes, emptySet(), false, seen, protectedNames, "module path")
+        val cpOut = mutableListOf<Path>()
+        val cpHashes = mutableListOf<String>()
+        ProductionDeploymentVerifier.measureJarEntries(listOf(appJar.toString()), cpOut, cpHashes, emptySet(), true, seen, protectedNames, "classpath")
+        assertEquals(listOf(appJar), cpOut)
+
+        assertFailsWith<UnsupportedOperationException> {
+            ProductionDeploymentVerifier.measureJarEntries(listOf(badAppJar.toString()), mutableListOf(), mutableListOf(), emptySet(), true, ArrayList(seen), HashSet(protectedNames), "classpath")
+        }
+        assertFailsWith<UnsupportedOperationException> {
+            ProductionDeploymentVerifier.measureJarEntries(listOf(mp1.toString()), mutableListOf(), mutableListOf(), emptySet(), true, ArrayList(seen), HashSet(protectedNames), "classpath")
         }
     }
 

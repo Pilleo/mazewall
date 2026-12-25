@@ -59,6 +59,30 @@ class JvmChildProcessTest {
     }
 
     @Test
+    fun `commandLine uses module-path and hardened native flags when mainModule is set`() {
+        val spec =
+            JvmChildSpec(
+                mainClass = "io.mazewall.enforcer.internal.supervisor.SupervisorDaemon",
+                mainArgs = listOf("/tmp/sock", "--confined-read-v1"),
+                javaAgents = JavaAgentSelection.None,
+                classpath = "",
+                modulePath = "/opt/platform.jar:/opt/enforcer.jar",
+                mainModule = "io.mazewall.enforcer",
+            )
+        val cmd = JvmChildProcess.commandLine(spec)
+        assertTrue(cmd.contains("--enable-native-access=io.mazewall.platform"))
+        assertTrue(cmd.contains("--illegal-native-access=deny"))
+        assertTrue(cmd.contains("--sun-misc-unsafe-memory-access=deny"))
+        assertFalse(cmd.contains("--enable-native-access=ALL-UNNAMED"))
+        assertTrue(cmd.contains("--module-path=/opt/platform.jar:/opt/enforcer.jar"))
+        assertFalse(cmd.contains("-cp"))
+        val mIndex = cmd.indexOf("-m")
+        assertTrue(mIndex >= 0)
+        assertEquals("io.mazewall.enforcer/io.mazewall.enforcer.internal.supervisor.SupervisorDaemon", cmd[mIndex + 1])
+        assertEquals(listOf("/tmp/sock", "--confined-read-v1"), cmd.subList(mIndex + 2, cmd.size))
+    }
+
+    @Test
     fun `stripInheritedJvmOptions removes Graal Gradle injectors only`() {
         val env =
             mutableMapOf(

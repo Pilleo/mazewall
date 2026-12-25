@@ -40,6 +40,10 @@ int main(int argc, char** argv) {
         std::cerr << "expected manifest version 2, got " << manifest.version << "\n";
         return 1;
     }
+    if (manifest.modulepath_indices.size() < 2 || manifest.classpath_indices.empty()) {
+        std::cerr << "expected >=2 modulepath and >=1 classpath entries\n";
+        return 1;
+    }
     if (!mazewall::profiler::integrity::supports_protected_launch(manifest, live_dir, explicit_live_dir)) {
         std::cerr << "supports_protected_launch failed\n";
         return 1;

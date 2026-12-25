@@ -10,13 +10,15 @@ internal object JvmClasspathPaths {
         classPath: String?,
         pathSeparator: String = File.pathSeparator,
         exists: (File) -> Boolean = File::exists,
+        modulePath: String? = null,
     ): List<SandboxedPath> =
         buildList {
             javaHome?.takeIf { it.isNotEmpty() }?.let {
                 add(SandboxedPath.of(it, allowNonExistent = true))
             }
-            if (!classPath.isNullOrEmpty()) {
-                classPath
+            for (rawPath in listOf(classPath, modulePath)) {
+                if (rawPath.isNullOrEmpty()) continue
+                rawPath
                     .split(pathSeparator)
                     .asSequence()
                     .filter { it.isNotEmpty() }

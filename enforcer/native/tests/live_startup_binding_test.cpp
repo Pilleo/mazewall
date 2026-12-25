@@ -22,7 +22,7 @@ static void test_v2(const char* manifest_path) {
     const std::string valid_v2{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     Manifest m;
     require(parse_manifest(valid_v2, m));
-    require(m.version == 2 && m.artifacts.size() == 20 && m.classpath_indices.size() == 9 && m.witnesses.size() == 6);
+    require(m.version == 2 && m.artifacts.size() == 20 && m.modulepath_indices.size() == 3 && m.classpath_indices.size() == 6 && m.witnesses.size() == 6);
     require(m.routes.size() == 2 && m.conditional_roles.size() == 2 && m.bindings.size() == 2 && m.has_dispatch && m.dependencies.size() == 10);
     using mazewall::profiler::integrity::supports_protected_launch;
     require(supports_protected_launch(m));
@@ -122,9 +122,31 @@ static void test_v2(const char* manifest_path) {
 
     // Bad -Xmx unit rejected
     auto bad_heap = m;
-    bad_heap.jvm_args[5] = "-Xmx512x";
-    bad_heap.process_args[6] = "-Xmx512x";
+    bad_heap.jvm_args[9] = "-Xmx512x";
+    bad_heap.process_args[10] = "-Xmx512x";
     require(!supports_protected_launch(bad_heap));
+
+    // Modular launch checks: reject unsafe native access, ALL-MODULE-PATH, missing enforcer, ALL-UNNAMED add-opens, duplicate add-modules, module-path mismatch
+    for (const std::string& rejected : {
+            std::string("--enable-native-access=ALL-UNNAMED"),
+            std::string("--illegal-native-access=warn"),
+            std::string("--sun-misc-unsafe-memory-access=allow"),
+            std::string("--add-modules=ALL-MODULE-PATH"),
+            std::string("--add-modules=java.base"),
+            std::string("--add-modules=io.mazewall.enforcer"),
+            std::string("--add-opens=java.base/sun.nio.fs=ALL-UNNAMED"),
+            std::string("--module-path=/fixture/other.jar")}) {
+        auto m_bad = m;
+        m_bad.jvm_args.insert(m_bad.jvm_args.begin(), rejected);
+        m_bad.process_args.insert(m_bad.process_args.begin() + 1, rejected);
+        require(!supports_protected_launch(m_bad));
+    }
+    {
+        auto m_opens = m;
+        m_opens.jvm_args.insert(m_opens.jvm_args.begin(), "--add-opens=java.base/sun.nio.fs=io.mazewall.enforcer");
+        m_opens.process_args.insert(m_opens.process_args.begin() + 1, "--add-opens=java.base/sun.nio.fs=io.mazewall.enforcer");
+        require(supports_protected_launch(m_opens));
+    }
 
     // Expanded safe production flags accepted
     {
@@ -214,8 +236,9 @@ static void test_v2(const char* manifest_path) {
             std::pair{"BINDING\t0\t1\tlibnio\t0xe950", "BINDING\t0\t1\tlibnio\t0x0e95"},
             std::pair{"DISPATCH\t0\tjni\tlibjvm\t0x178caa0", "DISPATCH\t0\tjni\tlibjvm\t0x1795fa0"},
             std::pair{"DEPENDENCY\t0\tlibnio\t0x15ee0\tlibc\t0x127990", "DEPENDENCY\t0\tlibsimdsort\t0x15ee0\tlibc\t0x127990"},
-            std::pair{"CLASSPATH\t8\tapp_jar", "CLASSPATH\t8\thelper"},
-            std::pair{"CLASSPATH\t8\tapp_jar", "CLASSPATH\t8\trelease"}}) {
+            std::pair{"CLASSPATH\t5\tapp_jar", "CLASSPATH\t5\thelper"},
+            std::pair{"CLASSPATH\t5\tapp_jar", "CLASSPATH\t5\tkotlin_stdlib"},
+            std::pair{"CLASSPATH\t5\tapp_jar", "CLASSPATH\t5\trelease"}}) {
         auto altered = valid_v2;
         const auto offset = altered.find(edit.first);
         require(offset != std::string::npos);

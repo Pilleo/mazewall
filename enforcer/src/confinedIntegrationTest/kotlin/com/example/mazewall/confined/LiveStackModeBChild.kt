@@ -1,4 +1,4 @@
-package io.mazewall.ffi.internal
+package com.example.mazewall.confined
 
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
 import io.mazewall.enforcer.api.OperationAdapter
@@ -10,24 +10,16 @@ import io.mazewall.enforcer.api.TrustedPolicyReview
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.DrainReport
+import io.mazewall.enforcer.api.execution.LiveCorridorBootstrap
 import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus
 import io.mazewall.enforcer.api.execution.PreparedOperationResources
-import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
-import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
-import io.mazewall.ffi.enforcer.internal.TrustedHelperSupport
-import io.mazewall.ffi.enforcer.internal.newCheckedRuntimeOwner
-import io.mazewall.ffi.enforcer.internal.prepareOwnedStackScoping
-import io.mazewall.platform.engine.LiveSetup
-import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
-import java.security.MessageDigest
 import java.time.Duration
-import java.util.HexFormat
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** Target child process for real-kernel Mode B Manifest v2 + ADDFD_SEND verification inside confined-helper-kernel. */
+/** Target child process for real-kernel Mode B Manifest v2 + JPMS module-path + ADDFD_SEND verification. */
 object LiveStackModeBChild {
     @JvmStatic
     fun main(args: Array<String>) {
@@ -36,7 +28,15 @@ object LiveStackModeBChild {
         val appDir = Path.of(args[1]).toRealPath()
         val outsideFile = Path.of(args[2]).toRealPath()
         val allowedFile = appDir.resolve("allowed.txt").toRealPath()
-        val classpath = System.getProperty("java.class.path").split(File.pathSeparator).map { Path.of(it).toRealPath() }
+
+        // Confirm untrusted -cp code runs in unnamed module with zero FFM/internal access.
+        check(!LiveStackModeBChild::class.java.module.isNamed) { "app child must run in unnamed module" }
+        check(RuntimeProfile::class.java.module.name == "io.mazewall.enforcer") { "enforcer must run in io.mazewall.enforcer module" }
+        check(
+            io.mazewall.platform.syscall.Arch::class.java.module.name == "io.mazewall.platform",
+        ) { "platform must run in io.mazewall.platform module" }
+        LiveStackModeBProbeDriver.assertUntrustedBoundariesBlocked()
+        println("MODE_B_JPMS_FFM_BOUNDARY_OK")
 
         // Warm both open0 and openat0 routes before checking the bound native deployment.
         check(Files.readString(allowedFile) == "mode-b-ok") { "unexpected sample content" }
@@ -45,13 +45,10 @@ object LiveStackModeBChild {
             secure.newByteChannel(allowedFile.fileName, setOf(java.nio.file.StandardOpenOption.READ)).use { }
         }
 
-        val supportPaths = collectSupportPaths(agent, classpath)
-        val reviewedSupport = supportPaths.map { ReviewedHelperSupport(it, sha256(it)) }
-
-        val handle = LiveDeploymentHandle.fromProtectedStartup()
-        check(handle.agentArtifact == agent) { "fromProtectedStartup resolved unexpected agent: ${handle.agentArtifact}" }
+        val supportPaths = LiveCorridorBootstrap.collectRuntimeSupportPaths(agent)
         val timeout = Duration.ofSeconds(15)
-        val owner = newCheckedRuntimeOwner(agent, handle, TrustedHelperSupport.reviewed(reviewedSupport, HelperSupportLifetime.NoWriters))
+        val owner = LiveCorridorBootstrap.createProtectedOwner(supportPaths)
+        check(owner.agentArtifact == agent) { "fromProtectedStartup resolved unexpected agent: ${owner.agentArtifact}" }
         val runtime = owner.start(timeout, timeout)
         var retiredCleanly = false
         try {
@@ -80,13 +77,17 @@ object LiveStackModeBChild {
             val reviewed = ReviewedOperationArtifact.load(doc.toJson(), TrustedPolicyReview("confined-e2e", doc.sha256(), emptySet()), binding)
             val enrollment = LiveStackModeBProbeDriver.buildEnrollment()
             val limits = DomainLimits(4, 8)
-            val prepared =
-                when (val res = prepareOwnedStackScoping(runtime, reviewed, limits, resources, agent, handle, enrollment.owners, enrollment.methods, enrollment.corridors)) {
-                    is LiveSetup.Ready -> res.value
-                    is LiveSetup.Refused -> error("Mode B prepareOwnedStackScoping refused: ${res.failure}")
-                }
-
-            val domain = runtime.prepare(policy, limits, prepared)
+            val domain =
+                owner.prepareDomain(
+                    runtime,
+                    policy,
+                    reviewed,
+                    limits,
+                    resources,
+                    enrollment.owners,
+                    enrollment.methods,
+                    enrollment.corridors,
+                )
             val barrier = CountDownLatch(4)
             val open0Futures =
                 (0 until 4).map {
@@ -147,45 +148,4 @@ object LiveStackModeBChild {
         println("MODE_B_CONFINED_ADDFD_OK")
         println("MODE_B_CONFINED_OK")
     }
-
-    private fun collectSupportPaths(
-        agent: Path,
-        classpath: List<Path>,
-    ): List<Path> {
-        // Warm native libraries mapped by SocketHelperMain so /proc/self/maps captures the full runtime closure.
-        io.mazewall.platform.engine.LinuxNative
-            .snapshot()
-        ProcessHandle.current().pid()
-        java.lang.management.ManagementFactory
-            .getRuntimeMXBean()
-            .inputArguments
-        java.nio.channels.SocketChannel
-            .open(java.net.StandardProtocolFamily.UNIX)
-            .close()
-        io.mazewall.enforcer.api.InstallationEnvironment
-            .capture()
-        val mapped =
-            Files.readAllLines(Path.of("/proc/self/maps")).mapNotNull { row ->
-                val fields = row.split(Regex(" +"), limit = 6)
-                fields
-                    .getOrNull(5)
-                    ?.takeIf { it.startsWith('/') && !it.endsWith(" (deleted)") && (fields[1].endsWith('p') || (fields[1][1] != 'w' && fields[1].endsWith('s'))) }
-                    ?.let(Path::of)
-                    ?.takeIf(Files::isRegularFile)
-                    ?.toRealPath()
-            }
-        val cdsArchives =
-            listOf("lib/server/classes.jsa", "lib/server/classes_nocoops.jsa").mapNotNull { rel ->
-                Path
-                    .of(System.getProperty("java.home"), rel)
-                    .takeIf(Files::isRegularFile)
-                    ?.toRealPath()
-            }
-        return (classpath + mapped + cdsArchives + listOf(Path.of(System.getProperty("java.home"), "lib/modules").toRealPath()))
-            .filter { it != agent }
-            .distinct()
-            .also { check(it.size in 1..64) { "unexpected helper support count: ${it.size}" } }
-    }
-
-    private fun sha256(path: Path): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)))
 }

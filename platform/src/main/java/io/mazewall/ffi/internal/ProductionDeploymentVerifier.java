@@ -29,11 +29,22 @@ final class ProductionDeploymentVerifier {
     private static final List<String> FORBIDDEN_EXACT_ARGS = List.of(
             "-XX:-DisableAttachMechanism", "-XX:+EnableDynamicAgentLoading",
             "-XX:+EnableJVMCI", "-XX:+UnlockDiagnosticVMOptions",
-            "-XX:+HeapDumpOnOutOfMemoryError", "-Xshare:on", "-Xshare:auto", "-p");
+            "-XX:+HeapDumpOnOutOfMemoryError", "-Xshare:on", "-Xshare:auto", "-p",
+            "--module-path", "--add-modules",
+            "--enable-native-access=ALL-UNNAMED",
+            "--illegal-native-access=permit", "--illegal-native-access=warn",
+            "--sun-misc-unsafe-memory-access=allow", "--sun-misc-unsafe-memory-access=warn");
 
     private static final List<String> V2_REQUIRED_FLAGS = List.of(
             "-XX:+DisableAttachMechanism", "-XX:-EnableDynamicAgentLoading",
-            "-Xshare:off", "-XX:-EnableJVMCI", "--enable-native-access=ALL-UNNAMED");
+            "-Xshare:off", "-XX:-EnableJVMCI",
+            "--enable-native-access=io.mazewall.platform",
+            "--illegal-native-access=deny",
+            "--sun-misc-unsafe-memory-access=deny");
+
+    private static final String ALLOWED_ADD_OPENS = "--add-opens=java.base/sun.nio.fs=io.mazewall.enforcer";
+    private static final String ENFORCER_MODULE = "io.mazewall.enforcer";
+    private static final String PLATFORM_MODULE = "io.mazewall.platform";
 
     private static final List<String> V2_CORE_WITNESSES = List.of(
             "io.mazewall.ffi.internal.LiveStackBootstrap",
@@ -55,6 +66,7 @@ final class ProductionDeploymentVerifier {
             String osArch,
             Path javaHome,
             List<String> vmArguments,
+            List<String> modulePath,
             List<String> classpath,
             WitnessLookup witnessLookup,
             Optional<List<String>> processCmdline) {
@@ -68,7 +80,12 @@ final class ProductionDeploymentVerifier {
                 List<String> vmArguments,
                 List<String> classpath,
                 WitnessLookup witnessLookup) {
-            this(runtimeVersion, vmName, vendor, osName, osArch, javaHome, vmArguments, classpath, witnessLookup, Optional.empty());
+            this(runtimeVersion, vmName, vendor, osName, osArch, javaHome, vmArguments, List.of(), classpath, witnessLookup, Optional.empty());
+        }
+
+        private static List<String> splitPathProperty(String value) {
+            if (value == null || value.isBlank()) return List.of();
+            return List.of(value.split(File.pathSeparator, -1));
         }
 
         static ObservationEnv current() {
@@ -87,7 +104,8 @@ final class ProductionDeploymentVerifier {
                     System.getProperty("os.arch"),
                     Path.of(System.getProperty("java.home")),
                     ManagementFactory.getRuntimeMXBean().getInputArguments(),
-                    List.of(System.getProperty("java.class.path").split(File.pathSeparator, -1)),
+                    splitPathProperty(System.getProperty("jdk.module.path")),
+                    splitPathProperty(System.getProperty("java.class.path")),
                     name -> Class.forName(name, false, systemLoader),
                     Optional.of(cmdline));
         }
@@ -127,7 +145,10 @@ final class ProductionDeploymentVerifier {
                     || arg.startsWith("-Djdk.") || arg.startsWith("-Dsun.")
                     || arg.startsWith("-Dcom.sun.") || arg.startsWith("-Dmazewall.")
                     || arg.startsWith("-Dio.mazewall.")
-                    || arg.startsWith("--patch-module") || arg.startsWith("--module-path") || arg.startsWith("-p=")
+                    || arg.startsWith("--patch-module") || arg.startsWith("--upgrade-module-path")
+                    || arg.startsWith("--add-exports") || arg.startsWith("--add-reads")
+                    || (arg.startsWith("--add-opens=") && !ALLOWED_ADD_OPENS.equals(arg))
+                    || arg.startsWith("-p=")
                     || arg.startsWith("-Xbootclasspath")) {
                 throw new UnsupportedOperationException(message);
             }
@@ -234,35 +255,95 @@ final class ProductionDeploymentVerifier {
             throw new UnsupportedOperationException("live deployment: requested routes");
         }
         checkAgentArgument(identity, arguments);
+        var modulePath = env.modulePath();
+        if (modulePath.size() < 2 || modulePath.size() > 512) {
+            throw new UnsupportedOperationException("live deployment: module path count");
+        }
+        validateModularFlags(arguments, modulePath);
         var classpath = env.classpath();
-        if (classpath.size() < 2 || classpath.size() > 512) {
+        if (classpath.isEmpty() || classpath.size() > 512) {
             throw new UnsupportedOperationException("live deployment: classpath count");
         }
+        var allSeenPaths = new ArrayList<Path>();
+        var protectedNames = new HashSet<String>();
+        var modulePaths = new ArrayList<Path>();
+        var moduleHashes = new ArrayList<String>();
+        measureJarEntries(modulePath, modulePaths, moduleHashes, seenWitnesses, false, allSeenPaths, protectedNames, "module path");
         var paths = new ArrayList<Path>();
         var hashes = new ArrayList<String>();
-        measureClasspath(classpath, paths, hashes, seenWitnesses);
+        measureJarEntries(classpath, paths, hashes, seenWitnesses, true, allSeenPaths, protectedNames, "classpath");
         var projection = new ArrayList<String>();
-        appendObservedHeader(projection, "mazewall-observed-java/2", runtime, env.javaHome(), arguments, paths, hashes);
+        appendObservedHeader(projection, "mazewall-observed-java/2", runtime, env.javaHome(), arguments, modulePaths, moduleHashes, paths, hashes);
         projection.add(Integer.toString(witnessNames.length));
         var systemLoader = ClassLoader.getSystemClassLoader();
         var unnamedModule = systemLoader.getUnnamedModule();
+        var bootLayer = ModuleLayer.boot();
         for (int i = 0; i < witnessNames.length; i++) {
             var type = env.witnessLookup().load(witnessNames[i]);
             var source = type.getProtectionDomain().getCodeSource();
-            if (type.getClassLoader() != systemLoader || type.getModule() != unnamedModule || source == null) {
+            if (type.getClassLoader() != systemLoader || source == null) {
                 throw new UnsupportedOperationException("live deployment: witness loader/module");
             }
             var actualPath = Path.of(source.getLocation().toURI()).toRealPath();
-            if (!paths.contains(actualPath)) {
+            var module = type.getModule();
+            String moduleName;
+            if (modulePaths.contains(actualPath)) {
+                String name = module.getName();
+                if (!module.isNamed()
+                        || (!PLATFORM_MODULE.equals(name) && !ENFORCER_MODULE.equals(name))
+                        || bootLayer.findModule(name).map(m -> m == module).orElse(false) != Boolean.TRUE) {
+                    throw new UnsupportedOperationException("live deployment: witness loader/module");
+                }
+                moduleName = name;
+            } else if (paths.contains(actualPath)) {
+                if (module != unnamedModule) {
+                    throw new UnsupportedOperationException("live deployment: witness loader/module");
+                }
+                moduleName = "unnamed";
+            } else {
                 throw new UnsupportedOperationException("live deployment: witness source");
             }
             projection.add(Integer.toString(i));
             projection.add(type.getName());
             projection.add("system");
-            projection.add("unnamed");
+            projection.add(moduleName);
             projection.add(actualPath.toString());
         }
         return validateAndCopyProjection(projection);
+    }
+
+    static void validateModularFlags(List<String> arguments, List<String> modulePath) {
+        String expectedMp = "--module-path=" + String.join(File.pathSeparator, modulePath);
+        if (arguments.stream().filter(a -> a.startsWith("--module-path=")).count() != 1
+                || !arguments.contains(expectedMp)) {
+            throw new UnsupportedOperationException("live deployment: module path flag mismatch");
+        }
+        var addModulesArgs = arguments.stream().filter(a -> a.startsWith("--add-modules=")).toList();
+        if (addModulesArgs.size() != 1 || !isValidAddModulesArg(addModulesArgs.get(0))) {
+            throw new UnsupportedOperationException("live deployment: add-modules flag invalid");
+        }
+    }
+
+    static boolean isValidAddModulesArg(String arg) {
+        String prefix = "--add-modules=";
+        if (arg == null || !arg.startsWith(prefix)) return false;
+        String body = arg.substring(prefix.length());
+        if (body.isEmpty() || body.length() > 512) return false;
+        var seen = new HashSet<String>();
+        boolean hasEnforcer = false;
+        for (String token : body.split(",", -1)) {
+            if (token.isEmpty() || token.startsWith(".") || token.endsWith(".") || token.contains("..")) return false;
+            if ("ALL-MODULE-PATH".equals(token) || "ALL-SYSTEM".equals(token) || "ALL-DEFAULT".equals(token)) return false;
+            for (int i = 0; i < token.length(); i++) {
+                char c = token.charAt(i);
+                boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                        || (c >= '0' && c <= '9') || c == '_' || c == '.';
+                if (!ok) return false;
+            }
+            if (seen.size() >= 16 || !seen.add(token)) return false;
+            if (ENFORCER_MODULE.equals(token)) hasEnforcer = true;
+        }
+        return hasEnforcer;
     }
 
     static void appendObservedHeader(
@@ -271,6 +352,8 @@ final class ProductionDeploymentVerifier {
             List<String> runtime,
             Path javaHome,
             List<String> arguments,
+            List<Path> modulePaths,
+            List<String> moduleHashes,
             List<Path> paths,
             List<String> hashes) throws Exception {
         projection.add(version);
@@ -285,6 +368,12 @@ final class ProductionDeploymentVerifier {
         for (int i = 0; i < arguments.size(); i++) {
             projection.add(Integer.toString(i));
             projection.add(arguments.get(i));
+        }
+        projection.add(Integer.toString(modulePaths.size()));
+        for (int i = 0; i < modulePaths.size(); i++) {
+            projection.add(Integer.toString(i));
+            projection.add(modulePaths.get(i).toString());
+            projection.add(moduleHashes.get(i));
         }
         projection.add(Integer.toString(paths.size()));
         for (int i = 0; i < paths.size(); i++) {
@@ -368,21 +457,33 @@ final class ProductionDeploymentVerifier {
             List<Path> paths,
             List<String> hashes,
             Set<String> witnessClassNames) throws Exception {
+        measureJarEntries(classpath, paths, hashes, witnessClassNames, false, new ArrayList<>(), new HashSet<>(), "classpath");
+    }
+
+    static void measureJarEntries(
+            List<String> entries,
+            List<Path> paths,
+            List<String> hashes,
+            Set<String> witnessClassNames,
+            boolean forbidMazewallClasses,
+            List<Path> allSeenPaths,
+            Set<String> protectedNames,
+            String label) throws Exception {
         var protectedEntries = new HashSet<String>();
         for (String witness : witnessClassNames) {
             protectedEntries.add(witness.replace('.', '/') + ".class");
         }
-        var names = new HashSet<String>();
-        for (String entry : classpath) {
+        for (String entry : entries) {
             var path = Path.of(entry);
             if (!path.isAbsolute() || !path.toRealPath().equals(path) || !Files.isRegularFile(path)) {
-                throw new UnsupportedOperationException("live deployment: classpath path");
+                throw new UnsupportedOperationException("live deployment: " + label + " path");
             }
-            for (Path previous : paths) {
+            for (Path previous : allSeenPaths) {
                 if (Files.isSameFile(previous, path)) {
-                    throw new UnsupportedOperationException("live deployment: classpath alias");
+                    throw new UnsupportedOperationException("live deployment: " + label + " alias");
                 }
             }
+            allSeenPaths.add(path);
             paths.add(path);
             hashes.add(sha256File(path, MAX_ARTIFACT_BYTES, "live deployment: artifact too large"));
             try (var jar = new JarFile(path.toFile(), false, JarFile.OPEN_READ, Runtime.version())) {
@@ -393,8 +494,12 @@ final class ProductionDeploymentVerifier {
                 for (var iterator = jar.versionedStream().iterator(); iterator.hasNext();) {
                     var entryName = iterator.next().getName();
                     if (!entryName.endsWith(".class") || entryName.equals("module-info.class")) continue;
-                    boolean isProtected = entryName.startsWith("io/mazewall/") || protectedEntries.contains(entryName);
-                    if (isProtected && !names.add(entryName)) {
+                    boolean isMazewall = entryName.startsWith("io/mazewall/");
+                    if (forbidMazewallClasses && isMazewall) {
+                        throw new UnsupportedOperationException("live deployment: mazewall class on classpath");
+                    }
+                    boolean isProtected = isMazewall || protectedEntries.contains(entryName);
+                    if (isProtected && !protectedNames.add(entryName)) {
                         throw new UnsupportedOperationException("live deployment: duplicate class");
                     }
                 }

@@ -97,16 +97,19 @@ internal object BypassPaths {
         javaHome = System.getProperty("java.home"),
         classPath = System.getProperty("java.class.path"),
         jvmArgs = ManagementFactory.getRuntimeMXBean().inputArguments,
+        modulePath = System.getProperty("jdk.module.path"),
     )
 
     internal fun discoverSafeBypassPaths(
         javaHome: String?,
         classPath: String?,
         jvmArgs: List<String>,
+        modulePath: String? = null,
     ): List<Path> =
         mutableListOf<Path>().apply {
             javaHome?.takeIf(String::isNotEmpty)?.let { addSingleSafePath("java.home $it", it) }
             classPath?.let { addClassPathEntries(it) }
+            modulePath?.let { addClassPathEntries(it) }
             addJavaAgentEntries(jvmArgs)
         }
 

@@ -309,7 +309,22 @@ internal class HelperSecurityObservation(
             }
         }
         requireRuntimeMappings(manifest, native)
-        System.getProperty("java.class.path").split(java.io.File.pathSeparator).forEach { entry ->
+        requireRuntimeCodePaths(runtime)
+    }
+
+    private fun requireRuntimeCodePaths(runtime: Set<String>) {
+        val codePaths =
+            buildList {
+                for (prop in listOf("java.class.path", "jdk.module.path")) {
+                    val value = System.getProperty(prop) ?: continue
+                    value
+                        .split(java.io.File.pathSeparator)
+                        .filter { it.isNotEmpty() }
+                        .let(::addAll)
+                }
+            }
+        check(codePaths.isNotEmpty()) { "Helper classpath is not an exact reviewed file" }
+        codePaths.forEach { entry ->
             val attributes = Files.readAttributes(Path.of(entry), BasicFileAttributes::class.java)
             check(attributes.isRegularFile && attributes.fileKey().toString() in runtime) { "Helper classpath is not an exact reviewed file" }
         }

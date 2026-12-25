@@ -62,7 +62,8 @@ bool find_artifact(const Manifest& manifest, std::string_view role_name, std::si
 }
 bool compare_java_observation_v2(JNIEnv* env, jobjectArray input, const Manifest& manifest, std::vector<std::string>& expected) {
     if (manifest.artifacts.size() < 9 || manifest.artifacts.size() > 640
-            || manifest.classpath_indices.size() < 2 || manifest.classpath_indices.size() > 512
+            || manifest.modulepath_indices.size() < 2 || manifest.modulepath_indices.size() > 512
+            || manifest.classpath_indices.size() < 1 || manifest.classpath_indices.size() > 512
             || manifest.witnesses.size() < 5 || manifest.witnesses.size() > 512
             || manifest.jvm_args.size() > 128) return false;
     (void)env;
@@ -92,6 +93,15 @@ bool compare_java_observation_v2(JNIEnv* env, jobjectArray input, const Manifest
         expected.push_back(std::to_string(i));
         expected.push_back(manifest.jvm_args[i]);
     }
+    expected.push_back(std::to_string(manifest.modulepath_indices.size()));
+    for (std::size_t i = 0; i < manifest.modulepath_indices.size(); ++i) {
+        const auto idx = manifest.modulepath_indices[i];
+        if (idx >= manifest.artifacts.size()) return false;
+        const auto& artifact = manifest.artifacts[idx];
+        expected.push_back(std::to_string(i));
+        expected.push_back(artifact.path);
+        expected.push_back(artifact.sha256);
+    }
     expected.push_back(std::to_string(manifest.classpath_indices.size()));
     for (std::size_t i = 0; i < manifest.classpath_indices.size(); ++i) {
         const auto idx = manifest.classpath_indices[i];
@@ -105,11 +115,24 @@ bool compare_java_observation_v2(JNIEnv* env, jobjectArray input, const Manifest
     for (std::size_t i = 0; i < manifest.witnesses.size(); ++i) {
         const auto& witness = manifest.witnesses[i];
         if (witness.artifact_index >= manifest.artifacts.size()) return false;
+        const auto& artifact = manifest.artifacts[witness.artifact_index];
+        bool in_modulepath = false;
+        for (const auto mp_idx : manifest.modulepath_indices) {
+            if (mp_idx == witness.artifact_index) { in_modulepath = true; break; }
+        }
+        std::string expected_module;
+        if (in_modulepath) {
+            if (artifact.role_name == "helper") expected_module = "io.mazewall.platform";
+            else if (artifact.role_name == "enforcer") expected_module = "io.mazewall.enforcer";
+            else return false;
+        } else {
+            expected_module = "unnamed";
+        }
         expected.push_back(std::to_string(i));
         expected.push_back(witness.name);
         expected.push_back("system");
-        expected.push_back("unnamed");
-        expected.push_back(manifest.artifacts[witness.artifact_index].path);
+        expected.push_back(std::move(expected_module));
+        expected.push_back(artifact.path);
     }
     return true;
 }

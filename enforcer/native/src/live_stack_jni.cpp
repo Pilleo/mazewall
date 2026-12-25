@@ -1099,6 +1099,30 @@ bool refuse(const char* cause) noexcept {
     std::fprintf(stderr, "mazewall live startup: %s\n", cause);
     return false;
 }
+bool is_boot_named_module(JNIEnv* env, jobject module, const char* expected_name) noexcept {
+    auto clear = [&] { if (env->ExceptionCheck()) env->ExceptionClear(); };
+    jclass layer_cls = env->FindClass("java/lang/ModuleLayer");
+    if (!layer_cls || env->ExceptionCheck()) { clear(); return false; }
+    jmethodID boot_m = env->GetStaticMethodID(layer_cls, "boot", "()Ljava/lang/ModuleLayer;");
+    jobject boot_layer = boot_m ? env->CallStaticObjectMethod(layer_cls, boot_m) : nullptr;
+    if (!boot_layer || env->ExceptionCheck()) { clear(); env->DeleteLocalRef(layer_cls); return false; }
+    jmethodID find_m = env->GetMethodID(layer_cls, "findModule", "(Ljava/lang/String;)Ljava/util/Optional;");
+    jstring jname = env->NewStringUTF(expected_name);
+    jobject opt = (find_m && jname) ? env->CallObjectMethod(boot_layer, find_m, jname) : nullptr;
+    if (jname) env->DeleteLocalRef(jname);
+    env->DeleteLocalRef(boot_layer);
+    env->DeleteLocalRef(layer_cls);
+    if (!opt || env->ExceptionCheck()) { clear(); if (opt) env->DeleteLocalRef(opt); return false; }
+    jclass opt_cls = env->FindClass("java/util/Optional");
+    jmethodID or_else = opt_cls ? env->GetMethodID(opt_cls, "orElse", "(Ljava/lang/Object;)Ljava/lang/Object;") : nullptr;
+    jobject found = or_else ? env->CallObjectMethod(opt, or_else, nullptr) : nullptr;
+    if (opt_cls) env->DeleteLocalRef(opt_cls);
+    env->DeleteLocalRef(opt);
+    if (env->ExceptionCheck()) { clear(); if (found) env->DeleteLocalRef(found); return false; }
+    const bool matches = found != nullptr && env->IsSameObject(module, found) == JNI_TRUE;
+    if (found) env->DeleteLocalRef(found);
+    return matches;
+}
 }
 
 bool vm_init(JNIEnv* env, jvmtiEnv* jvmti) noexcept {
@@ -1117,12 +1141,19 @@ bool vm_init(JNIEnv* env, jvmtiEnv* jvmti) noexcept {
     jobject defining_loader = nullptr;
     if (jvmti->GetClassLoader(helper, &defining_loader) != JVMTI_ERROR_NONE ||
         !env->IsSameObject(defining_loader, system_loader)) return refuse("wrong defining loader");
-    const auto unnamed_method = env->GetMethodID(loader_class, "getUnnamedModule", "()Ljava/lang/Module;");
-    if (unnamed_method == nullptr || env->ExceptionCheck()) return refuse("unnamed module method unavailable");
-    const auto expected_module = env->CallObjectMethod(system_loader, unnamed_method);
-    if (expected_module == nullptr || env->ExceptionCheck()) return refuse("unnamed module unavailable");
     const auto module = env->GetModule(helper);
-    if (module == nullptr || env->ExceptionCheck() || !env->IsSameObject(module, expected_module)) return refuse("wrong helper module");
+    if (module == nullptr || env->ExceptionCheck()) return refuse("wrong helper module");
+    const bool has_startup = mazewall::profiler::integrity::startup_snapshot() != nullptr;
+    const bool matches_platform = is_boot_named_module(env, module, "io.mazewall.platform");
+    if (has_startup) {
+        if (!matches_platform) return refuse("wrong helper module");
+    } else if (!matches_platform) {
+        const auto unnamed_method = env->GetMethodID(loader_class, "getUnnamedModule", "()Ljava/lang/Module;");
+        if (unnamed_method == nullptr || env->ExceptionCheck()) return refuse("unnamed module method unavailable");
+        const auto expected_module = env->CallObjectMethod(system_loader, unnamed_method);
+        if (expected_module == nullptr || env->ExceptionCheck()) return refuse("unnamed module unavailable");
+        if (!env->IsSameObject(module, expected_module)) return refuse("wrong helper module");
+    }
     jint class_modifiers = 0;
     if (jvmti->GetClassModifiers(helper, &class_modifiers) != JVMTI_ERROR_NONE ||
         (class_modifiers & 0x0011) != 0x0010) return refuse("helper must be package-private final");

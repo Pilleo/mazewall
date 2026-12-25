@@ -165,6 +165,11 @@ internal class PreparedResourceSet private constructor(
                         .split(File.pathSeparator)
                         .filter { it.isNotEmpty() }
                         .forEach { runtime.add(Path.of(it)) }
+                    System
+                        .getProperty("jdk.module.path", "")
+                        .split(File.pathSeparator)
+                        .filter { it.isNotEmpty() }
+                        .forEach { runtime.add(Path.of(it)) }
                     runtime.toList()
                 } else {
                     emptyList()

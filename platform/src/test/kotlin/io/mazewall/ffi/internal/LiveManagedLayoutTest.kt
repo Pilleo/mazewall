@@ -77,7 +77,15 @@ class LiveManagedLayoutTest {
 
     @Test
     fun `checkNoForbiddenVmArguments rejects -p and forbidden loaders while gating javaagent`() {
-        for (arg in listOf("-p", "-p=/tmp/mods", "--module-path=/tmp/mods", "-XX:+EnableDynamicAgentLoading")) {
+        for (arg in listOf(
+            "-p",
+            "-p=/tmp/mods",
+            "--module-path",
+            "--enable-native-access=ALL-UNNAMED",
+            "--illegal-native-access=warn",
+            "--sun-misc-unsafe-memory-access=allow",
+            "-XX:+EnableDynamicAgentLoading",
+        )) {
             assertThrows(UnsupportedOperationException::class.java) {
                 ProductionDeploymentVerifier.checkNoForbiddenVmArguments(listOf(arg), false, "forbidden")
             }
