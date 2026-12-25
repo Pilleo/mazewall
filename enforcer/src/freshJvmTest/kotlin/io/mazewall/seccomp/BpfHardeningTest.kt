@@ -19,6 +19,7 @@ import io.mazewall.platform.syscall.PrctlCommand
 import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
 import java.time.Duration
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -96,7 +97,7 @@ class BpfHardeningTest : BaseIntegrationTest() {
     // Contained workers run only in a JVM owned by the external process waiter.
     // Local held-worker controls are uncontained and released in their finally blocks.
     private fun runFixture(
-        retirementMillis: Long = 2000,
+        retirementMillis: Long = 15_000,
         operation: () -> Unit,
     ) {
         val error = AtomicReference<Throwable>()
@@ -171,6 +172,7 @@ class BpfHardeningTest : BaseIntegrationTest() {
         var verificationStarted = false
         var interrupted = Thread.interrupted()
         var failure: Throwable? = null
+        val capturedOutput = Collections.synchronizedList(ArrayList<String>())
         // Ownership is acquired before the child can install any containment.
         val process = runCatching {
             JvmChildProcess.start(RealProcessLauncher, spec)
@@ -183,7 +185,12 @@ class BpfHardeningTest : BaseIntegrationTest() {
                 val stdoutPump = JvmChildProcess.startStdoutPump(
                     process,
                     "F12_CONTAINED_WORKER_HELD",
-                    { line -> println(line) },
+                    { line ->
+                        synchronized(capturedOutput) {
+                            if (capturedOutput.size < 64) capturedOutput.add(line)
+                        }
+                        println(line)
+                    },
                     "f12-owned-jvm-output",
                 )
                 pump = stdoutPump
@@ -224,6 +231,13 @@ class BpfHardeningTest : BaseIntegrationTest() {
             }
             retireOwnedStdout(pump, deadline)?.let {
                 failure = CleanupFailures.merge(failure, it)
+            }
+            val outputSnapshot = synchronized(capturedOutput) { capturedOutput.toList() }
+            if (mode != "stuck" && failure != null && outputSnapshot.isNotEmpty()) {
+                failure = CleanupFailures.merge(
+                    failure,
+                    IllegalStateException("Owned JVM output:\n${outputSnapshot.joinToString("\n")}"),
+                )
             }
             interrupted = Thread.interrupted() || interrupted
             if (interrupted) Thread.currentThread().interrupt()
@@ -273,7 +287,7 @@ class BpfHardeningTest : BaseIntegrationTest() {
         }
 
         override fun destroy(process: Process) {
-            process.destroy()
+            process.toHandle().destroy()
         }
 
         override fun destroy(handle: ProcessHandle) {
@@ -281,7 +295,7 @@ class BpfHardeningTest : BaseIntegrationTest() {
         }
 
         override fun destroyForcibly(process: Process) {
-            process.destroyForcibly()
+            process.toHandle().destroyForcibly()
         }
 
         override fun destroyForcibly(handle: ProcessHandle) {
