@@ -9,7 +9,7 @@ require (
 	github.com/opencontainers/image-spec v1.1.1
 	golang.org/x/sys v0.51.0
 	io.mazewall/enricher-core v0.0.0
-	oras.land/oras-go/v2 v2.7.0
+	oras.land/oras-go/v2 v2.7.1
 )
 
 require (
