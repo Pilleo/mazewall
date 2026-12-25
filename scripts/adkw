@@ -19,7 +19,7 @@ if [ "$1" = "--doctor" ]; then
   exit 0
 fi
 if [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
-  echo "adkw check-backlog | backlog | new-issue [options] | --doctor | --install-dev [--replace] | <adk-command>"
+  echo "adkw check-backlog | backlog | new-issue [options] | setup-git | pr-overlaps [options] [path...] | --doctor | --install-dev [--replace] | <adk-command>"
   echo "Local hot-backlog commands run directly without an external ADK distribution."
   if [ -x "$DIST_BIN" ]; then exec "$DIST_BIN" --help; fi
   exit 0
@@ -151,6 +151,219 @@ lines.extend([
 backlog_dir.mkdir(parents=True, exist_ok=True)
 target.write_text("\n".join(lines), encoding="utf-8")
 print(target)
+PY
+    ;;
+  setup-git)
+    shift
+    if [ "$#" -gt 0 ]; then
+      echo "Usage: adkw setup-git" >&2
+      exit 2
+    fi
+    git -C "$REPO_ROOT" config --local merge.ours-regen.name "Keep target side for generated atlas; regenerate via ./gradlew updateArchitectureAtlas"
+    git -C "$REPO_ROOT" config --local merge.ours-regen.driver true
+    git -C "$REPO_ROOT" config --local rerere.enabled true
+    echo "Configured local Git parallel guardrails in $REPO_ROOT (merge.ours-regen.driver=true, rerere.enabled=true)."
+    exit 0
+    ;;
+  pr-overlaps)
+    shift
+    exec python3 - "$REPO_ROOT" "$@" <<'PY'
+import argparse
+import collections
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+
+AUTO_REGEN_PATHS = {"docs/architecture/atlas.md"}
+
+
+def normalize_path(raw: str) -> str:
+    p = raw.strip()
+    while p.startswith("./"):
+        p = p[2:]
+    p = p.rstrip("/")
+    return p
+
+
+def path_matches(pr_file: str, target: str) -> bool:
+    if target == "" or target == ".":
+        return True
+    return pr_file == target or pr_file.startswith(target + "/")
+
+
+def resolve_gh_bin() -> str | None:
+    env_bin = os.environ.get("GH_BIN")
+    if env_bin:
+        return env_bin if os.path.isfile(env_bin) and os.access(env_bin, os.X_OK) else None
+    found = shutil.which("gh")
+    if found:
+        return found
+    plugin_gh = pathlib.Path.home() / ".gemini/config/plugins/github/skills/github/scripts/gh"
+    if plugin_gh.is_file() and os.access(plugin_gh, os.X_OK):
+        return str(plugin_gh)
+    return None
+
+
+def git_stdout(repo_root: pathlib.Path, *args: str) -> tuple[int, str]:
+    proc = subprocess.run(
+        ["git", "-C", str(repo_root), *args],
+        text=True,
+        capture_output=True,
+    )
+    return proc.returncode, proc.stdout
+
+
+def collect_local_diff(repo_root: pathlib.Path, base_arg: str) -> set[str]:
+    changed: set[str] = set()
+    candidates = [base_arg]
+    for fallback in ("origin/master", "master", "HEAD"):
+        if fallback not in candidates:
+            candidates.append(fallback)
+    resolved_base: str | None = None
+    for cand in candidates:
+        rc, _ = git_stdout(repo_root, "rev-parse", "--verify", cand)
+        if rc == 0:
+            resolved_base = cand
+            break
+    if resolved_base:
+        rc, out = git_stdout(repo_root, "diff", "--name-only", f"{resolved_base}...HEAD")
+        if rc == 0:
+            changed.update(normalize_path(line) for line in out.splitlines() if line.strip())
+    for diff_args in (("diff", "--cached", "--name-only"), ("diff", "--name-only")):
+        rc, out = git_stdout(repo_root, *diff_args)
+        if rc == 0:
+            changed.update(normalize_path(line) for line in out.splitlines() if line.strip())
+    return changed
+
+
+def main() -> int:
+    repo_root = pathlib.Path(sys.argv[1])
+    parser = argparse.ArgumentParser(prog="adkw pr-overlaps", add_help=True)
+    parser.add_argument("-R", "--repo", default=None, help="GitHub OWNER/REPO override")
+    parser.add_argument("--base", default="origin/master", help="Git base ref for auto-detecting local diff")
+    parser.add_argument("--limit", type=int, default=50, help="Maximum open PRs to inspect")
+    parser.add_argument("--exclude-pr", action="append", type=int, default=[], help="PR number to ignore")
+    parser.add_argument("--exclude-head", action="append", default=[], help="Head branch name to ignore")
+    parser.add_argument("--include-self", action="store_true", help="Do not exclude the current branch's PR")
+    parser.add_argument("paths", nargs="*", help="Repo-relative files or directory prefixes to check")
+    args = parser.parse_args(sys.argv[2:])
+
+    if args.limit < 1:
+        parser.error("--limit must be a positive integer")
+
+    gh_bin = resolve_gh_bin()
+    if not gh_bin:
+        print("ERROR: gh CLI not found. Set GH_BIN or install the GitHub CLI/plugin.", file=sys.stderr)
+        return 2
+
+    excluded_prs = set(args.exclude_pr)
+    excluded_heads = set(args.exclude_head)
+    if not args.include_self:
+        rc, out = git_stdout(repo_root, "rev-parse", "--abbrev-ref", "HEAD")
+        if rc == 0:
+            branch = out.strip()
+            if branch not in {"HEAD", "master", "main", ""}:
+                excluded_heads.add(branch)
+
+    cmd = [gh_bin, "pr", "list"]
+    if args.repo:
+        cmd.extend(["-R", args.repo])
+    cmd.extend([
+        "--state", "open",
+        "--limit", str(args.limit),
+        "--json", "number,title,isDraft,headRefName,url,files",
+    ])
+    proc = subprocess.run(cmd, cwd=repo_root, text=True, capture_output=True)
+    if proc.returncode != 0:
+        msg = proc.stderr.strip() or f"gh pr list exited with status {proc.returncode}"
+        print(f"ERROR: {msg}", file=sys.stderr)
+        return 2
+
+    try:
+        raw_prs = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        print(f"ERROR: Failed to parse gh pr list JSON: {exc}", file=sys.stderr)
+        return 2
+
+    prs = [
+        pr for pr in raw_prs
+        if pr.get("number") not in excluded_prs and pr.get("headRefName") not in excluded_heads
+    ]
+
+    if args.paths:
+        targets = [normalize_path(p) for p in args.paths]
+    else:
+        local_changed = collect_local_diff(repo_root, args.base)
+        if not local_changed:
+            print(
+                "No local diff detected; pass target paths/directories "
+                "(e.g. ./scripts/adkw pr-overlaps enforcer/src) to pre-check planned edits."
+            )
+            print(f"Active non-excluded open PRs: {len(prs)}")
+            file_owners: dict[str, list[int]] = collections.defaultdict(list)
+            for pr in prs:
+                num = pr.get("number")
+                for entry in pr.get("files") or []:
+                    path = normalize_path(entry.get("path", ""))
+                    if path:
+                        file_owners[path].append(num)
+            contended = [(p, nums) for p, nums in sorted(file_owners.items()) if len(nums) >= 2]
+            if contended:
+                print("Files currently touched by 2+ open PRs:")
+                for path, nums in contended:
+                    pr_list = ", ".join(f"#{n}" for n in nums)
+                    print(f"  {path} ({pr_list})")
+            return 0
+        targets = sorted(local_changed)
+
+    blocking_hits = []
+    regen_hits = []
+    for pr in prs:
+        matched_blocking = []
+        matched_regen = []
+        seen = set()
+        for entry in pr.get("files") or []:
+            pr_file = normalize_path(entry.get("path", ""))
+            if not pr_file or pr_file in seen:
+                continue
+            if any(path_matches(pr_file, t) for t in targets):
+                seen.add(pr_file)
+                if pr_file in AUTO_REGEN_PATHS:
+                    matched_regen.append(pr_file)
+                else:
+                    matched_blocking.append(pr_file)
+        if matched_regen:
+            regen_hits.append((pr, sorted(matched_regen)))
+        if matched_blocking:
+            blocking_hits.append((pr, sorted(matched_blocking)))
+
+    for pr, files in regen_hits:
+        kind = "DRAFT" if pr.get("isDraft") else "OPEN"
+        print(
+            f"[INFO] PR #{pr.get('number')} [{kind}] ({pr.get('headRefName')}) also touches "
+            f"{', '.join(files)} — regenerate via ./gradlew updateArchitectureAtlas after rebase."
+        )
+
+    if blocking_hits:
+        for pr, files in blocking_hits:
+            kind = "DRAFT" if pr.get("isDraft") else "OPEN"
+            print(
+                f"[OVERLAP] PR #{pr.get('number')} [{kind}] ({pr.get('headRefName')}) "
+                f"— {pr.get('title')} ({pr.get('url')})"
+            )
+            for f in files:
+                print(f"  {f}")
+        return 1
+
+    print("No blocking open PR file overlaps found.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
 PY
     ;;
 esac

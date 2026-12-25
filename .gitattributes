@@ -1,2 +1,5 @@
 # Auto-resolve concurrent backlog additions without textual merge conflicts
 docs/internals/backlog/*.md merge=union
+
+# Generated architecture atlas: keep target side when local driver is configured (`./scripts/adkw setup-git`), then regenerate via `./gradlew updateArchitectureAtlas`
+docs/architecture/atlas.md merge=ours-regen
