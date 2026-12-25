@@ -224,6 +224,20 @@ class CommandLineArgumentProvidersTest {
         )
 
         val testKitProvider = TestKitCacheArguments(tempDir.toFile())
+        val agentSo = touch(tempDir.resolve("libmazewall_live_stack.so"))
+        val probeSo = touch(tempDir.resolve("libmazewall_manifest_probe.so"))
+        val liveNativeProvider =
+            objects.newInstance(ConfinedLiveStackNativeArgumentProvider::class.java).apply {
+                liveAgent.set(agentSo.toFile())
+                manifestProbe.set(probeSo.toFile())
+            }
+        assertEquals(
+            listOf(
+                "-Dmazewall.confined.live.agent=${agentSo.toRealPath()}",
+                "-Dmazewall.confined.live.probe=${probeSo.toRealPath()}",
+            ),
+            liveNativeProvider.asArguments().toList(),
+        )
         val expectedTestKitDir =
             System.getenv("XDG_CACHE_HOME")?.takeIf(String::isNotBlank)?.let { Path.of(it, "mazewall/test-kit") }
                 ?: System.getenv("HOME")?.takeIf(String::isNotBlank)?.let { Path.of(it, ".cache/mazewall/test-kit") }
@@ -245,6 +259,7 @@ class CommandLineArgumentProvidersTest {
         val providerClasses: List<Class<out CommandLineArgumentProvider>> =
             listOf(
                 ConfinedFixtureClasspathArgumentProvider::class.java,
+                ConfinedLiveStackNativeArgumentProvider::class.java,
                 ManagedFixtureClasspathArgumentProvider::class.java,
                 ConsumerCheckArgumentProvider::class.java,
                 PortalCodegenFixtureArguments::class.java,

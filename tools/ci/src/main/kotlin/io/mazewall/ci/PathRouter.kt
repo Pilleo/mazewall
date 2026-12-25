@@ -183,6 +183,7 @@ internal object PathRouter {
 
     private val NATIVE_TRIGGER_PREFIXES = listOf(
         "profiler/native/",
+        "enforcer/src/main/kotlin/io/mazewall/ffi/enforcer/internal/",
     )
 
     private val NATIVE_TRIGGER_EXACT = setOf(
@@ -575,7 +576,14 @@ internal object PathRouter {
     }
 
     private fun triggersConfined(path: String): Boolean {
-        if (path.startsWith("profiler/native/include/") || ENFORCER_PREFIXES.any(path::startsWith)) {
+        if (path == "profiler/native/CMakeLists.txt" ||
+            path.startsWith("profiler/native/include/") ||
+            path.startsWith("profiler/native/src/live_") ||
+            path.startsWith("profiler/native/src/private_sha256") ||
+            path == "profiler/native/tools/live_manifest_probe.cpp" ||
+            path in NATIVE_TRIGGER_EXACT ||
+            ENFORCER_PREFIXES.any(path::startsWith)
+        ) {
             return true
         }
         if (path in SAFE_SKIP_EXACT || CONFINED_SAFE_SKIP_PREFIXES.any(path::startsWith)) {

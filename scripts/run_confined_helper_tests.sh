@@ -86,6 +86,7 @@ id=$("${docker[@]}" create --pull=never --name "$name" --init --userns=host --ne
     --read-only --cap-drop ALL --cap-add CHECKPOINT_RESTORE --cap-add SETUID --cap-add SETGID --cap-add SETPCAP \
     --security-opt no-new-privileges --security-opt "seccomp=$profile" --user 0:0 \
     --pids-limit 1024 --memory 8g --cpus "$cpus" --ulimit core=0:0 --tmpfs /tmp:rw,nosuid,nodev,exec,size=1g \
+    --tmpfs /etc/mazewall/live:rw,nosuid,nodev,noexec,size=4m,mode=1777 \
     --env HOME=/tmp --env JAVA_HOME=/opt/java/openjdk --env GRADLE_USER_HOME=/container-gradle-home \
     --env "MAZEWALL_CONFINED_GRADLE_PROFILE=$gradle_profile" \
     --env "MAZEWALL_CONFINED_ALLOW_CACHE=$confined_allow_cache" \

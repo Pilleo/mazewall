@@ -107,6 +107,22 @@ class PathRouterTest {
             listOf(PitModule.PROFILER, PitModule.PORTALS_RUNTIME, PitModule.PORTALS_WORKER),
             confinedSkipWithNativeAndGo.mutationTasks,
         )
+
+        val liveNative = PathRouter.classifyPaths(listOf("profiler/native/src/live_stack_jni.cpp"))
+        assertTrue(liveNative.runConfined)
+        assertTrue(liveNative.runNative)
+
+        val probeTool = PathRouter.classifyPaths(listOf("profiler/native/tools/live_manifest_probe.cpp"))
+        assertTrue(probeTool.runConfined)
+        assertTrue(probeTool.runNative)
+
+        val modeAOnly = PathRouter.classifyPaths(listOf("profiler/native/src/agent.cpp"))
+        assertFalse(modeAOnly.runConfined)
+        assertTrue(modeAOnly.runNative)
+
+        val enforcerFfi = PathRouter.classifyPaths(listOf("enforcer/src/main/kotlin/io/mazewall/ffi/enforcer/internal/OwnedStackScopingBootstrap.kt"))
+        assertTrue(enforcerFfi.runNative)
+        assertTrue(enforcerFfi.runConfined)
     }
 
     @Test

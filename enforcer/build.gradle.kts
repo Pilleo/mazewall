@@ -1,5 +1,6 @@
 import io.mazewall.build.ConfinedFixtureClasspathArgumentProvider
 import io.mazewall.build.ConfinedLaneFingerprintTask
+import io.mazewall.build.ConfinedLiveStackNativeArgumentProvider
 import io.mazewall.build.FocusedTestTasks
 import io.mazewall.build.KernelEnvironmentFingerprint
 import io.mazewall.build.MapFilesAccessCheckAction
@@ -134,6 +135,13 @@ tasks.register<ConfinedLaneFingerprintTask>("confinedLaneFingerprint") {
         rootProject.file("infra/dev/confined-helper-seccomp.json"),
         rootProject.file("gradle/wrapper/gradle-wrapper.properties"),
         layout.projectDirectory.file("src/confinedIntegrationTest/resources/fixture/Operation.java"),
+        rootProject.fileTree("profiler/native") {
+            include("CMakeLists.txt")
+            include("include/**")
+            include("src/live_*")
+            include("src/private_sha256*")
+            include("tools/live_manifest_probe.cpp")
+        },
     )
     kernelEnvironment.set(providers.of(KernelEnvironmentFingerprint::class.java) {})
     fingerprintFile.set(layout.buildDirectory.file("confined-lane/fingerprint.txt"))
@@ -203,15 +211,73 @@ val confinedOperationFixtureJar =
 
 val confinedChildEffectsFixtureJar =
     tasks.register<Jar>("confinedChildEffectsFixtureJar") {
-        dependsOn(tasks.named("compileConfinedIntegrationTestKotlin"))
+        dependsOn(tasks.named(sourceSets["confinedIntegrationTest"].classesTaskName))
         archiveClassifier.set("confined-child-effects-fixture")
         from(sourceSets["confinedIntegrationTest"].output.classesDirs)
+    }
+
+val confinedNativeDir = layout.buildDirectory.dir("confined-native")
+val confinedLiveAgentFile = layout.buildDirectory.file("confined-native/libmazewall_live_stack.so")
+val confinedManifestProbeFile = layout.buildDirectory.file("confined-native/libmazewall_manifest_probe.so")
+val confinedNativeCoreSources =
+    listOf(
+        "src/live_stack_context.cpp",
+        "src/live_stack_jni.cpp",
+        "src/live_stack_checked_projection.cpp",
+        "src/private_sha256.cpp",
+        "src/live_startup_binding.cpp",
+        "src/live_distribution_manifest.cpp",
+        "src/live_startup_capture.cpp",
+        "src/live_java_observation.cpp",
+    )
+
+val compileConfinedLiveStackNative =
+    tasks.register<Exec>("compileConfinedLiveStackNative") {
+        group = "verification"
+        description = "Compiles libmazewall_live_stack.so and libmazewall_manifest_probe.so with clang++ for confinedIntegrationTest."
+        val nativeRoot = rootProject.layout.projectDirectory.dir("profiler/native")
+        val javaHome =
+            javaToolchains
+                .launcherFor {
+                    languageVersion.set(JavaLanguageVersion.of(io.mazewall.build.BuildPolicy.TOOLCHAIN_VERSION))
+                }.map { it.metadata.installationPath.asFile.absolutePath }
+        inputs.dir(nativeRoot.dir("include"))
+        inputs.file(nativeRoot.file("src/live_stack_agent.cpp"))
+        inputs.file(nativeRoot.file("tools/live_manifest_probe.cpp"))
+        inputs.files(confinedNativeCoreSources.map { nativeRoot.file(it) })
+        outputs.files(confinedLiveAgentFile, confinedManifestProbeFile)
+        val outDirPath = confinedNativeDir.get().asFile.absolutePath
+        val nativeRootPath = nativeRoot.asFile.absolutePath
+        val coreArgs = confinedNativeCoreSources.joinToString(" ") { "$nativeRootPath/$it" }
+        commandLine(
+            "/bin/sh",
+            "-c",
+            """
+            set -eu
+            mkdir -p "$outDirPath"
+            jdk_home="${'$'}1"
+            clang++ -std=c++20 -O2 -fPIC -shared -fvisibility=hidden -fvisibility-inlines-hidden \
+                -Wall -Wextra -Werror -Wl,--build-id=sha1 \
+                -I"$nativeRootPath/include" -I"$nativeRootPath/src" \
+                -I"${'$'}jdk_home/include" -I"${'$'}jdk_home/include/linux" \
+                "$nativeRootPath/src/live_stack_agent.cpp" $coreArgs \
+                -o "$outDirPath/libmazewall_live_stack.so"
+            clang++ -std=c++20 -O2 -fPIC -shared \
+                -Wall -Wextra -Werror -Wl,--build-id=sha1 \
+                -I"$nativeRootPath/include" -I"$nativeRootPath/src" \
+                -I"${'$'}jdk_home/include" -I"${'$'}jdk_home/include/linux" \
+                "$nativeRootPath/tools/live_manifest_probe.cpp" "$nativeRootPath/src/private_sha256.cpp" \
+                -ldl -o "$outDirPath/libmazewall_manifest_probe.so"
+            """.trimIndent(),
+            "compileConfinedLiveStackNative",
+            javaHome.get(),
+        )
     }
 
 tasks.register<Test>("confinedIntegrationTest") {
     configureEnforcerSuite("confinedIntegrationTest")
     description = "Confined-helper kernel tests executed inside the dedicated CAP_CHECKPOINT_RESTORE container"
-    dependsOn(tasks.named("jar"), confinedChildEffectsFixtureJar, confinedOperationFixtureJar)
+    dependsOn(tasks.named("jar"), confinedChildEffectsFixtureJar, confinedOperationFixtureJar, compileConfinedLiveStackNative)
     inputs.property("mazewallKernelLane", mazewallKernelLane)
     inputs
         .files(
@@ -230,6 +296,12 @@ tasks.register<Test>("confinedIntegrationTest") {
             fixtureArgs.childEffectsFixtureJar.set(confinedChildEffectsFixtureJar.flatMap { it.archiveFile })
             fixtureArgs.operationFixtureJar.set(confinedOperationFixtureJar.flatMap { it.archiveFile })
             fixtureArgs.runtimeFiles.from(configurations.named("confinedIntegrationTestRuntimeClasspath"))
+        },
+    )
+    jvmArgumentProviders.add(
+        objects.newInstance(ConfinedLiveStackNativeArgumentProvider::class.java).also { nativeArgs ->
+            nativeArgs.liveAgent.set(confinedLiveAgentFile)
+            nativeArgs.manifestProbe.set(confinedManifestProbeFile)
         },
     )
     mustRunAfter(freshJvmTest)
