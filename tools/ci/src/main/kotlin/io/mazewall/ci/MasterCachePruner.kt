@@ -115,6 +115,8 @@ internal object MasterCachePruner {
         "go-build-cache-v3-",
         "go-jvm-enricher-deps-v1-",
         "go-jvm-enricher-build-cache-v1-",
+        "go-ig-enricher-deps-v1-",
+        "go-ig-enricher-build-cache-v1-",
     )
 
     private val RETIRED_PREFIXES = listOf(

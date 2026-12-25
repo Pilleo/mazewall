@@ -151,6 +151,7 @@ internal object PathRouter {
         "infra/",
         "scripts/",
         "profiler/hotspot-agentless/",
+        "profiler/enricher-core/",
         "profiler/jvm-enricher/",
         "profiler/ig-enricher/",
     )
@@ -171,6 +172,7 @@ internal object PathRouter {
     )
 
     private const val GO_TRIGGER_PREFIX = "profiler/hotspot-agentless/"
+    private const val ENRICHER_CORE_TRIGGER_PREFIX = "profiler/enricher-core/"
     private const val JVM_ENRICHER_TRIGGER_PREFIX = "profiler/jvm-enricher/"
     private const val IG_ENRICHER_TRIGGER_PREFIX = "profiler/ig-enricher/"
 
@@ -228,6 +230,7 @@ internal object PathRouter {
         "tests/",
         "portals/codegen/",
         "profiler/hotspot-agentless/",
+        "profiler/enricher-core/",
         "profiler/jvm-enricher/",
         "profiler/ig-enricher/",
         "profiler-jvmti-ebpf/",
@@ -317,6 +320,10 @@ internal object PathRouter {
             }
             if (rawPath.startsWith(GO_TRIGGER_PREFIX)) {
                 runGo = true
+            }
+            if (rawPath.startsWith(ENRICHER_CORE_TRIGGER_PREFIX)) {
+                runJvmEnricher = true
+                runIgEnricher = true
             }
             if (rawPath.startsWith(JVM_ENRICHER_TRIGGER_PREFIX)) {
                 runJvmEnricher = true
@@ -413,6 +420,7 @@ internal object PathRouter {
     private fun isKotlinProfilerPath(path: String): Boolean =
         path.startsWith("profiler/") &&
             !path.startsWith(GO_TRIGGER_PREFIX) &&
+            !path.startsWith(ENRICHER_CORE_TRIGGER_PREFIX) &&
             !path.startsWith(JVM_ENRICHER_TRIGGER_PREFIX) &&
             !path.startsWith(IG_ENRICHER_TRIGGER_PREFIX)
 

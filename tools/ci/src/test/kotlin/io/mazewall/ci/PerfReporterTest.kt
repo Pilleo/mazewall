@@ -149,6 +149,48 @@ class PerfReporterTest {
         assertTrue(report.laneStats.none { "\${{" in it.jobName })
         assertTrue(report.checks.any { it.name == "Active p90: Confined Helper Kernel" && it.status == MetricStatus.PASS })
 
+        assertTrue(
+            PerfReporter.isJobActive(
+                WorkflowJobSummary(
+                    id = 40L,
+                    name = "Native C++ & HotSpot Agentless Go",
+                    conclusion = "success",
+                    startedAt = now.minusSeconds(300),
+                    completedAt = now.minusSeconds(120),
+                    steps = listOf(
+                        JobStepSummary("Run Native Stack Agent CMake and CTest", "skipped"),
+                        JobStepSummary("Run HotSpot Agentless Go Unit and Vulnerability Gates", "skipped"),
+                        JobStepSummary("Run JVM Enricher Go and eBPF Unit, Vulnerability, and Build Gates", "skipped"),
+                        JobStepSummary("Run IG Enricher Go Unit, Vulnerability, and Build Gates", "success"),
+                    ),
+                ),
+            ),
+        )
+        assertTrue(
+            PerfReporter.isJobActive(
+                WorkflowJobSummary(
+                    id = 41L,
+                    name = "JVMTI-eBPF Host Quality",
+                    conclusion = "success",
+                    startedAt = now.minusSeconds(300),
+                    completedAt = now.minusSeconds(120),
+                    steps = listOf(JobStepSummary("Run JVMTI-eBPF Host Quality Checks", "success")),
+                ),
+            ),
+        )
+        assertFalse(
+            PerfReporter.isJobActive(
+                WorkflowJobSummary(
+                    id = 42L,
+                    name = "JVMTI-eBPF Host Quality",
+                    conclusion = "success",
+                    startedAt = now.minusSeconds(300),
+                    completedAt = now.minusSeconds(295),
+                    steps = listOf(JobStepSummary("Run JVMTI-eBPF Host Quality Checks", "skipped")),
+                ),
+            ),
+        )
+
         val md = PerfReporter.renderMarkdown(report)
         assertTrue("Actions Cache Total" in md)
         assertTrue("CI Active vs Fast-Skipped Lanes" in md)

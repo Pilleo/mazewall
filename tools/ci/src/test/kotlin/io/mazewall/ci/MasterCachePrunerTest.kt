@@ -106,6 +106,8 @@ class MasterCachePrunerTest {
         assertTrue(MasterCachePruner.classifyMasterCacheKey("confined-cc-v1-Linux-X64-sha256:$hash64a-$k1-full-$hash64b") is CacheFamily.Retired)
         assertTrue(MasterCachePruner.classifyMasterCacheKey("setup-go-Linux-x64-1.23") is CacheFamily.Retired)
         assertTrue(MasterCachePruner.classifyMasterCacheKey("podman-runner-v2-$hash64a") is CacheFamily.SingleActive)
+        assertTrue(MasterCachePruner.classifyMasterCacheKey("go-ig-enricher-deps-v1-Linux-X64-$hash64a") is CacheFamily.SingleActive)
+        assertTrue(MasterCachePruner.classifyMasterCacheKey("go-ig-enricher-build-cache-v1-Linux-X64-$hash64a") is CacheFamily.SingleActive)
         assertTrue(MasterCachePruner.classifyMasterCacheKey("mystery-future-cache-v9-abc") is CacheFamily.Unclassified)
     }
 
