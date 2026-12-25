@@ -722,21 +722,34 @@ internal class ProfilerTraceListener(
 
     private fun captureStackTrace(event: TraceEvent): Array<StackTraceElement>? {
         val captureEnabled = if (evidence != null) evidence.captureStackTraces else stackTracesMap != null
-        return if (!captureEnabled || event.tid.value == 0) {
-            null
-        } else {
-            val tracked = threadFor(event.tid)
-            when {
-                tracked != null -> tracked.stackTrace
-                event is TraceEvent.Exec ->
-                    TraceAttributionHelpers.findProcessForkAndExecStack()
-                        ?: arrayOf(StackTraceElement("<untracked_descendant_thread>", "run", null, -1))
-                event.openerExecutableInternal != null &&
-                    io.mazewall.profiler.api.ProfilerAckPreload.hostExecutablePath != null &&
-                    event.openerExecutableInternal != io.mazewall.profiler.api.ProfilerAckPreload.hostExecutablePath
-                -> null
-                else -> arrayOf(StackTraceElement("<untracked_descendant_thread>", "run", null, -1))
+        if (!captureEnabled || event.tid.value == 0) {
+            return null
+        }
+        val tracked = threadFor(event.tid)
+        if (tracked != null) {
+            return tracked.stackTrace
+        }
+        val hostExe = io.mazewall.profiler.api.ProfilerAckPreload.hostExecutablePath
+        val isExternalDescendant =
+            event.openerExecutableInternal != null &&
+                hostExe != null &&
+                event.openerExecutableInternal != hostExe
+        val fallback =
+            if (isExternalDescendant) {
+                null
+            } else {
+                arrayOf(StackTraceElement("<untracked_descendant_thread>", "run", null, -1))
             }
+        return when (event) {
+            is TraceEvent.Exec ->
+                TraceAttributionHelpers.findProcessForkAndExecStack()
+                    ?: arrayOf(StackTraceElement("<untracked_descendant_thread>", "run", null, -1))
+            is TraceEvent.Generic,
+            is TraceEvent.Open,
+            is TraceEvent.Mmap,
+            is TraceEvent.Socket,
+            is TraceEvent.FsMutation,
+            -> fallback
         }
     }
 }
