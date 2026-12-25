@@ -1,3 +1,5 @@
+@file:OptIn(MazewallExperimental::class)
+
 package io.mazewall.portal
 
 import io.mazewall.enforcer.api.MazewallExperimental
@@ -229,7 +231,6 @@ public class ProcessBroker internal constructor(
         workerLaunch,
         workerProfile,
         launchProfile,
-        launchContract,
         limits,
         generationCaptures,
         launcher,

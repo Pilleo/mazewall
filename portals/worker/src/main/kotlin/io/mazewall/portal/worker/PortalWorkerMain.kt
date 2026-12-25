@@ -107,6 +107,7 @@ public object PortalWorkerMain {
         val guestClasspath: List<Path> = emptyList(),
         val runtimeConfig: RuntimePortalWorkerConfig? = null,
         val maxConcurrency: Int = 1,
+        val inheritedFd: Int? = null,
     )
 
     internal interface WorkerStartupChannel {
@@ -163,6 +164,7 @@ public object PortalWorkerMain {
                 guestClasspath = guestClasspath,
                 runtimeConfig = runtimeConfig,
                 maxConcurrency = parseMaxConcurrency(args),
+                inheritedFd = PortalWorkerInheritedFd.parse(args),
             ),
         )
     }
@@ -254,7 +256,6 @@ public object PortalWorkerMain {
                 null
             }
         if (enabled) {
-            require(PortalWorkerArgs.ISOLATED_LAUNCH_ID !in args) { "--pre-exec-landlock cannot be combined with --isolated-launch-id" }
             return PreExecMode.Enabled(canary = canary, allowScratchFsWrites = allowScratchFsWrites)
         }
         return PreExecMode.Disabled
@@ -310,7 +311,7 @@ public object PortalWorkerMain {
             val maxOpenFiles = PortalWorkerOpenFiles.apply(args)
             val receiptLifetime = PortalWorkerProcessReceiptLifetime()
             val sockets = RealSocketManager
-            val connected = sockets.connect(plan.socketPath)
+            val connected = PortalWorkerInheritedFd.openSocket(plan, sockets)
             val channel =
                 io.mazewall.platform.fd.ResourceRetirement
                     .runWithRollback(

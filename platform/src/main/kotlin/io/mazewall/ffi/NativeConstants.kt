@@ -265,6 +265,7 @@ public object NativeConstants { // Poll events
     // Scheduler / priority / clone flags
     public const val PRIO_PROCESS: Int = 0
     public const val CLONE_NEW_MASK: Int = 0x7E020000
+    public const val CLONE_INTO_CGROUP: Long = 0x200000000L
 
     // POSIX signals
     public const val SIGKILL: Int = 9

@@ -1,6 +1,10 @@
 package io.mazewall.enforcer.api
 
 import io.mazewall.enforcer.subprocess.SubprocessLauncher
+import io.mazewall.platform.fd.FdOwnership
+import io.mazewall.platform.fd.FdState
+import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.MazewallInternal
 import java.lang.ProcessBuilder.Redirect
 import java.nio.file.Path
@@ -11,6 +15,10 @@ import java.nio.file.Path
  * Unlike `MazewallProcess`, this preserves the exact caller-prepared environment map so
  * portal worker launch contracts (`STRICT` empty env, `OPERATOR` markers, `INHERITED`)
  * remain verifiable before post-boot `TSYNC` Seccomp installation.
+ *
+ * When [inheritedFd3] is supplied, ownership transfers to [PreExecLandlockLauncher.start]: the
+ * descriptor is normalized to a safe slot (`>= 4`), duplicated onto child FD 3 without
+ * `FD_CLOEXEC`, and closed in the parent on both success and failure.
  */
 @MazewallInternal
 public class PreExecLandlockLaunchRequest(
@@ -21,6 +29,7 @@ public class PreExecLandlockLaunchRequest(
     public val redirectErrorStream: Boolean = true,
     public val logNewExec: Boolean = false,
     readWritePaths: Set<Path> = emptySet(),
+    public val inheritedFd3: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null,
 ) {
     public val command: List<String> = java.util.List.copyOf(command)
     public val readOnlyPaths: Set<Path> = java.util.Set.copyOf(readOnlyPaths)
@@ -75,7 +84,12 @@ public object PreExecLandlockLauncher {
                         redirectErrorStream = request.redirectErrorStream,
                     ),
             )
-        val outcome = SubprocessLauncher.startLandlockOnly(spec, logNewExec = request.logNewExec)
+        val outcome =
+            SubprocessLauncher.startLandlockOnly(
+                spec = spec,
+                logNewExec = request.logNewExec,
+                inheritedFd3 = request.inheritedFd3,
+            )
         return PreExecLandlockLaunchResult(
             process = outcome.process,
             landlockAbi = outcome.landlockAbi,

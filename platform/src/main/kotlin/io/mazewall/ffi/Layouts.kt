@@ -262,6 +262,35 @@ public object Layouts {
     public const val OPEN_HOW_SIZE: Long = 24L
 
     /**
+     * Corresponds to `struct clone_args` in `<linux/sched.h>` (Linux 5.7+ cgroup field, 88 bytes).
+     */
+    public val CLONE_ARGS: StructLayout = MemoryLayout.structLayout(
+        NATIVE_LONG.withName("flags"),
+        NATIVE_LONG.withName("pidfd"),
+        NATIVE_LONG.withName("child_tid"),
+        NATIVE_LONG.withName("parent_tid"),
+        NATIVE_LONG.withName("exit_signal"),
+        NATIVE_LONG.withName("stack"),
+        NATIVE_LONG.withName("stack_size"),
+        NATIVE_LONG.withName("tls"),
+        NATIVE_LONG.withName("set_tid"),
+        NATIVE_LONG.withName("set_tid_size"),
+        NATIVE_LONG.withName("cgroup"),
+    )
+    public val CLONE_ARGS_SIZE: Long = CLONE_ARGS.byteSize()
+    public val CLONE_ARGS_FLAGS_OFFSET: Long = CLONE_ARGS.byteOffset(MemoryLayout.PathElement.groupElement("flags"))
+    public val CLONE_ARGS_PIDFD_OFFSET: Long = CLONE_ARGS.byteOffset(MemoryLayout.PathElement.groupElement("pidfd"))
+    public val CLONE_ARGS_CHILD_TID_OFFSET: Long = CLONE_ARGS.byteOffset(MemoryLayout.PathElement.groupElement("child_tid"))
+    public val CLONE_ARGS_PARENT_TID_OFFSET: Long = CLONE_ARGS.byteOffset(MemoryLayout.PathElement.groupElement("parent_tid"))
+    public val CLONE_ARGS_EXIT_SIGNAL_OFFSET: Long = CLONE_ARGS.byteOffset(MemoryLayout.PathElement.groupElement("exit_signal"))
+    public val CLONE_ARGS_STACK_OFFSET: Long = CLONE_ARGS.byteOffset(MemoryLayout.PathElement.groupElement("stack"))
+    public val CLONE_ARGS_STACK_SIZE_OFFSET: Long = CLONE_ARGS.byteOffset(MemoryLayout.PathElement.groupElement("stack_size"))
+    public val CLONE_ARGS_TLS_OFFSET: Long = CLONE_ARGS.byteOffset(MemoryLayout.PathElement.groupElement("tls"))
+    public val CLONE_ARGS_SET_TID_OFFSET: Long = CLONE_ARGS.byteOffset(MemoryLayout.PathElement.groupElement("set_tid"))
+    public val CLONE_ARGS_SET_TID_SIZE_OFFSET: Long = CLONE_ARGS.byteOffset(MemoryLayout.PathElement.groupElement("set_tid_size"))
+    public val CLONE_ARGS_CGROUP_OFFSET: Long = CLONE_ARGS.byteOffset(MemoryLayout.PathElement.groupElement("cgroup"))
+
+    /**
      * Corresponds to `struct landlock_net_port_attr` in `<linux/landlock.h>`.
      */
     public val LANDLOCK_NET_PORT_ATTR: StructLayout = MemoryLayout.structLayout(

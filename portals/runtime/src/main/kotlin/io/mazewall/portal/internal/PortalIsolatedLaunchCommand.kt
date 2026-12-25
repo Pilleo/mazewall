@@ -8,6 +8,7 @@ import io.mazewall.portal.spi.PortalOpenFileLimit
 import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.spi.PortalWorkerGeneration
 import java.io.File
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 
@@ -20,6 +21,24 @@ internal fun isolatedLaunchContract(): PortalLaunchContract =
     )
 
 internal object PortalIsolatedLaunchCommand {
+    internal const val NO_PERF_DATA_FLAG: String = "-XX:-UsePerfData"
+    internal const val NO_CONTAINER_SUPPORT_FLAG: String = "-XX:-UseContainerSupport"
+    internal const val DISABLE_ATTACH_FLAG: String = "-XX:+DisableAttachMechanism"
+    private val DEFAULT_BWRAP_PATH: Path = Path.of("/usr/bin/bwrap")
+    internal val HARDENED_JVM_ARGS: List<String> =
+        listOf(
+            NO_PERF_DATA_FLAG,
+            NO_CONTAINER_SUPPORT_FLAG,
+            DISABLE_ATTACH_FLAG,
+        )
+
+    internal fun defaultBwrapPath(): Path? = DEFAULT_BWRAP_PATH.takeIf { Files.isExecutable(it) }
+
+    internal data class Options(
+        val bwrapPath: Path? = defaultBwrapPath(),
+        val preExecLandlock: Boolean = false,
+    )
+
     fun build(
         javaPath: Path,
         unsharePath: Path,
@@ -30,7 +49,10 @@ internal object PortalIsolatedLaunchCommand {
         credentials: PortalIsolatedWorkerCredentials,
         workerEndpoint: Path,
         launchId: UUID,
+        options: Options = Options(),
     ): List<String> {
+        val bwrapPath = options.bwrapPath
+        val preExecLandlock = options.preExecLandlock
         require(request.launchContract == isolatedLaunchContract().identity) {
             "isolated launcher request has an unexpected launch contract"
         }
@@ -46,6 +68,9 @@ internal object PortalIsolatedLaunchCommand {
                 add("--require-cgroup")
             }
         val moduleSplit = PortalWorkerModulePath.partitionOrNull(entry.classpath)
+        require(!preExecLandlock || moduleSplit != null) {
+            "isolated pre-exec Landlock requires a split trusted JPMS module path"
+        }
         val guestArgs =
             if (moduleSplit != null && moduleSplit.guestClasspath.isNotEmpty()) {
                 listOf(
@@ -55,6 +80,7 @@ internal object PortalIsolatedLaunchCommand {
             } else {
                 emptyList()
             }
+        val preExecArgs = if (preExecLandlock) listOf(PortalWorkerArgs.PRE_EXEC_LANDLOCK) else emptyList()
         val workerArguments =
             listOf(workerEndpoint.toString()) +
                 resourceArguments +
@@ -74,6 +100,7 @@ internal object PortalIsolatedLaunchCommand {
                     "--isolated-launch-id",
                     launchId.toString(),
                 ) +
+                preExecArgs +
                 guestArgs
         val jvm =
             JvmChildProcess
@@ -88,14 +115,43 @@ internal object PortalIsolatedLaunchCommand {
                         modulePath = moduleSplit?.modulePath.orEmpty(),
                         nativeAccessModules = if (moduleSplit != null) PortalWorkerModulePath.NATIVE_ACCESS_MODULES else emptyList(),
                         mainModule = if (moduleSplit != null) PortalWorkerModulePath.WORKER_MODULE else null,
+                        extraJvmArgs = HARDENED_JVM_ARGS,
                     ),
                 ).toMutableList()
                 .also { it[0] = javaPath.toString() }
-        return buildList {
+        return assembleWrapperCommand(setprivPath, unsharePath, bwrapPath, credentials, jvm)
+    }
+
+    private fun assembleWrapperCommand(
+        setprivPath: Path,
+        unsharePath: Path,
+        bwrapPath: Path?,
+        credentials: PortalIsolatedWorkerCredentials,
+        jvm: List<String>,
+    ): List<String> =
+        buildList {
             add(setprivPath.toString())
             addAll(listOf("--pdeathsig", "KILL", "--"))
             add(unsharePath.toString())
             addAll(listOf("--fork", "--pid", "--mount-proc", "--propagation", "private", "--kill-child", "--"))
+            bwrapPath?.let { bwrap ->
+                add(bwrap.toString())
+                addAll(
+                    listOf(
+                        "--as-pid-1",
+                        "--dev-bind",
+                        "/",
+                        "/",
+                        "--perms",
+                        "0555",
+                        "--size",
+                        "4096",
+                        "--tmpfs",
+                        "/tmp",
+                        "--",
+                    ),
+                )
+            }
             add(setprivPath.toString())
             addAll(
                 listOf(
@@ -115,5 +171,4 @@ internal object PortalIsolatedLaunchCommand {
             )
             addAll(jvm)
         }
-    }
 }

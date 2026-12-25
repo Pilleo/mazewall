@@ -1,4 +1,7 @@
 package io.mazewall.portal.internal
+import io.mazewall.enforcer.api.PreExecLandlockLaunchRequest
+import io.mazewall.enforcer.api.PreExecLandlockLauncher
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.networking.UnixPeerCredentials
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.FdOwnership
@@ -10,6 +13,7 @@ import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.process.destroyForciblyWithDescendants
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.RealSocketManager
+import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.portal.spi.CleanupCollector
 import io.mazewall.portal.spi.PortalWorkerGeneration
 import java.io.File
@@ -24,6 +28,7 @@ import java.util.concurrent.TimeUnit
 /** Linux implementation whose privilege is limited to launch setup and owned-resource cleanup. */
 internal class PortalIsolatedLinuxLauncherBackend(
     private val registry: PortalIsolatedLauncherRegistry,
+    private val preExecLandlock: Boolean = false,
 ) : PortalIsolatedLauncherBackend {
     private val cgroupRoot = requireNotNull(registry.cgroupRoot) { "isolated launcher requires a cgroup v2 root" }
     private val endpointRoot = registry.socketPath.parent.resolve("workers")
@@ -60,6 +65,12 @@ internal class PortalIsolatedLinuxLauncherBackend(
                     "isolated launcher worker manifests do not match the broker request"
                 }
                 val openedEndpoint = WorkerEndpoint.create(endpointRoot, credentials).also { resources.endpoint = it }
+                if (preExecLandlock) {
+                    val landlockAbi = probeLandlockAbi()
+                    check(landlockAbi >= MIN_PRE_EXEC_LANDLOCK_ABI) {
+                        "isolated pre-exec Landlock requires ABI v1+ (observed v$landlockAbi)"
+                    }
+                }
                 val command =
                     PortalIsolatedLaunchCommand.build(
                         registry.javaPath,
@@ -71,13 +82,13 @@ internal class PortalIsolatedLinuxLauncherBackend(
                         credentials,
                         openedEndpoint.socketPath,
                         launchId,
+                        options =
+                            PortalIsolatedLaunchCommand.Options(
+                                bwrapPath = if (preExecLandlock) null else PortalIsolatedLaunchCommand.defaultBwrapPath(),
+                                preExecLandlock = preExecLandlock,
+                            ),
                     )
-                val startedProcess =
-                    ProcessBuilder(command)
-                        .redirectErrorStream(true)
-                        .also { it.environment().clear() }
-                        .start()
-                        .also { resources.process = it }
+                val startedProcess = startIsolatedProcess(command, entry).also { resources.process = it }
                 val startedPump = PortalWorkerOutput(startedProcess.inputStream).also { resources.pump = it }
                 val acceptedWorker = acceptWorker(openedEndpoint, startedProcess, deadline).also { resources.worker = it }
                 val peer = UnixPeerCredentials.observe(LinuxNative.snapshot(), acceptedWorker)
@@ -135,6 +146,51 @@ internal class PortalIsolatedLinuxLauncherBackend(
             endpoint?.let { owner -> retirement.attempt { owner.retire() } }
         }
     }
+
+    private fun startIsolatedProcess(
+        command: List<String>,
+        entry: PortalIsolatedLauncherEntry,
+    ): Process {
+        if (!preExecLandlock) {
+            return ProcessBuilder(command)
+                .redirectErrorStream(true)
+                .also { it.environment().clear() }
+                .start()
+        }
+        val readOnlyPaths =
+            buildSet {
+                add(Path.of(System.getProperty("java.home")).toRealPath())
+                add(registry.javaPath.toRealPath())
+                add(registry.unsharePath.toRealPath())
+                add(registry.setprivPath.toRealPath())
+                add(entry.workerBundle.toRealPath())
+                entry.classpath.forEach { add(it.toRealPath()) }
+            }
+        return PreExecLandlockLauncher
+            .start(
+                PreExecLandlockLaunchRequest(
+                    command = command,
+                    workingDir = Path.of("/"),
+                    readOnlyPaths = readOnlyPaths,
+                    environment = emptyMap(),
+                    redirectErrorStream = true,
+                ),
+            ).process
+    }
+
+    private fun probeLandlockAbi(): Int =
+        when (
+            val result =
+                LinuxNative.snapshot().raw.syscall(
+                    NativeConstants.LANDLOCK_CREATE_RULESET_NR,
+                    NativeArg.LongArg(0L),
+                    NativeArg.LongArg(0L),
+                    NativeArg.LongArg(NativeConstants.LANDLOCK_CREATE_RULESET_VERSION),
+                )
+        ) {
+            is LinuxNative.SyscallResult.Success -> result.value.toInt()
+            is LinuxNative.SyscallResult.Error -> -1
+        }
 
     private fun acceptWorker(
         endpoint: WorkerEndpoint,
@@ -257,6 +313,7 @@ internal class PortalIsolatedLinuxLauncherBackend(
     }
 
     private companion object {
+        const val MIN_PRE_EXEC_LANDLOCK_ABI = 1
         const val ACCEPT_POLL_MS = 50
         const val CGROUP_POLL_MS = 20L
         const val PROCESS_EXIT_TIMEOUT_MS = 5_000L

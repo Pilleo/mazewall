@@ -387,6 +387,41 @@ public final class io/mazewall/portal/PortalGroup {
 	public fun <init> (Ljava/lang/String;)V
 }
 
+public abstract interface annotation class io/mazewall/portal/PortalHandle : java/lang/annotation/Annotation {
+}
+
+public final class io/mazewall/portal/PortalHandlePin : java/lang/AutoCloseable {
+	public fun <init> (Lio/mazewall/portal/PortalHandleToken;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)V
+	public fun close ()V
+	public final fun getToken ()Lio/mazewall/portal/PortalHandleToken;
+	public final fun isClosed ()Z
+	public final fun requireLive ()Lio/mazewall/portal/PortalHandleToken;
+}
+
+public final class io/mazewall/portal/PortalHandleToken {
+	public static final field Companion Lio/mazewall/portal/PortalHandleToken$Companion;
+	public fun <init> (J)V
+	public fun equals (Ljava/lang/Object;)Z
+	public static final fun fromRaw (J)Lio/mazewall/portal/PortalHandleToken;
+	public final fun getRaw ()J
+	public final fun getSlotId ()I
+	public final fun getWorkerEpoch ()I
+	public fun hashCode ()I
+	public final fun isSameEpoch (I)Z
+	public static final fun pack (II)Lio/mazewall/portal/PortalHandleToken;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/portal/PortalHandleToken$Companion {
+	public final fun fromRaw (J)Lio/mazewall/portal/PortalHandleToken;
+	public final fun pack (II)Lio/mazewall/portal/PortalHandleToken;
+}
+
+public final class io/mazewall/portal/PortalHandles {
+	public static final field INSTANCE Lio/mazewall/portal/PortalHandles;
+	public static final fun createProxy (Ljava/lang/Class;Lio/mazewall/portal/PortalHandlePin;Lkotlin/jvm/functions/Function3;)Ljava/lang/AutoCloseable;
+}
+
 public final class io/mazewall/portal/PortalInputSnapshot : java/lang/AutoCloseable {
 	public static final field Companion Lio/mazewall/portal/PortalInputSnapshot$Companion;
 	public final fun bytes ()[B
@@ -753,6 +788,43 @@ public final class io/mazewall/portal/PortalScratchPolicy$EphemeralDir : io/maze
 	public final fun getParentDirectory ()Ljava/nio/file/Path;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/portal/PortalSealedSpawner : java/lang/AutoCloseable {
+	public static final field Companion Lio/mazewall/portal/PortalSealedSpawner$Companion;
+	public static final fun builder ()Lio/mazewall/portal/PortalSealedSpawner$Builder;
+	public fun close ()V
+	public final fun getGroupIds ()Ljava/util/Set;
+	public final fun getHelperPid ()J
+	public final fun getLandlockAbi ()I
+	public final fun isOpen ()Z
+}
+
+public final class io/mazewall/portal/PortalSealedSpawner$Builder {
+	public final fun javaExecutable (Ljava/nio/file/Path;)Lio/mazewall/portal/PortalSealedSpawner$Builder;
+	public final fun maxConcurrentWorkers (I)Lio/mazewall/portal/PortalSealedSpawner$Builder;
+	public final fun open ()Lio/mazewall/portal/PortalSealedSpawner;
+	public final fun registerGroup (Lio/mazewall/portal/PortalSealedWorkerGroup;)Lio/mazewall/portal/PortalSealedSpawner$Builder;
+}
+
+public final class io/mazewall/portal/PortalSealedSpawner$Companion {
+	public final fun builder ()Lio/mazewall/portal/PortalSealedSpawner$Builder;
+}
+
+public final class io/mazewall/portal/PortalSealedWorkerGroup {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/nio/file/Path;Lio/mazewall/portal/PortalWorkerProfile;Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/lang/Integer;Ljava/util/Map;Ljava/util/List;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/nio/file/Path;Lio/mazewall/portal/PortalWorkerProfile;Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/lang/Integer;Ljava/util/Map;Ljava/util/List;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getActiveProcessorCount ()Ljava/lang/Integer;
+	public final fun getAllowScratchFsWrites ()Z
+	public final fun getCgroupRoot ()Ljava/nio/file/Path;
+	public final fun getEnvironment ()Ljava/util/Map;
+	public final fun getExtraJvmArgs ()Ljava/util/List;
+	public final fun getGroupId ()Ljava/lang/String;
+	public final fun getPassWorkerGroup ()Z
+	public final fun getWorkerBundle ()Ljava/nio/file/Path;
+	public final fun getWorkerClasspath ()Ljava/lang/String;
+	public final fun getWorkerProfile ()Lio/mazewall/portal/PortalWorkerProfile;
+	public final fun getWorkingDir ()Ljava/nio/file/Path;
 }
 
 public final class io/mazewall/portal/PortalServiceAmbiguousException : io/mazewall/portal/PortalIsolationException {

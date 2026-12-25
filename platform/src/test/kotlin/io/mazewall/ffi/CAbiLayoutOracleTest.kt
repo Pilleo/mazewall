@@ -36,6 +36,7 @@ class CAbiLayoutOracleTest {
         assertScopedTcpInfoAndStatPrefix(actual)
         assertMemfdAndSealConstants(actual)
         assertOpenFlagsAndHostSyscalls(actual)
+        assertCloneArgsAndCgroupConstants(actual)
     }
 
     @Test
@@ -242,6 +243,27 @@ class CAbiLayoutOracleTest {
         assertEquals(NativeConstants.PROT_READ.toLong(), actual.getValue("const.PROT_READ"))
         assertEquals(NativeConstants.PROT_WRITE.toLong(), actual.getValue("const.PROT_WRITE"))
         assertEquals(NativeConstants.MAP_PRIVATE.toLong(), actual.getValue("const.MAP_PRIVATE"))
+    }
+
+    private fun assertCloneArgsAndCgroupConstants(actual: Map<String, Long>) {
+        actual["const.CLONE_INTO_CGROUP"]?.let { value ->
+            assertEquals(NativeConstants.CLONE_INTO_CGROUP, value, "C ABI mismatch for CLONE_INTO_CGROUP")
+        }
+        actual["size.clone_args"]?.let { size ->
+            assertEquals(Layouts.CLONE_ARGS_SIZE, size, "clone_args size mismatch")
+            assertEquals(Layouts.CLONE_ARGS.byteAlignment(), actual.getValue("align.clone_args"))
+            assertEquals(Layouts.CLONE_ARGS_FLAGS_OFFSET, actual.getValue("offset.clone_args.flags"))
+            assertEquals(Layouts.CLONE_ARGS_PIDFD_OFFSET, actual.getValue("offset.clone_args.pidfd"))
+            assertEquals(Layouts.CLONE_ARGS_CHILD_TID_OFFSET, actual.getValue("offset.clone_args.child_tid"))
+            assertEquals(Layouts.CLONE_ARGS_PARENT_TID_OFFSET, actual.getValue("offset.clone_args.parent_tid"))
+            assertEquals(Layouts.CLONE_ARGS_EXIT_SIGNAL_OFFSET, actual.getValue("offset.clone_args.exit_signal"))
+            assertEquals(Layouts.CLONE_ARGS_STACK_OFFSET, actual.getValue("offset.clone_args.stack"))
+            assertEquals(Layouts.CLONE_ARGS_STACK_SIZE_OFFSET, actual.getValue("offset.clone_args.stack_size"))
+            assertEquals(Layouts.CLONE_ARGS_TLS_OFFSET, actual.getValue("offset.clone_args.tls"))
+            assertEquals(Layouts.CLONE_ARGS_SET_TID_OFFSET, actual.getValue("offset.clone_args.set_tid"))
+            assertEquals(Layouts.CLONE_ARGS_SET_TID_SIZE_OFFSET, actual.getValue("offset.clone_args.set_tid_size"))
+            assertEquals(Layouts.CLONE_ARGS_CGROUP_OFFSET, actual.getValue("offset.clone_args.cgroup"))
+        }
     }
 
     private fun assertMemfdAndSealConstants(actual: Map<String, Long>) {

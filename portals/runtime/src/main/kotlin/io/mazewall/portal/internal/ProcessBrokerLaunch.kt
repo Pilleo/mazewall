@@ -1,7 +1,10 @@
 package io.mazewall.portal.internal
 import io.mazewall.enforcer.api.ContainmentChildLaunch
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.PreExecLandlockLaunchResult
 import io.mazewall.enforcer.api.execution.ExecutionGeneration
+import io.mazewall.ffi.networking.UnixPeerCredentials
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
@@ -18,6 +21,8 @@ import io.mazewall.platform.socket.SocketManager
 import io.mazewall.portal.PortalLaunchProfile
 import io.mazewall.portal.PortalRuntimeLimits
 import io.mazewall.portal.PortalScratchPolicy
+import io.mazewall.portal.PortalSealedSpawner
+import io.mazewall.portal.PortalSealedSpawnerLaunchClaim
 import io.mazewall.portal.PortalWorkerLifecycle
 import io.mazewall.portal.PortalWorkerLifecycleState
 import io.mazewall.portal.PortalWorkerProfile
@@ -35,6 +40,7 @@ import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.spi.PortalWorkerGeneration
 import io.mazewall.portal.spi.PortalWorkerLaunch
 import io.mazewall.portal.spi.PortalWorkerReady
+import io.mazewall.portal.spi.PosixPathTrust
 import io.mazewall.portal.spi.RawPortalLaunchSpec
 import io.mazewall.portal.spi.RuntimePortalLaunchSpec
 import java.io.File
@@ -82,6 +88,7 @@ internal class WorkerSlot(
         get() = retirement.allRetired
 }
 
+@OptIn(MazewallExperimental::class)
 internal class BrokerSpawnContext(
     val limits: PortalRuntimeLimits,
     val sockets: SocketManager,
@@ -93,7 +100,9 @@ internal class BrokerSpawnContext(
     val preparer: WorkerLaunchPreparer,
     val handshake: StartupHandshake,
     val retirement: StartupRetirement,
-)
+) {
+    val sealedSpawner: PortalSealedSpawner? get() = preparer.sealedSpawner
+}
 
 internal class BrokerSpawnState(
     val registries: BrokerRegistries,
@@ -103,18 +112,22 @@ internal class BrokerSpawnState(
     val onFailedLifecycle: (PortalWorkerLifecycle) -> Unit,
 )
 
+@OptIn(MazewallExperimental::class)
 internal fun spawnWorkerFlow(
     context: BrokerSpawnContext,
     state: BrokerSpawnState,
     deadline: Deadline,
     active: () -> Boolean,
 ): AcquiredWorker {
-    ContainmentChildLaunch.requireUnfiltered("Portal worker")
-    val ep = if (context.launchProfile.isolatedEndpoint == null) {
-        PrivateUnixEndpoint.create(context.preparer.launcher, "mazewall-portal-", "portal.sock")
-    } else {
-        null
+    if (context.launchProfile.isolatedEndpoint == null && context.sealedSpawner == null) {
+        ContainmentChildLaunch.requireUnfiltered("Portal worker")
     }
+    val ep =
+        if (context.launchProfile.isolatedEndpoint == null && context.sealedSpawner == null) {
+            PrivateUnixEndpoint.create(context.preparer.launcher, "mazewall-portal-", "portal.sock")
+        } else {
+            null
+        }
     val attempt = StartupAttempt(ep)
     state.registries.provisionalAttempts.add(attempt)
     return io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
@@ -128,8 +141,10 @@ private fun attachPreparedProcess(
     mode: LaunchMode,
     process: PortalWorkerLaunchHandle,
 ) {
-    if (mode is LaunchMode.Isolated) {
-        attempt.attachPeer(mode.claim.workerSocket)
+    when (mode) {
+        is LaunchMode.Isolated -> attempt.attachPeer(mode.claim.workerSocket)
+        is LaunchMode.SealedSpawnerFd3 -> attempt.attachPeer(mode.claim.workerSocket)
+        is LaunchMode.DirectLegacy, is LaunchMode.DirectPreExec -> Unit
     }
     attempt.attachProcess(process)
 }
@@ -143,13 +158,17 @@ private fun acquireWorkerPeer(
     mode: LaunchMode,
     deadline: Deadline,
     active: () -> Boolean,
-): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
-    if (mode is LaunchMode.Isolated) return mode.claim.workerSocket
-    val endpoint = checkNotNull(ep) { "portal worker endpoint missing for non-isolated launch" }
-    val accepted = context.handshake.acceptWithin(checkNotNull(server), process, endpoint.path, deadline, active)
-    attempt.attachPeer(accepted)
-    return accepted
-}
+): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> =
+    when (mode) {
+        is LaunchMode.Isolated -> mode.claim.workerSocket
+        is LaunchMode.SealedSpawnerFd3 -> mode.claim.workerSocket
+        is LaunchMode.DirectLegacy, is LaunchMode.DirectPreExec -> {
+            val endpoint = checkNotNull(ep) { "portal worker endpoint missing for non-isolated launch" }
+            val accepted = context.handshake.acceptWithin(checkNotNull(server), process, endpoint.path, deadline, active)
+            attempt.attachPeer(accepted)
+            accepted
+        }
+    }
 
 private fun acquireWorkerResources(
     context: BrokerSpawnContext,
@@ -174,7 +193,7 @@ private fun acquireWorkerResources(
     val process = prepared.process
     attachPreparedProcess(attempt, mode, process)
     val cgroup = when (mode) {
-        is LaunchMode.Isolated -> null
+        is LaunchMode.Isolated, is LaunchMode.SealedSpawnerFd3 -> null
         is LaunchMode.DirectLegacy, is LaunchMode.DirectPreExec ->
             attempt.attachCgroup(context.cgroupController, context.cgroupRoot, process.brokerPid, context.workerProfile)
     }
@@ -184,14 +203,11 @@ private fun acquireWorkerResources(
     val peer = acquireWorkerPeer(context, attempt, server, process, ep, mode, deadline, active)
     check(process.isAlive) { "portal worker exited during handshake" }
     check(active()) { "portal worker acquisition cancelled" }
-    val preExec = (mode as? LaunchMode.DirectPreExec)?.preExec
-    if (preExec != null) {
-        PortalPreExecLauncher.verifyDirectWorkerPeerCredentials(peer, process.brokerPid)
-    }
+    val preExec = verifyPeerAndPreExecMetadata(mode, peer, process.brokerPid)
     val channel = PortalChannel(peer, context.sockets, context.limits.maxRequestBytes, context.limits.maxResponseBytes, context.limits.maxCapabilities)
     attempt.upgradePeerToChannel(channel)
     val auditRegistration = when (mode) {
-        is LaunchMode.Isolated -> null
+        is LaunchMode.Isolated, is LaunchMode.SealedSpawnerFd3 -> null
         is LaunchMode.DirectLegacy -> mode.audit
         is LaunchMode.DirectPreExec -> mode.audit
     }
@@ -225,6 +241,44 @@ private fun acquireWorkerResources(
     state.onGeneration(ExecutionGeneration.PortalInputs(gen.inputs, gen.manifests, gen.runtime))
     state.registries.provisionalAttempts.remove(attempt)
     return AcquiredWorker(slot, PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTED, process.brokerPid))
+}
+
+private const val UNSIGNED_INT_MASK = 0xffff_ffffL
+
+private fun verifyPeerAndPreExecMetadata(
+    mode: LaunchMode,
+    peer: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+    workerPid: Long,
+): PreExecLaunchMetadata? =
+    when (mode) {
+        is LaunchMode.Isolated, is LaunchMode.DirectLegacy -> null
+        is LaunchMode.DirectPreExec -> {
+            PortalPreExecLauncher.verifyDirectWorkerPeerCredentials(peer, workerPid)
+            mode.preExec
+        }
+        is LaunchMode.SealedSpawnerFd3 -> {
+            verifySealedSpawnerPeerCredentials(peer, mode.claim.helperPid)
+            PreExecLaunchMetadata(
+                landlockCanary = null,
+                policyBaseline = PortalWorkerReady.preExecBaselineForAbi(mode.claim.landlockAbi, allowScratchFsWrites = mode.claim.allowScratchFsWrites),
+                resolvedClasspath = mode.claim.resolvedModulePath,
+                workerBundle = mode.claim.workerBundle,
+            )
+        }
+    }
+
+private fun verifySealedSpawnerPeerCredentials(
+    peer: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+    expectedHelperPid: Long,
+) {
+    // socketpair(AF_UNIX) reports creator PID (helper), not child PID, in SO_PEERCRED.
+    val peerCred = UnixPeerCredentials.observe(LinuxNative.snapshot(), peer)
+    val brokerUid = PosixPathTrust.currentUid() and UNSIGNED_INT_MASK
+    val brokerGid = PosixPathTrust.currentGid() and UNSIGNED_INT_MASK
+    require(peerCred.pid == expectedHelperPid && peerCred.uid == brokerUid && peerCred.gid == brokerGid) {
+        "sealed spawner socketpair peer credentials (${peerCred.pid}:${peerCred.uid}:${peerCred.gid}) " +
+            "do not match helper ($expectedHelperPid:$brokerUid:$brokerGid)"
+    }
 }
 
 private fun prepareWorkerScratchDir(
@@ -271,7 +325,7 @@ internal data class WorkerCanaries(
 )
 
 internal data class PreExecLaunchMetadata(
-    val landlockCanary: Path,
+    val landlockCanary: Path?,
     val policyBaseline: String,
     val resolvedClasspath: String,
     val workerBundle: Path?,
@@ -285,6 +339,10 @@ internal data class AuditRegistration(
 internal sealed interface LaunchMode {
     data class Isolated(
         val claim: PortalIsolatedLaunchClaim,
+    ) : LaunchMode
+
+    data class SealedSpawnerFd3(
+        val claim: PortalSealedSpawnerLaunchClaim,
     ) : LaunchMode
 
     data class DirectLegacy(
@@ -308,25 +366,28 @@ internal data class PreparedWorkerLaunch(
     val process: PortalWorkerLaunchHandle
         get() = when (mode) {
             is LaunchMode.Isolated -> mode.claim.handle
+            is LaunchMode.SealedSpawnerFd3 -> mode.claim.handle
             is LaunchMode.DirectLegacy -> mode.process
             is LaunchMode.DirectPreExec -> mode.process
         }
 }
 
+@OptIn(MazewallExperimental::class)
 internal class WorkerLaunchPreparer(
     private val workerClasspath: String,
     private val workerLaunch: PortalWorkerLaunch?,
     private val workerProfile: PortalWorkerProfile,
     private val launchProfile: PortalLaunchProfile,
-    private val launchContract: PortalLaunchContract,
     private val limits: PortalRuntimeLimits,
     private val generationCaptures: PortalGenerationCaptures,
     val launcher: ProcessLauncher,
     private val rawLaunch: RawPortalLaunchSpec? = null,
     private val runtimeLaunch: RuntimePortalLaunchSpec? = null,
+    internal val sealedSpawner: PortalSealedSpawner? = null,
 ) {
+    private val launchContract: PortalLaunchContract = launchProfile.contract()
     val usesPreExecLandlock: Boolean
-        get() = launcher === RealProcessLauncher && launchProfile.isolatedEndpoint == null
+        get() = launcher === RealProcessLauncher && launchProfile.isolatedEndpoint == null && sealedSpawner == null
 
     fun prepare(
         endpoint: PrivateUnixEndpoint?,
@@ -337,7 +398,7 @@ internal class WorkerLaunchPreparer(
         active: () -> Boolean,
     ): PreparedWorkerLaunch {
         val classpath = requireWorkerClasspath(workerClasspath)
-        val moduleSplit = if (canaries.landlock != null) PortalWorkerModulePath.requireModuleSplit(classpath) else null
+        val moduleSplit = if (canaries.landlock != null || sealedSpawner != null) PortalWorkerModulePath.requireModuleSplit(classpath) else null
         val guestClasspath =
             if (moduleSplit != null && rawLaunch == null) {
                 runtimeLaunch?.guestClasspath ?: moduleSplit.guestClasspath
@@ -351,30 +412,48 @@ internal class WorkerLaunchPreparer(
         val mode: LaunchMode
         val expectedGeneration: PortalWorkerGeneration
         val isolatedEndpoint = launchProfile.isolatedEndpoint
-        if (isolatedEndpoint != null) {
-            val claim = acquireIsolatedLaunch(isolatedEndpoint, generation, parentSession, deadline, active)
-            mode = LaunchMode.Isolated(claim)
-            expectedGeneration = claim.handle.receipt.generation
-        } else {
-            val audit = canaries.audit?.let { canary -> AuditRegistration(requireNotNull(group) { "portal audit registration requires a worker group" }, canary) }
-            val (process, preExec) = startDirectWorker(
-                checkNotNull(endpoint),
-                classpath,
-                moduleSplit,
-                guestClasspath,
-                generation,
-                group,
-                canaries,
-                parentSession,
-                deadline,
-                active,
-            )
-            mode = if (preExec == null) {
-                LaunchMode.DirectLegacy(process, audit)
-            } else {
-                LaunchMode.DirectPreExec(process, preExec, audit)
+        val spawner = sealedSpawner
+        when {
+            isolatedEndpoint != null -> {
+                val claim = acquireIsolatedLaunch(isolatedEndpoint, generation, parentSession, deadline, active)
+                mode = LaunchMode.Isolated(claim)
+                expectedGeneration = claim.handle.receipt.generation
             }
-            expectedGeneration = generation
+            spawner != null -> {
+                val groupId = requireNotNull(group ?: spawner.defaultGroupId) { "sealed spawner launch requires a registered groupId" }
+                PortalMeasurementBudget(deadline, active).check()
+                val claim =
+                    spawner.spawnWorkerClaim(
+                        groupId = groupId,
+                        parentSession = parentSession,
+                        startupTimeoutMs = deadline.remainingMillis().coerceAtLeast(1).toLong(),
+                        launchContractArg = launchContract.argument(),
+                        workerGeneration = "${generation.inputs}:${generation.manifests}:${generation.runtime}",
+                    )
+                mode = LaunchMode.SealedSpawnerFd3(claim)
+                expectedGeneration = generation
+            }
+            else -> {
+                val audit = canaries.audit?.let { canary -> AuditRegistration(requireNotNull(group) { "portal audit registration requires a worker group" }, canary) }
+                val (process, preExec) = startDirectWorker(
+                    checkNotNull(endpoint),
+                    classpath,
+                    moduleSplit,
+                    guestClasspath,
+                    generation,
+                    group,
+                    canaries,
+                    parentSession,
+                    deadline,
+                    active,
+                )
+                mode = if (preExec == null) {
+                    LaunchMode.DirectLegacy(process, audit)
+                } else {
+                    LaunchMode.DirectPreExec(process, preExec, audit)
+                }
+                expectedGeneration = generation
+            }
         }
         return PreparedWorkerLaunch(
             instanceId = instanceId,

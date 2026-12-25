@@ -194,6 +194,11 @@ class PortalWorkerMainArgsAndDispatcherTest {
                     arrayOf("/sock", PortalWorkerArgs.PRE_EXEC_LANDLOCK, PortalWorkerArgs.LANDLOCK_CANARY, "/tmp/canary"),
                     PortalWorkerMain.PreExecMode.Enabled(Path.of("/tmp/canary")),
                 ),
+                Arguments.of(
+                    "pre-exec-with-isolated-launch",
+                    arrayOf("/sock", PortalWorkerArgs.PRE_EXEC_LANDLOCK, PortalWorkerArgs.ISOLATED_LAUNCH_ID, SAMPLE_UUID.toString()),
+                    PortalWorkerMain.PreExecMode.Enabled(null),
+                ),
             )
 
         @JvmStatic
@@ -208,10 +213,6 @@ class PortalWorkerMainArgsAndDispatcherTest {
                 Arguments.of(
                     "duplicate-pre-exec",
                     arrayOf("/sock", PortalWorkerArgs.PRE_EXEC_LANDLOCK, PortalWorkerArgs.PRE_EXEC_LANDLOCK),
-                ),
-                Arguments.of(
-                    "pre-exec-with-isolated-launch",
-                    arrayOf("/sock", PortalWorkerArgs.PRE_EXEC_LANDLOCK, PortalWorkerArgs.ISOLATED_LAUNCH_ID, SAMPLE_UUID.toString()),
                 ),
             )
 

@@ -9,6 +9,7 @@
 #include <linux/landlock.h>
 #include <linux/memfd.h>
 #include <linux/openat2.h>
+#include <linux/sched.h>
 #include <linux/seccomp.h>
 #include <linux/tcp.h>
 #include <netinet/in.h>
@@ -353,6 +354,14 @@ int main(void) {
 #endif
 #ifdef PIDFD_THREAD
     CONST(PIDFD_THREAD);
+#endif
+#ifdef CLONE_INTO_CGROUP
+    CONST(CLONE_INTO_CGROUP);
+    SIZE(clone_args); ALIGN(clone_args);
+    OFFSET(clone_args, flags); OFFSET(clone_args, pidfd); OFFSET(clone_args, child_tid);
+    OFFSET(clone_args, parent_tid); OFFSET(clone_args, exit_signal); OFFSET(clone_args, stack);
+    OFFSET(clone_args, stack_size); OFFSET(clone_args, tls); OFFSET(clone_args, set_tid);
+    OFFSET(clone_args, set_tid_size); OFFSET(clone_args, cgroup);
 #endif
     RECORD(mw_live_request_v1);
     OFFSET(mw_live_request_v1, abi_version); OFFSET(mw_live_request_v1, struct_bytes); OFFSET(mw_live_request_v1, operation); OFFSET(mw_live_request_v1, reserved0);
