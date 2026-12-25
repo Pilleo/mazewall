@@ -10,6 +10,7 @@ import io.mazewall.sbob.schema.LibraryCapabilityPolicy
 import io.mazewall.sbob.schema.LibraryCapabilitySummary
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobJvmProfile
+import io.mazewall.sbob.schema.SbobLibraryManifest
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -54,6 +55,7 @@ internal object LibraryCapabilityResolver {
         val ceilingEffects: Set<JvmEffect>,
         val steadyStateEffects: Set<JvmEffect>,
         val sha256: String,
+        val embeddedManifest: SbobLibraryManifest? = null,
     )
 
     internal class ResolvedLibrarySummaries(
@@ -111,6 +113,10 @@ internal object LibraryCapabilityResolver {
         }
 
         fun summaryIdForJar(jarName: String): String? = summaryByJar[jarName]?.id
+
+        fun allByJar(): Map<String, EffectiveLibrarySummary> = summaryByJar
+
+        fun allByClass(): Map<String, EffectiveLibrarySummary> = byClass
 
         fun toAppliedAuditList(): List<SbobJvmProfile.AppliedLibrarySummary> =
             touchedJars
@@ -217,11 +223,143 @@ internal object LibraryCapabilityResolver {
                         JarSummaryMatch(it.toCapabilitySummary(), it.module, it.version)
                     }
                     ?: continue
-            val effective = applyOverrides(match, origin.jarName, overrides) ?: continue
+            val effective = applyOverrides(match, origin.jarName, overrides, embeddedManifest) ?: continue
             result[jarName] = effective
         }
         return result
     }
+
+    internal fun narrowByReachedEntrypoints(
+        universe: ClasspathUniverse,
+        initialSummaries: ResolvedLibrarySummaries,
+        outcome: RtaCallGraphEngine.AnalysisOutcome,
+    ): ResolvedLibrarySummaries? {
+        val snapshot = universe as? SnapshotUniverse ?: return null
+        val candidateJars = initialSummaries.allByJar().filterValues { it.embeddedManifest != null }
+        val escapedJars = outcome.escapeFindings.mapNotNullTo(HashSet()) { snapshot.classToLibraryJar[it.caller.owner] }
+        val updatedByJar = LinkedHashMap<String, EffectiveLibrarySummary>()
+        for ((jarName, summary) in candidateJars) {
+            narrowSingleJar(jarName, summary, snapshot, outcome, escapedJars)?.let { updatedByJar[jarName] = it }
+        }
+        return if (updatedByJar.isEmpty()) {
+            null
+        } else {
+            ResolvedLibrarySummaries(
+                initialSummaries.allByClass().mapValues { (_, existing) ->
+                    updatedByJar[existing.matchedJar] ?: existing
+                },
+            )
+        }
+    }
+
+    private fun narrowSingleJar(
+        jarName: String,
+        summary: EffectiveLibrarySummary,
+        snapshot: SnapshotUniverse,
+        outcome: RtaCallGraphEngine.AnalysisOutcome,
+        escapedJars: Set<String>,
+    ): EffectiveLibrarySummary? {
+        val manifest = summary.embeddedManifest
+        val result: EffectiveLibrarySummary?
+        if (manifest == null || jarName in escapedJars) {
+            result = null
+        } else {
+            val classToJar = snapshot.classToLibraryJar
+            val boundaryCallees = collectBoundaryCallees(jarName, classToJar, outcome)
+            val reachedClinits =
+                outcome.callGraph.phaseAMethods.filterTo(LinkedHashSet()) {
+                    it.name == "<clinit>" && classToJar[it.owner] == jarName
+                }
+            val hasReachableClasses = outcome.callGraph.reachableClasses.any { classToJar[it] == jarName }
+            val exportedSet = manifest.exportedPackages.toSet()
+            val hasInternalBoundaryCall =
+                exportedSet.isNotEmpty() && boundaryCallees.any { pkgOf(it.owner) !in exportedSet }
+            val bailedOut =
+                (boundaryCallees.isEmpty() && reachedClinits.isEmpty() && hasReachableClasses) || hasInternalBoundaryCall
+            result =
+                if (bailedOut) {
+                    null
+                } else {
+                    buildNarrowedSummary(summary, manifest, boundaryCallees, reachedClinits, outcome)
+                }
+        }
+        return result
+    }
+
+    private fun buildNarrowedSummary(
+        summary: EffectiveLibrarySummary,
+        manifest: SbobLibraryManifest,
+        boundaryCallees: Set<io.mazewall.sbob.core.MethodSignature>,
+        reachedClinits: Set<io.mazewall.sbob.core.MethodSignature>,
+        outcome: RtaCallGraphEngine.AnalysisOutcome,
+    ): EffectiveLibrarySummary? {
+        val effectsBySig = manifest.entrypointEffects.associate { it.method to it.effects.toSet() }
+        val narrowedCeiling = computeUnionEffects(boundaryCallees + reachedClinits, effectsBySig, summary.ceilingEffects)
+        val phaseBMethods = outcome.callGraph.phaseBMethods
+        val phase0Classes = outcome.callGraph.phase0PreInitClasses
+        val steadyRoots =
+            boundaryCallees.filter { it in phaseBMethods } +
+                reachedClinits.filter { it in phaseBMethods && it.owner !in phase0Classes }
+        val narrowedSteady =
+            computeUnionEffects(steadyRoots, effectsBySig, summary.steadyStateEffects)
+                .filterTo(TreeSet()) { it in narrowedCeiling }
+        if (narrowedCeiling == summary.ceilingEffects && narrowedSteady == summary.steadyStateEffects) {
+            return null
+        }
+        val updatedDigest =
+            manifest
+                .toCapabilitySummary()
+                .copy(id = summary.id, ceilingEffects = narrowedCeiling, steadyStateEffects = narrowedSteady)
+                .auditDigest()
+        return summary.copy(
+            ceilingEffects = narrowedCeiling,
+            steadyStateEffects = narrowedSteady,
+            sha256 = updatedDigest,
+            embeddedManifest = null,
+        )
+    }
+
+    private fun collectBoundaryCallees(
+        jarName: String,
+        classToJar: Map<String, String>,
+        outcome: RtaCallGraphEngine.AnalysisOutcome,
+    ): Set<io.mazewall.sbob.core.MethodSignature> {
+        val callees = LinkedHashSet<io.mazewall.sbob.core.MethodSignature>()
+        for (edge in outcome.appToLibraryEdges) {
+            if (classToJar[edge.libraryCallee.owner] == jarName) {
+                callees.add(edge.libraryCallee)
+            }
+        }
+        for ((caller, targets) in outcome.callGraph.callEdges) {
+            if (classToJar[caller.owner] == jarName) {
+                continue
+            }
+            for (target in targets) {
+                if (classToJar[target.owner] == jarName) {
+                    callees.add(target)
+                }
+            }
+        }
+        return callees
+    }
+
+    private fun computeUnionEffects(
+        methods: Collection<io.mazewall.sbob.core.MethodSignature>,
+        effectsBySig: Map<String, Set<JvmEffect>>,
+        cap: Set<JvmEffect>,
+    ): Set<JvmEffect> {
+        val union = TreeSet<JvmEffect>()
+        for (method in methods) {
+            effectsBySig[method.toString()]?.forEach { fx ->
+                if (fx in cap) {
+                    union.add(fx)
+                }
+            }
+        }
+        return union
+    }
+
+    private fun pkgOf(internalClassName: String): String = internalClassName.substringBeforeLast('/', "")
 
     private fun selectBestMatch(
         origin: LibraryJarOrigin,
@@ -319,6 +457,7 @@ internal object LibraryCapabilityResolver {
         match: JarSummaryMatch,
         jarName: String,
         overrides: List<LibraryCapabilityOverride>,
+        embeddedManifest: SbobLibraryManifest?,
     ): EffectiveLibrarySummary? {
         val summary = match.summary
         val groupWildcard = match.matchedModule.substringBefore(':') + ":*"
@@ -338,11 +477,18 @@ internal object LibraryCapabilityResolver {
             ceiling.addAll(override.allowStartupOnlyEffects)
             steady.addAll(override.allowEffects)
         }
+        val unchanged = ceiling == summary.ceilingEffects && steady == summary.effectiveSteadyStateEffects
         val effectiveSummary =
-            if (ceiling == summary.ceilingEffects && steady == summary.effectiveSteadyStateEffects) {
+            if (unchanged) {
                 summary
             } else {
                 summary.copy(ceilingEffects = ceiling, steadyStateEffects = steady)
+            }
+        val soundEmbedded =
+            if (unchanged && summary.id.startsWith("embedded-library:") && embeddedManifest?.reflectiveEscapes?.isEmpty() == true) {
+                embeddedManifest
+            } else {
+                null
             }
         return EffectiveLibrarySummary(
             id = effectiveSummary.id,
@@ -352,6 +498,7 @@ internal object LibraryCapabilityResolver {
             ceilingEffects = ceiling,
             steadyStateEffects = steady,
             sha256 = effectiveSummary.auditDigest(),
+            embeddedManifest = soundEmbedded,
         )
     }
 

@@ -150,11 +150,11 @@ public object SbobGenerator {
                     ReachabilityMetadataParser.parse(universe, options.metadataRepos),
                     options.observeReports,
                 )
-            val librarySummaries = LibraryCapabilityResolver.resolve(universe, options.metadataRepos, options.libraryCapabilities)
+            val initialSummaries = LibraryCapabilityResolver.resolve(universe, options.metadataRepos, options.libraryCapabilities)
             val appGraph = UniversalEntrypointExtractor.extract(universe, contribution)
             val logging = LoggingConfigAnalyzer.analyze(universe, contribution.additionalLoggingXmlPaths)
 
-            val rtaOutcome =
+            val initialOutcome =
                 RtaCallGraphEngine.analyze(
                     universe = universe,
                     jdkIndex = jdkIndex,
@@ -162,8 +162,24 @@ public object SbobGenerator {
                     reachability = reachability,
                     logging = logging,
                     waivers = options.waivers,
-                    librarySummaries = librarySummaries,
+                    librarySummaries = initialSummaries,
                 )
+            val narrowedSummaries = LibraryCapabilityResolver.narrowByReachedEntrypoints(universe, initialSummaries, initialOutcome)
+            val librarySummaries = narrowedSummaries ?: initialSummaries
+            val rtaOutcome =
+                if (narrowedSummaries != null) {
+                    RtaCallGraphEngine.analyze(
+                        universe = universe,
+                        jdkIndex = jdkIndex,
+                        appGraph = appGraph,
+                        reachability = reachability,
+                        logging = logging,
+                        waivers = options.waivers,
+                        librarySummaries = narrowedSummaries,
+                    )
+                } else {
+                    initialOutcome
+                }
 
             val verifiedAudit =
                 UnsoundnessGuard.verify(
