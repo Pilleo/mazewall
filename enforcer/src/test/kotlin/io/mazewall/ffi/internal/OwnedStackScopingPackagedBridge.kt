@@ -284,7 +284,7 @@ internal object OwnedStackScopingPackagedBridge {
     private fun verifyHistoryHelperEnvironment(): Path {
         val agent = resolveVmAgentPath()
         val actualClasspath = System.getProperty("java.class.path").split(File.pathSeparator)
-        check(actualClasspath.size == 7)
+        check(actualClasspath.size == 5)
         val identity = buildCheckedFixtureIdentity(listOf(2, 257), "t4-history-helper")
         val producer = Class.forName("io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt", false, ClassLoader.getSystemClassLoader())
         val producerCodeSource = producer.protectionDomain.codeSource.location
@@ -459,7 +459,7 @@ internal object OwnedStackScopingPackagedBridge {
     private fun verifyProtectedProducerAgentAndClasspath(): Path {
         val agent = resolveVmAgentPath()
         val classpath = System.getProperty("java.class.path").split(File.pathSeparator)
-        check(classpath.size == 7)
+        check(classpath.size == 5)
         val producer = Class.forName("io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt", false, ClassLoader.getSystemClassLoader())
         check(
             Path

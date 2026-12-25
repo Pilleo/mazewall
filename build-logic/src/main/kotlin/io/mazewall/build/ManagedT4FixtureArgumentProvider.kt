@@ -63,8 +63,6 @@ abstract class ManagedT4FixtureArgumentProvider : CommandLineArgumentProvider {
                 fixtureFiles.singleFile.canonicalPath,
                 enforcerJar.get().asFile.canonicalPath,
                 dependency(Regex("""^kotlin-stdlib-[0-9].*\.jar$""")),
-                dependency(Regex("""^kotlinx-serialization-core-jvm-[0-9].*\.jar$""")),
-                dependency(Regex("""^kotlinx-serialization-json-jvm-[0-9].*\.jar$""")),
                 dependency(Regex("""^annotations-[0-9].*\.jar$""")),
                 managedLayoutFixtureJar.get().asFile.canonicalPath,
             )

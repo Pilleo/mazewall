@@ -559,8 +559,6 @@ class ConfinedHelperReadinessIntegrationTest {
         SocketHelperMain::class.java,
         LinuxNative::class.java,
         Unit::class.java,
-        kotlinx.serialization.KSerializer::class.java,
-        kotlinx.serialization.json.Json::class.java,
         kotlinx.coroutines.CoroutineScope::class.java,
         org.slf4j.LoggerFactory::class.java,
     ).map { type ->
