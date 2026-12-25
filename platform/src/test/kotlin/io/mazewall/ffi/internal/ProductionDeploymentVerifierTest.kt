@@ -263,6 +263,67 @@ class ProductionDeploymentVerifierTest {
         }
     }
 
+    @Test
+    fun `checkAgentArgument accepts default and valid live-dir and rejects malformed options`(
+        @TempDir dir: Path,
+    ) {
+        val agent = Files.write(dir.resolve("libmazewall_live_stack.so"), byteArrayOf(1)).toRealPath()
+        val id =
+            LiveStackBootstrap.LiveDeploymentIdentity(
+                LiveStackBootstrap.Profile.CLOSED_V1,
+                LiveStackBootstrap.Variant.ONLY,
+                "sha256:${"a".repeat(64)}",
+                listOf(LiveStackBootstrap.ArtifactIdentity("agent", agent.toString(), "a".repeat(64), "ab", "src")),
+                requiredV2Flags + "-agentpath:$agent=live-stack=only",
+                listOf(agent.toString(), agent.toString()),
+                "helper",
+                emptyList(),
+                emptyList(),
+                listOf(2, 257),
+                Optional.empty(),
+            )
+        ProductionDeploymentVerifier.checkAgentArgument(id, requiredV2Flags + "-agentpath:$agent=live-stack=only")
+        ProductionDeploymentVerifier.checkAgentArgument(id, requiredV2Flags + "-agentpath:$agent=live-stack=only,live-dir=/opt/mazewall/live")
+        ProductionDeploymentVerifier.checkAgentArgument(id, requiredV2Flags + "-agentpath:$agent=live-stack=only,live-dir=/tmp/app_1.2+test/live")
+
+        for (bad in listOf(
+            "-agentpath:$agent=live-stack=only,live-dir=",
+            "-agentpath:$agent=live-stack=only,live-dir=/",
+            "-agentpath:$agent=live-stack=only,live-dir=/opt/live/",
+            "-agentpath:$agent=live-stack=only,live-dir=opt/live",
+            "-agentpath:$agent=live-stack=only,live-dir=/opt//live",
+            "-agentpath:$agent=live-stack=only,live-dir=/opt/./live",
+            "-agentpath:$agent=live-stack=only,live-dir=/opt/../etc",
+            "-agentpath:$agent=live-stack=only,live-dir=/opt/live,extra=1",
+            "-agentpath:$agent=live-stack=only,live-dir=/opt/bad space",
+            "-agentpath:$agent=live-stack=shared",
+        )) {
+            assertFailsWith<UnsupportedOperationException>("expected rejection for $bad") {
+                ProductionDeploymentVerifier.checkAgentArgument(id, requiredV2Flags + bad)
+            }
+        }
+
+        val eqDir = Files.createDirectories(dir.resolve("a=b")).toRealPath()
+        val eqAgent = Files.write(eqDir.resolve("lib.so"), byteArrayOf(1)).toRealPath()
+        val eqId =
+            LiveStackBootstrap.LiveDeploymentIdentity(
+                LiveStackBootstrap.Profile.CLOSED_V1,
+                LiveStackBootstrap.Variant.ONLY,
+                "sha256:${"a".repeat(64)}",
+                listOf(LiveStackBootstrap.ArtifactIdentity("agent", eqAgent.toString(), "a".repeat(64), "ab", "src")),
+                requiredV2Flags + "-agentpath:$eqAgent=live-stack=only",
+                listOf(eqAgent.toString(), eqAgent.toString()),
+                "helper",
+                emptyList(),
+                emptyList(),
+                listOf(2, 257),
+                Optional.empty(),
+            )
+        assertFailsWith<UnsupportedOperationException> {
+            ProductionDeploymentVerifier.checkAgentArgument(eqId, requiredV2Flags + "-agentpath:$eqAgent=live-stack=only")
+        }
+    }
+
     private fun env(
         dir: Path,
         runtimeVersion: String = "25.0.0",

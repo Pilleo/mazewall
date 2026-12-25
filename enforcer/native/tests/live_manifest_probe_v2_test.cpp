@@ -13,11 +13,13 @@ std::string read_all(const std::string& path) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) {
-        std::cerr << "usage: live_manifest_probe_v2_test <out_dir>\n";
+    if (argc != 2 && !(argc == 4 && std::string_view(argv[2]) == "--live-dir")) {
+        std::cerr << "usage: live_manifest_probe_v2_test <out_dir> [--live-dir <abs>]\n";
         return 2;
     }
     const std::string out_dir = argv[1];
+    const bool explicit_live_dir = argc == 4;
+    const std::string_view live_dir = explicit_live_dir ? std::string_view(argv[3]) : mazewall::profiler::integrity::kDefaultLiveDir;
     const std::string binding_bytes = read_all(out_dir + "/startup-binding.v1");
     const std::string manifest_bytes = read_all(out_dir + "/distribution.v1");
     if (binding_bytes.empty() || manifest_bytes.empty()) {
@@ -25,7 +27,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     mazewall::profiler::integrity::Binding binding;
-    if (!mazewall::profiler::integrity::parse_binding(binding_bytes, binding)) {
+    if (!mazewall::profiler::integrity::parse_binding(binding_bytes, binding, live_dir)) {
         std::cerr << "parse_binding failed\n";
         return 1;
     }
@@ -38,7 +40,7 @@ int main(int argc, char** argv) {
         std::cerr << "expected manifest version 2, got " << manifest.version << "\n";
         return 1;
     }
-    if (!mazewall::profiler::integrity::supports_protected_launch(manifest)) {
+    if (!mazewall::profiler::integrity::supports_protected_launch(manifest, live_dir, explicit_live_dir)) {
         std::cerr << "supports_protected_launch failed\n";
         return 1;
     }

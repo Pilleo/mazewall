@@ -23,29 +23,128 @@ int close_once(int fd, int prior) {
     const int failure = errno;
     return prior ? prior : failure;
 }
-ReadResult read_fixed(const char* leaf, std::size_t limit) {
+bool trusted_owner(uid_t owner, uid_t euid) noexcept {
+    return owner == 0 || owner == euid;
+}
+bool trusted_dir_stat(const struct stat& st, uid_t euid, bool is_leaf) noexcept {
+    if (!S_ISDIR(st.st_mode) || !trusted_owner(st.st_uid, euid)) return false;
+    if ((st.st_mode & 0022) == 0) return true;
+    return !is_leaf && st.st_uid == 0 && (st.st_mode & S_ISVTX) != 0;
+}
+bool trusted_file_stat(const struct stat& st, uid_t euid) noexcept {
+    return S_ISREG(st.st_mode) && trusted_owner(st.st_uid, euid) && (st.st_mode & 0022) == 0;
+}
+int check_initial_user_namespace() {
+    const int fd = ::open("/proc/self/uid_map", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return errno;
+    std::string raw;
+    int error = 0;
+    try {
+        std::array<char, 256> block{};
+        while (true) {
+            const auto n = ::read(fd, block.data(), block.size());
+            if (n < 0) {
+                const int failure = errno;
+                if (failure == EINTR) continue;
+                error = failure;
+                break;
+            }
+            if (n == 0) break;
+            if (static_cast<std::size_t>(n) > 1024 - raw.size()) {
+                error = EPERM;
+                break;
+            }
+            raw.append(block.data(), static_cast<std::size_t>(n));
+        }
+    } catch (...) {
+        close_once(fd, 0);
+        throw;
+    }
+    error = close_once(fd, error);
+    if (error) return error;
+    if (!raw.empty() && raw.back() == '\n') raw.pop_back();
+    if (raw.empty() || raw.find('\0') != std::string::npos
+            || raw.find('\r') != std::string::npos || raw.find('\n') != std::string::npos) {
+        return EPERM;
+    }
+    std::vector<std::string_view> tokens;
+    std::size_t pos = 0;
+    while (pos < raw.size()) {
+        while (pos < raw.size() && (raw[pos] == ' ' || raw[pos] == '\t')) ++pos;
+        if (pos >= raw.size()) break;
+        std::size_t end = pos;
+        while (end < raw.size() && raw[end] != ' ' && raw[end] != '\t') ++end;
+        tokens.emplace_back(raw.data() + pos, end - pos);
+        pos = end;
+    }
+    if (tokens.size() != 3 || tokens[0] != "0" || tokens[1] != "0" || tokens[2] != "4294967295") {
+        return EPERM;
+    }
+    return 0;
+}
+std::vector<std::string> split_live_dir(std::string_view live_dir) {
+    std::vector<std::string> parts;
+    std::size_t start = 1;
+    while (start < live_dir.size()) {
+        auto end = live_dir.find('/', start);
+        if (end == std::string_view::npos) end = live_dir.size();
+        parts.emplace_back(live_dir.substr(start, end - start));
+        start = end + 1;
+    }
+    return parts;
+}
+ReadResult read_from_live_dir(
+        std::string_view live_dir,
+        const char* leaf,
+        std::size_t limit,
+        bool explicit_live_dir) {
     ReadResult result;
+    if (!valid_live_dir_path(live_dir)) { result.error = EINVAL; return result; }
+    const auto components = split_live_dir(live_dir);
+    if (components.empty()) { result.error = EINVAL; return result; }
+    const uid_t euid = ::geteuid();
     int directory = ::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (directory < 0) { result.error = errno; return result; }
-    for (const char* component : {"etc", "mazewall", "live"}) {
-        const int next = ::openat(directory, component, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    struct stat root_stat{};
+    if (::fstat(directory, &root_stat) != 0) {
+        const int failure = errno;
+        result.error = close_once(directory, failure);
+        return result;
+    }
+    if (!trusted_dir_stat(root_stat, euid, false)) {
+        result.error = close_once(directory, EPERM);
+        return result;
+    }
+    for (std::size_t i = 0; i < components.size(); ++i) {
+        const bool is_leaf = (i + 1 == components.size());
+        const int next = ::openat(directory, components[i].c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
         const int opened_error = next < 0 ? errno : 0;
         const int close_error = close_once(directory, 0);
         const int failure = opened_error ? opened_error : close_error;
         if (failure) {
-            result.absent = opened_error == ENOENT && !close_error;
+            result.absent = !explicit_live_dir && opened_error == ENOENT && !close_error;
             if (next >= 0) close_once(next, failure);
             result.error = failure;
             return result;
         }
         directory = next;
+        struct stat dir_stat{};
+        if (::fstat(directory, &dir_stat) != 0) {
+            const int stat_error = errno;
+            result.error = close_once(directory, stat_error);
+            return result;
+        }
+        if (!trusted_dir_stat(dir_stat, euid, is_leaf)) {
+            result.error = close_once(directory, EPERM);
+            return result;
+        }
     }
     const int fd = ::openat(directory, leaf, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     const int opened_error = fd < 0 ? errno : 0;
     const int closed_error = close_once(directory, 0);
     const int directory_error = opened_error ? opened_error : closed_error;
     if (directory_error) {
-        result.absent = opened_error == ENOENT && !closed_error;
+        result.absent = !explicit_live_dir && opened_error == ENOENT && !closed_error;
         if (fd >= 0) close_once(fd, directory_error);
         result.error = directory_error;
         return result;
@@ -54,6 +153,7 @@ ReadResult read_fixed(const char* leaf, std::size_t limit) {
     struct stat before{};
     if (::fstat(fd, &before) != 0) result.error = errno;
     else if (!S_ISREG(before.st_mode) || before.st_size < 0 || static_cast<std::uint64_t>(before.st_size) > limit) result.error = EINVAL;
+    else if (!trusted_file_stat(before, euid)) result.error = EPERM;
     if (!result.error) {
         result.bytes.resize(static_cast<std::size_t>(before.st_size));
         std::size_t offset = 0;
@@ -73,6 +173,7 @@ ReadResult read_fixed(const char* leaf, std::size_t limit) {
         struct stat after{};
         if (!result.error && ::fstat(fd, &after) != 0) result.error = errno;
         if (!result.error && (before.st_dev != after.st_dev || before.st_ino != after.st_ino
+                || before.st_uid != after.st_uid || before.st_mode != after.st_mode
                 || before.st_size != after.st_size || before.st_mtim.tv_sec != after.st_mtim.tv_sec
                 || before.st_mtim.tv_nsec != after.st_mtim.tv_nsec || before.st_ctim.tv_sec != after.st_ctim.tv_sec
                 || before.st_ctim.tv_nsec != after.st_ctim.tv_nsec)) result.error = EIO;
@@ -154,7 +255,8 @@ bool is_absent_conditional(const Manifest& manifest, const std::string& role_nam
     }
     return false;
 }
-bool supported_launch_v2(const Manifest& manifest) {
+bool supported_launch_v2(const Manifest& manifest, std::string_view live_dir, bool explicit_live_dir) {
+    if (!valid_live_dir_path(live_dir)) return false;
     std::size_t java_idx = 0, agent_idx = 0;
     if (!find_role(manifest, "java", java_idx) || !find_role(manifest, "agent", agent_idx)) return false;
     if (manifest.artifacts.size() < 9 || manifest.artifacts.size() > 640
@@ -168,7 +270,9 @@ bool supported_launch_v2(const Manifest& manifest) {
     for (std::size_t i = 0; i < manifest.jvm_args.size(); ++i) {
         if (manifest.process_args[1 + i] != manifest.jvm_args[i]) return false;
     }
-    const auto expected_agent = "-agentpath:" + agent_path + "=live-stack=only";
+    const auto expected_agent = explicit_live_dir
+        ? "-agentpath:" + agent_path + "=live-stack=only,live-dir=" + std::string(live_dir)
+        : "-agentpath:" + agent_path + "=live-stack=only";
     const std::array<std::string, 6> mandatory{
         "-XX:+DisableAttachMechanism", "-XX:-EnableDynamicAgentLoading", "-Xshare:off",
         "-XX:-EnableJVMCI", "--enable-native-access=ALL-UNNAMED", expected_agent};
@@ -215,8 +319,8 @@ bool supported_launch_v2(const Manifest& manifest) {
         if (manifest.process_args[i].empty() || manifest.process_args[i][0] == '@') return false;
     return true;
 }
-bool supported_launch(const Manifest& manifest) {
-    return manifest.version == 2 && supported_launch_v2(manifest);
+bool supported_launch(const Manifest& manifest, std::string_view live_dir, bool explicit_live_dir) {
+    return manifest.version == 2 && supported_launch_v2(manifest, live_dir, explicit_live_dir);
 }
 std::string digest(const std::string& input) {
     Sha256 sha;
@@ -229,14 +333,18 @@ std::string digest(const std::string& input) {
     return hex;
 }
 }
-bool supports_protected_launch(const Manifest& manifest) { return supported_launch(manifest); }
-CaptureResult capture_startup(StartupSnapshot& result) {
-    const auto binding_bytes = read_fixed("startup-binding.v1", 16384);
+bool supports_protected_launch(const Manifest& manifest, std::string_view live_dir, bool explicit_live_dir) {
+    return supported_launch(manifest, live_dir, explicit_live_dir);
+}
+CaptureResult capture_startup(StartupSnapshot& result, std::string_view live_dir, bool explicit_live_dir) {
+    if (!valid_live_dir_path(live_dir)) return {CaptureDisposition::Invalid, EINVAL};
+    const auto binding_bytes = read_from_live_dir(live_dir, "startup-binding.v1", 16384, explicit_live_dir);
     if (binding_bytes.absent) return {CaptureDisposition::Absent, 0};
     if (binding_bytes.error) return {CaptureDisposition::Invalid, binding_bytes.error};
+    if (const int ns_err = check_initial_user_namespace(); ns_err != 0) return {CaptureDisposition::Invalid, ns_err};
     StartupSnapshot candidate;
-    if (!parse_binding(binding_bytes.bytes, candidate.binding)) return {CaptureDisposition::Invalid, EINVAL};
-    const auto manifest_bytes = read_fixed("distribution.v1", 1048576);
+    if (!parse_binding(binding_bytes.bytes, candidate.binding, live_dir)) return {CaptureDisposition::Invalid, EINVAL};
+    const auto manifest_bytes = read_from_live_dir(live_dir, "distribution.v1", 1048576, true);
     if (manifest_bytes.error) return {CaptureDisposition::Invalid, manifest_bytes.error};
     if (digest(manifest_bytes.bytes) != candidate.binding.manifest_sha256
             || !parse_manifest(manifest_bytes.bytes, candidate.manifest)) return {CaptureDisposition::Invalid, EINVAL};
@@ -252,7 +360,7 @@ CaptureResult capture_startup(StartupSnapshot& result) {
         args.push_back(process.bytes.substr(offset, end - offset));
         offset = end + 1;
     }
-    if (args != candidate.manifest.process_args || !supports_protected_launch(candidate.manifest))
+    if (args != candidate.manifest.process_args || !supports_protected_launch(candidate.manifest, live_dir, explicit_live_dir))
         return {CaptureDisposition::Invalid, EINVAL};
     result = std::move(candidate);
     return {CaptureDisposition::Ready, 0};

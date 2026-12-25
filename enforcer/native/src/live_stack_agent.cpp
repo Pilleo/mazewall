@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <string_view>
 #include <unistd.h>
 #include <utility>
 
@@ -251,8 +253,30 @@ bool configure_live_events(jvmtiEnv* jvmti) noexcept {
     return enabled;
 }
 
-bool parse_live_only_options(const char* options) noexcept {
-    return options != nullptr && std::strcmp(options, "live-stack=only") == 0;
+struct LiveOnlyOptions final {
+    std::string live_dir{mazewall::profiler::integrity::kDefaultLiveDir};
+    bool explicit_live_dir = false;
+};
+
+bool parse_live_only_options(const char* options, LiveOnlyOptions& out) noexcept {
+    if (options == nullptr) return false;
+    const std::string_view view(options);
+    if (view == "live-stack=only") {
+        out.live_dir.assign(mazewall::profiler::integrity::kDefaultLiveDir);
+        out.explicit_live_dir = false;
+        return true;
+    }
+    constexpr std::string_view kWithDir = "live-stack=only,live-dir=";
+    if (!view.starts_with(kWithDir)) return false;
+    const auto dir = view.substr(kWithDir.size());
+    if (!mazewall::profiler::integrity::valid_live_dir_path(dir)) return false;
+    try {
+        out.live_dir.assign(dir);
+        out.explicit_live_dir = true;
+        return true;
+    } catch (...) {
+        return false;
+    }
 }
 
 } // namespace
@@ -311,15 +335,17 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void*)
         std::fprintf(stderr, "mazewall-live-stack: load rejected invalid VM\n");
         return JNI_ERR;
     }
-    if (!parse_live_only_options(options)) {
-        std::fprintf(stderr, "mazewall-live-stack: load rejected invalid options (requires live-stack=only)\n");
+    LiveOnlyOptions parsed_options;
+    if (!parse_live_only_options(options, parsed_options)) {
+        std::fprintf(stderr, "mazewall-live-stack: load rejected invalid options (requires live-stack=only[,live-dir=<abs>])\n");
         return JNI_ERR;
     }
 
     mazewall::profiler::integrity::StartupSnapshot snapshot;
     mazewall::profiler::integrity::CaptureResult capture{mazewall::profiler::integrity::CaptureDisposition::Absent, 0};
     try {
-        capture = mazewall::profiler::integrity::capture_startup(snapshot);
+        capture = mazewall::profiler::integrity::capture_startup(
+            snapshot, parsed_options.live_dir, parsed_options.explicit_live_dir);
     } catch (...) {
         std::fprintf(stderr, "mazewall-live-stack: protected startup capture failed\n");
         return JNI_ERR;

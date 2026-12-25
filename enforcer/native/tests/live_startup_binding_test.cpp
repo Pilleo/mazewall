@@ -33,11 +33,38 @@ static void test_v2(const char* manifest_path) {
     require(mazewall::profiler::integrity::artifact_size_allowed(std::int64_t{1} << 30));
     require(!mazewall::profiler::integrity::artifact_size_allowed((std::int64_t{1} << 30) + 1));
     const std::string hash(64, 'a');
+    require(mazewall::profiler::integrity::base64url_encode_canonical("/etc/mazewall/live/distribution.v1")
+            == "L2V0Yy9tYXpld2FsbC9saXZlL2Rpc3RyaWJ1dGlvbi52MQ");
     const std::string valid_binding = "MAZEWALL-BINDING\t1\nMANIFEST\tL2V0Yy9tYXpld2FsbC9saXZlL2Rpc3RyaWJ1dGlvbi52MQ\t" + hash + "\nEND\n";
     Binding binding;
     require(parse_binding(valid_binding, binding));
     require(binding.manifest_sha256 == hash);
+    require(binding.manifest_path == "/etc/mazewall/live/distribution.v1");
+    require(!parse_binding(valid_binding, binding, "/opt/app/live"));
+    const std::string custom_dir = "/opt/app/live";
+    const std::string custom_binding =
+        "MAZEWALL-BINDING\t1\nMANIFEST\t"
+        + mazewall::profiler::integrity::base64url_encode_canonical(custom_dir + "/distribution.v1")
+        + "\t" + hash + "\nEND\n";
+    require(parse_binding(custom_binding, binding, custom_dir));
+    require(binding.manifest_sha256 == hash);
+    require(binding.manifest_path == custom_dir + "/distribution.v1");
+    require(!parse_binding(custom_binding, binding));
     require(!parse_binding(std::string(16385, 'a'), binding));
+
+    // Explicit live-dir launch check must match agent argument exactly.
+    {
+        auto m_custom = m;
+        const std::string agent_path = m_custom.artifacts[0].path;
+        const std::string old_agent_arg = "-agentpath:" + agent_path + "=live-stack=only";
+        const std::string new_agent_arg = old_agent_arg + ",live-dir=" + custom_dir;
+        for (auto& arg : m_custom.jvm_args) if (arg == old_agent_arg) arg = new_agent_arg;
+        for (auto& arg : m_custom.process_args) if (arg == old_agent_arg) arg = new_agent_arg;
+        require(supports_protected_launch(m_custom, custom_dir, true));
+        require(!supports_protected_launch(m_custom, "/opt/other/live", true));
+        require(!supports_protected_launch(m_custom, custom_dir, false));
+        require(!supports_protected_launch(m, custom_dir, true));
+    }
 
     // Explicit v1 manifest rejection
     require(!parse_manifest("MAZEWALL-MANIFEST\t1\nPROFILE\tCLOSED_V1\nVARIANT\tONLY\nEND\n", m));

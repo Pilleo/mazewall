@@ -86,7 +86,7 @@ id=$("${docker[@]}" create --pull=never --name "$name" --init --userns=host --ne
     --read-only --cap-drop ALL --cap-add CHECKPOINT_RESTORE --cap-add SETUID --cap-add SETGID --cap-add SETPCAP \
     --security-opt no-new-privileges --security-opt "seccomp=$profile" --user 0:0 \
     --pids-limit 1024 --memory 8g --cpus "$cpus" --ulimit core=0:0 --tmpfs /tmp:rw,nosuid,nodev,exec,size=1g \
-    --tmpfs /etc/mazewall/live:rw,nosuid,nodev,noexec,size=4m,mode=1777 \
+    --tmpfs "/etc/mazewall/live:rw,nosuid,nodev,noexec,size=4m,mode=0755,uid=$uid,gid=$gid" \
     --env HOME=/tmp --env JAVA_HOME=/opt/java/openjdk --env GRADLE_USER_HOME=/container-gradle-home \
     --env "MAZEWALL_CONFINED_GRADLE_PROFILE=$gradle_profile" \
     --env "MAZEWALL_CONFINED_ALLOW_CACHE=$confined_allow_cache" \
@@ -195,7 +195,7 @@ if (json.loads((p/'container-user.json').read_text()) != '0:0' or
     raise SystemExit('unexpected container configuration')
 PY
 python3 "$root/scripts/verify_confined_helper_results.py" mounts --input "$receipt/mounts.json" --root "$root" --gradle-home "$gradle_home"
-python3 "$root/scripts/verify_confined_helper_results.py" host --input "$receipt/host-config.json" --policy "$profile"
+python3 "$root/scripts/verify_confined_helper_results.py" host --input "$receipt/host-config.json" --policy "$profile" --uid "$uid" --gid "$gid"
 set +e
 python3 "$root/scripts/capture_confined_build_log.py" "$receipt" \
     timeout --signal=TERM --kill-after=15s 2730s "${docker[@]}" start --attach "$id"
