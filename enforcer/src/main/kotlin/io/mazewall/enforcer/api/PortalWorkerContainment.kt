@@ -84,6 +84,7 @@ public object PortalWorkerContainment {
         allowScratchFsWrites: Boolean = false,
     ): PreExecWorkerContainmentReceipt {
         verifyPreExecLandlockActive(native, probeCanary)
+        lockNonDumpable(native)
         val program = PortalWorkerSeccompComposer.compile(arch, selfPid, allowScratchFsWrites = allowScratchFsWrites)
         val definition = workerPolicyDefinition(allowScratchFsWrites = allowScratchFsWrites)
         val compiled = CompiledSandbox(definition, program)
@@ -124,6 +125,13 @@ public object PortalWorkerContainment {
             landlockAbi = abi,
             signalScopedByLandlock = abi >= ABI_IPC_SCOPING,
         )
+    }
+
+    /** Locks `PR_SET_DUMPABLE = 0` and verifies readback before Seccomp installation. */
+    public fun lockNonDumpable(native: NativeEngine = LinuxNative.snapshot()) {
+        native.process.prctl(PrctlCommand.SetDumpable(false)).getOrThrow("prctl(PR_SET_DUMPABLE, 0)")
+        val dumpable = native.process.prctl(PrctlCommand.GetDumpable).getOrThrow("prctl(PR_GET_DUMPABLE)")
+        check(dumpable == 0L) { "Portal worker PR_GET_DUMPABLE remained $dumpable after PR_SET_DUMPABLE(0)" }
     }
 
     /** Proves inherited `no_new_privs` plus `READ_DIR`, `READ_FILE`, `WRITE_FILE`, and optional canary enforcement. */

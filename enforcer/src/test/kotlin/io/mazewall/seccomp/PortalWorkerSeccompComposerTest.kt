@@ -133,6 +133,7 @@ internal class PortalWorkerSeccompComposerTest {
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.PRCTL, NativeConstants.PR_SET_NAME.toLong()))
         assertEquals(eperm(), simulate(insns, arch, Syscall.PRCTL, NativeConstants.PR_SET_PDEATHSIG.toLong(), 9L))
         assertEquals(eperm(), simulate(insns, arch, Syscall.PRCTL, NativeConstants.PR_SET_PTRACER.toLong(), 1L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.PRCTL, NativeConstants.PR_SET_DUMPABLE.toLong(), 1L))
         assertEquals(eperm(), simulate(insns, arch, Syscall.PRCTL, (1L shl 32) or NativeConstants.PR_GET_SECCOMP.toLong()))
 
         // resource & scheduler: self allowed, other PID denied

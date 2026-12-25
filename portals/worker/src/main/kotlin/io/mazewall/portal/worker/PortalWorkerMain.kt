@@ -717,6 +717,7 @@ public object PortalWorkerMain {
     )
 
     internal fun installWorkerContainment(): InstallationReceipt {
+        PortalWorkerContainment.lockNonDumpable()
         val policies = staticWorkerPolicies()
         return installOnSignalIsolatedDedicatedProcess(
             policies.filesystem,
