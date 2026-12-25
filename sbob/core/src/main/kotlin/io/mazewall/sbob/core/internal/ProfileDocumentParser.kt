@@ -3,7 +3,6 @@ package io.mazewall.sbob.core.internal
 import io.mazewall.sbob.core.RuntimeObservation
 import io.mazewall.sbob.core.RuntimeStackFrame
 import io.mazewall.sbob.schema.JvmEffect
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -17,10 +16,9 @@ import kotlinx.serialization.json.longOrNull
  * Dependency-free parser for `:profiler`'s `ProfileDocument` v1 JSON (`behavior.stackProfile[]`).
  */
 internal object ProfileDocumentParser {
-    private val json = Json { ignoreUnknownKeys = true }
-
     fun parse(rawJson: String): List<RuntimeObservation> {
-        val behavior = (json.parseToJsonElement(rawJson) as? JsonObject)?.get("behavior") as? JsonObject
+        val root = JvmEnricherDocumentParser.parseJsonObjectOrThrow(rawJson, "ProfileDocument v1")
+        val behavior = root["behavior"] as? JsonObject
         val stackEntries = behavior?.get("stackProfile") as? JsonArray ?: return emptyList()
         val fsWritePaths =
             (behavior["fsWritePaths"] as? JsonArray)

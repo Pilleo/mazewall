@@ -457,6 +457,41 @@ class SbobCliTest {
             ),
         )
         assertTrue(Files.readString(draftFile).contains("name: orders-app-1-0-admission-draft"))
+
+        val multiContainerTrace = tmp.resolve("multi-ig.ndjson")
+        Files.writeString(
+            multiContainerTrace,
+            """
+            {"schema":"mw-ig-event.v1","container_name":"api","syscall":"openat","open_flags":["O_RDONLY"],"path":"/etc/a.conf","frames":[]}
+            {"schema":"mw-ig-event.v1","container_name":"worker","syscall":"openat","open_flags":["O_RDONLY"],"path":"/etc/b.conf","frames":[]}
+            """.trimIndent(),
+            StandardCharsets.UTF_8,
+        )
+        assertCliInvalidConfig(
+            listOf(
+                "reconcile",
+                "--sink-sites",
+                sinkSitesFile.toString(),
+                "--trace",
+                multiContainerTrace.toString(),
+            ),
+        )
+        val selectedOut =
+            assertCliSuccess(
+                listOf(
+                    "reconcile",
+                    "--sink-sites",
+                    sinkSitesFile.toString(),
+                    "--trace",
+                    multiContainerTrace.toString(),
+                    "--container",
+                    "api",
+                    "--format",
+                    "json",
+                ),
+            )
+        assertTrue(selectedOut.contains("/etc/a.conf"))
+        assertTrue(!selectedOut.contains("/etc/b.conf"))
     }
 
     @Test

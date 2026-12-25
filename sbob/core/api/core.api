@@ -1019,12 +1019,24 @@ public final class io/mazewall/sbob/core/SinkSiteManifest$Companion {
 
 public final class io/mazewall/sbob/core/SinkSiteReconciler {
 	public static final field INSTANCE Lio/mazewall/sbob/core/SinkSiteReconciler;
+	public final fun parseIgStackEventsJson (Ljava/lang/String;)Ljava/util/List;
+	public final fun parseIgStackEventsJson (Ljava/lang/String;Ljava/lang/String;)Ljava/util/List;
+	public static synthetic fun parseIgStackEventsJson$default (Lio/mazewall/sbob/core/SinkSiteReconciler;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/List;
 	public final fun parseJvmEnricherJson (Ljava/lang/String;)Ljava/util/List;
+	public final fun parseJvmEnricherJson (Ljava/lang/String;Ljava/lang/String;)Ljava/util/List;
+	public static synthetic fun parseJvmEnricherJson$default (Lio/mazewall/sbob/core/SinkSiteReconciler;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/List;
+	public final fun parseKubescapeEnrichmentJson (Ljava/lang/String;)Ljava/util/List;
+	public final fun parseKubescapeEnrichmentJson (Ljava/lang/String;Ljava/lang/String;)Ljava/util/List;
+	public static synthetic fun parseKubescapeEnrichmentJson$default (Lio/mazewall/sbob/core/SinkSiteReconciler;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/List;
 	public final fun parseProfileDocumentJson (Ljava/lang/String;)Ljava/util/List;
 	public final fun parseRuntimeTraceJson (Ljava/lang/String;)Ljava/util/List;
+	public final fun parseRuntimeTraceJson (Ljava/lang/String;Ljava/lang/String;)Ljava/util/List;
+	public static synthetic fun parseRuntimeTraceJson$default (Lio/mazewall/sbob/core/SinkSiteReconciler;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/List;
 	public final fun reconcile (Lio/mazewall/sbob/core/SinkSiteManifest;Ljava/util/List;)Lio/mazewall/sbob/core/SinkSiteReconciliationReport;
 	public final fun reconcileProfileDocument (Lio/mazewall/sbob/core/SinkSiteManifest;Ljava/lang/String;)Lio/mazewall/sbob/core/SinkSiteReconciliationReport;
 	public final fun reconcileTraceJson (Lio/mazewall/sbob/core/SinkSiteManifest;Ljava/lang/String;)Lio/mazewall/sbob/core/SinkSiteReconciliationReport;
+	public final fun reconcileTraceJson (Lio/mazewall/sbob/core/SinkSiteManifest;Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/sbob/core/SinkSiteReconciliationReport;
+	public static synthetic fun reconcileTraceJson$default (Lio/mazewall/sbob/core/SinkSiteReconciler;Lio/mazewall/sbob/core/SinkSiteManifest;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/sbob/core/SinkSiteReconciliationReport;
 	public final fun synthesizeAdmissionDraft (Lio/mazewall/sbob/core/SinkSiteReconciliationReport;Ljava/lang/String;)Lio/mazewall/sbob/schema/RuntimeProfileDocument;
 	public final fun synthesizeAdmissionDraftYaml (Lio/mazewall/sbob/core/SinkSiteReconciliationReport;Ljava/lang/String;)Ljava/lang/String;
 }
