@@ -281,6 +281,7 @@ public class PortalBlob private constructor(
         private const val WRITE_CHUNK_BYTES = 256 * 1024
         private const val READ_CHUNK_BYTES = 64 * 1024
         private const val BYTE_MASK = 0xFF
+        private const val EBUSY_ERRNO = 16
         private val EMPTY_READ_ONLY_BUFFER: ByteBuffer = ByteBuffer.allocate(0).asReadOnlyBuffer()
 
         /** Creates a sealed `memfd` blob containing a copy of [bytes]. */
@@ -330,6 +331,59 @@ public class PortalBlob private constructor(
                 val writtenPrefix = writePrefixBytes(targetEngine, fd, prefix, prefixLength)
                 val remaining = maxBytes - writtenPrefix
                 writtenPrefix + copyStreamBounded(targetEngine, fd, source, remaining, reportedMaxBytes = maxBytes)
+            }
+        }
+
+        /**
+         * Mints an unallocated sealable anonymous `memfd` for broker-to-worker outbound bulk return.
+         *
+         * The broker retains ownership of the returned master descriptor, sends a duplicate inbound
+         * via `SCM_RIGHTS`, and calls [sealOutboundMemfd] before mapping or reading any byte.
+         */
+        @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [ownership-transfer] Returns newly created memfd owned by the caller until sealOutboundMemfd or close().
+        internal fun createOutboundMemfd(engine: NativeEngine = LinuxNative): FileDescriptor<FileDescriptorRole.Memfd, FdState.Open, FdOwnership.Owned> =
+            engine.fileSystem
+                .memfdCreate(MEMFD_NAME, CREATE_FLAGS)
+                .getFdOrThrow("memfd_create($MEMFD_NAME)", FileDescriptorRole.Memfd)
+
+        /**
+         * Seals a worker-populated outbound `memfd` with [REQUIRED_SEALS] **before** verifying
+         * `fstat(2)` size or exposing any mapping/read view.
+         *
+         * Fails closed with [PortalMalformedPayloadException] if [bytesWritten] is outside
+         * `0..maxBulkOutputBytes`, if `F_ADD_SEALS` returns `EBUSY` (indicating a retained writable
+         * shared mapping in the worker) or any other error, or if post-seal `fstat` disagrees.
+         * Ownership of [masterFd] transfers to the returned [PortalBlob] only on success.
+         */
+        @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [ownership-transfer] Transfers masterFd to PortalBlob only after sealing and fstat succeed; callers close on failure.
+        internal fun sealOutboundMemfd(
+            masterFd: FileDescriptor<FileDescriptorRole.Memfd, FdState.Open, FdOwnership.Owned>,
+            bytesWritten: Long,
+            maxBulkOutputBytes: Long,
+            engine: NativeEngine = LinuxNative,
+        ): PortalBlob {
+            require(maxBulkOutputBytes >= 0L) { "maxBulkOutputBytes must not be negative: $maxBulkOutputBytes" }
+            if (bytesWritten !in 0L..maxBulkOutputBytes) {
+                throw PortalMalformedPayloadException("outbound portal blob bytesWritten $bytesWritten outside 0..$maxBulkOutputBytes")
+            }
+            applyRequiredOutboundSeals(engine, masterFd)
+            verifyMemfdStat(engine, masterFd, bytesWritten)
+            return PortalBlob(masterFd, bytesWritten, engine)
+        }
+
+        private fun applyRequiredOutboundSeals(
+            engine: NativeEngine,
+            fd: FileDescriptor<FileDescriptorRole.Memfd, FdState.Open, FdOwnership>,
+        ) {
+            val sealResult = engine.fileSystem.fcntlAddSeals(fd, REQUIRED_SEALS)
+            if (sealResult is LinuxNative.SyscallResult.Error) {
+                val detail =
+                    if (sealResult.errno == EBUSY_ERRNO) {
+                        "outbound portal blob F_SEAL_WRITE failed with EBUSY: worker may retain a writable mapping"
+                    } else {
+                        "outbound portal blob sealing failed (errno=${sealResult.errno})"
+                    }
+                throw PortalMalformedPayloadException(detail)
             }
         }
 

@@ -150,6 +150,8 @@ internal class PortalWorkerSeccompComposerTest {
                 Syscall.EXECVE,
                 Syscall.EXECVEAT,
                 Syscall.MEMFD_CREATE,
+                Syscall.SENDMSG,
+                Syscall.VMSPLICE,
                 Syscall.IO_URING_SETUP,
                 Syscall.SOCKET,
                 Syscall.SOCKETPAIR,
@@ -270,6 +272,7 @@ internal class PortalWorkerSeccompComposerTest {
                 Syscall.SENDMSG,
                 Syscall.SENDMMSG,
                 Syscall.RECVMMSG,
+                Syscall.VMSPLICE,
             )
         for (syscall in mustStayDenied) {
             simulate(scratchInsns, arch, syscall)?.let { assertEquals(eperm(), it, "$syscall must stay denied when allowScratchFsWrites=true") }

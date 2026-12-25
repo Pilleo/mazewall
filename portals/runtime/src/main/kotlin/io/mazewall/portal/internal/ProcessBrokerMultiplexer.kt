@@ -4,7 +4,6 @@ import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.portal.Capability
-import io.mazewall.portal.PortalBlob
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalInvocationTiming
@@ -512,7 +511,7 @@ internal fun <T> callMultiplexedFlow(
     decodeReply: (ByteArray) -> T,
     deadline: Deadline,
     replyLease: PortalReplyBudget.ReplyLease?,
-    auxiliary: List<PortalBlob> = emptyList(),
+    dispatch: AuxiliaryDispatch = AuxiliaryDispatch(),
 ): T {
     PortalGrantTransfer.verify(context.policy.grantIssuer, method, fds)
     val admittedAt = System.nanoTime()
@@ -524,10 +523,10 @@ internal fun <T> callMultiplexedFlow(
     val dispatchedAt = System.nanoTime()
     var healthyOutcome = false
     var callState: PortalBrokerCallState = PortalBrokerCallState.Idle
-    val request = PortalFrame(PortalKind.Request, context.nextId.getAndIncrement(), method, PortalPayload.wrapOwned(payload), fds.size + auxiliary.size)
+    val request = PortalFrame(PortalKind.Request, context.nextId.getAndIncrement(), method, PortalPayload.wrapOwned(payload), fds.size + dispatch.totalFds)
     val call = InFlightCall(request, replyLease, deadline)
     val outcome = try {
-        val reply = exchangeMultiplexedFrame(context, slot, mux, permit, fds, auxiliary, call, deadline) { callState = it }
+        val reply = exchangeMultiplexedFrame(context, slot, mux, permit, fds, dispatch, call, deadline) { callState = it }
         evaluateMultiplexedReply(
             reply = reply,
             decodeReply = decodeReply,
@@ -614,7 +613,7 @@ private fun exchangeMultiplexedFrame(
     mux: SlotMultiplexer,
     permit: SlotMultiplexer.Permit,
     fds: List<Capability.ReadFd>,
-    auxiliary: List<PortalBlob>,
+    dispatch: AuxiliaryDispatch,
     call: InFlightCall,
     deadline: Deadline,
     onStateChange: (PortalBrokerCallState) -> Unit,
@@ -630,7 +629,8 @@ private fun exchangeMultiplexedFrame(
     try {
         PortalInvocationRetirement.dispatched(context.broker)
         onStateChange(PortalBrokerCallMachine.evaluate(PortalBrokerCallState.Idle, PortalBrokerCallEvent.RequestSent(call.request)).state)
-        slot.channel.sendFrameWithAuxiliary(call.request, fds, auxiliary, deadline)
+        slot.channel.sendFrameWithAuxiliary(call.request, fds, dispatch.blobs, deadline, dispatch.fds)
+        dispatch.onDispatched?.invoke()
         return call.awaitReply(deadline).also { replyReceived = true }
     } finally {
         mux.unregisterCall(call.request.requestId, call)

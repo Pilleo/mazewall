@@ -1,0 +1,507 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.portal
+
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeFileSystem
+import io.mazewall.platform.engine.NativeMemory
+import io.mazewall.platform.engine.RawSyscallOperations
+import io.mazewall.platform.fd.FdOwnership
+import io.mazewall.platform.fd.FdState
+import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.close
+import io.mazewall.platform.fd.retireAfter
+import io.mazewall.platform.fd.use
+import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.lifecycle.MmapFlags
+import io.mazewall.platform.lifecycle.MmapProt
+import io.mazewall.platform.socket.RealSocketManager
+import io.mazewall.portal.internal.BrokerCallContext
+import io.mazewall.portal.internal.PortalBrokerPolicy
+import io.mazewall.portal.internal.PortalWorkerLaunchHandle
+import io.mazewall.portal.internal.PortalWorkerOutput
+import io.mazewall.portal.internal.RecycleReason
+import io.mazewall.portal.internal.WorkerSlot
+import io.mazewall.portal.internal.callWithOutboundMemfd
+import io.mazewall.portal.internal.callWithOutboundPipe
+import io.mazewall.portal.internal.decodeOutboundBytesWritten
+import io.mazewall.portal.spi.PortalChannel
+import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalIsolatedLaunchIdentity
+import io.mazewall.portal.spi.PortalKind
+import io.mazewall.portal.spi.PortalPayload
+import io.mazewall.portal.wire.PortalMethod
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+internal class PortalOutboundBulkTest {
+    private val isLinux: Boolean =
+        System.getProperty("os.name").lowercase(Locale.ROOT).contains("linux")
+
+    @Test
+    fun `sealOutboundMemfd seals before fstat and rejects EBUSY, other seal errors, bounds, and stat mismatches`() {
+        assumeTrue(isLinux)
+        val payload = ByteArray(4096) { (it * 13 + 3).toByte() }
+        val order = mutableListOf<String>()
+        val real = LinuxNative.snapshot()
+        val orderedEngine =
+            object : NativeEngine by real {
+                override val fileSystem: NativeFileSystem =
+                    object : NativeFileSystem by real.fileSystem {
+                        override fun fcntlAddSeals(
+                            fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                            seals: Int,
+                        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                            order += "seal"
+                            return real.fileSystem.fcntlAddSeals(fd, seals)
+                        }
+
+                        override fun fstat(
+                            fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                            statBuf: ManagedSegment,
+                        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                            order += "fstat"
+                            return real.fileSystem.fstat(fd, statBuf)
+                        }
+
+                        override fun mmap(
+                            addr: Long,
+                            length: Long,
+                            prot: MmapProt,
+                            flags: MmapFlags,
+                            fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                            offset: Long,
+                        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                            order += "mmap"
+                            return real.fileSystem.mmap(addr, length, prot, flags, fd, offset)
+                        }
+                    }
+            }
+
+        val fd = PortalBlob.createOutboundMemfd(orderedEngine)
+        NativeArena.ofConfined().use { arena ->
+            val scratch = arena.allocate(payload.size.toLong())
+            ManagedSegment.copy(payload, 0, scratch, 0L, payload.size)
+            orderedEngine.memory.write(fd, scratch, payload.size.toLong()).getOrThrow("write")
+        }
+        PortalBlob.sealOutboundMemfd(fd, payload.size.toLong(), 8192L, orderedEngine).use { blob ->
+            assertEquals(listOf("seal", "fstat"), order)
+            assertEquals(payload.size.toLong(), blob.sizeBytes)
+            val actual = ByteArray(payload.size)
+            blob.asReadOnlyByteBuffer().get(actual)
+            assertContentEquals(payload, actual)
+            assertEquals(listOf("seal", "fstat", "mmap"), order)
+        }
+
+        // Negative maxBulkOutputBytes and out-of-range bytesWritten fail closed.
+        PortalBlob.createOutboundMemfd(real).use(real.fileSystem) { bad ->
+            assertFailsWith<IllegalArgumentException> {
+                PortalBlob.sealOutboundMemfd(bad, 0L, -1L, real)
+            }
+            assertFailsWith<PortalMalformedPayloadException> {
+                PortalBlob.sealOutboundMemfd(bad, -1L, 1024L, real)
+            }
+            assertFailsWith<PortalMalformedPayloadException> {
+                PortalBlob.sealOutboundMemfd(bad, 1025L, 1024L, real)
+            }
+        }
+
+        // EBUSY before fstat.
+        val ebusyEvents = mutableListOf<String>()
+        val ebusyEngine = sealFailingEngine(real, errno = EBUSY_ERRNO, events = ebusyEvents)
+        PortalBlob.createOutboundMemfd(real).use(real.fileSystem) { busyFd ->
+            val ex =
+                assertFailsWith<PortalMalformedPayloadException> {
+                    PortalBlob.sealOutboundMemfd(busyFd, 0L, 1024L, ebusyEngine)
+                }
+            assertTrue(ex.message.orEmpty().contains("EBUSY"))
+            assertEquals(listOf("seal"), ebusyEvents)
+        }
+
+        // Non-EBUSY seal error.
+        val einvalEvents = mutableListOf<String>()
+        val einvalEngine = sealFailingEngine(real, errno = NativeConstants.EINVAL, events = einvalEvents)
+        PortalBlob.createOutboundMemfd(real).use(real.fileSystem) { einvalFd ->
+            val ex =
+                assertFailsWith<PortalMalformedPayloadException> {
+                    PortalBlob.sealOutboundMemfd(einvalFd, 0L, 1024L, einvalEngine)
+                }
+            assertTrue(ex.message.orEmpty().contains("errno=${NativeConstants.EINVAL}"))
+            assertEquals(listOf("seal"), einvalEvents)
+        }
+
+        // Post-seal size mismatch.
+        PortalBlob.createOutboundMemfd(real).use(real.fileSystem) { mismatchFd ->
+            assertFailsWith<PortalMalformedPayloadException> {
+                PortalBlob.sealOutboundMemfd(mismatchFd, 16L, 1024L, real)
+            }
+        }
+    }
+
+    @Test
+    fun `decodeOutboundBytesWritten enforces exact 8-byte payload`() {
+        val valid = ByteBuffer.allocate(Long.SIZE_BYTES).putLong(123456L).array()
+        assertEquals(123456L, decodeOutboundBytesWritten(valid))
+        assertFailsWith<PortalMalformedPayloadException> { decodeOutboundBytesWritten(ByteArray(0)) }
+        assertFailsWith<PortalMalformedPayloadException> { decodeOutboundBytesWritten(ByteArray(4)) }
+        assertFailsWith<PortalMalformedPayloadException> { decodeOutboundBytesWritten(ByteArray(9)) }
+    }
+
+    @Test
+    fun `callWithOutboundMemfd retires slot on EBUSY and transfers sealed blob on success`(
+        @TempDir tempDir: Path,
+    ) {
+        assumeTrue(isLinux)
+        val payload = ByteArray(1024) { it.toByte() }
+        val real = LinuxNative.snapshot()
+
+        // Happy path through real Unix socketpair + PortalChannel.
+        withPairedBrokerContext(tempDir, "outbound-ok") { context, peer, _, recycled ->
+            val worker =
+                startPeerThread("peer-ok") {
+                    val (_, caps) = peer.receive(5_000L)
+                    try {
+                        caps.single().borrow { fd ->
+                            NativeArena.ofConfined().use { arena ->
+                                val scratch = arena.allocate(payload.size.toLong())
+                                ManagedSegment.copy(payload, 0, scratch, 0L, payload.size)
+                                real.memory.write(fd, scratch, payload.size.toLong()).getOrThrow("write")
+                            }
+                        }
+                        val reply = ByteBuffer.allocate(Long.SIZE_BYTES).putLong(payload.size.toLong()).array()
+                        peer.send(PortalFrame(PortalKind.Response, 1, PortalMethod.Echo, PortalPayload.wrapOwned(reply), 0))
+                    } finally {
+                        Capability.closeAll(caps)
+                    }
+                }
+            callWithOutboundMemfd(
+                context = context,
+                method = PortalMethod.Echo,
+                payload = ByteArray(0),
+                deadline = Deadline.afterMillis(5_000L),
+                maxBulkOutputBytes = 4096L,
+                engine = real,
+            ).use { blob ->
+                assertEquals(payload.size.toLong(), blob.sizeBytes)
+                val read = ByteArray(payload.size)
+                blob.asReadOnlyByteBuffer().get(read)
+                assertContentEquals(payload, read)
+            }
+            worker.join(2_000L)
+            assertEquals(null, recycled.get())
+        }
+
+        // EBUSY retires worker immediately.
+        val ebusyEngine = sealFailingEngine(real, errno = EBUSY_ERRNO, events = mutableListOf())
+        withPairedBrokerContext(tempDir, "outbound-ebusy") { context, peer, _, recycled ->
+            val worker =
+                startPeerThread("peer-ebusy") {
+                    val (_, caps) = peer.receive(5_000L)
+                    try {
+                        val reply = ByteBuffer.allocate(Long.SIZE_BYTES).putLong(0L).array()
+                        peer.send(PortalFrame(PortalKind.Response, 1, PortalMethod.Echo, PortalPayload.wrapOwned(reply), 0))
+                    } finally {
+                        Capability.closeAll(caps)
+                    }
+                }
+            assertFailsWith<PortalMalformedPayloadException> {
+                callWithOutboundMemfd(
+                    context = context,
+                    method = PortalMethod.Echo,
+                    payload = ByteArray(0),
+                    deadline = Deadline.afterMillis(5_000L),
+                    maxBulkOutputBytes = 4096L,
+                    engine = ebusyEngine,
+                )
+            }
+            worker.join(2_000L)
+            assertEquals(RecycleReason.WORKER_FAILURE, recycled.get())
+        }
+    }
+
+    @Test
+    fun `callWithOutboundPipe drains concurrently, rejects overflow, and propagates poll and read errors`(
+        @TempDir tempDir: Path,
+    ) {
+        assumeTrue(isLinux)
+        val real = LinuxNative.snapshot()
+        val data = ByteArray(256 * 1024) { (it * 7 + 1).toByte() }
+
+        withPairedBrokerContext(tempDir, "pipe-ok") { context, peer, _, recycled ->
+            val worker =
+                startPeerThread("peer-pipe-ok") {
+                    val (_, caps) = peer.receive(5_000L)
+                    try {
+                        caps.single().borrow { fd ->
+                            NativeArena.ofConfined().use { arena ->
+                                val scratch = arena.allocate(data.size.toLong())
+                                ManagedSegment.copy(data, 0, scratch, 0L, data.size)
+                                writeAll(real, fd, scratch, data.size)
+                            }
+                        }
+                    } finally {
+                        Capability.closeAll(caps)
+                    }
+                    peer.send(PortalFrame(PortalKind.Response, 1, PortalMethod.Echo, PortalPayload.wrapOwned(byteArrayOf(42)), 0))
+                }
+            val sink = ByteArrayOutputStream()
+            val outcome =
+                callWithOutboundPipe(
+                    context = context,
+                    method = PortalMethod.Echo,
+                    payload = ByteArray(0),
+                    deadline = Deadline.afterMillis(5_000L),
+                    sink = sink,
+                    maxBytes = data.size.toLong(),
+                    engine = real,
+                ) { it[0] }
+            worker.join(2_000L)
+            assertEquals(42.toByte(), outcome.reply)
+            assertEquals(data.size.toLong(), outcome.bytesStreamed)
+            assertContentEquals(data, sink.toByteArray())
+            assertEquals(null, recycled.get())
+        }
+
+        // Overflow retires worker.
+        withPairedBrokerContext(tempDir, "pipe-overflow") { context, peer, _, recycled ->
+            val worker =
+                startPeerThread("peer-pipe-overflow") {
+                    val (_, caps) = peer.receive(5_000L)
+                    try {
+                        caps.single().borrow { fd ->
+                            NativeArena.ofConfined().use { arena ->
+                                val scratch = arena.allocate(128L)
+                                writeAll(real, fd, scratch, 128)
+                            }
+                        }
+                    } finally {
+                        Capability.closeAll(caps)
+                    }
+                    peer.send(PortalFrame(PortalKind.Response, 1, PortalMethod.Echo, PortalPayload.wrapOwned(ByteArray(0)), 0))
+                }
+            assertFailsWith<PortalMalformedPayloadException> {
+                callWithOutboundPipe(
+                    context = context,
+                    method = PortalMethod.Echo,
+                    payload = ByteArray(0),
+                    deadline = Deadline.afterMillis(5_000L),
+                    sink = ByteArrayOutputStream(),
+                    maxBytes = 64L,
+                    engine = real,
+                ) { it }
+            }
+            worker.join(2_000L)
+            assertEquals(RecycleReason.WORKER_FAILURE, recycled.get())
+        }
+
+        // Poll error propagates fail-closed.
+        val pollErrEngine =
+            object : NativeEngine by real {
+                override val raw: RawSyscallOperations =
+                    object : RawSyscallOperations by real.raw {
+                        override fun poll(
+                            fds: ManagedSegment,
+                            nfds: Long,
+                            timeout: Int,
+                        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Error(NativeConstants.EIO, -1L)
+                    }
+            }
+        withPairedBrokerContext(tempDir, "pipe-poll-err") { context, peer, _, recycled ->
+            val worker =
+                startPeerThread("peer-poll-err") {
+                    val (_, caps) = peer.receive(5_000L)
+                    Capability.closeAll(caps)
+                    peer.send(PortalFrame(PortalKind.Response, 1, PortalMethod.Echo, PortalPayload.wrapOwned(ByteArray(0)), 0))
+                }
+            assertFailsWith<PortalCallException> {
+                callWithOutboundPipe(
+                    context = context,
+                    method = PortalMethod.Echo,
+                    payload = ByteArray(0),
+                    deadline = Deadline.afterMillis(5_000L),
+                    sink = ByteArrayOutputStream(),
+                    maxBytes = 1024L,
+                    engine = pollErrEngine,
+                ) { it }
+            }
+            worker.join(2_000L)
+            assertEquals(RecycleReason.WORKER_FAILURE, recycled.get())
+        }
+
+        // Read error propagates fail-closed.
+        val readErrEngine =
+            object : NativeEngine by real {
+                override val memory: NativeMemory =
+                    object : NativeMemory by real.memory {
+                        override fun read(
+                            fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                            buf: ManagedSegment,
+                            count: Long,
+                        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Error(NativeConstants.EIO, -1L)
+                    }
+            }
+        withPairedBrokerContext(tempDir, "pipe-read-err") { context, peer, _, recycled ->
+            val worker =
+                startPeerThread("peer-read-err") {
+                    val (_, caps) = peer.receive(5_000L)
+                    Capability.closeAll(caps)
+                    peer.send(PortalFrame(PortalKind.Response, 1, PortalMethod.Echo, PortalPayload.wrapOwned(ByteArray(0)), 0))
+                }
+            assertFailsWith<PortalCallException> {
+                callWithOutboundPipe(
+                    context = context,
+                    method = PortalMethod.Echo,
+                    payload = ByteArray(0),
+                    deadline = Deadline.afterMillis(5_000L),
+                    sink = ByteArrayOutputStream(),
+                    maxBytes = 1024L,
+                    engine = readErrEngine,
+                ) { it }
+            }
+            worker.join(2_000L)
+            assertEquals(RecycleReason.WORKER_FAILURE, recycled.get())
+        }
+    }
+
+    private fun sealFailingEngine(
+        delegate: NativeEngine,
+        errno: Int,
+        events: MutableList<String>,
+    ): NativeEngine =
+        object : NativeEngine by delegate {
+            override val fileSystem: NativeFileSystem =
+                object : NativeFileSystem by delegate.fileSystem {
+                    override fun fcntlAddSeals(
+                        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                        seals: Int,
+                    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                        events += "seal"
+                        return LinuxNative.SyscallResult.Error(errno, -1L)
+                    }
+
+                    override fun fstat(
+                        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                        statBuf: ManagedSegment,
+                    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                        events += "fstat"
+                        return delegate.fileSystem.fstat(fd, statBuf)
+                    }
+                }
+        }
+
+    private fun withPairedBrokerContext(
+        tempDir: Path,
+        name: String,
+        block: (BrokerCallContext, PortalChannel, WorkerSlot, AtomicReference<RecycleReason?>) -> Unit,
+    ) {
+        val sockPath = tempDir.resolve("$name.sock").toString()
+        val server = RealSocketManager.createUnixServer(sockPath)
+        try {
+            val clientFd = RealSocketManager.connect(sockPath)
+            val serverFd = RealSocketManager.accept(server)
+            PortalChannel(clientFd, RealSocketManager).retireAfter { brokerChannel ->
+                PortalChannel(serverFd, RealSocketManager).retireAfter { peerChannel ->
+                    val slot =
+                        WorkerSlot(
+                            process = StubLaunchHandle,
+                            channel = brokerChannel,
+                            server = null,
+                            pump = PortalWorkerOutput(ByteArrayInputStream(ByteArray(0))),
+                            direct = null,
+                        )
+                    val recycled = AtomicReference<RecycleReason?>()
+                    val context =
+                        BrokerCallContext(
+                            broker = ProcessBroker(),
+                            policy = PortalBrokerPolicy(),
+                            nextId = AtomicInteger(1),
+                            checkoutWorker = { slot },
+                            returnToPoolOrDestroy = {},
+                            scheduleRecycle = { _, reason -> recycled.set(reason) },
+                            destroySlotNow = { true },
+                            captureCrashReportNow = {},
+                            recordTiming = {},
+                        )
+                    try {
+                        block(context, peerChannel, slot, recycled)
+                    } finally {
+                        context.broker.close()
+                    }
+                }
+            }
+        } finally {
+            server.close(LinuxNative.fileSystem)
+            Files.deleteIfExists(Path.of(sockPath))
+        }
+    }
+
+    private fun startPeerThread(
+        name: String,
+        action: () -> Unit,
+    ): Thread =
+        Thread
+            .ofPlatform()
+            .daemon(true)
+            .name(name)
+            .start(action)
+
+    private fun writeAll(
+        engine: NativeEngine,
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        scratch: ManagedSegment,
+        totalBytes: Int,
+    ) {
+        var written = 0
+        while (written < totalBytes) {
+            val remaining = (totalBytes - written).toLong()
+            val slice = if (written == 0) scratch else scratch.asSlice(written.toLong(), remaining)
+            val count =
+                engine.memory
+                    .write(fd, slice, remaining)
+                    .getOrThrow("write")
+                    .toInt()
+            written += count
+        }
+    }
+
+    private object StubLaunchHandle : PortalWorkerLaunchHandle {
+        override val brokerPid: Long = 1L
+        override val workerPid: Long = 1L
+        override val isolatedIdentity: PortalIsolatedLaunchIdentity? = null
+        override val isAlive: Boolean = true
+        override val output: InputStream = ByteArrayInputStream(ByteArray(0))
+
+        override fun exitCodeOrNull(): Int? = null
+
+        override fun terminate(deadline: Deadline?) = Unit
+
+        override fun awaitExit(
+            timeout: Long,
+            unit: TimeUnit,
+        ): Boolean = true
+    }
+
+    private companion object {
+        const val EBUSY_ERRNO = 16
+    }
+}

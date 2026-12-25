@@ -186,6 +186,8 @@ class CAbiLayoutOracleTest {
                 "__NR_process_vm_readv" to arch[Syscall.PROCESS_VM_READV],
                 "__NR_process_vm_writev" to arch[Syscall.PROCESS_VM_WRITEV],
                 "__NR_memfd_create" to arch[Syscall.MEMFD_CREATE],
+                "__NR_vmsplice" to arch[Syscall.VMSPLICE],
+                "__NR_pipe2" to if (arch == Arch.AMD64) 293 else 59,
                 "__NR_bpf" to arch[Syscall.BPF],
             )
         expectedNrs.forEach { (macro, expected) ->

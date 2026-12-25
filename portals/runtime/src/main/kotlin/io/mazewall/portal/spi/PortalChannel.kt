@@ -152,11 +152,12 @@ public class PortalChannel(
         capabilities: List<Capability.ReadFd>,
         auxiliaryBlobs: List<PortalBlob>,
         deadline: Deadline,
+        auxiliaryFds: List<FileDescriptor<*, FdState.Open, FdOwnership>> = emptyList(),
     ) {
-        require(capabilities.size + auxiliaryBlobs.size == frame.fdCount)
+        require(capabilities.size + auxiliaryBlobs.size + auxiliaryFds.size == frame.fdCount)
         require(frame.payload.size <= sendPayloadLimit && frame.fdCount <= capabilityLimit) { "Portal frame exceeds configured send bounds" }
         terminalOnFailure(sendLock, deadline) {
-            if (capabilities.isEmpty() && auxiliaryBlobs.isEmpty()) {
+            if (capabilities.isEmpty() && auxiliaryBlobs.isEmpty() && auxiliaryFds.isEmpty()) {
                 writeFrame(frame, deadline)
             } else {
                 val targets =
@@ -167,7 +168,7 @@ public class PortalChannel(
                 val orderedUnique = targets.distinctBy { it.lockOrder }.sortedBy { it.lockOrder }
                 val borrowed = HashMap<Long, FileDescriptor<*, FdState.Open, FdOwnership>>(orderedUnique.size)
                 borrowAllTargets(orderedUnique, 0, deadline, borrowed) {
-                    val fds = targets.map { borrowed.getValue(it.lockOrder) }
+                    val fds = targets.map { borrowed.getValue(it.lockOrder) } + auxiliaryFds
                     io.sendFrameWithDescriptors(frame.headerBytes(), frame.payload.unsafeBytes(), fds, deadline)
                 }
             }

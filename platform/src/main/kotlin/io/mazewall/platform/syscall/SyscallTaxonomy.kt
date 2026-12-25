@@ -79,7 +79,7 @@ public object SyscallTaxonomy {
             Syscall.FUTEX, Syscall.SCHED_YIELD, Syscall.RT_SIGACTION, Syscall.RT_SIGPROCMASK,
             Syscall.RT_SIGRETURN, Syscall.GETTID, Syscall.CLOSE, Syscall.ARCH_PRCTL,
             -> SyscallFamily.COORDINATION
-            Syscall.IOCTL, Syscall.PRCTL, Syscall.READ, Syscall.WRITE, Syscall.LSEEK,
+            Syscall.IOCTL, Syscall.PRCTL, Syscall.READ, Syscall.WRITE, Syscall.VMSPLICE, Syscall.LSEEK,
             Syscall.PREAD64, Syscall.PWRITE64, Syscall.FCNTL, Syscall.FLOCK, Syscall.GETRANDOM, Syscall.CLOCK_GETTIME,
             Syscall.EXIT, Syscall.EXIT_GROUP, Syscall.GETPID, Syscall.GETPPID, Syscall.GETUID,
             Syscall.GETEUID, Syscall.GETGID, Syscall.GETEGID, Syscall.UMASK, Syscall.PAUSE,
