@@ -46,7 +46,7 @@ public data class PortalWireReplyDescriptor(
 public object PortalWireSchema {
     // Schema version governs this representation. Codec version governs wire encoding rules.
     private const val SCHEMA_VERSION = "portal-schema-1"
-    private const val CODEC_VERSION = "portal-codec-2"
+    private const val CODEC_VERSION = "portal-codec-3"
     private const val GENERATED_ID_MODULUS = 1_000_000_000
     private const val GENERATED_ID_OFFSET = 1_000
 

@@ -23,6 +23,7 @@ import io.mazewall.portal.wire.closeAuxiliaryBlobs
 import io.mazewall.portal.wire.drainAuxiliaryDescriptors
 import io.mazewall.portal.wire.inputSnapshot
 import io.mazewall.portal.wire.portalBlob
+import io.mazewall.portal.wire.reserveBlobSlots
 import io.mazewall.portal.wire.withAuxiliaryDescriptors
 import io.mazewall.portal.wire.withAuxiliaryFdBudget
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -72,6 +73,52 @@ class PortalInboundMemfdTest {
             PortalAuxiliaryDescriptors.closeTemporary(upgradedAux)
         }
         assertTrue(upgradedAux.single().blob.isClosed)
+    }
+
+    @Test
+    fun `reserving mandatory PortalBlob slots prevents preceding large snapshot from starving blob`() {
+        assumeTrue(isLinux)
+        val largeStreamBytes = ByteArray(PortalRequestWriter.INLINE_SNAPSHOT_THRESHOLD_BYTES + 128) { (it * 5 + 1).toByte() }
+        val blobBytes = ByteArray(16) { (it + 10).toByte() }
+        PortalBlob.fromBytes(blobBytes).use { blob ->
+            // With budget = 1 and 1 reserved mandatory Blob slot, the preceding > 64 KiB snapshot stays inline.
+            val tightWriter = PortalRequestWriter().withAuxiliaryFdBudget(1).reserveBlobSlots(1)
+            tightWriter.inputSnapshot(ByteArrayInputStream(largeStreamBytes), largeStreamBytes.size + 1024)
+            tightWriter.blob(blob)
+            val tightAux = tightWriter.drainAuxiliaryDescriptors()
+            try {
+                assertEquals(1, tightAux.size)
+                assertFalse(tightAux.single().owned)
+                val tightPayload = tightWriter.toByteArray()
+                assertEquals(PortalRequestWriter.SNAPSHOT_MODE_INLINE, tightPayload[0])
+                val cap = openSealedCap(blobBytes)
+                cap.use {
+                    val reader = PortalCodec.Reader(tightPayload).withAuxiliaryDescriptors(listOf(it), 0)
+                    assertContentEquals(largeStreamBytes, reader.inputSnapshot(largeStreamBytes.size + 1024).use { s -> s.readBytes() })
+                    val decodedBlob = reader.portalBlob()
+                    assertContentEquals(blobBytes, decodedBlob.asInputStream().use { s -> s.readBytes() })
+                    reader.requireExhausted()
+                    reader.closeAuxiliaryBlobs()
+                }
+            } finally {
+                PortalAuxiliaryDescriptors.closeTemporary(tightAux)
+            }
+
+            // With budget = 2 and 1 reserved mandatory Blob slot, the preceding > 64 KiB snapshot upgrades to memfd too.
+            val roomyWriter = PortalRequestWriter().withAuxiliaryFdBudget(2).reserveBlobSlots(1)
+            roomyWriter.inputSnapshot(ByteArrayInputStream(largeStreamBytes), largeStreamBytes.size + 1024)
+            roomyWriter.blob(blob)
+            val roomyAux = roomyWriter.drainAuxiliaryDescriptors()
+            try {
+                assertEquals(2, roomyAux.size)
+                assertTrue(roomyAux[0].owned)
+                assertFalse(roomyAux[1].owned)
+                val roomyPayload = roomyWriter.toByteArray()
+                assertEquals(PortalRequestWriter.SNAPSHOT_MODE_MEMFD, roomyPayload[0])
+            } finally {
+                PortalAuxiliaryDescriptors.closeTemporary(roomyAux)
+            }
+        }
     }
 
     @Test

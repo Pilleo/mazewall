@@ -3,6 +3,7 @@ package io.mazewall.portal.spi.schema
 import io.mazewall.portal.PortalTypeAdapter
 import io.mazewall.portal.spi.schema.BoundaryTypes.Kind
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_ADAPTER_ARRAY
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_AUX_CODEC
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_BROKER
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_BYTE_ARRAY
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_CLASS
@@ -299,6 +300,13 @@ internal object RuntimeCodecClassGenerator {
             val adaptersSlot = adapterCtx.adaptersSlot(cb)
             val paramOffset = if (adapterCtx.hasAdapters) 1 else 0
             val writerSlot = cb.parameterSlot(paramOffset + encodedParams.size)
+            val blobCount = encodedParams.count { it.value.kind is Kind.Blob }
+            if (blobCount > 0 && encodedParams.any { it.value.kind is Kind.InputSnapshot }) {
+                cb.aload(writerSlot)
+                cb.loadConstant(blobCount)
+                cb.invokestatic(CD_AUX_CODEC, "reserveBlobSlots", MethodTypeDesc.of(CD_WRITER, CD_WRITER, CD_INT))
+                cb.pop()
+            }
             encodedParams.forEachIndexed { capturedIndex, indexedParam ->
                 val paramType = method.method.parameterTypes[indexedParam.index]
                 cb.loadLocal(TypeKind.from(classDescOf(paramType)), cb.parameterSlot(paramOffset + capturedIndex))

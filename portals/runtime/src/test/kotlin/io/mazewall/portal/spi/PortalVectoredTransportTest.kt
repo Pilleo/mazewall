@@ -637,9 +637,9 @@ class PortalVectoredTransportTest {
         assertEquals(BodyTransportEnum.A, bodyReader.enumValue(BodyTransportEnum::class.java))
         bodyReader.requireExhausted()
 
-        // Verify synthesized runtime stub + dispatcher emit exact binary widths and codec-2 version.
+        // Verify synthesized runtime stub + dispatcher emit exact binary widths and codec-3 version.
         val schema = RuntimeSchemaCompiler.compile(BinaryScalarContract::class.java)
-        assertTrue(PortalWireSchema.describe(schema.descriptor, workerEnabled = true).contains("codec=portal-codec-2"))
+        assertTrue(PortalWireSchema.describe(schema.descriptor, workerEnabled = true).contains("codec=portal-codec-3"))
         val dispatcher = RuntimePortalSynthesizer.synthesizeDispatcher(BinaryScalarContract::class.java, schema.fingerprint)
         val impl = object : BinaryScalarContract {
             override fun echoUuid(id: UUID): UUID = id

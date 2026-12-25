@@ -212,6 +212,7 @@ class PortalStubGeneratorTest {
         assertTrue(dispatcher.contains("reader.inputSnapshot(64)"), dispatcher)
         assertTrue(dispatcher.contains("requireMinCapabilityCount("), dispatcher)
         assertTrue(dispatcher.contains("withAuxiliaryDescriptors("), dispatcher)
+        assertTrue(dispatcher.contains("closeAuxiliaryBlobs()"), dispatcher)
     }
 
     @OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
@@ -219,6 +220,14 @@ class PortalStubGeneratorTest {
         fun digest(
             blob: io.mazewall.portal.PortalBlob,
             label: String,
+        ): Long
+    }
+
+    @OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+    interface SnapshotBeforeBlobService {
+        fun upload(
+            @io.mazewall.portal.PortalInputSnapshotAdapter(maximumBytes = 256_000) stream: java.io.InputStream,
+            blob: io.mazewall.portal.PortalBlob,
         ): Long
     }
 
@@ -235,6 +244,12 @@ class PortalStubGeneratorTest {
         assertTrue(dispatcher.contains("requireMinCapabilityCount("), dispatcher)
         assertTrue(dispatcher.contains("withAuxiliaryDescriptors("), dispatcher)
         assertTrue(dispatcher.contains("reader.portalBlob()"), dispatcher)
+        assertTrue(dispatcher.contains("finally"), dispatcher)
+        assertTrue(dispatcher.contains("closeAuxiliaryBlobs()"), dispatcher)
+
+        val comboFiles = PortalStubGenerator.generate(SnapshotBeforeBlobService::class.java)
+        val comboStub = comboFiles.single { it.name.endsWith("SnapshotBeforeBlobServicePortalStub") }.toString()
+        assertTrue(comboStub.contains("writer.reserveBlobSlots(1)"), comboStub)
     }
 
     interface HostCallbackService {

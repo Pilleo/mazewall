@@ -77,11 +77,12 @@ public class ReaderAuxiliaryState internal constructor() {
 @MazewallInternal
 public class WriterAuxiliaryState internal constructor() {
     internal var budget: Int = 0
+    internal var reservedBlobs: Int = 0
     private val entries = ArrayList<PortalAuxiliaryEntry>(0)
 
     internal fun canUpgradeSnapshot(maximumBytes: Int): Boolean =
         PortalAuxiliaryDescriptors.isLinuxHost &&
-            entries.size < budget &&
+            entries.size + reservedBlobs < budget &&
             maximumBytes > PortalRequestWriter.INLINE_SNAPSHOT_THRESHOLD_BYTES
 
     internal fun drain(): List<PortalAuxiliaryEntry> {
@@ -94,10 +95,11 @@ public class WriterAuxiliaryState internal constructor() {
         blob: PortalBlob,
         owned: Boolean,
     ): Int {
-        if (!PortalAuxiliaryDescriptors.isLinuxHost || entries.size >= budget) {
+        val overBudget = entries.size >= budget || (owned && entries.size + reservedBlobs >= budget)
+        if (!PortalAuxiliaryDescriptors.isLinuxHost || overBudget) {
             val failure =
                 PortalCallException(
-                    "portal auxiliary descriptor budget exhausted (limit=$budget)",
+                    "portal auxiliary descriptor budget exhausted (limit=$budget, reservedBlobs=$reservedBlobs)",
                     PortalInvocationEvidence.NOT_STARTED,
                 )
             if (owned) {
@@ -107,6 +109,7 @@ public class WriterAuxiliaryState internal constructor() {
         }
         val index = entries.size
         entries.add(PortalAuxiliaryEntry(blob, owned))
+        if (!owned && reservedBlobs > 0) reservedBlobs--
         return index
     }
 }
@@ -164,6 +167,16 @@ public fun PortalRequestWriter.withAuxiliaryFdBudget(maxAuxiliaryFds: Int): Port
         "auxiliary descriptor budget $maxAuxiliaryFds not in 0..${PortalCodec.MAX_FDS}"
     }
     auxiliaryState.budget = maxAuxiliaryFds
+    return this
+}
+
+@MazewallInternal
+public fun PortalRequestWriter.reserveBlobSlots(count: Int): PortalRequestWriter {
+    check(!isFinished) { "portal request writer is already finished" }
+    require(count in 0..PortalCodec.MAX_FDS) {
+        "reserved blob slot count $count not in 0..${PortalCodec.MAX_FDS}"
+    }
+    auxiliaryState.reservedBlobs = count
     return this
 }
 

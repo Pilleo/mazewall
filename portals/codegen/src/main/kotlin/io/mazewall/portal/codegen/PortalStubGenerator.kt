@@ -161,6 +161,14 @@ internal object PortalStubGenerator {
         if (encodedParameters.isNotEmpty()) {
             val writerName = names.newName("writer", HostLocal.Writer)
             invocation.add(", encode = { %N ->\n", writerName).indent()
+            if (method.request.blobCount > 0 && encodedParameters.any { it.kind is Kind.InputSnapshot }) {
+                invocation.addStatement(
+                    "%N.%M(%L)",
+                    writerName,
+                    com.squareup.kotlinpoet.MemberName("io.mazewall.portal.wire", "reserveBlobSlots"),
+                    method.request.blobCount,
+                )
+            }
             encodedParameters.forEach { parameter ->
                 invocation.add(
                     PortalCodecEmitter.writeEncoded(
@@ -345,34 +353,7 @@ internal object PortalStubGenerator {
         val methodContext = "${service.name}.${method.method.name}"
         var descriptorIndex = 0
         handle.beginControlFlow("%N ->", constantName)
-        if (method.request.hasAuxiliaryDescriptors) {
-            handle.addStatement(
-                "%T.requireMinCapabilityCount(%N.size, %L, %S)",
-                portalCodec,
-                grantedName,
-                method.request.capabilityCount,
-                methodContext,
-            )
-            handle.addStatement(
-                "val %N = %T(%N, %S).%M(%N, %L)",
-                readerName,
-                codecReader,
-                payloadName,
-                methodContext,
-                com.squareup.kotlinpoet.MemberName("io.mazewall.portal.wire", "withAuxiliaryDescriptors"),
-                grantedName,
-                method.request.capabilityCount,
-            )
-        } else {
-            handle.addStatement(
-                "%T.requireCapabilityCount(%N.size, %L, %S)",
-                portalCodec,
-                grantedName,
-                method.request.capabilityCount,
-                methodContext,
-            )
-            handle.addStatement("val %N = %T(%N, %S)", readerName, codecReader, payloadName, methodContext)
-        }
+        emitDispatcherReaderInit(handle, method, readerName, payloadName, grantedName, methodContext)
         val reader = CodeBlock.of("%N", readerName)
         val arguments = method.request.parameters
             .mapIndexed { index, parameter ->
@@ -429,7 +410,55 @@ internal object PortalStubGenerator {
             )
             handle.addStatement("return %N.toByteArray()", replyWriterName)
         }
+        if (method.request.hasAuxiliaryDescriptors) {
+            handle.nextControlFlow("finally")
+            handle.addStatement(
+                "%N.%M()",
+                readerName,
+                com.squareup.kotlinpoet.MemberName("io.mazewall.portal.wire", "closeAuxiliaryBlobs"),
+            )
+            handle.endControlFlow()
+        }
         handle.endControlFlow()
+    }
+
+    private fun emitDispatcherReaderInit(
+        handle: FunSpec.Builder,
+        method: PortalMethodSchema,
+        readerName: String,
+        payloadName: String,
+        grantedName: String,
+        methodContext: String,
+    ) {
+        if (method.request.hasAuxiliaryDescriptors) {
+            handle.addStatement(
+                "%T.requireMinCapabilityCount(%N.size, %L, %S)",
+                portalCodec,
+                grantedName,
+                method.request.capabilityCount,
+                methodContext,
+            )
+            handle.addStatement(
+                "val %N = %T(%N, %S).%M(%N, %L)",
+                readerName,
+                codecReader,
+                payloadName,
+                methodContext,
+                com.squareup.kotlinpoet.MemberName("io.mazewall.portal.wire", "withAuxiliaryDescriptors"),
+                grantedName,
+                method.request.capabilityCount,
+            )
+            handle.beginControlFlow("try")
+        } else {
+            handle.addStatement(
+                "%T.requireCapabilityCount(%N.size, %L, %S)",
+                portalCodec,
+                grantedName,
+                method.request.capabilityCount,
+                methodContext,
+            )
+            handle.addStatement("val %N = %T(%N, %S)", readerName, codecReader, payloadName, methodContext)
+        }
     }
 
     private fun constantNames(methods: List<PortalMethodSchema>): Map<Method, String> {

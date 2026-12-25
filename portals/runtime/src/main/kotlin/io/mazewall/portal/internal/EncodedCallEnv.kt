@@ -14,6 +14,7 @@ import io.mazewall.portal.wire.PortalAuxiliaryEntry
 import io.mazewall.portal.wire.PortalReplyBudget
 import io.mazewall.portal.wire.PortalRequestWriter
 import io.mazewall.portal.wire.drainAuxiliaryDescriptors
+import io.mazewall.portal.wire.reserveBlobSlots
 import io.mazewall.portal.wire.withAuxiliaryFdBudget
 
 internal class EncodedCallEnv(
@@ -22,6 +23,7 @@ internal class EncodedCallEnv(
     val ownedWireCopies: Long,
     val maxCapabilities: Int,
     val newWriter: () -> PortalRequestWriter,
+    val reservedBlobSlots: Int = 0,
     val isBrokerRunning: () -> Boolean,
 )
 
@@ -47,6 +49,11 @@ internal fun <D, T> invokeEncodedWithAuxiliary(
                     .newWriter()
                     .withCapacityReservation { reservation.expandTo(env.ownedWireCopies * it.toLong()) }
                     .withAuxiliaryFdBudget(maxAuxFds)
+                    .apply {
+                        if (env.reservedBlobSlots > 0) {
+                            val _ = reserveBlobSlots(env.reservedBlobSlots)
+                        }
+                    }
             val auxiliary = encodeAndValidateAuxiliary(writer, granted.size, env.maxCapabilities, deadline, env.isBrokerRunning, encode)
             dispatchWithTemporaryAuxiliary(writer, auxiliary, reservation, env.ownedWireCopies, env.admission, granted, deadline, callAdmitted, finish)
         }
