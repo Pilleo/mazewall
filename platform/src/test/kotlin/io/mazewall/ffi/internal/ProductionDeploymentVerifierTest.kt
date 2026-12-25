@@ -127,28 +127,59 @@ class ProductionDeploymentVerifierTest {
     }
 
     @Test
-    fun `measureClasspath rejects duplicates aliases and manifest Class-Path`(
+    fun `measureClasspath allows benign third-party duplicates and rejects protected duplicates aliases and manifest Class-Path`(
         @TempDir dir: Path,
     ) {
         val jar1 = writeJar(dir.resolve("a.jar"), entries = mapOf("pkg/Foo.class" to byteArrayOf(1)))
         val jar2 = writeJar(dir.resolve("b.jar"), entries = mapOf("pkg/Foo.class" to byteArrayOf(2)))
         val manifestJar = writeJar(dir.resolve("c.jar"), manifestClassPath = "a.jar")
 
+        val resolvedPaths = mutableListOf<Path>()
+        val resolvedHashes = mutableListOf<String>()
+        ProductionDeploymentVerifier.measureClasspath(listOf(jar1.toString(), jar2.toString()), resolvedPaths, resolvedHashes)
+        assertEquals(listOf(jar1, jar2), resolvedPaths)
+
         assertFailsWith<UnsupportedOperationException> {
             ProductionDeploymentVerifier.measureClasspath(listOf(jar1.toString(), jar1.toString()), mutableListOf(), mutableListOf())
         }
         assertFailsWith<UnsupportedOperationException> {
-            ProductionDeploymentVerifier.measureClasspath(listOf(jar1.toString(), jar2.toString()), mutableListOf(), mutableListOf())
-        }
-        assertFailsWith<UnsupportedOperationException> {
             ProductionDeploymentVerifier.measureClasspath(listOf(manifestJar.toString()), mutableListOf(), mutableListOf())
+        }
+
+        val mzJar1 = writeJar(dir.resolve("mz1.jar"), entries = mapOf("io/mazewall/Foo.class" to byteArrayOf(1)))
+        val mzJar2 = writeJar(dir.resolve("mz2.jar"), entries = mapOf("io/mazewall/Foo.class" to byteArrayOf(2)))
+        assertFailsWith<UnsupportedOperationException> {
+            ProductionDeploymentVerifier.measureClasspath(listOf(mzJar1.toString(), mzJar2.toString()), mutableListOf(), mutableListOf())
+        }
+
+        val witnessJar1 = writeJar(dir.resolve("w1.jar"), entries = mapOf("com/example/Witness.class" to byteArrayOf(1)))
+        val witnessJar2 = writeJar(dir.resolve("w2.jar"), entries = mapOf("com/example/Witness.class" to byteArrayOf(2)))
+        assertFailsWith<UnsupportedOperationException> {
+            ProductionDeploymentVerifier.measureClasspath(
+                listOf(witnessJar1.toString(), witnessJar2.toString()),
+                mutableListOf(),
+                mutableListOf(),
+                setOf("com.example.Witness"),
+            )
+        }
+
+        val mrJar1 = writeJar(dir.resolve("mr1.jar"), entries = mapOf("io/mazewall/Bar.class" to byteArrayOf(1)))
+        val mrJar2 =
+            writeJar(
+                dir.resolve("mr2.jar"),
+                entries = mapOf("META-INF/versions/25/io/mazewall/Bar.class" to byteArrayOf(2)),
+                multiRelease = true,
+            )
+        assertFailsWith<UnsupportedOperationException> {
+            ProductionDeploymentVerifier.measureClasspath(listOf(mrJar1.toString(), mrJar2.toString()), mutableListOf(), mutableListOf())
         }
     }
 
     @Test
-    fun `validateAndCopyProjection rejects NUL oversized and excess fields`() {
+    fun `validateAndCopyProjection scales to 8192 fields and rejects NUL oversized and excess fields`() {
         val valid = listOf("mazewall-observed-java/2", "CLOSED_V1", "ONLY")
         assertEquals(valid, ProductionDeploymentVerifier.validateAndCopyProjection(valid).toList())
+        assertEquals(2049, ProductionDeploymentVerifier.validateAndCopyProjection(List(2049) { "x" }).size)
         assertFailsWith<UnsupportedOperationException> {
             ProductionDeploymentVerifier.validateAndCopyProjection(listOf("bad\u0000field"))
         }
@@ -156,8 +187,43 @@ class ProductionDeploymentVerifierTest {
             ProductionDeploymentVerifier.validateAndCopyProjection(listOf("x".repeat(4097)))
         }
         assertFailsWith<UnsupportedOperationException> {
-            ProductionDeploymentVerifier.validateAndCopyProjection(List(2049) { "x" })
+            ProductionDeploymentVerifier.validateAndCopyProjection(List(8193) { "x" })
         }
+    }
+
+    @Test
+    fun `observeCheckedV2 accepts over 64 witnesses and rejects over 512`(
+        @TempDir dir: Path,
+    ) {
+        val agent = Files.write(dir.resolve("libmazewall_live_stack.so"), byteArrayOf(1)).toRealPath()
+        val id =
+            LiveStackBootstrap.LiveDeploymentIdentity(
+                LiveStackBootstrap.Profile.CLOSED_V1,
+                LiveStackBootstrap.Variant.ONLY,
+                "sha256:${"a".repeat(64)}",
+                listOf(LiveStackBootstrap.ArtifactIdentity("agent", agent.toString(), "a".repeat(64), "ab", "src")),
+                requiredV2Flags + "-agentpath:$agent=live-stack=only",
+                listOf(agent.toString(), agent.toString()),
+                "helper",
+                emptyList(),
+                emptyList(),
+                listOf(2, 257),
+                Optional.empty(),
+            )
+        val tooManyWitnesses = coreWitnesses.toList() + List(508) { "com.example.W$it" }
+        assertEquals(513, tooManyWitnesses.size)
+        val ex =
+            assertFailsWith<UnsupportedOperationException> {
+                ProductionDeploymentVerifier.observeCheckedV2(id, tooManyWitnesses.toTypedArray(), env(dir, args = id.effectiveVmArguments()))
+            }
+        assertEquals("live deployment: invalid v2 inputs", ex.message)
+
+        val over64Witnesses = coreWitnesses.toList() + List(65) { "com.example.W$it" }
+        val nonBoundsFailure =
+            assertFailsWith<UnsupportedOperationException> {
+                ProductionDeploymentVerifier.observeCheckedV2(id, over64Witnesses.toTypedArray(), env(dir, osName = "Darwin", args = id.effectiveVmArguments()))
+            }
+        assertEquals("live deployment: runtime mismatch", nonBoundsFailure.message)
     }
 
     @Test
@@ -223,11 +289,13 @@ class ProductionDeploymentVerifierTest {
         path: Path,
         entries: Map<String, ByteArray> = emptyMap(),
         manifestClassPath: String? = null,
+        multiRelease: Boolean = false,
     ): Path {
         val manifest =
             Manifest().apply {
                 mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
                 if (manifestClassPath != null) mainAttributes[Attributes.Name.CLASS_PATH] = manifestClassPath
+                if (multiRelease) mainAttributes[Attributes.Name("Multi-Release")] = "true"
             }
         JarOutputStream(Files.newOutputStream(path), manifest).use { out ->
             for ((name, bytes) in entries) {

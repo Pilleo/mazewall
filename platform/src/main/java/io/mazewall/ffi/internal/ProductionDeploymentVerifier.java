@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 import java.util.jar.JarFile;
 
 /** Observes the running JVM for Manifest v2; the native startup snapshot remains the authority. */
@@ -124,7 +125,7 @@ final class ProductionDeploymentVerifier {
     }
 
     static String[] observeCheckedV2(LiveStackBootstrap.LiveDeploymentIdentity identity, String[] witnessNames, ObservationEnv env) throws Exception {
-        if (identity == null || witnessNames == null || witnessNames.length < 5 || witnessNames.length > 64) {
+        if (identity == null || witnessNames == null || witnessNames.length < 5 || witnessNames.length > 512) {
             throw new UnsupportedOperationException("live deployment: invalid v2 inputs");
         }
         var seenWitnesses = new HashSet<String>();
@@ -159,12 +160,12 @@ final class ProductionDeploymentVerifier {
         }
         checkAgentArgument(identity, arguments);
         var classpath = env.classpath();
-        if (classpath.size() < 2 || classpath.size() > 64) {
+        if (classpath.size() < 2 || classpath.size() > 512) {
             throw new UnsupportedOperationException("live deployment: classpath count");
         }
         var paths = new ArrayList<Path>();
         var hashes = new ArrayList<String>();
-        measureClasspath(classpath, paths, hashes);
+        measureClasspath(classpath, paths, hashes, seenWitnesses);
         var projection = new ArrayList<String>();
         appendObservedHeader(projection, "mazewall-observed-java/2", runtime, env.javaHome(), arguments, paths, hashes);
         projection.add(Integer.toString(witnessNames.length));
@@ -235,6 +236,18 @@ final class ProductionDeploymentVerifier {
     }
 
     static void measureClasspath(List<String> classpath, List<Path> paths, List<String> hashes) throws Exception {
+        measureClasspath(classpath, paths, hashes, Set.of());
+    }
+
+    static void measureClasspath(
+            List<String> classpath,
+            List<Path> paths,
+            List<String> hashes,
+            Set<String> witnessClassNames) throws Exception {
+        var protectedEntries = new HashSet<String>();
+        for (String witness : witnessClassNames) {
+            protectedEntries.add(witness.replace('.', '/') + ".class");
+        }
         var names = new HashSet<String>();
         for (String entry : classpath) {
             var path = Path.of(entry);
@@ -255,7 +268,9 @@ final class ProductionDeploymentVerifier {
                 }
                 for (var iterator = jar.versionedStream().iterator(); iterator.hasNext();) {
                     var entryName = iterator.next().getName();
-                    if (entryName.endsWith(".class") && !entryName.equals("module-info.class") && !names.add(entryName)) {
+                    if (!entryName.endsWith(".class") || entryName.equals("module-info.class")) continue;
+                    boolean isProtected = entryName.startsWith("io/mazewall/") || protectedEntries.contains(entryName);
+                    if (isProtected && !names.add(entryName)) {
                         throw new UnsupportedOperationException("live deployment: duplicate class");
                     }
                 }
@@ -270,10 +285,10 @@ final class ProductionDeploymentVerifier {
             var encoder = StandardCharsets.UTF_8.newEncoder().onMalformedInput(CodingErrorAction.REPORT)
                     .onUnmappableCharacter(CodingErrorAction.REPORT);
             int bytes = encoder.encode(CharBuffer.wrap(field)).remaining();
-            if (bytes > 4096 || total > 262144 - bytes) throw new UnsupportedOperationException("live deployment: projection size");
+            if (bytes > 4096 || total > 1048576 - bytes) throw new UnsupportedOperationException("live deployment: projection size");
             total += bytes;
         }
-        if (projection.size() > 2048) throw new UnsupportedOperationException("live deployment: projection count");
+        if (projection.size() > 8192) throw new UnsupportedOperationException("live deployment: projection count");
         return projection.toArray(String[]::new);
     }
 }

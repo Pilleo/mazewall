@@ -199,5 +199,24 @@ int main(int argc, char** argv) {
     }
     require(!parse_manifest("", manifest));
     require(!parse_manifest("MAZEWALL-MANIFEST\t1\nPROFILE\tCLOSED_V1\nVARIANT\tONLY\nEND\n", manifest));
-    require(!parse_manifest(std::string(262145, 'x'), manifest));
+    require(!parse_manifest(std::string(1048577, 'x'), manifest));
+    {
+        auto scaled = manifest;
+        const std::size_t base_artifacts = scaled.artifacts.size();
+        std::string cp = scaled.process_args[scaled.jvm_args.size() + 2];
+        for (std::size_t i = 0; i < 110; ++i) {
+            const auto role = "dep" + std::to_string(i);
+            const auto jar_path = "/opt/deps/dep-" + std::to_string(i) + ".jar";
+            scaled.artifacts.push_back(mazewall::profiler::integrity::Artifact{
+                mazewall::profiler::integrity::ArtifactRole::ManagedFixture, jar_path, hash, "sha256:" + hash, "test", role, false});
+            scaled.classpath_indices.push_back(base_artifacts + i);
+            cp.push_back(':');
+            cp += jar_path;
+        }
+        require(scaled.artifacts.size() > 128 && scaled.classpath_indices.size() > 64);
+        scaled.process_args[scaled.jvm_args.size() + 2] = cp;
+        require(supports_protected_launch(scaled));
+        scaled.classpath_indices.resize(513, scaled.classpath_indices.back());
+        require(!supports_protected_launch(scaled));
+    }
 }

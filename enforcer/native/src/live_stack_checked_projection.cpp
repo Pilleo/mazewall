@@ -42,7 +42,7 @@ bool t4_checked_shape(const ParsedProjection& projection) {
     if (projection.version != ProjectionVersion::T4V3) return false;
     if (projection.profile != ProjectionProfile::Closed || projection.mask < 1 || projection.mask > 3) return false;
     const size_t size = projection.roles.size();
-    if (size < 7 || size > 64 || projection.paths.size() != size || projection.builds.size() != size) return false;
+    if (size < 7 || size > 128 || projection.paths.size() != size || projection.builds.size() != size) return false;
     static constexpr std::array<std::string_view, 7> core_elf{
         "agent", "java", "libjvm", "libjava", "libnio", "libc", "loader",
     };
