@@ -1,0 +1,100 @@
+package io.mazewall.portal
+
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+
+class PortalRecyclePolicyIntegrationTest {
+    @TempDir
+    lateinit var directory: Path
+
+    @Test
+    fun `one-shot recycle with standby cushion serves five calls on five distinct pids without exhausting restart budget`() {
+        val fixture = validatedReplyBrokerFixture(
+            directory = directory,
+            limits = PortalRuntimeLimits(workers = 1)
+                .withRecyclePolicy(PortalRecyclePolicy.OneShot)
+                .withStandbyWorkers(2),
+        )
+        PortalRuntime.open(fixture.config, PortalRestartBudget(maxRestarts = 1, window = Duration.ofMinutes(1))).use { runtime ->
+            val service = runtime.get(ValidatedReplyService::class.java, fixture.manifest.serviceId)
+            runtime.warmUp(listOf(fixture.manifest.serviceId))
+            val pids = (1..5).map { idx -> parsePid(service.call("oneshot-$idx")) }
+            assertEquals(5, pids.toSet().size, "expected 5 distinct worker PIDs under OneShot, got $pids")
+            assertEquals(PortalServiceHealthState.AVAILABLE, runtime.health().single().state)
+        }
+    }
+
+    @Test
+    fun `max-calls recycle serves first two calls on one pid and third on a replacement pid`() {
+        val fixture = validatedReplyBrokerFixture(
+            directory = directory,
+            limits = PortalRuntimeLimits(workers = 1)
+                .withRecyclePolicy(PortalRecyclePolicy.MaxCalls(2)),
+        )
+        PortalRuntime.open(fixture.config).use { runtime ->
+            val service = runtime.get(ValidatedReplyService::class.java, fixture.manifest.serviceId)
+            val pid1 = parsePid(service.call("call-1"))
+            val pid2 = parsePid(service.call("call-2"))
+            val pid3 = parsePid(service.call("call-3"))
+            assertEquals(pid1, pid2, "calls 1 and 2 must share the same worker under MaxCalls(2)")
+            assertNotEquals(pid1, pid3, "call 3 must run on a recycled worker under MaxCalls(2)")
+        }
+    }
+
+    @Test
+    fun `max-uptime recycle replaces worker after uptime elapses`() {
+        val fixture = validatedReplyBrokerFixture(
+            directory = directory,
+            limits = PortalRuntimeLimits(workers = 1)
+                .withRecyclePolicy(PortalRecyclePolicy.MaxUptime(Duration.ofMillis(150))),
+        )
+        PortalRuntime.open(fixture.config).use { runtime ->
+            val service = runtime.get(ValidatedReplyService::class.java, fixture.manifest.serviceId)
+            val pid1 = parsePid(service.call("before-expiry"))
+            awaitMillis(200L)
+            val pid2 = parsePid(service.call("after-expiry"))
+            assertNotEquals(pid1, pid2, "worker must be recycled after MaxUptime elapses")
+        }
+    }
+
+    @Test
+    fun `tenant-lease isolates distinct tenants and recycles after idle expiry`() {
+        val fixture = validatedReplyBrokerFixture(
+            directory = directory,
+            limits = PortalRuntimeLimits(workers = 2)
+                .withRecyclePolicy(PortalRecyclePolicy.TenantLease(Duration.ofMillis(300))),
+        )
+        PortalRuntime.open(fixture.config).use { runtime ->
+            val service = runtime.get(ValidatedReplyService::class.java, fixture.manifest.serviceId)
+            val tenantAPid1 = PortalTenantContext.withTenant("tenant-a") { parsePid(service.call("a-1")) }
+            val tenantBPid1 = PortalTenantContext.withTenant("tenant-b") { parsePid(service.call("b-1")) }
+            assertNotEquals(tenantAPid1, tenantBPid1, "distinct tenants must never share a worker PID")
+
+            val tenantAPid2 = PortalTenantContext.withTenant("tenant-a") { parsePid(service.call("a-2")) }
+            assertEquals(tenantAPid1, tenantAPid2, "same tenant within idle timeout should reuse its bound worker")
+
+            awaitMillis(350L)
+            val tenantAPidAfterExpiry = PortalTenantContext.withTenant("tenant-a") { parsePid(service.call("a-3")) }
+            assertNotEquals(tenantAPid1, tenantAPidAfterExpiry, "tenant worker must recycle after idle timeout expires")
+        }
+    }
+
+    private fun awaitMillis(millis: Long) {
+        val latch = CountDownLatch(1)
+        val elapsed = !latch.await(millis, TimeUnit.MILLISECONDS)
+        assertTrue(elapsed)
+    }
+
+    private fun parsePid(response: String): Long =
+        response
+            .substringAfter("pid=")
+            .substringBefore(",")
+            .toLong()
+}

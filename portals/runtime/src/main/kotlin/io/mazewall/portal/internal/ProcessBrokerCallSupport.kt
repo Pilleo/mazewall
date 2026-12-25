@@ -43,7 +43,7 @@ internal sealed interface BrokerCallOutcome<out T> {
     ) : BrokerCallOutcome<Nothing>
 }
 
-internal class BrokerCallContext(
+internal data class BrokerCallContext(
     val broker: ProcessBroker,
     val policy: PortalBrokerPolicy,
     val nextId: AtomicInteger,
@@ -54,7 +54,23 @@ internal class BrokerCallContext(
     val captureCrashReportNow: (WorkerSlot) -> Unit,
     val recordTiming: (PortalInvocationTiming) -> Unit,
     val multiplexedPool: MultiplexedPool? = null,
-)
+    val releaseAfterCall: (WorkerSlot) -> Unit = returnToPoolOrDestroy,
+) {
+    fun withReleaseAfterCall(release: (WorkerSlot) -> Unit): BrokerCallContext =
+        BrokerCallContext(
+            broker = broker,
+            policy = policy,
+            nextId = nextId,
+            checkoutWorker = checkoutWorker,
+            returnToPoolOrDestroy = returnToPoolOrDestroy,
+            scheduleRecycle = scheduleRecycle,
+            destroySlotNow = destroySlotNow,
+            captureCrashReportNow = captureCrashReportNow,
+            recordTiming = recordTiming,
+            multiplexedPool = multiplexedPool,
+            releaseAfterCall = release,
+        )
+}
 
 @OptIn(MazewallExperimental::class)
 internal class AuxiliaryDispatch(
@@ -130,7 +146,7 @@ internal fun <T> callAdmittedWithDispatch(
                         currentState = { callState },
                         onStateChange = { callState = it },
                         releaseWorker = {
-                            context.returnToPoolOrDestroy(slot)
+                            context.releaseAfterCall(slot)
                             returnedToPool = true
                         },
                         callbackHandler = callbackHandler,

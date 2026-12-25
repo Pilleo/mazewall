@@ -16,7 +16,6 @@ import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.portal.internal.AcquiredWorker
-import io.mazewall.portal.internal.BROKER_POLL_SLICE_MS
 import io.mazewall.portal.internal.BrokerCallContext
 import io.mazewall.portal.internal.BrokerCleanupFailure
 import io.mazewall.portal.internal.BrokerCloseResult
@@ -33,6 +32,7 @@ import io.mazewall.portal.internal.PortalCallAdmission
 import io.mazewall.portal.internal.PortalCgroupController
 import io.mazewall.portal.internal.PortalInvocationRetirement
 import io.mazewall.portal.internal.PortalOperationOwner
+import io.mazewall.portal.internal.PortalRecycleCoordinator
 import io.mazewall.portal.internal.PortalSnapshotResources
 import io.mazewall.portal.internal.PortalWorkerLaunchHandle
 import io.mazewall.portal.internal.RealPortalCgroupController
@@ -136,6 +136,7 @@ public class ProcessBroker internal constructor(
     init {
         require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.workers == 1) { "stateful Portal groups require exactly one worker" }
         require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || workerProfile.maxConcurrencyPerWorker == 1) { "stateful Portal groups do not support maxConcurrencyPerWorker > 1" }
+        require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.recyclePolicy is PortalRecyclePolicy.Reuse) { "stateful Portal groups do not support non-Reuse recyclePolicy" }
         require(!workerProfile.requiresCgroup || cgroupRoot != null || launchProfile.isolatedEndpoint != null) {
             "limited portal worker profile requires a delegated cgroup root"
         }
@@ -261,12 +262,14 @@ public class ProcessBroker internal constructor(
         onGeneration = { gen -> observationRef.updateAndGet { it.copy(generation = gen) } },
         onFailedLifecycle = { failed -> observationRef.updateAndGet { it.copy(workerLifecycle = failed) } },
     )
+    private val recycleCoordinator = PortalRecycleCoordinator(limits, registries, workerOwnership, ::rejectFailedAdmission, { spawnWorker() }, { runtimeState.lifecycle }, logger)
+        .also(workerOwnership::attachRecycleCoordinator)
     private val multiplexedPool: MultiplexedPool? =
         MultiplexedPool.createOrNull(workerProfile.maxConcurrencyPerWorker, registries, workerOwnership, slotDestroyer, ::rejectFailedAdmission)
     private val callContext =
-        newBrokerCallContext(this, policy, nextId, ::checkoutWorker, workerOwnership, slotDestroyer, multiplexedPool) { timing ->
+        newBrokerCallContext(this, policy, nextId, recycleCoordinator::checkoutWorker, workerOwnership, slotDestroyer, multiplexedPool) { timing ->
             observationRef.updateAndGet { it.copy(invocation = timing) }
-        }
+        }.withReleaseAfterCall(recycleCoordinator::releaseAfterCall)
 
     private sealed interface BrokerTransition {
         data object Idle : BrokerTransition
@@ -339,6 +342,7 @@ public class ProcessBroker internal constructor(
                             lifecycle = ProcessBrokerLifecycleMachine.evaluate(current.lifecycle, ProcessBrokerLifecycleEvent.StartupSucceeded).state,
                         )
                     }
+                    recycleCoordinator.refillStandby()
                 },
                 rollback = { failure ->
                     attempt { multiplexedPool?.stopAll() }
@@ -678,24 +682,6 @@ public class ProcessBroker internal constructor(
         auxiliary: List<PortalBlob> = emptyList(),
     ): T = callAdmittedFlow(callContext, method, payload, fds, decodeReply, deadline, replyLease, auxiliary)
 
-    private fun checkoutWorker(deadline: Deadline): WorkerSlot =
-        try {
-            var acquired: WorkerSlot? = null
-            var remaining = deadline.remainingMillis()
-            while (acquired == null && remaining > 0) {
-                rejectFailedAdmission()
-                if (workerOwnership.isPoolDepletedInCooldown(deadline)) {
-                    throw PortalCallException("Portal worker restart budget cooldown active", PortalInvocationEvidence.NOT_STARTED)
-                }
-                acquired = idle.poll(minOf(remaining.toLong(), BROKER_POLL_SLICE_MS.toLong()), TimeUnit.MILLISECONDS)
-                remaining = deadline.remainingMillis()
-            }
-            acquired ?: throw PortalCallException("timed out waiting for an idle portal worker", PortalInvocationEvidence.NOT_STARTED)
-        } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
-            throw PortalCallException("interrupted while waiting for an idle portal worker", PortalInvocationEvidence.NOT_STARTED, interrupted)
-        }
-
     // SUPPRESSION-RATIONALE: [cleanup-boundary] Capture any teardown Throwable without clearing interrupts so lifecycle and close waiters settle.
     @Suppress("TooGenericExceptionCaught")
     override fun close() {
@@ -756,6 +742,7 @@ public class ProcessBroker internal constructor(
             registries.provisionalSlots.toList().forEach { slot -> cleanup.attempt("provisional worker") { slotDestroyer.destroySlot(slot, deadline) } }
         }
         val startupStopped = awaitBrokerStartup(startupToJoin, deadline)
+        recycleCoordinator.drainStandby()
         workerOwnership.retireAllSlots(cleanup, deadline)
         registries.provisionalAttempts.toList().forEach { attempt ->
             cleanup.attempt("startup acquisition") { startupRetirement.retireStartupAttempt(attempt, registries.provisionalAttempts, deadline) }

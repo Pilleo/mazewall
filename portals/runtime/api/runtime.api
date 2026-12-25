@@ -601,6 +601,56 @@ public final class io/mazewall/portal/PortalReadGrant : java/lang/AutoCloseable 
 public final class io/mazewall/portal/PortalReadRoot {
 }
 
+public abstract interface class io/mazewall/portal/PortalRecyclePolicy {
+}
+
+public final class io/mazewall/portal/PortalRecyclePolicy$MaxCalls : io/mazewall/portal/PortalRecyclePolicy {
+	public fun <init> (I)V
+	public final fun component1 ()I
+	public final fun copy (I)Lio/mazewall/portal/PortalRecyclePolicy$MaxCalls;
+	public static synthetic fun copy$default (Lio/mazewall/portal/PortalRecyclePolicy$MaxCalls;IILjava/lang/Object;)Lio/mazewall/portal/PortalRecyclePolicy$MaxCalls;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMaxCalls ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/portal/PortalRecyclePolicy$MaxUptime : io/mazewall/portal/PortalRecyclePolicy {
+	public fun <init> (Ljava/time/Duration;)V
+	public final fun component1 ()Ljava/time/Duration;
+	public final fun copy (Ljava/time/Duration;)Lio/mazewall/portal/PortalRecyclePolicy$MaxUptime;
+	public static synthetic fun copy$default (Lio/mazewall/portal/PortalRecyclePolicy$MaxUptime;Ljava/time/Duration;ILjava/lang/Object;)Lio/mazewall/portal/PortalRecyclePolicy$MaxUptime;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMaxUptime ()Ljava/time/Duration;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/portal/PortalRecyclePolicy$OneShot : io/mazewall/portal/PortalRecyclePolicy {
+	public static final field INSTANCE Lio/mazewall/portal/PortalRecyclePolicy$OneShot;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/portal/PortalRecyclePolicy$Reuse : io/mazewall/portal/PortalRecyclePolicy {
+	public static final field INSTANCE Lio/mazewall/portal/PortalRecyclePolicy$Reuse;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/portal/PortalRecyclePolicy$TenantLease : io/mazewall/portal/PortalRecyclePolicy {
+	public fun <init> (Ljava/time/Duration;)V
+	public final fun component1 ()Ljava/time/Duration;
+	public final fun copy (Ljava/time/Duration;)Lio/mazewall/portal/PortalRecyclePolicy$TenantLease;
+	public static synthetic fun copy$default (Lio/mazewall/portal/PortalRecyclePolicy$TenantLease;Ljava/time/Duration;ILjava/lang/Object;)Lio/mazewall/portal/PortalRecyclePolicy$TenantLease;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getIdleTimeout ()Ljava/time/Duration;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/mazewall/portal/PortalRemoteCallException : io/mazewall/portal/PortalCallException {
 	public static final field Companion Lio/mazewall/portal/PortalRemoteCallException$Companion;
 	public static final field UNDECLARED_INDEX I
@@ -732,10 +782,14 @@ public final class io/mazewall/portal/PortalRuntimeLimits {
 	public final fun getMaxCapabilities ()I
 	public final fun getMaxRequestBytes ()I
 	public final fun getMaxResponseBytes ()I
+	public final fun getRecyclePolicy ()Lio/mazewall/portal/PortalRecyclePolicy;
+	public final fun getStandbyWorkers ()I
 	public final fun getStartupTimeoutMs ()J
 	public final fun getWorkers ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+	public final fun withRecyclePolicy (Lio/mazewall/portal/PortalRecyclePolicy;)Lio/mazewall/portal/PortalRuntimeLimits;
+	public final fun withStandbyWorkers (I)Lio/mazewall/portal/PortalRuntimeLimits;
 }
 
 public final class io/mazewall/portal/PortalRuntimeOptions {
@@ -959,6 +1013,12 @@ public final class io/mazewall/portal/PortalSubmissionLimits {
 	public final fun getMaxRuntimeRequestBytes ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/portal/PortalTenantContext {
+	public static final field INSTANCE Lio/mazewall/portal/PortalTenantContext;
+	public final fun currentTenant ()Ljava/lang/String;
+	public final fun withTenant (Ljava/lang/String;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 }
 
 public abstract interface class io/mazewall/portal/PortalTypeAdapter {
