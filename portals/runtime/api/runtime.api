@@ -62,6 +62,12 @@ public class io/mazewall/portal/PortalCallException : io/mazewall/platform/Mazew
 	public final fun getWorkerCrash ()Lio/mazewall/portal/PortalWorkerCrashReport;
 }
 
+public final class io/mazewall/portal/PortalCallbacks {
+	public static final field INSTANCE Lio/mazewall/portal/PortalCallbacks;
+	public final fun withHandler (ILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public static synthetic fun withHandler$default (Lio/mazewall/portal/PortalCallbacks;ILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
 public final class io/mazewall/portal/PortalCapacityBudget {
 	public fun <init> (I)V
 	public fun <init> (ILjava/lang/Long;)V
@@ -555,6 +561,7 @@ public final class io/mazewall/portal/PortalLaunchProfile {
 	public static final fun strict ()Lio/mazewall/portal/PortalLaunchProfile;
 	public static final fun strict (Ljava/util/Map;)Lio/mazewall/portal/PortalLaunchProfile;
 	public static final fun strict (Ljava/util/Map;Ljava/lang/Integer;)Lio/mazewall/portal/PortalLaunchProfile;
+	public final fun withSealedSpawner (Lio/mazewall/portal/PortalSealedSpawner;)Lio/mazewall/portal/PortalLaunchProfile;
 }
 
 public final class io/mazewall/portal/PortalLaunchProfile$Companion {

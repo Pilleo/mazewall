@@ -502,9 +502,23 @@ class PortalWorkerInheritedFdAndSpawnerTest {
         assertFailsWith<IllegalArgumentException> {
             PortalSealedSpawnerSupport.validateSealedGroup(group.copy(cgroupRoot = symlinkCg.toString()))
         }
+        PortalSealedSpawnerSupport.validateSealedGroup(
+            group.copy(extraJvmArgs = listOf("-Dio.mazewall.portal.worker.idleTimeoutMs=10")),
+        )
         assertFailsWith<IllegalArgumentException> {
-            PortalSealedSpawnerSupport.validateSealedGroup(group.copy(extraJvmArgs = listOf("-Dio.mazewall.portal.worker.idleTimeoutMs=10")))
-            throw IllegalArgumentException("allowed")
+            PortalSealedSpawnerSupport.validateSealedGroup(group.copy(extraJvmArgs = listOf("-XX:Flags=/tmp/evil")))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            PortalSealedSpawnerSupport.validateSealedGroup(group.copy(extraJvmArgs = listOf("-XX:SharedArchiveFile=/tmp/x.jsa")))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            PortalSealedSpawnerSupport.validateSealedGroup(group.copy(environment = mapOf("JAVA_TOOL_OPTIONS" to "-javaagent:/evil.jar")))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            PortalSealedSpawnerSupport.validateSealedGroup(group.copy(environment = mapOf("LD_PRELOAD" to "/evil.so")))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            PortalSealedSpawnerSupport.validateSealedGroup(group.copy(extraJvmArgs = listOf("EvilMainClass")))
         }
         assertFailsWith<IllegalArgumentException> {
             PortalSealedSpawnerSupport.validateSealedGroup(group.copy(extraJvmArgs = listOf("-Djava.io.tmpdir=/tmp")))
@@ -565,6 +579,84 @@ class PortalWorkerInheritedFdAndSpawnerTest {
             )
         assertTrue(rtEmptyGuest.contains(PortalWorkerArgs.REQUIRE_CGROUP))
         assertFalse(rtEmptyGuest.contains(PortalWorkerArgs.GUEST_CLASSPATH))
+    }
+
+    @Test
+    fun `PortalSealedSpawnerMain retains exit codes and validates workingDir and env stripping`(
+        @TempDir tempDir: Path,
+    ) {
+        val engine = LinuxNative.snapshot()
+        val selfPid = ProcessHandle.current().pid().toInt()
+        val javaBin = Files.writeString(tempDir.resolve("java"), "bin")
+        val mod = Files.writeString(tempDir.resolve("m.jar"), "mod")
+        val pin = PortalFilePin.capture(mod)
+        val group =
+            PortalSealedGroupEntry(
+                groupId = "wd",
+                modulePath = listOf(mod.toString()),
+                modulePathPins = listOf(pin),
+                guestClasspath = emptyList(),
+                guestClasspathPins = emptyList(),
+                workerBundle = null,
+                workerBundlePin = null,
+                workingDir = tempDir.toString(),
+                maxHeapBytes = 67_108_864L,
+                maxOpenFiles = null,
+                maxConcurrency = 1,
+                activeProcessorCount = null,
+                cgroupRoot = null,
+                memoryMaxBytes = null,
+                cpuQuotaMicros = null,
+                cpuPeriodMicros = null,
+                maxTasks = null,
+                environment = emptyMap(),
+                extraJvmArgs = emptyList(),
+                passWorkerGroup = false,
+            )
+        // workingDir validation: relative, symlink, and regular file all rejected.
+        assertFailsWith<IllegalArgumentException> {
+            PortalSealedSpawnerSupport.validateSealedGroup(group.copy(workingDir = "relative/dir"))
+        }
+        val linkDir = Files.createSymbolicLink(tempDir.resolve("wd-link"), tempDir)
+        assertFailsWith<IllegalArgumentException> {
+            PortalSealedSpawnerSupport.validateSealedGroup(group.copy(workingDir = linkDir.toString()))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            PortalSealedSpawnerSupport.validateSealedGroup(group.copy(workingDir = mod.toString()))
+        }
+        // Repeat WorkerStatus retains exit code.
+        val seal =
+            PortalSealedSpawnerRequest.Seal(
+                hostPid = selfPid,
+                hostPgid = selfPid,
+                javaExecutable = javaBin.toString(),
+                javaExecutablePin = PortalFilePin.capture(javaBin),
+                javaHome = tempDir.toString(),
+                maxConcurrentWorkers = 1,
+                groups = listOf(group),
+            )
+        val hostPidfd = engine.process.pidfdOpen(Pid(selfPid), 0).getFdOrThrow("pidfd_open(self)", FileDescriptorRole.Pid)
+        val state = PortalSealedSpawnerMain.SpawnerState(engine, hostPidfd, 1, seal, mapOf(group.groupId to group))
+        val pair = PortalSeqpacketBridge.createSeqpacketPair(engine)
+        try {
+            val exited = StubProcess(initiallyAlive = false, exitCode = 99)
+            val drain = PortalSealedSpawnerSupport.startBoundedOutputDrain(7L, exited)
+            state.activeWorkers[7L] = PortalSealedSpawnerMain.ActiveWorker(7L, exited, 1, null, null, drain)
+            assertTrue(PortalSealedSpawnerMain.dispatchRequest(engine, pair.second, state, PortalSealedSpawnerRequest.WorkerStatus(7L)))
+            val first = PortalSealedSpawnerProtocol.decodeResponse(assertNotNull(PortalSeqpacketBridge.recvPacket(engine, pair.first, 4096, 0)).payload)
+            assertEquals(PortalSealedSpawnerResponse.Status(alive = false, exitCode = 99), first)
+            assertTrue(PortalSealedSpawnerMain.dispatchRequest(engine, pair.second, state, PortalSealedSpawnerRequest.WorkerStatus(7L)))
+            val second = PortalSealedSpawnerProtocol.decodeResponse(assertNotNull(PortalSeqpacketBridge.recvPacket(engine, pair.first, 4096, 0)).payload)
+            assertEquals(PortalSealedSpawnerResponse.Status(alive = false, exitCode = 99), second)
+        } finally {
+            state.shutdownAll()
+            pair.first.close(engine.fileSystem)
+            pair.second.close(engine.fileSystem)
+        }
+        // PortalWorkerMain rejects non-canonical socket placeholder when --inherited-fd 3 is set.
+        assertFailsWith<IllegalArgumentException> {
+            PortalWorkerMain.parseWorkerLaunchPlan(arrayOf("/tmp/not-fd3", "--inherited-fd", "3")) { null }
+        }
     }
 
     private class StubProcess(

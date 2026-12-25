@@ -55,10 +55,27 @@ public class PortalLaunchProfile(
     internal val isolatedEndpoint: PortalIsolatedLauncherEndpoint?
         get() = (preparation as? IsolatedPortalPreparation)?.endpoint
 
+    @OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+    internal val sealedSpawnerOverride: PortalSealedSpawner?
+        get() = (preparation as? SealedSpawnerPortalPreparation)?.spawner
+
+    @io.mazewall.enforcer.api.MazewallExperimental
+    public fun withSealedSpawner(spawner: PortalSealedSpawner): PortalLaunchProfile =
+        PortalLaunchProfile(
+            markers = markers,
+            absentMarkers = absentMarkers,
+            forbiddenDescriptors = forbiddenDescriptors,
+            version = version,
+            preparation = SealedSpawnerPortalPreparation(spawner, preparation),
+            jvmArgs = jvmArgs,
+        )
+
     internal fun contract(): PortalLaunchContract {
         require(version == PortalLaunchContract.VERSION) { "unsupported required Portal launch profile version" }
+        val effectivePreparation =
+            (preparation as? SealedSpawnerPortalPreparation)?.delegate ?: preparation
         val mode =
-            when (val selected = preparation) {
+            when (val selected = effectivePreparation) {
                 null -> PortalLaunchPreparationMode.INHERITED
                 is StrictPortalPreparation -> {
                     require(selected.markers == markers && selected.jvmArgs == jvmArgs) { "strict worker launch settings do not match preparation" }
@@ -132,6 +149,16 @@ private class IsolatedPortalPreparation(
 ) : JvmLaunchPreparation {
     override fun prepare(builder: ProcessBuilder) {
         builder.environment().clear()
+    }
+}
+
+@OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+private class SealedSpawnerPortalPreparation(
+    val spawner: PortalSealedSpawner,
+    val delegate: JvmLaunchPreparation?,
+) : JvmLaunchPreparation {
+    override fun prepare(builder: ProcessBuilder) {
+        delegate?.prepare(builder)
     }
 }
 

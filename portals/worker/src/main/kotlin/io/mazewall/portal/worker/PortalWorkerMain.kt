@@ -146,6 +146,10 @@ public object PortalWorkerMain {
             PortalWorkerArgs.optionalValue(args, PortalWorkerArgs.PARENT_SESSION, "duplicate required parent startup session", "missing required parent session")
         val parent = parseParentLaunchOptions(args, parentSession)
         val (group, bundle) = parseGenerationSelectors(args, rawConfig, enforceStrict = parentSession != null && runtimeConfig == null)
+        val inheritedFd = PortalWorkerInheritedFd.parse(args)
+        if (inheritedFd != null) {
+            require(args[0] == "inherited-fd:3") { "Expected socket placeholder 'inherited-fd:3' when --inherited-fd 3 is set" }
+        }
         return WorkerLaunchDecision.Ready(
             WorkerLaunchPlan(
                 socketPath = args[0],
@@ -164,7 +168,7 @@ public object PortalWorkerMain {
                 guestClasspath = guestClasspath,
                 runtimeConfig = runtimeConfig,
                 maxConcurrency = parseMaxConcurrency(args),
-                inheritedFd = PortalWorkerInheritedFd.parse(args),
+                inheritedFd = inheritedFd,
             ),
         )
     }

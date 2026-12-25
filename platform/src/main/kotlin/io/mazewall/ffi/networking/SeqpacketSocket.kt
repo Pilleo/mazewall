@@ -127,9 +127,11 @@ public object SeqpacketSocket {
             val buf = arena.allocate(payload.size.toLong())
             ManagedSegment.copy(payload, 0, buf, 0L, payload.size)
             val written =
-                retryInterruptible("seqpacket write") {
-                    engine.memory.write(socket, buf, payload.size.toLong())
-                }
+                FdEpoch.withLiveDescriptors(listOf(socket)) {
+                    retryInterruptible("seqpacket write") {
+                        engine.memory.write(socket, buf, payload.size.toLong())
+                    }
+                } ?: throw IOException("descriptor closed before seqpacket write")
             if (written != payload.size.toLong()) {
                 throw IOException("seqpacket short write: $written != ${payload.size}")
             }
@@ -180,7 +182,10 @@ public object SeqpacketSocket {
                     setMsgControllen(controlCapacity)
                     setMsgFlags(0)
                 }
-            val bytesReceived = receiveWithReset(engine, socket, msg, controlBuf, controlCapacity)
+            val bytesReceived =
+                FdEpoch.withLiveDescriptors(listOf(socket)) {
+                    receiveWithReset(engine, socket, msg, controlBuf, controlCapacity)
+                } ?: return@use null
             validateAndAcquireReceived(
                 engine = engine,
                 bytesReceived = bytesReceived,

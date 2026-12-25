@@ -132,6 +132,26 @@ public object PortalSeqpacketBridge {
         val creds = UnixPeerCredentials.observe(engine, socket)
         return PortalPeerCred(pid = creds.pid, uid = creds.uid, gid = creds.gid)
     }
+
+    /**
+     * Verifies `SO_PEERCRED` against [expectedPid] and the kernel's `geteuid(2)`/`getegid(2)`
+     * rather than `/proc/self` ownership (which becomes `0:0` after `PR_SET_DUMPABLE = 0`).
+     */
+    public fun verifyPeerCredentials(
+        engine: NativeEngine,
+        socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>,
+        expectedPid: Long,
+    ) {
+        val peer = UnixPeerCredentials.observe(engine, socket)
+        val arch = io.mazewall.platform.syscall.Arch
+            .current()
+        val selfUid = engine.raw.syscall(arch[io.mazewall.platform.syscall.Syscall.GETEUID].toLong()).getOrThrow("geteuid")
+        val selfGid = engine.raw.syscall(arch[io.mazewall.platform.syscall.Syscall.GETEGID].toLong()).getOrThrow("getegid")
+        check(peer.pid == expectedPid && peer.uid == selfUid && peer.gid == selfGid) {
+            "Unexpected control socket peer credentials: pid=${peer.pid} uid=${peer.uid} gid=${peer.gid} " +
+                "(expected pid=$expectedPid uid=$selfUid gid=$selfGid)"
+        }
+    }
 }
 
 @MazewallInternal

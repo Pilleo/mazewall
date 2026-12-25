@@ -236,6 +236,7 @@ public class ProcessBroker internal constructor(
         launcher,
         policy.rawLaunch,
         policy.runtimeLaunch,
+        launchProfile.sealedSpawnerOverride,
     )
     private val spawnContext = BrokerSpawnContext(
         limits = limits,

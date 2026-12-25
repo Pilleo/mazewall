@@ -166,11 +166,23 @@ public class PortalSealedSpawner internal constructor(
                 workerGeneration = workerGeneration,
             )
         val packet = exchange(request, maxFds = PortalSealedSpawnerProtocol.MAX_REPLY_FDS, rejectAnyAncillary = false)
-        val response = PortalSealedSpawnerProtocol.decodeResponse(packet.payload)
-        if (response !is PortalSealedSpawnerResponse.Spawned) {
-            closeGenericDescriptors(packet.descriptors)
-            throw unexpectedResponse("SpawnWorker", response)
-        }
+        val response =
+            ResourceRetirement.runWithFailureRollback(
+                action = {
+                    val decoded = PortalSealedSpawnerProtocol.decodeResponse(packet.payload)
+                    if (decoded !is PortalSealedSpawnerResponse.Spawned) {
+                        if (packet.descriptors.isNotEmpty()) {
+                            poisonFailClosed()
+                        }
+                        throw unexpectedResponse("SpawnWorker", decoded)
+                    }
+                    decoded
+                },
+                rollback = {
+                    attempt { closeGenericDescriptors(packet.descriptors) }
+                    poisonFailClosed()
+                },
+            )
         val received = packet.descriptors.singleOrNull()
         if (received == null) {
             closeGenericDescriptors(packet.descriptors)
@@ -457,6 +469,9 @@ public class PortalSealedSpawner internal constructor(
             val javaPin = PortalFilePin.capture(javaExecutable)
             val entries = groups.map(::pinGroup)
             val helperModulePath = entries.first().modulePath
+            require(entries.all { it.modulePath == helperModulePath }) {
+                "All registered PortalSealedWorkerGroup entries must share the same trusted module path"
+            }
             val helperArgv = buildHelperCommand(javaExecutable, helperModulePath)
             val engine = LinuxNative.snapshot()
             val poller = SubprocessEpollPoller.shared()
@@ -529,6 +544,9 @@ public class PortalSealedSpawner internal constructor(
                     val diag = stderrDrain.snapshot()
                     attempt { child.closeAllStreams() }
                     attempt { child.signalKill() }
+                    attempt {
+                        val _ = child.awaitExit(HELPER_KILL_WAIT_MS)
+                    }
                     attempt { stderrDrain.close() }
                     if (diag.isNotBlank()) {
                         record(IllegalStateException("PortalSealedSpawnerMain startup diagnostics:\n$diag"))
@@ -538,7 +556,10 @@ public class PortalSealedSpawner internal constructor(
         }
 
         private fun pinGroup(group: PortalSealedWorkerGroup): PortalSealedGroupEntry {
-            PortalPreExecLauncher.validateWorkerJvmArgs(group.extraJvmArgs)
+            io.mazewall.portal.spi.PortalWorkerLaunchSecurity
+                .validateWorkerJvmArgs(group.extraJvmArgs, "sealed group '${group.groupId}'")
+            io.mazewall.portal.spi.PortalWorkerLaunchSecurity
+                .rejectInjectionEnvVars(group.environment, "sealed group '${group.groupId}'")
             val split = PortalWorkerModulePath.requireModuleSplit(group.workerClasspath)
             val modulePaths = split.modulePath.map { it.toRealPath() }
             val guestPaths = split.guestClasspath.map { it.toRealPath() }

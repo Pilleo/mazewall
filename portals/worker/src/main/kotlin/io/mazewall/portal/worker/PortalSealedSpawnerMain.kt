@@ -25,7 +25,6 @@ import io.mazewall.portal.spi.PortalSealedSpawnerRequest
 import io.mazewall.portal.spi.PortalSealedSpawnerResponse
 import io.mazewall.portal.spi.PortalSeqpacketBridge
 import io.mazewall.portal.spi.PortalSpawnerErrorCode
-import io.mazewall.portal.spi.PosixPathTrust
 import java.io.IOException
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -49,7 +48,6 @@ public object PortalSealedSpawnerMain {
     private const val DEFAULT_POLL_TIMEOUT_MS = 1_000
     private const val MIN_LANDLOCK_ABI = 1
     private const val MAX_CONCURRENT_CAP = 256
-    private const val UNSIGNED_INT_MASK = 0xffff_ffffL
     private const val MAX_ERROR_MESSAGE_CHARS = 512
     private const val MAX_RETAINED_EXIT_CODES = 256
 
@@ -150,12 +148,7 @@ public object PortalSealedSpawnerMain {
         controlSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         expectedHostPid: Int,
     ) {
-        val peer = PortalSeqpacketBridge.observePeerCredentials(engine, controlSocket)
-        val selfUid = PosixPathTrust.currentUid() and UNSIGNED_INT_MASK
-        val selfGid = PosixPathTrust.currentGid() and UNSIGNED_INT_MASK
-        check(peer.pid == expectedHostPid.toLong() && peer.uid == selfUid && peer.gid == selfGid) {
-            "Unexpected control socket peer credentials: $peer (expected pid=$expectedHostPid uid=$selfUid gid=$selfGid)"
-        }
+        PortalSeqpacketBridge.verifyPeerCredentials(engine, controlSocket, expectedHostPid.toLong())
     }
 
     private fun pinHostPidfd(
@@ -171,15 +164,21 @@ public object PortalSealedSpawnerMain {
             engine.process
                 .pidfdOpen(Pid(hostPid), 0)
                 .getFdOrThrow("pidfd_open(hostPid=$hostPid)", FileDescriptorRole.Pid)
-        val ppidAfter = engine.process
-            .getppid()
-            .getOrThrow("getppid(after pidfd)")
-            .toInt()
-        if (ppidAfter != hostPid) {
-            hostPidfd.close(engine.fileSystem)
-            error("Parent PID changed while pinning host pidfd: expected=$hostPid actual=$ppidAfter")
-        }
-        return hostPidfd
+        return ResourceRetirement.runWithRollback(
+            action = {
+                val ppidAfter = engine.process
+                    .getppid()
+                    .getOrThrow("getppid(after pidfd)")
+                    .toInt()
+                check(ppidAfter == hostPid) {
+                    "Parent PID changed while pinning host pidfd: expected=$hostPid actual=$ppidAfter"
+                }
+                hostPidfd
+            },
+            rollback = {
+                if (hostPidfd.isLiveForIo()) hostPidfd.close(engine.fileSystem)
+            },
+        )
     }
 
     private fun lockNonDumpable(engine: NativeEngine) {
@@ -389,6 +388,7 @@ public object PortalSealedSpawnerMain {
         var brokerSock: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
         var workerSock: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
         var worker: ActiveWorker? = null
+        var controlSendFailed = false
         try {
             PortalFilePin.verifyUnchanged(Path.of(state.seal.javaExecutable), state.seal.javaExecutablePin)
             verifyGroupPins(group)
@@ -401,17 +401,24 @@ public object PortalSealedSpawnerMain {
             worker = launched
             state.activeWorkers[handleId] = launched
             val response = PortalSealedSpawnerResponse.Spawned(handleId, launched.process.pid().toInt(), launched.landlockAbi)
-            PortalSeqpacketBridge.sendPacket(engine, controlSocket, PortalSealedSpawnerProtocol.encodeResponse(response), listOf(brokerSock))
+            try {
+                PortalSeqpacketBridge.sendPacket(engine, controlSocket, PortalSealedSpawnerProtocol.encodeResponse(response), listOf(brokerSock))
+            } catch (sendFailure: IOException) {
+                controlSendFailed = true
+                throw sendFailure
+            }
             brokerSock.close(engine.fileSystem)
             brokerSock = null
-        } catch (failure: Throwable) {
+        } catch (failure: Exception) {
             worker?.let {
                 state.activeWorkers.remove(it.handleId)
                 it.terminateAndCleanup()
             }
             workerSock?.takeIf { it.isLiveForIo() }?.close(engine.fileSystem)
             brokerSock?.takeIf { it.isLiveForIo() }?.close(engine.fileSystem)
-            sendError(engine, controlSocket, classifySpawnError(failure), failure.message ?: failure.javaClass.simpleName)
+            if (!controlSendFailed) {
+                sendError(engine, controlSocket, classifySpawnError(failure), failure.message ?: failure.javaClass.simpleName)
+            }
         }
     }
 
@@ -444,7 +451,8 @@ public object PortalSealedSpawnerMain {
                             command = command,
                             workingDir = Path.of(group.workingDir),
                             readOnlyPaths = readOnlyPaths,
-                            environment = group.environment,
+                            environment = io.mazewall.portal.spi.PortalWorkerLaunchSecurity
+                                .stripInjectionEnvVars(group.environment),
                             redirectErrorStream = true,
                             readWritePaths = scratchDir?.let(::setOf).orEmpty(),
                             inheritedFd3 = workerSock,
@@ -488,13 +496,14 @@ public object PortalSealedSpawnerMain {
     ) {
         val worker = state.activeWorkers[request.handleId]
         if (worker == null) {
-            sendResponse(engine, controlSocket, PortalSealedSpawnerResponse.Status(alive = false, exitCode = state.exitCodes.remove(request.handleId)))
+            sendResponse(engine, controlSocket, PortalSealedSpawnerResponse.Status(alive = false, exitCode = state.exitCodes[request.handleId]))
             return
         }
         val alive = worker.process.isAlive
         val code = if (alive) null else worker.process.exitValue()
         if (!alive) {
             state.activeWorkers.remove(request.handleId)
+            code?.let { state.recordExitCode(request.handleId, it) }
             worker.cleanupResources()
         }
         sendResponse(engine, controlSocket, PortalSealedSpawnerResponse.Status(alive = alive, exitCode = code))
@@ -580,7 +589,7 @@ public object PortalSealedSpawnerMain {
             }
         }
 
-        private fun recordExitCode(
+        internal fun recordExitCode(
             handleId: Long,
             exitCode: Int,
         ) {

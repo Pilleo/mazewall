@@ -37,41 +37,14 @@ internal object PortalSealedSpawnerSupport {
     private val SESSION_REGEX = Regex("^[0-9a-f]{32}$")
     private val GENERATION_REGEX = Regex("^[0-9a-f]{64}:[0-9a-f]{64}:[0-9a-f]{64}$")
 
-    private val FORBIDDEN_EXTRA_JVM_PREFIXES =
-        listOf(
-            "-cp",
-            "-classpath",
-            "--class-path",
-            "-p",
-            "--module-path",
-            "--upgrade-module-path",
-            "-javaagent:",
-            "-agentlib:",
-            "-agentpath:",
-            "-Xbootclasspath",
-            "-XX:+UsePerfData",
-            "-XX:+UseContainerSupport",
-            "-XX:+EnableJVMCI",
-            "-XX:+UseJVMCICompiler",
-            "-XX:-DisableAttachMechanism",
-            "-XX:+EnableDynamicAgentLoading",
-            "-XX:+StartAttachListener",
-            "-XX:OnError=",
-            "-XX:OnOutOfMemoryError=",
-            "--patch-module",
-            "--enable-native-access",
-            "--illegal-native-access",
-            "@",
-            "-Djava.system.class.loader=",
-            "-Djava.io.tmpdir=",
-        )
-
     fun validateSealedGroup(group: PortalSealedGroupEntry) {
-        group.extraJvmArgs.forEach { arg ->
-            val forbidden =
-                FORBIDDEN_EXTRA_JVM_PREFIXES.any(arg::startsWith) ||
-                    (arg.startsWith("-Dio.mazewall.") && !arg.startsWith("-Dio.mazewall.portal.worker.idleTimeoutMs="))
-            require(!forbidden) { "Forbidden JVM argument in sealed group '${group.groupId}': $arg" }
+        io.mazewall.portal.spi.PortalWorkerLaunchSecurity
+            .validateWorkerJvmArgs(group.extraJvmArgs, "sealed group '${group.groupId}'")
+        io.mazewall.portal.spi.PortalWorkerLaunchSecurity
+            .rejectInjectionEnvVars(group.environment, "sealed group '${group.groupId}'")
+        val workingDir = Path.of(group.workingDir)
+        require(workingDir.isAbsolute && !Files.isSymbolicLink(workingDir) && Files.isDirectory(workingDir, NOFOLLOW_LINKS)) {
+            "workingDir must be an absolute non-symlink directory: ${group.workingDir}"
         }
         group.cgroupRoot?.let { rootRaw ->
             val root = Path.of(rootRaw)
@@ -109,13 +82,14 @@ internal object PortalSealedSpawnerSupport {
     ): List<String> =
         buildList {
             add(javaExecutable)
+            // Emit extraJvmArgs BEFORE enforced heap/CPU/hardening flags so caller args cannot override them.
+            addAll(group.extraJvmArgs)
             add("-Xmx${group.maxHeapBytes}")
             add("-XX:-UsePerfData")
             add("-XX:-UseContainerSupport")
             add("-XX:+DisableAttachMechanism")
             group.activeProcessorCount?.let { add("-XX:ActiveProcessorCount=$it") }
             scratchDir?.let { add("-Djava.io.tmpdir=$it") }
-            addAll(group.extraJvmArgs)
             add("--module-path")
             add(group.modulePath.joinToString(File.pathSeparator))
             add("--enable-native-access=$NATIVE_ACCESS_MODULES")
@@ -216,7 +190,7 @@ internal object PortalSealedSpawnerSupport {
         handleId: Long,
         group: PortalSealedGroupEntry,
     ): Path {
-        val dir = Files.createDirectory(root.resolve("portal-spawner-$handleId"))
+        val dir = Files.createDirectory(root.resolve("portal-spawner-${ProcessHandle.current().pid()}-$handleId"))
         return ResourceRetirement.runWithRollback(
             action = {
                 group.memoryMaxBytes?.let { writeCgroupFile(dir.resolve("memory.max"), it.toString()) }

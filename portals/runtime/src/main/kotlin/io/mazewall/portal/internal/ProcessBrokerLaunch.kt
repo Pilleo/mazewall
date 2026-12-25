@@ -3,7 +3,6 @@ import io.mazewall.enforcer.api.ContainmentChildLaunch
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.PreExecLandlockLaunchResult
 import io.mazewall.enforcer.api.execution.ExecutionGeneration
-import io.mazewall.ffi.networking.UnixPeerCredentials
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -40,7 +39,6 @@ import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.spi.PortalWorkerGeneration
 import io.mazewall.portal.spi.PortalWorkerLaunch
 import io.mazewall.portal.spi.PortalWorkerReady
-import io.mazewall.portal.spi.PosixPathTrust
 import io.mazewall.portal.spi.RawPortalLaunchSpec
 import io.mazewall.portal.spi.RuntimePortalLaunchSpec
 import java.io.File
@@ -243,8 +241,6 @@ private fun acquireWorkerResources(
     return AcquiredWorker(slot, PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTED, process.brokerPid))
 }
 
-private const val UNSIGNED_INT_MASK = 0xffff_ffffL
-
 private fun verifyPeerAndPreExecMetadata(
     mode: LaunchMode,
     peer: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
@@ -272,13 +268,8 @@ private fun verifySealedSpawnerPeerCredentials(
     expectedHelperPid: Long,
 ) {
     // socketpair(AF_UNIX) reports creator PID (helper), not child PID, in SO_PEERCRED.
-    val peerCred = UnixPeerCredentials.observe(LinuxNative.snapshot(), peer)
-    val brokerUid = PosixPathTrust.currentUid() and UNSIGNED_INT_MASK
-    val brokerGid = PosixPathTrust.currentGid() and UNSIGNED_INT_MASK
-    require(peerCred.pid == expectedHelperPid && peerCred.uid == brokerUid && peerCred.gid == brokerGid) {
-        "sealed spawner socketpair peer credentials (${peerCred.pid}:${peerCred.uid}:${peerCred.gid}) " +
-            "do not match helper ($expectedHelperPid:$brokerUid:$brokerGid)"
-    }
+    io.mazewall.portal.spi.PortalSeqpacketBridge
+        .verifyPeerCredentials(LinuxNative.snapshot(), peer, expectedHelperPid)
 }
 
 private fun prepareWorkerScratchDir(

@@ -5,6 +5,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.MazewallInternal
 import java.lang.ProcessBuilder.Redirect
 import java.nio.file.Path
@@ -30,10 +31,12 @@ public class PreExecLandlockLaunchRequest(
     public val logNewExec: Boolean = false,
     readWritePaths: Set<Path> = emptySet(),
     public val inheritedFd3: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null,
+    extraExecutables: Set<Path> = emptySet(),
 ) {
     public val command: List<String> = java.util.List.copyOf(command)
     public val readOnlyPaths: Set<Path> = java.util.Set.copyOf(readOnlyPaths)
     public val readWritePaths: Set<Path> = java.util.Set.copyOf(readWritePaths)
+    public val extraExecutables: Set<Path> = java.util.Set.copyOf(extraExecutables)
     public val environment: Map<String, String> = java.util.Map.copyOf(environment)
 
     init {
@@ -57,32 +60,46 @@ public class PreExecLandlockLaunchResult internal constructor(
 @OptIn(MazewallExperimental::class)
 public object PreExecLandlockLauncher {
     public fun start(request: PreExecLandlockLaunchRequest): PreExecLandlockLaunchResult {
-        request.readWritePaths.forEach { path ->
-            val real = path.toRealPath()
-            require(real != real.root) { "Pre-exec Landlock refuses readWritePath at filesystem root: $path" }
-        }
         val spec =
-            ProcessSandboxSpec(
-                command = request.command,
-                workingDir = request.workingDir,
-                readOnlyPaths = request.readOnlyPaths,
-                readWritePaths = request.readWritePaths,
-                extraExecutables = emptySet(),
-                environment = request.environment,
-                options =
-                    ProcessPolicyOptions(
-                        includeSystemLibraries = true,
-                        procAccess = ProcAccess.NONE,
-                        networkPolicy = ProcessNetworkPolicy.DenyAll,
-                        degradedPolicy = ProcessDegradedPolicy.STRICT,
-                    ),
-                redirects =
-                    ProcessRedirects(
-                        stdinRedirect = Redirect.PIPE,
-                        stdoutRedirect = Redirect.PIPE,
-                        stderrRedirect = Redirect.PIPE,
-                        redirectErrorStream = request.redirectErrorStream,
-                    ),
+            io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+                action = {
+                    request.readWritePaths.forEach { path ->
+                        val real = path.toRealPath()
+                        require(real != real.root) { "Pre-exec Landlock refuses readWritePath at filesystem root: $path" }
+                    }
+                    ProcessSandboxSpec(
+                        command = request.command,
+                        workingDir = request.workingDir,
+                        readOnlyPaths = request.readOnlyPaths,
+                        readWritePaths = request.readWritePaths,
+                        extraExecutables = request.extraExecutables,
+                        environment = request.environment,
+                        options =
+                            ProcessPolicyOptions(
+                                includeSystemLibraries = true,
+                                procAccess = ProcAccess.NONE,
+                                networkPolicy = ProcessNetworkPolicy.DenyAll,
+                                degradedPolicy = ProcessDegradedPolicy.STRICT,
+                            ),
+                        redirects =
+                            ProcessRedirects(
+                                stdinRedirect = Redirect.PIPE,
+                                stdoutRedirect = Redirect.PIPE,
+                                stderrRedirect = Redirect.PIPE,
+                                redirectErrorStream = request.redirectErrorStream,
+                            ),
+                    )
+                },
+                rollback = {
+                    val fd3 = request.inheritedFd3
+                    if (fd3 != null && fd3.isLiveForIo()) {
+                        fd3.close(
+                            io.mazewall.platform.engine.LinuxNative
+                                .snapshot()
+                                .fileSystem,
+                        )
+                    }
+                },
             )
         val outcome =
             SubprocessLauncher.startLandlockOnly(

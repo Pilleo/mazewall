@@ -157,12 +157,15 @@ internal class PortalIsolatedLinuxLauncherBackend(
                 .also { it.environment().clear() }
                 .start()
         }
+        val unshareReal = registry.unsharePath.toRealPath()
+        val javaReal = registry.javaPath.toRealPath()
+        val setprivReal = registry.setprivPath.toRealPath()
         val readOnlyPaths =
             buildSet {
                 add(Path.of(System.getProperty("java.home")).toRealPath())
-                add(registry.javaPath.toRealPath())
-                add(registry.unsharePath.toRealPath())
-                add(registry.setprivPath.toRealPath())
+                add(javaReal)
+                add(unshareReal)
+                add(setprivReal)
                 add(entry.workerBundle.toRealPath())
                 entry.classpath.forEach { add(it.toRealPath()) }
             }
@@ -174,6 +177,8 @@ internal class PortalIsolatedLinuxLauncherBackend(
                     readOnlyPaths = readOnlyPaths,
                     environment = emptyMap(),
                     redirectErrorStream = true,
+                    // Pre-exec Landlock ABI v1+ denies /tmp entirely (EACCES), stronger than an empty tmpfs.
+                    extraExecutables = setOf(unshareReal, javaReal, setprivReal),
                 ),
             ).process
     }
