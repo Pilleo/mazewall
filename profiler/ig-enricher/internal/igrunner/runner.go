@@ -28,6 +28,9 @@ type RunConfig struct {
 	TargetPID      int
 	StartTicks     uint64
 	TargetCgroupID uint64
+	SelfTGID       uint32
+	RootCgroupID   uint64
+	SelfCgroupID   uint64
 	ContainerName  string
 	CooldownNS     uint64
 	CooldownBurst  uint32
@@ -124,6 +127,15 @@ func Run(ctx context.Context, cfg RunConfig) error {
 	}
 	if cfg.TargetCgroupID > 0 {
 		params["operator.oci.ebpf.target_cgroup_id"] = strconv.FormatUint(cfg.TargetCgroupID, 10)
+	}
+	if cfg.SelfTGID > 0 {
+		params["operator.oci.ebpf.self_tgid"] = strconv.FormatUint(uint64(cfg.SelfTGID), 10)
+	}
+	if cfg.RootCgroupID > 0 {
+		params["operator.oci.ebpf.root_cgroup_id"] = strconv.FormatUint(cfg.RootCgroupID, 10)
+	}
+	if cfg.SelfCgroupID > 0 {
+		params["operator.oci.ebpf.self_cgroup_id"] = strconv.FormatUint(cfg.SelfCgroupID, 10)
 	}
 	if cfg.CooldownNS > 0 {
 		params["operator.oci.ebpf.cooldown_ns"] = strconv.FormatUint(cfg.CooldownNS, 10)

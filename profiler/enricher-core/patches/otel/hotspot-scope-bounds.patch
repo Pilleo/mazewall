@@ -1,0 +1,66 @@
+--- a/interpreter/hotspot/method.go
++++ b/interpreter/hotspot/method.go
+@@ -155,13 +155,22 @@
+ 		}
+ 
+ 		if methodIdx != 0 {
++			if uint64(methodIdx) > uint64(len(ji.metadata)/8) {
++				return fmt.Errorf("HotSpot scope method index out of range: %d", methodIdx)
++			}
+ 			methodPtr := npsr.Ptr(ji.metadata, 8*uint(methodIdx-1))
++			if methodPtr == 0 {
++				return fmt.Errorf("null HotSpot scope method pointer")
++			}
+ 			method, err := ii.getMethod(methodPtr, 0)
+ 			if err != nil {
+ 				return err
+ 			}
+ 			method.symbolize(byteCodeIndex, ii, frames)
+ 		}
+ 	}
++	if scopeOff != 0 {
++		return fmt.Errorf("nondecreasing or out-of-range HotSpot scope link: %d", scopeOff)
++	}
+ 	return nil
+ }
+--- a/interpreter/hotspot/unsigned5.go
++++ b/interpreter/hotspot/unsigned5.go
+@@ -61,7 +61,7 @@
+ func (d *unsigned5Decoder) decodeLineTableEntry(bci, line *uint32) error {
+ 	b, err := d.r.ReadByte()
+ 	if err != nil {
+-		return fmt.Errorf("failed to read line table: %v", err)
++		return fmt.Errorf("failed to read line table: %w", err)
+ 	}
+ 	switch b {
+ 	case 0x00: // End-of-Stream
+@@ -69,12 +69,12 @@
+ 	case 0xff: // Escape for long deltas
+ 		val, err := d.getSigned()
+ 		if err != nil {
+-			return fmt.Errorf("failed to read byte code index delta: %v", err)
++			return fmt.Errorf("failed to read byte code index delta: %w", err)
+ 		}
+ 		*bci += uint32(val)
+ 		val, err = d.getSigned()
+ 		if err != nil {
+-			return fmt.Errorf("failed to read line number delta: %v", err)
++			return fmt.Errorf("failed to read line number delta: %w", err)
+ 		}
+ 		*line += uint32(val)
+ 	default: // Short encoded delta
+--- a/interpreter/hotspot/instance.go
++++ b/interpreter/hotspot/instance.go
+@@ -399,9 +399,10 @@
+ 		}
+ 
+ 		// If EOF encountered, the table was processed successfully.
+-		if err == io.EOF {
+-			lineTable = r.GetBuffer()
++		if err != io.EOF {
++			return nil, fmt.Errorf("failed to decode line number table: %w", err)
+ 		}
++		lineTable = r.GetBuffer()
+ 	}
+ 	if startLine == ^uint32(0) {
+ 		startLine = 0

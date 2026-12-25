@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"io.mazewall/jvm-enricher/internal/allowlist"
+	"io.mazewall/enricher-core/allowlist"
 )
 
 func main() {

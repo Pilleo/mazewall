@@ -8,8 +8,8 @@ import (
 	"net/netip"
 	"strings"
 
-	"io.mazewall/ig-enricher/internal/aggregate"
-	"io.mazewall/ig-enricher/internal/schema"
+	"io.mazewall/enricher-core/aggregate"
+	"io.mazewall/enricher-core/schema"
 )
 
 const (
@@ -50,6 +50,7 @@ type rawIGPayload struct {
 	ArgvLen             uint16 `json:"argv_len"`
 	ArgcCaptured        uint8  `json:"argc_captured"`
 	NetAddr             any    `json:"net_addr"`
+	UnixPath            any    `json:"unix_path"`
 	Path                string `json:"path"`
 	NewPath             string `json:"new_path"`
 	Argv                any    `json:"argv"`
@@ -102,6 +103,7 @@ func DecodeIGEvent(rawJSON []byte) (schema.ObservedEvent, error) {
 
 	if p.NetFamily == afInet || p.NetFamily == afInet6 {
 		ev.NetPort = networkToHostUint16(p.NetPortBE)
+		ev.NetHasPort = ev.NetPort != 0
 		ev.NetProto = decodeNetProto(p.NetFamily, p.NetSockType, p.NetProtocol)
 		addrBytes := decodeByteField(p.NetAddr)
 		if p.NetFamily == afInet && len(addrBytes) >= 4 {
@@ -115,16 +117,33 @@ func DecodeIGEvent(rawJSON []byte) (schema.ObservedEvent, error) {
 		}
 	} else if p.NetFamily == afUnix {
 		ev.NetProto = "unix"
-		if (p.FlagsBits & schema.FlagAbstractUnix) != 0 {
+		rawUnix := decodeByteField(p.UnixPath)
+		if len(rawUnix) > 0 && p.UnixPathLen > 0 {
+			n := int(p.UnixPathLen)
+			if n > len(rawUnix) {
+				n = len(rawUnix)
+			}
+			slice := rawUnix[:n]
+			if (p.FlagsBits&schema.FlagAbstractUnix) != 0 || slice[0] == 0 {
+				if len(slice) > 0 && slice[0] == 0 {
+					slice = slice[1:]
+				}
+				ev.NetAddr = "@" + strings.ReplaceAll(string(slice), "\x00", `\x00`)
+			} else {
+				ev.NetAddr = strings.TrimRight(string(slice), "\x00")
+			}
+		} else if (p.FlagsBits & schema.FlagAbstractUnix) != 0 {
 			ev.NetAddr = "@" + strings.TrimPrefix(ev.Path, "\x00")
 		} else {
 			ev.NetAddr = ev.Path
 		}
+		ev.Path = ""
 	}
 
+	ev.ExecArgsTruncated = (p.FlagsBits & schema.FlagArgvTruncated) != 0
 	if p.EventKind == schema.EventExec && p.ArgvLen > 0 {
 		rawArgv := decodeByteField(p.Argv)
-		ev.ExecArgs = parseArgvBuffer(rawArgv, p.ArgvLen, p.ArgcCaptured)
+		ev.ExecArgs = schema.RedactArgv(parseArgvBuffer(rawArgv, p.ArgvLen, p.ArgcCaptured))
 	}
 
 	rawFrames := extractStackFrames(p.Ustack)
@@ -132,10 +151,13 @@ func DecodeIGEvent(rawJSON []byte) (schema.ObservedEvent, error) {
 		rawFrames = extractStackFrames(p.UserStack)
 	}
 	ev.Frames = NormalizeFrames(rawFrames)
-	if len(ev.Frames) > 0 {
-		ev.Status = "resolved"
-	} else {
-		ev.Status = "cold_unready"
+	switch {
+	case (ev.FlagsBits & schema.FlagArgReadErr) != 0:
+		ev.Status = schema.StatusArgReadError
+	case HasJavaFrame(ev.Frames):
+		ev.Status = schema.StatusResolved
+	default:
+		ev.Status = schema.StatusColdUnready
 	}
 	return ev, nil
 }
@@ -150,9 +172,10 @@ func ToNDJSONEvent(ev schema.ObservedEvent, containerName string) schema.NDJSONE
 		Path:          ev.Path,
 		NewPath:       ev.NewPath,
 		NetProto:      ev.NetProto,
-		NetAddr:       ev.NetAddr,
-		ExecArgs:      ev.ExecArgs,
-		Frames:        FrameNames(ev.Frames),
+		NetAddr:           ev.NetAddr,
+		ExecArgs:          ev.ExecArgs,
+		ExecArgsTruncated: ev.ExecArgsTruncated,
+		Frames:            FrameNames(ev.Frames),
 	}
 	if ev.EventKind == schema.EventOpenat || ev.EventKind == schema.EventOpenat2 {
 		out.OpenFlags = aggregate.DecodeOpenFlags(ev.OpenFlags)
@@ -221,6 +244,8 @@ func decodeByteField(v any) []byte {
 	return nil
 }
 
+const argvSlotSize = 32
+
 func parseArgvBuffer(raw []byte, argvLen uint16, argc uint8) []string {
 	if len(raw) == 0 || argvLen == 0 {
 		return nil
@@ -228,6 +253,18 @@ func parseArgvBuffer(raw []byte, argvLen uint16, argc uint8) []string {
 	limit := int(argvLen)
 	if limit > len(raw) {
 		limit = len(raw)
+	}
+	// Fixed-stride slots from program.bpf.c preserve empty ("") arguments faithfully.
+	if argc > 0 && limit == int(argc)*argvSlotSize {
+		out := make([]string, 0, int(argc))
+		for i := 0; i < int(argc); i++ {
+			slot := raw[i*argvSlotSize : (i+1)*argvSlotSize]
+			if nul := bytes.IndexByte(slot, 0); nul >= 0 {
+				slot = slot[:nul]
+			}
+			out = append(out, string(slot))
+		}
+		return out
 	}
 	parts := bytes.Split(raw[:limit], []byte{0})
 	out := make([]string, 0, len(parts))

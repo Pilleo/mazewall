@@ -8,6 +8,7 @@ require (
 	go.opentelemetry.io/ebpf-profiler v0.0.202536
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/sys v0.51.0
+	io.mazewall/enricher-core v0.0.0
 )
 
 require (
@@ -45,3 +46,5 @@ require (
 )
 
 replace go.opentelemetry.io/ebpf-profiler => github.com/inspektor-gadget/opentelemetry-ebpf-profiler v0.0.202650-0.20261208150058-69731273afc6
+
+replace io.mazewall/enricher-core => ../enricher-core

@@ -16,6 +16,13 @@ func TestClassifyFrameType(t *testing.T) {
 		{"os::open", "native"},
 		{"Interpreter", "native"},
 		{"syscall", "native"},
+		{"libnio.so+0xe98b", "native"},
+		{"open64@@GLIBC_2.34", "native"},
+		{"inflate.part.0", "native"},
+		{"_IO_fopen.cold", "native"},
+		{"foo.isra.0", "native"},
+		{"bar.constprop.0", "native"},
+		{"0x7fba7f082802", "native"},
 	}
 	for _, tc := range tests {
 		if got := ClassifyFrameType(tc.sym); got != tc.want {

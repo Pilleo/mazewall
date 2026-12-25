@@ -72,6 +72,9 @@ datasources:
       unix_path_len:
         annotations:
           description: Length of captured UNIX domain socket path
+      unix_path:
+        annotations:
+          description: Raw bounded AF_UNIX sun_path bytes (preserves leading NUL for abstract sockets)
       path:
         annotations:
           description: Bounded path snapshot (filename, exec path, or UNIX socket path)
@@ -113,6 +116,18 @@ params:
       key: target_cgroup_id
       defaultValue: "0"
       description: Optional single target cgroup v2 ID; zero uses target_pids/target_cgroups maps
+    self_tgid:
+      key: self_tgid
+      defaultValue: "0"
+      description: Collector host TGID excluded from tracing
+    root_cgroup_id:
+      key: root_cgroup_id
+      defaultValue: "0"
+      description: Host root cgroup v2 ID excluded from tracing
+    self_cgroup_id:
+      key: self_cgroup_id
+      defaultValue: "0"
+      description: Collector cgroup v2 ID excluded from tracing
     cooldown_ns:
       key: cooldown_ns
       defaultValue: "100000000"
@@ -123,8 +138,8 @@ params:
       description: Token-bucket burst capacity per (cgroup, syscall); zero disables throttling
     capture_argv:
       key: capture_argv
-      defaultValue: "true"
-      description: Capture bounded execve/execveat argv bytes
+      defaultValue: "false"
+      description: Capture bounded execve/execveat argv bytes (redacted in userspace)
     collect_build_id:
       key: collect_build_id
       defaultValue: "false"
