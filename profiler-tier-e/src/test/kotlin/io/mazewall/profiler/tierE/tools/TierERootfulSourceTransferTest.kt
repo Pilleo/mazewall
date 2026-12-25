@@ -17,8 +17,12 @@ class TierERootfulSourceTransferTest {
         try {
             check(ProcessBuilder("git", "init", "-q", root.toString()).start().waitFor() == 0)
             val tracked = Files.createDirectories(root.resolve("profiler")).resolve("entry.kt")
+            val tierE = Files.createDirectories(root.resolve("profiler-tier-e")).resolve("build.gradle.kts")
+            val sbob = Files.createDirectories(root.resolve("sbob")).resolve("build.gradle.kts")
             val untracked = Files.createDirectories(root.resolve("scripts")).resolve("scenario.sh")
             Files.writeString(tracked, "tracked")
+            Files.writeString(tierE, "tier-e")
+            Files.writeString(sbob, "sbob")
             Files.writeString(untracked, "untracked")
             val integration = "integrations/spring/mazewall-spring-boot/build.gradle.kts"
             val consumer = "tests/consumers/java-api/build.gradle"
@@ -35,7 +39,19 @@ class TierERootfulSourceTransferTest {
             Files.writeString(root.resolve("gradlew.bat"), "@echo off\n")
             Files.writeString(root.resolve("gradle.lockfile"), "empty=\n")
             Files.writeString(root.resolve(".editorconfig"), "root = true\n[*.kt]\nktlint_standard_no-wildcard-imports = disabled\n")
-            check(ProcessBuilder("git", "-C", root.toString(), "add", "profiler/entry.kt", "gradlew.bat", "gradle.lockfile").start().waitFor() == 0)
+            check(
+                ProcessBuilder(
+                    "git",
+                    "-C",
+                    root.toString(),
+                    "add",
+                    "profiler/entry.kt",
+                    "profiler-tier-e/build.gradle.kts",
+                    "sbob/build.gradle.kts",
+                    "gradlew.bat",
+                    "gradle.lockfile",
+                ).start().waitFor() == 0,
+            )
             check(ProcessBuilder("git", "-C", root.toString(), "add", ".editorconfig").start().waitFor() == 0)
             check(ProcessBuilder("git", "-C", root.toString(), "add", integration, detektRule, testSupport).start().waitFor() == 0)
             val deleted = root.resolve("profiler/deleted.kt")
@@ -50,6 +66,8 @@ class TierERootfulSourceTransferTest {
                 .bufferedReader()
                 .readText()
             assertTrue("profiler/entry.kt" in listing)
+            assertTrue("profiler-tier-e/build.gradle.kts" in listing)
+            assertTrue("sbob/build.gradle.kts" in listing)
             assertTrue("scripts/scenario.sh" in listing)
             assertTrue("gradlew.bat" in listing)
             assertTrue("gradle.lockfile" in listing)
