@@ -5,13 +5,16 @@ import io.mazewall.platform.fd.FailureBoundary
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.Retireable
 import io.mazewall.portal.Capability
+import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalMalformedPayloadException
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalPayload
+import io.mazewall.portal.spi.PortalPeerClosedException
 import io.mazewall.portal.spi.PortalRemoteFailure
 import io.mazewall.portal.spi.PortalRemoteFailureCodec
 import io.mazewall.portal.wire.PortalAuxiliaryDescriptors
+import io.mazewall.portal.wire.PortalCallbackChannel
 import io.mazewall.portal.wire.PortalDeclaredExceptionMapper
 import io.mazewall.portal.wire.PortalMethod
 import java.util.concurrent.ExecutorService
@@ -56,15 +59,17 @@ internal class PortalWorkerDriver(
     private val transport: PortalWorkerTransport,
     private val dispatcher: PortalWorkerDispatcher,
     private val maxConcurrency: Int = 1,
+    private val maxCallbackHops: Int = PortalWorkerMachine.DEFAULT_MAX_CALLBACK_HOPS,
 ) {
     init {
         require(maxConcurrency >= 1) { "portal worker maxConcurrency must be at least 1" }
+        require(maxCallbackHops >= 0) { "portal worker maxCallbackHops must be non-negative" }
     }
 
     constructor(
         transport: PortalWorkerTransport,
         dispatcher: PortalWorkerDispatcher,
-    ) : this(transport, dispatcher, maxConcurrency = 1)
+    ) : this(transport, dispatcher, maxConcurrency = 1, maxCallbackHops = PortalWorkerMachine.DEFAULT_MAX_CALLBACK_HOPS)
 
     @Volatile
     var state: PortalWorkerState = PortalWorkerState.AwaitingRequest
@@ -376,23 +381,33 @@ internal class PortalWorkerDriver(
             Capability.closeAll(received.capabilities)
             return
         }
+        val callbackSession = CallbackSession()
         val auxScope = PortalAuxiliaryDescriptors.openWorkerScope()
         val outcome =
             FailureBoundary.runCatchingAll(
                 action = {
                     PortalAuxiliaryDescriptors.withScope(auxScope) {
-                        DispatchOutcome.Succeeded(
-                            dispatcher.dispatch(
-                                dispatch.request.method,
-                                dispatch.request.payload.unsafeBytes(),
-                                received.capabilities,
-                            ),
-                        )
+                        PortalCallbackChannel.withCallback({ payload -> invokeCallback(payload, callbackSession) }) {
+                            DispatchOutcome.Succeeded(
+                                dispatcher.dispatch(
+                                    dispatch.request.method,
+                                    dispatch.request.payload.unsafeBytes(),
+                                    received.capabilities,
+                                ),
+                            )
+                        }
                     }
                 },
                 onFailure = { failure -> DispatchOutcome.Failed(unwrapInvocation(failure)) },
             )
         val capabilityFailure = closeDispatchResources(auxScope, received.capabilities)
+        callbackSession.fatal?.let { fatal ->
+            capabilityFailure?.takeIf { it !== fatal }?.let(fatal::addSuppressed)
+            if (state != PortalWorkerState.Stopped) {
+                state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.FatalDispatchFailed).state
+            }
+            raiseWorkerFailure(fatal)
+        }
         val dispatchEvent =
             when (outcome) {
                 is DispatchOutcome.Succeeded -> {
@@ -423,6 +438,95 @@ internal class PortalWorkerDriver(
                 state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.ReplyFailed(failure.message ?: "reply failed")).state
             },
         )
+    }
+
+    private class CallbackSession(
+        var fatal: Throwable? = null,
+    )
+
+    private fun invokeCallback(
+        payload: ByteArray,
+        session: CallbackSession,
+    ): ByteArray {
+        session.fatal?.let(::raiseWorkerFailure)
+        sendCallbackYield(payload, session)
+        return awaitCallbackReply(session)
+    }
+
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Record any callback send failure as fatal so guest code cannot swallow a broken worker protocol state.
+    @Suppress("TooGenericExceptionCaught")
+    private fun sendCallbackYield(
+        payload: ByteArray,
+        session: CallbackSession,
+    ) {
+        val transition = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.CallbackRequested(PortalPayload.wrapOwned(payload), maxCallbackHops))
+        state = transition.state
+        val send = transition as? PortalWorkerTransition.Send ?: failCallback(
+            session,
+            PortalCallException((transition as? PortalWorkerTransition.ProtocolViolation)?.reason ?: "callback protocol violation"),
+        )
+        try {
+            transport.send(send.frame)
+        } catch (sendFailure: Throwable) {
+            failCallback(session, sendFailure)
+        }
+    }
+
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Record any callback receive failure as fatal so guest code cannot swallow a broken worker protocol state.
+    @Suppress("TooGenericExceptionCaught")
+    private fun awaitCallbackReply(session: CallbackSession): ByteArray {
+        while (true) {
+            val received =
+                try {
+                    transport.receive()
+                } catch (receiveFailure: Throwable) {
+                    failCallback(session, receiveFailure)
+                }
+            when (received) {
+                PortalWorkerReceive.Idle -> state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.IdleTick).state
+                PortalWorkerReceive.PeerClosed -> {
+                    state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.PeerClosed).state
+                    failCallback(session, PortalPeerClosedException())
+                }
+                is PortalWorkerReceive.Failure -> failCallback(session, received.cause)
+                is PortalWorkerReceive.Frame -> return acceptCallbackReplyFrame(received.frame, received.capabilities, session)
+            }
+        }
+    }
+
+    private fun acceptCallbackReplyFrame(
+        frame: PortalFrame,
+        capabilities: List<Capability.ReadFd>,
+        session: CallbackSession,
+    ): ByteArray {
+        if (capabilities.isNotEmpty()) {
+            val cleanupFailure = closeCapabilitiesOutcome(capabilities)
+            val failure = PortalCallException("unexpected file descriptors on callback reply")
+            cleanupFailure?.takeIf { it !== failure }?.let(failure::addSuppressed)
+            failCallback(session, failure)
+        }
+        val transition = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.CallbackReplyReceived(frame))
+        state = transition.state
+        if (transition !is PortalWorkerTransition.Await) {
+            failCallback(
+                session,
+                PortalCallException((transition as? PortalWorkerTransition.ProtocolViolation)?.reason ?: "invalid callback reply"),
+            )
+        }
+        return frame.payload.unsafeBytes()
+    }
+
+    private fun failCallback(
+        session: CallbackSession,
+        failure: Throwable,
+    ): Nothing {
+        if (state != PortalWorkerState.Stopped) {
+            state = PortalWorkerMachine.evaluate(state, PortalWorkerEvent.FatalFailure).state
+        }
+        if (session.fatal == null) {
+            session.fatal = failure
+        }
+        raiseWorkerFailure(failure)
     }
 
     private fun failedDispatchEvent(

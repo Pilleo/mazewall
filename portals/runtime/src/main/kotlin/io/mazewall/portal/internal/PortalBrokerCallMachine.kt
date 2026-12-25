@@ -10,7 +10,14 @@ internal sealed interface PortalBrokerCallState {
 
     data class AwaitingReply(
         val request: PortalFrame,
-    ) : PortalBrokerCallState
+        val callbackHops: Int = 0,
+        val maxCallbackHops: Int = PortalBrokerCallMachine.DEFAULT_MAX_CALLBACK_HOPS,
+    ) : PortalBrokerCallState {
+        init {
+            require(callbackHops >= 0) { "callbackHops must be non-negative: $callbackHops" }
+            require(maxCallbackHops >= 0) { "maxCallbackHops must be non-negative: $maxCallbackHops" }
+        }
+    }
 
     data class ValidatingReply(
         val request: PortalFrame,
@@ -24,7 +31,12 @@ internal sealed interface PortalBrokerCallState {
 internal sealed interface PortalBrokerCallEvent {
     data class RequestSent(
         val request: PortalFrame,
-    ) : PortalBrokerCallEvent
+        val maxCallbackHops: Int = PortalBrokerCallMachine.DEFAULT_MAX_CALLBACK_HOPS,
+    ) : PortalBrokerCallEvent {
+        init {
+            require(maxCallbackHops >= 0) { "maxCallbackHops must be non-negative: $maxCallbackHops" }
+        }
+    }
 
     data class ReplyReceived(
         val reply: PortalFrame,
@@ -67,6 +79,12 @@ internal sealed interface PortalBrokerCallEffect {
 
     /** Transmission completed; awaiting a reply is a named progress outcome. */
     data object AwaitReply : PortalBrokerCallEffect
+
+    /** The worker yielded a synchronous caller-thread callback sub-frame within the hop bound. */
+    data class ServiceCallback(
+        val payload: PortalPayload,
+        val hop: Int,
+    ) : PortalBrokerCallEffect
 }
 
 internal data class PortalBrokerCallTransition(
@@ -75,6 +93,8 @@ internal data class PortalBrokerCallTransition(
 )
 
 internal object PortalBrokerCallMachine {
+    const val DEFAULT_MAX_CALLBACK_HOPS: Int = 64
+
     fun evaluate(
         state: PortalBrokerCallState,
         event: PortalBrokerCallEvent,
@@ -90,7 +110,11 @@ internal object PortalBrokerCallMachine {
 
     private fun fromIdle(event: PortalBrokerCallEvent): PortalBrokerCallTransition =
         when (event) {
-            is PortalBrokerCallEvent.RequestSent -> PortalBrokerCallTransition(PortalBrokerCallState.AwaitingReply(event.request), PortalBrokerCallEffect.AwaitReply)
+            is PortalBrokerCallEvent.RequestSent ->
+                PortalBrokerCallTransition(
+                    PortalBrokerCallState.AwaitingReply(event.request, callbackHops = 0, maxCallbackHops = event.maxCallbackHops),
+                    PortalBrokerCallEffect.AwaitReply,
+                )
             is PortalBrokerCallEvent.ReplyReceived -> protocolViolation("reply received before request")
             PortalBrokerCallEvent.ReplyValidated -> protocolViolation("reply validated before request")
             is PortalBrokerCallEvent.ReplyValidationFailed -> protocolViolation(event.reason)
@@ -106,7 +130,7 @@ internal object PortalBrokerCallMachine {
             PortalBrokerCallEvent.ReplyValidated -> protocolViolation("reply validated before reply received")
             is PortalBrokerCallEvent.ReplyValidationFailed -> protocolViolation(event.reason)
             PortalBrokerCallEvent.TransportFailed -> failed("portal RPC failed")
-            is PortalBrokerCallEvent.ReplyReceived -> evaluateReply(state.request, event.reply)
+            is PortalBrokerCallEvent.ReplyReceived -> evaluateReply(state, event.reply)
         }
 
     private fun fromValidatingReply(event: PortalBrokerCallEvent): PortalBrokerCallTransition =
@@ -119,16 +143,33 @@ internal object PortalBrokerCallMachine {
         }
 
     private fun evaluateReply(
-        request: PortalFrame,
+        state: PortalBrokerCallState.AwaitingReply,
         reply: PortalFrame,
     ): PortalBrokerCallTransition {
+        val request = state.request
         if (reply.requestId != request.requestId) return protocolViolation("request id mismatch")
         if (reply.method != request.method) return protocolViolation("method mismatch")
         return when (reply.kind) {
             PortalKind.Response -> PortalBrokerCallTransition(PortalBrokerCallState.ValidatingReply(request), PortalBrokerCallEffect.ValidatePayload(reply.payload))
             PortalKind.Error -> PortalBrokerCallTransition(PortalBrokerCallState.Completed, PortalBrokerCallEffect.RemoteError(reply.payload))
+            PortalKind.CallbackYield -> evaluateCallbackYield(state, reply.payload)
+            PortalKind.CallbackReply -> protocolViolation("unexpected callback reply frame")
             PortalKind.Request -> protocolViolation("unexpected request frame")
         }
+    }
+
+    private fun evaluateCallbackYield(
+        state: PortalBrokerCallState.AwaitingReply,
+        payload: PortalPayload,
+    ): PortalBrokerCallTransition {
+        if (state.callbackHops >= state.maxCallbackHops) {
+            return protocolViolation("callback hop limit exceeded (${state.maxCallbackHops})")
+        }
+        val nextHop = state.callbackHops + 1
+        return PortalBrokerCallTransition(
+            PortalBrokerCallState.AwaitingReply(state.request, nextHop, state.maxCallbackHops),
+            PortalBrokerCallEffect.ServiceCallback(payload, nextHop),
+        )
     }
 
     private fun failed(reason: String) = PortalBrokerCallTransition(PortalBrokerCallState.Failed, PortalBrokerCallEffect.RecycleWorker(reason))
