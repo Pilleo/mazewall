@@ -12,3 +12,4 @@
 **/seccomp/** @Pilleo
 **/landlock/** @Pilleo
 **/supervisor/** @Pilleo
+/profiler/native/ @Pilleo

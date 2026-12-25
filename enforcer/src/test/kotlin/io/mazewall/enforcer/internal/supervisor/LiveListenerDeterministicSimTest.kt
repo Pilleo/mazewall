@@ -157,6 +157,42 @@ internal class LiveListenerDeterministicSimTest {
     }
 
     @Test
+    fun `ConfinedHelperJob provisioned for Relay accepts 256 concurrent beginDirectRead calls and rejects 257th`() {
+        val manifest = ConfinedHelperTestData.manifest()
+        val binding = manifest.binding
+        val deadline = ConfinedDeadline(100)
+        val native = LinuxNative.snapshot()
+        val job = ConfinedHelperJob(manifest, ConfinedDelivery.Relay)
+        job.submit(Command.BeginSetup(manifest, deadline))
+        job.acknowledge(requireNotNull(job.poll(1)), ConfinedStage.SetupAccepted(binding))
+        repeat(2) { index ->
+            val fd = PreparedPath.open(directory, native).retireAfter { duplicateHelperResource(it.descriptor, native) }
+            job.submit(Command.OfferRoot(index, fd, deadline))
+            val ticket = requireNotNull(job.poll(1))
+            fd.retire()
+            job.acknowledge(ticket, ConfinedStage.RootAdopted(binding, index))
+        }
+        job.submit(Command.FinishSetup(2, deadline))
+        job.ready(requireNotNull(job.poll(1)))
+        assertEquals(ConfinedSetupResult.Ready(binding), job.setup.get(1, TimeUnit.SECONDS))
+
+        val exchanges =
+            (1..256).map {
+                job.beginDirectRead(binding, HelperPurpose.Application, 0, "file-$it.txt", deadline)
+            }
+        exchanges.forEach { exchange ->
+            assertFalse(
+                exchange.result.isCompletedExceptionally,
+                "Expected direct read on Relay-provisioned job to stay queued: ${exchange.result}",
+            )
+        }
+        val overflow = job.beginDirectRead(binding, HelperPurpose.Application, 0, "file-257.txt", deadline)
+        assertTrue(overflow.result.isCompletedExceptionally, "Expected 257th direct read to fail with queue-full rejection")
+        job.cancel(IOException("cleanup"))
+        job.quiesce()
+    }
+
+    @Test
     fun `LiveWorkerSlot caches Pending retirement outcome without replay`() {
         val slot = LiveWorkerSlot(index = 0, gate = Any())
         assertIs<WorkerLifecycle.Unreserved>(slot.lifecycle)

@@ -343,7 +343,7 @@ internal class ConfinedHelperJob(
                 lifecycle.terminalOrNull != null -> lifecycle.terminalOrNull
                 protocol.state !is ConfinedHelperState.Ready || binding != manifest.binding ->
                     IllegalStateException("Confined read has no matching ready generation or fresh identity")
-                reads.size + (if (readPhase.readOrNull == null) 0 else 1) >= maxQueuedReads ->
+                reads.size + (if (readPhase.readOrNull == null) 0 else 1) >= MAX_DIRECT_QUEUED_READS ->
                     RejectedExecutionException("Confined read queue is full")
                 lastAdmitted == Long.MAX_VALUE ->
                     IllegalStateException("Confined read request IDs exhausted")

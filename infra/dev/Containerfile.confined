@@ -2,5 +2,6 @@ ARG MAZEWALL_BASE_IMAGE=eclipse-temurin:25-jdk@sha256:a3004be8af9de358fb952d3535
 FROM ${MAZEWALL_BASE_IMAGE}
 
 # The runner uses Git and setpriv. The test-health collector builds Profiler's BTF metadata.
-RUN apt-get update && apt-get install -y --no-install-recommends git util-linux clang \
+RUN apt-get update && apt-get install -y --no-install-recommends git util-linux clang g++ \
+    && mkdir -p /etc/mazewall/live \
     && rm -rf /var/lib/apt/lists/*

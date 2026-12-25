@@ -449,7 +449,7 @@ elif cmd == "inspect":
             "IpcMode": "private",
             "LxcConf": None,
             "Init": True,
-            "Tmpfs": {{"/tmp": "rw,nosuid,nodev,exec,size=1g"}},
+            "Tmpfs": {{"/tmp": "rw,nosuid,nodev,exec,size=1g", "/etc/mazewall/live": "rw,nosuid,nodev,noexec,size=4m,mode=1777"}},
             "Ulimits": [{{"Name": "core", "Hard": 0, "Soft": 0}}],
         }}))
     elif fmt == "{{{{json .Config.User}}}}":
@@ -675,7 +675,7 @@ class SecurityReceiptTest(unittest.TestCase):
                   "UsernsMode": "host", "NetworkMode": "bridge", "ReadonlyRootfs": True,
                   "NanoCpus": 2000000000, "Memory": 8589934592, "PidsLimit": 1024,
                   "Privileged": False, "Devices": [], "DeviceRequests": None, "PidMode": "", "IpcMode": "private", "LxcConf": None, "Init": True,
-                  "Tmpfs": {"/tmp": "rw,nosuid,nodev,exec,size=1g"},
+                  "Tmpfs": {"/tmp": "rw,nosuid,nodev,exec,size=1g", "/etc/mazewall/live": "rw,nosuid,nodev,noexec,size=4m,mode=1777"},
                   "Ulimits": [{"Name": "core", "Hard": 0, "Soft": 0}]}
         results.check_host(config, policy)
         results.check_host({**config, "NanoCpus": 4_000_000_000}, policy)

@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 
 CLASSES = frozenset({
     "io.mazewall.enforcer.api.execution.ConfinedHelperReadinessIntegrationTest",
+    "io.mazewall.enforcer.api.execution.LiveStackModeBConfinedIntegrationTest",
     "io.mazewall.ffi.networking.ConfinedHelperProcessIntegrationTest",
     "io.mazewall.ffi.networking.ConfinedHelperProcessWireFaultIntegrationTest",
     "io.mazewall.landlock.OwnedProcFdReopenKernelTest",
@@ -44,7 +45,7 @@ def check_host(config: dict, policy: dict) -> None:
     if (config.get("UsernsMode") != "host" or config.get("NetworkMode") != "bridge" or
             config.get("ReadonlyRootfs") is not True or
             config.get("Memory") != 8589934592 or config.get("PidsLimit") != 1024 or
-            config.get("Tmpfs") != {"/tmp": "rw,nosuid,nodev,exec,size=1g"} or
+            config.get("Tmpfs") != {"/tmp": "rw,nosuid,nodev,exec,size=1g", "/etc/mazewall/live": "rw,nosuid,nodev,noexec,size=4m,mode=1777"} or
             config.get("Ulimits") != [{"Name": "core", "Hard": 0, "Soft": 0}]):
         raise ValueError("unexpected container isolation or resources")
 
