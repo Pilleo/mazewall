@@ -1,3 +1,13 @@
+public abstract class io/mazewall/sbob/gradle/DiffSbobTask : org/gradle/api/DefaultTask {
+	public fun <init> ()V
+	public final fun diffProfiles ()V
+	public abstract fun getBaselineFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getCandidateFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getFailOnEscalation ()Lorg/gradle/api/provider/Property;
+	public abstract fun getFormat ()Lorg/gradle/api/provider/Property;
+	public abstract fun getReportFile ()Lorg/gradle/api/file/RegularFileProperty;
+}
+
 public abstract class io/mazewall/sbob/gradle/ExplainSbobTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public final fun explain ()V
@@ -127,9 +137,14 @@ public abstract interface class io/mazewall/sbob/gradle/SbobExtension {
 	public abstract fun getContainerJarPath ()Lorg/gradle/api/provider/Property;
 	public abstract fun getDependencyJars ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getDetachedNativeSeal ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getDiffBaselineFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getDiffCandidateFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getDiffFormat ()Lorg/gradle/api/provider/Property;
+	public abstract fun getDiffReportFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getEmbedFrameworkProperties ()Lorg/gradle/api/provider/Property;
 	public abstract fun getEntryClass ()Lorg/gradle/api/provider/Property;
 	public abstract fun getExplainReportFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getFailOnDiffEscalation ()Lorg/gradle/api/provider/Property;
 	public abstract fun getFailOnLibraryEscalation ()Lorg/gradle/api/provider/Property;
 	public abstract fun getInputJar ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getInputNativeBinary ()Lorg/gradle/api/file/RegularFileProperty;
@@ -148,6 +163,7 @@ public abstract interface class io/mazewall/sbob/gradle/SbobExtension {
 	public abstract fun getOutputDir ()Lorg/gradle/api/file/DirectoryProperty;
 	public abstract fun getPackagingLayout ()Lorg/gradle/api/provider/Property;
 	public abstract fun getProfileName ()Lorg/gradle/api/provider/Property;
+	public abstract fun getReconcileContainerName ()Lorg/gradle/api/provider/Property;
 	public abstract fun getReconcileReportFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getReconcileTraceFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getReferenceDateUtc ()Lorg/gradle/api/provider/Property;

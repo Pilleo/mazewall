@@ -7,11 +7,13 @@ import io.mazewall.profiler.jvmtiebpf.attribution.AgentDefinitionFile
 import io.mazewall.profiler.jvmtiebpf.attribution.ManagedFrameKind
 import io.mazewall.profiler.jvmtiebpf.attribution.ResolutionStatus
 import io.mazewall.profiler.jvmtiebpf.attribution.SessionEpoch
+import io.mazewall.profiler.jvmtiebpf.attribution.TierECaptureProfile
 import io.mazewall.profiler.jvmtiebpf.attribution.TierEOptions
 import io.mazewall.profiler.jvmtiebpf.attribution.TierEProfilerSession
 import io.mazewall.profiler.jvmtiebpf.daemon.ElfSymbolOffset
 import io.mazewall.profiler.jvmtiebpf.daemon.TierEProcessIdentityVerifier
 import io.mazewall.profiler.jvmtiebpf.engine.TierEbpfEngine
+import io.mazewall.profiler.jvmtiebpf.ringbuf.CapturedOperand
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -40,6 +42,17 @@ internal object AgentProfiler {
         return agentPathArgument(agentLibrary, definitions) + ",ready-gate=$readyGate"
     }
 
+    internal fun agentPathArgument(
+        agentLibrary: Path,
+        definitions: Path,
+        readyGate: Path,
+        captureProfile: TierECaptureProfile,
+    ): String {
+        val base = agentPathArgument(agentLibrary, definitions, readyGate)
+        val option = captureProfile.agentOption
+        return if (option == null) base else "$base,$option"
+    }
+
     internal fun prepareOwnedFiles(parent: Path): OwnedAgentFiles {
         require(Files.isDirectory(parent)) { "agent work directory must exist" }
         return OwnedAgentFiles(parent.resolve("definitions.mzse"), parent.resolve("ready"))
@@ -54,11 +67,18 @@ internal object AgentProfiler {
         openCollector: (Int) -> AgentCollector,
         markerOffset: (Path) -> Long,
         readyGate: Path? = null,
+        captureProfile: TierECaptureProfile = TierECaptureProfile.Full,
     ): AgentRunOutcome {
         require(command.isNotEmpty()) { "agent command must be non-empty" }
         requireTokenPath(agentLibrary, "agent library")
         requireTokenPath(definitions, "definitions")
-        val argument = if (readyGate == null) agentPathArgument(agentLibrary, definitions) else agentPathArgument(agentLibrary, definitions, readyGate)
+        val argument =
+            if (readyGate == null) {
+                val base = agentPathArgument(agentLibrary, definitions)
+                captureProfile.agentOption?.let { "$base,$it" } ?: base
+            } else {
+                agentPathArgument(agentLibrary, definitions, readyGate, captureProfile)
+            }
         val offset = markerOffset(agentLibrary)
         require(offset >= 0) { "marker offset must be non-negative" }
         val workload = start(listOf(command.first(), argument) + command.drop(1))
@@ -86,6 +106,7 @@ internal object AgentProfiler {
         agentLibrary: Path,
         definitions: Path,
         command: List<String>,
+        captureProfile: TierECaptureProfile = TierECaptureProfile.Full,
     ): AgentRunOutcome {
         require(Files.isRegularFile(agentLibrary)) { "agent library must be an existing file" }
         require(definitions.parent != null && Files.isDirectory(definitions.parent)) { "definitions directory must exist" }
@@ -102,6 +123,7 @@ internal object AgentProfiler {
             openCollector = ::openLiveCollector,
             markerOffset = { agent -> ElfSymbolOffset.resolve(agent, "mazewall_stack_marker") },
             readyGate = readyGate,
+            captureProfile = captureProfile,
         )
     }
 
@@ -121,7 +143,7 @@ internal object AgentProfiler {
             TierEProfilerSession(
                 TierEbpfEngine(RealNativeEngine),
                 epoch,
-                TierEOptions(),
+                TierEOptions(captureOperands = true),
                 configuredSessionEpoch = SessionEpoch(SESSION_TAG.toLong()),
             )
         return SessionAgentCollector(session)
@@ -152,18 +174,27 @@ internal data class AgentRunOutcome(
     val collection: AgentCollection,
 )
 
+internal data class AgentFrame(
+    val className: String,
+    val methodName: String,
+    val descriptor: String = "",
+    val bytecodeLocation: Long = -1L,
+    val kind: ManagedFrameKind = ManagedFrameKind.JAVA,
+)
+
 internal data class AgentEvent(
     val syscallNumber: Int,
     val tid: Int,
-    val className: String,
-    val methodName: String,
-    val frames: List<Pair<String, String>> = listOf(className to methodName),
+    val args: List<Long> = emptyList(),
+    val frames: List<AgentFrame>,
+    val operand: CapturedOperand = CapturedOperand.None,
 )
 
 internal data class AgentCollection(
     val resolvedSyscalls: Int,
     val events: List<AgentEvent> = emptyList(),
     val agentLosses: Long = 0,
+    val kernelLosses: Long = 0,
 )
 
 internal fun finishCollection(
@@ -171,23 +202,32 @@ internal fun finishCollection(
     definitions: Path,
     producerClosed: Boolean,
 ): AgentCollection {
-    val syscalls = session.finish(definitions, producerClosed).syscalls
+    val result = session.finish(definitions, producerClosed)
     val agentLosses = AgentDefinitionFile.read(definitions).agentLosses
-    val resolved = syscalls.filter { it.resolutionStatus == ResolutionStatus.RESOLVED }
+    val kernelLosses = result.integrity.observedLosses
+    val resolved = result.syscalls.filter { it.resolutionStatus == ResolutionStatus.RESOLVED }
     val events =
         resolved.mapNotNull { syscall ->
             val captured = syscall.stackDefinition?.frames.orEmpty()
-            val frames = captured.filter { it.kind == ManagedFrameKind.JAVA }.ifEmpty { captured }
-            val frame = frames.firstOrNull() ?: return@mapNotNull null
+            if (captured.isEmpty()) return@mapNotNull null
             AgentEvent(
-                syscall.observation.syscallNumber,
-                syscall.observation.task.tid,
-                frame.className,
-                frame.methodName,
-                frames.map { it.className to it.methodName },
+                syscallNumber = syscall.observation.syscallNumber,
+                tid = syscall.observation.task.tid,
+                args = syscall.observation.args.toList(),
+                frames =
+                    captured.map { frame ->
+                        AgentFrame(
+                            className = frame.className,
+                            methodName = frame.methodName,
+                            descriptor = frame.descriptor,
+                            bytecodeLocation = frame.bytecodeLocation,
+                            kind = frame.kind,
+                        )
+                    },
+                operand = syscall.observation.operand,
             )
         }
-    return AgentCollection(resolved.size, events, agentLosses)
+    return AgentCollection(resolved.size, events, agentLosses, kernelLosses)
 }
 
 internal interface AgentWorkload {

@@ -6,6 +6,7 @@ import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
+import io.mazewall.enforcer.api.restrictSocketDomains
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.sbob.schema.JvmEffect
@@ -133,6 +134,13 @@ public object SbobPolicyCompiler {
             JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET,
         )
 
+    private val outboundSendEffects: Set<JvmEffect> =
+        setOf(
+            JvmEffect.JVM_EFFECT_NET_CONNECT_TCP,
+            JvmEffect.JVM_EFFECT_NET_DATAGRAM,
+            JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET,
+        )
+
     private fun computeAllowedSocketDomains(absent: Set<JvmEffect>): Set<Int> {
         if (socketCreationEffects.all { it in absent }) {
             return emptySet()
@@ -175,6 +183,7 @@ public object SbobPolicyCompiler {
     ): StageK0Plan {
         val runtime = toEnforcerRuntime(profile.runtimeKind)
         val absent = profile.processEffects.absentAndDenied.toSet()
+        val allowedDomains = computeAllowedSocketDomains(absent)
         val writeProfile = profile.processEffects.writeProfile
         val ioUringAbsent = JvmEffect.JVM_EFFECT_IO_URING in absent
         val enosys = if (ioUringAbsent) ioUringSyscalls else emptySet()
@@ -183,6 +192,7 @@ public object SbobPolicyCompiler {
         for (syscall in blocked) {
             builder.block(syscall)
         }
+        builder.restrictSocketDomains(allowedDomains)
         val enosysAction = SeccompAction.ACT_ERRNO(ERRNO_ENOSYS)
         for (syscall in enosys) {
             builder.addAction(enosysAction, syscall)
@@ -206,7 +216,7 @@ public object SbobPolicyCompiler {
             landlockWritePaths = landlockWrites,
             requiresIoUringPerTaskRestriction = !ioUringAbsent,
             allowIoUringConnect = JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in profile.processEffects.required,
-            allowedSocketDomains = computeAllowedSocketDomains(absent),
+            allowedSocketDomains = allowedDomains,
         )
     }
 
@@ -225,6 +235,9 @@ public object SbobPolicyCompiler {
         val builder = ProcessPolicyBuilder.denyList(runtime)
         for (syscall in droppedSyscalls) {
             builder.block(syscall)
+        }
+        if (drops.any { it in socketCreationEffects }) {
+            builder.restrictSocketDomains(computeAllowedSocketDomains(cumulativeDenied))
         }
         val narrowedLandlock =
             when (writeProfile) {
@@ -255,12 +268,16 @@ public object SbobPolicyCompiler {
         entrypoint: SbobJvmProfile.ScopedEntrypoint,
     ): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> {
         val runtime = toEnforcerRuntime(profile.runtimeKind)
-        val denied = entrypoint.deniedEffects.toSet()
-        val blocked = collectWorkerBlockedSyscalls(denied)
+        val cumulativeDenied =
+            profile.processEffects.absentAndDenied.toSet() +
+                profile.processEffects.steadyStatePostStartupDrop.toSet() +
+                entrypoint.deniedEffects.toSet()
+        val blocked = collectWorkerBlockedSyscalls(cumulativeDenied)
         val builder = WorkerPolicyBuilder.denyList(runtime)
         for (syscall in blocked) {
             builder.block(syscall)
         }
+        builder.restrictSocketDomains(computeAllowedSocketDomains(cumulativeDenied))
         val enosys = SeccompAction.ACT_ERRNO(ERRNO_ENOSYS)
         for (syscall in ioUringSyscalls) {
             builder.addAction(enosys, syscall)
@@ -291,6 +308,9 @@ public object SbobPolicyCompiler {
     ): Set<Syscall> {
         val blocked = linkedSetOf<Syscall>()
         addCommonEffectDenials(drops, blocked)
+        if (drops.any { it in outboundSendEffects } && outboundSendEffects.all { it in cumulativeDenied }) {
+            blocked.addAll(listOf(Syscall.CONNECT, Syscall.SENDMSG, Syscall.SENDMMSG))
+        }
         if (enforcePathWriteDeny) {
             blocked.addAll(pathWriteMutateSyscalls)
         }
@@ -333,10 +353,7 @@ public object SbobPolicyCompiler {
         // internal preCloseFD sentinel; external connections and datagram sends are blocked via CONNECT/SENDMSG/SENDMMSG.
         // SENDTO is intentionally left unblocked at syscall-number granularity because ARM64 lowers send() to
         // sendto(..., NULL, 0) on socketpair FDs.
-        if (JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in effects &&
-            JvmEffect.JVM_EFFECT_NET_DATAGRAM in effects &&
-            JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET in effects
-        ) {
+        if (outboundSendEffects.all { it in effects }) {
             dest.addAll(listOf(Syscall.CONNECT, Syscall.SENDMSG, Syscall.SENDMMSG))
         }
     }

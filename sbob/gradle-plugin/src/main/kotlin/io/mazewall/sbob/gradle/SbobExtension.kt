@@ -35,6 +35,7 @@ public interface SbobExtension {
     public val explainReportFile: RegularFileProperty
     public val sinkSitesReportFile: RegularFileProperty
     public val reconcileTraceFile: RegularFileProperty
+    public val reconcileContainerName: Property<String>
     public val reconcileReportFile: RegularFileProperty
     public val admissionDraftFile: RegularFileProperty
     public val classesDirs: ConfigurableFileCollection
@@ -50,6 +51,11 @@ public interface SbobExtension {
     public val libraryVersion: Property<String>
     public val libraryBaselineFile: RegularFileProperty
     public val failOnLibraryEscalation: Property<Boolean>
+    public val diffBaselineFile: RegularFileProperty
+    public val diffCandidateFile: RegularFileProperty
+    public val diffFormat: Property<String>
+    public val diffReportFile: RegularFileProperty
+    public val failOnDiffEscalation: Property<Boolean>
 
     @get:Nested
     public val libraryCapabilities: LibraryCapabilitiesSpec

@@ -19,6 +19,7 @@ internal data class InspectionContext(
     val allowMmapExec: Boolean,
     val allowNonThreadClone: Boolean,
     val allowUnsafePrctl: Boolean,
+    val allowedSocketDomains: Set<Int>? = null,
 ) {
     /**
      * Resolves the effective action for a given syscall number, taking into account
@@ -214,17 +215,44 @@ internal class SocketAddressFamilyInspector : SyscallInspector {
 
         val socketNr = arch[Syscall.SOCKET]
         val effectiveAction = context.resolveEffectiveAction(socketNr)
-        if (effectiveAction == SeccompAction.ACT_ALLOW) {
+        val explicitDomains = context.allowedSocketDomains
+        return when {
+            explicitDomains != null -> explicitDomainInspections(socketNr, effectiveAction, explicitDomains)
+            effectiveAction == SeccompAction.ACT_ALLOW -> emptyList()
+            else ->
+                listOf(
+                    SyscallInspection(
+                        syscallNumber = socketNr,
+                        argument = SyscallArgument.FIRST,
+                        check = ArgCheck.EqualsAny32(listOf(AF_UNIX)),
+                        ifMatched = SeccompAction.ACT_ALLOW, // Preserve local Unix Domain Sockets (AF_UNIX)
+                        ifNotMatched = effectiveAction,
+                    ),
+                )
+        }
+    }
+
+    private fun explicitDomainInspections(
+        socketNr: Int,
+        effectiveAction: SeccompAction,
+        domains: Set<Int>,
+    ): List<SyscallInspection> {
+        if (domains.isEmpty()) {
             return emptyList()
         }
-
+        val denyAction =
+            if (effectiveAction != SeccompAction.ACT_ALLOW) {
+                effectiveAction
+            } else {
+                SeccompAction.ACT_ERRNO()
+            }
         return listOf(
             SyscallInspection(
                 syscallNumber = socketNr,
                 argument = SyscallArgument.FIRST,
-                check = ArgCheck.EqualsAny32(listOf(AF_UNIX)),
-                ifMatched = SeccompAction.ACT_ALLOW, // Preserve local Unix Domain Sockets (AF_UNIX)
-                ifNotMatched = effectiveAction,
+                check = ArgCheck.EqualsAny32(domains.sorted()),
+                ifMatched = SeccompAction.ACT_ALLOW,
+                ifNotMatched = denyAction,
             ),
         )
     }

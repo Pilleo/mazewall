@@ -1284,6 +1284,7 @@ private fun SyscallInvocationEvent.toAttribution(
             captureFlags = flags,
             kernelTimestampNanos = ktimeNs,
             hostTgid = tgid,
+            operand = operand,
         )
     }
     return SyscallAttribution.fromOwnedArguments(
@@ -1296,6 +1297,7 @@ private fun SyscallInvocationEvent.toAttribution(
         captureFlags = flags,
         kernelTimestampNanos = ktimeNs,
         hostTgid = tgid,
+        operand = operand,
     )
 }
 

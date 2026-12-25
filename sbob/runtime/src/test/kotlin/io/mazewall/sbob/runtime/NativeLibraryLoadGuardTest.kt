@@ -209,9 +209,9 @@ class NativeLibraryLoadGuardTest {
         val validSo = Files.write(tempDir.resolve("libsingleton.so"), libBytes)
 
         assertFalse(NativeLibraryLoadGuard.isInstalled())
-        // Passthrough before install():
-        assertEquals(validSo, NativeLibraryLoadGuard.guardPath(validSo))
-        assertEquals("jdklib", NativeLibraryLoadGuard.guardLibraryName("jdklib"))
+        // Fail closed before install():
+        assertThrows<SecurityException> { NativeLibraryLoadGuard.guardPath(validSo) }
+        assertThrows<SecurityException> { NativeLibraryLoadGuard.guardLibraryName("jdklib") }
 
         NativeLibraryLoadGuard.install(
             NativeLibraryGuardPolicy(setOf(sha), denyAtStartup = false, denyAfterStageK1 = true),

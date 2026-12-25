@@ -43,6 +43,7 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
     internal val allowedFsExecutePaths: MutableSet<SandboxedPath> = mutableSetOf()
     internal var tcpConnectPolicy: TcpPortPolicy = TcpPortPolicy.Unrestricted
     internal var tcpBindPolicy: TcpPortPolicy = TcpPortPolicy.Unrestricted
+    internal var allowedSocketDomains: Set<Int>? = null
     private val customViolationPhrases: MutableList<String> = mutableListOf()
     private val customViolationRegexes: MutableList<Regex> = mutableListOf()
     private var filesystemRestricted: Boolean = false
@@ -100,8 +101,21 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
         filesystemRestricted = filesystemRestricted || policy.enforceFilesystemLandlock
         tcpConnectPolicy = tcpConnectPolicy.intersect(policy.tcpConnectPolicy)
         tcpBindPolicy = tcpBindPolicy.intersect(policy.tcpBindPolicy)
+        allowedSocketDomains =
+            when {
+                allowedSocketDomains == null -> policy.allowedSocketDomains
+                policy.allowedSocketDomains == null -> allowedSocketDomains
+                else -> checkNotNull(allowedSocketDomains).intersect(checkNotNull(policy.allowedSocketDomains))
+            }
         customViolationPhrases.addAll(policy.customViolationPhrases)
         customViolationRegexes.addAll(policy.customViolationRegexes)
+        return this
+    }
+
+    @IgnorableReturnValue
+    internal fun restrictSocketDomains(domains: Set<Int>): PolicyBuilder<S> {
+        val current = allowedSocketDomains
+        allowedSocketDomains = if (current == null) domains.toSet() else current.intersect(domains)
         return this
     }
 
@@ -146,6 +160,7 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
             snapshot.allowedFsExecutePaths.addAll(allowedFsExecutePaths)
             snapshot.tcpConnectPolicy = tcpConnectPolicy
             snapshot.tcpBindPolicy = tcpBindPolicy
+            snapshot.allowedSocketDomains = allowedSocketDomains?.toSet()
             snapshot.customViolationPhrases.addAll(customViolationPhrases)
             snapshot.customViolationRegexes.addAll(customViolationRegexes)
             snapshot.allowIoUringWithKernelRestriction = allowIoUringWithKernelRestriction
@@ -266,6 +281,7 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
             tcpConnectPolicy = tcpConnectPolicy,
             tcpBindPolicy = tcpBindPolicy,
             allowIoUringWithKernelRestriction = allowIoUringWithKernelRestriction,
+            allowedSocketDomains = allowedSocketDomains?.toSet(),
         ).frozenCopy().also { if (claimsProcessScope) it.claimProcessScope() }
     }
 

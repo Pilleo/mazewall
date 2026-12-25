@@ -215,6 +215,8 @@ internal data class TierEOptions(
     val benchmarkDropRingSyscallNumber: Int? = null,
     /** Opt-in target-wide syscall history, independent of native marker attribution. */
     val allTargetCapture: Boolean = false,
+    /** Opt-in extended 352-byte ring record capturing path, open_how, and sockaddr operands in eBPF. */
+    val captureOperands: Boolean = false,
 ) {
     init {
         require(maxPendingRecords > 0) { "maxPendingRecords must be positive" }

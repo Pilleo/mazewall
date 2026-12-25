@@ -64,10 +64,11 @@ internal object JvmEnricherDocumentParser {
                 items = containers,
                 requestedName = normalizedTarget,
                 formatLabel = "mw-jvm-enricher DeltaDocument",
-                primaryNameOf = { it.str("container_id") ?: it.str("pod_uid") ?: it.str("cgroup_id") },
+                primaryNameOf = { it.str("container_id") ?: it.str("pod_uid") ?: it.str("host_pid_fallback") ?: it.str("cgroup_id") },
                 matchesName = { obj, target ->
                     obj.str("container_id") == target ||
                         obj.str("pod_uid") == target ||
+                        obj.str("host_pid_fallback") == target ||
                         obj.str("cgroup_id") == target
                 },
             )
@@ -145,7 +146,13 @@ internal object JvmEnricherDocumentParser {
         val addr = (obj.str("net_addr") ?: obj.str("addr"))?.takeIf(String::isNotEmpty)
         val port = (obj["net_port"] as? JsonPrimitive)?.intOrNull ?: (obj["port"] as? JsonPrimitive)?.intOrNull
         if (addr != null) {
-            out.add(if (port != null) "$addr:$port" else addr)
+            val formatted =
+                when {
+                    port == null -> addr
+                    ':' in addr && !addr.startsWith('[') -> "[$addr]:$port"
+                    else -> "$addr:$port"
+                }
+            out.add(formatted)
         }
         val execArgs = (obj["exec_args"] ?: obj["args"]) as? JsonArray
         execArgs
@@ -232,15 +239,15 @@ internal object JvmEnricherDocumentParser {
 
     internal fun parseQualifiedJavaMethod(raw: String?): String? {
         val trimmed = raw?.trim().orEmpty()
-        if (trimmed.isEmpty() || "+0x" in trimmed || trimmed.startsWith("/") || trimmed.startsWith("[")) {
+        if (trimmed.isEmpty() || hasNativePrefixOrToken(trimmed)) {
             return null
         }
         val beforeParen = trimmed.substringBefore('(').trim()
         val qualified = beforeParen.substringAfterLast(' ')
-        if (qualified.isEmpty() || "." !in qualified || "+0x" in qualified || ("/" in qualified && !looksLikeInternalClassName(qualified))) {
+        if (qualified.isEmpty() || "." !in qualified || isRejectedQualifiedSymbol(qualified)) {
             return null
         }
-        return qualified.takeIf { !isNativeLibrarySymbol(it) }
+        return qualified.takeIf(::hasValidJavaOwnerAndMethod)
     }
 
     internal fun <T> selectContainers(
@@ -280,6 +287,57 @@ internal object JvmEnricherDocumentParser {
         val arr = raw as? JsonArray ?: return emptyList()
         return arr.mapNotNull { elem -> (elem as? JsonObject)?.let(::decodeObservation) }
     }
+
+    private val gccCloneSuffixRegex = Regex("""\.(?:cold|part\.\d+|isra\.\d+|constprop\.\d+|lto_priv\.\d+)$""")
+    private val hiddenClassHexSuffixRegex = Regex("""^0[xX][0-9a-fA-F]+$""")
+
+    private fun hasNativePrefixOrToken(trimmed: String): Boolean =
+        "+0x" in trimmed ||
+            "@" in trimmed ||
+            "::" in trimmed ||
+            trimmed.startsWith("/") ||
+            trimmed.startsWith("[") ||
+            trimmed.startsWith("0x", ignoreCase = true)
+
+    private fun isRejectedQualifiedSymbol(qualified: String): Boolean =
+        hasNativePrefixOrToken(qualified) ||
+            isNativeLibrarySymbol(qualified) ||
+            gccCloneSuffixRegex.containsMatchIn(qualified) ||
+            ("/" in qualified && !looksLikeInternalClassName(qualified))
+
+    private fun hasValidJavaOwnerAndMethod(qualified: String): Boolean {
+        val dotIdx = qualified.lastIndexOf('.')
+        if (dotIdx <= 0 || dotIdx >= qualified.lastIndex) return false
+        val owner = qualified.substring(0, dotIdx)
+        val method = qualified.substring(dotIdx + 1)
+        return isValidJavaOwner(owner) && isValidJavaMethod(method)
+    }
+
+    private fun isValidJavaOwner(owner: String): Boolean {
+        val segments = owner.split('.', '/')
+        val coreSegments =
+            if (
+                segments.size >= 2 &&
+                hiddenClassHexSuffixRegex.matches(segments.last()) &&
+                '$' in segments[segments.size - 2]
+            ) {
+                segments.dropLast(1)
+            } else {
+                segments
+            }
+        return coreSegments.all { seg ->
+            seg.isNotEmpty() && Character.isJavaIdentifierStart(seg[0]) && seg.all(Character::isJavaIdentifierPart)
+        }
+    }
+
+    private fun isValidJavaMethod(method: String): Boolean =
+        method == "<init>" ||
+            method == "<clinit>" ||
+            (
+                method.isNotEmpty() &&
+                    (Character.isJavaIdentifierStart(method[0]) || method[0] == '$') &&
+                    method.all { ch -> Character.isJavaIdentifierPart(ch) || ch == '$' || ch == '-' }
+            )
 
     private fun looksLikeInternalClassName(qualified: String): Boolean = !qualified.startsWith("/") && !qualified.endsWith(".so")
 
