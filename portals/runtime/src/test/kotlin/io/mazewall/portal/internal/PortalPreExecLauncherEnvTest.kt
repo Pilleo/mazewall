@@ -1,6 +1,7 @@
 package io.mazewall.portal.internal
 
 import io.mazewall.platform.process.JvmLaunchPreparation
+import io.mazewall.portal.PortalLaunchMarker
 import io.mazewall.portal.PortalLaunchProfile
 import io.mazewall.portal.spi.PortalLaunchPreparationMode
 import org.junit.jupiter.api.Test
@@ -12,6 +13,14 @@ class PortalPreExecLauncherEnvTest {
     fun defaultLaunchProfileIsStrictAndStripsLoaderVars() {
         assertEquals(PortalLaunchPreparationMode.STRICT, PortalLaunchProfile().contract().preparationMode)
         assertEquals(PortalLaunchProfile.strict().contract().identity, PortalLaunchProfile().contract().identity)
+        assertEquals(
+            PortalLaunchPreparationMode.STRICT,
+            PortalLaunchProfile(forbiddenDescriptors = emptySet()).contract().preparationMode,
+        )
+        val markedStrict = PortalLaunchProfile(markers = mapOf(PortalLaunchMarker.APPROVED to "v1"))
+        assertEquals(PortalLaunchPreparationMode.STRICT, markedStrict.contract().preparationMode)
+        val markedContext = PortalPreExecLauncher.materializeLaunchContext(listOf("/usr/bin/java"), markedStrict.preparation)
+        assertEquals(mapOf(PortalLaunchMarker.APPROVED.environmentName to "v1"), markedContext.environment)
         assertEquals(
             PortalLaunchPreparationMode.INHERITED,
             PortalLaunchProfile.inheritedEnvironment().contract().preparationMode,

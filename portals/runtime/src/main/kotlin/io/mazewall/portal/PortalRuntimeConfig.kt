@@ -6,8 +6,6 @@ import io.mazewall.portal.spi.PortalWorkerArtifactCatalog
 import io.mazewall.portal.spi.PosixPathTrust
 import io.mazewall.portal.spi.VerifiedWorkerCache
 import io.mazewall.portal.spi.WorkerBundleMaterializer
-import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.nio.file.Path
 
 /**
@@ -181,15 +179,12 @@ public class PortalRuntimeConfig(
             candidate: Path,
             currentUid: Long,
         ): Boolean {
-            val isRealDir =
-                candidate.isAbsolute &&
-                    candidate.normalize() == candidate &&
-                    Files.exists(candidate, LinkOption.NOFOLLOW_LINKS) &&
-                    !Files.isSymbolicLink(candidate) &&
-                    Files.isDirectory(candidate, LinkOption.NOFOLLOW_LINKS)
-            return isRealDir &&
-                PosixPathTrust.unixId(candidate, "unix:uid") == currentUid &&
-                (PosixPathTrust.unixMode(candidate) and PosixPathTrust.PERMISSION_MASK) == PosixPathTrust.PRIVATE_DIR_MODE &&
+            if (!candidate.isAbsolute || candidate.normalize() != candidate) return false
+            val snapshot = PosixPathTrust.readSnapshot(candidate) ?: return false
+            return !snapshot.isSymbolicLink &&
+                snapshot.isDirectory &&
+                snapshot.uid == currentUid &&
+                (snapshot.mode and PosixPathTrust.PERMISSION_MASK) == PosixPathTrust.PRIVATE_DIR_MODE &&
                 VerifiedWorkerCache.isTrustedAncestorChain(candidate.parent, currentUid)
         }
     }

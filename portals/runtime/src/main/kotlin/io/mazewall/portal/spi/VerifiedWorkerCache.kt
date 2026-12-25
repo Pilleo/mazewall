@@ -32,15 +32,12 @@ internal object VerifiedWorkerCache {
         component: Path,
         currentUid: Long,
     ): Boolean {
-        val isRealDir =
-            !Files.isSymbolicLink(component) &&
-                Files.exists(component, NOFOLLOW_LINKS) &&
-                Files.isDirectory(component, NOFOLLOW_LINKS)
-        if (!isRealDir) return false
-        val uid = PosixPathTrust.unixId(component, "unix:uid")
-        val mode = PosixPathTrust.unixMode(component)
-        val isStickyParent = uid == PosixPathTrust.ROOT_UID && (mode and PosixPathTrust.STICKY_BIT) != 0
-        return ownershipError(uid, currentUid, mode, isStickyParent, isAncestor = true, component) == null
+        val snapshot = PosixPathTrust.readSnapshot(component) ?: return false
+        val isStickyParent =
+            snapshot.uid == PosixPathTrust.ROOT_UID && (snapshot.mode and PosixPathTrust.STICKY_BIT) != 0
+        return !snapshot.isSymbolicLink &&
+            snapshot.isDirectory &&
+            ownershipError(snapshot.uid, currentUid, snapshot.mode, isStickyParent, isAncestor = true, component) == null
     }
 
     internal fun validateOwnership(
@@ -91,17 +88,18 @@ internal object VerifiedWorkerCache {
     ) {
         var component: Path? = path
         while (component != null) {
-            require(!Files.isSymbolicLink(component)) { "worker cache contains a symbolic link: $component" }
-            if (Files.exists(component, NOFOLLOW_LINKS)) {
-                require(Files.isDirectory(component, NOFOLLOW_LINKS)) {
+            val snapshot = PosixPathTrust.readSnapshot(component)
+            if (snapshot != null) {
+                require(!snapshot.isSymbolicLink) { "worker cache contains a symbolic link: $component" }
+                require(snapshot.isDirectory) {
                     "worker cache path component is not a real directory: $component"
                 }
-                val uid = PosixPathTrust.unixId(component, "unix:uid")
-                val mode = PosixPathTrust.unixMode(component)
                 val isAncestor = component != path
                 val isStickyParent =
-                    isAncestor && uid == PosixPathTrust.ROOT_UID && (mode and PosixPathTrust.STICKY_BIT) != 0
-                validateOwnership(uid, currentUid, mode, isStickyParent, isAncestor, component)
+                    isAncestor &&
+                        snapshot.uid == PosixPathTrust.ROOT_UID &&
+                        (snapshot.mode and PosixPathTrust.STICKY_BIT) != 0
+                validateOwnership(snapshot.uid, currentUid, snapshot.mode, isStickyParent, isAncestor, component)
             }
             component = component.parent
         }

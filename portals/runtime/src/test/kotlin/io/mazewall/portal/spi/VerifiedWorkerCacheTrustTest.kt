@@ -8,6 +8,9 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class VerifiedWorkerCacheTrustTest {
@@ -129,5 +132,25 @@ class VerifiedWorkerCacheTrustTest {
                 Files.getPosixFilePermissions(fallback.parent),
             )
         }
+    }
+
+    @Test
+    fun readSnapshotReturnsAtomicMetadataForDirectorySymlinkAndNullForMissing(
+        @TempDir tempDir: Path,
+    ) {
+        val dir = Files.createDirectory(tempDir.resolve("dir"))
+        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"))
+        val dirSnap = assertNotNull(PosixPathTrust.readSnapshot(dir))
+        assertEquals(PosixPathTrust.currentUid(), dirSnap.uid)
+        assertEquals(PosixPathTrust.PRIVATE_DIR_MODE, dirSnap.mode and PosixPathTrust.PERMISSION_MASK)
+        assertTrue(dirSnap.isDirectory)
+        assertFalse(dirSnap.isSymbolicLink)
+
+        val link = Files.createSymbolicLink(tempDir.resolve("dangling"), tempDir.resolve("does-not-exist"))
+        val linkSnap = assertNotNull(PosixPathTrust.readSnapshot(link))
+        assertTrue(linkSnap.isSymbolicLink)
+        assertFalse(linkSnap.isDirectory)
+
+        assertNull(PosixPathTrust.readSnapshot(tempDir.resolve("absent")))
     }
 }

@@ -2,6 +2,7 @@ package io.mazewall.portal.spi
 import io.mazewall.platform.lifecycle.MazewallInternal
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.attribute.FileAttribute
 import java.nio.file.attribute.PosixFilePermission
@@ -26,6 +27,28 @@ public object PosixPathTrust {
         )
 
     private val PRIVATE_DIR_PERMISSIONS: Set<PosixFilePermission> = PosixFilePermissions.fromString("rwx------")
+
+    /** Single non-following `lstat` metadata snapshot for atomic path trust checks. */
+    @MazewallInternal
+    public data class UnixPathSnapshot(
+        public val uid: Long,
+        public val mode: Int,
+        public val isDirectory: Boolean,
+        public val isSymbolicLink: Boolean,
+    )
+
+    public fun readSnapshot(path: Path): UnixPathSnapshot? =
+        try {
+            val attrs = Files.readAttributes(path, "unix:uid,mode,isDirectory,isSymbolicLink", NOFOLLOW_LINKS)
+            UnixPathSnapshot(
+                uid = (attrs.getValue("uid") as Number).toLong(),
+                mode = (attrs.getValue("mode") as Number).toInt(),
+                isDirectory = attrs.getValue("isDirectory") as Boolean,
+                isSymbolicLink = attrs.getValue("isSymbolicLink") as Boolean,
+            )
+        } catch (_: NoSuchFileException) {
+            null
+        }
 
     public fun unixId(
         path: Path,

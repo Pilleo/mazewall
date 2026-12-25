@@ -34,31 +34,24 @@ public data class PortalDescriptorIdentity(
 
 /**
  * Immutable declared metadata/resource expectations and explicit trusted operator preparation.
- * The no-arg constructor defaults to [strict]. Use [inheritedEnvironment] to explicitly opt into
- * legacy host-environment inheritance, or [strict] to pass only explicitly selected noncredential settings.
+ * Omitting `preparation` defaults to [strict] isolation for both zero-arg and named-arg calls.
+ * Pass `preparation = null` or use [inheritedEnvironment] to explicitly opt into legacy
+ * host-environment inheritance.
  */
 public class PortalLaunchProfile(
     markers: Map<PortalLaunchMarker, String> = emptyMap(),
     absentMarkers: Set<PortalLaunchMarker> = emptySet(),
     forbiddenDescriptors: Set<PortalDescriptorIdentity> = emptySet(),
     public val version: Int = 2,
-    public val preparation: JvmLaunchPreparation? = null,
+    preparation: JvmLaunchPreparation? = DEFAULT_STRICT_PREPARATION,
     jvmArgs: List<String> = emptyList(),
 ) {
-    /** Defaults to strict launch isolation; use [inheritedEnvironment] to opt into inheriting the parent environment. */
-    public constructor() : this(
-        markers = emptyMap(),
-        absentMarkers = emptySet(),
-        forbiddenDescriptors = emptySet(),
-        version = PortalLaunchContract.VERSION,
-        preparation = StrictPortalPreparation(emptyMap(), emptyList()),
-        jvmArgs = emptyList(),
-    )
-
     public val markers: Map<PortalLaunchMarker, String> = java.util.Map.copyOf(markers)
     public val absentMarkers: Set<PortalLaunchMarker> = java.util.Set.copyOf(absentMarkers)
     public val forbiddenDescriptors: Set<PortalDescriptorIdentity> = java.util.Set.copyOf(forbiddenDescriptors)
     public val jvmArgs: List<String> = java.util.List.copyOf(jvmArgs)
+    public val preparation: JvmLaunchPreparation? =
+        if (preparation === DEFAULT_STRICT_PREPARATION) StrictPortalPreparation(this.markers, this.jvmArgs) else preparation
     internal val isolatedEndpoint: PortalIsolatedLauncherEndpoint?
         get() = (preparation as? IsolatedPortalPreparation)?.endpoint
 
@@ -78,6 +71,8 @@ public class PortalLaunchProfile(
     }
 
     public companion object {
+        private val DEFAULT_STRICT_PREPARATION: JvmLaunchPreparation = JvmLaunchPreparation { }
+
         /** Explicitly opts into inheriting the parent process environment (minus loader and JVM injection variables). */
         @JvmStatic
         public fun inheritedEnvironment(): PortalLaunchProfile = PortalLaunchProfile(preparation = null)
