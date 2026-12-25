@@ -163,7 +163,7 @@ internal class LiveListenerDeterministicSimTest {
         val process = ProcessIdentity(Pid(1), ProcessCookie(1uL), ProcessStartTicks(1uL))
         val staging = InstallationOwner(UnsupportedNativeStackContexts, process, InstallationId(1L), WorkerCapacity(1))
         val targetClass = LiveListenerDeterministicSimTest::class.java
-        val method = targetClass.getDeclaredMethod("getDirectory")
+        val method = requireNotNull(object {}.javaClass.enclosingMethod)
         val enrollment =
             Enrollment(
                 staging,
