@@ -30,8 +30,17 @@ pitestExtension.apply {
     mainProcessJvmArgs.set(
         listOf("-Xms128m", "-Xmx512m", "-XX:MaxMetaspaceSize=256m", "--enable-native-access=ALL-UNNAMED"),
     )
+    // PITest runs JUnit 5 via SessionPerRequestLauncher on intentionally mutated/broken code;
+    // firing suite-level ResourceLeakGuard (Thread.join / ProcessHandle scans) per mutant hangs
+    // minions. Real leak gates remain enforced unconditionally in unitCheck and kernelCheck.
     jvmArgs.set(
-        listOf("-Xms128m", "-Xmx256m", "-XX:MaxMetaspaceSize=256m", "--enable-native-access=ALL-UNNAMED"),
+        listOf(
+            "-Xms128m",
+            "-Xmx256m",
+            "-XX:MaxMetaspaceSize=256m",
+            "--enable-native-access=ALL-UNNAMED",
+            "-Dmazewall.leakAudit=false",
+        ),
     )
     avoidCallsTo.addAll(
         "kotlin.jvm.internal.Intrinsics",

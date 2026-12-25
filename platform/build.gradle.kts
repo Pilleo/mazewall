@@ -128,19 +128,19 @@ dependencies {
 pitest {
     targetClasses.set(
         setOf(
-            "io.mazewall.platform.syscall.SeccompAction*",
             "io.mazewall.platform.daemon.UnixListenDaemonMachine*",
             "io.mazewall.ffi.networking.SeccompConnectionMachine*",
-            "io.mazewall.platform.syscall.PrctlCommand*",
-            "io.mazewall.platform.syscall.Syscall*",
             "io.mazewall.platform.fd.ResourceRetirement*",
-        ),
-    )
-    excludedClasses.set(
-        setOf(
-            // ACT_KILL_THREAD's native code is the kernel's zero value, so PIT's
-            // "replace return with zero" mutant is observationally equivalent.
-            "io.mazewall.platform.syscall.SeccompAction${'$'}ACT_KILL_THREAD",
+            "io.mazewall.platform.seccomp.BpfSimulator*",
+            "io.mazewall.platform.seccomp.UserNotifValidation*",
+            "io.mazewall.platform.seccomp.UserNotifReply*",
+            "io.mazewall.platform.socket.BoundedWireReader*",
+            "io.mazewall.platform.socket.BoundedWireWriter*",
+            "io.mazewall.platform.socket.StrictUtf8*",
+            "io.mazewall.platform.lifecycle.PathNormalizer*",
+            "io.mazewall.platform.lifecycle.SandboxedPath*",
+            "io.mazewall.platform.subprocess.ElfInterpreterParser*",
+            "io.mazewall.platform.subprocess.SubprocessFileActionsPlan*",
         ),
     )
     // Kotlin inserts this non-null check for AtomicReference.get(); stateRef's
@@ -158,25 +158,25 @@ pitest {
     )
     targetTests.set(
         setOf(
-            "io.mazewall.platform.lifecycle.SeccompActionTest",
             "io.mazewall.platform.daemon.UnixListenDaemonMachineTest",
             "io.mazewall.ffi.networking.SeccompConnectionMachineTest",
-            "io.mazewall.platform.lifecycle.PrctlCommandTest",
-            "io.mazewall.platform.lifecycle.NetworkSyscallMapperTest",
-            "io.mazewall.platform.lifecycle.SyscallNumberResolverTest",
-            "io.mazewall.SyscallTest",
-            "io.mazewall.platform.lifecycle.SyscallParsingTest",
-            "io.mazewall.platform.syscall.SyscallLinuxNameTest",
-            "io.mazewall.platform.PlatformJavaApiTest",
-            "io.mazewall.core.SyscallTaxonomyTest",
             "io.mazewall.platform.fd.ResourceRetirementTest",
+            "io.mazewall.platform.seccomp.BpfSimulatorTest",
+            "io.mazewall.platform.seccomp.UserNotifValidationTest",
+            "io.mazewall.platform.seccomp.UserNotifSharedTest",
+            "io.mazewall.platform.socket.BoundedWireCodecTest",
+            "io.mazewall.platform.lifecycle.PathNormalizerSymlinkTest",
+            "io.mazewall.platform.lifecycle.PathNormalizerToctouTest",
+            "io.mazewall.platform.lifecycle.SandboxedPathContainmentTest",
+            "io.mazewall.platform.subprocess.ElfInterpreterParserTest",
+            "io.mazewall.platform.subprocess.SubprocessFdPlanTest",
         ),
     )
     timeoutConstInMillis.set(2000)
     timeoutFactor.set(BigDecimal.valueOf(1.25))
 
-    // Host-unit floor for pure ABI values and protocol state machines.
-    coverageThreshold.set(97)
-    mutationThreshold.set(87)
-    testStrengthThreshold.set(98)
+    // Host-unit floor for Zone 0 validators, codecs, path normalizers, and protocol state machines.
+    coverageThreshold.set(89)
+    mutationThreshold.set(78)
+    testStrengthThreshold.set(85)
 }

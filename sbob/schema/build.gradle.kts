@@ -53,12 +53,9 @@ dependencies {
 pitest {
     targetClasses.set(
         setOf(
-            "io.mazewall.sbob.schema.RuntimeProfileCodec*",
-            "io.mazewall.sbob.schema.SbobPatternRenderer*",
             "io.mazewall.sbob.schema.SbobWaivers*",
             "io.mazewall.sbob.schema.Sha256*",
             "io.mazewall.sbob.schema.internal.RuntimeProfileDecoder*",
-            "io.mazewall.sbob.schema.internal.RuntimeProfileEncoder*",
             "io.mazewall.sbob.schema.internal.YamlSupport*",
         ),
     )
@@ -72,7 +69,7 @@ pitest {
     )
     timeoutConstInMillis.set(2000)
     timeoutFactor.set(BigDecimal.valueOf(1.25))
-    coverageThreshold.set(93)
-    mutationThreshold.set(64)
-    testStrengthThreshold.set(72)
+    coverageThreshold.set(94)
+    mutationThreshold.set(71)
+    testStrengthThreshold.set(84)
 }

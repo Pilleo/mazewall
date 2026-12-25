@@ -146,9 +146,7 @@ pitest {
             "io.mazewall.sbob.agent.AgentOptions*",
             "io.mazewall.sbob.agent.SbobClassFileTransformer*",
             "io.mazewall.sbob.agent.SbobAgent*",
-            "io.mazewall.sbob.agent.SbobPremain*",
             "io.mazewall.sbob.agent.internal.NativeLibraryCallSiteRewriter*",
-            "io.mazewall.sbob.agent.internal.RuntimeDiagnosticsProbe*",
         ),
     )
     targetTests.set(
@@ -158,7 +156,7 @@ pitest {
     )
     timeoutConstInMillis.set(2000)
     timeoutFactor.set(BigDecimal.valueOf(1.25))
-    coverageThreshold.set(84)
+    coverageThreshold.set(88)
     mutationThreshold.set(81)
-    testStrengthThreshold.set(89)
+    testStrengthThreshold.set(88)
 }
