@@ -155,7 +155,7 @@ class SecurityCheckTest {
             tempDir.resolve("clean"),
             mapOf(
                 "enforcer/src/main/kotlin/Safe.kt" to "fun ok() = Unit\n",
-                "profiler/native/src/safe.c" to "// strcpy(a, b) is forbidden\n/* sprintf(a, b) */\n * strcat(a, b)\nint main() { return 0; }\n",
+                "profiler-jvmti-ebpf/native/src/safe.c" to "// strcpy(a, b) is forbidden\n/* sprintf(a, b) */\n * strcat(a, b)\nint main() { return 0; }\n",
             ),
         )
         assertEquals(emptyList<String>(), SecurityCheck.checkZone0SourcePatterns(cleanRepo.root))
@@ -170,7 +170,7 @@ class SecurityCheckTest {
                 "enforcer/src/main/kotlin/BadExec.kt" to "fun f() { Runtime.getRuntime().exec(\"id\") }\n",
                 "enforcer/src/main/kotlin/BadEnv.kt" to "val t = System.getenv(\"GITHUB_TOKEN\")\n",
                 "enforcer/src/main/kotlin/BadArena.kt" to "val a = NativeArena.ofConfined().apply { }\n",
-                "profiler/native/src/bad.c" to "int main() { int f = $tsync | $newListener; strcpy(a, b); getenv(\"GITHUB_TOKEN\"); return 0; }\n",
+                "enforcer/native/src/bad.c" to "int main() { int f = $tsync | $newListener; strcpy(a, b); getenv(\"GITHUB_TOKEN\"); return 0; }\n",
             ),
         )
         val violations = SecurityCheck.checkZone0SourcePatterns(badRepo.root)

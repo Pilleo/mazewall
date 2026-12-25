@@ -129,9 +129,12 @@ if (providers.gradleProperty("includeSpringIntegration").orNull == "true") {
     include(":integrations:spring:mazewall-spring-boot-starter")
 }
 
-// Frozen Tier E eBPF/agent tooling and tests are opt-in to keep core :profiler fast and clean.
-if (providers.gradleProperty("includeTierE").orNull == "true") {
-    include(":profiler-tier-e")
+// Opt-in unpublished JVMTI-eBPF stack profiler module (keeps core :profiler fast and clean).
+if (providers.gradleProperty("includeTierE").isPresent) {
+    error("Gradle property -PincludeTierE was renamed to -PincludeJvmtiEbpfProfiler=true (module :profiler-jvmti-ebpf).")
+}
+if (providers.gradleProperty("includeJvmtiEbpfProfiler").orNull == "true") {
+    include(":profiler-jvmti-ebpf")
 }
 
 rootProject.name = "mazewall"
