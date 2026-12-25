@@ -15,6 +15,8 @@ import java.util.concurrent.TimeoutException
 
 private const val EPERM = 1
 private const val EACCES = 13
+private const val MAX_RELAY_QUEUED_READS = 2
+private const val MAX_DIRECT_QUEUED_READS = 256
 
 internal enum class ConfinedDelivery { Direct, Relay }
 
@@ -273,6 +275,11 @@ internal class ConfinedHelperJob(
     private val gate = Any()
     private var protocol: ProtocolPhase = ProtocolPhase.Pending(ConfinedHelperState.Unsealed, initialDeadline)
     private var dispatch: DispatchSlot = DispatchSlot.Idle
+    private val maxQueuedReads: Int =
+        when (delivery) {
+            ConfinedDelivery.Relay -> MAX_RELAY_QUEUED_READS
+            ConfinedDelivery.Direct -> MAX_DIRECT_QUEUED_READS
+        }
     private val reads = ArrayDeque<Ticket>(2)
     private var readPhase: ActiveReadPhase = ActiveReadPhase.Idle()
     private var lastAdmitted = 0L
@@ -336,7 +343,7 @@ internal class ConfinedHelperJob(
                 lifecycle.terminalOrNull != null -> lifecycle.terminalOrNull
                 protocol.state !is ConfinedHelperState.Ready || binding != manifest.binding ->
                     IllegalStateException("Confined read has no matching ready generation or fresh identity")
-                reads.size + (if (readPhase.readOrNull == null) 0 else 1) >= 2 ->
+                reads.size + (if (readPhase.readOrNull == null) 0 else 1) >= maxQueuedReads ->
                     RejectedExecutionException("Confined read queue is full")
                 lastAdmitted == Long.MAX_VALUE ->
                     IllegalStateException("Confined read request IDs exhausted")
@@ -370,7 +377,7 @@ internal class ConfinedHelperJob(
             lifecycle.terminalOrNull ?: when {
                 protocol.state !is ConfinedHelperState.Ready || request.binding != manifest.binding || request.id <= lastAdmitted ->
                     IllegalStateException("Confined read has no matching ready generation or fresh identity")
-                reads.size + (if (readPhase.readOrNull == null) 0 else 1) >= 2 -> RejectedExecutionException("Confined read queue is full")
+                reads.size + (if (readPhase.readOrNull == null) 0 else 1) >= maxQueuedReads -> RejectedExecutionException("Confined read queue is full")
                 else -> {
                     lastAdmitted = request.id
                     reads.addLast(Ticket(Command.BeginRead(request, deadline), exchange))

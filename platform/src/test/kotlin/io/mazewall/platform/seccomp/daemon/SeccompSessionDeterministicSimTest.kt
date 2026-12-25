@@ -401,6 +401,82 @@ class SeccompSessionDeterministicSimTest {
         }
     }
 
+    @Test
+    fun `NotificationGone keeps session alive for ERESTARTSYS retry while onReplyResult TERMINATE closes session`() {
+        val rng = SimulatedRng(0x51A0_E001L)
+        val clock = SimulatedMonotonicClock()
+        val profile = SimulatedFaultProfile(eintrRate = 0.0, eagainRate = 0.0)
+        val kernel = SimulatedLinuxKernel(clock, rng, profile)
+        val sock = kernel.allocateOwnedStreamSocket()
+        val listener = kernel.allocateOwnedListener()
+        val notif1 = kernel.enqueueNotification(listener, nr = 257)
+        val notif2 = kernel.enqueueNotification(listener, nr = 257)
+        val seenOutcomes = mutableListOf<UserNotifReplyResult>()
+        val notifHandler =
+            object : SeccompNotifHandler {
+                context(arena: NativeArena)
+                override fun beginNotification(
+                    notif: ManagedSegment,
+                    resp: ManagedSegment,
+                    listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
+                    socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+                    deadline: Deadline,
+                ): NotificationWork {
+                    val id = notif.readLong(0L)
+                    return object : NotificationWork {
+                        context(arena: NativeArena)
+                        override fun poll(): NotificationProgress =
+                            NotificationProgress.Ready(
+                                reply = {
+                                    if (id == notif1.id) kernel.killNotification(listener, notif1.id)
+                                    UserNotifReply.encodeContinue(resp, id)
+                                    UserNotifReply.send(kernel.raw, listener, resp)
+                                },
+                                result = NotifResult.HANDLED,
+                                onReplyResult = { outcome ->
+                                    seenOutcomes.add(outcome)
+                                    NotifResult.HANDLED
+                                },
+                            )
+                    }
+                }
+            }
+        val handler =
+            SeccompSessionHandler(
+                socketFd = sock,
+                listenerFd = listener,
+                notifHandler = notifHandler,
+                engine = kernel,
+                socketManager = kernel,
+                nanoTime = clock::nowNanos,
+            )
+        try {
+            NativeArena.ofConfined().use { arena ->
+                val pollFds = arena.allocate(Layouts.POLLFD, 3L)
+                initThreeSlotPollFds(pollFds, listener.value, sock.value, handler.completionWakeupPollFd)
+                // First step handles notif1 -> ENOENT (NotificationGone), session MUST remain active.
+                PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE)).setRevents(NativeConstants.POLLIN)
+                val firstAction = with(arena) { handler.handleActiveListener(pollFds) }
+                assertEquals(LoopAction.Continue, firstAction)
+                assertFalse(handler.isTerminated, "NotificationGone must not tear down the session")
+                // Second step handles notif2 (simulated ERESTARTSYS retry) -> Sent.
+                PollFdSegment.of(pollFds.asSlice(0L, Layouts.POLLFD_SIZE)).setRevents(NativeConstants.POLLIN)
+                val secondAction = with(arena) { handler.handleActiveListener(pollFds) }
+                assertEquals(LoopAction.Continue, secondAction)
+                assertFalse(handler.isTerminated)
+            }
+            assertEquals(listOf(UserNotifReplyResult.NotificationGone, UserNotifReplyResult.Sent), seenOutcomes)
+            assertEquals(notif2.id, kernel.listenerSnapshot(listener).single().id)
+            assertEquals(SeccompCleanupOutcome.Complete, handler.closeWithResult())
+            kernel.close(sock)
+            kernel.close(listener)
+            kernel.assertInvariantsAndNoLeaks(listenerForAudit = listener)
+        } finally {
+            handler.closeWithResult()
+            kernel.closeAllRemainingDescriptors()
+        }
+    }
+
     private companion object {
         const val SESSION_SEEDS = 1_000L
         const val STEPPER_SEEDS = 3_000L

@@ -387,9 +387,9 @@ public class SeccompSessionHandler(
         ResourceRetirement.runWithCleanup(
             action = {
                 val outcome = recordReply(current, progress.reply)
-                if (outcome != UserNotifReplyResult.Sent) phase = SessionPhase.Terminated
-                progress.onReply(outcome)
-                handleReadyPostReply(progress.result, pollFds)
+                if (outcome is UserNotifReplyResult.Failed) phase = SessionPhase.Terminated
+                val effectiveResult = progress.onReplyResult(outcome)
+                handleReadyPostReply(effectiveResult, pollFds)
                 completed = true
             },
             cleanup = {

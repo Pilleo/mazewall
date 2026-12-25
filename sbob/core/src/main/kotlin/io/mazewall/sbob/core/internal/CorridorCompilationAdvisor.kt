@@ -39,7 +39,7 @@ internal object CorridorCompilationAdvisor {
             AttributionRootKind.SCHEDULED_TASK,
         )
 
-    private val modeBOpenSyscalls: Set<String> = setOf("open", "openat", "openat2")
+    private val modeBOpenSyscalls: Set<String> = setOf("open", "openat")
 
     private val modeBNioReadSinkKeys: Set<String> =
         setOf(
