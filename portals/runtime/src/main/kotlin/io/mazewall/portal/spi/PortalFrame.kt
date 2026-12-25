@@ -99,12 +99,19 @@ public class PortalFrame(
             buf.get(magic)
             require(magic.contentEquals(MAGIC)) { "bad portal magic" }
             val kind = PortalKind.fromWire(buf.get())
-            buf.get()
-            buf.short
+            val reserved5 = buf.get()
+            val reserved6to7 = buf.short
+            require(reserved5 == 0.toByte() && reserved6to7 == 0.toShort()) { "non-zero portal frame header reserved bytes" }
             val requestId = buf.int
             val method = PortalMethod.fromWire(buf.int)
             val payloadLen = buf.int
             val fdCount = buf.get().toInt() and UNSIGNED_BYTE_MASK
+            val reserved21 = buf.get()
+            val reserved22 = buf.get()
+            val reserved23 = buf.get()
+            require(reserved21 == 0.toByte() && reserved22 == 0.toByte() && reserved23 == 0.toByte()) {
+                "non-zero portal frame trailer reserved bytes"
+            }
             require(payloadLen in 0..MAX_PAYLOAD) { "payloadLen $payloadLen" }
             require(fdCount in 0..MAX_FDS) { "fdCount $fdCount" }
             if (kind == PortalKind.Response || kind == PortalKind.Error) {

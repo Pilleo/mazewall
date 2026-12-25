@@ -5,12 +5,15 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Explicit, bounded copy of a caller-owned input stream for worker-local reconstruction. */
 public class PortalInputSnapshot private constructor(
     private val backing: Backing,
     public val size: Int,
 ) : AutoCloseable {
+    private val closed: AtomicBoolean = AtomicBoolean(false)
+
     private sealed interface Backing {
         class InMemory(
             val contents: ByteArray,
@@ -25,17 +28,20 @@ public class PortalInputSnapshot private constructor(
      * Returns a fresh worker-local view; this never exposes or closes the caller stream.
      * The caller owns the returned stream and must close it, or use [useStream].
      */
-    public fun openStream(): InputStream =
-        when (val current = backing) {
+    public fun openStream(): InputStream {
+        check(!closed.get()) { "portal input snapshot is closed" }
+        return when (val current = backing) {
             is Backing.InMemory -> current.contents.inputStream()
             is Backing.Spilled -> Files.newInputStream(current.path)
         }
+    }
 
     public inline fun <T> useStream(block: (InputStream) -> T): T = openStream().use(block)
 
     public fun bytes(): ByteArray = useStream(InputStream::readBytes)
 
     override fun close() {
+        if (!closed.compareAndSet(false, true)) return
         when (val current = backing) {
             is Backing.InMemory -> Unit
             is Backing.Spilled -> Files.deleteIfExists(current.path)
@@ -81,15 +87,14 @@ public class PortalInputSnapshot private constructor(
                 action = {
                     val buffer = ByteArray(8_192)
                     while (true) {
-                        val read = source.read(buffer)
+                        val read = source.read(buffer, 0, nextReadLimit(buffer.size, size, options.maximumBytes))
                         if (read < 0) break
                         if (read == 0) continue
-                        require(size <= options.maximumBytes - read) {
-                            "portal input snapshot exceeds configured limit of ${options.maximumBytes} bytes"
-                        }
-                        if (output == null && options.spillDirectory != null && size + read > options.inMemoryThreshold) {
-                            Files.createDirectories(options.spillDirectory)
-                            spill = Files.createTempFile(options.spillDirectory, "portal-input-", ".spill")
+                        checkSnapshotLimit(size, read, options.maximumBytes)
+                        val spillDirectory = spillDirectoryIfNeeded(output, options, size, read)
+                        if (spillDirectory != null) {
+                            Files.createDirectories(spillDirectory)
+                            spill = Files.createTempFile(spillDirectory, "portal-input-", ".spill")
                             output = openSpill(spill)
                             memory.writeTo(output)
                         }
@@ -99,12 +104,7 @@ public class PortalInputSnapshot private constructor(
                     val completedSpill = output
                     output = null
                     completedSpill?.close()
-                    val completedSpillPath = spill
-                    if (completedSpillPath == null) {
-                        PortalInputSnapshot(Backing.InMemory(memory.toByteArray()), size)
-                    } else {
-                        PortalInputSnapshot(Backing.Spilled(completedSpillPath), size)
-                    }
+                    finishSnapshot(memory, spill, size)
                 },
                 rollback = {
                     attempt { output?.close() }
@@ -112,5 +112,42 @@ public class PortalInputSnapshot private constructor(
                 },
             )
         }
+
+        private fun nextReadLimit(
+            bufferSize: Int,
+            written: Int,
+            maximumBytes: Int,
+        ): Int = minOf(bufferSize.toLong(), maximumBytes.toLong() - written.toLong() + 1L).toInt()
+
+        private fun checkSnapshotLimit(
+            size: Int,
+            read: Int,
+            maximumBytes: Int,
+        ) {
+            if (size > maximumBytes - read) {
+                throw PortalCallException(
+                    "portal input snapshot exceeds configured limit of $maximumBytes bytes",
+                    PortalInvocationEvidence.NOT_STARTED,
+                )
+            }
+        }
+
+        private fun spillDirectoryIfNeeded(
+            output: OutputStream?,
+            options: Options,
+            size: Int,
+            read: Int,
+        ): Path? = options.spillDirectory?.takeIf { output == null && size + read > options.inMemoryThreshold }
+
+        private fun finishSnapshot(
+            memory: ByteArrayOutputStream,
+            spillPath: Path?,
+            size: Int,
+        ): PortalInputSnapshot =
+            if (spillPath == null) {
+                PortalInputSnapshot(Backing.InMemory(memory.toByteArray()), size)
+            } else {
+                PortalInputSnapshot(Backing.Spilled(spillPath), size)
+            }
     }
 }

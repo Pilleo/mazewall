@@ -41,9 +41,11 @@ class PortalInputSnapshotTest {
 
     @Test
     fun `rejects input beyond configured limit`() {
-        assertThrows(IllegalArgumentException::class.java) {
-            PortalInputSnapshot.capture(ByteArrayInputStream(byteArrayOf(1, 2, 3)), 2)
-        }
+        val failure =
+            assertThrows(PortalCallException::class.java) {
+                PortalInputSnapshot.capture(ByteArrayInputStream(byteArrayOf(1, 2, 3)), 2)
+            }
+        assertEquals(PortalInvocationEvidence.NOT_STARTED, failure.evidence)
     }
 
     @Test
