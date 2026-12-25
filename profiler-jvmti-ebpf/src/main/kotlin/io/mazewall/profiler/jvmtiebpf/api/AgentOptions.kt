@@ -7,4 +7,5 @@ public class AgentOptions(
     public val agentLibrary: Path,
     public val definitions: Path? = null,
     public val classpathEntries: List<Path> = emptyList(),
+    public val captureProfile: String = "full",
 )

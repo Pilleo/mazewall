@@ -17,9 +17,41 @@ public:
     [[nodiscard]] static std::optional<CaptureProfile> parse(std::string_view specification) {
         if (specification == "full") return full();
         if (specification == "jdk25-unix-openat0") return CaptureProfile(false, bit(BindingKind::unix_openat0));
+        if (specification == "files") {
+            return CaptureProfile(
+                false,
+                bit(BindingKind::unix_open0) |
+                    bit(BindingKind::unix_openat0) |
+                    bit(BindingKind::unix_close0) |
+                    bit(BindingKind::unix_unlink0) |
+                    bit(BindingKind::unix_unlinkat0) |
+                    bit(BindingKind::unix_mkdir0) |
+                    bit(BindingKind::unix_rmdir0) |
+                    bit(BindingKind::unix_rename0) |
+                    bit(BindingKind::unix_renameat0) |
+                    bit(BindingKind::unix_chmod0) |
+                    bit(BindingKind::unix_stat0) |
+                    bit(BindingKind::unix_lstat0) |
+                    bit(BindingKind::unix_access0) |
+                    bit(BindingKind::fis_open0) |
+                    bit(BindingKind::fos_open0) |
+                    bit(BindingKind::file_close_int_fd));
+        }
+        if (specification == "network") {
+            return CaptureProfile(
+                false,
+                bit(BindingKind::net_socket0) |
+                    bit(BindingKind::net_bind0) |
+                    bit(BindingKind::net_connect0) |
+                    bit(BindingKind::net_accept) |
+                    bit(BindingKind::datagram_send0));
+        }
+        if (specification == "process") {
+            return CaptureProfile(false, bit(BindingKind::process_fork_and_exec));
+        }
         if (specification.empty()) return std::nullopt;
 
-        std::uint32_t selected = 0;
+        std::uint64_t selected = 0;
         std::size_t start = 0;
         while (start < specification.size()) {
             const auto end = specification.find('+', start);
@@ -53,14 +85,14 @@ public:
     }
 
 private:
-    constexpr CaptureProfile(bool full, std::uint32_t selected) noexcept : full_(full), selected_(selected) {}
+    constexpr CaptureProfile(bool full, std::uint64_t selected) noexcept : full_(full), selected_(selected) {}
 
-    [[nodiscard]] static constexpr std::uint32_t bit(BindingKind kind) noexcept {
-        return kind == BindingKind::unsupported ? 0U : 1U << BindingManifest::index(kind);
+    [[nodiscard]] static constexpr std::uint64_t bit(BindingKind kind) noexcept {
+        return kind == BindingKind::unsupported ? 0ULL : 1ULL << BindingManifest::index(kind);
     }
 
     bool full_;
-    std::uint32_t selected_;
+    std::uint64_t selected_;
 };
 
 } // namespace mazewall::profiler

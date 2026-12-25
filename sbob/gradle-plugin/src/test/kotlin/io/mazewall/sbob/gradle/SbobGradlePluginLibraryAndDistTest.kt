@@ -84,6 +84,47 @@ class SbobGradlePluginLibraryAndDistTest {
             .toPath()
         val bundle = SealVerifier.loadVerifiedClasspathDir(outDir)
         assertTrue("com/acme/g/Seen" in bundle.allowedClasses)
+
+        val baseProfile = outDir.resolve(SbobSealManifest.PATH_JVM_YAML)
+        val escProfile = tmp.resolve("escalated-sbob-jvm.yaml")
+        val rawBase = Files.readString(baseProfile, StandardCharsets.UTF_8)
+        val escText =
+            if (rawBase.contains("appEnvVars: []")) {
+                rawBase.replace("appEnvVars: []", "appEnvVars:\n  - GRADLE_DIFF_SECRET")
+            } else {
+                rawBase + "\nenvironmentContract:\n  appEnvVars:\n    - GRADLE_DIFF_SECRET\n"
+            }
+        Files.writeString(escProfile, escText, StandardCharsets.UTF_8)
+        val diffTask = project.tasks.getByName("diffSbob") as DiffSbobTask
+        ext.diffBaselineFile.set(baseProfile.toFile())
+        ext.diffCandidateFile.set(baseProfile.toFile())
+        ext.diffFormat.set("markdown")
+        diffTask.diffProfiles()
+        assertTrue(
+            Files
+                .readString(
+                    ext.diffReportFile
+                    .get()
+                    .asFile
+                    .toPath(),
+                    StandardCharsets.UTF_8,
+                ).contains("NO ESCALATION"),
+        )
+        ext.diffCandidateFile.set(escProfile.toFile())
+        ext.diffFormat.set("sarif")
+        ext.failOnDiffEscalation.set(true)
+        val diffEx = assertThrows(SbobFailureException::class.java) { diffTask.diffProfiles() }
+        assertEquals(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, diffEx.exitCode)
+        assertTrue(
+            Files
+                .readString(
+                    ext.diffReportFile
+                    .get()
+                    .asFile
+                    .toPath(),
+                    StandardCharsets.UTF_8,
+                ).contains("SBOB-DIFF-ENV-VAR"),
+        )
     }
 
     private fun buildLibJar(

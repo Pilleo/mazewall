@@ -22,7 +22,9 @@ internal object TierEBpfProgramBuilder {
     private const val H_KTIME: Int = 5
     private const val H_SMP_PROCESSOR_ID: Int = 8
     private const val H_PID_TGID: Int = 14
+    private const val H_PROBE_READ_USER: Int = 112
     private const val H_PROBE_READ_KERNEL: Int = 113
+    private const val H_PROBE_READ_USER_STR: Int = 114
     private const val H_RB_RESERVE: Int = 131
     private const val H_RB_SUBMIT: Int = 132
     private const val H_TASK_STORAGE_GET: Int = 156
@@ -121,13 +123,30 @@ internal object TierEBpfProgramBuilder {
     private const val JNE_IMM: Int = 0x55
     private const val JNE_REG: Int = 0x5d
     private const val JGE_IMM: Int = 0x35
+    private const val JLT_IMM: Int = 0xa5
+    private const val JLE_IMM: Int = 0xb5
+    private const val JSLE_IMM: Int = 0xd5
+    private const val LSH_IMM: Int = 0x67
     private const val OR_IMM: Int = 0x47
+    private const val OR_REG: Int = 0x4f
     private const val RSH_IMM: Int = 0x77
     private const val LD_MAP_FD: Int = 0x18
     private const val MOV_IMM: Int = 0xb7
     private const val MOV_REG: Int = 0xbf
     private const val CALL: Int = 0x85
     private const val EXIT: Int = 0x95
+
+    // Linux x86_64 operand-capture syscall buckets (verified against asm/unistd_64.h).
+    private val ARG0_PATH_SYSCALLS: IntArray = intArrayOf(2, 4, 6, 21, 59, 83, 84, 85, 87, 89, 90)
+    private val ARG1_PATH_SYSCALLS: IntArray = intArrayOf(257, 258, 262, 263, 267, 268, 269, 322, 332, 439, 452)
+    private val TWO_PATH_0_1_SYSCALLS: IntArray = intArrayOf(82)
+    private val TWO_PATH_1_3_SYSCALLS: IntArray = intArrayOf(264, 316)
+    private const val OPENAT2_SYSCALL_NR: Int = 437
+    private val SOCKADDR_1_2_SYSCALLS: IntArray = intArrayOf(42, 49)
+    private val SOCKADDR_4_5_SYSCALLS: IntArray = intArrayOf(44)
+    private const val OPERAND_FLAGS_SHIFT: Int = 8
+    private const val OPERAND_LEN_SHIFT: Int = 16
+    private const val SCRATCH_LEN_STACK_OFF: Short = -96
 
     /** Atomic add-and-store opcode: lock *(u64*)(dst+off) += src. */
     private const val ATOMIC_ADD_DW: Int = 0xdb
@@ -1221,22 +1240,11 @@ internal object TierEBpfProgramBuilder {
             loadSyscallNumber()
             emit(Insn(JEQ_IMM, dst = 5, imm = syscall))
         }
-        val reservationFailed: Int?
+        val reservationFailures = mutableListOf<Int>()
         var submitted: Int? = null
         var missingCaptureSubmittedCounter: Int? = null
-        if (options.ringSubmissionMode == TierERingSubmissionMode.BENCHMARK_DISABLED) {
-            // This benchmark-only build intentionally preserves the target filter, active-marker
-            // admission, task-storage lookup, diagnostic maps, and in-flight accounting. It omits
-            // only ring reservation, payload construction, and submission, so it is never evidence.
-            // Falling through retains unique-edge diagnostic coverage without leaving dead code.
-            reservationFailed = null
-        } else {
-            ldMap(1, 1)
-            emit(Insn(MOV_IMM, dst = 2, imm = 88))
-            emit(Insn(MOV_IMM, dst = 3, imm = 0))
-            emit(Insn(CALL, imm = H_RB_RESERVE))
-            reservationFailed = emit(Insn(JEQ_IMM, dst = 0))
-            emit(Insn(MOV_REG, dst = 7, src = 0))
+
+        fun emitRingRecordHeader() {
             emitExactAdmissionAuditCounter(EXACT_ADMISSION_AUDIT_RING_RESERVED_OFFSET)
             emit(Insn(CALL, imm = H_KTIME))
             emit(Insn(STX_DW, dst = 7, src = 0, off = 0))
@@ -1262,6 +1270,240 @@ internal object TierEBpfProgramBuilder {
                 emit(Insn(LDX_W, dst = 5, src = FP, off = -8))
                 emit(Insn(STX_W, dst = 7, src = 5, off = 20))
             }
+        }
+
+        fun emitUserStrRead(
+            dstOffset: Int,
+            maxBytes: Int,
+            argIndex: Int,
+            readFailedFlag: Int,
+            truncatedFlag: Int,
+            storeLenInAux: Boolean = false,
+        ) {
+            emit(Insn(MOV_REG, dst = 1, src = 7))
+            emit(Insn(ADD_IMM, dst = 1, imm = dstOffset))
+            emit(Insn(MOV_IMM, dst = 2, imm = maxBytes))
+            emit(Insn(LDX_DW, dst = 3, src = 7, off = (40 + argIndex * 8).toShort()))
+            emit(Insn(CALL, imm = H_PROBE_READ_USER_STR))
+            val nonPositive = emit(Insn(JSLE_IMM, dst = 0, imm = 0))
+            val notTruncated = emit(Insn(JNE_IMM, dst = 0, imm = maxBytes))
+            emit(Insn(OR_IMM, dst = 6, imm = truncatedFlag shl OPERAND_FLAGS_SHIFT))
+            val recordLen = p.size
+            if (storeLenInAux) {
+                emit(Insn(STX_W, dst = 7, src = 0, off = SyscallInvocationEvent.OFF_OPERAND_AUX.toShort()))
+            } else {
+                emit(Insn(MOV_REG, dst = 5, src = 0))
+                emit(Insn(LSH_IMM, dst = 5, imm = OPERAND_LEN_SHIFT))
+                emit(Insn(OR_REG, dst = 6, src = 5))
+            }
+            val doneJump = emit(Insn(JA))
+            val failStart = p.size
+            emit(Insn(OR_IMM, dst = 6, imm = readFailedFlag shl OPERAND_FLAGS_SHIFT))
+            val done = p.size
+            p[nonPositive] = p[nonPositive].copy(off = (failStart - nonPositive - 1).toShort())
+            p[notTruncated] = p[notTruncated].copy(off = (recordLen - notTruncated - 1).toShort())
+            p[doneJump] = p[doneJump].copy(off = (done - doneJump - 1).toShort())
+        }
+
+        fun emitSockAddrRead(
+            addrArgIndex: Int,
+            lenArgIndex: Int,
+        ) {
+            emit(Insn(MOV_IMM, dst = 6, imm = SyscallInvocationEvent.OPERAND_KIND_SOCKADDR))
+            // Save original 32-bit addrlen into operandAux.
+            emit(Insn(LDX_W, dst = 5, src = 7, off = (40 + lenArgIndex * 8).toShort()))
+            emit(Insn(STX_W, dst = 7, src = 5, off = SyscallInvocationEvent.OFF_OPERAND_AUX.toShort()))
+            emit(Insn(LDX_DW, dst = 3, src = 7, off = (40 + addrArgIndex * 8).toShort()))
+            val nullAddr = emit(Insn(JEQ_IMM, dst = 3, imm = 0))
+            emit(Insn(MOV32_REG, dst = 5, src = 5))
+            val zeroLen = emit(Insn(JEQ_IMM, dst = 5, imm = 0))
+            val lenOk = emit(Insn(JLE_IMM, dst = 5, imm = SyscallInvocationEvent.SOCKADDR_MAX_BYTES))
+            emit(Insn(MOV_IMM, dst = 5, imm = SyscallInvocationEvent.SOCKADDR_MAX_BYTES))
+            emit(Insn(OR_IMM, dst = 6, imm = SyscallInvocationEvent.OPERAND_FLAG_TRUNCATED shl OPERAND_FLAGS_SHIFT))
+            val doRead = p.size
+            emit(Insn(STX_W, dst = FP, src = 5, off = SCRATCH_LEN_STACK_OFF))
+            emit(Insn(MOV_REG, dst = 1, src = 7))
+            emit(Insn(ADD_IMM, dst = 1, imm = SyscallInvocationEvent.OFF_OPERAND_PAYLOAD))
+            emit(Insn(MOV_REG, dst = 2, src = 5))
+            emit(Insn(CALL, imm = H_PROBE_READ_USER))
+            val readOk = emit(Insn(JEQ_IMM, dst = 0, imm = 0))
+            emit(Insn(OR_IMM, dst = 6, imm = SyscallInvocationEvent.OPERAND_FLAG_READ_FAILED shl OPERAND_FLAGS_SHIFT))
+            val failDone = emit(Insn(JA))
+            val okStart = p.size
+            emit(Insn(LDX_W, dst = 5, src = FP, off = SCRATCH_LEN_STACK_OFF))
+            emit(Insn(LSH_IMM, dst = 5, imm = OPERAND_LEN_SHIFT))
+            emit(Insn(OR_REG, dst = 6, src = 5))
+            val done = p.size
+            p[nullAddr] = p[nullAddr].copy(off = (done - nullAddr - 1).toShort())
+            p[zeroLen] = p[zeroLen].copy(off = (done - zeroLen - 1).toShort())
+            p[lenOk] = p[lenOk].copy(off = (doRead - lenOk - 1).toShort())
+            p[readOk] = p[readOk].copy(off = (okStart - readOk - 1).toShort())
+            p[failDone] = p[failDone].copy(off = (done - failDone - 1).toShort())
+        }
+
+        if (options.ringSubmissionMode == TierERingSubmissionMode.BENCHMARK_DISABLED) {
+            // This benchmark-only build intentionally preserves the target filter, active-marker
+            // admission, task-storage lookup, diagnostic maps, and in-flight accounting. It omits
+            // only ring reservation, payload construction, and submission, so it is never evidence.
+            // Falling through retains unique-edge diagnostic coverage without leaving dead code.
+        } else if (!options.captureOperands) {
+            ldMap(1, 1)
+            emit(Insn(MOV_IMM, dst = 2, imm = SyscallInvocationEvent.SIZE_BYTES))
+            emit(Insn(MOV_IMM, dst = 3, imm = 0))
+            emit(Insn(CALL, imm = H_RB_RESERVE))
+            reservationFailures += emit(Insn(JEQ_IMM, dst = 0))
+            emit(Insn(MOV_REG, dst = 7, src = 0))
+            emitRingRecordHeader()
+        } else {
+            val allOperandSyscalls =
+                ARG0_PATH_SYSCALLS +
+                    ARG1_PATH_SYSCALLS +
+                    TWO_PATH_0_1_SYSCALLS +
+                    TWO_PATH_1_3_SYSCALLS +
+                    intArrayOf(OPENAT2_SYSCALL_NR) +
+                    SOCKADDR_1_2_SYSCALLS +
+                    SOCKADDR_4_5_SYSCALLS
+            loadSyscallNumber()
+            val extendedJumps = allOperandSyscalls.map { nr -> emit(Insn(JEQ_IMM, dst = 5, imm = nr)) }
+
+            // Plain 88-byte path for non-operand syscalls.
+            ldMap(1, 1)
+            emit(Insn(MOV_IMM, dst = 2, imm = SyscallInvocationEvent.SIZE_BYTES))
+            emit(Insn(MOV_IMM, dst = 3, imm = 0))
+            emit(Insn(CALL, imm = H_RB_RESERVE))
+            reservationFailures += emit(Insn(JEQ_IMM, dst = 0))
+            emit(Insn(MOV_REG, dst = 7, src = 0))
+            emitRingRecordHeader()
+            val plainDone = emit(Insn(JA))
+
+            // Extended 352-byte path for operand-bearing syscalls.
+            val extendedStart = p.size
+            extendedJumps.forEach { idx -> p[idx] = p[idx].copy(off = (extendedStart - idx - 1).toShort()) }
+            ldMap(1, 1)
+            emit(Insn(MOV_IMM, dst = 2, imm = SyscallInvocationEvent.EXTENDED_SIZE_BYTES))
+            emit(Insn(MOV_IMM, dst = 3, imm = 0))
+            emit(Insn(CALL, imm = H_RB_RESERVE))
+            reservationFailures += emit(Insn(JEQ_IMM, dst = 0))
+            emit(Insn(MOV_REG, dst = 7, src = 0))
+            emitRingRecordHeader()
+
+            // Always initialize operandMeta and operandAux (ringbuf pages are not zeroed).
+            emit(Insn(MOV_IMM, dst = 6, imm = 0))
+            emit(Insn(STX_DW, dst = 7, src = 6, off = SyscallInvocationEvent.OFF_OPERAND_META.toShort()))
+            emit(Insn(LDX_W, dst = 5, src = 7, off = 16))
+            val bArg0 = ARG0_PATH_SYSCALLS.map { nr -> emit(Insn(JEQ_IMM, dst = 5, imm = nr)) }
+            val bArg1 = ARG1_PATH_SYSCALLS.map { nr -> emit(Insn(JEQ_IMM, dst = 5, imm = nr)) }
+            val bTwo01 = TWO_PATH_0_1_SYSCALLS.map { nr -> emit(Insn(JEQ_IMM, dst = 5, imm = nr)) }
+            val bTwo13 = TWO_PATH_1_3_SYSCALLS.map { nr -> emit(Insn(JEQ_IMM, dst = 5, imm = nr)) }
+            val bOpenAt2 = emit(Insn(JEQ_IMM, dst = 5, imm = OPENAT2_SYSCALL_NR))
+            val bSock12 = SOCKADDR_1_2_SYSCALLS.map { nr -> emit(Insn(JEQ_IMM, dst = 5, imm = nr)) }
+            // Remaining extended syscalls fall through directly to SOCKADDR_4_5 (sendto).
+            emitSockAddrRead(addrArgIndex = 4, lenArgIndex = 5)
+            val endSock45 = emit(Insn(JA))
+
+            val startArg0 = p.size
+            bArg0.forEach { idx -> p[idx] = p[idx].copy(off = (startArg0 - idx - 1).toShort()) }
+            emit(Insn(MOV_IMM, dst = 6, imm = SyscallInvocationEvent.OPERAND_KIND_PATH))
+            emitUserStrRead(
+                dstOffset = SyscallInvocationEvent.OFF_OPERAND_PAYLOAD,
+                maxBytes = SyscallInvocationEvent.OPERAND_PAYLOAD_BYTES,
+                argIndex = 0,
+                readFailedFlag = SyscallInvocationEvent.OPERAND_FLAG_READ_FAILED,
+                truncatedFlag = SyscallInvocationEvent.OPERAND_FLAG_TRUNCATED,
+            )
+            val endArg0 = emit(Insn(JA))
+
+            val startArg1 = p.size
+            bArg1.forEach { idx -> p[idx] = p[idx].copy(off = (startArg1 - idx - 1).toShort()) }
+            emit(Insn(MOV_IMM, dst = 6, imm = SyscallInvocationEvent.OPERAND_KIND_PATH))
+            emitUserStrRead(
+                dstOffset = SyscallInvocationEvent.OFF_OPERAND_PAYLOAD,
+                maxBytes = SyscallInvocationEvent.OPERAND_PAYLOAD_BYTES,
+                argIndex = 1,
+                readFailedFlag = SyscallInvocationEvent.OPERAND_FLAG_READ_FAILED,
+                truncatedFlag = SyscallInvocationEvent.OPERAND_FLAG_TRUNCATED,
+            )
+            val endArg1 = emit(Insn(JA))
+
+            val startTwo01 = p.size
+            bTwo01.forEach { idx -> p[idx] = p[idx].copy(off = (startTwo01 - idx - 1).toShort()) }
+            emit(Insn(MOV_IMM, dst = 6, imm = SyscallInvocationEvent.OPERAND_KIND_TWO_PATHS))
+            emitUserStrRead(
+                dstOffset = SyscallInvocationEvent.OFF_OPERAND_PAYLOAD,
+                maxBytes = SyscallInvocationEvent.TWO_PATH_SLOT_BYTES,
+                argIndex = 0,
+                readFailedFlag = SyscallInvocationEvent.OPERAND_FLAG_READ_FAILED,
+                truncatedFlag = SyscallInvocationEvent.OPERAND_FLAG_TRUNCATED,
+            )
+            emitUserStrRead(
+                dstOffset = SyscallInvocationEvent.OFF_OPERAND_PAYLOAD + SyscallInvocationEvent.TWO_PATH_SLOT_BYTES,
+                maxBytes = SyscallInvocationEvent.TWO_PATH_SLOT_BYTES,
+                argIndex = 1,
+                readFailedFlag = SyscallInvocationEvent.OPERAND_FLAG_AUX_READ_FAILED,
+                truncatedFlag = SyscallInvocationEvent.OPERAND_FLAG_AUX_TRUNCATED,
+                storeLenInAux = true,
+            )
+            val endTwo01 = emit(Insn(JA))
+
+            val startTwo13 = p.size
+            bTwo13.forEach { idx -> p[idx] = p[idx].copy(off = (startTwo13 - idx - 1).toShort()) }
+            emit(Insn(MOV_IMM, dst = 6, imm = SyscallInvocationEvent.OPERAND_KIND_TWO_PATHS))
+            emitUserStrRead(
+                dstOffset = SyscallInvocationEvent.OFF_OPERAND_PAYLOAD,
+                maxBytes = SyscallInvocationEvent.TWO_PATH_SLOT_BYTES,
+                argIndex = 1,
+                readFailedFlag = SyscallInvocationEvent.OPERAND_FLAG_READ_FAILED,
+                truncatedFlag = SyscallInvocationEvent.OPERAND_FLAG_TRUNCATED,
+            )
+            emitUserStrRead(
+                dstOffset = SyscallInvocationEvent.OFF_OPERAND_PAYLOAD + SyscallInvocationEvent.TWO_PATH_SLOT_BYTES,
+                maxBytes = SyscallInvocationEvent.TWO_PATH_SLOT_BYTES,
+                argIndex = 3,
+                readFailedFlag = SyscallInvocationEvent.OPERAND_FLAG_AUX_READ_FAILED,
+                truncatedFlag = SyscallInvocationEvent.OPERAND_FLAG_AUX_TRUNCATED,
+                storeLenInAux = true,
+            )
+            val endTwo13 = emit(Insn(JA))
+
+            val startOpenAt2 = p.size
+            p[bOpenAt2] = p[bOpenAt2].copy(off = (startOpenAt2 - bOpenAt2 - 1).toShort())
+            emit(Insn(MOV_IMM, dst = 6, imm = SyscallInvocationEvent.OPERAND_KIND_OPENAT2))
+            emit(Insn(LDX_DW, dst = 5, src = 7, off = (40 + 3 * 8).toShort()))
+            val smallHow = emit(Insn(JLT_IMM, dst = 5, imm = SyscallInvocationEvent.OPEN_HOW_BYTES))
+            emit(Insn(LDX_DW, dst = 3, src = 7, off = (40 + 2 * 8).toShort()))
+            val nullHow = emit(Insn(JEQ_IMM, dst = 3, imm = 0))
+            emit(Insn(MOV_REG, dst = 1, src = 7))
+            emit(Insn(ADD_IMM, dst = 1, imm = SyscallInvocationEvent.OFF_OPERAND_PAYLOAD))
+            emit(Insn(MOV_IMM, dst = 2, imm = SyscallInvocationEvent.OPEN_HOW_BYTES))
+            emit(Insn(CALL, imm = H_PROBE_READ_USER))
+            val howOk = emit(Insn(JEQ_IMM, dst = 0, imm = 0))
+            val howFail = p.size
+            emit(Insn(OR_IMM, dst = 6, imm = SyscallInvocationEvent.OPERAND_FLAG_AUX_READ_FAILED shl OPERAND_FLAGS_SHIFT))
+            val howDone = p.size
+            p[smallHow] = p[smallHow].copy(off = (howFail - smallHow - 1).toShort())
+            p[nullHow] = p[nullHow].copy(off = (howFail - nullHow - 1).toShort())
+            p[howOk] = p[howOk].copy(off = (howDone - howOk - 1).toShort())
+            emitUserStrRead(
+                dstOffset = SyscallInvocationEvent.OPENAT2_PATH_OFFSET,
+                maxBytes = SyscallInvocationEvent.OPENAT2_PATH_BYTES,
+                argIndex = 1,
+                readFailedFlag = SyscallInvocationEvent.OPERAND_FLAG_READ_FAILED,
+                truncatedFlag = SyscallInvocationEvent.OPERAND_FLAG_TRUNCATED,
+            )
+            val endOpenAt2 = emit(Insn(JA))
+
+            val startSock12 = p.size
+            bSock12.forEach { idx -> p[idx] = p[idx].copy(off = (startSock12 - idx - 1).toShort()) }
+            emitSockAddrRead(addrArgIndex = 1, lenArgIndex = 2)
+
+            val writeMeta = p.size
+            listOf(endSock45, endArg0, endArg1, endTwo01, endTwo13, endOpenAt2).forEach { idx ->
+                p[idx] = p[idx].copy(off = (writeMeta - idx - 1).toShort())
+            }
+            emit(Insn(STX_W, dst = 7, src = 6, off = SyscallInvocationEvent.OFF_OPERAND_META.toShort()))
+
+            val afterPayload = p.size
+            p[plainDone] = p[plainDone].copy(off = (afterPayload - plainDone - 1).toShort())
         }
         if (kernelCoverageMode != TierEKernelCoverageMode.NONE) {
             // Do not turn a malformed observation into a covered edge. A later
@@ -1474,7 +1716,7 @@ internal object TierEBpfProgramBuilder {
             p[index] = p[index].copy(off = (target - index - 1).toShort())
         }
 
-        reservationFailed?.let { index ->
+        reservationFailures.forEach { index ->
             p[index] = p[index].copy(off = (reservationAuditTarget - index - 1).toShort())
         }
         p[missingSession] = p[missingSession].copy(off = (boundaryMissingSession - missingSession - 1).toShort())

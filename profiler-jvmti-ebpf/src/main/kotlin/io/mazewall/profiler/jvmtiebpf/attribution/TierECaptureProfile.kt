@@ -21,6 +21,20 @@ internal enum class TierECaptureBinding(
     NET_SOCKET0("net-socket0", "sun.nio.ch.Net", "socket0", "(ZZZZ)I"),
     NET_CONNECT0("net-connect0", "sun.nio.ch.Net", "connect0", "(ZLjava/io/FileDescriptor;Ljava/net/InetAddress;I)I"),
     NET_ACCEPT("net-accept", "sun.nio.ch.Net", "accept", "(Ljava/io/FileDescriptor;Ljava/io/FileDescriptor;[Ljava/net/InetSocketAddress;)I"),
+    UNIX_UNLINKAT0("unix-unlinkat0", "sun.nio.fs.UnixNativeDispatcher", "unlinkat0", "(IJI)V"),
+    UNIX_MKDIR0("unix-mkdir0", "sun.nio.fs.UnixNativeDispatcher", "mkdir0", "(JI)V"),
+    UNIX_RMDIR0("unix-rmdir0", "sun.nio.fs.UnixNativeDispatcher", "rmdir0", "(J)V"),
+    UNIX_RENAME0("unix-rename0", "sun.nio.fs.UnixNativeDispatcher", "rename0", "(JJ)V"),
+    UNIX_RENAMEAT0("unix-renameat0", "sun.nio.fs.UnixNativeDispatcher", "renameat0", "(IJIJ)V"),
+    UNIX_CHMOD0("unix-chmod0", "sun.nio.fs.UnixNativeDispatcher", "chmod0", "(JI)V"),
+    UNIX_STAT0("unix-stat0", "sun.nio.fs.UnixNativeDispatcher", "stat0", "(JLsun/nio/fs/UnixFileAttributes;)I"),
+    UNIX_LSTAT0("unix-lstat0", "sun.nio.fs.UnixNativeDispatcher", "lstat0", "(JLsun/nio/fs/UnixFileAttributes;)V"),
+    UNIX_ACCESS0("unix-access0", "sun.nio.fs.UnixNativeDispatcher", "access0", "(JI)I"),
+    NET_BIND0("net-bind0", "sun.nio.ch.Net", "bind0", "(Ljava/io/FileDescriptor;ZZLjava/net/InetAddress;I)V"),
+    DATAGRAM_SEND0("datagram-send0", "sun.nio.ch.DatagramChannelImpl", "send0", "(Ljava/io/FileDescriptor;JIJI)I"),
+    FIS_OPEN0("fis-open0", "java.io.FileInputStream", "open0", "(Ljava/lang/String;)V"),
+    FOS_OPEN0("fos-open0", "java.io.FileOutputStream", "open0", "(Ljava/lang/String;Z)V"),
+    PROCESS_FORK_AND_EXEC("process-fork-and-exec", "java.lang.ProcessImpl", "forkAndExec", "(I[B[B[BI[BI[B[IZ)I"),
     ;
 
     /** Exact JVM-level frame identity for a binding admitted by the native manifest. */
@@ -104,6 +118,9 @@ internal sealed class TierECaptureProfile {
             when (value.trim()) {
                 "", "full" -> Full
                 LEGACY_OPENAT0 -> Selected(listOf(TierECaptureBinding.UNIX_OPENAT0), compatibilityAlias = true)
+                "files" -> TierECaptureProfilePreset.FILES.profile
+                "network" -> TierECaptureProfilePreset.NETWORK.profile
+                "process" -> TierECaptureProfilePreset.PROCESS.profile
                 else -> {
                     require(value.startsWith(BINDINGS_PREFIX)) { "unknown Tier E capture profile: $value" }
                     val names = value.removePrefix(BINDINGS_PREFIX).split('+')
@@ -144,6 +161,40 @@ internal enum class TierECaptureProfilePreset(
             TierECaptureBinding.NET_SOCKET0,
             TierECaptureBinding.NET_CONNECT0,
             TierECaptureBinding.NET_ACCEPT,
+        ),
+    ),
+    FILES(
+        TierECaptureProfile.selected(
+            TierECaptureBinding.UNIX_OPEN0,
+            TierECaptureBinding.UNIX_OPENAT0,
+            TierECaptureBinding.UNIX_CLOSE0,
+            TierECaptureBinding.UNIX_UNLINK0,
+            TierECaptureBinding.UNIX_UNLINKAT0,
+            TierECaptureBinding.UNIX_MKDIR0,
+            TierECaptureBinding.UNIX_RMDIR0,
+            TierECaptureBinding.UNIX_RENAME0,
+            TierECaptureBinding.UNIX_RENAMEAT0,
+            TierECaptureBinding.UNIX_CHMOD0,
+            TierECaptureBinding.UNIX_STAT0,
+            TierECaptureBinding.UNIX_LSTAT0,
+            TierECaptureBinding.UNIX_ACCESS0,
+            TierECaptureBinding.FIS_OPEN0,
+            TierECaptureBinding.FOS_OPEN0,
+            TierECaptureBinding.FILE_CLOSE_INT_FD,
+        ),
+    ),
+    NETWORK(
+        TierECaptureProfile.selected(
+            TierECaptureBinding.NET_SOCKET0,
+            TierECaptureBinding.NET_BIND0,
+            TierECaptureBinding.NET_CONNECT0,
+            TierECaptureBinding.NET_ACCEPT,
+            TierECaptureBinding.DATAGRAM_SEND0,
+        ),
+    ),
+    PROCESS(
+        TierECaptureProfile.selected(
+            TierECaptureBinding.PROCESS_FORK_AND_EXEC,
         ),
     ),
 }

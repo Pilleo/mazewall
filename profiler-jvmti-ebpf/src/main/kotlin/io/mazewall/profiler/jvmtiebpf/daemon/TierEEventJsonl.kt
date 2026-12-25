@@ -4,12 +4,15 @@ import io.mazewall.profiler.jvmtiebpf.attribution.ResolutionStatus
 import io.mazewall.profiler.jvmtiebpf.attribution.ResolvedSyscall
 import io.mazewall.profiler.jvmtiebpf.attribution.TierEProfile
 import io.mazewall.profiler.jvmtiebpf.attribution.TierETerminalReason
+import io.mazewall.profiler.jvmtiebpf.ringbuf.CapturedOperand
 import io.mazewall.profiler.jvmtiebpf.ringbuf.SyscallInvocationEvent
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.util.HexFormat
 
 /** Lossless, versioned, policy-ineligible wire rows for one registered target session. */
 internal object TierEEventJsonl {
@@ -79,9 +82,71 @@ internal object TierEEventJsonl {
                     },
                 ),
             )
+            if (observation.operand != CapturedOperand.None) {
+                put("operand", encodeOperand(observation.operand))
+            }
             put("policy_eligibility", false)
         }.toString()
     }
+
+    private fun encodeOperand(operand: CapturedOperand): JsonObject =
+        when (operand) {
+            CapturedOperand.None -> buildJsonObject { put("kind", "none") }
+            is CapturedOperand.Path ->
+                buildJsonObject {
+                    put("kind", "path")
+                    put("path", operand.path?.let(::JsonPrimitive) ?: JsonNull)
+                    put("truncated", operand.truncated)
+                    put("read_failed", operand.readFailed)
+                }
+            is CapturedOperand.TwoPaths ->
+                buildJsonObject {
+                    put("kind", "two_paths")
+                    put(
+                        "paths",
+                        JsonArray(
+                            listOf(operand.first, operand.second).map { part ->
+                                buildJsonObject {
+                                    put("path", part.path?.let(::JsonPrimitive) ?: JsonNull)
+                                    put("truncated", part.truncated)
+                                    put("read_failed", part.readFailed)
+                                }
+                            },
+                        ),
+                    )
+                }
+            is CapturedOperand.OpenAt2 ->
+                buildJsonObject {
+                    put("kind", "openat2")
+                    put("path", operand.path?.let(::JsonPrimitive) ?: JsonNull)
+                    put("truncated", operand.pathTruncated)
+                    put("read_failed", operand.pathReadFailed)
+                    put(
+                        "open_how",
+                        buildJsonObject {
+                            put("flags", operand.openHowFlags?.let { JsonPrimitive(it.toULong().toString()) } ?: JsonNull)
+                            put("mode", operand.openHowMode?.let { JsonPrimitive(it.toULong().toString()) } ?: JsonNull)
+                            put("resolve", operand.openHowResolve?.let { JsonPrimitive(it.toULong().toString()) } ?: JsonNull)
+                            put("size", operand.openHowSize.toULong().toString())
+                            put("read_failed", operand.openHowReadFailed)
+                        },
+                    )
+                }
+            is CapturedOperand.SockAddr ->
+                buildJsonObject {
+                    put("kind", "sockaddr")
+                    put("sockaddr_hex", HexFormat.of().formatHex(operand.bytes))
+                    put("original_length", operand.originalLength)
+                    put("truncated", operand.truncated)
+                    put("read_failed", operand.readFailed)
+                }
+            is CapturedOperand.Unknown ->
+                buildJsonObject {
+                    put("kind", "unknown")
+                    put("raw_kind", operand.rawKind)
+                    put("raw_flags", operand.rawFlags)
+                }
+        }
 
     fun terminal(
         target: TierERegisteredTarget,

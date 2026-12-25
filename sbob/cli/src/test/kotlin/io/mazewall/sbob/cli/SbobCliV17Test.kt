@@ -118,6 +118,55 @@ class SbobCliV17Test {
             runCli(listOf("verify-digest", "--classpath-dir", sealedDist.toString()))
         assertEquals(0, verifyCode, verifyErr)
         assertTrue(verifyOut.contains("VERIFIED"))
+
+        val baseProfileYaml = sealedDist.resolve(SbobSealManifest.PATH_JVM_YAML)
+        val escalatedProfileYaml = tmp.resolve("escalated-jvm.yaml")
+        val mutatedYaml =
+            Files
+                .readString(baseProfileYaml, StandardCharsets.UTF_8)
+                .replace("appEnvVars: []", "appEnvVars:\n  - ESCALATED_TOKEN")
+        val escalatedContent =
+            if (mutatedYaml.contains("ESCALATED_TOKEN")) {
+                mutatedYaml
+            } else {
+                Files.readString(baseProfileYaml, StandardCharsets.UTF_8) + "\nenvironmentContract:\n  appEnvVars:\n    - ESCALATED_TOKEN\n"
+            }
+        Files.writeString(escalatedProfileYaml, escalatedContent, StandardCharsets.UTF_8)
+        val sarifOut = tmp.resolve("diff.sarif")
+        val (diffEscCode, diffEscOut, _) =
+            runCli(
+                listOf(
+                    "diff",
+                    "--baseline",
+                    baseProfileYaml.toString(),
+                    "--candidate",
+                    escalatedProfileYaml.toString(),
+                    "--format",
+                    "sarif",
+                    "--output",
+                    sarifOut.toString(),
+                    "--fail-on-escalation",
+                ),
+            )
+        assertEquals(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE.code, diffEscCode)
+        assertTrue(diffEscOut.contains("SBOB-DIFF-ENV-VAR"))
+        assertTrue(Files.readString(sarifOut, StandardCharsets.UTF_8).contains("\"2.1.0\""))
+
+        val (diffOkCode, diffOkOut, diffOkErr) =
+            runCli(
+                listOf(
+                    "diff",
+                    "--baseline",
+                    baseProfileYaml.toString(),
+                    "--candidate",
+                    baseProfileYaml.toString(),
+                    "--format",
+                    "markdown",
+                    "--fail-on-escalation",
+                ),
+            )
+        assertEquals(0, diffOkCode, diffOkErr)
+        assertTrue(diffOkOut.contains("NO ESCALATION"))
     }
 
     private fun runCli(args: List<String>): Triple<Int, String, String> {

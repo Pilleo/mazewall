@@ -97,8 +97,9 @@ public object LibrarySbobGenerator {
                     librarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
                 )
             val envAndRuntime = EnvAndRuntimeContractScanner.scan(universe, rtaOutcome)
+            val lifecycleRoots = collectLifecycleRoots(universe, serviceClasses)
             val entrypointEffects =
-                computePerEntrypointEffects(apiMethods, rtaOutcome, jdkIndex, reachability, options.waivers)
+                computePerEntrypointEffects(apiMethods + lifecycleRoots, rtaOutcome, jdkIndex, reachability, options.waivers)
             val escapes =
                 rtaOutcome.escapeFindings
                     .map { finding -> "${finding.type.name}:${finding.caller}" }
@@ -300,6 +301,28 @@ public object LibrarySbobGenerator {
             reflectiveLookupWrappers = emptyList(),
             syntheticGlueClasses = emptySet(),
         )
+    }
+
+    private fun collectLifecycleRoots(
+        universe: ClasspathUniverse,
+        serviceClasses: Set<String>,
+    ): Set<MethodSignature> {
+        val cf = ClassFile.of()
+        val roots = sortedSetOf<MethodSignature>()
+        for (internal in universe.appClassNames.sorted()) {
+            val bytes = universe.findClassBytes(internal) ?: continue
+            val model = cf.parse(bytes)
+            for (method in model.methods()) {
+                val name = method.methodName().stringValue()
+                val desc = method.methodTypeSymbol().descriptorString()
+                if (name == "<clinit>" && desc == "()V") {
+                    roots.add(MethodSignature(internal, name, desc))
+                } else if (internal in serviceClasses && name == "<init>" && desc == "()V") {
+                    roots.add(MethodSignature(internal, name, desc))
+                }
+            }
+        }
+        return roots
     }
 
     private fun computePerEntrypointEffects(
