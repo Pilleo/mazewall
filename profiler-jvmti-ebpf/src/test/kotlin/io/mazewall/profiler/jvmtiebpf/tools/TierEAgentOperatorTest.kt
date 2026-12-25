@@ -5,6 +5,7 @@ import io.mazewall.profiler.api.EbpfLoad
 import io.mazewall.profiler.jvmtiebpf.agent.AgentCollection
 import io.mazewall.profiler.jvmtiebpf.agent.AgentCollector
 import io.mazewall.profiler.jvmtiebpf.agent.AgentEvent
+import io.mazewall.profiler.jvmtiebpf.agent.AgentFrame
 import io.mazewall.profiler.jvmtiebpf.agent.AgentProfiler
 import io.mazewall.profiler.jvmtiebpf.agent.AgentWorkload
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
@@ -198,7 +199,7 @@ private class FakeCollector : AgentCollector {
     ): AgentCollection {
         check(producerClosed)
         events += "finish"
-        return AgentCollection(7, listOf(AgentEvent(1, 9, "Hold", "main")))
+        return AgentCollection(7, listOf(AgentEvent(1, 9, frames = listOf(AgentFrame("Hold", "main")))))
     }
 
     override fun close() {
