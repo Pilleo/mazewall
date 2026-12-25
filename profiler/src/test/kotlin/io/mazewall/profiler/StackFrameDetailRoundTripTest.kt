@@ -47,6 +47,10 @@ class StackFrameDetailRoundTripTest {
         assertFalse(plainJson.contains("\"descriptor\""), plainJson)
         assertFalse(plainJson.contains("\"bci\""), plainJson)
         val plainDecoded = BillOfBehavior.decodeJson(plainJson, requireKnownSyscalls = true)
-        assertNull(plainDecoded.stackProfile.keys.single().stackFrameDetails)
+        assertNull(
+            plainDecoded.stackProfile.keys
+                .single()
+                .stackFrameDetails,
+        )
     }
 }

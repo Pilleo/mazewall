@@ -100,6 +100,12 @@ internal value class MmapFileDescriptor(
     val value: Int,
 )
 
+/** Optional JVM bytecode metadata attached to a captured stack frame. */
+internal data class StackFrameDetail(
+    val descriptor: String? = null,
+    val bci: Long? = null,
+)
+
 /**
  * A semantic, polymorphic representation of a trapped system call.
  *
@@ -114,12 +120,6 @@ internal value class MmapFileDescriptor(
  * No `MemorySegment` references, slices, or views of off-heap memory may escape or be stored within
  * any [TraceEvent] instance.
  */
-/** Optional JVM bytecode metadata attached to a captured stack frame. */
-internal data class StackFrameDetail(
-    val descriptor: String? = null,
-    val bci: Long? = null,
-)
-
 internal sealed class TraceEvent {
     abstract val tid: Tid
     abstract val syscallName: String
@@ -136,6 +136,7 @@ internal sealed class TraceEvent {
     private var connectEvidence: ConnectResolution? = null
     private var execArgvEvidence: ExecArgvResolution? = null
     private var openerExeEvidence: String? = null
+
     @Volatile
     private var stackFrameDetailsStorage: List<StackFrameDetail>? = null
     internal val connectResolution: ConnectResolution get() = connectEvidence ?: legacyConnectResolution(syscallName)
