@@ -16,6 +16,13 @@ public open class PortalCallException(
     cause: Throwable? = null,
     workerCrash: PortalWorkerCrashReport? = null,
 ) : MazewallException(message, cause) {
+    /** Binary- and source-compatible constructor preserving the original 3-argument signature. */
+    public constructor(
+        message: String,
+        evidence: PortalInvocationEvidence,
+        cause: Throwable?,
+    ) : this(message, evidence, cause, workerCrash = null)
+
     @Volatile
     private var attachedCrash: PortalWorkerCrashReport? = workerCrash
 
@@ -35,6 +42,12 @@ public class PortalRemoteCallException(
         formatRemoteMessage(remoteType, remoteMessage, stackSummary),
         PortalInvocationEvidence.COMPLETED,
     ) {
+    /** Binary- and source-compatible constructor preserving the original 2-argument signature. */
+    public constructor(
+        remoteType: String,
+        remoteMessage: String,
+    ) : this(remoteType, remoteMessage, emptyList())
+
     public val stackSummary: List<String> = java.util.List.copyOf(stackSummary)
 }
 

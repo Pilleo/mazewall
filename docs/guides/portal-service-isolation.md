@@ -225,7 +225,7 @@ val runtime = PortalRuntime.open(
 ```
 
 Limited profiles (`memoryMaxBytes`, `cpuLimit`, `maxTasks`, or
-`resources: PortalWorkerResourceLimits(maxOpenFiles, blockIo)` with `blockIo`)
+`resources: PortalWorkerResourceLimits.of(maxOpenFiles, blockIo)` with `blockIo`)
 require a writable delegated cgroup v2 root containing the requested controllers.
 Setting `maxHeapBytes` alone on `PortalWorkerProfile` no longer requires a
 cgroup. Portal attaches the child PID and writes limits before worker readiness,

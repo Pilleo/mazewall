@@ -304,7 +304,7 @@ internal class SlotDestroyer(
         slot.retirementLock.withRetirementDeadlineOrInterrupted(deadline) {
             if (slot.fullyRetired) return@withRetirementDeadlineOrInterrupted true
             // Sample cgroup, exit status, and buffered output strictly before tearing down cgroup or pump.
-            PortalSlotCrashReporter.captureBeforeRetirement(slot, cgroupController, logger, onCrashObserved)
+            PortalSlotCrashReporter.captureBeforeRetirement(slot, cgroupController, logger, deadline, onCrashObserved)
             val cleanup = CleanupCollector()
             slot.retirement.retireChannel(cleanup, "worker RPC channel", sockets, deadline, finalizeAbsent = true)
             slot.retirement.retireServer(cleanup, "worker listener socket", sockets, finalizeAbsent = true)

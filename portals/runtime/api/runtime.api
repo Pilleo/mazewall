@@ -29,6 +29,7 @@ public final class io/mazewall/portal/PortalBlockIoLimit {
 }
 
 public class io/mazewall/portal/PortalCallException : io/mazewall/platform/MazewallException {
+	public fun <init> (Ljava/lang/String;Lio/mazewall/portal/PortalInvocationEvidence;Ljava/lang/Throwable;)V
 	public fun <init> (Ljava/lang/String;Lio/mazewall/portal/PortalInvocationEvidence;Ljava/lang/Throwable;Lio/mazewall/portal/PortalWorkerCrashReport;)V
 	public synthetic fun <init> (Ljava/lang/String;Lio/mazewall/portal/PortalInvocationEvidence;Ljava/lang/Throwable;Lio/mazewall/portal/PortalWorkerCrashReport;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getEvidence ()Lio/mazewall/portal/PortalInvocationEvidence;
@@ -460,6 +461,7 @@ public final class io/mazewall/portal/PortalReadRoot {
 }
 
 public final class io/mazewall/portal/PortalRemoteCallException : io/mazewall/portal/PortalCallException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getRemoteMessage ()Ljava/lang/String;

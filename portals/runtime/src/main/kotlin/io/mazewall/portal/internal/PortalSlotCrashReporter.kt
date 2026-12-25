@@ -1,7 +1,9 @@
 package io.mazewall.portal.internal
 
 import io.mazewall.enforcer.diagnostics.MazewallEvents
+import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.portal.PortalWorkerCrashReport
+import io.mazewall.portal.spi.retirementWaitMillis
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -21,6 +23,8 @@ internal class SlotCrashState {
     @Volatile var retirementReason: SlotRetirementReason = SlotRetirementReason.SHUTDOWN
 
     @Volatile var failureReason: String? = null
+
+    @Volatile var awaitGracefulExit: Boolean = false
 }
 
 internal object PortalSlotCrashReporter {
@@ -32,19 +36,20 @@ internal object PortalSlotCrashReporter {
         slot: WorkerSlot,
         cgroupController: PortalCgroupController,
         logger: Logger,
+        deadline: Deadline? = null,
         onCrashObserved: (PortalWorkerCrashReport) -> Unit,
     ) {
         if (slot.crash.recorded.get()) return
         val failureRetirement = slot.crash.retirementReason == SlotRetirementReason.WORKER_FAILURE
-        if (failureRetirement && slot.process.exitCodeOrNull() == null) {
-            awaitDyingProcess(slot.process)
+        if (failureRetirement && slot.crash.awaitGracefulExit && slot.process.exitCodeOrNull() == null) {
+            awaitDyingProcess(slot.process, deadline)
         }
         val cgroupHandle = slot.retirement.cgroup.liveOrNull
         val cgroupUsage = cgroupHandle?.let(cgroupController::sample)
         val memoryPeakBytes = cgroupHandle?.let(cgroupController::sampleMemoryPeakBytes)
         val exitCode = slot.process.exitCodeOrNull()
         if (failureRetirement && exitCode != null) {
-            awaitPumpDrain(slot.pump.thread)
+            awaitPumpDrain(slot.pump.thread, deadline)
         }
         val output = slot.pump.snapshot()
         val oomKilled = (cgroupUsage?.memoryEvents?.get(OOM_KILL_EVENT) ?: 0L) > 0L
@@ -70,17 +75,27 @@ internal object PortalSlotCrashReporter {
         }
     }
 
-    private fun awaitDyingProcess(process: PortalWorkerLaunchHandle) {
+    private fun awaitDyingProcess(
+        process: PortalWorkerLaunchHandle,
+        deadline: Deadline?,
+    ) {
+        val waitMs = deadline.retirementWaitMillis(CRASH_EXIT_GRACE_MS)
+        if (waitMs <= 0L) return
         try {
-            val _ = process.awaitExit(CRASH_EXIT_GRACE_MS, TimeUnit.MILLISECONDS)
+            val _ = process.awaitExit(waitMs, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
     }
 
-    private fun awaitPumpDrain(pumpThread: Thread) {
+    private fun awaitPumpDrain(
+        pumpThread: Thread,
+        deadline: Deadline?,
+    ) {
+        val waitMs = deadline.retirementWaitMillis(PUMP_DRAIN_GRACE_MS)
+        if (waitMs <= 0L) return
         try {
-            pumpThread.join(PUMP_DRAIN_GRACE_MS)
+            pumpThread.join(waitMs)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }

@@ -10,16 +10,23 @@ import io.mazewall.portal.internal.BrokerRegistries
 import io.mazewall.portal.internal.DirectWorkerResources
 import io.mazewall.portal.internal.PortalCgroupController
 import io.mazewall.portal.internal.PortalCgroupHandle
+import io.mazewall.portal.internal.PortalSlotCrashReporter
 import io.mazewall.portal.internal.PortalWorkerLaunchHandle
 import io.mazewall.portal.internal.PortalWorkerOutput
 import io.mazewall.portal.internal.SlotDestroyer
 import io.mazewall.portal.internal.SlotRetirementReason
 import io.mazewall.portal.internal.WorkerSlot
+import io.mazewall.portal.internal.isPeerDeathTransportFailure
 import io.mazewall.portal.spi.PortalChannel
+import io.mazewall.portal.spi.PortalIncompleteFrameException
+import io.mazewall.portal.spi.PortalPeerClosedException
+import io.mazewall.portal.spi.PortalReadTimeoutException
 import io.mazewall.portal.spi.PortalRemoteFailure
 import io.mazewall.portal.spi.PortalRemoteFailureCodec
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
+import java.io.EOFException
+import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Path
 import java.util.Collections
@@ -30,7 +37,9 @@ import java.util.concurrent.TimeUnit
 import java.util.logging.Logger
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PortalCrashDiagnosticsTest {
@@ -212,5 +221,137 @@ class PortalCrashDiagnosticsTest {
         assertEquals(crash, health.withLifecycleDiagnostics(spawnCount = 4L).lastCrash)
         assertEquals(crash, health.copy(isolationGroup = "grp-2").lastCrash)
         assertTrue(health.toString().contains("crashCount=1"))
+    }
+
+    @Test
+    fun `captureBeforeRetirement skips graceful exit wait for live protocol failures and clamps wait to deadline`() {
+        val observedWaits = mutableListOf<Long>()
+        val noOpCgroups =
+            object : PortalCgroupController {
+                override fun createAndAttach(
+                    root: Path,
+                    pid: Long,
+                    profile: PortalWorkerProfile,
+                ): PortalCgroupHandle? = error("unused")
+
+                override fun createAndAttachOwned(
+                    root: Path,
+                    pid: Long,
+                    profile: PortalWorkerProfile,
+                ): PortalCgroupHandle = error("unused")
+
+                override fun verifyTaskCount(
+                    handle: PortalCgroupHandle,
+                    maxTasks: Int,
+                ) = error("unused")
+
+                override fun sample(handle: PortalCgroupHandle): PortalCgroupUsage = PortalCgroupUsage(handle.directory.toString(), null, emptyMap(), null)
+
+                override fun release(handle: PortalCgroupHandle) = Unit
+            }
+
+        fun newLiveSlot(awaitGracefulExit: Boolean): Pair<WorkerSlot, PrivateUnixEndpoint> {
+            val endpoint = PrivateUnixEndpoint.create(RealProcessLauncher, "mw-deadline-unit-", "portal.sock")
+            val server = RealSocketManager.createUnixServer(endpoint.path)
+            val client = RealSocketManager.connect(endpoint.path)
+            val peer = RealSocketManager.accept(server)
+            RealSocketManager.close(client)
+            val channel = PortalChannel(peer, RealSocketManager)
+            val pump = PortalWorkerOutput(ByteArrayInputStream(byteArrayOf()))
+            val process =
+                object : PortalWorkerLaunchHandle {
+                    private var terminated = false
+                    override val brokerPid: Long = 5151L
+                    override val workerPid: Long = 5151L
+                    override val isolatedIdentity = null
+                    override val isAlive: Boolean get() = !terminated
+                    override val output: InputStream = ByteArrayInputStream(byteArrayOf())
+
+                    override fun exitCodeOrNull(): Int? = null
+
+                    override fun terminate(deadline: Deadline?) {
+                        terminated = true
+                    }
+
+                    override fun awaitExit(
+                        timeout: Long,
+                        unit: TimeUnit,
+                    ): Boolean {
+                        if (!terminated) observedWaits.add(unit.toMillis(timeout))
+                        return terminated
+                    }
+                }
+            val slot = WorkerSlot(process, channel, server, pump, DirectWorkerResources(endpoint, null, null))
+            slot.crash.retirementReason = SlotRetirementReason.WORKER_FAILURE
+            slot.crash.awaitGracefulExit = awaitGracefulExit
+            return slot to endpoint
+        }
+
+        val registries =
+            BrokerRegistries(
+                idle = ArrayBlockingQueue(1),
+                trackedSlots = Collections.newSetFromMap(ConcurrentHashMap()),
+                provisionalSlots = Collections.newSetFromMap(ConcurrentHashMap()),
+                provisionalAttempts = Collections.newSetFromMap(ConcurrentHashMap()),
+                acceptedHandoffs = Collections.newSetFromMap(ConcurrentHashMap()),
+                lifecycleGate = Any(),
+            )
+        val destroyer = SlotDestroyer(RealSocketManager, noOpCgroups, registries, Logger.getLogger("PortalCrashDiagnosticsTest"), onRetiredLifecycle = {})
+
+        val (liveProtocolSlot, _) = newLiveSlot(awaitGracefulExit = false)
+        try {
+            PortalSlotCrashReporter.captureBeforeRetirement(liveProtocolSlot, noOpCgroups, Logger.getLogger("PortalCrashDiagnosticsTest"), deadline = null) {}
+            assertTrue(observedWaits.isEmpty(), "expected no graceful exit wait for live non-transport failure, got $observedWaits")
+        } finally {
+            destroyer.destroySlot(liveProtocolSlot)
+        }
+
+        val (clampedSlot, _) = newLiveSlot(awaitGracefulExit = true)
+        try {
+            PortalSlotCrashReporter.captureBeforeRetirement(
+                clampedSlot,
+                noOpCgroups,
+                Logger.getLogger("PortalCrashDiagnosticsTest"),
+                deadline = Deadline.afterMillis(80L),
+            ) {}
+            assertEquals(1, observedWaits.size)
+            assertTrue(observedWaits.single() in 1L..80L, "expected clamped wait in 1..80ms, got $observedWaits")
+        } finally {
+            destroyer.destroySlot(clampedSlot)
+        }
+
+        observedWaits.clear()
+        val (expiredSlot, _) = newLiveSlot(awaitGracefulExit = true)
+        try {
+            PortalSlotCrashReporter.captureBeforeRetirement(
+                expiredSlot,
+                noOpCgroups,
+                Logger.getLogger("PortalCrashDiagnosticsTest"),
+                deadline = Deadline.afterMillis(0L),
+            ) {}
+            assertTrue(observedWaits.isEmpty(), "expected zero wait when deadline already expired, got $observedWaits")
+        } finally {
+            destroyer.destroySlot(expiredSlot)
+        }
+    }
+
+    @Test
+    fun `peer death classification and legacy exception constructors preserve compatibility`() {
+        assertTrue(isPeerDeathTransportFailure(PortalPeerClosedException()))
+        assertTrue(isPeerDeathTransportFailure(EOFException("eof")))
+        assertTrue(isPeerDeathTransportFailure(IOException("reset")))
+        assertFalse(isPeerDeathTransportFailure(PortalReadTimeoutException()))
+        assertFalse(isPeerDeathTransportFailure(PortalIncompleteFrameException()))
+        assertFalse(isPeerDeathTransportFailure(PortalMalformedPayloadException("bad")))
+
+        val cause = IOException("boom")
+        val callEx = PortalCallException("rpc", PortalInvocationEvidence.UNKNOWN_COMPLETION, cause)
+        assertEquals(cause, callEx.cause)
+        assertNull(callEx.workerCrash)
+
+        val remoteEx = PortalRemoteCallException("java.lang.IllegalArgumentException", "bad")
+        assertEquals("java.lang.IllegalArgumentException", remoteEx.remoteType)
+        assertEquals("bad", remoteEx.remoteMessage)
+        assertTrue(remoteEx.stackSummary.isEmpty())
     }
 }

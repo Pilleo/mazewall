@@ -9,13 +9,17 @@ import io.mazewall.portal.PortalWorkerCrashReport
 import io.mazewall.portal.ProcessBroker
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalGrantTransfer
+import io.mazewall.portal.spi.PortalIncompleteFrameException
 import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalPayload
+import io.mazewall.portal.spi.PortalPeerClosedException
 import io.mazewall.portal.spi.PortalReadTimeoutException
 import io.mazewall.portal.spi.PortalRemoteFailure
 import io.mazewall.portal.spi.PortalRemoteFailureCodec
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
+import java.io.EOFException
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 
 internal sealed interface BrokerCallOutcome<out T> {
@@ -180,6 +184,7 @@ private fun retireUnreturnedSlot(
     val reason = recycleReasonFor(slot.process.isAlive, cause)
     if (reason == RecycleReason.WORKER_FAILURE) {
         slot.crash.retirementReason = SlotRetirementReason.WORKER_FAILURE
+        slot.crash.awaitGracefulExit = isPeerDeathTransportFailure(cause)
         if (slot.crash.failureReason == null) {
             slot.crash.failureReason = (cause.message ?: cause.javaClass.simpleName).take(MAX_CRASH_REASON_CHARS)
         }
@@ -196,6 +201,11 @@ private fun retireUnreturnedSlot(
 }
 
 private const val MAX_CRASH_REASON_CHARS = 512
+
+internal fun isPeerDeathTransportFailure(cause: Throwable): Boolean =
+    cause is PortalPeerClosedException ||
+        cause is EOFException ||
+        (cause is IOException && cause !is PortalReadTimeoutException && cause !is PortalIncompleteFrameException)
 
 internal fun recycleReasonFor(
     processAlive: Boolean,
