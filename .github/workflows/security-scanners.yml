@@ -130,7 +130,7 @@ jobs:
                       -j"$(nproc)"
                   cmake -S profiler-jvmti-ebpf/native -B "$RUNNER_TEMP/codeql-jvmti-ebpf-native-build"
                   cmake --build "$RUNNER_TEMP/codeql-jvmti-ebpf-native-build" \
-                      --target mazewall_tier_e_profiler \
+                      --target mazewall_jvmti_ebpf_profiler \
                       -j"$(nproc)"
             - name: Perform CodeQL Analysis
               if: (matrix.language == 'java-kotlin' && needs.detect-changes.outputs.run_jvm == 'true') || (matrix.language == 'cpp' && needs.detect-changes.outputs.run_cpp == 'true')

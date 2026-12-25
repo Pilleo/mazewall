@@ -1,6 +1,6 @@
 ---
 status: proposal
-owner_packages: ["io.mazewall.enforcer.api.execution", "io.mazewall.profiler.tierE"]
+owner_packages: ["io.mazewall.enforcer.api.execution", "io.mazewall.profiler.jvmtiebpf"]
 last_verified: 2026-12-25
 ---
 
@@ -618,4 +618,4 @@ This checkpoint records the Phase B-2 (B7) end-to-end qualification on `feat/tie
 The single `libmazewall_stack_agent.so` artifact has been split (no wrapper or alias `.so`) into two distinct shared libraries sharing static `mazewall_live_core` (`-fvisibility=hidden -fvisibility-inlines-hidden`) and `enforcer/native/include/open_mode.hpp`:
 
 - **`libmazewall_live_stack.so`** (`enforcer/native/src/live_stack_agent.cpp`): minimal Mode B enforcement TCB accepting only `live-stack=only`, binding only `open0`/`openat0`, containing zero `MZSD`/`MZSE`/USDT/marker code, and exporting only the 6 required dynamic symbols (`Agent_OnLoad`, `Agent_OnUnload`, and the 4 `mazewall_live_*_v1` C ABI functions). This is the sole agent artifact targeted by `MAZEWALL-MANIFEST 2` (`live_manifest_probe_v2_test`).
-- **`libmazewall_tier_e_profiler.so`** (`profiler-jvmti-ebpf/native/src/agent.cpp`): observational JVMTI-eBPF profiler decoupled from `mazewall_live_core`; refuses all `live-stack=` options (`only` and `shared`) and protected startup bindings.
+- **`libmazewall_jvmti_ebpf_profiler.so`** (`profiler-jvmti-ebpf/native/src/agent.cpp`): observational JVMTI-eBPF profiler decoupled from `mazewall_live_core`; refuses all `live-stack=` options (`only` and `shared`) and protected startup bindings.
