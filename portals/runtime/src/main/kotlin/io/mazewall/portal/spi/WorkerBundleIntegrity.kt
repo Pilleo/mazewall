@@ -33,8 +33,14 @@ internal data class VerifiedBundleReceipt(
     val sourceIno: Long,
     val sourceSha256: String,
     val entryDigestsByPath: Map<Path, String>,
-    val entryIdentitiesByPath: Map<Path, FileIdentity> = emptyMap(),
-)
+    val entryIdentitiesByPath: Map<Path, FileIdentity>,
+) {
+    init {
+        require(entryIdentitiesByPath.keys == entryDigestsByPath.keys) {
+            "verified bundle entry identities must match entry digests"
+        }
+    }
+}
 
 /** Associates the complete stable cache file set/content with entries of the verified ZIP. */
 internal object WorkerBundleIntegrity {
@@ -48,10 +54,16 @@ internal object WorkerBundleIntegrity {
         directory: Path,
         classpath: List<Path>,
         budget: PortalMeasurementBudget,
+        expectedSourceIdentity: FileIdentity? = null,
     ): VerifiedEntries {
         val expected = linkedMapOf<Path, String>()
         var expanded = 0L
         budget.check()
+        if (expectedSourceIdentity != null) {
+            require(FileIdentity.read(source) == expectedSourceIdentity) {
+                "worker bundle source identity changed before verification: $source"
+            }
+        }
         ZipFile(source.toFile()).use { zip ->
             val entries = zip.entries()
             while (entries.hasMoreElements()) {
@@ -68,6 +80,11 @@ internal object WorkerBundleIntegrity {
                 require(expected.put(relative, digest) == null) { "duplicate worker archive entry" }
             }
         }
+        if (expectedSourceIdentity != null) {
+            require(FileIdentity.read(source) == expectedSourceIdentity) {
+                "worker bundle source identity changed during verification: $source"
+            }
+        }
         val actual = linkedSetOf<Path>()
         val digestsByPath = linkedMapOf<Path, String>()
         val identitiesByPath = linkedMapOf<Path, FileIdentity>()
@@ -77,13 +94,13 @@ internal object WorkerBundleIntegrity {
                 budget.entry()
                 val path = iterator.next()
                 require(!Files.isSymbolicLink(path)) { "symbolic link in worker cache" }
-                if (Files.isDirectory(path)) {
+                if (Files.isDirectory(path, NOFOLLOW_LINKS)) {
                     require(directory.relativize(path).nameCount < PortalMeasurementBudget.MAX_DEPTH) { "worker cache exceeds depth bound" }
                     continue
                 }
                 val relative = directory.relativize(path)
                 if (relative.toString() == ".mazewall-worker-bundle") continue
-                require(Files.isRegularFile(path)) { "nonregular worker cache entry" }
+                require(Files.isRegularFile(path, NOFOLLOW_LINKS)) { "nonregular worker cache entry" }
                 val expectedDigest = requireNotNull(expected[relative]) { "unexpected worker cache entry: $relative" }
                 val identityBefore = requireNotNull(FileIdentity.read(path)) { "worker cache entry disappeared: $relative" }
                 val actualDigest = budget.file(path) { hash(it, budget) }

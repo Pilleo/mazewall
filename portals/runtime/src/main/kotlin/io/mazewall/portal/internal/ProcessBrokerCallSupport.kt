@@ -56,20 +56,7 @@ internal data class BrokerCallContext(
     val multiplexedPool: MultiplexedPool? = null,
     val releaseAfterCall: (WorkerSlot) -> Unit = returnToPoolOrDestroy,
 ) {
-    fun withReleaseAfterCall(release: (WorkerSlot) -> Unit): BrokerCallContext =
-        BrokerCallContext(
-            broker = broker,
-            policy = policy,
-            nextId = nextId,
-            checkoutWorker = checkoutWorker,
-            returnToPoolOrDestroy = returnToPoolOrDestroy,
-            scheduleRecycle = scheduleRecycle,
-            destroySlotNow = destroySlotNow,
-            captureCrashReportNow = captureCrashReportNow,
-            recordTiming = recordTiming,
-            multiplexedPool = multiplexedPool,
-            releaseAfterCall = release,
-        )
+    fun withReleaseAfterCall(release: (WorkerSlot) -> Unit): BrokerCallContext = copy(releaseAfterCall = release)
 }
 
 @OptIn(MazewallExperimental::class)

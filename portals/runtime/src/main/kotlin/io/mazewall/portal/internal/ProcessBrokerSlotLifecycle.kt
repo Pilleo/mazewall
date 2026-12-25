@@ -299,6 +299,12 @@ internal class SlotDestroyer(
     private val onRetiredLifecycle: (PortalWorkerLifecycle) -> Unit,
     private val onCrashObserved: (PortalWorkerCrashReport) -> Unit = {},
 ) {
+    @Volatile private var onSlotRetired: ((WorkerSlot) -> Unit)? = null
+
+    fun attachOnSlotRetired(callback: (WorkerSlot) -> Unit) {
+        onSlotRetired = callback
+    }
+
     fun captureCrashReport(
         slot: WorkerSlot,
         deadline: Deadline? = null,
@@ -374,6 +380,7 @@ internal class SlotDestroyer(
             registries.retiringSlots.remove(slot)
             registries.provisionalSlots.remove(slot)
         }
+        onSlotRetired?.invoke(slot)
         val retirementFailure = slot.retirementFailure
         if (retirementFailure == null) slot.retired.complete(Unit) else slot.retired.completeExceptionally(retirementFailure)
     }
@@ -413,6 +420,7 @@ internal class WorkerOwnership(
 
     fun attachRecycleCoordinator(coordinator: PortalRecycleCoordinator) {
         recycleCoordinator = coordinator
+        destroyer.attachOnSlotRetired(coordinator::onSlotRetired)
     }
 
     fun notifyWorkerStarted(lifecycle: PortalWorkerLifecycle) = onStartedLifecycle(lifecycle)
@@ -512,24 +520,10 @@ internal class WorkerOwnership(
     @Suppress("TooGenericExceptionCaught")
     private fun spawnReplacement(reason: RecycleReason) {
         try {
-            if (getLifecycle() != ProcessBrokerLifecycle.Running) return
-            when (val gate = consumeReplacementAttempt(reason)) {
-                ReplacementGateResult.Proceed -> Unit
-                is ReplacementGateResult.Cooldown -> {
-                    enterCooldown(gate.untilNanos, gate.delayNanos)
-                    return
-                }
-                ReplacementGateResult.Stop -> return
-            }
-            val fresh = spawnWorkerFn()
+            if (!shouldAttemptReplacement(reason)) return
             val coordinator = recycleCoordinator
-            if (reason == RecycleReason.DETERMINISTIC_RECYCLE && coordinator != null) {
-                if (coordinator.placeReplacement(fresh)) notifyWorkerStarted(fresh.startedLifecycle)
-                coordinator.refillStandby()
-            } else {
-                synchronized(registries.lifecycleGate) { if (getLifecycle() == ProcessBrokerLifecycle.Running) publishSlot(fresh) }
-            }
-            // On rejection the provisional owner stays registered for close to retire.
+            val fresh = spawnWorkerFn()
+            publishReplacement(fresh, reason, coordinator)
         } catch (refused: ContainmentChildLaunch.Refused) {
             stopAdmissionAfterWorkerLoss(requireNotNull(refused.message))
             logger.log(Level.WARNING, "failed to replenish portal worker", refused)
@@ -541,6 +535,42 @@ internal class WorkerOwnership(
                     registries.provisionalSlots.isEmpty()
             }
             if (depleted) handleDepletedReplenishmentFailure(failure)
+        }
+    }
+
+    private fun shouldAttemptReplacement(reason: RecycleReason): Boolean {
+        if (getLifecycle() != ProcessBrokerLifecycle.Running) return false
+        val proceed =
+            when (val gate = consumeReplacementAttempt(reason)) {
+                ReplacementGateResult.Proceed -> true
+                is ReplacementGateResult.Cooldown -> {
+                    enterCooldown(gate.untilNanos, gate.delayNanos)
+                    false
+                }
+                ReplacementGateResult.Stop -> false
+            }
+        if (!proceed) return false
+        val coordinator = recycleCoordinator
+        return reason != RecycleReason.DETERMINISTIC_RECYCLE || coordinator == null || coordinator.needsReplacement()
+    }
+
+    private fun publishReplacement(
+        fresh: AcquiredWorker,
+        reason: RecycleReason,
+        coordinator: PortalRecycleCoordinator?,
+    ) {
+        if (reason == RecycleReason.DETERMINISTIC_RECYCLE && coordinator != null) {
+            if (coordinator.placeReplacement(fresh)) {
+                notifyWorkerStarted(fresh.startedLifecycle)
+            } else {
+                val _ = destroyer.destroySlot(fresh.slot)
+            }
+            coordinator.refillStandby()
+        } else {
+            // On rejection the provisional owner stays registered for close to retire.
+            synchronized(registries.lifecycleGate) {
+                if (getLifecycle() == ProcessBrokerLifecycle.Running) publishSlot(fresh)
+            }
         }
     }
 

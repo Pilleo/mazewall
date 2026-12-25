@@ -147,6 +147,7 @@ public data class PortalWorkerGeneration(
             if (verifiedReceipt != null) {
                 val normalized = bundle.toAbsolutePath().normalize()
                 if (normalized == verifiedReceipt.sourcePath.toAbsolutePath().normalize()) {
+                    budget.check()
                     val currentIdentity = FileIdentity.read(normalized)
                     require(
                         currentIdentity != null &&
@@ -170,12 +171,14 @@ public data class PortalWorkerGeneration(
                 val normalized = path.toAbsolutePath().normalize()
                 val cachedDigest = verifiedReceipt.entryDigestsByPath[normalized]
                 if (cachedDigest != null) {
-                    val expectedIdentity = verifiedReceipt.entryIdentitiesByPath[normalized]
-                    if (expectedIdentity != null) {
-                        val currentIdentity = FileIdentity.read(normalized)
-                        require(currentIdentity == expectedIdentity) {
-                            "worker classpath entry identity changed after verified materialization: $normalized"
+                    val expectedIdentity =
+                        requireNotNull(verifiedReceipt.entryIdentitiesByPath[normalized]) {
+                            "verified bundle receipt missing identity for classpath entry: $normalized"
                         }
+                    budget.check()
+                    val currentIdentity = FileIdentity.read(normalized)
+                    require(currentIdentity == expectedIdentity) {
+                        "worker classpath entry identity changed after verified materialization: $normalized"
                     }
                     return cachedDigest
                 }

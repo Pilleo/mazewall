@@ -5,7 +5,11 @@ import io.mazewall.portal.internal.PortalAotCacheAttestation
 import io.mazewall.portal.internal.PortalPreExecLauncher
 import io.mazewall.portal.spi.FileIdentity
 import io.mazewall.portal.spi.PortalMeasurementBudget
+import io.mazewall.portal.spi.PortalStartupDescriptors
 import io.mazewall.portal.spi.PortalWorkerGeneration
+import io.mazewall.portal.spi.PortalWorkerLaunchSecurity
+import io.mazewall.portal.spi.VerifiedBundleReceipt
+import io.mazewall.portal.spi.WorkerBundleIntegrity
 import io.mazewall.portal.spi.WorkerBundleMaterializer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -221,6 +225,165 @@ class PortalLeydenAotCacheIntegrationTest {
     fun `user-supplied AOTCache flag in extraJvmArgs is still rejected`() {
         assertThrows(IllegalArgumentException::class.java) {
             PortalPreExecLauncher.buildPreExecJvmArgs(listOf("-XX:AOTCache=/tmp/evil.aot"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalWorkerLaunchSecurity.validateWorkerJvmArgs(listOf("-XX:SharedArchiveConfigFile=/tmp/evil.cfg"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalWorkerLaunchSecurity.validateWorkerJvmArgs(listOf("-XX:AOTCache=/tmp/evil.aot"))
+        }
+    }
+
+    @Test
+    fun `aot attestation rejects foreign uid special mode bits hardlinks directories and bad sidecars`() {
+        val bundleSha = "d".repeat(64)
+        val vmVersion = System.getProperty("java.vm.version")
+        val aotFile = tempDir.resolve("worker-strict.aot")
+        val payload = "strict-aot-bytes".toByteArray(Charsets.UTF_8)
+        Files.write(aotFile, payload)
+        Files.setPosixFilePermissions(aotFile, PosixFilePermissions.fromString("r--------"))
+        val identity = requireNotNull(FileIdentity.read(aotFile))
+        val aotDigest = sha256(payload)
+        val attestFile = PortalAotCacheAttestation.attestationPathFor(aotFile)
+
+        fun writeRawAttest(
+            content: String,
+            perms: String = "r--------",
+        ) {
+            if (Files.exists(attestFile)) {
+                Files.setPosixFilePermissions(attestFile, PosixFilePermissions.fromString("rw-------"))
+            }
+            Files.writeString(attestFile, content)
+            Files.setPosixFilePermissions(attestFile, PosixFilePermissions.fromString(perms))
+        }
+
+        val validContent =
+            PortalAotCacheAttestation.formatAttestation(
+                AotCacheAttestationRecord(bundleSha, vmVersion, identity.dev, identity.ino, aotDigest),
+            )
+        writeRawAttest(validContent)
+
+        // Foreign owner UID
+        val foreignUid = PortalAotCacheAttestation.currentEffectiveUid() + 1L
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalAotCacheAttestation.verifyAndPin(aotFile, bundleSha, vmVersion, expectedUid = foreignUid)
+        }
+
+        // Special mode bits (sticky 01400, setuid 04400)
+        for (octal in listOf("1400", "4400")) {
+            val chmod = ProcessBuilder("chmod", octal, aotFile.toString()).start()
+            assertEquals(0, chmod.waitFor())
+            assertThrows(IllegalArgumentException::class.java) {
+                PortalAotCacheAttestation.verifyAndPin(aotFile, bundleSha, vmVersion)
+            }
+        }
+        val restore = ProcessBuilder("chmod", "0400", aotFile.toString()).start()
+        assertEquals(0, restore.waitFor())
+
+        // Sidecar wrong mode
+        writeRawAttest(validContent, perms = "rw-r--r--")
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalAotCacheAttestation.verifyAndPin(aotFile, bundleSha, vmVersion)
+        }
+
+        // Sidecar symlink
+        val sidecarLink = tempDir.resolve("sidecar-link.attest")
+        Files.createSymbolicLink(sidecarLink, attestFile)
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalAotCacheAttestation.verifyAndPin(aotFile, bundleSha, vmVersion, attestationPath = sidecarLink)
+        }
+
+        // Sidecar oversized (> 4096 bytes)
+        writeRawAttest(validContent + "x".repeat(PortalAotCacheAttestation.MAX_ATTESTATION_BYTES))
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalAotCacheAttestation.verifyAndPin(aotFile, bundleSha, vmVersion)
+        }
+
+        // Malformed, unknown, duplicate, missing keys, non-canonical stDev/stIno
+        val badSidecars =
+            listOf(
+                "not-a-key-value-line\n",
+                validContent + "extraKey=value\n",
+                validContent + "bundleSha256=$bundleSha\n",
+                "bundleSha256=$bundleSha\njavaVmVersion=$vmVersion\n",
+                PortalAotCacheAttestation.formatAttestation(
+                    AotCacheAttestationRecord(bundleSha, vmVersion, identity.dev + 1L, identity.ino, aotDigest),
+                ),
+                PortalAotCacheAttestation.formatAttestation(
+                    AotCacheAttestationRecord(bundleSha, vmVersion, identity.dev, identity.ino + 1L, aotDigest),
+                ),
+                validContent.replace("stDev=${identity.dev}", "stDev=+${identity.dev}"),
+                validContent.replace("stIno=${identity.ino}", "stIno=-${identity.ino}"),
+            )
+        for (bad in badSidecars) {
+            writeRawAttest(bad)
+            assertThrows(IllegalArgumentException::class.java) {
+                PortalAotCacheAttestation.verifyAndPin(aotFile, bundleSha, vmVersion)
+            }
+        }
+
+        // Hardlink (nlink > 1)
+        writeRawAttest(validContent)
+        val hardlink = tempDir.resolve("worker-strict-hardlink.aot")
+        Files.createLink(hardlink, aotFile)
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalAotCacheAttestation.verifyAndPin(aotFile, bundleSha, vmVersion)
+        }
+        Files.delete(hardlink)
+
+        // Non-regular file (directory)
+        val dirAot = tempDir.resolve("worker-dir.aot")
+        Files.createDirectory(dirAot)
+        Files.setPosixFilePermissions(dirAot, PosixFilePermissions.fromString("r--------"))
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalAotCacheAttestation.verifyAndPin(dirAot, bundleSha, vmVersion, attestationPath = attestFile)
+        }
+    }
+
+    @Test
+    fun `startup descriptors pins verified aot cache identity directly`() {
+        val pinned = PortalDescriptorIdentity(device = 42L, inode = 9001L)
+        val bootstrap = PortalStartupDescriptors.bootstrapFiles(classpathString = "", workerBundle = null, aotIdentity = pinned)
+        assertTrue(pinned in bootstrap)
+    }
+
+    @Test
+    fun `verified bundle receipt rejects missing entry identities and source identity mismatch`() {
+        val bundle = tempDir.resolve("receipt-check.zip")
+        ZipOutputStream(Files.newOutputStream(bundle)).use { zip ->
+            zip.putNextEntry(ZipEntry("lib/worker.jar"))
+            zip.write("jar".toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }
+        val digest = sha256(Files.readAllBytes(bundle))
+        val artifact = PortalWorkerArtifact(bundle, digest)
+        val cacheDir = tempDir.resolve("receipt-cache")
+        val materialized = WorkerBundleMaterializer.materialize(artifact, cacheDir)
+        val jarPath = materialized.classpath
+            .single()
+            .toAbsolutePath()
+            .normalize()
+        val id = requireNotNull(FileIdentity.read(bundle))
+
+        assertThrows(IllegalArgumentException::class.java) {
+            VerifiedBundleReceipt(
+                sourcePath = bundle,
+                sourceDev = id.dev,
+                sourceIno = id.ino,
+                sourceSha256 = digest,
+                entryDigestsByPath = mapOf(jarPath to "0".repeat(64)),
+                entryIdentitiesByPath = emptyMap(),
+            )
+        }
+
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkerBundleIntegrity.verify(
+                source = bundle,
+                directory = materialized.directory,
+                classpath = materialized.classpath,
+                budget = PortalMeasurementBudget(),
+                expectedSourceIdentity = FileIdentity(dev = id.dev, ino = id.ino + 1L),
+            )
         }
     }
 

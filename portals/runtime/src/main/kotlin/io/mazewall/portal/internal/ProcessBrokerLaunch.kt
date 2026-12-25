@@ -17,6 +17,7 @@ import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.SocketManager
+import io.mazewall.portal.PortalDescriptorIdentity
 import io.mazewall.portal.PortalLaunchProfile
 import io.mazewall.portal.PortalRuntimeLimits
 import io.mazewall.portal.PortalScratchPolicy
@@ -38,6 +39,7 @@ import io.mazewall.portal.spi.PortalStartupDescriptors
 import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.spi.PortalWorkerGeneration
 import io.mazewall.portal.spi.PortalWorkerLaunch
+import io.mazewall.portal.spi.PortalWorkerLaunchSecurity
 import io.mazewall.portal.spi.PortalWorkerReady
 import io.mazewall.portal.spi.RawPortalLaunchSpec
 import io.mazewall.portal.spi.RuntimePortalLaunchSpec
@@ -320,7 +322,7 @@ internal data class PreExecLaunchMetadata(
     val policyBaseline: String,
     val resolvedClasspath: String,
     val workerBundle: Path?,
-    val aotCache: Path? = null,
+    val aotCache: VerifiedAotCache? = null,
 )
 
 internal data class AuditRegistration(
@@ -557,7 +559,15 @@ internal class WorkerLaunchPreparer(
         DirectPortalWorkerLaunch(
             ContainmentChildLaunch.startUnfiltered("Portal worker") {
                 PortalMeasurementBudget(deadline, active).check()
-                JvmChildProcess.start(launcher, spec, preparation = launchProfile.preparation ?: JvmLaunchPreparation {})
+                PortalWorkerLaunchSecurity.validateWorkerJvmArgs(launchProfile.jvmArgs, "legacy launch policy")
+                val delegate = launchProfile.preparation
+                val sanitizedPreparation =
+                    JvmLaunchPreparation { builder ->
+                        delegate?.prepare(builder)
+                        val env = builder.environment()
+                        PortalWorkerLaunchSecurity.ENV_JVM_INJECTION_VARS.forEach(env::remove)
+                    }
+                JvmChildProcess.start(launcher, spec, preparation = sanitizedPreparation)
             },
         )
 
@@ -573,6 +583,9 @@ internal class WorkerLaunchPreparer(
         verifiedAotCache: VerifiedAotCache? = null,
     ): Pair<PortalWorkerLaunchHandle, PreExecLaunchMetadata> {
         val workerBundle = workerLaunch?.artifact?.path
+        val resolvedAotCache =
+            verifiedAotCache
+                ?: workerLaunch?.let { PortalAotCacheAttestation.resolveForBundle(it.artifact.path, it.artifact.sha256, guestClasspath) }
         var launchResult: PreExecLandlockLaunchResult? = null
         val launchedProcess =
             ContainmentChildLaunch.startUnfiltered("Portal worker") {
@@ -585,7 +598,7 @@ internal class WorkerLaunchPreparer(
                         logNewExec = hasAudit,
                         extraReadOnlyPaths = guestClasspath + rawLaunch?.handlerClasspath.orEmpty(),
                         scratchDir = scratchDir,
-                        verifiedAotCache = verifiedAotCache,
+                        verifiedAotCache = resolvedAotCache,
                     ).also { launchResult = it }
                     .process
             }
@@ -596,7 +609,7 @@ internal class WorkerLaunchPreparer(
                 policyBaseline = PortalWorkerReady.preExecBaselineForAbi(resolvedLaunch.landlockAbi, allowScratchFsWrites = scratchDir != null),
                 resolvedClasspath = moduleSplit.modulePath.joinToString(File.pathSeparator) { it.toString() },
                 workerBundle = workerBundle,
-                aotCache = verifiedAotCache?.path,
+                aotCache = resolvedAotCache,
             )
         return DirectPortalWorkerLaunch(launchedProcess) to metadata
     }
@@ -672,7 +685,7 @@ internal class StartupHandshake(
                     process.brokerPid,
                     preExec.resolvedClasspath,
                     preExec.workerBundle,
-                    preExec.aotCache,
+                    preExec.aotCache?.let { PortalDescriptorIdentity(it.dev, it.ino) },
                 )
             }
             return PortalParentResources.measureBrokerPreExec(

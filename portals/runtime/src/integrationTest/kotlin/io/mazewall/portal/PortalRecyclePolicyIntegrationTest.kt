@@ -8,6 +8,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PortalRecyclePolicyIntegrationTest {
@@ -27,7 +28,11 @@ class PortalRecyclePolicyIntegrationTest {
             runtime.warmUp(listOf(fixture.manifest.serviceId))
             val pids = (1..5).map { idx -> parsePid(service.call("oneshot-$idx")) }
             assertEquals(5, pids.toSet().size, "expected 5 distinct worker PIDs under OneShot, got $pids")
-            assertEquals(PortalServiceHealthState.AVAILABLE, runtime.health().single().state)
+            val health = runtime.health().single()
+            assertEquals(PortalServiceHealthState.AVAILABLE, health.state)
+            assertEquals(0L, health.crashCount)
+            assertNull(health.lastCrash)
+            assertTrue(health.workerPids.size <= 3, "expected at most 1 active + 2 standby workers, got ${health.workerPids}")
         }
     }
 

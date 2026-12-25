@@ -46,10 +46,7 @@ internal object PortalPreExecLauncher {
             paths.add(workerBundle.toRealPath())
         }
         if (verifiedAotCache != null) {
-            require(!Files.isSymbolicLink(verifiedAotCache.path) && Files.isRegularFile(verifiedAotCache.path, LinkOption.NOFOLLOW_LINKS)) {
-                "verified AOT cache must be an existing non-symlink regular file: ${verifiedAotCache.path}"
-            }
-            paths.add(verifiedAotCache.path.toRealPath(LinkOption.NOFOLLOW_LINKS))
+            paths.add(PortalAotCacheAttestation.verifyPinned(verifiedAotCache))
         }
         for (extra in extraReadOnlyPaths) {
             if (Files.exists(extra)) {

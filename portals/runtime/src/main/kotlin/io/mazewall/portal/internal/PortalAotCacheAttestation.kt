@@ -2,7 +2,13 @@
 
 package io.mazewall.portal.internal
 
-import io.mazewall.portal.spi.PosixPathTrust
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.socket.StrictUtf8
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
+import io.mazewall.portal.spi.RawPortalClasspathValidation
+import java.io.File
+import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -36,7 +42,9 @@ internal data class AotCacheAttestationRecord(
  */
 internal object PortalAotCacheAttestation {
     const val STRICT_READ_ONLY_MODE: Int = 0b100_000_000 // 0400
+    const val FULL_MODE_MASK: Int = 0xFFF
     const val MAX_ATTESTATION_BYTES: Int = 4_096
+    const val MAX_AOT_CACHE_BYTES: Long = 512L * 1024L * 1024L
     private const val OCTAL_RADIX = 8
     private const val MODE_OCTAL_WIDTH = 4
 
@@ -56,8 +64,18 @@ internal object PortalAotCacheAttestation {
         )
 
     private val SHA256_HEX = Regex("^[0-9a-fA-F]{64}$")
+    private val CANONICAL_UNSIGNED_LONG = Regex("^(0|[1-9][0-9]*)$")
 
-    fun attestationPathFor(aotPath: Path): Path = aotPath.resolveSibling("${aotPath.fileName}.attest")
+    fun currentEffectiveUid(): Long {
+        val engine = LinuxNative.snapshot()
+        val arch = Arch.current()
+        return engine.raw.syscall(arch[Syscall.GETEUID].toLong()).getOrThrow("geteuid")
+    }
+
+    fun attestationPathFor(aotPath: Path): Path {
+        val fileName = requireNotNull(aotPath.fileName) { "AOT cache path must have a file name: $aotPath" }
+        return aotPath.resolveSibling("$fileName.attest")
+    }
 
     fun formatAttestation(record: AotCacheAttestationRecord): String =
         buildString {
@@ -72,7 +90,7 @@ internal object PortalAotCacheAttestation {
         aotPath: Path,
         expectedBundleSha256: String,
         expectedJavaVmVersion: String = System.getProperty("java.vm.version").orEmpty(),
-        expectedUid: Long = PosixPathTrust.currentUid(),
+        expectedUid: Long = currentEffectiveUid(),
         attestationPath: Path = attestationPathFor(aotPath),
     ): VerifiedAotCache {
         require(expectedBundleSha256.matches(SHA256_HEX)) {
@@ -81,15 +99,26 @@ internal object PortalAotCacheAttestation {
         require(expectedJavaVmVersion.isNotBlank() && '\n' !in expectedJavaVmVersion && '\r' !in expectedJavaVmVersion) {
             "expected java.vm.version must be a non-blank single line"
         }
-        val aotSnapshot = requireStrictOwnedRegularFile(aotPath, expectedUid, "AOT cache")
-        val sidecarSnapshot = requireStrictOwnedRegularFile(attestationPath, expectedUid, "AOT attestation sidecar")
-        val sidecarBytes = readBoundedBytes(attestationPath, MAX_ATTESTATION_BYTES, "AOT attestation sidecar")
-        val sidecarAfter = requireStrictOwnedRegularFile(attestationPath, expectedUid, "AOT attestation sidecar")
+        val normalizedAot = aotPath.toAbsolutePath().normalize()
+        val normalizedAttest = attestationPath.toAbsolutePath().normalize()
+        requireNoSymlinkChain(normalizedAot, "AOT cache")
+        requireNoSymlinkChain(normalizedAttest, "AOT attestation sidecar")
+
+        val aotSnapshot = requireStrictOwnedRegularFile(normalizedAot, expectedUid, "AOT cache")
+        val sidecarSnapshot = requireStrictOwnedRegularFile(normalizedAttest, expectedUid, "AOT attestation sidecar")
+        val sidecarBytes = readBoundedBytes(normalizedAttest, MAX_ATTESTATION_BYTES, "AOT attestation sidecar")
+        val sidecarAfter = requireStrictOwnedRegularFile(normalizedAttest, expectedUid, "AOT attestation sidecar")
         require(sidecarAfter.dev == sidecarSnapshot.dev && sidecarAfter.ino == sidecarSnapshot.ino) {
             "AOT attestation sidecar replaced during verification: $attestationPath"
         }
 
-        val record = parseAttestation(sidecarBytes.toString(Charsets.UTF_8))
+        val sidecarText =
+            try {
+                StrictUtf8.decode(sidecarBytes)
+            } catch (e: CharacterCodingException) {
+                throw IllegalArgumentException("invalid UTF-8 in AOT attestation sidecar", e)
+            }
+        val record = parseAttestation(sidecarText)
         require(record.bundleSha256.equals(expectedBundleSha256, ignoreCase = true)) {
             "AOT cache bundleSha256 mismatch"
         }
@@ -100,8 +129,8 @@ internal object PortalAotCacheAttestation {
             "AOT cache (dev, ino) mismatch against attestation sidecar"
         }
 
-        val actualSha256 = sha256File(aotPath)
-        val aotAfter = requireStrictOwnedRegularFile(aotPath, expectedUid, "AOT cache")
+        val actualSha256 = sha256File(normalizedAot)
+        val aotAfter = requireStrictOwnedRegularFile(normalizedAot, expectedUid, "AOT cache")
         require(aotAfter.dev == aotSnapshot.dev && aotAfter.ino == aotSnapshot.ino) {
             "AOT cache file replaced during verification: $aotPath"
         }
@@ -109,7 +138,12 @@ internal object PortalAotCacheAttestation {
             "AOT cache SHA-256 mismatch against attestation sidecar"
         }
 
-        val realPath = aotPath.toRealPath(NOFOLLOW_LINKS)
+        val realPath = normalizedAot.toRealPath(NOFOLLOW_LINKS)
+        requireSafeRealPath(realPath)
+        val realSnapshot = requireStrictOwnedRegularFile(realPath, expectedUid, "AOT cache")
+        require(realSnapshot.dev == aotSnapshot.dev && realSnapshot.ino == aotSnapshot.ino) {
+            "AOT cache realPath (dev, ino) mismatch: $realPath"
+        }
         return VerifiedAotCache(
             path = realPath,
             dev = aotSnapshot.dev,
@@ -118,11 +152,70 @@ internal object PortalAotCacheAttestation {
         )
     }
 
+    fun verifyPinned(
+        verified: VerifiedAotCache,
+        expectedUid: Long = currentEffectiveUid(),
+    ): Path {
+        val normalized = verified.path.toAbsolutePath().normalize()
+        requireNoSymlinkChain(normalized, "verified AOT cache")
+        requireSafeRealPath(normalized)
+        val snapshot = requireStrictOwnedRegularFile(normalized, expectedUid, "verified AOT cache")
+        require(snapshot.dev == verified.dev && snapshot.ino == verified.ino) {
+            "verified AOT cache (dev, ino) changed after attestation: ${verified.path}"
+        }
+        return normalized
+    }
+
+    fun resolveForBundle(
+        artifactPath: Path,
+        artifactSha256: String,
+        guestClasspath: List<Path>,
+    ): VerifiedAotCache? {
+        val candidateDirs = LinkedHashSet<Path>()
+        artifactPath.parent?.let(candidateDirs::add)
+        for (jar in guestClasspath) {
+            val libDir = jar.parent ?: continue
+            if (libDir.fileName?.toString() == "lib") {
+                libDir.parent?.let(candidateDirs::add)
+            }
+        }
+        for (dir in candidateDirs) {
+            val candidate = dir.resolve("worker.aot")
+            if (Files.exists(candidate, NOFOLLOW_LINKS)) {
+                return verifyAndPin(candidate, artifactSha256)
+            }
+        }
+        return null
+    }
+
+    private fun requireNoSymlinkChain(
+        path: Path,
+        label: String,
+    ) {
+        try {
+            RawPortalClasspathValidation.requireNoSymlinkChain(path)
+        } catch (e: IllegalArgumentException) {
+            throw IllegalArgumentException("$label must not traverse symbolic links: $path", e)
+        }
+    }
+
+    private fun requireSafeRealPath(path: Path) {
+        val text = path.toString()
+        require(
+            text.isNotEmpty() &&
+                File.pathSeparatorChar !in text &&
+                text.none { it == '\u0000' || it == '\r' || it == '\n' || it.isISOControl() },
+        ) {
+            "AOT cache resolved path contains forbidden characters: $path"
+        }
+    }
+
     private data class StrictFileSnapshot(
         val dev: Long,
         val ino: Long,
         val uid: Long,
         val mode: Int,
+        val nlink: Int,
         val isRegularFile: Boolean,
         val isSymbolicLink: Boolean,
     )
@@ -135,7 +228,7 @@ internal object PortalAotCacheAttestation {
         val attrs =
             Files.readAttributes(
                 path,
-                "unix:dev,ino,uid,mode,isRegularFile,isSymbolicLink",
+                "unix:dev,ino,uid,mode,nlink,isRegularFile,isSymbolicLink",
                 NOFOLLOW_LINKS,
             )
         val snapshot =
@@ -144,12 +237,16 @@ internal object PortalAotCacheAttestation {
                 ino = (attrs.getValue("ino") as Number).toLong(),
                 uid = (attrs.getValue("uid") as Number).toLong(),
                 mode = (attrs.getValue("mode") as Number).toInt(),
+                nlink = (attrs.getValue("nlink") as Number).toInt(),
                 isRegularFile = attrs.getValue("isRegularFile") as Boolean,
                 isSymbolicLink = attrs.getValue("isSymbolicLink") as Boolean,
             )
         require(!snapshot.isSymbolicLink) { "$label must not be a symbolic link: $path" }
         require(snapshot.isRegularFile) { "$label must be a regular file: $path" }
-        val permissions = snapshot.mode and PosixPathTrust.PERMISSION_MASK
+        require(snapshot.nlink == 1) {
+            "$label must not have multiple hardlinks (nlink=${snapshot.nlink}): $path"
+        }
+        val permissions = snapshot.mode and FULL_MODE_MASK
         require(permissions == STRICT_READ_ONLY_MODE) {
             "$label must have mode 0400 (got ${permissions.toString(OCTAL_RADIX).padStart(MODE_OCTAL_WIDTH, '0')}): $path"
         }
@@ -174,8 +271,10 @@ internal object PortalAotCacheAttestation {
         require(entries.keys == REQUIRED_KEYS) { "AOT attestation missing required keys" }
         val bundleSha = entries.getValue(KEY_BUNDLE_SHA256)
         val javaVmVersion = entries.getValue(KEY_JAVA_VM_VERSION)
-        val stDev = entries.getValue(KEY_ST_DEV).toLongOrNull()
-        val stIno = entries.getValue(KEY_ST_INO).toLongOrNull()
+        val stDevRaw = entries.getValue(KEY_ST_DEV)
+        val stInoRaw = entries.getValue(KEY_ST_INO)
+        val stDev = stDevRaw.takeIf(CANONICAL_UNSIGNED_LONG::matches)?.toLongOrNull()
+        val stIno = stInoRaw.takeIf(CANONICAL_UNSIGNED_LONG::matches)?.toLongOrNull()
         val aotSha = entries.getValue(KEY_AOT_SHA256)
         require(bundleSha.matches(SHA256_HEX)) { "invalid bundleSha256 in AOT attestation" }
         require(javaVmVersion.isNotBlank()) { "blank javaVmVersion in AOT attestation" }
@@ -203,12 +302,19 @@ internal object PortalAotCacheAttestation {
 
     private fun sha256File(path: Path): String {
         val digest = MessageDigest.getInstance("SHA-256")
+        var totalBytes = 0L
         Files.newInputStream(path, NOFOLLOW_LINKS).use { input ->
             val buffer = ByteArray(8_192)
             while (true) {
                 val read = input.read(buffer)
                 if (read < 0) break
-                if (read > 0) digest.update(buffer, 0, read)
+                if (read > 0) {
+                    totalBytes += read
+                    require(totalBytes <= MAX_AOT_CACHE_BYTES) {
+                        "AOT cache exceeds $MAX_AOT_CACHE_BYTES bytes: $path"
+                    }
+                    digest.update(buffer, 0, read)
+                }
             }
         }
         return HexFormat.of().formatHex(digest.digest())

@@ -4,6 +4,7 @@ import io.mazewall.platform.lifecycle.MazewallInternal
 import java.io.InputStream
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 
@@ -44,7 +45,7 @@ public class PortalMeasurementBudget(
     ): T {
         check()
         // Platform capture-thread interruption closes an in-flight FileChannel read.
-        return FileChannel.open(path, StandardOpenOption.READ).use { channel ->
+        return FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
             Channels.newInputStream(channel).use(action)
         }
     }
