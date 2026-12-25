@@ -191,6 +191,15 @@ pitest {
             "io.mazewall.portal.spi.ProcessBrokerLifecycle*",
             "io.mazewall.portal.spi.PortalGrantTransfer*",
             "io.mazewall.portal.PortalGrantRoots*",
+            "io.mazewall.portal.wire.PortalReplyBudget*",
+            "io.mazewall.portal.internal.PortalRequestByteBudget*",
+            "io.mazewall.portal.internal.PortalReplacementMachine*",
+            "io.mazewall.portal.internal.PortalCallAdmission*",
+            "io.mazewall.portal.internal.PortalStatefulInvocationGate*",
+            "io.mazewall.portal.spi.PosixPathTrust*",
+            "io.mazewall.portal.spi.WorkerBundleIntegrity*",
+            "io.mazewall.portal.spi.RawPortalClasspathValidation*",
+            "io.mazewall.portal.spi.PortalParentAuthorization*",
         ),
     )
     targetTests.set(
@@ -203,11 +212,21 @@ pitest {
             "io.mazewall.portal.RawPortalTest",
             "io.mazewall.portal.PortalGrantRootsTest",
             "io.mazewall.portal.PortalCapabilitySubmissionTest",
+            "io.mazewall.portal.PortalReplyBudgetTest",
+            "io.mazewall.portal.PortalConfiguredTransportBoundsTest",
+            "io.mazewall.portal.PortalReplacementMachineTest",
+            "io.mazewall.portal.PortalRetirementAdmissionTest",
+            "io.mazewall.portal.PortalParentAuthorizationTest",
+            "io.mazewall.portal.WorkerBundleMaterializerTest",
+            "io.mazewall.portal.PortalRuntimeClasspathTest",
+            "io.mazewall.portal.PortalRuntimeLimitsTest",
+            "io.mazewall.portal.PortalIsolatedLauncherAndCgroupUnitTest",
+            "io.mazewall.portal.PortalDeclaredExceptionMapperTest",
         ),
     )
     timeoutConstInMillis.set(2000)
     timeoutFactor.set(BigDecimal.valueOf(1.25))
-    coverageThreshold.set(85)
-    mutationThreshold.set(67)
+    coverageThreshold.set(87)
+    mutationThreshold.set(70)
     testStrengthThreshold.set(78)
 }

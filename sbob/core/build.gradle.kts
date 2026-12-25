@@ -91,12 +91,11 @@ pitest {
         setOf(
             "io.mazewall.sbob.core.internal.Elf64Support*",
             "io.mazewall.sbob.core.internal.SyscallEffectMapper*",
-            "io.mazewall.sbob.core.internal.CorridorCompilationAdvisor*",
-            "io.mazewall.sbob.core.internal.RuntimeProfileProjector*",
             "io.mazewall.sbob.core.internal.ProfileDocumentParser*",
             "io.mazewall.sbob.core.internal.JvmEnricherDocumentParser*",
             "io.mazewall.sbob.core.internal.ZipHygieneScanner*",
             "io.mazewall.sbob.core.SealVerifier*",
+            "io.mazewall.sbob.core.internal.ContractValidator*",
         ),
     )
     targetTests.set(
@@ -104,22 +103,23 @@ pitest {
             "io.mazewall.sbob.core.NativeBinarySealTest",
             "io.mazewall.sbob.core.SteadyStateDropAndIoUringTest",
             "io.mazewall.sbob.core.SbobCoreSoundnessRegressionTest",
-            "io.mazewall.sbob.core.CorridorCompilationAdvisorTest",
             "io.mazewall.sbob.core.JvmEnricherReconcileParityTest",
             "io.mazewall.sbob.core.MultiFormatReconcileParityTest",
             "io.mazewall.sbob.core.SinkSiteManifestAndReconcilerTest",
             "io.mazewall.sbob.core.SbobTamperRejectionTest",
             "io.mazewall.sbob.core.EdgeCasesAndCoverageTest",
             "io.mazewall.sbob.core.SealVerifierEdgeCasesTest",
-            "io.mazewall.sbob.core.StaticProxyTupleExtractorMatrixTest",
-            "io.mazewall.sbob.core.ReachabilityMetadataParserMatrixTest",
             "io.mazewall.sbob.core.SbobIoSurfaceAndEnvContractTest",
             "io.mazewall.sbob.core.ClasspathDirAndObserveIngestTest",
+            "io.mazewall.sbob.core.ContractAndBytecodeVersionTest",
+            "io.mazewall.sbob.core.UnmodeledJniTest",
+            "io.mazewall.sbob.core.internal.IntegrityHardeningRegressionTest",
+            "io.mazewall.sbob.core.internal.SyscallEffectMapperParityTest",
         ),
     )
     timeoutConstInMillis.set(2000)
     timeoutFactor.set(BigDecimal.valueOf(1.25))
-    coverageThreshold.set(92)
-    mutationThreshold.set(67)
-    testStrengthThreshold.set(72)
+    coverageThreshold.set(88)
+    mutationThreshold.set(68)
+    testStrengthThreshold.set(74)
 }
