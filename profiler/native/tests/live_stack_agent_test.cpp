@@ -2,12 +2,13 @@
 #include <jni.h>
 extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM*, char*, void*) { return JNI_OK; }
 #else
-#include "../src/agent.cpp"
+#include "../src/live_stack_agent.cpp"
 #include "../src/live_stack_jni.cpp"
 #include "live_stack_context_abi.h"
 
 #include <cassert>
 #include <iostream>
+#include <sys/resource.h>
 #include <sys/wait.h>
 
 #ifdef MAZEWALL_LIVE_PREPARATION_TEST
