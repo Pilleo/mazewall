@@ -12,6 +12,7 @@ import io.mazewall.profiler.jvmtiebpf.attribution.TierEProfilerSession
 import io.mazewall.profiler.jvmtiebpf.daemon.ElfSymbolOffset
 import io.mazewall.profiler.jvmtiebpf.daemon.TierEProcessIdentityVerifier
 import io.mazewall.profiler.jvmtiebpf.engine.TierEbpfEngine
+import io.mazewall.profiler.jvmtiebpf.ringbuf.CapturedOperand
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -121,7 +122,7 @@ internal object AgentProfiler {
             TierEProfilerSession(
                 TierEbpfEngine(RealNativeEngine),
                 epoch,
-                TierEOptions(),
+                TierEOptions(captureOperands = true),
                 configuredSessionEpoch = SessionEpoch(SESSION_TAG.toLong()),
             )
         return SessionAgentCollector(session)
@@ -165,6 +166,7 @@ internal data class AgentEvent(
     val tid: Int,
     val args: List<Long> = emptyList(),
     val frames: List<AgentFrame>,
+    val operand: CapturedOperand = CapturedOperand.None,
 )
 
 internal data class AgentCollection(
@@ -201,6 +203,7 @@ internal fun finishCollection(
                             kind = frame.kind,
                         )
                     },
+                operand = syscall.observation.operand,
             )
         }
     return AgentCollection(resolved.size, events, agentLosses, kernelLosses)

@@ -1056,10 +1056,22 @@ internal class TierEbpfEngine(
 
     public fun disableCaptureAdmission() = setCaptureAdmission(false)
 
+    private fun allowedRecordSizes(): Set<Int> =
+        if (options.captureOperands) {
+            setOf(EVENT_SIZE, SyscallInvocationEvent.EXTENDED_SIZE_BYTES)
+        } else {
+            setOf(EVENT_SIZE)
+        }
+
     /** Drains committed syscall records without waiting or timestamp correlation. */
     public fun drainEvents(): List<SyscallInvocationEvent> {
         val installed = requireInstalled()
-        val reader = installed.ringReader ?: BpfRingBufferReader(native, installed.requireRingFd().value, ringCapacity.toLong(), EVENT_SIZE).also {
+        val reader = installed.ringReader ?: BpfRingBufferReader(
+            native,
+            installed.requireRingFd().value,
+            ringCapacity.toLong(),
+            allowedRecordSizes(),
+        ).also {
             installed.ringReader = it
         }
         return when (options.ringDecodeMode) {
@@ -1127,7 +1139,12 @@ internal class TierEbpfEngine(
             return TierERingEventDrain(drainEvents())
         }
         val installed = requireInstalled()
-        val reader = installed.ringReader ?: BpfRingBufferReader(native, installed.requireRingFd().value, ringCapacity.toLong(), EVENT_SIZE).also {
+        val reader = installed.ringReader ?: BpfRingBufferReader(
+            native,
+            installed.requireRingFd().value,
+            ringCapacity.toLong(),
+            allowedRecordSizes(),
+        ).also {
             installed.ringReader = it
         }
         val copyStarted = System.nanoTime()

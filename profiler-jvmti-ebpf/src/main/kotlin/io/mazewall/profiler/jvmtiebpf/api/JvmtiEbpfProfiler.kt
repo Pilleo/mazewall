@@ -4,8 +4,11 @@ import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.BillOfBehavior
+import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.EbpfLoad
 import io.mazewall.profiler.api.ObservationSource
+import io.mazewall.profiler.api.PathResolution
+import io.mazewall.profiler.api.PathResolutionFailure
 import io.mazewall.profiler.api.ProfileEnvironment
 import io.mazewall.profiler.api.ProfileIntegrity
 import io.mazewall.profiler.api.ProfileObservation
@@ -14,10 +17,17 @@ import io.mazewall.profiler.api.ProfilingCoverage
 import io.mazewall.profiler.api.ProfilingResult
 import io.mazewall.profiler.api.StackAttribution
 import io.mazewall.profiler.api.StackFrameDetail
+import io.mazewall.profiler.api.SyscallEvent
+import io.mazewall.profiler.api.SyscallEventState
 import io.mazewall.profiler.api.TraceEvent
+import io.mazewall.profiler.api.legacyPathResolution
+import io.mazewall.profiler.api.pathOperands
+import io.mazewall.profiler.compiler.BobCompiler
+import io.mazewall.profiler.internal.SockaddrDecoder
 import io.mazewall.profiler.jvmtiebpf.agent.AgentProfiler
 import io.mazewall.profiler.jvmtiebpf.agent.AgentRunOutcome
 import io.mazewall.profiler.jvmtiebpf.agent.ClassFileLineResolver
+import io.mazewall.profiler.jvmtiebpf.ringbuf.CapturedOperand
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Comparator
@@ -80,22 +90,34 @@ public class JvmtiEbpfProfiler private constructor(
     ): ProfilingResult<Int> {
         val stackProfile = linkedMapOf<TraceEvent, MutableList<Array<StackTraceElement>>>()
         val observations = mutableListOf<ProfileObservation>()
-        val mapped = mutableSetOf<Syscall>()
         val resolverPaths = agentOptions.classpathEntries + ClassFileLineResolver.extractClasspathEntries(command)
         ClassFileLineResolver(resolverPaths).use { resolver ->
             for (event in outcome.collection.events) {
                 if (event.frames.isEmpty()) continue
                 val known = Syscall.entries.find { it.numberFor(Arch.current()) == event.syscallNumber }
-                if (known != null) mapped += known
-                val name = known?.name ?: "syscall_${event.syscallNumber}"
-                val trace =
-                    TraceEvent.Generic(
-                        Tid(event.tid),
-                        name,
-                        event.args,
-                        emptyList(),
-                        event.frames.map { "${it.className}.${it.methodName}" },
+                val name = known?.name ?: FALLBACK_X86_64_SYSCALL_NAMES[event.syscallNumber] ?: "syscall_${event.syscallNumber}"
+                val frameNames = event.frames.map { "${it.className}.${it.methodName}" }
+                val isConnect = name.equals("CONNECT", ignoreCase = true)
+                val pathResolution = toPathResolution(name, event.operand)
+                val connectResolution = toConnectResolution(isConnect, event.operand)
+                val openHowFlags =
+                    if (name.equals("OPENAT2", ignoreCase = true)) {
+                        val openAt2 = event.operand as? CapturedOperand.OpenAt2
+                        if (openAt2 != null && !openAt2.openHowReadFailed) openAt2.openHowFlags else null
+                    } else {
+                        null
+                    }
+                val resolvedEvent =
+                    SyscallEvent.fromEvidence<SyscallEventState.Resolved>(
+                        tid = Tid(event.tid),
+                        syscallName = name,
+                        args = event.args,
+                        pathResolution = pathResolution,
+                        connectResolution = connectResolution,
+                        stackTrace = frameNames,
+                        openHowFlags = openHowFlags,
                     )
+                val trace = TraceEvent.fromSyscallEvent(resolvedEvent)
                 val stackFrames =
                     event.frames
                         .map { frame ->
@@ -121,6 +143,10 @@ public class JvmtiEbpfProfiler private constructor(
                 observations += ProfileObservation.fromTraceEvent(trace, ObservationSource.EBPF)
             }
         }
+        val billOfBehavior =
+            BobCompiler
+                .compileObservations(observations, allowIncompleteOpenFlags = true)
+                .withStackProfile(stackProfile)
         val totalLosses = outcome.collection.agentLosses + outcome.collection.kernelLosses
         val inferred =
             ProfilingCoverage.infer(
@@ -150,7 +176,140 @@ public class JvmtiEbpfProfiler private constructor(
                         warnings = inferred.warnings + "JVMTI-eBPF agent evidence is observational and cannot authorize a policy",
                     ),
             )
-        return ProfilingResult(outcome.exitCode, BillOfBehavior(syscalls = mapped, stackProfile = stackProfile), stackProfile, coverage)
+        return ProfilingResult(outcome.exitCode, billOfBehavior, stackProfile, coverage)
+    }
+
+    private fun toPathResolution(
+        syscallName: String,
+        operand: CapturedOperand,
+    ): PathResolution =
+        when (operand) {
+            CapturedOperand.None -> legacyPathResolution(syscallName, emptyList())
+            is CapturedOperand.Unknown -> {
+                val expected = pathOperands(syscallName)
+                if (expected.isEmpty()) {
+                    PathResolution.NotApplicable
+                } else {
+                    PathResolution.Failed(
+                        expected.indices.map { idx ->
+                            PathResolutionFailure(
+                                operandIndex = idx,
+                                reason = PathResolutionFailure.Reason.Missing,
+                                detail = "unknown eBPF operand kind ${operand.rawKind}",
+                            )
+                        },
+                    )
+                }
+            }
+            is CapturedOperand.SockAddr -> PathResolution.NotApplicable
+            is CapturedOperand.Path -> singlePathResolution(operand, operandIndex = 0)
+            is CapturedOperand.OpenAt2 ->
+                singlePathResolution(
+                    CapturedOperand.Path(
+                        path = operand.path,
+                        truncated = operand.pathTruncated,
+                        readFailed = operand.pathReadFailed,
+                    ),
+                    operandIndex = 0,
+                )
+            is CapturedOperand.TwoPaths -> {
+                val paths = mutableListOf<String>()
+                val failures = mutableListOf<PathResolutionFailure>()
+                listOf(operand.first, operand.second).forEachIndexed { index, part ->
+                    val failure = pathFailure(part, index)
+                    if (failure != null) {
+                        failures += failure
+                    } else {
+                        paths += checkNotNull(part.path)
+                    }
+                }
+                when {
+                    failures.isEmpty() -> PathResolution.Resolved(paths)
+                    paths.isEmpty() -> PathResolution.Failed(failures)
+                    else -> PathResolution.Partial(paths, failures)
+                }
+            }
+        }
+
+    private fun singlePathResolution(
+        operand: CapturedOperand.Path,
+        operandIndex: Int,
+    ): PathResolution {
+        val failure = pathFailure(operand, operandIndex)
+        return if (failure != null) {
+            PathResolution.Failed(listOf(failure))
+        } else {
+            PathResolution.Resolved(listOf(checkNotNull(operand.path)))
+        }
+    }
+
+    private fun pathFailure(
+        operand: CapturedOperand.Path,
+        operandIndex: Int,
+    ): PathResolutionFailure? =
+        when {
+            operand.readFailed ->
+                PathResolutionFailure(
+                    operandIndex = operandIndex,
+                    reason = PathResolutionFailure.Reason.VmReadDenied,
+                    detail = "eBPF failed to read user path operand",
+                )
+            operand.truncated ->
+                PathResolutionFailure(
+                    operandIndex = operandIndex,
+                    reason = PathResolutionFailure.Reason.Truncated,
+                    detail = "eBPF path operand was truncated at ring buffer capacity",
+                )
+            operand.path == null ->
+                PathResolutionFailure(
+                    operandIndex = operandIndex,
+                    reason = PathResolutionFailure.Reason.Missing,
+                    detail = "eBPF path operand was absent",
+                )
+            else -> null
+        }
+
+    private fun toConnectResolution(
+        isConnect: Boolean,
+        operand: CapturedOperand,
+    ): ConnectResolution {
+        if (!isConnect) return ConnectResolution.NotApplicable
+        return when (operand) {
+            is CapturedOperand.SockAddr ->
+                when {
+                    operand.readFailed ->
+                        ConnectResolution.Failed(
+                            ConnectResolution.Reason.MEMORY_READ_FAILED,
+                            "eBPF failed to read sockaddr operand",
+                        )
+                    operand.truncated ->
+                        ConnectResolution.Failed(
+                            ConnectResolution.Reason.TRUNCATED,
+                            "eBPF sockaddr operand was truncated (${operand.originalLength}B)",
+                        )
+                    else -> {
+                        val decoded = SockaddrDecoder.decode(operand.bytes)
+                        if (decoded is ConnectResolution.NotApplicable) {
+                            ConnectResolution.Failed(
+                                ConnectResolution.Reason.INVALID_ARGUMENTS,
+                                "CONNECT sockaddr had unspecified address family",
+                            )
+                        } else {
+                            decoded
+                        }
+                    }
+                }
+            CapturedOperand.None,
+            is CapturedOperand.Path,
+            is CapturedOperand.TwoPaths,
+            is CapturedOperand.OpenAt2,
+            is CapturedOperand.Unknown,
+            ->
+                ConnectResolution.Failed(
+                    ConnectResolution.Reason.NOT_CAPTURED,
+                    "CONNECT destination was not captured",
+                )
+        }
     }
 
     override fun close() {
@@ -158,6 +317,17 @@ public class JvmtiEbpfProfiler private constructor(
     }
 
     public companion object {
+        private val FALLBACK_X86_64_SYSCALL_NAMES: Map<Int, String> =
+            mapOf(
+                4 to "STAT",
+                6 to "LSTAT",
+                21 to "ACCESS",
+                262 to "NEWFSTATAT",
+                269 to "FACCESSAT",
+                439 to "FACCESSAT2",
+                452 to "FCHMODAT2",
+            )
+
         @JvmStatic
         public fun open(agentOptions: AgentOptions): JvmtiEbpfProfiler = open(agentOptions, LiveAgentCommandRunner)
 
