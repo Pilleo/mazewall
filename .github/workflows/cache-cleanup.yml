@@ -3,7 +3,7 @@ name: Cleanup Closed PR Caches
 on:
     pull_request:
         types: [closed]
-    workflow_run:
+    workflow_run: # zizmor: ignore[dangerous-triggers] -- push-only master CI; checks out default branch and reads no triggering artifacts/inputs
         workflows: ["CI"]
         types: [completed]
         branches: [master]
@@ -45,7 +45,7 @@ jobs:
                   done <<< "$cache_ids"
 
     prune-default-branch:
-        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run' }}
+        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == github.event.repository.default_branch && github.event.workflow_run.head_repository.full_name == github.repository) }}
         runs-on: ubuntu-26.04
         timeout-minutes: 10
         concurrency:

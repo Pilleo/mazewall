@@ -642,7 +642,7 @@ GRADLE
 }
 
 run_prepush_skip_cases() {
-  local case_dir="$FIXTURE/prepush-skip" status hist_file expected_header last_row
+  local case_dir="$FIXTURE/prepush-skip" hist_file expected_header last_row
   mkdir -p "$case_dir/hooks" "$case_dir/repo/scripts" "$case_dir/repo/docs" "$case_dir/repo/.agents" "$case_dir/repo/src"
   cp "$CONFINED_BUILD_LANE" "$case_dir/repo/scripts/"
   git init -q --initial-branch=main "$case_dir/repo"
