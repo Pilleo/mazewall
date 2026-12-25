@@ -166,23 +166,22 @@ public class PortalSealedSpawner internal constructor(
                 workerGeneration = workerGeneration,
             )
         val packet = exchange(request, maxFds = PortalSealedSpawnerProtocol.MAX_REPLY_FDS, rejectAnyAncillary = false)
-        val response =
+        val decoded =
             ResourceRetirement.runWithFailureRollback(
-                action = {
-                    val decoded = PortalSealedSpawnerProtocol.decodeResponse(packet.payload)
-                    if (decoded !is PortalSealedSpawnerResponse.Spawned) {
-                        if (packet.descriptors.isNotEmpty()) {
-                            poisonFailClosed()
-                        }
-                        throw unexpectedResponse("SpawnWorker", decoded)
-                    }
-                    decoded
-                },
+                action = { PortalSealedSpawnerProtocol.decodeResponse(packet.payload) },
                 rollback = {
                     attempt { closeGenericDescriptors(packet.descriptors) }
                     poisonFailClosed()
                 },
             )
+        val response =
+            decoded as? PortalSealedSpawnerResponse.Spawned ?: run {
+                closeGenericDescriptors(packet.descriptors)
+                if (packet.descriptors.isNotEmpty()) {
+                    poisonFailClosed()
+                }
+                throw unexpectedResponse("SpawnWorker", decoded)
+            }
         val received = packet.descriptors.singleOrNull()
         if (received == null) {
             closeGenericDescriptors(packet.descriptors)
@@ -244,16 +243,21 @@ public class PortalSealedSpawner internal constructor(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         val retirement = ResourceRetirement()
-        retirement.attempt { sendShutdownQuietly() }
+        retirement.attempt {
+            val shutdownSent = sendShutdownQuietly()
+            if (!shutdownSent) {
+                reapHelper()
+            }
+        }
         retirement.attempt { child.closeAllStreams() }
         retirement.attempt { reapHelper() }
         retirement.attempt { stderrDrain.close() }
         retirement.finish()
     }
 
-    private fun sendShutdownQuietly() {
-        if (poisoned.get() || !rpcLock.tryLock(CLOSE_LOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS)) return
-        try {
+    private fun sendShutdownQuietly(): Boolean {
+        if (poisoned.get() || !rpcLock.tryLock(CLOSE_LOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS)) return false
+        return try {
             if (child.isAlive()) {
                 PortalSeqpacketBridge.writePacket(
                     engine,
@@ -269,8 +273,10 @@ public class PortalSealedSpawner internal constructor(
                         rejectAnyAncillary = true,
                     )
             }
+            true
         } catch (_: IOException) {
             // Closing socket + reaping terminates the helper regardless.
+            false
         } finally {
             rpcLock.unlock()
         }

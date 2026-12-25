@@ -60,15 +60,20 @@ public class PortalLaunchProfile(
         get() = (preparation as? SealedSpawnerPortalPreparation)?.spawner
 
     @io.mazewall.enforcer.api.MazewallExperimental
-    public fun withSealedSpawner(spawner: PortalSealedSpawner): PortalLaunchProfile =
-        PortalLaunchProfile(
+    public fun withSealedSpawner(spawner: PortalSealedSpawner): PortalLaunchProfile {
+        val base = (preparation as? SealedSpawnerPortalPreparation)?.delegate ?: preparation
+        require(base !is IsolatedPortalPreparation) {
+            "PortalSealedSpawner cannot be combined with PortalLaunchProfile.isolated(...)"
+        }
+        return PortalLaunchProfile(
             markers = markers,
             absentMarkers = absentMarkers,
             forbiddenDescriptors = forbiddenDescriptors,
             version = version,
-            preparation = SealedSpawnerPortalPreparation(spawner, preparation),
+            preparation = SealedSpawnerPortalPreparation(spawner, base),
             jvmArgs = jvmArgs,
         )
+    }
 
     internal fun contract(): PortalLaunchContract {
         require(version == PortalLaunchContract.VERSION) { "unsupported required Portal launch profile version" }
