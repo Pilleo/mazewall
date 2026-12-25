@@ -478,6 +478,62 @@ class PortalWorkerDriverTest {
         assertEquals(PortalWorkerState.Stopped, driver.state)
     }
 
+    @OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+    @Test
+    fun `driver closes auxiliary PortalBlob scope before closing adopted capabilities on sequential and multiplexed dispatch`() {
+        val events = CopyOnWriteArrayList<String>()
+        val blob1 =
+            io.mazewall.portal.PortalBlob
+                .fromBytes(byteArrayOf(1, 2, 3))
+        val blob2 =
+            io.mazewall.portal.PortalBlob
+                .fromBytes(byteArrayOf(4, 5, 6))
+        val capPath1 = Files.createTempFile("worker-aux-1-", ".txt")
+        val capPath2 = Files.createTempFile("worker-aux-2-", ".txt")
+        try {
+            val cap1 = openCapability(capPath1)
+            val seqTransport = FakeTransport(listOf(PortalWorkerReceive.Frame(request(listOf(cap1)), listOf(cap1)), PortalWorkerReceive.PeerClosed))
+            val seqDriver =
+                PortalWorkerDriver(seqTransport) { _, _, _ ->
+                    assertTrue(
+                        io.mazewall.portal.wire.PortalAuxiliaryDescriptors
+                            .registerIfScoped(blob1),
+                    )
+                    events += "dispatch-seq"
+                    "ok".encodeToByteArray()
+                }
+            seqDriver.run()
+            assertEquals(1, seqTransport.sent.size)
+            assertThrows(IllegalStateException::class.java) { blob1.asReadOnlyByteBuffer() }
+            assertThrows(IllegalStateException::class.java) { cap1.sizeBytes() }
+
+            val cap2 = openCapability(capPath2)
+            val muxTransport = ConcurrentFakeTransport(listOf(PortalWorkerReceive.Frame(request(listOf(cap2)), listOf(cap2)), PortalWorkerReceive.PeerClosed))
+            val muxDriver =
+                PortalWorkerDriver(
+                    muxTransport,
+                    { _, _, _ ->
+                        assertTrue(
+                            io.mazewall.portal.wire.PortalAuxiliaryDescriptors
+                                .registerIfScoped(blob2),
+                        )
+                        events += "dispatch-mux"
+                        throw IllegalStateException("boom")
+                    },
+                    maxConcurrency = 2,
+                )
+            muxDriver.run()
+            assertEquals(1, muxTransport.sent.size)
+            assertEquals(PortalKind.Error, muxTransport.sent.single().kind)
+            assertThrows(IllegalStateException::class.java) { blob2.asReadOnlyByteBuffer() }
+            assertThrows(IllegalStateException::class.java) { cap2.sizeBytes() }
+            assertEquals(listOf("dispatch-seq", "dispatch-mux"), events.toList())
+        } finally {
+            Files.deleteIfExists(capPath1)
+            Files.deleteIfExists(capPath2)
+        }
+    }
+
     private fun request(capabilities: List<Capability.ReadFd> = emptyList()) = PortalFrame(PortalKind.Request, 7, PortalMethod.Echo, PortalPayload(ByteArray(0)), capabilities.size)
 
     private fun openCapability(path: Path): Capability.ReadFd =

@@ -39,6 +39,9 @@ public class PortalRequestWriter
     private var peakBytes: Long = 0L
     private var totalElementsVisited: Int = 0
     private var reserveCapacity: ((targetCapacity: Int) -> Unit)? = null
+    internal val auxiliaryState: WriterAuxiliaryState = WriterAuxiliaryState()
+    internal val isFinished: Boolean
+        get() = finished
 
     internal fun withCapacityReservation(reserve: (targetCapacity: Int) -> Unit): PortalRequestWriter {
         check(position == 0 && buffer.isEmpty()) { "capacity reservation must be attached before encoding" }
@@ -232,6 +235,12 @@ public class PortalRequestWriter
         maximumBytes: Int,
     ) {
         require(maximumBytes >= 0) { "portal input snapshot maximumBytes must not be negative" }
+        checkWriterOpen(finished)
+        if (auxiliaryState.canUpgradeSnapshot(maximumBytes)) {
+            writeProbeableInputSnapshot(this, source, maximumBytes)
+            return
+        }
+        byte(SNAPSHOT_MODE_INLINE)
         ensureCapacity(INT_BYTES)
         val lengthOffset = position
         position += INT_BYTES
@@ -244,14 +253,7 @@ public class PortalRequestWriter
             val read = source.read(chunk, 0, readLimit)
             if (read < 0) break
             if (read > 0) {
-                if (written > maximumBytes - read) {
-                    limitExceeded("portal input snapshot exceeds configured limit of $maximumBytes bytes")
-                }
-                if (written > remainingForData - read) {
-                    limitExceeded(
-                        "encoded input snapshot exceeds remaining transport budget of $remainingForData bytes",
-                    )
-                }
+                checkSnapshotInlineBounds(written, read, maximumBytes, remainingForData)
                 ensureCapacity(read)
                 peakBytes = maxOf(peakBytes, buffer.size.toLong() + chunk.size.toLong())
                 chunk.copyInto(buffer, position, 0, read)
@@ -413,6 +415,9 @@ public class PortalRequestWriter
     @MazewallInternal
     public companion object {
         public const val DEFAULT_MAX_TOTAL_ELEMENTS: Int = 262_144
+        public const val INLINE_SNAPSHOT_THRESHOLD_BYTES: Int = 64 * 1024
+        internal const val SNAPSHOT_MODE_INLINE: Byte = 0
+        internal const val SNAPSHOT_MODE_MEMFD: Byte = 1
         private const val DEFAULT_INITIAL_CAPACITY: Int = 256
         private const val SNAPSHOT_SCRATCH_BYTES: Int = 8_192
         private const val SHORT_BYTES: Int = 2
@@ -469,6 +474,22 @@ private fun checkWriterOpen(finished: Boolean) {
 private fun limitExceeded(message: String): Nothing = throw PortalCallException(message, PortalInvocationEvidence.NOT_STARTED)
 
 private fun invalidInput(message: String): Nothing = throw PortalCallException(message, PortalInvocationEvidence.NOT_STARTED)
+
+private fun checkSnapshotInlineBounds(
+    written: Int,
+    read: Int,
+    maximumBytes: Int,
+    remainingForData: Int,
+) {
+    if (written > maximumBytes - read) {
+        limitExceeded("portal input snapshot exceeds configured limit of $maximumBytes bytes")
+    }
+    if (written > remainingForData - read) {
+        limitExceeded(
+            "encoded input snapshot exceeds remaining transport budget of $remainingForData bytes",
+        )
+    }
+}
 
 private fun writeShortAt(
     target: ByteArray,

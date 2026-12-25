@@ -1,10 +1,13 @@
 package io.mazewall.portal
 
 import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readByte
+import io.mazewall.ffi.memory.readInt
+import io.mazewall.ffi.memory.readLong
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.NativeMapping
@@ -16,8 +19,10 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
+import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MmapFlags
 import io.mazewall.platform.lifecycle.MmapProt
+import io.mazewall.portal.spi.PortalAdmission
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -36,11 +41,27 @@ import kotlin.concurrent.withLock
  * is never downgraded.
  */
 @MazewallExperimental
-public class PortalBlob internal constructor(
-    private val fd: FileDescriptor<FileDescriptorRole.Memfd, FdState.Open, FdOwnership.Owned>,
+public class PortalBlob private constructor(
+    private val backing: Backing,
     public val sizeBytes: Long,
     private val engine: NativeEngine = LinuxNative,
 ) : AutoCloseable {
+    internal constructor(
+        fd: FileDescriptor<FileDescriptorRole.Memfd, FdState.Open, FdOwnership.Owned>,
+        sizeBytes: Long,
+        engine: NativeEngine = LinuxNative,
+    ) : this(Backing.OwnedMemfd(fd), sizeBytes, engine)
+
+    private sealed interface Backing {
+        class OwnedMemfd(
+            val fd: FileDescriptor<FileDescriptorRole.Memfd, FdState.Open, FdOwnership.Owned>,
+        ) : Backing
+
+        class BorrowedReadFd(
+            val readFd: Capability.ReadFd,
+        ) : Backing
+    }
+
     init {
         require(sizeBytes >= 0L) { "portal blob sizeBytes must not be negative: $sizeBytes" }
     }
@@ -49,33 +70,52 @@ public class PortalBlob internal constructor(
     private var closed = false
     private var retired = false
     private var readOnlyMapping: NativeMapping? = null
+    internal val lockOrder: Long
+        get() =
+            when (val current = backing) {
+                is Backing.OwnedMemfd -> current.fd.generation
+                is Backing.BorrowedReadFd -> current.readFd.lockOrder
+            }
+    internal val isClosed: Boolean
+        get() = lock.withLock { closed }
 
     /**
      * Returns a read-only [ByteBuffer] view backed by a `PROT_READ` [NativeMapping] owned by this
      * blob and unmapped cleanly before FD close. Zero-byte blobs return an empty read-only buffer
      * without calling `mmap(2)`. Buffers become invalid after [close].
      */
+    @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [ownership-transfer] Returned mapping is stored in readOnlyMapping and unmapped deterministically in close().
     public fun asReadOnlyByteBuffer(): ByteBuffer =
         lock.withLock {
             check(!closed) { "portal blob is closed" }
             if (sizeBytes == 0L) {
                 return@withLock EMPTY_READ_ONLY_BUFFER.duplicate()
             }
-            val mapping =
-                readOnlyMapping ?: run {
-                    require(sizeBytes <= Int.MAX_VALUE.toLong()) {
-                        "portal blob size $sizeBytes exceeds ByteBuffer limit (${Int.MAX_VALUE})"
-                    }
-                    engine
-                        .mapMemory(
-                            length = sizeBytes,
-                            prot = MmapProt(NativeConstants.PROT_READ),
-                            flags = MmapFlags(NativeConstants.MAP_PRIVATE),
-                            fd = fd,
-                        ).also { readOnlyMapping = it }
-                }
+            val mapping = readOnlyMapping ?: createReadOnlyMappingLocked().also { readOnlyMapping = it }
             mapping.asReadOnlyByteBuffer()
         }
+
+    // SUPPRESSION-RATIONALE: [ownership-transfer] Returned mapping is stored in readOnlyMapping and unmapped deterministically in close().
+    @Suppress("MissingUseCall")
+    private fun createReadOnlyMappingLocked(): NativeMapping {
+        require(sizeBytes <= Int.MAX_VALUE.toLong()) {
+            "portal blob size $sizeBytes exceeds ByteBuffer limit (${Int.MAX_VALUE})"
+        }
+        return when (val current = backing) {
+            is Backing.OwnedMemfd -> mapReadOnly(current.fd)
+            is Backing.BorrowedReadFd -> current.readFd.borrow(::mapReadOnly)
+        }
+    }
+
+    // SUPPRESSION-RATIONALE: [ownership-transfer] Mapping ownership transfers directly to the caller's readOnlyMapping field.
+    @Suppress("MissingUseCall")
+    private fun mapReadOnly(fd: FileDescriptor<*, FdState.Open, FdOwnership>): NativeMapping =
+        engine.mapMemory(
+            length = sizeBytes,
+            prot = MmapProt(NativeConstants.PROT_READ),
+            flags = MmapFlags(NativeConstants.MAP_PRIVATE),
+            fd = fd,
+        )
 
     /**
      * Returns a non-owning [InputStream] view with its own independent cursor backed by `pread64(2)`.
@@ -96,21 +136,49 @@ public class PortalBlob internal constructor(
                 }
             }
             if (!retired) {
-                val result = engine.fileSystem.close(fd)
-                retired = true
-                retirement.attempt { result.getOrThrow("close portal blob memfd") }
+                when (val current = backing) {
+                    is Backing.OwnedMemfd -> {
+                        val result = engine.fileSystem.close(current.fd)
+                        retired = true
+                        retirement.attempt { result.getOrThrow("close portal blob memfd") }
+                    }
+                    is Backing.BorrowedReadFd -> {
+                        // Ownership remains with the worker's Capability.ReadFd list.
+                        retired = true
+                    }
+                }
             }
             retirement.finish()
         }
 
-    private fun <T> borrow(action: (FileDescriptor<FileDescriptorRole.Memfd, FdState.Open, FdOwnership>) -> T): T =
+    internal fun <T> borrowUntil(
+        deadline: Deadline,
+        cancelled: () -> Boolean,
+        action: (FileDescriptor<*, FdState.Open, FdOwnership>) -> T,
+    ): T {
+        PortalAdmission.acquire(lock, deadline, cancelled)
+        try {
+            check(!closed) { "portal blob is closed" }
+            return when (val current = backing) {
+                is Backing.OwnedMemfd -> action(current.fd)
+                is Backing.BorrowedReadFd -> current.readFd.borrowUntil(deadline, cancelled, action)
+            }
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    private fun <T> borrow(action: (FileDescriptor<*, FdState.Open, FdOwnership>) -> T): T =
         lock.withLock {
             check(!closed) { "portal blob is closed" }
-            action(fd)
+            when (val current = backing) {
+                is Backing.OwnedMemfd -> action(current.fd)
+                is Backing.BorrowedReadFd -> current.readFd.borrow(action)
+            }
         }
 
     private fun preadWithRetry(
-        source: FileDescriptor<FileDescriptorRole.Memfd, FdState.Open, FdOwnership>,
+        source: FileDescriptor<*, FdState.Open, FdOwnership>,
         scratch: ManagedSegment,
         length: Long,
         offset: Long,
@@ -248,6 +316,74 @@ public class PortalBlob internal constructor(
             }
         }
 
+        internal fun fromPrefixAndStream(
+            prefix: ByteArray,
+            prefixLength: Int,
+            source: InputStream,
+            maxBytes: Long,
+            engine: NativeEngine = LinuxNative,
+        ): PortalBlob {
+            require(maxBytes >= 0L) { "portal blob maxBytes must not be negative" }
+            require(prefixLength in 0..prefix.size) { "invalid prefix length $prefixLength for buffer size ${prefix.size}" }
+            if (prefixLength.toLong() > maxBytes) rejectOverflow(maxBytes)
+            return createSealed(engine) { targetEngine, fd ->
+                val writtenPrefix = writePrefixBytes(targetEngine, fd, prefix, prefixLength)
+                val remaining = maxBytes - writtenPrefix
+                writtenPrefix + copyStreamBounded(targetEngine, fd, source, remaining, reportedMaxBytes = maxBytes)
+            }
+        }
+
+        internal fun fromAdoptedReadFd(
+            readFd: Capability.ReadFd,
+            expectedSizeBytes: Long,
+            engine: NativeEngine = LinuxNative,
+        ): PortalBlob {
+            require(expectedSizeBytes >= 0L) { "portal blob sizeBytes must not be negative: $expectedSizeBytes" }
+            readFd.borrow { fd -> verifySealedMemfd(engine, fd, expectedSizeBytes) }
+            return PortalBlob(Backing.BorrowedReadFd(readFd), expectedSizeBytes, engine)
+        }
+
+        private fun verifySealedMemfd(
+            engine: NativeEngine,
+            fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+            expectedSizeBytes: Long,
+        ) {
+            val sealsResult = engine.fileSystem.fcntlGetSeals(fd)
+            if (sealsResult is LinuxNative.SyscallResult.Error) {
+                throw PortalMalformedPayloadException("portal auxiliary descriptor is not a sealed memfd (errno=${sealsResult.errno})")
+            }
+            val seals = (sealsResult as LinuxNative.SyscallResult.Success).value.toInt()
+            if ((seals and REQUIRED_SEALS) != REQUIRED_SEALS) {
+                throw PortalMalformedPayloadException("portal auxiliary memfd is missing required immutability seals")
+            }
+            verifyMemfdStat(engine, fd, expectedSizeBytes)
+        }
+
+        private fun verifyMemfdStat(
+            engine: NativeEngine,
+            fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+            expectedSizeBytes: Long,
+        ) {
+            NativeArena.ofConfined().use { arena ->
+                val statBuf = arena.allocate(Layouts.STAT_SIZE, Layouts.OPAQUE_BUFFER_ALIGNMENT)
+                val statResult = engine.fileSystem.fstat(fd, statBuf)
+                val error =
+                    when (statResult) {
+                        is LinuxNative.SyscallResult.Error ->
+                            "fstat failed on portal auxiliary memfd (errno=${statResult.errno})"
+                        is LinuxNative.SyscallResult.Success ->
+                            when {
+                                (statBuf.readInt(Layouts.STAT_MODE_OFFSET) and NativeConstants.S_IFMT) != NativeConstants.S_IFREG ->
+                                    "portal auxiliary memfd is not a regular file"
+                                statBuf.readLong(Layouts.STAT_SIZE_OFFSET) != expectedSizeBytes ->
+                                    "portal auxiliary memfd size mismatch: expected $expectedSizeBytes, got ${statBuf.readLong(Layouts.STAT_SIZE_OFFSET)}"
+                                else -> null
+                            }
+                    }
+                if (error != null) throw PortalMalformedPayloadException(error)
+            }
+        }
+
         // SUPPRESSION-RATIONALE: [ownership-transfer] Transfers the sealed memfd to the caller-owned PortalBlob; rollback closes fd on any failure.
         @Suppress("MissingUseCall")
         private fun createSealed(
@@ -274,20 +410,27 @@ public class PortalBlob internal constructor(
             engine: NativeEngine,
             fd: FileDescriptor<FileDescriptorRole.Memfd, FdState.Open, FdOwnership>,
             bytes: ByteArray,
+        ): Long = writePrefixBytes(engine, fd, bytes, bytes.size)
+
+        private fun writePrefixBytes(
+            engine: NativeEngine,
+            fd: FileDescriptor<FileDescriptorRole.Memfd, FdState.Open, FdOwnership>,
+            bytes: ByteArray,
+            length: Int,
         ): Long {
-            if (bytes.isEmpty()) return 0L
+            if (length == 0) return 0L
             NativeArena.ofConfined().use { arena ->
-                val chunkCap = minOf(bytes.size, WRITE_CHUNK_BYTES)
+                val chunkCap = minOf(length, WRITE_CHUNK_BYTES)
                 val scratch = arena.allocate(chunkCap.toLong())
                 var offset = 0
-                while (offset < bytes.size) {
-                    val count = minOf(bytes.size - offset, chunkCap)
+                while (offset < length) {
+                    val count = minOf(length - offset, chunkCap)
                     ManagedSegment.copy(bytes, offset, scratch, 0L, count)
                     writeSegmentFully(engine, fd, scratch, count)
                     offset += count
                 }
             }
-            return bytes.size.toLong()
+            return length.toLong()
         }
 
         private fun copyStreamBounded(
@@ -295,16 +438,17 @@ public class PortalBlob internal constructor(
             fd: FileDescriptor<FileDescriptorRole.Memfd, FdState.Open, FdOwnership>,
             source: InputStream,
             maxBytes: Long,
+            reportedMaxBytes: Long = maxBytes,
         ): Long {
             if (maxBytes == 0L) {
-                requireStreamEmpty(source, maxBytes)
+                requireStreamEmpty(source, reportedMaxBytes)
                 return 0L
             }
             val chunkCap = minOf(maxBytes, WRITE_CHUNK_BYTES.toLong()).toInt()
             val chunk = ByteArray(chunkCap)
             return NativeArena.ofConfined().use { arena ->
                 val scratch = arena.allocate(chunkCap.toLong())
-                copyNonEmptyStream(engine, fd, source, maxBytes, chunk, scratch)
+                copyNonEmptyStream(engine, fd, source, maxBytes, reportedMaxBytes, chunk, scratch)
             }
         }
 
@@ -325,12 +469,13 @@ public class PortalBlob internal constructor(
             fd: FileDescriptor<FileDescriptorRole.Memfd, FdState.Open, FdOwnership>,
             source: InputStream,
             maxBytes: Long,
+            reportedMaxBytes: Long,
             chunk: ByteArray,
             scratch: ManagedSegment,
         ): Long {
             var total = 0L
             while (true) {
-                val read = readNextChunk(source, chunk, maxBytes - total, maxBytes)
+                val read = readNextChunk(source, chunk, maxBytes - total, reportedMaxBytes)
                 if (read < 0) return total
                 ManagedSegment.copy(chunk, 0, scratch, 0L, read)
                 writeSegmentFully(engine, fd, scratch, read)

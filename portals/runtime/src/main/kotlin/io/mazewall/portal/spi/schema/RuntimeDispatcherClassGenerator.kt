@@ -2,6 +2,7 @@ package io.mazewall.portal.spi.schema
 
 import io.mazewall.portal.spi.schema.BoundaryTypes.Kind
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_ADAPTER_ARRAY
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_AUX_CODEC
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_BYTE_ARRAY
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_CODEC
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_CONTINUATION
@@ -136,7 +137,8 @@ internal object RuntimeDispatcherClassGenerator {
             )
         clb.withMethodBody("dispatchMethod_$methodIndex", mtd, ACC_PRIVATE or ACC_STATIC) { cb ->
             val adaptersSlot = if (adapterCtx.hasAdapters) cb.parameterSlot(DISPATCH_METHOD_ADAPTERS_PARAM) else -1
-            val readerSlot = emitDispatcherReaderSetup(cb, "${contract.name}.${method.method.name}", method.capabilityCount)
+            val hasAuxiliary = method.parameters.any { it.kind is Kind.Blob || it.kind is Kind.InputSnapshot }
+            val readerSlot = emitDispatcherReaderSetup(cb, "${contract.name}.${method.method.name}", method.capabilityCount, hasAuxiliary)
             val (argSlots, argDeferred) = emitDecodeParameters(cb, dispatcherDesc, method, readerSlot, adaptersSlot, adapterCtx, helpers)
             cb.aload(readerSlot)
             cb.invokevirtual(CD_READER, "requireExhausted", MTD_VOID)
@@ -148,19 +150,26 @@ internal object RuntimeDispatcherClassGenerator {
         cb: CodeBuilder,
         methodContext: String,
         capabilityCount: Int,
+        hasAuxiliary: Boolean,
     ): Int {
         cb.getstatic(CD_CODEC, "INSTANCE", CD_CODEC)
         cb.aload(cb.parameterSlot(DISPATCH_METHOD_GRANTED_PARAM))
         cb.invokeinterface(CD_LIST, "size", MethodTypeDesc.of(CD_INT))
         cb.loadConstant(capabilityCount)
         cb.ldcString(methodContext)
-        cb.invokevirtual(CD_CODEC, "requireCapabilityCount", MethodTypeDesc.of(CD_VOID, CD_INT, CD_INT, CD_STRING))
+        val countCheck = if (hasAuxiliary) "requireMinCapabilityCount" else "requireCapabilityCount"
+        cb.invokevirtual(CD_CODEC, countCheck, MethodTypeDesc.of(CD_VOID, CD_INT, CD_INT, CD_STRING))
 
         cb.new_(CD_READER)
         cb.dup()
         cb.aload(cb.parameterSlot(1))
         cb.ldcString(methodContext)
         cb.invokespecial(CD_READER, ConstantDescs.INIT_NAME, MethodTypeDesc.of(CD_VOID, CD_BYTE_ARRAY, CD_STRING))
+        if (hasAuxiliary) {
+            cb.aload(cb.parameterSlot(DISPATCH_METHOD_GRANTED_PARAM))
+            cb.loadConstant(capabilityCount)
+            cb.invokestatic(CD_AUX_CODEC, "withAuxiliaryDescriptors", MethodTypeDesc.of(CD_READER, CD_READER, CD_LIST, CD_INT))
+        }
         val readerSlot = cb.allocateLocal(TypeKind.REFERENCE)
         cb.astore(readerSlot)
         return readerSlot
@@ -189,7 +198,7 @@ internal object RuntimeDispatcherClassGenerator {
                     cb.checkcast(CD_READ_FD)
                     cb.astore(localSlot)
                 }
-                is Kind.InputSnapshot, is Kind.Value -> {
+                Kind.Blob, is Kind.InputSnapshot, is Kind.Value -> {
                     val deferred = containsRecord(kind)
                     argDeferred[index] = deferred
                     val readFnName = helpers.emitParamReadFn(kind, param.nullable, deferred)

@@ -108,11 +108,11 @@ internal object PortalStubGenerator {
                 )
         val companion = TypeSpec.companionObjectBuilder()
         PortalOperationGenerator.addGrantRoots(schema, type, companion)
-        val _ = type.addSchemaIdentity(schemaId)
+        val _ = type.addSchemaIdentity(schemaId, hasBlob = schema.hasBlobParameters)
         schema.methods.forEach { method ->
             companion.addProperty(methodIdProperty(constants.getValue(method.method), method.id))
             type.addFunction(hostMethod(schema.service, method, brokerName, constants.getValue(method.method), companionClass))
-            if (method.request.parameters.none { it.kind is Kind.InputSnapshot }) {
+            if (method.request.parameters.none { it.kind is Kind.InputSnapshot || it.kind is Kind.Blob }) {
                 val operationName = constants.getValue(method.method).removeSuffix("_METHOD_ID") + "_OPERATION"
                 companion.addProperty(PortalOperationGenerator.property(schema.service, method, operationName, schemaId, type))
             }
@@ -318,7 +318,7 @@ internal object PortalStubGenerator {
             TypeSpec
                 .objectBuilder(name)
                 .addModifiers(KModifier.PUBLIC)
-                .addSchemaIdentity(schemaId)
+                .addSchemaIdentity(schemaId, hasBlob = schema.hasBlobParameters)
                 .apply {
                     schema.methods.forEach { addProperty(methodIdProperty(constants.getValue(it.method), it.id)) }
                 }.addProperty(idsProperty)
@@ -345,14 +345,34 @@ internal object PortalStubGenerator {
         val methodContext = "${service.name}.${method.method.name}"
         var descriptorIndex = 0
         handle.beginControlFlow("%N ->", constantName)
-        handle.addStatement(
-            "%T.requireCapabilityCount(%N.size, %L, %S)",
-            portalCodec,
-            grantedName,
-            method.request.capabilityCount,
-            methodContext,
-        )
-        handle.addStatement("val %N = %T(%N, %S)", readerName, codecReader, payloadName, methodContext)
+        if (method.request.hasAuxiliaryDescriptors) {
+            handle.addStatement(
+                "%T.requireMinCapabilityCount(%N.size, %L, %S)",
+                portalCodec,
+                grantedName,
+                method.request.capabilityCount,
+                methodContext,
+            )
+            handle.addStatement(
+                "val %N = %T(%N, %S).%M(%N, %L)",
+                readerName,
+                codecReader,
+                payloadName,
+                methodContext,
+                com.squareup.kotlinpoet.MemberName("io.mazewall.portal.wire", "withAuxiliaryDescriptors"),
+                grantedName,
+                method.request.capabilityCount,
+            )
+        } else {
+            handle.addStatement(
+                "%T.requireCapabilityCount(%N.size, %L, %S)",
+                portalCodec,
+                grantedName,
+                method.request.capabilityCount,
+                methodContext,
+            )
+            handle.addStatement("val %N = %T(%N, %S)", readerName, codecReader, payloadName, methodContext)
+        }
         val reader = CodeBlock.of("%N", readerName)
         val arguments = method.request.parameters
             .mapIndexed { index, parameter ->
@@ -363,7 +383,7 @@ internal object PortalStubGenerator {
                     handle.addStatement("val %N = %N[%L]", argumentName, grantedName, descriptorIndex++)
                     CodeBlock.of("%N", argumentName)
                 }
-                is Kind.InputSnapshot, is Kind.Value ->
+                Kind.Blob, is Kind.InputSnapshot, is Kind.Value ->
                     if (PortalCodecEmitter.containsRecord(kind)) {
                         val decode = PortalCodecEmitter.decodeDeferred(
                             kind,
@@ -560,12 +580,19 @@ internal object PortalStubGenerator {
     private enum class DispatcherLocal { Reader, Return, Writer }
 }
 
-private fun TypeSpec.Builder.addSchemaIdentity(schemaId: String): TypeSpec.Builder =
+private fun TypeSpec.Builder.addSchemaIdentity(
+    schemaId: String,
+    hasBlob: Boolean = false,
+): TypeSpec.Builder =
     addAnnotation(
         AnnotationSpec
             .builder(ClassName("kotlin", "OptIn"))
             .addMember("%T::class", ClassName("io.mazewall.platform.lifecycle", "MazewallInternal"))
-            .build(),
+            .apply {
+                if (hasBlob) {
+                    addMember("%T::class", ClassName("io.mazewall.enforcer.api", "MazewallExperimental"))
+                }
+            }.build(),
     ).addAnnotation(
         AnnotationSpec
             .builder(ClassName("io.mazewall.portal.wire", "PortalGeneratedContract"))

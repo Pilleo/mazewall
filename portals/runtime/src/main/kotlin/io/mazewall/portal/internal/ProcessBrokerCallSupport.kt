@@ -1,6 +1,8 @@
 package io.mazewall.portal.internal
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.portal.Capability
+import io.mazewall.portal.PortalBlob
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalInvocationTiming
@@ -51,6 +53,7 @@ internal class BrokerCallContext(
     val multiplexedPool: MultiplexedPool? = null,
 )
 
+@OptIn(MazewallExperimental::class)
 @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Checked-out RPC synchronously destroys worker on Error and wraps transport Exceptions in PortalCallException.
 internal fun <T> callAdmittedFlow(
     context: BrokerCallContext,
@@ -60,10 +63,11 @@ internal fun <T> callAdmittedFlow(
     decodeReply: (ByteArray) -> T,
     deadline: Deadline,
     replyLease: PortalReplyBudget.ReplyLease? = null,
+    auxiliary: List<PortalBlob> = emptyList(),
 ): T {
     val muxPool = context.multiplexedPool
     if (muxPool != null) {
-        return callMultiplexedFlow(context, muxPool, method, payload, fds, decodeReply, deadline, replyLease)
+        return callMultiplexedFlow(context, muxPool, method, payload, fds, decodeReply, deadline, replyLease, auxiliary)
     }
     PortalGrantTransfer.verify(context.policy.grantIssuer, method, fds)
     val admittedAt = System.nanoTime()
@@ -79,6 +83,7 @@ internal fun <T> callAdmittedFlow(
             method = method,
             payload = payload,
             fds = fds,
+            auxiliary = auxiliary,
             decodeReply = decodeReply,
             deadline = deadline,
             replyLease = replyLease,
@@ -138,21 +143,24 @@ private class CallAttemptHooks(
     val releaseWorker: () -> Unit,
 )
 
+@OptIn(MazewallExperimental::class)
 private fun <T> executeCheckedOutRpc(
     context: BrokerCallContext,
     slot: WorkerSlot,
     method: PortalMethod,
     payload: ByteArray,
     fds: List<Capability.ReadFd>,
+    auxiliary: List<PortalBlob>,
     decodeReply: (ByteArray) -> T,
     deadline: Deadline,
     replyLease: PortalReplyBudget.ReplyLease?,
     hooks: CallAttemptHooks,
 ): BrokerCallOutcome<T> {
-    val request = PortalFrame(PortalKind.Request, context.nextId.getAndIncrement(), method, PortalPayload.wrapOwned(payload), fds.size)
+    val totalFds = fds.size + auxiliary.size
+    val request = PortalFrame(PortalKind.Request, context.nextId.getAndIncrement(), method, PortalPayload.wrapOwned(payload), totalFds)
     PortalInvocationRetirement.dispatched(context.broker)
     hooks.onStateChange(PortalBrokerCallMachine.evaluate(PortalBrokerCallState.Idle, PortalBrokerCallEvent.RequestSent(request)).state)
-    slot.channel.sendCapabilities(request, fds, deadline)
+    slot.channel.sendFrameWithAuxiliary(request, fds, auxiliary, deadline)
     val reply = slot.channel.receiveReply(deadline) { header ->
         replyLease?.acquire(header.payloadLen) { slot.channel.isClosedForIo() }
     }

@@ -116,6 +116,20 @@ public object PortalCodec {
         }
     }
 
+    @JvmOverloads
+    public fun requireMinCapabilityCount(
+        actual: Int,
+        expectedCapabilities: Int,
+        context: String? = null,
+    ) {
+        if (actual < expectedCapabilities || actual > MAX_FDS) {
+            throw PortalMalformedPayloadException(
+                "expected between $expectedCapabilities and $MAX_FDS descriptors, received $actual",
+                context,
+            )
+        }
+    }
+
     public fun encodeBoolean(value: Boolean): ByteArray = byteArrayOf(if (value) 1 else 0)
 
     public fun encodeByte(value: Byte): ByteArray = byteArrayOf(value)
@@ -185,6 +199,7 @@ public object PortalCodec {
         private var contextLen: Long = if (context.isNullOrBlank()) 0L else context.length.toLong()
         private var remainingCollectionElements = PortalRequestWriter.DEFAULT_MAX_TOTAL_ELEMENTS
         private val replyMeter = PortalReplyBudget.current()
+        internal val auxiliaryState: ReaderAuxiliaryState = ReaderAuxiliaryState()
 
         public fun <T> inContext(
             segment: String,
@@ -401,6 +416,7 @@ public object PortalCodec {
             if (pos != buf.size) {
                 throw malformed("trailing payload bytes (${buf.size - pos} unconsumed)")
             }
+            auxiliaryState.requireAllConsumed(this)
         }
 
         private fun requireRemaining(size: Int) {

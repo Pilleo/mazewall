@@ -1,8 +1,10 @@
 package io.mazewall.portal.internal
 
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.portal.Capability
+import io.mazewall.portal.PortalBlob
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalInvocationTiming
@@ -499,6 +501,7 @@ internal class InFlightCall(
 }
 
 // SUPPRESSION-RATIONALE: [cleanup-boundary] Multiplexed RPC fails its slot on transport/protocol/fatal errors while keeping healthy workers live on host/remote errors.
+@OptIn(MazewallExperimental::class)
 @Suppress("TooGenericExceptionCaught")
 internal fun <T> callMultiplexedFlow(
     context: BrokerCallContext,
@@ -509,6 +512,7 @@ internal fun <T> callMultiplexedFlow(
     decodeReply: (ByteArray) -> T,
     deadline: Deadline,
     replyLease: PortalReplyBudget.ReplyLease?,
+    auxiliary: List<PortalBlob> = emptyList(),
 ): T {
     PortalGrantTransfer.verify(context.policy.grantIssuer, method, fds)
     val admittedAt = System.nanoTime()
@@ -520,10 +524,10 @@ internal fun <T> callMultiplexedFlow(
     val dispatchedAt = System.nanoTime()
     var healthyOutcome = false
     var callState: PortalBrokerCallState = PortalBrokerCallState.Idle
-    val request = PortalFrame(PortalKind.Request, context.nextId.getAndIncrement(), method, PortalPayload.wrapOwned(payload), fds.size)
+    val request = PortalFrame(PortalKind.Request, context.nextId.getAndIncrement(), method, PortalPayload.wrapOwned(payload), fds.size + auxiliary.size)
     val call = InFlightCall(request, replyLease, deadline)
     val outcome = try {
-        val reply = exchangeMultiplexedFrame(context, slot, mux, permit, fds, call, deadline) { callState = it }
+        val reply = exchangeMultiplexedFrame(context, slot, mux, permit, fds, auxiliary, call, deadline) { callState = it }
         evaluateMultiplexedReply(
             reply = reply,
             decodeReply = decodeReply,
@@ -603,12 +607,14 @@ private fun failMuxSlot(
     mux.fail(cause)
 }
 
+@OptIn(MazewallExperimental::class)
 private fun exchangeMultiplexedFrame(
     context: BrokerCallContext,
     slot: WorkerSlot,
     mux: SlotMultiplexer,
     permit: SlotMultiplexer.Permit,
     fds: List<Capability.ReadFd>,
+    auxiliary: List<PortalBlob>,
     call: InFlightCall,
     deadline: Deadline,
     onStateChange: (PortalBrokerCallState) -> Unit,
@@ -624,7 +630,7 @@ private fun exchangeMultiplexedFrame(
     try {
         PortalInvocationRetirement.dispatched(context.broker)
         onStateChange(PortalBrokerCallMachine.evaluate(PortalBrokerCallState.Idle, PortalBrokerCallEvent.RequestSent(call.request)).state)
-        slot.channel.sendCapabilities(call.request, fds, deadline)
+        slot.channel.sendFrameWithAuxiliary(call.request, fds, auxiliary, deadline)
         return call.awaitReply(deadline).also { replyReceived = true }
     } finally {
         mux.unregisterCall(call.request.requestId, call)

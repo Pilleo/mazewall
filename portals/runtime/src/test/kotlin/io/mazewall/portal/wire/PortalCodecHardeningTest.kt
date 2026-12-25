@@ -64,13 +64,13 @@ class PortalCodecHardeningTest {
         val exactWriter = PortalRequestWriter()
         exactWriter.inputSnapshot(exactStream, maximumBytes = 4_096)
         assertEquals(4_096L, exactStream.bytesRead)
-        assertEquals(4 + 4_096, exactWriter.toByteArray().size)
+        assertEquals(1 + 4 + 4_096, exactWriter.toByteArray().size)
 
         val maxIntStream = CountingInputStream(byteArrayOf(1, 2, 3))
         val maxIntWriter = PortalRequestWriter()
         maxIntWriter.inputSnapshot(maxIntStream, maximumBytes = Int.MAX_VALUE)
         assertEquals(3L, maxIntStream.bytesRead)
-        assertEquals(7, maxIntWriter.toByteArray().size)
+        assertEquals(8, maxIntWriter.toByteArray().size)
     }
 
     @Test

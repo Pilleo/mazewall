@@ -136,7 +136,7 @@ public object PortalWireSchema {
             Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT,
             Kind.UriT, Kind.BigIntegerT,
             Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
-            Kind.ReadFd, Kind.UnitT,
+            Kind.ReadFd, Kind.Blob, Kind.UnitT,
             -> appendLine(field)
         }
     }
@@ -202,7 +202,7 @@ public object PortalWireSchema {
             Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT,
             Kind.UriT, Kind.BigIntegerT,
             Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
-            Kind.ReadFd, Kind.UnitT,
+            Kind.ReadFd, Kind.Blob, Kind.UnitT,
             -> Unit
         }
     }
@@ -230,7 +230,7 @@ public object PortalWireSchema {
             Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT,
             Kind.UriT, Kind.BigIntegerT,
             Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
-            Kind.ReadFd, Kind.UnitT,
+            Kind.ReadFd, Kind.Blob, Kind.UnitT,
             -> error("unexpected non-named kind: $kind")
         }
     }

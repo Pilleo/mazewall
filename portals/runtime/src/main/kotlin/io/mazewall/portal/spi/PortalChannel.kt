@@ -1,4 +1,5 @@
 package io.mazewall.portal.spi
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
@@ -22,6 +23,7 @@ import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.portal.Capability
+import io.mazewall.portal.PortalBlob
 import io.mazewall.portal.PortalDescriptorIdentity
 import java.nio.file.Path
 import java.util.concurrent.locks.ReentrantLock
@@ -135,42 +137,80 @@ public class PortalChannel(
         }
     }
 
+    @OptIn(MazewallExperimental::class)
     internal fun sendCapabilities(
         frame: PortalFrame,
         capabilities: List<Capability.ReadFd>,
         deadline: Deadline,
     ) {
-        require(capabilities.size == frame.fdCount)
+        sendFrameWithAuxiliary(frame, capabilities, emptyList(), deadline)
+    }
+
+    @OptIn(MazewallExperimental::class)
+    internal fun sendFrameWithAuxiliary(
+        frame: PortalFrame,
+        capabilities: List<Capability.ReadFd>,
+        auxiliaryBlobs: List<PortalBlob>,
+        deadline: Deadline,
+    ) {
+        require(capabilities.size + auxiliaryBlobs.size == frame.fdCount)
         require(frame.payload.size <= sendPayloadLimit && frame.fdCount <= capabilityLimit) { "Portal frame exceeds configured send bounds" }
         terminalOnFailure(sendLock, deadline) {
-            if (capabilities.isEmpty()) {
+            if (capabilities.isEmpty() && auxiliaryBlobs.isEmpty()) {
                 writeFrame(frame, deadline)
             } else {
-                val orderedUnique = capabilities.distinctBy { it.lockOrder }.sortedBy { it.lockOrder }
-                val borrowed = java.util.IdentityHashMap<Capability.ReadFd, FileDescriptor<*, FdState.Open, FdOwnership>>(orderedUnique.size)
-                borrowAllCapabilities(orderedUnique, 0, deadline, borrowed) {
-                    val fds = capabilities.map { borrowed.getValue(it) }
+                val targets =
+                    buildList(capabilities.size + auxiliaryBlobs.size) {
+                        capabilities.forEach { add(DescriptorTarget.Cap(it)) }
+                        auxiliaryBlobs.forEach { add(DescriptorTarget.Blob(it)) }
+                    }
+                val orderedUnique = targets.distinctBy { it.lockOrder }.sortedBy { it.lockOrder }
+                val borrowed = HashMap<Long, FileDescriptor<*, FdState.Open, FdOwnership>>(orderedUnique.size)
+                borrowAllTargets(orderedUnique, 0, deadline, borrowed) {
+                    val fds = targets.map { borrowed.getValue(it.lockOrder) }
                     io.sendFrameWithDescriptors(frame.headerBytes(), frame.payload.unsafeBytes(), fds, deadline)
                 }
             }
         }
     }
 
-    private fun borrowAllCapabilities(
-        orderedCapabilities: List<Capability.ReadFd>,
+    @OptIn(MazewallExperimental::class)
+    private sealed interface DescriptorTarget {
+        val lockOrder: Long
+
+        data class Cap(
+            val capability: Capability.ReadFd,
+        ) : DescriptorTarget {
+            override val lockOrder: Long get() = capability.lockOrder
+        }
+
+        data class Blob(
+            val blob: PortalBlob,
+        ) : DescriptorTarget {
+            override val lockOrder: Long get() = blob.lockOrder
+        }
+    }
+
+    @OptIn(MazewallExperimental::class)
+    private fun borrowAllTargets(
+        orderedTargets: List<DescriptorTarget>,
         index: Int,
         deadline: Deadline,
-        borrowed: MutableMap<Capability.ReadFd, FileDescriptor<*, FdState.Open, FdOwnership>>,
+        borrowed: MutableMap<Long, FileDescriptor<*, FdState.Open, FdOwnership>>,
         block: () -> Unit,
     ) {
-        if (index == orderedCapabilities.size) {
+        if (index == orderedTargets.size) {
             block()
             return
         }
-        val cap = orderedCapabilities[index]
-        cap.borrowUntil(deadline, closed::get) { fd ->
-            borrowed[cap] = fd
-            borrowAllCapabilities(orderedCapabilities, index + 1, deadline, borrowed, block)
+        val target = orderedTargets[index]
+        val next: (FileDescriptor<*, FdState.Open, FdOwnership>) -> Unit = { fd ->
+            borrowed[target.lockOrder] = fd
+            borrowAllTargets(orderedTargets, index + 1, deadline, borrowed, block)
+        }
+        when (target) {
+            is DescriptorTarget.Cap -> target.capability.borrowUntil(deadline, closed::get, next)
+            is DescriptorTarget.Blob -> target.blob.borrowUntil(deadline, closed::get, next)
         }
     }
 

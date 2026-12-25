@@ -190,7 +190,7 @@ class PortalCodecEmitterMatrixTest {
             Triple(Kind.DoubleArrayT, ".doubleArray(", "doubleArray()"),
             Triple(SAMPLE_ENUM, ".enumValue(", ".enumValue("),
             Triple(SAMPLE_EMPTY, "", "EmptyObj"),
-            Triple(Kind.InputSnapshot(128), ".inputSnapshot(", ".bytes().inputStream()"),
+            Triple(Kind.InputSnapshot(128), ".inputSnapshot(", ".inputSnapshot(128)"),
             Triple(Kind.UnitT, "", "Unit"),
         )
 

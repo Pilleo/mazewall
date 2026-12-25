@@ -1,5 +1,6 @@
 package io.mazewall.portal
 
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.execution.ExecutionDiagnosticState
 import io.mazewall.enforcer.api.execution.ExecutionDiagnostics
 import io.mazewall.enforcer.api.execution.ExecutionGeneration
@@ -22,6 +23,7 @@ import io.mazewall.portal.internal.BrokerSpawnContext
 import io.mazewall.portal.internal.BrokerSpawnState
 import io.mazewall.portal.internal.CloseOperation
 import io.mazewall.portal.internal.ClosePreparation
+import io.mazewall.portal.internal.EncodedCallEnv
 import io.mazewall.portal.internal.IncompleteBrokerCleanupException
 import io.mazewall.portal.internal.MultiplexedPool
 import io.mazewall.portal.internal.PortalBrokerPolicy
@@ -42,6 +44,7 @@ import io.mazewall.portal.internal.awaitBrokerCloseOperation
 import io.mazewall.portal.internal.awaitBrokerStartup
 import io.mazewall.portal.internal.awaitMaintenance
 import io.mazewall.portal.internal.callAdmittedFlow
+import io.mazewall.portal.internal.invokeEncodedWithAuxiliary
 import io.mazewall.portal.internal.newBrokerCallContext
 import io.mazewall.portal.internal.raiseBrokerFailure
 import io.mazewall.portal.internal.spawnWorkerFlow
@@ -523,6 +526,7 @@ public class ProcessBroker internal constructor(
     ): T = replies.raw(method, payload, fds, raw = false, decodeReply = decodeReply) { it }
 
     /** Owns the reservation across wire validation and result materialization. */
+    @OptIn(MazewallExperimental::class)
     internal inner class ReplyCalls {
         fun <D, T> encoded(
             method: PortalMethod,
@@ -530,22 +534,11 @@ public class ProcessBroker internal constructor(
             encode: (PortalRequestWriter) -> Unit,
             decodeReply: (ByteArray) -> D,
             finish: (D) -> T,
-        ): T =
-            admission.withAdmission(0, granted.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
-                policy.requestBytes.reserve(0L).retireAfter { reservation ->
-                    val writer = newRequestWriter().withCapacityReservation { reservation.expandTo(OWNED_WIRE_COPIES * it.toLong()) }
-                    encode(writer)
-                    if (deadline.isExpired() || runtimeState.lifecycle != ProcessBrokerLifecycle.Running) {
-                        throw PortalCallException("Portal request expired or broker stopped during encoding", PortalInvocationEvidence.NOT_STARTED)
-                    }
-                    val payload = writer.toByteArray()
-                    reservation.shrinkTo(OWNED_WIRE_COPIES * payload.size.toLong())
-                    admission.withReplyLease(raw = false, deadline = deadline) { lease ->
-                        val decoded = callAdmitted(method, payload, granted.toList(), decodeReply, deadline, lease)
-                        lease.runWithMeter { finish(decoded) }
-                    }
-                }
-            }
+        ): T {
+            val env = EncodedCallEnv(admission, policy.requestBytes, OWNED_WIRE_COPIES, limits.maxCapabilities, ::newRequestWriter) { runtimeState.lifecycle == ProcessBrokerLifecycle.Running }
+            val deadline = PortalInvocationRetirement.deadline(this@ProcessBroker)
+            return invokeEncodedWithAuxiliary(env, granted, deadline, encode, { p, f, a, d, l -> callAdmitted(method, p, f, decodeReply, d, l, a) }, finish)
+        }
 
         fun <A, R> submit(
             operation: PortalOperation<*, A, R>,
@@ -667,6 +660,7 @@ public class ProcessBroker internal constructor(
         }
     }
 
+    @OptIn(MazewallExperimental::class)
     private fun <T> callAdmitted(
         method: PortalMethod,
         payload: ByteArray,
@@ -674,7 +668,8 @@ public class ProcessBroker internal constructor(
         decodeReply: (ByteArray) -> T,
         deadline: Deadline,
         replyLease: io.mazewall.portal.wire.PortalReplyBudget.ReplyLease? = null,
-    ): T = callAdmittedFlow(callContext, method, payload, fds, decodeReply, deadline, replyLease)
+        auxiliary: List<PortalBlob> = emptyList(),
+    ): T = callAdmittedFlow(callContext, method, payload, fds, decodeReply, deadline, replyLease, auxiliary)
 
     private fun checkoutWorker(deadline: Deadline): WorkerSlot =
         try {

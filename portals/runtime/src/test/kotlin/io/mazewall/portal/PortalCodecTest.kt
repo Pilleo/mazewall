@@ -296,6 +296,7 @@ class PortalCodecTest {
             add(PortalCodec.encodeString("y"))
             add(PortalCodec.encodeString("b"))
             add(PortalCodec.encodeInt(0))
+            add(PortalCodec.encodeByte(0))
             add(PortalCodec.encodeBytes("snapshot-body".toByteArray(Charsets.UTF_8)))
         }
         assertArrayEquals(PortalCodec.concat(expectedParts), writer.toByteArray())
@@ -423,10 +424,10 @@ class PortalCodecTest {
         // InputSnapshot bounds and peak allocation include bounded scratch buffer.
         val snapWriter = PortalRequestWriter(maxBytes = 64)
         snapWriter.inputSnapshot(ByteArray(12).inputStream(), 16)
-        assertTrue(snapWriter.peakAllocatedBytes >= 16L)
-        assertEquals(16, snapWriter.toByteArray().size)
-        // Trimming a 64-byte buffer to 16 bytes accounts for both live buffer and copy.
-        assertTrue(snapWriter.peakAllocatedBytes >= 80L)
+        assertTrue(snapWriter.peakAllocatedBytes >= 17L)
+        assertEquals(17, snapWriter.toByteArray().size)
+        // Trimming a 64-byte buffer to 17 bytes accounts for both live buffer and copy.
+        assertTrue(snapWriter.peakAllocatedBytes >= 81L)
         val snapshotOverflow =
             assertThrows(PortalCallException::class.java) {
                 PortalRequestWriter(maxBytes = 64).inputSnapshot(ByteArray(17).inputStream(), 16)

@@ -11,6 +11,7 @@ import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalPayload
 import io.mazewall.portal.spi.PortalRemoteFailure
 import io.mazewall.portal.spi.PortalRemoteFailureCodec
+import io.mazewall.portal.wire.PortalAuxiliaryDescriptors
 import io.mazewall.portal.wire.PortalDeclaredExceptionMapper
 import io.mazewall.portal.wire.PortalMethod
 import java.util.concurrent.ExecutorService
@@ -208,6 +209,7 @@ internal class PortalWorkerDriver(
         fatalFailure: AtomicReference<Throwable?>,
     ) {
         var capabilitiesClosed = false
+        val auxScope = PortalAuxiliaryDescriptors.openWorkerScope()
         try {
             if (fatalFailure.get() != null) {
                 capabilitiesClosed = true
@@ -217,22 +219,24 @@ internal class PortalWorkerDriver(
             val outcome =
                 FailureBoundary.runCatchingAll(
                     action = {
-                        DispatchOutcome.Succeeded(
-                            dispatcher.dispatch(
-                                received.frame.method,
-                                received.frame.payload.unsafeBytes(),
-                                received.capabilities,
-                            ),
-                        )
+                        PortalAuxiliaryDescriptors.withScope(auxScope) {
+                            DispatchOutcome.Succeeded(
+                                dispatcher.dispatch(
+                                    received.frame.method,
+                                    received.frame.payload.unsafeBytes(),
+                                    received.capabilities,
+                                ),
+                            )
+                        }
                     },
                     onFailure = { failure -> DispatchOutcome.Failed(unwrapInvocation(failure)) },
                 )
-            val capabilityFailure = closeCapabilitiesOutcome(received.capabilities)
+            val capabilityFailure = closeDispatchResources(auxScope, received.capabilities)
             capabilitiesClosed = true
             val replyFrame = buildMultiplexedReply(received.frame, outcome, capabilityFailure, fatalFailure) ?: return
             sendMultiplexedReply(replyFrame, fatalFailure)
         } catch (unexpected: Throwable) {
-            if (!capabilitiesClosed) closeCapabilitiesSafely(received.capabilities, fatalFailure)
+            if (!capabilitiesClosed) closeDispatchResourcesSafely(auxScope, received.capabilities, fatalFailure)
             failMultiplexed(fatalFailure, unexpected)
         }
     }
@@ -276,6 +280,28 @@ internal class PortalWorkerDriver(
             }
         } catch (sendFailure: Throwable) {
             failMultiplexed(fatalFailure, sendFailure)
+        }
+    }
+
+    private fun closeDispatchResources(
+        auxScope: PortalAuxiliaryDescriptors.WorkerScope,
+        capabilities: List<Capability.ReadFd>,
+    ): Throwable? {
+        val retirement = ResourceRetirement()
+        retirement.attempt { auxScope.close() }
+        if (capabilities.isNotEmpty()) {
+            retirement.attempt { Capability.closeAll(capabilities) }
+        }
+        return retirement.finishFailure()
+    }
+
+    private fun closeDispatchResourcesSafely(
+        auxScope: PortalAuxiliaryDescriptors.WorkerScope,
+        capabilities: List<Capability.ReadFd>,
+        fatalFailure: AtomicReference<Throwable?>,
+    ) {
+        closeDispatchResources(auxScope, capabilities)?.let { failure ->
+            failMultiplexed(fatalFailure, failure)
         }
     }
 
@@ -350,22 +376,23 @@ internal class PortalWorkerDriver(
             Capability.closeAll(received.capabilities)
             return
         }
+        val auxScope = PortalAuxiliaryDescriptors.openWorkerScope()
         val outcome =
             FailureBoundary.runCatchingAll(
                 action = {
-                    DispatchOutcome.Succeeded(
-                        dispatcher.dispatch(
-                            dispatch.request.method,
-                            dispatch.request.payload.unsafeBytes(),
-                            received.capabilities,
-                        ),
-                    )
+                    PortalAuxiliaryDescriptors.withScope(auxScope) {
+                        DispatchOutcome.Succeeded(
+                            dispatcher.dispatch(
+                                dispatch.request.method,
+                                dispatch.request.payload.unsafeBytes(),
+                                received.capabilities,
+                            ),
+                        )
+                    }
                 },
                 onFailure = { failure -> DispatchOutcome.Failed(unwrapInvocation(failure)) },
             )
-        val capabilityRetirement = ResourceRetirement()
-        capabilityRetirement.attempt { Capability.closeAll(received.capabilities) }
-        val capabilityFailure = capabilityRetirement.finishFailure()
+        val capabilityFailure = closeDispatchResources(auxScope, received.capabilities)
         val dispatchEvent =
             when (outcome) {
                 is DispatchOutcome.Succeeded -> {

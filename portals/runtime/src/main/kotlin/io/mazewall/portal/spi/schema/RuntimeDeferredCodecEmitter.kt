@@ -161,7 +161,7 @@ internal class RuntimeDeferredCodecEmitter(
             Kind.UriT, Kind.BigIntegerT,
             Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
             is Kind.EmptyObjectT, is Kind.EnumT,
-            Kind.ReadFd, is Kind.InputSnapshot, Kind.UnitT,
+            Kind.ReadFd, Kind.Blob, is Kind.InputSnapshot, Kind.UnitT,
             -> error("deferred decode requested for non-record kind: $kind")
         }
 

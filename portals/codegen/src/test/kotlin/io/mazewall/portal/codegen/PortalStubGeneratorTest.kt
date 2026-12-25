@@ -209,7 +209,32 @@ class PortalStubGeneratorTest {
 
         assertTrue(stub.contains("writer.inputSnapshot(source, 64)"), stub)
         assertFalse(stub.contains("PortalInputSnapshot.capture("), stub)
-        assertTrue(dispatcher.contains("reader.bytes().inputStream()"), dispatcher)
+        assertTrue(dispatcher.contains("reader.inputSnapshot(64)"), dispatcher)
+        assertTrue(dispatcher.contains("requireMinCapabilityCount("), dispatcher)
+        assertTrue(dispatcher.contains("withAuxiliaryDescriptors("), dispatcher)
+    }
+
+    @OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+    interface BlobService {
+        fun digest(
+            blob: io.mazewall.portal.PortalBlob,
+            label: String,
+        ): Long
+    }
+
+    @Test
+    fun `PortalBlob generates experimental opt-in, auxiliary descriptor check, and skips operation snapshot`() {
+        val files = PortalStubGenerator.generate(BlobService::class.java)
+        val stub = files.single { it.name.endsWith("BlobServicePortalStub") }.toString()
+        val dispatcher = files.single { it.name.endsWith("BlobServicePortalDispatcher") }.toString()
+
+        assertTrue(stub.contains("MazewallExperimental::class"), stub)
+        assertTrue(stub.contains("writer.blob(blob)"), stub)
+        assertFalse(stub.contains("_OPERATION"), stub)
+        assertTrue(dispatcher.contains("MazewallExperimental::class"), dispatcher)
+        assertTrue(dispatcher.contains("requireMinCapabilityCount("), dispatcher)
+        assertTrue(dispatcher.contains("withAuxiliaryDescriptors("), dispatcher)
+        assertTrue(dispatcher.contains("reader.portalBlob()"), dispatcher)
     }
 
     interface HostCallbackService {

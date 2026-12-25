@@ -9,7 +9,6 @@ import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_BIG_INTEGER
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_BOOLEAN
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_BYTE
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_BYTE_ARRAY
-import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_BYTE_ARRAY_INPUT_STREAM
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_CHAR
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_CLASS
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_COLLECTIONS
@@ -21,7 +20,6 @@ import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_FLOAT
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_FLOAT_ARRAY
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_FUNCTION0
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_FUNCTION1
-import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_INPUT_STREAM
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_INSTANT
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_INT
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_INT_ARRAY
@@ -54,8 +52,15 @@ import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_FN1_SAM
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.classDescOf
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.emitBox
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.emitLambda
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.emitReadBlob
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.emitReadSnapshot
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.emitRequireNonNull
-import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.emitUnboxOrCast
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.emitWriteBlob
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.emitWriteEnum
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.emitWritePrimitive
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.emitWriteRef
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.emitWriteSnapshot
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.emitWriteToString
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.methodTypeDescOf
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.resolveRecordReaderMember
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.subtypeTypeName
@@ -231,7 +236,7 @@ internal class RuntimeCodecHelperEmitter(
             is Kind.EnumT -> emitWriteEnum(cb, writerSlot, valueSlot)
             is Kind.EmptyObjectT -> Unit
             is Kind.AdaptedT -> emitEncodeAdapted(cb, adaptersSlot, writerSlot, valueSlot, kind)
-            is Kind.InputSnapshot -> emitWriteSnapshot(cb, writerSlot, valueSlot, kind)
+            Kind.Blob, is Kind.InputSnapshot -> emitEncodeAuxiliary(cb, writerSlot, valueSlot, kind as Kind.Parameter)
             is Kind.RecordT -> emitEncodeRecord(cb, adaptersSlot, writerSlot, valueSlot, kind)
             is Kind.SealedT -> emitEncodeSealed(cb, adaptersSlot, writerSlot, valueSlot, kind)
             is Kind.NullableT -> emitEncodeValue(cb, adaptersSlot, writerSlot, valueSlot, kind.element, nullable = true)
@@ -250,6 +255,33 @@ internal class RuntimeCodecHelperEmitter(
             Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT,
             Kind.UriT,
             -> error("scalar kind missing from encode tables: $kind")
+        }
+    }
+
+    private fun emitEncodeAuxiliary(
+        cb: CodeBuilder,
+        writerSlot: Int,
+        valueSlot: Int,
+        kind: Kind.Parameter,
+    ) {
+        when (kind) {
+            Kind.Blob -> emitWriteBlob(cb, writerSlot, valueSlot)
+            is Kind.InputSnapshot -> emitWriteSnapshot(cb, writerSlot, valueSlot, kind)
+            Kind.ReadFd -> error("ReadFd is not encoded in the payload")
+            is Kind.Value -> error("value kind passed to emitEncodeAuxiliary: $kind")
+        }
+    }
+
+    private fun emitDecodeAuxiliary(
+        cb: CodeBuilder,
+        readerSlot: Int,
+        kind: Kind.Parameter,
+    ) {
+        when (kind) {
+            Kind.Blob -> emitReadBlob(cb, readerSlot)
+            is Kind.InputSnapshot -> emitReadSnapshot(cb, readerSlot, kind)
+            Kind.ReadFd -> error("ReadFd is taken from granted FDs")
+            is Kind.Value -> error("value kind passed to emitDecodeAuxiliary: $kind")
         }
     }
 
@@ -520,7 +552,7 @@ internal class RuntimeCodecHelperEmitter(
                 cb.getstatic(objDesc, "INSTANCE", objDesc)
             }
             is Kind.AdaptedT -> emitDecodeAdapted(cb, adaptersSlot, readerSlot, kind)
-            is Kind.InputSnapshot -> emitReadSnapshot(cb, readerSlot)
+            Kind.Blob, is Kind.InputSnapshot -> emitDecodeAuxiliary(cb, readerSlot, kind as Kind.Parameter)
             is Kind.NullableT -> emitDecodeValue(cb, adaptersSlot, readerSlot, kind.element, nullable = true)
             is Kind.OptionalT -> emitDecodeOptional(cb, adaptersSlot, readerSlot, kind)
             is Kind.SealedT -> emitDecodeSealed(cb, adaptersSlot, readerSlot, kind)
@@ -568,17 +600,6 @@ internal class RuntimeCodecHelperEmitter(
         cb.ldc(enumDesc)
         cb.invokevirtual(CD_READER, "enumValue", MethodTypeDesc.of(CD_ENUM, CD_CLASS))
         cb.checkcast(enumDesc)
-    }
-
-    private fun emitReadSnapshot(
-        cb: CodeBuilder,
-        readerSlot: Int,
-    ) {
-        cb.new_(CD_BYTE_ARRAY_INPUT_STREAM)
-        cb.dup()
-        cb.aload(readerSlot)
-        cb.invokevirtual(CD_READER, "bytes", MethodTypeDesc.of(CD_BYTE_ARRAY))
-        cb.invokespecial(CD_BYTE_ARRAY_INPUT_STREAM, ConstantDescs.INIT_NAME, MethodTypeDesc.of(CD_VOID, CD_BYTE_ARRAY))
     }
 
     private fun emitDecodeOptional(
@@ -717,63 +738,4 @@ internal class RuntimeCodecHelperEmitter(
         emitLambda(cb, ownerDesc, "invoke", adapterCtx.readFactoryType, MTD_FN0_SAM, valFn, adapterCtx.readImplType)
         cb.invokevirtual(CD_READER, "map", MethodTypeDesc.of(CD_MAP, CD_FUNCTION0, CD_FUNCTION0))
     }
-}
-
-private fun emitWriteToString(
-    cb: CodeBuilder,
-    writerSlot: Int,
-    valueSlot: Int,
-) {
-    cb.aload(writerSlot)
-    cb.aload(valueSlot)
-    cb.invokevirtual(CD_OBJECT, "toString", MethodTypeDesc.of(CD_STRING))
-    cb.invokevirtual(CD_WRITER, "string", MethodTypeDesc.of(CD_VOID, CD_STRING))
-}
-
-private fun emitWriteEnum(
-    cb: CodeBuilder,
-    writerSlot: Int,
-    valueSlot: Int,
-) {
-    cb.aload(writerSlot)
-    cb.aload(valueSlot)
-    cb.checkcast(CD_ENUM)
-    cb.invokevirtual(CD_WRITER, "enumValue", MethodTypeDesc.of(CD_VOID, CD_ENUM))
-}
-
-private fun emitWriteSnapshot(
-    cb: CodeBuilder,
-    writerSlot: Int,
-    valueSlot: Int,
-    kind: Kind.InputSnapshot,
-) {
-    cb.aload(writerSlot)
-    cb.aload(valueSlot)
-    cb.checkcast(CD_INPUT_STREAM)
-    cb.loadConstant(kind.maximumBytes)
-    cb.invokevirtual(CD_WRITER, "inputSnapshot", MethodTypeDesc.of(CD_VOID, CD_INPUT_STREAM, CD_INT))
-}
-
-private fun emitWritePrimitive(
-    cb: CodeBuilder,
-    writerSlot: Int,
-    valueSlot: Int,
-    spec: RuntimeCodecHelperEmitter.PrimitiveSpec,
-) {
-    cb.aload(writerSlot)
-    cb.aload(valueSlot)
-    emitUnboxOrCast(cb, spec.primitive)
-    cb.invokevirtual(CD_WRITER, spec.methodName, MethodTypeDesc.of(CD_VOID, spec.desc))
-}
-
-private fun emitWriteRef(
-    cb: CodeBuilder,
-    writerSlot: Int,
-    valueSlot: Int,
-    spec: RuntimeCodecHelperEmitter.RefSpec,
-) {
-    cb.aload(writerSlot)
-    cb.aload(valueSlot)
-    cb.checkcast(spec.desc)
-    cb.invokevirtual(CD_WRITER, spec.methodName, MethodTypeDesc.of(CD_VOID, spec.desc))
 }
