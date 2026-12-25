@@ -60,7 +60,7 @@ public final class SbobPremain {
             throw new IllegalStateException(message);
         }
 
-        if (!appendRequiredBootstrapJars(instrumentation, agentLoader == null, agentArgs)) {
+        if (!appendRequiredBootstrapJars(vmArgs, instrumentation, agentLoader == null, agentArgs)) {
             return;
         }
 
@@ -132,7 +132,19 @@ public final class SbobPremain {
                     "io/mazewall/enforcer/api/PolicyDefinition.class",
                     "io/mazewall/platform/syscall/Syscall.class");
 
+    private static final String PREMAIN_CLASS_NAME = "io.mazewall.sbob.agent.SbobPremain";
+    private static final String JAVAAGENT_PREFIX = "-javaagent:";
+    private static final String KOTLINX_SERIALIZER_RESOURCE = "kotlinx/serialization/KSerializer.class";
+
     static boolean appendRequiredBootstrapJars(
+            final Instrumentation instrumentation,
+            final boolean strictBootstrap,
+            final String agentArgs) {
+        return appendRequiredBootstrapJars(List.of(), instrumentation, strictBootstrap, agentArgs);
+    }
+
+    static boolean appendRequiredBootstrapJars(
+            final List<String> vmArgs,
             final Instrumentation instrumentation,
             final boolean strictBootstrap,
             final String agentArgs) {
@@ -140,7 +152,7 @@ public final class SbobPremain {
         if (loader == null) {
             loader = ClassLoader.getSystemClassLoader();
         }
-        return appendRequiredBootstrapJars(instrumentation, loader, strictBootstrap, agentArgs);
+        return appendRequiredBootstrapJars(vmArgs, instrumentation, loader, strictBootstrap, agentArgs);
     }
 
     static boolean appendRequiredBootstrapJars(
@@ -148,6 +160,30 @@ public final class SbobPremain {
             final ClassLoader loader,
             final boolean strictBootstrap,
             final String agentArgs) {
+        return appendRequiredBootstrapJars(List.of(), instrumentation, loader, strictBootstrap, agentArgs);
+    }
+
+    static boolean appendRequiredBootstrapJars(
+            final List<String> vmArgs,
+            final Instrumentation instrumentation,
+            final ClassLoader loader,
+            final boolean strictBootstrap,
+            final String agentArgs) {
+        Path bundleJar = resolveJavaAgentBundleJar(vmArgs, agentArgs);
+        if (bundleJar != null) {
+            try {
+                instrumentation.appendToBootstrapClassLoaderSearch(new JarFile(bundleJar.toFile()));
+                return true;
+            } catch (IOException ex) {
+                if (strictBootstrap) {
+                    return failBootstrap(
+                            "Failed to append agent bootstrap JAR: " + bundleJar,
+                            agentArgs,
+                            ex);
+                }
+                return true;
+            }
+        }
         java.util.Set<Path> seenJars = new java.util.LinkedHashSet<>();
         for (String resource : REQUIRED_BOOTSTRAP_RESOURCES) {
             Path jarPath = resolveJarPathForResource(loader, resource);
@@ -174,6 +210,77 @@ public final class SbobPremain {
             }
         }
         return true;
+    }
+
+    static Path resolveJavaAgentBundleJar(
+            final List<String> vmArgs,
+            final String agentArgs) {
+        for (String arg : vmArgs) {
+            if (arg == null || !arg.startsWith(JAVAAGENT_PREFIX)) {
+                continue;
+            }
+            Path candidate = extractJavaAgentPath(arg.substring(JAVAAGENT_PREFIX.length()), agentArgs);
+            if (candidate != null && isSelfContainedAgentBundle(candidate)) {
+                try {
+                    return candidate.toRealPath();
+                } catch (IOException ex) {
+                    return candidate.toAbsolutePath().normalize();
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Path extractJavaAgentPath(
+            final String spec,
+            final String agentArgs) {
+        String rawPath = spec;
+        if (agentArgs != null && spec.endsWith("=" + agentArgs)) {
+            rawPath = spec.substring(0, spec.length() - agentArgs.length() - 1);
+        } else {
+            int eq = spec.indexOf('=');
+            if (eq > 0 && !isRegularFileQuiet(spec)) {
+                rawPath = spec.substring(0, eq);
+            }
+        }
+        if (rawPath.isBlank()) {
+            return null;
+        }
+        try {
+            Path path = Path.of(rawPath);
+            return Files.isRegularFile(path) ? path : null;
+        } catch (java.nio.file.InvalidPathException ex) {
+            return null;
+        }
+    }
+
+    private static boolean isRegularFileQuiet(final String rawPath) {
+        try {
+            return Files.isRegularFile(Path.of(rawPath));
+        } catch (java.nio.file.InvalidPathException ex) {
+            return false;
+        }
+    }
+
+    private static boolean isSelfContainedAgentBundle(final Path candidate) {
+        try (JarFile jf = new JarFile(candidate.toFile())) {
+            java.util.jar.Manifest manifest = jf.getManifest();
+            if (manifest == null
+                    || !PREMAIN_CLASS_NAME.equals(manifest.getMainAttributes().getValue("Premain-Class"))) {
+                return false;
+            }
+            if (jf.getEntry(KOTLINX_SERIALIZER_RESOURCE) == null) {
+                return false;
+            }
+            for (String resource : REQUIRED_BOOTSTRAP_RESOURCES) {
+                if (jf.getEntry(resource) == null) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (IOException ex) {
+            return false;
+        }
     }
 
     static Path resolveJarPathForResource(

@@ -39,6 +39,7 @@ class AllProductionModuleLocations : LocationProvider {
                 "io.mazewall.sbob.agent.SbobAgent",
                 "io.mazewall.sbob.spring.SbobRuntimeContext",
                 "io.mazewall.sbob.adapters.QuarkusFastJarFrameworkAdapter",
+                "io.mazewall.sbob.micronaut.SbobMicronautRuntimeContext",
             )
         return representatives.mapTo(mutableSetOf()) { name ->
             val domain = Class.forName(name, false, AllProductionModuleLocations::class.java.classLoader).protectionDomain
@@ -78,6 +79,7 @@ class SingletonProviderArchitectureTest {
             "sbob-agent" to "io.mazewall.sbob.agent.SbobAgent",
             "sbob-spring-boot" to "io.mazewall.sbob.spring.SbobRuntimeContext",
             "sbob-adapters" to "io.mazewall.sbob.adapters.QuarkusFastJarFrameworkAdapter",
+            "sbob-micronaut" to "io.mazewall.sbob.micronaut.SbobMicronautRuntimeContext",
         )
         representatives.forEach { (module, representative) ->
             assertTrue(

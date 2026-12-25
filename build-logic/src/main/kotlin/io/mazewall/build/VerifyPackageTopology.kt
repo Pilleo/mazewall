@@ -41,6 +41,7 @@ object PackageTopologyPolicy {
             ":sbob:agent" to listOf("sbob/agent/src/main/kotlin", "sbob/agent/src/main/java"),
             ":sbob:spring-boot" to listOf("sbob/spring-boot/src/main/kotlin", "sbob/spring-boot/src/main/java"),
             ":sbob:adapters" to listOf("sbob/adapters/src/main/kotlin", "sbob/adapters/src/main/java"),
+            ":sbob:micronaut" to listOf("sbob/micronaut/src/main/java"),
         )
 
     val RETIRED_PACKAGES =

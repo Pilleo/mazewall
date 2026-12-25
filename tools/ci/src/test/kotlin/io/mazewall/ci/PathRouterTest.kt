@@ -203,6 +203,7 @@ class PathRouterTest {
                 BaselineKernelTarget.PROFILER,
                 BaselineKernelTarget.SBOB_AGENT,
                 BaselineKernelTarget.SBOB_SPRING_BOOT,
+                BaselineKernelTarget.SBOB_ADAPTERS,
             ),
             sbobSchema.baselineKernelTasks,
         )
@@ -213,7 +214,11 @@ class PathRouterTest {
         val sbobCore = PathRouter.classifyPaths(listOf("sbob/core/src/main/kotlin/Core.kt"))
         assertFalse(sbobCore.runConfined)
         assertEquals(
-            listOf(BaselineKernelTarget.SBOB_AGENT, BaselineKernelTarget.SBOB_SPRING_BOOT),
+            listOf(
+                BaselineKernelTarget.SBOB_AGENT,
+                BaselineKernelTarget.SBOB_SPRING_BOOT,
+                BaselineKernelTarget.SBOB_ADAPTERS,
+            ),
             sbobCore.baselineKernelTasks,
         )
         assertFalse(sbobCore.verifyBaselineResults)
@@ -368,12 +373,18 @@ class PathRouterTest {
             "sbob/runtime/src/main/kotlin/Runtime.kt",
             "sbob/agent/src/main/kotlin/Agent.kt",
             "sbob/spring-boot/src/main/kotlin/AutoConfig.kt",
+            "sbob/adapters/src/main/kotlin/Adapter.kt",
+            "sbob/micronaut/src/main/java/io/mazewall/sbob/micronaut/SbobMicronautStageK1Listener.java",
         )) {
             val sbobDecision = PathRouter.classifyPaths(listOf(sbobKernelPath))
             assertEquals(
-                listOf(BaselineKernelTarget.SBOB_AGENT, BaselineKernelTarget.SBOB_SPRING_BOOT),
+                listOf(
+                    BaselineKernelTarget.SBOB_AGENT,
+                    BaselineKernelTarget.SBOB_SPRING_BOOT,
+                    BaselineKernelTarget.SBOB_ADAPTERS,
+                ),
                 sbobDecision.baselineKernelTasks,
-                "Expected :sbob:agent:kernelCheck and :sbob:spring-boot:kernelCheck for $sbobKernelPath",
+                "Expected :sbob:agent:kernelCheck, :sbob:spring-boot:kernelCheck, and :sbob:adapters:kernelCheck for $sbobKernelPath",
             )
             assertFalse(sbobDecision.verifyBaselineResults)
             assertFalse(sbobDecision.runConfined)
@@ -390,6 +401,7 @@ class PathRouterTest {
                 BaselineKernelTarget.PORTALS_RUNTIME,
                 BaselineKernelTarget.SBOB_AGENT,
                 BaselineKernelTarget.SBOB_SPRING_BOOT,
+                BaselineKernelTarget.SBOB_ADAPTERS,
             ),
             combinedScoped.baselineKernelTasks,
         )

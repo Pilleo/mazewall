@@ -6,8 +6,10 @@ import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.SbobFailureException
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.zip.ZipFile
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -39,25 +41,39 @@ public object ArchiveLayoutDetector {
     public fun detectFromPath(path: Path): Pair<PackagingLayout, Path> {
         rejectSymlink(path, "application classpath root")
         val normalized = path.toAbsolutePath().normalize()
-        if (Files.isRegularFile(normalized)) {
-            return PackagingLayout.FAT_JAR to normalized
+        return when {
+            Files.isRegularFile(normalized) -> detectRegularFile(normalized)
+            Files.isDirectory(normalized) -> detectDirectory(normalized)
+            else ->
+                fail(
+                    ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT,
+                    "Unsupported or missing application classpath root: $normalized",
+                )
         }
-        if (Files.isDirectory(normalized)) {
-            if (Files.isDirectory(normalized.resolve(BOOT_INF_DIR))) {
-                return PackagingLayout.EXTRACTED_LAUNCHER to normalized
-            }
+    }
+
+    private fun detectRegularFile(normalized: Path): Pair<PackagingLayout, Path> {
+        if (!hasEmbeddedSealManifest(normalized)) {
             val sealedRoot = findSealedClasspathRoot(normalized)
             if (sealedRoot != null) {
+                rejectSymlinksBetween(sealedRoot, normalized)
                 return PackagingLayout.CLASSPATH_DIR to sealedRoot
             }
-            fail(
-                ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT,
-                "Flat exploded classpath without BOOT-INF/ or $SEAL_REL_PATH is unsupported: $normalized",
-            )
+        }
+        return PackagingLayout.FAT_JAR to normalized
+    }
+
+    private fun detectDirectory(normalized: Path): Pair<PackagingLayout, Path> {
+        if (Files.isDirectory(normalized.resolve(BOOT_INF_DIR))) {
+            return PackagingLayout.EXTRACTED_LAUNCHER to normalized
+        }
+        val sealedRoot = findSealedClasspathRoot(normalized)
+        if (sealedRoot != null) {
+            return PackagingLayout.CLASSPATH_DIR to sealedRoot
         }
         fail(
             ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT,
-            "Unsupported or missing application classpath root: $normalized",
+            "Flat exploded classpath without BOOT-INF/ or $SEAL_REL_PATH is unsupported: $normalized",
         )
     }
 
@@ -203,6 +219,13 @@ public object ArchiveLayoutDetector {
             )
         }
     }
+
+    private fun hasEmbeddedSealManifest(path: Path): Boolean =
+        try {
+            ZipFile(path.toFile()).use { it.getEntry(SEAL_REL_PATH) != null }
+        } catch (_: IOException) {
+            false
+        }
 
     private fun fail(
         code: ExitCode,

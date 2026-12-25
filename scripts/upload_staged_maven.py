@@ -26,6 +26,8 @@ ARTIFACT_COORDS: tuple[tuple[str, str], ...] = (
     ("io/mazewall", "sbob-runtime"),
     ("io/mazewall", "sbob-agent"),
     ("io/mazewall", "sbob-spring-boot"),
+    ("io/mazewall", "sbob-adapters"),
+    ("io/mazewall", "sbob-micronaut"),
 )
 ARTIFACTS = tuple(artifact for _, artifact in ARTIFACT_COORDS)
 CHECKSUM_ALGORITHMS = {

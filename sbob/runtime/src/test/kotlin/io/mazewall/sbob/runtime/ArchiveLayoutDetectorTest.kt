@@ -85,6 +85,34 @@ class ArchiveLayoutDetectorTest {
         assertEquals(ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED, symEx.exitCode)
     }
 
+    @Test
+    fun `detects sealed CLASSPATH_DIR root from single quarkus-run jar while preserving embedded FAT_JAR`(
+        @TempDir tmp: Path,
+    ) {
+        val quarkusApp = Files.createDirectories(tmp.resolve("quarkus-app"))
+        val quarkusRunJar = quarkusApp.resolve("quarkus-run.jar")
+        buildEmptyJar(quarkusRunJar)
+        Files.createDirectories(quarkusApp.resolve("META-INF/sbob"))
+        Files.writeString(quarkusApp.resolve("META-INF/sbob/sbob-seal.yaml"), "schemaVersion: \"1.0.0\"\n", StandardCharsets.UTF_8)
+
+        val (dirLayout, dirRoot) = ArchiveLayoutDetector.detectFromClasspath(quarkusRunJar.toString())
+        assertEquals(PackagingLayout.CLASSPATH_DIR, dirLayout)
+        assertEquals(quarkusApp.toAbsolutePath().normalize(), dirRoot)
+
+        val embeddedFatJar = quarkusApp.resolve("embedded-fat.jar")
+        JarOutputStream(Files.newOutputStream(embeddedFatJar)).use { jos ->
+            jos.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            jos.write("Manifest-Version: 1.0\n\n".toByteArray(StandardCharsets.UTF_8))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("META-INF/sbob/sbob-seal.yaml"))
+            jos.write("schemaVersion: \"1.0.0\"\n".toByteArray(StandardCharsets.UTF_8))
+            jos.closeEntry()
+        }
+        val (fatLayout, fatRoot) = ArchiveLayoutDetector.detectFromClasspath(embeddedFatJar.toString())
+        assertEquals(PackagingLayout.FAT_JAR, fatLayout)
+        assertEquals(embeddedFatJar.toAbsolutePath().normalize(), fatRoot)
+    }
+
     private fun buildMainClass(): ByteArray =
         ClassFile.of().build(ClassDesc.of("com.acme.dist.Main")) { cb ->
             cb.withVersion(69, 0)

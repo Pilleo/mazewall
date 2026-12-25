@@ -193,6 +193,14 @@ internal object RealMicronautAotHarness {
                         justification = "Test-only Class.forName probe exercising SbobClassFileTransformer poison enforcement",
                         expiresOnUtc = "2028-12-31",
                     ),
+                    SbobWaivers.WaiverEntry(
+                        id = "TEST-PROBE-ENCLAVE-READ-LOOKUP-01",
+                        caller = "com/acme/micronaut/PureComputeEnclave#sanitizeAndProbeRead(Ljava/lang/String;Ljava/nio/file/Path;)Ljava/lang/String;",
+                        escapeKind = EscapeKind.DYNAMIC_CLASS_FOR_NAME,
+                        declaredEffects = emptySet(),
+                        justification = "Test-only Lookup probe exercising @SbobScope enclave FS_READ denial via :sbob:micronaut",
+                        expiresOnUtc = "2028-12-31",
+                    ),
                 ),
         )
 
@@ -667,13 +675,34 @@ internal object RealMicronautAotHarness {
 
                 import io.mazewall.sbob.annotations.SbobScope;
                 import jakarta.inject.Singleton;
+                import java.lang.invoke.MethodHandle;
+                import java.lang.invoke.MethodHandles;
+                import java.lang.invoke.MethodType;
+                import java.nio.charset.Charset;
+                import java.nio.charset.StandardCharsets;
+                import java.nio.file.Files;
+                import java.nio.file.Path;
                 import java.util.Locale;
 
                 @Singleton
                 public class PureComputeEnclave {
                     @SbobScope(id = "pure-compute-enclave")
-                    public String sanitize(String input) {
-                        return input == null ? "" : input.trim().toUpperCase(Locale.ROOT);
+                    public String sanitizeAndProbeRead(String input, Path readPath) {
+                        String computed = input == null ? "" : input.trim().toUpperCase(Locale.ROOT);
+                        String readOutcome;
+                        try {
+                            MethodHandles.Lookup lookup = MethodHandles.lookup();
+                            MethodHandle readString = lookup.findStatic(
+                                Files.class,
+                                "readString",
+                                MethodType.methodType(String.class, Path.class, Charset.class)
+                            );
+                            readString.invoke(readPath, StandardCharsets.UTF_8);
+                            readOutcome = "ENCLAVE_READ_ALLOWED";
+                        } catch (Throwable ex) {
+                            readOutcome = "ENCLAVE_READ_BLOCKED";
+                        }
+                        return "COMPUTE=" + computed + "|" + readOutcome;
                     }
                 }
                 """.trimIndent(),
@@ -681,8 +710,8 @@ internal object RealMicronautAotHarness {
                 """
                 package com.acme.micronaut;
 
+                import io.micronaut.context.annotation.Context;
                 import io.micronaut.context.annotation.Value;
-                import jakarta.inject.Singleton;
                 import java.sql.Connection;
                 import java.sql.DriverManager;
                 import java.sql.PreparedStatement;
@@ -692,7 +721,7 @@ internal object RealMicronautAotHarness {
                 import java.util.ArrayList;
                 import java.util.List;
 
-                @Singleton
+                @Context
                 public class SqliteOrdersRepository {
                     private final String jdbcUrl;
 
@@ -743,27 +772,24 @@ internal object RealMicronautAotHarness {
 
     private fun endpointSources(): Map<String, String> =
         mapOf(
-            "com/acme/micronaut/StageK1StartupListener.java" to
+            "com/acme/micronaut/ReadyPortStartupListener.java" to
                 """
                 package com.acme.micronaut;
 
-                import io.mazewall.sbob.agent.SbobAgent;
                 import io.micronaut.context.event.ApplicationEventListener;
+                import io.micronaut.core.order.Ordered;
                 import io.micronaut.runtime.server.event.ServerStartupEvent;
                 import jakarta.inject.Singleton;
 
                 @Singleton
-                public class StageK1StartupListener implements ApplicationEventListener<ServerStartupEvent> {
-                    private final SqliteOrdersRepository repository;
-
-                    public StageK1StartupListener(SqliteOrdersRepository repository) {
-                        this.repository = repository;
+                public class ReadyPortStartupListener implements ApplicationEventListener<ServerStartupEvent>, Ordered {
+                    @Override
+                    public int getOrder() {
+                        return Ordered.LOWEST_PRECEDENCE;
                     }
 
                     @Override
                     public void onApplicationEvent(ServerStartupEvent event) {
-                        repository.listAll();
-                        SbobAgent.enterSteadyState();
                         System.out.println("READY_PORT=" + event.getSource().getPort());
                         System.out.flush();
                     }
@@ -773,7 +799,6 @@ internal object RealMicronautAotHarness {
                 """
                 package com.acme.micronaut;
 
-                import io.mazewall.sbob.agent.SbobAgent;
                 import io.micronaut.http.MediaType;
                 import io.micronaut.http.annotation.Body;
                 import io.micronaut.http.annotation.Controller;
@@ -811,17 +836,7 @@ internal object RealMicronautAotHarness {
 
                     @Get(uri = "/enclave", produces = MediaType.TEXT_PLAIN)
                     public String runEnclave(@QueryValue String value, @QueryValue String readPath) {
-                        String enclaveResult = SbobAgent.executeEnclave("pure-compute-enclave", () -> {
-                            String computed = enclave.sanitize(value);
-                            String readOutcome;
-                            try {
-                                Files.readString(Path.of(readPath), StandardCharsets.UTF_8);
-                                readOutcome = "ENCLAVE_READ_ALLOWED";
-                            } catch (IOException | RuntimeException ex) {
-                                readOutcome = "ENCLAVE_READ_BLOCKED";
-                            }
-                            return "COMPUTE=" + computed + "|" + readOutcome;
-                        });
+                        String enclaveResult = enclave.sanitizeAndProbeRead(value, Path.of(readPath));
                         String hostRead;
                         try {
                             hostRead = Files.readString(Path.of(readPath), StandardCharsets.UTF_8).trim();

@@ -83,6 +83,7 @@ object ArchitectureAtlasPolicy {
             AtlasModuleMetadata(":sbob:agent", "sbob/agent", "sbob/agent/api/agent.api"),
             AtlasModuleMetadata(":sbob:spring-boot", "sbob/spring-boot", "sbob/spring-boot/api/spring-boot.api"),
             AtlasModuleMetadata(":sbob:adapters", "sbob/adapters", "sbob/adapters/api/adapters.api"),
+            AtlasModuleMetadata(":sbob:micronaut", "sbob/micronaut", null),
         )
 
     private val PACKAGE_PATTERN = Regex("(?m)^package\\s+([A-Za-z0-9_.]+)\\s*;?\\s*$")

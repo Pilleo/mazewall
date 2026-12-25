@@ -182,6 +182,78 @@ class SbobAgentHardeningTest {
     }
 
     @Test
+    fun `prefers self-contained javaagent bundle over shadowing jars and skips unrelated agents`(
+        @TempDir tmp: Path,
+    ) {
+        val requiredResources =
+            listOf(
+                "io/mazewall/sbob/agent/SbobAgent.class",
+                "io/mazewall/sbob/runtime/NativeLibraryLoadGuard.class",
+                "io/mazewall/sbob/schema/Sha256.class",
+                "kotlin/Unit.class",
+                "io/mazewall/enforcer/api/PolicyDefinition.class",
+                "io/mazewall/platform/syscall/Syscall.class",
+            )
+        val shadowingJar = tmp.resolve("shadowing-app.jar")
+        JarOutputStream(Files.newOutputStream(shadowingJar)).use { jos ->
+            for (res in requiredResources) {
+                jos.putNextEntry(JarEntry(res))
+                jos.write(byteArrayOf(0))
+                jos.closeEntry()
+            }
+        }
+        val otherAgentJar = tmp.resolve("jacocoagent.jar")
+        JarOutputStream(Files.newOutputStream(otherAgentJar)).use { jos ->
+            jos.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            jos.write("Manifest-Version: 1.0\nPremain-Class: org.jacoco.agent.PreMain\n\n".toByteArray(StandardCharsets.UTF_8))
+            jos.closeEntry()
+        }
+        val selfContainedBundle = tmp.resolve("sbob-agent-bundle.jar")
+        JarOutputStream(Files.newOutputStream(selfContainedBundle)).use { jos ->
+            jos.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            jos.write("Manifest-Version: 1.0\nPremain-Class: io.mazewall.sbob.agent.SbobPremain\n\n".toByteArray(StandardCharsets.UTF_8))
+            jos.closeEntry()
+            for (res in requiredResources + "kotlinx/serialization/KSerializer.class") {
+                jos.putNextEntry(JarEntry(res))
+                jos.write(byteArrayOf(0))
+                jos.closeEntry()
+            }
+        }
+        val vmArgsWithBundle =
+            listOf(
+                "-javaagent:$otherAgentJar=destfile=/tmp/x.exec",
+                "-javaagent:$selfContainedBundle=kernelMode=enforce,haltOnFailure=false",
+            )
+        assertEquals(
+            selfContainedBundle.toRealPath(),
+            SbobPremain.resolveJavaAgentBundleJar(vmArgsWithBundle, "kernelMode=enforce,haltOnFailure=false"),
+        )
+        val bundleAppended = mutableListOf<JarFile>()
+        val bundleRecordingInst =
+            object : NoopInstrumentation() {
+                override fun appendToBootstrapClassLoaderSearch(jarfile: JarFile) {
+                    bundleAppended.add(jarfile)
+                }
+            }
+        URLClassLoader(arrayOf(shadowingJar.toUri().toURL()), null).use { shadowingLoader ->
+            assertTrue(
+                SbobPremain.appendRequiredBootstrapJars(
+                    vmArgsWithBundle,
+                    bundleRecordingInst,
+                    shadowingLoader,
+                    true,
+                    "kernelMode=enforce,haltOnFailure=false",
+                ),
+            )
+            assertEquals(1, bundleAppended.size)
+            assertEquals(selfContainedBundle.toRealPath().toString(), bundleAppended.single().name)
+            bundleAppended.forEach { it.close() }
+        }
+        assertNull(SbobPremain.resolveJavaAgentBundleJar(listOf("-javaagent:$otherAgentJar"), null))
+        assertNull(SbobPremain.resolveJavaAgentBundleJar(listOf("-javaagent:$shadowingJar"), null))
+    }
+
+    @Test
     fun `covers premain deduplication IOException handling proxy structure rejection and observe shutdown hook`(
         @TempDir tmp: Path,
     ) {
