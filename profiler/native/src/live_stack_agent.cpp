@@ -10,7 +10,7 @@
 #include <unistd.h>
 #include <utility>
 
-#include "binding_manifest.hpp"
+#include "live_binding_manifest.hpp"
 #include "live_stack_context.hpp"
 #include "live_stack_jni.hpp"
 #include "live_startup_binding.hpp"
@@ -153,10 +153,10 @@ void JNICALL on_native_method_bind(
         return;
     }
 
-    const auto kind = mazewall::profiler::BindingManifest::classify(owner_descriptor, name, descriptor);
+    const auto kind = mazewall::live::LiveBindingManifest::classify(owner_descriptor, name, descriptor);
     mazewall::live::jni::observe_helper_binding(env, owner, method);
-    const uint32_t selected = kind == mazewall::profiler::BindingKind::unix_open0 ? 1u :
-        kind == mazewall::profiler::BindingKind::unix_openat0 ? 2u : 0u;
+    const uint32_t selected = kind == mazewall::live::LiveBindingKind::unix_open0 ? 1u :
+        kind == mazewall::live::LiveBindingKind::unix_openat0 ? 2u : 0u;
     if (selected != 0u) {
         mazewall::live::jni::BindingUpdate update(env, jvmti, method, owner, selected);
         if (update.admitted() && address != nullptr) {

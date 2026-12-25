@@ -220,7 +220,6 @@ int main(int argc, char** argv) {
         record();
         capture_yield_test_close_error = mode != "clean";
         if (mode == "unload") {
-            live_startup_mode = LiveStartupMode::DiagnosticOnly;
             Agent_OnUnload(nullptr);
         } else {
             const bool result = write_capture_yield();
