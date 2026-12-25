@@ -29,7 +29,8 @@ internal class PortalScratchDirIntegrationTest {
     ) {
         assumeTrue(isLinux())
         val runtimeCp = workerRuntimeClasspath()
-        val scratchParent = Files.createDirectory(tempDir.resolve("scratch-parent"))
+        val privateDirAttr = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
+        val scratchParent = Files.createDirectory(tempDir.resolve("scratch-parent"), privateDirAttr)
         val outsideDir = Files.createDirectory(tempDir.resolve("outside"))
         val outsideSecret = Files.writeString(outsideDir.resolve("secret.txt"), "top-secret")
         val victimDir = Files.createDirectory(tempDir.resolve("victim"))
@@ -137,7 +138,11 @@ internal class PortalScratchDirIntegrationTest {
         }
 
         val runtimeCp = workerRuntimeClasspath()
-        val rollbackParent = Files.createDirectory(tempDir.resolve("rollback-parent"))
+        val rollbackParent =
+            Files.createDirectory(
+                tempDir.resolve("rollback-parent"),
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
+            )
         val badContractJar =
             compileJar(
                 tempDir,
@@ -169,25 +174,82 @@ internal class PortalScratchDirIntegrationTest {
                 classpath = badContractJar.toString(),
             )
 
-        assertThrows(Exception::class.java) {
-            Portals
-                .isolate(
-                    contract = EchoService::class.java,
-                    implementationClassName = "test.mismatch.BadImpl",
-                    config =
-                        PortalIsolateConfig(
-                            workerClasspath = runtimeCp + listOf(badContractJar, badImplJar),
-                            limits = PortalRuntimeLimits(workers = 1),
-                            scratch =
-                                PortalScratchPolicy.EphemeralDir(
-                                    maxBytes = 4L * 1024L * 1024L,
-                                    parentDirectory = rollbackParent,
-                                ),
-                        ),
-                ).use { it.warmUp() }
-        }
+        val startupFailure =
+            assertThrows(Exception::class.java) {
+                Portals
+                    .isolate(
+                        contract = EchoService::class.java,
+                        implementationClassName = "test.mismatch.BadImpl",
+                        config =
+                            PortalIsolateConfig(
+                                workerClasspath = runtimeCp + listOf(badContractJar, badImplJar),
+                                limits = PortalRuntimeLimits(workers = 1),
+                                scratch =
+                                    PortalScratchPolicy.EphemeralDir(
+                                        maxBytes = 4L * 1024L * 1024L,
+                                        parentDirectory = rollbackParent,
+                                    ),
+                            ),
+                    ).use { it.warmUp() }
+            }
+        assertFalse(
+            startupFailure.stackTraceToString().contains("untrusted ancestor chain"),
+            "Expected startup rollback failure, not ancestor validation: ${startupFailure.message}",
+        )
         val remaining = Files.list(rollbackParent).use { it.toList() }
         assertTrue(remaining.isEmpty(), "Expected startup rollback to wipe scratch dir, found: $remaining")
+    }
+
+    @Test
+    fun `rejects untrusted symlinked writable and traversal scratch parent ancestor chains`(
+        @TempDir tempDir: Path,
+    ) {
+        assumeTrue(isLinux())
+        val privateDirAttr = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
+        val realParent = Files.createDirectory(tempDir.resolve("real-parent"), privateDirAttr)
+        val childUnderReal = Files.createDirectory(realParent.resolve("child"), privateDirAttr)
+        val symlinkParent = Files.createSymbolicLink(tempDir.resolve("symlink-parent"), realParent)
+        val groupWritableAncestor = Files.createDirectory(tempDir.resolve("gw-parent"))
+        Files.setPosixFilePermissions(groupWritableAncestor, PosixFilePermissions.fromString("rwxrwxr-x"))
+        val childUnderWritable = Files.createDirectory(groupWritableAncestor.resolve("child"), privateDirAttr)
+
+        val runtimeCp = workerRuntimeClasspath()
+        val contractJar = compileJar(tempDir, "ancestor-contract.jar", echoContractSources(), classpath = "")
+        val implJar = compileJar(tempDir, "ancestor-impl.jar", disabledProbeImplSources(), classpath = contractJar.toString())
+
+        val badParents =
+            listOf(
+                symlinkParent,
+                symlinkParent.resolve("child"),
+                symlinkParent.resolve("..").resolve("real-parent"),
+                childUnderWritable,
+                childUnderReal.resolve("..").resolve("child"),
+            )
+        for (badParent in badParents) {
+            val failure =
+                assertThrows(IllegalArgumentException::class.java, {
+                    Portals
+                        .isolate(
+                            contract = EchoService::class.java,
+                            implementationClassName = "test.mismatch.DisabledScratchImpl",
+                            config =
+                                PortalIsolateConfig(
+                                    workerClasspath = runtimeCp + listOf(contractJar, implJar),
+                                    limits = PortalRuntimeLimits(workers = 1),
+                                    scratch =
+                                        PortalScratchPolicy.EphemeralDir(
+                                            maxBytes = 4L * 1024L * 1024L,
+                                            parentDirectory = badParent,
+                                        ),
+                                ),
+                        ).close()
+                }, "Expected untrusted scratch parent to be rejected: $badParent")
+            val msg = failure.message.orEmpty()
+            assertTrue(
+                "untrusted ancestor chain" in msg || "relative traversal" in msg,
+                "Unexpected rejection reason for $badParent: $msg",
+            )
+        }
     }
 
     private fun parseReport(report: String): Map<String, String> =
