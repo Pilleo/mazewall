@@ -163,6 +163,12 @@ public object BoundaryTypes {
     }
 
     @MazewallInternal
+    public data class AdapterSpec(
+        public val id: String,
+        public val wireKind: Kind.Value,
+    )
+
+    @MazewallInternal
     public sealed interface Kind {
         @MazewallInternal
         public sealed interface Value :
@@ -258,6 +264,18 @@ public object BoundaryTypes {
         public data class EmptyObjectT(
             public val typeName: BoundaryTypeName,
         ) : Value
+
+        @MazewallInternal
+        public data class AdaptedT(
+            public val adapterId: String,
+            public val externalTypeName: BoundaryTypeName,
+            public val wireKind: Value,
+        ) : Value {
+            init {
+                require(adapterId.isNotBlank()) { "adapted boundary type adapterId must not be blank" }
+                require(wireKind !is AdaptedT) { "nested AdaptedT is forbidden" }
+            }
+        }
 
         @MazewallInternal
         public data class Subtype(
@@ -432,6 +450,7 @@ public object BoundaryTypes {
         context: PathContext,
         snapshot: io.mazewall.portal.PortalInputSnapshotAdapter? = null,
         nullableInspector: NullableInspector = AnnotationNullableInspector,
+        adapters: Map<Class<*>, AdapterSpec> = emptyMap(),
     ): Kind.Parameter {
         if (snapshot != null) {
             require(type == java.io.InputStream::class.java) {
@@ -442,13 +461,14 @@ public object BoundaryTypes {
         if (type is Class<*> && type.name == READ_FD) {
             return Kind.ReadFd
         }
-        return kindOfValue(type, context, mutableSetOf(), nullableInspector)
+        return kindOfValue(type, context, mutableSetOf(), nullableInspector, adapters)
     }
 
     public fun kindOfResult(
         type: Type,
         context: PathContext,
         nullableInspector: NullableInspector = AnnotationNullableInspector,
+        adapters: Map<Class<*>, AdapterSpec> = emptyMap(),
     ): Kind.Result {
         if (type == Void.TYPE || type == Void::class.java) {
             return Kind.UnitT
@@ -456,7 +476,7 @@ public object BoundaryTypes {
         require(type !is Class<*> || type.name != READ_FD) {
             "portal boundary ${context.path}: Capability.ReadFd is supported only as a direct inbound parameter"
         }
-        return kindOfValue(type, context, mutableSetOf(), nullableInspector)
+        return kindOfValue(type, context, mutableSetOf(), nullableInspector, adapters)
     }
 
     public fun kindOfValue(
@@ -464,13 +484,14 @@ public object BoundaryTypes {
         context: PathContext = PathContext.unspecified(type.typeName),
         stack: MutableSet<String> = mutableSetOf(),
         nullableInspector: NullableInspector = AnnotationNullableInspector,
+        adapters: Map<Class<*>, AdapterSpec> = emptyMap(),
     ): Kind.Value {
         require(context.fields.size <= MAX_SCHEMA_DEPTH) {
             "portal boundary ${context.path}: schema nesting exceeds $MAX_SCHEMA_DEPTH levels"
         }
         return when (type) {
-            is Class<*> -> classValueKind(type, context, stack, nullableInspector)
-            is ParameterizedType -> parameterizedValueKind(type, context, stack, nullableInspector)
+            is Class<*> -> classValueKind(type, context, stack, nullableInspector, adapters)
+            is ParameterizedType -> parameterizedValueKind(type, context, stack, nullableInspector, adapters)
             is TypeVariable<*> ->
                 throw IllegalArgumentException("portal boundary ${context.path}: unresolved generic type variable $type")
             else ->
@@ -482,13 +503,14 @@ public object BoundaryTypes {
         type: Type,
         stack: MutableSet<String> = mutableSetOf(),
         nullableInspector: NullableInspector = AnnotationNullableInspector,
+        adapters: Map<Class<*>, AdapterSpec> = emptyMap(),
     ): Kind =
         if (type == Void.TYPE || type == Void::class.java) {
             Kind.UnitT
         } else if (type is Class<*> && type.name == READ_FD) {
             Kind.ReadFd
         } else {
-            kindOfValue(type, PathContext.unspecified(type.typeName), stack, nullableInspector)
+            kindOfValue(type, PathContext.unspecified(type.typeName), stack, nullableInspector, adapters)
         }
 
     public fun kindOf(
@@ -502,6 +524,7 @@ public object BoundaryTypes {
         context: PathContext,
         stack: MutableSet<String>,
         nullableInspector: NullableInspector,
+        adapters: Map<Class<*>, AdapterSpec>,
     ): Kind.Value {
         require(type != Void.TYPE && type != Void::class.java) {
             "portal boundary ${context.path}: Unit/Void is supported only as a method return type"
@@ -510,6 +533,9 @@ public object BoundaryTypes {
             "portal boundary ${context.path}: Capability.ReadFd is supported only as a direct inbound parameter"
         }
         scalarValueKinds[type]?.let { return it }
+        adapters[type]?.let { spec ->
+            return Kind.AdaptedT(spec.id, BoundaryTypeName.fromClass(type), spec.wireKind)
+        }
         return when {
             type.isEnum ->
                 Kind.EnumT(
@@ -519,12 +545,12 @@ public object BoundaryTypes {
                         .map { it.name }
                         .sorted(),
                 )
-            type.isSealed -> describeSealed(type, context, stack, nullableInspector)
+            type.isSealed -> describeSealed(type, context, stack, nullableInspector, adapters)
             isEmptyObject(type) -> {
                 BoundaryStructuredDescriptor.validateVisibility(type, context)
                 Kind.EmptyObjectT(BoundaryTypeName.fromClass(type))
             }
-            else -> structuredKind(type, context, stack, nullableInspector)
+            else -> structuredKind(type, context, stack, nullableInspector, adapters)
         }
     }
 
@@ -533,6 +559,7 @@ public object BoundaryTypes {
         context: PathContext,
         stack: MutableSet<String>,
         nullableInspector: NullableInspector,
+        adapters: Map<Class<*>, AdapterSpec>,
     ): Kind.Value {
         val raw = type.rawType as? Class<*> ?: throw IllegalArgumentException(
             "portal boundary ${context.path}: raw generic type $type is not a class",
@@ -541,15 +568,15 @@ public object BoundaryTypes {
         return when (raw) {
             List::class.java -> {
                 require(arguments.size == 1) { "portal boundary ${context.path}: list $type must have exactly one element type" }
-                Kind.ListT(kindOfValue(arguments.single(), context.element(), stack, nullableInspector))
+                Kind.ListT(kindOfValue(arguments.single(), context.element(), stack, nullableInspector, adapters))
             }
             Set::class.java -> {
                 require(arguments.size == 1) { "portal boundary ${context.path}: set $type must have exactly one element type" }
-                Kind.SetT(kindOfValue(arguments.single(), context.element(), stack, nullableInspector))
+                Kind.SetT(kindOfValue(arguments.single(), context.element(), stack, nullableInspector, adapters))
             }
             java.util.Optional::class.java -> {
                 require(arguments.size == 1) { "portal boundary ${context.path}: Optional $type must have exactly one element type" }
-                Kind.OptionalT(kindOfValue(arguments.single(), context.field("value"), stack, nullableInspector))
+                Kind.OptionalT(kindOfValue(arguments.single(), context.field("value"), stack, nullableInspector, adapters))
             }
             Map::class.java -> {
                 require(arguments.size == 2) { "portal boundary ${context.path}: map $type must have key and value types" }
@@ -559,7 +586,7 @@ public object BoundaryTypes {
                     }
                 Kind.MapT(
                     key,
-                    kindOfValue(arguments[1], context.mapValue(), stack, nullableInspector),
+                    kindOfValue(arguments[1], context.mapValue(), stack, nullableInspector, adapters),
                 )
             }
             else -> throw IllegalArgumentException(
@@ -605,6 +632,7 @@ public object BoundaryTypes {
         context: PathContext,
         stack: MutableSet<String>,
         nullableInspector: NullableInspector,
+        adapters: Map<Class<*>, AdapterSpec>,
     ): Kind.Value {
         BoundaryStructuredDescriptor.validateVisibility(type, context)
         require(stack.add(type.name)) { "portal boundary ${context.path}: forbids recursive type ${type.name}" }
@@ -621,7 +649,7 @@ public object BoundaryTypes {
                     require(sub.isSealed || sub.isEnum || Modifier.isFinal(sub.modifiers)) {
                         "portal boundary ${context.path}: sealed subtype ${sub.name} must be final, enum, or sealed"
                     }
-                    val subKind = classValueKind(sub, context.field(sub.simpleName), stack, nullableInspector)
+                    val subKind = classValueKind(sub, context.field(sub.simpleName), stack, nullableInspector, adapters)
                     require(subKind is Kind.RecordT || subKind is Kind.EmptyObjectT || subKind is Kind.EnumT || subKind is Kind.SealedT) {
                         "portal boundary ${context.path}: unsupported sealed subtype kind $subKind for ${sub.name}"
                     }
@@ -644,6 +672,7 @@ public object BoundaryTypes {
             is Kind.EmptyObjectT -> listOf(kind.typeName.binaryName)
             is Kind.EnumT -> listOf(kind.typeName.binaryName)
             is Kind.SealedT -> kind.subtypes.flatMap { leafTypeNames(it.kind) }
+            is Kind.AdaptedT,
             Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT, Kind.LongT,
             Kind.FloatT, Kind.DoubleT, Kind.CharT, Kind.StringT, Kind.BytesT,
             Kind.UuidT, Kind.InstantT, Kind.BigDecimalT,
@@ -660,14 +689,15 @@ public object BoundaryTypes {
         context: PathContext,
         stack: MutableSet<String>,
         nullableInspector: NullableInspector,
+        adapters: Map<Class<*>, AdapterSpec>,
     ): Kind.Value {
         BoundaryStructuredDescriptor.validateStructuredType(type, context)
         require(stack.add(type.name)) { "portal boundary ${context.path}: forbids recursive type ${type.name}" }
         return try {
             if (type.isRecord) {
-                BoundaryStructuredDescriptor.describeRecord(type, context, stack, nullableInspector)
+                BoundaryStructuredDescriptor.describeRecord(type, context, stack, nullableInspector, adapters)
             } else {
-                BoundaryStructuredDescriptor.describePojo(type, context, stack, nullableInspector)
+                BoundaryStructuredDescriptor.describePojo(type, context, stack, nullableInspector, adapters)
             }
         } finally {
             stack.remove(type.name)
@@ -716,6 +746,7 @@ public object BoundaryTypes {
     public fun containsRecord(kind: Kind): Boolean =
         when (kind) {
             is Kind.RecordT -> true
+            is Kind.AdaptedT -> containsRecord(kind.wireKind)
             is Kind.SealedT -> kind.subtypes.any { containsRecord(it.kind) }
             is Kind.NullableT -> containsRecord(kind.element)
             is Kind.OptionalT -> containsRecord(kind.element)
@@ -740,6 +771,7 @@ public object BoundaryTypes {
             is Kind.EmptyObjectT -> kind.typeName
             is Kind.EnumT -> kind.typeName
             is Kind.SealedT -> kind.typeName
+            is Kind.AdaptedT,
             is Kind.NullableT, is Kind.OptionalT, is Kind.ListT, is Kind.SetT, is Kind.MapT,
             Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT, Kind.LongT,
             Kind.FloatT, Kind.DoubleT, Kind.CharT, Kind.StringT, Kind.BytesT,

@@ -38,6 +38,7 @@ public class PortalRemoteCallException(
     public val remoteType: String,
     public val remoteMessage: String,
     stackSummary: List<String> = emptyList(),
+    public val declaredIndex: Int = UNDECLARED_INDEX,
 ) : PortalCallException(
         formatRemoteMessage(remoteType, remoteMessage, stackSummary),
         PortalInvocationEvidence.COMPLETED,
@@ -46,9 +47,26 @@ public class PortalRemoteCallException(
     public constructor(
         remoteType: String,
         remoteMessage: String,
-    ) : this(remoteType, remoteMessage, emptyList())
+    ) : this(remoteType, remoteMessage, emptyList(), UNDECLARED_INDEX)
+
+    /** Binary- and source-compatible constructor preserving the original 3-argument signature. */
+    public constructor(
+        remoteType: String,
+        remoteMessage: String,
+        stackSummary: List<String>,
+    ) : this(remoteType, remoteMessage, stackSummary, UNDECLARED_INDEX)
+
+    init {
+        require(declaredIndex >= UNDECLARED_INDEX) {
+            "declaredIndex must be >= $UNDECLARED_INDEX, got $declaredIndex"
+        }
+    }
 
     public val stackSummary: List<String> = java.util.List.copyOf(stackSummary)
+
+    public companion object {
+        public const val UNDECLARED_INDEX: Int = -1
+    }
 }
 
 private fun formatRemoteMessage(

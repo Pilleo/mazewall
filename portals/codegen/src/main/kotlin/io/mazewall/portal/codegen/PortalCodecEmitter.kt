@@ -134,6 +134,7 @@ internal object PortalCodecEmitter {
             Kind.ReadFd -> error("ReadFd is not encoded in the payload")
             is Kind.InputSnapshot -> CodeBlock.of("%L.inputSnapshot(%L, %L)\n", writer, expression, kind.maximumBytes)
             is Kind.RecordT -> writeEncodedRecord(kind, writer, expression, names, isLocalVariable)
+            is Kind.AdaptedT -> error("PortalTypeAdapter is supported only by Portals.isolate runtime synthesis")
             is Kind.SealedT -> writeEncodedSealed(kind, writer, expression, names, isLocalVariable)
             is Kind.NullableT -> writeEncoded(kind.element, writer, expression, nullable = true, names = names, isLocalVariable = isLocalVariable)
             is Kind.OptionalT -> writeEncodedOptional(kind, writer, expression, names)
@@ -303,6 +304,7 @@ internal object PortalCodecEmitter {
         }
         return when (kind) {
             is Kind.RecordT -> decodeDeferredRecord(kind, reader, resolvedKotlinType, names)
+            is Kind.AdaptedT -> error("PortalTypeAdapter is supported only by Portals.isolate runtime synthesis")
             is Kind.SealedT -> decodeDeferredSealed(kind, reader, resolvedKotlinType, bindings, names)
             is Kind.NullableT -> decodeDeferred(kind.element, reader, nullable = true, kotlinType = resolvedKotlinType, bindings = bindings, names = names)
             is Kind.OptionalT -> decodeDeferredOptional(kind, reader, resolvedKotlinType, bindings, names)
@@ -547,7 +549,7 @@ internal object PortalCodecEmitter {
             Kind.ReadFd -> error("ReadFd is taken from granted FDs")
             is Kind.InputSnapshot -> CodeBlock.of("%L.bytes().inputStream()", reader)
             Kind.UnitT -> CodeBlock.of("Unit")
-            is Kind.RecordT -> error("record decoding requires deferred construction")
+            is Kind.RecordT, is Kind.AdaptedT -> error("unsupported codegen decode kind (requires deferred construction or runtime synthesis): $kind")
             is Kind.SealedT -> decodeSealed(kind, reader, resolvedKotlinType, bindings)
             is Kind.NullableT -> decode(kind.element, reader, nullable = true, kotlinType = resolvedKotlinType, bindings = bindings)
             is Kind.OptionalT -> decodeOptional(kind, reader, resolvedKotlinType, bindings)

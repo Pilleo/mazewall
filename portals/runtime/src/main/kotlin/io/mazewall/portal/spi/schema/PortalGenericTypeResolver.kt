@@ -29,6 +29,42 @@ public object PortalGenericTypeResolver {
         )
     }
 
+    public fun resolveSuspendMethodTypes(
+        service: Class<*>,
+        method: Method,
+    ): ResolvedMethodTypes {
+        val bindings = findBindings(service, method.declaringClass)
+        val rawParams = method.genericParameterTypes
+        val businessParams = (0 until rawParams.size - 1).map { substitute(rawParams[it], bindings) }
+        val rawReturn = unwrapContinuationReturn(service, method, rawParams.last())
+        return ResolvedMethodTypes(
+            parameters = businessParams,
+            returnType = substitute(rawReturn, bindings),
+        )
+    }
+
+    private fun unwrapContinuationReturn(
+        service: Class<*>,
+        method: Method,
+        rawContinuation: Type,
+    ): Type {
+        val contType =
+            requireNotNull(rawContinuation as? ParameterizedType) {
+                "portal suspend method ${service.name}.${method.name} requires parameterized Continuation<? super T>"
+            }
+        val contArg =
+            requireNotNull(contType.actualTypeArguments.singleOrNull()) {
+                "portal suspend method ${service.name}.${method.name} Continuation must have one type argument"
+            }
+        return if (contArg is WildcardType) {
+            requireNotNull(contArg.lowerBounds.singleOrNull()) {
+                "portal suspend method ${service.name}.${method.name} Continuation wildcard must have a single lower bound: $contArg"
+            }
+        } else {
+            contArg
+        }
+    }
+
     private fun findBindings(
         service: Class<*>,
         declaringClass: Class<*>,

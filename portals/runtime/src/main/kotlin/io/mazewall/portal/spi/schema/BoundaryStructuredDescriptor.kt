@@ -63,6 +63,7 @@ internal object BoundaryStructuredDescriptor {
         context: PathContext,
         stack: MutableSet<String>,
         nullableInspector: NullableInspector,
+        adapters: Map<Class<*>, BoundaryTypes.AdapterSpec> = emptyMap(),
     ): Kind.Value {
         val constructor = BoundaryTypes.findRecordCanonicalConstructor(type)
         require(constructor != null && Modifier.isPublic(constructor.modifiers)) {
@@ -91,7 +92,7 @@ internal object BoundaryStructuredDescriptor {
                     } else {
                         Kind.Reader.Method(component.accessor.name)
                     }
-                val baseKind = BoundaryTypes.kindOfValue(component.genericType, fieldContext, stack, nullableInspector)
+                val baseKind = BoundaryTypes.kindOfValue(component.genericType, fieldContext, stack, nullableInspector, adapters)
                 val componentKind = if (isNullable) Kind.NullableT(baseKind) else baseKind
                 Kind.Component(name, componentKind, reader, component.genericType)
             }
@@ -104,6 +105,7 @@ internal object BoundaryStructuredDescriptor {
         context: PathContext,
         stack: MutableSet<String>,
         nullableInspector: NullableInspector,
+        adapters: Map<Class<*>, BoundaryTypes.AdapterSpec> = emptyMap(),
     ): Kind.Value {
         val constructors = type.constructors.filter { Modifier.isPublic(it.modifiers) && it.parameterCount > 0 }
         val constructor =
@@ -140,7 +142,7 @@ internal object BoundaryStructuredDescriptor {
                     }
                 }
                 val reader = readableAccessor(type, name, genericType)
-                val baseKind = BoundaryTypes.kindOfValue(genericType, fieldContext, stack, nullableInspector)
+                val baseKind = BoundaryTypes.kindOfValue(genericType, fieldContext, stack, nullableInspector, adapters)
                 val componentKind = if (isNullable) Kind.NullableT(baseKind) else baseKind
                 Kind.Component(name, componentKind, reader, genericType)
             }

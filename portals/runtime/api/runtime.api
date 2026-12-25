@@ -499,12 +499,19 @@ public final class io/mazewall/portal/PortalReadRoot {
 }
 
 public final class io/mazewall/portal/PortalRemoteCallException : io/mazewall/portal/PortalCallException {
+	public static final field Companion Lio/mazewall/portal/PortalRemoteCallException$Companion;
+	public static final field UNDECLARED_INDEX I
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;I)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getDeclaredIndex ()I
 	public final fun getRemoteMessage ()Ljava/lang/String;
 	public final fun getRemoteType ()Ljava/lang/String;
 	public final fun getStackSummary ()Ljava/util/List;
+}
+
+public final class io/mazewall/portal/PortalRemoteCallException$Companion {
 }
 
 public final class io/mazewall/portal/PortalRestartBudget {
@@ -787,6 +794,14 @@ public final class io/mazewall/portal/PortalSubmissionLimits {
 	public final fun getMaxRuntimeRequestBytes ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class io/mazewall/portal/PortalTypeAdapter {
+	public abstract fun fromWire (Ljava/lang/Object;)Ljava/lang/Object;
+	public abstract fun getExternalType ()Ljava/lang/Class;
+	public abstract fun getId ()Ljava/lang/String;
+	public abstract fun getWireType ()Ljava/lang/Class;
+	public abstract fun toWire (Ljava/lang/Object;)Ljava/lang/Object;
 }
 
 public final class io/mazewall/portal/PortalWorkerArtifact {

@@ -2,6 +2,7 @@ package io.mazewall.portal.spi.schema
 
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.Capability
+import io.mazewall.portal.PortalTypeAdapter
 import java.lang.invoke.MethodHandle
 
 /**
@@ -24,11 +25,13 @@ public object RuntimePortalSynthesizer {
         ): ByteArray = dispatchHandle.invoke(implementation, methodId, payload, granted) as ByteArray
     }
 
+    @JvmOverloads
     public fun synthesizeDispatcher(
         contract: Class<*>,
         expectedFingerprint: String,
+        typeAdapters: List<PortalTypeAdapter<*, *>> = emptyList(),
     ): SynthesizedDispatcher {
-        val schema = RuntimeSchemaCompiler.compile(contract)
+        val schema = RuntimeSchemaCompiler.compile(contract, typeAdapters)
         require(schema.fingerprint == expectedFingerprint) {
             "runtime portal schema fingerprint mismatch for ${contract.name}: expected $expectedFingerprint, got ${schema.fingerprint}"
         }

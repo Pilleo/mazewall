@@ -16,6 +16,7 @@ import java.util.HexFormat
 public data class PortalWireServiceDescriptor(
     public val service: Class<*>,
     public val methods: List<PortalWireMethodDescriptor>,
+    public val adapterIds: List<String> = emptyList(),
 )
 
 @MazewallInternal
@@ -95,6 +96,10 @@ public object PortalWireSchema {
             is Kind.EnumT -> appendLine("$field enum=${kind.typeName.canonicalName}")
             is Kind.InputSnapshot -> appendLine("$field maxBytes=${kind.maximumBytes}")
             is Kind.EmptyObjectT -> appendLine("$field object=${kind.typeName.canonicalName}")
+            is Kind.AdaptedT -> {
+                appendLine("$field adapter=${kind.adapterId} external=${kind.externalTypeName.canonicalName}")
+                describeShape("$path<wire>", kind.wireKind)
+            }
             is Kind.RecordT -> {
                 appendLine("$field record=${kind.typeName.canonicalName}")
                 kind.components.forEach { component -> describeShape("$path.${component.name}", component.kind) }
@@ -161,6 +166,12 @@ public object PortalWireSchema {
                 token(exceptions.size.toString())
                 exceptions.forEach { token(it) }
             }
+            if (schema.adapterIds.isNotEmpty()) {
+                val sortedAdapters = schema.adapterIds.sorted()
+                token("adapters")
+                token(sortedAdapters.size.toString())
+                sortedAdapters.forEach { token(it) }
+            }
         }
         val digest = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
         return "sha256:${HexFormat.of().formatHex(digest)}"
@@ -173,29 +184,9 @@ public object PortalWireSchema {
     private fun StringBuilder.shape(kind: Kind) {
         token(kind::class.java.simpleName)
         when (kind) {
-            is Kind.EnumT -> {
-                token(kind.typeName.canonicalName)
-                token(kind.wireNames.size.toString())
-                kind.wireNames.forEach { token(it) }
-            }
-            is Kind.InputSnapshot -> token(kind.maximumBytes.toString())
-            is Kind.EmptyObjectT -> token(kind.typeName.canonicalName)
-            is Kind.RecordT -> {
-                token(kind.typeName.canonicalName)
-                token(kind.components.size.toString())
-                kind.components.forEach { component ->
-                    token(component.name)
-                    shape(component.kind)
-                }
-            }
-            is Kind.SealedT -> {
-                token(kind.typeName.canonicalName)
-                token(kind.subtypes.size.toString())
-                kind.subtypes.forEach { subtype ->
-                    token(subtype.tag.toString())
-                    shape(subtype.kind)
-                }
-            }
+            is Kind.EnumT, is Kind.InputSnapshot, is Kind.EmptyObjectT, is Kind.AdaptedT -> namedShape(kind)
+            is Kind.RecordT -> recordShape(kind)
+            is Kind.SealedT -> sealedShape(kind)
             is Kind.NullableT -> shape(kind.element)
             is Kind.OptionalT -> shape(kind.element)
             is Kind.ListT -> shape(kind.element)
@@ -213,6 +204,52 @@ public object PortalWireSchema {
             Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
             Kind.ReadFd, Kind.UnitT,
             -> Unit
+        }
+    }
+
+    private fun StringBuilder.namedShape(kind: Kind) {
+        when (kind) {
+            is Kind.EnumT -> {
+                token(kind.typeName.canonicalName)
+                token(kind.wireNames.size.toString())
+                kind.wireNames.forEach { token(it) }
+            }
+            is Kind.InputSnapshot -> token(kind.maximumBytes.toString())
+            is Kind.EmptyObjectT -> token(kind.typeName.canonicalName)
+            is Kind.AdaptedT -> {
+                token(kind.adapterId)
+                token(kind.externalTypeName.canonicalName)
+                shape(kind.wireKind)
+            }
+            is Kind.RecordT, is Kind.SealedT, is Kind.NullableT, is Kind.OptionalT,
+            is Kind.ListT, is Kind.SetT, is Kind.MapT,
+            Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT, Kind.LongT,
+            Kind.FloatT, Kind.DoubleT, Kind.CharT, Kind.StringT, Kind.BytesT,
+            Kind.UuidT, Kind.InstantT, Kind.BigDecimalT,
+            Kind.LocalDateT, Kind.LocalTimeT, Kind.LocalDateTimeT,
+            Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT,
+            Kind.UriT, Kind.BigIntegerT,
+            Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
+            Kind.ReadFd, Kind.UnitT,
+            -> error("unexpected non-named kind: $kind")
+        }
+    }
+
+    private fun StringBuilder.recordShape(kind: Kind.RecordT) {
+        token(kind.typeName.canonicalName)
+        token(kind.components.size.toString())
+        kind.components.forEach { component ->
+            token(component.name)
+            shape(component.kind)
+        }
+    }
+
+    private fun StringBuilder.sealedShape(kind: Kind.SealedT) {
+        token(kind.typeName.canonicalName)
+        token(kind.subtypes.size.toString())
+        kind.subtypes.forEach { subtype ->
+            token(subtype.tag.toString())
+            shape(subtype.kind)
         }
     }
 }

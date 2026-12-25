@@ -6,17 +6,23 @@ import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalGrantFrom
 import io.mazewall.portal.PortalGrantRootId
 import io.mazewall.portal.PortalInputSnapshotAdapter
+import io.mazewall.portal.PortalTypeAdapter
+import io.mazewall.portal.PortalTypeAdapterRegistry
+import io.mazewall.portal.ValidatedTypeAdapter
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.RuntimePortalProtocol
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.lang.reflect.Type
+import kotlin.coroutines.Continuation
 
 internal data class RuntimeServiceSchema(
     val service: Class<*>,
     val methods: List<RuntimeMethodSchema>,
     val descriptor: PortalWireServiceDescriptor,
     val fingerprint: String,
+    val adapters: List<ValidatedTypeAdapter> = emptyList(),
+    val adapterIndexById: Map<String, Int> = emptyMap(),
 )
 
 internal data class RuntimeMethodSchema(
@@ -27,6 +33,8 @@ internal data class RuntimeMethodSchema(
     val replyType: Type,
     val replyNullable: Boolean,
     val capabilityCount: Int,
+    val isSuspend: Boolean = false,
+    val declaredExceptions: List<Class<out Throwable>> = emptyList(),
 )
 
 internal data class RuntimeParameterSchema(
@@ -38,8 +46,17 @@ internal data class RuntimeParameterSchema(
 )
 
 internal object RuntimeSchemaCompiler {
-    fun compile(service: Class<*>): RuntimeServiceSchema {
+    fun compile(
+        service: Class<*>,
+        typeAdapters: List<PortalTypeAdapter<*, *>> = emptyList(),
+    ): RuntimeServiceSchema {
         validateContractType(service)
+        val validatedAdapters = PortalTypeAdapterRegistry.validateAndSort(typeAdapters)
+        val adapterSpecs =
+            validatedAdapters.associate { entry ->
+                entry.adapter.externalType to BoundaryTypes.AdapterSpec(entry.adapter.id, entry.wireKind)
+            }
+        val adapterIndexById = validatedAdapters.associate { entry -> entry.adapter.id to entry.index }
         val effective =
             service.methods
                 .asSequence()
@@ -51,11 +68,12 @@ internal object RuntimeSchemaCompiler {
         require(effective.isNotEmpty()) { "portal service ${service.name} has no callable methods" }
 
         val seenIds = linkedMapOf<Int, Method>()
-        val methods = effective.map { method -> compileMethod(service, method, seenIds) }
+        val methods = effective.map { method -> compileMethod(service, method, seenIds, adapterSpecs) }
         val descriptor =
             PortalWireServiceDescriptor(
                 service = service,
                 methods = methods.map(::toWireMethod),
+                adapterIds = validatedAdapters.map { it.adapter.id },
             )
         val fingerprint = PortalWireSchema.fingerprint(descriptor)
         return RuntimeServiceSchema(
@@ -63,6 +81,8 @@ internal object RuntimeSchemaCompiler {
             methods = java.util.List.copyOf(methods),
             descriptor = descriptor,
             fingerprint = fingerprint,
+            adapters = java.util.List.copyOf(validatedAdapters),
+            adapterIndexById = adapterIndexById,
         )
     }
 
@@ -99,34 +119,54 @@ internal object RuntimeSchemaCompiler {
         service: Class<*>,
         method: Method,
         seenIds: MutableMap<Int, Method>,
+        adapterSpecs: Map<Class<*>, BoundaryTypes.AdapterSpec>,
     ): RuntimeMethodSchema {
-        val resolvedTypes = PortalGenericTypeResolver.resolveMethodTypes(service, method)
         val id = PortalWireSchema.methodId(service, method)
         val previous = seenIds.putIfAbsent(id, method)
         require(previous == null) {
             "portal method id collision on ${service.name}: ${signature(checkNotNull(previous))} and " +
                 "${signature(method)} both map to $id"
         }
+        val isSuspend =
+            method.parameterCount > 0 &&
+                method.parameterTypes.last() == Continuation::class.java &&
+                method.returnType == Any::class.java
+        val resolvedTypes =
+            if (isSuspend) {
+                PortalGenericTypeResolver.resolveSuspendMethodTypes(service, method)
+            } else {
+                PortalGenericTypeResolver.resolveMethodTypes(service, method)
+            }
+        val replyType = resolvedTypes.returnType
         val returnContext = BoundaryTypes.PathContext.returnType(service.name, method.name)
-        val returnKind = BoundaryTypes.kindOfResult(resolvedTypes.returnType, returnContext)
+        val returnKind =
+            if (isSuspend && (replyType == Unit::class.java || replyType == Void.TYPE || replyType == Void::class.java)) {
+                BoundaryTypes.Kind.UnitT
+            } else {
+                BoundaryTypes.kindOfResult(replyType, returnContext, adapters = adapterSpecs)
+            }
         val returnNullable = BoundaryTypes.isMethodReturnNullable(method)
-        val parameters = method.parameters.mapIndexed { index, parameter ->
-            compileParameter(service, method, index, parameter, resolvedTypes.parameters[index])
-        }
+        val parameters =
+            resolvedTypes.parameters.mapIndexed { index, paramType ->
+                compileParameter(service, method, index, method.parameters[index], paramType, adapterSpecs)
+            }
         validateScopedReadFdSlots(service, method, parameters)
         val capabilityCount = parameters.count { it.kind is BoundaryTypes.Kind.ReadFd }
         require(capabilityCount <= PortalFrame.MAX_FDS) {
             "portal method ${service.name}.${method.name} declares $capabilityCount ReadFd parameters, " +
                 "exceeding limit ${PortalFrame.MAX_FDS}"
         }
+        val declaredExceptions = method.exceptionTypes.map { it.asSubclass(Throwable::class.java) }.sortedBy { it.name }
         return RuntimeMethodSchema(
             method = method,
             id = id,
             parameters = java.util.List.copyOf(parameters),
             replyKind = returnKind,
-            replyType = resolvedTypes.returnType,
+            replyType = replyType,
             replyNullable = returnNullable,
             capabilityCount = capabilityCount,
+            isSuspend = isSuspend,
+            declaredExceptions = java.util.List.copyOf(declaredExceptions),
         )
     }
 
@@ -136,10 +176,11 @@ internal object RuntimeSchemaCompiler {
         index: Int,
         parameter: java.lang.reflect.Parameter,
         resolvedType: Type,
+        adapterSpecs: Map<Class<*>, BoundaryTypes.AdapterSpec>,
     ): RuntimeParameterSchema {
         val context = BoundaryTypes.PathContext.parameter(service.name, method.name, parameter.name)
         val snapshot = parameter.getAnnotation(PortalInputSnapshotAdapter::class.java)
-        val kind = BoundaryTypes.kindOfParameter(resolvedType, context, snapshot)
+        val kind = BoundaryTypes.kindOfParameter(resolvedType, context, snapshot, adapters = adapterSpecs)
         val nullable = BoundaryTypes.isMethodParameterNullable(method, index)
         if (kind is BoundaryTypes.Kind.ReadFd) {
             require(!nullable) {
@@ -179,9 +220,7 @@ internal object RuntimeSchemaCompiler {
                     PortalWireParameterDescriptor(p.sourceName, p.kind, p.nullable, p.grantRoot)
                 },
             reply = PortalWireReplyDescriptor(method.replyKind, method.replyNullable),
-            exceptionTypeNames = method.method.exceptionTypes
-                .map { it.name }
-                .sorted(),
+            exceptionTypeNames = method.declaredExceptions.map { it.name },
         )
 
     private fun resolveOverride(
