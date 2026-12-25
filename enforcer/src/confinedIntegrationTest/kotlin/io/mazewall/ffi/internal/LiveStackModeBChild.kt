@@ -24,7 +24,6 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.HexFormat
-import java.util.Optional
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -49,29 +48,8 @@ object LiveStackModeBChild {
         val supportPaths = collectSupportPaths(agent, classpath)
         val reviewedSupport = supportPaths.map { ReviewedHelperSupport(it, sha256(it)) }
 
-        val artifacts =
-            listOf(
-                LiveStackBootstrap.ArtifactIdentity("agent", agent.toString(), "0".repeat(64), "00", "confined-e2e"),
-                LiveStackBootstrap.ArtifactIdentity("enforcer", classpath[1].toString(), "0".repeat(64), "sha256:${"0".repeat(64)}", "confined-e2e"),
-            )
-        val identity =
-            LiveStackBootstrap.LiveDeploymentIdentity(
-                LiveStackBootstrap.Profile.CLOSED_V1,
-                LiveStackBootstrap.Variant.ONLY,
-                "confined-e2e",
-                artifacts,
-                emptyList(),
-                emptyList(),
-                "helper",
-                listOf(
-                    LiveStackBootstrap.BindingTarget(1, "libnio", 1L),
-                    LiveStackBootstrap.BindingTarget(2, "libnio", 2L),
-                ),
-                emptyList(),
-                listOf(2, 257),
-                Optional.empty(),
-            )
-        val handle = LiveDeploymentHandles.of(identity)
+        val handle = LiveDeploymentHandle.fromProtectedStartup()
+        check(handle.agentArtifact == agent) { "fromProtectedStartup resolved unexpected agent: ${handle.agentArtifact}" }
         val timeout = Duration.ofSeconds(15)
         val owner = newCheckedRuntimeOwner(agent, handle, TrustedHelperSupport.reviewed(reviewedSupport, HelperSupportLifetime.NoWriters))
         val runtime = owner.start(timeout, timeout)

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <fcntl.h>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <sys/stat.h>
@@ -232,6 +233,126 @@ bool valid_heap_size_arg(std::string_view arg, std::string_view prefix) {
     if (digits.empty() || digits.size() > 9) return false;
     return std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; });
 }
+bool valid_positive_int_arg(std::string_view arg, std::string_view prefix, std::size_t max_digits) {
+    if (!arg.starts_with(prefix)) return false;
+    const auto rest = arg.substr(prefix.size());
+    if (rest.empty() || rest.size() > max_digits || rest.front() == '0') return false;
+    return std::all_of(rest.begin(), rest.end(), [](char c) { return c >= '0' && c <= '9'; });
+}
+bool valid_ram_percentage_arg(std::string_view arg, std::string_view prefix) {
+    if (!arg.starts_with(prefix)) return false;
+    const auto rest = arg.substr(prefix.size());
+    if (rest.empty() || rest.size() > 6) return false;
+    const auto dot = rest.find('.');
+    const auto int_part = dot == std::string_view::npos ? rest : rest.substr(0, dot);
+    if (int_part.empty() || int_part.size() > 3) return false;
+    if (int_part.size() > 1 && int_part.front() == '0') return false;
+    unsigned int_val = 0;
+    for (char c : int_part) {
+        if (c < '0' || c > '9') return false;
+        int_val = int_val * 10u + static_cast<unsigned>(c - '0');
+    }
+    if (int_val > 100u) return false;
+    bool any_nonzero = int_val > 0u;
+    if (dot != std::string_view::npos) {
+        const auto frac_part = rest.substr(dot + 1);
+        if (frac_part.empty() || frac_part.size() > 2) return false;
+        for (char c : frac_part) {
+            if (c < '0' || c > '9') return false;
+            if (int_val == 100u && c != '0') return false;
+            if (c != '0') any_nonzero = true;
+        }
+    }
+    return any_nonzero;
+}
+bool valid_xlog_level(std::string_view level) {
+    return level == "trace" || level == "debug" || level == "info"
+        || level == "warning" || level == "error" || level == "off";
+}
+bool valid_xlog_decorator(std::string_view token) {
+    return token == "time" || token == "uptime" || token == "timemillis" || token == "uptimemillis"
+        || token == "timenanos" || token == "uptimenanos" || token == "pid" || token == "tid"
+        || token == "level" || token == "tags" || token == "none";
+}
+bool valid_console_xlog_arg(std::string_view arg) {
+    constexpr std::string_view kPrefix = "-Xlog:";
+    if (!arg.starts_with(kPrefix)) return false;
+    const auto body = arg.substr(kPrefix.size());
+    if (body.empty() || body.size() > 256) return false;
+    std::vector<std::string_view> parts;
+    std::size_t pos = 0;
+    while (true) {
+        const auto colon = body.find(':', pos);
+        const auto part = colon == std::string_view::npos ? body.substr(pos) : body.substr(pos, colon - pos);
+        if (part.empty()) return false;
+        parts.push_back(part);
+        if (parts.size() > 3) return false;
+        if (colon == std::string_view::npos) break;
+        pos = colon + 1;
+    }
+    // Part 0: what (<tags>[=<level>],...)
+    const auto what = parts[0];
+    if (what.size() > 128) return false;
+    pos = 0;
+    while (true) {
+        const auto comma = what.find(',', pos);
+        const auto clause = comma == std::string_view::npos ? what.substr(pos) : what.substr(pos, comma - pos);
+        if (clause.empty()) return false;
+        const auto eq = clause.find('=');
+        const auto tags = eq == std::string_view::npos ? clause : clause.substr(0, eq);
+        if (tags.empty()) return false;
+        for (char c : tags) {
+            const bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+                || c == '_' || c == '+' || c == '*';
+            if (!ok) return false;
+        }
+        if (eq != std::string_view::npos) {
+            const auto level = clause.substr(eq + 1);
+            if (!valid_xlog_level(level)) return false;
+        }
+        if (comma == std::string_view::npos) break;
+        pos = comma + 1;
+    }
+    // Part 1 (optional): output must be strictly stdout or stderr.
+    if (parts.size() >= 2 && parts[1] != "stdout" && parts[1] != "stderr") return false;
+    // Part 2 (optional): decorators.
+    if (parts.size() == 3) {
+        const auto decs = parts[2];
+        if (decs.size() > 128) return false;
+        pos = 0;
+        while (true) {
+            const auto comma = decs.find(',', pos);
+            const auto tok = comma == std::string_view::npos ? decs.substr(pos) : decs.substr(pos, comma - pos);
+            if (!valid_xlog_decorator(tok)) return false;
+            if (comma == std::string_view::npos) break;
+            pos = comma + 1;
+        }
+    }
+    return true;
+}
+bool valid_app_property_arg(std::string_view arg, std::string_view& out_key) {
+    constexpr std::string_view kPrefix = "-Dapp.";
+    if (!arg.starts_with(kPrefix)) return false;
+    const auto eq = arg.find('=');
+    if (eq == std::string_view::npos || eq <= kPrefix.size()) return false;
+    const auto subkey = arg.substr(kPrefix.size(), eq - kPrefix.size());
+    if (subkey.empty() || subkey.size() > 96 || subkey.front() == '.' || subkey.back() == '.'
+            || subkey.find("..") != std::string_view::npos) {
+        return false;
+    }
+    for (char c : subkey) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+            || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+        if (!ok) return false;
+    }
+    const auto val = arg.substr(eq + 1);
+    if (val.size() > 512) return false;
+    for (unsigned char c : val) {
+        if (c < 0x20u || c > 0x7eu) return false;
+    }
+    out_key = arg.substr(2, eq - 2);
+    return true;
+}
 bool valid_main_class(const std::string& main) {
     if (main.empty()) return false;
     bool component_start = true;
@@ -276,30 +397,77 @@ bool supported_launch_v2(const Manifest& manifest, std::string_view live_dir, bo
     const std::array<std::string, 6> mandatory{
         "-XX:+DisableAttachMechanism", "-XX:-EnableDynamicAgentLoading", "-Xshare:off",
         "-XX:-EnableJVMCI", "--enable-native-access=ALL-UNNAMED", expected_agent};
+    static constexpr std::array<std::string_view, 17> allowed_exact_optionals{
+        "-XX:+UnlockExperimentalVMOptions",
+        "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED",
+        "-XX:-CreateCoredumpOnCrash",
+        "-XX:+UseG1GC",
+        "-XX:+UseZGC",
+        "-XX:+UseSerialGC",
+        "-XX:+UseParallelGC",
+        "-XX:+UseShenandoahGC",
+        "-XX:+ZGenerational",
+        "-XX:+AlwaysPreTouch",
+        "-XX:+UseStringDeduplication",
+        "-XX:+UseContainerSupport",
+        "-XX:+ExitOnOutOfMemoryError",
+        "-XX:+CrashOnOutOfMemoryError",
+        "-XX:-OmitStackTraceInFastThrow",
+        "-XX:+DisableExplicitGC",
+        "-XX:+ParallelRefProcEnabled",
+    };
     std::array<unsigned, 6> mandatory_seen{};
-    unsigned seen_unlock = 0, seen_add_opens = 0, seen_no_core = 0;
-    unsigned seen_xlog = 0, seen_error_file = 0, seen_xmx = 0, seen_xms = 0;
+    std::set<std::string_view> seen_exact_optionals;
+    std::set<std::string_view> seen_param_prefixes;
+    std::set<std::string_view> seen_console_xlogs;
+    std::set<std::string_view> seen_app_keys;
     constexpr std::string_view log_prefix = "-Xlog:class+load=info:file=";
     constexpr std::string_view err_prefix = "-XX:ErrorFile=";
     for (const auto& arg : manifest.jvm_args) {
+        const std::string_view view(arg);
         bool matched = false;
         for (std::size_t i = 0; i < mandatory.size(); ++i) {
             if (arg == mandatory[i]) { ++mandatory_seen[i]; matched = true; break; }
         }
         if (matched) continue;
-        if (arg == "-XX:+UnlockExperimentalVMOptions") { if (++seen_unlock > 1) return false; }
-        else if (arg == "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED") { if (++seen_add_opens > 1) return false; }
-        else if (arg == "-XX:-CreateCoredumpOnCrash") { if (++seen_no_core > 1) return false; }
-        else if (arg.starts_with(log_prefix)) {
-            if (++seen_xlog > 1 || !safe_log_path(std::string_view(arg).substr(log_prefix.size()))) return false;
-        } else if (arg.starts_with(err_prefix)) {
-            if (++seen_error_file > 1 || !safe_log_path(std::string_view(arg).substr(err_prefix.size()))) return false;
-        } else if (valid_heap_size_arg(arg, "-Xmx")) {
-            if (++seen_xmx > 1) return false;
-        } else if (valid_heap_size_arg(arg, "-Xms")) {
-            if (++seen_xms > 1) return false;
+        if (std::find(allowed_exact_optionals.begin(), allowed_exact_optionals.end(), view) != allowed_exact_optionals.end()) {
+            if (!seen_exact_optionals.insert(view).second) return false;
+        } else if (view.starts_with(log_prefix)) {
+            if (!seen_param_prefixes.insert(log_prefix).second || !safe_log_path(view.substr(log_prefix.size()))) return false;
+        } else if (view.starts_with(err_prefix)) {
+            if (!seen_param_prefixes.insert(err_prefix).second || !safe_log_path(view.substr(err_prefix.size()))) return false;
+        } else if (valid_heap_size_arg(view, "-Xmx")) {
+            if (!seen_param_prefixes.insert("-Xmx").second) return false;
+        } else if (valid_heap_size_arg(view, "-Xms")) {
+            if (!seen_param_prefixes.insert("-Xms").second) return false;
+        } else if (valid_heap_size_arg(view, "-Xss")) {
+            if (!seen_param_prefixes.insert("-Xss").second) return false;
+        } else if (valid_heap_size_arg(view, "-XX:MaxMetaspaceSize=")) {
+            if (!seen_param_prefixes.insert("-XX:MaxMetaspaceSize=").second) return false;
+        } else if (valid_heap_size_arg(view, "-XX:MetaspaceSize=")) {
+            if (!seen_param_prefixes.insert("-XX:MetaspaceSize=").second) return false;
+        } else if (valid_heap_size_arg(view, "-XX:MaxDirectMemorySize=")) {
+            if (!seen_param_prefixes.insert("-XX:MaxDirectMemorySize=").second) return false;
+        } else if (valid_ram_percentage_arg(view, "-XX:InitialRAMPercentage=")) {
+            if (!seen_param_prefixes.insert("-XX:InitialRAMPercentage=").second) return false;
+        } else if (valid_ram_percentage_arg(view, "-XX:MaxRAMPercentage=")) {
+            if (!seen_param_prefixes.insert("-XX:MaxRAMPercentage=").second) return false;
+        } else if (valid_ram_percentage_arg(view, "-XX:MinRAMPercentage=")) {
+            if (!seen_param_prefixes.insert("-XX:MinRAMPercentage=").second) return false;
+        } else if (valid_positive_int_arg(view, "-XX:MaxGCPauseMillis=", 9)) {
+            if (!seen_param_prefixes.insert("-XX:MaxGCPauseMillis=").second) return false;
+        } else if (valid_positive_int_arg(view, "-XX:ActiveProcessorCount=", 4)) {
+            if (!seen_param_prefixes.insert("-XX:ActiveProcessorCount=").second) return false;
+        } else if (valid_positive_int_arg(view, "-XX:ConcGCThreads=", 4)) {
+            if (!seen_param_prefixes.insert("-XX:ConcGCThreads=").second) return false;
+        } else if (valid_positive_int_arg(view, "-XX:ParallelGCThreads=", 4)) {
+            if (!seen_param_prefixes.insert("-XX:ParallelGCThreads=").second) return false;
+        } else if (valid_console_xlog_arg(view)) {
+            if (seen_console_xlogs.size() >= 4 || !seen_console_xlogs.insert(view).second) return false;
         } else {
-            return false;
+            std::string_view prop_key;
+            if (!valid_app_property_arg(view, prop_key)) return false;
+            if (seen_app_keys.size() >= 32 || !seen_app_keys.insert(prop_key).second) return false;
         }
     }
     for (unsigned count : mandatory_seen) if (count != 1) return false;
