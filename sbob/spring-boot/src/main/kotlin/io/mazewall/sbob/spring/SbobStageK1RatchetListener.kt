@@ -58,8 +58,8 @@ public class SbobStageK1RatchetListener(
             }
         } catch (ex: SbobFailureException) {
             handleRatchetFailure(ex)
-            // SUPPRESSION-RATIONALE: [host-boundary] Fail-closed Stage K1 ratchet listener must catch Errors and unexpected Throwables to halt JVM when haltOnFailure is true.
         } catch (
+            // SUPPRESSION-RATIONALE: [host-boundary] Fail-closed Stage K1 ratchet listener must catch Errors and unexpected Throwables to halt JVM when haltOnFailure is true.
             @Suppress("TooGenericExceptionCaught") ex: Throwable,
         ) {
             handleRatchetFailure(

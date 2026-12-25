@@ -141,8 +141,8 @@ public object SbobAgent {
         } catch (ex: SbobFailureException) {
             handleFailure(ex, state.options.haltOnFailure)
             throw ex
-            // SUPPRESSION-RATIONALE: [host-boundary] Fail-closed Stage K1 boundary must catch Errors and unexpected Throwables to halt JVM when haltOnFailure is true.
         } catch (
+            // SUPPRESSION-RATIONALE: [host-boundary] Fail-closed Stage K1 boundary must catch Errors and unexpected Throwables to halt JVM when haltOnFailure is true.
             @Suppress("TooGenericExceptionCaught") ex: Throwable,
         ) {
             wrapAndHandleUnexpectedSteadyStateFailure(ex, state.options.haltOnFailure)
