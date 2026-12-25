@@ -39,51 +39,26 @@ bool t4_role_name_valid(std::string_view name) noexcept {
 }
 
 bool t4_checked_shape(const ParsedProjection& projection) {
-    if (projection.version == ProjectionVersion::T4V3) {
-        if (projection.profile != ProjectionProfile::Closed || projection.mask < 1 || projection.mask > 3) return false;
-        const size_t size = projection.roles.size();
-        if (size < 7 || size > 64 || projection.paths.size() != size || projection.builds.size() != size) return false;
-        static constexpr std::array<std::string_view, 7> core_elf{
-            "agent", "java", "libjvm", "libjava", "libnio", "libc", "loader",
-        };
-        for (size_t n = 0; n < size; ++n) {
-            if (!t4_role_name_valid(projection.roles[n])
-                    || !projection_path(projection.paths[n])
-                    || !projection_build(projection.builds[n])) return false;
-            for (size_t prior = 0; prior < n; ++prior) {
-                if (projection.roles[prior] == projection.roles[n]
-                        || projection.paths[prior] == projection.paths[n]) return false;
-            }
-        }
-        for (auto required_role : core_elf) {
-            size_t count = 0;
-            for (const auto& actual : projection.roles) if (actual == required_role) ++count;
-            if (count != 1) return false;
-        }
-        return true;
-    }
-    static constexpr std::array<std::string_view, 18> required{
-        "agent", "java", "libjvm", "libjava", "libnio", "libc", "loader", "libstdc++", "libgcc_s", "libm",
-        "libdl", "libpthread", "librt", "libnet", "libjli", "libjimage", "libmanagement", "libmanagement_ext",
+    if (projection.version != ProjectionVersion::T4V3) return false;
+    if (projection.profile != ProjectionProfile::Closed || projection.mask < 1 || projection.mask > 3) return false;
+    const size_t size = projection.roles.size();
+    if (size < 7 || size > 64 || projection.paths.size() != size || projection.builds.size() != size) return false;
+    static constexpr std::array<std::string_view, 7> core_elf{
+        "agent", "java", "libjvm", "libjava", "libnio", "libc", "loader",
     };
-    if ((projection.profile != ProjectionProfile::Closed && projection.profile != ProjectionProfile::Retransform) ||
-        (projection.zip != ProjectionBranch::Absent && projection.zip != ProjectionBranch::Present) ||
-        (projection.simd != ProjectionBranch::Absent && projection.simd != ProjectionBranch::Present)) return false;
-    if (projection.version != ProjectionVersion::T4V1 && projection.version != ProjectionVersion::T4V2) return false;
-    if (projection.version == ProjectionVersion::T4V2 && projection.profile != ProjectionProfile::Closed) return false;
-    const size_t size = required.size() + (projection.version == ProjectionVersion::T4V2 ? 1 : 0) + (projection.zip == ProjectionBranch::Present ? 1 : 0) +
-        (projection.simd == ProjectionBranch::Present ? 1 : 0) + (projection.profile == ProjectionProfile::Retransform ? 1 : 0);
-    if (projection.roles.size() != size || projection.paths.size() != size || projection.builds.size() != size ||
-        projection.mask < 1 || projection.mask > 3) return false;
-    for (size_t n = 0; n < required.size(); ++n) if (projection.roles[n] != required[n]) return false;
-    size_t next = required.size();
-    if (projection.version == ProjectionVersion::T4V2 && projection.roles[next++] != "libsyslookup") return false;
-    if (projection.zip == ProjectionBranch::Present && projection.roles[next++] != "libzip") return false;
-    if (projection.simd == ProjectionBranch::Present && projection.roles[next++] != "libsimdsort") return false;
-    if (projection.profile == ProjectionProfile::Retransform && projection.roles[next++] != "libinstrument") return false;
     for (size_t n = 0; n < size; ++n) {
-        if (!projection_path(projection.paths[n]) || !projection_build(projection.builds[n])) return false;
-        for (size_t prior = 0; prior < n; ++prior) if (projection.paths[prior] == projection.paths[n]) return false;
+        if (!t4_role_name_valid(projection.roles[n])
+                || !projection_path(projection.paths[n])
+                || !projection_build(projection.builds[n])) return false;
+        for (size_t prior = 0; prior < n; ++prior) {
+            if (projection.roles[prior] == projection.roles[n]
+                    || projection.paths[prior] == projection.paths[n]) return false;
+        }
+    }
+    for (auto required_role : core_elf) {
+        size_t count = 0;
+        for (const auto& actual : projection.roles) if (actual == required_role) ++count;
+        if (count != 1) return false;
     }
     return true;
 }

@@ -175,52 +175,6 @@ class CommandLineArgumentProvidersTest {
             fullConsumer.asArguments().toList(),
         )
 
-        val expectedT4 = touch(tempDir.resolve("t4-expected.json"))
-        val agentT4 = touch(tempDir.resolve("t4-agent.so"))
-        val vmArgsT4 = touch(tempDir.resolve("t4-vmargs.txt"))
-        val supportT4 = touch(tempDir.resolve("t4-support.json"))
-        val appRootT4 = Files.createDirectories(tempDir.resolve("t4-app-root"))
-        val t4Dir = Files.createDirectories(tempDir.resolve("t4-deps"))
-        val t4FixtureJar = touch(tempDir.resolve("t4-fixture.jar"))
-        val t4EnforcerJar = touch(tempDir.resolve("t4-enforcer.jar"))
-        val t4LayoutJar = touch(tempDir.resolve("t4-layout.jar"))
-        val t4Stdlib = touch(t4Dir.resolve("kotlin-stdlib-2.4.21.jar"))
-        val t4Annotations = touch(t4Dir.resolve("annotations-23.0.0.jar"))
-        val t4Provider =
-            objects.newInstance(ManagedT4FixtureArgumentProvider::class.java).apply {
-                fixtureFiles.from(t4FixtureJar.toFile())
-                enforcerJar.set(t4EnforcerJar.toFile())
-                managedLayoutFixtureJar.set(t4LayoutJar.toFile())
-                runtimeFiles.from(t4Stdlib.toFile(), t4Annotations.toFile())
-                expectedPath.set(expectedT4.toRealPath().toString())
-                agentPath.set(agentT4.toRealPath().toString())
-                vmArgumentsPath.set(vmArgsT4.toRealPath().toString())
-                supportManifestPath.set(supportT4.toRealPath().toString())
-                applicationRootPath.set(appRootT4.toRealPath().toString())
-            }
-        val expectedT4Cp =
-            listOf(t4FixtureJar, t4EnforcerJar, t4Stdlib, t4Annotations, t4LayoutJar)
-                .joinToString(File.pathSeparator) { it.toRealPath().toString() }
-        assertEquals(
-            listOf(
-                "-Dmazewall.managed.t4.fixture.classpath=$expectedT4Cp",
-                "-Dmazewall.managed.t4.fixture.expected=${expectedT4.toRealPath()}",
-                "-Dmazewall.managed.t4.fixture.agent=${agentT4.toRealPath()}",
-                "-Dmazewall.managed.t4.fixture.vmArguments=${vmArgsT4.toRealPath()}",
-                "-Dmazewall.managed.t4.fixture.supportManifest=${supportT4.toRealPath()}",
-                "-Dmazewall.managed.t4.fixture.applicationRoot=${appRootT4.toRealPath()}",
-            ),
-            t4Provider.asArguments().toList(),
-        )
-        val missingT4Expected =
-            objects.newInstance(ManagedT4FixtureArgumentProvider::class.java).apply {
-                fixtureFiles.from(t4FixtureJar.toFile())
-                enforcerJar.set(t4EnforcerJar.toFile())
-                managedLayoutFixtureJar.set(t4LayoutJar.toFile())
-                runtimeFiles.from(t4Stdlib.toFile(), t4Annotations.toFile())
-            }
-        assertThrows(IllegalStateException::class.java) { missingT4Expected.asArguments() }
-
         val portalJar = touch(tempDir.resolve("portal.jar"))
         val platformJar = touch(tempDir.resolve("platform2.jar"))
         val enforcerJar = touch(tempDir.resolve("enforcer2.jar"))
@@ -292,7 +246,6 @@ class CommandLineArgumentProvidersTest {
             listOf(
                 ConfinedFixtureClasspathArgumentProvider::class.java,
                 ManagedFixtureClasspathArgumentProvider::class.java,
-                ManagedT4FixtureArgumentProvider::class.java,
                 ConsumerCheckArgumentProvider::class.java,
                 PortalCodegenFixtureArguments::class.java,
                 PortalWorkerClasspathArgProvider::class.java,

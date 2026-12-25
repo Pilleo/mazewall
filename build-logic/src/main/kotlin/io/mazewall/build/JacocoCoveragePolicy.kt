@@ -146,8 +146,7 @@ object JacocoCoveragePolicy {
     ): Boolean =
         !taskName.endsWith("Focused") &&
             !(taskName == "confinedIntegrationTest" && kernelLane == "BASELINE") &&
-            taskName != "isolatedLauncherQualification" &&
-            taskName != "managedT4FixtureTest"
+            taskName != "isolatedLauncherQualification"
 
     fun shouldVerifyCombinedCoverageInKernelCheck(
         projectPath: String,

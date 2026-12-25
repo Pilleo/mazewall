@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstddef>
 #include <cerrno>
 #include <charconv>
 #include <cstdint>
@@ -39,6 +40,8 @@ struct Spec {
     std::string target_agent;
     std::string source = "probe:local";
     std::string dump_class = "LiveManifestProbeDriver";
+    std::string target_main;
+    std::vector<std::string> target_args;
     std::vector<std::pair<std::string, std::string>> witnesses;
     std::map<std::size_t, std::string> cp_roles;
 };
@@ -380,6 +383,10 @@ bool parse_spec(const std::string& path, Spec& spec, std::string& err) {
             spec.source = val;
         } else if (key == "dump_class") {
             spec.dump_class = val;
+        } else if (key == "target_main") {
+            spec.target_main = val;
+        } else if (key == "target_arg") {
+            spec.target_args.push_back(val);
         } else if (key == "witness") {
             const auto colon = val.find(':');
             if (colon == std::string::npos) { err = "invalid witness spec: " + val; return false; }
@@ -521,6 +528,7 @@ struct PhdrContext {
     std::set<std::string>* used_roles;
     std::set<std::string>* seen_paths;
     std::string exe_path;
+    std::string error;
 };
 
 int collect_elf_cb(dl_phdr_info* info, std::size_t, void* data) {
@@ -532,8 +540,24 @@ int collect_elf_cb(dl_phdr_info* info, std::size_t, void* data) {
     std::string path(resolved);
     if (path == g_self_path) return 0;
     if (!ctx.seen_paths->insert(path).second) return 0;
+    if (info->dlpi_phdr == nullptr || info->dlpi_phnum == 0) {
+        ctx.error = "mapped ELF missing program headers: " + path;
+        return 1;
+    }
+    bool has_exec = false;
+    for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
+        if (info->dlpi_phdr[i].p_type == PT_LOAD && (info->dlpi_phdr[i].p_flags & PF_X) != 0) {
+            has_exec = true;
+            break;
+        }
+    }
     std::string build_id;
-    if (!read_build_id_from_phdr(info->dlpi_addr, info->dlpi_phdr, info->dlpi_phnum, build_id)) {
+    if (!read_build_id_from_phdr(info->dlpi_addr, info->dlpi_phdr, info->dlpi_phnum, build_id)
+            && !read_elf_build_id_from_file(path, build_id)) {
+        if (has_exec) {
+            ctx.error = "mapped executable ELF missing NT_GNU_BUILD_ID: " + path;
+            return 1;
+        }
         return 0;
     }
     std::string sha;
@@ -600,12 +624,31 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
     }
     for (auto& a : proc_args) a = rewrite_agent_arg(a, spec.target_agent);
     for (auto& a : jvm_args) a = rewrite_agent_arg(a, spec.target_agent);
+    if (!spec.target_main.empty()) {
+        std::size_t cp_idx = proc_args.size();
+        for (std::size_t i = 1; i + 1 < proc_args.size(); ++i) {
+            if (proc_args[i] == "-cp" || proc_args[i] == "-classpath") {
+                cp_idx = i;
+                break;
+            }
+        }
+        if (cp_idx + 1 >= proc_args.size()) {
+            err = "cannot rewrite target_main: -cp <classpath> missing from cmdline";
+            return false;
+        }
+        proc_args.resize(cp_idx + 2);
+        proc_args.push_back(spec.target_main);
+        for (const auto& targ : spec.target_args) proc_args.push_back(targ);
+    }
 
     std::set<std::string> used_roles{"agent", "release", "modules"};
     std::set<std::string> seen_paths{spec.target_agent};
     std::vector<MappedElf> elfs;
-    PhdrContext ctx{&elfs, &used_roles, &seen_paths, ""};
-    dl_iterate_phdr(collect_elf_cb, &ctx);
+    PhdrContext ctx{&elfs, &used_roles, &seen_paths, "", ""};
+    if (dl_iterate_phdr(collect_elf_cb, &ctx) != 0 || !ctx.error.empty()) {
+        err = ctx.error.empty() ? "dl_iterate_phdr failed" : ctx.error;
+        return false;
+    }
 
     auto find_elf = [&](std::string_view role) -> const MappedElf* {
         for (const auto& e : elfs) if (e.role == role) return &e;
@@ -691,7 +734,20 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
         deps.push_back(DepRow{"libnio", slot_off, target->role, target_addr - target->base});
     }
 
-    constexpr std::array<std::uintptr_t, 6> jni_slots{0x30, 0x68, 0xb8, 0xd0, 0xe8, 0x108};
+    static_assert(offsetof(JNINativeInterface_, FindClass) == 0x30);
+    static_assert(offsetof(JNINativeInterface_, Throw) == 0x68);
+    static_assert(offsetof(JNINativeInterface_, DeleteLocalRef) == 0xb8);
+    static_assert(offsetof(JNINativeInterface_, EnsureLocalCapacity) == 0xd0);
+    static_assert(offsetof(JNINativeInterface_, NewObjectV) == 0xe8);
+    static_assert(offsetof(JNINativeInterface_, GetMethodID) == 0x108);
+    constexpr std::array<std::uintptr_t, 6> jni_slots{
+        offsetof(JNINativeInterface_, FindClass),
+        offsetof(JNINativeInterface_, Throw),
+        offsetof(JNINativeInterface_, DeleteLocalRef),
+        offsetof(JNINativeInterface_, EnsureLocalCapacity),
+        offsetof(JNINativeInterface_, NewObjectV),
+        offsetof(JNINativeInterface_, GetMethodID),
+    };
     for (std::uintptr_t slot : jni_slots) {
         if (!in_readable_range(*libjvm, libjvm->base + jni_off + slot, sizeof(std::uintptr_t))) {
             err = "JNI table slot " + to_hex_lower(slot) + " outside libjvm readable range";

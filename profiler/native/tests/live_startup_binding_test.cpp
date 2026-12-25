@@ -23,9 +23,51 @@ static void test_v2(const char* manifest_path) {
     Manifest m;
     require(parse_manifest(valid_v2, m));
     require(m.version == 2 && m.artifacts.size() == 20 && m.classpath_indices.size() == 9 && m.witnesses.size() == 6);
-    require(m.routes.size() == 2 && m.conditional_roles.size() == 2 && m.bindings.size() == 2 && m.has_dispatch && m.dependencies.size() == 3);
+    require(m.routes.size() == 2 && m.conditional_roles.size() == 2 && m.bindings.size() == 2 && m.has_dispatch && m.dependencies.size() == 10);
     using mazewall::profiler::integrity::supports_protected_launch;
     require(supports_protected_launch(m));
+
+    // Binding parser checks
+    require(!mazewall::profiler::integrity::artifact_size_allowed(-1));
+    require(mazewall::profiler::integrity::artifact_size_allowed(0));
+    require(mazewall::profiler::integrity::artifact_size_allowed(std::int64_t{1} << 30));
+    require(!mazewall::profiler::integrity::artifact_size_allowed((std::int64_t{1} << 30) + 1));
+    const std::string hash(64, 'a');
+    const std::string valid_binding = "MAZEWALL-BINDING\t1\nMANIFEST\tL2V0Yy9tYXpld2FsbC9saXZlL2Rpc3RyaWJ1dGlvbi52MQ\t" + hash + "\nEND\n";
+    Binding binding;
+    require(parse_binding(valid_binding, binding));
+    require(binding.manifest_sha256 == hash);
+    require(!parse_binding(std::string(16385, 'a'), binding));
+
+    // Explicit v1 manifest rejection
+    require(!parse_manifest("MAZEWALL-MANIFEST\t1\nPROFILE\tCLOSED_V1\nVARIANT\tONLY\nEND\n", m));
+    // Fewer than 10 dependencies rejected
+    {
+        const auto dep_pos = valid_v2.find("DEPENDENCY\t9\t");
+        require(dep_pos != std::string::npos);
+        const auto dep_end = valid_v2.find('\n', dep_pos);
+        auto short_deps = valid_v2.substr(0, dep_pos) + valid_v2.substr(dep_end + 1);
+        Manifest unchanged = m;
+        require(!parse_manifest(short_deps, unchanged));
+    }
+    // Duplicate libnio slot offset (< 4 distinct libnio slots) rejected
+    {
+        auto dup_nio = valid_v2;
+        const auto pos = dup_nio.find("DEPENDENCY\t1\tlibnio\t0x16100");
+        require(pos != std::string::npos);
+        dup_nio.replace(pos, std::string_view("DEPENDENCY\t1\tlibnio\t0x16100").size(), "DEPENDENCY\t1\tlibnio\t0x15ee0");
+        Manifest unchanged = m;
+        require(!parse_manifest(dup_nio, unchanged));
+    }
+    // Duplicate libjvm slot offset (< 6 distinct libjvm slots) rejected
+    {
+        auto dup_jvm = valid_v2;
+        const auto pos = dup_jvm.find("DEPENDENCY\t5\tlibjvm\t0x178cb08");
+        require(pos != std::string::npos);
+        dup_jvm.replace(pos, std::string_view("DEPENDENCY\t5\tlibjvm\t0x178cb08").size(), "DEPENDENCY\t5\tlibjvm\t0x178cad0");
+        Manifest unchanged = m;
+        require(!parse_manifest(dup_jvm, unchanged));
+    }
 
     // Optional flags allowed (e.g., -Xlog, -XX:ErrorFile, -Xms)
     auto with_opt = m;

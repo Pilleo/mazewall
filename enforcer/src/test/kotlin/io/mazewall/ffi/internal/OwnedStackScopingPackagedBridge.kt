@@ -211,7 +211,7 @@ internal object OwnedStackScopingPackagedBridge {
             if (mode == "production") {
                 LiveStackBootstrap.deploymentInputs(identity, 0)
             } else {
-                LiveStackBootstrap.checkManagedLayout(identity, identity.artifacts().associateBy { it.role() }, classpath)
+                ManagedLayoutTestVerifier.checkManagedLayout(identity, identity.artifacts().associateBy { it.role() }, classpath)
             }
             check(mode == "valid") { "expected a managed component refusal" }
             println("MANAGED_COMPONENT_VALID")
@@ -482,7 +482,16 @@ internal object OwnedStackScopingPackagedBridge {
         runState: PackagedRunState,
         timeout: Duration,
     ): Boolean {
-        ProductionDeploymentVerifier.observe(identity)
+        ProductionDeploymentVerifier.observeV2(
+            identity,
+            arrayOf(
+                "io.mazewall.ffi.internal.LiveStackBootstrap",
+                "io.mazewall.ffi.internal.ProductionDeploymentVerifier",
+                "io.mazewall.ffi.internal.RealNativeStackContexts",
+                "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap",
+                "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt",
+            ),
+        )
         println("PROTECTED_PRODUCER_READY_FOR_PARENT")
         check(System.`in`.read() == 71) { "missing protected parent handoff" }
         if (measureOnly) return false

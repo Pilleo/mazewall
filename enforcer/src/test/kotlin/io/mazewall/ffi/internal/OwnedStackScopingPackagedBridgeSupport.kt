@@ -264,7 +264,18 @@ internal fun protectedOwner(
         Optional.empty(),
     )
     if (mode != "protected-no-setup") prepareOpenat()
-    if (mode == "protected-measure") ProductionDeploymentVerifier.observe(identity)
+    if (mode == "protected-measure") {
+        ProductionDeploymentVerifier.observeV2(
+            identity,
+            arrayOf(
+                "io.mazewall.ffi.internal.LiveStackBootstrap",
+                "io.mazewall.ffi.internal.ProductionDeploymentVerifier",
+                "io.mazewall.ffi.internal.RealNativeStackContexts",
+                "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap",
+                "io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt",
+            ),
+        )
+    }
     println("PROTECTED_OWNER_READY")
     check(System.`in`.read() == 71) { "missing protected parent handoff" }
     if (mode == "protected-measure") return

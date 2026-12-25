@@ -13,13 +13,6 @@
 
 namespace mazewall::profiler::integrity {
 namespace {
-constexpr std::array<std::string_view, 30> roles{
-    "agent", "java", "libjvm", "libjava", "libnio", "libc", "loader", "libstdc++", "libgcc_s", "libm",
-    "libdl", "libpthread", "librt", "libnet", "libjli", "libjimage", "libmanagement", "libmanagement_ext",
-    "libsyslookup", "libzip", "libsimdsort", "release", "modules", "helper", "enforcer", "kotlin_stdlib",
-    "serialization_core", "serialization_json", "jetbrains_annotations", "managed_fixture"};
-constexpr std::array<std::string_view, 7> classpath{
-    "helper", "enforcer", "kotlin_stdlib", "serialization_core", "serialization_json", "jetbrains_annotations", "managed_fixture"};
 constexpr std::array<std::string_view, 5> runtime{
     "runtime_version", "vm_name", "vendor", "os_name", "os_arch"};
 
@@ -160,108 +153,6 @@ ArtifactRole core_role_enum(std::string_view name) {
     if (name == "helper") return ArtifactRole::Helper;
     if (name == "enforcer") return ArtifactRole::Enforcer;
     return ArtifactRole::ManagedFixture;
-}
-bool parse_manifest_v1(const std::vector<std::vector<std::string>>& rows, std::size_t pos, Manifest& parsed) {
-    auto row = [&](std::string_view tag, std::size_t size) -> const std::vector<std::string>* {
-        if (pos >= rows.size() || rows[pos].size() != size || rows[pos][0] != tag) return nullptr;
-        return &rows[pos++];
-    };
-    auto exact = [&](std::string_view tag, std::string_view value) {
-        const auto* r = row(tag, 2); return r && (*r)[1] == value;
-    };
-    parsed.version = 1;
-    if (!exact("PROFILE", "CLOSED_V1") || !exact("VARIANT", "ONLY")) return false;
-    const auto* source = row("SOURCE", 2);
-    std::string value;
-    if (!source || !decode((*source)[1], value)) return false;
-    parsed.source = value;
-    std::size_t runtime_index = 0;
-    for (auto key : runtime) {
-        const auto* r = row("RUNTIME", 3);
-        if (!r || (*r)[1] != key || !decode((*r)[2], value)) return false;
-        parsed.runtime[runtime_index++] = value;
-    }
-    for (const auto tag : {"PROCESSARGV", "JVMARG"}) {
-        std::size_t count = 0;
-        while (pos < rows.size() && rows[pos][0] == tag) {
-            const auto* r = row(tag, 3);
-            if (!r || count >= 128 || (*r)[1] != std::to_string(count++) || !decode((*r)[2], value)) return false;
-            (std::string_view(tag) == "PROCESSARGV" ? parsed.process_args : parsed.jvm_args).push_back(value);
-        }
-        if (count == 0) return false;
-    }
-    std::vector<std::string> paths;
-    for (std::size_t i = 0; i < roles.size(); ++i) {
-        const auto* r = row("ARTIFACT", 7);
-        std::string name, provenance;
-        if (!r || (*r)[1] != std::to_string(i) || (*r)[2] != roles[i] || !decode((*r)[3], name)
-                || !path(name) || std::find(paths.begin(), paths.end(), name) != paths.end()
-                || !hash((*r)[4]) || !decode((*r)[6], provenance)) return false;
-        const bool non_elf = roles[i] == "release" || roles[i] == "modules" || i >= 23;
-        if (non_elf) { if ((*r)[5] != "sha256:" + (*r)[4]) return false; }
-        else if (!build_id_hex((*r)[5])) return false;
-        paths.push_back(name);
-        parsed.artifacts.push_back(Artifact{
-            static_cast<ArtifactRole>(i), std::move(name), (*r)[4], (*r)[5], std::move(provenance),
-            std::string(roles[i]), !non_elf});
-    }
-    for (std::size_t i = 0; i < classpath.size(); ++i) {
-        const auto* r = row("CLASSPATH", 3);
-        if (!r || (*r)[1] != std::to_string(i) || (*r)[2] != classpath[i]) return false;
-        parsed.classpath_indices.push_back(23 + i);
-    }
-    constexpr std::array<std::pair<std::string_view, std::string_view>, 12> witnesses{{
-        {"io.mazewall.ffi.internal.LiveStackBootstrap", "helper"},
-        {"io.mazewall.ffi.internal.ProductionDeploymentVerifier", "helper"},
-        {"io.mazewall.ffi.internal.RealNativeStackContexts", "helper"},
-        {"io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap", "enforcer"},
-        {"io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrapKt", "enforcer"},
-        {"kotlin.jvm.internal.Intrinsics", "kotlin_stdlib"},
-        {"kotlinx.serialization.KSerializer", "serialization_core"},
-        {"kotlinx.serialization.json.Json", "serialization_json"},
-        {"org.jetbrains.annotations.NotNull", "jetbrains_annotations"},
-        {"io.mazewall.ffi.internal.OwnedStackScopingPackagedFixture", "managed_fixture"},
-        {"io.mazewall.ffi.internal.OwnedStackScopingPackagedBridge", "managed_fixture"},
-        {"io.mazewall.ffi.internal.OwnedStackScopingPackagedWorkload", "managed_fixture"}}};
-    for (std::size_t i = 0; i < witnesses.size(); ++i) {
-        const auto* r = row("WITNESS", 4);
-        if (!r || (*r)[1] != std::to_string(i) || !decode((*r)[2], value)
-                || value != witnesses[i].first || (*r)[3] != witnesses[i].second) return false;
-        const auto role = std::find(roles.begin(), roles.end(), witnesses[i].second);
-        if (role == roles.end()) return false;
-        const auto idx = static_cast<std::size_t>(role - roles.begin());
-        parsed.witnesses.push_back(Witness{value, static_cast<ArtifactRole>(idx), idx});
-    }
-    for (std::size_t i = 0; i < 2; ++i) {
-        const auto* r = row("ROUTE", 3);
-        if (!r || (*r)[1] != std::to_string(i) || (*r)[2] != (i == 0 ? "2" : "257")) return false;
-        parsed.routes.push_back(i == 0 ? 2u : 257u);
-    }
-    for (std::size_t i = 0; i < 2; ++i) {
-        const auto* r = row("CONDITIONAL", 4);
-        if (!r || (*r)[1] != std::to_string(i) || (*r)[2] != (i == 0 ? "libzip" : "libsimdsort")
-                || ((*r)[3] != "present" && (*r)[3] != "absent")) return false;
-        parsed.conditional_images[i] = (*r)[3] == "present";
-    }
-    constexpr std::array<std::string_view, 2> binding_offsets{"0xe950", "0xe9e0"};
-    for (std::size_t i = 0; i < 2; ++i) {
-        const auto* r = row("BINDING", 5);
-        if (!r || (*r)[1] != std::to_string(i) || (*r)[2] != std::to_string(i+1)
-                || (*r)[3] != "libnio" || (*r)[4] != binding_offsets[i]) return false;
-    }
-    constexpr std::array<std::array<std::string_view, 4>, 10> dependencies{{
-        {"libnio","0x15ee0","libc","0x127990"}, {"libnio","0x16100","libc","0x127a90"},
-        {"libnio","0x15c18","libc","0x2a980"}, {"libnio","0x15f40","libjava","0x1a0a0"},
-        {"libjvm","0x178cad0","libjvm","0xb03f90"}, {"libjvm","0x178cb08","libjvm","0xb01220"},
-        {"libjvm","0x178cb58","libjvm","0xaf7300"}, {"libjvm","0x178cb70","libjvm","0xaf6980"},
-        {"libjvm","0x178cb88","libjvm","0xb0f040"}, {"libjvm","0x178cba8","libjvm","0xb05e90"}}};
-    for (std::size_t i = 0; i < dependencies.size(); ++i) {
-        const auto* r = row("DEPENDENCY", 6);
-        if (!r || (*r)[1] != std::to_string(i)) return false;
-        for (std::size_t j = 0; j < 4; ++j) if ((*r)[j+2] != dependencies[i][j]) return false;
-    }
-    const auto* end = row("END", 1);
-    return end && pos == rows.size();
 }
 bool parse_manifest_v2(const std::vector<std::vector<std::string>>& rows, std::size_t pos, Manifest& parsed) {
     auto row = [&](std::string_view tag, std::size_t size) -> const std::vector<std::string>* {
@@ -417,6 +308,8 @@ bool parse_manifest_v2(const std::vector<std::vector<std::string>>& rows, std::s
     parsed.dispatch = DispatchEntry{role_index.at("libjvm"), jni_offset, jvmti_offset};
     parsed.has_dispatch = true;
     std::size_t dep_count = 0;
+    std::set<std::uintptr_t> libnio_slots;
+    std::set<std::uintptr_t> libjvm_slots;
     while (pos < rows.size() && rows[pos][0] == "DEPENDENCY") {
         const auto* r = row("DEPENDENCY", 6);
         if (!r || dep_count >= 32 || (*r)[1] != std::to_string(dep_count++)) return false;
@@ -429,9 +322,11 @@ bool parse_manifest_v2(const std::vector<std::vector<std::string>>& rows, std::s
         if (absent_roles.count(owner_role) || absent_roles.count(target_role)) return false;
         std::uintptr_t slot_offset = 0, target_offset = 0;
         if (!parse_hex_offset((*r)[3], slot_offset) || !parse_hex_offset((*r)[5], target_offset)) return false;
+        if (owner_role == "libnio") libnio_slots.insert(slot_offset);
+        if (owner_role == "libjvm") libjvm_slots.insert(slot_offset);
         parsed.dependencies.push_back(DependencyEntry{owner_it->second, slot_offset, target_it->second, target_offset});
     }
-    if (dep_count == 0) return false;
+    if (dep_count < 10 || libnio_slots.size() < 4 || libjvm_slots.size() < 6) return false;
     const auto* end = row("END", 1);
     return end && pos == rows.size();
 }
@@ -447,12 +342,9 @@ bool parse_manifest(std::string_view bytes, Manifest& result) {
         rows.push_back(split(bytes.substr(0, end)));
         bytes.remove_prefix(end + 1);
     }
-    if (rows.empty() || rows[0].size() != 2 || rows[0][0] != "MAZEWALL-MANIFEST") return false;
+    if (rows.empty() || rows[0].size() != 2 || rows[0][0] != "MAZEWALL-MANIFEST" || rows[0][1] != "2") return false;
     Manifest parsed;
-    bool ok = false;
-    if (rows[0][1] == "1") ok = parse_manifest_v1(rows, 1, parsed);
-    else if (rows[0][1] == "2") ok = parse_manifest_v2(rows, 1, parsed);
-    if (!ok) return false;
+    if (!parse_manifest_v2(rows, 1, parsed)) return false;
     result = std::move(parsed);
     return true;
 }

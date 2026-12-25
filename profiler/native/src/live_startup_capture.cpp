@@ -216,40 +216,7 @@ bool supported_launch_v2(const Manifest& manifest) {
     return true;
 }
 bool supported_launch(const Manifest& manifest) {
-    if (manifest.version == 2) return supported_launch_v2(manifest);
-    if (manifest.artifacts.size() != 30 || manifest.jvm_args.size() != 9
-            || manifest.process_args.size() < manifest.jvm_args.size() + 4
-            || manifest.process_args.size() > 128
-            || manifest.process_args[0] != manifest.artifacts[static_cast<std::size_t>(ArtifactRole::Java)].path) return false;
-    constexpr std::string_view log_prefix = "-Xlog:class+load=info:file=";
-    const auto& log = manifest.jvm_args[0];
-    if (!log.starts_with(log_prefix)) return false;
-    const auto path = std::string_view(log).substr(log_prefix.size());
-    if (!safe_log_path(path)) return false;
-    const auto& agent_path = manifest.artifacts[static_cast<std::size_t>(ArtifactRole::Agent)].path;
-    if (agent_path.find('=') != std::string::npos) return false;
-    const auto expected_agent = "-agentpath:" + agent_path + "=live-stack=only";
-    const std::array<std::string, 8> expected{
-        "-XX:+DisableAttachMechanism", "-XX:-EnableDynamicAgentLoading", "-Xshare:off", "-XX:+UnlockExperimentalVMOptions",
-        "-XX:-EnableJVMCI", "--enable-native-access=ALL-UNNAMED", "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED", expected_agent};
-    if (manifest.process_args[1] != log) return false;
-    for (std::size_t i = 0; i < expected.size(); ++i) {
-        if (manifest.jvm_args[i + 1] != expected[i] || manifest.process_args[i + 2] != expected[i]) return false;
-    }
-    const auto cp_index = manifest.jvm_args.size() + 1;
-    if (manifest.process_args[cp_index] != "-cp") return false;
-    std::string classpath;
-    for (std::size_t i = 23; i < 30; ++i) {
-        const auto& entry = manifest.artifacts[i].path;
-        if (entry.find(':') != std::string::npos || entry.find('*') != std::string::npos) return false;
-        if (!classpath.empty()) classpath.push_back(':');
-        classpath += entry;
-    }
-    if (manifest.process_args[cp_index + 1] != classpath) return false;
-    if (!valid_main_class(manifest.process_args[cp_index + 2])) return false;
-    for (std::size_t i = cp_index + 3; i < manifest.process_args.size(); ++i)
-        if (manifest.process_args[i].empty() || manifest.process_args[i][0] == '@') return false;
-    return true;
+    return manifest.version == 2 && supported_launch_v2(manifest);
 }
 std::string digest(const std::string& input) {
     Sha256 sha;
@@ -386,37 +353,7 @@ bool verify_artifacts_v2(const Manifest& manifest, std::vector<FileIdentity>& me
     return true;
 }
 bool verify_artifacts(const Manifest& manifest, std::vector<FileIdentity>& measured) {
-    if (manifest.version == 2) return verify_artifacts_v2(manifest, measured);
-    if (manifest.artifacts.size() != 30) return false;
-    constexpr std::array<std::pair<ArtifactRole, std::string_view>, 8> fixed{{
-        {ArtifactRole::Java, "1bf1aaef01e4f8d7c85d913c60fb2ee4624cbe54d4053254c59657b7ea913b25"},
-        {ArtifactRole::Release, "8545053a54a73969a65db2c8157f40f89bcdcf7526ae90a7ce9b3061c01bc34a"},
-        {ArtifactRole::Modules, "f5463cffa81c51b3c13f57e2c23eacceab2b12e842069acf2facd5485f63bc85"},
-        {ArtifactRole::Libjvm, "30b96b2f2b69f313f4c85d9b437511a1d97e64c29a3d13b0abd6b07c7f50335b"},
-        {ArtifactRole::Libjava, "af54a944d819ebfdec651a9b6b77dc7a4126c871f6b74dcf1fd69aa8edd17053"},
-        {ArtifactRole::Libnio, "1db89f7ef9251543c9bf46c6355046d8ba8b6620ed908c7f9487e52db3ecee08"},
-        {ArtifactRole::Libc, "85e64f97e348786a8fb4d9f3d52fec289e2fb86bba20f0731dfe61990525e0f7"},
-        {ArtifactRole::Loader, "bda779ea9e9ad234f60315477d7cfd0bdde861cd8ddd9df8cdaf62f18c4cec14"}}};
-    for (const auto& [role, expected] : fixed) {
-        const auto index = static_cast<std::size_t>(role);
-        if (manifest.artifacts[index].role != role || manifest.artifacts[index].sha256 != expected) return false;
-    }
-    std::vector<std::pair<dev_t, ino_t>> identities;
-    std::vector<FileIdentity> candidate;
-    identities.reserve(manifest.artifacts.size());
-    candidate.reserve(manifest.artifacts.size());
-    for (std::size_t i = 0; i < manifest.artifacts.size(); ++i) {
-        const auto& artifact = manifest.artifacts[i];
-        if (artifact.role != static_cast<ArtifactRole>(i)) return false;
-        struct stat identity{};
-        if (!measure_artifact(artifact, identity)) return false;
-        const auto key = std::make_pair(identity.st_dev, identity.st_ino);
-        if (std::find(identities.begin(), identities.end(), key) != identities.end()) return false;
-        identities.push_back(key);
-        candidate.push_back(FileIdentity{static_cast<std::uint64_t>(identity.st_dev), static_cast<std::uint64_t>(identity.st_ino)});
-    }
-    measured = std::move(candidate);
-    return true;
+    return manifest.version == 2 && verify_artifacts_v2(manifest, measured);
 }
 void install_startup_snapshot(StartupSnapshot&& snapshot) {
     if (installed_snapshot) throw std::logic_error("startup snapshot already installed");
