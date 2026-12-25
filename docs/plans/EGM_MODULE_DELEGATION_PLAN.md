@@ -15,8 +15,9 @@ This versioned playbook captures the complete output of **two consecutive 5-agen
 ## 1. Global Invariants for Every Module Agent
 
 1. **Frozen Directories (NEVER edit):**
-   - `profiler-tier-e/`, `profiler/native/`, `profiler/jvm-enricher/`, `profiler/hotspot-agentless/`
+   - `profiler/jvm-enricher/`, `profiler/hotspot-agentless/`
    - `sbob/core/`, `sbob/graalvm-feature/`, `sbob/cli/`, `sbob/gradle-plugin/`
+   - *(Unfrozen for Keep & Connect track per [ADR-008](../decisions/ADR-008-observational-seeding-of-live-corridor-plans.md)):* `profiler-tier-e/` (to be renamed `profiler-jvmti-ebpf/`) and `profiler/native/` (to be split into `enforcer/native/` + `profiler-jvmti-ebpf/native/`). Do not edit these outside the Keep & Connect track.
 2. **Pre-Release Breaking-API Authorization (`D1`):**
    - Mazewall has zero external users and has not been formally released. Delete backward-compatibility shims, duplicate types, trap setters, and `public data class` ABI traps outright rather than maintaining deprecated wrappers.
    - Exception for frozen friend compilation: `:profiler-tier-e` uses `grantFriendAccess(":platform", ":enforcer", ":profiler")`; narrow legacy symbols referenced by `profiler-tier-e` (such as `io.mazewall.profiler.api.Profiler`) from `public` to `internal` rather than deleting them so `-PincludeTierE=true` compiles with zero edits to `profiler-tier-e/`.
