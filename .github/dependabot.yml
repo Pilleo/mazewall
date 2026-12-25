@@ -25,6 +25,18 @@ updates:
           - "*"
 
   - package-ecosystem: "gomod"
+    directory: "/profiler/ig-enricher"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
+    groups:
+      ig-enricher-go:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "gomod"
     directory: "/profiler/hotspot-agentless"
     schedule:
       interval: "weekly"

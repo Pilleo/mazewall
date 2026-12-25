@@ -32,6 +32,9 @@ outputs:
     jvm_enricher:
         description: Whether JVM enricher Go/eBPF checks should run
         value: ${{ steps.exec.outputs.jvm_enricher }}
+    ig_enricher:
+        description: Whether Inspektor Gadget enricher Go checks should run
+        value: ${{ steps.exec.outputs.ig_enricher }}
     build_logic:
         description: Whether build-logic checks should run
         value: ${{ steps.exec.outputs.build_logic }}

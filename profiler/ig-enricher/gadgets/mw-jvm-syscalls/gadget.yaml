@@ -1,0 +1,143 @@
+name: mw-jvm-syscalls
+description: Full-surface x86-64 JVM syscall tracer with Inspektor Gadget OTel eBPF stack unwinding
+homepageURL: https://github.com/Pilleo/mazewall
+documentationURL: https://github.com/Pilleo/mazewall/tree/master/profiler/ig-enricher
+sourceURL: https://github.com/Pilleo/mazewall/tree/master/profiler/ig-enricher/gadgets/mw-jvm-syscalls
+datasources:
+  syscalls:
+    fields:
+      capture_boot_ns:
+        annotations:
+          description: Capture timestamp in CLOCK_BOOTTIME nanoseconds
+      sequence:
+        annotations:
+          description: Per-CPU occurrence sequence incremented before submission
+      process_start_ticks:
+        annotations:
+          description: Process-leader birth time in x86-64 Linux USER_HZ clock ticks
+      cgroup_id:
+        annotations:
+          description: Kernel cgroup v2 ID at capture
+      cpu:
+        annotations:
+          description: Capture CPU ID
+      tgid:
+        annotations:
+          description: Host TGID (process ID)
+      tid:
+        annotations:
+          description: Host TID (thread ID)
+      syscall_nr:
+        annotations:
+          description: x86-64 Linux syscall number
+      event_kind:
+        annotations:
+          description: Event kind (1=openat,2=openat2,3=connect,4=bind,5=exec,7=unlink,8=rename,9=mkdir)
+      flags_bits:
+        annotations:
+          description: Capture flags bitmask (truncation, read errors, spawn correlation, abstract unix)
+      arg_read_rc:
+        annotations:
+          description: First argument read return code (negative on failure)
+      dirfd:
+        annotations:
+          description: Directory fd for *at syscalls or socket fd for connect/bind
+      new_dirfd:
+        annotations:
+          description: Destination directory fd for renameat/renameat2
+      open_flags:
+        annotations:
+          description: openat/openat2 flags or execveat/fs flags
+      open_resolve:
+        annotations:
+          description: openat2 resolve bitmask
+      net_family:
+        annotations:
+          description: Socket address family (AF_UNIX=1, AF_INET=2, AF_INET6=10)
+      net_sock_type:
+        annotations:
+          description: Socket type (SOCK_STREAM, SOCK_DGRAM, etc.)
+      net_protocol:
+        annotations:
+          description: Socket protocol
+      net_port_be:
+        annotations:
+          description: Remote/bind port in network byte order
+      net_addrlen:
+        annotations:
+          description: Raw sockaddr length
+      net_addr:
+        annotations:
+          description: Raw IPv4 (first 4 bytes) or IPv6 (16 bytes) address
+      unix_path_len:
+        annotations:
+          description: Length of captured UNIX domain socket path
+      path:
+        annotations:
+          description: Bounded path snapshot (filename, exec path, or UNIX socket path)
+      new_path:
+        annotations:
+          description: Bounded destination path for rename/renameat/renameat2
+      parent_tgid:
+        annotations:
+          description: Parent host TGID for spawn-correlated exec events
+      parent_tid:
+        annotations:
+          description: Parent host TID for spawn-correlated exec events
+      parent_correlation_id:
+        annotations:
+          description: OTel correlation ID captured at parent clone/vfork
+      argv_len:
+        annotations:
+          description: Total bytes written into bounded NUL-separated argv buffer
+      argc_captured:
+        annotations:
+          description: Number of argv elements captured into argv buffer
+      argv:
+        annotations:
+          description: Bounded NUL-separated argv snapshot for execve/execveat
+      ustack:
+        annotations:
+          description: Gadget event-correlated user stack reference
+params:
+  ebpf:
+    target_pid:
+      key: target_pid
+      defaultValue: "0"
+      description: Optional single target host PID; zero uses target_pids/target_cgroups maps
+    target_start_ticks:
+      key: target_start_ticks
+      defaultValue: "0"
+      description: Optional process incarnation guard in USER_HZ ticks when target_pid is set
+    target_cgroup_id:
+      key: target_cgroup_id
+      defaultValue: "0"
+      description: Optional single target cgroup v2 ID; zero uses target_pids/target_cgroups maps
+    cooldown_ns:
+      key: cooldown_ns
+      defaultValue: "100000000"
+      description: Token-bucket refill interval in nanoseconds per (cgroup, syscall)
+    cooldown_burst:
+      key: cooldown_burst
+      defaultValue: "8"
+      description: Token-bucket burst capacity per (cgroup, syscall); zero disables throttling
+    capture_argv:
+      key: capture_argv
+      defaultValue: "true"
+      description: Capture bounded execve/execveat argv bytes
+    collect_build_id:
+      key: collect_build_id
+      defaultValue: "false"
+      description: Collect native build IDs
+    collect_otel_stack:
+      key: collect_otel_stack
+      defaultValue: "false"
+      description: Request OTel event-triggered unwinding
+    collect_ustack:
+      key: collect_ustack
+      defaultValue: "false"
+      description: Collect a user stack at the event
+    ig_build_id_max_entries:
+      key: ig_build_id_max_entries
+      defaultValue: "1024"
+      description: Gadget build-ID map capacity
