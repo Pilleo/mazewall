@@ -9,6 +9,7 @@ public object PortalWorkerArgs {
     public const val COMPLETE_PROFILE: String = "--complete-profile"
     public const val PRE_EXEC_LANDLOCK: String = "--pre-exec-landlock"
     public const val LANDLOCK_CANARY: String = "--landlock-canary"
+    public const val ALLOW_SCRATCH_FS_WRITES: String = "--allow-scratch-fs-writes"
     public const val PARENT_SESSION: String = "--parent-session"
     public const val PARENT_TIMEOUT_MS: String = "--parent-timeout-ms"
     public const val LAUNCH_CONTRACT: String = "--launch-contract"

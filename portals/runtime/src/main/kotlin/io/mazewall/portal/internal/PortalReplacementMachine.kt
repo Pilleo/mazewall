@@ -2,6 +2,7 @@ package io.mazewall.portal.internal
 
 import io.mazewall.portal.PortalInstanceMode
 import io.mazewall.portal.PortalRestartBudget
+import io.mazewall.portal.PortalScratchPolicy
 import io.mazewall.portal.spi.PortalGrantIssuer
 import io.mazewall.portal.spi.RawPortalLaunchSpec
 import io.mazewall.portal.spi.RuntimePortalLaunchSpec
@@ -16,6 +17,7 @@ internal data class PortalBrokerPolicy(
     val replyBytes: PortalReplyBudget.Group = PortalReplyBudget().group(),
     val rawLaunch: RawPortalLaunchSpec? = null,
     val runtimeLaunch: RuntimePortalLaunchSpec? = null,
+    val scratchPolicy: PortalScratchPolicy = PortalScratchPolicy.Disabled,
 ) {
     fun validateLaunchPolicy(
         hasWorkerLaunch: Boolean,

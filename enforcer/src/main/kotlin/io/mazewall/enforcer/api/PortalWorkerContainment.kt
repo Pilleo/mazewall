@@ -44,7 +44,13 @@ public object PortalWorkerContainment {
     private const val PROC_STATUS = "/proc/self/status"
     private const val PROC_COMM = "/proc/self/comm"
 
-    public fun installOnPreExecLandlockedDedicatedProcess(probeCanary: Path? = null): PreExecWorkerContainmentReceipt {
+    public fun installOnPreExecLandlockedDedicatedProcess(probeCanary: Path? = null): PreExecWorkerContainmentReceipt =
+        installOnPreExecLandlockedDedicatedProcess(probeCanary, allowScratchFsWrites = false)
+
+    public fun installOnPreExecLandlockedDedicatedProcess(
+        probeCanary: Path?,
+        allowScratchFsWrites: Boolean,
+    ): PreExecWorkerContainmentReceipt {
         requirePlatformThread()
         check(Platform.isLinux) { "Mazewall requires Linux for kernel-level containment." }
         check(Platform.configuredFallback() == Platform.FallbackBehavior.FAIL) {
@@ -65,6 +71,7 @@ public object PortalWorkerContainment {
             abi = abi,
             selfPid = ProcessHandle.current().pid().toInt(),
             probeCanary = probeCanary,
+            allowScratchFsWrites = allowScratchFsWrites,
         )
     }
 
@@ -74,10 +81,11 @@ public object PortalWorkerContainment {
         selfPid: Int,
         probeCanary: Path? = null,
         arch: Arch = Arch.current(),
+        allowScratchFsWrites: Boolean = false,
     ): PreExecWorkerContainmentReceipt {
         verifyPreExecLandlockActive(native, probeCanary)
-        val program = PortalWorkerSeccompComposer.compile(arch, selfPid)
-        val definition = workerPolicyDefinition()
+        val program = PortalWorkerSeccompComposer.compile(arch, selfPid, allowScratchFsWrites = allowScratchFsWrites)
+        val definition = workerPolicyDefinition(allowScratchFsWrites = allowScratchFsWrites)
         val compiled = CompiledSandbox(definition, program)
         val scope = if (abi >= ABI_IPC_SCOPING) LandlockIpcScope.SIGNALS else LandlockIpcScope.NONE
         val receipt =
@@ -185,13 +193,15 @@ public object PortalWorkerContainment {
         }
     }
 
-    public fun expectedWorkerPolicy(): PolicyDefinition<PolicyScope.ProcessWideSafe> = workerPolicyDefinition()
+    public fun expectedWorkerPolicy(): PolicyDefinition<PolicyScope.ProcessWideSafe> = workerPolicyDefinition(allowScratchFsWrites = false)
 
-    private fun workerPolicyDefinition(): PolicyDefinition<PolicyScope.ProcessWideSafe> =
+    public fun expectedWorkerPolicy(allowScratchFsWrites: Boolean): PolicyDefinition<PolicyScope.ProcessWideSafe> = workerPolicyDefinition(allowScratchFsWrites)
+
+    private fun workerPolicyDefinition(allowScratchFsWrites: Boolean = false): PolicyDefinition<PolicyScope.ProcessWideSafe> =
         PolicyDefinition<PolicyScope.ProcessWideSafe>(
             defaultAction = SeccompAction.ACT_ALLOW,
             syscallActions =
-                PortalWorkerSeccompComposer.UNCONDITIONAL_EPERM_SYSCALLS.associateWith {
+                PortalWorkerSeccompComposer.unconditionalEpermSyscalls(allowScratchFsWrites).associateWith {
                     SeccompAction.ACT_ERRNO(NativeConstants.EPERM)
                 },
             allowMmapExec = true,

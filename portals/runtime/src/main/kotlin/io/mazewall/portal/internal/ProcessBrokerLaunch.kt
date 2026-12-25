@@ -17,6 +17,7 @@ import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.portal.PortalLaunchProfile
 import io.mazewall.portal.PortalRuntimeLimits
+import io.mazewall.portal.PortalScratchPolicy
 import io.mazewall.portal.PortalWorkerLifecycle
 import io.mazewall.portal.PortalWorkerLifecycleState
 import io.mazewall.portal.PortalWorkerProfile
@@ -30,6 +31,7 @@ import io.mazewall.portal.spi.PortalParentResources
 import io.mazewall.portal.spi.PortalReadyGate
 import io.mazewall.portal.spi.PortalReadyPhase
 import io.mazewall.portal.spi.PortalStartupDescriptors
+import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.spi.PortalWorkerGeneration
 import io.mazewall.portal.spi.PortalWorkerLaunch
 import io.mazewall.portal.spi.PortalWorkerReady
@@ -43,7 +45,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import java.util.logging.Level
 import java.util.logging.Logger
-import kotlin.concurrent.withLock
 
 internal data class AcquiredWorker(
     val slot: WorkerSlot,
@@ -54,6 +55,7 @@ internal data class DirectWorkerResources(
     val endpoint: PrivateUnixEndpoint,
     val cgroup: PortalCgroupHandle?,
     val audit: PortalAuditSession?,
+    val scratchDir: Path? = null,
 )
 
 internal class WorkerSlot(
@@ -165,7 +167,8 @@ private fun acquireWorkerResources(
     val parentSession = instanceId.toString().replace("-", "")
     val auditCanary = attempt.createAuditCanary(context.policy.audit, instanceId)
     val landlockCanary = if (ep != null && context.preparer.usesPreExecLandlock) attempt.createLandlockCanary(instanceId) else null
-    val canaries = WorkerCanaries(auditCanary, landlockCanary)
+    val scratchDir = prepareWorkerScratchDir(context, attempt, ep)
+    val canaries = WorkerCanaries(auditCanary, landlockCanary, scratchDir)
     val prepared = context.preparer.prepare(ep, instanceId, parentSession, canaries, deadline, active)
     val mode = prepared.mode
     val process = prepared.process
@@ -214,7 +217,7 @@ private fun acquireWorkerResources(
     audit?.awaitIdentification(deadline)
     auditRegistration?.canary?.let(Files::deleteIfExists)
     preExec?.landlockCanary?.let(::verifyAndDeleteLandlockCanary)
-    val directResources = attempt.endpoint?.let { DirectWorkerResources(it, cgroup, audit) }
+    val directResources = attempt.endpoint?.let { DirectWorkerResources(it, cgroup, audit, scratchDir) }
     val slot = WorkerSlot(process, channel, server, pump, directResources)
     attempt.tryTransfer(active) { state.registries.provisionalSlots.add(slot) }
     state.spawned.incrementAndGet()
@@ -223,6 +226,21 @@ private fun acquireWorkerResources(
     state.registries.provisionalAttempts.remove(attempt)
     return AcquiredWorker(slot, PortalWorkerLifecycle(PortalWorkerLifecycleState.STARTED, process.brokerPid))
 }
+
+private fun prepareWorkerScratchDir(
+    context: BrokerSpawnContext,
+    attempt: StartupAttempt,
+    ep: PrivateUnixEndpoint?,
+): Path? =
+    when (val scratchPolicy = context.policy.scratchPolicy) {
+        PortalScratchPolicy.Disabled -> null
+        is PortalScratchPolicy.EphemeralDir -> {
+            check(ep != null && context.preparer.usesPreExecLandlock) {
+                "portal ephemeral scratch directory requires a pre-exec Landlock direct worker"
+            }
+            attempt.createScratchDir(scratchPolicy, ep)
+        }
+    }
 
 private fun verifyAndDeleteLandlockCanary(canaryPath: Path) {
     check(Files.size(canaryPath) == 0L) { "portal pre-exec Landlock canary was unexpectedly modified" }
@@ -249,6 +267,7 @@ private fun io.mazewall.platform.fd.ResourceRetirement.rollbackSpawnFailure(
 internal data class WorkerCanaries(
     val audit: Path?,
     val landlock: Path?,
+    val scratchDir: Path? = null,
 )
 
 internal data class PreExecLaunchMetadata(
@@ -403,7 +422,18 @@ internal class WorkerLaunchPreparer(
         deadline: Deadline,
         active: () -> Boolean,
     ): Pair<PortalWorkerLaunchHandle, PreExecLaunchMetadata?> {
-        val preExecArgs = canaries.landlock?.let { listOf("--pre-exec-landlock", "--landlock-canary", it.toString()) }.orEmpty()
+        val preExecArgs =
+            canaries.landlock
+                ?.let { canary ->
+                    buildList {
+                        add(PortalWorkerArgs.PRE_EXEC_LANDLOCK)
+                        add(PortalWorkerArgs.LANDLOCK_CANARY)
+                        add(canary.toString())
+                        if (canaries.scratchDir != null) {
+                            add(PortalWorkerArgs.ALLOW_SCRATCH_FS_WRITES)
+                        }
+                    }
+                }.orEmpty()
         val guestArgs = PortalWorkerModulePath.guestClasspathArgs(guestClasspath)
         val modeArgs = PortalWorkerModulePath.launchModeArgs(rawLaunch, runtimeLaunch)
         val generationArgs = listOf("--worker-generation", "${generation.inputs}:${generation.manifests}:${generation.runtime}") +
@@ -435,6 +465,7 @@ internal class WorkerLaunchPreparer(
             guestClasspath = guestClasspath,
             landlockCanary = landlockCanary,
             hasAudit = canaries.audit != null,
+            scratchDir = canaries.scratchDir,
             deadline = deadline,
             active = active,
         )
@@ -458,6 +489,7 @@ internal class WorkerLaunchPreparer(
         guestClasspath: List<Path>,
         landlockCanary: Path,
         hasAudit: Boolean,
+        scratchDir: Path?,
         deadline: Deadline,
         active: () -> Boolean,
     ): Pair<PortalWorkerLaunchHandle, PreExecLaunchMetadata> {
@@ -473,6 +505,7 @@ internal class WorkerLaunchPreparer(
                         workerBundle = workerBundle,
                         logNewExec = hasAudit,
                         extraReadOnlyPaths = guestClasspath + rawLaunch?.handlerClasspath.orEmpty(),
+                        scratchDir = scratchDir,
                     ).also { launchResult = it }
                     .process
             }
@@ -480,7 +513,7 @@ internal class WorkerLaunchPreparer(
         val metadata =
             PreExecLaunchMetadata(
                 landlockCanary = landlockCanary,
-                policyBaseline = PortalWorkerReady.preExecBaselineForAbi(resolvedLaunch.landlockAbi),
+                policyBaseline = PortalWorkerReady.preExecBaselineForAbi(resolvedLaunch.landlockAbi, allowScratchFsWrites = scratchDir != null),
                 resolvedClasspath = moduleSplit.modulePath.joinToString(File.pathSeparator) { it.toString() },
                 workerBundle = workerBundle,
             )
@@ -642,6 +675,7 @@ internal class StartupRetirement(
                 landlockCanary = attempt.landlockCanary,
                 endpoint = attempt.endpoint,
                 finalizeAbsent = finalizeAbsent,
+                scratchDir = attempt.scratchDir,
             )
             val outcome = cleanup.outcome()
             outcome.failures.forEach { logger.log(Level.WARNING, "failed to release ${it.resource}", it.cause) }
@@ -649,143 +683,6 @@ internal class StartupRetirement(
             outcome.failureOrNull()?.let { throw it }
             attempt.fullyRetired
         } ?: false
-}
-
-internal sealed interface AttemptPhase {
-    data class Acquiring(
-        val retirementRequested: Boolean = false,
-    ) : AttemptPhase
-
-    data object Retiring : AttemptPhase
-
-    data object Transferred : AttemptPhase
-}
-
-internal class StartupAttempt(
-    val endpoint: PrivateUnixEndpoint?,
-) {
-    private data class AttemptResources(
-        val audit: PortalAuditSession? = null,
-        val auditCanary: Path? = null,
-        val landlockCanary: Path? = null,
-        val processOutput: java.io.InputStream? = null,
-        val diagnosticsPump: PortalWorkerOutput? = null,
-    )
-
-    val retirementLock = ReentrantLock()
-    val retirement = WorkerRetirementTracker()
-    var phase: AttemptPhase = AttemptPhase.Acquiring()
-        private set
-    private var resources = AttemptResources()
-
-    val audit: PortalAuditSession? get() = resources.audit
-    val auditCanary: Path? get() = resources.auditCanary
-    val landlockCanary: Path? get() = resources.landlockCanary
-    val processOutput: java.io.InputStream? get() = resources.processOutput
-
-    val endpointRetired: Boolean
-        get() = retirement.endpointRetired
-    val fullyRetired: Boolean
-        get() = phase is AttemptPhase.Retiring && retirement.allRetired
-
-    fun attachServer(server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?) {
-        retirementLock.withLock {
-            if (server != null) retirement.attachServer(ResourceSlot.Live(server))
-        }
-    }
-
-    fun attachProcess(process: PortalWorkerLaunchHandle) {
-        retirementLock.withLock {
-            resources = resources.copy(processOutput = process.output)
-            retirement.attachProcess(ProcessLifecycle.Running(process))
-        }
-    }
-
-    fun attachPump(pump: PortalWorkerOutput) {
-        retirementLock.withLock {
-            resources = resources.copy(diagnosticsPump = pump)
-            retirement.attachPump(ResourceSlot.Live(pump))
-        }
-    }
-
-    fun attachPeer(peer: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
-        retirementLock.withLock { retirement.attachChannel(ResourceSlot.Live(ChannelTarget.Peer(peer))) }
-    }
-
-    fun upgradePeerToChannel(channel: PortalChannel) {
-        retirementLock.withLock { retirement.attachChannel(ResourceSlot.Live(ChannelTarget.Bound(channel))) }
-    }
-
-    fun attachAudit(session: PortalAuditSession) {
-        retirementLock.withLock { resources = resources.copy(audit = session) }
-    }
-
-    fun requestRetirement() {
-        val current = phase
-        if (current is AttemptPhase.Acquiring && !current.retirementRequested) {
-            phase = AttemptPhase.Acquiring(retirementRequested = true)
-        }
-    }
-
-    fun finishAcquisition() {
-        retirementLock.withLock {
-            if (phase is AttemptPhase.Acquiring) phase = AttemptPhase.Retiring
-        }
-    }
-
-    fun tryTransfer(
-        active: () -> Boolean,
-        onTransfer: () -> Unit,
-    ) {
-        retirementLock.withLock {
-            val current = phase
-            check(active() && current is AttemptPhase.Acquiring && !current.retirementRequested) {
-                "portal worker acquisition cancelled before publication"
-            }
-            phase = AttemptPhase.Retiring
-            onTransfer()
-            phase = AttemptPhase.Transferred
-        }
-    }
-
-    fun pumpSnapshot(): PortalWorkerDiagnostics? = resources.diagnosticsPump?.snapshot()
-
-    internal fun attachAuditCanaryForTest(path: Path) {
-        retirementLock.withLock { resources = resources.copy(auditCanary = path) }
-    }
-
-    fun createAuditCanary(
-        monitor: PortalAuditMonitor?,
-        instanceId: UUID,
-    ): Path? =
-        monitor?.let {
-            val owner = checkNotNull(endpoint) { "audit canary requires a broker-owned endpoint" }
-            Files.createFile(owner.dir.resolve("audit-$instanceId")).also { path ->
-                retirementLock.withLock { resources = resources.copy(auditCanary = path) }
-            }
-        }
-
-    fun createLandlockCanary(instanceId: UUID): Path {
-        val owner = checkNotNull(endpoint) { "landlock canary requires a broker-owned endpoint" }
-        return Files.createFile(owner.dir.resolve("landlock-$instanceId")).also { path ->
-            retirementLock.withLock { resources = resources.copy(landlockCanary = path) }
-        }
-    }
-
-    fun attachCgroup(
-        controller: PortalCgroupController,
-        root: Path?,
-        pid: Long,
-        profile: PortalWorkerProfile,
-    ): PortalCgroupHandle? {
-        val attached = controller.attachRequired(root, pid, profile)
-        // Retain ownership before verification so rejection can reap the worker and remove its group.
-        retirementLock.withLock {
-            if (attached != null) retirement.attachCgroup(ResourceSlot.Live(attached))
-        }
-        profile.maxTasks?.let { controller.verifyTaskCount(checkNotNull(attached), it) }
-        return attached
-    }
 }
 
 private fun requireWorkerClasspath(workerClasspath: String): String {

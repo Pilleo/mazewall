@@ -20,6 +20,7 @@ public data class PortalIsolateConfig
         public val limits: PortalRuntimeLimits = PortalRuntimeLimits(),
         public val options: PortalRuntimeOptions = PortalRuntimeOptions(),
         public val cgroupRoot: Path? = null,
+        public val scratch: PortalScratchPolicy = PortalScratchPolicy.Disabled,
     ) {
         init {
             require(launchProfile.contract().preparationMode == PortalLaunchPreparationMode.STRICT) {

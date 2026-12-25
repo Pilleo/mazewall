@@ -105,6 +105,7 @@ public object Portals {
                 grantIssuer = issuer,
                 replyBytes = PortalReplyBudget(config.options.replyGroupBytes, config.options.replyRuntimeBytes).group(),
                 runtimeLaunch = runtimeLaunch,
+                scratchPolicy = config.scratch,
             )
 
         @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [ownership-transfer] Broker is rolled back on startup failure and otherwise owned by IsolatedPortal.

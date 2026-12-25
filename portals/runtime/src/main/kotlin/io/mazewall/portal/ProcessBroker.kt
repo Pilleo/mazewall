@@ -134,6 +134,9 @@ public class ProcessBroker internal constructor(
         require(launchProfile.isolatedEndpoint == null || policy.audit == null) {
             "isolated portal launch does not support a broker-owned denial collector"
         }
+        require(launchProfile.isolatedEndpoint == null || policy.scratchPolicy is PortalScratchPolicy.Disabled) {
+            "isolated portal launch does not support ephemeral scratch directories"
+        }
         policy.validateLaunchPolicy(
             hasWorkerLaunch = workerLaunch != null,
             hasIsolatedEndpoint = launchProfile.isolatedEndpoint != null,

@@ -84,23 +84,31 @@ internal object WorkerResourceRetirement {
         auditCanary: Path?,
         landlockCanary: Path?,
         endpoint: PrivateUnixEndpoint?,
+        scratchDir: Path? = null,
     ): Boolean {
-        fun retireStep(
-            stepLabel: String,
-            action: () -> Unit,
-        ): Boolean {
-            var done = false
-            cleanup.attempt(stepLabel) {
-                action()
-                done = true
-            }
-            return done
-        }
+        val steps =
+            listOf(
+                retireOptional(cleanup, "$label audit session", audit, Retireable::retire),
+                retireOptional(cleanup, "$label audit canary", auditCanary) { val _ = Files.deleteIfExists(it) },
+                retireOptional(cleanup, "$label landlock canary", landlockCanary) { val _ = Files.deleteIfExists(it) },
+                retireOptional(cleanup, "$label scratch dir", scratchDir, PortalScratchDirectory::deleteNoFollow),
+                retireOptional(cleanup, "$label endpoint", endpoint, PrivateUnixEndpoint::retire),
+            )
+        return steps.all { it }
+    }
 
-        val auditRetired = audit?.let { session -> retireStep("$label audit session") { session.retire() } } ?: true
-        val auditCanaryRetired = auditCanary?.let { canary -> retireStep("$label audit canary") { val _ = Files.deleteIfExists(canary) } } ?: true
-        val landlockCanaryRetired = landlockCanary?.let { canary -> retireStep("$label landlock canary") { val _ = Files.deleteIfExists(canary) } } ?: true
-        val endpointRetired = endpoint?.let { owned -> retireStep("$label endpoint") { owned.retire() } } ?: true
-        return auditRetired && auditCanaryRetired && landlockCanaryRetired && endpointRetired
+    private fun <T : Any> retireOptional(
+        cleanup: CleanupCollector,
+        stepLabel: String,
+        resource: T?,
+        action: (T) -> Unit,
+    ): Boolean {
+        if (resource == null) return true
+        var done = false
+        cleanup.attempt(stepLabel) {
+            action(resource)
+            done = true
+        }
+        return done
     }
 }

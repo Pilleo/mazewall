@@ -54,15 +54,20 @@ public object PortalWorkerMain {
                     args = args,
                     plan = plan,
                     preExecLandlock = true,
-                    requiredPolicy = PortalWorkerContainment::expectedWorkerPolicy,
+                    requiredPolicy = { PortalWorkerContainment.expectedWorkerPolicy(preExec.allowScratchFsWrites) },
                     requireLandlockSignalScope = false,
                     policyBaselineProvider = {
-                        PortalWorkerReady.preExecBaselineForAbi(requireNotNull(preExecReceipt).landlockAbi)
+                        PortalWorkerReady.preExecBaselineForAbi(
+                            requireNotNull(preExecReceipt).landlockAbi,
+                            allowScratchFsWrites = preExec.allowScratchFsWrites,
+                        )
                     },
                     installContainment = {
                         PortalWorkerContainment
-                            .installOnPreExecLandlockedDedicatedProcess(preExec.canary)
-                            .also { receipt ->
+                            .installOnPreExecLandlockedDedicatedProcess(
+                                probeCanary = preExec.canary,
+                                allowScratchFsWrites = preExec.allowScratchFsWrites,
+                            ).also { receipt ->
                                 preExecReceipt = receipt
                                 if (receipt.signalScopedByLandlock) {
                                     val _ = receipt.installationReceipt.requireProcessWideSignalIsolation()
@@ -227,11 +232,16 @@ public object PortalWorkerMain {
 
         data class Enabled(
             val canary: Path?,
+            val allowScratchFsWrites: Boolean = false,
         ) : PreExecMode
     }
 
     internal fun parsePreExecArgs(args: Array<String>): PreExecMode {
         val enabled = PortalWorkerArgs.singleFlag(args, PortalWorkerArgs.PRE_EXEC_LANDLOCK)
+        val allowScratchFsWrites = PortalWorkerArgs.singleFlag(args, PortalWorkerArgs.ALLOW_SCRATCH_FS_WRITES)
+        require(!allowScratchFsWrites || enabled) {
+            "${PortalWorkerArgs.ALLOW_SCRATCH_FS_WRITES} requires ${PortalWorkerArgs.PRE_EXEC_LANDLOCK}"
+        }
         val rawCanary =
             PortalWorkerArgs.optionalValue(
                 args = args,
@@ -248,7 +258,7 @@ public object PortalWorkerMain {
             }
         if (enabled) {
             require(PortalWorkerArgs.ISOLATED_LAUNCH_ID !in args) { "--pre-exec-landlock cannot be combined with --isolated-launch-id" }
-            return PreExecMode.Enabled(canary = canary)
+            return PreExecMode.Enabled(canary = canary, allowScratchFsWrites = allowScratchFsWrites)
         }
         return PreExecMode.Disabled
     }
