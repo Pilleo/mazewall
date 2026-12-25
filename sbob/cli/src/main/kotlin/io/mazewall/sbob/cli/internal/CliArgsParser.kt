@@ -20,10 +20,11 @@ internal data class ParsedCliArgs(
 }
 
 internal object CliArgsParser {
-    private val repeatableFlags = setOf("adapter-jar", "classes-dir", "dependency-jar", "metadata-repo", "profile")
+    private val repeatableFlags = setOf("adapter-jar", "classes-dir", "dependency-jar", "metadata-repo", "observe-report", "profile")
     private val switchFlags =
         setOf(
             "assert-vendor",
+            "fail-on-escalation",
             "fail-on-escape",
             "help",
             "no-builtin-library-summaries",
@@ -32,7 +33,8 @@ internal object CliArgsParser {
 
     fun parse(args: List<String>): ParsedCliArgs {
         require(args.isNotEmpty()) {
-            "Expected subcommand: generate | explain | reconcile | seal-jar | seal-native | attach-signature | verify-digest | benchmark-graalvm | print-jlink"
+            "Expected subcommand: generate | explain | reconcile | seal-jar | seal-classpath-dir | seal-native | " +
+                "generate-library | seal-library | attach-signature | verify-digest | benchmark-graalvm | print-jlink"
         }
         val subcommand = args.first()
         val singles = linkedMapOf<String, String>()

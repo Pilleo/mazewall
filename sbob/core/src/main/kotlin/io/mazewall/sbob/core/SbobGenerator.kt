@@ -1,11 +1,13 @@
 package io.mazewall.sbob.core
 
 import io.mazewall.sbob.core.internal.ContractValidator
+import io.mazewall.sbob.core.internal.EnvAndRuntimeContractScanner
 import io.mazewall.sbob.core.internal.FrameworkAdapterRegistry
 import io.mazewall.sbob.core.internal.JdkModuleClosure
 import io.mazewall.sbob.core.internal.JdkRuntimeIndex
 import io.mazewall.sbob.core.internal.LibraryCapabilityResolver
 import io.mazewall.sbob.core.internal.LoggingConfigAnalyzer
+import io.mazewall.sbob.core.internal.ObserveReportIngestor
 import io.mazewall.sbob.core.internal.ReachabilityMetadataParser
 import io.mazewall.sbob.core.internal.RtaCallGraphEngine
 import io.mazewall.sbob.core.internal.RuntimeProfileProjector
@@ -35,6 +37,7 @@ public object SbobGenerator {
         val outcome: RtaCallGraphEngine.AnalysisOutcome,
         val logging: LoggingConfigAnalyzer.LoggingAnalysisResult,
         val librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
+        val envAndRuntime: EnvAndRuntimeContractScanner.ScanResult,
     )
 
     /** Analyzes [universe] under fail-closed [options] and emits a complete [GeneratorResult]. */
@@ -105,6 +108,7 @@ public object SbobGenerator {
             logging = detailed.logging,
             librarySummaries = detailed.librarySummaries,
             maxWitnessesPerEffect = maxWitnessesPerEffect,
+            envAndRuntime = detailed.envAndRuntime,
         )
 
     private fun buildSinkSiteManifest(
@@ -136,7 +140,11 @@ public object SbobGenerator {
         FrameworkAdapterRegistry.load(options).use { loaded ->
             val adapter = loaded.matchingAdapter(universe, options)
             val contribution = ContractValidator.validateAndExtract(universe, options, jdkIndex, adapter)
-            val reachability = ReachabilityMetadataParser.parse(universe, options.metadataRepos)
+            val reachability =
+                ObserveReportIngestor.merge(
+                    ReachabilityMetadataParser.parse(universe, options.metadataRepos),
+                    options.observeReports,
+                )
             val librarySummaries = LibraryCapabilityResolver.resolve(universe, options.metadataRepos, options.libraryCapabilities)
             val appGraph = UniversalEntrypointExtractor.extract(universe, contribution)
             val logging = LoggingConfigAnalyzer.analyze(universe, contribution.additionalLoggingXmlPaths)
@@ -181,6 +189,8 @@ public object SbobGenerator {
                     layout = options.packagingLayout,
                 )
 
+            val envAndRuntime = EnvAndRuntimeContractScanner.scan(universe, rtaOutcome)
+
             val result =
                 RuntimeProfileProjector.project(
                     universe = universe,
@@ -192,8 +202,12 @@ public object SbobGenerator {
                     audit = verifiedAudit,
                     scopedEntrypoints = scopedEntrypoints,
                     jdkModules = jdkModules,
-                    appliedLibrarySummaries = librarySummaries.toAppliedAuditList(),
+                    extras =
+                        RuntimeProfileProjector.ProjectionExtras(
+                            appliedLibrarySummaries = librarySummaries.toAppliedAuditList(),
+                            envAndRuntime = envAndRuntime,
+                        ),
                 )
-            DetailedAnalysis(universe, result, appGraph, reachability, rtaOutcome, logging, librarySummaries)
+            DetailedAnalysis(universe, result, appGraph, reachability, rtaOutcome, logging, librarySummaries, envAndRuntime)
         }
 }

@@ -21,8 +21,10 @@ public class SbobGradlePlugin : Plugin<Project> {
     public override fun apply(target: Project) {
         val ext = target.extensions.create("sbob", SbobExtension::class.java)
         configureConventions(target, ext)
-        registerJarTasks(target, ext)
+        registerAnalysisJarTasks(target, ext)
+        registerReconcileAndSealJarTasks(target, ext)
         registerNativeAndUtilityTasks(target, ext)
+        registerLibraryAndDistTasks(target, ext)
     }
 
     private fun configureConventions(
@@ -37,6 +39,10 @@ public class SbobGradlePlugin : Plugin<Project> {
         ext.adapterClasspath.from(adapterConfig)
         ext.outputDir.convention(target.layout.buildDirectory.dir("generated/sbob"))
         ext.sealedOutputJar.convention(target.layout.buildDirectory.file("libs/app-sbob-sealed.jar"))
+        ext.sealedClasspathOutputDir.convention(target.layout.buildDirectory.dir("sbob-dist"))
+        ext.libraryManifestFile.convention(target.layout.buildDirectory.file("generated/sbob/sbob-library.yaml"))
+        ext.sealedLibraryOutputJar.convention(target.layout.buildDirectory.file("libs/lib-sbob-sealed.jar"))
+        ext.failOnLibraryEscalation.convention(false)
         ext.packagingLayout.convention(PackagingLayout.FAT_JAR)
         ext.assertVendor.convention(false)
         ext.embedFrameworkProperties.convention(true)
@@ -76,13 +82,13 @@ public class SbobGradlePlugin : Plugin<Project> {
         }
     }
 
-    private fun registerJarTasks(
+    private fun registerAnalysisJarTasks(
         target: Project,
         ext: SbobExtension,
     ) {
         target.tasks.register("generateSbob", GenerateSbobTask::class.java) { task ->
             task.group = TASK_GROUP
-            task.description = "Generates SBoB v1.6.0 artifacts from a JVM JAR."
+            task.description = "Generates SBoB v1.7.0 artifacts from a JVM JAR."
             task.inputJar.set(ext.inputJar)
             task.packagingLayout.set(ext.packagingLayout)
             task.containerJarPath.set(ext.containerJarPath)
@@ -91,6 +97,7 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.entryClass.set(ext.entryClass)
             task.adapterClasspath.from(ext.adapterClasspath)
             task.metadataRepos.from(ext.metadataRepos)
+            task.observeReports.from(ext.observeReports)
             wireLibraryCapabilities(task.libraryCapabilities, ext.libraryCapabilities)
             task.assertVendor.set(ext.assertVendor)
             task.strictLibraryClassLoading.set(ext.strictLibraryClassLoading)
@@ -100,7 +107,7 @@ public class SbobGradlePlugin : Plugin<Project> {
 
         target.tasks.register("explainSbob", ExplainSbobTask::class.java) { task ->
             task.group = TASK_GROUP
-            task.description = "Writes an SBoB effect-witness explanation report with unsummarized JAR hints."
+            task.description = "Writes an SBoB effect-witness explanation and I/O X-Ray report."
             task.inputJar.set(ext.inputJar)
             task.packagingLayout.set(ext.packagingLayout)
             task.containerJarPath.set(ext.containerJarPath)
@@ -109,6 +116,7 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.entryClass.set(ext.entryClass)
             task.adapterClasspath.from(ext.adapterClasspath)
             task.metadataRepos.from(ext.metadataRepos)
+            task.observeReports.from(ext.observeReports)
             wireLibraryCapabilities(task.libraryCapabilities, ext.libraryCapabilities)
             task.assertVendor.set(ext.assertVendor)
             task.strictLibraryClassLoading.set(ext.strictLibraryClassLoading)
@@ -129,6 +137,7 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.entryClass.set(ext.entryClass)
             task.adapterClasspath.from(ext.adapterClasspath)
             task.metadataRepos.from(ext.metadataRepos)
+            task.observeReports.from(ext.observeReports)
             wireLibraryCapabilities(task.libraryCapabilities, ext.libraryCapabilities)
             task.assertVendor.set(ext.assertVendor)
             task.strictLibraryClassLoading.set(ext.strictLibraryClassLoading)
@@ -136,7 +145,12 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.format.convention("json")
             task.reportFile.set(ext.sinkSitesReportFile)
         }
+    }
 
+    private fun registerReconcileAndSealJarTasks(
+        target: Project,
+        ext: SbobExtension,
+    ) {
         target.tasks.register("reconcileSbob", ReconcileSbobTask::class.java) { task ->
             task.group = TASK_GROUP
             task.description = "Reconciles a runtime trace JSON against a static SinkSiteManifest."
@@ -149,6 +163,7 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.entryClass.set(ext.entryClass)
             task.adapterClasspath.from(ext.adapterClasspath)
             task.metadataRepos.from(ext.metadataRepos)
+            task.observeReports.from(ext.observeReports)
             wireLibraryCapabilities(task.libraryCapabilities, ext.libraryCapabilities)
             task.assertVendor.set(ext.assertVendor)
             task.strictLibraryClassLoading.set(ext.strictLibraryClassLoading)
@@ -170,6 +185,7 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.entryClass.set(ext.entryClass)
             task.adapterClasspath.from(ext.adapterClasspath)
             task.metadataRepos.from(ext.metadataRepos)
+            task.observeReports.from(ext.observeReports)
             wireLibraryCapabilities(task.libraryCapabilities, ext.libraryCapabilities)
             task.assertVendor.set(ext.assertVendor)
             task.embedFrameworkProperties.set(ext.embedFrameworkProperties)
@@ -194,6 +210,7 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.profileName.set(ext.profileName)
             task.waiversFile.set(ext.waiversFile)
             task.metadataRepos.from(ext.metadataRepos)
+            task.observeReports.from(ext.observeReports)
             wireLibraryCapabilities(task.libraryCapabilities, ext.libraryCapabilities)
             task.assertVendor.set(ext.assertVendor)
             task.referenceDateUtc.set(ext.referenceDateUtc)
@@ -217,6 +234,52 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.sbobJvmFile.set(ext.outputDir.file(SbobSealManifest.PATH_JVM_YAML))
             task.jlinkOutputDir.set(ext.jlinkOutputDir)
             task.jlinkCommandFile.set(ext.jlinkCommandFile)
+        }
+    }
+
+    private fun registerLibraryAndDistTasks(
+        target: Project,
+        ext: SbobExtension,
+    ) {
+        target.tasks.register("generateLibrarySbob", GenerateLibrarySbobTask::class.java) { task ->
+            task.group = TASK_GROUP
+            task.description = "Generates a standalone library-level sbob-library.yaml manifest."
+            task.inputJar.set(ext.inputJar)
+            task.libraryModule.set(ext.libraryModule)
+            task.libraryVersion.set(ext.libraryVersion)
+            task.waiversFile.set(ext.waiversFile)
+            task.metadataRepos.from(ext.metadataRepos)
+            task.baselineManifestFile.set(ext.libraryBaselineFile)
+            task.failOnEscalation.set(ext.failOnLibraryEscalation)
+            task.manifestFile.set(ext.libraryManifestFile)
+        }
+
+        target.tasks.register("sealLibrarySbob", SealLibrarySbobTask::class.java) { task ->
+            task.group = TASK_GROUP
+            task.description = "Embeds META-INF/sbob/sbob-library.yaml inside a library JAR."
+            task.inputJar.set(ext.inputJar)
+            task.libraryModule.set(ext.libraryModule)
+            task.libraryVersion.set(ext.libraryVersion)
+            task.waiversFile.set(ext.waiversFile)
+            task.metadataRepos.from(ext.metadataRepos)
+            task.sealedOutputJar.set(ext.sealedLibraryOutputJar)
+        }
+
+        target.tasks.register("sealClasspathDirSbob", SealClasspathDirTask::class.java) { task ->
+            task.group = TASK_GROUP
+            task.description = "Seals a multi-JAR CLASSPATH_DIR distribution directory with META-INF/sbob/."
+            task.inputDir.set(ext.classpathDir)
+            task.profileName.set(ext.profileName)
+            task.waiversFile.set(ext.waiversFile)
+            task.entryClass.set(ext.entryClass)
+            task.adapterClasspath.from(ext.adapterClasspath)
+            task.metadataRepos.from(ext.metadataRepos)
+            task.observeReports.from(ext.observeReports)
+            wireLibraryCapabilities(task.libraryCapabilities, ext.libraryCapabilities)
+            task.assertVendor.set(ext.assertVendor)
+            task.strictLibraryClassLoading.set(ext.strictLibraryClassLoading)
+            task.referenceDateUtc.set(ext.referenceDateUtc)
+            task.outputDir.set(ext.sealedClasspathOutputDir)
         }
     }
 

@@ -72,6 +72,7 @@ public object SbobAgent {
                 systemProperties = RuntimeDiagnosticsProbe.readSystemProperties(),
                 writableOverridePaths = options.writableOverridePaths,
                 diagnosticFlags = RuntimeDiagnosticsProbe.readHotSpotDiagnosticFlags(),
+                envVars = System.getenv(),
             )
         try {
             if (premainLocked.get() || activeStateRef.get() != null) {

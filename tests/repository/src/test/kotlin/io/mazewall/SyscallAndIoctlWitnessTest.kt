@@ -138,6 +138,7 @@ internal class SyscallAndIoctlWitnessTest {
                 "sbob/runtime",
                 "sbob/agent",
                 "sbob/spring-boot",
+                "sbob/adapters",
             )
 
         val REGISTERED_BPF_VERIFIER_CALLERS: Set<String> =

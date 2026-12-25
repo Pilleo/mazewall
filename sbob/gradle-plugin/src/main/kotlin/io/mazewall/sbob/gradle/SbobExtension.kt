@@ -39,6 +39,15 @@ public interface SbobExtension {
     public val dependencyJars: ConfigurableFileCollection
     public val adapterClasspath: ConfigurableFileCollection
     public val metadataRepos: ConfigurableFileCollection
+    public val observeReports: ConfigurableFileCollection
+    public val classpathDir: DirectoryProperty
+    public val sealedClasspathOutputDir: DirectoryProperty
+    public val libraryManifestFile: RegularFileProperty
+    public val sealedLibraryOutputJar: RegularFileProperty
+    public val libraryModule: Property<String>
+    public val libraryVersion: Property<String>
+    public val libraryBaselineFile: RegularFileProperty
+    public val failOnLibraryEscalation: Property<Boolean>
 
     @get:Nested
     public val libraryCapabilities: LibraryCapabilitiesSpec

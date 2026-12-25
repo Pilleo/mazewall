@@ -65,6 +65,11 @@ public abstract class GenerateGraalvmSbobTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     public abstract val metadataRepos: ConfigurableFileCollection
 
+    @get:Optional
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val observeReports: ConfigurableFileCollection
+
     @get:Nested
     public abstract val libraryCapabilities: LibraryCapabilitiesSpec
 
@@ -102,6 +107,7 @@ public abstract class GenerateGraalvmSbobTask : DefaultTask() {
                     libraryCapabilityOverrides = libraryCapabilities.overrideSpecs.getOrElse(emptyList()),
                     entryClass = entryClass.get(),
                     adapterJars = adapterClasspath.files.map(File::toPath).sorted(),
+                    observeReports = observeReports.files.map(File::toPath).sorted(),
                 ),
             )
         val result = SbobGenerator.analyze(universe, options)
