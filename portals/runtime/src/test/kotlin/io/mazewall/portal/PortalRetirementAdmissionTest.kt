@@ -196,12 +196,22 @@ class PortalRetirementAdmissionTest {
                     }
                 })
                 try {
-                    write(peer, PortalFrame(PortalKind.Request, 1, PortalMethod.Checksum, PortalPayload(ByteArray(0)), 4).headerBytes())
-                    repeat(3) { source.borrow { assertTrue(RealSocketManager.sendDescriptor(peer, it)) } }
+                    val header = PortalFrame(PortalKind.Request, 1, PortalMethod.Checksum, PortalPayload(ByteArray(0)), 4).headerBytes()
+                    source.borrow { fd ->
+                        val sent =
+                            io.mazewall.ffi.networking.SupervisorSocketUtils.sendFrameWithDescriptors(
+                                peer,
+                                header,
+                                ByteArray(0),
+                                listOf(fd, fd, fd),
+                                LinuxNative.networking,
+                            )
+                        assertTrue(sent is LinuxNative.SyscallResult.Success<*, *>)
+                    }
                     assertSame(fatal, assertThrows(AssertionError::class.java) { channel.receive(500) })
                     assertEquals(3, received.size, "all independent close actions must be attempted")
                     assertTrue(fatal.suppressed.contains(ordinary))
-                    assertTrue(fatal.suppressed.any { it is PortalIncompleteFrameException })
+                    assertTrue(fatal.suppressed.any { it is IllegalArgumentException })
                     val ids = received.keys.toList()
                     assertTrue(isLive(ids[0]))
                     assertTrue(isLive(ids[1]))

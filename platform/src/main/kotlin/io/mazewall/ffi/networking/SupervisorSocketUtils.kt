@@ -185,6 +185,106 @@ public object SupervisorSocketUtils {
     }
 
     /**
+     * Reusable off-heap frame buffers for coalesced `sendmsg(2)` retries and `writev(2)` partial
+     * write draining. Prevents repeated arena allocations and payload re-copies under backpressure.
+     */
+    @MazewallInternal
+    public class PreparedFrameSend internal constructor(
+        public val headerSeg: ManagedSegment,
+        public val headerLen: Int,
+        public val payloadSeg: ManagedSegment?,
+        public val payloadLen: Int,
+        public val iovSeg: ManagedSegment,
+        private val msgSeg: ManagedSegment,
+        private val controlBuf: MemorySegment,
+        private val descriptors: List<FileDescriptor<*, FdState.Open, FdOwnership>>,
+    ) {
+        private var ancillaryQueued = false
+        public val totalBytes: Int get() = headerLen + payloadLen
+
+        /**
+         * Attempts a single `sendmsg(2)` using the pre-copied segments. Must not be called again
+         * after returning `Success(count)` with `count > 0` (the kernel already queued `SCM_RIGHTS`).
+         */
+        public fun sendOnce(
+            socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>,
+            networking: NativeNetworking,
+            flags: Int = NativeConstants.MSG_NOSIGNAL or MSG_DONTWAIT,
+        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? {
+            check(!ancillaryQueued) { "sendOnce must not retry sendmsg after ancillary descriptors were queued" }
+            val cmsg = CmsghdrSegment(controlBuf)
+            val pinned = ArrayList<FileDescriptor<*, FdState.Open, FdOwnership>>(descriptors.size + 1).apply {
+                addAll(descriptors)
+                add(socketFd)
+            }
+            val result =
+                FdEpoch.withLiveDescriptors(pinned) {
+                    descriptors.forEachIndexed { index, fd -> cmsg.setDataFd(index, fd.value) }
+                    networking.sendmsg(socketFd, msgSeg, flags)
+                }
+            if (result is LinuxNative.SyscallResult.Success && result.value > 0L) {
+                ancillaryQueued = true
+            }
+            return result
+        }
+    }
+
+    /**
+     * Allocates and copies [header], optional [payload], `iovec`, `cmsghdr`, and `msghdr` once
+     * inside [nativeArena] for reuse across `sendmsg(2)` retries and `writev(2)` remainder draining.
+     */
+    public fun prepareFrameSend(
+        nativeArena: io.mazewall.ffi.memory.NativeArena,
+        header: ByteArray,
+        payload: ByteArray,
+        descriptors: List<FileDescriptor<*, FdState.Open, FdOwnership>>,
+    ): PreparedFrameSend {
+        require(header.isNotEmpty()) { "frame header must not be empty" }
+        require(descriptors.isNotEmpty()) { "batched sendmsg requires at least one descriptor" }
+        val arena = nativeArena.arena
+        val headerSeg = nativeArena.allocate(header.size.toLong()).also {
+            ManagedSegment.copy(header, 0, it, 0L, header.size)
+        }
+        val payloadSeg =
+            if (payload.isNotEmpty()) {
+                nativeArena.allocate(payload.size.toLong()).also {
+                    ManagedSegment.copy(payload, 0, it, 0L, payload.size)
+                }
+            } else {
+                null
+            }
+        val iovcnt = if (payloadSeg != null) 2 else 1
+        val iovSeg = nativeArena.allocate(IOVEC_BYTE_SIZE * iovcnt)
+        val _ = populateWriteIov(iovSeg, headerSeg, header.size, payloadSeg, payload.size, 0)
+        val controlLen = CmsghdrSegment.cmsgLen(descriptors.size)
+        val controlBuf = arena.allocate(CmsghdrSegment.cmsgSpace(descriptors.size)).also { buf ->
+            buf.fill(0)
+            CmsghdrSegment(buf).apply {
+                setCmsgLen(controlLen)
+                setCmsgLevel(SOL_SOCKET)
+                setCmsgType(SCM_RIGHTS)
+            }
+        }
+        val msg = MsghdrSegment(arena.allocate(Layouts.MSGHDR)).apply {
+            setMsgIov(iovSeg.unwrap)
+            setMsgIovlen(iovcnt.toLong())
+            setMsgControl(controlBuf)
+            setMsgControllen(controlLen)
+            setMsgFlags(0)
+        }
+        return PreparedFrameSend(
+            headerSeg = headerSeg,
+            headerLen = header.size,
+            payloadSeg = payloadSeg,
+            payloadLen = payload.size,
+            iovSeg = iovSeg,
+            msgSeg = ConfinedSegment(msg.segment),
+            controlBuf = controlBuf,
+            descriptors = descriptors,
+        )
+    }
+
+    /**
      * Performs a single coalesced `sendmsg(2)` carrying [header], optional [payload], and batched
      * `SCM_RIGHTS` [descriptors] attached to byte 0 of the stream.
      *
@@ -199,63 +299,10 @@ public object SupervisorSocketUtils {
         descriptors: List<FileDescriptor<*, FdState.Open, FdOwnership>>,
         networking: NativeNetworking,
         flags: Int = NativeConstants.MSG_NOSIGNAL or MSG_DONTWAIT,
-    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? {
-        require(header.isNotEmpty()) { "frame header must not be empty" }
-        require(descriptors.isNotEmpty()) { "batched sendmsg requires at least one descriptor" }
-        io.mazewall.ffi.memory.NativeArena.ofConfined().use { nativeArena ->
-            val arena = nativeArena.arena
-            val headerSeg = arena.allocate(header.size.toLong()).also {
-                MemorySegment.copy(header, 0, it, ValueLayout.JAVA_BYTE, 0L, header.size)
-            }
-            val hasPayload = payload.isNotEmpty()
-            val payloadSeg =
-                if (hasPayload) {
-                    arena.allocate(payload.size.toLong()).also {
-                        MemorySegment.copy(payload, 0, it, ValueLayout.JAVA_BYTE, 0L, payload.size)
-                    }
-                } else {
-                    null
-                }
-            val iovSize = Layouts.IOVEC.byteSize()
-            val iovcnt = if (hasPayload) 2 else 1
-            val iovBase = arena.allocate(iovSize * iovcnt)
-            IovecSegment(iovBase.asSlice(0L, iovSize)).apply {
-                setIovBase(headerSeg)
-                setIovLen(header.size.toLong())
-            }
-            if (payloadSeg != null) {
-                IovecSegment(iovBase.asSlice(iovSize, iovSize)).apply {
-                    setIovBase(payloadSeg)
-                    setIovLen(payload.size.toLong())
-                }
-            }
-            val controlLen = CmsghdrSegment.cmsgLen(descriptors.size)
-            val controlBuf = arena.allocate(CmsghdrSegment.cmsgSpace(descriptors.size)).also { buf ->
-                buf.fill(0)
-                CmsghdrSegment(buf).apply {
-                    setCmsgLen(controlLen)
-                    setCmsgLevel(SOL_SOCKET)
-                    setCmsgType(SCM_RIGHTS)
-                }
-            }
-            val msg = MsghdrSegment(arena.allocate(Layouts.MSGHDR)).apply {
-                setMsgIov(iovBase)
-                setMsgIovlen(iovcnt.toLong())
-                setMsgControl(controlBuf)
-                setMsgControllen(controlLen)
-                setMsgFlags(0)
-            }
-            val cmsg = CmsghdrSegment(controlBuf)
-            val pinned = ArrayList<FileDescriptor<*, FdState.Open, FdOwnership>>(descriptors.size + 1).apply {
-                addAll(descriptors)
-                add(socketFd)
-            }
-            return FdEpoch.withLiveDescriptors(pinned) {
-                descriptors.forEachIndexed { index, fd -> cmsg.setDataFd(index, fd.value) }
-                networking.sendmsg(socketFd, ConfinedSegment(msg.segment), flags)
-            }
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>? =
+        io.mazewall.ffi.memory.NativeArena.ofConfined().use { arena ->
+            prepareFrameSend(arena, header, payload, descriptors).sendOnce(socketFd, networking, flags)
         }
-    }
 
     /**
      * Performs a single `recvmsg(2)` into [buf] with `MSG_CMSG_CLOEXEC`, decoding up to [maxFds]

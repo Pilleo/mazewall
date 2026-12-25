@@ -137,7 +137,10 @@ public class PortalChannel(
             if (capabilities.isEmpty()) {
                 writeFrame(frame, deadline)
             } else {
-                borrowAllCapabilities(capabilities, 0, deadline, ArrayList(capabilities.size)) { fds ->
+                val orderedUnique = capabilities.distinctBy { it.lockOrder }.sortedBy { it.lockOrder }
+                val borrowed = java.util.IdentityHashMap<Capability.ReadFd, FileDescriptor<*, FdState.Open, FdOwnership>>(orderedUnique.size)
+                borrowAllCapabilities(orderedUnique, 0, deadline, borrowed) {
+                    val fds = capabilities.map { borrowed.getValue(it) }
                     io.sendFrameWithDescriptors(frame.headerBytes(), frame.payload.unsafeBytes(), fds, deadline)
                 }
             }
@@ -145,19 +148,20 @@ public class PortalChannel(
     }
 
     private fun borrowAllCapabilities(
-        capabilities: List<Capability.ReadFd>,
+        orderedCapabilities: List<Capability.ReadFd>,
         index: Int,
         deadline: Deadline,
-        fds: MutableList<FileDescriptor<*, FdState.Open, FdOwnership>>,
-        block: (List<FileDescriptor<*, FdState.Open, FdOwnership>>) -> Unit,
+        borrowed: MutableMap<Capability.ReadFd, FileDescriptor<*, FdState.Open, FdOwnership>>,
+        block: () -> Unit,
     ) {
-        if (index == capabilities.size) {
-            block(fds)
+        if (index == orderedCapabilities.size) {
+            block()
             return
         }
-        capabilities[index].borrowUntil(deadline, closed::get) { fd ->
-            fds.add(fd)
-            borrowAllCapabilities(capabilities, index + 1, deadline, fds, block)
+        val cap = orderedCapabilities[index]
+        cap.borrowUntil(deadline, closed::get) { fd ->
+            borrowed[cap] = fd
+            borrowAllCapabilities(orderedCapabilities, index + 1, deadline, borrowed, block)
         }
     }
 
@@ -257,15 +261,11 @@ public class PortalChannel(
             val header = PortalFrame.parseHeader(headerBytes)
             require(!replyOnly || header.kind == PortalKind.Response || header.kind == PortalKind.Error) { "expected a Portal worker reply" }
             require(header.payloadLen <= payloadLimit && header.fdCount <= fdLimit) { "Portal response exceeds configured transport bounds" }
-            require(received.isEmpty() || received.size == header.fdCount) {
+            require(received.size == header.fdCount) {
                 "portal header declared ${header.fdCount} descriptors but received ${received.size} attached to frame start"
             }
             onHeader(header)
             val payload = io.read(header.payloadLen, deadline, idleAllowed = false)
-            // Preserve compatibility with peers that send header bytes separately followed by 1-byte SCM_RIGHTS bursts.
-            if (received.isEmpty() && header.fdCount > 0) {
-                repeat(header.fdCount) { received.add(io.receiveDescriptor(deadline)) }
-            }
             val delivery = PortalFrame(header.kind, header.requestId, header.method, PortalPayload.wrapOwned(payload), header.fdCount) to received.toList()
             received.clear() // Transfer ownership only after every allocation for delivery succeeded.
             delivery

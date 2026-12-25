@@ -225,12 +225,12 @@ class PortalVectoredTransportTest {
     }
 
     @Test
-    fun `partial sendmsg retries EAGAIN and drains remaining payload via writev without repeating sendmsg`(
+    fun `sendmsg retries EAGAIN without falling back to writev`(
         @TempDir dir: Path,
     ) {
         Files.writeString(dir.resolve("g"), "Z")
         val grant = openGrantedRead(dir, "g")
-        val socketPath = dir.resolve("partial-sendmsg.sock").toString()
+        val socketPath = dir.resolve("retry-sendmsg.sock").toString()
         val server = RealSocketManager.createUnixServer(socketPath)
         val base = LinuxNative.snapshot()
         val sendmsgAttempt = AtomicInteger()
@@ -285,6 +285,145 @@ class PortalVectoredTransportTest {
             LinuxNative.resetToDefault()
             grant.close()
             RealSocketManager.close(server)
+        }
+    }
+
+    @Test
+    fun `partial sendmsg drains mid-header and mid-payload remainders via single writev without repeating sendmsg`(
+        @TempDir dir: Path,
+    ) {
+        Files.writeString(dir.resolve("g1"), "X")
+        Files.writeString(dir.resolve("g2"), "Y")
+        val grants = listOf(openGrantedRead(dir, "g1"), openGrantedRead(dir, "g2"))
+        val base = LinuxNative.snapshot()
+        try {
+            // Test both mid-header (10 B of 24 B header) and mid-payload (24 B header + 2 B of 32 B payload).
+            for (shortBytes in listOf(10, 26)) {
+                val socketPath = dir.resolve("short-sendmsg-$shortBytes.sock").toString()
+                val server = RealSocketManager.createUnixServer(socketPath)
+                val sendmsgCalls = AtomicInteger()
+                val writevCalls = AtomicInteger()
+                val payload = ByteArray(32) { (it * 7 + shortBytes).toByte() }
+                val frame = PortalFrame(PortalKind.Request, shortBytes, PortalMethod.Echo, PortalPayload.wrapOwned(payload), grants.size)
+                val header = frame.headerBytes()
+                try {
+                    val clientFd = RealSocketManager.connect(socketPath)
+                    val serverFd = RealSocketManager.accept(server)
+                    LinuxNative.setEngine(object : NativeEngine by base {
+                        override val memory = object : NativeMemory by base.memory {
+                            override fun writev(
+                                fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                                iov: ManagedSegment,
+                                iovcnt: Int,
+                            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                                if (fd.value == clientFd.value) writevCalls.incrementAndGet()
+                                return base.memory.writev(fd, iov, iovcnt)
+                            }
+                        }
+
+                        override val networking = object : NativeNetworking by base.networking {
+                            override fun sendmsg(
+                                sockfd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                                msg: ManagedSegment,
+                                flags: Int,
+                            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                                if (sockfd.value == clientFd.value) {
+                                    sendmsgCalls.incrementAndGet()
+                                    val firstHeader = header.copyOf(minOf(shortBytes, header.size))
+                                    val firstPayload =
+                                        if (shortBytes > header.size) payload.copyOf(shortBytes - header.size) else ByteArray(0)
+                                    val sent =
+                                        grants[0].borrow { fd0 ->
+                                            grants[1].borrow { fd1 ->
+                                                SupervisorSocketUtils.sendFrameWithDescriptors(
+                                                    socketFd = clientFd,
+                                                    header = firstHeader,
+                                                    payload = firstPayload,
+                                                    descriptors = listOf(fd0, fd1),
+                                                    networking = base.networking,
+                                                    flags = flags,
+                                                )
+                                            }
+                                        }
+                                    val success = sent as LinuxNative.SyscallResult.Success<*, *>
+                                    assertEquals(shortBytes.toLong(), success.value)
+                                    return sent
+                                }
+                                return base.networking.sendmsg(sockfd, msg, flags)
+                            }
+                        }
+                    })
+                    PortalChannel(clientFd).retireAfter { sender ->
+                        PortalChannel(serverFd).retireAfter { receiver ->
+                            sender.sendCapabilities(frame, grants, Deadline.afterMillis(5_000))
+                            assertEquals(1, sendmsgCalls.get(), "shortBytes=$shortBytes must call sendmsg exactly once")
+                            assertEquals(1, writevCalls.get(), "shortBytes=$shortBytes must drain remainder in a single writev")
+                            val (received, owners) = receiver.receive(5_000)
+                            try {
+                                assertEquals(frame, received)
+                                assertEquals(listOf('X'.code.toByte(), 'Y'.code.toByte()), owners.map(::readSingleByte))
+                            } finally {
+                                Capability.closeAll(owners)
+                            }
+                        }
+                    }
+                } finally {
+                    LinuxNative.resetToDefault()
+                    RealSocketManager.close(server)
+                }
+            }
+        } finally {
+            Capability.closeAll(grants)
+        }
+    }
+
+    @Test
+    fun `concurrent sendCapabilities with reversed capability orders never deadlocks and preserves caller FD order`(
+        @TempDir dir: Path,
+    ) {
+        Files.writeString(dir.resolve("o1"), "1")
+        Files.writeString(dir.resolve("o2"), "2")
+        val cap1 = openGrantedRead(dir, "o1")
+        val cap2 = openGrantedRead(dir, "o2")
+        val serverA = RealSocketManager.createUnixServer(dir.resolve("ord-a.sock").toString())
+        val serverB = RealSocketManager.createUnixServer(dir.resolve("ord-b.sock").toString())
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            PortalChannel(RealSocketManager.connect(dir.resolve("ord-a.sock").toString())).retireAfter { senderA ->
+                PortalChannel(RealSocketManager.accept(serverA)).retireAfter { receiverA ->
+                    PortalChannel(RealSocketManager.connect(dir.resolve("ord-b.sock").toString())).retireAfter { senderB ->
+                        PortalChannel(RealSocketManager.accept(serverB)).retireAfter { receiverB ->
+                            val frameA = PortalFrame(PortalKind.Request, 1, PortalMethod.Echo, PortalPayload.wrapOwned(byteArrayOf(1)), 2)
+                            val frameB = PortalFrame(PortalKind.Request, 2, PortalMethod.Echo, PortalPayload.wrapOwned(byteArrayOf(2)), 2)
+                            val fA =
+                                pool.submit {
+                                    repeat(25) { senderA.sendCapabilities(frameA, listOf(cap1, cap2), Deadline.afterMillis(5_000)) }
+                                }
+                            val fB =
+                                pool.submit {
+                                    repeat(25) { senderB.sendCapabilities(frameB, listOf(cap2, cap1), Deadline.afterMillis(5_000)) }
+                                }
+                            repeat(25) {
+                                val (_, ownersA) = receiverA.receive(5_000)
+                                val (_, ownersB) = receiverB.receive(5_000)
+                                try {
+                                    assertEquals(listOf('1'.code.toByte(), '2'.code.toByte()), ownersA.map(::readSingleByte))
+                                    assertEquals(listOf('2'.code.toByte(), '1'.code.toByte()), ownersB.map(::readSingleByte))
+                                } finally {
+                                    Capability.closeAll(ownersA + ownersB)
+                                }
+                            }
+                            fA.get(5, TimeUnit.SECONDS)
+                            fB.get(5, TimeUnit.SECONDS)
+                        }
+                    }
+                }
+            }
+        } finally {
+            pool.shutdownNow()
+            Capability.closeAll(listOf(cap1, cap2))
+            RealSocketManager.close(serverA)
+            RealSocketManager.close(serverB)
         }
     }
 
@@ -603,7 +742,7 @@ class PortalVectoredTransportTest {
         owner.borrow { fd ->
             NativeArena.ofConfined().use { arena ->
                 val buf = arena.allocate(1L)
-                assertEquals(1L, LinuxNative.memory.read(fd, buf, 1L).getOrThrow("read grant byte"))
+                assertEquals(1L, LinuxNative.memory.pread(fd, buf, 1L, 0L).getOrThrow("pread grant byte"))
                 buf.readByte(0L)
             }
         }

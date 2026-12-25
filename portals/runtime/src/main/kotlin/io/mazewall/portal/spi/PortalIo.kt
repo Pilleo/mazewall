@@ -84,28 +84,40 @@ internal class PortalIo(
         payload: ByteArray,
         deadline: Deadline,
     ) {
-        writeVectored(header, payload, startOffset = 0, deadline = deadline)
+        writeVectored(header, payload, deadline = deadline)
     }
 
     private fun writeVectored(
         header: ByteArray,
         payload: ByteArray,
-        startOffset: Int,
         deadline: Deadline,
     ) {
-        val slice = NonblockingUnixStream.vectoredSlice(header, payload, startOffset)
+        val slice = NonblockingUnixStream.vectoredSlice(header, payload, startOffset = 0)
         if (slice.remainingTotal == 0) return
         NativeArena.ofConfined().use { arena ->
             val hSeg = NonblockingUnixStream.copyRangeOrNull(arena, header, slice.headerStart, slice.headerLen)
             val pSeg = NonblockingUnixStream.copyRangeOrNull(arena, payload, slice.payloadStart, slice.payloadLen)
             val iovSeg = arena.allocate(SupervisorSocketUtils.IOVEC_BYTE_SIZE * slice.maxIov)
-            var position = 0
-            while (position < slice.remainingTotal) {
-                checkActive()
-                if (deadline.isExpired()) timeout(idleAllowed = false)
-                val iovcnt = SupervisorSocketUtils.populateWriteIov(iovSeg, hSeg, slice.headerLen, pSeg, slice.payloadLen, position)
-                position += writevOnce(iovSeg, iovcnt, slice.remainingTotal - position, deadline)
-            }
+            drainWritevSegments(iovSeg, hSeg, slice.headerLen, pSeg, slice.payloadLen, startPosition = 0, deadline = deadline)
+        }
+    }
+
+    private fun drainWritevSegments(
+        iovSeg: ManagedSegment,
+        hSeg: ManagedSegment?,
+        hLen: Int,
+        pSeg: ManagedSegment?,
+        pLen: Int,
+        startPosition: Int,
+        deadline: Deadline,
+    ) {
+        val total = hLen + pLen
+        var position = startPosition
+        while (position < total) {
+            checkActive()
+            if (deadline.isExpired()) timeout(idleAllowed = false)
+            val iovcnt = SupervisorSocketUtils.populateWriteIov(iovSeg, hSeg, hLen, pSeg, pLen, position)
+            position += writevOnce(iovSeg, iovcnt, total - position, deadline)
         }
     }
 
@@ -126,26 +138,33 @@ internal class PortalIo(
         descriptors: List<FileDescriptor<*, FdState.Open, FdOwnership>>,
         deadline: Deadline,
     ) {
-        val total = header.size + payload.size
+        NativeArena.ofConfined().use { arena ->
+            val prepared = SupervisorSocketUtils.prepareFrameSend(arena, header, payload, descriptors)
+            val sent = awaitInitialSendmsg(prepared, deadline)
+            if (sent < prepared.totalBytes) {
+                drainWritevSegments(
+                    iovSeg = prepared.iovSeg,
+                    hSeg = prepared.headerSeg,
+                    hLen = prepared.headerLen,
+                    pSeg = prepared.payloadSeg,
+                    pLen = prepared.payloadLen,
+                    startPosition = sent,
+                    deadline = deadline,
+                )
+            }
+        }
+    }
+
+    private fun awaitInitialSendmsg(
+        prepared: SupervisorSocketUtils.PreparedFrameSend,
+        deadline: Deadline,
+    ): Int {
         while (true) {
             checkActive()
             if (deadline.isExpired()) timeout(idleAllowed = false)
-            val result =
-                SupervisorSocketUtils.sendFrameWithDescriptors(
-                    socketFd = socket,
-                    header = header,
-                    payload = payload,
-                    descriptors = descriptors,
-                    networking = engine.networking,
-                ) ?: failIo("portal channel or capability closed before SCM_RIGHTS send")
+            val result = prepared.sendOnce(socket, engine.networking) ?: failIo("portal channel or capability closed before SCM_RIGHTS send")
             when (result) {
-                is LinuxNative.SyscallResult.Success -> {
-                    val sent = validateTransfer(result.value, total)
-                    if (sent < total) {
-                        writeVectored(header, payload, startOffset = sent, deadline = deadline)
-                    }
-                    return
-                }
+                is LinuxNative.SyscallResult.Success -> return validateTransfer(result.value, prepared.totalBytes)
                 is LinuxNative.SyscallResult.Error ->
                     when (result.errno) {
                         NativeConstants.EINTR -> continue
@@ -295,7 +314,7 @@ internal class PortalIo(
         deadline: Deadline,
     ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> {
         var attempted = false
-        return SupervisorSocketUtils.recvDescriptor(socket, role) {
+        return SupervisorSocketUtils.recvDescriptor(socket, role, engine) {
             if (attempted) {
                 awaitReady(READ_EVENTS, deadline, idleAllowed = false)
             } else {
