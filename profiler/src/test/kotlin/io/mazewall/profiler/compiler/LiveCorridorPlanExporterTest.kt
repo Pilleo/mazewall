@@ -275,16 +275,26 @@ class LiveCorridorPlanExporterTest {
                 StackTraceElement("com.example.corridor.FixtureApp", "readSecret", "FixtureApp.java", 9),
             )
         val openEvent = TraceEvent.Open(Tid(5), "OPENAT", "/srv/secrets/token", 0L, 0)
+        val openAt2Event = TraceEvent.Open(Tid(6), "OPENAT2", "/srv/secrets/other", 0L, 0)
         val behavior =
             BillOfBehavior(
-                opens = setOf("/srv/secrets/token"),
-                syscalls = setOf(Syscall.OPENAT),
-                stackProfile = mapOf(openEvent to listOf(trace)),
+                opens = setOf("/srv/secrets/token", "/srv/secrets/other"),
+                syscalls = setOf(Syscall.OPENAT, Syscall.OPENAT2),
+                stackProfile = linkedMapOf(openEvent to listOf(trace), openAt2Event to listOf(trace)),
             )
         val doc =
             ProfileDocument.fromJson(
                 ProfilingResult(Unit, behavior, behavior.stackProfile, incompleteCoverage(ProfileStrategy.EBPF)).toProfileDocumentJson(),
             )
+        val exported =
+            assertIs<LiveCorridorExportResult.Success>(
+                LiveCorridorPlanExporter.export(
+                    doc,
+                    LiveCorridorExportOptions(entry = entry, pinnedJars = listOf(PinnedJarSpec("app", appJar)), readRoot = Path.of("/srv/secrets")),
+                ),
+            )
+        assertEquals(setOf("OPENAT2"), exported.review.unmediatedSyscalls)
+        assertTrue(exported.review.formatReviewReport(exported.planSha256).contains("unmediated_by_live_corridor (1):"))
         val json = doc.toLiveCorridorPlanJson(entry = entry, pinnedJars = mapOf("app" to appJar), readRoot = Path.of("/srv/secrets"))
         val parsed = LiveCorridorPlan.fromJson(json)
         assertEquals(1, parsed.corridors.size)

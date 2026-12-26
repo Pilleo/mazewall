@@ -112,6 +112,25 @@ class CorridorPlanCommandTest {
                 val reviewed = LiveCorridorPlan.loadReviewed(String(rawBytes, StandardCharsets.UTF_8), fileSha)
                 val resolved = LiveCorridorPlanResolver.resolve(reviewed, fixtureClass, loader)
                 assertTrue(resolved.corridors.isNotEmpty(), "Expected resolved corridors for $outPath")
+
+                // 4. Offline pre-flight --verify passes for valid plan/SHA/JAR and fails with exit 2 on tampered SHA.
+                val verifyOut = ByteArrayOutputStream()
+                val verifyExit =
+                    CorridorPlanCommand.execute(
+                        listOf("--verify", outPath.toString(), "--sha256", fileSha, "--pin-jar", "fixture=$appJar"),
+                        stdout = PrintStream(verifyOut, true, StandardCharsets.UTF_8),
+                    )
+                assertEquals(0, verifyExit)
+                assertTrue(verifyOut.toString(StandardCharsets.UTF_8).contains("VALID LiveCorridorPlan sha256=$fileSha"))
+
+                val badShaErr = ByteArrayOutputStream()
+                val badShaExit =
+                    CorridorPlanCommand.execute(
+                        listOf("--verify", outPath.toString(), "--sha256", "0".repeat(64), "--pin-jar", "fixture=$appJar"),
+                        stderr = PrintStream(badShaErr, true, StandardCharsets.UTF_8),
+                    )
+                assertEquals(2, badShaExit)
+                assertTrue(badShaErr.toString(StandardCharsets.UTF_8).contains("INVALID LiveCorridorPlan"))
             }
         }
     }
