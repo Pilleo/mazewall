@@ -619,6 +619,8 @@ internal class TestSupervisorDaemonMode(
                 ObservedTestSyscall.OPENAT,
                 ObservedTestSyscall.OPENAT2,
                 ObservedTestSyscall.CREAT,
+                ObservedTestSyscall.UNLINK,
+                ObservedTestSyscall.UNLINKAT,
             )
 
         private fun buildForwardRuleMaskByNr(arch: Arch): Map<Int, Int> {

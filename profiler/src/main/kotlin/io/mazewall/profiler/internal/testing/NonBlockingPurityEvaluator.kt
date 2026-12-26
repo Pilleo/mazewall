@@ -40,6 +40,7 @@ internal class NonBlockingObservation(
  */
 internal class NonBlockingPurityEvaluator(
     private val spec: NonBlockingSpec,
+    private val scopeId: Long = ANY_SCOPE_ID,
 ) {
     private val pendingByNotif = ConcurrentHashMap<Long, MutableList<KernelViolation>>()
     private val violations = CopyOnWriteArrayList<KernelViolation>()
@@ -64,8 +65,10 @@ internal class NonBlockingPurityEvaluator(
 
     fun violations(): List<KernelViolation> = violations.toList()
 
+    internal fun isTaskActiveForScope(corr: TaskCorrelation): Boolean = corr.isTaskActive && (scopeId == ANY_SCOPE_ID || ActiveTaskRegistry.isWithinScope(corr.scopeId, scopeId))
+
     internal fun isMonitoredActiveThread(corr: TaskCorrelation): Boolean {
-        val activeOrUnbound = corr.isTaskActive || spec.includeUnboundMatchingThreads
+        val activeOrUnbound = isTaskActiveForScope(corr) || spec.includeUnboundMatchingThreads
         val excluded =
             matchesExcluded(corr.carrierThreadName) ||
                 matchesExcluded(corr.osThreadName) ||
@@ -86,7 +89,7 @@ internal class NonBlockingPurityEvaluator(
             ObservedTestSyscall.FUTEX,
             ObservedTestSyscall.FUTEX_WAITV,
             ->
-                if (spec.forbidContendedFutex && obs.correlation.isTaskActive) {
+                if (spec.forbidContendedFutex && isTaskActiveForScope(obs.correlation)) {
                     recordViolation(obs, ViolationRule.CONTENDED_FUTEX_ON_NONBLOCKING_THREAD, "Contended futex wait on non-blocking thread")
                 }
             ObservedTestSyscall.SOCKET,
@@ -255,50 +258,47 @@ internal class NonBlockingPurityEvaluator(
                 ObservedTestSyscall.FDATASYNC,
             )
 
+        private const val ANY_SCOPE_ID = 0L
+
         private val FD_ARG_SYSCALLS = SOCKET_IO_SYSCALLS + FD_DISK_SYSCALLS
 
         fun <T> execute(
             spec: NonBlockingSpec,
             block: () -> T,
-        ): T {
-            val evaluator = NonBlockingPurityEvaluator(spec)
-            val startNanos = AtomicLong(0L)
-            val config = FdClassifierConfig()
-            val handler =
-                object : InspectedNotifHandler {
-                    override fun handle(ctx: InspectedNotifContext): NotifDecision {
-                        inspectAndEvaluate(ctx, config, evaluator, spec, startNanos)
-                        return NotifDecision.Continue
-                    }
-
-                    override fun onCommit(
-                        notifId: Long,
-                        valid: Boolean,
-                    ) {
-                        evaluator.onCommit(notifId, valid)
-                    }
-                }
-            ActiveTaskRegistry.openScope().use { scopeHandle ->
-                try {
-                    val value =
-                        TestProfilerRuntime.withActiveHandler(
-                            ruleMask = TestProfilerRuntime.RULE_NON_BLOCKING,
-                            forwardFutex = spec.forbidContendedFutex,
-                            handler = handler,
-                        ) {
-                            startNanos.set(System.nanoTime())
-                            block()
+        ): T =
+            ActiveTaskRegistry.runInScope { scopeId ->
+                val evaluator = NonBlockingPurityEvaluator(spec, scopeId = scopeId)
+                val startNanos = AtomicLong(0L)
+                val config = FdClassifierConfig()
+                val handler =
+                    object : InspectedNotifHandler {
+                        override fun handle(ctx: InspectedNotifContext): NotifDecision {
+                            inspectAndEvaluate(ctx, config, evaluator, spec, startNanos)
+                            return NotifDecision.Continue
                         }
-                    val recorded = evaluator.violations()
-                    if (recorded.isNotEmpty()) {
-                        throw MazewallAssertionError(spec.scopeName, recorded)
+
+                        override fun onCommit(
+                            notifId: Long,
+                            valid: Boolean,
+                        ) {
+                            evaluator.onCommit(notifId, valid)
+                        }
                     }
-                    return value
-                } finally {
-                    ActiveTaskRegistry.removeScope(scopeHandle.scopeId)
+                val value =
+                    TestProfilerRuntime.withActiveHandler(
+                        ruleMask = TestProfilerRuntime.RULE_NON_BLOCKING,
+                        forwardFutex = spec.forbidContendedFutex,
+                        handler = handler,
+                    ) {
+                        startNanos.set(System.nanoTime())
+                        block()
+                    }
+                val recorded = evaluator.violations()
+                if (recorded.isNotEmpty()) {
+                    throw MazewallAssertionError(spec.scopeName, recorded)
                 }
+                value
             }
-        }
 
         internal fun inspectAndEvaluate(
             ctx: InspectedNotifContext,
@@ -309,7 +309,7 @@ internal class NonBlockingPurityEvaluator(
         ) {
             val isFutex = ctx.syscall == ObservedTestSyscall.FUTEX || ctx.syscall == ObservedTestSyscall.FUTEX_WAITV
             val initialCorr = ActiveTaskRegistry.resolveAtFreeze(ctx.tid, captureStack = false)
-            if (!evaluator.isMonitoredActiveThread(initialCorr) || (isFutex && !initialCorr.isTaskActive)) return
+            if (!evaluator.isMonitoredActiveThread(initialCorr) || (isFutex && !evaluator.isTaskActiveForScope(initialCorr))) return
             val corr =
                 if (spec.captureStackTraces && !isFutex) {
                     ActiveTaskRegistry.resolveAtFreeze(

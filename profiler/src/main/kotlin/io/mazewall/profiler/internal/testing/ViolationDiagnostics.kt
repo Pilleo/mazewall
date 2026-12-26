@@ -1,0 +1,414 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.profiler.internal.testing
+
+import io.mazewall.profiler.api.BarrierArrival
+import io.mazewall.profiler.api.BarrierReleaseOrder
+import io.mazewall.profiler.api.BarrierTimeoutDiagnostics
+import io.mazewall.profiler.api.DiagnosticSyscallMatcher
+import io.mazewall.profiler.api.KernelViolation
+import io.mazewall.profiler.api.ObservedFdMetadata
+import io.mazewall.profiler.api.SyscallBarrier
+import io.mazewall.profiler.api.SyscallMatcher
+import io.mazewall.profiler.api.ViolationRule
+import java.util.Locale
+
+// @ref: docs/architecture/proposal-testing-profiler.md
+
+/**
+ * Pure ASCII diagnostic formatter for `TestProfiler` violations, assertion summaries, and
+ * `BarrierTimeoutException` timelines.
+ */
+internal object ViolationDiagnostics {
+    internal const val MAX_DISPLAYED_VIOLATIONS = 10
+    private const val SYNTHETIC_SYSCALL_NUMBER = -1
+    private const val MAX_DISPLAYED_MISSING_PARTIES = 16
+    private const val MAX_NEAR_MISS_PREVIEW_BYTES = 64
+    private const val MAX_ARRIVAL_SNIPPET_BYTES = 48
+    private const val MAX_HEX_PREFIX_BYTES = 16
+    private const val PRINTABLE_ASCII_MIN = 0x20
+    private const val PRINTABLE_ASCII_MAX = 0x7E
+    private const val ASCII_TAB = 0x09
+    private const val ASCII_LF = 0x0A
+    private const val ASCII_CR = 0x0D
+    private const val BYTE_MASK = 0xFF
+
+    fun remediationHint(rule: ViolationRule): String =
+        when (rule) {
+            ViolationRule.FORBID_EXTERNAL_NETWORK ->
+                "Mock or stub external HTTP/TCP clients, or register an expected DB port via IoBoundarySpec.Builder.dbPorts(...)."
+            ViolationRule.FORBID_DNS_LOOKUP ->
+                "Use numeric IP literals (e.g. 127.0.0.1) or pre-resolved endpoints instead of hostname lookups inside this scope."
+            ViolationRule.FORBID_DISK_IO ->
+                "Keep work in memory inside the boundary, or allow classpath JAR reads via ignoreClasspathJars(true)."
+            ViolationRule.MAX_DB_ROUNDTRIPS_EXCEEDED ->
+                "Eliminate N+1 queries by batching statements, joining tables, or eager-fetching associations."
+            ViolationRule.MAX_DB_BYTES_EXCEEDED ->
+                "Select only needed columns/rows (add LIMIT or projection) and keep DB sockets open across the scope."
+            ViolationRule.CONCURRENT_FD_SHARING ->
+                "Acquire a dedicated connection per logical/virtual thread instead of sharing one socket across tasks."
+            ViolationRule.ORPHANED_ASYNC_IO ->
+                "Await and cancel all spawned tasks/futures before returning from the scope so background I/O cannot outlive it."
+            ViolationRule.FD_LEAK_DETECTED ->
+                "Close every opened socket, file, or channel in a try-with-resources or Kotlin use { } block before scope exit."
+            ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD ->
+                "Offload blocking filesystem I/O off event-loop/carrier threads onto a dedicated blocking executor."
+            ViolationRule.BLOCKING_SOCKET_ON_NONBLOCKING_THREAD ->
+                "Use a non-blocking O_NONBLOCK client or offload blocking socket calls off event-loop/carrier threads."
+            ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD ->
+                "Replace Thread.sleep or native nanosleep with non-blocking timers or scheduled callbacks."
+            ViolationRule.BLOCKING_POLL_ON_NONBLOCKING_THREAD ->
+                "Avoid blocking poll/select on non-selector FDs inside event-loop/carrier threads; use the loop selector or offload."
+            ViolationRule.CONTENDED_FUTEX_ON_NONBLOCKING_THREAD ->
+                "Replace contended synchronized/native monitors with lock-free structures or ReentrantLock on non-blocking threads."
+            ViolationRule.FUTEX_CONTENTION_BUDGET_EXCEEDED ->
+                "Reduce lock contention by sharding state, using LongAdder/ConcurrentHashMap, or shortening critical sections."
+        }
+
+    fun formatViolationReport(violation: KernelViolation): String =
+        buildString {
+            val isSynthetic = violation.syscallNumber == SYNTHETIC_SYSCALL_NUMBER
+            append('[')
+            append(violation.rule)
+            append("] (")
+            append(formatTimingLabel(violation, isSynthetic))
+            append(")\n")
+            if (!isSynthetic) {
+                val threadKind = if (violation.isVirtualThread) "virtual" else "platform"
+                append("  Syscall: ")
+                append(violation.syscallName)
+                append(" (#")
+                append(violation.syscallNumber)
+                append(") | tid=")
+                append(violation.tid)
+                append(" | thread=")
+                append(violation.threadName)
+                append(" [")
+                append(threadKind)
+                append("]\n")
+            }
+            violation.fdMetadata?.let { fd ->
+                append("  FD: ")
+                append(fd)
+                append('\n')
+            }
+            if (violation.detail.isNotEmpty()) {
+                append("  Detail: ")
+                append(violation.detail)
+                append('\n')
+            }
+            StackTraceFormatter.firstUserFrame(violation.stackTrace)?.let { origin ->
+                append("  Origin: ")
+                append(StackTraceFormatter.formatFrame(origin))
+                append('\n')
+            }
+            append("  Hint: ")
+            append(remediationHint(violation.rule))
+            append('\n')
+            if (violation.stackTrace.isNotEmpty()) {
+                append("  Stack:\n")
+                for (line in StackTraceFormatter.formatStack(violation.stackTrace, indent = "    ")) {
+                    append(line)
+                    append('\n')
+                }
+            }
+        }
+
+    fun formatAssertionErrorMessage(
+        scopeName: String,
+        violations: List<KernelViolation>,
+    ): String =
+        buildString {
+            append("MazewallAssertionError: ")
+            append(violations.size)
+            append(" kernel boundary violation(s) in scope '")
+            append(scopeName)
+            append('\'')
+            if (violations.isEmpty()) return@buildString
+            append('\n')
+            append("Summary: ")
+            append(formatViolationSummary(violations))
+            append('\n')
+            val displayed = violations.take(MAX_DISPLAYED_VIOLATIONS)
+            displayed.forEachIndexed { index, violation ->
+                append("  [")
+                append(index + 1)
+                append("] ")
+                append(formatViolationReport(violation).trimEnd().replace("\n", "\n      "))
+                append('\n')
+            }
+            val omitted = violations.size - displayed.size
+            if (omitted > 0) {
+                append("... and ")
+                append(omitted)
+                append(" more violation(s) (inspect MazewallAssertionError.violations for full list).")
+            }
+        }.trimEnd()
+
+    fun formatBarrierTimeoutMessage(
+        arrived: Int,
+        expected: Int,
+        tlsDetected: Boolean,
+        diagnostics: BarrierTimeoutDiagnostics,
+    ): String =
+        buildString {
+            appendBarrierHeader(this, arrived, expected, diagnostics)
+            appendBarrierTimeline(this, arrived, expected, diagnostics)
+            appendBarrierNearMisses(this, diagnostics)
+            appendBarrierDiagnosis(this, arrived, expected, tlsDetected, diagnostics)
+        }.trimEnd()
+
+    fun formatFdTarget(
+        fdMeta: ObservedFdMetadata?,
+        pathOperand: String?,
+    ): String? {
+        val peer = fdMeta?.peer
+        val path = pathOperand?.takeIf { it.isNotEmpty() } ?: fdMeta?.path?.takeIf { it.isNotEmpty() }
+        return when {
+            peer != null -> "peer=$peer"
+            path != null -> "path=$path"
+            else -> null
+        }
+    }
+
+    fun formatNearMissPreview(bytes: ByteArray): String {
+        if (bytes.isEmpty()) return "\"\" (0B)"
+        val sampleLen = bytes.size.coerceAtMost(MAX_NEAR_MISS_PREVIEW_BYTES)
+        val sanitized = sanitizeAscii(bytes, sampleLen)
+        val asciiSuffix = if (bytes.size > MAX_NEAR_MISS_PREVIEW_BYTES) "..." else ""
+        if (sanitized.nonPrintableCount == 0) {
+            return "\"${sanitized.text}$asciiSuffix\" (${bytes.size}B)"
+        }
+        val hexLen = bytes.size.coerceAtMost(MAX_HEX_PREFIX_BYTES)
+        val hex =
+            (0 until hexLen).joinToString(" ") { idx ->
+                "%02x".format(Locale.ROOT, bytes[idx].toInt() and BYTE_MASK)
+            }
+        val hexSuffix = if (bytes.size > MAX_HEX_PREFIX_BYTES) " ..." else ""
+        return "ascii=\"${sanitized.text}$asciiSuffix\" hex=$hex$hexSuffix (${bytes.size}B)"
+    }
+
+    fun formatArrivalPayloadSnippet(bytes: ByteArray): String? {
+        if (bytes.isEmpty()) return null
+        val sampleLen = bytes.size.coerceAtMost(MAX_ARRIVAL_SNIPPET_BYTES)
+        val sanitized = sanitizeAscii(bytes, sampleLen)
+        val suffix = if (bytes.size > MAX_ARRIVAL_SNIPPET_BYTES) "..." else ""
+        return "${sanitized.text}$suffix"
+    }
+
+    fun describeBarrierMatcher(matcher: SyscallMatcher): String =
+        if (matcher is DiagnosticSyscallMatcher) {
+            matcher.describeForDiagnostics()
+        } else {
+            "custom SyscallMatcher (${matcher.javaClass.name})"
+        }
+
+    fun describeBarrierRelease(barrier: SyscallBarrier): String =
+        when (barrier.releaseOrder) {
+            BarrierReleaseOrder.SIMULTANEOUS -> "SIMULTANEOUS (timeout=${barrier.timeout.toMillis()}ms)"
+            BarrierReleaseOrder.FIFO_STAGGERED ->
+                "FIFO_STAGGERED(stagger=${barrier.staggerDelay.toMillis()}ms, timeout=${barrier.timeout.toMillis()}ms)"
+        }
+
+    private fun formatTimingLabel(
+        violation: KernelViolation,
+        isSynthetic: Boolean,
+    ): String =
+        when {
+            isSynthetic -> "at scope close"
+            violation.afterScopeClose -> "+${formatOffsetMillis(violation.offsetMillis)}ms AFTER scope closed"
+            else -> "+${formatOffsetMillis(violation.offsetMillis)}ms"
+        }
+
+    private fun formatOffsetMillis(offsetMillis: Double): String = "%.1f".format(Locale.ROOT, offsetMillis)
+
+    private fun formatViolationSummary(violations: List<KernelViolation>): String {
+        val counts = LinkedHashMap<ViolationRule, Int>()
+        for (violation in violations) {
+            counts[violation.rule] = (counts[violation.rule] ?: 0) + 1
+        }
+        return counts.entries.joinToString(", ") { (rule, count) -> "$rule x$count" }
+    }
+
+    private fun appendBarrierHeader(
+        sb: StringBuilder,
+        arrived: Int,
+        expected: Int,
+        diagnostics: BarrierTimeoutDiagnostics,
+    ) {
+        sb.append("Only ")
+        sb.append(arrived)
+        sb.append(" of ")
+        sb.append(expected)
+        sb.append(" parties reached the syscall barrier ")
+        sb.append(if (diagnostics.timedOut) "within timeout.\n" else "before the block returned.\n")
+        diagnostics.matcherDescription?.let { matcherDesc ->
+            sb.append("Matcher: ").append(matcherDesc).append('\n')
+        }
+        diagnostics.releaseDescription?.let { releaseDesc ->
+            sb.append("Release: ").append(releaseDesc).append('\n')
+        }
+        sb.append("Outcome: ")
+        if (diagnostics.timedOut) {
+            sb.append("timed out after ").append(diagnostics.elapsedMillis).append("ms\n")
+        } else {
+            sb.append("block returned early after ").append(diagnostics.elapsedMillis).append("ms (before timeout)\n")
+        }
+    }
+
+    private fun appendBarrierTimeline(
+        sb: StringBuilder,
+        arrived: Int,
+        expected: Int,
+        diagnostics: BarrierTimeoutDiagnostics,
+    ) {
+        sb.append("Timeline (0ms --- ").append(diagnostics.elapsedMillis).append("ms):\n")
+        for (arrival in diagnostics.arrivals) {
+            appendArrivalLine(sb, arrival)
+        }
+        if (arrived > diagnostics.arrivals.size) {
+            for (partyIdx in (diagnostics.arrivals.size + 1)..arrived) {
+                sb.append("  #").append(partyIdx).append("  (arrived)\n")
+            }
+        }
+        val firstMissing = maxOf(arrived, diagnostics.arrivals.size) + 1
+        val shownMissingEnd = minOf(expected, firstMissing + MAX_DISPLAYED_MISSING_PARTIES - 1)
+        for (partyIdx in firstMissing..shownMissingEnd) {
+            sb.append("  #").append(partyIdx).append("  (missing)\n")
+        }
+        if (expected > shownMissingEnd) {
+            sb.append("  ... ").append(expected - shownMissingEnd).append(" more missing party/parties\n")
+        }
+    }
+
+    private fun appendArrivalLine(
+        sb: StringBuilder,
+        arrival: BarrierArrival,
+    ) {
+        val threadKind = if (arrival.isVirtualThread) "virtual" else "platform"
+        sb.append("  #").append(arrival.partyIndex)
+        sb.append("  t=+").append(arrival.elapsedMillis).append("ms")
+        sb.append("  tid=").append(arrival.tid)
+        sb
+            .append(" (")
+            .append(arrival.threadName)
+            .append(", ")
+            .append(threadKind)
+            .append(')')
+        sb.append("  ").append(arrival.syscallName)
+        arrival.target?.let { sb.append("  ").append(it) }
+        arrival.matchedFrame?.let { sb.append("  [frame: ").append(it).append(']') }
+        arrival.payloadSnippet?.let { sb.append("  [payload: \"").append(it).append("\"]") }
+        sb.append('\n')
+    }
+
+    private fun appendBarrierNearMisses(
+        sb: StringBuilder,
+        diagnostics: BarrierTimeoutDiagnostics,
+    ) {
+        if (diagnostics.staleDrops > 0) {
+            sb
+                .append("Stale drops: ")
+                .append(diagnostics.staleDrops)
+                .append(" candidate(s) invalidated by kernel before commit (CommitStale)\n")
+        }
+        if (diagnostics.nonMatchingTargetWrites > 0) {
+            sb
+                .append("Near misses: ")
+                .append(diagnostics.nonMatchingTargetWrites)
+                .append(" write(s) hit target port/filter without matching\n")
+            diagnostics.lastNearMissPreview?.let { preview ->
+                sb.append("  last preview: ").append(preview).append('\n')
+            }
+            diagnostics.lastNearMissOrigin?.let { origin ->
+                sb.append("  last write origin: ").append(origin).append('\n')
+            }
+        }
+    }
+
+    private fun appendBarrierDiagnosis(
+        sb: StringBuilder,
+        arrived: Int,
+        expected: Int,
+        tlsDetected: Boolean,
+        diagnostics: BarrierTimeoutDiagnostics,
+    ) {
+        when {
+            tlsDetected -> {
+                sb
+                    .append("Diagnosis: TLS application-data ciphertext (0x17 0x03) was observed on matching sockets, ")
+                    .append("preventing plaintext payload matching.\n")
+                sb
+                    .append("Hint: Switch to SyscallMatchers.socketWriteFromStack(port, classNamePrefix, methodName) ")
+                    .append("for protocol-agnostic TLS/binary matching, and verify connection pool capacity >= ")
+                    .append(expected)
+                    .append(".\n")
+            }
+            !diagnostics.timedOut -> {
+                sb
+                    .append("Diagnosis: Scoped block returned normally before all ")
+                    .append(expected)
+                    .append(" parties arrived (")
+                    .append(arrived)
+                    .append('/')
+                    .append(expected)
+                    .append(" committed; possible missed matcher predicate or unawaited async tasks).\n")
+                sb
+                    .append("Hint: Await all worker threads/futures inside withBarrier { ... }, inspect the matcher/near-misses above, ")
+                    .append("and ensure connection pool and carrier pool capacity >= ")
+                    .append(expected)
+                    .append(".\n")
+            }
+            arrived == 0 && diagnostics.nonMatchingTargetWrites > 0 -> {
+                sb
+                    .append("Diagnosis: Observed ")
+                    .append(diagnostics.nonMatchingTargetWrites)
+                    .append(" write(s) on the target socket/filter, but none matched the predicate ")
+                    .append("(possible binary/encoding mismatch or wrong class/method prefix).\n")
+                sb
+                    .append("Hint: Inspect the near-miss preview/origin above, consider SyscallMatchers.socketWriteFromStack(...) ")
+                    .append("for binary or encoded protocols, and verify connection pool capacity >= ")
+                    .append(expected)
+                    .append(".\n")
+            }
+            else -> {
+                sb
+                    .append("Diagnosis: Barrier timed out waiting for ")
+                    .append((expected - arrived).coerceAtLeast(0))
+                    .append(" remaining party/parties; worker threads may be starved waiting on a connection pool or carrier.\n")
+                sb
+                    .append("Hint: Verify that your connection pool (e.g., HikariCP maximumPoolSize) and carrier pool ")
+                    .append("have >= ")
+                    .append(expected)
+                    .append(" capacity so secondary threads are not blocked in user space waiting for a pooled connection.\n")
+            }
+        }
+    }
+
+    private class SanitizedAscii(
+        val text: String,
+        val nonPrintableCount: Int,
+    )
+
+    private fun sanitizeAscii(
+        bytes: ByteArray,
+        length: Int,
+    ): SanitizedAscii {
+        val sb = StringBuilder(length)
+        var nonPrintable = 0
+        for (idx in 0 until length) {
+            val value = bytes[idx].toInt() and BYTE_MASK
+            when (value) {
+                ASCII_CR -> sb.append("\\r")
+                ASCII_LF -> sb.append("\\n")
+                ASCII_TAB -> sb.append("\\t")
+                in PRINTABLE_ASCII_MIN..PRINTABLE_ASCII_MAX -> sb.append(value.toChar())
+                else -> {
+                    nonPrintable++
+                    sb.append('.')
+                }
+            }
+        }
+        return SanitizedAscii(sb.toString(), nonPrintable)
+    }
+}

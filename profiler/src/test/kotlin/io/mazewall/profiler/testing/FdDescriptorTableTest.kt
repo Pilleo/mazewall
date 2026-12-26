@@ -184,6 +184,15 @@ class FdDescriptorTableTest {
         assertEquals(FdKind.DNS_SOCKET, udpRecv!!.kind)
     }
 
+    @Test
+    fun `classifies dev char devices as OTHER while keeping proc self fd as REGULAR_FILE_APP`() {
+        assertEquals(FdKind.OTHER, FdDescriptorTable.classifyFilePath("/dev/null"))
+        assertEquals(FdKind.OTHER, FdDescriptorTable.classifyFilePath("/dev/urandom"))
+        assertEquals(FdKind.OTHER, FdDescriptorTable.classifyFilePath("/dev/random"))
+        assertEquals(FdKind.REGULAR_FILE_APP, FdDescriptorTable.classifyFilePath("/proc/self/fd"))
+        assertEquals(FdKind.REGULAR_FILE_APP, FdDescriptorTable.classifyFilePath("/proc/self/fd/3"))
+    }
+
     private fun writeIpv4Sockaddr(
         addr: ManagedSegment,
         ip: ByteArray,

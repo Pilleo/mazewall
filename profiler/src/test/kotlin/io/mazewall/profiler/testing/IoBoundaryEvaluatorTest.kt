@@ -9,18 +9,24 @@ import io.mazewall.profiler.api.IoUringActivityKind
 import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.api.ObservedFdMetadata
 import io.mazewall.profiler.api.SbobEffect
+import io.mazewall.profiler.api.ScopeHandle
 import io.mazewall.profiler.api.ScopedBillOfBehavior
 import io.mazewall.profiler.api.SocketIdentity
 import io.mazewall.profiler.api.ViolationRule
 import io.mazewall.profiler.internal.testing.DescriptorKey
+import io.mazewall.profiler.internal.testing.InternalSnapshotGuard
 import io.mazewall.profiler.internal.testing.IoBoundaryEvaluator
 import io.mazewall.profiler.internal.testing.IoEventMeta
 import io.mazewall.profiler.internal.testing.IoSyscallObservation
 import io.mazewall.profiler.internal.testing.ObservedTestSyscall
 import io.mazewall.profiler.internal.testing.TaskCorrelation
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class IoBoundaryEvaluatorTest {
     @Test
@@ -327,6 +333,174 @@ class IoBoundaryEvaluatorTest {
         val anyPortAccounting = IoBoundaryEvaluator.accountTcpBill(nonDbVanishedBill, emptySet())
         assertEquals(256L, anyPortAccounting.bytesDelta)
         assertEquals(1, anyPortAccounting.unmeasurableReasons.size)
+    }
+
+    @Test
+    fun `computeOffsetMillis uses closeNanos for true post-close delta and falls back to startNanos when closeNanos is unset`() {
+        val start = AtomicLong(1_000_000_000L)
+        val close = AtomicLong(1_250_000_000L)
+        val inScopeNow = 1_042_500_000L
+        val afterCloseNow = 1_265_000_000L
+
+        assertEquals(42.5, IoBoundaryEvaluator.computeOffsetMillis(start, close, afterClose = false, nowNanos = inScopeNow), 0.001)
+        assertEquals(15.0, IoBoundaryEvaluator.computeOffsetMillis(start, close, afterClose = true, nowNanos = afterCloseNow), 0.001)
+        assertEquals(
+            265.0,
+            IoBoundaryEvaluator.computeOffsetMillis(start, AtomicLong(0L), afterClose = true, nowNanos = afterCloseNow),
+            0.001,
+        )
+        assertEquals(
+            0.0,
+            IoBoundaryEvaluator.computeOffsetMillis(AtomicLong(0L), AtomicLong(0L), afterClose = false, nowNanos = inScopeNow),
+            0.001,
+        )
+    }
+
+    @Test
+    fun `includes thread names in CONCURRENT_FD_SHARING and resolved FD target in ORPHANED_ASYNC_IO details`() {
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("tx-diag")
+                .dbPorts(5432)
+                .forbidConcurrentFdSharing(true)
+                .forbidOrphanedAsyncIo(true)
+                .build()
+        val evaluator = IoBoundaryEvaluator(spec)
+        val dbMeta =
+            ObservedFdMetadata(
+                fd = 31,
+                kind = FdKind.DB_SOCKET,
+                nonBlocking = true,
+                path = null,
+                peer = NetworkEndpoint("127.0.0.1", 5432),
+                soCookie = 0x303L,
+                device = 1L,
+                inode = 31L,
+            )
+        val fileMeta =
+            ObservedFdMetadata(
+                fd = 32,
+                kind = FdKind.REGULAR_FILE_TEMP,
+                nonBlocking = false,
+                path = "/tmp/orphan-write.log",
+                peer = null,
+                soCookie = 0L,
+                device = 1L,
+                inode = 32L,
+            )
+
+        val owner =
+            TaskCorrelation(
+                scopeId = 1L,
+                logicalThreadId = 201L,
+                threadName = "checkout-vt-1",
+                isVirtual = true,
+                isTaskActive = true,
+                stackTrace = emptyList(),
+                osThreadName = "ForkJoinPool-1-",
+            )
+        val intruder =
+            TaskCorrelation(
+                scopeId = 1L,
+                logicalThreadId = 202L,
+                threadName = "audit-vt-2",
+                isVirtual = true,
+                isTaskActive = true,
+                stackTrace = emptyList(),
+                osThreadName = "ForkJoinPool-2-",
+            )
+
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, owner, notifId = 10L))
+        evaluator.onCommit(10L, valid = true)
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, intruder, notifId = 11L))
+        evaluator.onCommit(11L, valid = true)
+
+        val sharing = evaluator.violations().first { it.rule == ViolationRule.CONCURRENT_FD_SHARING }
+        assertTrue(sharing.detail.contains("'checkout-vt-1' (id=201)"), sharing.detail)
+        assertTrue(sharing.detail.contains("'audit-vt-2' (id=202)"), sharing.detail)
+
+        // Post-close orphan I/O on socket reports peer=... and on file reports path=...
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, owner, afterScopeClose = true, isAffiliated = true))
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, fileMeta, owner, afterScopeClose = true, isAffiliated = true))
+        val orphans = evaluator.violations().filter { it.rule == ViolationRule.ORPHANED_ASYNC_IO }
+        assertEquals(2, orphans.size)
+        assertTrue(orphans[0].detail.contains("peer=127.0.0.1:5432"), orphans[0].detail)
+        assertTrue(orphans[1].detail.contains("path=/tmp/orphan-write.log"), orphans[1].detail)
+    }
+
+    @Test
+    fun `wraps Layer 1 ScopedProfiler begin and end calls inside InternalSnapshotGuard cleanly including nested guard safety`() {
+        val currentThreadId = Thread.currentThread().threadId()
+        assertFalse(InternalSnapshotGuard.isActive(currentThreadId))
+
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("nested-layer1")
+                .dbPorts(5432)
+                .maxDbBytesTransferred(1024L)
+                .build()
+        val guardActiveDuringBegin = AtomicBoolean(false)
+        val guardActiveDuringEnd = AtomicBoolean(false)
+        val fakeHandle =
+            object : ScopeHandle {
+                override fun end(): ScopedBillOfBehavior {
+                    guardActiveDuringEnd.set(InternalSnapshotGuard.isActive(currentThreadId))
+                    return ScopedBillOfBehavior(
+                        scopeName = "nested-layer1",
+                        effects =
+                            listOf(
+                                SbobEffect.TcpTransfer(
+                                    remoteHost = "127.0.0.1",
+                                    remotePort = 5432,
+                                    bytesDelta = 64L,
+                                    socketKey = SocketIdentity(1L, 1L),
+                                    attribution = CallAttribution.NativeOrUnmatched,
+                                ),
+                            ),
+                    )
+                }
+
+                override fun abort() {
+                    // No-op test handle.
+                }
+            }
+
+        val handle =
+            IoBoundaryEvaluator.openLayer1HandleIfNeeded(
+                spec = spec,
+                gate = { true },
+                begin = {
+                    guardActiveDuringBegin.set(InternalSnapshotGuard.isActive(currentThreadId))
+                    fakeHandle
+                },
+            )
+        assertTrue(guardActiveDuringBegin.get(), "Expected InternalSnapshotGuard active during Layer 1 begin()")
+        assertFalse(InternalSnapshotGuard.isActive(currentThreadId), "Guard must clear after begin()")
+
+        val accounting = IoBoundaryEvaluator.finishTcpScope(handle, spec.dbPorts)
+        assertTrue(guardActiveDuringEnd.get(), "Expected InternalSnapshotGuard active during Layer 1 end()")
+        assertEquals(64L, accounting.bytesDelta)
+        assertFalse(InternalSnapshotGuard.isActive(currentThreadId), "Guard must clear after end()")
+
+        // Nested guard stays active for outer guard even if inner end() throws.
+        val throwingHandle =
+            object : ScopeHandle {
+                override fun end(): ScopedBillOfBehavior = throw IllegalStateException("end-boom")
+
+                override fun abort() {
+                    // No-op test handle.
+                }
+            }
+        InternalSnapshotGuard.guarded {
+            assertTrue(InternalSnapshotGuard.isActive(currentThreadId))
+            assertThrows<IllegalStateException> {
+                IoBoundaryEvaluator.finishTcpScope(throwingHandle, spec.dbPorts)
+            }
+            assertTrue(InternalSnapshotGuard.isActive(currentThreadId), "Outer guard must remain active after inner throw")
+        }
+        assertFalse(InternalSnapshotGuard.isActive(currentThreadId), "Guard must clear after outer block exits")
     }
 
     private fun correlation(

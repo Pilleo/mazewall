@@ -139,6 +139,29 @@ internal object LiveStackCorrelator {
         }
     }
 
+    /**
+     * Resolves a unique live platform [Thread] whose name equals [osThreadName] without triggering a
+     * stop-the-world safepoint (`Thread.getAllStackTraces`). Returns `null` if [osThreadName] is blank,
+     * potentially truncated by Linux's 15-char `/proc/self/task/<tid>/comm` limit, or matches != 1 thread.
+     */
+    internal fun findUniqueUnregisteredPlatformThread(osThreadName: String?): Thread? {
+        if (osThreadName.isNullOrBlank() || osThreadName.length >= LINUX_COMM_MAX_LEN) return null
+        val root = rootThreadGroup() ?: return null
+        val threads = snapshotPlatformThreads(root)
+        var matched: Thread? = null
+        var duplicate = false
+        for (candidate in threads) {
+            if (candidate != null && !candidate.isVirtual && candidate.isAlive && candidate.name == osThreadName) {
+                if (matched != null && matched !== candidate) {
+                    duplicate = true
+                    break
+                }
+                matched = candidate
+            }
+        }
+        return if (duplicate) null else matched
+    }
+
     fun stopSamplerForShutdown() {
         val toJoin: Thread?
         synchronized(lifecycleLock) {
@@ -156,6 +179,28 @@ internal object LiveStackCorrelator {
         }
         bypassedHousekeepingTids.clear()
         queue.clear()
+    }
+
+    private fun rootThreadGroup(): ThreadGroup? {
+        var group: ThreadGroup = Thread.currentThread().threadGroup ?: return null
+        while (true) {
+            group = group.parent ?: break
+        }
+        return group
+    }
+
+    private fun snapshotPlatformThreads(root: ThreadGroup): Array<Thread?> {
+        var capacity = (root.activeCount() + THREAD_ENUM_SLACK).coerceAtLeast(MIN_THREAD_ENUM_CAPACITY)
+        var threads = arrayOfNulls<Thread>(capacity)
+        var count = root.enumerate(threads, true)
+        var attempt = 1
+        while (count >= threads.size && attempt < MAX_ENUM_ATTEMPTS) {
+            capacity *= 2
+            threads = arrayOfNulls(capacity)
+            count = root.enumerate(threads, true)
+            attempt++
+        }
+        return if (count < threads.size) threads.copyOf(count) else threads
     }
 
     private fun runSamplerLoop(ready: CompletableFuture<Int>) {
@@ -183,6 +228,10 @@ internal object LiveStackCorrelator {
         val result: CompletableFuture<List<StackTraceElement>>,
     )
 
+    private const val LINUX_COMM_MAX_LEN = 15
+    private const val MIN_THREAD_ENUM_CAPACITY = 32
+    private const val THREAD_ENUM_SLACK = 16
+    private const val MAX_ENUM_ATTEMPTS = 4
     private const val SAMPLER_START_TIMEOUT_SEC = 5L
     private const val SAMPLER_JOIN_TIMEOUT_MS = 1_000L
 }

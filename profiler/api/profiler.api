@@ -1,3 +1,18 @@
+public final class io/mazewall/profiler/api/BarrierArrival {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getElapsedMillis ()J
+	public final fun getMatchedFrame ()Ljava/lang/String;
+	public final fun getPartyIndex ()I
+	public final fun getPayloadSnippet ()Ljava/lang/String;
+	public final fun getSyscallName ()Ljava/lang/String;
+	public final fun getTarget ()Ljava/lang/String;
+	public final fun getThreadName ()Ljava/lang/String;
+	public final fun getTid ()I
+	public fun hashCode ()I
+	public final fun isVirtualThread ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/mazewall/profiler/api/BarrierReleaseOrder : java/lang/Enum {
 	public static final field FIFO_STAGGERED Lio/mazewall/profiler/api/BarrierReleaseOrder;
 	public static final field SIMULTANEOUS Lio/mazewall/profiler/api/BarrierReleaseOrder;
@@ -7,9 +22,12 @@ public final class io/mazewall/profiler/api/BarrierReleaseOrder : java/lang/Enum
 }
 
 public final class io/mazewall/profiler/api/BarrierTimeoutException : java/lang/AssertionError {
+	public final fun getArrivals ()Ljava/util/List;
 	public final fun getArrivedParties ()I
+	public final fun getElapsedMillis ()J
 	public final fun getExpectedParties ()I
 	public final fun getObservedTlsCiphertext ()Z
+	public final fun getTimedOut ()Z
 }
 
 public final class io/mazewall/profiler/api/BaselinePathProfile {
@@ -1093,8 +1111,14 @@ public final class io/mazewall/profiler/api/SyscallMatchers {
 	public static final field INSTANCE Lio/mazewall/profiler/api/SyscallMatchers;
 	public static final fun fileWritePathContaining (Ljava/lang/String;)Lio/mazewall/profiler/api/SyscallMatcher;
 	public static final fun socketWriteContaining (ILjava/lang/String;)Lio/mazewall/profiler/api/SyscallMatcher;
+	public static final fun socketWriteFromStack (ILjava/lang/String;)Lio/mazewall/profiler/api/SyscallMatcher;
+	public static final fun socketWriteFromStack (ILjava/lang/String;Ljava/lang/String;)Lio/mazewall/profiler/api/SyscallMatcher;
+	public static synthetic fun socketWriteFromStack$default (ILjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/profiler/api/SyscallMatcher;
 	public static final fun socketWriteToPort (I)Lio/mazewall/profiler/api/SyscallMatcher;
 	public static final fun stackFrameMatching (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/profiler/api/SyscallMatcher;
+	public static final fun writeFromStack (Ljava/lang/String;)Lio/mazewall/profiler/api/SyscallMatcher;
+	public static final fun writeFromStack (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/profiler/api/SyscallMatcher;
+	public static synthetic fun writeFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/profiler/api/SyscallMatcher;
 }
 
 public final class io/mazewall/profiler/api/TestProfiler {
@@ -1110,17 +1134,33 @@ public final class io/mazewall/profiler/api/TestProfiler {
 	public static final fun assertIoBoundaryValue (Lio/mazewall/profiler/api/IoBoundarySpec;Lio/mazewall/profiler/api/ThrowingCallable;)Ljava/lang/Object;
 	public static final fun assertNonBlockingThreads (Lio/mazewall/profiler/api/NonBlockingSpec;Lio/mazewall/platform/function/ThrowingRunnable;)V
 	public static final fun assertNonBlockingThreadsValue (Lio/mazewall/profiler/api/NonBlockingSpec;Lio/mazewall/profiler/api/ThrowingCallable;)Ljava/lang/Object;
+	public static final fun callInTask (JLio/mazewall/profiler/api/ThrowingCallable;)Ljava/lang/Object;
+	public static final fun callInTask (Lio/mazewall/profiler/api/ThrowingCallable;)Ljava/lang/Object;
 	public static final fun currentScopeId ()J
 	public static final fun enterTask ()Ljava/lang/AutoCloseable;
 	public static final fun enterTask (J)Ljava/lang/AutoCloseable;
 	public static synthetic fun enterTask$default (JILjava/lang/Object;)Ljava/lang/AutoCloseable;
 	public static final fun isUserNotifSupported ()Z
+	public static final fun runInTask (JLio/mazewall/platform/function/ThrowingRunnable;)V
+	public static final fun runInTask (Lio/mazewall/platform/function/ThrowingRunnable;)V
 	public static final fun shutdown ()V
 	public static final fun withBarrier (Lio/mazewall/profiler/api/SyscallBarrier;Lio/mazewall/profiler/api/ThrowingCallable;)Ljava/lang/Object;
 	public static final fun withBarrierVoid (Lio/mazewall/profiler/api/SyscallBarrier;Lio/mazewall/platform/function/ThrowingRunnable;)V
+	public static final fun wrap (Ljava/lang/Runnable;)Ljava/lang/Runnable;
+	public static final fun wrap (Ljava/lang/Runnable;J)Ljava/lang/Runnable;
+	public static final fun wrap (Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Callable;
+	public static final fun wrap (Ljava/util/concurrent/Callable;J)Ljava/util/concurrent/Callable;
 	public static final fun wrap (Ljava/util/concurrent/Executor;)Ljava/util/concurrent/Executor;
 	public static final fun wrap (Ljava/util/concurrent/Executor;J)Ljava/util/concurrent/Executor;
-	public static synthetic fun wrap$default (Ljava/util/concurrent/Executor;JILjava/lang/Object;)Ljava/util/concurrent/Executor;
+	public static final fun wrap (Ljava/util/concurrent/ExecutorService;)Ljava/util/concurrent/ExecutorService;
+	public static final fun wrap (Ljava/util/concurrent/ExecutorService;J)Ljava/util/concurrent/ExecutorService;
+	public static final fun wrap (Ljava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ThreadFactory;
+	public static final fun wrap (Ljava/util/concurrent/ThreadFactory;J)Ljava/util/concurrent/ThreadFactory;
+}
+
+public final class io/mazewall/profiler/api/TestProfilerCoroutinesKt {
+	public static final fun coroutineContext (Lio/mazewall/profiler/api/TestProfiler;J)Lkotlin/coroutines/CoroutineContext$Element;
+	public static synthetic fun coroutineContext$default (Lio/mazewall/profiler/api/TestProfiler;JILjava/lang/Object;)Lkotlin/coroutines/CoroutineContext$Element;
 }
 
 public abstract interface class io/mazewall/profiler/api/ThrowingCallable {

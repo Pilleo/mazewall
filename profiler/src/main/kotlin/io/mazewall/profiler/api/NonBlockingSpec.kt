@@ -37,7 +37,11 @@ public class NonBlockingSpec private constructor(
         private var captureStackTraces: Boolean = true
         private var onUnsupportedPlatform: OnUnsupportedPlatform = OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX
 
-        public fun scopeName(name: String): Builder = apply { this.scopeName = name }
+        public fun scopeName(name: String): Builder =
+            apply {
+                require(name.isNotBlank()) { "scopeName must not be blank" }
+                this.scopeName = name
+            }
 
         public fun threadNameRegex(regex: Regex): Builder = apply { this.threadNameRegex = regex }
 

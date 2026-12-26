@@ -6,6 +6,7 @@ module io.mazewall.profiler {
     requires transitive kotlinx.serialization.core;
     requires transitive kotlinx.serialization.json;
     requires static jdk.jfr;
+    requires static kotlinx.coroutines.core;
     requires static org.jetbrains.annotations;
     requires java.logging;
     requires java.management;

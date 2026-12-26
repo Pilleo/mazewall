@@ -5,21 +5,30 @@ package io.mazewall.profiler.testing
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.enforcer.api.UnsupportedPlatformException
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.profiler.api.IoBoundarySpec
+import io.mazewall.profiler.api.NonBlockingSpec
 import io.mazewall.profiler.api.OnUnsupportedPlatform
+import io.mazewall.profiler.api.TestProfiler
 import io.mazewall.profiler.internal.testing.ActiveTaskRegistry
 import io.mazewall.profiler.internal.testing.LiveStackCorrelator
 import io.mazewall.profiler.internal.testing.TestProfilerRuntime
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.opentest4j.TestAbortedException
+import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 class LiveStackCorrelatorTest {
     @Test
@@ -234,6 +243,375 @@ class LiveStackCorrelatorTest {
         assertEquals(samplerTid, LiveStackCorrelator.ensureSamplerStarted())
         assertTrue(LiveStackCorrelator.captureStackTrace(Thread.currentThread()).isNotEmpty())
         LiveStackCorrelator.stopSamplerForShutdown()
+    }
+
+    @Test
+    fun `ActiveTaskRegistry LIFO activeScopeStack unwinds deterministically in nested and out-of-order closes`() {
+        ActiveTaskRegistry.clearForTest()
+        Executors.newSingleThreadExecutor().use { probe ->
+            try {
+                val readFromOtherThread: () -> Long = {
+                    probe.submit(Callable { ActiveTaskRegistry.currentScopeId() }).get(5L, TimeUnit.SECONDS)
+                }
+                assertEquals(0L, readFromOtherThread())
+
+                val s1 = ActiveTaskRegistry.openScope()
+                val s2 = ActiveTaskRegistry.openScope()
+                val s3 = ActiveTaskRegistry.openScope()
+                assertEquals(s3.scopeId, ActiveTaskRegistry.currentScopeId())
+                assertEquals(s3.scopeId, readFromOtherThread())
+
+                s3.close()
+                assertEquals(s2.scopeId, ActiveTaskRegistry.currentScopeId())
+                assertEquals(s2.scopeId, readFromOtherThread())
+
+                s2.close()
+                assertEquals(s1.scopeId, ActiveTaskRegistry.currentScopeId())
+                assertEquals(s1.scopeId, readFromOtherThread())
+
+                s1.close()
+                assertEquals(0L, ActiveTaskRegistry.currentScopeId())
+                assertEquals(0L, readFromOtherThread())
+
+                // Out-of-order close removes only the closed scope without corrupting stack order.
+                val a = ActiveTaskRegistry.openScope()
+                val b = ActiveTaskRegistry.openScope()
+                val c = ActiveTaskRegistry.openScope()
+                b.close()
+                assertEquals(c.scopeId, readFromOtherThread())
+                c.close()
+                assertEquals(a.scopeId, readFromOtherThread())
+                a.close()
+                assertEquals(0L, readFromOtherThread())
+            } finally {
+                ActiveTaskRegistry.clearForTest()
+            }
+        }
+    }
+
+    @Test
+    fun `ActiveTaskRegistry runInScope and runInTask bind ScopedValue and clean up on return or exception`() {
+        ActiveTaskRegistry.clearForTest()
+        try {
+            var capturedScopeId = 0L
+            val result =
+                ActiveTaskRegistry.runInScope { outerId ->
+                    capturedScopeId = outerId
+                    assertTrue(ActiveTaskRegistry.CURRENT_SCOPE_ID.isBound)
+                    assertEquals(outerId, ActiveTaskRegistry.CURRENT_SCOPE_ID.get())
+                    assertEquals(outerId, ActiveTaskRegistry.currentScopeId())
+                    val nestedVal =
+                        ActiveTaskRegistry.runInTask(outerId + 100L) {
+                            assertEquals(outerId + 100L, ActiveTaskRegistry.CURRENT_SCOPE_ID.get())
+                            assertEquals(outerId + 100L, ActiveTaskRegistry.currentScopeId())
+                            "nested-ok"
+                        }
+                    assertEquals("nested-ok", nestedVal)
+                    assertEquals(outerId, ActiveTaskRegistry.CURRENT_SCOPE_ID.get())
+                    assertEquals(outerId, ActiveTaskRegistry.currentScopeId())
+                    "outer-ok"
+                }
+            assertEquals("outer-ok", result)
+            assertFalse(ActiveTaskRegistry.CURRENT_SCOPE_ID.isBound)
+            assertEquals(0L, ActiveTaskRegistry.currentScopeId())
+            assertFalse(ActiveTaskRegistry.isScopeAffiliated(capturedScopeId, Thread.currentThread().threadId()))
+
+            var failedScopeId = 0L
+            assertThrows(IllegalStateException::class.java) {
+                ActiveTaskRegistry.runInScope { sid ->
+                    failedScopeId = sid
+                    error("boom")
+                }
+            }
+            assertFalse(ActiveTaskRegistry.CURRENT_SCOPE_ID.isBound)
+            assertEquals(0L, ActiveTaskRegistry.currentScopeId())
+            assertFalse(ActiveTaskRegistry.isScopeAffiliated(failedScopeId, Thread.currentThread().threadId()))
+        } finally {
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `enterTask close is idempotent and safe when closed off-thread for platform and virtual threads`() {
+        ActiveTaskRegistry.clearForTest()
+        val scope = ActiveTaskRegistry.openScope()
+        val platformReady = CountDownLatch(1)
+        val platformRelease = CountDownLatch(1)
+        val platformTid = AtomicInteger(-1)
+        val platformHandle = AtomicReference<AutoCloseable?>()
+        val platformScopeAfter = AtomicLong(-1L)
+
+        val platformWorker =
+            Thread.ofPlatform().name("offclose-plat").start {
+                val token = ActiveTaskRegistry.enterTask(scope.scopeId)
+                platformHandle.set(token)
+                platformTid.set(
+                    LinuxNative
+                        .snapshot()
+                        .process
+                        .gettid()
+                        .value,
+                )
+                platformReady.countDown()
+                platformRelease.await(5L, TimeUnit.SECONDS)
+                // After off-thread close, localStack must prune cleanly on-thread without throwing.
+                platformScopeAfter.set(ActiveTaskRegistry.currentScopeId())
+            }
+
+        val vtReady = CountDownLatch(1)
+        val vtStop = AtomicBoolean(false)
+        val vtHandle = AtomicReference<AutoCloseable?>()
+        val vtCarrierTid = AtomicInteger(-1)
+        val vtWorker =
+            Thread.ofVirtual().name("offclose-vt").start {
+                val token = ActiveTaskRegistry.enterTask(scope.scopeId)
+                vtHandle.set(token)
+                vtCarrierTid.set(
+                    LinuxNative
+                        .snapshot()
+                        .process
+                        .gettid()
+                        .value,
+                )
+                vtReady.countDown()
+                while (!vtStop.get()) {
+                    Thread.onSpinWait()
+                }
+            }
+
+        try {
+            assertTrue(platformReady.await(5L, TimeUnit.SECONDS))
+            assertTrue(vtReady.await(5L, TimeUnit.SECONDS))
+            assertTrue(ActiveTaskRegistry.resolveAtFreeze(platformTid.get(), captureStack = false).isTaskActive)
+
+            // Idempotent off-thread close removes bindings immediately without mutating worker's localStack.
+            val platToken = checkNotNull(platformHandle.get())
+            platToken.close()
+            platToken.close()
+            assertFalse(ActiveTaskRegistry.resolveAtFreeze(platformTid.get(), captureStack = false).isTaskActive)
+
+            val vtToken = checkNotNull(vtHandle.get())
+            vtToken.close()
+            vtToken.close()
+            assertFalse(
+                ActiveTaskRegistry
+                    .resolveAtFreeze(vtCarrierTid.get(), osThreadNameOverride = "ForkJoinPool-1-", captureStack = false)
+                    .isTaskActive,
+            )
+
+            platformRelease.countDown()
+            vtStop.set(true)
+            platformWorker.join(5_000L)
+            vtWorker.join(5_000L)
+            assertEquals(scope.scopeId, platformScopeAfter.get())
+        } finally {
+            platformRelease.countDown()
+            vtStop.set(true)
+            platformWorker.join(5_000L)
+            vtWorker.join(5_000L)
+            scope.close()
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `TestProfiler wrap overloads and runInTask or callInTask propagate scope dynamically and honor pinned scope`() {
+        ActiveTaskRegistry.clearForTest()
+        val rawPool = Executors.newFixedThreadPool(2)
+        val dynamicExec: Executor = TestProfiler.wrap(rawPool as Executor)
+        val dynamicSvc = TestProfiler.wrap(rawPool)
+        val dynamicTf = TestProfiler.wrap(Thread.ofPlatform().factory())
+        val dynamicVtTf = TestProfiler.wrap(Thread.ofVirtual().factory())
+        try {
+            // Outside any scope, dynamic executor runs without spurious scope binding.
+            val outsideScopeSeen = AtomicLong(-1L)
+            val outsideDone = CountDownLatch(1)
+            dynamicExec.execute {
+                outsideScopeSeen.set(TestProfiler.currentScopeId())
+                outsideDone.countDown()
+            }
+            assertTrue(outsideDone.await(5L, TimeUnit.SECONDS))
+            assertEquals(0L, outsideScopeSeen.get())
+
+            // Inside runInScope, pre-wrapped dynamic Executor, ExecutorService, ThreadFactory, Runnable, Callable all see active scopeId.
+            ActiveTaskRegistry.runInScope { sid ->
+                val execSeen = AtomicLong(-1L)
+                val execDone = CountDownLatch(1)
+                dynamicExec.execute {
+                    execSeen.set(if (ActiveTaskRegistry.CURRENT_SCOPE_ID.isBound) ActiveTaskRegistry.CURRENT_SCOPE_ID.get() else -1L)
+                    execDone.countDown()
+                }
+                assertTrue(execDone.await(5L, TimeUnit.SECONDS))
+                assertEquals(sid, execSeen.get())
+
+                assertEquals(sid, dynamicSvc.submit(Callable { TestProfiler.currentScopeId() }).get(5L, TimeUnit.SECONDS))
+                val runResultSeen = AtomicLong(-1L)
+                val fixedResult =
+                    dynamicSvc
+                        .submit(Runnable { runResultSeen.set(TestProfiler.currentScopeId()) }, "done")
+                        .get(5L, TimeUnit.SECONDS)
+                assertEquals("done", fixedResult)
+                assertEquals(sid, runResultSeen.get())
+
+                val allScopes =
+                    dynamicSvc
+                        .invokeAll(listOf(Callable { TestProfiler.currentScopeId() }, Callable { TestProfiler.currentScopeId() }))
+                        .map { it.get(5L, TimeUnit.SECONDS) }
+                assertEquals(listOf(sid, sid), allScopes)
+                assertEquals(sid, dynamicSvc.invokeAny(listOf(Callable { TestProfiler.currentScopeId() }), 5L, TimeUnit.SECONDS))
+
+                val tfSeen = AtomicLong(-1L)
+                val t1 = dynamicTf.newThread { tfSeen.set(TestProfiler.currentScopeId()) }
+                t1.start()
+                t1.join(5_000L)
+                assertEquals(sid, tfSeen.get())
+
+                val vtSeen = AtomicLong(-1L)
+                val vt = dynamicVtTf.newThread { vtSeen.set(TestProfiler.currentScopeId()) }
+                vt.start()
+                vt.join(5_000L)
+                assertEquals(sid, vtSeen.get())
+
+                val wrappedRunnable = TestProfiler.wrap(Runnable { execSeen.set(TestProfiler.currentScopeId()) })
+                val wrappedCallable = TestProfiler.wrap(Callable { TestProfiler.currentScopeId() })
+                val pinnedSeen = AtomicLong(-1L)
+                TestProfiler.runInTask(sid + 50L) {
+                    pinnedSeen.set(TestProfiler.currentScopeId())
+                }
+                assertEquals(sid + 50L, pinnedSeen.get())
+                assertEquals(sid + 60L, TestProfiler.callInTask(sid + 60L) { TestProfiler.currentScopeId() })
+                assertEquals(sid, TestProfiler.callInTask { TestProfiler.currentScopeId() })
+
+                rawPool.submit(wrappedRunnable).get(5L, TimeUnit.SECONDS)
+                assertEquals(sid, execSeen.get())
+                assertEquals(sid, rawPool.submit(wrappedCallable).get(5L, TimeUnit.SECONDS))
+            }
+
+            // Pinned overloads always bind the explicitly supplied scopeId even outside a scope.
+            val pinnedSvc = TestProfiler.wrap(rawPool, 777L)
+            assertEquals(777L, pinnedSvc.submit(Callable { TestProfiler.currentScopeId() }).get(5L, TimeUnit.SECONDS))
+            val pinnedTfSeen = AtomicLong(-1L)
+            val pinnedTf = TestProfiler.wrap(Thread.ofPlatform().factory(), 888L)
+            val pinnedThread = pinnedTf.newThread { pinnedTfSeen.set(TestProfiler.currentScopeId()) }
+            pinnedThread.start()
+            pinnedThread.join(5_000L)
+            assertEquals(888L, pinnedTfSeen.get())
+            assertEquals(999L, TestProfiler.wrap(Callable { TestProfiler.currentScopeId() }, 999L).call())
+
+            // Blank scopeName validation on IoBoundarySpec and NonBlockingSpec.
+            assertThrows(IllegalArgumentException::class.java) { IoBoundarySpec.builder().scopeName("   ") }
+            assertThrows(IllegalArgumentException::class.java) { NonBlockingSpec.builder().scopeName("") }
+        } finally {
+            dynamicSvc.shutdown()
+            assertTrue(dynamicSvc.awaitTermination(5L, TimeUnit.SECONDS))
+            assertTrue(dynamicSvc.isShutdown)
+            assertTrue(dynamicSvc.isTerminated)
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `findUniqueUnregisteredPlatformThread matches unique short name and rejects truncated, blank, or duplicate names`() {
+        ActiveTaskRegistry.clearForTest()
+        assertNull(LiveStackCorrelator.findUniqueUnregisteredPlatformThread(null))
+        assertNull(LiveStackCorrelator.findUniqueUnregisteredPlatformThread(""))
+        assertNull(LiveStackCorrelator.findUniqueUnregisteredPlatformThread("   "))
+        assertNull(LiveStackCorrelator.findUniqueUnregisteredPlatformThread("mw-long-name-15"))
+
+        val release = CountDownLatch(1)
+        val ready = CountDownLatch(4)
+        val uniqueTid = AtomicInteger(-1)
+        val uniqueThread =
+            Thread.ofPlatform().name("mw-uniq-1").start {
+                uniqueTid.set(
+                    LinuxNative
+                        .snapshot()
+                        .process
+                        .gettid()
+                        .value,
+                )
+                ready.countDown()
+                release.await(5L, TimeUnit.SECONDS)
+            }
+        val longNamedThread =
+            Thread.ofPlatform().name("mw-long-name-15").start {
+                ready.countDown()
+                release.await(5L, TimeUnit.SECONDS)
+            }
+        val dup1 =
+            Thread.ofPlatform().name("mw-dup-1").start {
+                ready.countDown()
+                release.await(5L, TimeUnit.SECONDS)
+            }
+        val dup2 =
+            Thread.ofPlatform().name("mw-dup-1").start {
+                ready.countDown()
+                release.await(5L, TimeUnit.SECONDS)
+            }
+
+        try {
+            assertTrue(ready.await(5L, TimeUnit.SECONDS))
+            assertSame(uniqueThread, LiveStackCorrelator.findUniqueUnregisteredPlatformThread("mw-uniq-1"))
+            assertNull(LiveStackCorrelator.findUniqueUnregisteredPlatformThread("mw-long-name-15"))
+            assertNull(LiveStackCorrelator.findUniqueUnregisteredPlatformThread("mw-dup-1"))
+
+            // Unregistered platform thread resolves with a captured stack trace when its short comm is unique.
+            val corr = ActiveTaskRegistry.resolveAtFreeze(uniqueTid.get(), osThreadNameOverride = "mw-uniq-1", captureStack = true)
+            assertFalse(corr.isTaskActive)
+            assertTrue(corr.stackTrace.isNotEmpty(), "Expected captured stack trace for unique unregistered platform thread")
+        } finally {
+            release.countDown()
+            uniqueThread.join(5_000L)
+            longNamedThread.join(5_000L)
+            dup1.join(5_000L)
+            dup2.join(5_000L)
+            LiveStackCorrelator.stopSamplerForShutdown()
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `nested scopes match ancestor scope via isWithinScope without leaking across siblings`() {
+        ActiveTaskRegistry.clearForTest()
+        val siblingScopeId = AtomicLong(0L)
+        val siblingReady = CountDownLatch(1)
+        val siblingRelease = CountDownLatch(1)
+        val siblingThread =
+            Thread.ofPlatform().name("sibling-scope-worker").start {
+                ActiveTaskRegistry.runInScope { sid ->
+                    siblingScopeId.set(sid)
+                    siblingReady.countDown()
+                    siblingRelease.await(5L, TimeUnit.SECONDS)
+                }
+            }
+        try {
+            assertTrue(siblingReady.await(5L, TimeUnit.SECONDS))
+            val childWorkerLogicalId = AtomicLong(-1L)
+            ActiveTaskRegistry.runInScope { outerId ->
+                assertTrue(ActiveTaskRegistry.isWithinScope(outerId, outerId))
+                assertFalse(ActiveTaskRegistry.isWithinScope(siblingScopeId.get(), outerId))
+                assertFalse(ActiveTaskRegistry.isWithinScope(outerId, siblingScopeId.get()))
+                ActiveTaskRegistry.runInScope { innerId ->
+                    assertTrue(ActiveTaskRegistry.isWithinScope(innerId, outerId))
+                    assertFalse(ActiveTaskRegistry.isWithinScope(outerId, innerId))
+                    assertFalse(ActiveTaskRegistry.isWithinScope(innerId, siblingScopeId.get()))
+                    val child =
+                        Thread.ofVirtual().name("nested-child-vt").start {
+                            ActiveTaskRegistry.runInTask(innerId) {
+                                childWorkerLogicalId.set(Thread.currentThread().threadId())
+                            }
+                        }
+                    child.join(5_000L)
+                    assertTrue(ActiveTaskRegistry.isScopeAffiliated(innerId, childWorkerLogicalId.get()))
+                    assertTrue(ActiveTaskRegistry.isScopeAffiliated(outerId, childWorkerLogicalId.get()))
+                }
+                assertTrue(ActiveTaskRegistry.isScopeAffiliated(outerId, childWorkerLogicalId.get()))
+            }
+        } finally {
+            siblingRelease.countDown()
+            siblingThread.join(5_000L)
+            ActiveTaskRegistry.clearForTest()
+        }
     }
 
     private fun awaitParkedState(thread: Thread) {

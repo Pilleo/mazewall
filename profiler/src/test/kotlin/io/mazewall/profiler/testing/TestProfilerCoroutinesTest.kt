@@ -1,0 +1,203 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.profiler.testing
+
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.profiler.api.TestProfiler
+import io.mazewall.profiler.api.coroutineContext
+import io.mazewall.profiler.internal.testing.ActiveTaskRegistry
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.LockSupport
+
+class TestProfilerCoroutinesTest {
+    @Test
+    fun `coroutineContext attaches and restores ActiveTaskRegistry bindings across Default and IO dispatcher hops`() {
+        ActiveTaskRegistry.clearForTest()
+        val observedTids = ConcurrentHashMap.newKeySet<Int>()
+        try {
+            ActiveTaskRegistry.runInScope { scopeId ->
+                runBlocking(TestProfiler.coroutineContext()) {
+                    withContext(Dispatchers.Default) {
+                        val tid1 = currentTid()
+                        observedTids.add(tid1)
+                        val corr1 = ActiveTaskRegistry.resolveAtFreeze(tid1, captureStack = false)
+                        assertTrue(corr1.isTaskActive)
+                        assertEquals(scopeId, corr1.scopeId)
+
+                        delay(15L)
+
+                        val tid2 = currentTid()
+                        observedTids.add(tid2)
+                        val corr2 = ActiveTaskRegistry.resolveAtFreeze(tid2, captureStack = false)
+                        assertTrue(corr2.isTaskActive)
+                        assertEquals(scopeId, corr2.scopeId)
+                    }
+
+                    withContext(Dispatchers.IO) {
+                        val ioTid = currentTid()
+                        observedTids.add(ioTid)
+                        val ioCorr = ActiveTaskRegistry.resolveAtFreeze(ioTid, captureStack = false)
+                        assertTrue(ioCorr.isTaskActive)
+                        assertEquals(scopeId, ioCorr.scopeId)
+                    }
+
+                    val childJob =
+                        launch(Dispatchers.Default) {
+                            val tid = currentTid()
+                            observedTids.add(tid)
+                            assertEquals(scopeId, TestProfiler.currentScopeId())
+                            assertTrue(ActiveTaskRegistry.resolveAtFreeze(tid, captureStack = false).isTaskActive)
+                        }
+                    val childDeferred =
+                        async(Dispatchers.IO) {
+                            val tid = currentTid()
+                            observedTids.add(tid)
+                            val corr = ActiveTaskRegistry.resolveAtFreeze(tid, captureStack = false)
+                            assertTrue(corr.isTaskActive)
+                            corr.scopeId
+                        }
+                    childJob.join()
+                    assertEquals(scopeId, childDeferred.await())
+                }
+            }
+
+            assertTrue(observedTids.isNotEmpty())
+            for (tid in observedTids) {
+                assertFalse(
+                    ActiveTaskRegistry.resolveAtFreeze(tid, captureStack = false).isTaskActive,
+                    "Expected no dangling ActiveTaskRegistry binding on tid=$tid after coroutine completion",
+                )
+            }
+        } finally {
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `coroutineContext clears task binding while suspended and reattaches on resume`() {
+        ActiveTaskRegistry.clearForTest()
+        val singleThreadPool =
+            Executors.newSingleThreadExecutor { runnable ->
+                Thread.ofPlatform().name("coro-suspend-1").unstarted(runnable)
+            }
+        singleThreadPool.asCoroutineDispatcher().use { singleDispatcher ->
+            try {
+                val workerTid = AtomicInteger(-1)
+                runBlocking(singleDispatcher) {
+                    workerTid.set(currentTid())
+                }
+                assertTrue(workerTid.get() > 0)
+
+                val enteredLatch = CountDownLatch(1)
+                val resumeGate = CompletableDeferred<Unit>()
+                val activeBeforeSuspend = AtomicInteger(0)
+                val activeAfterResume = AtomicInteger(0)
+
+                ActiveTaskRegistry.runInScope { scopeId ->
+                    runBlocking {
+                        val job =
+                            launch(singleDispatcher + TestProfiler.coroutineContext()) {
+                                val corrBefore = ActiveTaskRegistry.resolveAtFreeze(workerTid.get(), captureStack = false)
+                                if (corrBefore.isTaskActive && corrBefore.scopeId == scopeId) {
+                                    activeBeforeSuspend.incrementAndGet()
+                                }
+                                enteredLatch.countDown()
+                                resumeGate.await()
+                                val corrAfter = ActiveTaskRegistry.resolveAtFreeze(workerTid.get(), captureStack = false)
+                                if (corrAfter.isTaskActive && corrAfter.scopeId == scopeId) {
+                                    activeAfterResume.incrementAndGet()
+                                }
+                            }
+                        assertTrue(enteredLatch.await(5L, TimeUnit.SECONDS))
+                        awaitInactive(workerTid.get())
+                        assertFalse(
+                            ActiveTaskRegistry.resolveAtFreeze(workerTid.get(), captureStack = false).isTaskActive,
+                            "Expected no active binding while coroutine is suspended",
+                        )
+                        resumeGate.complete(Unit)
+                        job.join()
+                    }
+                }
+
+                assertEquals(1, activeBeforeSuspend.get())
+                assertEquals(1, activeAfterResume.get())
+                assertFalse(ActiveTaskRegistry.resolveAtFreeze(workerTid.get(), captureStack = false).isTaskActive)
+            } finally {
+                singleThreadPool.shutdown()
+                assertTrue(singleThreadPool.awaitTermination(5L, TimeUnit.SECONDS))
+                ActiveTaskRegistry.clearForTest()
+            }
+        }
+    }
+
+    @Test
+    fun `nested coroutine contexts override pinned scope and dynamic element resolves current active scope`() {
+        ActiveTaskRegistry.clearForTest()
+        val dynamicElement = TestProfiler.coroutineContext(0L)
+        try {
+            // Outside any scope, dynamic element attaches nothing.
+            runBlocking(dynamicElement) {
+                withContext(Dispatchers.Default) {
+                    assertFalse(ActiveTaskRegistry.resolveAtFreeze(currentTid(), captureStack = false).isTaskActive)
+                }
+            }
+
+            ActiveTaskRegistry.runInScope { outerId ->
+                runBlocking(dynamicElement) {
+                    withContext(Dispatchers.Default) {
+                        val corr = ActiveTaskRegistry.resolveAtFreeze(currentTid(), captureStack = false)
+                        assertTrue(corr.isTaskActive)
+                        assertEquals(outerId, corr.scopeId)
+                    }
+                }
+
+                ActiveTaskRegistry.runInScope { innerId ->
+                    runBlocking(TestProfiler.coroutineContext(outerId)) {
+                        withContext(Dispatchers.Default) {
+                            assertEquals(outerId, ActiveTaskRegistry.resolveAtFreeze(currentTid(), captureStack = false).scopeId)
+                            withContext(Dispatchers.IO + TestProfiler.coroutineContext(innerId)) {
+                                val nestedCorr = ActiveTaskRegistry.resolveAtFreeze(currentTid(), captureStack = false)
+                                assertTrue(nestedCorr.isTaskActive)
+                                assertEquals(innerId, nestedCorr.scopeId)
+                            }
+                            assertEquals(outerId, ActiveTaskRegistry.resolveAtFreeze(currentTid(), captureStack = false).scopeId)
+                        }
+                    }
+                }
+            }
+        } finally {
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    private fun currentTid(): Int =
+        LinuxNative
+            .snapshot()
+            .process
+            .gettid()
+            .value
+
+    private fun awaitInactive(tid: Int) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L)
+        while (System.nanoTime() < deadline) {
+            if (!ActiveTaskRegistry.resolveAtFreeze(tid, captureStack = false).isTaskActive) return
+            LockSupport.parkNanos(1_000_000L)
+        }
+    }
+}

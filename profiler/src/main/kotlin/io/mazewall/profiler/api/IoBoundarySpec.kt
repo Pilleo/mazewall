@@ -70,7 +70,11 @@ public class IoBoundarySpec private constructor(
         private var maxDbBytesTransferred: Long? = null
         private var captureStackTraces: Boolean = true
 
-        public fun scopeName(name: String): Builder = apply { this.scopeName = name }
+        public fun scopeName(name: String): Builder =
+            apply {
+                require(name.isNotBlank()) { "scopeName must not be blank" }
+                this.scopeName = name
+            }
 
         public fun dbPorts(ports: Collection<Int>): Builder =
             apply {

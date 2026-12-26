@@ -273,7 +273,7 @@ private class JfrBackendImpl : JfrBackend {
     }
 
     private companion object {
-        private const val MAX_FRAMES = 8
+        private const val MAX_FRAMES = 48
         private const val ROTATION_EVENT_THRESHOLD = 8_192
         private const val ROTATION_DUMP_THRESHOLD = 64
     }

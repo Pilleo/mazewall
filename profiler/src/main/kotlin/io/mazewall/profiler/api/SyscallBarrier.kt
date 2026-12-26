@@ -41,15 +41,27 @@ public fun interface SyscallMatcher {
     public fun matches(context: SyscallMatchContext): Boolean
 }
 
+/** Internal marker supplying a human-readable matcher description for [BarrierTimeoutException] diagnostics. */
+@MazewallExperimental
+internal interface DiagnosticSyscallMatcher : SyscallMatcher {
+    fun describeForDiagnostics(): String
+}
+
+/** Internal marker for matchers inspecting live Java stacks, enabling matched-frame and near-miss origin diagnostics. */
+@MazewallExperimental
+internal interface StackAwareSyscallMatcher : DiagnosticSyscallMatcher {
+    fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement?
+}
+
 /** Internal marker allowing [SyscallBarrierCoordinator] to skip forwarding open/path syscalls for write-only matchers. */
 @MazewallExperimental
-internal interface WriteOnlySyscallMatcher : SyscallMatcher {
+internal interface WriteOnlySyscallMatcher : DiagnosticSyscallMatcher {
     val targetPort: Int?
 }
 
 /** Internal marker allowing [SyscallBarrierCoordinator] to forward write and path-open syscalls without forwarding unrelated syscalls. */
 @MazewallExperimental
-internal interface PathOpenSyscallMatcher : SyscallMatcher
+internal interface PathOpenSyscallMatcher : DiagnosticSyscallMatcher
 
 /** Factory helpers for common [SyscallMatcher] predicates. */
 @MazewallExperimental
@@ -70,6 +82,8 @@ public object SyscallMatchers {
                 context.isWriteLike &&
                     context.fdMetadata?.peer?.port == port &&
                     asciiSubstring in context.payloadPreview
+
+            override fun describeForDiagnostics(): String = "socketWriteContaining(port=$port, substring=\"$asciiSubstring\")"
         }
     }
 
@@ -81,6 +95,102 @@ public object SyscallMatchers {
             override val targetPort: Int = port
 
             override fun matches(context: SyscallMatchContext): Boolean = context.isWriteLike && context.fdMetadata?.peer?.port == port
+
+            override fun describeForDiagnostics(): String = "socketWriteToPort(port=$port)"
+        }
+    }
+
+    /**
+     * Protocol-agnostic matcher holding socket write-like syscalls (`write`, `writev`, `sendto`, `sendmsg`,
+     * `pwrite64`, `pwritev`, `pwritev2`) targeting [port] when the thread's live Java stack trace contains a
+     * frame whose class name starts with [classNamePrefix] (and, when [methodName] is non-null, whose method
+     * name equals [methodName]).
+     *
+     * This is the recommended matcher for TLS/HTTPS connections, binary database drivers, gRPC/protobuf,
+     * UTF-16/compressed wire protocols, or any client whose wire bytes cannot be matched as plaintext ASCII:
+     * matching is performed entirely against the kernel socket peer port and frozen Java stack without
+     * parsing any wire protocol.
+     *
+     * Because this matcher is write-only, the barrier runtime intercepts only write-like syscalls (never
+     * reads, `open*`, or `statx`). Ensure your connection pool and virtual-thread carrier pool have capacity
+     * `>= parties` so all participating callers can reach the target socket write simultaneously.
+     */
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    @JvmStatic
+    @JvmOverloads
+    public fun socketWriteFromStack(
+        port: Int,
+        classNamePrefix: String,
+        methodName: String? = null,
+    ): SyscallMatcher {
+        require(port in MIN_PORT..MAX_PORT) { "port out of range: $port" }
+        require(classNamePrefix.isNotEmpty()) { "classNamePrefix must not be empty" }
+        require(methodName == null || methodName.isNotEmpty()) { "methodName must not be empty when provided" }
+        return object : WriteOnlySyscallMatcher, StackAwareSyscallMatcher {
+            override val targetPort: Int = port
+
+            override fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement? = findStackFrame(stack, classNamePrefix, methodName)
+
+            override fun matches(context: SyscallMatchContext): Boolean =
+                context.isWriteLike &&
+                    context.fdMetadata?.peer?.port == port &&
+                    findMatchingFrame(context.stackTrace) != null
+
+            override fun describeForDiagnostics(): String =
+                buildString {
+                    append("socketWriteFromStack(port=")
+                    append(port)
+                    append(", classPrefix=\"")
+                    append(classNamePrefix)
+                    append('"')
+                    if (methodName != null) {
+                        append(", method=\"")
+                        append(methodName)
+                        append('"')
+                    }
+                    append(')')
+                }
+        }
+    }
+
+    /**
+     * Protocol-agnostic write-only matcher holding any socket or file write-like syscall (`write`, `writev`,
+     * `sendto`, `sendmsg`, `pwrite64`, `pwritev`, `pwritev2`) whose live Java stack trace contains a frame
+     * matching [classNamePrefix] (and optionally [methodName]).
+     *
+     * Useful when writes go to a Unix domain socket, dynamic port, pipe, or local file and you want
+     * write-only interception without trapping reads or `open*`/`statx` syscalls.
+     */
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    @JvmStatic
+    @JvmOverloads
+    public fun writeFromStack(
+        classNamePrefix: String,
+        methodName: String? = null,
+    ): SyscallMatcher {
+        require(classNamePrefix.isNotEmpty()) { "classNamePrefix must not be empty" }
+        require(methodName == null || methodName.isNotEmpty()) { "methodName must not be empty when provided" }
+        return object : WriteOnlySyscallMatcher, StackAwareSyscallMatcher {
+            override val targetPort: Int? = null
+
+            override fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement? = findStackFrame(stack, classNamePrefix, methodName)
+
+            override fun matches(context: SyscallMatchContext): Boolean = context.isWriteLike && findMatchingFrame(context.stackTrace) != null
+
+            override fun describeForDiagnostics(): String =
+                buildString {
+                    append("writeFromStack(classPrefix=\"")
+                    append(classNamePrefix)
+                    append('"')
+                    if (methodName != null) {
+                        append(", method=\"")
+                        append(methodName)
+                        append('"')
+                    }
+                    append(')')
+                }
         }
     }
 
@@ -94,6 +204,8 @@ public object SyscallMatchers {
                 val target = context.pathOperand ?: context.fdMetadata?.path
                 return target != null && pathSubstring in target
             }
+
+            override fun describeForDiagnostics(): String = "fileWritePathContaining(\"$pathSubstring\")"
         }
     }
 
@@ -105,10 +217,24 @@ public object SyscallMatchers {
     ): SyscallMatcher {
         require(classNamePrefix.isNotEmpty()) { "classNamePrefix must not be empty" }
         require(methodName.isNotEmpty()) { "methodName must not be empty" }
-        return SyscallMatcher { ctx ->
-            ctx.stackTrace.any { it.className.startsWith(classNamePrefix) && it.methodName == methodName }
+        return object : StackAwareSyscallMatcher {
+            override fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement? = findStackFrame(stack, classNamePrefix, methodName)
+
+            override fun matches(context: SyscallMatchContext): Boolean = findMatchingFrame(context.stackTrace) != null
+
+            override fun describeForDiagnostics(): String = "stackFrameMatching(classPrefix=\"$classNamePrefix\", method=\"$methodName\")"
         }
     }
+
+    private fun findStackFrame(
+        stack: List<StackTraceElement>,
+        classNamePrefix: String,
+        methodName: String?,
+    ): StackTraceElement? =
+        stack.firstOrNull { frame ->
+            frame.className.startsWith(classNamePrefix) &&
+                (methodName == null || frame.methodName == methodName)
+        }
 
     private const val MIN_PORT = 1
     private const val MAX_PORT = 65_535

@@ -415,6 +415,13 @@ internal class FdDescriptorTable(
                 "/etc/nsswitch.conf",
             )
 
+        private val CHAR_DEVICE_PATHS =
+            setOf(
+                "/dev/null",
+                "/dev/urandom",
+                "/dev/random",
+            )
+
         private val SELECTOR_ANON_INODES =
             listOf(
                 "anon_inode:[eventpoll]",
@@ -430,6 +437,7 @@ internal class FdDescriptorTable(
             if (path == null) return FdKind.REGULAR_FILE_APP
             val lower = path.lowercase(Locale.ROOT)
             return when {
+                lower in CHAR_DEVICE_PATHS -> FdKind.OTHER
                 lower in ETC_RESOLVER_PATHS -> FdKind.REGULAR_FILE_ETC_RESOLVER
                 lower.endsWith(".jar") || lower.endsWith(".jmod") || lower.endsWith(".class") || "/lib/modules" in lower ->
                     FdKind.REGULAR_FILE_CLASSPATH

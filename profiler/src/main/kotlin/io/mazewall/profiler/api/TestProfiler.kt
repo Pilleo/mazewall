@@ -11,6 +11,12 @@ import io.mazewall.profiler.internal.testing.NonBlockingPurityEvaluator
 import io.mazewall.profiler.internal.testing.SyscallBarrierCoordinator
 import io.mazewall.profiler.internal.testing.TestProfilerRuntime
 import org.jetbrains.annotations.ApiStatus
+import java.util.concurrent.Callable
+import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Future
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.TimeUnit
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
@@ -44,22 +50,227 @@ public object TestProfiler {
     public fun enterTask(scopeId: Long = ActiveTaskRegistry.currentScopeId()): AutoCloseable = ActiveTaskRegistry.enterTask(scopeId)
 
     /**
-     * Wraps [executor] so submitted tasks execute inside [enterTask] for [scopeId].
-     * Use in test harnesses to propagate transaction/orphan/purity attribution across pools without editing production code.
+     * Wraps [executor] so each submitted task dynamically propagates the caller's active scope
+     * (falling back to the scope active when `wrap` was called). Safe to wrap reusable test pools once
+     * before entering individual assertions.
      */
     @JvmStatic
-    @JvmOverloads
-    public fun wrap(
-        executor: java.util.concurrent.Executor,
-        scopeId: Long = ActiveTaskRegistry.currentScopeId(),
-    ): java.util.concurrent.Executor =
-        java.util.concurrent.Executor { command ->
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    public fun wrap(executor: Executor): Executor {
+        val creationScopeId = currentScopeId()
+        return Executor { command ->
+            val sid = currentScopeId().takeIf { it > 0L } ?: creationScopeId
             executor.execute {
-                enterTask(scopeId).use {
+                if (sid > 0L) {
+                    ActiveTaskRegistry.runInTask(sid) { command.run() }
+                } else {
                     command.run()
                 }
             }
         }
+    }
+
+    /**
+     * Wraps [executor] so every submitted task executes inside [ActiveTaskRegistry] task attribution
+     * pinned to [scopeId].
+     */
+    @JvmStatic
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    public fun wrap(
+        executor: Executor,
+        scopeId: Long,
+    ): Executor =
+        Executor { command ->
+            executor.execute {
+                ActiveTaskRegistry.runInTask(scopeId) { command.run() }
+            }
+        }
+
+    /**
+     * Wraps [executor] so `execute`, `submit`, `invokeAll`, and `invokeAny` dynamically propagate the
+     * caller's active scope (falling back to the scope active when `wrap` was called) while forwarding
+     * all lifecycle methods to [executor].
+     */
+    @JvmStatic
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    public fun wrap(executor: ExecutorService): ExecutorService {
+        val creationScopeId = currentScopeId()
+        return ScopePropagatingExecutorService(
+            delegate = executor,
+            pinnedScopeId = null,
+            creationScopeId = creationScopeId,
+        )
+    }
+
+    /**
+     * Wraps [executor] so every submitted task executes inside task attribution pinned to [scopeId]
+     * while forwarding all lifecycle methods to [executor].
+     */
+    @JvmStatic
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    public fun wrap(
+        executor: ExecutorService,
+        scopeId: Long,
+    ): ExecutorService =
+        ScopePropagatingExecutorService(
+            delegate = executor,
+            pinnedScopeId = scopeId,
+            creationScopeId = scopeId,
+        )
+
+    /**
+     * Wraps [threadFactory] so newly created threads automatically bind into [ActiveTaskRegistry],
+     * preferring any JDK 25 `ScopedValue` inherited by `StructuredTaskScope` child virtual threads
+     * and otherwise falling back to the scope active at `newThread` call time (or `wrap` call time).
+     *
+     * Use for thread-per-task factories such as `Thread.ofVirtual().factory()` or `StructuredTaskScope`;
+     * use `wrap(ExecutorService)` for pooled executors whose threads are reused across tasks.
+     */
+    @JvmStatic
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    public fun wrap(threadFactory: ThreadFactory): ThreadFactory {
+        val creationScopeId = currentScopeId()
+        return ThreadFactory { task ->
+            val submissionScopeId = currentScopeId().takeIf { it > 0L } ?: creationScopeId
+            threadFactory.newThread {
+                val sid =
+                    if (ActiveTaskRegistry.CURRENT_SCOPE_ID.isBound) {
+                        ActiveTaskRegistry.CURRENT_SCOPE_ID.get()
+                    } else {
+                        submissionScopeId
+                    }
+                if (sid > 0L) {
+                    ActiveTaskRegistry.runInTask(sid) { task.run() }
+                } else {
+                    task.run()
+                }
+            }
+        }
+    }
+
+    /**
+     * Wraps [threadFactory] so newly created threads execute inside task attribution pinned to [scopeId].
+     *
+     * Use for thread-per-task factories such as `Thread.ofVirtual().factory()` or `StructuredTaskScope`;
+     * use `wrap(ExecutorService, Long)` for pooled executors whose threads are reused across tasks.
+     */
+    @JvmStatic
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    public fun wrap(
+        threadFactory: ThreadFactory,
+        scopeId: Long,
+    ): ThreadFactory =
+        ThreadFactory { task ->
+            threadFactory.newThread {
+                ActiveTaskRegistry.runInTask(scopeId) { task.run() }
+            }
+        }
+
+    /**
+     * Wraps [task] so it captures the caller's current scope at wrap time (falling back to the scope
+     * active at run time if wrapped outside a scope) and binds it on the executing thread.
+     */
+    @JvmStatic
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    public fun wrap(task: Runnable): Runnable {
+        val capturedScopeId = currentScopeId()
+        return Runnable {
+            val sid = capturedScopeId.takeIf { it > 0L } ?: currentScopeId()
+            if (sid > 0L) {
+                ActiveTaskRegistry.runInTask(sid) { task.run() }
+            } else {
+                task.run()
+            }
+        }
+    }
+
+    /** Wraps [task] so it runs inside task attribution pinned to [scopeId]. */
+    @JvmStatic
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    public fun wrap(
+        task: Runnable,
+        scopeId: Long,
+    ): Runnable =
+        Runnable {
+            ActiveTaskRegistry.runInTask(scopeId) { task.run() }
+        }
+
+    /**
+     * Wraps [task] so it captures the caller's current scope at wrap time (falling back to the scope
+     * active at call time if wrapped outside a scope) and binds it on the executing thread.
+     */
+    @JvmStatic
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    public fun <T> wrap(task: Callable<T>): Callable<T> {
+        val capturedScopeId = currentScopeId()
+        return Callable {
+            val sid = capturedScopeId.takeIf { it > 0L } ?: currentScopeId()
+            if (sid > 0L) {
+                ActiveTaskRegistry.runInTask(sid) { task.call() }
+            } else {
+                task.call()
+            }
+        }
+    }
+
+    /** Wraps [task] so it runs inside task attribution pinned to [scopeId]. */
+    @JvmStatic
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    public fun <T> wrap(
+        task: Callable<T>,
+        scopeId: Long,
+    ): Callable<T> =
+        Callable {
+            ActiveTaskRegistry.runInTask(scopeId) { task.call() }
+        }
+
+    /** Runs [block] inside both `ScopedValue` and [enterTask] attribution for the current scope. */
+    @JvmStatic
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    @Throws(Exception::class)
+    public fun runInTask(block: ThrowingRunnable) {
+        ActiveTaskRegistry.runInTask(currentScopeId()) { block.run() }
+    }
+
+    /** Runs [block] inside both `ScopedValue` and [enterTask] attribution pinned to [scopeId]. */
+    @JvmStatic
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    @Throws(Exception::class)
+    public fun runInTask(
+        scopeId: Long,
+        block: ThrowingRunnable,
+    ) {
+        ActiveTaskRegistry.runInTask(scopeId) { block.run() }
+    }
+
+    /** Calls [block] inside both `ScopedValue` and [enterTask] attribution for the current scope. */
+    @JvmStatic
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    @Throws(Exception::class)
+    public fun <T> callInTask(block: ThrowingCallable<T>): T = ActiveTaskRegistry.runInTask(currentScopeId()) { block.call() }
+
+    /** Calls [block] inside both `ScopedValue` and [enterTask] attribution pinned to [scopeId]. */
+    @JvmStatic
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    @Throws(Exception::class)
+    public fun <T> callInTask(
+        scopeId: Long,
+        block: ThrowingCallable<T>,
+    ): T = ActiveTaskRegistry.runInTask(scopeId) { block.call() }
 
     /**
      * Asserts transaction & I/O boundary invariants (Features 1 & 2) around [block].
@@ -193,5 +404,83 @@ public object TestProfiler {
     @JvmStatic
     public fun shutdown() {
         TestProfilerRuntime.shutdown()
+    }
+}
+
+private class ScopePropagatingExecutorService(
+    private val delegate: ExecutorService,
+    private val pinnedScopeId: Long?,
+    private val creationScopeId: Long,
+) : ExecutorService {
+    private fun resolveScopeId(): Long = pinnedScopeId ?: (ActiveTaskRegistry.currentScopeId().takeIf { it > 0L } ?: creationScopeId)
+
+    private fun wrapRunnable(task: Runnable): Runnable {
+        val sid = resolveScopeId()
+        return Runnable {
+            if (pinnedScopeId != null || sid > 0L) {
+                ActiveTaskRegistry.runInTask(sid) { task.run() }
+            } else {
+                task.run()
+            }
+        }
+    }
+
+    private fun <T> wrapCallable(task: Callable<T>): Callable<T> {
+        val sid = resolveScopeId()
+        return Callable {
+            if (pinnedScopeId != null || sid > 0L) {
+                ActiveTaskRegistry.runInTask(sid) { task.call() }
+            } else {
+                task.call()
+            }
+        }
+    }
+
+    override fun execute(command: Runnable) {
+        delegate.execute(wrapRunnable(command))
+    }
+
+    override fun <T> submit(task: Callable<T>): Future<T> = delegate.submit(wrapCallable(task))
+
+    override fun <T> submit(
+        task: Runnable,
+        result: T,
+    ): Future<T> = delegate.submit(wrapRunnable(task), result)
+
+    override fun submit(task: Runnable): Future<*> = delegate.submit(wrapRunnable(task))
+
+    override fun <T> invokeAll(tasks: Collection<Callable<T>>): List<Future<T>> = delegate.invokeAll(tasks.map { wrapCallable(it) })
+
+    override fun <T> invokeAll(
+        tasks: Collection<Callable<T>>,
+        timeout: Long,
+        unit: TimeUnit,
+    ): List<Future<T>> = delegate.invokeAll(tasks.map { wrapCallable(it) }, timeout, unit)
+
+    override fun <T> invokeAny(tasks: Collection<Callable<T>>): T = delegate.invokeAny(tasks.map { wrapCallable(it) })
+
+    override fun <T> invokeAny(
+        tasks: Collection<Callable<T>>,
+        timeout: Long,
+        unit: TimeUnit,
+    ): T = delegate.invokeAny(tasks.map { wrapCallable(it) }, timeout, unit)
+
+    override fun shutdown() {
+        delegate.shutdown()
+    }
+
+    override fun shutdownNow(): List<Runnable> = delegate.shutdownNow()
+
+    override fun isShutdown(): Boolean = delegate.isShutdown
+
+    override fun isTerminated(): Boolean = delegate.isTerminated
+
+    override fun awaitTermination(
+        timeout: Long,
+        unit: TimeUnit,
+    ): Boolean = delegate.awaitTermination(timeout, unit)
+
+    override fun close() {
+        delegate.close()
     }
 }
