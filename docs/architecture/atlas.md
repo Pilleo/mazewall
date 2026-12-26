@@ -12,24 +12,25 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 
 | Metric | Count | Details |
 |---|---|---|
-| Published modules | 17 | `846` files, `153781` LOC (`src/main`) |
-| Public `.api` surface | 8209 lines | 402 top-level public concepts (no `$` synthetics) |
+| Published modules | 18 | `874` files, `160875` LOC (`src/main`) |
+| Public `.api` surface | 8340 lines | 408 top-level public concepts (no `$` synthetics) |
 | Production `main()` entrypoints | 10 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 6 | `BpfFilter.kt`, `PortalWorkerSeccompComposer.kt`, `SealedSpawnerSeccompComposer.kt`, `SubprocessSeccompComposer.kt`, `UserNotifDaemonSeccompComposer.kt`, `SubprocessUserNotifFilter.kt` |
 | Landlock appliers | 7 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `ProfilerPreparationMain.kt` |
 | `*Machine.kt` state machines | 14 | `ConfinedHelperMachine.kt`, `SupervisorNotificationMachine.kt`, `SupervisorSessionMachine.kt`, `TraceeAuthorityDecisionMachine.kt`, `SeccompConnectionMachine.kt`, `UnixListenDaemonMachine.kt`, `SeccompDaemonMachine.kt`, `PortalBrokerCallMachine.kt`, `PortalIsolatedLauncherSessionMachine.kt`, `PortalReplacementMachine.kt`, `PortalWorkerMachine.kt`, `TraceListenerMachine.kt`, `ProfilerSessionMachine.kt`, `HotSpotSessionMachine.kt` |
-| Top 6 package hotspots | 288 files | `io.mazewall.enforcer.internal.supervisor` (66), `io.mazewall.enforcer.api` (55), `io.mazewall.sbob.core.internal` (52), `io.mazewall.portal.internal` (42), `io.mazewall.profiler.api` (38), `io.mazewall.enforcer.internal.execution` (35) |
+| Top 6 package hotspots | 292 files | `io.mazewall.enforcer.internal.supervisor` (66), `io.mazewall.enforcer.api` (55), `io.mazewall.sbob.core.internal` (52), `io.mazewall.portal.internal` (44), `io.mazewall.profiler.api` (38), `io.mazewall.portal` (37) |
 
 ## Module Mass, JPMS Exports & Dependencies
 
 | Module | Files | LOC | `.api` Lines | Concepts | JPMS Exports | Module Dependencies |
 |---|---:|---:|---:|---:|---|---|
-| `:platform` | 116 | 23428 | 481 | 14 | 5 public, 10 qualified | — |
-| `:enforcer` | 264 | 50201 | 1806 | 95 | 3 public, 7 qualified | `:platform` |
+| `:platform` | 116 | 23576 | 481 | 14 | 5 public, 10 qualified | — |
+| `:enforcer` | 264 | 50251 | 1806 | 95 | 3 public, 7 qualified | `:platform` |
 | `:profiler` | 146 | 22814 | 814 | 47 | 1 public | `:enforcer`, `:platform`, `:sbob:schema` |
-| `:portals:runtime` | 115 | 16461 | 943 | 68 | 2 public, 1 qualified | `:enforcer`, `:platform` |
-| `:portals:codegen` | 16 | 3488 | 94 | 9 | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |
-| `:portals:worker` | 16 | 2237 | 20 | 3 | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
+| `:portals:runtime` | 140 | 22849 | 1074 | 74 | 2 public, 2 qualified | `:enforcer`, `:platform` |
+| `:portals:codegen` | 16 | 3018 | 94 | 9 | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |
+| `:portals:worker` | 17 | 2492 | 20 | 3 | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
+| `:portals:processor` | 2 | 723 | — | — | 1 public | `:portals:runtime` |
 | `:sbob:annotations` | 2 | 60 | — | — | 1 public | — |
 | `:sbob:schema` | 24 | 3083 | 1466 | 24 | 1 public | — |
 | `:sbob:core` | 70 | 19199 | 1369 | 64 | 1 public, 1 qualified | `:sbob:annotations`, `:sbob:schema` |
@@ -52,6 +53,7 @@ flowchart LR
     portals_runtime[":portals:runtime"]
     portals_codegen[":portals:codegen"]
     portals_worker[":portals:worker"]
+    portals_processor[":portals:processor"]
     sbob_annotations[":sbob:annotations"]
     sbob_schema[":sbob:schema"]
     sbob_core[":sbob:core"]
@@ -75,6 +77,7 @@ flowchart LR
     portals_worker --> enforcer
     portals_worker --> platform
     portals_worker --> portals_runtime
+    portals_processor --> portals_runtime
     sbob_core --> sbob_annotations
     sbob_core --> sbob_schema
     sbob_graalvm_feature --> sbob_annotations
