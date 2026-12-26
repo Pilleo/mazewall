@@ -217,6 +217,8 @@ internal data class TierEOptions(
     val allTargetCapture: Boolean = false,
     /** Opt-in extended 352-byte ring record capturing path, open_how, and sockaddr operands in eBPF. */
     val captureOperands: Boolean = false,
+    /** Optional container PID namespace matched via `BPF_FUNC_get_ns_current_pid_tgid` (null preserves initial-ns bytecode). */
+    val pidNamespace: PidNamespaceIdentity? = null,
 ) {
     init {
         require(maxPendingRecords > 0) { "maxPendingRecords must be positive" }

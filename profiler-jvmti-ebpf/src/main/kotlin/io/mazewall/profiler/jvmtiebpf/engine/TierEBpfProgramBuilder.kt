@@ -2,6 +2,7 @@ package io.mazewall.profiler.jvmtiebpf.engine
 
 import io.mazewall.profiler.jvmtiebpf.attribution.CoverageRecoveryMode
 import io.mazewall.profiler.jvmtiebpf.attribution.MarkerVersion
+import io.mazewall.profiler.jvmtiebpf.attribution.PidNamespaceIdentity
 import io.mazewall.profiler.jvmtiebpf.attribution.TierEEmissionMode
 import io.mazewall.profiler.jvmtiebpf.attribution.TierEKernelCoverageMode
 import io.mazewall.profiler.jvmtiebpf.attribution.TierEOptions
@@ -25,10 +26,15 @@ internal object TierEBpfProgramBuilder {
     private const val H_PROBE_READ_USER: Int = 112
     private const val H_PROBE_READ_KERNEL: Int = 113
     private const val H_PROBE_READ_USER_STR: Int = 114
+    private const val H_NS_PID_TGID: Int = 120
     private const val H_RB_RESERVE: Int = 131
     private const val H_RB_SUBMIT: Int = 132
     private const val H_TASK_STORAGE_GET: Int = 156
     private const val H_CURRENT_TASK_BTF: Int = 158
+    private const val LD_IMM64: Int = 0x18
+    private const val BPF_PIDNS_INFO_SIZE: Int = 8
+    private const val NS_PID_INFO_STACK_OFFSET: Int = -344
+    private const val EXEC_NS_PID_INFO_STACK_OFFSET: Int = -16
 
     private const val COUNTER_MAP_INDEX: Int = 2
     private const val MARKER_FAILURE_COUNTER_INDEX: Int = 3
@@ -921,7 +927,7 @@ internal object TierEBpfProgramBuilder {
         }
 
         emit(Insn(MOV_REG, dst = 9, src = 1))
-        emit(Insn(CALL, imm = H_PID_TGID))
+        val notInPidNamespace = emitReadPidTgid(options.pidNamespace, NS_PID_INFO_STACK_OFFSET, ::emit)
         emit(Insn(MOV_REG, dst = 8, src = 0))
         boundary?.entry()
         emit(Insn(MOV_IMM, dst = 5, imm = 0))
@@ -1762,6 +1768,7 @@ internal object TierEBpfProgramBuilder {
         p[missingCompletionCounter] = p[missingCompletionCounter].copy(off = (activeExit - missingCompletionCounter - 1).toShort())
         p[missingLossCounterForInFlightFailure] = p[missingLossCounterForInFlightFailure].copy(off = (inFlightFailureExit - missingLossCounterForInFlightFailure - 1).toShort())
         p[finishInFlightFailure] = p[finishInFlightFailure].copy(off = (inFlightFailureExit - finishInFlightFailure - 1).toShort())
+        notInPidNamespace?.let { index -> p[index] = p[index].copy(off = (activeExit - index - 1).toShort()) }
         exits.forEach { index -> p[index] = p[index].copy(off = (activeExit - index - 1).toShort()) }
 
         return p.toList()
@@ -2081,7 +2088,7 @@ internal object TierEBpfProgramBuilder {
         }
 
         emit(Insn(MOV_REG, dst = 9, src = 1))
-        emit(Insn(CALL, imm = H_PID_TGID))
+        val notInPidNamespace = emitReadPidTgid(options.pidNamespace, NS_PID_INFO_STACK_OFFSET, ::emit)
         emit(Insn(MOV_REG, dst = 6, src = 0))
         boundary?.entry()
         emit(Insn(MOV_IMM, dst = 5, imm = 0))
@@ -2121,7 +2128,7 @@ internal object TierEBpfProgramBuilder {
         emit(Insn(LDX_W, dst = 5, src = FP, off = -32))
         val wrongSession = emit(Insn(JNE_REG, dst = 5, src = 4))
         val acceptedMarker = program.size
-        val (noMarkerCounter, noPidSlot) = MarkerAdmissionCounters.emit(program)
+        val (noMarkerCounter, noPidSlot) = MarkerAdmissionCounters.emit(program, reusePidTgidFromR6 = options.pidNamespace != null)
         emit(Insn(STX_DW, dst = FP, src = 7, off = -24))
         emit(Insn(MOV_IMM, dst = 5, imm = 0))
         emit(Insn(STX_DW, dst = FP, src = 5, off = -16))
@@ -2183,12 +2190,16 @@ internal object TierEBpfProgramBuilder {
         program[noTask] = program[noTask].copy(off = (missingTask - noTask - 1).toShort())
         program[noStorage] = program[noStorage].copy(off = (missingStorage - noStorage - 1).toShort())
         program[markerStored] = program[markerStored].copy(off = (exitIndex - markerStored - 2).toShort())
+        notInPidNamespace?.let { index -> program[index] = program[index].copy(off = (exitIndex - 1 - index - 1).toShort()) }
         program[noFailureCounter] = program[noFailureCounter].copy(off = (exitIndex - noFailureCounter - 1).toShort())
         return program
     }
 
     private object MarkerAdmissionCounters {
-    fun emit(program: MutableList<Insn>): Pair<Int, Int> {
+    fun emit(
+        program: MutableList<Insn>,
+        reusePidTgidFromR6: Boolean = false,
+    ): Pair<Int, Int> {
         program += Insn(MOV_IMM, dst = 5, imm = 1)
         program += Insn(STX_W, dst = FP, src = 5, off = -28)
         emitMarkerMapLoad(program, 1, 1)
@@ -2199,8 +2210,12 @@ internal object TierEBpfProgramBuilder {
         program += Insn(JEQ_IMM, dst = 0)
         program += Insn(MOV_IMM, dst = 5, imm = 1)
         program += Insn(ATOMIC_ADD_DW, dst = 0, src = 5)
-        program += Insn(CALL, imm = H_PID_TGID)
-        program += Insn(STX_DW, dst = FP, src = 0, off = -40)
+        if (reusePidTgidFromR6) {
+            program += Insn(STX_DW, dst = FP, src = 6, off = -40)
+        } else {
+            program += Insn(CALL, imm = H_PID_TGID)
+            program += Insn(STX_DW, dst = FP, src = 0, off = -40)
+        }
         program += Insn(MOV_IMM, dst = 5, imm = 2)
         program += Insn(STX_W, dst = FP, src = 5, off = -28)
         emitMarkerMapLoad(program, 1, 1)
@@ -2239,7 +2254,7 @@ internal object TierEBpfProgramBuilder {
             emit(Insn(code = 0))
         }
 
-        emit(Insn(CALL, imm = H_PID_TGID))
+        val notInPidNamespace = emitReadPidTgid(options.pidNamespace, EXEC_NS_PID_INFO_STACK_OFFSET, ::emit)
         emit(Insn(MOV_REG, dst = 7, src = 0))
         emit(Insn(MOV_IMM, dst = 5, imm = 0))
         emit(Insn(STX_W, dst = FP, src = 5, off = -4))
@@ -2272,9 +2287,41 @@ internal object TierEBpfProgramBuilder {
         emit(Insn(MOV_IMM, dst = 0, imm = 0))
         emit(Insn(EXIT))
         val exit = program.lastIndex
+        notInPidNamespace?.let { index -> program[index] = program[index].copy(off = (exit - 1 - index - 1).toShort()) }
         listOf(missingSession, wrongTarget, missingTask, missingStorage).forEach { branch ->
             program[branch] = program[branch].copy(off = (exit - branch - 1).toShort())
         }
         return program
+    }
+
+    /**
+     * Emits `(tgid << 32) | tid` into `r0`. When [pidNamespace] is null, emits the
+     * single `bpf_get_current_pid_tgid` call to keep initial-namespace bytecode identical.
+     */
+    private fun emitReadPidTgid(
+        pidNamespace: PidNamespaceIdentity?,
+        stackOffset: Int,
+        emit: (Insn) -> Int,
+    ): Int? {
+        if (pidNamespace == null) {
+            emit(Insn(CALL, imm = H_PID_TGID))
+            return null
+        }
+        emit(Insn(MOV_IMM, dst = 0, imm = 0))
+        emit(Insn(STX_DW, dst = FP, src = 0, off = stackOffset.toShort()))
+        emit(Insn(LD_IMM64, dst = 1, src = 0, imm = pidNamespace.dev.toInt()))
+        emit(Insn(code = 0, imm = (pidNamespace.dev ushr PID_TGID_HIGH_HALF_SHIFT).toInt()))
+        emit(Insn(LD_IMM64, dst = 2, src = 0, imm = pidNamespace.ino.toInt()))
+        emit(Insn(code = 0, imm = (pidNamespace.ino ushr PID_TGID_HIGH_HALF_SHIFT).toInt()))
+        emit(Insn(MOV_REG, dst = 3, src = FP))
+        emit(Insn(ADD_IMM, dst = 3, imm = stackOffset))
+        emit(Insn(MOV_IMM, dst = 4, imm = BPF_PIDNS_INFO_SIZE))
+        emit(Insn(CALL, imm = H_NS_PID_TGID))
+        val notInNamespace = emit(Insn(JNE_IMM, dst = 0, imm = 0))
+        emit(Insn(LDX_W, dst = 5, src = FP, off = (stackOffset + Int.SIZE_BYTES).toShort()))
+        emit(Insn(LSH_IMM, dst = 5, imm = PID_TGID_HIGH_HALF_SHIFT))
+        emit(Insn(LDX_W, dst = 0, src = FP, off = stackOffset.toShort()))
+        emit(Insn(OR_REG, dst = 0, src = 5))
+        return notInNamespace
     }
 }
