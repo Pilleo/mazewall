@@ -108,17 +108,32 @@ class DocumentParserDemoTest {
                                     .build(),
                             HttpResponse.BodyHandlers.ofString());
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-            int saturatedStatus = -1;
-            while (System.nanoTime() < deadline && saturatedStatus != 429) {
-                HttpResponse<String> probe = post(client, server, samplePng());
-                saturatedStatus = probe.statusCode();
-                if (saturatedStatus != 429) {
-                    Thread.sleep(20);
-                }
+            while (server.availableConcurrencyPermits() != 0) {
+                assertFalse(hanging.isDone(), () -> describeUnexpectedCompletion(hanging));
+                assertTrue(
+                        System.nanoTime() < deadline,
+                        "timed out waiting for single concurrency slot to be held");
+                Thread.sleep(10);
             }
-            assertEquals(429, saturatedStatus, "expected 429 while single concurrency slot is held");
+            HttpResponse<String> saturated = post(client, server, samplePng());
+            assertEquals(429, saturated.statusCode(), saturated.body());
             assertEquals(504, hanging.get(10, TimeUnit.SECONDS).statusCode());
         }
+    }
+
+    private static String describeUnexpectedCompletion(CompletableFuture<HttpResponse<String>> hanging) {
+        if (hanging.isCompletedExceptionally()) {
+            try {
+                hanging.join();
+            } catch (RuntimeException ex) {
+                return "hanging request failed before concurrency slot was observed held: " + ex;
+            }
+        }
+        HttpResponse<String> response = hanging.join();
+        return "hanging request finished before concurrency slot was observed held: status="
+                + response.statusCode()
+                + " body="
+                + response.body();
     }
 
     private static HttpResponse<String> post(HttpClient client, DocumentParserServer server, byte[] body)

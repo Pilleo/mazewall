@@ -102,6 +102,10 @@ public final class DocumentParserServer implements AutoCloseable {
         return portal.health();
     }
 
+    int availableConcurrencyPermits() {
+        return concurrency.availablePermits();
+    }
+
     private void handleParse(HttpExchange exchange) throws IOException {
         try (exchange) {
             if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
