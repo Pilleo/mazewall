@@ -41,13 +41,27 @@ env -u DOCKER_HOST -u DOCKER_CONTEXT docker --host unix:///var/run/docker.sock r
   mazewall-tier-e-rootful:latest -lc \
   '/opt/jvmti-ebpf/bin/jvmti-ebpf-tools agent-run \
     --agent /agent/libmazewall_jvmti_ebpf_profiler.so \
+    --mode ebpf \
     --capture-profile jdk25-unix-openat0 \
     --classpath /absolute/app.jar \
     --out /tmp/report.json \
     -- java -cp /absolute/app.jar com.example.Main'
 ```
 
-The command must be a JVM invocation. The tool inserts `-agentpath:/absolute/libmazewall_jvmti_ebpf_profiler.so=session=4d5a,session-bound-definitions,definitions=/absolute/definitions.mzse,mode=full-stream,ready-gate=/absolute/ready` as the first JVM argument.
+For unprivileged pure-JVMTI corridor discovery (zero `CAP_BPF`/eBPF, joins `MZOB` + `MZSE` strictly by `invocation_id`, defaults `--capture-profile` to `jdk25-unix-openat0`):
+
+```text
+/opt/jvmti-ebpf/bin/jvmti-ebpf-tools agent-run \
+  --agent /absolute/libmazewall_jvmti_ebpf_profiler.so \
+  --mode jvmti-only \
+  --classpath /absolute/app.jar \
+  --out /tmp/report.json \
+  -- java -cp /absolute/app.jar com.example.Main
+```
+
+`--mode` accepts `ebpf` (default, fails closed without tracing eBPF) or `jvmti-only` (unprivileged, never downgraded silently from `ebpf`). Unknown values exit `2`.
+
+The command must be a JVM invocation. In `--mode ebpf`, the tool inserts `-agentpath:/absolute/libmazewall_jvmti_ebpf_profiler.so=session=4d5a,session-bound-definitions,definitions=/absolute/definitions.mzse,mode=full-stream,ready-gate=/absolute/ready` as the first JVM argument. In `--mode jvmti-only`, it passes `open-boundary=<abs-path>` instead of `ready-gate=`.
 
 A missing agent, refused attach, unmapped agent binary, or target exiting before attach fails the command without leaving a report. The workload is destroyed if still alive after a collection failure. All `live-stack=` options are unconditionally rejected by `libmazewall_jvmti_ebpf_profiler.so`.
 
