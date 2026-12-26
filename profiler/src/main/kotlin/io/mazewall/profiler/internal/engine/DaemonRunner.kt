@@ -1,11 +1,31 @@
 package io.mazewall.profiler.internal.engine
 
+import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.readShort
+import io.mazewall.ffi.memory.writeByte
+import io.mazewall.ffi.memory.writeInt
+import io.mazewall.ffi.memory.writeShort
+import io.mazewall.ffi.networking.SupervisorSocketUtils
 import io.mazewall.ffi.networking.UnixPeerCredentials
+import io.mazewall.ffi.networking.UnixServerSocket
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.getFdOrThrow
+import io.mazewall.platform.fd.FdOwnership
+import io.mazewall.platform.fd.FdState
+import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.close
+import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.seccomp.daemon.DaemonLivenessConfig
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
+import io.mazewall.platform.socket.SocketIo
 import io.mazewall.platform.subprocess.ParentPidfd
+import io.mazewall.profiler.internal.testing.TestSupervisorDaemonMode
+import io.mazewall.profiler.internal.testing.TestSupervisorHello
+import io.mazewall.profiler.internal.testing.TestSupervisorProtocol
 import java.io.IOException
 
 internal interface DaemonRunner {
@@ -27,6 +47,10 @@ internal class RealDaemonRunner(
             exitFn(1)
             return
         }
+        if (args[0] == TEST_SUPERVISOR_FLAG && args.size >= 2) {
+            runTestSupervisor(args[1])
+            return
+        }
         val socketPath = args[0]
         val customFactory = engineFactory
         if (customFactory != null) {
@@ -40,6 +64,145 @@ internal class RealDaemonRunner(
         } finally {
             pinnedParent.close(native)
         }
+    }
+
+    private fun runTestSupervisor(socketPath: String) {
+        val native = LinuxNative.snapshot()
+        val pinnedParent = ParentPidfd.pinCurrentParent(native)
+        try {
+            val serverFd = UnixServerSocket.open(socketPath, native)
+            try {
+                val parentPgid =
+                    native.process
+                        .getpgid(pinnedParent.pid)
+                        .getOrThrow("getpgid(parent=${pinnedParent.pid})")
+                        .toInt()
+                io.mazewall.seccomp.DaemonSecurityAttestation.lockAndInstall(
+                    engine = native,
+                    arch =
+                        io.mazewall.platform.syscall.Arch
+                            .current(),
+                    role = io.mazewall.seccomp.UserNotifDaemonRole.ProfilerDaemon,
+                    hostTargetPid = pinnedParent.pid,
+                    hostTargetPgid = parentPgid,
+                )
+                println(DAEMON_READY_SENTINEL)
+                System.out.flush()
+                acceptAndRunTestSupervisor(native, serverFd, pinnedParent)
+            } finally {
+                if (serverFd.isLiveForIo()) serverFd.close(native.fileSystem)
+            }
+        } finally {
+            pinnedParent.close(native)
+        }
+    }
+
+    private fun acceptAndRunTestSupervisor(
+        native: NativeEngine,
+        serverFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        pinnedParent: ParentPidfd.PinnedParent,
+    ) {
+        if (!awaitServerReadable(native, serverFd, pinnedParent.pidfd)) return
+        val clientFd =
+            native.networking
+                .accept4(serverFd, io.mazewall.ffi.memory.ManagedSegment.NULL, io.mazewall.ffi.memory.ManagedSegment.NULL, NativeConstants.SOCK_CLOEXEC)
+                .getFdOrThrow("accept4(test-supervisor)", FileDescriptorRole.UnixSocket)
+        try {
+            UnixPeerCredentials.verifyPeer(native, clientFd, pinnedParent.pid.toLong())
+            val hello = readTestHello(native, clientFd)
+            val listenerFd =
+                checkNotNull(SupervisorSocketUtils.recvDescriptor(clientFd, FileDescriptorRole.SeccompNotif, native)) {
+                    "Failed to receive seccomp listener FD in --test-supervisor mode"
+                }
+            try {
+                writeReadyAck(native, clientFd)
+                setNonBlocking(native, clientFd)
+                if (serverFd.isLiveForIo()) serverFd.close(native.fileSystem)
+                TestSupervisorDaemonMode(native).runLoop(
+                    socketFd = clientFd,
+                    listenerFd = listenerFd,
+                    parentPidfd = pinnedParent.pidfd.value,
+                    initialBypassTids = setOf(hello.inspectorTid, hello.samplerTid),
+                )
+            } finally {
+                if (listenerFd.isLiveForIo()) listenerFd.close(native.fileSystem)
+            }
+        } finally {
+            if (clientFd.isLiveForIo()) clientFd.close(native.fileSystem)
+        }
+    }
+
+    private fun awaitServerReadable(
+        native: NativeEngine,
+        serverFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        parentPidfd: FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership.Owned>,
+    ): Boolean =
+        NativeArena.ofConfined().use { arena ->
+            val pfds = arena.allocate(Layouts.POLLFD_SIZE * 2L, POLL_ALIGN)
+            pfds.writeInt(Layouts.POLLFD_FD_OFFSET, serverFd.value)
+            pfds.writeShort(Layouts.POLLFD_EVENTS_OFFSET, NativeConstants.POLLIN)
+            pfds.writeInt(Layouts.POLLFD_SIZE + Layouts.POLLFD_FD_OFFSET, parentPidfd.value)
+            pfds.writeShort(Layouts.POLLFD_SIZE + Layouts.POLLFD_EVENTS_OFFSET, NativeConstants.POLLIN)
+            var accepted: Boolean? = null
+            while (accepted == null) {
+                pfds.writeShort(Layouts.POLLFD_REVENTS_OFFSET, 0)
+                pfds.writeShort(Layouts.POLLFD_SIZE + Layouts.POLLFD_REVENTS_OFFSET, 0)
+                val res = native.raw.poll(pfds, 2L, HANDSHAKE_POLL_MS)
+                if (res is LinuxNative.SyscallResult.Error && res.errno == NativeConstants.EINTR) continue
+                if (res is LinuxNative.SyscallResult.Error) res.throwErrno("poll(test-supervisor accept)")
+                if (pfds.readShort(Layouts.POLLFD_SIZE + Layouts.POLLFD_REVENTS_OFFSET).toInt() != 0) {
+                    accepted = false
+                } else if (pfds.readShort(Layouts.POLLFD_REVENTS_OFFSET).toInt() != 0) {
+                    accepted = true
+                }
+            }
+            accepted
+        }
+
+    private fun readTestHello(
+        native: NativeEngine,
+        clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+    ): TestSupervisorHello =
+        NativeArena.ofConfined().use { arena ->
+            val buf = arena.allocate(TestSupervisorProtocol.HELLO_SIZE_BYTES.toLong())
+            val pfd = arena.allocate(Layouts.POLLFD_SIZE, POLL_ALIGN)
+            pfd.writeInt(Layouts.POLLFD_FD_OFFSET, clientFd.value)
+            pfd.writeShort(Layouts.POLLFD_EVENTS_OFFSET, NativeConstants.POLLIN)
+            SocketIo
+                .readFully(native.memory, clientFd, buf, TestSupervisorProtocol.HELLO_SIZE_BYTES.toLong(), Deadline.afterMillis(HANDSHAKE_TIMEOUT_MS)) { timeoutMs ->
+                    pfd.writeShort(Layouts.POLLFD_REVENTS_OFFSET, 0)
+                    native.raw.poll(pfd, 1L, timeoutMs)
+                }.getOrThrow("read test-supervisor HELLO")
+            val bytes = ByteArray(TestSupervisorProtocol.HELLO_SIZE_BYTES)
+            io.mazewall.ffi.memory.ManagedSegment
+                .copy(buf, 0L, bytes, 0, bytes.size)
+            TestSupervisorProtocol.decodeHello(bytes)
+        }
+
+    private fun writeReadyAck(
+        native: NativeEngine,
+        clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+    ) {
+        NativeArena.ofConfined().use { arena ->
+            val ack = arena.allocate(1L)
+            ack.writeByte(0L, TestSupervisorProtocol.READY_ACK_BYTE)
+            SocketIo.writeFully(native.memory, clientFd, ack, 1L).getOrThrow("write test-supervisor READY_ACK")
+        }
+    }
+
+    private fun setNonBlocking(
+        native: NativeEngine,
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+    ) {
+        val flags = native.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(F_GETFL)")
+        native.raw.fcntl(fd, NativeConstants.F_SETFL, flags or NativeConstants.O_NONBLOCK).getOrThrow("fcntl(F_SETFL, O_NONBLOCK)")
+    }
+
+    private companion object {
+        const val TEST_SUPERVISOR_FLAG = "--test-supervisor"
+        const val HANDSHAKE_TIMEOUT_MS = 30_000L
+        const val HANDSHAKE_POLL_MS = 100
+        const val POLL_ALIGN = 8L
     }
 
     private fun createProductionEngine(

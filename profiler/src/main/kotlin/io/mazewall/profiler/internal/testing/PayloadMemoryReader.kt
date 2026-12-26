@@ -6,6 +6,7 @@ import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.NetworkEndpoint
+import io.mazewall.profiler.ffi.ProfilerFfiLayouts
 import io.mazewall.profiler.internal.SockaddrDecoder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -261,7 +262,7 @@ internal class PayloadMemoryReader(
         tid: Tid,
         msghdrPtr: Long,
     ): ByteBuffer? {
-        val size = Layouts.MSGHDR.byteSize().toInt()
+        val size = ProfilerFfiLayouts.MSGHDR_SIZE.toInt()
         val bytes = memoryReader.readBytes(tid, msghdrPtr, size) ?: return null
         if (bytes.size < size) return null
         return ByteBuffer.wrap(bytes).order(ByteOrder.nativeOrder())
@@ -288,7 +289,7 @@ internal class PayloadMemoryReader(
     ): ByteArray? {
         if (iovPtr == 0L || iovCnt <= 0L) return null
         val segments = iovCnt.coerceAtMost(MAX_IOV_SEGMENTS.toLong()).toInt()
-        val stride = Layouts.IOVEC.byteSize().toInt()
+        val stride = ProfilerFfiLayouts.IOVEC_SIZE.toInt()
         val tableBytes = memoryReader.readBytes(tid, iovPtr, segments * stride) ?: return null
         val table = ByteBuffer.wrap(tableBytes).order(ByteOrder.nativeOrder())
         val out = ByteArray(maxBytes)
