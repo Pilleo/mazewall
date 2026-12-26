@@ -45,7 +45,7 @@ Seccomp filters bind permanently to the OS thread (LWP). Installs from virtual t
 - `ContainedExecutors.installInternal` enforces this order: `applyLandlockIfNecessary` then `installSeccompFilter`. Wrapper wrap methods only call `installOnCurrentThread`. **Do not change this sequence.**
 
 ### 4. Fail Closed by Default
-Ensure compliance with the global fallback policies defined in [Root AGENTS.md](../AGENTS.md#2-strict-protection-against-unsafe-fallback--bypass-scenarios).
+Ensure compliance with the global fallback policies defined in [Root AGENTS.md](../AGENTS.md#security-invariants).
 
 ### 5. BPF Compiler & Argument Safety
 - **Multi-Instruction Argument Inspection:** When modifying `BpfFilter.kt`, preserve the multi-instruction argument-inspection sequences for `mmap`/`mprotect`, `clone`, and `prctl`. Do not replace them with simple `BPF_JEQ` checks against the syscall numbers; doing so deletes crucial protection context.
@@ -53,7 +53,7 @@ Ensure compliance with the global fallback policies defined in [Root AGENTS.md](
 - **Mutex Flags:** `SECCOMP_FILTER_FLAG_NEW_LISTENER` (used by profiler) and `SECCOMP_FILTER_FLAG_TSYNC` (used by enforcer) are mutually exclusive. Never combine them.
 
 ### 6. FFM API Patterns & Safety
-- **Minimum JDK:** 22 (FFM API finalization). Target Java 25 idioms where applicable.
+- **Minimum JDK:** 25 (required target baseline). Target Java 25 idioms where applicable.
 - **Off-heap Memory:** Use `Arena.ofConfined()` with `.use { }` for safe, deterministic off-heap allocations (`MemorySegment`).
 - **Always Capture `errno`:** Native bindings must use `Linker.Option.captureCallState("errno")`.
 - **Timing Constraint:** Read `errno` from the captured segment *immediately* after the downcall execution. Any subsequent FFM operation (even an unrelated one) may overwrite the underlying thread-local capture state.
@@ -94,7 +94,7 @@ The violation detector in `ContainedExecutors.isDirectContainmentViolation()` us
 ---
 
 ## 🔄 Verification & Testing
-For test script commands and Podman orchestration parameters, refer to the parent registry in [Root AGENTS.md](../AGENTS.md#5-testing-and-verification-guidelines).
+For test script commands and Podman orchestration parameters, refer to the parent registry in [Root AGENTS.md](../AGENTS.md#verification).
 
 ---
 
