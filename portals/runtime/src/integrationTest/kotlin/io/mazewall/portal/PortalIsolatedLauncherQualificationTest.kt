@@ -149,12 +149,22 @@ class PortalIsolatedLauncherQualificationTest {
             assertEquals(WORKER_GID + (uid - WORKER_UID), gid)
             assertTrue(values(status, "Groups:").isEmpty())
             assertEquals(listOf(1L), values(status, "NoNewPrivs:"))
+            assertEquals(listOf(2L), values(status, "Seccomp:"))
+            assertEquals(0L, hex(status, "CapInh:"))
+            assertEquals(0L, hex(status, "CapPrm:"))
             assertEquals(0L, hex(status, "CapEff:"))
             assertEquals(0L, hex(status, "CapBnd:"))
+            assertEquals(0L, hex(status, "CapAmb:"))
             assertEquals(listOf(workerPid, 1L), values(status, "NSpid:"))
             val workerPidNamespace = sudoOutput("/usr/bin/readlink", "/proc/$workerPid/ns/pid").trim()
             val brokerPidNamespace = Files.readSymbolicLink(Path.of("/proc/self/ns/pid")).toString()
             assertNotEquals(brokerPidNamespace, workerPidNamespace)
+            val workerIpcNamespace = sudoOutput("/usr/bin/readlink", "/proc/$workerPid/ns/ipc").trim()
+            val brokerIpcNamespace = Files.readSymbolicLink(Path.of("/proc/self/ns/ipc")).toString()
+            assertNotEquals(brokerIpcNamespace, workerIpcNamespace)
+            val workerNetNamespace = sudoOutput("/usr/bin/readlink", "/proc/$workerPid/ns/net").trim()
+            val brokerNetNamespace = Files.readSymbolicLink(Path.of("/proc/self/ns/net")).toString()
+            assertNotEquals(brokerNetNamespace, workerNetNamespace)
             val workerMountNamespace = sudoOutput("/usr/bin/readlink", "/proc/$workerPid/ns/mnt").trim()
             val brokerMountNamespace = Files.readSymbolicLink(Path.of("/proc/self/ns/mnt")).toString()
             assertNotEquals(brokerMountNamespace, workerMountNamespace)
@@ -270,7 +280,13 @@ class PortalIsolatedLauncherQualificationTest {
 
         // Any child-start failure needs the captured process output and forced retirement.
         private fun startPersistentBroker(cache: Path): ObservedBroker {
-            Files.createDirectories(cache)
+            Files.createDirectories(
+                cache,
+                java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+                    java.nio.file.attribute.PosixFilePermissions
+                        .fromString("rwx------"),
+                ),
+            )
             val child =
                 ProcessBuilder(
                     Path.of(System.getProperty("java.home"), "bin", "java").toString(),

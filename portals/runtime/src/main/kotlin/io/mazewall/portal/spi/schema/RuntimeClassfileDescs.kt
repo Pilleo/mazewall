@@ -231,13 +231,13 @@ internal object RuntimeClassfileDescs {
             is BoundaryTypes.Kind.Reader.Field -> ReaderMember.FieldMember(owner.getField(reader.name))
             is BoundaryTypes.Kind.Reader.Method -> ReaderMember.MethodMember(owner.getMethod(reader.name))
             is BoundaryTypes.Kind.Reader.KotlinProperty -> {
-                val suffix = BoundaryTypes.capitalizeAscii(reader.name)
+                val expectedName = if (owner.isRecord) reader.name else BoundaryTypes.kotlinGetterName(reader.name)
                 val method =
                     owner.methods.firstOrNull {
                         Modifier.isPublic(it.modifiers) &&
                             !Modifier.isStatic(it.modifiers) &&
                             it.parameterCount == 0 &&
-                            (it.name == "get$suffix" || it.name == reader.name)
+                            it.name == expectedName
                     } ?: error("Missing getter for Kotlin property ${owner.name}.${reader.name}")
                 ReaderMember.MethodMember(method)
             }

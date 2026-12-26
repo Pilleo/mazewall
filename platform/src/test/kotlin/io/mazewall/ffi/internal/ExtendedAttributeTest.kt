@@ -22,11 +22,14 @@ class ExtendedAttributeTest {
     @Test
     fun `engines without extended attribute capability fail explicitly unsupported`() {
         NativeArena.ofConfined().use { arena ->
-            val result = io.mazewall.enforcer.api.MockNativeFileSystem().removeExtendedAttribute(
-                arena.allocateFrom(root.resolve("owned.tmp").toString()),
-                arena.allocateFrom("system.posix_acl_access"),
-            )
+            val path = arena.allocateFrom(root.resolve("owned.tmp").toString())
+            val name = arena.allocateFrom("system.posix_acl_access")
+            val mockFs = io.mazewall.enforcer.api
+                .MockNativeFileSystem()
+            val result = mockFs.removeExtendedAttribute(path, name)
             assertEquals(NativeConstants.ENOSYS, (result as LinuxNative.SyscallResult.Error<*>).errno)
+            val sizeResult = mockFs.getExtendedAttributeSize(path, name)
+            assertEquals(NativeConstants.ENOSYS, (sizeResult as LinuxNative.SyscallResult.Error<*>).errno)
         }
     }
 
@@ -38,13 +41,25 @@ class ExtendedAttributeTest {
         NativeArena.ofConfined().use { arena ->
             val path = arena.allocateFrom(file.toString())
             val name = arena.allocateFrom("user.mazewall-test")
+            assertEquals(
+                1L,
+                RealNativeEngine.fileSystem.getExtendedAttributeSize(path, name).getOrThrow("get xattr size"),
+            )
             assertEquals(0L, RealNativeEngine.fileSystem.removeExtendedAttribute(path, name).getOrThrow("remove xattr"))
             assertFalse(view.list().contains("mazewall-test"))
+            assertEquals(
+                NativeConstants.ENODATA,
+                (RealNativeEngine.fileSystem.getExtendedAttributeSize(path, name) as LinuxNative.SyscallResult.Error<*>).errno,
+            )
             assertEquals(
                 NativeConstants.ENODATA,
                 (RealNativeEngine.fileSystem.removeExtendedAttribute(path, name) as LinuxNative.SyscallResult.Error<*>).errno,
             )
             Files.delete(file)
+            assertEquals(
+                NativeConstants.ENOENT,
+                (RealNativeEngine.fileSystem.getExtendedAttributeSize(path, name) as LinuxNative.SyscallResult.Error<*>).errno,
+            )
             assertEquals(
                 NativeConstants.ENOENT,
                 (RealNativeEngine.fileSystem.removeExtendedAttribute(path, name) as LinuxNative.SyscallResult.Error<*>).errno,

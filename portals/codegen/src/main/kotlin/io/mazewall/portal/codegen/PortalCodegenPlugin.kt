@@ -58,25 +58,117 @@ internal abstract class DefaultPortalCodegenExtension(
     private val namedServices: NamedDomainObjectContainer<PortalServiceSpec> =
         project.objects.domainObjectContainer(PortalServiceSpec::class.java)
 
+    private val wrappedServices: NamedDomainObjectContainer<PortalServiceSpec> =
+        ConventionsSelectingContainer(namedServices, ::selectConventions)
+
     var conventionsSelected: Boolean = false
         private set
 
     final override val services: NamedDomainObjectContainer<PortalServiceSpec>
-        get() {
-            if (!conventionsSelected) {
-                conventionsSelected = true
-                project.pluginManager.withPlugin("java") {
-                    val sourceSets = project.extensions.getByType(JavaPluginExtension::class.java).sourceSets
-                    sourceSets.maybeCreate("portalApi")
-                    sourceSets.maybeCreate("portalWorker")
-                }
-            }
-            return namedServices
-        }
+        get() = wrappedServices
 
     override fun services(action: Action<in NamedDomainObjectContainer<PortalServiceSpec>>) {
-        action.execute(services)
+        selectConventions()
+        action.execute(namedServices)
     }
+
+    private fun selectConventions() {
+        if (conventionsSelected) return
+        conventionsSelected = true
+        project.pluginManager.withPlugin("java") {
+            val sourceSets = project.extensions.getByType(JavaPluginExtension::class.java).sourceSets
+            sourceSets.maybeCreate("portalApi")
+            sourceSets.maybeCreate("portalWorker")
+        }
+    }
+}
+
+private class ConventionsSelectingContainer<T : Any>(
+    private val delegate: NamedDomainObjectContainer<T>,
+    private val onMutate: () -> Unit,
+) : NamedDomainObjectContainer<T> by delegate {
+    override fun register(name: String): org.gradle.api.NamedDomainObjectProvider<T> {
+        onMutate()
+        return delegate.register(name)
+    }
+
+    override fun register(
+        name: String,
+        configurationAction: Action<in T>,
+    ): org.gradle.api.NamedDomainObjectProvider<T> {
+        onMutate()
+        return delegate.register(name, configurationAction)
+    }
+
+    override fun create(name: String): T {
+        onMutate()
+        return delegate.create(name)
+    }
+
+    override fun create(
+        name: String,
+        configureAction: Action<in T>,
+    ): T {
+        onMutate()
+        return delegate.create(name, configureAction)
+    }
+
+    override fun create(
+        name: String,
+        configureClosure: groovy.lang.Closure<*>,
+    ): T {
+        onMutate()
+        return delegate.create(name, configureClosure)
+    }
+
+    override fun maybeCreate(name: String): T {
+        onMutate()
+        return delegate.maybeCreate(name)
+    }
+
+    override fun add(element: T): Boolean {
+        onMutate()
+        return delegate.add(element)
+    }
+
+    override fun addAll(elements: Collection<T>): Boolean {
+        onMutate()
+        return delegate.addAll(elements)
+    }
+
+    override fun addLater(provider: org.gradle.api.provider.Provider<out T>) {
+        onMutate()
+        delegate.addLater(provider)
+    }
+
+    override fun addAllLater(provider: org.gradle.api.provider.Provider<out Iterable<T>>) {
+        onMutate()
+        delegate.addAllLater(provider)
+    }
+
+    override fun disallowChanges() {
+        delegate.disallowChanges()
+    }
+
+    override fun forEach(action: java.util.function.Consumer<in T>) {
+        delegate.forEach(action)
+    }
+
+    override fun getElements(): org.gradle.api.provider.Provider<Set<T>> = delegate.elements.map { it.toSet() }
+
+    @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [java-default-delegation] Forwarding wrapper transfers stream ownership to caller.
+    override fun parallelStream(): java.util.stream.Stream<T> = delegate.parallelStream()
+
+    override fun removeIf(filter: java.util.function.Predicate<in T>): Boolean = delegate.removeIf(filter)
+
+    override fun spliterator(): java.util.Spliterator<T> = delegate.spliterator()
+
+    @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [java-default-delegation] Forwarding wrapper transfers stream ownership to caller.
+    override fun stream(): java.util.stream.Stream<T> = delegate.stream()
+
+    @Suppress("DEPRECATION") // SUPPRESSION-RATIONALE: [java-default-delegation] Required by detekt IgnoredJavaDefaultMethod to delegate NamedDomainObjectContainer.toArray(IntFunction).
+    @Deprecated("Delegates to NamedDomainObjectContainer.toArray default.")
+    override fun <E> toArray(generator: java.util.function.IntFunction<Array<E>>): Array<E> = super.toArray(generator)
 }
 
 @CacheableTask

@@ -18,6 +18,7 @@ import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.openPath
 import io.mazewall.ffi.memory.readInt
+import io.mazewall.ffi.memory.readLong
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
@@ -491,6 +492,12 @@ internal object Landlock {
         }
     }
 
+    internal data class OpenedPathStat(
+        val isDirectory: Boolean,
+        val device: Long?,
+        val inode: Long?,
+    )
+
     /**
      * Classifies an already-opened `O_PATH | O_NOFOLLOW` descriptor via `fstat(2)` so symlink
      * swaps between path resolution and open cannot spoof directory vs regular-file access masks.
@@ -499,22 +506,50 @@ internal object Landlock {
         pathFd: FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned>,
         pathLabel: String,
         native: NativeEngine,
-    ): Boolean =
-        when (fstatFileType(pathFd, native)) {
-            NativeConstants.S_IFLNK -> throw IllegalArgumentException("Refusing symlink for Landlock rule: $pathLabel")
-            NativeConstants.S_IFDIR -> true
-            null -> {
-                val path =
-                    java.nio.file.Path
-                        .of(pathLabel)
-                require(
-                    !java.nio.file.Files
-                        .isSymbolicLink(path),
-                ) { "Refusing symlink for Landlock rule: $pathLabel" }
-                java.nio.file.Files
-                    .isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+    ): Boolean = statOpenedPathOrThrow(pathFd, pathLabel, native).isDirectory
+
+    internal fun statOpenedPathOrThrow(
+        pathFd: FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned>,
+        pathLabel: String,
+        native: NativeEngine,
+    ): OpenedPathStat =
+        NativeArena.ofConfined().use { arena ->
+            val statBuf = arena.allocate(io.mazewall.ffi.Layouts.STAT_SIZE, Long.SIZE_BYTES.toLong())
+            when (val res = native.fileSystem.fstat(pathFd, statBuf)) {
+                is LinuxNative.SyscallResult.Success -> {
+                    val mode = statBuf.readInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET)
+                    val fileType = mode and NativeConstants.S_IFMT
+                    require(fileType != NativeConstants.S_IFLNK) {
+                        "Refusing symlink for Landlock rule: $pathLabel"
+                    }
+                    val device = statBuf.readLong(io.mazewall.ffi.Layouts.STAT_DEV_OFFSET)
+                    val inode = statBuf.readLong(io.mazewall.ffi.Layouts.STAT_INO_OFFSET)
+                    OpenedPathStat(
+                        isDirectory = fileType == NativeConstants.S_IFDIR,
+                        device = device,
+                        inode = inode,
+                    )
+                }
+                is LinuxNative.SyscallResult.Error ->
+                    if (res.errno == NativeConstants.ENOSYS) {
+                        val path = java.nio.file.Path
+                            .of(pathLabel)
+                        require(
+                            !java.nio.file.Files
+                            .isSymbolicLink(path),
+                        ) {
+                            "Refusing symlink for Landlock rule: $pathLabel"
+                        }
+                        OpenedPathStat(
+                            isDirectory = java.nio.file.Files
+                                .isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS),
+                            device = null,
+                            inode = null,
+                        )
+                    } else {
+                        error("fstat(fd=${pathFd.value}) failed while computing Landlock access mask: errno=${res.errno}")
+                    }
             }
-            else -> false
         }
 
     internal fun fstatFileType(

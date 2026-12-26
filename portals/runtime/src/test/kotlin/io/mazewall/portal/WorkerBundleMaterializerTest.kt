@@ -60,7 +60,14 @@ class WorkerBundleMaterializerTest {
             val first = WorkerBundleMaterializer.materialize(artifact, cache)
             val jar = first.classpath.single()
             when (mutation) {
-                "replace" -> Files.write(jar, byteArrayOf(4, 5, 6))
+                "replace" -> {
+                    Files.setPosixFilePermissions(
+                        jar,
+                        java.nio.file.attribute.PosixFilePermissions
+                        .fromString("rw-------"),
+                    )
+                    Files.write(jar, byteArrayOf(4, 5, 6))
+                }
                 "missing" -> Files.delete(jar)
                 "extra" -> Files.write(jar.parent.resolve("extra.jar"), byteArrayOf(7))
             }
@@ -96,6 +103,21 @@ class WorkerBundleMaterializerTest {
         val jar = materialized.directory.resolve("lib/worker with spaces.jar")
         assertTrue(Files.isRegularFile(jar))
         assertTrue(Files.readAllBytes(jar).contentEquals(byteArrayOf(1, 2, 3)))
+        assertTrue(
+            Files.getPosixFilePermissions(materialized.directory.resolve("lib")) ==
+                java.nio.file.attribute.PosixFilePermissions
+                    .fromString("rwx------"),
+        )
+        assertTrue(
+            Files.getPosixFilePermissions(jar) ==
+                java.nio.file.attribute.PosixFilePermissions
+                    .fromString("r--------"),
+        )
+        assertTrue(
+            Files.getPosixFilePermissions(materialized.directory.resolve(".mazewall-worker-bundle")) ==
+                java.nio.file.attribute.PosixFilePermissions
+                    .fromString("rw-------"),
+        )
         assertTrue(
             materialized.classpath
             .single()

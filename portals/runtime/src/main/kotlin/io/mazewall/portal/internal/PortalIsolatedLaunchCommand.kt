@@ -24,12 +24,14 @@ internal object PortalIsolatedLaunchCommand {
     internal const val NO_PERF_DATA_FLAG: String = "-XX:-UsePerfData"
     internal const val NO_CONTAINER_SUPPORT_FLAG: String = "-XX:-UseContainerSupport"
     internal const val DISABLE_ATTACH_FLAG: String = "-XX:+DisableAttachMechanism"
+    internal const val DISABLE_DYNAMIC_AGENT_LOADING_FLAG: String = "-XX:-EnableDynamicAgentLoading"
     private val DEFAULT_BWRAP_PATH: Path = Path.of("/usr/bin/bwrap")
     internal val HARDENED_JVM_ARGS: List<String> =
         listOf(
             NO_PERF_DATA_FLAG,
             NO_CONTAINER_SUPPORT_FLAG,
             DISABLE_ATTACH_FLAG,
+            DISABLE_DYNAMIC_AGENT_LOADING_FLAG,
         )
 
     internal fun defaultBwrapPath(): Path? = DEFAULT_BWRAP_PATH.takeIf { Files.isExecutable(it) }
@@ -133,7 +135,7 @@ internal object PortalIsolatedLaunchCommand {
             add(setprivPath.toString())
             addAll(listOf("--pdeathsig", "KILL", "--"))
             add(unsharePath.toString())
-            addAll(listOf("--fork", "--pid", "--mount-proc", "--propagation", "private", "--kill-child", "--"))
+            addAll(listOf("--fork", "--pid", "--ipc", "--net", "--mount-proc", "--propagation", "private", "--kill-child", "--"))
             bwrapPath?.let { bwrap ->
                 add(bwrap.toString())
                 addAll(

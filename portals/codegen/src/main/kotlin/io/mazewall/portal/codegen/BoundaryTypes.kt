@@ -40,9 +40,7 @@ internal object KotlinBoundaryNullability : SharedBoundaryTypes.NullableInspecto
         val constructor = owner.constructors.firstOrNull { Modifier.isPublic(it.modifiers) && it.parameterCount > 0 }
         val kParams = constructor?.kotlinFunction?.parameters?.filter { it.kind == KParameter.Kind.VALUE }
         val kParam = kParams?.getOrNull(index)
-        val suffix = name.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-        val candidateNames = listOf(name, "get$suffix", "is$suffix")
-        val getter = owner.methods.firstOrNull { it.name in candidateNames && it.parameterCount == 0 }
+        val getter = findGetter(owner, name)
         return kParam?.type?.isMarkedNullable == true ||
             getter?.kotlinFunction?.returnType?.isMarkedNullable == true ||
             SharedBoundaryTypes.AnnotationNullableInspector.isPojoComponentNullable(owner, index, parameter, name)
@@ -64,10 +62,7 @@ internal object KotlinBoundaryNullability : SharedBoundaryTypes.NullableInspecto
         val kParam = kParams?.getOrNull(index)
         if (kParam?.type?.arguments?.any { it.type?.let(::containsNullableType) == true } == true) return true
         if (parameter != null) {
-            val name = parameter.name
-            val suffix = name.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-            val candidateNames = listOf(name, "get$suffix", "is$suffix")
-            val getter = owner.methods.firstOrNull { it.name in candidateNames && it.parameterCount == 0 }
+            val getter = findGetter(owner, parameter.name)
             if (getter
                     ?.kotlinFunction
                     ?.returnType
@@ -77,7 +72,20 @@ internal object KotlinBoundaryNullability : SharedBoundaryTypes.NullableInspecto
                 return true
             }
         }
-        return false
+        return SharedBoundaryTypes.AnnotationNullableInspector.hasUnsupportedNullableTypeArgument(owner, index, component, parameter)
+    }
+
+    private fun findGetter(
+        owner: Class<*>,
+        name: String,
+    ): java.lang.reflect.Method? {
+        if (owner.getAnnotation(Metadata::class.java) != null) {
+            val expected = SharedBoundaryTypes.kotlinGetterName(name)
+            return owner.methods.firstOrNull { it.name == expected && it.parameterCount == 0 }
+        }
+        val suffix = SharedBoundaryTypes.capitalizeAscii(name)
+        val candidateNames = listOf(name, "get$suffix", "is$suffix")
+        return owner.methods.firstOrNull { it.name in candidateNames && it.parameterCount == 0 }
     }
 
     private fun containsNullableType(type: KType): Boolean = type.isMarkedNullable || type.arguments.any { it.type?.let(::containsNullableType) == true }

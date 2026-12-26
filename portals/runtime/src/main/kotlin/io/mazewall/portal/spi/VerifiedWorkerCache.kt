@@ -65,22 +65,26 @@ internal object VerifiedWorkerCache {
         val hasStickyBit = (mode and PosixPathTrust.STICKY_BIT) != 0
         val writableByGroupOrOthers =
             (permissions and (PosixPathTrust.GROUP_WRITE_BIT or PosixPathTrust.OTHERS_WRITE_BIT)) != 0
-        if (isAncestor && uid == PosixPathTrust.ROOT_UID) {
-            return if (writableByGroupOrOthers && !(isStickyParent && hasStickyBit)) {
-                "worker cache ancestor is writable by group or others without sticky bit: $location"
-            } else {
-                null
-            }
-        }
-        if (uid != currentUid) {
-            return "worker cache path is owned by unexpected uid $uid (expected $currentUid): $location"
-        }
-        return if (writableByGroupOrOthers) {
-            "worker cache path is writable by group or others: $location"
-        } else {
-            null
+        val fullPermissions = mode and PosixPathTrust.FULL_MODE_MASK
+        return when {
+            isAncestor && uid == PosixPathTrust.ROOT_UID ->
+                if (writableByGroupOrOthers && !(isStickyParent && hasStickyBit)) {
+                    "worker cache ancestor is writable by group or others without sticky bit: $location"
+                } else {
+                    null
+                }
+            uid != currentUid ->
+                "worker cache path is owned by unexpected uid $uid (expected $currentUid): $location"
+            writableByGroupOrOthers ->
+                "worker cache path is writable by group or others: $location"
+            !isAncestor && fullPermissions != PosixPathTrust.PRIVATE_DIR_MODE ->
+                "worker cache directory must have exact mode 0700 (got ${fullPermissions.toString(OCTAL_RADIX).padStart(MODE_OCTAL_WIDTH, '0')}): $location"
+            else -> null
         }
     }
+
+    private const val OCTAL_RADIX = 8
+    private const val MODE_OCTAL_WIDTH = 4
 
     private fun validateExistingChain(
         path: Path,

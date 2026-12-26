@@ -1,8 +1,8 @@
 package io.mazewall.portal.worker
 
-import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalInternalMethods
 import io.mazewall.portal.wire.PortalMethod
 import org.junit.jupiter.api.Test
 import java.nio.ByteBuffer
@@ -91,17 +91,25 @@ class PortalNativeWorkerMainTest {
     }
 
     @Test
-    fun `dispatchBuiltin echoes payloads and rejects unknown generated methods`() {
+    fun `dispatchBuiltin echoes payloads and rejects all generated and test probe method IDs`() {
         val payload = "hello-native-wx".toByteArray(Charsets.UTF_8)
         assertContentEquals(payload, PortalNativeWorkerMain.dispatchBuiltin(PortalMethod.Echo, payload, emptyList()))
-        assertFailsWith<UnknownPortalMethod> {
-            PortalNativeWorkerMain.dispatchBuiltin(PortalMethod.Generated(1234), ByteArray(0), emptyList())
+        for (forbidden in listOf(
+            PortalMethod.Generated(1234),
+            PortalMethod.Generated(9_001),
+            PortalMethod.Generated(9_002),
+            PortalMethod.Generated(9_003),
+            PortalInternalMethods.NATIVE_TEST_MMAP_WX_PROBE,
+            PortalInternalMethods.NATIVE_TEST_ISOLATE_STATIC_SENTINEL,
+            PortalInternalMethods.NATIVE_TEST_ISOLATE_EXCEPTION,
+        )) {
+            assertFailsWith<UnknownPortalMethod> {
+                PortalNativeWorkerMain.dispatchBuiltin(forbidden, ByteArray(0), emptyList())
+            }
         }
-        assertEquals(NativeConstants.EPERM, PortalNativeWorkerMain.expectedWxErrno())
-        val wxProbe = PortalNativeWorkerMain.dispatchBuiltin(PortalMethod.Generated(PortalNativeWorkerMain.MMAP_WX_PROBE_METHOD_ID), ByteArray(0), emptyList())
-        assertEquals(Int.SIZE_BYTES, wxProbe.size)
-        val wxErrno = ByteBuffer.wrap(wxProbe).order(ByteOrder.BIG_ENDIAN).int
-        assertTrue(wxErrno >= 0)
+        val extra = PortalNativeWorkerMain.NativeExtraBuiltinDispatch { method, _, _ -> byteArrayOf(method.wire.toByte()) }
+        val customDispatcher = PortalNativeWorkerMain.createDispatcher(PortalFrame.MAX_PAYLOAD, LinuxNative.snapshot(), extraBuiltinDispatch = extra)
+        assertContentEquals(byteArrayOf(7), customDispatcher.dispatch(PortalMethod.Generated(7), ByteArray(0), emptyList()))
     }
 
     @Test
@@ -134,8 +142,6 @@ class PortalNativeWorkerMainTest {
         assertFalse(scratch)
         assertFalse(iso)
         assertNull(canary)
-        val probe = PortalNativeWorkerMain.probeMmapWxErrno(LinuxNative.snapshot())
-        assertEquals(Int.SIZE_BYTES, probe.size)
         val customCanary = Path.of("/tmp/test-canary")
         val full = base.copy(landlockCanary = customCanary, allowScratchWrites = true, isolatePerCall = true)
         assertEquals(customCanary, full.landlockCanary)
@@ -143,86 +149,22 @@ class PortalNativeWorkerMainTest {
         assertTrue(full.isolatePerCall)
         assertTrue(full != base)
 
-        val epermEngine =
-            object : io.mazewall.platform.engine.NativeEngine by LinuxNative.snapshot() {
-                override val fileSystem =
-                    object : io.mazewall.platform.engine.NativeFileSystem by LinuxNative.snapshot().fileSystem {
-                        override fun mmap(
-                            addr: Long,
-                            length: Long,
-                            prot: io.mazewall.platform.lifecycle.MmapProt,
-                            flags: io.mazewall.platform.lifecycle.MmapFlags,
-                            fd: io.mazewall.platform.fd.FileDescriptor<*, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership>,
-                            offset: Long,
-                        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1L)
-                    }
-            }
-        val deniedBytes = PortalNativeWorkerMain.probeMmapWxErrno(epermEngine)
-        assertEquals(NativeConstants.EPERM, ByteBuffer.wrap(deniedBytes).order(ByteOrder.BIG_ENDIAN).int)
-
         val sleepPayload = ByteBuffer
             .allocate(Int.SIZE_BYTES)
             .order(ByteOrder.BIG_ENDIAN)
             .putInt(1)
             .array()
-        val sleepReply = PortalNativeWorkerMain.dispatchBuiltin(PortalMethod.Sleep, sleepPayload, emptyList(), epermEngine)
+        val sleepReply = PortalNativeWorkerMain.dispatchBuiltin(PortalMethod.Sleep, sleepPayload, emptyList(), LinuxNative.snapshot())
         assertEquals(0, sleepReply.size)
-        val dispatcher = PortalNativeWorkerMain.createDispatcher(PortalFrame.MAX_PAYLOAD, epermEngine)
+        val dispatcher = PortalNativeWorkerMain.createDispatcher(PortalFrame.MAX_PAYLOAD, LinuxNative.snapshot())
         val echoed = dispatcher.dispatch(PortalMethod.Echo, byteArrayOf(1, 2, 3), emptyList())
         assertContentEquals(byteArrayOf(1, 2, 3), echoed)
-        val probed = dispatcher.dispatch(PortalMethod.Generated(PortalNativeWorkerMain.MMAP_WX_PROBE_METHOD_ID), ByteArray(0), emptyList())
-        assertEquals(NativeConstants.EPERM, ByteBuffer.wrap(probed).order(ByteOrder.BIG_ENDIAN).int)
-
-        var munmapCalledWith: Pair<Long, Long>? = null
-        val allowEngine =
-            object : io.mazewall.platform.engine.NativeEngine by LinuxNative.snapshot() {
-                override val fileSystem =
-                    object : io.mazewall.platform.engine.NativeFileSystem by LinuxNative.snapshot().fileSystem {
-                        override fun mmap(
-                            addr: Long,
-                            length: Long,
-                            prot: io.mazewall.platform.lifecycle.MmapProt,
-                            flags: io.mazewall.platform.lifecycle.MmapFlags,
-                            fd: io.mazewall.platform.fd.FileDescriptor<*, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership>,
-                            offset: Long,
-                        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(4096L)
-                    }
-                override val raw =
-                    object : io.mazewall.platform.engine.RawSyscallOperations by LinuxNative.snapshot().raw {
-                        override fun syscall(
-                            nr: Long,
-                            a1: io.mazewall.platform.syscall.NativeArg,
-                            a2: io.mazewall.platform.syscall.NativeArg,
-                            a3: io.mazewall.platform.syscall.NativeArg,
-                            a4: io.mazewall.platform.syscall.NativeArg,
-                            a5: io.mazewall.platform.syscall.NativeArg,
-                            a6: io.mazewall.platform.syscall.NativeArg,
-                        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                            val expectedMunmap =
-                                io.mazewall.platform.syscall.Syscall.MUNMAP
-                                    .numberFor(
-                                        io.mazewall.platform.syscall.Arch
-                                        .current(),
-                                    ).toLong()
-                            if (nr == expectedMunmap &&
-                                a1 is io.mazewall.platform.syscall.NativeArg.LongArg &&
-                                a2 is io.mazewall.platform.syscall.NativeArg.LongArg
-                            ) {
-                                munmapCalledWith = a1.value to a2.value
-                            }
-                            return LinuxNative.SyscallResult.Success(0L)
-                        }
-                    }
-            }
-        val allowedBytes = PortalNativeWorkerMain.probeMmapWxErrno(allowEngine)
-        assertEquals(0, ByteBuffer.wrap(allowedBytes).order(ByteOrder.BIG_ENDIAN).int)
-        assertEquals(4096L to 4096L, munmapCalledWith)
         assertFailsWith<IllegalStateException> {
             PortalNativeWorkerMain.validateConfig(base.copy(isolatePerCall = true))
         }
         assertNull(PortalNativeWorkerMain.validateConfig(base.copy(isolatePerCall = false)))
         assertFailsWith<NoSuchElementException> {
-            PortalNativeWorkerMain.dispatchBuiltin(PortalMethod.Checksum, ByteArray(0), emptyList(), allowEngine)
+            PortalNativeWorkerMain.dispatchBuiltin(PortalMethod.Checksum, ByteArray(0), emptyList(), LinuxNative.snapshot())
         }
         val strictPolicy = io.mazewall.enforcer.api.PortalWorkerContainment
             .expectedWorkerPolicy(allowScratchFsWrites = false, allowMmapExec = false)
@@ -266,13 +208,5 @@ class PortalNativeWorkerMainTest {
                 progress = complete,
             )
         }
-    }
-
-    @Test
-    fun `probeMmapWxErrno encodes syscall error or success cleanly`() {
-        val result = PortalNativeWorkerMain.probeMmapWxErrno(LinuxNative.snapshot())
-        assertEquals(Int.SIZE_BYTES, result.size)
-        val errno = ByteBuffer.wrap(result).order(ByteOrder.BIG_ENDIAN).int
-        assertTrue(errno >= 0, "Expected non-negative errno from mmap probe, got $errno")
     }
 }

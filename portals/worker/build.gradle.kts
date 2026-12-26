@@ -84,6 +84,7 @@ tasks.test {
 }
 
 val nativeWorkerBinary: Provider<RegularFile> = layout.buildDirectory.file("native/portal-native-worker")
+val nativeWorkerTestBinary: Provider<RegularFile> = layout.buildDirectory.file("native/portal-native-worker-test")
 
 fun findGraalNativeImageExecutable(): String? {
     val userHome = System.getProperty("user.home")
@@ -122,6 +123,9 @@ val compileNativePthreadEntry =
 val nativeImageJavaSources = fileTree("src/nativeImage/java") { include("**/*.java") }
 val nativeImageClassesDir = layout.buildDirectory.dir("native/classes")
 val nativeImageResourcesDir = layout.projectDirectory.dir("src/nativeImage/resources")
+val nativeImageTestJavaSources = fileTree("src/nativeImageTest/java") { include("**/*.java") }
+val nativeImageTestClassesDir = layout.buildDirectory.dir("native/test-classes")
+val nativeImageTestResourcesDir = layout.projectDirectory.dir("src/nativeImageTest/resources")
 
 val compileNativeImageJava =
     tasks.register<Exec>("compileNativeImageJava") {
@@ -187,6 +191,76 @@ tasks.register<Exec>("nativeWorkerImage") {
     }
 }
 
+val compileNativeImageTestJava =
+    tasks.register<Exec>("compileNativeImageTestJava") {
+        group = "build"
+        description = "Compiles test-only GraalVM Native Image probe sources with GraalVM javac."
+        notCompatibleWithConfigurationCache("Compiles opt-in GraalVM native-image test probe sources with host GraalVM javac.")
+        dependsOn(tasks.named("jar"), compileNativeImageJava)
+        inputs.files(portalWorkerJarFiles, nativeImageClassesDir, nativeImageTestJavaSources)
+        outputs.dir(nativeImageTestClassesDir)
+        doFirst {
+            val nativeImageBin =
+                findGraalNativeImageExecutable()
+                    ?: throw GradleException("GraalVM native-image executable not found in GRAALVM_HOME, JAVA_HOME, SDKMAN, or PATH")
+            val graalJavac = File(nativeImageBin).parentFile.resolve("javac")
+            if (!graalJavac.canExecute()) {
+                throw GradleException("GraalVM javac executable not found next to native-image at ${graalJavac.absolutePath}")
+            }
+            val outDir = nativeImageTestClassesDir.get().asFile
+            outDir.deleteRecursively()
+            outDir.mkdirs()
+            val cp =
+                (portalWorkerJarFiles.files.map { it.absolutePath } + listOf(nativeImageClassesDir.get().asFile.absolutePath))
+                    .joinToString(File.pathSeparator)
+            val sources = nativeImageTestJavaSources.files.map { it.absolutePath }.sorted()
+            commandLine(
+                listOf(graalJavac.absolutePath, "--add-modules", "org.graalvm.nativeimage", "-cp", cp, "-d", outDir.absolutePath) + sources,
+            )
+        }
+    }
+
+tasks.register<Exec>("nativeWorkerTestImage") {
+    group = "build"
+    description = "Builds the test-only GraalVM 25 Native Image portal worker binary with negative probe IDs."
+    notCompatibleWithConfigurationCache("Opt-in GraalVM native-image test build resolves host GraalVM binary dynamically.")
+    dependsOn(tasks.named("jar"), compileNativePthreadEntry, compileNativeImageJava, compileNativeImageTestJava)
+    inputs.files(portalWorkerJarFiles, pthreadEntryObject, nativeImageClassesDir, nativeImageTestClassesDir, fileTree(nativeImageTestResourcesDir))
+    val outputFile = nativeWorkerTestBinary.get().asFile
+    outputs.file(outputFile)
+    doFirst {
+        val nativeImageBin =
+            findGraalNativeImageExecutable()
+                ?: throw GradleException("GraalVM native-image executable not found in GRAALVM_HOME, JAVA_HOME, SDKMAN, or PATH")
+        val objFile = pthreadEntryObject.get().asFile
+        outputFile.parentFile.mkdirs()
+        val cpEntries =
+            portalWorkerJarFiles.files.map { it.absolutePath } +
+                listOf(
+                    nativeImageClassesDir.get().asFile.absolutePath,
+                    nativeImageTestClassesDir.get().asFile.absolutePath,
+                    nativeImageTestResourcesDir.asFile.absolutePath,
+                )
+        val cp = cpEntries.joinToString(File.pathSeparator)
+        commandLine(
+            nativeImageBin,
+            "--enable-native-access=ALL-UNNAMED",
+            "--initialize-at-build-time=io.mazewall.portal.worker.nativeimage.GraalNativeIsolateExecutor,io.mazewall.portal.worker.nativeimage.TestProbeGraalNativeIsolateExecutor",
+            "-H:+UnlockExperimentalVMOptions",
+            "-H:-UseContainerSupport",
+            "-H:NativeLinkerOption=${objFile.absolutePath}",
+            "-H:NativeLinkerOption=-Wl,--wrap=main",
+            "-H:NativeLinkerOption=-Wl,-z,noexecstack",
+            "-H:NativeLinkerOption=-lpthread",
+            "-cp",
+            cp,
+            "-o",
+            outputFile.absolutePath,
+            "io.mazewall.portal.worker.nativeimage.PortalNativeWorkerTestMain",
+        )
+    }
+}
+
 fun Test.configureWorkerIntegrationSuite() {
     group = "verification"
     description = "Runs Linux Landlock and Seccomp worker isolation kernel tests."
@@ -197,6 +271,7 @@ fun Test.configureWorkerIntegrationSuite() {
     maxParallelForks = 1
     jvmArgumentProviders.add(portalWorkerCpArgProvider)
     systemProperty("io.mazewall.portal.native.worker.binary", nativeWorkerBinary.get().asFile.absolutePath)
+    systemProperty("io.mazewall.portal.native.worker.test.binary", nativeWorkerTestBinary.get().asFile.absolutePath)
 }
 
 tasks.register<Test>("integrationTest") {

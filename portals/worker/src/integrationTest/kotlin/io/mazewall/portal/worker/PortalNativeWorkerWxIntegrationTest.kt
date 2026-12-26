@@ -7,6 +7,7 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalInternalMethods
 import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalSeqpacketBridge
 import io.mazewall.portal.wire.PortalMethod
@@ -34,10 +35,10 @@ class PortalNativeWorkerWxIntegrationTest {
         assumeTrue(System.getProperty("os.name").lowercase(Locale.ROOT).contains("linux"))
         val binaryPath =
             System
-                .getProperty("io.mazewall.portal.native.worker.binary")
+                .getProperty("io.mazewall.portal.native.worker.test.binary")
                 ?.let(Path::of)
-                ?: Path.of("build/native/portal-native-worker")
-        assumeTrue(Files.isExecutable(binaryPath), "GraalVM native worker binary not built at $binaryPath")
+                ?: Path.of("build/native/portal-native-worker-test")
+        assumeTrue(Files.isExecutable(binaryPath), "GraalVM native worker test binary not built at $binaryPath")
 
         val engine = LinuxNative.snapshot()
         val sockets = RealSocketManager
@@ -87,7 +88,7 @@ class PortalNativeWorkerWxIntegrationTest {
                 PortalFrame(
                     PortalKind.Request,
                     2,
-                    PortalMethod.Generated(PortalNativeWorkerMain.MMAP_WX_PROBE_METHOD_ID),
+                    PortalInternalMethods.NATIVE_TEST_MMAP_WX_PROBE,
                     ByteArray(0),
                     0,
                 ),
@@ -114,6 +115,71 @@ class PortalNativeWorkerWxIntegrationTest {
                 if (remaining.isNotBlank()) {
                     System.err.println("portal-native-worker output (exit=$exitCode):\n$remaining")
                 }
+            }
+            runCatching { outputReader?.close() }
+            runCatching { process?.outputStream?.close() }
+            runCatching { process?.inputStream?.close() }
+            runCatching { process?.errorStream?.close() }
+        }
+    }
+
+    @Test
+    fun `production native worker rejects all legacy and negative test probe method IDs`(
+        @TempDir tempDir: Path,
+    ) {
+        assumeTrue(System.getProperty("os.name").lowercase(Locale.ROOT).contains("linux"))
+        val binaryPath =
+            System
+                .getProperty("io.mazewall.portal.native.worker.binary")
+                ?.let(Path::of)
+                ?: Path.of("build/native/portal-native-worker")
+        assumeTrue(Files.isExecutable(binaryPath), "GraalVM native worker binary not built at $binaryPath")
+
+        val engine = LinuxNative.snapshot()
+        val sockets = RealSocketManager
+        val pair = PortalSeqpacketBridge.createStreamPair(engine)
+        val channel = PortalChannel(pair.first, sockets, useEpollWait = false)
+        var process: Process? = null
+        var outputReader: BufferedReader? = null
+        try {
+            val launch =
+                PreExecLandlockLauncher.start(
+                    PreExecLandlockLaunchRequest(
+                        command = listOf(binaryPath.toString(), "--inherited-fd", "3"),
+                        workingDir = tempDir,
+                        readOnlyPaths = setOf(binaryPath.toAbsolutePath().normalize()),
+                        environment = emptyMap(),
+                        readWritePaths = emptySet(),
+                        inheritedFd3 = pair.second,
+                        redirectErrorStream = true,
+                    ),
+                )
+            process = launch.process
+            outputReader = BufferedReader(InputStreamReader(process.inputStream, Charsets.UTF_8))
+            assertEquals(PortalNativeWorkerMain.READY, outputReader.readLine())
+
+            var requestId = 1
+            for (forbidden in listOf(
+                PortalMethod.Generated(9_001),
+                PortalMethod.Generated(9_002),
+                PortalMethod.Generated(9_003),
+                PortalInternalMethods.NATIVE_TEST_MMAP_WX_PROBE,
+                PortalInternalMethods.NATIVE_TEST_ISOLATE_STATIC_SENTINEL,
+                PortalInternalMethods.NATIVE_TEST_ISOLATE_EXCEPTION,
+            )) {
+                channel.send(PortalFrame(PortalKind.Request, requestId, forbidden, ByteArray(0), 0))
+                val (reply, fds) = channel.receive(5_000L)
+                assertTrue(fds.isEmpty())
+                assertEquals(PortalKind.Error, reply.kind, "production native worker must reject $forbidden")
+                assertEquals(requestId, reply.requestId)
+                requestId++
+            }
+        } finally {
+            channel.retire()
+            val exitedCleanly = process?.waitFor(5, TimeUnit.SECONDS) == true
+            if (!exitedCleanly) {
+                process?.destroyForcibly()
+                process?.waitFor()
             }
             runCatching { outputReader?.close() }
             runCatching { process?.outputStream?.close() }

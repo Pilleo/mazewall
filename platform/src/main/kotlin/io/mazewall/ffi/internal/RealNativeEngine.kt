@@ -236,6 +236,18 @@ public object RealNativeFileSystem : NativeFileSystem {
             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
             Linker.Option.captureCallState("errno"),
         )
+    private val LGETXATTR: MethodHandle =
+        RealNativeHelper.downcall(
+            "lgetxattr",
+            FunctionDescriptor.of(
+                ValueLayout.JAVA_LONG,
+                ValueLayout.ADDRESS,
+                ValueLayout.ADDRESS,
+                ValueLayout.ADDRESS,
+                ValueLayout.JAVA_LONG,
+            ),
+            Linker.Option.captureCallState("errno"),
+        )
 
     override fun removeExtendedAttribute(
         path: ManagedSegment,
@@ -244,6 +256,15 @@ public object RealNativeFileSystem : NativeFileSystem {
         NativeTransfer.path(path)
         NativeTransfer.path(name)
         return SyscallInvoker.lremovexattr(LREMOVEXATTR, path.native, name.native)
+    }
+
+    override fun getExtendedAttributeSize(
+        path: ManagedSegment,
+        name: ManagedSegment,
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+        NativeTransfer.path(path)
+        NativeTransfer.path(name)
+        return ExtendedAttributeSyscallInvoker.lgetxattrSize(LGETXATTR, path.native, name.native)
     }
 
     private val OPEN: MethodHandle =

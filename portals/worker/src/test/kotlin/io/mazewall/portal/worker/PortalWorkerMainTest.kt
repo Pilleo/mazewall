@@ -8,9 +8,23 @@ import kotlin.test.assertTrue
 
 class PortalWorkerMainTest {
     @Test
-    fun `fixed worker policy denies cross process inspection`() {
+    fun `fixed worker policy uses hardened PortalWorkerSeccompComposer baseline`() {
         val actions = PortalWorkerMain.staticWorkerPolicy().syscallActions
-        listOf(Syscall.PTRACE, Syscall.PROCESS_VM_READV, Syscall.PROCESS_VM_WRITEV, Syscall.PIDFD_GETFD).forEach {
+        listOf(
+            Syscall.PTRACE,
+            Syscall.PROCESS_VM_READV,
+            Syscall.PROCESS_VM_WRITEV,
+            Syscall.PIDFD_GETFD,
+            Syscall.KEYCTL,
+            Syscall.PERF_EVENT_OPEN,
+            Syscall.EXECVE,
+            Syscall.SOCKET,
+            Syscall.SHMGET,
+            Syscall.SHMAT,
+            Syscall.SHMCTL,
+            Syscall.UNSHARE,
+            Syscall.SETNS,
+        ).forEach {
             assertTrue(actions[it] is SeccompAction.ACT_ERRNO, "$it must be denied by the worker policy")
         }
     }

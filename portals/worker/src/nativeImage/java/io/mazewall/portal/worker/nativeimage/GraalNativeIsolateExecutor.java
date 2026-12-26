@@ -1,11 +1,8 @@
 package io.mazewall.portal.worker.nativeimage;
 
 import io.mazewall.ffi.NativeConstants;
-import io.mazewall.platform.engine.LinuxNative;
 import io.mazewall.portal.worker.NativeIsolateExecutor;
 import io.mazewall.portal.worker.NativeIsolateOutcome;
-import io.mazewall.portal.worker.PortalNativeIsolateDispatch;
-import io.mazewall.portal.worker.PortalNativeWorkerMain;
 import io.mazewall.portal.wire.PortalMethod;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -35,12 +32,8 @@ public final class GraalNativeIsolateExecutor implements NativeIsolateExecutor {
     private static final int STATUS_UNKNOWN_METHOD = 3;
     private static final int MAX_ERROR_BYTES = 1024;
     private static final int CHECKSUM_CHUNK_BYTES = 4096;
-    private static final String CLEAN_SENTINEL = "<clean>";
 
-    // Per-isolate static field proving disjoint heap teardown between RPCs on the same worker PID.
-    private static String tenantStaticSentinel = CLEAN_SENTINEL;
-
-    private interface DispatchEntryPoint extends CFunctionPointer {
+    interface DispatchEntryPoint extends CFunctionPointer {
         @InvokeCFunctionPointer
         int invoke(
                 IsolateThread childIsolate,
@@ -90,7 +83,16 @@ public final class GraalNativeIsolateExecutor implements NativeIsolateExecutor {
     @Override
     public NativeIsolateOutcome execute(
             int methodWire, byte[] payload, int[] rawFds, int maxResponseBytes) {
-        if (!isAvailable()) {
+        return executeWithEntryPoint(DISPATCH_ENTRY, methodWire, payload, rawFds, maxResponseBytes);
+    }
+
+    static NativeIsolateOutcome executeWithEntryPoint(
+            CEntryPointLiteral<DispatchEntryPoint> entry,
+            int methodWire,
+            byte[] payload,
+            int[] rawFds,
+            int maxResponseBytes) {
+        if (!ImageInfo.inImageRuntimeCode()) {
             return new NativeIsolateOutcome.Unsupported(
                     "GraalNativeIsolateExecutor requires a GraalVM Native Image runtime");
         }
@@ -138,8 +140,7 @@ public final class GraalNativeIsolateExecutor implements NativeIsolateExecutor {
                 return new NativeIsolateOutcome.GuestFailure("Isolates.createIsolate returned null");
             }
             int status =
-                    DISPATCH_ENTRY
-                            .getFunctionPointer()
+                    entry.getFunctionPointer()
                             .invoke(
                                     child,
                                     methodWire,
@@ -240,27 +241,40 @@ public final class GraalNativeIsolateExecutor implements NativeIsolateExecutor {
             CIntPointer errorLenOut) {
         try {
             byte[] requestBytes = requestLen > 0 ? copyFromNative(requestPtr, requestLen) : new byte[0];
-            byte[] replyBytes = dispatchMethod(methodWire, requestBytes, fdArrayPtr, fdCount);
-            if (replyBytes == null) {
-                return STATUS_UNKNOWN_METHOD;
-            }
-            if (replyBytes.length > maxResponseLen) {
-                return STATUS_RESPONSE_TOO_LARGE;
-            }
-            copyToNative(replyBytes, responsePtr);
-            responseLenOut.write(replyBytes.length);
-            return STATUS_OK;
+            byte[] replyBytes = dispatchProductionMethod(methodWire, requestBytes, fdArrayPtr, fdCount);
+            return finishDispatch(replyBytes, responsePtr, maxResponseLen, responseLenOut);
         } catch (Throwable failure) {
-            try {
-                writeError(failure, errorPtr, maxErrorLen, errorLenOut);
-            } catch (Throwable ignored) {
-                // Leave errorLenOut at 0 so the outer isolate reports a clean GuestFailure instead of aborting.
-            }
-            return STATUS_GUEST_FAILURE;
+            return handleDispatchFailure(failure, errorPtr, maxErrorLen, errorLenOut);
         }
     }
 
-    private static byte[] dispatchMethod(
+    static int finishDispatch(
+            byte[] replyBytes,
+            CCharPointer responsePtr,
+            int maxResponseLen,
+            CIntPointer responseLenOut) {
+        if (replyBytes == null) {
+            return STATUS_UNKNOWN_METHOD;
+        }
+        if (replyBytes.length > maxResponseLen) {
+            return STATUS_RESPONSE_TOO_LARGE;
+        }
+        copyToNative(replyBytes, responsePtr);
+        responseLenOut.write(replyBytes.length);
+        return STATUS_OK;
+    }
+
+    static int handleDispatchFailure(
+            Throwable failure, CCharPointer errorPtr, int maxErrorLen, CIntPointer errorLenOut) {
+        try {
+            writeError(failure, errorPtr, maxErrorLen, errorLenOut);
+        } catch (Throwable ignored) {
+            // Leave errorLenOut at 0 so the outer isolate reports a clean GuestFailure instead of aborting.
+        }
+        return STATUS_GUEST_FAILURE;
+    }
+
+    static byte[] dispatchProductionMethod(
             int methodWire, byte[] requestBytes, CIntPointer fdArrayPtr, int fdCount)
             throws InterruptedException {
         if (methodWire == PortalMethod.Echo.INSTANCE.getWire()) {
@@ -276,20 +290,6 @@ public final class GraalNativeIsolateExecutor implements NativeIsolateExecutor {
             long sleepMs = parseSleepMs(requestBytes);
             Thread.sleep(Math.max(0L, sleepMs));
             return new byte[0];
-        }
-        if (methodWire == PortalNativeWorkerMain.MMAP_WX_PROBE_METHOD_ID) {
-            return PortalNativeWorkerMain.INSTANCE.probeMmapWxErrno(LinuxNative.INSTANCE.snapshot());
-        }
-        if (methodWire == PortalNativeIsolateDispatch.ISOLATE_STATIC_SENTINEL_METHOD_ID) {
-            String previous = tenantStaticSentinel;
-            tenantStaticSentinel = new String(requestBytes, StandardCharsets.UTF_8);
-            long pid = ProcessHandle.current().pid();
-            return ("prev=" + previous + ",pid=" + pid).getBytes(StandardCharsets.UTF_8);
-        }
-        if (methodWire == PortalNativeIsolateDispatch.ISOLATE_EXCEPTION_METHOD_ID) {
-            tenantStaticSentinel = "poisoned-before-throw";
-            String detail = new String(requestBytes, StandardCharsets.UTF_8);
-            throw new IllegalStateException("guest isolate boom: " + detail);
         }
         return null;
     }
@@ -357,7 +357,7 @@ public final class GraalNativeIsolateExecutor implements NativeIsolateExecutor {
         }
     }
 
-    private static byte[] copyFromNative(CCharPointer src, int len) {
+    static byte[] copyFromNative(CCharPointer src, int len) {
         byte[] out = new byte[len];
         for (int i = 0; i < len; i++) {
             out[i] = src.read(i);

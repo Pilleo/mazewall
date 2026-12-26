@@ -1,4 +1,5 @@
 package io.mazewall.portal.internal
+import io.mazewall.enforcer.api.PathPin
 import io.mazewall.enforcer.api.PreExecLandlockLaunchRequest
 import io.mazewall.enforcer.api.PreExecLandlockLaunchResult
 import io.mazewall.enforcer.api.PreExecLandlockLauncher
@@ -144,6 +145,12 @@ internal object PortalPreExecLauncher {
                 verifiedAotCache = verifiedAotCache,
             )
         val context = materializeLaunchContext(initialCommand, preparation)
+        val pinnedReadOnlyPaths =
+            verifiedAotCache
+                ?.let { aot ->
+                val verifiedPath = PortalAotCacheAttestation.verifyPinned(aot)
+                mapOf(verifiedPath to PathPin.Pinned(aot.dev, aot.ino))
+            }.orEmpty()
         return PreExecLandlockLauncher.start(
             PreExecLandlockLaunchRequest(
                 command = context.command,
@@ -153,6 +160,7 @@ internal object PortalPreExecLauncher {
                 environment = context.environment,
                 redirectErrorStream = true,
                 logNewExec = logNewExec,
+                pinnedReadOnlyPaths = pinnedReadOnlyPaths,
             ),
         )
     }

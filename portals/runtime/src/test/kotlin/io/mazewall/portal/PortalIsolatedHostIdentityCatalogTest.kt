@@ -5,11 +5,14 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
+import java.io.IOException
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.stream.Stream
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class PortalIsolatedHostIdentityCatalogTest {
@@ -63,6 +66,48 @@ class PortalIsolatedHostIdentityCatalogTest {
             PortalIsolatedHostIdentityCatalog.isAvailable(9001L, 9002L, procRoot, passwd, group)
         }
         assertTrue(failure.message.orEmpty().contains("malformed"), failure.message)
+    }
+
+    @org.junit.jupiter.api.Test
+    fun `checks all four uid gid columns supplementary groups task threads and raced ESRCH while failing closed on EACCES`() {
+        val procRoot = tempDir.resolve("proc-extended")
+        val passwd = tempDir.resolve("passwd-extended")
+        val group = tempDir.resolve("group-extended")
+        Files.writeString(passwd, "root:x:0:0:root:/root:/bin/sh\n")
+        Files.writeString(group, "root:x:0:\n")
+        Files.createDirectories(procRoot.resolve("100/task/101"))
+        Files.writeString(
+            procRoot.resolve("100/status"),
+            "Name:\tworker\nUid:\t5001\t5002\t5003\t5004\nGid:\t6001\t6002\t6003\t6004\nGroups:\t7001 7002\n",
+        )
+        Files.writeString(
+            procRoot.resolve("100/task/101/status"),
+            "Name:\tthread\nUid:\t5001\t5001\t5001\t5009\nGid:\t6001\t6001\t6001\t6009\nGroups:\t7009\n",
+        )
+
+        for (usedUid in listOf(5001L, 5002L, 5003L, 5004L, 5009L)) {
+            assertFalse(PortalIsolatedHostIdentityCatalog.isAvailable(usedUid, 9999L, procRoot, passwd, group))
+        }
+        for (usedGid in listOf(6001L, 6002L, 6003L, 6004L, 6009L, 7001L, 7002L, 7009L)) {
+            assertFalse(PortalIsolatedHostIdentityCatalog.isAvailable(9999L, usedGid, procRoot, passwd, group))
+        }
+        assertTrue(PortalIsolatedHostIdentityCatalog.isAvailable(9999L, 9998L, procRoot, passwd, group))
+
+        assertTrue(
+            PortalIsolatedHostIdentityCatalog.isAvailable(9999L, 9998L, procRoot, passwd, group) { path ->
+                throw java.nio.file.NoSuchFileException(path.toString())
+            },
+        )
+        assertFailsWith<AccessDeniedException> {
+            PortalIsolatedHostIdentityCatalog.isAvailable(9999L, 9998L, procRoot, passwd, group) { path ->
+                throw AccessDeniedException(path.toString())
+            }
+        }
+        assertFailsWith<IOException> {
+            PortalIsolatedHostIdentityCatalog.isAvailable(9999L, 9998L, procRoot, passwd, group) {
+                throw IOException("persistent disk failure")
+            }
+        }
     }
 
     private companion object {
