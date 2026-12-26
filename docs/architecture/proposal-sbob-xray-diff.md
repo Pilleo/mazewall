@@ -1,0 +1,86 @@
+---
+status: proposal
+owner_packages: ["io.mazewall.sbob.core", "io.mazewall.sbob.cli"]
+last_verified: 2026-12-26
+---
+
+# SBoB X-Ray Capability Lockfile & PR Diff Guard (`sbob xray-diff`) — Design Specification
+
+* **Document ID:** `docs/architecture/proposal-sbob-xray-diff.md`
+* **Status:** Approved
+* **Related Specs & ADRs:** [proposal-sbob-dependency-xray.md](proposal-sbob-dependency-xray.md), [proposal-sbob-static-generator.md](proposal-sbob-static-generator.md), [security-model.md](security-model.md)
+* **Touched Modules:** `:sbob:core`, `:sbob:cli`
+
+---
+
+## 1. Intent & Why
+
+Phase 1 (`sbob xray`) established an offline, zero-dependency scanner producing a vocal **Capability Nutrition Label** (`XrayReport`) for JARs, directories, rootfs trees, and OCI/Docker container images. Phase 2 layers a **Capability Lockfile & CI PR Escalation Guard (`sbob xray-diff`)** directly on top of `XrayReport` JSON with zero new external dependencies and zero changes to `:sbob:schema` or `:sbob:gradle-plugin`.
+
+Instead of requiring teams to manually inspect full X-Ray dumps on every Renovate/Dependabot PR or container rebuild, teams commit their baseline `xray-baseline.json` and run `sbob xray-diff` in CI. It surfaces only *capability regressions and newly introduced high-impact surface* — with exact witnesses — while keeping static blind-spot disclaimers visible on every output so **"NO ESCALATION"** never reads as **"guaranteed safe"**.
+
+---
+
+## 2. Public API (`:sbob:core`)
+
+1. **Strict Lockfile JSON Deserializer (`XrayReport.fromJson` / `XrayReport.readJson`):**
+   - Backed by internal `XrayReportJsonCodec` enforcing a 32 MiB input size bound (`MAX_JSON_BYTES = 32L * 1024L * 1024L`).
+   - Validates root/nested object structures, exact JSON value types, required fields, and enum values (`XrayCompleteness`, `XrayArtifactRole`, `JvmEffect`, `XrayRiskFlag`, `XrayGuaranteeGapCode`, `XrayGuaranteeGapSeverity`).
+   - Fails closed with `SbobFailureException(ExitCode.ERR_INVALID_INPUT, ...)` on missing files, oversized payloads, malformed JSON, unknown enum values, or wrong field types.
+   - Guarantees lossless round-trip parity with `XrayReport.toJson()`.
+2. **Diff Models (`io.mazewall.sbob.core.XrayDiffModels.kt`):**
+   - `XrayDiffFormat`: `TEXT`, `MARKDOWN`, `JSON`, `SARIF`.
+   - `XrayArtifactDiffStatus`: `ADDED`, `REMOVED`, `ESCALATED`, `CHANGED_NO_ESCALATION`.
+   - `XrayArtifactDiff`: per-artifact delta across versions, SHA-256 digests, roles, effects, `<clinit>` effects, risk flags, env vars, full/dynamic env flags, system properties, `--enable-native-access`, bundled native libraries, cross-JAR high-impact references, guarantee gap codes, focused witnesses, and `isEscalated`.
+   - `XrayImagePostureDiff`: container runtime posture delta (`runsAsRootEscalated`, `shellWrappedEntrypointEscalated`, `addedJvmFlags`, `removedJvmFlags`, `addedEnvVarNames`, `entrypointChanged`, `cmdChanged`, user/JDK changes).
+   - `XrayDiffReport`: completeness regression status, unanalyzed counts, posture diff, added global gaps, candidate guarantee gaps, canonical `artifactDiffs`, `unchangedArtifactCount`, derived `hasEscalation` / `escalatedArtifactCount`, and `render(format)` / `toText()` / `toMarkdown()` / `toJson()` / `toSarif()`.
+3. **Diff Engine (`io.mazewall.sbob.core.XrayReportDiffer`):**
+   - `diff(baseline, candidate): XrayDiffReport`
+   - `diffJsonFiles(baselinePath, candidatePath)`
+   - `diffAgainstJar`, `diffAgainstDirectory`, `diffAgainstImage`, `diffAgainstRootfsDir` (returning `Pair<XrayReport, XrayDiffReport>`).
+
+---
+
+## 3. Escalation Semantics
+
+- **Global / Scan-Level Escalation:**
+  - `completenessRegressed`: `COMPLETE_WITH_STATIC_LIMITATIONS` → `PARTIAL_UNVERIFIED`.
+  - `candidateUnanalyzedCount > baselineUnanalyzedCount`.
+  - `imagePostureDiff.hasEscalation`: `runsAsRoot` flipped `false` → `true`, `shellWrappedEntrypoint` flipped `false` → `true`, or new `detectedJvmFlags` appeared (only compared against `baseline.imageContext` when baseline also has `imageContext`, avoiding false root flags when comparing jar-only vs image scans).
+  - Newly added global gaps (`<scan>`, `<image>`, or non-analyzed artifact subjects) whose severity is `WARNING` or `INCOMPLETE`.
+- **Newly Added Artifact (`status = ADDED`):**
+  - Escalates when it carries any `riskFlags`, high-impact `effects`, `clinitEffects`, env reads (`envVars`, `readsFullEnv`, `hasDynamicEnv`), `requiresNativeAccess`, `bundledNativeLibraries`, privileged roles (`JVM_AGENT`, `ANNOTATION_PROCESSOR`, `GRADLE_PLUGIN`, `MAVEN_PLUGIN`), or any `WARNING`/`INCOMPLETE` gap code.
+- **Matched Artifact (`id` in both baseline and candidate):**
+  - Escalates when it gains any `effects`, `clinitEffects`, `riskFlags`, non-`LIBRARY` `roles`, `envVars`, `readsFullEnv`, `hasDynamicEnv`, `requiresNativeAccess`, `bundledNativeLibraries`, `guaranteeGapCodes`, or `(sha256Changed && addedHighImpactRefs.isNotEmpty())`.
+  - System-property-only additions, benign version/digest bumps, and removals are recorded without escalation (`CHANGED_NO_ESCALATION` or `REMOVED`).
+  - Completely identical artifacts are omitted from `artifactDiffs` and counted in `unchangedArtifactCount`.
+- **Vocal Guarantee Reminder:** Every `text`, `markdown`, `json`, and `sarif` diff preserves candidate guarantee-gap counts/limitations and MazeWall's kernel-confinement note.
+
+---
+
+## 4. CLI Contract (`:sbob:cli`)
+
+```text
+sbob xray-diff --baseline <json>
+               (--candidate <json> | --image <tar|tar.gz|oci-dir> | --rootfs-dir <dir> | --jar <path> | --dir <dir>)
+               [--format text|markdown|md|json|sarif] [--output <file>] [--write-candidate <file>]
+               [--platform <os/arch>] [--image-tag <repo:tag>] [--max-witnesses <n>] [--target-jdk-home <dir>]
+               [--fail-on-escalation] [--allow-partial]
+```
+
+- Exit codes:
+  - `0`: completed (and no escalation if `--fail-on-escalation` is set).
+  - `ExitCode.ERR_INVALID_INPUT (10)`: malformed, oversized, or schema-invalid lockfile/candidate JSON.
+  - `ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE (14)`: escalation detected with `--fail-on-escalation`.
+  - `ExitCode.ERR_INVALID_CONFIGURATION (18)`: missing/conflicting flags, unsupported `--format`, invalid `--max-witnesses`, or output write failure.
+  - `ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED (21)`: candidate completeness is `PARTIAL_UNVERIFIED` without `--allow-partial` (checked after rendering output so operators see all gaps first).
+  - `ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT (23)`: unsupported/invalid candidate container image or staging budget overflow.
+
+---
+
+## 5. Renderers
+
+- **`text`:** Compact status header, active guarantee-limitation counts + MazeWall callout, posture/global-gap deltas, escalated artifacts with focused witnesses, and non-escalated change/add/remove summaries.
+- **`markdown`:** GitHub PR-comment-ready Markdown with pipe/backtick/newline sanitization, status summary, guarantee blockquote, posture table, escalated artifacts table, and focused witness blocks.
+- **`json`:** Deterministic reflection-free `kotlinx.serialization.json` payload.
+- **`sarif`:** SARIF 2.1.0 (`mazewall-sbob-xray-diff`) emitting deterministic rules and results for every escalation class.

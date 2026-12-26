@@ -1,0 +1,265 @@
+package io.mazewall.sbob.core.internal
+
+import io.mazewall.sbob.core.XrayArtifactReport
+import io.mazewall.sbob.core.XrayArtifactRole
+import io.mazewall.sbob.core.XrayCompleteness
+import io.mazewall.sbob.core.XrayGuaranteeGap
+import io.mazewall.sbob.core.XrayGuaranteeGapCode
+import io.mazewall.sbob.core.XrayGuaranteeGapSeverity
+import io.mazewall.sbob.core.XrayImageContext
+import io.mazewall.sbob.core.XrayReport
+import io.mazewall.sbob.core.XrayRiskFlag
+import io.mazewall.sbob.core.XrayWitness
+import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.JvmEffect
+import io.mazewall.sbob.schema.SbobFailureException
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import java.io.IOException
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+
+// @ref: docs/architecture/proposal-sbob-xray-diff.md
+
+/** Strict, bounded, reflection-free JSON parser for [XrayReport] lockfiles. */
+internal object XrayReportJsonCodec {
+    private const val MAX_JSON_BYTES: Long = 32L * 1024L * 1024L
+
+    fun readPath(path: Path): XrayReport {
+        if (!Files.isRegularFile(path)) {
+            invalidInput("Missing X-Ray JSON file: $path")
+        }
+        val size =
+            try {
+                Files.size(path)
+            } catch (ex: IOException) {
+                invalidInput("Failed to stat X-Ray JSON file '$path': ${ex.message.orEmpty()}", ex)
+            }
+        if (size > MAX_JSON_BYTES) {
+            invalidInput("X-Ray JSON file '$path' ($size bytes) exceeds limit ($MAX_JSON_BYTES bytes)")
+        }
+        val text =
+            try {
+                Files.readString(path, StandardCharsets.UTF_8)
+            } catch (ex: IOException) {
+                invalidInput("Failed to read X-Ray JSON file '$path': ${ex.message.orEmpty()}", ex)
+            }
+        return parse(text)
+    }
+
+    fun parse(json: String): XrayReport {
+        val byteLen = json.toByteArray(StandardCharsets.UTF_8).size.toLong()
+        if (byteLen > MAX_JSON_BYTES) {
+            invalidInput("X-Ray JSON payload ($byteLen bytes) exceeds limit ($MAX_JSON_BYTES bytes)")
+        }
+        val element =
+            try {
+                Json.parseToJsonElement(json)
+            } catch (ex: SerializationException) {
+                invalidInput("Malformed X-Ray JSON: ${ex.message.orEmpty()}", ex)
+            } catch (ex: IllegalArgumentException) {
+                invalidInput("Malformed X-Ray JSON: ${ex.message.orEmpty()}", ex)
+            }
+        val root = element as? JsonObject ?: invalidInput("X-Ray JSON root must be an object")
+        return decodeReport(root)
+    }
+
+    private fun decodeReport(obj: JsonObject): XrayReport {
+        val subjectName = reqString(obj, "subjectName", "report")
+        val completeness = reqEnum<XrayCompleteness>(obj, "completeness", "report")
+        val unanalyzedCount = optInt(obj, "unanalyzedArtifactCount", "report") ?: 0
+        val imageContext = optObject(obj, "imageContext", "report")?.let(::decodeImageContext)
+        val gaps = reqArray(obj, "guaranteeGaps", "report").mapIndexed { idx, el -> decodeGap(asObj(el, "guaranteeGaps[$idx]"), "guaranteeGaps[$idx]") }
+        val artifacts = reqArray(obj, "artifacts", "report").mapIndexed { idx, el -> decodeArtifact(asObj(el, "artifacts[$idx]"), "artifacts[$idx]") }
+        return XrayReport(
+            subjectName = subjectName,
+            completeness = completeness,
+            imageContext = imageContext,
+            artifacts = artifacts,
+            unanalyzedArtifactCount = unanalyzedCount,
+            guaranteeGaps = gaps,
+        )
+    }
+
+    private fun decodeImageContext(obj: JsonObject): XrayImageContext =
+        XrayImageContext(
+            imageFormat = reqString(obj, "imageFormat", "imageContext"),
+            platform = optString(obj, "platform", "imageContext"),
+            imageDigest = optString(obj, "imageDigest", "imageContext"),
+            detectedJdkFeature = optInt(obj, "detectedJdkFeature", "imageContext"),
+            user = optString(obj, "user", "imageContext"),
+            runsAsRoot = optBoolean(obj, "runsAsRoot", "imageContext") ?: false,
+            entrypoint = optStringList(obj, "entrypoint", "imageContext"),
+            cmd = optStringList(obj, "cmd", "imageContext"),
+            shellWrappedEntrypoint = optBoolean(obj, "shellWrappedEntrypoint", "imageContext") ?: false,
+            envVarNames = optStringList(obj, "envVarNames", "imageContext"),
+            detectedJvmFlags = optStringList(obj, "detectedJvmFlags", "imageContext"),
+            skippedJdkRoots = optStringList(obj, "skippedJdkRoots", "imageContext"),
+            nonJvmFileCount = optInt(obj, "nonJvmFileCount", "imageContext") ?: 0,
+        )
+
+    private fun decodeGap(
+        obj: JsonObject,
+        ctx: String,
+    ): XrayGuaranteeGap =
+        XrayGuaranteeGap(
+            code = reqEnum(obj, "code", ctx),
+            severity = reqEnum(obj, "severity", ctx),
+            subject = reqString(obj, "subject", ctx),
+            why = reqString(obj, "why", ctx),
+            whatCannotBeGuaranteed = reqString(obj, "whatCannotBeGuaranteed", ctx),
+            sampleWitnesses = optStringList(obj, "sampleWitnesses", ctx),
+        )
+
+    private fun decodeArtifact(
+        obj: JsonObject,
+        ctx: String,
+    ): XrayArtifactReport =
+        XrayArtifactReport(
+            id = reqString(obj, "id", ctx),
+            version = optString(obj, "version", ctx),
+            sha256 = reqString(obj, "sha256", ctx),
+            location = reqString(obj, "location", ctx),
+            embeddedCoordinates = optStringList(obj, "embeddedCoordinates", ctx),
+            roles = optEnumList(obj, "roles", ctx),
+            effects = optEnumList(obj, "effects", ctx),
+            clinitEffects = optEnumList(obj, "clinitEffects", ctx),
+            envVars = optStringList(obj, "envVars", ctx),
+            readsFullEnv = optBoolean(obj, "readsFullEnv", ctx) ?: false,
+            hasDynamicEnv = optBoolean(obj, "hasDynamicEnv", ctx) ?: false,
+            systemProperties = optStringList(obj, "systemProperties", ctx),
+            readsFullSysProps = optBoolean(obj, "readsFullSysProps", ctx) ?: false,
+            hasDynamicSysProp = optBoolean(obj, "hasDynamicSysProp", ctx) ?: false,
+            requiresNativeAccess = optBoolean(obj, "requiresNativeAccess", ctx) ?: false,
+            bundledNativeLibraries = optStringList(obj, "bundledNativeLibraries", ctx),
+            riskFlags = optEnumList(obj, "riskFlags", ctx),
+            referencedHighImpactArtifacts = optStringList(obj, "referencedHighImpactArtifacts", ctx),
+            guaranteeGapCodes = optEnumList(obj, "guaranteeGapCodes", ctx),
+            witnesses = optArray(obj, "witnesses", ctx)?.mapIndexed { idx, el -> decodeWitness(asObj(el, "$ctx.witnesses[$idx]"), "$ctx.witnesses[$idx]") }.orEmpty(),
+        )
+
+    private fun decodeWitness(
+        obj: JsonObject,
+        ctx: String,
+    ): XrayWitness =
+        XrayWitness(
+            category = reqString(obj, "category", ctx),
+            caller = reqString(obj, "caller", ctx),
+            detail = reqString(obj, "detail", ctx),
+            callChain = optStringList(obj, "callChain", ctx),
+        )
+
+    private fun asObj(
+        el: JsonElement,
+        ctx: String,
+    ): JsonObject = el as? JsonObject ?: invalidInput("Expected JSON object at $ctx")
+
+    private fun optObject(
+        obj: JsonObject,
+        key: String,
+        ctx: String,
+    ): JsonObject? {
+        val raw = obj[key] ?: return null
+        return if (raw is JsonNull) null else asObj(raw, "$ctx.$key")
+    }
+
+    private fun reqArray(
+        obj: JsonObject,
+        key: String,
+        ctx: String,
+    ): JsonArray = optArray(obj, key, ctx) ?: invalidInput("Missing required array field '$ctx.$key'")
+
+    private fun optArray(
+        obj: JsonObject,
+        key: String,
+        ctx: String,
+    ): JsonArray? {
+        val raw = obj[key] ?: return null
+        if (raw is JsonNull) return null
+        return raw as? JsonArray ?: invalidInput("Expected JSON array at '$ctx.$key'")
+    }
+
+    private fun reqString(
+        obj: JsonObject,
+        key: String,
+        ctx: String,
+    ): String = optString(obj, key, ctx) ?: invalidInput("Missing required string field '$ctx.$key'")
+
+    private fun optString(
+        obj: JsonObject,
+        key: String,
+        ctx: String,
+    ): String? {
+        val raw = obj[key] ?: return null
+        if (raw is JsonNull) return null
+        val prim = raw as? JsonPrimitive ?: invalidInput("Expected JSON string at '$ctx.$key'")
+        if (!prim.isString) invalidInput("Expected JSON string at '$ctx.$key'")
+        return prim.content
+    }
+
+    private fun optBoolean(
+        obj: JsonObject,
+        key: String,
+        ctx: String,
+    ): Boolean? {
+        val raw = obj[key] ?: return null
+        if (raw is JsonNull) return null
+        val prim = raw as? JsonPrimitive ?: invalidInput("Expected JSON boolean at '$ctx.$key'")
+        if (prim.isString) invalidInput("Expected JSON boolean at '$ctx.$key'")
+        return prim.booleanOrNull ?: invalidInput("Expected JSON boolean at '$ctx.$key'")
+    }
+
+    private fun optInt(
+        obj: JsonObject,
+        key: String,
+        ctx: String,
+    ): Int? {
+        val raw = obj[key] ?: return null
+        if (raw is JsonNull) return null
+        val prim = raw as? JsonPrimitive ?: invalidInput("Expected JSON integer at '$ctx.$key'")
+        if (prim.isString) invalidInput("Expected JSON integer at '$ctx.$key'")
+        return prim.intOrNull ?: invalidInput("Expected JSON integer at '$ctx.$key'")
+    }
+
+    private fun optStringList(
+        obj: JsonObject,
+        key: String,
+        ctx: String,
+    ): List<String> =
+        optArray(obj, key, ctx)
+            ?.mapIndexed { idx, el ->
+            val prim = el as? JsonPrimitive ?: invalidInput("Expected JSON string at '$ctx.$key[$idx]'")
+            if (!prim.isString) invalidInput("Expected JSON string at '$ctx.$key[$idx]'")
+            prim.content
+        }.orEmpty()
+
+    private inline fun <reified E : Enum<E>> reqEnum(
+        obj: JsonObject,
+        key: String,
+        ctx: String,
+    ): E = parseEnum(reqString(obj, key, ctx), "$ctx.$key")
+
+    private inline fun <reified E : Enum<E>> optEnumList(
+        obj: JsonObject,
+        key: String,
+        ctx: String,
+    ): List<E> = optStringList(obj, key, ctx).mapIndexed { idx, value -> parseEnum(value, "$ctx.$key[$idx]") }
+
+    private inline fun <reified E : Enum<E>> parseEnum(
+        value: String,
+        ctx: String,
+    ): E = enumValues<E>().firstOrNull { it.name == value } ?: invalidInput("Unknown ${E::class.simpleName ?: "enum"} value '$value' at '$ctx'")
+
+    private fun invalidInput(
+        message: String,
+        cause: Throwable? = null,
+    ): Nothing = throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, message, cause = cause)
+}

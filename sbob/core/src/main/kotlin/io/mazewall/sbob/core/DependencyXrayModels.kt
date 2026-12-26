@@ -1,5 +1,6 @@
 package io.mazewall.sbob.core
 
+import io.mazewall.sbob.core.internal.XrayReportJsonCodec
 import io.mazewall.sbob.core.internal.XrayReportRenderer
 import io.mazewall.sbob.schema.JvmEffect
 import java.nio.file.Path
@@ -153,6 +154,14 @@ public data class XrayReport(
 
     /** Renders a self-contained offline HTML X-Ray Card with strict CSP and safe text DOM rendering. */
     public fun toHtml(): String = XrayReportRenderer.renderHtml(this)
+
+    public companion object {
+        /** Parses a strict lockfile JSON payload into an [XrayReport], failing closed on invalid input. */
+        public fun fromJson(json: String): XrayReport = XrayReportJsonCodec.parse(json)
+
+        /** Reads and parses a bounded lockfile JSON file into an [XrayReport], failing closed on invalid input. */
+        public fun readJson(path: Path): XrayReport = XrayReportJsonCodec.readPath(path)
+    }
 }
 
 /** Configuration options for [DependencyXrayScanner]. */
