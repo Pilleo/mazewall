@@ -76,14 +76,20 @@ public class ScopeOptions private constructor(
 
         public fun excludeEndpoint(endpoint: NetworkEndpoint): Builder = apply { this.excludedEndpoints.add(endpoint) }
 
+        /**
+         * Excludes loopback sockets accepted by an in-JVM listener only when both endpoints belong
+         * to distinct sockets owned by the current JVM in the same snapshot.
+         */
         public fun excludeInJvmListeningSockets(exclude: Boolean): Builder = apply { this.excludeInJvmListeningSockets = exclude }
 
         /**
          * Opt-in detection of short-lived intra-scope `connect -> write -> close` TCP sockets via JFR.
          *
          * When enabled, `end()` writes and deletes a temporary `.jfr` file in `java.io.tmpdir` even on
-         * zero-delta scopes, requires JDK module `jdk.jfr`, and may observe server-side responses when
-         * an in-JVM listening server handles a short-lived connection entirely inside one scope.
+         * zero-delta scopes, requires JDK module `jdk.jfr`, observes only `jdk.SocketWrite` (OpenJDK 25
+         * emits no UDP `DatagramChannel` or `AsynchronousSocketChannel` write events, and raw native FFM/JNI
+         * writes are invisible to JFR), and may observe server-side responses when an in-JVM listening
+         * server handles a short-lived connection entirely inside one scope.
          */
         public fun detectEphemeralViaJfr(enabled: Boolean): Builder = apply { this.detectEphemeralViaJfr = enabled }
 

@@ -49,17 +49,17 @@ internal class TcpConservationSensor(
         }
         val native = nativeProvider()
         val sockets = HashMap<SocketIdentity, TcpSocketRecord>()
-        val listeningPorts = HashSet<Int>()
+        val listeningEndpoints = HashSet<TcpEndpoint>()
         val ioUringFds = HashSet<Int>()
 
         NativeArena.ofConfined().use { arena ->
             val buffers = SnapshotBuffers(arena)
             for (name in entries) {
                 val fd = name.toIntOrNull() ?: continue
-                inspectFd(native, fd, buffers, sockets, listeningPorts, ioUringFds)
+                inspectFd(native, fd, buffers, sockets, listeningEndpoints, ioUringFds)
             }
         }
-        return TcpSnapshot(sockets, listeningPorts, ioUringFds)
+        return TcpSnapshot(sockets, listeningEndpoints, ioUringFds)
     }
 
     /** Probes live `SO_COOKIE` and 216-byte `TCP_INFO` support on a temporary loopback TCP socket. */
@@ -91,7 +91,7 @@ internal class TcpConservationSensor(
         fd: Int,
         buf: SnapshotBuffers,
         sockets: MutableMap<SocketIdentity, TcpSocketRecord>,
-        listeningPorts: MutableSet<Int>,
+        listeningEndpoints: MutableSet<TcpEndpoint>,
         ioUringFds: MutableSet<Int>,
     ) {
         val fdToken = FileDescriptor.generic(fd)
@@ -101,7 +101,7 @@ internal class TcpConservationSensor(
         val inoBefore = buf.statBefore.readLong(Layouts.STAT_INO_OFFSET)
         val fileType = mode and NativeConstants.S_IFMT
         if (fileType == NativeConstants.S_IFSOCK) {
-            inspectTcpSocket(native, fd, fdToken, devBefore, inoBefore, buf, sockets, listeningPorts)
+            inspectTcpSocket(native, fd, fdToken, devBefore, inoBefore, buf, sockets, listeningEndpoints)
         } else if (fileType == 0) {
             // Linux anon_inodefs descriptors (including io_uring) report zero S_IFMT bits.
             recordIfIoUring(native, fd, buf, ioUringFds)
@@ -116,13 +116,13 @@ internal class TcpConservationSensor(
         inoBefore: Long,
         buf: SnapshotBuffers,
         sockets: MutableMap<SocketIdentity, TcpSocketRecord>,
-        listeningPorts: MutableSet<Int>,
+        listeningEndpoints: MutableSet<TcpEndpoint>,
     ) {
         val tcpInfo = readTcpInfo(native, fdToken, buf) ?: return
         if (tcpInfo.state == NativeConstants.TCP_LISTEN) {
             val local = readEndpoint(native, fdToken, buf.localAddr, buf.localLen, isPeer = false) ?: return
             if (isStatStable(native, fdToken, devBefore, inoBefore, buf)) {
-                listeningPorts += local.port
+                listeningEndpoints += local
             }
             return
         }

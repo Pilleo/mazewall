@@ -68,7 +68,7 @@ internal data class TcpSocketRecord(
 
 internal data class TcpSnapshot(
     val sockets: Map<SocketIdentity, TcpSocketRecord>,
-    val listeningPorts: Set<Int>,
+    val listeningEndpoints: Set<TcpEndpoint>,
     val preExistingIoUringFds: Set<Int>,
 )
 
@@ -77,6 +77,16 @@ internal data class TcpConservationDelta(
     val vanished: List<SbobEffect.VanishedSocket>,
     val ioUringActivities: List<SbobEffect.IoUringActivity>,
 )
+
+private data class NormalizedFourTuple(
+    val localHost: String,
+    val localPort: Int,
+    val remoteHost: String,
+    val remotePort: Int,
+)
+
+private const val IPV4_WILDCARD = "0.0.0.0"
+private const val IPV6_WILDCARD = "0:0:0:0:0:0:0:0"
 
 /** Pure diff function computing retransmission-safe TCP conservation deltas between two snapshots. */
 internal object TcpConservationDiff {
@@ -87,6 +97,61 @@ internal object TcpConservationDiff {
         notsentBytesUnsignedInt: Int,
     ): Long = (bytesSent - bytesRetrans).coerceAtLeast(0L) + Integer.toUnsignedLong(notsentBytesUnsignedInt)
 
+    /**
+     * Identifies loopback sockets accepted by an in-JVM listener whose peer endpoint also belongs
+     * to a distinct socket owned by the current JVM in [snapshot].
+     *
+     * Bare `local.port in listeningPorts` is unsafe because an outbound client can bind its source
+     * port to an in-JVM listening port (or collide across dual listeners) and hide external traffic.
+     */
+    fun findInJvmLoopbackServerSockets(snapshot: TcpSnapshot): Set<SocketIdentity> {
+        if (snapshot.listeningEndpoints.isEmpty()) return emptySet()
+        val byTuple = indexLoopbackTuples(snapshot.sockets)
+        return snapshot.sockets
+            .asSequence()
+            .filter { (key, rec) -> isVerifiedLoopbackServerSocket(key, rec, snapshot.listeningEndpoints, byTuple) }
+            .map { (key, _) -> key }
+            .toSet()
+    }
+
+    private fun indexLoopbackTuples(sockets: Map<SocketIdentity, TcpSocketRecord>): Map<NormalizedFourTuple, List<SocketIdentity>> {
+        val byTuple = HashMap<NormalizedFourTuple, MutableList<SocketIdentity>>()
+        for ((key, rec) in sockets) {
+            val local = rec.local
+            if (local != null && local.isLoopback && rec.remote.isLoopback) {
+                val tuple = normalizedTuple(local, rec.remote)
+                byTuple.getOrPut(tuple) { ArrayList(1) } += key
+            }
+        }
+        return byTuple
+    }
+
+    private fun isVerifiedLoopbackServerSocket(
+        key: SocketIdentity,
+        rec: TcpSocketRecord,
+        listeningEndpoints: Set<TcpEndpoint>,
+        byTuple: Map<NormalizedFourTuple, List<SocketIdentity>>,
+    ): Boolean {
+        val local = rec.local
+        return local != null &&
+            local.isLoopback &&
+            rec.remote.isLoopback &&
+            matchesListeningEndpoint(local, listeningEndpoints) &&
+            !matchesListeningEndpoint(rec.remote, listeningEndpoints) &&
+            byTuple[normalizedTuple(rec.remote, local)]?.any { it != key } == true
+    }
+
+    private fun normalizedTuple(
+        local: TcpEndpoint,
+        remote: TcpEndpoint,
+    ): NormalizedFourTuple =
+        NormalizedFourTuple(
+            localHost = normalizeIpHost(local.host),
+            localPort = local.port,
+            remoteHost = normalizeIpHost(remote.host),
+            remotePort = remote.port,
+        )
+
     fun diff(
         before: TcpSnapshot,
         after: TcpSnapshot,
@@ -96,40 +161,92 @@ internal object TcpConservationDiff {
         excludedLocalPorts: Set<Int> = emptySet(),
         excludedRemotePorts: Set<Int> = emptySet(),
     ): TcpConservationDelta {
-        val listening = before.listeningPorts + after.listeningPorts
-        val transfers = mutableListOf<SbobEffect.TcpTransfer>()
-        val vanished = mutableListOf<SbobEffect.VanishedSocket>()
+        val inJvmServerBefore = if (excludeInJvmListeningSockets) findInJvmLoopbackServerSockets(before) else emptySet()
+        val inJvmServerAfter = if (excludeInJvmListeningSockets) findInJvmLoopbackServerSockets(after) else emptySet()
+        val transfers =
+            collectTransfers(
+                before = before,
+                after = after,
+                excludedInJvm = inJvmServerBefore + inJvmServerAfter,
+                excludedSocketKeys = excludedSocketKeys,
+                excludedEndpoints = excludedEndpoints,
+                excludedLocalPorts = excludedLocalPorts,
+                excludedRemotePorts = excludedRemotePorts,
+            )
+        val vanished =
+            collectVanished(
+                before = before,
+                after = after,
+                excludedInJvm = inJvmServerBefore,
+                excludedSocketKeys = excludedSocketKeys,
+                excludedEndpoints = excludedEndpoints,
+                excludedLocalPorts = excludedLocalPorts,
+                excludedRemotePorts = excludedRemotePorts,
+            )
+        val uring =
+            (before.preExistingIoUringFds + after.preExistingIoUringFds)
+                .sorted()
+                .map { SbobEffect.IoUringActivity(fd = it, kind = IoUringActivityKind.PRE_EXISTING_FD) }
+        return TcpConservationDelta(transfers, vanished, uring)
+    }
 
-        for ((key, afterRec) in after.sockets) {
-            if (shouldExclude(key, afterRec, excludedSocketKeys, excludedEndpoints, listening, excludeInJvmListeningSockets, excludedLocalPorts, excludedRemotePorts)) continue
+    private fun collectTransfers(
+        before: TcpSnapshot,
+        after: TcpSnapshot,
+        excludedInJvm: Set<SocketIdentity>,
+        excludedSocketKeys: Set<SocketIdentity>,
+        excludedEndpoints: Set<NetworkEndpoint>,
+        excludedLocalPorts: Set<Int>,
+        excludedRemotePorts: Set<Int>,
+    ): List<SbobEffect.TcpTransfer> =
+        after.sockets.entries.mapNotNull { (key, afterRec) ->
+            val excluded = key in excludedInJvm || shouldExclude(key, afterRec, excludedSocketKeys, excludedEndpoints, excludedLocalPorts, excludedRemotePorts)
+            if (excluded) return@mapNotNull null
             val beforeRec = before.sockets[key]
             val delta = if (beforeRec == null) afterRec.logicalBytes else afterRec.logicalBytes - beforeRec.logicalBytes
             if (delta > 0L) {
-                transfers += SbobEffect.TcpTransfer(
+                SbobEffect.TcpTransfer(
                     remoteHost = afterRec.remote.host,
                     remotePort = afterRec.remote.port,
                     bytesDelta = delta,
                     socketKey = key,
                     attribution = CallAttribution.NativeOrUnmatched,
                 )
+            } else {
+                null
             }
         }
 
-        for ((key, beforeRec) in before.sockets) {
-            if (shouldExclude(key, beforeRec, excludedSocketKeys, excludedEndpoints, listening, excludeInJvmListeningSockets, excludedLocalPorts, excludedRemotePorts)) continue
-            if (key !in after.sockets) {
-                vanished += SbobEffect.VanishedSocket(
-                    remoteHost = beforeRec.remote.host,
-                    remotePort = beforeRec.remote.port,
-                    socketKey = key,
-                )
-            }
+    private fun collectVanished(
+        before: TcpSnapshot,
+        after: TcpSnapshot,
+        excludedInJvm: Set<SocketIdentity>,
+        excludedSocketKeys: Set<SocketIdentity>,
+        excludedEndpoints: Set<NetworkEndpoint>,
+        excludedLocalPorts: Set<Int>,
+        excludedRemotePorts: Set<Int>,
+    ): List<SbobEffect.VanishedSocket> =
+        before.sockets.entries.mapNotNull { (key, beforeRec) ->
+            val excluded =
+                key in excludedInJvm ||
+                    key in after.sockets ||
+                    shouldExclude(key, beforeRec, excludedSocketKeys, excludedEndpoints, excludedLocalPorts, excludedRemotePorts)
+            if (excluded) null else SbobEffect.VanishedSocket(beforeRec.remote.host, beforeRec.remote.port, key)
         }
 
-        val uring = (before.preExistingIoUringFds + after.preExistingIoUringFds)
-            .sorted()
-            .map { SbobEffect.IoUringActivity(fd = it, kind = IoUringActivityKind.PRE_EXISTING_FD) }
-        return TcpConservationDelta(transfers, vanished, uring)
+    private fun matchesListeningEndpoint(
+        target: TcpEndpoint,
+        listeningEndpoints: Set<TcpEndpoint>,
+    ): Boolean {
+        val targetHost = normalizeIpHost(target.host)
+        val targetIsV4 = tryParseIpLiteral(targetHost) is Inet4Address
+        return listeningEndpoints.any { ep ->
+            if (ep.port != target.port) return@any false
+            val epHost = normalizeIpHost(ep.host)
+            epHost == targetHost ||
+                epHost == IPV6_WILDCARD ||
+                (epHost == IPV4_WILDCARD && targetIsV4)
+        }
     }
 
     private fun shouldExclude(
@@ -137,19 +254,15 @@ internal object TcpConservationDiff {
         record: TcpSocketRecord,
         excludedSocketKeys: Set<SocketIdentity>,
         excludedEndpoints: Set<NetworkEndpoint>,
-        listeningPorts: Set<Int>,
-        excludeInJvmListeningSockets: Boolean,
         excludedLocalPorts: Set<Int>,
         excludedRemotePorts: Set<Int>,
     ): Boolean {
         val local = record.local
         val localPortExcluded = local != null && local.port in excludedLocalPorts
         val remotePortExcluded = record.remote.isLoopback && record.remote.port in excludedRemotePorts
-        val listeningExcluded = excludeInJvmListeningSockets && local != null && local.isLoopback && local.port in listeningPorts
         return key in excludedSocketKeys ||
             localPortExcluded ||
             remotePortExcluded ||
-            listeningExcluded ||
             matchesEndpoint(record.remote, excludedEndpoints)
     }
 

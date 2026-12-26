@@ -212,6 +212,8 @@ private class JfrBackendImpl : JfrBackend {
             recording.isToDisk = false
             recording.enable(ScopeFenceEvent::class.java)
             recording.enable(JfrFenceFilter.DATA_LOSS_EVENT_NAME)
+            // OpenJDK 25 provides only jdk.SocketWrite (TCP and AF_UNIX SocketChannel); no
+            // jdk.DatagramChannelWrite or UDP write event exists, and Recording.enable silently ignores unknown names.
             recording
                 .enable(JfrFenceFilter.SOCKET_WRITE_EVENT_NAME)
                 .withThreshold(Duration.ZERO)
