@@ -59,8 +59,19 @@ internal object StraceLogParser {
             openFlags = (flagsEvidence as? OpenFlagsEvidence.Complete)?.value,
             openFlagsEvidence = flagsEvidence,
         )
-        return observation.withPathResolution(combinePathResolution(pathEvidence.paths, pathEvidence.failures))
+        val withPaths = observation.withPathResolution(combinePathResolution(pathEvidence.paths, pathEvidence.failures))
+        return if (call.name == "BIND") withPaths.withBindKind(parseBindKind(call.arguments)) else withPaths
     }
+
+    private val saFamilyPattern = Regex("""\bsa_family=([A-Z0-9_]+)""")
+
+    private fun parseBindKind(arguments: String): ObservedBindKind =
+        when (saFamilyPattern.find(arguments)?.groupValues?.get(1)) {
+            "AF_NETLINK" -> ObservedBindKind.NETLINK
+            "AF_UNIX", "AF_LOCAL" -> ObservedBindKind.UNIX
+            "AF_INET6", "AF_INET" -> ObservedBindKind.INET_OTHER
+            else -> ObservedBindKind.UNRESOLVED
+        }
 
     // Guards reject incomplete open-ended strace records before operands can become evidence.
     private fun parseCall(line: String): ParsedCall? {

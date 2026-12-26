@@ -188,10 +188,13 @@ internal class SyscallPathResolver(
         context: String,
     ): PathResolution =
         when (target) {
-            is TraceeMemoryReader.LinkTarget.PathTarget -> {
-                val combined = if (path.isEmpty()) target.path else "${target.path}/$path"
-                PathResolution.Resolved(listOf(PathNormalizerHelper.normalizePath(combined)))
-            }
+            is TraceeMemoryReader.LinkTarget.PathTarget ->
+                if (target.deleted) {
+                    failed(index, PathResolutionFailure.Reason.DirFdUnresolved, "$context: unlinked target '${target.path}'")
+                } else {
+                    val combined = if (path.isEmpty()) target.path else "${target.path}/$path"
+                    PathResolution.Resolved(listOf(PathNormalizerHelper.normalizePath(combined)))
+                }
             TraceeMemoryReader.LinkTarget.Truncated ->
                 failed(index, PathResolutionFailure.Reason.Truncated, context)
             is TraceeMemoryReader.LinkTarget.PseudoTarget ->

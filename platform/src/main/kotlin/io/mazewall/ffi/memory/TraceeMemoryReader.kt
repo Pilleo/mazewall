@@ -227,13 +227,12 @@ public interface TraceeMemoryReader {
         override fun resolveLink(
             tid: Tid,
             link: String,
-        ): String? {
-            val procPath = "/proc/${tid.value}/$link"
-            val pathSeg = arena.allocateFrom(procPath)
-            val buf = arena.allocate(PATH_MAX_VAL)
-            val res = fileSystem.readlink(ConfinedSegment(pathSeg.unwrap), ConfinedSegment(buf.unwrap), PATH_MAX_VAL)
-            return res.onSuccess { }.map { buf.unwrap.copyToString(it.toInt()).removeSuffix(DELETED_LINK_SUFFIX) }.getOrNull()
-        }
+        ): String? =
+            when (val target = resolveLinkResult(tid, link)) {
+                is LinkTarget.PathTarget -> target.path
+                is LinkTarget.PseudoTarget -> target.raw
+                LinkTarget.Truncated, LinkTarget.Unreadable -> null
+            }
 
         context(arena: NativeArena)
         override fun resolveLinkResult(

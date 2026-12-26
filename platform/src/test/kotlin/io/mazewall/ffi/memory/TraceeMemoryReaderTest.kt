@@ -59,7 +59,7 @@ class TraceeMemoryReaderTest {
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
                 linkCalls++
                 assertEquals("/proc/42/fd/3", path.unwrap.getString(0))
-                assertEquals(4096L, bufsiz)
+                assertEquals(4097L, bufsiz)
                 val bytes = "/selected".toByteArray()
                 MemorySegment.copy(bytes, 0, buf.unwrap, ValueLayout.JAVA_BYTE, 0, bytes.size)
                 return LinuxNative.SyscallResult.Success(bytes.size.toLong())
@@ -80,6 +80,33 @@ class TraceeMemoryReaderTest {
         assertContentEquals(byteArrayOf(0x41, 0x00, 0x7f), bytes)
         assertEquals(1, memoryCalls)
         assertEquals(1, linkCalls)
+    }
+
+    @Test
+    fun `resolveLink delegates to resolveLinkResult for truncation deleted paths and pseudo targets`() {
+        var nextBytes: ByteArray = ByteArray(4097) { 'a'.code.toByte() }
+        val fileSystem = object : MockNativeFileSystem() {
+            override fun readlink(
+                path: ManagedSegment,
+                buf: ManagedSegment,
+                bufsiz: Long,
+            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                assertEquals(4097L, bufsiz)
+                MemorySegment.copy(nextBytes, 0, buf.unwrap, ValueLayout.JAVA_BYTE, 0, nextBytes.size)
+                return LinuxNative.SyscallResult.Success(nextBytes.size.toLong())
+            }
+        }
+        val reader = TraceeMemoryReader.captured(MockNativeEngine(fileSystem = fileSystem))
+        NativeArena.ofConfined().use { arena ->
+            with(arena) {
+                // 4097-byte readlink result indicates truncation -> must return null instead of silent 4096 truncation.
+                assertEquals(null, reader.resolveLink(Tid(7), "fd/4"))
+                nextBytes = "/tmp/gone (deleted)".toByteArray()
+                assertEquals("/tmp/gone", reader.resolveLink(Tid(7), "fd/4"))
+                nextBytes = "pipe:[123]".toByteArray()
+                assertEquals("pipe:[123]", reader.resolveLink(Tid(7), "fd/4"))
+            }
+        }
     }
 
     @Test
