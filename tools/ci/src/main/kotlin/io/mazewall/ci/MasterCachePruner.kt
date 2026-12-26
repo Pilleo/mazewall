@@ -85,10 +85,13 @@ internal data class PrunePlan(
 
 internal object MasterCachePruner {
     const val DEFAULT_MIN_AGE_MINUTES = 30L
-    const val HIGH_WATER_MARK_BYTES = 8_000_000_000L
+    const val HIGH_WATER_MARK_BYTES = 6_500_000_000L
     const val WARN_THRESHOLD_BYTES = 8_500_000_000L
     const val OPAQUE_MIN_AGE_HOURS = 24L
-    const val OPAQUE_REFERENCE_WINDOW_MINUTES = 45L
+    const val OPAQUE_HIGH_PRESSURE_GRACE_MINUTES = 45L
+    const val BURST_EMERGENCY_MIN_AGE_MINUTES = 60L
+    const val KEPT_HOME_BEFORE_MINUTES = 30L
+    const val KEPT_HOME_AFTER_MINUTES = 5L
     internal val WRITER_GRADLE_HOME_JOBS: Set<String> = setOf("core-quality", "integrations-and-consumers")
 
     private val CONTAINER_BUILD_CACHE_RE =
@@ -128,6 +131,23 @@ internal object MasterCachePruner {
     internal fun opaqueMinKeep(
         @Suppress("UNUSED_PARAMETER") familyName: String,
     ): Int = WRITER_GRADLE_HOME_JOBS.size
+
+    internal fun opaqueEvictionTier(familyName: String): Int =
+        when (familyName) {
+            "gradle-build-cache-v2", "gradle-transforms-v2", "gradle-instrumented-jars-v2" -> 1
+            "gradle-kotlin-dsl-v2", "gradle-groovy-dsl-v2" -> 2
+            else -> 3
+        }
+
+    internal fun isKnownMasterCachePrefix(prefix: String): Boolean {
+        val sample = "${prefix}0000000000000000000000000000000000000000"
+        return SINGLE_ACTIVE_PREFIXES.any { prefix.startsWith(it) } ||
+            prefix.startsWith("container-gradle-build-cache-v2-") ||
+            prefix.startsWith("confined-task-outputs-v3-") ||
+            prefix.startsWith("gradle-home-v2|") ||
+            prefix.startsWith("codeql-trap-") ||
+            classifyMasterCacheKey(sample) !is CacheFamily.Unclassified
+    }
 
     private val ENTRY_RECENCY_DESC: Comparator<ActionsCacheEntry> =
         compareByDescending<ActionsCacheEntry> { it.createdAt }
@@ -208,6 +228,7 @@ internal object MasterCachePruner {
         now: Instant,
         minAgeMinutes: Long = DEFAULT_MIN_AGE_MINUTES,
         highWaterMarkBytes: Long = HIGH_WATER_MARK_BYTES,
+        burstMode: Boolean = false,
     ): PrunePlan {
         val defaultRef = "refs/heads/$defaultBranch"
         val defaultCaches = caches.filter { it.ref == defaultRef }
@@ -215,31 +236,37 @@ internal object MasterCachePruner {
         val totalRepoBytesBefore = caches.sumOf { it.sizeInBytes }
         val totalDefaultBytesBefore = defaultCaches.sumOf { it.sizeInBytes }
         val nonDefaultBytes = nonDefaultCaches.sumOf { it.sizeInBytes }
+        val effectiveMinAgeMinutes = if (burstMode) maxOf(minAgeMinutes, BURST_EMERGENCY_MIN_AGE_MINUTES) else minAgeMinutes
+        val extraKeep = if (burstMode) 1 else 0
 
         val classified = defaultCaches.map { it to classifyMasterCacheKey(it.key) }
         val decisions = mutableListOf<CacheDecision>()
 
         decisions.addAll(evaluateUnclassified(classified))
-        decisions.addAll(evaluateRetired(classified, now, minAgeMinutes))
-        decisions.addAll(evaluateSingleActive(classified, now, minAgeMinutes))
-        decisions.addAll(evaluatePartitioned(classified, now, minAgeMinutes))
+        decisions.addAll(evaluateRetired(classified, now, effectiveMinAgeMinutes))
+        decisions.addAll(evaluateSingleActive(classified, now, effectiveMinAgeMinutes, extraKeep))
+        decisions.addAll(evaluatePartitioned(classified, now, effectiveMinAgeMinutes, extraKeep))
 
         val explicitReclaimable = decisions.filter { it.delete }.sumOf { it.entry.sizeInBytes }
-        val defaultBytesAfterExplicit = (totalDefaultBytesBefore - explicitReclaimable).coerceAtLeast(0L)
-        val keptHomeWindowStart: Instant? =
+        val repoBytesAfterExplicit = (totalRepoBytesBefore - explicitReclaimable).coerceAtLeast(0L)
+        val keptHomeWindows: List<Pair<Instant, Instant>> =
             decisions
                 .asSequence()
                 .filter { !it.delete && it.family.familyName == "gradle-home-v2" }
-                .minOfOrNull { it.entry.createdAt }
-                ?.minus(Duration.ofMinutes(OPAQUE_REFERENCE_WINDOW_MINUTES))
+                .map {
+                    it.entry.createdAt.minus(Duration.ofMinutes(KEPT_HOME_BEFORE_MINUTES)) to
+                        it.entry.createdAt.plus(Duration.ofMinutes(KEPT_HOME_AFTER_MINUTES))
+                }.toList()
 
         decisions.addAll(
             evaluateOpaqueGradleSubcaches(
                 classified = classified,
                 now = now,
-                defaultBytesAfterExplicit = defaultBytesAfterExplicit,
+                repoBytesAfterExplicit = repoBytesAfterExplicit,
                 highWaterMarkBytes = highWaterMarkBytes,
-                keptHomeWindowStart = keptHomeWindowStart,
+                keptHomeWindows = keptHomeWindows,
+                extraKeep = extraKeep,
+                highPressureGraceMinutes = if (burstMode) BURST_EMERGENCY_MIN_AGE_MINUTES else OPAQUE_HIGH_PRESSURE_GRACE_MINUTES,
             ),
         )
 
@@ -289,6 +316,7 @@ internal object MasterCachePruner {
         classified: List<Pair<ActionsCacheEntry, CacheFamily>>,
         now: Instant,
         minAgeMinutes: Long,
+        extraKeep: Int = 0,
     ): List<CacheDecision> {
         val decisions = mutableListOf<CacheDecision>()
         val byFamily =
@@ -296,7 +324,7 @@ internal object MasterCachePruner {
                 .mapNotNull { (entry, fam) -> (fam as? CacheFamily.SingleActive)?.let { Triple(entry, fam, it.familyName) } }
                 .groupBy { it.third }
         for ((familyName, group) in byFamily) {
-            val keepCount = group.first().second.keepCount
+            val keepCount = group.first().second.keepCount + extraKeep
             val sorted = group.sortedWith { a, b -> ENTRY_RECENCY_DESC.compare(a.first, b.first) }
             for ((idx, item) in sorted.withIndex()) {
                 val entry = item.first
@@ -315,6 +343,7 @@ internal object MasterCachePruner {
         classified: List<Pair<ActionsCacheEntry, CacheFamily>>,
         now: Instant,
         minAgeMinutes: Long,
+        extraKeep: Int = 0,
     ): List<CacheDecision> {
         val decisions = mutableListOf<CacheDecision>()
         val byFamily =
@@ -346,7 +375,7 @@ internal object MasterCachePruner {
                 val bucketIsLive = bucketKey in liveBucketKeys
                 for ((idx, pair) in sorted.withIndex()) {
                     val (entry, fam) = pair
-                    if (bucketIsLive && idx < fam.keepPerBucket) {
+                    if (bucketIsLive && idx < fam.keepPerBucket + extraKeep) {
                         decisions.add(
                             CacheDecision(
                                 entry,
@@ -391,9 +420,11 @@ internal object MasterCachePruner {
     private fun evaluateOpaqueGradleSubcaches(
         classified: List<Pair<ActionsCacheEntry, CacheFamily>>,
         now: Instant,
-        defaultBytesAfterExplicit: Long,
+        repoBytesAfterExplicit: Long,
         highWaterMarkBytes: Long,
-        keptHomeWindowStart: Instant?,
+        keptHomeWindows: List<Pair<Instant, Instant>>,
+        extraKeep: Int = 0,
+        highPressureGraceMinutes: Long = OPAQUE_HIGH_PRESSURE_GRACE_MINUTES,
     ): List<CacheDecision> {
         val decisions = mutableListOf<CacheDecision>()
         val byFamily =
@@ -401,25 +432,27 @@ internal object MasterCachePruner {
                 .mapNotNull { (entry, fam) -> (fam as? CacheFamily.OpaqueGradleSubcache)?.let { entry to fam } }
                 .groupBy { it.second.familyName }
 
-        val protectedKeys = linkedSetOf<Long>()
-        val overflowCandidates = mutableListOf<Pair<ActionsCacheEntry, CacheFamily.OpaqueGradleSubcache>>()
+        val stage1Overflow = mutableListOf<Pair<ActionsCacheEntry, CacheFamily.OpaqueGradleSubcache>>()
+        val stage2Overflow = mutableListOf<Pair<ActionsCacheEntry, CacheFamily.OpaqueGradleSubcache>>()
         val minOpaqueAge = Duration.ofHours(OPAQUE_MIN_AGE_HOURS)
+        val highPressureGrace = Duration.ofMinutes(highPressureGraceMinutes)
 
         for ((familyName, items) in byFamily) {
-            val minKeep = opaqueMinKeep(familyName)
+            val minKeep = opaqueMinKeep(familyName) + extraKeep
             val sorted = items.sortedWith { a, b -> OPAQUE_RECENCY_DESC.compare(a.first, b.first) }
             for ((idx, pair) in sorted.withIndex()) {
                 val (entry, fam) = pair
                 val inKeptHomeWindow =
-                    keptHomeWindowStart != null &&
-                        (!entry.createdAt.isBefore(keptHomeWindowStart) || !entry.lastAccessedAt.isBefore(keptHomeWindowStart))
-                if (idx < minKeep || !isOlderThan(entry, now, minOpaqueAge) || inKeptHomeWindow) {
-                    protectedKeys.add(entry.id)
+                    keptHomeWindows.any { (start, end) ->
+                        !entry.createdAt.isBefore(start) && !entry.createdAt.isAfter(end)
+                    }
+                val withinGrace = !isOlderThan(entry, now, highPressureGrace)
+                if (idx < minKeep || inKeptHomeWindow || withinGrace) {
                     val reason =
                         when {
                             idx < minKeep -> "top-$minKeep in $familyName"
-                            !isOlderThan(entry, now, minOpaqueAge) -> "< ${OPAQUE_MIN_AGE_HOURS}h age floor in $familyName"
-                            else -> "within kept gradle-home-v2 reference window in $familyName"
+                            inKeptHomeWindow -> "within kept gradle-home-v2 creation window in $familyName"
+                            else -> "< ${highPressureGraceMinutes}m grace floor in $familyName"
                         }
                     decisions.add(
                         CacheDecision(
@@ -429,41 +462,54 @@ internal object MasterCachePruner {
                             PruneDecisionReason.KeepLatest(reason),
                         ),
                     )
+                } else if (isOlderThan(entry, now, minOpaqueAge)) {
+                    stage1Overflow.add(pair)
                 } else {
-                    overflowCandidates.add(pair)
+                    stage2Overflow.add(pair)
                 }
             }
         }
 
-        // Only trim eligible old opaque sub-caches (oldest-accessed first) if default-branch bytes remain above high-water mark.
-        var projected = defaultBytesAfterExplicit
-        val orderedOverflow =
-            overflowCandidates.sortedWith(
-                compareBy<Pair<ActionsCacheEntry, CacheFamily.OpaqueGradleSubcache>> { it.first.lastAccessedAt }
-                    .thenBy { it.first.createdAt }
-                    .thenBy { it.first.id },
-            )
-        for ((entry, fam) in orderedOverflow) {
-            if (entry.id in protectedKeys) continue
-            if (projected > highWaterMarkBytes) {
-                decisions.add(
-                    CacheDecision(
-                        entry,
-                        fam,
-                        delete = true,
-                        reason = PruneDecisionReason.DeleteSuperseded("opaque ${fam.familyName} overflow > ${formatGiB(highWaterMarkBytes)} threshold"),
-                    ),
-                )
-                projected -= entry.sizeInBytes
-            } else {
-                decisions.add(
-                    CacheDecision(
-                        entry,
-                        fam,
-                        delete = false,
-                        reason = PruneDecisionReason.KeepLatest("within ${formatGiB(highWaterMarkBytes)} target"),
-                    ),
-                )
+        val evictionOrder =
+            compareBy<Pair<ActionsCacheEntry, CacheFamily.OpaqueGradleSubcache>> { opaqueEvictionTier(it.second.familyName) }
+                .thenBy { it.first.lastAccessedAt }
+                .thenBy { it.first.createdAt }
+                .thenBy { it.first.id }
+
+        // Stage 1: evict >24h orphans first (Tier 1 -> Tier 2 -> Tier 3, oldest-accessed first).
+        // Stage 2: if repo total still exceeds HWM, evict 45m/60m..24h non-protected orphans in the same tier order.
+        var projected = repoBytesAfterExplicit
+        for ((stageLabel, pool) in listOf(
+            "stage1 >${OPAQUE_MIN_AGE_HOURS}h" to stage1Overflow.sortedWith(evictionOrder),
+            "stage2 high-pressure >${highPressureGraceMinutes}m" to stage2Overflow.sortedWith(evictionOrder),
+        )) {
+            for ((entry, fam) in pool) {
+                if (projected > highWaterMarkBytes) {
+                    decisions.add(
+                        CacheDecision(
+                            entry,
+                            fam,
+                            delete = true,
+                            reason = PruneDecisionReason.DeleteSuperseded("opaque ${fam.familyName} $stageLabel overflow > ${formatGiB(highWaterMarkBytes)} threshold"),
+                        ),
+                    )
+                    projected -= entry.sizeInBytes
+                } else {
+                    val reason =
+                        if (stageLabel.startsWith("stage2")) {
+                            "< ${OPAQUE_MIN_AGE_HOURS}h age floor (within ${formatGiB(highWaterMarkBytes)} target) in ${fam.familyName}"
+                        } else {
+                            "within ${formatGiB(highWaterMarkBytes)} target"
+                        }
+                    decisions.add(
+                        CacheDecision(
+                            entry,
+                            fam,
+                            delete = false,
+                            reason = PruneDecisionReason.KeepLatest(reason),
+                        ),
+                    )
+                }
             }
         }
         return decisions
@@ -545,19 +591,27 @@ internal object MasterCachePruner {
                 err.println("ERROR: Active-run safety check failed: ${failure.message}")
                 return 1
             }
-        if (activeRuns > 0) {
-            val msg = "Skipping master cache pruning: $activeRuns active (in_progress/queued) run(s) on '$branch'."
-            out.println(msg)
-            appendSummaryIfConfigured(env, "## Master Cache Prune Skipped\n\n$msg\n", err)
-            return 0
-        }
-
         val caches =
             client.listCaches(repo).getOrElse { failure ->
                 err.println("ERROR: Unable to list Actions caches for $repo: ${failure.message}")
                 return 1
             }
-        val plan = planPrune(caches, branch, now, minAgeMinutes)
+        val totalBefore = caches.sumOf { it.sizeInBytes }
+        val burstMode = activeRuns > 0
+        if (burstMode && totalBefore < WARN_THRESHOLD_BYTES) {
+            val msg = "Skipping master cache pruning: $activeRuns active (in_progress/queued) run(s) on '$branch'."
+            out.println(msg)
+            appendSummaryIfConfigured(env, "## Master Cache Prune Skipped\n\n$msg\n", err)
+            return 0
+        }
+        if (burstMode) {
+            val msg =
+                "Active run(s) detected on '$branch' ($activeRuns), but cache total is " +
+                    "${formatGiB(totalBefore)} (>= ${formatGiB(WARN_THRESHOLD_BYTES)}); " +
+                    "engaging conservative burst-mode pruning (keep+1, ${BURST_EMERGENCY_MIN_AGE_MINUTES}m grace)."
+            out.println(msg)
+        }
+        val plan = planPrune(caches, branch, now, minAgeMinutes, burstMode = burstMode)
         val candidates = plan.decisions.filter { it.delete }
 
         var deletedCount = 0

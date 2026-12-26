@@ -155,6 +155,25 @@ jobs:
                   :integrations:spring:mazewall-spring-boot-starter:check
                   :integrations:spring:mazewall-spring-boot-starter:jar
                   --max-workers=2 --build-cache --configuration-cache --continue --console=plain
+            - name: Run JVMTI-eBPF Host Quality Checks
+              if: needs.prepare-ci-tool.outputs.integrations_tier_e == 'true'
+              run: |
+                  set -euo pipefail
+                  if ! command -v clang >/dev/null 2>&1; then
+                      sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang
+                  fi
+                  ./gradlew -PincludeJvmtiEbpfProfiler=true \
+                      :profiler-jvmti-ebpf:compileKotlin \
+                      :profiler-jvmti-ebpf:compileToolingKotlin \
+                      :profiler-jvmti-ebpf:compileTestKotlin \
+                      :profiler-jvmti-ebpf:compileIntegrationTestKotlin \
+                      :profiler-jvmti-ebpf:compileFreshJvmTestKotlin \
+                      :profiler-jvmti-ebpf:compileRootfulContainerTestKotlin \
+                      :profiler-jvmti-ebpf:unitCheck \
+                      :profiler-jvmti-ebpf:ktlintCheck \
+                      :profiler-jvmti-ebpf:detektMain \
+                      :profiler-jvmti-ebpf:detektTooling \
+                      --max-workers=2 --build-cache --configuration-cache --console=plain
             - name: Run Demo Checks
               if: github.event_name == 'pull_request' && needs.prepare-ci-tool.outputs.integrations_demos == 'true'
               run: >-
@@ -180,54 +199,6 @@ jobs:
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: integrations-and-consumers-junit
-                  path: |
-                      **/build/test-results/**/*.xml
-                      **/hs_err_pid*.log
-                  if-no-files-found: ignore
-
-    jvmti-ebpf-quality:
-        name: JVMTI-eBPF Host Quality
-        needs: [prepare-ci-tool]
-        runs-on: ubuntu-26.04
-        timeout-minutes: 30
-        permissions:
-            contents: read
-        steps:
-            - name: Checkout Code
-              if: needs.prepare-ci-tool.outputs.integrations_tier_e == 'true'
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  persist-credentials: false
-            - name: Setup JDK 25 & Gradle
-              if: needs.prepare-ci-tool.outputs.integrations_tier_e == 'true'
-              uses: ./.github/actions/setup-jdk-gradle
-              with:
-                  cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
-                  cache-read-only: "true"
-            - name: Run JVMTI-eBPF Host Quality Checks
-              if: needs.prepare-ci-tool.outputs.integrations_tier_e == 'true'
-              run: |
-                  set -euo pipefail
-                  if ! command -v clang >/dev/null 2>&1; then
-                      sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang
-                  fi
-                  ./gradlew -PincludeJvmtiEbpfProfiler=true \
-                      :profiler-jvmti-ebpf:compileKotlin \
-                      :profiler-jvmti-ebpf:compileToolingKotlin \
-                      :profiler-jvmti-ebpf:compileTestKotlin \
-                      :profiler-jvmti-ebpf:compileIntegrationTestKotlin \
-                      :profiler-jvmti-ebpf:compileFreshJvmTestKotlin \
-                      :profiler-jvmti-ebpf:compileRootfulContainerTestKotlin \
-                      :profiler-jvmti-ebpf:unitCheck \
-                      :profiler-jvmti-ebpf:ktlintCheck \
-                      :profiler-jvmti-ebpf:detektMain \
-                      :profiler-jvmti-ebpf:detektTooling \
-                      --build-cache --configuration-cache --console=plain
-            - name: Upload JUnit Results on Failure
-              if: failure() && needs.prepare-ci-tool.outputs.integrations_tier_e == 'true'
-              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-              with:
-                  name: jvmti-ebpf-quality-junit
                   path: |
                       **/build/test-results/**/*.xml
                       **/hs_err_pid*.log
@@ -850,7 +821,7 @@ jobs:
 
     build-test-publish:
         name: Build, Test, Security Scan & Publish
-        needs: [core-quality, integrations-and-consumers, jvmti-ebpf-quality, native-and-agentless, baseline-kernel, confined-helper-kernel, security-check]
+        needs: [core-quality, integrations-and-consumers, native-and-agentless, baseline-kernel, confined-helper-kernel, security-check]
         if: always()
         runs-on: ubuntu-26.04
         permissions:
@@ -865,74 +836,6 @@ jobs:
                   CI_NEEDS: ${{ toJSON(needs) }}
               run: python3 scripts/ci_required_gate.py
 
-    publish:
-        name: Publish Verified Packages
-        needs: [build-test-publish]
-        if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
-        concurrency:
-            group: publish-snapshot
-            cancel-in-progress: false
-        runs-on: ubuntu-26.04
-        timeout-minutes: 30
-        permissions:
-            contents: read
-            packages: write
-        steps:
-            - name: Checkout Code
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  fetch-depth: 2
-                  persist-credentials: false
-            - name: Check Published Module Changes
-              id: publish_gate
-              run: |
-                  set -euo pipefail
-                  if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
-                      echo "HEAD^1 unavailable; failing closed to publish"
-                      printf 'run=true\n' >> "$GITHUB_OUTPUT"
-                      exit 0
-                  fi
-                  if ! changed="$(git diff --name-only HEAD^1 HEAD)"; then
-                      echo "git diff failed; failing closed to publish"
-                      printf 'run=true\n' >> "$GITHUB_OUTPUT"
-                      exit 0
-                  fi
-                  if printf '%s\n' "$changed" | grep -Eq '^(platform/|enforcer/|profiler/src/|profiler/build\.gradle\.kts|profiler/gradle\.lockfile|sbob/|build-logic/|gradle/|build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle\.lockfile|settings-gradle\.lockfile|gradlew)'; then
-                      printf 'run=true\n' >> "$GITHUB_OUTPUT"
-                  else
-                      echo "No published module changes detected; skipping publish"
-                      printf 'run=false\n' >> "$GITHUB_OUTPUT"
-                  fi
-            - name: Setup JDK 25 & Gradle
-              if: steps.publish_gate.outputs.run == 'true'
-              uses: ./.github/actions/setup-jdk-gradle
-              with:
-                  cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
-                  cache-read-only: "true"
-            - name: Publish to GitHub Packages
-              if: steps.publish_gate.outputs.run == 'true'
-              run: >-
-                  ./gradlew
-                  :platform:publishMavenJavaPublicationToGitHubPackagesRepository
-                  :sbob:annotations:publishMavenJavaPublicationToGitHubPackagesRepository
-                  :sbob:schema:publishMavenJavaPublicationToGitHubPackagesRepository
-                  :sbob:core:publishMavenJavaPublicationToGitHubPackagesRepository
-                  :sbob:graalvm-feature:publishMavenJavaPublicationToGitHubPackagesRepository
-                  :sbob:cli:publishMavenJavaPublicationToGitHubPackagesRepository
-                  :sbob:gradle-plugin:publishPluginMavenPublicationToGitHubPackagesRepository
-                  :sbob:gradle-plugin:publishSbobPluginMarkerMavenPublicationToGitHubPackagesRepository
-                  :sbob:runtime:publishMavenJavaPublicationToGitHubPackagesRepository
-                  :sbob:agent:publishMavenJavaPublicationToGitHubPackagesRepository
-                  :sbob:spring-boot:publishMavenJavaPublicationToGitHubPackagesRepository
-                  :sbob:adapters:publishMavenJavaPublicationToGitHubPackagesRepository
-                  :sbob:micronaut:publishMavenJavaPublicationToGitHubPackagesRepository
-                  :enforcer:publishMavenJavaPublicationToGitHubPackagesRepository
-                  :profiler:publishMavenJavaPublicationToGitHubPackagesRepository
-                  --no-build-cache --no-configuration-cache --no-daemon --console=plain
-              env:
-                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-                  GITHUB_ACTOR: ${{ github.actor }}
-
     publish-preview:
         name: Publish Developer Preview
         needs: [build-test-publish]
@@ -941,5 +844,3 @@ jobs:
             contents: read
             packages: write
         uses: ./.github/workflows/_publish-preview.yml
-        secrets:
-            GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}

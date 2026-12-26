@@ -67,7 +67,7 @@ internal data class RoutingDecision(
                 "demos" to runDemos.toString(),
                 "consumers" to runConsumers.toString(),
                 "tier_e" to runTierE.toString(),
-                "any" to (runBuildLogic || runSpringDemos || runDemos || runConsumers).toString(),
+                "any" to (runBuildLogic || runSpringDemos || runDemos || runConsumers || runTierE).toString(),
             )
             RoutingScope.ALL -> {
                 val baselineNormalized = normalizedBaselineTasks()
@@ -85,7 +85,7 @@ internal data class RoutingDecision(
                     "integrations_demos" to runDemos.toString(),
                     "integrations_consumers" to runConsumers.toString(),
                     "integrations_tier_e" to runTierE.toString(),
-                    "integrations_any" to (runBuildLogic || runSpringDemos || runDemos || runConsumers).toString(),
+                    "integrations_any" to (runBuildLogic || runSpringDemos || runDemos || runConsumers || runTierE).toString(),
                 )
             }
         }
@@ -142,6 +142,7 @@ internal object PathRouter {
         ".github/workflows/ci-perf-report.yml",
         ".github/workflows/nightly-ecosystem.yml",
         ".github/workflows/nightly-mutation.yml",
+        ".github/workflows/nightly-snapshot.yml",
         ".github/workflows/security-scanners.yml",
         "tools/ci/src/main/kotlin/io/mazewall/ci/MasterCachePruner.kt",
         "tools/ci/src/main/kotlin/io/mazewall/ci/PerfReporter.kt",

@@ -170,11 +170,11 @@ class MasterCachePrunerTest {
     }
 
     @Test
-    fun `protects top-2 opaque subcaches, 24h age floor, kept-home window, and scopes 8_0 GB HWM to master`() {
+    fun `protects top-2 opaque subcaches, discrete kept-home creation windows, tiers, and 6_5 GB repo-wide HWM`() {
         val shaNew = "1".repeat(40)
         val caches =
             listOf(
-                // Oldest kept writer home created 30h ago -> reference window starts 30h45m ago.
+                // Kept writer home created 30h ago -> protects ONLY sub-caches created in [30h30m, 29h55m].
                 entry(10L, "gradle-home-v2|Linux-X64|integrations-and-consumers[b8a35c2f917259958c9abe8f2ff1b5ff]-$shaNew", 20_000_000L, createdHoursAgo = 30L, accessedHoursAgo = 2L),
             ) +
                 (1L..5L).map { idx ->
@@ -183,56 +183,67 @@ class MasterCachePrunerTest {
                         key = "gradle-build-cache-v2-${idx.toString().padStart(32, 'a')}",
                         size = 2_000_000_000L,
                         createdHoursAgo = 50L + idx,
-                        accessedHoursAgo = 30L + idx * 5L, // id=1..2 top-2; id=3..5 older than 24h and outside window
+                        accessedHoursAgo = if (idx <= 2L) idx else 30L + idx * 5L, // id=1..2 top-2 (accessed 1h/2h ago); id=3..5 older than 24h and outside window
                     )
                 } +
                 entry(
                     id = 6L,
                     key = "gradle-build-cache-v2-${"6".padStart(32, 'a')}",
                     size = 500_000_000L,
-                    createdHoursAgo = 26L,
-                    accessedHoursAgo = 20L, // beyond top-2 but protected by < 24h age floor
+                    createdHoursAgo = 4L,
+                    accessedHoursAgo = 3L, // beyond top-2, < 24h, outside kept-home window -> eligible in stage-2 high-pressure
                 ) +
                 entry(
                     id = 7L,
                     key = "gradle-build-cache-v2-${"7".padStart(32, 'a')}",
                     size = 500_000_000L,
-                    createdHoursAgo = 48L,
-                    accessedHoursAgo = 30L, // beyond top-2 and > 24h, but protected by kept-home window (>= 30h45m ago)
+                    createdHoursAgo = 30L, // inside kept-home creation window [30h30m, 29h55m]
+                    accessedHoursAgo = 30L,
                 ) +
                 listOf(
                     entry(8L, "gradle-dependencies-v2-${"8".padStart(32, 'b')}", 400_000_000L, createdHoursAgo = 60L, accessedHoursAgo = 40L),
                     entry(9L, "gradle-dependencies-v2-${"9".padStart(32, 'b')}", 400_000_000L, createdHoursAgo = 61L, accessedHoursAgo = 41L),
+                    // Tier 3 older than Tier 1: still evicted AFTER Tier 1 under priority ordering!
                     entry(11L, "gradle-dependencies-v2-${"11".padStart(32, 'b')}", 400_000_000L, createdHoursAgo = 62L, accessedHoursAgo = 60L),
-                    // Huge PR-ref cache must not trigger master opaque deletions below 8 GB default-branch bytes.
-                    entry(12L, "gradle-build-cache-v2-${"c".repeat(32)}", 5_000_000_000L, createdHoursAgo = 1L, accessedHoursAgo = 1L, ref = "refs/pull/99/merge"),
+                    // PR-ref cache contributes to repo-wide total but is NEVER deleted.
+                    entry(12L, "gradle-build-cache-v2-${"c".repeat(32)}", 1_000_000_000L, createdHoursAgo = 1L, accessedHoursAgo = 1L, ref = "refs/pull/99/merge"),
                 )
-        // Default-branch total = 0.02 + 10.0 + 1.0 + 1.2 = 12.22 GB > 8.0 GB.
-        // Eligible overflow (oldest accessed first): id=11 (0.4 -> 11.82), id=5 (2.0 -> 9.82), id=4 (2.0 -> 7.82 <= 8.0), so id=3 stays!
+        // Repo total = 0.02 + 10.0 + 1.0 + 1.2 + 1.0 = 13.22 GB > 6.5 GB.
+        // Stage 1 Tier 1 (oldest accessed first): id=5 (2.0 -> 11.22), id=4 (2.0 -> 9.22), id=3 (2.0 -> 7.22).
+        // Stage 1 Tier 3: id=11 (0.4 -> 6.82).
+        // Stage 2 Tier 1: id=6 (0.5 -> 6.32 <= 6.5).
         val plan = MasterCachePruner.planPrune(caches, "master", now)
         val byId = plan.decisions.associateBy { it.entry.id }
         assertFalse(byId.getValue(1L).delete) // top-2
         assertFalse(byId.getValue(2L).delete) // top-2
-        assertFalse(byId.getValue(6L).delete) // < 24h age floor
-        assertFalse(byId.getValue(7L).delete) // within kept gradle-home-v2 reference window
+        assertTrue(byId.getValue(6L).delete) // stage-2 high-pressure orphan (4h old, outside kept-home window)
+        assertFalse(byId.getValue(7L).delete) // within kept gradle-home-v2 creation window
         assertFalse(byId.getValue(8L).delete) // top-2 in gradle-dependencies-v2
         assertFalse(byId.getValue(9L).delete) // top-2 in gradle-dependencies-v2
-        assertTrue(byId.getValue(11L).delete)
+        assertTrue(byId.getValue(11L).delete) // stage-1 Tier 3 evicted after Tier 1
         assertTrue(byId.getValue(5L).delete)
         assertTrue(byId.getValue(4L).delete)
-        assertFalse(byId.getValue(3L).delete) // already <= 8.0 GB default-branch target
+        assertTrue(byId.getValue(3L).delete)
         assertFalse(12L in byId) // PR ref untouched
 
-        // Confirm PR-ref bytes alone cannot push default-branch total above HWM.
-        val underHwm =
+        // Confirm grace floor protects very recent (< 45m) orphans even above HWM.
+        val recent =
             listOf(
-                entry(20L, "gradle-build-cache-v2-${"2".repeat(32)}", 1_000_000_000L, createdHoursAgo = 80L, accessedHoursAgo = 70L),
-                entry(21L, "gradle-build-cache-v2-${"3".repeat(32)}", 1_000_000_000L, createdHoursAgo = 81L, accessedHoursAgo = 71L),
-                entry(22L, "gradle-build-cache-v2-${"4".repeat(32)}", 1_000_000_000L, createdHoursAgo = 82L, accessedHoursAgo = 72L),
-                entry(23L, "gradle-build-cache-v2-${"5".repeat(32)}", 9_000_000_000L, createdHoursAgo = 1L, accessedHoursAgo = 1L, ref = "refs/pull/100/merge"),
+                entry(20L, "gradle-build-cache-v2-${"2".repeat(32)}", 2_500_000_000L, createdHoursAgo = 1L, accessedHoursAgo = 0L).copy(
+                    createdAt = now.minusSeconds(20L * 60L),
+                    lastAccessedAt = now.minusSeconds(10L * 60L),
+                ),
+                entry(21L, "gradle-build-cache-v2-${"3".repeat(32)}", 2_500_000_000L, createdHoursAgo = 1L, accessedHoursAgo = 0L).copy(
+                    createdAt = now.minusSeconds(25L * 60L),
+                    lastAccessedAt = now.minusSeconds(15L * 60L),
+                ),
+                entry(22L, "gradle-build-cache-v2-${"4".repeat(32)}", 2_500_000_000L, createdHoursAgo = 1L, accessedHoursAgo = 0L).copy(
+                    createdAt = now.minusSeconds(30L * 60L),
+                    lastAccessedAt = now.minusSeconds(20L * 60L),
+                ),
             )
-        val underPlan = MasterCachePruner.planPrune(underHwm, "master", now)
-        assertTrue(underPlan.decisions.none { it.delete })
+        val recentPlan = MasterCachePruner.planPrune(recent, "master", now)
+        assertTrue(recentPlan.decisions.none { it.delete })
     }
 
     @Test
@@ -348,5 +359,73 @@ class MasterCachePrunerTest {
         // 4. Hard failure returns exit 1
         deleteResult = DeleteCacheResult.Failed("HTTP 403 forbidden")
         assertEquals(1, runExecute(apply = true))
+    }
+
+    @Test
+    fun `execute engages conservative burst-mode pruning when active runs overlap at least 8_5 GB cache`(
+        @TempDir tempDir: Path,
+    ) {
+        val shaOld = "0".repeat(40)
+        val shaMid = "1".repeat(40)
+        val shaNew = "2".repeat(40)
+        val k1 = "936071e43cbe311a"
+        val h1 = "3".repeat(64)
+        val h2 = "4".repeat(64)
+        val bigCaches =
+            listOf(
+                entry(1L, "container-gradle-build-cache-v2-Linux-X64-$k1-$h1-$h2-$shaOld", 3_000_000_000L, createdHoursAgo = 3L, accessedHoursAgo = 2L),
+                entry(2L, "container-gradle-build-cache-v2-Linux-X64-$k1-$h1-$h2-$shaMid", 3_000_000_000L, createdHoursAgo = 2L, accessedHoursAgo = 1L),
+                entry(3L, "container-gradle-build-cache-v2-Linux-X64-$k1-$h1-$h2-$shaNew", 3_000_000_000L, createdHoursAgo = 0L, accessedHoursAgo = 0L),
+            )
+        val deletedIds = mutableListOf<Long>()
+        val client =
+            object : GitHubApiClient {
+                override fun resolveDefaultRepo() = Result.success("Pilleo/mazewall")
+
+                override fun listCaches(repo: String) = Result.success(bigCaches)
+
+                override fun deleteCache(
+                    repo: String,
+                    id: Long,
+                ): DeleteCacheResult {
+                    deletedIds.add(id)
+                    return DeleteCacheResult.Deleted
+                }
+
+                override fun countActiveRuns(
+                    repo: String,
+                    branch: String,
+                ) = Result.success(1)
+
+                override fun listWorkflowRuns(
+                    repo: String,
+                    workflowFile: String,
+                    limit: Int,
+                ) = Result.success(emptyList<WorkflowRunSummary>())
+
+                override fun listRunJobs(
+                    repo: String,
+                    runId: Long,
+                    attempt: Int,
+                ) = Result.success(emptyList<WorkflowJobSummary>())
+
+                override fun coreRateLimitRemaining() = Result.success(900)
+            }
+        val out = StringWriter()
+        val exit =
+            MasterCachePruner.execute(
+                repoArg = "Pilleo/mazewall",
+                branch = "master",
+                apply = true,
+                client = client,
+                now = now,
+                env = mapOf("GITHUB_STEP_SUMMARY" to tempDir.resolve("summary.md").toString()),
+                out = PrintWriter(out, true),
+                err = PrintWriter(StringWriter(), true),
+            )
+        assertEquals(0, exit)
+        assertTrue("conservative burst-mode pruning" in out.toString())
+        // keep+1 preserves id=3 and id=2; only id=1 (3h old > 60m grace) is deleted.
+        assertEquals(listOf(1L), deletedIds)
     }
 }

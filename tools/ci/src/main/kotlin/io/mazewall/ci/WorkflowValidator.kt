@@ -142,6 +142,7 @@ internal object WorkflowValidator {
         validateNightlyMutationWorkflow(repoRoot, violations)
         validateSecurityScannersWorkflow(repoRoot, violations)
         validateNightlyEcosystemWorkflow(repoRoot, violations)
+        validateNightlySnapshotWorkflow(repoRoot, violations)
         validateDependabotPolicy(dependabotDoc, violations)
         validateSetupJdkGradleAction(setupActionDoc, violations)
         validateRunCiToolActionOutputs(ciJobs, runCiToolDoc, violations)
@@ -168,8 +169,8 @@ internal object WorkflowValidator {
                 return emptyList()
             }
         val lanes = GATE_LANE_ENUM_RE.findAll(laneBlock).map { it.groupValues[1] }.toList()
-        if (lanes.size != 7) {
-            violations.add("Expected 7 lanes in scripts/ci_required_gate.py, found ${lanes.size}: $lanes")
+        if (lanes.size != 6) {
+            violations.add("Expected 6 lanes in scripts/ci_required_gate.py, found ${lanes.size}: $lanes")
         }
         return lanes
     }
@@ -242,7 +243,7 @@ internal object WorkflowValidator {
         } else if ("needs" in coreJob && asStringList(coreJob["needs"]).isNotEmpty()) {
             violations.add("ci.yml: 'core-quality' must start at t=0 without needs dependencies")
         }
-        for (consumerJob in listOf("integrations-and-consumers", "jvmti-ebpf-quality", "baseline-kernel", "native-and-agentless", "confined-helper-kernel", "security-check")) {
+        for (consumerJob in listOf("integrations-and-consumers", "baseline-kernel", "native-and-agentless", "confined-helper-kernel", "security-check")) {
             val job = asStringMap(ciJobs[consumerJob])
             val needs = asStringList(job?.get("needs"))
             if ("prepare-ci-tool" !in needs) {
@@ -369,14 +370,8 @@ internal object WorkflowValidator {
         publishDoc: Map<String, Any?>,
         violations: MutableList<String>,
     ) {
-        val snapshotSteps = stepsByName(ciJobs["publish"])
-        val setupWith = asStringMap(snapshotSteps["Setup JDK 25 & Gradle"]?.get("with"))
-        if (setupWith?.get("cache-read-only") != "true" && setupWith?.get("cache-read-only") != true) {
-            violations.add("ci.yml: publish job must use cache-read-only: true")
-        }
-        val publishPkgRun = snapshotSteps["Publish to GitHub Packages"]?.get("run") as? String ?: ""
-        if ("--no-build-cache" !in publishPkgRun) {
-            violations.add("ci.yml: publish 'Publish to GitHub Packages' must pass --no-build-cache")
+        if ("publish" in ciJobs) {
+            violations.add("ci.yml: snapshot publishing must run in nightly-snapshot.yml, not ci.yml")
         }
 
         val previewCaller = asStringMap(ciJobs["publish-preview"])
@@ -395,8 +390,8 @@ internal object WorkflowValidator {
             violations.add("ci.yml: publish-preview caller must declare packages: write")
         }
         val callerSecrets = asStringMap(previewCaller["secrets"])
-        if (callerSecrets?.containsKey("GRADLE_ENCRYPTION_KEY") != true) {
-            violations.add("ci.yml: publish-preview caller must pass GRADLE_ENCRYPTION_KEY")
+        if (callerSecrets?.containsKey("GRADLE_ENCRYPTION_KEY") == true) {
+            violations.add("ci.yml: publish-preview caller must not pass GRADLE_ENCRYPTION_KEY (preview publishes cache-free)")
         }
 
         val topPerms = asStringMap(publishDoc["permissions"])
@@ -405,13 +400,16 @@ internal object WorkflowValidator {
         }
         val onBlock = asStringMap(publishDoc["on"])
         val workflowCall = asStringMap(onBlock?.get("workflow_call"))
-        val callSecret = asStringMap(asStringMap(workflowCall?.get("secrets"))?.get("GRADLE_ENCRYPTION_KEY"))
-        if (callSecret == null || callSecret["required"] != false) {
-            violations.add("_publish-preview.yml: workflow_call.secrets.GRADLE_ENCRYPTION_KEY must set required: false")
+        val callSecrets = asStringMap(workflowCall?.get("secrets"))
+        if (callSecrets?.containsKey("GRADLE_ENCRYPTION_KEY") == true) {
+            violations.add("_publish-preview.yml: workflow_call.secrets must not declare GRADLE_ENCRYPTION_KEY (preview publishes cache-free)")
         }
         val subJobs = asStringMap(publishDoc["jobs"]) ?: emptyMap()
         val pubPreview = asStringMap(subJobs["publish-preview"])
         val pubSteps = stepsByName(pubPreview)
+        if (pubSteps.values.any { (it["uses"] as? String)?.startsWith("./.github/actions/setup-jdk-gradle") == true }) {
+            violations.add("_publish-preview.yml: publish-preview must not use setup-jdk-gradle (use plain actions/setup-java for hermeticity)")
+        }
         val checkout = pubSteps.values.firstOrNull { (it["uses"] as? String)?.startsWith("actions/checkout@") == true }
         if (asIntOrNull(asStringMap(checkout?.get("with"))?.get("fetch-depth")) != 0) {
             violations.add("_publish-preview.yml: publish-preview checkout must keep fetch-depth: 0")
@@ -760,6 +758,11 @@ internal object WorkflowValidator {
                 ) {
                     violations.add("ci.yml: $jobId '$stepName' must remain default-branch push only")
                 }
+                val keyRaw = (asStringMap(step["with"])?.get("key") as? String)?.trim().orEmpty()
+                val keyPrefix = keyRaw.substringBefore("\${{")
+                if (!MasterCachePruner.isKnownMasterCachePrefix(keyPrefix)) {
+                    violations.add("ci.yml: $jobId '$stepName' cache key prefix '$keyPrefix' is unclassified in MasterCachePruner")
+                }
             }
         }
         if (writerJobs != MasterCachePruner.WRITER_GRADLE_HOME_JOBS) {
@@ -1031,6 +1034,63 @@ internal object WorkflowValidator {
             val reportPerms = asStringMap(reportJob["permissions"]) ?: emptyMap()
             if (reportPerms["issues"] != "write" || "contents" in reportPerms) {
                 violations.add("nightly-ecosystem.yml: report-status permissions must include issues: write without contents permissions")
+            }
+        }
+    }
+
+    internal fun validateNightlySnapshotWorkflow(
+        repoRoot: Path,
+        violations: MutableList<String>,
+    ) {
+        val workflowPath = repoRoot.resolve(".github/workflows/nightly-snapshot.yml")
+        val doc = loadSingleYamlMapping(workflowPath, ".github/workflows/nightly-snapshot.yml")
+            .getOrElse {
+                violations.add(it.message ?: "missing nightly-snapshot.yml")
+                return
+            }
+        val topPerms = asStringMap(doc["permissions"])
+        if (topPerms == null || topPerms.isNotEmpty()) {
+            violations.add("nightly-snapshot.yml: must declare empty top-level permissions: {}")
+        }
+        val onBlock = asStringMap(doc["on"])
+        if (asListOfMaps(onBlock?.get("schedule")).isEmpty()) {
+            violations.add("nightly-snapshot.yml: must declare schedule trigger")
+        }
+        if (onBlock?.containsKey("pull_request") == true || onBlock?.containsKey("push") == true) {
+            violations.add("nightly-snapshot.yml: must not trigger on pull_request or push")
+        }
+        val jobs = asStringMap(doc["jobs"]) ?: emptyMap()
+        val pubJob = asStringMap(jobs["publish-snapshot"])
+        if (pubJob == null) {
+            violations.add("nightly-snapshot.yml: missing publish-snapshot job")
+        } else {
+            val perms = asStringMap(pubJob["permissions"]) ?: emptyMap()
+            if (perms["packages"] != "write" || perms["contents"] != "read") {
+                violations.add("nightly-snapshot.yml: publish-snapshot permissions must include contents: read and packages: write")
+            }
+            val steps = stepsByName(pubJob)
+            if (steps.values.any {
+                    val uses = it["uses"] as? String ?: ""
+                    uses.startsWith("./.github/actions/setup-jdk-gradle") || uses.startsWith("gradle/actions/setup-gradle@")
+                }
+            ) {
+                violations.add("nightly-snapshot.yml: publish-snapshot must not use setup-jdk-gradle or setup-gradle (hermetic publish)")
+            }
+            val publishRun = steps["Publish to GitHub Packages"]?.get("run") as? String ?: ""
+            if ("--no-build-cache" !in publishRun || "--no-configuration-cache" !in publishRun) {
+                violations.add("nightly-snapshot.yml: Publish to GitHub Packages must pass --no-build-cache and --no-configuration-cache")
+            }
+        }
+        val reportJob = asStringMap(jobs["report-status"])
+        if (reportJob == null) {
+            violations.add("nightly-snapshot.yml: missing report-status job")
+        } else {
+            if (asStringList(reportJob["needs"]) != listOf("publish-snapshot")) {
+                violations.add("nightly-snapshot.yml: report-status must declare needs: [publish-snapshot]")
+            }
+            val reportPerms = asStringMap(reportJob["permissions"]) ?: emptyMap()
+            if (reportPerms["issues"] != "write" || "contents" in reportPerms || "packages" in reportPerms) {
+                violations.add("nightly-snapshot.yml: report-status permissions must include issues: write without contents or packages permissions")
             }
         }
     }

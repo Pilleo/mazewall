@@ -50,6 +50,9 @@ internal data class PerfThresholds(
     val nonDefaultRefFailBytes: Long = 1_500_000_000L,
     val failureRateWarnPct: Double = 5.0,
     val failureRateFailPct: Double = 10.0,
+    val prInfraFlakeWarnPct: Double = 5.0,
+    val prInfraFlakeFailPct: Double = 15.0,
+    val prFailureWarnPct: Double = 30.0,
     val baselineKernelP90WarnSeconds: Long = 660L,
     val coreQualityP90WarnSeconds: Long = 600L,
     val integrationsP90WarnSeconds: Long = 660L,
@@ -149,6 +152,7 @@ internal object PerfReporter {
             "Run Build Logic Checks",
             "Run Tools CI Checks",
             "Run Plugin and Spring Integration Checks",
+            "Run JVMTI-eBPF Host Quality Checks",
             "Run Demo Checks",
             "Run Spring Integration and Demo Checks",
             "Verify Packaged Consumers on JDK 25",
@@ -160,6 +164,35 @@ internal object PerfReporter {
             "Run IG Enricher Go Unit, Vulnerability, and Build Gates",
         ),
     )
+
+    private val INFRA_STEP_EXACT: Set<String> = setOf(
+        "Checkout Code",
+        "Setup JDK 25 & Gradle",
+        "Set up Go",
+        "Setup Podman Socket",
+        "Prepare CI Tool",
+        "Compute Container Gradle Cache Key",
+        "Identify Confined Runner Image",
+        "Identify Confined Gradle Inputs",
+    )
+
+    internal fun isPrInfraOrFlakeRun(
+        run: WorkflowRunSummary,
+        jobs: List<WorkflowJobSummary>,
+    ): Boolean {
+        if (run.runAttempt > 1 && run.conclusion == "success") return true
+        if (run.conclusion == "timed_out" || run.conclusion == "startup_failure") return true
+        if (run.conclusion == "success") return false
+        for (job in jobs) {
+            if (job.conclusion != "failure" && job.conclusion != "timed_out") continue
+            val failedSteps = job.steps.filter { it.conclusion == "failure" || it.conclusion == "timed_out" }
+            if (failedSteps.isEmpty()) return true
+            if (failedSteps.any { it.name in INFRA_STEP_EXACT || it.name.startsWith("Restore ") || it.name.startsWith("Load ") }) {
+                return true
+            }
+        }
+        return false
+    }
 
     fun isJobActive(job: WorkflowJobSummary): Boolean {
         if (job.conclusion == "skipped" || job.startedAt == null || job.completedAt == null) {
@@ -264,8 +297,20 @@ internal object PerfReporter {
                     )
                 }.sortedWith(compareBy<LaneStat> { it.event }.thenByDescending { it.activeP90Seconds }.thenBy { it.jobName })
 
+        val masterRuns = nonCancelled.filter { it.event == "push" && (it.headBranch == defaultBranch || it.headBranch.isEmpty()) }
+        val prRuns = nonCancelled.filter { it.event == "pull_request" }
         val prunePlan = MasterCachePruner.planPrune(caches, defaultBranch, now)
-        val checks = buildChecks(failureRatePct, failedRuns, nonCancelled.size, laneStats, prunePlan, preCommitStats, localDiskStats, thresholds)
+        val checks =
+            buildChecks(
+                masterRuns = masterRuns,
+                prRuns = prRuns,
+                jobsByRunId = jobsByRunId,
+                laneStats = laneStats,
+                prunePlan = prunePlan,
+                preCommitStats = preCommitStats,
+                localDiskStats = localDiskStats,
+                thresholds = thresholds,
+            )
 
         return PerfReport(
             repo = repo,
@@ -284,9 +329,9 @@ internal object PerfReporter {
     }
 
     private fun buildChecks(
-        failureRatePct: Double,
-        failedRuns: Int,
-        nonCancelledCount: Int,
+        masterRuns: List<WorkflowRunSummary>,
+        prRuns: List<WorkflowRunSummary>,
+        jobsByRunId: Map<Long, List<WorkflowJobSummary>>,
         laneStats: List<LaneStat>,
         prunePlan: PrunePlan,
         preCommitStats: PreCommitStats?,
@@ -318,19 +363,54 @@ internal object PerfReporter {
                 detail = "WARN >= ${MasterCachePruner.formatGiB(thresholds.nonDefaultRefWarnBytes)}",
             ),
         )
-        val failStatus =
+        val masterFailed = masterRuns.count { it.conclusion != "success" }
+        val masterFailurePct = if (masterRuns.isEmpty()) 0.0 else (masterFailed * 100.0) / masterRuns.size
+        val masterFailStatus =
             when {
-                nonCancelledCount == 0 -> MetricStatus.PASS
-                failureRatePct > thresholds.failureRateFailPct -> MetricStatus.FAIL
-                failureRatePct > thresholds.failureRateWarnPct -> MetricStatus.WARN
+                masterRuns.isEmpty() -> MetricStatus.PASS
+                masterFailurePct > thresholds.failureRateFailPct && (masterRuns.size >= 10 || masterFailed >= 2) -> MetricStatus.FAIL
+                masterFailurePct > thresholds.failureRateWarnPct -> MetricStatus.WARN
                 else -> MetricStatus.PASS
             }
         checks.add(
             ScorecardCheck(
-                name = "CI Run Failure Rate",
-                value = "%.1f%% (%d/%d)".format(java.util.Locale.US, failureRatePct, failedRuns, nonCancelledCount),
-                status = failStatus,
-                detail = "WARN > ${thresholds.failureRateWarnPct}%, FAIL > ${thresholds.failureRateFailPct}%",
+                name = "Master Push Failure Rate",
+                value = "%.1f%% (%d/%d)".format(java.util.Locale.US, masterFailurePct, masterFailed, masterRuns.size),
+                status = masterFailStatus,
+                detail = "WARN > ${thresholds.failureRateWarnPct}%, FAIL > ${thresholds.failureRateFailPct}% (min 2 failures when n < 10)",
+            ),
+        )
+        val prInfraFlakes = prRuns.count { isPrInfraOrFlakeRun(it, jobsByRunId[it.id].orEmpty()) }
+        val prInfraFlakePct = if (prRuns.isEmpty()) 0.0 else (prInfraFlakes * 100.0) / prRuns.size
+        val prInfraStatus =
+            when {
+                prRuns.isEmpty() -> MetricStatus.PASS
+                prInfraFlakePct > thresholds.prInfraFlakeFailPct && prInfraFlakes >= 2 -> MetricStatus.FAIL
+                prInfraFlakePct > thresholds.prInfraFlakeWarnPct -> MetricStatus.WARN
+                else -> MetricStatus.PASS
+            }
+        checks.add(
+            ScorecardCheck(
+                name = "PR Infra / Flake Rate",
+                value = "%.1f%% (%d/%d)".format(java.util.Locale.US, prInfraFlakePct, prInfraFlakes, prRuns.size),
+                status = prInfraStatus,
+                detail = "WARN > ${thresholds.prInfraFlakeWarnPct}%, FAIL > ${thresholds.prInfraFlakeFailPct}% (min 2 flakes)",
+            ),
+        )
+        val prFailed = prRuns.count { it.conclusion != "success" }
+        val prFailurePct = if (prRuns.isEmpty()) 0.0 else (prFailed * 100.0) / prRuns.size
+        val prFailureStatus =
+            when {
+                prRuns.isEmpty() -> MetricStatus.PASS
+                prFailurePct > thresholds.prFailureWarnPct -> MetricStatus.WARN
+                else -> MetricStatus.PASS
+            }
+        checks.add(
+            ScorecardCheck(
+                name = "PR Failure Rate (Info)",
+                value = "%.1f%% (%d/%d)".format(java.util.Locale.US, prFailurePct, prFailed, prRuns.size),
+                status = prFailureStatus,
+                detail = "Informational; WARN > ${thresholds.prFailureWarnPct}% (never FAIL)",
             ),
         )
 

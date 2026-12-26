@@ -150,6 +150,7 @@ class PathRouterTest {
             ".github/workflows/ci-perf-report.yml",
             ".github/workflows/nightly-ecosystem.yml",
             ".github/workflows/nightly-mutation.yml",
+            ".github/workflows/nightly-snapshot.yml",
             ".github/workflows/security-scanners.yml",
             "tools/ci/src/main/kotlin/io/mazewall/ci/MasterCachePruner.kt",
             "tools/ci/src/main/kotlin/io/mazewall/ci/PerfReporter.kt",
@@ -467,7 +468,7 @@ class PathRouterTest {
                 "demos" to "false",
                 "consumers" to "false",
                 "tier_e" to "true",
-                "any" to "false",
+                "any" to "true",
             ),
             tierEOnly.githubOutputPairs(RoutingScope.INTEGRATIONS),
         )

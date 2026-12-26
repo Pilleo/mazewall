@@ -50,7 +50,7 @@ class GhCliClientTest {
                         ProcessOutcome(
                             0,
                             utf8(
-                                """{"workflow_runs":[{"id":99,"event":"push","status":"completed","conclusion":"success","run_attempt":2,"created_at":"2026-12-18T00:00:00Z","updated_at":"2026-12-18T00:05:00Z","display_title":"PR"}]}""",
+                                """{"workflow_runs":[{"id":99,"event":"push","head_branch":"master","status":"completed","conclusion":"success","run_attempt":2,"created_at":"2026-12-18T00:00:00Z","updated_at":"2026-12-18T00:05:00Z","display_title":"PR"}]}""",
                             ),
                             ByteArray(0),
                         )
@@ -78,6 +78,7 @@ class GhCliClientTest {
         assertEquals(3, client.countActiveRuns("Pilleo/mazewall", "master").getOrThrow())
         val runs = client.listWorkflowRuns("Pilleo/mazewall", "ci.yml", 10).getOrThrow()
         assertEquals(2, runs.single().runAttempt)
+        assertEquals("master", runs.single().headBranch)
         val jobs = client.listRunJobs("Pilleo/mazewall", 99L, 2).getOrThrow()
         val job = jobs.single()
         assertEquals("Core", job.name)

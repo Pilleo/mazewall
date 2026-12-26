@@ -34,6 +34,7 @@ internal data class WorkflowRunSummary(
     val createdAt: Instant,
     val updatedAt: Instant,
     val displayTitle: String,
+    val headBranch: String = "",
 )
 
 internal data class JobStepSummary(
@@ -278,6 +279,7 @@ internal class GhCliClient(
                     createdAt = createdAt,
                     updatedAt = updatedAt,
                     displayTitle = JsonParser.stringField(item, "display_title").orEmpty(),
+                    headBranch = JsonParser.stringField(item, "head_branch").orEmpty(),
                 ),
             )
         }
