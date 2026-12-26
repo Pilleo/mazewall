@@ -20,6 +20,9 @@ internal interface PortalWorkerLaunchHandle {
     val isAlive: Boolean
     val output: InputStream
 
+    /** Returns the process exit code if the worker has already terminated, or `null` otherwise. */
+    fun exitCodeOrNull(): Int?
+
     fun closeStreams() {}
 
     fun terminate(deadline: Deadline? = null)
@@ -38,6 +41,17 @@ internal class DirectPortalWorkerLaunch(
     override val isolatedIdentity: PortalIsolatedLaunchIdentity? get() = null
     override val isAlive: Boolean get() = child.isAlive
     override val output: InputStream get() = child.inputStream
+
+    override fun exitCodeOrNull(): Int? =
+        if (!child.isAlive) {
+            try {
+                child.exitValue()
+            } catch (_: IllegalThreadStateException) {
+                null
+            }
+        } else {
+            null
+        }
 
     override fun closeStreams() {
         try {
@@ -81,6 +95,8 @@ internal class IsolatedPortalWorkerLaunch(
     override val isAlive: Boolean
         get() = process.isAlive && process.info().startInstant().orElse(null) == start
     override val output: InputStream = InputStream.nullInputStream()
+
+    override fun exitCodeOrNull(): Int? = null
 
     override fun terminate(deadline: Deadline?) = service.retire(deadline)
 

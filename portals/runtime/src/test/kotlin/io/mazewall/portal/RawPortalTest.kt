@@ -53,9 +53,17 @@ internal class RawPortalTest {
             assertThrows(IllegalArgumentException::class.java, { RawPortalProtocol.validateToolId(bad) }, bad)
             val forged = PortalRequestWriter(1024)
                 .apply {
-                string(bad)
-                bytes(ByteArray(0))
-            }.toByteArray()
+                    if (bad == "bad\uD800surrogate") {
+                        bytes(
+                            "bad".encodeToByteArray() +
+                                byteArrayOf(0xED.toByte(), 0xA0.toByte(), 0x80.toByte()) +
+                                "surrogate".encodeToByteArray(),
+                        )
+                    } else {
+                        string(bad)
+                    }
+                    bytes(ByteArray(0))
+                }.toByteArray()
             assertThrows(PortalMalformedPayloadException::class.java, { RawPortalProtocol.decodeRequest(forged) }, bad)
         }
     }
@@ -162,7 +170,7 @@ internal class RawPortalTest {
 
         val builder = RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(handlerJar))
         assertThrows(IllegalArgumentException::class.java) {
-            builder.launchProfile(PortalLaunchProfile())
+            builder.launchProfile(PortalLaunchProfile.inheritedEnvironment())
         }
         assertThrows(IllegalArgumentException::class.java) {
             builder.launchProfile(PortalLaunchProfile(preparation = { }))

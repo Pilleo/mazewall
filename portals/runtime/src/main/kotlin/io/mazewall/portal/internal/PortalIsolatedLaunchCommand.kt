@@ -5,6 +5,7 @@ import io.mazewall.platform.process.JvmChildSpec
 import io.mazewall.portal.spi.PortalLaunchContract
 import io.mazewall.portal.spi.PortalLaunchPreparationMode
 import io.mazewall.portal.spi.PortalOpenFileLimit
+import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.spi.PortalWorkerGeneration
 import java.io.File
 import java.nio.file.Path
@@ -44,6 +45,16 @@ internal object PortalIsolatedLaunchCommand {
                 }
                 add("--require-cgroup")
             }
+        val moduleSplit = PortalWorkerModulePath.partitionOrNull(entry.classpath)
+        val guestArgs =
+            if (moduleSplit != null && moduleSplit.guestClasspath.isNotEmpty()) {
+                listOf(
+                    PortalWorkerArgs.GUEST_CLASSPATH,
+                    moduleSplit.guestClasspath.joinToString(File.pathSeparator) { it.toString() },
+                )
+            } else {
+                emptyList()
+            }
         val workerArguments =
             listOf(workerEndpoint.toString()) +
                 resourceArguments +
@@ -62,16 +73,21 @@ internal object PortalIsolatedLaunchCommand {
                     entry.workerBundle.toString(),
                     "--isolated-launch-id",
                     launchId.toString(),
-                )
+                ) +
+                guestArgs
         val jvm =
             JvmChildProcess
                 .commandLine(
                     JvmChildSpec(
-                        mainClass = "io.mazewall.portal.worker.PortalWorkerMain",
+                        mainClass = PortalWorkerModulePath.WORKER_MAIN_CLASS,
                         mainArgs = workerArguments,
                         maxHeap = entry.maxHeapBytes.toString(),
                         javaAgents = JavaAgentSelection.None,
-                        classpath = entry.classpath.joinToString(File.pathSeparator),
+                        enableNativeAccess = moduleSplit != null,
+                        classpath = if (moduleSplit == null) entry.classpath.joinToString(File.pathSeparator) else null,
+                        modulePath = moduleSplit?.modulePath.orEmpty(),
+                        nativeAccessModules = if (moduleSplit != null) PortalWorkerModulePath.NATIVE_ACCESS_MODULES else emptyList(),
+                        mainModule = if (moduleSplit != null) PortalWorkerModulePath.WORKER_MODULE else null,
                     ),
                 ).toMutableList()
                 .also { it[0] = javaPath.toString() }

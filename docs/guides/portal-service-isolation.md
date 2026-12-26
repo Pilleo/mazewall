@@ -15,12 +15,12 @@ values. `Capability.ReadFd` is the explicit advanced inbound capability type. It
 is never returned and never flows worker-to-host.
 
 Paths, callbacks, object identity, Java serialization, returned streams, and
-reactive streams are unsupported. Raw `InputStream` contracts remain rejected
-unless an inbound parameter explicitly uses
-`@PortalInputSnapshotAdapter(maximumBytes = …)`. That adapter copies at most
-the declared count without closing the caller's stream, and the worker receives
-a fresh finite stream. `PortalInputSnapshot` may spill into an
-operator-selected directory and owns/deletes its spill data.
+reactive streams are unsupported. Raw `InputStream` contracts remain rejected unless an inbound parameter explicitly
+uses the `@PortalInputSnapshotAdapter(maximumBytes = …)` annotation. That adapter
+copies at most the declared count without closing the caller's stream, and the
+worker receives a fresh finite stream. Separately, `PortalInputSnapshot` is the
+runtime capture helper (`PortalInputSnapshot.capture(...)`) that may spill into
+an operator-selected directory and owns/deletes its spill data via `close()`.
 
 ## Build and launch inputs
 
@@ -185,11 +185,25 @@ explicitly selected noncredential markers, and the worker checks the exact
 environment before guest authorization. Keep credentials in the host and pass
 only the values or capabilities a particular call needs.
 
-The original configuration and load paths retain the deployment environment
-unless the application selects a strict profile. Use
-`PortalRuntimeConfig.loadBaseline()` for `portal-compute`, or require a named
-strict profile for a custom policy. An operator preparation callback uses the
-operator's own environment policy.
+`PortalLaunchProfile()` and `PortalRuntimeConfig` now default to
+`PortalLaunchProfile.strict()` — starting from an empty child environment,
+checking startup descriptors (`PortalStartupDescriptors.checkBrokerObserved`
+runs whenever `requiresStrictDescriptors` is true), and exporting only
+explicitly selected noncredential markers. Keep credentials in the host and pass
+only the values or capabilities a particular call needs. To opt explicitly into
+inheriting the deployment environment, pass
+`PortalLaunchProfile.inheritedEnvironment()` (or `preparation = null`). An
+operator preparation callback uses the operator's own environment policy.
+
+Pre-exec direct workers launch the 5 trusted Mazewall runtime modules
+(`io.mazewall.platform`, `io.mazewall.enforcer`, `io.mazewall.portal.runtime`,
+`io.mazewall.portal.worker`, `kotlin.stdlib`) on `--module-path` with scoped
+`--enable-native-access=io.mazewall.platform,io.mazewall.enforcer`; bundle/guest
+JARs travel via `--guest-classpath` and load in a post-Seccomp `URLClassLoader`.
+
+Use `PortalRuntime.open(config, PortalRuntimeOptions(...))` when combining
+`restartBudget`, `submissionLimits`, `capacityBudget`, `observation`,
+`replyGroupBytes` (256 MiB default), and `replyRuntimeBytes` (512 MiB default).
 
 ```kotlin
 val profiles = mapOf(
@@ -210,17 +224,48 @@ val runtime = PortalRuntime.open(
 )
 ```
 
-Limited profiles require a writable delegated cgroup v2 root containing the
-requested `memory` and `cpu` controllers. Portal attaches the child PID and
-writes limits before worker readiness. It fails closed if that cannot happen.
-The minimum 32 MiB gap between `memoryMaxBytes` and `maxHeapBytes` is a validation
-floor, not proof that a particular JVM/workload has sufficient non-heap headroom.
-Every production launch profile requires the same Landlock/Seccomp baseline,
-including Landlock ABI 8 or later and process-wide signal scoping. The worker
-can signal processes in its own Landlock domain or nested domains. This
-preserves JVM coordination and leaves incoming supervisor signals governed by
-the sender's kernel permissions. Upgrade the broker runtime and worker bundle
-together so they agree on the required baseline.
+Limited profiles (`memoryMaxBytes`, `cpuLimit`, `maxTasks`, or
+`resources: PortalWorkerResourceLimits.of(maxOpenFiles, blockIo)` with `blockIo`)
+require a writable delegated cgroup v2 root containing the requested controllers.
+Setting `maxHeapBytes` alone on `PortalWorkerProfile` no longer requires a
+cgroup. Portal attaches the child PID and writes limits before worker readiness,
+failing closed if that cannot happen. When `memoryMaxBytes` is set, it still
+requires an explicit `maxHeapBytes` with at least 32 MiB of non-heap headroom.
+Direct workers run **pre-exec Landlock (Linux 5.13+ / ABI v1+) + `TSYNC`
+Seccomp** with **`selfPid`-only `kill`/`tgkill`** (`tkill`, `pidfd_send_signal`,
+`rt_sigqueueinfo`, and `rt_tgsigqueueinfo` return `EPERM`). Post-exec ABI 8+
+`TSYNC` is retained only for the optional `PortalIsolatedLauncherService`
+daemon. Upgrade the broker runtime and worker bundle together so they agree on
+the required baseline.
+
+## Codegen-free `RawPortal`
+
+When you do not need Gradle/KotlinPoet contract generation, `RawPortal` runs a
+`RawPortalHandler` implementation inside the same pre-exec Landlock + `TSYNC`
+Seccomp worker JVM with post-containment `URLClassLoader` isolation:
+
+```kotlin
+RawPortal
+    .builder("example.MyHandler", workerRuntimeClasspath, listOf(handlerJar))
+    .limits(PortalRuntimeLimits(workers = 1, callTimeoutMs = 5_000L))
+    .open()
+    .use { portal ->
+        val health = portal.warmUp()
+        val reply = portal.invoke("parse/v1", input, Duration.ofSeconds(2))
+        val currentHealth = portal.health()
+        val diag = portal.diagnostics()
+    }
+```
+
+- **Validation & strictness**: `RawPortal` requires `PortalLaunchProfile.strict()`
+  (unscoped `PortalGrantRoots` only), non-empty regular `.jar` files with no
+  symlinked ancestors or group/world write bits, a valid `toolId`
+  (`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$`), and a public concrete top-level or
+  static-nested `RawPortalHandler` with a public no-arg constructor loaded only
+  after `TSYNC` Seccomp installs.
+- **Parity API**: `warmUp()`, `health()`, `diagnostics()`, and timeout-taking
+  `invoke(toolId, payload, timeout, capabilities)` mirror `PortalRuntime` under
+  the same single non-resetting monotonic deadline.
 
 ## Dedicated-identity launcher (preview)
 
@@ -363,7 +408,11 @@ application deliberately copies or grants across the Portal boundary.
 
 - Reuse one application-owned runtime and its bindings. Each isolation group has
   its own worker pool; creating a runtime per request repeats startup and caches.
-  Close the runtime at application shutdown and retain failed cleanup for retry.
+  Public API objects (`PortalRuntime`, `RawPortal`, `Capability.ReadFd`,
+  `PortalInputSnapshot`) implement `AutoCloseable.close()`, while internal
+  transport/resource owners (`PortalChannel`, `Retireable`) expose `retire()` /
+  `.retireAfter {}` with fatal-first cleanup semantics. Close the runtime at
+  application shutdown and retain failed cleanup for retry.
   Each broker close attempt shares its configured deadline across cleanup waits
   for its workers. Retry incomplete cleanup through the same runtime.
 - Call `runtime.warmUp()` to start all configured groups or `runtime.warmUp(ids)`
@@ -675,17 +724,25 @@ val restartBudget = PortalRestartBudget(3, java.time.Duration.ofMinutes(1))
 val runtime = PortalRuntime.open(config, restartBudget)
 ```
 
-Each stateless group gets up to three replacement attempts in a rolling minute.
-The failed worker is retired before replacement is admitted. On exhaustion the
-group stops admitting calls and reports the failure through health and call
-diagnostics. Expiration of the window does not reopen a failed group. Close the
-runtime and investigate the cause before creating another one.
+Each stateless group gets up to three crash replacement attempts in a rolling
+minute. The failed worker is retired before replacement is admitted. Alive
+`CALLER_TIMEOUT` recycles do not consume crash restart budget. When the budget
+window is full, the group enters cooldown until the oldest attempt rolls out of
+the window instead of permanently bricking the group.
 
-For a `STATEFUL_SINGLETON` service, reuse a generated binding and submit through
-its queue when one caller needs enqueue order. For example, three successive
+For a `STATEFUL_SINGLETON` service, calls serialize through a fair
+`ReentrantLock(true)` queue. Reuse a generated binding and submit through its
+queue when one caller needs enqueue order. For example, three successive
 `increment.submit(Unit)` calls on a fresh counter return 1, 2, and 3 from the
 same worker. A cancelled queued call that reports `ExecutionEnd.NotStarted` leaves
 that worker's state usable. A returned business error leaves the worker available.
+After a stateful group enters `STATE_LOST`, call `runtime.resetStatefulGroup(groupId)`
+to retire and reset that single group without closing sibling groups.
+
+Each worker also runs `PortalBrokerWatchdog` after containment, polling broker
+socket disconnect every 20 ms and halting immediately (`stopPollerForHalt()` +
+`Runtime.getRuntime().halt(1)`) if the broker dies, preventing orphaned workers
+even when guest non-daemon threads are running.
 
 Bindings in the same stateful isolation group share a prepared queue and can
 share a worker-local collaborator through constructor injection. A cached
@@ -724,13 +781,24 @@ after abrupt host death must qualify their process-tree supervision. The
 for process exit and cgroup removal.
 
 `PortalRuntime.health()` is local and read-only. It includes each group's
-resolved profile and resource contract alongside worker PIDs, state, and latest
-call timing; it does not perform an RPC, restart a worker, or alter state.
+resolved profile and resource contract alongside worker PIDs, state, latest
+call timing, cumulative counters (`spawnCount`, `retirementCount`,
+`oomKillCount`, `crashCount`), and `lastCrash` (`PortalWorkerCrashReport`); it
+does not perform an RPC, restart a worker, or alter state.
+
+When a worker crashes or is killed mid-call, the broker samples cgroup usage,
+`memory.peak`, process exit code/POSIX signal, and buffered stderr/stdout lines
+**before** removing the cgroup or tearing down the output pump. The resulting
+`PortalWorkerCrashReport` is attached to `PortalCallException.workerCrash`,
+retained on `PortalServiceHealth.lastCrash` after replacement workers start,
+logged as a warning, and emitted once as `MazewallEvents.PortalWorkerCrashed`.
 
 When a worker-side business method throws, the host receives
-`PortalRemoteCallException` with `COMPLETED` evidence and a bounded remote
-exception type and message. Newly generated clients propagate that envelope for
-declared and undeclared failures. Regenerate older stubs to adopt this behavior.
+`PortalRemoteCallException` with `COMPLETED` evidence, a bounded remote
+exception type and message, and up to 16 sanitized `stackSummary` frames
+(`className.methodName(fileName:lineNumber)`). Newly generated clients propagate
+that envelope for declared and undeclared failures. Regenerate older stubs to
+adopt this behavior.
 Generated contracts accept built-in value scalars as map keys. Application
 records, enums, collections and byte arrays are rejected as keys during generation.
 Noncanonical wire encodings (boolean bytes other than `0`/`1`, malformed UTF-8,

@@ -1,0 +1,65 @@
+package io.mazewall.portal.worker
+
+import io.mazewall.portal.spi.PortalMeasurementBudget
+import io.mazewall.portal.spi.PortalWorkerArgs
+import io.mazewall.portal.spi.RawPortalClasspathValidation
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+
+/** Parses and validates `--guest-classpath` entries loaded post-Seccomp in a child `URLClassLoader`. */
+internal object PortalWorkerGuestClasspath {
+    fun parse(args: Array<String>): List<Path> {
+        val raw =
+            PortalWorkerArgs.optionalValue(
+                args = args,
+                flag = PortalWorkerArgs.GUEST_CLASSPATH,
+                duplicateMessage = "duplicate ${PortalWorkerArgs.GUEST_CLASSPATH} flag",
+                missingMessage = "missing value for ${PortalWorkerArgs.GUEST_CLASSPATH}",
+            ) ?: return emptyList()
+        require(raw.isNotBlank() && !raw.startsWith("--") && raw.length <= PortalMeasurementBudget.MAX_CLASSPATH_CHARS) {
+            "guest classpath exceeds bounds or is invalid"
+        }
+        val entries = raw.split(File.pathSeparatorChar)
+        require(entries.size in 1..PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES) {
+            "guest classpath entry count out of bounds"
+        }
+        val seen = LinkedHashSet<Path>(entries.size)
+        val validated = ArrayList<Path>(entries.size)
+        for (entry in entries) {
+            require(
+                entry.isNotBlank() &&
+                    '*' !in entry &&
+                    '\r' !in entry &&
+                    '\n' !in entry &&
+                    '\u0000' !in entry,
+            ) {
+                "invalid guest classpath entry: $entry"
+            }
+            val normalized = Path.of(entry).toAbsolutePath().normalize()
+            require(normalized.fileName?.toString()?.endsWith(".jar", ignoreCase = true) == true) {
+                "guest classpath entries must be .jar files: $normalized"
+            }
+            RawPortalClasspathValidation.requireNoSymlinkChain(normalized)
+            require(Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS)) {
+                "guest classpath entry must be a regular JAR file: $normalized"
+            }
+            val real = normalized.toRealPath()
+            require(seen.add(real)) { "duplicate guest classpath entry: $real" }
+            validated.add(real)
+        }
+        return validated
+    }
+
+    fun combineWithBootPath(
+        guestClasspath: List<Path>,
+        modulePathProp: String? = System.getProperty("jdk.module.path"),
+        classPathProp: String? = System.getProperty("java.class.path"),
+    ): String {
+        val boot = modulePathProp?.takeIf(String::isNotBlank) ?: classPathProp.orEmpty()
+        if (guestClasspath.isEmpty()) return boot
+        val guest = guestClasspath.joinToString(File.pathSeparator) { it.toString() }
+        return if (boot.isBlank()) guest else "$boot${File.pathSeparator}$guest"
+    }
+}

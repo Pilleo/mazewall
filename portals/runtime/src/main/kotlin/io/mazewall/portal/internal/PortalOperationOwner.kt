@@ -8,9 +8,9 @@ import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalRuntimeLimits
 import java.time.Duration
 import java.util.concurrent.Callable
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicReference
@@ -70,19 +70,49 @@ internal class PortalOperationOwner(
     private val live = LinkedHashMap<OwnedPortalInvocation<*>, Admission>()
     private val encoding: ScopedValue<Boolean> = ScopedValue.newInstance()
     private val metrics = AtomicReference(OperationMetrics())
-    private val dispatch = ThreadPoolExecutor(
-        limits.workers,
-        limits.workers,
-        0L,
-        TimeUnit.MILLISECONDS,
-        LinkedBlockingQueue(limits.maxAdmissions),
+    private val queueLock = Any()
+    private val pendingQueue = ArrayDeque<OwnedPortalInvocation<*>>()
+    private val dispatchPermits = Semaphore(limits.workers, true)
+    private val dispatch = Executors.newThreadPerTaskExecutor(
         Thread
             .ofVirtual()
             .name("portal-host-dispatch-", 0)
             .inheritInheritableThreadLocals(false)
             .factory(),
-        ThreadPoolExecutor.AbortPolicy(),
     )
+
+    private fun executeInvocation(invocation: OwnedPortalInvocation<*>) {
+        synchronized(queueLock) {
+            pendingQueue.addLast(invocation)
+        }
+        drainPendingDispatches()
+    }
+
+    private fun drainPendingDispatches() {
+        while (true) {
+            val next = synchronized(queueLock) {
+                while (pendingQueue.isNotEmpty() && pendingQueue.first().isEnded()) {
+                    pendingQueue.removeFirst()
+                }
+                if (pendingQueue.isEmpty() || !dispatchPermits.tryAcquire()) return
+                pendingQueue.removeFirst()
+            }
+            try {
+                dispatch.execute {
+                    try {
+                        next.run()
+                    } finally {
+                        dispatchPermits.release()
+                        drainPendingDispatches()
+                    }
+                }
+            } catch (rejected: RejectedExecutionException) {
+                dispatchPermits.release()
+                metrics.updateAndGet { it.copy(rejected = it.rejected + 1L) }
+                next.reject(PortalCallException("Portal dispatch stopped before execution", PortalInvocationEvidence.NOT_STARTED, rejected))
+            }
+        }
+    }
 
     fun <T> submit(
         action: Callable<T>,
@@ -101,7 +131,7 @@ internal class PortalOperationOwner(
                 metrics.updateAndGet { it.copy(admitted = it.admitted + 1L) }
             }
             try {
-                dispatch.execute(invocation)
+                executeInvocation(invocation)
             } catch (rejected: RejectedExecutionException) {
                 metrics.updateAndGet { it.copy(rejected = it.rejected + 1L) }
                 invocation.reject(PortalCallException("Portal dispatch stopped before execution", PortalInvocationEvidence.NOT_STARTED, rejected))
@@ -143,7 +173,7 @@ internal class PortalOperationOwner(
             synchronized(lock) {
                 checkOpenForSnapshot(deadline)
                 invocation.setSnapshot(task)
-                dispatch.execute(invocation)
+                executeInvocation(invocation)
                 live.getValue(invocation).snapshotting = false
             }
         } catch (fatal: Error) {
@@ -183,7 +213,7 @@ internal class PortalOperationOwner(
         invocation: OwnedPortalInvocation<*>,
         completion: (Throwable?) -> Unit,
     ) {
-        dispatch.remove(invocation)
+        synchronized(queueLock) { pendingQueue.remove(invocation) }
         val entry = synchronized(lock) { live[invocation] }
         if (entry == null) {
             completion(null)

@@ -102,7 +102,10 @@ class PortalRuntimeTest {
                     }
                 }
                 check(entered.await(5, TimeUnit.SECONDS))
-                val refused = assertThrows(PortalCallException::class.java) { gate.invoke(sameGroup) { extraCalls.incrementAndGet() } }
+                val refused =
+                    assertThrows(PortalCallException::class.java) {
+                        gate.invoke(sameGroup, Deadline.afterMillis(100L)) { extraCalls.incrementAndGet() }
+                    }
                 assertEquals(PortalInvocationEvidence.NOT_STARTED, refused.evidence)
                 assertEquals(0, extraCalls.get())
                 assertEquals("independent", gate.invoke(otherGroup) { "independent" })

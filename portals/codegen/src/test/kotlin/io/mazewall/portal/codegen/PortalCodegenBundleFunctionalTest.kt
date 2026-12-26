@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
 
@@ -108,6 +110,9 @@ class PortalCodegenBundleFunctionalTest : PortalCodegenFunctionalTestBase() {
                 ).readText(),
         )
         val relocated = projectDir.resolve("relocated").createDirectories()
+        val privatePermissions = PosixFilePermissions.fromString("rwx------")
+        Files.setPosixFilePermissions(projectDir, privatePermissions)
+        Files.setPosixFilePermissions(relocated, privatePermissions)
         java.nio.file.Files
             .copy(projectDir.resolve("build/libs/portal-codegen-fixture.jar"), relocated.resolve("host.jar"))
         projectDir.resolve("build").toFile().deleteRecursively()

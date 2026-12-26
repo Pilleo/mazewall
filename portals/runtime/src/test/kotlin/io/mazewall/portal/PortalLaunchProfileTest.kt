@@ -96,7 +96,10 @@ class PortalLaunchProfileTest {
             PortalServiceManifest(PortalServiceId("launch"), "fixture.Contract", "fixture.Guest", "fixture.Dispatcher", "schema", "group", PortalInstanceMode.STATELESS, "policy", "artifact")
         val config = PortalRuntimeConfig(listOf(manifest), workerProfiles = mapOf("policy" to PortalWorkerProfile()), launchProfiles = emptyMap(), requiredLaunchProfiles = setOf("policy"))
         assertFailsWith<PortalLaunchProfileUnavailableException> { config.validateProfiles() }
-        assertEquals(null, PortalRuntimeConfig(listOf(manifest), workerProfiles = mapOf("policy" to PortalWorkerProfile())).launchProfile(manifest).preparation)
+        assertEquals(
+            PortalLaunchPreparationMode.STRICT,
+            PortalRuntimeConfig(listOf(manifest), workerProfiles = mapOf("policy" to PortalWorkerProfile())).launchProfile(manifest).contract().preparationMode,
+        )
     }
 
     @Test
@@ -174,7 +177,7 @@ class PortalLaunchProfileTest {
     fun `maximum supported marker and resource record round trips without weakening bounds`() {
         val markers = PortalLaunchMarker.entries.associateWith { "x".repeat(PortalLaunchContract.MAX_MARKER_LENGTH) }
         val resources = (0 until PortalLaunchContract.MAX_RESOURCES).map { PortalDescriptorIdentity(Long.MIN_VALUE + it, Long.MAX_VALUE - it) }.toSet()
-        val contract = PortalLaunchProfile(markers, forbiddenDescriptors = resources).contract()
+        val contract = PortalLaunchProfile(markers, forbiddenDescriptors = resources, preparation = null).contract()
         assertEquals(contract.identity, PortalLaunchContract.fromArgument(contract.argument()).identity)
         assertEquals(contract.argument(), PortalLaunchContract.fromArgument(contract.argument()).argument())
     }

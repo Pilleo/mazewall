@@ -225,24 +225,26 @@ class PortalRetirementAdmissionTest {
     @Test
     fun `contended channel admission consumes the short callers deadline`() {
         withPair { channel, socket, _ ->
-            val enteredPoll = CountDownLatch(1)
+            val enteredWait = CountDownLatch(1)
             val runtime = LinuxNative.snapshot()
             LinuxNative.setEngine(object : NativeEngine by runtime {
-                override val raw = object : RawSyscallOperations by runtime.raw {
-                    override fun poll(
-                        fds: ManagedSegment,
-                        nfds: Long,
-                        timeout: Int,
-                    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                        if (fds.readInt(0) == socket.value) enteredPoll.countDown()
-                        return runtime.raw.poll(fds, nfds, timeout)
-                    }
+                override val memory = object : NativeMemory by runtime.memory {
+                    override fun read(
+                        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                        buf: ManagedSegment,
+                        count: Long,
+                    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                        runtime.memory.read(fd, buf, count).also { result ->
+                            if (fd.value == socket.value && result is LinuxNative.SyscallResult.Error && result.errno == NativeConstants.EAGAIN) {
+                                enteredWait.countDown()
+                            }
+                        }
                 }
             })
             val executor = Executors.newFixedThreadPool(2)
             try {
                 val active = executor.submit { assertThrows(IOException::class.java) { channel.receive(30_000) } }
-                assertTrue(enteredPoll.await(2, TimeUnit.SECONDS))
+                assertTrue(enteredWait.await(2, TimeUnit.SECONDS))
                 val contended = executor.submit { assertThrows(IOException::class.java) { channel.receive(Deadline.afterMillis(75)) } }
                 contended.get(1, TimeUnit.SECONDS)
                 assertFalse(active.isDone, "failed admission must not terminate another caller's active frame")

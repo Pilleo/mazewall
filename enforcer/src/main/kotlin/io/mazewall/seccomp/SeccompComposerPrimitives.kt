@@ -33,6 +33,16 @@ internal object SeccompComposerPrimitives {
             NativeConstants.F_NOTIFY,
         )
 
+    val DENIED_WORKER_FCNTL_COMMANDS: List<Int> =
+        DENIED_FCNTL_COMMANDS +
+            listOf(
+                NativeConstants.F_SETLK,
+                NativeConstants.F_SETLKW,
+                NativeConstants.F_OFD_SETLK,
+                NativeConstants.F_OFD_SETLKW,
+                NativeConstants.F_SETFL,
+            )
+
     val RESOURCE_SELF_ONLY_SYSCALLS: List<Syscall> =
         listOf(
             Syscall.PRLIMIT64,
@@ -110,6 +120,24 @@ internal object SeccompComposerPrimitives {
     fun argLo(argIndex: Int): Int = SECCOMP_DATA_ARGS_OFFSET + argIndex * ARG_STRIDE_BYTES
 
     fun argHi(argIndex: Int): Int = argLo(argIndex) + ARG_HI_OFFSET_BYTES
+
+    fun emitDeniedFcntlCommandsRule(
+        builder: BpfBuilder.Active,
+        arch: Arch,
+        deniedCommands: List<Int>,
+        labelPrefix: String,
+    ) {
+        builder.expect(Syscall.FCNTL, arch) {
+            val denyLabel = nextLabel("${labelPrefix}_fcntl_deny")
+            loadAbsolute(argLo(1))
+            for (cmd in deniedCommands) {
+                jumpIfEqual(cmd, jt = denyLabel)
+            }
+            allow()
+            mark(denyLabel)
+            deny(NativeConstants.EPERM)
+        }
+    }
 
     fun emitAsyncFcntlRule(
         builder: BpfBuilder.Active,

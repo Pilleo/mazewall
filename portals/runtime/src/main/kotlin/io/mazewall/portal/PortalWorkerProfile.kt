@@ -35,15 +35,19 @@ public data class PortalWorkerProfile(
 
     init {
         require(maxTasks == null || maxTasks > 0) { "portal worker maxTasks must be positive" }
-        require((maxHeapBytes == null) == (memoryMaxBytes == null)) {
-            "portal worker heap and memory limits must be configured together"
+        require(memoryMaxBytes == null || maxHeapBytes != null) {
+            "portal worker memoryMaxBytes requires an explicit maxHeapBytes limit"
         }
         maxHeapBytes?.let { heap ->
-            require(heap > 0) { "portal worker maxHeapBytes must be positive" }
-            val memory = checkNotNull(memoryMaxBytes)
+            require(heap >= MINIMUM_HEAP_BYTES && heap % HEAP_ALIGNMENT_BYTES == 0L) {
+                "portal worker maxHeapBytes must be at least $MINIMUM_HEAP_BYTES bytes and a multiple of $HEAP_ALIGNMENT_BYTES"
+            }
+        }
+        memoryMaxBytes?.let { memory ->
+            val heap = checkNotNull(maxHeapBytes)
             require(memory > 0) { "portal worker memoryMaxBytes must be positive" }
             require(memory - heap >= MINIMUM_NON_HEAP_HEADROOM_BYTES) {
-                "portal worker memoryMaxBytes must leave ${MINIMUM_NON_HEAP_HEADROOM_BYTES} bytes of non-heap headroom"
+                "portal worker memoryMaxBytes must leave $MINIMUM_NON_HEAP_HEADROOM_BYTES bytes of non-heap headroom"
             }
         }
     }
@@ -66,8 +70,6 @@ public data class PortalWorkerProfile(
         maxTasks: Int? = this.maxTasks,
     ): PortalWorkerProfile = copy(maxHeapBytes, memoryMaxBytes, cpuLimit, maxTasks, resources)
 
-    internal fun jvmMaxHeapArgument(): String? = maxHeapBytes?.let { "-Xmx$it" }
-
     internal fun resourceArguments(): List<String> =
         buildList {
             resources.maxOpenFiles?.let { limit ->
@@ -78,6 +80,8 @@ public data class PortalWorkerProfile(
         }
 
     internal companion object {
+        const val MINIMUM_HEAP_BYTES: Long = 2L * 1024L * 1024L
+        const val HEAP_ALIGNMENT_BYTES: Long = 1024L
         const val MINIMUM_NON_HEAP_HEADROOM_BYTES: Long = 32L * 1024L * 1024L
     }
 }

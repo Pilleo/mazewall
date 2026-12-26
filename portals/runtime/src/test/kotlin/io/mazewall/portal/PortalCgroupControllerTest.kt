@@ -179,13 +179,15 @@ class PortalCgroupControllerTest {
     }
 
     private fun simulatedCgroupController(): LocalPortalCgroupController =
-        LocalPortalCgroupController { directory ->
-            Files.createDirectory(directory).also { dir ->
-                for (name in listOf("cgroup.procs", "memory.max", "cpu.max", "pids.max", "io.max")) {
-                    Files.createFile(dir.resolve(name))
+        LocalPortalCgroupController(
+            createGroupDirectory = { directory ->
+                Files.createDirectory(directory).also { dir ->
+                    for (name in listOf("cgroup.procs", "memory.max", "cpu.max", "pids.max", "io.max")) {
+                        Files.createFile(dir.resolve(name))
+                    }
                 }
-            }
-        }
+            },
+        )
 
     @Test
     fun `missing requested controller fails closed`() {

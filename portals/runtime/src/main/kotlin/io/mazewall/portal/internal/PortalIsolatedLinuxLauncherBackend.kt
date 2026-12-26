@@ -38,7 +38,13 @@ internal class PortalIsolatedLinuxLauncherBackend(
         val resources = PrepareResources()
         return io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
             action = {
-                val classpath = entry.classpath.joinToString(File.pathSeparator)
+                val moduleSplit = PortalWorkerModulePath.partitionOrNull(entry.classpath)
+                val classpath =
+                    if (moduleSplit != null) {
+                        (moduleSplit.modulePath + moduleSplit.guestClasspath).joinToString(File.pathSeparator) { it.toString() }
+                    } else {
+                        entry.classpath.joinToString(File.pathSeparator)
+                    }
                 val manifests = PortalWorkerGeneration.readManifests(classpath)
                 require(manifests.isNotEmpty() && manifests.all { it.policyProfile == entry.profile && it.isolationGroup == entry.isolationGroup }) {
                     "isolated launcher registry does not match worker manifests"

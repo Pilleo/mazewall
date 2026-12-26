@@ -1,4 +1,7 @@
 package io.mazewall.portal.internal
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeSyscallException
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
@@ -6,10 +9,15 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.NativeCloseFailure
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.socket.NonblockingUnixStream
+import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
+import io.mazewall.platform.subprocess.PollerRegistration
+import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import java.io.IOException
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.SocketChannel
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -200,6 +208,168 @@ internal class AcceptedSocketHandoff(
             isAlive: () -> Boolean,
             terminate: () -> Unit,
             hooks: AcceptHooks = AcceptHooks(),
+        ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> =
+            if (sockets === RealSocketManager) {
+                acceptNonblockingEpoll(listener, deadline, sockets, label, pollSliceMs, isAlive, terminate, hooks)
+            } else {
+                acceptWithVirtualThreadFallback(listener, socketPath, deadline, sockets, label, pollSliceMs, isAlive, terminate, hooks)
+            }
+
+        private class EpollAcceptState(
+            private val listener: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        ) {
+            private val waitLock = Any()
+            private var poller: SubprocessEpollPoller? = null
+            private var token: Long = 0L
+            private var registered: Boolean = false
+            private var pending: CompletableFuture<Int>? = null
+            private val registration = PollerRegistration.Socket { revents ->
+                val waiter = synchronized(waitLock) { pending.also { pending = null } }
+                waiter?.complete(revents)
+            }
+
+            fun armWaiter(): CompletableFuture<Int> {
+                val waiter = CompletableFuture<Int>()
+                val activePoller = poller ?: SubprocessEpollPoller.shared().also {
+                    poller = it
+                    token = it.allocateToken()
+                }
+                synchronized(waitLock) { pending = waiter }
+                val mask = NativeConstants.EPOLLIN or NativeConstants.EPOLLONESHOT
+                if (!registered) {
+                    activePoller.register(token, listener, mask, registration)
+                    registered = true
+                } else {
+                    activePoller.rearm(token, listener, mask)
+                }
+                return waiter
+            }
+
+            fun clearWaiter(waiter: CompletableFuture<Int>) {
+                synchronized(waitLock) { if (pending === waiter) pending = null }
+            }
+
+            fun unregister() {
+                val activePoller = poller ?: return
+                if (!registered) return
+                registered = false
+                activePoller.unregister(token, listener)
+            }
+        }
+
+        private fun acceptNonblockingEpoll(
+            listener: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+            deadline: Deadline,
+            sockets: SocketManager,
+            label: String,
+            pollSliceMs: Int,
+            isAlive: () -> Boolean,
+            terminate: () -> Unit,
+            hooks: AcceptHooks,
+        ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
+            val handoff = AcceptedSocketHandoff(sockets::close)
+            hooks.onCreated(handoff)
+            val epollState = EpollAcceptState(listener)
+            return try {
+                ResourceRetirement.runWithFailureRollback(
+                    action = {
+                        NonblockingUnixStream.setNonblocking(LinuxNative.snapshot().raw, listener).getOrThrow("$label listener O_NONBLOCK")
+                        acceptLoop(epollState, handoff, listener, deadline, sockets, label, pollSliceMs, isAlive, hooks)
+                    },
+                    rollback = {
+                        attempt { handoff.cancel() }
+                        attempt { terminate() }
+                        handoff.completeProducer()
+                        hooks.onRollback(this, handoff)
+                    },
+                )
+            } finally {
+                epollState.unregister()
+                handoff.completeProducer()
+                hooks.onFinallyTerminated(handoff)
+            }
+        }
+
+        private fun acceptLoop(
+            epollState: EpollAcceptState,
+            handoff: AcceptedSocketHandoff,
+            listener: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+            deadline: Deadline,
+            sockets: SocketManager,
+            label: String,
+            pollSliceMs: Int,
+            isAlive: () -> Boolean,
+            hooks: AcceptHooks,
+        ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
+            while (true) {
+                checkAcceptActive(deadline, label, isAlive, hooks.active)
+                val accepted = tryAcceptOnce(sockets, listener)
+                if (accepted != null) {
+                    handoff.publish(accepted)
+                    handoff.completeProducer()
+                    return checkNotNull(handoff.claim()).also { hooks.onClaimed(handoff) }
+                }
+                val waiter = epollState.armWaiter()
+                awaitAcceptWaiter(waiter, deadline, label, pollSliceMs, isAlive, hooks.active)
+                epollState.clearWaiter(waiter)
+            }
+        }
+
+        private fun checkAcceptActive(
+            deadline: Deadline,
+            label: String,
+            isAlive: () -> Boolean,
+            active: () -> Boolean,
+        ) {
+            check(active()) { "$label connection cancelled" }
+            check(isAlive()) { "$label exited before connecting" }
+            check(deadline.remainingMillis() > 0) { "$label connection timed out" }
+        }
+
+        private fun tryAcceptOnce(
+            sockets: SocketManager,
+            listener: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? =
+            try {
+                sockets.accept(listener)
+            } catch (syscall: NativeSyscallException) {
+                if (syscall.errno == NativeConstants.EAGAIN || syscall.errno == NativeConstants.EINTR) null else throw syscall
+            }
+
+        private fun awaitAcceptWaiter(
+            waiter: CompletableFuture<Int>,
+            deadline: Deadline,
+            label: String,
+            pollSliceMs: Int,
+            isAlive: () -> Boolean,
+            active: () -> Boolean,
+        ) {
+            while (true) {
+                check(active()) { "$label connection cancelled" }
+                check(isAlive()) { "$label exited before connecting" }
+                val remaining = deadline.remainingMillis()
+                check(remaining > 0) { "$label connection timed out" }
+                try {
+                    val _ = waiter.get(minOf(remaining, pollSliceMs).toLong(), TimeUnit.MILLISECONDS)
+                    return
+                } catch (_: TimeoutException) {
+                    // Re-check liveness, cancellation, and shared deadline.
+                } catch (failed: ExecutionException) {
+                    throw (failed.cause ?: failed)
+                }
+            }
+        }
+
+        private fun acceptWithVirtualThreadFallback(
+            listener: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+            socketPath: String,
+            deadline: Deadline,
+            sockets: SocketManager,
+            label: String,
+            pollSliceMs: Int,
+            isAlive: () -> Boolean,
+            terminate: () -> Unit,
+            hooks: AcceptHooks,
         ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
             val executor = Executors.newVirtualThreadPerTaskExecutor()
             val handoff = AcceptedSocketHandoff(sockets::close)

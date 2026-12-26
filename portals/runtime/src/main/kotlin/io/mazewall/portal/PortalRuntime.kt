@@ -3,10 +3,13 @@
 package io.mazewall.portal
 
 import io.mazewall.platform.fd.FailureBoundary
+import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.portal.internal.Portal
 import io.mazewall.portal.internal.PortalAuditMonitor
 import io.mazewall.portal.internal.PortalBrokerOwnership
 import io.mazewall.portal.internal.PortalBrokerPolicy
+import io.mazewall.portal.internal.PortalCallDeadline
+import io.mazewall.portal.internal.PortalInvocationRetirement
 import io.mazewall.portal.internal.PortalRequestByteBudget
 import io.mazewall.portal.internal.PortalServiceRegistry
 import io.mazewall.portal.internal.PortalStatefulInvocationGate
@@ -28,24 +31,23 @@ import java.util.concurrent.ConcurrentHashMap
  */
 public class PortalRuntime private constructor(
     private val config: PortalRuntimeConfig,
-    private val restartBudget: PortalRestartBudget? = null,
-    submissionLimits: PortalSubmissionLimits = PortalSubmissionLimits(),
-    observation: PortalDenialObservation? = null,
+    options: PortalRuntimeOptions = PortalRuntimeOptions(),
 ) : AutoCloseable {
     init {
         config.validateProfiles()
         config.grantRoots.validateRecipients(config.manifests)
     }
 
+    private val restartBudget: PortalRestartBudget? = options.restartBudget
     private val registry = PortalServiceRegistry(config.manifests)
     private val brokers = PortalBrokerOwnership<ProcessBroker>(config.limits.closeTimeoutMs)
     private val proxies = ConcurrentHashMap<PortalServiceId, Any>()
     private val statefulGate = PortalStatefulInvocationGate()
-    private val requestBytes = PortalRequestByteBudget(submissionLimits)
-    private val replyBytes = PortalReplyBudget()
+    private val requestBytes = PortalRequestByteBudget(options.submissionLimits)
+    private val replyBytes = PortalReplyBudget(options.replyGroupBytes, options.replyRuntimeBytes)
     private val grantIssuer = PortalGrantIssuer()
-    public val denials: PortalDenialReader = PortalDenialReader(observation != null)
-    private val audit = observation?.let { PortalAuditMonitor(it, denials) }
+    public val denials: PortalDenialReader = PortalDenialReader(options.observation != null)
+    private val audit = options.observation?.let { PortalAuditMonitor(it, denials) }
 
     /** Binds a host mapping to one generated service and its owned process group. */
     @OptIn(ExperimentalStdlibApi::class)
@@ -97,7 +99,7 @@ public class PortalRuntime private constructor(
         return PreparedPortalOperation({ arguments, timeout ->
             broker.replies.submit(operation, arguments, timeout) { call ->
                 ensureOpen()
-                statefulGate.invoke(manifest) { transfer.run(call) }
+                statefulGate.invoke(manifest, broker.currentDeadline()) { transfer.run(call) }
             }
         }, broker::diagnostics)
     }
@@ -186,33 +188,50 @@ public class PortalRuntime private constructor(
                         method.parameterTypes[0] == Any::class.java -> proxy === arguments?.singleOrNull()
                     method.name == "hashCode" && method.parameterCount == 0 -> System.identityHashCode(proxy)
                     method.name == "toString" && method.parameterCount == 0 -> "PortalProxy(${manifest.serviceId.value})"
-                    else ->
-                        statefulGate.invoke(manifest) {
-                            ensureOpen()
-                            val transfer =
-                                transfers.computeIfAbsent(method) {
-                                    PortalGrantTransfer.forMethod(
-                                        issuer = grantIssuer,
-                                        recipient = manifest.serviceId,
-                                        contract = type,
-                                        method = it,
-                                        requireProvenance = true,
-                                        requireScopedRecipient = config.grantRoots.isScoped,
-                                    )
-                                }
-                            transfer.run {
-                                try {
-                                    // SUPPRESSION-RATIONALE: [reflection-boundary] java.lang.reflect.Method.invoke exposes only a varargs API.
-                                    @Suppress("SpreadOperator")
-                                    method.invoke(delegate, *(arguments ?: emptyArray()))
-                                } catch (wrapped: InvocationTargetException) {
-                                    throw (wrapped.targetException ?: wrapped)
+                    else -> {
+                        val deadline =
+                            PortalInvocationRetirement.activeDeadlineOrNull()
+                                ?: Deadline.afterMillis(config.limits.callTimeoutMs)
+                        PortalCallDeadline.withDeadline(deadline) {
+                            statefulGate.invoke(manifest, deadline) {
+                                ensureOpen()
+                                val transfer =
+                                    transfers.computeIfAbsent(method) {
+                                        PortalGrantTransfer.forMethod(
+                                            issuer = grantIssuer,
+                                            recipient = manifest.serviceId,
+                                            contract = type,
+                                            method = it,
+                                            requireProvenance = true,
+                                            requireScopedRecipient = config.grantRoots.isScoped,
+                                        )
+                                    }
+                                transfer.run {
+                                    try {
+                                        // SUPPRESSION-RATIONALE: [reflection-boundary] java.lang.reflect.Method.invoke exposes only a varargs API.
+                                        @Suppress("SpreadOperator")
+                                        method.invoke(delegate, *(arguments ?: emptyArray()))
+                                    } catch (wrapped: InvocationTargetException) {
+                                        throw (wrapped.targetException ?: wrapped)
+                                    }
                                 }
                             }
                         }
+                    }
                 }
             },
         )
+    }
+
+    /** Retires the broker for a stateful isolation group and resets its gate without closing sibling groups. */
+    public fun resetStatefulGroup(groupId: String) {
+        ensureOpen()
+        val groupManifests = config.manifests.filter { it.isolationGroup == groupId }
+        require(groupManifests.isNotEmpty()) { "unknown portal isolation group: $groupId" }
+        require(groupManifests.all { it.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON }) {
+            "portal isolation group is not stateful: $groupId"
+        }
+        statefulGate.reset(groupId) { brokers.retireGroup(groupId) }
     }
 
     /** Starts every configured isolation group and returns local health after readiness. */
@@ -304,37 +323,44 @@ public class PortalRuntime private constructor(
     }
 
     public companion object {
+        /** Opens a runtime with composable restart, request, capacity, denial-observation, and reply-byte options. */
+        @JvmStatic
+        public fun open(
+            config: PortalRuntimeConfig,
+            options: PortalRuntimeOptions,
+        ): PortalRuntime {
+            options.capacityBudget?.check(config.capacityPlan())
+            return PortalRuntime(config, options)
+        }
+
         @JvmStatic
         public fun open(
             config: PortalRuntimeConfig,
             observation: PortalDenialObservation,
-        ): PortalRuntime = PortalRuntime(config, observation = observation)
+        ): PortalRuntime = open(config, PortalRuntimeOptions(observation = observation))
 
         @JvmStatic
-        public fun open(config: PortalRuntimeConfig = PortalRuntimeConfig.load()): PortalRuntime = PortalRuntime(config)
+        public fun open(config: PortalRuntimeConfig = PortalRuntimeConfig.load()): PortalRuntime = open(config, PortalRuntimeOptions())
 
         /** Sets the host request-byte limits used across all groups in this runtime. */
         @JvmStatic
         public fun open(
             config: PortalRuntimeConfig,
             submissionLimits: PortalSubmissionLimits,
-        ): PortalRuntime = PortalRuntime(config, submissionLimits = submissionLimits)
+        ): PortalRuntime = open(config, PortalRuntimeOptions(submissionLimits = submissionLimits))
 
         /** Validates the configured capacity of every group before acquiring any broker. */
         @JvmStatic
         public fun open(
             config: PortalRuntimeConfig,
             budget: PortalCapacityBudget,
-        ): PortalRuntime {
-            budget.check(config.capacityPlan())
-            return PortalRuntime(config)
-        }
+        ): PortalRuntime = open(config, PortalRuntimeOptions(capacityBudget = budget))
 
         /** Gives each stateless isolation group an independent replacement budget. */
         @JvmStatic
         public fun open(
             config: PortalRuntimeConfig,
             restartBudget: PortalRestartBudget,
-        ): PortalRuntime = PortalRuntime(config, restartBudget)
+        ): PortalRuntime = open(config, PortalRuntimeOptions(restartBudget = restartBudget))
     }
 }

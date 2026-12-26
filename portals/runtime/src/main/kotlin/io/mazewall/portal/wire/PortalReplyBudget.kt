@@ -1,43 +1,150 @@
 package io.mazewall.portal.wire
 
+import io.mazewall.platform.fd.Retireable
+import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
-/** Covers owned receive copies and generated decode across calls, including calls to different groups. */
+/** Covers frame-sized owned receive copies and generated decode across calls, including calls to different groups. */
 internal class PortalReplyBudget(
     private val groupLimit: Long = DEFAULT_GROUP_BYTES,
     private val runtimeLimit: Long = DEFAULT_RUNTIME_BYTES,
 ) {
-    private val lock = Any()
+    private val lock = ReentrantLock()
+    private val released = lock.newCondition()
     private var runtimeBytes = 0L
 
     fun group(): Group = Group()
 
+    internal data class ReservationCost(
+        val totalBytes: Long,
+        val decodeBytes: Long,
+    )
+
+    internal class ReplyLease(
+        private val group: Group,
+        private val raw: Boolean,
+        private val deadline: Deadline?,
+        private val evidence: PortalInvocationEvidence,
+    ) : Retireable {
+        private var acquired: Reservation? = null
+
+        fun acquire(
+            payloadBytes: Int,
+            aborted: () -> Boolean = { false },
+        ) {
+            check(acquired == null) { "portal reply lease already acquired" }
+            acquired = group.acquire(payloadBytes, raw, deadline, evidence, aborted)
+        }
+
+        fun <T> runWithMeter(action: () -> T): T {
+            val reservation = acquired ?: return action()
+            return ScopedValue.where(active, reservation.meter).call<T, RuntimeException> { action() }
+        }
+
+        override fun retire() {
+            val reservation = acquired ?: return
+            acquired = null
+            reservation.retire()
+        }
+    }
+
+    internal inner class Reservation(
+        private val group: Group,
+        private val reserved: Long,
+        val decodeBytes: Long,
+    ) : Retireable {
+        val meter: Meter = Meter(decodeBytes)
+        private var retired = false
+
+        override fun retire() {
+            lock.withLock {
+                if (retired) return
+                retired = true
+                group.releaseLocked(reserved)
+                runtimeBytes -= reserved
+                released.signalAll()
+            }
+        }
+    }
+
     internal inner class Group {
         private var groupBytes = 0L
 
+        internal fun releaseLocked(bytes: Long) {
+            groupBytes -= bytes
+        }
+
+        fun newLease(
+            raw: Boolean,
+            deadline: Deadline?,
+            evidence: PortalInvocationEvidence = PortalInvocationEvidence.UNKNOWN_COMPLETION,
+        ): ReplyLease = ReplyLease(this, raw, deadline, evidence)
+
+        fun acquire(
+            payloadBytes: Int,
+            raw: Boolean = false,
+            deadline: Deadline? = null,
+            evidence: PortalInvocationEvidence = PortalInvocationEvidence.NOT_STARTED,
+            aborted: () -> Boolean = { false },
+        ): Reservation {
+            val cost = computeCost(payloadBytes, raw)
+            if (cost.totalBytes > groupLimit || cost.totalBytes > runtimeLimit) {
+                exhausted(evidence)
+            }
+            lock.withLock {
+                awaitCapacityLocked(cost.totalBytes, deadline, evidence, aborted)
+                groupBytes += cost.totalBytes
+                runtimeBytes += cost.totalBytes
+                return Reservation(this, cost.totalBytes, cost.decodeBytes)
+            }
+        }
+
+        private fun awaitCapacityLocked(
+            totalBytes: Long,
+            deadline: Deadline?,
+            evidence: PortalInvocationEvidence,
+            aborted: () -> Boolean,
+        ) {
+            while (totalBytes > groupLimit - groupBytes || totalBytes > runtimeLimit - runtimeBytes) {
+                if (aborted()) {
+                    throw PortalCallException("portal channel is closing", evidence)
+                }
+                val remainingNanos = deadline?.remainingNanos() ?: 0L
+                if (remainingNanos <= 0L) exhausted(evidence)
+                awaitSlice(remainingNanos, evidence)
+            }
+        }
+
+        private fun awaitSlice(
+            remainingNanos: Long,
+            evidence: PortalInvocationEvidence,
+        ) {
+            try {
+                val _ = released.awaitNanos(minOf(remainingNanos, WAIT_SLICE_NANOS))
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw PortalCallException("interrupted waiting for portal reply decode budget", evidence, interrupted)
+            }
+        }
+
+        private fun exhausted(evidence: PortalInvocationEvidence): Nothing = throw PortalCallException("Portal reply decode budget exhausted", evidence)
+
         fun <T> withReservation(
             maxResponseBytes: Int,
+            raw: Boolean = false,
+            deadline: Deadline? = null,
+            evidence: PortalInvocationEvidence = PortalInvocationEvidence.NOT_STARTED,
             action: () -> T,
         ): T {
-            val wireBytes = Math.multiplyExact(maxResponseBytes.toLong(), WIRE_COPIES)
-            val decodeBytes = Math.addExact(Math.multiplyExact(maxResponseBytes.toLong(), DECODE_COPIES), STRUCTURE_BYTES)
-            val reserved = Math.addExact(wireBytes, decodeBytes)
-            synchronized(lock) {
-                if (reserved > groupLimit - groupBytes || reserved > runtimeLimit - runtimeBytes) {
-                    throw PortalCallException("Portal reply decode budget exhausted", PortalInvocationEvidence.NOT_STARTED)
-                }
-                groupBytes += reserved
-                runtimeBytes += reserved
-            }
+            val reservation = acquire(maxResponseBytes, raw, deadline, evidence)
             return try {
                 // The binding follows the synchronous call/dispatch thread through materialization.
-                ScopedValue.where(active, Meter(decodeBytes)).call<T, RuntimeException> { action() }
+                ScopedValue.where(active, Meter(reservation.decodeBytes)).call<T, RuntimeException> { action() }
             } finally {
-                synchronized(lock) {
-                    groupBytes -= reserved
-                    runtimeBytes -= reserved
-                }
+                reservation.retire()
             }
         }
     }
@@ -59,14 +166,30 @@ internal class PortalReplyBudget(
     }
 
     companion object {
-        private const val MIB = 1024L * 1024
-        private const val DEFAULT_GROUP_BYTES = 256 * MIB
-        private const val DEFAULT_RUNTIME_BYTES = 512 * MIB
+        private const val KIB = 1024L
+        private const val MIB = 1024L * KIB
+        private const val DEFAULT_GROUP_BYTES = 256L * MIB
+        private const val DEFAULT_RUNTIME_BYTES = 512L * MIB
         private const val WIRE_COPIES = 4L
         private const val DECODE_COPIES = 8L
-        private const val STRUCTURE_BYTES = 32 * MIB
+        private const val STRUCTURE_BYTES = 256L * KIB
+        private const val WAIT_SLICE_NANOS = 50_000_000L
         private val active: ScopedValue<Meter> = ScopedValue.newInstance()
 
         fun current(): Meter? = if (active.isBound) active.get() else null
+
+        internal fun computeCost(
+            payloadBytes: Int,
+            raw: Boolean,
+        ): ReservationCost {
+            require(payloadBytes >= 0) { "portal reply payloadBytes must not be negative: $payloadBytes" }
+            val len = payloadBytes.toLong()
+            if (raw) {
+                return ReservationCost(totalBytes = len, decodeBytes = len)
+            }
+            val wireBytes = Math.multiplyExact(len, WIRE_COPIES)
+            val decodeBytes = Math.addExact(Math.multiplyExact(len, DECODE_COPIES), STRUCTURE_BYTES)
+            return ReservationCost(totalBytes = Math.addExact(wireBytes, decodeBytes), decodeBytes = decodeBytes)
+        }
     }
 }

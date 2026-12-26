@@ -39,6 +39,7 @@ private object NativeOpenFileLimit {
         )
 
     fun apply(
+        resource: Int,
         soft: Long,
         hard: Long,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
@@ -46,7 +47,7 @@ private object NativeOpenFileLimit {
             val bounds = arena.allocate(rlimit)
             bounds.setAtIndex(ValueLayout.JAVA_LONG, 0, soft)
             bounds.setAtIndex(ValueLayout.JAVA_LONG, 1, hard)
-            ProcessSyscallInvoker.setrlimit(setrlimit, NativeConstants.RLIMIT_NOFILE, bounds)
+            ProcessSyscallInvoker.setrlimit(setrlimit, resource, bounds)
         }
 
     fun read(softAndHardOut: ManagedSegment): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
@@ -141,7 +142,9 @@ public object RealNativeProcess : NativeProcess {
     override fun setOpenFileLimit(
         soft: Long,
         hard: Long,
-    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = NativeOpenFileLimit.apply(soft, hard)
+    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = NativeOpenFileLimit.apply(NativeConstants.RLIMIT_NOFILE, soft, hard)
+
+    override fun disableCoreDumps(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = NativeOpenFileLimit.apply(NativeConstants.RLIMIT_CORE, 0L, 0L)
 
     override fun getOpenFileLimit(softAndHardOut: ManagedSegment): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = NativeOpenFileLimit.read(softAndHardOut)
 

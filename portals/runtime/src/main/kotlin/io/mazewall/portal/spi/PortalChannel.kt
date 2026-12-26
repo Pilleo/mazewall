@@ -2,6 +2,8 @@ package io.mazewall.portal.spi
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.readInt
+import io.mazewall.ffi.memory.readLong
 import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
@@ -20,7 +22,7 @@ import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.portal.Capability
-import java.nio.file.Files
+import io.mazewall.portal.PortalDescriptorIdentity
 import java.nio.file.Path
 import java.util.concurrent.locks.ReentrantLock
 
@@ -48,7 +50,16 @@ public class PortalChannel(
     @Volatile private var sendPayloadLimit: Int = PortalFrame.MAX_PAYLOAD,
     @Volatile private var receivePayloadLimit: Int = PortalFrame.MAX_PAYLOAD,
     @Volatile private var capabilityLimit: Int = PortalFrame.MAX_FDS,
+    private val useEpollWait: Boolean = true,
 ) : Retireable {
+    public constructor(
+        socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        sockets: SocketManager,
+        sendPayloadLimit: Int,
+        receivePayloadLimit: Int,
+        capabilityLimit: Int,
+    ) : this(socket, sockets, sendPayloadLimit, receivePayloadLimit, capabilityLimit, useEpollWait = true)
+
     @MazewallInternal
     public companion object {
         public const val DEFAULT_TIMEOUT_MS: Long = 30_000L
@@ -59,6 +70,7 @@ public class PortalChannel(
     private val closed = java.util.concurrent.atomic
         .AtomicBoolean()
     private val ioGate = ReentrantLock()
+    private val socketPollLock = Any()
     private var socketRetired = false
     private val received = ArrayList<Capability.ReadFd>(PortalFrame.MAX_FDS)
     private val io: PortalIo =
@@ -66,7 +78,7 @@ public class PortalChannel(
             action = {
                 require(sendPayloadLimit in 1..PortalFrame.MAX_PAYLOAD && receivePayloadLimit in 1..PortalFrame.MAX_PAYLOAD)
                 require(capabilityLimit in 0..PortalFrame.MAX_FDS)
-                PortalIo(socket, closing = { closed.get() })
+                PortalIo(socket, closing = { closed.get() }, useEpollWait = useEpollWait)
             },
             rollback = {
                 attempt { sockets.close(socket) }
@@ -133,7 +145,12 @@ public class PortalChannel(
         return receiveBounded(deadline, receivePayloadLimit, capabilityLimit)
     }
 
-    internal fun receiveReply(deadline: Deadline): PortalFrame = receiveBounded(deadline, receivePayloadLimit, fdLimit = 0, replyOnly = true).first
+    internal fun receiveReply(
+        deadline: Deadline,
+        onHeader: (PortalFrame.ParsedHeader) -> Unit = {},
+    ): PortalFrame = receiveBounded(deadline, receivePayloadLimit, fdLimit = 0, replyOnly = true, onHeader = onHeader).first
+
+    internal fun isClosedForIo(): Boolean = closed.get()
 
     @MazewallInternal
     public fun sendControl(
@@ -200,11 +217,13 @@ public class PortalChannel(
         payloadLimit: Int,
         fdLimit: Int,
         replyOnly: Boolean = false,
+        onHeader: (PortalFrame.ParsedHeader) -> Unit = {},
     ): Pair<PortalFrame, List<Capability.ReadFd>> {
         return terminalOnFailure(deadline) {
             val header = PortalFrame.parseHeader(io.read(PortalFrame.HEADER_SIZE, deadline, idleAllowed = true))
             require(!replyOnly || header.kind == PortalKind.Response || header.kind == PortalKind.Error) { "expected a Portal worker reply" }
             require(header.payloadLen <= payloadLimit && header.fdCount <= fdLimit) { "Portal response exceeds configured transport bounds" }
+            onHeader(header)
             val payload = io.read(header.payloadLen, deadline, idleAllowed = false)
             repeat(header.fdCount) { received.add(io.receiveDescriptor(deadline)) }
             val delivery = PortalFrame(header.kind, header.requestId, header.method, PortalPayload(payload), header.fdCount) to received.toList()
@@ -213,11 +232,27 @@ public class PortalChannel(
         }
     }
 
+    @MazewallInternal
+    public fun pollPeerDisconnected(): Boolean =
+        synchronized(socketPollLock) {
+            if (closed.get() || socketRetired) false else io.pollPeerDisconnected()
+        }
+
+    /**
+     * Stops the shared epoll poller daemon immediately before `Runtime.halt` so HotSpot's
+     * `VM_Exit::wait_for_threads_in_native_to_block` does not stall ~300ms on `epoll_wait`.
+     */
+    @MazewallInternal
+    public fun stopPollerForHalt() {
+        io.stopPollerForHalt()
+    }
+
     public override fun retire(): Unit = retire(null)
 
     internal fun retire(deadline: Deadline?) {
-        // Signal first so bounded polling leaves the I/O gate before releasing the integer.
+        // Signal and wake any pending epoll wait before acquiring the I/O gate.
         closed.set(true)
+        io.cancelWait()
         val completed =
             ioGate.withRetirementDeadline(deadline) {
                 val cleanup = CleanupCollector()
@@ -240,12 +275,19 @@ public class PortalChannel(
     }
 
     private fun retireSocket() {
-        try {
-            sockets.close(socket)
-            socketRetired = true
-        } catch (nativeFailure: NativeCloseFailure) {
-            socketRetired = true // A completed native close must never retry a possibly reused integer.
-            throw nativeFailure
+        synchronized(socketPollLock) {
+            val cleanup = CleanupCollector()
+            cleanup.attempt("portal channel epoll registration") { io.unregister() }
+            cleanup.attempt("portal channel socket") {
+                try {
+                    sockets.close(socket)
+                    socketRetired = true
+                } catch (nativeFailure: NativeCloseFailure) {
+                    socketRetired = true // A completed native close must never retry a possibly reused integer.
+                    throw nativeFailure
+                }
+            }
+            cleanup.outcome().failureOrNull()?.let { throw it }
         }
     }
 
@@ -289,11 +331,18 @@ public fun openGrantedRead(
     relative: String,
 ): Capability.ReadFd = openGrantedRead(rootDir, relative, null)
 
+private const val OPEN_GRANT_RESOLVE_FLAGS: Long =
+    NativeConstants.RESOLVE_BENEATH or
+        NativeConstants.RESOLVE_NO_SYMLINKS or
+        NativeConstants.RESOLVE_NO_MAGICLINKS or
+        NativeConstants.RESOLVE_NO_XDEV
+
 internal fun openGrantedRead(
     rootDir: Path,
     relative: String,
     provenance: PortalGrantProvenance?,
     engine: NativeEngine = LinuxNative,
+    expectedRootIdentity: PortalDescriptorIdentity? = null,
 ): Capability.ReadFd {
     require(relative.isNotEmpty()) { "relative path required" }
     require(!relative.startsWith("/")) { "absolute paths are not granted; pass a path relative to root" }
@@ -302,7 +351,10 @@ internal fun openGrantedRead(
     NativeArena.ofConfined().use { arena ->
         val rootFlags =
             OpenFlags(
-                NativeConstants.O_RDONLY or NativeConstants.O_DIRECTORY or NativeConstants.O_CLOEXEC,
+                NativeConstants.O_RDONLY or
+                    NativeConstants.O_DIRECTORY or
+                    NativeConstants.O_CLOEXEC or
+                    NativeConstants.O_NOFOLLOW,
             )
         val rootFd =
             engine.fileSystem
@@ -310,13 +362,25 @@ internal fun openGrantedRead(
                 .getFdOrThrow("open grant root")
         var rootClosed = false
         try {
+            if (expectedRootIdentity != null) {
+                val statBuf = arena.allocate(Layouts.STAT_SIZE, Layouts.OPAQUE_BUFFER_ALIGNMENT)
+                engine.fileSystem.fstat(rootFd, statBuf).getOrThrow("fstat grant root")
+                val actualIdentity =
+                    PortalDescriptorIdentity(
+                        device = statBuf.readLong(Layouts.STAT_DEV_OFFSET),
+                        inode = statBuf.readLong(Layouts.STAT_INO_OFFSET),
+                    )
+                check(actualIdentity == expectedRootIdentity) {
+                    "portal grant root identity changed: $rootDir"
+                }
+            }
             val how = arena.allocate(Layouts.OPEN_HOW_SIZE)
             how.writeLong(
                 Layouts.OPEN_HOW_FLAGS_OFFSET,
                 (NativeConstants.O_RDONLY or NativeConstants.O_CLOEXEC).toLong() or NativeConstants.O_NONBLOCK,
             )
             how.writeLong(Layouts.OPEN_HOW_MODE_OFFSET, 0L)
-            how.writeLong(Layouts.OPEN_HOW_RESOLVE_OFFSET, NativeConstants.RESOLVE_BENEATH)
+            how.writeLong(Layouts.OPEN_HOW_RESOLVE_OFFSET, OPEN_GRANT_RESOLVE_FLAGS)
             when (
                 val opened =
                     engine.fileSystem.openat2(
@@ -330,7 +394,7 @@ internal fun openGrantedRead(
                     check(opened.errno != NativeConstants.ENOSYS) {
                         "openat2 is required for granted FDs (fail closed)"
                     }
-                    opened.throwErrno("openat2 RESOLVE_BENEATH $relative")
+                    opened.throwErrno("openat2 $relative")
                 }
 
                 is LinuxNative.SyscallResult.Success -> {
@@ -357,21 +421,26 @@ internal fun openGrantedRead(
 }
 
 /**
- * `openat2` pins the resolved object before this check. Looking it up through the owned
- * descriptor therefore validates that exact object instead of re-resolving the caller path.
+ * `openat2` pins the resolved object before this check. Calling `fstat(2)` on the owned
+ * descriptor validates that exact inode without re-resolving any path or touching `/proc/self/fd`.
  */
 context(engine: NativeEngine)
 private fun Capability.ReadFd.requireRegularFile(relative: String): Capability.ReadFd =
-    io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+    ResourceRetirement.runWithRollback(
         action = {
             val isRegular =
                 borrow { fd ->
-                    Files.isRegularFile(Path.of("/proc/self/fd/${fd.value}")).also { regular ->
-                        if (regular) {
-                            val currentFlags = engine.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(F_GETFL) $relative")
-                            engine.raw
-                                .fcntl(fd, NativeConstants.F_SETFL, currentFlags and NativeConstants.O_NONBLOCK.inv())
-                                .getOrThrow("fcntl(F_SETFL) $relative")
+                    NativeArena.ofConfined().use { arena ->
+                        val statBuf = arena.allocate(Layouts.STAT_SIZE, Layouts.OPAQUE_BUFFER_ALIGNMENT)
+                        engine.fileSystem.fstat(fd, statBuf).getOrThrow("fstat $relative")
+                        val fileType = statBuf.readInt(Layouts.STAT_MODE_OFFSET) and NativeConstants.S_IFMT
+                        (fileType == NativeConstants.S_IFREG).also { regular ->
+                            if (regular) {
+                                val currentFlags = engine.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(F_GETFL) $relative")
+                                engine.raw
+                                    .fcntl(fd, NativeConstants.F_SETFL, currentFlags and NativeConstants.O_NONBLOCK.inv())
+                                    .getOrThrow("fcntl(F_SETFL) $relative")
+                            }
                         }
                     }
                 }

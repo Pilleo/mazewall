@@ -16,15 +16,22 @@ public class PortalServiceHealth private constructor(
         lastInvocation: PortalInvocationTiming? = null,
     ) : this(
         HealthSnapshot.of(
-            isolationGroup = isolationGroup,
-            instanceMode = instanceMode,
-            state = state,
-            policyProfile = policyProfile,
-            workerProfile = workerProfile,
-            cgroupUsage = cgroupUsage,
-            lastWorkerLifecycle = lastWorkerLifecycle,
-            workerPids = workerPids,
-            lastInvocation = lastInvocation,
+            state,
+            Details(
+                isolationGroup = isolationGroup,
+                instanceMode = instanceMode,
+                policyProfile = policyProfile,
+                workerProfile = workerProfile,
+                cgroupUsage = cgroupUsage,
+                lastWorkerLifecycle = lastWorkerLifecycle,
+                workerPids = workerPids,
+                lastInvocation = lastInvocation,
+                spawnCount = 0L,
+                retirementCount = 0L,
+                oomKillCount = 0L,
+                crashCount = 0L,
+                lastCrash = null,
+            ),
         ),
     )
 
@@ -41,6 +48,11 @@ public class PortalServiceHealth private constructor(
     public val lastWorkerLifecycle: PortalWorkerLifecycle get() = snapshot.details.lastWorkerLifecycle
     public val workerPids: List<Long> get() = snapshot.details.workerPids
     public val lastInvocation: PortalInvocationTiming? get() = snapshot.details.lastInvocation
+    public val spawnCount: Long get() = snapshot.details.spawnCount
+    public val retirementCount: Long get() = snapshot.details.retirementCount
+    public val oomKillCount: Long get() = snapshot.details.oomKillCount
+    public val crashCount: Long get() = snapshot.details.crashCount
+    public val lastCrash: PortalWorkerCrashReport? get() = snapshot.details.lastCrash
 
     public operator fun component1(): String = isolationGroup
 
@@ -60,6 +72,16 @@ public class PortalServiceHealth private constructor(
 
     public operator fun component9(): PortalInvocationTiming? = lastInvocation
 
+    public operator fun component10(): Long = spawnCount
+
+    public operator fun component11(): Long = retirementCount
+
+    public operator fun component12(): Long = oomKillCount
+
+    public operator fun component13(): Long = crashCount
+
+    public operator fun component14(): PortalWorkerCrashReport? = lastCrash
+
     public fun copy(
         isolationGroup: String = this.isolationGroup,
         instanceMode: PortalInstanceMode = this.instanceMode,
@@ -72,15 +94,40 @@ public class PortalServiceHealth private constructor(
         lastInvocation: PortalInvocationTiming? = this.lastInvocation,
     ): PortalServiceHealth =
         PortalServiceHealth(
-            isolationGroup = isolationGroup,
-            instanceMode = instanceMode,
-            state = state,
-            policyProfile = policyProfile,
-            workerProfile = workerProfile,
-            cgroupUsage = cgroupUsage,
-            lastWorkerLifecycle = lastWorkerLifecycle,
-            workerPids = workerPids,
-            lastInvocation = lastInvocation,
+            HealthSnapshot.of(
+                state,
+                snapshot.details.copy(
+                    isolationGroup = isolationGroup,
+                    instanceMode = instanceMode,
+                    policyProfile = policyProfile,
+                    workerProfile = workerProfile,
+                    cgroupUsage = cgroupUsage,
+                    lastWorkerLifecycle = lastWorkerLifecycle,
+                    workerPids = workerPids,
+                    lastInvocation = lastInvocation,
+                ),
+            ),
+        )
+
+    /** Returns a copy with updated cumulative lifecycle counters and last crash report. */
+    public fun withLifecycleDiagnostics(
+        spawnCount: Long = this.spawnCount,
+        retirementCount: Long = this.retirementCount,
+        oomKillCount: Long = this.oomKillCount,
+        crashCount: Long = this.crashCount,
+        lastCrash: PortalWorkerCrashReport? = this.lastCrash,
+    ): PortalServiceHealth =
+        PortalServiceHealth(
+            HealthSnapshot.of(
+                state,
+                snapshot.details.copy(
+                    spawnCount = spawnCount,
+                    retirementCount = retirementCount,
+                    oomKillCount = oomKillCount,
+                    crashCount = crashCount,
+                    lastCrash = lastCrash,
+                ),
+            ),
         )
 
     override fun equals(other: Any?): Boolean = other is PortalServiceHealth && other.snapshot == snapshot
@@ -90,7 +137,8 @@ public class PortalServiceHealth private constructor(
     override fun toString(): String =
         "PortalServiceHealth(isolationGroup=$isolationGroup, instanceMode=$instanceMode, state=$state, policyProfile=${java.util.Objects.toString(policyProfile)}, " +
             "workerProfile=${java.util.Objects.toString(workerProfile)}, cgroupUsage=$cgroupUsage, lastWorkerLifecycle=$lastWorkerLifecycle, workerPids=$workerPids, " +
-            "lastInvocation=${java.util.Objects.toString(lastInvocation)})"
+            "lastInvocation=${java.util.Objects.toString(lastInvocation)}, spawnCount=$spawnCount, retirementCount=$retirementCount, " +
+            "oomKillCount=$oomKillCount, crashCount=$crashCount, lastCrash=${java.util.Objects.toString(lastCrash)})"
 
     private data class Details(
         val isolationGroup: String,
@@ -101,6 +149,11 @@ public class PortalServiceHealth private constructor(
         val lastWorkerLifecycle: PortalWorkerLifecycle,
         val workerPids: List<Long>,
         val lastInvocation: PortalInvocationTiming?,
+        val spawnCount: Long,
+        val retirementCount: Long,
+        val oomKillCount: Long,
+        val crashCount: Long,
+        val lastCrash: PortalWorkerCrashReport?,
     )
 
     private sealed interface HealthSnapshot {
@@ -116,17 +169,13 @@ public class PortalServiceHealth private constructor(
 
         companion object {
             fun of(
-                isolationGroup: String,
-                instanceMode: PortalInstanceMode,
                 state: PortalServiceHealthState,
-                policyProfile: String?,
-                workerProfile: PortalWorkerProfile?,
-                cgroupUsage: List<PortalCgroupUsage>,
-                lastWorkerLifecycle: PortalWorkerLifecycle,
-                workerPids: List<Long>,
-                lastInvocation: PortalInvocationTiming?,
+                details: Details,
             ): HealthSnapshot {
-                val details = Details(isolationGroup, instanceMode, policyProfile, workerProfile, cgroupUsage, lastWorkerLifecycle, workerPids, lastInvocation)
+                require(details.spawnCount >= 0L) { "portal health spawnCount must be non-negative" }
+                require(details.retirementCount >= 0L) { "portal health retirementCount must be non-negative" }
+                require(details.oomKillCount >= 0L) { "portal health oomKillCount must be non-negative" }
+                require(details.crashCount >= 0L) { "portal health crashCount must be non-negative" }
                 return when (state) {
                     PortalServiceHealthState.AVAILABLE -> Available(details)
                     PortalServiceHealthState.STATE_LOST -> StateLost(details)

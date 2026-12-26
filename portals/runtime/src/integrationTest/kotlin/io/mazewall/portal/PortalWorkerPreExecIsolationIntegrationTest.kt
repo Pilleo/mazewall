@@ -1,5 +1,7 @@
 package io.mazewall.portal
 
+import io.mazewall.enforcer.api.PreExecLandlockLaunchRequest
+import io.mazewall.enforcer.api.PreExecLandlockLauncher
 import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildProcess
@@ -12,7 +14,6 @@ import io.mazewall.portal.spi.PortalOpenFileLimit
 import io.mazewall.portal.spi.PortalServiceManifestCodec
 import io.mazewall.portal.spi.PortalWorkerLaunch
 import io.mazewall.portal.spi.WorkerBundleMaterializer
-import io.mazewall.portal.wire.PortalMethod
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -92,44 +93,96 @@ class PortalWorkerPreExecIsolationIntegrationTest {
         assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         val ungrantedSecret = Files.writeString(directory.resolve("broker-secret.txt"), "top-secret")
         val bundle = buildProbeBundle(directory)
-        val materialized = WorkerBundleMaterializer.materialize(bundle.artifact, Files.createDirectory(directory.resolve("cache")))
+        val materialized = WorkerBundleMaterializer.materialize(bundle.artifact, directory.resolve("cache"))
         val workerCp = materialized.classpath.joinToString(File.pathSeparator)
 
+        // Under strict modular worker launch, guest code in an unnamed URLClassLoader is denied FFM downcalls.
         ProcessBroker(
             workerClasspath = workerCp,
             workerLaunch = PortalWorkerLaunch(listOf(bundle.manifest), bundle.artifact),
             launchProfile = PortalLaunchProfile.strict(),
         ).use { broker ->
-            broker.start()
-            val brokerPid = ProcessHandle.current().pid()
-            val query = "$brokerPid\n$ungrantedSecret"
-            val resultBytes = broker.call(PortalMethod.Generated(PROBE_METHOD_ID), query.toByteArray(Charsets.UTF_8), emptyList())
-            val report = resultBytes.toString(Charsets.UTF_8)
-            val entries =
-                report
-                    .lineSequence()
-                    .filter { it.isNotEmpty() }
-                    .associate { line ->
-                        val sep = line.indexOf('=')
-                        line.substring(0, sep) to line.substring(sep + 1)
-                    }
+            val failure = assertThrows(Exception::class.java) { broker.start() }
+            val diagnostics = failure.stackTraceToString()
+            assertTrue("IllegalCallerException" in diagnostics && "Illegal native access from an unnamed module" in diagnostics, diagnostics)
+        }
 
-            for (threadTag in listOf("main", "spawned")) {
-                assertEquals("err:13", entries["$threadTag.open_root"], report)
-                assertEquals("err:13", entries["$threadTag.open_proc_status"], report)
-                assertEquals("err:13", entries["$threadTag.open_etc_passwd"], report)
-                assertEquals("err:13", entries["$threadTag.open_ungranted"], report)
-                assertEquals("err:1", entries["$threadTag.socket_inet"], report)
-                assertEquals("err:1", entries["$threadTag.kill_parent"], report)
-                assertEquals("ok", entries["$threadTag.kill_self"], report)
-                assertEquals("err:1", entries["$threadTag.fcntl_setown"], report)
-                assertEquals("err:1", entries["$threadTag.ioctl_fiosetown"], report)
-                assertEquals("err:1", entries["$threadTag.prlimit_parent"], report)
-                assertEquals("ok", entries["$threadTag.prlimit_self"], report)
-                assertEquals("err:1", entries["$threadTag.fork"], report)
-                assertEquals("err:1", entries["$threadTag.truncate"], report)
-                assertEquals("ok", entries["$threadTag.jvm_ops"], report)
+        // Probe kernel Landlock + TSYNC Seccomp directly via a test-only harness with native access enabled for the probe.
+        val probeJar =
+            materialized.classpath.single { it.fileName.toString().endsWith("pre-exec-probe.jar") }
+        val runtimeCp =
+            (
+                System
+                    .getProperty("io.mazewall.portal.worker.classpath")
+                    .split(File.pathSeparator)
+                    .filter(String::isNotBlank)
+                    .map(Path::of) +
+                    listOf(probeJar)
+            )
+        val brokerPid = ProcessHandle.current().pid()
+        val readOnly =
+            (runtimeCp + listOf(Path.of(System.getProperty("java.home"))))
+                .map { it.toRealPath() }
+                .toSet()
+        val probeProcess =
+            PreExecLandlockLauncher
+                .start(
+                    PreExecLandlockLaunchRequest(
+                        command =
+                            listOf(
+                                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                                "--enable-native-access=ALL-UNNAMED",
+                                "-XX:-UsePerfData",
+                                "-XX:-UseContainerSupport",
+                                "-cp",
+                                runtimeCp.joinToString(File.pathSeparator),
+                                "fixture.PreExecKernelProbeMain",
+                                brokerPid.toString(),
+                                ungrantedSecret.toString(),
+                            ),
+                        workingDir = directory,
+                        readOnlyPaths = readOnly,
+                        environment = emptyMap(),
+                        redirectErrorStream = true,
+                    ),
+                ).process
+        val report =
+            try {
+                probeProcess.outputStream.close()
+                val text = probeProcess.inputStream.use { it.readAllBytes().toString(Charsets.UTF_8) }
+                assertTrue(probeProcess.waitFor(20, TimeUnit.SECONDS), "Pre-exec kernel probe did not exit")
+                assertEquals(0, probeProcess.exitValue(), text)
+                text
+            } finally {
+                runCatching { probeProcess.outputStream.close() }
+                runCatching { probeProcess.inputStream.close() }
+                runCatching { probeProcess.errorStream.close() }
+                if (probeProcess.isAlive) probeProcess.destroyForcibly()
             }
+        val entries =
+            report
+                .lineSequence()
+                .filter { '=' in it }
+                .associate { line ->
+                    val sep = line.indexOf('=')
+                    line.substring(0, sep) to line.substring(sep + 1)
+                }
+
+        for (threadTag in listOf("main", "spawned")) {
+            assertEquals("err:13", entries["$threadTag.open_root"], report)
+            assertEquals("err:13", entries["$threadTag.open_proc_status"], report)
+            assertEquals("err:13", entries["$threadTag.open_etc_passwd"], report)
+            assertEquals("err:13", entries["$threadTag.open_ungranted"], report)
+            assertEquals("err:1", entries["$threadTag.socket_inet"], report)
+            assertEquals("err:1", entries["$threadTag.kill_parent"], report)
+            assertEquals("ok", entries["$threadTag.kill_self"], report)
+            assertEquals("err:1", entries["$threadTag.fcntl_setown"], report)
+            assertEquals("err:1", entries["$threadTag.ioctl_fiosetown"], report)
+            assertEquals("err:1", entries["$threadTag.prlimit_parent"], report)
+            assertEquals("ok", entries["$threadTag.prlimit_self"], report)
+            assertEquals("err:1", entries["$threadTag.fork"], report)
+            assertEquals("err:1", entries["$threadTag.truncate"], report)
+            assertEquals("ok", entries["$threadTag.jvm_ops"], report)
         }
     }
 
@@ -219,6 +272,7 @@ class PortalWorkerPreExecIsolationIntegrationTest {
                 "PreExecProbeService.java" to "package io.mazewall.portal; public interface PreExecProbeService { String probe(String input); }",
                 "PreExecProbeDispatcher.java" to DISPATCHER_JAVA,
                 "PreExecProbeImpl.java" to PROBE_IMPL_JAVA,
+                "PreExecKernelProbeMain.java" to KERNEL_PROBE_MAIN_JAVA,
             ).map { (name, content) -> src.resolve(name).also { Files.writeString(it, content) } }
         val args = listOf("-cp", System.getProperty("java.class.path"), "-d", classes.toString()) + files.map(Path::toString)
         check(ToolProvider.getSystemJavaCompiler().run(null, null, null, *args.toTypedArray()) == 0) {
@@ -257,7 +311,18 @@ class PortalWorkerPreExecIsolationIntegrationTest {
     }
 
     private companion object {
-        const val PROBE_METHOD_ID = 4242
+        val KERNEL_PROBE_MAIN_JAVA =
+            """
+            package fixture;
+            import io.mazewall.enforcer.api.PortalWorkerContainment;
+            public class PreExecKernelProbeMain {
+                public static void main(String[] args) {
+                    PortalWorkerContainment.INSTANCE.installOnPreExecLandlockedDedicatedProcess(null);
+                    System.out.print(new PreExecProbeImpl().probe(args[0] + "\n" + args[1]));
+                    System.out.flush();
+                }
+            }
+            """.trimIndent()
 
         val DISPATCHER_JAVA =
             """

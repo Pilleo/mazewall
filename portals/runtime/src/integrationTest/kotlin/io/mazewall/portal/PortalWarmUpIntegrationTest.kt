@@ -126,7 +126,11 @@ class PortalWarmUpIntegrationTest {
         private val endpoints = CopyOnWriteArrayList<String>()
         val profile = PortalLaunchProfile(preparation = { builder ->
             val command = builder.command()
-            val mainIndex = command.indexOf("io.mazewall.portal.worker.PortalWorkerMain")
+            val mainIndex =
+                command.indexOfFirst {
+                    it == "io.mazewall.portal.worker.PortalWorkerMain" ||
+                        it == "io.mazewall.portal.worker/io.mazewall.portal.worker.PortalWorkerMain"
+                }
             check(mainIndex >= 0)
             endpoints += command[mainIndex + 1]
             if (attempts.incrementAndGet() == 2) {

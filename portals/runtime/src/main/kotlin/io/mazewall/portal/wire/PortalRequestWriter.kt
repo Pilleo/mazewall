@@ -34,6 +34,13 @@ public class PortalRequestWriter
     private var growths: Int = 0
     private var peakBytes: Long = 0L
     private var totalElementsVisited: Int = 0
+    private var reserveCapacity: ((targetCapacity: Int) -> Unit)? = null
+
+    internal fun withCapacityReservation(reserve: (targetCapacity: Int) -> Unit): PortalRequestWriter {
+        check(position == 0 && buffer.isEmpty()) { "capacity reservation must be attached before encoding" }
+        reserveCapacity = reserve
+        return this
+    }
 
     public val writtenBytes: Int
         get() = position
@@ -87,6 +94,10 @@ public class PortalRequestWriter
     }
 
     public fun char(value: Char) {
+        checkOpen()
+        if (value.isSurrogate()) {
+            invalidInput("encoded char cannot be an unpaired UTF-16 surrogate")
+        }
         short(value.code.toShort())
     }
 
@@ -134,11 +145,13 @@ public class PortalRequestWriter
         val chunk = ByteArray(minOf(maxOf(minOf(maximumBytes, remainingForData), 1), SNAPSHOT_SCRATCH_BYTES))
         peakBytes = maxOf(peakBytes, buffer.size.toLong() + chunk.size.toLong())
         var written = 0
-        var read = source.read(chunk)
-        while (read >= 0) {
+        while (true) {
+            val readLimit = minOf(chunk.size.toLong(), maximumBytes.toLong() - written.toLong() + 1L).toInt()
+            val read = source.read(chunk, 0, readLimit)
+            if (read < 0) break
             if (read > 0) {
-                require(written <= maximumBytes - read) {
-                    "portal input snapshot exceeds configured limit of $maximumBytes bytes"
+                if (written > maximumBytes - read) {
+                    limitExceeded("portal input snapshot exceeds configured limit of $maximumBytes bytes")
                 }
                 if (written > remainingForData - read) {
                     limitExceeded(
@@ -151,7 +164,6 @@ public class PortalRequestWriter
                 position += read
                 written += read
             }
-            read = source.read(chunk)
         }
         writeIntAt(buffer, lengthOffset, written)
     }
@@ -267,6 +279,7 @@ public class PortalRequestWriter
         if (required > buffer.size.toLong()) {
             val doubled = buffer.size.toLong() * 2L
             val target = minOf(maxBytes.toLong(), maxOf(required, maxOf(doubled, DEFAULT_INITIAL_CAPACITY.toLong()))).toInt()
+            reserveCapacity?.invoke(target)
             peakBytes = maxOf(peakBytes, buffer.size.toLong() + target.toLong())
             buffer = if (buffer.isEmpty()) ByteArray(target) else buffer.copyOf(target)
             highWaterCapacity = maxOf(highWaterCapacity, target)
@@ -325,9 +338,10 @@ private const val UTF8_CONT_MASK: Int = 0x3f
 private const val UTF8_SHIFT_6: Int = 6
 private const val UTF8_SHIFT_12: Int = 12
 private const val UTF8_SHIFT_18: Int = 18
-private const val UTF8_REPLACEMENT_BYTE: Byte = 0x3f
 
 private fun limitExceeded(message: String): Nothing = throw PortalCallException(message, PortalInvocationEvidence.NOT_STARTED)
+
+private fun invalidInput(message: String): Nothing = throw PortalCallException(message, PortalInvocationEvidence.NOT_STARTED)
 
 private fun writeShortAt(
     target: ByteArray,
@@ -373,10 +387,7 @@ private fun measureUtf8Bytes(
                 i += 2
                 UTF8_4_BYTE_LEN
             }
-            ch.isSurrogate() -> {
-                i++
-                1
-            }
+            ch.isSurrogate() -> invalidInput("encoded string contains an unpaired UTF-16 surrogate")
             else -> {
                 i++
                 UTF8_3_BYTE_LEN
@@ -417,10 +428,7 @@ private fun writeUtf8(
                 target[out++] = (UTF8_CONT_PREFIX or (cp and UTF8_CONT_MASK)).toByte()
                 i += 2
             }
-            ch.isSurrogate() -> {
-                target[out++] = UTF8_REPLACEMENT_BYTE
-                i++
-            }
+            ch.isSurrogate() -> invalidInput("encoded string contains an unpaired UTF-16 surrogate")
             else -> {
                 val code = ch.code
                 target[out++] = (UTF8_3_PREFIX or (code ushr UTF8_SHIFT_12)).toByte()

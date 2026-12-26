@@ -62,7 +62,8 @@ internal object PortalWorkerSeccompComposer {
             Syscall.SENDMSG,
             Syscall.SENDMMSG,
             Syscall.RECVMMSG,
-            // Cross-process inspection, signaling, namespaces, mounts & kernel attack surface
+            // File locking & cross-process inspection, signaling, namespaces, mounts & kernel attack surface
+            Syscall.FLOCK,
             Syscall.PTRACE,
             Syscall.PROCESS_VM_READV,
             Syscall.PROCESS_VM_WRITEV,
@@ -158,7 +159,12 @@ internal object PortalWorkerSeccompComposer {
         builder: BpfBuilder.Active,
         arch: Arch,
     ) {
-        SeccompComposerPrimitives.emitAsyncFcntlRule(builder, arch, labelPrefix = "worker")
+        SeccompComposerPrimitives.emitDeniedFcntlCommandsRule(
+            builder = builder,
+            arch = arch,
+            deniedCommands = SeccompComposerPrimitives.DENIED_WORKER_FCNTL_COMMANDS,
+            labelPrefix = "worker",
+        )
         builder.expect(Syscall.IOCTL, arch) {
             val allowLabel = nextLabel("worker_ioctl_allow")
             val denyLabel = nextLabel("worker_ioctl_deny")

@@ -18,7 +18,6 @@ import io.mazewall.portal.spi.PortalIncompleteFrameException
 import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalPayload
 import io.mazewall.portal.spi.PortalReadTimeoutException
-import io.mazewall.portal.spi.PortalRemoteFailure
 import io.mazewall.portal.spi.PortalRemoteFailureCodec
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
@@ -211,15 +210,17 @@ class PortalWorkerDriverTest {
 
         assertEquals(1, transport.sent.size)
         assertEquals(PortalKind.Error, transport.sent.single().kind)
-        assertEquals(
-            PortalRemoteFailure(IllegalArgumentException::class.java.name, "guest boom"),
+        val decoded =
             PortalRemoteFailureCodec.decode(
                 transport.sent
-                .single()
-                .payload
-                .copyToByteArray(),
-            ),
-        )
+                    .single()
+                    .payload
+                    .copyToByteArray(),
+            )
+        assertEquals(IllegalArgumentException::class.java.name, decoded.type)
+        assertEquals("guest boom", decoded.message)
+        assertTrue(decoded.stackSummary.isNotEmpty(), "expected sanitized stack frames")
+        assertTrue(decoded.stackSummary.size <= PortalRemoteFailureCodec.MAX_STACK_FRAMES)
     }
 
     @Test

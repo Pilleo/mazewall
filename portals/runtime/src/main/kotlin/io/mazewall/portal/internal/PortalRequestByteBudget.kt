@@ -4,7 +4,7 @@ import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalSubmissionLimits
 
-/** Acquires both byte ceilings together. A live lease can only decrease. */
+/** Acquires both byte ceilings together. Leases grow explicitly on encoder buffer expansion and shrink to exact size. */
 internal class PortalRequestByteBudget(
     private val limits: PortalSubmissionLimits = PortalSubmissionLimits(),
 ) {
@@ -14,6 +14,8 @@ internal class PortalRequestByteBudget(
     fun group(): Group = Group()
 
     internal interface Reservation : Retireable {
+        fun expandTo(bytes: Long)
+
         fun shrinkTo(bytes: Long)
     }
 
@@ -35,6 +37,20 @@ internal class PortalRequestByteBudget(
         private inner class GroupReservation(
             private var reserved: Long,
         ) : Reservation {
+            override fun expandTo(bytes: Long) {
+                synchronized(lock) {
+                    require(bytes >= 0L) { "Portal request byte reservation must not be negative" }
+                    if (bytes <= reserved) return
+                    val delta = bytes - reserved
+                    if (delta > limits.maxRetainedRequestBytes - groupBytes || delta > limits.maxRuntimeRequestBytes - runtimeBytes) {
+                        throw PortalCallException("Portal request byte budget exhausted", PortalInvocationEvidence.NOT_STARTED)
+                    }
+                    reserved = bytes
+                    groupBytes += delta
+                    runtimeBytes += delta
+                }
+            }
+
             override fun shrinkTo(bytes: Long) {
                 synchronized(lock) {
                     require(bytes in 0..reserved) { "Portal request byte reservation may only shrink" }

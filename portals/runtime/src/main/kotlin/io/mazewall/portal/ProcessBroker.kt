@@ -75,24 +75,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.logging.Logger
 
-/** Non-owning borrowed view of a [ProcessBroker]; prevents callers from calling `close()`. */
-internal class PortalBrokerHandle(
-    private val delegate: ProcessBroker,
-) {
-    val operations: PortalOperationOwner get() = delegate.operations
-    val replies: ProcessBroker.ReplyCalls get() = delegate.replies
-
-    fun openReadOnly(
-        rootId: PortalGrantRootId,
-        relative: String,
-        provenance: PortalGrantProvenance?,
-    ): Capability.ReadFd = delegate.openReadOnly(rootId, relative, provenance)
-
-    fun health(baseline: PortalServiceHealth): PortalServiceHealth = delegate.health(baseline)
-
-    fun diagnostics(): ExecutionDiagnostics = delegate.diagnostics()
-}
-
 /**
  * Placement: pooled worker JVMs plus capability FDs. Not a USER_NOTIF supervisor.
  * Owns a pool of portal worker JVMs and Unix RPC sockets.
@@ -205,9 +187,14 @@ public class ProcessBroker internal constructor(
         lifecycleGate = Any(),
     )
     private val startupRetirement = StartupRetirement(sockets, cgroupController, logger)
-    private val slotDestroyer = SlotDestroyer(sockets, cgroupController, registries, logger) { retiredLifecycle ->
-        observationRef.updateAndGet { it.copy(workerLifecycle = retiredLifecycle) }
-    }
+    private val slotDestroyer = SlotDestroyer(
+        sockets,
+        cgroupController,
+        registries,
+        logger,
+        { lifecycle -> observationRef.updateAndGet { it.copy(workerLifecycle = lifecycle, retirementCount = it.retirementCount + 1L) } },
+        { report -> observationRef.updateAndGet { it.copy(crashCount = it.crashCount + 1L, oomKillCount = if (report.oomKilled) it.oomKillCount + 1L else it.oomKillCount, lastCrash = report) } },
+    )
     private val workerOwnership = WorkerOwnership(
         policy = policy,
         registries = registries,
@@ -265,6 +252,7 @@ public class ProcessBroker internal constructor(
         returnToPoolOrDestroy = workerOwnership::returnToPoolOrDestroy,
         scheduleRecycle = workerOwnership::scheduleRecycle,
         destroySlotNow = { slot -> slotDestroyer.destroySlot(slot) },
+        captureCrashReportNow = { slot -> slotDestroyer.captureCrashReport(slot) },
         recordTiming = { timing -> observationRef.updateAndGet { it.copy(invocation = timing) } },
     )
 
@@ -286,6 +274,10 @@ public class ProcessBroker internal constructor(
         val invocation: PortalInvocationTiming? = null,
         val workerLifecycle: PortalWorkerLifecycle = PortalWorkerLifecycle.notStarted(),
         val generation: ExecutionGeneration = ExecutionGeneration.Unavailable,
+        val retirementCount: Long = 0L,
+        val oomKillCount: Long = 0L,
+        val crashCount: Long = 0L,
+        val lastCrash: PortalWorkerCrashReport? = null,
     )
 
     private data class BrokerRuntimeState(
@@ -369,6 +361,8 @@ public class ProcessBroker internal constructor(
 
     internal fun provisionalWorkers(): Int = registries.provisionalSlots.size + registries.provisionalAttempts.size
 
+    internal fun isRestartCooldownActive(): Boolean = workerOwnership.isRestartCooldownActive()
+
     public fun echo(text: String): String {
         val payload = text.toByteArray(StandardCharsets.UTF_8)
         return call(PortalMethod.Echo, payload, emptyList()) { reply ->
@@ -418,7 +412,7 @@ public class ProcessBroker internal constructor(
         decodeReply: (ByteArray) -> (() -> T),
     ): T =
         if (encode == null) {
-            replies.raw(method, ByteArray(0), granted.toList(), decodeReply) { it() }
+            replies.raw(method, ByteArray(0), granted.toList(), raw = false, decodeReply = decodeReply) { it() }
         } else {
             replies.encoded(method, granted, encode, decodeReply) { it() }
         }
@@ -450,11 +444,11 @@ public class ProcessBroker internal constructor(
         relative: String,
         provenance: PortalGrantProvenance?,
     ): Capability.ReadFd {
-        val root = grantRoots.directory(rootId)
+        val root = grantRoots.pinnedRoot(rootId)
         check(runtimeState.lifecycle == ProcessBrokerLifecycle.New || runtimeState.lifecycle == ProcessBrokerLifecycle.Running) {
             "broker is not accepting grants: ${runtimeState.lifecycle}"
         }
-        return openGrantedRead(root, relative, provenance)
+        return openGrantedRead(root.directory, relative, provenance, expectedRootIdentity = root.identity)
     }
 
     internal fun sleep(millis: Int) {
@@ -475,13 +469,10 @@ public class ProcessBroker internal constructor(
         get() = registries.trackedSlots.mapNotNull { slot -> slot.process.takeIf(PortalWorkerLaunchHandle::isAlive)?.brokerPid }.sorted()
 
     internal fun health(baseline: PortalServiceHealth): PortalServiceHealth {
-        val (workerLifecycle, pids) = synchronized(registries.lifecycleGate) { observationRef.get().workerLifecycle to workerPids }
-        return baseline.copy(
-            cgroupUsage = cgroupUsage,
-            lastWorkerLifecycle = workerLifecycle,
-            workerPids = pids,
-            lastInvocation = observationRef.get().invocation,
-        )
+        val (obs, pids) = synchronized(registries.lifecycleGate) { observationRef.get() to workerPids }
+        return baseline
+            .copy(cgroupUsage = cgroupUsage, lastWorkerLifecycle = obs.workerLifecycle, workerPids = pids, lastInvocation = obs.invocation)
+            .withLifecycleDiagnostics(spawned.get().toLong(), obs.retirementCount, obs.oomKillCount, obs.crashCount, obs.lastCrash)
     }
 
     internal fun asHandle(): PortalBrokerHandle = PortalBrokerHandle(this)
@@ -518,14 +509,14 @@ public class ProcessBroker internal constructor(
         method: PortalMethod,
         payload: ByteArray,
         fds: List<Capability.ReadFd>,
-    ): ByteArray = call(method, payload, fds) { it }
+    ): ByteArray = replies.raw(method, payload, fds, raw = true, decodeReply = { it }) { it }
 
     internal fun <T> call(
         method: PortalMethod,
         payload: ByteArray,
         fds: List<Capability.ReadFd>,
         decodeReply: (ByteArray) -> T,
-    ): T = replies.raw(method, payload, fds, decodeReply) { it }
+    ): T = replies.raw(method, payload, fds, raw = false, decodeReply = decodeReply) { it }
 
     /** Owns the reservation across wire validation and result materialization. */
     internal inner class ReplyCalls {
@@ -537,16 +528,17 @@ public class ProcessBroker internal constructor(
             finish: (D) -> T,
         ): T =
             admission.withAdmission(0, granted.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
-                policy.requestBytes.reserve(OWNED_WIRE_COPIES * limits.maxRequestBytes).retireAfter { reservation ->
-                    val writer = newRequestWriter()
+                policy.requestBytes.reserve(0L).retireAfter { reservation ->
+                    val writer = newRequestWriter().withCapacityReservation { reservation.expandTo(OWNED_WIRE_COPIES * it.toLong()) }
                     encode(writer)
                     if (deadline.isExpired() || runtimeState.lifecycle != ProcessBrokerLifecycle.Running) {
                         throw PortalCallException("Portal request expired or broker stopped during encoding", PortalInvocationEvidence.NOT_STARTED)
                     }
                     val payload = writer.toByteArray()
-                    reservation.shrinkTo(OWNED_WIRE_COPIES * payload.size)
-                    admission.withReplyReservation {
-                        finish(callAdmitted(method, payload, granted.toList(), decodeReply, deadline))
+                    reservation.shrinkTo(OWNED_WIRE_COPIES * payload.size.toLong())
+                    admission.withReplyLease(raw = false, deadline = deadline) { lease ->
+                        val decoded = callAdmitted(method, payload, granted.toList(), decodeReply, deadline, lease)
+                        lease.runWithMeter { finish(decoded) }
                     }
                 }
             }
@@ -557,28 +549,24 @@ public class ProcessBroker internal constructor(
             timeout: java.time.Duration?,
             invoke: (() -> R) -> R,
         ): io.mazewall.enforcer.api.execution.InvocationHandle<R> =
-            operations.submitSnapshot(
-                { deadline -> PortalSnapshotResources(policy.requestBytes.reserve(OWNED_WIRE_COPIES * limits.maxRequestBytes), deadline) },
-                timeout,
-                retire = PortalSnapshotResources::retire,
-            ) { resources ->
+            operations.submitSnapshot({ PortalSnapshotResources(policy.requestBytes.reserve(0L), it) }, timeout, PortalSnapshotResources::retire) { resources ->
                 val originals = operation.grants?.invoke(arguments).orEmpty()
                 admission.validate(0, originals.size)
                 resources.duplicate(originals) { runtimeState.lifecycle != ProcessBrokerLifecycle.Running }
-                val writer = newRequestWriter()
+                val writer = newRequestWriter().withCapacityReservation { resources.bytes.expandTo(OWNED_WIRE_COPIES * it.toLong()) }
                 operation.encode(writer, arguments)
                 val payload = writer.toByteArray()
-                resources.bytes.shrinkTo(OWNED_WIRE_COPIES * payload.size)
+                resources.bytes.shrinkTo(OWNED_WIRE_COPIES * payload.size.toLong())
                 Callable {
                     invoke {
                         val deadline = checkNotNull(PortalInvocationRetirement.deadline(this@ProcessBroker))
-                        admission.withReplyReservation {
+                        admission.withReplyLease(raw = false, deadline = deadline) { lease ->
                             val build = try {
-                                callAdmitted(operation.method, payload, resources.grants, operation.decode, deadline)
+                                callAdmitted(operation.method, payload, resources.grants, operation.decode, deadline, lease)
                             } catch (remote: PortalRemoteCallException) {
                                 operation.rethrow(remote)
                             }
-                            build()
+                            lease.runWithMeter { build() }
                         }
                     }
                 }
@@ -588,13 +576,15 @@ public class ProcessBroker internal constructor(
             method: PortalMethod,
             payload: ByteArray,
             fds: List<Capability.ReadFd>,
+            raw: Boolean = false,
             decodeReply: (ByteArray) -> D,
             finish: (D) -> T,
         ): T =
             admission.withAdmission(payload.size, fds.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
                 policy.requestBytes.reserve((OWNED_WIRE_COPIES - 1) * payload.size).retireAfter {
-                    admission.withReplyReservation {
-                        finish(callAdmitted(method, payload, fds, decodeReply, deadline))
+                    admission.withReplyLease(raw = raw, deadline = deadline) { lease ->
+                        val decoded = callAdmitted(method, payload, fds, decodeReply, deadline, lease)
+                        lease.runWithMeter { finish(decoded) }
                     }
                 }
             }
@@ -609,12 +599,12 @@ public class ProcessBroker internal constructor(
                 policy.requestBytes.reserve(OWNED_WIRE_COPIES * exactWireBytes.toLong()).retireAfter { reservation ->
                     val resources = PortalSnapshotResources(reservation, deadline)
                     executeWithSnapshotResources(resources, grants) {
-                        admission.withReplyReservation {
+                        admission.withReplyLease(raw = true, deadline = deadline) { replyLease ->
                             val payload = encode()
                             check(payload.size == exactWireBytes) {
                                 "raw portal encoded request size ${payload.size} did not match reserved $exactWireBytes bytes"
                             }
-                            callAdmitted(PortalInternalMethods.RAW_INVOKE, payload, resources.grants, { it }, deadline)
+                            callAdmitted(PortalInternalMethods.RAW_INVOKE, payload, resources.grants, { it }, deadline, replyLease)
                         }
                     }
                 }
@@ -679,7 +669,8 @@ public class ProcessBroker internal constructor(
         fds: List<Capability.ReadFd>,
         decodeReply: (ByteArray) -> T,
         deadline: Deadline,
-    ): T = callAdmittedFlow(callContext, method, payload, fds, decodeReply, deadline)
+        replyLease: io.mazewall.portal.wire.PortalReplyBudget.ReplyLease? = null,
+    ): T = callAdmittedFlow(callContext, method, payload, fds, decodeReply, deadline, replyLease)
 
     private fun checkoutWorker(deadline: Deadline): WorkerSlot =
         try {
@@ -687,6 +678,9 @@ public class ProcessBroker internal constructor(
             var remaining = deadline.remainingMillis()
             while (acquired == null && remaining > 0) {
                 rejectFailedAdmission()
+                if (workerOwnership.isPoolDepletedInCooldown(deadline)) {
+                    throw PortalCallException("Portal worker restart budget cooldown active", PortalInvocationEvidence.NOT_STARTED)
+                }
                 acquired = idle.poll(minOf(remaining.toLong(), BROKER_POLL_SLICE_MS.toLong()), TimeUnit.MILLISECONDS)
                 remaining = deadline.remainingMillis()
             }

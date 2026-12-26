@@ -244,8 +244,6 @@ class PortalCodecTest {
             "",
             "ascii-value",
             "café-€-🚀",
-            "\uD800lone-high",
-            "lone-low\uDC00",
         )
         writer.boolean(true)
         writer.boolean(false)
@@ -425,9 +423,11 @@ class PortalCodecTest {
         assertEquals(16, snapWriter.toByteArray().size)
         // Trimming a 64-byte buffer to 16 bytes accounts for both live buffer and copy.
         assertTrue(snapWriter.peakAllocatedBytes >= 80L)
-        assertThrows(IllegalArgumentException::class.java) {
-            PortalRequestWriter(maxBytes = 64).inputSnapshot(ByteArray(17).inputStream(), 16)
-        }
+        val snapshotOverflow =
+            assertThrows(PortalCallException::class.java) {
+                PortalRequestWriter(maxBytes = 64).inputSnapshot(ByteArray(17).inputStream(), 16)
+            }
+        assertEquals(PortalInvocationEvidence.NOT_STARTED, snapshotOverflow.evidence)
         assertThrows(PortalCallException::class.java) {
             PortalRequestWriter(maxBytes = 10).inputSnapshot(ByteArray(8).inputStream(), 64)
         }

@@ -270,6 +270,9 @@ public interface NativeProcess {    public fun gettid(): io.mazewall.platform.li
     ): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
+    public fun disableCoreDumps(): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+
     public fun getOpenFileLimit(
         softAndHardOut: ManagedSegment,
     ): SyscallResult<Long, SyscallHandledState.Unhandled> =

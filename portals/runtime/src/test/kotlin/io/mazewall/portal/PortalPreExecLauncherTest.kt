@@ -3,8 +3,10 @@ package io.mazewall.portal
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.process.JvmChildSpec
 import io.mazewall.platform.process.JvmLaunchPreparation
 import io.mazewall.portal.internal.PortalPreExecLauncher
+import io.mazewall.portal.internal.PortalWorkerModulePath
 import io.mazewall.portal.spi.PortalOpenFileLimit
 import io.mazewall.portal.spi.PortalParentResources
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -62,6 +64,8 @@ internal class PortalPreExecLauncherTest {
                 "-XX:OnError=sh",
                 "-XX:OnOutOfMemoryError=sh",
                 "--patch-module=java.base=/tmp/patch",
+                "--enable-native-access=ALL-UNNAMED",
+                "--illegal-native-access=allow",
                 "-p",
                 "-p=/tmp/mods",
                 "--module-path",
@@ -171,5 +175,49 @@ internal class PortalPreExecLauncherTest {
         assertTrue(nofileOnly.matches(Regex("[0-9a-f]{64}")))
         assertTrue(both.matches(Regex("[0-9a-f]{64}")))
         assertEquals(3, setOf(cgroupOnly, nofileOnly, both).size)
+    }
+
+    @Test
+    fun `PortalWorkerModulePath separates trusted modules from guest and rejects duplicate trusted module`(
+        @TempDir tempDir: Path,
+    ) {
+        val workerEntries =
+            System
+                .getProperty("io.mazewall.portal.worker.classpath")
+                .split(File.pathSeparator)
+                .filter(String::isNotBlank)
+                .map(Path::of)
+        val guestJar = Files.writeString(tempDir.resolve("0123456789abcdef-guest.jar"), "not-a-module")
+        val split = requireNotNull(PortalWorkerModulePath.partitionOrNull(workerEntries + listOf(guestJar)))
+        assertEquals(5, split.modulePath.size)
+        assertTrue(guestJar in split.guestClasspath)
+
+        val duplicatePlatform = split.modulePath.first()
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalWorkerModulePath.partitionOrNull(workerEntries + listOf(duplicatePlatform))
+        }
+
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalPreExecLauncher.startPreExecDirectWorker(
+                spec = JvmChildSpec(mainClass = "io.mazewall.portal.worker.PortalWorkerMain", classpath = workerEntries.joinToString(File.pathSeparator)),
+                preparation = null,
+                workerBundle = null,
+                logNewExec = false,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalPreExecLauncher.startPreExecDirectWorker(
+                spec =
+                    JvmChildSpec(
+                        mainClass = PortalWorkerModulePath.WORKER_MAIN_CLASS,
+                        mainModule = PortalWorkerModulePath.WORKER_MODULE,
+                        modulePath = split.modulePath,
+                        nativeAccessModules = listOf("ALL-UNNAMED"),
+                    ),
+                preparation = null,
+                workerBundle = null,
+                logNewExec = false,
+            )
+        }
     }
 }

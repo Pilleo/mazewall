@@ -5,10 +5,13 @@ import io.mazewall.portal.PortalCgroupUsage
 import io.mazewall.portal.PortalWorkerProfile
 import java.io.IOException
 import java.nio.charset.StandardCharsets
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /** Local ownership boundary for one worker cgroup. */
@@ -39,6 +42,8 @@ internal interface PortalCgroupController {
     fun release(handle: PortalCgroupHandle)
 
     fun sample(handle: PortalCgroupHandle): PortalCgroupUsage
+
+    fun sampleMemoryPeakBytes(handle: PortalCgroupHandle): Long? = null
 }
 
 /** Required launch setup rejects filesystem imitations before returning a cgroup owner. */
@@ -56,6 +61,8 @@ internal fun PortalCgroupController.attachRequired(
 
 internal class LocalPortalCgroupController(
     private val createGroupDirectory: (Path) -> Path = Files::createDirectory,
+    private val readProcs: (Path) -> String? = ::readCgroupProcs,
+    private val sleepMillis: (Long) -> Unit = Thread::sleep,
 ) : PortalCgroupController {
     private val sequence = AtomicLong()
 
@@ -143,11 +150,59 @@ internal class LocalPortalCgroupController(
     }
 
     override fun release(handle: PortalCgroupHandle) {
+        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(RELEASE_TIMEOUT_MS)
+        val procs = handle.directory.resolve("cgroup.procs")
+        while (true) {
+            val activeProcs = try {
+                readProcs(procs)?.trim()
+            } catch (failure: IOException) {
+                val unavailable = PortalCgroupUnavailableException(
+                    "could not read worker cgroup ${handle.directory.fileName}/cgroup.procs: ${failure.message ?: failure.javaClass.simpleName}",
+                )
+                unavailable.addSuppressed(failure)
+                throw unavailable
+            }
+            if (activeProcs.isNullOrEmpty()) break
+            sleepBeforeRetry(handle, deadlineNanos, "still has active processes after $RELEASE_TIMEOUT_MS ms")
+        }
+        while (true) {
+            try {
+                Files.deleteIfExists(handle.directory)
+                return
+            } catch (failure: IOException) {
+                if (isEbusy(failure) && deadlineNanos - System.nanoTime() > 0L) {
+                    sleepBeforeRetry(handle, deadlineNanos, "remained busy after $RELEASE_TIMEOUT_MS ms", failure)
+                    continue
+                }
+                val unavailable = PortalCgroupUnavailableException(
+                    "could not remove worker cgroup ${handle.directory.fileName}: ${failure.message ?: failure.javaClass.simpleName}",
+                )
+                unavailable.addSuppressed(failure)
+                throw unavailable
+            }
+        }
+    }
+
+    private fun sleepBeforeRetry(
+        handle: PortalCgroupHandle,
+        deadlineNanos: Long,
+        timeoutDetail: String,
+        cause: IOException? = null,
+    ) {
+        val remainingNanos = deadlineNanos - System.nanoTime()
+        if (remainingNanos <= 0L) {
+            val unavailable = PortalCgroupUnavailableException("worker cgroup ${handle.directory.fileName} $timeoutDetail")
+            if (cause != null) unavailable.addSuppressed(cause)
+            throw unavailable
+        }
+        val delayMs = TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceIn(1L, RELEASE_POLL_INTERVAL_MS)
         try {
-            Files.deleteIfExists(handle.directory)
-        } catch (failure: IOException) {
-            val unavailable = PortalCgroupUnavailableException("could not remove worker cgroup ${handle.directory.fileName}: ${failure.message ?: failure.javaClass.simpleName}")
-            unavailable.addSuppressed(failure)
+            sleepMillis(delayMs)
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            val unavailable = PortalCgroupUnavailableException("interrupted while waiting for worker cgroup ${handle.directory.fileName} to drain")
+            unavailable.addSuppressed(interrupted)
+            if (cause != null) unavailable.addSuppressed(cause)
             throw unavailable
         }
     }
@@ -179,6 +234,13 @@ internal class LocalPortalCgroupController(
             cpuUsageMicros = cpuUsageMicros,
         )
     }
+
+    override fun sampleMemoryPeakBytes(handle: PortalCgroupHandle): Long? =
+        try {
+            Files.readString(handle.directory.resolve("memory.peak"), StandardCharsets.UTF_8).trim().toLongOrNull()
+        } catch (_: IOException) {
+            null
+        }
 
     private fun validateRoot(
         root: Path,
@@ -218,7 +280,21 @@ internal class LocalPortalCgroupController(
     ) {
         Files.writeString(path, "$value\n", StandardCharsets.UTF_8, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
     }
+
+    private companion object {
+        const val RELEASE_POLL_INTERVAL_MS = 20L
+        const val RELEASE_TIMEOUT_MS = 2_000L
+    }
 }
+
+private fun readCgroupProcs(path: Path): String? =
+    try {
+        Files.readString(path, StandardCharsets.UTF_8)
+    } catch (_: NoSuchFileException) {
+        null
+    }
+
+private fun isEbusy(failure: IOException): Boolean = failure is FileSystemException && failure.reason?.contains("Device or resource busy", ignoreCase = true) == true
 
 internal object RealPortalCgroupController : PortalCgroupController {
     private val delegate = LocalPortalCgroupController()
@@ -243,6 +319,8 @@ internal object RealPortalCgroupController : PortalCgroupController {
     override fun release(handle: PortalCgroupHandle) = delegate.release(handle)
 
     override fun sample(handle: PortalCgroupHandle): PortalCgroupUsage = delegate.sample(handle)
+
+    override fun sampleMemoryPeakBytes(handle: PortalCgroupHandle): Long? = delegate.sampleMemoryPeakBytes(handle)
 
     internal fun createConfiguredDirectory(
         directory: Path,

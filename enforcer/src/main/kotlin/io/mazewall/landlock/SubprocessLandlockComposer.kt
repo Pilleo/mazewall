@@ -282,7 +282,7 @@ public object SubprocessLandlockComposer {
         }
     }
 
-    private fun resolveAllowedTcpPorts(
+    internal fun resolveAllowedTcpPorts(
         networkPolicy: ProcessNetworkPolicy,
         abi: Int,
         degradedPolicy: ProcessDegradedPolicy,
@@ -303,11 +303,11 @@ public object SubprocessLandlockComposer {
             }
             ProcessNetworkPolicy.DenyAll,
             is ProcessNetworkPolicy.PreConnectedProxy,
-            ProcessNetworkPolicy.Unrestricted,
-            -> null
+            -> if (abi >= ABI_NET) emptySet() else null
+            ProcessNetworkPolicy.Unrestricted -> null
         }
 
-    private fun netAccessMask(netPorts: Set<Int>?): Long =
+    internal fun netAccessMask(netPorts: Set<Int>?): Long =
         if (netPorts == null) {
             0L
         } else {

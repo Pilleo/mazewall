@@ -76,6 +76,7 @@ public enum class Syscall private constructor(
     PREAD64(17, 67),
     PWRITE64(18, 68),
     FCNTL(72, 25),
+    FLOCK(73, 32),
     FUTEX(202, 98),
     SCHED_YIELD(24, 124),
     GETRANDOM(318, 278),

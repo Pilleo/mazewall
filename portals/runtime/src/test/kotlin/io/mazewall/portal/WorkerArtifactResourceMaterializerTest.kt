@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import kotlin.test.assertContentEquals
 import kotlin.test.assertFailsWith
@@ -52,7 +53,7 @@ class WorkerArtifactResourceMaterializerTest {
         val source = directory.resolve("opaque.zip")
         Files.write(source, bytes)
         val real = directory.resolve("real")
-        Files.createDirectories(real)
+        Files.createDirectories(real, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
         val alias = directory.resolve("alias")
         Files.createSymbolicLink(alias, real)
         assertFailsWith<IllegalArgumentException> { WorkerArtifactResourceMaterializer.materialize(source.toUri().toURL(), sha(bytes), alias.resolve("nested")) }

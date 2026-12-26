@@ -1,8 +1,11 @@
 package io.mazewall.portal
 
+import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.readInt
+import io.mazewall.ffi.memory.readLong
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
@@ -13,6 +16,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.portal.spi.CleanupCollector
 import io.mazewall.portal.spi.CleanupFailure
 import io.mazewall.portal.spi.CleanupOutcome
@@ -71,8 +75,42 @@ public class Capability private constructor() {
             cancelled: () -> Boolean,
         ): ReadFd =
             borrowUntil(deadline, cancelled) { source ->
-                val duplicate = engine.raw.fcntl(source, NativeConstants.F_DUPFD_CLOEXEC, 0).getFdOrThrow("duplicate portal grant", FileDescriptorRole.Granted)
+                val duplicate =
+                    (if (isLinuxHost) reopenIndependentIfRegular(source) else null)
+                        ?: engine.raw.fcntl(source, NativeConstants.F_DUPFD_CLOEXEC, 0).getFdOrThrow("duplicate portal grant", FileDescriptorRole.Granted)
                 ReadFd(duplicate, provenance, engine)
+            }
+
+        private fun reopenIndependentIfRegular(
+            source: FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership>,
+        ): FileDescriptor<FileDescriptorRole.Granted, FdState.Open, FdOwnership.Owned>? =
+            NativeArena.ofConfined().use { arena ->
+                val sourceStat = arena.allocate(Layouts.STAT_SIZE, Layouts.OPAQUE_BUFFER_ALIGNMENT)
+                engine.fileSystem.fstat(source, sourceStat).getOrThrow("fstat portal grant")
+                val fileType = sourceStat.readInt(Layouts.STAT_MODE_OFFSET) and NativeConstants.S_IFMT
+                if (fileType != NativeConstants.S_IFREG) {
+                    return@use null
+                }
+                val expectedDev = sourceStat.readLong(Layouts.STAT_DEV_OFFSET)
+                val expectedIno = sourceStat.readLong(Layouts.STAT_INO_OFFSET)
+                val reopened =
+                    engine.fileSystem
+                        .open(
+                            arena.allocateFrom("/proc/self/fd/${source.value}"),
+                            OpenFlags(NativeConstants.O_RDONLY or NativeConstants.O_CLOEXEC),
+                        ).getFdOrThrow("reopen portal grant", FileDescriptorRole.Granted)
+                ResourceRetirement.runWithRollback(
+                    action = {
+                        val reopenedStat = arena.allocate(Layouts.STAT_SIZE, Layouts.OPAQUE_BUFFER_ALIGNMENT)
+                        engine.fileSystem.fstat(reopened, reopenedStat).getOrThrow("fstat reopened portal grant")
+                        check(
+                            reopenedStat.readLong(Layouts.STAT_DEV_OFFSET) == expectedDev &&
+                                reopenedStat.readLong(Layouts.STAT_INO_OFFSET) == expectedIno,
+                        ) { "reopened portal grant identity changed" }
+                        reopened
+                    },
+                    rollback = { reopened.close(engine.fileSystem) },
+                )
             }
 
         /** Reads at the shared file offset. Returns zero at EOF. Use a buffer of at most 64 KiB. */
@@ -120,6 +158,8 @@ public class Capability private constructor() {
     @MazewallInternal
     public companion object {
         private const val MAX_READ_BYTES = 64 * 1024
+        private val isLinuxHost: Boolean =
+            System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux")
 
         /**
          * Retire every supplied owner and return the owners whose close failed before native

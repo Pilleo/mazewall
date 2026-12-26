@@ -5,14 +5,21 @@ import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalInvocationTiming
 import io.mazewall.portal.PortalRemoteCallException
+import io.mazewall.portal.PortalWorkerCrashReport
 import io.mazewall.portal.ProcessBroker
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalGrantTransfer
+import io.mazewall.portal.spi.PortalIncompleteFrameException
 import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalPayload
+import io.mazewall.portal.spi.PortalPeerClosedException
+import io.mazewall.portal.spi.PortalReadTimeoutException
 import io.mazewall.portal.spi.PortalRemoteFailure
 import io.mazewall.portal.spi.PortalRemoteFailureCodec
 import io.mazewall.portal.wire.PortalMethod
+import io.mazewall.portal.wire.PortalReplyBudget
+import java.io.EOFException
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 
 internal sealed interface BrokerCallOutcome<out T> {
@@ -37,8 +44,9 @@ internal class BrokerCallContext(
     val nextId: AtomicInteger,
     val checkoutWorker: (Deadline) -> WorkerSlot,
     val returnToPoolOrDestroy: (WorkerSlot) -> Unit,
-    val scheduleRecycle: (WorkerSlot) -> Unit,
+    val scheduleRecycle: (WorkerSlot, RecycleReason) -> Unit,
     val destroySlotNow: (WorkerSlot) -> Boolean,
+    val captureCrashReportNow: (WorkerSlot) -> Unit,
     val recordTiming: (PortalInvocationTiming) -> Unit,
 )
 
@@ -50,6 +58,7 @@ internal fun <T> callAdmittedFlow(
     fds: List<Capability.ReadFd>,
     decodeReply: (ByteArray) -> T,
     deadline: Deadline,
+    replyLease: PortalReplyBudget.ReplyLease? = null,
 ): T {
     PortalGrantTransfer.verify(context.policy.grantIssuer, method, fds)
     val admittedAt = System.nanoTime()
@@ -67,25 +76,30 @@ internal fun <T> callAdmittedFlow(
             fds = fds,
             decodeReply = decodeReply,
             deadline = deadline,
-            currentState = { callState },
-            onStateChange = { callState = it },
-        ) {
-            context.returnToPoolOrDestroy(slot)
-            returnedToPool = true
-        }
+            replyLease = replyLease,
+            hooks =
+                CallAttemptHooks(
+                    currentState = { callState },
+                    onStateChange = { callState = it },
+                    releaseWorker = {
+                        context.returnToPoolOrDestroy(slot)
+                        returnedToPool = true
+                    },
+                ),
+        )
     } catch (e: PortalCallException) {
-        retireUnreturnedSlot(returnedToPool, slot, e, context.scheduleRecycle)
+        retireUnreturnedSlot(returnedToPool, slot, e, context.captureCrashReportNow, context.scheduleRecycle)?.let(e::attachWorkerCrash)
         raiseBrokerFailure(e)
     } catch (interrupted: InterruptedException) {
         handleInterruptedCall(
-            onCleanup = { retireUnreturnedSlot(returnedToPool, slot, interrupted, context.scheduleRecycle) },
+            onCleanup = { val _ = retireUnreturnedSlot(returnedToPool, slot, interrupted, context.captureCrashReportNow, context.scheduleRecycle) },
             interrupted = interrupted,
         )
     } catch (expectedRpcFailure: Exception) {
         val transportFailure = PortalBrokerCallMachine.evaluate(callState, PortalBrokerCallEvent.TransportFailed)
         check(transportFailure.state == PortalBrokerCallState.Failed)
-        retireUnreturnedSlot(returnedToPool, slot, expectedRpcFailure, context.scheduleRecycle)
-        throw PortalCallException("portal RPC failed", cause = expectedRpcFailure)
+        val crash = retireUnreturnedSlot(returnedToPool, slot, expectedRpcFailure, context.captureCrashReportNow, context.scheduleRecycle)
+        throw PortalCallException("portal RPC failed", PortalInvocationEvidence.UNKNOWN_COMPLETION, expectedRpcFailure, crash)
     } catch (fatal: Error) {
         retireFatalUnreturnedSlot(returnedToPool, slot, fatal, context.destroySlotNow, context.scheduleRecycle)
     } finally {
@@ -103,15 +117,21 @@ private fun ensureAuditCoverage(
     policy: PortalBrokerPolicy,
     slot: WorkerSlot,
     returnToPoolOrDestroy: (WorkerSlot) -> Unit,
-    scheduleRecycle: (WorkerSlot) -> Unit,
+    scheduleRecycle: (WorkerSlot, RecycleReason) -> Unit,
 ) {
     try {
         policy.audit?.requireCoverage(slot.direct?.audit?.workerInstanceId)
     } catch (unavailable: PortalCallException) {
-        if (slot.process.isAlive) returnToPoolOrDestroy(slot) else scheduleRecycle(slot)
+        if (slot.process.isAlive) returnToPoolOrDestroy(slot) else scheduleRecycle(slot, RecycleReason.WORKER_FAILURE)
         raiseBrokerFailure(unavailable)
     }
 }
+
+private class CallAttemptHooks(
+    val currentState: () -> PortalBrokerCallState,
+    val onStateChange: (PortalBrokerCallState) -> Unit,
+    val releaseWorker: () -> Unit,
+)
 
 private fun <T> executeCheckedOutRpc(
     context: BrokerCallContext,
@@ -121,60 +141,145 @@ private fun <T> executeCheckedOutRpc(
     fds: List<Capability.ReadFd>,
     decodeReply: (ByteArray) -> T,
     deadline: Deadline,
-    currentState: () -> PortalBrokerCallState,
-    onStateChange: (PortalBrokerCallState) -> Unit,
-    releaseWorker: () -> Unit,
+    replyLease: PortalReplyBudget.ReplyLease?,
+    hooks: CallAttemptHooks,
 ): BrokerCallOutcome<T> {
     val request = PortalFrame(PortalKind.Request, context.nextId.getAndIncrement(), method, PortalPayload(payload), fds.size)
     PortalInvocationRetirement.dispatched(context.broker)
-    onStateChange(PortalBrokerCallMachine.evaluate(PortalBrokerCallState.Idle, PortalBrokerCallEvent.RequestSent(request)).state)
+    hooks.onStateChange(PortalBrokerCallMachine.evaluate(PortalBrokerCallState.Idle, PortalBrokerCallEvent.RequestSent(request)).state)
     slot.channel.sendCapabilities(request, fds, deadline)
-    val reply = slot.channel.receiveReply(deadline)
-    val transition = PortalBrokerCallMachine.evaluate(currentState(), PortalBrokerCallEvent.ReplyReceived(reply))
-    onStateChange(transition.state)
+    val reply = slot.channel.receiveReply(deadline) { header ->
+        replyLease?.acquire(header.payloadLen) { slot.channel.isClosedForIo() }
+    }
+    val transition = PortalBrokerCallMachine.evaluate(hooks.currentState(), PortalBrokerCallEvent.ReplyReceived(reply))
+    hooks.onStateChange(transition.state)
     return dispatchBrokerCallEffect(
         transition.effect,
         onValidatePayload = { payloadBytes ->
             validateCheckedOutReply(
                 payloadBytes = payloadBytes,
                 decodeReply = decodeReply,
-                currentState = currentState,
-                onStateChange = onStateChange,
-                releaseWorker = releaseWorker,
+                replyLease = replyLease,
+                currentState = hooks.currentState,
+                onStateChange = hooks.onStateChange,
+                releaseWorker = hooks.releaseWorker,
             )
         },
         onRemoteError = { failure ->
-            releaseWorker()
-            throw PortalRemoteCallException(failure.type, failure.message)
+            hooks.releaseWorker()
+            throw PortalRemoteCallException(failure.type, failure.message, failure.stackSummary)
         },
     )
 }
 
+@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Preserve primary RPC failure while capturing crash diagnostics before async retirement.
 private fun retireUnreturnedSlot(
     returnedToPool: Boolean,
     slot: WorkerSlot,
     cause: Throwable,
-    scheduleRecycle: (WorkerSlot) -> Unit,
-) {
-    if (returnedToPool) return
+    captureCrashReportNow: (WorkerSlot) -> Unit,
+    scheduleRecycle: (WorkerSlot, RecycleReason) -> Unit,
+): PortalWorkerCrashReport? {
+    if (returnedToPool) return null
     PortalInvocationRetirement.retain(slot.retired, cause)
-    scheduleRecycle(slot)
+    val reason = recycleReasonFor(slot.process.isAlive, cause)
+    if (reason == RecycleReason.WORKER_FAILURE) {
+        recordWorkerFailureMetadata(slot, cause)
+        captureCrashAndScheduleRecycle(slot, reason, cause, captureCrashReportNow, scheduleRecycle)
+    } else {
+        if (slot.crash.retirementReason != SlotRetirementReason.WORKER_FAILURE) {
+            slot.crash.retirementReason = SlotRetirementReason.CALLER_TIMEOUT
+        }
+        scheduleRecycle(slot, reason)
+    }
+    return slot.crash.report.get()
 }
+
+private fun recordWorkerFailureMetadata(
+    slot: WorkerSlot,
+    cause: Throwable,
+) {
+    slot.crash.retirementReason = SlotRetirementReason.WORKER_FAILURE
+    slot.crash.awaitGracefulExit = isPeerDeathTransportFailure(cause)
+    if (slot.crash.failureReason == null) {
+        slot.crash.failureReason = (cause.message ?: cause.javaClass.simpleName).take(MAX_CRASH_REASON_CHARS)
+    }
+}
+
+@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Guarantee scheduleRecycle runs even if crash capture throws Error, suppressing secondary failures onto the Error.
+private fun captureCrashAndScheduleRecycle(
+    slot: WorkerSlot,
+    reason: RecycleReason,
+    cause: Throwable,
+    captureCrashReportNow: (WorkerSlot) -> Unit,
+    scheduleRecycle: (WorkerSlot, RecycleReason) -> Unit,
+) {
+    var captureError: Error? = null
+    try {
+        captureCrashReportNow(slot)
+    } catch (captureFailure: Exception) {
+        if (captureFailure !== cause) cause.addSuppressed(captureFailure)
+    } catch (fatal: Error) {
+        captureError = fatal
+    } finally {
+        scheduleRecyclePreservingError(slot, reason, captureError, scheduleRecycle)
+    }
+    captureError?.let { throw it }
+}
+
+@Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Attach any secondary recycle failure onto the unwinding capture Error without masking it.
+private fun scheduleRecyclePreservingError(
+    slot: WorkerSlot,
+    reason: RecycleReason,
+    captureError: Error?,
+    scheduleRecycle: (WorkerSlot, RecycleReason) -> Unit,
+) {
+    if (captureError == null) {
+        scheduleRecycle(slot, reason)
+        return
+    }
+    try {
+        scheduleRecycle(slot, reason)
+    } catch (secondary: Throwable) {
+        if (secondary !== captureError) captureError.addSuppressed(secondary)
+    }
+}
+
+private const val MAX_CRASH_REASON_CHARS = 512
+
+internal fun isPeerDeathTransportFailure(cause: Throwable): Boolean =
+    cause is PortalPeerClosedException ||
+        cause is EOFException ||
+        (cause is IOException && cause !is PortalReadTimeoutException && cause !is PortalIncompleteFrameException)
+
+internal fun recycleReasonFor(
+    processAlive: Boolean,
+    cause: Throwable,
+): RecycleReason =
+    if (processAlive && cause is PortalReadTimeoutException) {
+        RecycleReason.CALLER_TIMEOUT
+    } else {
+        RecycleReason.WORKER_FAILURE
+    }
 
 private fun retireFatalUnreturnedSlot(
     returnedToPool: Boolean,
     slot: WorkerSlot,
     fatal: Error,
     destroySlotNow: (WorkerSlot) -> Boolean,
-    scheduleRecycle: (WorkerSlot) -> Unit,
+    scheduleRecycle: (WorkerSlot, RecycleReason) -> Unit,
 ): Nothing {
     if (returnedToPool) raiseBrokerFailure(fatal)
+    slot.crash.retirementReason = SlotRetirementReason.WORKER_FAILURE
+    if (slot.crash.failureReason == null) {
+        slot.crash.failureReason = (fatal.message ?: fatal.javaClass.simpleName).take(MAX_CRASH_REASON_CHARS)
+    }
     PortalInvocationRetirement.retain(slot.retired, fatal)
     val retirement = io.mazewall.platform.fd
         .ResourceRetirement()
     retirement.record(fatal)
     retirement.attempt { val _ = destroySlotNow(slot) }
-    retirement.attempt { scheduleRecycle(slot) }
+    retirement.attempt { scheduleRecycle(slot, RecycleReason.WORKER_FAILURE) }
     retirement.finish()
     raiseBrokerFailure(fatal)
 }
@@ -183,12 +288,14 @@ private fun retireFatalUnreturnedSlot(
 private fun <T> validateCheckedOutReply(
     payloadBytes: ByteArray,
     decodeReply: (ByteArray) -> T,
+    replyLease: PortalReplyBudget.ReplyLease?,
     currentState: () -> PortalBrokerCallState,
     onStateChange: (PortalBrokerCallState) -> Unit,
     releaseWorker: () -> Unit,
 ): BrokerCallOutcome<T> {
     val outcome = try {
-        BrokerCallOutcome.Value(decodeReply(payloadBytes))
+        val value = replyLease?.runWithMeter { decodeReply(payloadBytes) } ?: decodeReply(payloadBytes)
+        BrokerCallOutcome.Value(value)
     } catch (protocolFailure: PortalCallException) {
         failReplyValidation(currentState(), protocolFailure.message ?: "malformed portal reply", protocolFailure, onStateChange)
     } catch (interrupted: InterruptedException) {

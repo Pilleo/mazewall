@@ -6,6 +6,10 @@ import io.mazewall.portal.spi.PortalOpenFileLimit
 import io.mazewall.portal.spi.PortalWorkerArgs
 
 internal object PortalWorkerOpenFiles {
+    fun disableCoreDumps(engine: NativeEngine = LinuxNative.snapshot()) {
+        engine.process.disableCoreDumps().getOrThrow("disable worker core dumps")
+    }
+
     fun apply(
         args: Array<String>,
         engine: NativeEngine = LinuxNative.snapshot(),

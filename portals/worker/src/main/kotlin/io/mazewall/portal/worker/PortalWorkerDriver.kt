@@ -127,6 +127,7 @@ internal class PortalWorkerDriver(
                         PortalRemoteFailure(
                             actualFailure::class.java.name,
                             rawMessage.take(MAX_ERROR_MESSAGE_LENGTH),
+                            sanitizeStackSummary(actualFailure),
                         )
                     PortalWorkerEvent.DispatchFailed(PortalPayload(PortalRemoteFailureCodec.encode(failure)))
                 }
@@ -164,6 +165,26 @@ internal class PortalWorkerDriver(
             failure
         }
     }
+
+    private fun sanitizeStackSummary(failure: Throwable): List<String> =
+        failure.stackTrace
+            .take(PortalRemoteFailureCodec.MAX_STACK_FRAMES)
+            .map { frame ->
+                val className = sanitizeFrameToken(frame.className)
+                val methodName = sanitizeFrameToken(frame.methodName)
+                val fileName = sanitizeFrameToken(frame.fileName ?: "Unknown Source")
+                val line = if (frame.lineNumber >= 0) frame.lineNumber.toString() else "unknown"
+                "$className.$methodName($fileName:$line)"
+                    .ifBlank { "unknown" }
+                    .take(PortalRemoteFailureCodec.MAX_FRAME_LENGTH)
+            }
+
+    private fun sanitizeFrameToken(raw: String): String =
+        buildString(raw.length) {
+            for (ch in raw) {
+                append(if (ch.isISOControl()) '?' else ch)
+            }
+        }
 
     private sealed interface DispatchOutcome {
         class Succeeded(

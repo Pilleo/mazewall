@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.format.DateTimeParseException
 import java.util.UUID
+import kotlin.math.abs
 
 /**
  * Length-prefixed binary encoding for generated portal stubs.
@@ -20,13 +21,15 @@ public object PortalCodec {
     public const val MAX_PAYLOAD_BYTES: Int = 8 * 1024 * 1024
     public const val MAX_FDS: Int = 8
     public const val MAX_COLLECTION_ELEMENTS: Int = 16_384
+    public const val MAX_DECIMAL_PRECISION: Int = 1_024
+    public const val MAX_DECIMAL_SCALE: Int = 4_096
     private const val SHORT_BYTES: Int = 2
     private const val INT_BYTES: Int = 4
     private const val LONG_BYTES: Int = 8
     private const val NODE_CHARGE = 96L
     private const val COLLECTION_ENTRY_CHARGE = 192L
     private const val STRING_BYTE_CHARGE = 8L
-    private const val MAX_REPLY_DECIMAL_BYTES = 4_096
+    private const val MAX_DECIMAL_BYTES: Int = 4_096
 
     @JvmOverloads
     public fun requireCapabilityCount(
@@ -157,7 +160,13 @@ public object PortalCodec {
 
         public fun double(): Double = Double.fromBits(long())
 
-        public fun char(): Char = short().toInt().toChar()
+        public fun char(): Char {
+            val decoded = short().toInt().toChar()
+            if (decoded.isSurrogate()) {
+                throw malformed("unpaired UTF-16 surrogate char")
+            }
+            return decoded
+        }
 
         public fun bytes(): ByteArray = readBytes(MAX_PAYLOAD_BYTES, PayloadShape.BYTES)
 
@@ -208,8 +217,11 @@ public object PortalCodec {
             }
 
         public fun bigDecimal(): BigDecimal {
-            val maxBytes = if (replyMeter == null) MAX_PAYLOAD_BYTES else MAX_REPLY_DECIMAL_BYTES
-            return readString(maxBytes, PayloadShape.DECIMAL).toBigDecimalOrNull() ?: throw malformed("malformed BigDecimal value")
+            val parsed = readString(MAX_DECIMAL_BYTES, PayloadShape.DECIMAL).toBigDecimalOrNull() ?: throw malformed("malformed BigDecimal value")
+            if (parsed.precision() > MAX_DECIMAL_PRECISION || abs(parsed.scale().toLong()) > MAX_DECIMAL_SCALE.toLong()) {
+                throw malformed("BigDecimal exceeds precision/scale bounds")
+            }
+            return parsed
         }
 
         public fun <E : Enum<E>> enumValue(enumClass: Class<E>): E =

@@ -1,5 +1,8 @@
+import io.mazewall.build.FocusedTestTasks
+import io.mazewall.build.PortalWorkerClasspathArgProvider
 import io.mazewall.build.configureJpmsModule
 import io.mazewall.build.registerKernelSourceSet
+import org.gradle.api.attributes.LibraryElements
 import java.math.BigDecimal
 
 plugins {
@@ -46,6 +49,22 @@ kotlinCompilations.named(profileDiagnostics.name) {
     associateWith(kotlinCompilations.getByName("main"))
 }
 
+val portalWorkerRuntimeJars: FileCollection =
+    configurations
+        .named("runtimeClasspath")
+        .get()
+        .incoming
+        .artifactView {
+            attributes.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
+        }.files
+
+val portalWorkerJarFiles: FileCollection = portalWorkerRuntimeJars + files(tasks.named<Jar>("jar").flatMap { it.archiveFile })
+
+val portalWorkerCpArgProvider =
+    objects.newInstance(PortalWorkerClasspathArgProvider::class.java).apply {
+        workerCp.from(portalWorkerJarFiles)
+    }
+
 dependencies {
     api(project(":portals:runtime"))
     implementation(project(":platform"))
@@ -64,7 +83,7 @@ tasks.test {
     useJUnitPlatform()
 }
 
-tasks.register<Test>("integrationTest") {
+fun Test.configureWorkerIntegrationSuite() {
     group = "verification"
     description = "Runs Linux Landlock and Seccomp worker isolation kernel tests."
     testClassesDirs = sourceSets["integrationTest"].output.classesDirs
@@ -72,6 +91,17 @@ tasks.register<Test>("integrationTest") {
     useJUnitPlatform()
     forkEvery = 0
     maxParallelForks = 1
+    jvmArgumentProviders.add(portalWorkerCpArgProvider)
+}
+
+tasks.register<Test>("integrationTest") {
+    configureWorkerIntegrationSuite()
+}
+
+if (FocusedTestTasks.requested(gradle.startParameter)) {
+    tasks.register<Test>("integrationTestFocused") {
+        configureWorkerIntegrationSuite()
+    }
 }
 
 val profileDiagnosticsJar =
