@@ -1,7 +1,7 @@
 ---
 status: experimental
 owner_packages: ["io.mazewall.platform", "io.mazewall.profiler.api", "io.mazewall.profiler.internal.scoped"]
-last_verified: 2026-12-20
+last_verified: 2026-12-26
 ---
 
 # Scoped SBoB Profiling & Transaction I/O Verification
@@ -25,15 +25,16 @@ Key invariants:
 - **Causal JFR fencing:** `JfrFenceFilter` slices events strictly by `io.mazewall.ScopeFence` (`PHASE_BEGIN` / `PHASE_END`) inside JFR's own monotonic clock domain, avoiding `CLOCK_REALTIME` vs TSC skew and cross-scope bleed. Clean zero-delta scopes with default options perform **zero** JFR dumps to `/tmp`. If `dumpScope()` fails with `IOException` (e.g., read-only `/tmp`), `TCP_INFO` violations are preserved as `CallAttribution.NativeOrUnmatched` and vanished sockets fall back to `FAIL_CLOSED`.
 - **Vanished sockets:** `VanishedSocketPolicy.FAIL_CLOSED` is the default (`SbobEffect.VanishedSocket` fails `assertNoTcp()` and `assertOnlyTcpTo()`). Opt-in `VanishedSocketPolicy.JFR_DISAMBIGUATED` sums matching `jdk.SocketWrite` bytes and fails closed if the `PHASE_BEGIN` fence was evicted, `jdk.DataLoss` occurred, or the dump failed.
 - **No thread-lineage suppression:** JFR `jdk.SocketWrite` is strictly diagnostic and never suppresses writes by daemon thread name, because `HttpClient`, Netty, gRPC, and Kafka all execute on shared daemon pools.
-- **Harness & in-JVM server exclusions:** `HarnessExclusionDetector` matches `/proc/net/tcp{,6}` peer inodes against ancestor PIDs (with a `hidepid=2` stdout flush probe fallback under recognized test runners) and excludes JDWP (`server=y`/`server=n`), `-Xrunjdwp:`, and JMX/`jmxremote.rmi.port` ports. Loopback sockets accepted by an in-JVM `TCP_LISTEN` port are excluded by default (`excludeInJvmListeningSockets = true`).
+- **Harness & in-JVM server exclusions:** `HarnessExclusionDetector` gates both ancestor-PID `/proc/<ppid>/fd` socket matching (via `/proc/net/tcp{,6}`) and the `hidepid=2` stdout flush probe fallback on `isKnownTestRunner()`, while JDWP (`server=y`/`server=n`), `-Xrunjdwp:`, and JMX/`jmxremote.rmi.port` JVM-arg port exclusions apply unconditionally. Loopback sockets accepted by an in-JVM `TCP_LISTEN` endpoint are excluded (`excludeInJvmListeningSockets = true`) **only** when both loopback endpoints belong to distinct sockets owned by the current JVM (exact reverse 4-tuple peer match, listener endpoint match, and fail-closed when both endpoints match listeners) across both `TCP_INFO` conservation and exact-IP JFR ephemeral suppression.
 - **IP literal canonicalization:** `normalizeIpHost` uses JDK `InetAddress.ofLiteral` (zero DNS), matching compressed/expanded IPv6, bracketed IPv6, zone IDs, IPv4-mapped IPv6 (`::ffff:a.b.c.d`), and loopback variants (`localhost`, `127.0.0.1`, `127.0.1.1`, `::1`).
 - **Ownership & ABI verification:** Layer 1 uses non-owning `FileDescriptor.generic` borrows (ADR-004). Host `<linux/tcp.h>` `struct tcp_info` (216-byte prefix: `tcpi_state`@0, `tcpi_notsent_bytes`@144, `tcpi_bytes_sent`@200, `tcpi_bytes_retrans`@208) and architecture-specific `struct stat` layouts are verified in `layout_oracle.c` and `CAbiLayoutOracleTest`.
 
 ## Operational Caveats
 
+- **Cooperative sensor boundary (not an ACE boundary):** Layer 1 is a cooperative TCP egress test sensor; use `:enforcer` Seccomp-BPF/Landlock for adversarial containment.
 - **JVM-wide capture (serialize parallel tests):** `/proc/self/fd` observes the entire JVM process. Concurrent tests running in the same JVM will cross-contaminate scopes; serialize them (e.g., JUnit `@ResourceLock("mazewall-scoped-sbob")`).
 - **Async / buffered dual-writes:** Only OS socket activity occurring between `begin()` and `end()` is observed. Buffered async producers (e.g., `KafkaProducer.send()` flushing after `linger.ms` or background executors running after `end()`) escape a window that closes before the write hits the socket.
-- **Non-TCP effects out of scope in Layer 1:** File writes/deletes, `execve`, UDP, and `AF_UNIX` sockets are not observed by `TCP_INFO` (existing `anon_inode:[io_uring]` FDs are flagged as `SbobEffect.IoUringActivity` because `io_uring` bypasses TCP counters).
+- **Non-TCP effects out of scope in Layer 1:** File writes/deletes, `execve`, UDP (`DatagramSocket`/`DatagramChannel` — OpenJDK 25 emits only `jdk.SocketWrite` and has **no** `jdk.DatagramChannelWrite` JFR event), `AsynchronousSocketChannel` ephemeral writes, and `AF_UNIX` sockets are not observed by `TCP_INFO` (existing `anon_inode:[io_uring]` FDs are flagged as `SbobEffect.IoUringActivity` because `io_uring` bypasses TCP counters).
 - **Numeric IP / loopback matching:** `assertOnlyTcpTo(host, port)` matches numeric IP literals and loopback names; non-loopback DNS hostnames are not resolved.
 - **Optional `jdk.jfr` requirement:** Default `ScopeOptions.defaults()` works without `jdk.jfr` (reporting `NativeOrUnmatched`). `VanishedSocketPolicy.JFR_DISAMBIGUATED` and `detectEphemeralViaJfr(true)` require `jdk.jfr` with Flight Recorder enabled.
 - **Opt-in `detectEphemeralViaJfr(true)`:** Writes and deletes a temporary `.jfr` file in `java.io.tmpdir` even on zero-delta scopes, and cannot distinguish a second short-lived socket targeting an already-active `(host, port)`.
@@ -99,7 +100,7 @@ public final class MazewallTxGuard implements TransactionExecutionListener {
 
 | Target Under Test | Suite | What It Verifies |
 |---|---|---|
-| Layer 1 `TCP_INFO`, native FFM `write(2)`, 2nd socket, vanished sockets, opt-in ephemeral JFR | `ScopedBillOfBehaviorTcpOnlyKernelTest` | Zero JFR temp dumps on clean scopes, non-zero `socketKey`, `NativeOrUnmatched`, >60 ms first-scope JFR fence, `FAIL_CLOSED` vs `JFR_DISAMBIGUATED` |
+| Layer 1 `TCP_INFO`, native FFM `write(2)`, 2nd socket, vanished sockets, opt-in ephemeral JFR, client-bind collision | `ScopedBillOfBehaviorTcpOnlyKernelTest` | Zero JFR temp dumps on clean scopes, non-zero `socketKey`, `NativeOrUnmatched`, >60 ms first-scope JFR fence, `FAIL_CLOSED` vs `JFR_DISAMBIGUATED`, client-bind collision against external child listener caught by both `TCP_INFO` and ephemeral JFR |
 | Aborted scopes, JFR dumps, `MazewallProcess` completion/timeout/spawn errors | `ScopedFdHygieneFreshJvmTest` | Zero leaked `/proc/self/fd` `(st_dev, st_ino)` descriptors in an isolated JVM |
 | Spring `TransactionExecutionListener` + HikariCP + TCP H2 | `ScopedTransactionGuardIntegrationTest` | Clean TX, clean rollback, `tx1 -> HTTP -> tx2`, mid-TX HTTP leak, dirty rollback leak, `REQUIRES_NEW` 2nd socket |
 | Offline BPF compilation, daemon seccomp, BoB/SBOB YAML export & projection | `ScopedOfflineHermeticityTest` | Zero-privilege (`RuntimeDefault`-safe) `@ResourceLock` hermeticity + loopback TCP positive control |

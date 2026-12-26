@@ -9,6 +9,14 @@ import java.util.function.Predicate
 /**
  * Immutable Layer 1 (`TCP_INFO` byte conservation) OS-boundary snapshot captured between
  * [ScopedProfiler.begin] and [ScopeHandle.end].
+ *
+ * **Cooperative sensor boundary (not an ACE boundary):** `ScopedBillOfBehavior` verifies cooperative
+ * TCP egress in tests and is not an adversarial containment boundary (use `:enforcer` Seccomp-BPF/Landlock
+ * for enforcement). Layer 1 (`TCP_INFO` plus optional `jdk.SocketWrite` JFR attribution) does **not**
+ * observe UDP (`DatagramSocket`/`DatagramChannel` — OpenJDK 25 has no `jdk.DatagramChannelWrite` JFR
+ * event), non-TCP sockets (`AF_UNIX`, raw, netlink), filesystem I/O, `execve`, ephemeral intra-scope
+ * `connect -> write -> close` over raw FFM/JNI or `AsynchronousSocketChannel`, or async/buffered writes
+ * that flush after [ScopeHandle.end].
  */
 @MazewallExperimental
 @ApiStatus.Experimental

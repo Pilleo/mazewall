@@ -16,6 +16,7 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.profiler.api.IoUringActivityKind
 import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.api.SbobEffect
+import io.mazewall.profiler.api.ScopeOptions
 import io.mazewall.profiler.api.SocketIdentity
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -56,6 +57,7 @@ class TcpConservationDiffTest {
         val idleKey = SocketIdentity(2L, 200L)
         val harnessKey = SocketIdentity(3L, 300L)
         val serverAcceptedKey = SocketIdentity(4L, 400L)
+        val serverPeerClientKey = SocketIdentity(8L, 800L)
         val newKey = SocketIdentity(5L, 500L)
         val jdwpLocalKey = SocketIdentity(6L, 600L)
         val jdwpRemoteKey = SocketIdentity(7L, 700L)
@@ -66,10 +68,11 @@ class TcpConservationDiffTest {
                 idleKey to TcpSocketRecord(11, idleKey, 1, TcpEndpoint("127.0.0.1", 40002), TcpEndpoint("10.0.0.9", 443), 50L),
                 harnessKey to TcpSocketRecord(12, harnessKey, 1, TcpEndpoint("127.0.0.1", 40003), TcpEndpoint("127.0.0.1", 50000), 10L),
                 serverAcceptedKey to TcpSocketRecord(13, serverAcceptedKey, 1, TcpEndpoint("127.0.0.1", 8080), TcpEndpoint("127.0.0.1", 41000), 0L),
+                serverPeerClientKey to TcpSocketRecord(17, serverPeerClientKey, 1, TcpEndpoint("127.0.0.1", 41000), TcpEndpoint("127.0.0.1", 8080), 0L),
                 jdwpLocalKey to TcpSocketRecord(15, jdwpLocalKey, 1, TcpEndpoint("127.0.0.1", 5005), TcpEndpoint("127.0.0.1", 42000), 0L),
                 jdwpRemoteKey to TcpSocketRecord(16, jdwpRemoteKey, 1, TcpEndpoint("127.0.0.1", 43000), TcpEndpoint("127.0.0.1", 5006), 0L),
             ),
-            listeningPorts = setOf(8080),
+            listeningEndpoints = setOf(TcpEndpoint("127.0.0.1", 8080)),
             preExistingIoUringFds = setOf(8),
         )
         val after = TcpSnapshot(
@@ -77,11 +80,12 @@ class TcpConservationDiffTest {
                 dbKey to TcpSocketRecord(10, dbKey, 1, TcpEndpoint("127.0.0.1", 40001), TcpEndpoint("127.0.0.1", 5432), 250L),
                 harnessKey to TcpSocketRecord(12, harnessKey, 1, TcpEndpoint("127.0.0.1", 40003), TcpEndpoint("127.0.0.1", 50000), 999L),
                 serverAcceptedKey to TcpSocketRecord(13, serverAcceptedKey, 1, TcpEndpoint("127.0.0.1", 8080), TcpEndpoint("127.0.0.1", 41000), 500L),
+                serverPeerClientKey to TcpSocketRecord(17, serverPeerClientKey, 1, TcpEndpoint("127.0.0.1", 41000), TcpEndpoint("127.0.0.1", 8080), 0L),
                 newKey to TcpSocketRecord(14, newKey, 1, TcpEndpoint("127.0.0.1", 40005), TcpEndpoint("127.0.0.1", 6379), 77L),
                 jdwpLocalKey to TcpSocketRecord(15, jdwpLocalKey, 1, TcpEndpoint("127.0.0.1", 5005), TcpEndpoint("127.0.0.1", 42000), 120L),
                 jdwpRemoteKey to TcpSocketRecord(16, jdwpRemoteKey, 1, TcpEndpoint("127.0.0.1", 43000), TcpEndpoint("127.0.0.1", 5006), 140L),
             ),
-            listeningPorts = setOf(8080),
+            listeningEndpoints = setOf(TcpEndpoint("127.0.0.1", 8080)),
             preExistingIoUringFds = setOf(9),
         )
 
@@ -118,6 +122,140 @@ class TcpConservationDiffTest {
         )
         assertTrue(withWildcard.vanished.isEmpty())
         assertTrue(withWildcard.transfers.isEmpty())
+    }
+
+    @Test
+    fun `diff rejects client-bind collision external loopback peer self-connect and dual-listener collision`() {
+        val spoofV4 = SocketIdentity(10L, 1000L)
+        val spoofAltLoopback = SocketIdentity(11L, 1001L)
+        val spoofV6 = SocketIdentity(12L, 1002L)
+        val externalClient = SocketIdentity(13L, 1003L)
+        val selfConnect = SocketIdentity(14L, 1004L)
+        val dualListenerSpoof = SocketIdentity(15L, 1005L)
+        val dualListenerAccepted = SocketIdentity(16L, 1006L)
+
+        val before = TcpSnapshot(
+            sockets = mapOf(
+                spoofV4 to TcpSocketRecord(10, spoofV4, 1, TcpEndpoint("127.0.0.1", 8080), TcpEndpoint("127.0.0.1", 9999), 0L),
+                spoofAltLoopback to TcpSocketRecord(11, spoofAltLoopback, 1, TcpEndpoint("127.0.0.2", 8080), TcpEndpoint("127.0.0.1", 9999), 0L),
+                spoofV6 to TcpSocketRecord(12, spoofV6, 1, TcpEndpoint("::1", 8080), TcpEndpoint("127.0.0.1", 9999), 0L),
+                externalClient to TcpSocketRecord(13, externalClient, 1, TcpEndpoint("127.0.0.1", 8080), TcpEndpoint("127.0.0.1", 55555), 0L),
+                selfConnect to TcpSocketRecord(14, selfConnect, 1, TcpEndpoint("127.0.0.1", 8080), TcpEndpoint("127.0.0.1", 8080), 0L),
+                dualListenerSpoof to TcpSocketRecord(15, dualListenerSpoof, 1, TcpEndpoint("127.0.0.1", 8080), TcpEndpoint("127.0.0.1", 9090), 0L),
+                dualListenerAccepted to TcpSocketRecord(16, dualListenerAccepted, 1, TcpEndpoint("127.0.0.1", 9090), TcpEndpoint("127.0.0.1", 8080), 0L),
+            ),
+            listeningEndpoints = setOf(TcpEndpoint("127.0.0.1", 8080), TcpEndpoint("127.0.0.1", 9090)),
+            preExistingIoUringFds = emptySet(),
+        )
+        val after = TcpSnapshot(
+            sockets = before.sockets.mapValues { (_, rec) -> rec.copy(logicalBytes = 128L) },
+            listeningEndpoints = before.listeningEndpoints,
+            preExistingIoUringFds = emptySet(),
+        )
+
+        assertTrue(TcpConservationDiff.findInJvmLoopbackServerSockets(before).isEmpty())
+        val delta = TcpConservationDiff.diff(before, after, emptySet(), emptySet(), excludeInJvmListeningSockets = true)
+        assertEquals(before.sockets.size, delta.transfers.size)
+
+        // Vanished spoofed client-bind socket must also NOT be excluded.
+        val vanishedDelta = TcpConservationDiff.diff(
+            before,
+            TcpSnapshot(emptyMap(), before.listeningEndpoints, emptySet()),
+            emptySet(),
+            emptySet(),
+            excludeInJvmListeningSockets = true,
+        )
+        assertEquals(before.sockets.size, vanishedDelta.vanished.size)
+    }
+
+    @Test
+    fun `findInJvmLoopbackServerSockets handles wildcards IPv4-mapped IPv6 non-loopback binds and vanish-dirty`() {
+        val srvDual = SocketIdentity(20L, 2000L)
+        val cliDual = SocketIdentity(21L, 2001L)
+        val srvV4Wild = SocketIdentity(22L, 2002L)
+        val cliV4Wild = SocketIdentity(23L, 2003L)
+        val srvNonLoopback = SocketIdentity(24L, 2004L)
+        val cliNonLoopback = SocketIdentity(25L, 2005L)
+
+        val before = TcpSnapshot(
+            sockets = mapOf(
+                srvDual to TcpSocketRecord(20, srvDual, 1, TcpEndpoint("::ffff:127.0.0.1", 7000), TcpEndpoint("127.0.0.1", 45001), 0L),
+                cliDual to TcpSocketRecord(21, cliDual, 1, TcpEndpoint("127.0.0.1", 45001), TcpEndpoint("127.0.0.1", 7000), 0L),
+                // 0.0.0.0 wildcard must NOT match ::1.
+                srvV4Wild to TcpSocketRecord(22, srvV4Wild, 1, TcpEndpoint("::1", 7001), TcpEndpoint("::1", 45002), 0L),
+                cliV4Wild to TcpSocketRecord(23, cliV4Wild, 1, TcpEndpoint("::1", 45002), TcpEndpoint("::1", 7001), 0L),
+                // Non-loopback bind 192.168.1.5:7002 must NOT match 127.0.0.1:7002.
+                srvNonLoopback to TcpSocketRecord(24, srvNonLoopback, 1, TcpEndpoint("127.0.0.1", 7002), TcpEndpoint("127.0.0.1", 45003), 0L),
+                cliNonLoopback to TcpSocketRecord(25, cliNonLoopback, 1, TcpEndpoint("127.0.0.1", 45003), TcpEndpoint("127.0.0.1", 7002), 0L),
+            ),
+            listeningEndpoints = setOf(
+                TcpEndpoint("0:0:0:0:0:0:0:0", 7000),
+                TcpEndpoint("0.0.0.0", 7001),
+                TcpEndpoint("192.168.1.5", 7002),
+            ),
+            preExistingIoUringFds = emptySet(),
+        )
+        assertEquals(setOf(srvDual), TcpConservationDiff.findInJvmLoopbackServerSockets(before))
+
+        // vanish-dirty: peer closed before `after`, while srvDual stayed open; new after-only socket is still reported.
+        val afterOnlySpoof = SocketIdentity(26L, 2006L)
+        val after = TcpSnapshot(
+            sockets = mapOf(
+                srvDual to TcpSocketRecord(20, srvDual, 1, TcpEndpoint("::ffff:127.0.0.1", 7000), TcpEndpoint("127.0.0.1", 45001), 64L),
+                afterOnlySpoof to TcpSocketRecord(26, afterOnlySpoof, 1, TcpEndpoint("127.0.0.1", 7000), TcpEndpoint("127.0.0.1", 45001), 32L),
+            ),
+            listeningEndpoints = before.listeningEndpoints,
+            preExistingIoUringFds = emptySet(),
+        )
+        val delta = TcpConservationDiff.diff(before, after, emptySet(), emptySet(), excludeInJvmListeningSockets = true)
+        assertEquals(listOf(afterOnlySpoof), delta.transfers.filter { it.remotePort == 45001 }.map { it.socketKey })
+    }
+
+    @Test
+    fun `findEphemeralJfrWrites rejects client-bind and 0-byte connect bypasses while honoring verified pairs`() {
+        val srvKey = SocketIdentity(30L, 3000L)
+        val cliKey = SocketIdentity(31L, 3001L)
+        val spoofClientBind = SocketIdentity(32L, 3002L)
+        val zeroByteConnectToListener = SocketIdentity(33L, 3003L)
+
+        val snap = TcpSnapshot(
+            sockets = mapOf(
+                srvKey to TcpSocketRecord(30, srvKey, 1, TcpEndpoint("127.0.0.1", 8080), TcpEndpoint("127.0.0.1", 41000), 0L),
+                cliKey to TcpSocketRecord(31, cliKey, 1, TcpEndpoint("127.0.0.1", 41000), TcpEndpoint("127.0.0.1", 8080), 0L),
+                spoofClientBind to TcpSocketRecord(32, spoofClientBind, 1, TcpEndpoint("127.0.0.1", 8080), TcpEndpoint("127.0.0.1", 9999), 0L),
+                zeroByteConnectToListener to TcpSocketRecord(33, zeroByteConnectToListener, 1, TcpEndpoint("127.0.0.2", 9998), TcpEndpoint("127.0.0.1", 8080), 0L),
+            ),
+            listeningEndpoints = setOf(TcpEndpoint("127.0.0.1", 8080)),
+            preExistingIoUringFds = emptySet(),
+        )
+        val now = java.time.Instant.EPOCH
+        val dump = JfrWindowDump(
+            events = listOf(
+                JfrSocketWriteEvent(startTime = now, endTime = now, address = "127.0.0.1", port = 41000, bytesWritten = 10L, threadName = "srv", topFrames = emptyList()),
+                JfrSocketWriteEvent(startTime = now, endTime = now, address = "127.0.0.2", port = 41000, bytesWritten = 11L, threadName = "spoof-ip", topFrames = emptyList()),
+                JfrSocketWriteEvent(startTime = now, endTime = now, address = "127.0.0.1", port = 9999, bytesWritten = 12L, threadName = "spoof-bind", topFrames = emptyList()),
+                JfrSocketWriteEvent(startTime = now, endTime = now, address = "127.0.0.1", port = 9998, bytesWritten = 13L, threadName = "zero-connect", topFrames = emptyList()),
+            ),
+            ringWrapped = false,
+        )
+        val results = ScopedEffectAttributor.findEphemeralJfrWrites(
+            dump = dump,
+            delta = TcpConservationDelta(emptyList(), emptyList(), emptyList()),
+            before = snap,
+            after = snap,
+            options =
+                ScopeOptions
+                    .builder()
+                    .excludeInJvmListeningSockets(true)
+                    .detectEphemeralViaJfr(true)
+                    .build(),
+            harness = HarnessExclusionDetector.Detection(emptySet(), emptySet(), emptySet()),
+        )
+        val reported = results.map { it.remoteHost to it.remotePort }.toSet()
+        assertFalse(("127.0.0.1" to 41000) in reported, "Verified in-JVM server reply must be suppressed: $reported")
+        assertTrue(("127.0.0.2" to 41000) in reported, "Different loopback IP must NOT be suppressed: $reported")
+        assertTrue(("127.0.0.1" to 9999) in reported, "Client-bind collision must NOT suppress JFR write: $reported")
+        assertTrue(("127.0.0.1" to 9998) in reported, "0-byte connect to listener must NOT suppress JFR write: $reported")
     }
 
     @Test
@@ -211,7 +349,7 @@ class TcpConservationDiffTest {
 
         val sensor = TcpConservationSensor(mock) { arrayOf("20", "21", "22", "23", "24", "25", "not-an-fd") }
         val snap = sensor.snapshot()
-        assertEquals(setOf(8080), snap.listeningPorts)
+        assertEquals(setOf(TcpEndpoint("127.0.0.1", 8080)), snap.listeningEndpoints)
         assertEquals(setOf(23), snap.preExistingIoUringFds)
         assertEquals(1, snap.sockets.size)
         assertEquals(485L, snap.sockets[SocketIdentity(42L, 1001L)]?.logicalBytes)

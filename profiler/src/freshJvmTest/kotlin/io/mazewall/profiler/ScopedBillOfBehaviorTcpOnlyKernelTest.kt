@@ -266,4 +266,126 @@ class ScopedBillOfBehaviorTcpOnlyKernelTest : BaseIntegrationTest() {
         val n = socket.getInputStream().read(buf)
         assertEquals("OK", String(buf, 0, n, StandardCharsets.UTF_8))
     }
+
+    @Test
+    fun `detects client-bind collision against external child loopback listener under TCP_INFO and ephemeral JFR`() {
+        assertTrue(ScopedProfiler.isSupported(), "Expected Linux TCP_INFO + SO_COOKIE support in freshJvmTest")
+        val loopback1 = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        val javaBin =
+            java.nio.file.Path
+                .of(System.getProperty("java.home"), "bin", "java")
+                .toString()
+        val child =
+            ProcessBuilder(javaBin, "-cp", System.getProperty("java.class.path"), ExternalLoopbackEchoMain::class.java.name)
+                .redirectError(ProcessBuilder.Redirect.INHERIT)
+                .start()
+        try {
+            val childPort =
+                child.inputStream
+                    .bufferedReader(StandardCharsets.UTF_8)
+                    .readLine()
+                    ?.trim()
+                    ?.toIntOrNull()
+                    ?: error("ExternalLoopbackEchoMain did not report a listening port")
+            // 1. Default TCP_INFO: establish client on 127.0.0.1:P with SO_REUSEADDR, then listen on the EXACT
+            //    same 127.0.0.1:P. Bare `local.port in listeningPorts` silently hid this socket; reverse-4-tuple catches it.
+            Socket(Proxy.NO_PROXY).use { spoofWarm ->
+                spoofWarm.reuseAddress = true
+                spoofWarm.soTimeout = 5_000
+                spoofWarm.connect(InetSocketAddress(loopback1, childPort), 5_000)
+                val decoyPort = spoofWarm.localPort
+                roundTrip(spoofWarm, "warmup")
+
+                ServerSocket().use { decoyListener ->
+                    decoyListener.reuseAddress = true
+                    decoyListener.bind(InetSocketAddress(loopback1, decoyPort))
+
+                    val sbob =
+                        ScopedProfiler.capture("client-bind-collision-tcp-info") {
+                            roundTrip(spoofWarm, "exfil-payload")
+                        }
+                    val hits = sbob.effects.filterIsInstance<SbobEffect.TcpTransfer>().filter { it.remotePort == childPort }
+                    assertTrue(
+                        hits.any { it.socketKey.soCookie != 0L && it.bytesDelta > 0L },
+                        "Expected TCP_INFO to catch exact 127.0.0.1:$decoyPort client-bind collision to child port $childPort: ${sbob.effects}",
+                    )
+                    assertThrows<SbobAssertionError> { sbob.assertNoTcp() }
+                }
+            }
+
+            // 2. Ephemeral JFR capture must also detect a short-lived client on 127.0.0.1:P when P is listening at scope end.
+            val ephemeralPort = ServerSocket(0, 1, loopback1).use { it.localPort }
+            ServerSocket().use { ephemeralDecoy ->
+                ephemeralDecoy.reuseAddress = true
+                val ephemeral =
+                    ScopedProfiler.capture(
+                        "client-bind-collision-ephemeral",
+                        ScopeOptions.builder().detectEphemeralViaJfr(true).build(),
+                    ) {
+                        Socket(Proxy.NO_PROXY).use { spoofTmp ->
+                            spoofTmp.reuseAddress = true
+                            spoofTmp.bind(InetSocketAddress(loopback1, ephemeralPort))
+                            spoofTmp.soTimeout = 5_000
+                            spoofTmp.connect(InetSocketAddress(loopback1, childPort), 5_000)
+                            ephemeralDecoy.bind(InetSocketAddress(loopback1, ephemeralPort))
+                            roundTrip(spoofTmp, "ephemeral-exfil")
+                        }
+                    }
+                assertTrue(
+                    ephemeral.effects.any { it is SbobEffect.TcpTransfer && it.remotePort == childPort },
+                    "Expected ephemeral JFR to catch exact 127.0.0.1:$ephemeralPort client-bind collision to child port $childPort: ${ephemeral.effects}",
+                )
+                assertThrows<SbobAssertionError> { ephemeral.assertNoTcp() }
+            }
+        } finally {
+            child.outputStream.close()
+            if (!child.waitFor(3L, TimeUnit.SECONDS)) {
+                child.destroyForcibly()
+                child.waitFor(3L, TimeUnit.SECONDS)
+            }
+        }
+    }
+}
+
+internal object ExternalLoopbackEchoMain {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        ServerSocket(0, 8, loopback).use { server ->
+            println(server.localPort)
+            System.out.flush()
+            val pool = Executors.newCachedThreadPool()
+            val shutdownThread =
+                Thread
+                    .ofPlatform()
+                    .daemon(true)
+                    .start {
+                        System.`in`.read()
+                        server.close()
+                    }
+            try {
+                while (!server.isClosed) {
+                    val accepted =
+                        try {
+                            server.accept()
+                        } catch (_: Exception) {
+                            break
+                        }
+                    pool.submit {
+                        accepted.use { sock ->
+                            sock.soTimeout = 5_000
+                            val buf = ByteArray(256)
+                            while (sock.getInputStream().read(buf) >= 0) {
+                                sock.getOutputStream().write("OK".toByteArray(StandardCharsets.UTF_8))
+                                sock.getOutputStream().flush()
+                            }
+                        }
+                    }
+                }
+            } finally {
+                shutdownThread.interrupt()
+                pool.shutdownNow()
+            }
+        }
+    }
 }

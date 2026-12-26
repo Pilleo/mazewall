@@ -16,7 +16,8 @@ import java.lang.management.ManagementFactory
  *
  * Uses unprivileged `/proc/net/tcp{,6}` peer-inode matching against ancestor PIDs
  * (`ProcessHandle.current().parent()`), falling back to a one-time `System.out` flush probe
- * when `/proc/<ppid>/fd` is unreadable (e.g., `hidepid=2`) under recognized test runners.
+ * when `/proc/<ppid>/fd` is unreadable (e.g., `hidepid=2`). Both ancestor matching and the stdout
+ * probe are gated on [isKnownTestRunner]; JDWP/JMX JVM-arg port exclusions apply unconditionally.
  */
 internal object HarnessExclusionDetector {
     private const val MAX_ANCESTOR_DEPTH = 12
@@ -39,11 +40,17 @@ internal object HarnessExclusionDetector {
     fun detect(
         sensor: TcpConservationSensor,
         native: NativeEngine = LinuxNative.snapshot(),
+        isKnownTestRunner: () -> Boolean = { HarnessExclusionDetector.isKnownTestRunner() },
+        ancestorInodesProvider: () -> Set<Long> = { collectAncestorSocketInodes(native) },
+        tupleToInodeProvider: () -> Map<String, Long> = { ProcNetTcpParser.parseAll() },
+        jvmArgsProvider: () -> List<String> = { ManagementFactory.getRuntimeMXBean().inputArguments },
+        snapshotProvider: () -> TcpSnapshot = { sensor.snapshot() },
     ): Detection {
-        val snap = sensor.snapshot()
-        val ports = parseDebugAndJmxPorts(ManagementFactory.getRuntimeMXBean().inputArguments)
-        val ancestorInodes = collectAncestorSocketInodes(native)
-        val tupleToInode = ProcNetTcpParser.parseAll()
+        val snap = snapshotProvider()
+        val ports = parseDebugAndJmxPorts(jvmArgsProvider())
+        val knownRunner = isKnownTestRunner()
+        val ancestorInodes = if (knownRunner) ancestorInodesProvider() else emptySet()
+        val tupleToInode = if (ancestorInodes.isNotEmpty()) tupleToInodeProvider() else emptyMap()
         val matched = HashSet<SocketIdentity>()
 
         for (socket in snap.sockets.values) {
@@ -52,17 +59,17 @@ internal object HarnessExclusionDetector {
             }
         }
 
-        if (ancestorInodes.isEmpty() && isKnownTestRunner()) {
+        if (knownRunner && ancestorInodes.isEmpty()) {
             matched += probeStdoutSocket(sensor)
         }
         return Detection(matched, ports.localPorts, ports.remotePorts)
     }
 
-    private fun isKnownTestRunner(): Boolean =
-        System.getProperty("org.gradle.test.worker") != null ||
-            System.getProperty("surefire.test.class.path") != null ||
-            System.getProperty("idea.test.cyclic.buffer.size") != null ||
-            System.getProperty("sun.java.command").orEmpty().contains("JUnitStarter")
+    internal fun isKnownTestRunner(propertyProvider: (String) -> String? = System::getProperty): Boolean =
+        propertyProvider("org.gradle.test.worker") != null ||
+            propertyProvider("surefire.test.class.path") != null ||
+            propertyProvider("idea.test.cyclic.buffer.size") != null ||
+            propertyProvider("sun.java.command").orEmpty().contains("JUnitStarter")
 
     private fun isHarnessSocket(
         socket: TcpSocketRecord,

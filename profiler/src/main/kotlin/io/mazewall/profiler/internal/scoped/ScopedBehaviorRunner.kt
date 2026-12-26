@@ -251,12 +251,14 @@ internal object ScopedEffectAttributor {
         harness: HarnessExclusionDetector.Detection,
     ): List<SbobEffect.TcpTransfer> {
         val explained = buildExplainedPairs(delta, before, after, options, harness)
+        val exactInJvmServerRemotes = buildExactInJvmServerRemotes(before, after, options)
         val wildcardHosts = options.excludedEndpoints.filter { it.port == null }.map { normalizeIpHost(it.host) }
         val aggregated = LinkedHashMap<Pair<String, Int>, SbobEffect.TcpTransfer>()
         for (ev in dump.events) {
             if (ev.bytesWritten <= 0L) continue
             val normHost = normalizeIpHost(ev.address)
             val isExplained = explained.any { (h, p) -> p == ev.port && hostsMatch(normHost, h) } ||
+                (normHost to ev.port) in exactInJvmServerRemotes ||
                 wildcardHosts.any { hostsMatch(normHost, it) } ||
                 (isLoopbackHost(normHost) && ev.port in harness.excludedRemotePorts)
             if (isExplained) continue
@@ -301,10 +303,26 @@ internal object ScopedEffectAttributor {
                 pairs += normalizeIpHost(sock.remote.host) to sock.remote.port
             }
         }
-        if (options.excludeInJvmListeningSockets) {
-            addListeningPairs(pairs, allSockets, before.listeningPorts + after.listeningPorts)
-        }
         return pairs
+    }
+
+    private fun buildExactInJvmServerRemotes(
+        before: TcpSnapshot,
+        after: TcpSnapshot,
+        options: ScopeOptions,
+    ): Set<Pair<String, Int>> {
+        if (!options.excludeInJvmListeningSockets) return emptySet()
+        val verifiedKeys =
+            TcpConservationDiff.findInJvmLoopbackServerSockets(before) +
+                TcpConservationDiff.findInJvmLoopbackServerSockets(after)
+        if (verifiedKeys.isEmpty()) return emptySet()
+        val exactRemotes = HashSet<Pair<String, Int>>()
+        for (sock in before.sockets.values + after.sockets.values) {
+            if (sock.key in verifiedKeys) {
+                exactRemotes += normalizeIpHost(sock.remote.host) to sock.remote.port
+            }
+        }
+        return exactRemotes
     }
 
     private fun isHarnessSocketRecord(
@@ -313,20 +331,4 @@ internal object ScopedEffectAttributor {
     ): Boolean =
         sock.key in harness.excludedSocketKeys ||
             sock.local?.let { it.port in harness.excludedLocalPorts } == true
-
-    private fun addListeningPairs(
-        pairs: MutableSet<Pair<String, Int>>,
-        sockets: List<TcpSocketRecord>,
-        listeningPorts: Set<Int>,
-    ) {
-        for (sock in sockets) {
-            val local = sock.local ?: continue
-            if (local.isLoopback && local.port in listeningPorts) {
-                pairs += normalizeIpHost(sock.remote.host) to sock.remote.port
-            }
-            if (sock.remote.isLoopback && sock.remote.port in listeningPorts) {
-                pairs += normalizeIpHost(local.host) to local.port
-            }
-        }
-    }
 }
