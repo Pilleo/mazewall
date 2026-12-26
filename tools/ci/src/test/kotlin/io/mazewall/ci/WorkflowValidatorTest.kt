@@ -314,6 +314,36 @@ class WorkflowValidatorTest {
     }
 
     @Test
+    fun `security-check actionlint policy requires actionlint-v1 cache restore and curl retry`() {
+        val validSteps =
+            mapOf(
+                "Restore Cached actionlint Binary" to
+                    mapOf(
+                        "with" to mapOf("key" to "actionlint-v1-\${{ runner.os }}-\${{ runner.arch }}-v1.7.12"),
+                    ),
+                "Lint Workflows with actionlint" to
+                    mapOf(
+                        "run" to "curl -fsSL --retry 5 -o actionlint.tar.gz https://example.invalid && actionlint",
+                    ),
+            )
+        val okViolations = mutableListOf<String>()
+        WorkflowValidator.validateSecurityCheckActionlint(validSteps, okViolations)
+        assertEquals(emptyList<String>(), okViolations)
+
+        val uncachedAndNoRetry =
+            mapOf(
+                "Lint Workflows with actionlint" to
+                    mapOf(
+                        "run" to "curl -fsSL -o actionlint.tar.gz https://example.invalid && actionlint",
+                    ),
+            )
+        val badViolations = mutableListOf<String>()
+        WorkflowValidator.validateSecurityCheckActionlint(uncachedAndNoRetry, badViolations)
+        assertTrue(badViolations.any { "curl --retry" in it })
+        assertTrue(badViolations.any { "actionlint-v1-*" in it })
+    }
+
+    @Test
     fun `ci-perf-report workflow policy rejects write permissions and unvalidated input interpolation`(
         @TempDir tempDir: Path,
     ) {

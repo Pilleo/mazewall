@@ -351,10 +351,7 @@ internal object WorkflowValidator {
                 violations.add("ci.yml: security-check must not invoke setup-java or setup-gradle (found $uses)")
             }
         }
-        val actionlintRun = securitySteps["Lint Workflows with actionlint"]?.get("run") as? String ?: ""
-        if ("actionlint" !in actionlintRun) {
-            violations.add("ci.yml: security-check must run actionlint")
-        }
+        validateSecurityCheckActionlint(securitySteps, violations)
         val zizmorUses = securitySteps["Audit Workflows with zizmor"]?.get("uses") as? String ?: ""
         if (!zizmorUses.startsWith("zizmorcore/zizmor-action@")) {
             violations.add("ci.yml: security-check must run pinned zizmorcore/zizmor-action")
@@ -362,6 +359,24 @@ internal object WorkflowValidator {
         val shellcheckRun = securitySteps["Lint Shell Scripts with shellcheck"]?.get("run") as? String ?: ""
         if ("shellcheck" !in shellcheckRun) {
             violations.add("ci.yml: security-check must run shellcheck")
+        }
+    }
+
+    internal fun validateSecurityCheckActionlint(
+        securitySteps: Map<String, Map<String, Any?>>,
+        violations: MutableList<String>,
+    ) {
+        val actionlintRun = securitySteps["Lint Workflows with actionlint"]?.get("run") as? String ?: ""
+        if ("actionlint" !in actionlintRun) {
+            violations.add("ci.yml: security-check must run actionlint")
+        }
+        if ("curl " in actionlintRun && "--retry" !in actionlintRun) {
+            violations.add("ci.yml: security-check actionlint download must configure curl --retry")
+        }
+        val actionlintRestoreKey =
+            asStringMap(securitySteps["Restore Cached actionlint Binary"]?.get("with"))?.get("key") as? String ?: ""
+        if (!actionlintRestoreKey.startsWith("actionlint-v1-")) {
+            violations.add("ci.yml: security-check must restore cached actionlint binary under actionlint-v1-*")
         }
     }
 
