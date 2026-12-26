@@ -17,7 +17,7 @@ import java.nio.file.StandardCopyOption
 import kotlin.system.exitProcess
 
 private const val USAGE: String =
-    "usage: agent-run --agent <so> [--definitions <file>] --out <report.json> -- <java> [args]" +
+    "usage: agent-run --agent <so> [--definitions <file>] [--capture-profile <profile>] [--classpath <entry>]... --out <report.json> -- <java> [args]" +
         " | corridor-plan --profile <doc.json> --entry <owner#name(desc)ret> --pin-jar <[label=]jar>... [--read-root <dir>] [--no-canonical-path] --out <plan.json>" +
         " | version" +
         " | experiment-config <profile.json> <out.json>" +
@@ -51,11 +51,12 @@ private fun runAgentCommand(args: List<String>) {
         val result =
             JvmtiEbpfProfiler
                 .open(
-                    if (request.definitions.toString().isEmpty()) {
-                        AgentOptions(request.agentLibrary)
-                    } else {
-                        AgentOptions(request.agentLibrary, request.definitions)
-                    },
+                    AgentOptions(
+                        agentLibrary = request.agentLibrary,
+                        definitions = request.definitions,
+                        classpathEntries = request.classpathEntries,
+                        captureProfile = request.captureProfile,
+                    ),
                 ).use { it.profileCommand(request.command) }
         writeAgentDocument(request.output, result.toProfileDocumentJson())
         exitProcess(result.value)
@@ -184,9 +185,11 @@ private fun failUsage(): Nothing {
 
 internal data class AgentCliRequest(
     val agentLibrary: Path,
-    val definitions: Path,
+    val definitions: Path?,
     val output: Path,
     val command: List<String>,
+    val captureProfile: String = "full",
+    val classpathEntries: List<Path> = emptyList(),
 )
 
 internal fun parseAgentRunArgs(args: List<String>): AgentCliRequest {
@@ -195,20 +198,34 @@ internal fun parseAgentRunArgs(args: List<String>): AgentCliRequest {
     val command = args.drop(separator + 1)
     require(command.isNotEmpty() && command.none { it.isEmpty() }) { "agent-run command must be non-empty" }
     val values = linkedMapOf<String, String>()
+    val classpathEntries = ArrayList<Path>()
     var index = 0
     while (index < separator) {
         val key = args[index]
-        require(key == "--agent" || key == "--definitions" || key == "--out") { "unknown agent-run option: $key" }
-        require(index + 1 < separator) { "missing value for $key" }
-        require(values.put(key, args[index + 1]) == null) { "duplicate agent-run option: $key" }
-        index += 2
+        when (key) {
+            "--classpath" -> {
+                require(index + 1 < separator) { "missing value for $key" }
+                val raw = args[index + 1]
+                require(raw.isNotBlank()) { "agent-run --classpath entry must not be blank" }
+                classpathEntries.add(Path.of(raw))
+                index += 2
+            }
+            "--agent", "--definitions", "--out", "--capture-profile" -> {
+                require(index + 1 < separator) { "missing value for $key" }
+                require(values.put(key, args[index + 1]) == null) { "duplicate agent-run option: $key" }
+                index += 2
+            }
+            else -> throw IllegalArgumentException("unknown agent-run option: $key")
+        }
     }
     require(values.containsKey("--agent") && values.containsKey("--out")) { "agent-run requires --agent and --out" }
     return AgentCliRequest(
-        Path.of(values.getValue("--agent")),
-        values["--definitions"]?.let(Path::of) ?: Path.of(""),
-        Path.of(values.getValue("--out")),
-        command,
+        agentLibrary = Path.of(values.getValue("--agent")),
+        definitions = values["--definitions"]?.let(Path::of),
+        output = Path.of(values.getValue("--out")),
+        command = command,
+        captureProfile = values["--capture-profile"] ?: "full",
+        classpathEntries = classpathEntries,
     )
 }
 

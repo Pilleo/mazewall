@@ -4,6 +4,8 @@ package io.mazewall.profiler.jvmtiebpf.daemon
 
 import io.mazewall.ffi.internal.RealNativeEngine
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.profiler.jvmtiebpf.agent.HostPidGate
+import io.mazewall.profiler.jvmtiebpf.agent.PidNamespaceResolution
 import io.mazewall.profiler.jvmtiebpf.attribution.AgentDefinitionFile
 import io.mazewall.profiler.jvmtiebpf.attribution.CoverageRecoveryMode
 import io.mazewall.profiler.jvmtiebpf.attribution.EvidenceIntegrity
@@ -248,6 +250,7 @@ internal class TierEDaemonService(
     private val sessionFactory: (TierEbpfEngine, Long, TierEOptions, SessionEpoch) -> TierEProfilerSession = { engine, incarnation, options, epoch ->
         TierEProfilerSession(engine, incarnation, options, configuredSessionEpoch = epoch)
     },
+    private val pidNamespaceResolver: () -> PidNamespaceResolution = HostPidGate::resolveNamespaceFromProc,
 ) {
     private var sessionState: ControlSessionState = ControlSessionState.Idle
     private var activeSession: ActiveSession? = null
@@ -444,20 +447,27 @@ internal class TierEDaemonService(
         return attachment
     }
 
-    private fun sessionOptions(cmd: ControlCommand.Attach): TierEOptions =
-        TierEOptions(
-        cmd.emissionMode,
-        maxPendingRecords = benchmarkRecordLimit ?: TierEOptions.DEFAULT_RECORD_LIMIT,
-        maxRetainedRecords = benchmarkRecordLimit ?: TierEOptions.DEFAULT_RECORD_LIMIT,
-        benchmarkPhases = benchmarkPhases,
-        experimentalCoverage = markerVersion == MarkerVersion.V2,
-        markerVersion = markerVersion,
-        coverageRecoveryMode = recoveryMode,
-        coverageRecoveryMapCapacity = recoveryMapCapacity,
-        benchmarkDropRingSyscallNumber = benchmarkDropRingSyscallNumber,
-        allTargetCapture = allTargetCapture,
-        sysEnterAttachmentBackend = if (allTargetCapture) TierESysEnterAttachmentBackend.DIRECT_RAW_TRACEPOINT else TierESysEnterAttachmentBackend.AUTO,
-    )
+    internal fun sessionOptions(cmd: ControlCommand.Attach): TierEOptions {
+        val pidNamespace =
+            when (val resolved = pidNamespaceResolver()) {
+                PidNamespaceResolution.Initial -> null
+                is PidNamespaceResolution.Container -> resolved.identity
+            }
+        return TierEOptions(
+            cmd.emissionMode,
+            maxPendingRecords = benchmarkRecordLimit ?: TierEOptions.DEFAULT_RECORD_LIMIT,
+            maxRetainedRecords = benchmarkRecordLimit ?: TierEOptions.DEFAULT_RECORD_LIMIT,
+            benchmarkPhases = benchmarkPhases,
+            experimentalCoverage = markerVersion == MarkerVersion.V2,
+            markerVersion = markerVersion,
+            coverageRecoveryMode = recoveryMode,
+            coverageRecoveryMapCapacity = recoveryMapCapacity,
+            benchmarkDropRingSyscallNumber = benchmarkDropRingSyscallNumber,
+            allTargetCapture = allTargetCapture,
+            sysEnterAttachmentBackend = if (allTargetCapture) TierESysEnterAttachmentBackend.DIRECT_RAW_TRACEPOINT else TierESysEnterAttachmentBackend.AUTO,
+            pidNamespace = pidNamespace,
+        )
+    }
 
     private fun startAttachment(
         cmd: ControlCommand.Attach,
