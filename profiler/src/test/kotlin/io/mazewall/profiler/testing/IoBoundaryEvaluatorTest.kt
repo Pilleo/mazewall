@@ -503,6 +503,101 @@ class IoBoundaryEvaluatorTest {
         assertFalse(InternalSnapshotGuard.isActive(currentThreadId), "Guard must clear after outer block exits")
     }
 
+    @Test
+    fun `ignoreClasspathJars permits read-only and stat on REGULAR_FILE_CLASSPATH but still forbids writes and unlinks`() {
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("cp-readonly")
+                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                .build()
+        val evaluator = IoBoundaryEvaluator(spec)
+        val corr = correlation(logicalId = 301L, isVirtual = false, osName = "worker-cp")
+        val cpMeta =
+            ObservedFdMetadata(
+                fd = 25,
+                kind = FdKind.REGULAR_FILE_CLASSPATH,
+                nonBlocking = false,
+                peer = null,
+                path = "/app/target/classes/templates/index.html",
+                soCookie = 0L,
+                device = 1L,
+                inode = 25L,
+            )
+
+        // Read-only / stat syscalls on REGULAR_FILE_CLASSPATH are ignored when ignoreClasspathJars = true.
+        evaluator.evaluateSyscall(
+            IoSyscallObservation(
+                syscall = ObservedTestSyscall.NEWFSTATAT,
+                syscallNumber = 262,
+                fdMeta = null,
+                pathOperand = "/app/lib/demo.jar",
+                correlation = corr,
+                offsetMillis = 1.0,
+                afterScopeClose = false,
+                eventMeta = IoEventMeta(hasPathWriteIntent = false),
+            ),
+        )
+        evaluator.evaluateSyscall(
+            IoSyscallObservation(
+                syscall = ObservedTestSyscall.OPENAT,
+                syscallNumber = 257,
+                fdMeta = null,
+                pathOperand = "/app/lib/demo.jar",
+                correlation = corr,
+                offsetMillis = 2.0,
+                afterScopeClose = false,
+                eventMeta = IoEventMeta(hasPathWriteIntent = false),
+            ),
+        )
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.READ, cpMeta, corr))
+        assertTrue(evaluator.violations().isEmpty(), "Expected read-only classpath access to pass: ${evaluator.violations()}")
+
+        // Write-like syscalls (open-for-write, write, fsync, unlink) on REGULAR_FILE_CLASSPATH MUST still fail!
+        evaluator.evaluateSyscall(
+            IoSyscallObservation(
+                syscall = ObservedTestSyscall.OPENAT,
+                syscallNumber = 257,
+                fdMeta = null,
+                pathOperand = "/app/lib/demo.jar",
+                correlation = corr,
+                offsetMillis = 3.0,
+                afterScopeClose = false,
+                eventMeta = IoEventMeta(hasPathWriteIntent = true),
+            ),
+        )
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, cpMeta, corr))
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.FSYNC, cpMeta, corr))
+        evaluator.evaluateSyscall(
+            IoSyscallObservation(
+                syscall = ObservedTestSyscall.UNLINKAT,
+                syscallNumber = 263,
+                fdMeta = null,
+                pathOperand = "/app/lib/demo.jar",
+                correlation = corr,
+                offsetMillis = 4.0,
+                afterScopeClose = false,
+            ),
+        )
+        val diskViolations = evaluator.violations().filter { it.rule == ViolationRule.FORBID_DISK_IO }
+        assertEquals(4, diskViolations.size, "Expected all 4 write/unlink operations on classpath to be flagged: $diskViolations")
+    }
+
+    @Test
+    fun `accountTcpBill formats vanished socket cookie in unsigned hex`() {
+        val bill =
+            ScopedBillOfBehavior(
+                scopeName = "vanished-hex",
+                effects =
+                    listOf(
+                        SbobEffect.VanishedSocket("127.0.0.1", 5432, SocketIdentity(0x12abL, 42L)),
+                    ),
+            )
+        val accounting = IoBoundaryEvaluator.accountTcpBill(bill, setOf(5432))
+        assertEquals(1, accounting.unmeasurableReasons.size)
+        assertTrue(accounting.unmeasurableReasons.single().contains("cookie=0x12ab,"), accounting.unmeasurableReasons.single())
+    }
+
     private fun correlation(
         logicalId: Long,
         isVirtual: Boolean,

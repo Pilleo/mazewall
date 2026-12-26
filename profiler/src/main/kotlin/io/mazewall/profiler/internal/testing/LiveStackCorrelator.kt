@@ -139,19 +139,27 @@ internal object LiveStackCorrelator {
         }
     }
 
+    internal class ResolvedUnregisteredThread(
+        val thread: Thread,
+        val stackTrace: List<StackTraceElement>,
+    )
+
     /**
      * Resolves a unique live platform [Thread] whose name equals [osThreadName] without triggering a
      * stop-the-world safepoint (`Thread.getAllStackTraces`). Returns `null` if [osThreadName] is blank,
      * potentially truncated by Linux's 15-char `/proc/self/task/<tid>/comm` limit, or matches != 1 thread.
      */
-    internal fun findUniqueUnregisteredPlatformThread(osThreadName: String?): Thread? {
+    internal fun findUniqueUnregisteredPlatformThread(
+        osThreadName: String?,
+        excludedThreads: Set<Thread> = emptySet(),
+    ): Thread? {
         if (osThreadName.isNullOrBlank() || osThreadName.length >= LINUX_COMM_MAX_LEN) return null
         val root = rootThreadGroup() ?: return null
         val threads = snapshotPlatformThreads(root)
         var matched: Thread? = null
         var duplicate = false
         for (candidate in threads) {
-            if (candidate != null && !candidate.isVirtual && candidate.isAlive && candidate.name == osThreadName) {
+            if (candidate != null && isEligibleUnregisteredPlatformThread(candidate, excludedThreads) && candidate.name == osThreadName) {
                 if (matched != null && matched !== candidate) {
                     duplicate = true
                     break
@@ -160,6 +168,31 @@ internal object LiveStackCorrelator {
             }
         }
         return if (duplicate) null else matched
+    }
+
+    /**
+     * Resolves an unregistered live platform thread and optionally captures its stack trace.
+     *
+     * For non-truncated names (`< 15` chars), requires an exact unique name match.
+     * For Linux 15-char truncated `comm` values (`== 15` chars, e.g. `reactor-http-ep`), matches alive
+     * unbound platform threads whose name starts with [osThreadName]; when multiple pool workers share the
+     * prefix, samples their stacks and picks the unique thread NOT parked in an idle wait/selector frame.
+     */
+    internal fun resolveUnregisteredPlatformThread(
+        osThreadName: String?,
+        excludedThreads: Set<Thread> = emptySet(),
+        captureStack: Boolean = true,
+    ): ResolvedUnregisteredThread? {
+        if (osThreadName.isNullOrBlank()) return null
+        return if (osThreadName.length < LINUX_COMM_MAX_LEN) {
+            val thread = findUniqueUnregisteredPlatformThread(osThreadName, excludedThreads) ?: return null
+            val stack = if (captureStack) captureStackTrace(thread) else emptyList()
+            ResolvedUnregisteredThread(thread, stack)
+        } else if (osThreadName.length == LINUX_COMM_MAX_LEN) {
+            resolveTruncatedCommPlatformThread(osThreadName, excludedThreads, captureStack)
+        } else {
+            null
+        }
     }
 
     fun stopSamplerForShutdown() {
@@ -181,6 +214,55 @@ internal object LiveStackCorrelator {
         queue.clear()
     }
 
+    private fun resolveTruncatedCommPlatformThread(
+        osThreadName: String,
+        excludedThreads: Set<Thread>,
+        captureStack: Boolean,
+    ): ResolvedUnregisteredThread? {
+        val root = rootThreadGroup() ?: return null
+        val threads = snapshotPlatformThreads(root)
+        val candidates = ArrayList<Thread>()
+        for (candidate in threads) {
+            if (candidate != null && isEligibleUnregisteredPlatformThread(candidate, excludedThreads) && candidate.name.startsWith(osThreadName)) {
+                candidates += candidate
+            }
+        }
+        return when {
+            candidates.isEmpty() -> null
+            candidates.size == 1 -> {
+                val single = candidates[0]
+                val stack = if (captureStack) captureStackTrace(single) else emptyList()
+                ResolvedUnregisteredThread(single, stack)
+            }
+            !captureStack -> null
+            else -> disambiguateActivePlatformThread(candidates)
+        }
+    }
+
+    private fun disambiguateActivePlatformThread(candidates: List<Thread>): ResolvedUnregisteredThread? {
+        var active: ResolvedUnregisteredThread? = null
+        var ambiguous = false
+        for (candidate in candidates) {
+            val stack = captureStackTrace(candidate)
+            val top = stack.firstOrNull()
+            if (top != null && !isIdlePlatformWaitFrame(top)) {
+                if (active != null) {
+                    ambiguous = true
+                    break
+                }
+                active = ResolvedUnregisteredThread(candidate, stack)
+            }
+        }
+        return if (ambiguous) null else active
+    }
+
+    private fun isEligibleUnregisteredPlatformThread(
+        candidate: Thread,
+        excludedThreads: Set<Thread>,
+    ): Boolean = !candidate.isVirtual && candidate.isAlive && candidate !in excludedThreads
+
+    private fun isIdlePlatformWaitFrame(top: StackTraceElement): Boolean = top.methodName in IDLE_PLATFORM_WAIT_METHODS
+
     private fun rootThreadGroup(): ThreadGroup? {
         var group: ThreadGroup = Thread.currentThread().threadGroup ?: return null
         while (true) {
@@ -200,7 +282,7 @@ internal object LiveStackCorrelator {
             count = root.enumerate(threads, true)
             attempt++
         }
-        return if (count < threads.size) threads.copyOf(count) else threads
+        return if (count < threads.size) threads.copyOf(count) else emptyArray()
     }
 
     private fun runSamplerLoop(ready: CompletableFuture<Int>) {
@@ -227,6 +309,19 @@ internal object LiveStackCorrelator {
         val target: Thread,
         val result: CompletableFuture<List<StackTraceElement>>,
     )
+
+    private val IDLE_PLATFORM_WAIT_METHODS =
+        setOf(
+            "epollWait",
+            "epollWait0",
+            "poll",
+            "poll0",
+            "kevent",
+            "park",
+            "wait",
+            "wait0",
+            "sleep0",
+        )
 
     private const val LINUX_COMM_MAX_LEN = 15
     private const val MIN_THREAD_ENUM_CAPACITY = 32

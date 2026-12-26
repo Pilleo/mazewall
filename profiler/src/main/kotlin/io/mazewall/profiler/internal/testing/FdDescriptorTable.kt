@@ -20,6 +20,10 @@ import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.internal.SockaddrDecoder
 import io.mazewall.profiler.internal.scoped.ProcReadlink
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.InvalidPathException
+import java.nio.file.Path
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -433,17 +437,78 @@ internal class FdDescriptorTable(
         private val TEMP_DIR_PREFIX: String =
             System.getProperty("java.io.tmpdir", "/tmp").let { if (it.endsWith('/')) it else "$it/" }
 
-        fun classifyFilePath(path: String?): FdKind {
+        private val CLASSPATH_DIR_ROOTS: List<String> = discoverClasspathDirRoots()
+
+        internal fun discoverClasspathDirRoots(classpathProperty: String? = System.getProperty("java.class.path")): List<String> =
+            if (classpathProperty.isNullOrBlank()) {
+                emptyList()
+            } else {
+                classpathProperty
+                    .split(File.pathSeparatorChar)
+                    .mapNotNullTo(LinkedHashSet(), ::canonicalDirectoryRoot)
+                    .toList()
+            }
+
+        private fun canonicalDirectoryRoot(rawEntry: String): String? {
+            val path =
+                if (rawEntry.isBlank()) {
+                    null
+                } else {
+                    try {
+                        Path.of(rawEntry)
+                    } catch (_: InvalidPathException) {
+                        null
+                    }
+                }
+            if (path == null || !Files.isDirectory(path)) return null
+            val canonical =
+                try {
+                    path.toRealPath()
+                } catch (_: IOException) {
+                    path.toAbsolutePath().normalize()
+                }.toString()
+            return when {
+                canonical == "/" -> null
+                canonical.endsWith('/') -> canonical
+                else -> "$canonical/"
+            }
+        }
+
+        fun classifyFilePath(
+            path: String?,
+            classpathDirRoots: List<String> = CLASSPATH_DIR_ROOTS,
+        ): FdKind {
             if (path == null) return FdKind.REGULAR_FILE_APP
             val lower = path.lowercase(Locale.ROOT)
             return when {
                 lower in CHAR_DEVICE_PATHS -> FdKind.OTHER
                 lower in ETC_RESOLVER_PATHS -> FdKind.REGULAR_FILE_ETC_RESOLVER
-                lower.endsWith(".jar") || lower.endsWith(".jmod") || lower.endsWith(".class") || "/lib/modules" in lower ->
+                lower.endsWith(".jar") ||
+                    lower.endsWith(".jmod") ||
+                    lower.endsWith(".class") ||
+                    "/lib/modules" in lower ||
+                    isUnderDirectoryRoot(path, classpathDirRoots) ->
                     FdKind.REGULAR_FILE_CLASSPATH
                 path.startsWith("/tmp/") || path.startsWith("/var/tmp/") || path.startsWith(TEMP_DIR_PREFIX) ->
                     FdKind.REGULAR_FILE_TEMP
                 else -> FdKind.REGULAR_FILE_APP
+            }
+        }
+
+        private fun isUnderDirectoryRoot(
+            path: String,
+            roots: List<String>,
+        ): Boolean {
+            if (roots.isEmpty() || !path.startsWith('/')) return false
+            val normalized =
+                try {
+                    Path.of(path).normalize().toString()
+                } catch (_: InvalidPathException) {
+                    return false
+                }
+            return roots.any { root ->
+                normalized.startsWith(root) ||
+                    (normalized.length == root.length - 1 && root.startsWith(normalized))
             }
         }
     }

@@ -22,6 +22,7 @@ internal class NonBlockingEventMeta(
     val tid: Int = 0,
     val notifId: Long = 0L,
     val offsetMillis: Double = 0.0,
+    val hasPathWriteIntent: Boolean = false,
 )
 
 internal class NonBlockingObservation(
@@ -148,7 +149,8 @@ internal class NonBlockingPurityEvaluator(
         val forbidden =
             when (kind) {
                 FdKind.REGULAR_FILE_APP, FdKind.REGULAR_FILE_TEMP, FdKind.REGULAR_FILE_ETC_RESOLVER -> true
-                FdKind.REGULAR_FILE_CLASSPATH -> !spec.ignoreClasspathJars
+                FdKind.REGULAR_FILE_CLASSPATH ->
+                    !spec.ignoreClasspathJars || obs.eventMeta.hasPathWriteIntent || obs.syscall in DISK_WRITE_SYSCALLS
                 FdKind.DB_SOCKET, FdKind.DNS_SOCKET, FdKind.EXTERNAL_NETWORK_SOCKET, FdKind.EVENT_LOOP_SELECTOR, FdKind.OTHER, null -> false
             }
         if (forbidden) {
@@ -242,6 +244,20 @@ internal class NonBlockingPurityEvaluator(
                 ObservedTestSyscall.UNLINKAT,
             )
 
+        private val DISK_WRITE_SYSCALLS =
+            setOf(
+                ObservedTestSyscall.WRITE,
+                ObservedTestSyscall.WRITEV,
+                ObservedTestSyscall.PWRITE64,
+                ObservedTestSyscall.PWRITEV,
+                ObservedTestSyscall.PWRITEV2,
+                ObservedTestSyscall.FSYNC,
+                ObservedTestSyscall.FDATASYNC,
+                ObservedTestSyscall.CREAT,
+                ObservedTestSyscall.UNLINK,
+                ObservedTestSyscall.UNLINKAT,
+            )
+
         private val FD_DISK_SYSCALLS =
             setOf(
                 ObservedTestSyscall.READ,
@@ -308,7 +324,12 @@ internal class NonBlockingPurityEvaluator(
             startNanos: AtomicLong,
         ) {
             val isFutex = ctx.syscall == ObservedTestSyscall.FUTEX || ctx.syscall == ObservedTestSyscall.FUTEX_WAITV
-            val initialCorr = ActiveTaskRegistry.resolveAtFreeze(ctx.tid, captureStack = false)
+            val initialCorr =
+                ActiveTaskRegistry.resolveAtFreeze(
+                    tid = ctx.tid,
+                    captureStack = false,
+                    resolveUnregisteredPlatform = spec.includeUnboundMatchingThreads,
+                )
             if (!evaluator.isMonitoredActiveThread(initialCorr) || (isFutex && !evaluator.isTaskActiveForScope(initialCorr))) return
             val corr =
                 if (spec.captureStackTraces && !isFutex) {
@@ -323,14 +344,16 @@ internal class NonBlockingPurityEvaluator(
             if (!evaluator.isMonitoredActiveThread(corr)) return
             val pollNonZero = hasNonZeroPollTimeout(ctx)
             val fdMeta = resolveObservationFdMetadata(ctx, config, pollNonZero)
-            val path =
-                if (ctx.syscall in PATH_DISK_SYSCALLS) {
-                    NativeArena.ofConfined().use { arena ->
-                        with(arena) { ctx.payloadReader.readPathOperand(Tid(ctx.tid), ctx.syscall, ctx.args) }
+            var path: String? = null
+            var pathWriteIntent = false
+            if (ctx.syscall in PATH_DISK_SYSCALLS) {
+                NativeArena.ofConfined().use { arena ->
+                    with(arena) {
+                        path = ctx.payloadReader.readPathOperand(Tid(ctx.tid), ctx.syscall, ctx.args)
+                        pathWriteIntent = ctx.payloadReader.hasPathWriteIntent(Tid(ctx.tid), ctx.syscall, ctx.args)
                     }
-                } else {
-                    null
                 }
+            }
             val started = startNanos.get()
             val offsetMs = if (started > 0L) (System.nanoTime() - started) / NANOS_PER_MILLI else 0.0
             evaluator.evaluateSyscall(
@@ -341,7 +364,13 @@ internal class NonBlockingPurityEvaluator(
                     pathOperand = path,
                     pollHasNonZeroTimeout = pollNonZero,
                     correlation = corr,
-                    eventMeta = NonBlockingEventMeta(tid = ctx.tid, notifId = ctx.notifId, offsetMillis = offsetMs),
+                    eventMeta =
+                        NonBlockingEventMeta(
+                            tid = ctx.tid,
+                            notifId = ctx.notifId,
+                            offsetMillis = offsetMs,
+                            hasPathWriteIntent = pathWriteIntent,
+                        ),
                 ),
             )
         }

@@ -20,8 +20,6 @@ import io.mazewall.profiler.api.WriteOnlySyscallMatcher
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
@@ -247,6 +245,7 @@ internal class SyscallBarrierCoordinator(
                     nonMatchingTargetWrites = snapshot.nonMatchingTargetWrites,
                     lastNearMissPreview = snapshot.lastNearMissPreview,
                     lastNearMissOrigin = snapshot.lastNearMissOrigin,
+                    isStackAwareMatcher = barrier.matcher is StackAwareSyscallMatcher,
                 ),
         )
 
@@ -656,9 +655,10 @@ internal class SyscallBarrierCoordinator(
     internal class RuntimeBarrierReleaseSink(
         private val releaseFn: (LongArray) -> Unit = TestProfilerRuntime::releaseNotifs,
     ) : BarrierReleaseSink {
-        private val staggerThread = AtomicReference<Thread?>(null)
-        private val pendingIds = AtomicReference<LongArray>(LongArray(0))
-        private val cancelled = AtomicBoolean(false)
+        private val stateLock = Any()
+        private var staggerThread: Thread? = null
+        private var pendingIds: LongArray = LongArray(0)
+        private var cancelled: Boolean = false
 
         override fun release(notifIds: LongArray) {
             releaseFn(notifIds)
@@ -672,23 +672,25 @@ internal class SyscallBarrierCoordinator(
             releaseFn(longArrayOf(notifIds[0]))
             if (notifIds.size == 1) return
             val rest = notifIds.copyOfRange(1, notifIds.size)
-            pendingIds.set(rest)
-            val thread =
-                Thread
-                    .ofPlatform()
-                    .daemon(true)
-                    .name("mazewall-barrier-stagger")
-                    .unstarted { runStaggeredRelease(delayMillis, rest) }
-            staggerThread.set(thread)
-            if (cancelled.get()) {
-                if (staggerThread.compareAndSet(thread, null)) {
-                    val leftover = pendingIds.getAndSet(LongArray(0))
-                    if (leftover.isNotEmpty()) {
-                        releaseFn(leftover)
+            val immediateRelease: LongArray? =
+                synchronized(stateLock) {
+                    if (cancelled) {
+                        rest
+                    } else {
+                        pendingIds = rest
+                        val thread =
+                            Thread
+                                .ofPlatform()
+                                .daemon(true)
+                                .name("mazewall-barrier-stagger")
+                                .unstarted { runStaggeredRelease(delayMillis, rest) }
+                        staggerThread = thread
+                        thread.start()
+                        null
                     }
                 }
-            } else {
-                thread.start()
+            if (immediateRelease != null) {
+                releaseFn(immediateRelease)
             }
         }
 
@@ -697,28 +699,65 @@ internal class SyscallBarrierCoordinator(
             rest: LongArray,
         ) {
             for (idx in rest.indices) {
-                if (delayMillis > 0L && !cancelled.get()) {
+                val isCancelled = synchronized(stateLock) { cancelled }
+                if (delayMillis > 0L && !isCancelled) {
                     try {
                         Thread.sleep(delayMillis)
                     } catch (_: InterruptedException) {
                         Thread.currentThread().interrupt()
-                        releaseFn(rest.copyOfRange(idx, rest.size))
+                        val remaining = synchronized(stateLock) { takePendingLocked(rest, idx) }
+                        if (remaining.isNotEmpty()) {
+                            releaseFn(remaining)
+                        }
                         return
                     }
                 }
-                releaseFn(longArrayOf(rest[idx]))
+                val toRelease = synchronized(stateLock) { takeNextLocked(rest, idx) }
+                if (toRelease.isNotEmpty()) {
+                    releaseFn(toRelease)
+                }
             }
-            pendingIds.set(LongArray(0))
+            synchronized(stateLock) {
+                pendingIds = LongArray(0)
+            }
+        }
+
+        private fun takeNextLocked(
+            rest: LongArray,
+            idx: Int,
+        ): LongArray {
+            if (pendingIds.isEmpty()) return LongArray(0)
+            pendingIds = if (idx + 1 < rest.size) rest.copyOfRange(idx + 1, rest.size) else LongArray(0)
+            return longArrayOf(rest[idx])
+        }
+
+        private fun takePendingLocked(
+            rest: LongArray,
+            idx: Int,
+        ): LongArray {
+            if (pendingIds.isEmpty()) return LongArray(0)
+            pendingIds = LongArray(0)
+            return rest.copyOfRange(idx, rest.size)
         }
 
         fun awaitAndDrain() {
-            cancelled.set(true)
-            val thread = staggerThread.getAndSet(null)
-            if (thread != null) {
-                thread.interrupt()
-                joinQuietly(thread, WATCHDOG_JOIN_MS)
+            val threadToJoin: Thread? =
+                synchronized(stateLock) {
+                    cancelled = true
+                    val existing = staggerThread
+                    staggerThread = null
+                    existing?.interrupt()
+                    existing
+                }
+            if (threadToJoin != null) {
+                joinQuietly(threadToJoin, WATCHDOG_JOIN_MS)
             }
-            val leftover = pendingIds.getAndSet(LongArray(0))
+            val leftover =
+                synchronized(stateLock) {
+                    val remaining = pendingIds
+                    pendingIds = LongArray(0)
+                    remaining
+                }
             if (leftover.isNotEmpty()) {
                 releaseFn(leftover)
             }

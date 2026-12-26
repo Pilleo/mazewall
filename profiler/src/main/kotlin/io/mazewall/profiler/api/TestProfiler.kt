@@ -411,74 +411,49 @@ private class ScopePropagatingExecutorService(
     private val delegate: ExecutorService,
     private val pinnedScopeId: Long?,
     private val creationScopeId: Long,
-) : ExecutorService {
+) : ExecutorService by delegate {
     private fun resolveScopeId(): Long = pinnedScopeId ?: (ActiveTaskRegistry.currentScopeId().takeIf { it > 0L } ?: creationScopeId)
 
-    private fun wrapRunnable(task: Runnable): Runnable {
+    private fun adaptRunnable(task: Runnable): Runnable {
         val sid = resolveScopeId()
-        return Runnable {
-            if (pinnedScopeId != null || sid > 0L) {
-                ActiveTaskRegistry.runInTask(sid) { task.run() }
-            } else {
-                task.run()
-            }
-        }
+        return Runnable { ActiveTaskRegistry.runInTask(sid) { task.run() } }
     }
 
-    private fun <T> wrapCallable(task: Callable<T>): Callable<T> {
+    private fun <T> adaptCallable(task: Callable<T>): Callable<T> {
         val sid = resolveScopeId()
-        return Callable {
-            if (pinnedScopeId != null || sid > 0L) {
-                ActiveTaskRegistry.runInTask(sid) { task.call() }
-            } else {
-                task.call()
-            }
-        }
+        return Callable { ActiveTaskRegistry.runInTask(sid) { task.call() } }
     }
+
+    private fun <T> adaptAll(tasks: Collection<Callable<T>>): List<Callable<T>> = tasks.map(::adaptCallable)
 
     override fun execute(command: Runnable) {
-        delegate.execute(wrapRunnable(command))
+        delegate.execute(adaptRunnable(command))
     }
 
-    override fun <T> submit(task: Callable<T>): Future<T> = delegate.submit(wrapCallable(task))
+    override fun submit(task: Runnable): Future<*> = delegate.submit(adaptRunnable(task))
 
     override fun <T> submit(
         task: Runnable,
         result: T,
-    ): Future<T> = delegate.submit(wrapRunnable(task), result)
+    ): Future<T> = delegate.submit(adaptRunnable(task), result)
 
-    override fun submit(task: Runnable): Future<*> = delegate.submit(wrapRunnable(task))
+    override fun <T> submit(task: Callable<T>): Future<T> = delegate.submit(adaptCallable(task))
 
-    override fun <T> invokeAll(tasks: Collection<Callable<T>>): List<Future<T>> = delegate.invokeAll(tasks.map { wrapCallable(it) })
+    override fun <T> invokeAll(tasks: Collection<Callable<T>>): List<Future<T>> = delegate.invokeAll(adaptAll(tasks))
 
     override fun <T> invokeAll(
         tasks: Collection<Callable<T>>,
         timeout: Long,
         unit: TimeUnit,
-    ): List<Future<T>> = delegate.invokeAll(tasks.map { wrapCallable(it) }, timeout, unit)
+    ): List<Future<T>> = delegate.invokeAll(adaptAll(tasks), timeout, unit)
 
-    override fun <T> invokeAny(tasks: Collection<Callable<T>>): T = delegate.invokeAny(tasks.map { wrapCallable(it) })
+    override fun <T> invokeAny(tasks: Collection<Callable<T>>): T = delegate.invokeAny(adaptAll(tasks))
 
     override fun <T> invokeAny(
         tasks: Collection<Callable<T>>,
         timeout: Long,
         unit: TimeUnit,
-    ): T = delegate.invokeAny(tasks.map { wrapCallable(it) }, timeout, unit)
-
-    override fun shutdown() {
-        delegate.shutdown()
-    }
-
-    override fun shutdownNow(): List<Runnable> = delegate.shutdownNow()
-
-    override fun isShutdown(): Boolean = delegate.isShutdown
-
-    override fun isTerminated(): Boolean = delegate.isTerminated
-
-    override fun awaitTermination(
-        timeout: Long,
-        unit: TimeUnit,
-    ): Boolean = delegate.awaitTermination(timeout, unit)
+    ): T = delegate.invokeAny(adaptAll(tasks), timeout, unit)
 
     override fun close() {
         delegate.close()

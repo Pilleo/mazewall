@@ -132,4 +132,27 @@ class StackTraceFormatterTest {
         assertEquals("  java.net.Socket.write6:6", fallback[5])
         assertEquals("  ... 2 JDK/framework frames folded (java.net)", fallback[6])
     }
+
+    @Test
+    fun `folds Thymeleaf Jakarta Tomcat and Mazewall API wrapper frames while keeping user controller and test frames`() {
+        val userFrames =
+            listOf(
+                StackTraceElement("sun.nio.ch.NioSocketImpl", "write", "NioSocketImpl.java", 414),
+                StackTraceElement("jakarta.servlet.http.HttpServlet", "service", "HttpServlet.java", 550),
+                StackTraceElement("org.apache.catalina.core.ApplicationFilterChain", "doFilter", "ApplicationFilterChain.java", 140),
+                StackTraceElement("org.apache.coyote.http11.Http11Processor", "service", "Http11Processor.java", 390),
+                StackTraceElement("org.thymeleaf.TemplateEngine", "process", "TemplateEngine.java", 1070),
+                StackTraceElement("org.attoparser.MarkupParser", "parse", "MarkupParser.java", 120),
+                StackTraceElement("jakarta.persistence.EntityManager", "find", "EntityManager.java", 1),
+                StackTraceElement("jakarta.transaction.TransactionManager", "commit", "TransactionManager.java", 1),
+                StackTraceElement("io.mazewall.profiler.api.ScopePropagatingExecutorService", "execute", "TestProfiler.kt", 429),
+                StackTraceElement("com.acme.petclinic.OwnerController", "processUpdateOwnerForm", "OwnerController.java", 169),
+            )
+        assertEquals("com.acme.petclinic.OwnerController", StackTraceFormatter.firstUserFrame(userFrames)?.className)
+        val formatted = StackTraceFormatter.formatStack(userFrames, indent = "  ")
+        assertEquals(3, formatted.size, formatted.joinToString("\n"))
+        assertEquals("  sun.nio.ch.NioSocketImpl.write(NioSocketImpl.java:414)", formatted[0])
+        assertTrue(formatted[1].startsWith("  ... 8 JDK/framework frames folded ("), formatted[1])
+        assertEquals("  > com.acme.petclinic.OwnerController.processUpdateOwnerForm(OwnerController.java:169)", formatted[2])
+    }
 }

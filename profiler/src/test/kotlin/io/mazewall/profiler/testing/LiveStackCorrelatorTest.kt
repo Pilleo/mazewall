@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.LockSupport
 
 class LiveStackCorrelatorTest {
     @Test
@@ -610,6 +611,193 @@ class LiveStackCorrelatorTest {
         } finally {
             siblingRelease.countDown()
             siblingThread.join(5_000L)
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `closed inner scope retains parent linkage and ancestor affiliation while outer stays live and prunes when outer closes`() {
+        ActiveTaskRegistry.clearForTest()
+        try {
+            var capturedOuter = 0L
+            var capturedInner = 0L
+            val lateChildLogicalId = AtomicLong(-1L)
+            ActiveTaskRegistry.runInScope { outerId ->
+                capturedOuter = outerId
+                ActiveTaskRegistry.runInScope { innerId ->
+                    capturedInner = innerId
+                }
+                // Inner scope closed, outer still open: linkage and ancestor affiliation must remain intact.
+                assertTrue(ActiveTaskRegistry.isWithinScope(capturedInner, outerId))
+                val lateChild =
+                    Thread.ofVirtual().name("late-inner-child").start {
+                        ActiveTaskRegistry.runInTask(capturedInner) {
+                            lateChildLogicalId.set(Thread.currentThread().threadId())
+                        }
+                    }
+                lateChild.join(5_000L)
+                assertTrue(ActiveTaskRegistry.isScopeAffiliated(outerId, lateChildLogicalId.get()))
+            }
+            // Once outer root closes, closed subtree is pruned cleanly.
+            assertFalse(ActiveTaskRegistry.isWithinScope(capturedInner, capturedOuter))
+            assertFalse(ActiveTaskRegistry.isScopeAffiliated(capturedOuter, lateChildLogicalId.get()))
+        } finally {
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `off-thread close of nested bindings restores outer binding atomically and never leaks closed entries`() {
+        ActiveTaskRegistry.clearForTest()
+        val outerScope = ActiveTaskRegistry.openScope()
+        val innerScope = ActiveTaskRegistry.openScope()
+        val ready = CountDownLatch(1)
+        val innerClosedLatch = CountDownLatch(1)
+        val outerClosedLatch = CountDownLatch(1)
+        val doneLatch = CountDownLatch(1)
+        val workerTid = AtomicInteger(-1)
+        val outerTokenRef = AtomicReference<AutoCloseable?>()
+        val innerTokenRef = AtomicReference<AutoCloseable?>()
+        val worker =
+            Thread.ofPlatform().name("nested-offclose").start {
+                workerTid.set(
+                    LinuxNative
+                        .snapshot()
+                        .process
+                        .gettid()
+                        .value,
+                )
+                val tOuter = ActiveTaskRegistry.enterTask(outerScope.scopeId)
+                val tInner = ActiveTaskRegistry.enterTask(innerScope.scopeId)
+                outerTokenRef.set(tOuter)
+                innerTokenRef.set(tInner)
+                ready.countDown()
+                // Wait until main thread closes inner off-thread, then re-enter inner2 and let main close outer off-thread.
+                innerClosedLatch.await(5L, TimeUnit.SECONDS)
+                val tInner2 = ActiveTaskRegistry.enterTask(innerScope.scopeId)
+                innerTokenRef.set(tInner2)
+                outerClosedLatch.await(5L, TimeUnit.SECONDS)
+                // Now close tInner2 on-thread after tOuter was closed off-thread: must leave no leaked binding!
+                tInner2.close()
+                doneLatch.countDown()
+            }
+        try {
+            assertTrue(ready.await(5L, TimeUnit.SECONDS))
+            val tid = workerTid.get()
+            assertEquals(innerScope.scopeId, ActiveTaskRegistry.resolveAtFreeze(tid, captureStack = false).scopeId)
+
+            // (a) Closing inner off-thread restores outer immediately without dropping attribution.
+            checkNotNull(innerTokenRef.get()).close()
+            val afterInnerOffClose = ActiveTaskRegistry.resolveAtFreeze(tid, captureStack = false)
+            assertTrue(afterInnerOffClose.isTaskActive)
+            assertEquals(outerScope.scopeId, afterInnerOffClose.scopeId)
+
+            innerClosedLatch.countDown()
+            // Wait until worker installs tInner2.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L)
+            while (System.nanoTime() < deadline && ActiveTaskRegistry.resolveAtFreeze(tid, captureStack = false).scopeId != innerScope.scopeId) {
+                Thread.onSpinWait()
+            }
+            assertEquals(innerScope.scopeId, ActiveTaskRegistry.resolveAtFreeze(tid, captureStack = false).scopeId)
+
+            // (b) Close outer off-thread while tInner2 is active, then let worker close tInner2 on-thread.
+            checkNotNull(outerTokenRef.get()).close()
+            assertTrue(ActiveTaskRegistry.resolveAtFreeze(tid, captureStack = false).isTaskActive)
+            outerClosedLatch.countDown()
+            assertTrue(doneLatch.await(5L, TimeUnit.SECONDS))
+            assertFalse(
+                ActiveTaskRegistry.resolveAtFreeze(tid, captureStack = false).isTaskActive,
+                "Expected no leaked closed entry after off-thread outer close + on-thread inner close",
+            )
+
+            // runInTask(0L) / callInTask(0L) must not overwrite active binding with scopeId=0L.
+            TestProfiler.runInTask(0L) {
+                val myTid =
+                    LinuxNative
+                        .snapshot()
+                        .process
+                        .gettid()
+                        .value
+                assertEquals(innerScope.scopeId, ActiveTaskRegistry.resolveAtFreeze(myTid, captureStack = false).scopeId)
+            }
+        } finally {
+            innerClosedLatch.countDown()
+            outerClosedLatch.countDown()
+            worker.join(5_000L)
+            innerScope.close()
+            outerScope.close()
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `resolveUnregisteredPlatformThread recovers 15-char truncated active worker and excludes bound platform threads`() {
+        ActiveTaskRegistry.clearForTest()
+        val ready = CountDownLatch(3)
+        val stop = AtomicBoolean(false)
+        val boundTid = AtomicInteger(-1)
+        val parkedWorker =
+            Thread.ofPlatform().name("reactor-http-epoll-test-1").start {
+                ready.countDown()
+                while (!stop.get()) {
+                    LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50L))
+                }
+            }
+        val activeWorker =
+            Thread.ofPlatform().name("reactor-http-epoll-test-2").start {
+                ready.countDown()
+                var sink = 0L
+                while (!stop.get()) {
+                    sink += System.nanoTime() and 1L
+                }
+                if (sink == -1L) println(sink)
+            }
+        val boundWorker =
+            Thread.ofPlatform().name("mw-bound-1").start {
+                ActiveTaskRegistry.enterTask(99L).use {
+                    boundTid.set(
+                        LinuxNative
+                            .snapshot()
+                            .process
+                            .gettid()
+                            .value,
+                    )
+                    ready.countDown()
+                    while (!stop.get()) {
+                        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50L))
+                    }
+                }
+            }
+        try {
+            assertTrue(ready.await(5L, TimeUnit.SECONDS))
+            awaitParkedState(parkedWorker)
+
+            val corr =
+                ActiveTaskRegistry.resolveAtFreeze(
+                    tid = 999_998,
+                    osThreadNameOverride = "reactor-http-ep",
+                    captureStack = true,
+                )
+            assertFalse(corr.isTaskActive)
+            assertEquals("reactor-http-epoll-test-2", corr.threadName)
+            assertTrue(corr.stackTrace.isNotEmpty(), "Expected live stack trace for active 15-char truncated worker")
+
+            // Unregistered pthread with same short comm as an already-bound platform thread must not steal its stack.
+            val stolenCorr =
+                ActiveTaskRegistry.resolveAtFreeze(
+                    tid = boundTid.get() + 50_000,
+                    osThreadNameOverride = "mw-bound-1",
+                    captureStack = true,
+                )
+            assertTrue(stolenCorr.stackTrace.isEmpty(), "Expected bound platform thread to be excluded from unregistered fallback")
+        } finally {
+            stop.set(true)
+            LockSupport.unpark(parkedWorker)
+            LockSupport.unpark(boundWorker)
+            parkedWorker.join(5_000L)
+            activeWorker.join(5_000L)
+            boundWorker.join(5_000L)
+            LiveStackCorrelator.stopSamplerForShutdown()
             ActiveTaskRegistry.clearForTest()
         }
     }

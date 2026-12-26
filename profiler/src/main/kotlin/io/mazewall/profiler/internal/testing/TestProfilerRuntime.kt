@@ -150,8 +150,10 @@ internal object TestProfilerRuntime {
             policy = policy,
             isLinux = isLinuxOs(),
             supported =
-                io.mazewall.profiler.api.ScopedProfiler
-                    .isSupported(),
+                InternalSnapshotGuard.guarded {
+                    io.mazewall.profiler.api.ScopedProfiler
+                        .isSupported()
+                },
             featureMessage = "IoBoundarySpec.maxDbBytesTransferred requires Layer 1 ScopedProfiler (Linux SO_COOKIE + TCP_INFO + /proc/self/fd)",
         )
 

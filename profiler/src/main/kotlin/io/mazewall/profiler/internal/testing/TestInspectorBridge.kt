@@ -201,6 +201,7 @@ internal class TestInspectorBridge(
         val selfTid = native.process.gettid().value
         val _ = LiveStackCorrelator.readOsThreadComm(selfTid)
         val _ = ActiveTaskRegistry.resolveAtFreeze(selfTid, captureStack = false)
+        val _ = FdDescriptorTable.classifyFilePath("/dev/null")
         val _ = fdTable.inspect(0, FdClassifierConfig())
         val _ = PayloadMemoryReader.looksLikeTlsAppData(ByteArray(TLS_PREWARM_BYTES))
         val _ = LiveStackCorrelator.captureStackTrace(Thread.currentThread())

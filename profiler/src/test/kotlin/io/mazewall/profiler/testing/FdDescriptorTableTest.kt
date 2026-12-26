@@ -193,6 +193,46 @@ class FdDescriptorTableTest {
         assertEquals(FdKind.REGULAR_FILE_APP, FdDescriptorTable.classifyFilePath("/proc/self/fd/3"))
     }
 
+    @Test
+    fun `classifies exploded classpath directory roots as REGULAR_FILE_CLASSPATH without allowing traversal or sibling prefixes`() {
+        val tempDir = java.nio.file.Files
+            .createTempDirectory("mw-cp-root")
+        val fakeJar = tempDir.resolve("dep.jar")
+        java.nio.file.Files
+            .writeString(fakeJar, "jar")
+        try {
+            val discovered =
+                FdDescriptorTable.discoverClasspathDirRoots(
+                    "${tempDir.toAbsolutePath()}${java.io.File.pathSeparator}${fakeJar.toAbsolutePath()}",
+                )
+            val canonicalRoot = tempDir.toRealPath().toString()
+            assertEquals(listOf("$canonicalRoot/"), discovered)
+
+            val roots = listOf("/app/target/classes/")
+            assertEquals(
+                FdKind.REGULAR_FILE_CLASSPATH,
+                FdDescriptorTable.classifyFilePath("/app/target/classes/templates/owners/ownerDetails.html", roots),
+            )
+            assertEquals(
+                FdKind.REGULAR_FILE_CLASSPATH,
+                FdDescriptorTable.classifyFilePath("/app/target/classes", roots),
+            )
+            assertEquals(
+                FdKind.REGULAR_FILE_APP,
+                FdDescriptorTable.classifyFilePath("/app/target/classes-other/data.txt", roots),
+            )
+            assertEquals(
+                FdKind.REGULAR_FILE_APP,
+                FdDescriptorTable.classifyFilePath("/app/target/classes/../../etc/shadow", roots),
+            )
+        } finally {
+            java.nio.file.Files
+                .deleteIfExists(fakeJar)
+            java.nio.file.Files
+                .deleteIfExists(tempDir)
+        }
+    }
+
     private fun writeIpv4Sockaddr(
         addr: ManagedSegment,
         ip: ByteArray,

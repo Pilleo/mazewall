@@ -270,6 +270,7 @@ internal data class BarrierTimeoutDiagnostics(
     val nonMatchingTargetWrites: Int = 0,
     val lastNearMissPreview: String? = null,
     val lastNearMissOrigin: String? = null,
+    val isStackAwareMatcher: Boolean = false,
 )
 
 /** Raised when fewer than [expectedParties] threads reach a `SyscallBarrier` before its timeout expires. */

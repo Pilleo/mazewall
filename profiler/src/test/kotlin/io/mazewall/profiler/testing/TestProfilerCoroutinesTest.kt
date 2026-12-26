@@ -186,6 +186,52 @@ class TestProfilerCoroutinesTest {
         }
     }
 
+    @Test
+    fun `TestProfiler loads without NoClassDefFoundError and coroutineContext fails fast when kotlinx-coroutines is absent`() {
+        val cpEntries =
+            System
+                .getProperty("java.class.path")
+                .split(java.io.File.pathSeparatorChar)
+                .filter { it.isNotBlank() && !it.contains("kotlinx-coroutines") }
+                .map {
+                    java.nio.file.Path
+                    .of(it)
+                    .toUri()
+                    .toURL()
+                }.toTypedArray()
+        val isolatedLoader =
+            object : java.net.URLClassLoader(cpEntries, ClassLoader.getPlatformClassLoader()) {
+                override fun loadClass(
+                    name: String,
+                    resolve: Boolean,
+                ): Class<*> {
+                    if (name.startsWith("kotlinx.coroutines.")) {
+                        throw ClassNotFoundException("Hidden by test: $name")
+                    }
+                    return super.loadClass(name, resolve)
+                }
+            }
+        isolatedLoader.use { loader ->
+            val profilerClass = loader.loadClass("io.mazewall.profiler.api.TestProfiler")
+            val profilerInstance = profilerClass.getField("INSTANCE").get(null)
+            val scopeId = profilerClass.getMethod("currentScopeId").invoke(null) as Long
+            assertEquals(0L, scopeId)
+
+            val coroutinesKt = loader.loadClass("io.mazewall.profiler.api.TestProfilerCoroutinesKt")
+            val method = coroutinesKt.getMethod("coroutineContext", profilerClass, Long::class.javaPrimitiveType)
+            val thrown =
+                org.junit.jupiter.api.Assertions.assertThrows(java.lang.reflect.InvocationTargetException::class.java) {
+                    method.invoke(null, profilerInstance, 1L)
+                }
+            val cause = thrown.cause
+            assertTrue(cause is IllegalStateException, "Expected IllegalStateException, got $cause")
+            assertTrue(
+                cause?.message.orEmpty().contains("kotlinx-coroutines-core"),
+                "Expected clear dependency message, got: ${cause?.message}",
+            )
+        }
+    }
+
     private fun currentTid(): Int =
         LinuxNative
             .snapshot()

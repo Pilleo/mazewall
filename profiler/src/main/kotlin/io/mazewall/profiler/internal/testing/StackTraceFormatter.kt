@@ -32,7 +32,14 @@ internal object StackTraceFormatter {
             "io.micronaut.",
             "io.quarkus.",
             "org.apache.tomcat.",
+            "org.apache.coyote.",
+            "org.apache.catalina.",
             "org.eclipse.jetty.",
+            "org.thymeleaf.",
+            "org.attoparser.",
+            "jakarta.servlet.",
+            "jakarta.persistence.",
+            "jakarta.transaction.",
         )
 
     private val JDK_PREFIXES =
@@ -51,8 +58,7 @@ internal object StackTraceFormatter {
     private val MAZEWALL_PREFIXES =
         listOf(
             "io.mazewall.profiler.internal.",
-            "io.mazewall.profiler.api.TestProfiler",
-            "io.mazewall.profiler.api.ScopedProfiler",
+            "io.mazewall.profiler.api.",
             "io.mazewall.platform.",
             "io.mazewall.ffi.",
             "io.mazewall.enforcer.internal.",

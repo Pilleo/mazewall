@@ -80,7 +80,11 @@ public class NonBlockingSpec private constructor(
 
     public companion object {
         public val DEFAULT_THREAD_NAME_REGEX: Regex =
-            Regex("^(ForkJoinPool-\\d+-worker-\\d+|ForkJoinPool-\\d+-|reactor-http-.*|nioEventLoopGroup-.*|nioEventLoopGro|DefaultDispatcher-worker-\\d+|DefaultDispatch)$")
+            Regex(
+                "^(ForkJoinPool-\\d+-worker-\\d+|ForkJoinPool-\\d+-|reactor-http-.*|" +
+                    "nioEventLoopGroup-.*|nioEventLoopGro|epollEventLoopGroup-.*|epollEventLoopG|" +
+                    "vert\\.x-eventloop.*|vert\\.x-eventloo|DefaultDispatcher-worker-\\d+|DefaultDispatch)$",
+            )
 
         public val DEFAULT_EXCLUDED_THREAD_NAME_REGEX: Regex =
             Regex(

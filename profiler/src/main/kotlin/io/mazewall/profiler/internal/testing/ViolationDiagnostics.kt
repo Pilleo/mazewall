@@ -334,7 +334,7 @@ internal object ViolationDiagnostics {
         diagnostics: BarrierTimeoutDiagnostics,
     ) {
         when {
-            tlsDetected -> {
+            tlsDetected && !diagnostics.isStackAwareMatcher -> {
                 sb
                     .append("Diagnosis: TLS application-data ciphertext (0x17 0x03) was observed on matching sockets, ")
                     .append("preventing plaintext payload matching.\n")
@@ -356,6 +356,18 @@ internal object ViolationDiagnostics {
                 sb
                     .append("Hint: Await all worker threads/futures inside withBarrier { ... }, inspect the matcher/near-misses above, ")
                     .append("and ensure connection pool and carrier pool capacity >= ")
+                    .append(expected)
+                    .append(".\n")
+            }
+            arrived == 0 && diagnostics.nonMatchingTargetWrites > 0 && diagnostics.isStackAwareMatcher -> {
+                sb
+                    .append("Diagnosis: Observed ")
+                    .append(diagnostics.nonMatchingTargetWrites)
+                    .append(" write(s) on the target socket/filter, but none contained a matching Java stack frame.\n")
+                sb
+                    .append("Hint: Compare classNamePrefix/methodName against 'last write origin' above, ")
+                    .append("ensure async workers use TestProfiler.wrap(...), ")
+                    .append("and verify connection pool capacity >= ")
                     .append(expected)
                     .append(".\n")
             }

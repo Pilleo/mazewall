@@ -200,6 +200,30 @@ class ViolationDiagnosticsTest {
         assertTrue(earlyMsg.contains("TLS", ignoreCase = true), earlyMsg)
         assertTrue(earlyMsg.contains("SyscallMatchers.socketWriteFromStack"), earlyMsg)
         assertPureAscii(earlyMsg)
+
+        val stackAwareTlsEx =
+            BarrierTimeoutException(
+                arrivedParties = 0,
+                expectedParties = 2,
+                observedTlsCiphertext = true,
+                diagnostics =
+                    BarrierTimeoutDiagnostics(
+                        elapsedMillis = 120L,
+                        timedOut = true,
+                        matcherDescription = "socketWriteFromStack(port=443, classPrefix=\"com.acme.\", method=\"send\")",
+                        nonMatchingTargetWrites = 3,
+                        lastNearMissPreview = "ascii=\".....\" hex=17 03 03 00 10 (5B)",
+                        lastNearMissOrigin = "com.acme.OtherClient.post(OtherClient.kt:55)",
+                        isStackAwareMatcher = true,
+                    ),
+            )
+        val stackMsg = stackAwareTlsEx.message.orEmpty()
+        assertTrue(stackAwareTlsEx.observedTlsCiphertext)
+        assertFalse(stackMsg.contains("preventing plaintext payload matching"), stackMsg)
+        assertFalse(stackMsg.contains("consider SyscallMatchers.socketWriteFromStack"), stackMsg)
+        assertTrue(stackMsg.contains("Compare classNamePrefix/methodName against 'last write origin'"), stackMsg)
+        assertTrue(stackMsg.contains("TestProfiler.wrap(...)"), stackMsg)
+        assertPureAscii(stackMsg)
     }
 
     @Test
