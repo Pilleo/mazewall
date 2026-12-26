@@ -5,6 +5,7 @@ package io.mazewall.profiler.api
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.profiler.internal.testing.ActiveTaskRegistry
 import io.mazewall.profiler.internal.testing.IoBoundaryEvaluator
+import io.mazewall.profiler.internal.testing.NonBlockingPurityEvaluator
 import io.mazewall.profiler.internal.testing.TestProfilerRuntime
 import org.jetbrains.annotations.ApiStatus
 
@@ -56,6 +57,28 @@ public object TestProfiler {
             null
         } else {
             IoBoundaryEvaluator.execute(spec) { block.call() }
+        }
+
+    /** Asserts non-blocking carrier/event-loop purity (Feature 3) around [block]. */
+    @JvmStatic
+    public fun assertNonBlockingThreads(
+        spec: NonBlockingSpec,
+        block: ThrowingRunnable,
+    ) {
+        if (!TestProfilerRuntime.checkPlatformGate(spec.onUnsupportedPlatform)) return
+        NonBlockingPurityEvaluator.execute(spec) { block.run() }
+    }
+
+    /** Value-returning counterpart to [assertNonBlockingThreads]; returns `null` only if skipped via [OnUnsupportedPlatform]. */
+    @JvmStatic
+    public fun <T> assertNonBlockingThreadsValue(
+        spec: NonBlockingSpec,
+        block: ThrowingCallable<T>,
+    ): T? =
+        if (!TestProfilerRuntime.checkPlatformGate(spec.onUnsupportedPlatform)) {
+            null
+        } else {
+            NonBlockingPurityEvaluator.execute(spec) { block.call() }
         }
 
     /**

@@ -61,11 +61,14 @@ internal class TestSupervisorDaemonMode(
             val config = ModeConfig()
             val io = SocketChannelState()
             val ctx = LoopContext(socketFd, listenerFd, parentPidfd, buffers, ledger, config, io)
-            driveUntilExit(ctx)
+            with(arena) {
+                driveUntilExit(ctx)
+            }
             releaseAll(ctx, ledger.drainAll())
         }
     }
 
+    context(arena: NativeArena)
     private fun driveUntilExit(ctx: LoopContext) {
         while (!stopRequested) {
             val pollTimeoutMs = computePollTimeoutMs(ctx.ledger)
@@ -76,6 +79,7 @@ internal class TestSupervisorDaemonMode(
         }
     }
 
+    context(arena: NativeArena)
     private fun handlePollResult(
         ctx: LoopContext,
         pollRes: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>,
@@ -93,6 +97,7 @@ internal class TestSupervisorDaemonMode(
         return keepRunning
     }
 
+    context(arena: NativeArena)
     private fun dispatchReadyFds(
         ctx: LoopContext,
         nfds: Int,
@@ -109,6 +114,7 @@ internal class TestSupervisorDaemonMode(
         return true
     }
 
+    context(arena: NativeArena)
     private fun dispatchSocketEvents(ctx: LoopContext) {
         val revents =
             ctx.buffers.pollFds
@@ -131,6 +137,7 @@ internal class TestSupervisorDaemonMode(
         releaseAll(ctx, ctx.ledger.drainAll())
     }
 
+    context(arena: NativeArena)
     private fun drainListener(ctx: LoopContext): Boolean {
         var keepRunning = true
         var drained = 0
@@ -152,6 +159,7 @@ internal class TestSupervisorDaemonMode(
         return keepRunning
     }
 
+    context(arena: NativeArena)
     private fun handleNotification(ctx: LoopContext) {
         val notif = ctx.buffers.notifBuf
         val id = notif.readLong(Layouts.SECCOMP_NOTIF_ID_OFFSET)
@@ -170,13 +178,14 @@ internal class TestSupervisorDaemonMode(
         }
     }
 
+    context(arena: NativeArena)
     private fun forwardForInspection(
         ctx: LoopContext,
         id: Long,
         pid: Int,
         nr: Int,
     ) {
-        val preRead = with(ctx.buffers.arena) { UserNotifValidation.validatePreRead(native.raw, ctx.listenerFd, id) }
+        val preRead = UserNotifValidation.validatePreRead(native.raw, ctx.listenerFd, id)
         if (preRead == null) return
         val args =
             LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT) { idx ->
@@ -187,6 +196,7 @@ internal class TestSupervisorDaemonMode(
         flushWrites(ctx)
     }
 
+    context(arena: NativeArena)
     private fun readCommands(ctx: LoopContext) {
         val res = native.memory.read(ctx.socketFd, ctx.buffers.ioReadBuf, ctx.buffers.ioReadBuf.byteSize())
         when (res) {
@@ -209,6 +219,7 @@ internal class TestSupervisorDaemonMode(
         }
     }
 
+    context(arena: NativeArena)
     private fun processDecodedCommands(ctx: LoopContext) {
         while (ctx.io.socketOpen) {
             val frame = ctx.io.decoder.nextFrame() ?: break
@@ -217,6 +228,7 @@ internal class TestSupervisorDaemonMode(
         }
     }
 
+    context(arena: NativeArena)
     private fun applyCommand(
         ctx: LoopContext,
         command: SupervisorCommand,
@@ -237,15 +249,13 @@ internal class TestSupervisorDaemonMode(
         }
     }
 
+    context(arena: NativeArena)
     private fun commitDecision(
         ctx: LoopContext,
         command: SupervisorCommand.ValidateAndCommit,
     ) {
         val entry = ctx.ledger.getInFlight(command.notifId)
-        val postRead =
-            entry?.let {
-                with(ctx.buffers.arena) { UserNotifValidation.validatePostRead(native.raw, ctx.listenerFd, it.preRead) }
-            }
+        val postRead = entry?.let { UserNotifValidation.validatePostRead(native.raw, ctx.listenerFd, it.preRead) }
         if (postRead == null) {
             val _ = ctx.ledger.remove(command.notifId)
             ctx.io.enqueue(TestSupervisorProtocol.encodeEvent(SupervisorEvent.CommitStale(command.notifId)))
@@ -553,7 +563,7 @@ internal class TestSupervisorDaemonMode(
     }
 
     private class LoopBuffers(
-        val arena: NativeArena,
+        arena: NativeArena,
     ) {
         val pollFds: ManagedSegment = arena.allocate(Layouts.POLLFD_SIZE * FULL_POLL_NFDS, ALIGN_8)
         val notifBuf: ManagedSegment = arena.allocate(Layouts.SECCOMP_NOTIF_SIZE, ALIGN_8)

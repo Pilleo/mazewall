@@ -110,6 +110,8 @@ internal class RealDaemonRunner(
         try {
             UnixPeerCredentials.verifyPeer(native, clientFd, pinnedParent.pid.toLong())
             val hello = readTestHello(native, clientFd)
+            if (serverFd.isLiveForIo()) serverFd.close(native.fileSystem)
+            val daemonMode = TestSupervisorDaemonMode(native)
             val listenerFd =
                 checkNotNull(SupervisorSocketUtils.recvDescriptor(clientFd, FileDescriptorRole.SeccompNotif, native)) {
                     "Failed to receive seccomp listener FD in --test-supervisor mode"
@@ -117,8 +119,7 @@ internal class RealDaemonRunner(
             try {
                 writeReadyAck(native, clientFd)
                 setNonBlocking(native, clientFd)
-                if (serverFd.isLiveForIo()) serverFd.close(native.fileSystem)
-                TestSupervisorDaemonMode(native).runLoop(
+                daemonMode.runLoop(
                     socketFd = clientFd,
                     listenerFd = listenerFd,
                     parentPidfd = pinnedParent.pidfd.value,

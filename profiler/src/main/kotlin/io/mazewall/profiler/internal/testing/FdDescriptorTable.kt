@@ -136,7 +136,7 @@ internal class FdDescriptorTable(
                 }
             }
 
-            val fresh = readFreshFacts(fd, token, devBefore, inoBefore, fileType, buf)
+            val fresh = readFreshFacts(arena, fd, token, devBefore, inoBefore, fileType, buf)
             if (fresh != null) {
                 cache[fd] = fresh
             } else {
@@ -160,6 +160,7 @@ internal class FdDescriptorTable(
     }
 
     private fun readFreshFacts(
+        arena: NativeArena,
         fd: Int,
         token: FileDescriptor<*, FdState.Open, FdOwnership>,
         devBefore: Long,
@@ -169,7 +170,7 @@ internal class FdDescriptorTable(
     ): RawFdFacts? {
         val flRes = native.raw.fcntl(token, NativeConstants.F_GETFL, 0L)
         val nonBlocking = flRes is LinuxNative.SyscallResult.Success && (flRes.value and NativeConstants.O_NONBLOCK) != 0L
-        val linkTarget = ProcReadlink.read(native, buf.arena, "/proc/self/fd/$fd", buf.linkBuf)
+        val linkTarget = ProcReadlink.read(native, arena, "/proc/self/fd/$fd", buf.linkBuf)
         var cookie = 0L
         var domain = -1
         var sockType = -1
@@ -334,7 +335,7 @@ internal class FdDescriptorTable(
     }
 
     private class InspectBuffers(
-        val arena: NativeArena,
+        arena: NativeArena,
     ) {
         val statBefore: ManagedSegment = arena.allocate(Layouts.STAT_SIZE, ALIGN_8)
         val statAfter: ManagedSegment = arena.allocate(Layouts.STAT_SIZE, ALIGN_8)
