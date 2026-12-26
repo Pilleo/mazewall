@@ -79,7 +79,7 @@ public object PortalNativeWorkerMain {
         onChannel: (PortalChannel) -> Unit,
     ) {
         val config = parseArgs(args)
-        validateConfig(config)
+        val isolateDispatch = validateConfig(config)
         val engine = LinuxNative.snapshot()
         val sockets = RealSocketManager
         // Adopt FD 3 and configure O_NONBLOCK before installing TSYNC Seccomp (which denies fcntl(F_SETFL)).
@@ -103,7 +103,7 @@ public object PortalNativeWorkerMain {
                 allowMmapExec = false,
             )
         verifyContainmentReceipt(receipt, receiptLifetime, config.allowScratchWrites)
-        val dispatcher = createDispatcher(config.maxResponseBytes, engine)
+        val dispatcher = createDispatcher(config.maxResponseBytes, engine, isolateDispatch)
         val driver = PortalWorkerDriver(ChannelWorkerTransport(channel, config.idleTimeoutMs), dispatcher, maxConcurrency = 1)
         val watchdogActive = AtomicBoolean(true)
         var watchdog: Thread? = null
@@ -119,9 +119,15 @@ public object PortalNativeWorkerMain {
         }
     }
 
-    internal fun validateConfig(config: NativeWorkerConfig) {
-        require(!config.isolatePerCall) { "--isolate-per-call is not yet wired" }
-    }
+    internal fun validateConfig(
+        config: NativeWorkerConfig,
+        isolateProviderLoader: () -> List<NativeIsolateExecutor> = PortalNativeIsolateDispatch::loadServiceProviders,
+    ): PortalNativeIsolateDispatch? =
+        if (config.isolatePerCall) {
+            PortalNativeIsolateDispatch.requireAvailable(isolateProviderLoader)
+        } else {
+            null
+        }
 
     internal fun verifyContainmentReceipt(
         receipt: io.mazewall.enforcer.api.PreExecWorkerContainmentReceipt,
@@ -181,10 +187,15 @@ public object PortalNativeWorkerMain {
     internal fun createDispatcher(
         maxResponseBytes: Int,
         engine: NativeEngine = LinuxNative.snapshot(),
+        isolateDispatch: PortalNativeIsolateDispatch? = null,
     ): PortalWorkerDispatcher =
         PortalWorkerDispatcher { method, payload, fds ->
             PortalRequestWriter.withReplyLimit(maxResponseBytes) {
-                dispatchBuiltin(method, payload, fds, engine)
+                if (isolateDispatch != null) {
+                    isolateDispatch.dispatch(method, payload, fds, maxResponseBytes)
+                } else {
+                    dispatchBuiltin(method, payload, fds, engine)
+                }
             }
         }
 
@@ -306,7 +317,7 @@ public object PortalNativeWorkerMain {
             }
         }
 
-    internal fun probeMmapWxErrno(engine: NativeEngine): ByteArray {
+    public fun probeMmapWxErrno(engine: NativeEngine): ByteArray {
         val errno =
             when (
                 val result =

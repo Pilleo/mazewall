@@ -217,10 +217,10 @@ class PortalNativeWorkerMainTest {
         val allowedBytes = PortalNativeWorkerMain.probeMmapWxErrno(allowEngine)
         assertEquals(0, ByteBuffer.wrap(allowedBytes).order(ByteOrder.BIG_ENDIAN).int)
         assertEquals(4096L to 4096L, munmapCalledWith)
-        assertFailsWith<IllegalArgumentException> {
+        assertFailsWith<IllegalStateException> {
             PortalNativeWorkerMain.validateConfig(base.copy(isolatePerCall = true))
         }
-        PortalNativeWorkerMain.validateConfig(base.copy(isolatePerCall = false))
+        assertNull(PortalNativeWorkerMain.validateConfig(base.copy(isolatePerCall = false)))
         assertFailsWith<NoSuchElementException> {
             PortalNativeWorkerMain.dispatchBuiltin(PortalMethod.Checksum, ByteArray(0), emptyList(), allowEngine)
         }

@@ -119,12 +119,43 @@ val compileNativePthreadEntry =
         commandLine("gcc", "-c", "-O2", "-fPIC", "-Wall", "-Wextra", "-Werror", "-fstack-protector-strong", srcPath, "-o", objFile.absolutePath)
     }
 
+val nativeImageJavaSources = fileTree("src/nativeImage/java") { include("**/*.java") }
+val nativeImageClassesDir = layout.buildDirectory.dir("native/classes")
+val nativeImageResourcesDir = layout.projectDirectory.dir("src/nativeImage/resources")
+
+val compileNativeImageJava =
+    tasks.register<Exec>("compileNativeImageJava") {
+        group = "build"
+        description = "Compiles opt-in GraalVM Native Image Isolate executor sources with GraalVM javac."
+        notCompatibleWithConfigurationCache("Compiles opt-in GraalVM native-image Java sources with host GraalVM javac.")
+        dependsOn(tasks.named("jar"))
+        inputs.files(portalWorkerJarFiles, nativeImageJavaSources)
+        outputs.dir(nativeImageClassesDir)
+        doFirst {
+            val nativeImageBin =
+                findGraalNativeImageExecutable()
+                    ?: throw GradleException("GraalVM native-image executable not found in GRAALVM_HOME, JAVA_HOME, SDKMAN, or PATH")
+            val graalJavac = File(nativeImageBin).parentFile.resolve("javac")
+            if (!graalJavac.canExecute()) {
+                throw GradleException("GraalVM javac executable not found next to native-image at ${graalJavac.absolutePath}")
+            }
+            val outDir = nativeImageClassesDir.get().asFile
+            outDir.deleteRecursively()
+            outDir.mkdirs()
+            val cp = portalWorkerJarFiles.files.joinToString(File.pathSeparator) { it.absolutePath }
+            val sources = nativeImageJavaSources.files.map { it.absolutePath }.sorted()
+            commandLine(
+                listOf(graalJavac.absolutePath, "--add-modules", "org.graalvm.nativeimage", "-cp", cp, "-d", outDir.absolutePath) + sources,
+            )
+        }
+    }
+
 tasks.register<Exec>("nativeWorkerImage") {
     group = "build"
     description = "Builds the opt-in GraalVM 25 Native Image portal worker binary with strict W^X Seccomp."
     notCompatibleWithConfigurationCache("Opt-in GraalVM native-image build resolves host GraalVM binary dynamically.")
-    dependsOn(tasks.named("jar"), compileNativePthreadEntry)
-    inputs.files(portalWorkerJarFiles, pthreadEntryObject)
+    dependsOn(tasks.named("jar"), compileNativePthreadEntry, compileNativeImageJava)
+    inputs.files(portalWorkerJarFiles, pthreadEntryObject, nativeImageClassesDir, fileTree(nativeImageResourcesDir))
     val outputFile = nativeWorkerBinary.get().asFile
     outputs.file(outputFile)
     doFirst {
@@ -133,10 +164,14 @@ tasks.register<Exec>("nativeWorkerImage") {
                 ?: throw GradleException("GraalVM native-image executable not found in GRAALVM_HOME, JAVA_HOME, SDKMAN, or PATH")
         val objFile = pthreadEntryObject.get().asFile
         outputFile.parentFile.mkdirs()
-        val cp = portalWorkerJarFiles.files.joinToString(File.pathSeparator) { it.absolutePath }
+        val cpEntries =
+            portalWorkerJarFiles.files.map { it.absolutePath } +
+                listOf(nativeImageClassesDir.get().asFile.absolutePath, nativeImageResourcesDir.asFile.absolutePath)
+        val cp = cpEntries.joinToString(File.pathSeparator)
         commandLine(
             nativeImageBin,
             "--enable-native-access=ALL-UNNAMED",
+            "--initialize-at-build-time=io.mazewall.portal.worker.nativeimage.GraalNativeIsolateExecutor",
             "-H:+UnlockExperimentalVMOptions",
             "-H:-UseContainerSupport",
             "-H:NativeLinkerOption=${objFile.absolutePath}",

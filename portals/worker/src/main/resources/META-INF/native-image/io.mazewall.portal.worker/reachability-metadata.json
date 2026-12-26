@@ -26,6 +26,10 @@
     },
     {
       "type": "io.mazewall.platform.engine.NativeSyscallException"
+    },
+    {
+      "type": "io.mazewall.portal.worker.nativeimage.GraalNativeIsolateExecutor",
+      "allDeclaredConstructors": true
     }
   ],
   "foreign": {
