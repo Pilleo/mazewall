@@ -395,6 +395,7 @@ internal object ScopeSuitabilityAnalyzer {
             RtaCallGraphEngine.EscapeType.DYNAMIC_CLASS_FOR_NAME -> "Dynamic Class.forName"
             RtaCallGraphEngine.EscapeType.DYNAMIC_METHOD_HANDLE_LOOKUP -> "Dynamic MethodHandles lookup"
             RtaCallGraphEngine.EscapeType.DYNAMIC_DEFINE_CLASS -> "Dynamic class definition"
+            RtaCallGraphEngine.EscapeType.DYNAMIC_EVAL_OR_JNDI -> "Dynamic scripting, JNDI, or SpEL evaluation"
             RtaCallGraphEngine.EscapeType.UNSAFE_JACKSON_TYPING -> "Unsafe Jackson polymorphic typing"
         }
 

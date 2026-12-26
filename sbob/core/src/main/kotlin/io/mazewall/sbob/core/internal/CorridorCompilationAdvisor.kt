@@ -299,15 +299,15 @@ internal object CorridorCompilationAdvisor {
                     ctx,
                     "AI tool boundary processes untrusted prompt-driven inputs and Mode B rejects tool adapters",
                 )
-            ctx.sharedAsyncWitnesses.isNotEmpty() ->
-                portalDecision(
-                    ctx,
-                    "Observed off-stack as SHARED_ASYNC_WITNESS; Mode B requires synchronous on-stack execution",
-                )
             ctx.site.phase == SinkReachabilityWindow.PHASE_A_STARTUP_ONLY ->
                 tier1Decision(
                     ctx,
                     "Startup-only site enforced by startup Tier 1 Landlock/Seccomp and dropped at Stage K1",
+                )
+            ctx.sharedAsyncWitnesses.isNotEmpty() ->
+                portalDecision(
+                    ctx,
+                    "Observed off-stack as SHARED_ASYNC_WITNESS; Mode B requires synchronous on-stack execution",
                 )
             else -> classifyScopedObserved(ctx)
         }

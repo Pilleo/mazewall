@@ -37,20 +37,12 @@ internal object BytecodeLookupHelpers {
     private const val JNDI_CONTEXT = "javax/naming/Context"
     private const val JNDI_INITIAL_CONTEXT = "javax/naming/InitialContext"
 
-    private val isolatedTcbPrefixes = listOf(
-        "io/mazewall/platform/",
-        "io/mazewall/enforcer/",
-        "io/mazewall/ffi/",
-        "io/mazewall/sbob/agent/",
-        "io/mazewall/sbob/runtime/",
-        "io/mazewall/sbob/core/",
-    )
+    private val isolatedTcbPrefixes =
+        listOf("io/mazewall/platform/", "io/mazewall/enforcer/", "io/mazewall/ffi/") +
+            listOf("io/mazewall/sbob/agent/", "io/mazewall/sbob/runtime/", "io/mazewall/sbob/core/")
 
-    val bootstrapHiddenHostOwners: Set<String> = setOf(
-        "java/lang/invoke/LambdaMetafactory",
-        "java/lang/invoke/StringConcatFactory",
-        "java/lang/runtime/SwitchBootstraps",
-    )
+    val bootstrapHiddenHostOwners: Set<String> =
+        setOf("java/lang/invoke/LambdaMetafactory", "java/lang/invoke/StringConcatFactory", "java/lang/runtime/SwitchBootstraps")
 
     private const val LOOKUP_OWNER = "java/lang/invoke/MethodHandles\$Lookup"
     private val lookupRefClassMethods = setOf("findStatic", "findVirtual", "findConstructor", "findSpecial")
@@ -126,38 +118,46 @@ internal object BytecodeLookupHelpers {
      * loaded directly into parameter slot [paramIndex] (0-based left-to-right), failing closed on
      * any jump target, statement boundary, stack shuffling, or non-constant producer.
      */
+    internal fun findArgProducerIndex(
+        elements: List<CodeElement>,
+        callIndex: Int,
+        paramIndex: Int,
+        jumpTargets: Set<Label> = collectJumpTargets(elements),
+    ): Int? {
+        val invoke = elements.getOrNull(callIndex) as? InvokeInstruction
+        val paramCount = invoke?.typeSymbol()?.parameterCount() ?: return null
+        if (paramIndex !in 0 until paramCount) return null
+        return traceArgProducerIndex(elements, callIndex - 1, paramCount - 1 - paramIndex, jumpTargets)
+    }
+
     internal fun findArgConstantValue(
         elements: List<CodeElement>,
         callIndex: Int,
         paramIndex: Int,
         jumpTargets: Set<Label> = collectJumpTargets(elements),
-    ): Any? {
-        val invoke = elements.getOrNull(callIndex) as? InvokeInstruction
-        val paramCount = invoke?.typeSymbol()?.parameterCount() ?: return null
-        if (paramIndex !in 0 until paramCount) return null
-        return traceArgConstant(elements, callIndex - 1, paramCount - 1 - paramIndex, jumpTargets)
-    }
+    ): Any? = (findArgProducerIndex(elements, callIndex, paramIndex, jumpTargets)?.let(elements::get) as? ConstantInstruction)?.constantValue()
 
-    private fun traceArgConstant(
+    private fun traceArgProducerIndex(
         elements: List<CodeElement>,
         startIdx: Int,
         initialNeeded: Int,
         jumpTargets: Set<Label>,
-    ): Any? {
+    ): Int? {
         var needed = initialNeeded
         var inspected = 0
         var idx = startIdx
-        var result: Any? = null
+        var result: Int? = null
         var stopped = false
         while (idx >= 0 && inspected < ARG_TRACE_LIMIT && !stopped) {
-            val el = elements[idx--]
+            val curIdx = idx--
+            val el = elements[curIdx]
             val isJump = el is LabelTarget && el.label() in jumpTargets
             val step = if (el is PseudoInstruction || isJump) null else stackEffectOf(el)
             when {
                 el is PseudoInstruction -> Unit
                 step == null -> stopped = true
                 needed < step.pushes -> {
-                    result = (el as? ConstantInstruction)?.takeIf { step.pushes == 1 }?.constantValue()
+                    result = curIdx.takeIf { step.pushes == 1 }
                     stopped = true
                 }
                 else -> {
@@ -293,8 +293,10 @@ internal object BytecodeLookupHelpers {
     fun isUnsafeJacksonCall(
         callee: MethodSignature,
         hierarchy: HierarchyIndex? = null,
+        requirePresentTarget: Boolean = false,
     ): Boolean {
-        if (callee.name !in unsafeJacksonMethods) return false
+        val absentTarget = requirePresentTarget && hierarchy != null && hierarchy.modelOf(callee.owner) == null
+        if (callee.name !in unsafeJacksonMethods || absentTarget) return false
         val candidates = hierarchy?.supertypesPlusSelf(callee.owner) ?: setOf(callee.owner)
         return candidates.any { owner ->
             owner.startsWith("com/fasterxml/jackson/databind/") || owner.startsWith("tools/jackson/databind/")
@@ -341,7 +343,6 @@ internal object BytecodeLookupHelpers {
             val detail: String,
             val waiverKind: EscapeKind?,
             val targetsJdkSinkClass: Boolean = false,
-            val forceHardFail: Boolean = false,
         ) : EscapeCallOutcome
     }
 
@@ -485,6 +486,13 @@ internal object BytecodeLookupHelpers {
             return exemptCaller && exemptTarget
         }
 
+        private val jdkInternalPrefixes = listOf("java/", "javax/", "jdk/", "sun/", "com/sun/")
+
+        fun methodReferencesSinkClass(
+            elements: List<CodeElement>,
+            hierarchy: HierarchyIndex,
+        ): Boolean = elements.any { elementReferencesSink(it, hierarchy) }
+
         fun methodReferencesSinkOrDynamicLoad(
             elements: List<CodeElement>,
             hierarchy: HierarchyIndex,
@@ -494,6 +502,51 @@ internal object BytecodeLookupHelpers {
                 elementReferencesSink(elements[idx], hierarchy) ||
                     isNonConstantDynamicClassLoad(elements, idx, hierarchy, wrappers)
             }
+
+        fun hasDisjointNonJdkMethodType(
+            methodName: String,
+            elements: List<CodeElement>,
+            callIndex: Int,
+            hierarchy: HierarchyIndex,
+        ): Boolean {
+            val mtParamIdx =
+                when (methodName) {
+                    "findConstructor" -> 1
+                    "findStatic", "findVirtual", "findSpecial", "bind" -> 2
+                    else -> null
+                } ?: return false
+            val jumpTargets = collectJumpTargets(elements)
+            val mtIdx = findArgProducerIndex(elements, callIndex, mtParamIdx, jumpTargets) ?: return false
+            val mtInvoke = elements[mtIdx] as? InvokeInstruction
+            val isMethodTypeCall =
+                mtInvoke != null &&
+                    mtInvoke.opcode() == Opcode.INVOKESTATIC &&
+                    mtInvoke.owner().asInternalName() == "java/lang/invoke/MethodType" &&
+                    mtInvoke.name().stringValue() == "methodType"
+            val params = if (isMethodTypeCall) mtInvoke.typeSymbol().parameterList() else emptyList()
+            return params.indices.any { pIdx ->
+                params[pIdx].descriptorString() == "Ljava/lang/Class;" &&
+                    isDisjointNonJdkClassArg(
+                        findArgConstantValue(elements, mtIdx, pIdx, jumpTargets) as? ClassDesc,
+                        hierarchy,
+                        methodName == "findConstructor",
+                    )
+            }
+        }
+
+        private fun isDisjointNonJdkClassArg(
+            clsDesc: ClassDesc?,
+            hierarchy: HierarchyIndex,
+            constructorsOnly: Boolean,
+        ): Boolean =
+            clsDesc != null &&
+                !clsDesc.isPrimitive &&
+                !clsDesc.isArray &&
+                descriptorToInternal(clsDesc.descriptorString()).let { internal ->
+                    jdkInternalPrefixes.none(internal::startsWith) &&
+                        !isSinkOwnerOrSupertype(internal, hierarchy) &&
+                        !hierarchy.hasSinkSubtypeMethodReferencing(internal, constructorsOnly)
+                }
 
         private fun isSinkOwnerOrSupertype(
             internalName: String,
@@ -581,7 +634,7 @@ internal object BytecodeLookupHelpers {
                         "Dynamic defineClass via $callee",
                         null,
                     )
-                isUnsafeJacksonCall(callee, hierarchy) ->
+                isUnsafeJacksonCall(callee, hierarchy, requirePresentTarget = caller.owner !in appClasses) ->
                     EscapeCallOutcome.UnboundEscape(
                         RtaCallGraphEngine.EscapeType.UNSAFE_JACKSON_TYPING,
                         "Unsafe Jackson default typing via $callee",
@@ -589,10 +642,10 @@ internal object BytecodeLookupHelpers {
                     )
                 callee.owner == "java/lang/foreign/Linker" && callee.name == "downcallHandle" ->
                     classifyFfiDowncall(caller, disableBuiltinSuppressions, appClasses, classToLibraryJar)
-                else -> classifyMandatoryHardFailSink(callee, hierarchy)
+                else -> classifyEvalOrJndiSink(callee, hierarchy)
             }
 
-        private fun classifyMandatoryHardFailSink(
+        private fun classifyEvalOrJndiSink(
             callee: MethodSignature,
             hierarchy: HierarchyIndex?,
         ): EscapeCallOutcome? {
@@ -606,11 +659,10 @@ internal object BytecodeLookupHelpers {
                     else -> return null
                 }
             return EscapeCallOutcome.UnboundEscape(
-                RtaCallGraphEngine.EscapeType.DYNAMIC_CLASS_FOR_NAME,
+                RtaCallGraphEngine.EscapeType.DYNAMIC_EVAL_OR_JNDI,
                 detail,
                 waiverKind = null,
                 targetsJdkSinkClass = true,
-                forceHardFail = true,
             )
         }
 
@@ -651,11 +703,15 @@ internal object BytecodeLookupHelpers {
             } else {
                 null
             }
-        return if (refc != null) {
-            refc.isPrimitive ||
-                hierarchy.supertypesPlusSelf(descriptorToInternal(refc.descriptorString())).any { it in SinkCatalog.knownSinkOwners }
-        } else {
-            EscapeCallClassifier.methodReferencesSinkOrDynamicLoad(elements, hierarchy, wrappers)
+        return when {
+            refc != null ->
+                refc.isPrimitive ||
+                    hierarchy.supertypesPlusSelf(descriptorToInternal(refc.descriptorString())).any { it in SinkCatalog.knownSinkOwners }
+            EscapeCallClassifier.hasDisjointNonJdkMethodType(methodName, elements, callIndex, hierarchy) &&
+                !EscapeCallClassifier.methodReferencesSinkClass(elements, hierarchy) ->
+                false
+            else ->
+                EscapeCallClassifier.methodReferencesSinkOrDynamicLoad(elements, hierarchy, wrappers)
         }
     }
 

@@ -418,5 +418,11 @@ class SteadyStateDropAndIoUringTest {
                 classToLibraryJar = mapOf("org/apache/tomcat/jni/Library" to "tomcat-embed-core-11.0.0.jar"),
             ) != null,
         )
+        assertTrue(
+            catalog.findBuiltinForClass(
+                "org/apache/tomcat/jni/Pool",
+                classToLibraryJar = mapOf("org/apache/tomcat/jni/Pool" to "tomcat-embed-core-11.0.30.jar"),
+            ) != null,
+        )
     }
 }

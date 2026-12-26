@@ -798,6 +798,10 @@ class SbobCoreSoundnessRegressionTest {
         val okRes = SbobGenerator.analyze(FatJarUniverse.open(okJar))
         assertTrue(handler in okRes.callGraph.reachableClasses)
         assertFalse(jndiUtil in okRes.callGraph.reachableClasses)
+        assertTrue(
+            okRes.jvmProfile.audit.boundedLibraryEscapes
+                .none { it.startsWith("DYNAMIC_EVAL_OR_JNDI:") },
+        )
 
         val spoofJar =
             SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("logback-jndi-spoof.jar")) {
@@ -819,9 +823,16 @@ class SbobCoreSoundnessRegressionTest {
                     }
                 }
             }
+        val spoofRes = SbobGenerator.analyze(FatJarUniverse.open(spoofJar))
+        assertTrue(
+            "DYNAMIC_EVAL_OR_JNDI:$handler#handle()V" in spoofRes.jvmProfile.audit.boundedLibraryEscapes,
+            "Expected spoofed Logback JNDI handler in boundedLibraryEscapes: ${spoofRes.jvmProfile.audit.boundedLibraryEscapes}",
+        )
         assertEquals(
             ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
-            assertThrows(SbobFailureException::class.java) { SbobGenerator.analyze(FatJarUniverse.open(spoofJar)) }.exitCode,
+            assertThrows(SbobFailureException::class.java) {
+                SbobGenerator.analyze(FatJarUniverse.open(spoofJar), GeneratorOptions(strictLibraryClassLoading = true))
+            }.exitCode,
         )
 
         val appJndiJar =
@@ -899,5 +910,50 @@ class SbobCoreSoundnessRegressionTest {
         assertTrue(MethodSignature("com/acme/orders/BaseCtx", "initPriv", "()V") in res.callGraph.phaseAMethods)
         assertFalse("com/acme/orders/HiddenCallee" in res.callGraph.instantiatedTypes)
         assertFalse(MethodSignature("com/acme/orders/BaseCtx", "uncalledPriv", "()V") in res.callGraph.phaseAMethods)
+    }
+
+    @Test
+    fun `skips library unsafe Jackson check when target class is absent and fails closed when present`(
+        @TempDir tmp: Path,
+    ) {
+        val buildJar = { name: String, includeJackson: Boolean ->
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve(name)) {
+                appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                        code.invokestatic(
+                            ClassDesc.ofInternalName("org/example/OptionalJacksonAdapter"),
+                            "configure",
+                            MethodTypeDesc.ofDescriptor("()V"),
+                        )
+                        code.return_()
+                    }
+                }
+                libClass("adapter.jar", "org/example/OptionalJacksonAdapter") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "configure", "()V") { code ->
+                        code.aconst_null()
+                        code.invokevirtual(
+                            ClassDesc.ofInternalName("com/fasterxml/jackson/databind/ObjectMapper"),
+                            "setDefaultTyping",
+                            MethodTypeDesc.ofDescriptor("()V"),
+                        )
+                        code.return_()
+                    }
+                }
+                if (includeJackson) {
+                    libClass("jackson-databind.jar", "com/fasterxml/jackson/databind/ObjectMapper")
+                }
+            }
+        }
+        val absentJar = buildJar("jackson-absent.jar", false)
+        val absentRes = SbobGenerator.analyze(FatJarUniverse.open(absentJar))
+        assertTrue("org/example/OptionalJacksonAdapter" in absentRes.callGraph.reachableClasses)
+
+        val presentJar = buildJar("jackson-present.jar", true)
+        assertEquals(
+            ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
+            assertThrows(SbobFailureException::class.java) {
+                SbobGenerator.analyze(FatJarUniverse.open(presentJar))
+            }.exitCode,
+        )
     }
 }

@@ -26,6 +26,11 @@ internal class HierarchyIndex(
     private val supertypesCache = HashMap<String, Set<String>>()
     private val methodResolutionCache = HashMap<MethodSignature, MethodSignature?>()
     private val methodSignaturesCache = HashMap<String, Set<MethodSignature>>()
+    private val sinkSubtypesCache: Set<String> by lazy(LazyThreadSafetyMode.NONE) {
+        SinkCatalog.knownSinkOwners
+            .flatMapTo(HashSet()) { owner -> subtypesOf(owner) }
+            .filterTo(HashSet()) { it in parsedModels }
+    }
 
     init {
         val cf = ClassFile.of()
@@ -116,6 +121,19 @@ internal class HierarchyIndex(
             }
             collected
         }
+
+    fun hasSinkSubtypeMethodReferencing(
+        nonJdkInternalName: String,
+        constructorsOnly: Boolean,
+    ): Boolean {
+        val needle = "L$nonJdkInternalName;"
+        return sinkSubtypesCache.any { sub ->
+            val methods = methodsByClass[sub].orEmpty()
+            methods.keys.any { key ->
+                (!constructorsOnly || key.startsWith("<init>(")) && needle in key
+            }
+        }
+    }
 
     fun supertypesPlusSelf(internalName: String): Set<String> =
         supertypesCache.getOrPut(internalName) {

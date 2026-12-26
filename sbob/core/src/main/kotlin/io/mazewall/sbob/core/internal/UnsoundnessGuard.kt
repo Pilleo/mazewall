@@ -85,9 +85,6 @@ internal object UnsoundnessGuard {
         finding: EscapeFinding,
         ctx: VerifyContext,
     ) {
-        if (finding.forceHardFail) {
-            failEscape(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, finding, ctx.callGraph)
-        }
         when (finding.type) {
             EscapeType.DYNAMIC_CLASS_FOR_NAME -> handleClassForNameFinding(finding, ctx)
             EscapeType.DYNAMIC_METHOD_HANDLE_LOOKUP -> handleMethodHandleLookupFinding(finding, ctx)
@@ -100,6 +97,12 @@ internal object UnsoundnessGuard {
                     failEscape(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, finding, ctx.callGraph)
                 } else {
                     ctx.boundedEscapes.add("DYNAMIC_DEFINE_CLASS:${finding.caller}")
+                }
+            EscapeType.DYNAMIC_EVAL_OR_JNDI ->
+                if (finding.isApplicationCode || ctx.strictLibraryClassLoading) {
+                    failEscape(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, finding, ctx.callGraph)
+                } else {
+                    ctx.boundedEscapes.add("DYNAMIC_EVAL_OR_JNDI:${finding.caller}")
                 }
             EscapeType.UNSAFE_JACKSON_TYPING ->
                 failEscape(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, finding, ctx.callGraph)

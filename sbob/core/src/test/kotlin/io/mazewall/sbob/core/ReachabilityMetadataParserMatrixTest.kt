@@ -62,6 +62,13 @@ class ReachabilityMetadataParserMatrixTest {
                     "BOOT-INF/classes/META-INF/native-image/proxy-config.json" to
                         """[["com.acme.A,com.evil.B"]]"""
                 ),
+                "invalid-prim-x.jar" to ("BOOT-INF/classes/META-INF/native-image/jni-config.json" to """[{"type": "[X"}]"""),
+                "invalid-prim-v.jar" to ("BOOT-INF/classes/META-INF/native-image/jni-config.json" to """[{"type": "[V"}]"""),
+                "invalid-void-arr.jar" to ("BOOT-INF/classes/META-INF/native-image/reflect-config.json" to """[{"type": "void[]"}]"""),
+                "newline-prim-b.jar" to (
+                    "BOOT-INF/classes/META-INF/native-image/jni-config.json" to
+                        """[{"type": "[B\ncom.evil"}]"""
+                ),
                 "array-type-field.jar" to (
                     "BOOT-INF/classes/META-INF/native-image/reachability-metadata.json" to
                         """{"reflection":[{"type":["ignored-array"]}]}"""
@@ -276,5 +283,55 @@ class ReachabilityMetadataParserMatrixTest {
         assertEquals(listOf(listOf("io/demo/PropProxyA", "io/demo/PropProxyB")), parsed.unconditionalProxies)
         assertEquals(setOf("io/demo/PropJni"), parsed.jniTypes)
         assertTrue("io/demo/DirSerialized" in parsed.serializationTypes)
+    }
+
+    @Test
+    fun `ignores valid primitive and primitive-array entries in jni reflection and serialization configs`(
+        @TempDir tmp: Path,
+    ) {
+        val jni =
+            """
+            [
+              { "name": "[B" },
+              { "name": "[[B" },
+              { "type": "int" },
+              { "type": "byte[]" },
+              { "type": "com.acme.RealJni" }
+            ]
+            """.trimIndent()
+        val reflect =
+            """
+            [
+              { "name": "[B" },
+              { "type": "int" },
+              { "type": "byte[]" },
+              { "type": "com.acme.RealReflect", "allPublicConstructors": true }
+            ]
+            """.trimIndent()
+        val ser =
+            """
+            [
+              { "type": "[B" },
+              { "type": "[[B" },
+              { "type": "int" },
+              { "type": "byte[]" },
+              { "type": "com.acme.RealSer" }
+            ]
+            """.trimIndent()
+        val universe =
+            universeWith(
+                tmp,
+                "prim-entries.jar",
+                mapOf(
+                    "BOOT-INF/classes/META-INF/native-image/jni-config.json" to jni,
+                    "BOOT-INF/classes/META-INF/native-image/reflect-config.json" to reflect,
+                    "BOOT-INF/classes/META-INF/native-image/serialization-config.json" to ser,
+                ),
+            )
+
+        val parsed = ReachabilityMetadataParser.parse(universe)
+        assertEquals(setOf("com/acme/RealJni"), parsed.jniTypes)
+        assertEquals(setOf("com/acme/RealReflect", "com/acme/RealSer"), parsed.unconditionalReflection)
+        assertEquals(setOf("com/acme/RealSer"), parsed.serializationTypes)
     }
 }

@@ -28,6 +28,8 @@ internal object ReachabilityMetadataParser {
     private val json = Json { ignoreUnknownKeys = true }
     private val validInternalNameRegex = Regex("^[A-Za-z0-9_/$]+$")
     private val jvmArrayDescriptorRegex = Regex("^(\\[+)(?:([ZBCSIJFD])|L([^;]+);)$")
+    private val jvmPrimitiveArrayRegex = Regex("^\\[+[ZBCSIJFD]$")
+    private val sourcePrimitiveArrayRegex = Regex("^(?:boolean|byte|char|short|int|long|float|double)(?:\\[])+$")
     private val sourceArraySuffixRegex = Regex("(?:\\s*\\[])+$")
     private val sourceArrayUnitRegex = Regex("\\[]")
 
@@ -371,8 +373,7 @@ internal object ReachabilityMetadataParser {
     ) {
         when (typeElem) {
             is JsonPrimitive -> {
-                val raw = strictString(typeElem, "type", path)
-                val internal = toInternalName(raw) ?: failMetadata("Invalid reflection type name '$raw' in $path")
+                val internal = resolveClassTargetOrSkipPrimitive(typeElem, "type", path) ?: return
                 state.recordReflection(internal, attrs)
             }
             is JsonObject -> {
@@ -421,7 +422,7 @@ internal object ReachabilityMetadataParser {
         for (element in entries) {
             val obj = element as? JsonObject ?: failMetadata("JNI entry must be a JSON object in $path")
             val condition = extractConditionType(obj["condition"], path)
-            val name = requireInternalName(obj["type"] ?: obj["name"], "jni.type", path)
+            val name = resolveClassTargetOrSkipPrimitive(obj["type"] ?: obj["name"], "jni.type", path) ?: continue
             if (condition == null) {
                 state.jniTypes.add(name)
             } else {
@@ -449,7 +450,7 @@ internal object ReachabilityMetadataParser {
             for (element in entries) {
                 val obj = element as? JsonObject ?: failMetadata("Serialization entry must be a JSON object in $path")
                 val condition = extractConditionType(obj["condition"], path)
-                val name = requireInternalName(obj["type"] ?: obj["name"], "serialization.type", path)
+                val name = resolveClassTargetOrSkipPrimitive(obj["type"] ?: obj["name"], "serialization.type", path) ?: continue
                 state.recordSerialization(name, condition)
             }
         }
@@ -463,6 +464,23 @@ internal object ReachabilityMetadataParser {
         val obj = conditionElem as? JsonObject ?: failMetadata("Field 'condition' must be a JSON object in $path")
         val targetElem = obj["typeReached"] ?: obj["typeReachable"] ?: return null
         return requireInternalName(targetElem, "condition.typeReached", path)
+    }
+
+    private fun isPrimitiveOrPrimitiveArrayType(raw: String): Boolean {
+        val trimmed = raw.trim()
+        return trimmed in primitiveDescriptors ||
+            jvmPrimitiveArrayRegex.matches(trimmed) ||
+            sourcePrimitiveArrayRegex.matches(trimmed)
+    }
+
+    private fun resolveClassTargetOrSkipPrimitive(
+        elem: JsonElement?,
+        field: String,
+        path: String,
+    ): String? {
+        val raw = strictString(elem, field, path)
+        if (isPrimitiveOrPrimitiveArrayType(raw)) return null
+        return toInternalName(raw) ?: failMetadata("Invalid JVM class name '$raw' in '$field' of $path")
     }
 
     private fun requireInternalName(
@@ -487,7 +505,7 @@ internal object ReachabilityMetadataParser {
                 else -> raw.replace(Regex("(?:\\[])+$"), "")
             }
         val internal = unwrapped?.takeIf(String::isNotEmpty)?.replace('.', '/')
-        return internal?.takeIf { validInternalNameRegex.matches(it) }
+        return internal?.takeIf { it != "void" && validInternalNameRegex.matches(it) }
     }
 
     private fun strictString(

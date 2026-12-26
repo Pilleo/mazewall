@@ -1,7 +1,9 @@
 package io.mazewall.sbob.core
 
+import io.mazewall.sbob.schema.EscapeKind
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
+import io.mazewall.sbob.schema.SbobWaivers
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -738,7 +740,12 @@ class LookupEscapeTest {
         assertEquals(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, unsafeEx.exitCode)
 
         val scriptJar = buildBootstrapProbeJar(tmp.resolve("exempt-script.jar"), exemptOwner, "scriptEval", lookupDesc)
-        val scriptEx = assertThrows(SbobFailureException::class.java) { SbobGenerator.analyze(FatJarUniverse.open(scriptJar), opts) }
+        val scriptRes = SbobGenerator.analyze(FatJarUniverse.open(scriptJar), opts)
+        assertTrue(
+            "DYNAMIC_EVAL_OR_JNDI:$exemptOwner#run()V" in scriptRes.jvmProfile.audit.boundedLibraryEscapes,
+            "Expected bounded DYNAMIC_EVAL_OR_JNDI for exempt library caller: ${scriptRes.jvmProfile.audit.boundedLibraryEscapes}",
+        )
+        val scriptEx = assertThrows(SbobFailureException::class.java) { SbobGenerator.analyze(FatJarUniverse.open(scriptJar), strictOpts) }
         assertEquals(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, scriptEx.exitCode)
     }
 
@@ -802,6 +809,188 @@ class LookupEscapeTest {
                         }
                     }
                     code.return_()
+                }
+            }
+        }
+
+    @Test
+    fun `Option 2A bounds library scripting JNDI and SpEL sinks while hard-failing strict mode and app callers`(
+        @TempDir tmp: Path,
+    ) {
+        val libOwner = "com/acme/lib/EvalHelper"
+        val cases =
+            listOf(
+                Triple("jndi", "javax/naming/Context", "lookup"),
+                Triple("spel", "org/springframework/expression/spel/support/StandardEvaluationContext", "<init>"),
+                Triple("script", "javax/script/ScriptEngine", "eval"),
+            )
+        for ((tag, owner, method) in cases) {
+            val libJar =
+                SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("lib-eval-$tag.jar")) {
+                    appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                        SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                            code.invokestatic(ClassDesc.ofInternalName(libOwner), "run", MethodTypeDesc.ofDescriptor("()V"))
+                            code.return_()
+                        }
+                    }
+                    libClass("eval-lib.jar", libOwner) { cb ->
+                        SyntheticSpringJarBuilder.addVoidMethod(cb, "run", "()V") { code ->
+                            if (method == "<init>") {
+                                code
+                                    .new_(ClassDesc.ofInternalName(owner))
+                                    .dup()
+                                    .invokespecial(ClassDesc.ofInternalName(owner), method, MethodTypeDesc.ofDescriptor("()V"))
+                            } else {
+                                code
+                                    .aconst_null()
+                                    .aconst_null()
+                                    .invokeinterface(
+                                        ClassDesc.ofInternalName(owner),
+                                        method,
+                                        MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/Object;"),
+                                    )
+                            }
+                            code.pop()
+                            code.return_()
+                        }
+                    }
+                }
+            val defaultRes = SbobGenerator.analyze(FatJarUniverse.open(libJar))
+            assertTrue(
+                "DYNAMIC_EVAL_OR_JNDI:$libOwner#run()V" in defaultRes.jvmProfile.audit.boundedLibraryEscapes,
+                "Expected bounded DYNAMIC_EVAL_OR_JNDI for $tag: ${defaultRes.jvmProfile.audit.boundedLibraryEscapes}",
+            )
+            assertEquals(
+                ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
+                assertThrows(SbobFailureException::class.java) {
+                    SbobGenerator.analyze(FatJarUniverse.open(libJar), GeneratorOptions(strictLibraryClassLoading = true))
+                }.exitCode,
+            )
+        }
+
+        val appOwner = SyntheticSpringJarBuilder.DEFAULT_START_CLASS
+        val appJar =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("app-eval-waived.jar")) {
+                appClass(appOwner) { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                        code
+                            .aconst_null()
+                            .aconst_null()
+                            .invokeinterface(
+                                ClassDesc.ofInternalName("javax/naming/Context"),
+                                "lookup",
+                                MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/Object;"),
+                            ).pop()
+                            .return_()
+                    }
+                }
+            }
+        val waivers =
+            SbobWaivers(
+                waivers =
+                    listOf(
+                        SbobWaivers.WaiverEntry(
+                            id = "APP-JNDI-WAIVER",
+                            caller = "$appOwner#main([Ljava/lang/String;)V",
+                            escapeKind = EscapeKind.DYNAMIC_CLASS_FOR_NAME,
+                            declaredEffects = emptySet(),
+                            justification = "Should never waive app JNDI lookup",
+                            expiresOnUtc = "2028-12-31",
+                        ),
+                    ),
+            )
+        assertEquals(
+            ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
+            assertThrows(SbobFailureException::class.java) {
+                SbobGenerator.analyze(FatJarUniverse.open(appJar), GeneratorOptions(waivers = waivers))
+            }.exitCode,
+        )
+    }
+
+    @Test
+    fun `proves non-JDK MethodType disjointness for library Lookup while failing closed on sink subtypes`(
+        @TempDir tmp: Path,
+    ) {
+        val lookupDesc = MethodTypeDesc.ofDescriptor("(Ljava/lang/Class;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;")
+        val mtDesc = MethodTypeDesc.ofDescriptor("(Ljava/lang/Class;Ljava/lang/Class;)Ljava/lang/invoke/MethodType;")
+        val argType = "org/example/ArgType"
+        val callerOwner = "org/example/BenignCtorLookup"
+        val benignJar = buildDisjointCtorLookupJar(tmp.resolve("disjoint-benign.jar"), callerOwner, argType, lookupDesc, mtDesc, includeSinkSubtype = false)
+        val benignRes = SbobGenerator.analyze(FatJarUniverse.open(benignJar))
+        assertTrue(
+            "DYNAMIC_METHOD_HANDLE_LOOKUP:$callerOwner#run(Ljava/lang/String;)V" in benignRes.jvmProfile.audit.boundedLibraryEscapes,
+            "Expected bounded lookup escape: ${benignRes.jvmProfile.audit.boundedLibraryEscapes}",
+        )
+        assertEquals(
+            ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
+            assertThrows(SbobFailureException::class.java) {
+                SbobGenerator.analyze(FatJarUniverse.open(benignJar), GeneratorOptions(strictLibraryClassLoading = true))
+            }.exitCode,
+        )
+
+        val evilJar = buildDisjointCtorLookupJar(tmp.resolve("disjoint-evil.jar"), callerOwner, argType, lookupDesc, mtDesc, includeSinkSubtype = true)
+        assertEquals(
+            ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
+            assertThrows(SbobFailureException::class.java) {
+                SbobGenerator.analyze(FatJarUniverse.open(evilJar))
+            }.exitCode,
+        )
+    }
+
+    private fun buildDisjointCtorLookupJar(
+        path: Path,
+        callerOwner: String,
+        argType: String,
+        lookupDesc: MethodTypeDesc,
+        mtDesc: MethodTypeDesc,
+        includeSinkSubtype: Boolean,
+    ): Path =
+        SyntheticSpringJarBuilder.buildFatJar(path) {
+            appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                    SyntheticSpringJarBuilder.ldcString(code, "org.example.DynamicImpl")
+                    code.invokestatic(ClassDesc.ofInternalName(callerOwner), "run", MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)V"))
+                    code.return_()
+                }
+            }
+            libClass("logger-lib.jar", argType)
+            libClass("logger-lib.jar", callerOwner) { cb ->
+                SyntheticSpringJarBuilder.addVoidMethod(cb, "run", "(Ljava/lang/String;)V") { code ->
+                    code
+                        .aconst_null()
+                        .aload(0)
+                        .invokevirtual(
+                            ClassDesc.ofInternalName("java/lang/invoke/MethodHandles\$Lookup"),
+                            "findClass",
+                            MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/Class;"),
+                        ).astore(1)
+                        .aconst_null()
+                        .aload(1)
+                        .getstatic(ClassDesc.ofInternalName("java/lang/Void"), "TYPE", ClassDesc.ofDescriptor("Ljava/lang/Class;"))
+                        .ldc(ClassDesc.ofInternalName(argType))
+                        .invokestatic(ClassDesc.ofInternalName("java/lang/invoke/MethodType"), "methodType", mtDesc)
+                        .invokevirtual(ClassDesc.ofInternalName("java/lang/invoke/MethodHandles\$Lookup"), "findConstructor", lookupDesc)
+                        .pop()
+                        .return_()
+                }
+            }
+            if (includeSinkSubtype) {
+                libClass("evil-sub.jar", "org/example/EvilStream", superClass = "java/io/FileInputStream") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(
+                        cb,
+                        "<init>",
+                        "(L$argType;)V",
+                        flags = java.lang.classfile.ClassFile.ACC_PUBLIC,
+                    ) { code ->
+                        code
+                            .aload(0)
+                            .aconst_null()
+                            .invokespecial(
+                                ClassDesc.ofInternalName("java/io/FileInputStream"),
+                                "<init>",
+                                MethodTypeDesc.ofDescriptor("(Ljava/io/File;)V"),
+                            ).return_()
+                    }
                 }
             }
         }

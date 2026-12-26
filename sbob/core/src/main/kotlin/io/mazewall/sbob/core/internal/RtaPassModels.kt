@@ -239,18 +239,17 @@ internal object RtaPassHelpers {
             targetsJdkSinkClass = true,
         )
 
-    fun hardFailFinding(
+    fun evalOrJndiFinding(
         caller: MethodSignature,
         detail: String,
         appClasses: Set<String>,
     ): RtaCallGraphEngine.EscapeFinding =
         RtaCallGraphEngine.EscapeFinding(
-            type = RtaCallGraphEngine.EscapeType.DYNAMIC_CLASS_FOR_NAME,
+            type = RtaCallGraphEngine.EscapeType.DYNAMIC_EVAL_OR_JNDI,
             caller = caller,
             detail = detail,
             isApplicationCode = caller.owner in appClasses,
             targetsJdkSinkClass = true,
-            forceHardFail = true,
         )
 
     fun enqueuePresent(

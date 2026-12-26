@@ -56,8 +56,48 @@ class XrayInvokeDynamicSweepTest {
         assertEquals(5, alphaGap.sampleWitnesses.size)
         assertTrue(alphaGap.sampleWitnesses.any { it.startsWith("CONSTRUCTOR_NEW_INSTANCE:") })
         assertTrue(alphaGap.sampleWitnesses.any { it.startsWith("DYNAMIC_CLASS_LOOKUP_MH:") })
+        assertTrue(alphaGap.sampleWitnesses.any { it.startsWith("DYNAMIC_EVAL_OR_JNDI:") })
         assertTrue(alphaGap.sampleWitnesses.any { it.startsWith("METHOD_INVOKE:") })
-        assertTrue(alphaGap.sampleWitnesses.any { it.startsWith("SCRIPT_ENGINE_EVAL:") })
+
+        val scriptOnlyJar = tempDir.resolve("script-indy.jar")
+        writeJar(
+            scriptOnlyJar,
+            mapOf(
+                "META-INF/maven/com.indy/script/pom.properties" to "groupId=com.indy\nartifactId=script\nversion=1.0\n".toByteArray(),
+                "com/indy/ScriptOnly.class" to
+                    ClassFile.of().build(ClassDesc.ofInternalName("com/indy/ScriptOnly")) { cb ->
+                        cb.withFlags(ClassFile.ACC_PUBLIC)
+                        cb.withMethodBody("go", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC) { code ->
+                            val mh =
+                                MethodHandleDesc.ofMethod(
+                                    DirectMethodHandleDesc.Kind.INTERFACE_VIRTUAL,
+                                    ClassDesc.ofInternalName("javax/script/ScriptEngine"),
+                                    "eval",
+                                    MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/Object;"),
+                                )
+                            code.invokedynamic(
+                                DynamicCallSiteDesc.of(
+                                    lambdaBsm(),
+                                    "apply",
+                                    MethodTypeDesc.ofDescriptor("()Ljava/util/function/Supplier;"),
+                                    MethodTypeDesc.ofDescriptor("()Ljava/lang/Object;"),
+                                    mh,
+                                    MethodTypeDesc.ofDescriptor("()Ljava/lang/Object;"),
+                                ),
+                            )
+                            code.pop()
+                            code.return_()
+                        }
+                    },
+            ),
+        )
+        val scriptGap =
+            DependencyXrayScanner
+                .scanJar(scriptOnlyJar)
+                .guaranteeGaps
+                .first { it.subject == "com.indy:script" && it.code == XrayGuaranteeGapCode.REFLECTION_OR_DYNAMIC_DISPATCH }
+        assertTrue(scriptGap.sampleWitnesses.any { it.startsWith("DYNAMIC_EVAL_OR_JNDI:") })
+        assertTrue(scriptGap.sampleWitnesses.any { it.startsWith("SCRIPT_ENGINE_EVAL:") })
 
         val beta = report.artifacts.first { it.id == "com.indy:beta" }
         assertTrue(XrayRiskFlag.DYNAMIC_CLASS_DEFINE in beta.riskFlags)

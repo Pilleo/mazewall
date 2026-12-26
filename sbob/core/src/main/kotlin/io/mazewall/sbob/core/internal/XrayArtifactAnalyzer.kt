@@ -365,6 +365,7 @@ internal object XrayArtifactAnalyzer {
             }
             RtaCallGraphEngine.EscapeType.DYNAMIC_CLASS_FOR_NAME,
             RtaCallGraphEngine.EscapeType.DYNAMIC_METHOD_HANDLE_LOOKUP,
+            RtaCallGraphEngine.EscapeType.DYNAMIC_EVAL_OR_JNDI,
             RtaCallGraphEngine.EscapeType.UNSAFE_JACKSON_TYPING,
             -> acc.reflectionWitnesses.add("${finding.type.name}: ${finding.caller}")
             RtaCallGraphEngine.EscapeType.FFI_DOWNCALL -> {

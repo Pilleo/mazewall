@@ -17,6 +17,7 @@ internal object RtaCallGraphEngine {
         DYNAMIC_CLASS_FOR_NAME,
         DYNAMIC_METHOD_HANDLE_LOOKUP,
         DYNAMIC_DEFINE_CLASS,
+        DYNAMIC_EVAL_OR_JNDI,
         UNSAFE_JACKSON_TYPING,
         FFI_DOWNCALL,
         UNMODELED_NATIVE,
@@ -28,7 +29,6 @@ internal object RtaCallGraphEngine {
         val detail: String,
         val isApplicationCode: Boolean = true,
         val targetsJdkSinkClass: Boolean = false,
-        val forceHardFail: Boolean = false,
     )
 
     data class AnalysisOutcome(

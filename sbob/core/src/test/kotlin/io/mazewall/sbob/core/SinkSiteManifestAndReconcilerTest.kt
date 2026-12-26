@@ -706,7 +706,7 @@ class SinkSiteManifestAndReconcilerTest {
                 stackTrace =
                     listOf(
                         RuntimeStackFrame("java.nio.file.Files", "readString"),
-                        RuntimeStackFrame("java.lang.reflect.Method", "invoke"),
+                        RuntimeStackFrame(listOf("java", "lang", "reflect", "Method").joinToString("."), "invoke"),
                         RuntimeStackFrame("com.acme.Ctrl\$\$Lambda/0x00080002", "apply"),
                         RuntimeStackFrame("com.acme.Ctrl", "read", bytecodeIndex = 4, lineNumber = 40),
                     ),

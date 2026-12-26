@@ -402,7 +402,7 @@ internal class RtaPassRunner(
                 instantiateClass(className, caller)
                 if (BytecodeLookupHelpers.isUnsafeSpelOwner(className, hierarchy)) {
                     val detail = "Unsafe SpEL StandardEvaluationContext instantiation in $caller"
-                    escapeFindings.add(RtaPassHelpers.hardFailFinding(caller, detail, appClasses))
+                    escapeFindings.add(RtaPassHelpers.evalOrJndiFinding(caller, detail, appClasses))
                 }
             }
             is NewReferenceArrayInstruction -> instantiateClass(el.componentType().asInternalName(), caller)
@@ -707,7 +707,6 @@ internal class RtaPassRunner(
                         detail = outcome.detail,
                         isApplicationCode = caller.owner in appClasses,
                         targetsJdkSinkClass = outcome.targetsJdkSinkClass,
-                        forceHardFail = outcome.forceHardFail,
                     ),
                 )
                 val waiverKind = outcome.waiverKind ?: return

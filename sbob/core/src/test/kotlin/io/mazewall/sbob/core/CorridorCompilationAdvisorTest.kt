@@ -565,4 +565,90 @@ class CorridorCompilationAdvisorTest {
         assertFalse(text.contains("\nSPOOFED"))
         assertFalse(text.contains("\nMODE_B_LIVE_CANDIDATE"))
     }
+
+    @Test
+    fun `routes pure-Java PHASE_A_STARTUP_ONLY off-stack SharedAsyncWitness to TIER1_LANDLOCK_ONLY while keeping guards`() {
+        val startupOffStack =
+            appSite(
+                id = "site-startup-async",
+                caller = "com/acme/LiveProbeApp#readSecret()Ljava/lang/String;",
+                callee = "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
+                effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                phase = SinkReachabilityWindow.PHASE_A_STARTUP_ONLY,
+                roots = listOf("root-main"),
+            )
+        val steadyOffStack =
+            appSite(
+                id = "site-steady-async",
+                caller = "com/acme/Worker#read()V",
+                callee = "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
+                effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                phase = SinkReachabilityWindow.PHASE_B_SCOPED,
+                roots = listOf("root-web"),
+            )
+        val startupAi =
+            appSite(
+                id = "site-startup-ai-async",
+                caller = "com/acme/AiBoot#read()V",
+                callee = "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
+                effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                phase = SinkReachabilityWindow.PHASE_A_STARTUP_ONLY,
+                roots = listOf("root-ai"),
+            )
+        val startupUring =
+            appSite(
+                id = "site-startup-uring-async",
+                caller = "com/acme/UringBoot#init()V",
+                callee = "io/netty/channel/uring/Native#ioUringSetup()I",
+                effects = listOf(JvmEffect.JVM_EFFECT_IO_URING),
+                phase = SinkReachabilityWindow.PHASE_A_STARTUP_ONLY,
+                roots = listOf("root-main"),
+            )
+        val startupNative =
+            appSite(
+                id = "site-startup-native-async",
+                caller = "com/acme/NativeBoot#open()V",
+                callee = "org/sqlite/core/NativeDB#_open_utf8(Ljava/lang/String;I)V",
+                effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                originKind = SinkOriginKind.JNI_WAIVER,
+                phase = SinkReachabilityWindow.PHASE_A_STARTUP_ONLY,
+                roots = listOf("root-main"),
+            )
+        val manifest =
+            manifestOf(
+                sites = listOf(startupOffStack, steadyOffStack, startupAi, startupUring, startupNative),
+                roots =
+                    listOf(
+                        root("root-main", "com/acme/LiveProbeApp#main([Ljava/lang/String;)V", AttributionRootKind.STARTUP_ENTRYPOINT, "site-startup-async"),
+                        root("root-web", "com/acme/Entry#handle()V", AttributionRootKind.WEB_ENDPOINT, "site-steady-async"),
+                        root("root-ai", "com/acme/AiEntry#invoke()V", AttributionRootKind.AI_TOOL, "site-startup-ai-async"),
+                    ),
+            )
+        val observations =
+            listOf(
+                openObservation(listOf("/etc/a"), "com.acme.LiveProbeApp", "readSecret", "java.nio.file.Files", "readString"),
+                openObservation(listOf("/etc/b"), "com.acme.Worker", "read", "java.nio.file.Files", "readString"),
+                openObservation(listOf("/etc/c"), "com.acme.AiBoot", "read", "java.nio.file.Files", "readString"),
+                RuntimeObservation(
+                    syscall = "io_uring_setup",
+                    effects = setOf(JvmEffect.JVM_EFFECT_IO_URING),
+                    resources = emptyList(),
+                    stackTrace = listOf(RuntimeStackFrame("com.acme.UringBoot", "init")),
+                ),
+                RuntimeObservation(
+                    syscall = "openat",
+                    effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                    resources = listOf("/var/db.sqlite"),
+                    stackTrace = listOf(RuntimeStackFrame("com.acme.NativeBoot", "open")),
+                ),
+            )
+
+        val report = SinkSiteReconciler.reconcile(manifest, observations)
+        assertTrue(report.observations.all { it is ReconciledObservation.SharedAsyncWitness })
+        val byId = report.enforcementAdvice.associateBy { it.siteId }
+        assertEquals(EnforcementTargetRecommendation.TIER1_LANDLOCK_ONLY, checkNotNull(byId["site-startup-async"]).target)
+        for (id in listOf("site-steady-async", "site-startup-ai-async", "site-startup-uring-async", "site-startup-native-async")) {
+            assertEquals(EnforcementTargetRecommendation.PORTAL_ISOLATION_REQUIRED, checkNotNull(byId[id]).target, "Expected portal for $id")
+        }
+    }
 }

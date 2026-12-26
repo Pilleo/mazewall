@@ -42,6 +42,7 @@ internal object JniLibraryCatalog {
             "org/apache/tomcat/jni/CertificateVerifier",
             "org/apache/tomcat/jni/Library",
             "org/apache/tomcat/jni/LibraryNotFoundError",
+            "org/apache/tomcat/jni/Pool",
             "org/apache/tomcat/jni/SSL",
             "org/apache/tomcat/jni/SSLConf",
             "org/apache/tomcat/jni/SSLContext",

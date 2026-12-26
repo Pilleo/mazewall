@@ -177,15 +177,27 @@ internal object RealSpringBootAotHarness {
         base.copy(
             waivers =
                 base.waivers +
-                    SbobWaivers.WaiverEntry(
-                        id = "TEST-PROBE-EXEC-LOOKUP-01",
-                        caller = "$controllerInternalName#probeExec()Ljava/lang/String;",
-                        escapeKind = EscapeKind.DYNAMIC_CLASS_FOR_NAME,
-                        declaredEffects = emptySet(),
-                        justification =
-                            "Test-only Lookup.findVirtual probe intentionally bypassing static " +
-                                "ProcessBuilder.start reachability to exercise runtime NO_EXEC_HOTSPOT enforcement",
-                        expiresOnUtc = "2028-12-31",
+                    listOf(
+                        SbobWaivers.WaiverEntry(
+                            id = "TEST-PROBE-EXEC-LOOKUP-01",
+                            caller = "$controllerInternalName#probeExec()Ljava/lang/String;",
+                            escapeKind = EscapeKind.DYNAMIC_CLASS_FOR_NAME,
+                            declaredEffects = emptySet(),
+                            justification =
+                                "Test-only Lookup.findVirtual probe intentionally bypassing static " +
+                                    "ProcessBuilder.start reachability to exercise runtime NO_EXEC_HOTSPOT enforcement",
+                            expiresOnUtc = "2028-12-31",
+                        ),
+                        SbobWaivers.WaiverEntry(
+                            id = "TEST-PROBE-POISON-LOADCLASS-01",
+                            caller = "$controllerInternalName#probePoison(Ljava/lang/String;)Ljava/lang/String;",
+                            escapeKind = EscapeKind.DYNAMIC_CLASS_FOR_NAME,
+                            declaredEffects = emptySet(),
+                            justification =
+                                "Test-only ClassLoader.loadClass probe intentionally exercising " +
+                                    "runtime SbobClassFileTransformer poison enforcement",
+                            expiresOnUtc = "2028-12-31",
+                        ),
                     ),
         )
 
