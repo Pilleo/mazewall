@@ -19,6 +19,10 @@ fi
 CACHE_ROOT="${REPO_ROOT}/build/jvm-enricher-cache"
 mkdir -p "${CACHE_ROOT}/home" "${CACHE_ROOT}/gocache" "${CACHE_ROOT}/gomod" "${CACHE_ROOT}/gobin"
 
+if [[ "${EXEC_MODE}" == "go" ]] && [[ " ${GOFLAGS:-} " != *" -modcacherw "* ]]; then
+  export GOFLAGS="${GOFLAGS:+${GOFLAGS} }-modcacherw"
+fi
+
 if command -v go >/dev/null 2>&1 && [[ -z "${FORCE_DOCKER_GO:-}" ]]; then
   export GOBIN="${GOBIN:-${CACHE_ROOT}/gobin}"
   export PATH="${GOBIN}:${PATH}"

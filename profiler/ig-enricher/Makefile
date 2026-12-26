@@ -82,4 +82,5 @@ build: gadget
 		-ldflags "-s -w" -o "$(OUTPUT)" ./cmd/mw-ig-enricher
 
 clean:
+	chmod -R u+w build 2>/dev/null || true
 	rm -rf build internal/igrunner/embed

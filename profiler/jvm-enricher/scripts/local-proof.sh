@@ -31,7 +31,24 @@ cleanup() {
   done
   rm -rf "${TMP_DIR}"
 }
-trap cleanup EXIT
+trap cleanup EXIT INT TERM
+
+# Runs a privileged container without any host :rw bind mount. Output files written
+# to /mw-out inside the container's writable rootfs layer are copied out via
+# `docker cp`, so every host artifact is owned by the invoking user.
+run_privileged_to_out() {
+  local dest_dir="$1"
+  shift
+  local cid rc=0
+  cid="$("${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" create "$@")"
+  CONTAINERS+=("${cid}")
+  "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" start --attach "${cid}" || rc=$?
+  if [[ "${rc}" -eq 0 ]]; then
+    "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" cp "${cid}:/mw-out/." "${dest_dir}/"
+  fi
+  "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" rm -f "${cid}" >/dev/null 2>&1 || true
+  return "${rc}"
+}
 
 cat > "${WORKLOAD_DIR}/LocalProofApp.java" <<'JAVA'
 import java.io.FileInputStream;
@@ -172,19 +189,20 @@ java -cp "${WORKLOAD_DIR}" LocalProofApp unpinned >/dev/null 2>&1 &
 HOST_UNPINNED_PID="$!"
 sleep 2
 
-"${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" run --rm --privileged --pid=host --cgroupns=host --network=none \
+run_privileged_to_out "${OUT_DIR}" \
+  --privileged --pid=host --cgroupns=host --network=none \
   -v /sys/fs/cgroup:/sys/fs/cgroup:ro \
   -v /sys/kernel/btf:/sys/kernel/btf:ro \
   -v /sys/kernel/tracing:/sys/kernel/tracing:ro \
   -v "${MODULE_DIR}:/work:ro" \
-  -v "${OUT_DIR}:/out:rw" \
   "${TEMURIN_IMAGE}" \
+  sh -c 'mkdir -p /mw-out && exec "$@"' -- \
   /work/build/mw-jvm-enricher \
     --pid "${PINNED_PID},${HOST_UNPINNED_PID}" \
     --duration 10s \
     --cooldown-ms 20 \
     --cooldown-burst 16 \
-    --output /out/test-a.json
+    --output /mw-out/test-a.json
 
 python3 - "${OUT_DIR}/test-a.json" "${PINNED_PID}" "${HOST_UNPINNED_PID}" <<'PY'
 import json, sys
@@ -229,19 +247,20 @@ CONTAINERS+=("${UID0_CID}")
 UID0_PID="$("${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" inspect -f '{{.State.Pid}}' "${UID0_CID}")"
 sleep 2
 
-"${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" run --rm --privileged --pid=host --cgroupns=host --network=none \
+run_privileged_to_out "${OUT_DIR}" \
+  --privileged --pid=host --cgroupns=host --network=none \
   -v /sys/fs/cgroup:/sys/fs/cgroup:ro \
   -v /sys/kernel/btf:/sys/kernel/btf:ro \
   -v /sys/kernel/tracing:/sys/kernel/tracing:ro \
   -v "${MODULE_DIR}:/work:ro" \
-  -v "${OUT_DIR}:/out:rw" \
   "${TEMURIN_IMAGE}" \
+  sh -c 'mkdir -p /mw-out && exec "$@"' -- \
   /work/build/mw-jvm-enricher \
     --pid "${UID0_PID}" \
     --duration 8s \
     --cooldown-ms 20 \
     --cooldown-burst 16 \
-    --output /out/test-b.json
+    --output /mw-out/test-b.json
 
 python3 - "${OUT_DIR}/test-b.json" "${UID0_PID}" <<'PY'
 import json, sys
@@ -263,14 +282,14 @@ DISC_CID="$("${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" run -d --privileged --p
   -v /sys/kernel/btf:/sys/kernel/btf:ro \
   -v /sys/kernel/tracing:/sys/kernel/tracing:ro \
   -v "${MODULE_DIR}:/work:ro" \
-  -v "${OUT_DIR}:/out:rw" \
   "${TEMURIN_IMAGE}" \
+  sh -c 'mkdir -p /mw-out && exec "$@"' -- \
   /work/build/mw-jvm-enricher \
     --discover \
     --duration 12s \
     --cooldown-ms 20 \
     --cooldown-burst 16 \
-    --output /out/test-c.json)"
+    --output /mw-out/test-c.json)"
 CONTAINERS+=("${DISC_CID}")
 
 sleep 2
@@ -281,6 +300,8 @@ CONTAINERS+=("${DYN_CID}")
 DYN_PID="$("${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" inspect -f '{{.State.Pid}}' "${DYN_CID}")"
 
 "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" wait "${DISC_CID}" >/dev/null
+"${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" cp "${DISC_CID}:/mw-out/test-c.json" "${OUT_DIR}/test-c.json"
+"${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" rm -f "${DISC_CID}" >/dev/null 2>&1 || true
 
 python3 - "${OUT_DIR}/test-c.json" "${DYN_PID}" "${DYN_CID}" <<'PY'
 import json, sys

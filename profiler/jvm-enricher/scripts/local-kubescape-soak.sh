@@ -27,26 +27,45 @@ DELTAS_DIR="${TMP_DIR}/deltas"
 DELTAS_ZERO_DIR="${TMP_DIR}/deltas-zeroegress"
 OUT_DIR="${TMP_DIR}/out"
 mkdir -p "${WORKLOAD_DIR}" "${FIXTURES_DIR}" "${DELTAS_DIR}" "${DELTAS_ZERO_DIR}" "${OUT_DIR}"
-chmod 0777 "${TMP_DIR}" "${WORKLOAD_DIR}" "${FIXTURES_DIR}" "${DELTAS_DIR}" "${DELTAS_ZERO_DIR}" "${OUT_DIR}"
 
+DELTAS_VOL="mw-soak-deltas-$$"
+DELTAS_ZERO_VOL="mw-soak-deltas-zero-$$"
+OUT_VOL="mw-soak-out-$$"
 CONTAINERS=()
 BUILT_IMAGES=()
+VOLUMES=("${DELTAS_VOL}" "${DELTAS_ZERO_VOL}" "${OUT_VOL}")
 
 cleanup() {
   for cid in "${CONTAINERS[@]}"; do
     "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" rm -f "${cid}" >/dev/null 2>&1 || true
   done
+  for vol in "${VOLUMES[@]}"; do
+    "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" volume rm -f "${vol}" >/dev/null 2>&1 || true
+  done
   for img in "${BUILT_IMAGES[@]}"; do
     "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" rmi -f "${img}" >/dev/null 2>&1 || true
   done
-  if ! rm -rf "${TMP_DIR}" >/dev/null 2>&1; then
-    "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" run --rm \
-      -v "${TMP_DIR}:/cleanup:rw" "${TEMURIN_IMAGE}" \
-      sh -c 'rm -rf /cleanup/*' >/dev/null 2>&1 || true
-    rm -rf "${TMP_DIR}" >/dev/null 2>&1 || true
-  fi
+  rm -rf "${TMP_DIR}" >/dev/null 2>&1 || true
 }
-trap cleanup EXIT
+trap cleanup EXIT INT TERM
+
+for vol in "${VOLUMES[@]}"; do
+  "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" volume create "${vol}" >/dev/null
+done
+# Allow the unprivileged UID 65532 merger container to read deltas and write output.
+"${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" run --rm --network=none \
+  -v "${DELTAS_VOL}:/d" -v "${DELTAS_ZERO_VOL}:/z" -v "${OUT_VOL}:/o" \
+  "${TEMURIN_IMAGE}" chmod 0777 /d /z /o
+
+copy_volume_to_host() {
+  local vol_name="$1"
+  local host_dir="$2"
+  local cid
+  cid="$("${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" create --network=none -v "${vol_name}:/v:ro" "${TEMURIN_IMAGE}" true)"
+  CONTAINERS+=("${cid}")
+  "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" cp "${cid}:/v/." "${host_dir}/"
+  "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" rm -f "${cid}" >/dev/null 2>&1 || true
+}
 
 echo "=== Building two-container images from scratch Dockerfiles ==="
 "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" build \
@@ -214,7 +233,7 @@ READER_CID="$("${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" run -d \
   -v /sys/fs/cgroup:/sys/fs/cgroup:ro \
   -v /sys/kernel/btf:/sys/kernel/btf:ro \
   -v /sys/kernel/tracing:/sys/kernel/tracing:ro \
-  -v "${DELTAS_DIR}:/var/run/mw-deltas:rw" \
+  -v "${DELTAS_VOL}:/var/run/mw-deltas:rw" \
   "${READER_IMAGE}" \
     --discover \
     --duration "${SOAK_SECONDS}s" \
@@ -262,6 +281,7 @@ if [[ "${READER_STATUS}" != "0" ]]; then
   exit 1
 fi
 "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" rm -f "${READER_CID}" >/dev/null 2>&1 || true
+copy_volume_to_host "${DELTAS_VOL}" "${DELTAS_DIR}"
 
 echo "=== Verifying zero-egress --network=none delta collection (10s) ==="
 ZERO_CID="$("${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" run -d \
@@ -269,7 +289,7 @@ ZERO_CID="$("${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" run -d \
   -v /sys/fs/cgroup:/sys/fs/cgroup:ro \
   -v /sys/kernel/btf:/sys/kernel/btf:ro \
   -v /sys/kernel/tracing:/sys/kernel/tracing:ro \
-  -v "${DELTAS_ZERO_DIR}:/var/run/mw-deltas:rw" \
+  -v "${DELTAS_ZERO_VOL}:/var/run/mw-deltas:rw" \
   "${READER_IMAGE}" \
     --discover \
     --duration 10s \
@@ -286,6 +306,7 @@ if [[ "${ZERO_STATUS}" != "0" ]]; then
   exit 1
 fi
 "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" rm -f "${ZERO_CID}" >/dev/null 2>&1 || true
+copy_volume_to_host "${DELTAS_ZERO_VOL}" "${DELTAS_ZERO_DIR}"
 
 "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" rm -f "${WORKLOAD_CID}" >/dev/null 2>&1 || true
 
@@ -357,8 +378,8 @@ run_merger() {
     --security-opt no-new-privileges \
     --read-only \
     --network=none \
-    -v "${DELTAS_DIR}:/var/run/mw-deltas:ro" \
-    -v "${OUT_DIR}:/var/run/mw-output:rw" \
+    -v "${DELTAS_VOL}:/var/run/mw-deltas:ro" \
+    -v "${OUT_VOL}:/var/run/mw-output:rw" \
     -v "${FIXTURES_DIR}:/fixtures:ro" \
     "${MERGER_IMAGE}" \
       --deltas-dir /var/run/mw-deltas \
@@ -368,6 +389,7 @@ run_merger() {
       --container-map /fixtures/container-map.json \
       --emit-sbob \
       --once
+  copy_volume_to_host "${OUT_VOL}" "${OUT_DIR}"
 }
 
 run_merger
