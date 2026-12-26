@@ -159,8 +159,17 @@ internal object BytecodeLookupHelpers {
             else -> null
         }
 
-    fun isDefineClassCall(callee: MethodSignature): Boolean =
-        (callee.owner == "java/lang/ClassLoader" && callee.name == "defineClass") ||
+    fun isDefineClassCall(
+        callee: MethodSignature,
+        hierarchy: HierarchyIndex? = null,
+    ): Boolean =
+        (
+            callee.name == "defineClass" &&
+                (
+                    callee.owner == "java/lang/ClassLoader" ||
+                        (hierarchy != null && "java/lang/ClassLoader" in hierarchy.supertypesPlusSelf(callee.owner))
+                )
+        ) ||
             (
                 callee.owner == "java/lang/invoke/MethodHandles\$Lookup" &&
                     (
@@ -237,6 +246,8 @@ internal object BytecodeLookupHelpers {
         caller: MethodSignature,
         target: MethodSignature,
         reflectiveLookupWrappers: List<io.mazewall.sbob.core.ReflectiveLookupWrapper> = emptyList(),
+        hierarchy: HierarchyIndex? = null,
+        disableBuiltinSuppressions: Boolean = false,
     ): EscapeCallOutcome? {
         val wrapper = reflectiveLookupWrappers.firstOrNull { it.ownerInternal == target.owner && target.name in it.lookupMethods }
         return when {
@@ -264,7 +275,7 @@ internal object BytecodeLookupHelpers {
                     "MethodHandle/method-reference MethodHandles.Lookup.${target.name} in $caller",
                     io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
                 )
-            else -> EscapeCallClassifier.classifyUnboundOrFfiEscape(caller, target)
+            else -> EscapeCallClassifier.classifyUnboundOrFfiEscape(caller, target, hierarchy, disableBuiltinSuppressions)
         }
     }
 
@@ -276,6 +287,7 @@ internal object BytecodeLookupHelpers {
         hierarchy: HierarchyIndex,
         exemptReflectiveBootstrapOwners: Set<String> = emptySet(),
         reflectiveLookupWrappers: List<io.mazewall.sbob.core.ReflectiveLookupWrapper> = emptyList(),
+        disableBuiltinSuppressions: Boolean = false,
     ): EscapeCallOutcome? {
         if (callee.owner == "java/lang/Class" &&
             callee.name == "forName" &&
@@ -298,7 +310,7 @@ internal object BytecodeLookupHelpers {
                     io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
                     targetsJdkSinkClass = referencesJdkSinkClassConstant(elements, index),
                 )
-            else -> EscapeCallClassifier.classifyUnboundOrFfiEscape(caller, callee)
+            else -> EscapeCallClassifier.classifyUnboundOrFfiEscape(caller, callee, hierarchy, disableBuiltinSuppressions)
         }
     }
 
@@ -306,9 +318,11 @@ internal object BytecodeLookupHelpers {
         fun classifyUnboundOrFfiEscape(
             caller: MethodSignature,
             callee: MethodSignature,
+            hierarchy: HierarchyIndex?,
+            disableBuiltinSuppressions: Boolean,
         ): EscapeCallOutcome? =
             when {
-                isDefineClassCall(callee) ->
+                isDefineClassCall(callee, hierarchy) ->
                     EscapeCallOutcome.UnboundEscape(
                         RtaCallGraphEngine.EscapeType.DYNAMIC_DEFINE_CLASS,
                         "Dynamic defineClass via $callee",
@@ -321,12 +335,15 @@ internal object BytecodeLookupHelpers {
                         null,
                     )
                 callee.owner == "java/lang/foreign/Linker" && callee.name == "downcallHandle" ->
-                    classifyFfiDowncall(caller)
+                    classifyFfiDowncall(caller, disableBuiltinSuppressions)
                 else -> null
             }
 
-        private fun classifyFfiDowncall(caller: MethodSignature): EscapeCallOutcome {
-            val builtin = JniLibraryCatalog.findBuiltinFfi(caller.toString())
+        private fun classifyFfiDowncall(
+            caller: MethodSignature,
+            disableBuiltinSuppressions: Boolean,
+        ): EscapeCallOutcome {
+            val builtin = if (disableBuiltinSuppressions) null else JniLibraryCatalog.findBuiltinFfi(caller.toString())
             return if (builtin != null) {
                 EscapeCallOutcome.BuiltinFfi(builtin)
             } else {

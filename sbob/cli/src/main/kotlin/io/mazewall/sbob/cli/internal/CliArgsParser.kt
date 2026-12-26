@@ -23,6 +23,7 @@ internal object CliArgsParser {
     private val repeatableFlags = setOf("adapter-jar", "app-package", "classes-dir", "dependency-jar", "metadata-repo", "observe-report", "profile", "target")
     private val switchFlags =
         setOf(
+            "allow-partial",
             "assert-vendor",
             "fail-on-escalation",
             "fail-on-escape",
@@ -33,7 +34,7 @@ internal object CliArgsParser {
 
     fun parse(args: List<String>): ParsedCliArgs {
         require(args.isNotEmpty()) {
-            "Expected subcommand: generate | explain | diff | reconcile | seal-jar | seal-classpath-dir | seal-native | " +
+            "Expected subcommand: generate | explain | diff | reconcile | xray | seal-jar | seal-classpath-dir | seal-native | " +
                 "generate-library | seal-library | attach-signature | verify-digest | benchmark-graalvm | print-jlink"
         }
         val subcommand = args.first()

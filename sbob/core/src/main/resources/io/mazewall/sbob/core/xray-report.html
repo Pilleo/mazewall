@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+  <title>SBoB Dependency &amp; Container Image X-Ray</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-alt: #162032;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --amber: #f59e0b;
+      --amber-bg: #422006;
+      --red: #ef4444;
+      --red-bg: #450a0a;
+      --blue: #38bdf8;
+      --blue-bg: #082f49;
+      --chip: #273549;
+      --chip-active: #0ea5e9;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    main { max-width: 1120px; margin: 0 auto; padding: 24px 16px 48px; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: flex-start; margin-bottom: 18px; }
+    h1 { margin: 0; font-size: 1.45rem; }
+    h2 { margin: 0 0 10px; font-size: 1.05rem; letter-spacing: 0.02em; }
+    .sub { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.03em; }
+    .badge-complete { background: var(--amber-bg); color: #fcd34d; border: 1px solid var(--amber); }
+    .badge-partial { background: var(--red-bg); color: #fca5a5; border: 1px solid var(--red); }
+    .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .pill { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; font-size: 0.78rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .pill-warn { border-color: var(--amber); color: #fcd34d; }
+    .banner { background: var(--amber-bg); border: 1px solid var(--amber); border-radius: 10px; padding: 14px 16px; margin-bottom: 18px; }
+    .banner.partial { background: var(--red-bg); border-color: var(--red); }
+    .gap-item { background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; padding: 10px 12px; margin-top: 8px; }
+    .gap-head { font-weight: 700; font-size: 0.88rem; }
+    .gap-meta { font-size: 0.84rem; color: #f1f5f9; margin-top: 3px; }
+    .gap-sev-INCOMPLETE { color: #fca5a5; }
+    .gap-sev-WARNING { color: #fcd34d; }
+    .gap-sev-LIMITATION { color: #7dd3fc; }
+    .callout { margin-top: 10px; font-size: 0.84rem; color: #fde68a; }
+    .risk-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-bottom: 18px; }
+    .risk-card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; cursor: pointer; text-align: left; color: var(--text); }
+    .risk-card.active { border-color: var(--blue); background: var(--blue-bg); }
+    .risk-count { font-size: 1.5rem; font-weight: 700; }
+    .risk-label { font-size: 0.78rem; color: var(--muted); word-break: break-word; }
+    .controls { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 14px; }
+    .search { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 0.92rem; }
+    .filter-group { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .filter-title { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; margin-right: 4px; }
+    .chip { background: var(--chip); border: 1px solid var(--border); color: var(--text); border-radius: 999px; padding: 3px 9px; font-size: 0.76rem; cursor: pointer; }
+    .chip.active { background: var(--chip-active); color: #082f49; border-color: var(--blue); font-weight: 700; }
+    details.artifact { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; margin-bottom: 10px; overflow: hidden; }
+    details.artifact summary { list-style: none; padding: 12px 14px; cursor: pointer; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; }
+    details.artifact summary::-webkit-details-marker { display: none; }
+    .art-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; font-size: 0.92rem; word-break: break-all; }
+    .art-body { border-top: 1px solid var(--border); background: var(--panel-alt); padding: 12px 14px; font-size: 0.85rem; }
+    .kv-row { margin: 5px 0; word-break: break-word; }
+    .kv-key { color: var(--muted); font-weight: 600; margin-right: 6px; }
+    .witness { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin-top: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; word-break: break-all; }
+    .empty { color: var(--muted); padding: 18px; text-align: center; background: var(--panel); border: 1px dashed var(--border); border-radius: 10px; }
+    .tag { display: inline-block; padding: 2px 7px; border-radius: 5px; font-size: 0.72rem; margin: 1px 4px 1px 0; background: var(--chip); border: 1px solid var(--border); }
+    .tag-risk { background: var(--red-bg); border-color: var(--red); color: #fca5a5; }
+    .tag-fx { background: var(--blue-bg); border-color: var(--blue); color: #bae6fd; }
+    .tag-warn { background: var(--amber-bg); border-color: var(--amber); color: #fcd34d; }
+    .posture { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <main id="app"></main>
+  <script id="sbob-xray-data" type="application/json">/*__SBOB_XRAY_JSON__*/</script>
+  <script>
+    (function () {
+      const dataEl = document.getElementById("sbob-xray-data");
+      const report = JSON.parse(dataEl.textContent || "{}");
+      const root = document.getElementById("app");
+      const state = { query: "", risk: "", effect: "", role: "", gap: "" };
+
+      function el(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined && text !== null) node.textContent = String(text);
+        return node;
+      }
+
+      function renderHeader() {
+        const hdr = el("header");
+        const left = el("div");
+        left.appendChild(el("h1", "", "SBoB X-Ray: " + (report.subjectName || "")));
+        left.appendChild(el("div", "sub", (report.analyzedArtifactCount || 0) + " JVM artifact(s) analyzed, " + (report.unanalyzedArtifactCount || 0) + " unanalyzed"));
+        if (report.imageContext) {
+          const ctx = report.imageContext;
+          const pills = el("div", "pill-row");
+          pills.appendChild(el("span", "pill", "format=" + ctx.imageFormat));
+          if (ctx.platform) pills.appendChild(el("span", "pill", "platform=" + ctx.platform));
+          if (ctx.detectedJdkFeature) pills.appendChild(el("span", "pill", "jdk=" + ctx.detectedJdkFeature));
+          const userLabel = ctx.user ? ("USER " + ctx.user) : (ctx.imageFormat === "rootfs-dir" ? "USER <unknown (rootfs-dir)>" : "USER root");
+          pills.appendChild(el("span", ctx.runsAsRoot ? "pill pill-warn" : "pill", userLabel));
+          if (ctx.shellWrappedEntrypoint) pills.appendChild(el("span", "pill pill-warn", "Shell ENTRYPOINT"));
+          pills.appendChild(el("span", "pill", "nonJvmFiles=" + (ctx.nonJvmFileCount || 0)));
+          (ctx.detectedJvmFlags || []).forEach(function (f) { pills.appendChild(el("span", "pill pill-warn", f)); });
+          left.appendChild(pills);
+        }
+        const badge = el("span", report.completeness === "PARTIAL_UNVERIFIED" ? "badge badge-partial" : "badge badge-complete", report.completeness || "UNKNOWN");
+        hdr.appendChild(left);
+        hdr.appendChild(badge);
+        return hdr;
+      }
+
+      function renderImageContextPanel() {
+        if (!report.imageContext) return null;
+        const ctx = report.imageContext;
+        const rows = [];
+        function addRow(label, value) {
+          const r = el("div", "kv-row");
+          r.appendChild(el("span", "kv-key", label + ":"));
+          r.appendChild(el("span", "", value));
+          rows.push(r);
+        }
+        if (ctx.imageDigest) addRow("Image Digest", ctx.imageDigest);
+        if ((ctx.entrypoint || []).length) addRow("Entrypoint", ctx.entrypoint.join(" "));
+        if ((ctx.cmd || []).length) addRow("CMD", ctx.cmd.join(" "));
+        if ((ctx.envVarNames || []).length) addRow("Env Var Names (values redacted)", ctx.envVarNames.join(", "));
+        if ((ctx.skippedJdkRoots || []).length) addRow("Skipped JDK Roots", ctx.skippedJdkRoots.join(", "));
+        if (rows.length === 0) return null;
+        const panel = el("section", "posture");
+        panel.appendChild(el("h2", "", "Container Runtime Posture"));
+        rows.forEach(function (r) { panel.appendChild(r); });
+        return panel;
+      }
+
+      function renderBanner() {
+        const banner = el("section", report.completeness === "PARTIAL_UNVERIFIED" ? "banner partial" : "banner");
+        banner.appendChild(el("h2", "", "WHAT THIS X-RAY CANNOT GUARANTEE (READ BEFORE TRUSTING)"));
+        const gaps = report.guaranteeGaps || [];
+        if (gaps.length === 0) {
+          banner.appendChild(el("div", "gap-meta", "No gaps recorded."));
+        } else {
+          gaps.forEach(function (g) {
+            const item = el("div", "gap-item");
+            const head = el("div", "gap-head");
+            head.appendChild(el("span", "gap-sev-" + g.severity, "[" + g.severity + "] "));
+            head.appendChild(el("span", "", g.code + " (" + g.subject + ")"));
+            item.appendChild(head);
+            item.appendChild(el("div", "gap-meta", "Why: " + g.why));
+            item.appendChild(el("div", "gap-meta", "Cannot guarantee: " + g.whatCannotBeGuaranteed));
+            if (g.sampleWitnesses && g.sampleWitnesses.length > 0) {
+              item.appendChild(el("div", "gap-meta", "Samples: " + g.sampleWitnesses.join("; ")));
+            }
+            banner.appendChild(item);
+          });
+        }
+        banner.appendChild(el("div", "callout", "To enforce hard OS boundaries regardless of reflection, native code, or cross-JAR calls, constrain the process at the Linux kernel with MazeWall (ProcessLockdown / MazewallProcess / Portals)."));
+        return banner;
+      }
+
+      function uniqueValues(extractor) {
+        const set = new Set();
+        (report.artifacts || []).forEach(function (a) { extractor(a).forEach(function (v) { set.add(v); }); });
+        return Array.from(set).sort();
+      }
+
+      function renderRiskStrip(onChange) {
+        const strip = el("section", "risk-strip");
+        const flags = ["CLINIT_OS_SINK", "ENV_AND_NET_EXFIL_PAIR", "BUILD_OR_AGENT_OS_HOOK", "NATIVE_OR_FFI_CODE", "DYNAMIC_CLASS_DEFINE"];
+        flags.forEach(function (flag) {
+          const count = (report.artifacts || []).filter(function (a) { return (a.riskFlags || []).indexOf(flag) >= 0; }).length;
+          const btn = el("button", state.risk === flag ? "risk-card active" : "risk-card");
+          btn.type = "button";
+          btn.appendChild(el("div", "risk-count", count));
+          btn.appendChild(el("div", "risk-label", flag));
+          btn.addEventListener("click", function () {
+            state.risk = state.risk === flag ? "" : flag;
+            onChange();
+          });
+          strip.appendChild(btn);
+        });
+        return strip;
+      }
+
+      function renderChipRow(title, values, field, onChange) {
+        if (values.length === 0) return null;
+        const row = el("div", "filter-group");
+        row.appendChild(el("span", "filter-title", title));
+        values.forEach(function (val) {
+          const chip = el("button", state[field] === val ? "chip active" : "chip", val);
+          chip.type = "button";
+          chip.addEventListener("click", function () {
+            state[field] = state[field] === val ? "" : val;
+            onChange();
+          });
+          row.appendChild(chip);
+        });
+        return row;
+      }
+
+      function matches(art) {
+        if (state.risk && (art.riskFlags || []).indexOf(state.risk) < 0) return false;
+        if (state.effect && (art.effects || []).indexOf(state.effect) < 0) return false;
+        if (state.role && (art.roles || []).indexOf(state.role) < 0) return false;
+        if (state.gap && (art.guaranteeGapCodes || []).indexOf(state.gap) < 0) return false;
+        if (state.query) {
+          const q = state.query.toLowerCase();
+          const hay = [art.id, art.version || "", art.location].concat(art.effects || [], art.riskFlags || [], art.envVars || [], art.systemProperties || [], art.referencedHighImpactArtifacts || []).join(" ").toLowerCase();
+          if (hay.indexOf(q) < 0) return false;
+        }
+        return true;
+      }
+
+      function renderArtifactCard(art) {
+        const d = el("details", "artifact");
+        const sum = el("summary");
+        const left = el("div");
+        left.appendChild(el("span", "art-id", art.id + (art.version ? " (" + art.version + ")" : "")));
+        const right = el("div");
+        (art.roles || []).forEach(function (r) { right.appendChild(el("span", "tag", r)); });
+        (art.riskFlags || []).forEach(function (r) { right.appendChild(el("span", "tag tag-risk", r)); });
+        if (art.requiresNativeAccess) right.appendChild(el("span", "tag tag-warn", "--enable-native-access"));
+        (art.effects || []).slice(0, 4).forEach(function (fx) { right.appendChild(el("span", "tag tag-fx", fx)); });
+        if ((art.effects || []).length > 4) right.appendChild(el("span", "tag tag-fx", "+" + (art.effects.length - 4)));
+        sum.appendChild(left);
+        sum.appendChild(right);
+        d.appendChild(sum);
+
+        const body = el("div", "art-body");
+        function kv(k, v) {
+          const r = el("div", "kv-row");
+          r.appendChild(el("span", "kv-key", k + ":"));
+          r.appendChild(el("span", "", v));
+          body.appendChild(r);
+        }
+        kv("Location", art.location);
+        kv("SHA-256", art.sha256);
+        if ((art.embeddedCoordinates || []).length) kv("Shaded Coordinates", art.embeddedCoordinates.join(", "));
+        if ((art.effects || []).length) kv("Effects", art.effects.join(", "));
+        if ((art.clinitEffects || []).length) kv("<clinit> Effects", art.clinitEffects.join(", "));
+        if ((art.envVars || []).length || art.readsFullEnv || art.hasDynamicEnv) {
+          const env = (art.envVars || []).slice();
+          if (art.readsFullEnv) env.push("<System.getenv()>");
+          if (art.hasDynamicEnv) env.push("<dynamic>");
+          kv("Env Reads", env.join(", "));
+        }
+        if ((art.systemProperties || []).length || art.readsFullSysProps || art.hasDynamicSysProp) {
+          const props = (art.systemProperties || []).slice();
+          if (art.readsFullSysProps) props.push("<System.getProperties()>");
+          if (art.hasDynamicSysProp) props.push("<dynamic>");
+          kv("System Properties", props.join(", "));
+        }
+        if (art.requiresNativeAccess) kv("Native Access", "Requires --enable-native-access (JDK 24+)");
+        if ((art.bundledNativeLibraries || []).length) kv("Native Libraries", art.bundledNativeLibraries.join(", "));
+        if ((art.referencedHighImpactArtifacts || []).length) kv("Cross-JAR High-Impact Refs", art.referencedHighImpactArtifacts.join(", "));
+        if ((art.guaranteeGapCodes || []).length) kv("Guarantee Gaps", art.guaranteeGapCodes.join(", "));
+        (art.witnesses || []).forEach(function (w) {
+          const wb = el("div", "witness");
+          wb.appendChild(el("div", "", "[" + w.category + "] " + w.caller + " — " + w.detail));
+          if ((w.callChain || []).length) wb.appendChild(el("div", "sub", "chain: " + w.callChain.join(" -> ")));
+          body.appendChild(wb);
+        });
+        d.appendChild(body);
+        return d;
+      }
+
+      const listContainer = el("section");
+      const controlsContainer = el("section", "controls");
+      const searchInput = el("input", "search");
+      searchInput.type = "search";
+      searchInput.placeholder = "Filter by coordinate, location, OS effect, risk flag, env var, or system property...";
+      const riskStripHost = el("div");
+      const chipHost = el("div");
+      controlsContainer.appendChild(searchInput);
+      controlsContainer.appendChild(chipHost);
+
+      function rerender() {
+        riskStripHost.textContent = "";
+        riskStripHost.appendChild(renderRiskStrip(rerender));
+        chipHost.textContent = "";
+        [
+          renderChipRow("Effect", uniqueValues(function (a) { return a.effects || []; }), "effect", rerender),
+          renderChipRow("Role", uniqueValues(function (a) { return a.roles || []; }), "role", rerender),
+          renderChipRow("Gap", uniqueValues(function (a) { return a.guaranteeGapCodes || []; }), "gap", rerender),
+        ].forEach(function (row) { if (row) chipHost.appendChild(row); });
+
+        listContainer.textContent = "";
+        const filtered = (report.artifacts || []).filter(matches);
+        if (filtered.length === 0) {
+          listContainer.appendChild(el("div", "empty", (report.artifacts || []).length === 0 ? "No parsed JVM artifacts (inspect guarantee gaps above)." : "No artifacts match the active filters."));
+        } else {
+          filtered.forEach(function (art) { listContainer.appendChild(renderArtifactCard(art)); });
+        }
+      }
+
+      searchInput.addEventListener("input", function () {
+        state.query = searchInput.value.trim();
+        rerender();
+      });
+
+      root.appendChild(renderHeader());
+      const posturePanel = renderImageContextPanel();
+      if (posturePanel) root.appendChild(posturePanel);
+      root.appendChild(renderBanner());
+      root.appendChild(riskStripHost);
+      root.appendChild(controlsContainer);
+      root.appendChild(listContainer);
+      rerender();
+    })();
+  </script>
+</body>
+</html>

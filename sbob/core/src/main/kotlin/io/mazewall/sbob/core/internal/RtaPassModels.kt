@@ -41,6 +41,7 @@ internal data class RtaPassContext(
     val isolatedBuildToolClassPrefixes: Set<String> = emptySet(),
     val exemptReflectiveBootstrapOwners: Set<String> = emptySet(),
     val reflectiveLookupWrappers: List<ReflectiveLookupWrapper> = emptyList(),
+    val disableBuiltinSuppressions: Boolean = false,
 )
 
 internal data class RtaPassOutput(
@@ -79,5 +80,39 @@ internal fun seedVirtualRoot(
             (flags and (java.lang.classfile.ClassFile.ACC_STATIC or java.lang.classfile.ClassFile.ACC_PRIVATE)) == 0
     if (isVirtualCandidate) {
         dispatch(root.owner, root, null)
+    }
+}
+
+internal object RtaPassHelpers {
+    fun shouldSkipPhase0Body(
+        steadyStateNativeOnly: Boolean,
+        isNative: Boolean,
+        sig: MethodSignature,
+        skipClasses: Set<String>,
+        clinitSkipClasses: Set<String>,
+    ): Boolean = steadyStateNativeOnly && !isNative && (sig.owner in skipClasses || (sig.name == "<clinit>" && sig.owner in clinitSkipClasses))
+
+    fun shouldInspectClassLinks(
+        internalName: String,
+        steadyStateNativeOnly: Boolean,
+        disableBuiltinSuppressions: Boolean,
+        isolatedBuildToolClassPrefixes: Set<String>,
+    ): Boolean =
+        !steadyStateNativeOnly &&
+            (disableBuiltinSuppressions || !BytecodeLookupHelpers.isIsolatedTcbOrBuildTool(internalName, isolatedBuildToolClassPrefixes))
+
+    fun applyBuiltinEffects(
+        internalName: String,
+        steadyStateNativeOnly: Boolean,
+        readOnlySummaries: Boolean,
+        disableBuiltinSuppressions: Boolean,
+        librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
+        effects: MutableSet<JvmEffect>,
+    ) {
+        if (disableBuiltinSuppressions) return
+        JniLibraryCatalog.findBuiltinForClass(internalName)?.let { builtin ->
+            val raw = if (steadyStateNativeOnly) builtin.steadyStateEffects else builtin.phase0Effects
+            effects.addAll(librarySummaries.cap(internalName, raw, steadyStateNativeOnly, readOnlySummaries))
+        }
     }
 }

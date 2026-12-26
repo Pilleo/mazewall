@@ -1,0 +1,372 @@
+package io.mazewall.sbob.core.internal
+
+import io.mazewall.sbob.core.XrayArtifactReport
+import io.mazewall.sbob.core.XrayGuaranteeGap
+import io.mazewall.sbob.core.XrayImageContext
+import io.mazewall.sbob.core.XrayReport
+import io.mazewall.sbob.core.XrayWitness
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.nio.charset.StandardCharsets
+
+// @ref: docs/architecture/proposal-sbob-dependency-xray.md
+
+/** Deterministic zero-reflection renderers for [XrayReport] (text, markdown, json, and offline HTML). */
+internal object XrayReportRenderer {
+    private const val HTML_TEMPLATE_PATH = "/io/mazewall/sbob/core/xray-report.html"
+    private const val HTML_DATA_PLACEHOLDER = "/*__SBOB_XRAY_JSON__*/"
+    private const val MAX_INLINE_EFFECTS_MD = 6
+
+    fun renderText(report: XrayReport): String =
+        buildString {
+            appendLine("SBoB Dependency & Image X-Ray: ${report.subjectName}")
+            appendLine(
+                "Completeness: ${report.completeness.name} " +
+                    "(${report.artifacts.size} JVM artifacts analyzed, ${report.unanalyzedArtifactCount} unanalyzed)",
+            )
+            report.imageContext?.let { appendTextImageContext(this, it) }
+            appendTextGuaranteeBanner(this, report.guaranteeGaps)
+            appendTextHighSignalFindings(this, report.artifacts)
+            appendTextArtifacts(this, report.artifacts)
+        }
+
+    private fun appendTextGuaranteeBanner(
+        sb: StringBuilder,
+        gaps: List<XrayGuaranteeGap>,
+    ) {
+        sb.appendLine()
+        sb.appendLine("WHAT THIS X-RAY CANNOT GUARANTEE (READ BEFORE TRUSTING)")
+        if (gaps.isEmpty()) {
+            sb.appendLine("  (none recorded)")
+        } else {
+            gaps.forEach { gap -> appendSingleGapText(sb, gap) }
+        }
+        sb.appendLine("  -> To enforce hard OS boundaries regardless of reflection, native code, or cross-JAR calls,")
+        sb.appendLine("     constrain the process at the Linux kernel with MazeWall (ProcessLockdown / MazewallProcess / Portals).")
+        sb.appendLine()
+    }
+
+    private fun appendSingleGapText(
+        sb: StringBuilder,
+        gap: XrayGuaranteeGap,
+    ) {
+        sb.appendLine("  [${gap.severity.name}] ${gap.code.name} (${gap.subject})")
+        sb.appendLine("    Why: ${gap.why}")
+        sb.appendLine("    Cannot guarantee: ${gap.whatCannotBeGuaranteed}")
+        if (gap.sampleWitnesses.isNotEmpty()) {
+            sb.appendLine("    Samples: ${gap.sampleWitnesses.joinToString("; ")}")
+        }
+    }
+
+    private fun appendTextHighSignalFindings(
+        sb: StringBuilder,
+        artifacts: List<XrayArtifactReport>,
+    ) {
+        val flagged = artifacts.filter { it.riskFlags.isNotEmpty() }
+        sb.appendLine("HIGH-SIGNAL FINDINGS (${flagged.size} artifact(s))")
+        if (flagged.isEmpty()) {
+            sb.appendLine("  (none)")
+            return
+        }
+        for (artifact in flagged) {
+            val ver = artifact.version?.let { " ($it)" }.orEmpty()
+            val flags = artifact.riskFlags.joinToString(",") { "[${it.name}]" }
+            val detailParts =
+                buildList {
+                    if (artifact.clinitEffects.isNotEmpty()) add("clinit=${artifact.clinitEffects.joinToString(",") { it.name }}")
+                    if (artifact.effects.isNotEmpty()) add("effects=${artifact.effects.size}")
+                    if (artifact.witnesses.isNotEmpty()) add("witnesses=${artifact.witnesses.size}")
+                }
+            val summarySuffix = if (detailParts.isNotEmpty()) " — ${detailParts.joinToString("; ")} (details in ARTIFACTS)" else ""
+            sb.appendLine("  $flags ${artifact.id}$ver @ ${artifact.location}$summarySuffix")
+        }
+    }
+
+    private fun appendTextArtifacts(
+        sb: StringBuilder,
+        artifacts: List<XrayArtifactReport>,
+    ) {
+        sb.appendLine()
+        sb.appendLine("ARTIFACTS (${artifacts.size})")
+        for (artifact in artifacts) {
+            val ver = artifact.version?.let { " ($it)" }.orEmpty()
+            sb.appendLine("  - ${artifact.id}$ver [${artifact.roles.joinToString(",") { it.name }}] @ ${artifact.location}")
+            appendArtifactSummaryText(sb, artifact)
+        }
+    }
+
+    fun renderMarkdown(report: XrayReport): String =
+        buildString {
+            appendLine("# SBoB X-Ray: ${mdCode(report.subjectName)}")
+            appendLine()
+            appendLine(
+                "**Completeness:** `${report.completeness.name}` " +
+                    "(${report.artifacts.size} analyzed, ${report.unanalyzedArtifactCount} unanalyzed)",
+            )
+            report.imageContext?.let { appendMarkdownImageContext(this, it) }
+            appendMarkdownGuaranteeBanner(this, report.guaranteeGaps)
+            appendMarkdownArtifactsTable(this, report.artifacts)
+            appendMarkdownWitnesses(this, report.artifacts)
+        }
+
+    private fun appendMarkdownImageContext(
+        sb: StringBuilder,
+        ctx: XrayImageContext,
+    ) {
+        sb.appendLine()
+        sb.appendLine("## Container Runtime Posture")
+        sb.appendLine("- Format: ${mdCode(ctx.imageFormat)}${ctx.platform?.let { " | Platform: ${mdCode(it)}" }.orEmpty()}")
+        ctx.detectedJdkFeature?.let { sb.appendLine("- Detected JDK feature: `$it`") }
+        sb.appendLine("- User: ${mdCode(formatUserDisplay(ctx))} (`runsAsRoot=${ctx.runsAsRoot}`)")
+        sb.appendLine("- Shell-wrapped ENTRYPOINT/CMD: `${ctx.shellWrappedEntrypoint}`")
+        if (ctx.detectedJvmFlags.isNotEmpty()) sb.appendLine("- JVM flags: ${ctx.detectedJvmFlags.joinToString(", ") { mdCode(it) }}")
+        if (ctx.envVarNames.isNotEmpty()) sb.appendLine("- Env var names (values never stored): ${ctx.envVarNames.joinToString(", ") { mdCode(it) }}")
+        if (ctx.skippedJdkRoots.isNotEmpty()) sb.appendLine("- Skipped JDK roots: ${ctx.skippedJdkRoots.joinToString(", ") { mdCode(it) }}")
+    }
+
+    private fun appendMarkdownGuaranteeBanner(
+        sb: StringBuilder,
+        gaps: List<XrayGuaranteeGap>,
+    ) {
+        sb.appendLine()
+        sb.appendLine("> **WHAT THIS X-RAY CANNOT GUARANTEE**")
+        sb.appendLine(">")
+        for (gap in gaps) {
+            sb.appendLine(
+                "> - **[${gap.severity.name}] `${gap.code.name}`** (${mdCode(gap.subject)}): " +
+                    "${sanitizeMdInline(gap.why)} *Cannot guarantee:* ${sanitizeMdInline(gap.whatCannotBeGuaranteed)}",
+            )
+        }
+        sb.appendLine(">")
+        sb
+            .appendLine(
+                "> To enforce hard OS boundaries regardless of reflection, native code, or cross-JAR calls, constrain the process with MazeWall (`ProcessLockdown` / `MazewallProcess` / Portals).",
+            )
+    }
+
+    private fun appendMarkdownArtifactsTable(
+        sb: StringBuilder,
+        artifacts: List<XrayArtifactReport>,
+    ) {
+        sb.appendLine()
+        sb.appendLine("## Artifacts (${artifacts.size})")
+        sb.appendLine()
+        sb.appendLine("| Artifact | Roles | Risk Flags | Effects | Cross-JAR High-Impact Refs |")
+        sb.appendLine("|---|---|---|---|---|")
+        for (art in artifacts) {
+            val idCell = "${mdCode(art.id, inTable = true)}${art.version?.let { " (${mdCode(it, inTable = true)})" }.orEmpty()}"
+            val roles = art.roles.joinToString(", ") { it.name }
+            val risks = art.riskFlags.joinToString(", ") { "`${it.name}`" }.ifEmpty { "—" }
+            val fx = formatEffectsMd(art)
+            val refs = art.referencedHighImpactArtifacts.joinToString(", ") { mdCode(it, inTable = true) }.ifEmpty { "—" }
+            sb.appendLine("| $idCell | $roles | $risks | $fx | $refs |")
+        }
+    }
+
+    private fun formatEffectsMd(art: XrayArtifactReport): String {
+        val head = art.effects.take(MAX_INLINE_EFFECTS_MD).joinToString(", ") { it.name }
+        return if (art.effects.size > MAX_INLINE_EFFECTS_MD) {
+            "$head (+${art.effects.size - MAX_INLINE_EFFECTS_MD})"
+        } else {
+            head.ifEmpty { "—" }
+        }
+    }
+
+    private fun appendMarkdownWitnesses(
+        sb: StringBuilder,
+        artifacts: List<XrayArtifactReport>,
+    ) {
+        val withWitnesses = artifacts.filter { it.witnesses.isNotEmpty() }
+        if (withWitnesses.isEmpty()) return
+        sb.appendLine()
+        sb.appendLine("## Sample Witnesses")
+        for (art in withWitnesses) {
+            sb.appendLine()
+            sb.appendLine("### ${mdCode(art.id)}")
+            art.witnesses.forEach { w ->
+                sb.appendLine("- **${mdCode(w.category)}** ${mdCode(w.caller)} — ${sanitizeMdInline(w.detail)}")
+            }
+        }
+    }
+
+    private fun formatUserDisplay(ctx: XrayImageContext): String = ctx.user ?: if (ctx.imageFormat == "rootfs-dir") "<unknown (rootfs-dir)>" else "<default/root>"
+
+    private fun sanitizeMdInline(raw: String): String = raw.replace('\r', ' ').replace('\n', ' ')
+
+    private fun mdCode(
+        raw: String,
+        inTable: Boolean = false,
+    ): String {
+        val cleaned = sanitizeMdInline(raw).let { if (inTable) it.replace("|", "\\|") else it }
+        var longest = 0
+        var current = 0
+        for (ch in cleaned) {
+            if (ch == '`') {
+                current++
+                if (current > longest) longest = current
+            } else {
+                current = 0
+            }
+        }
+        val fence = "`".repeat(longest + 1)
+        val padded = if (cleaned.startsWith('`') || cleaned.endsWith('`')) " $cleaned " else cleaned
+        return "$fence$padded$fence"
+    }
+
+    fun renderJson(report: XrayReport): String =
+        buildJsonObject {
+            put("subjectName", report.subjectName)
+            put("completeness", report.completeness.name)
+            put("analyzedArtifactCount", report.artifacts.size)
+            put("unanalyzedArtifactCount", report.unanalyzedArtifactCount)
+            report.imageContext?.let { put("imageContext", imageContextJson(it)) }
+            put("guaranteeGaps", buildJsonArray { report.guaranteeGaps.forEach { add(guaranteeGapJson(it)) } })
+            put("artifacts", buildJsonArray { report.artifacts.forEach { add(artifactJson(it)) } })
+        }.toString()
+
+    fun renderHtml(report: XrayReport): String {
+        val stream =
+            requireNotNull(XrayReportRenderer::class.java.getResourceAsStream(HTML_TEMPLATE_PATH)) {
+                "Missing HTML template resource: $HTML_TEMPLATE_PATH"
+            }
+        val template = stream.use { String(it.readAllBytes(), StandardCharsets.UTF_8) }
+        val escapedJson = escapeJsonForInlineScript(renderJson(report))
+        return template.replace(HTML_DATA_PLACEHOLDER, escapedJson)
+    }
+
+    internal fun escapeJsonForInlineScript(json: String): String =
+        buildString(json.length) {
+            for (ch in json) {
+                when (ch) {
+                    '<' -> append("\\u003c")
+                    '>' -> append("\\u003e")
+                    '&' -> append("\\u0026")
+                    '\u2028' -> append("\\u2028")
+                    '\u2029' -> append("\\u2029")
+                    else -> append(ch)
+                }
+            }
+        }
+
+    private fun appendTextImageContext(
+        sb: StringBuilder,
+        ctx: XrayImageContext,
+    ) {
+        val plat = ctx.platform?.let { " | platform=$it" }.orEmpty()
+        val jdk = ctx.detectedJdkFeature?.let { " | jdk=$it" }.orEmpty()
+        sb.appendLine("Image: format=${ctx.imageFormat}$plat$jdk | user=${formatUserDisplay(ctx)} (root=${ctx.runsAsRoot}) | nonJvmFiles=${ctx.nonJvmFileCount}")
+        if (ctx.entrypoint.isNotEmpty()) sb.appendLine("  entrypoint: ${ctx.entrypoint.joinToString(" ")}")
+        if (ctx.cmd.isNotEmpty()) sb.appendLine("  cmd: ${ctx.cmd.joinToString(" ")}")
+        if (ctx.detectedJvmFlags.isNotEmpty()) sb.appendLine("  jvmFlags: ${ctx.detectedJvmFlags.joinToString(" ")}")
+        if (ctx.envVarNames.isNotEmpty()) sb.appendLine("  envVarNames (values redacted): ${ctx.envVarNames.joinToString(", ")}")
+        if (ctx.skippedJdkRoots.isNotEmpty()) sb.appendLine("  skippedJdkRoots: ${ctx.skippedJdkRoots.joinToString(", ")}")
+    }
+
+    private fun appendArtifactSummaryText(
+        sb: StringBuilder,
+        art: XrayArtifactReport,
+    ) {
+        appendCsvLine(sb, "riskFlags", art.riskFlags.map { it.name })
+        appendCsvLine(sb, "effects", art.effects.map { it.name })
+        appendCsvLine(sb, "clinitEffects", art.clinitEffects.map { it.name })
+        val envDesc =
+            buildList {
+                addAll(art.envVars)
+                if (art.readsFullEnv) add("<System.getenv()>")
+                if (art.hasDynamicEnv) add("<dynamic>")
+            }
+        appendCsvLine(sb, "envReads", envDesc)
+        val sysPropDesc =
+            buildList {
+                addAll(art.systemProperties)
+                if (art.readsFullSysProps) add("<System.getProperties()>")
+                if (art.hasDynamicSysProp) add("<dynamic>")
+            }
+        appendCsvLine(sb, "sysProps", sysPropDesc)
+        if (art.requiresNativeAccess) {
+            sb.appendLine("    nativeAccess: requires --enable-native-access")
+        }
+        appendCsvLine(sb, "nativeLibs", art.bundledNativeLibraries)
+        appendCsvLine(sb, "refsHighImpact", art.referencedHighImpactArtifacts)
+        appendCsvLine(sb, "gaps", art.guaranteeGapCodes.map { it.name })
+        art.witnesses.forEach { w ->
+            val chainSuffix = if (w.callChain.isNotEmpty()) " [chain: ${w.callChain.joinToString(" -> ")}]" else ""
+            sb.appendLine("    witness [${w.category}] ${w.caller} — ${w.detail}$chainSuffix")
+        }
+    }
+
+    private fun appendCsvLine(
+        sb: StringBuilder,
+        label: String,
+        values: List<String>,
+    ) {
+        if (values.isNotEmpty()) {
+            sb.appendLine("    $label: ${values.joinToString(", ")}")
+        }
+    }
+
+    private fun imageContextJson(ctx: XrayImageContext): JsonObject =
+        buildJsonObject {
+            put("imageFormat", ctx.imageFormat)
+            ctx.platform?.let { put("platform", it) }
+            ctx.imageDigest?.let { put("imageDigest", it) }
+            ctx.detectedJdkFeature?.let { put("detectedJdkFeature", it) }
+            ctx.user?.let { put("user", it) }
+            put("runsAsRoot", ctx.runsAsRoot)
+            put("entrypoint", stringArray(ctx.entrypoint))
+            put("cmd", stringArray(ctx.cmd))
+            put("shellWrappedEntrypoint", ctx.shellWrappedEntrypoint)
+            put("envVarNames", stringArray(ctx.envVarNames))
+            put("detectedJvmFlags", stringArray(ctx.detectedJvmFlags))
+            put("skippedJdkRoots", stringArray(ctx.skippedJdkRoots))
+            put("nonJvmFileCount", ctx.nonJvmFileCount)
+        }
+
+    private fun guaranteeGapJson(gap: XrayGuaranteeGap): JsonObject =
+        buildJsonObject {
+            put("code", gap.code.name)
+            put("severity", gap.severity.name)
+            put("subject", gap.subject)
+            put("why", gap.why)
+            put("whatCannotBeGuaranteed", gap.whatCannotBeGuaranteed)
+            put("sampleWitnesses", stringArray(gap.sampleWitnesses))
+        }
+
+    private fun artifactJson(art: XrayArtifactReport): JsonObject =
+        buildJsonObject {
+            put("id", art.id)
+            art.version?.let { put("version", it) }
+            put("sha256", art.sha256)
+            put("location", art.location)
+            put("embeddedCoordinates", stringArray(art.embeddedCoordinates))
+            put("roles", stringArray(art.roles.map { it.name }))
+            put("effects", stringArray(art.effects.map { it.name }))
+            put("clinitEffects", stringArray(art.clinitEffects.map { it.name }))
+            put("envVars", stringArray(art.envVars))
+            put("readsFullEnv", art.readsFullEnv)
+            put("hasDynamicEnv", art.hasDynamicEnv)
+            put("systemProperties", stringArray(art.systemProperties))
+            put("readsFullSysProps", art.readsFullSysProps)
+            put("hasDynamicSysProp", art.hasDynamicSysProp)
+            put("requiresNativeAccess", art.requiresNativeAccess)
+            put("bundledNativeLibraries", stringArray(art.bundledNativeLibraries))
+            put("riskFlags", stringArray(art.riskFlags.map { it.name }))
+            put("referencedHighImpactArtifacts", stringArray(art.referencedHighImpactArtifacts))
+            put("guaranteeGapCodes", stringArray(art.guaranteeGapCodes.map { it.name }))
+            put("witnesses", buildJsonArray { art.witnesses.forEach { add(witnessJson(it)) } })
+        }
+
+    private fun witnessJson(w: XrayWitness): JsonObject =
+        buildJsonObject {
+            put("category", w.category)
+            put("caller", w.caller)
+            put("detail", w.detail)
+            put("callChain", stringArray(w.callChain))
+        }
+
+    private fun stringArray(values: List<String>): JsonArray = buildJsonArray { values.forEach { add(JsonPrimitive(it)) } }
+}

@@ -61,7 +61,20 @@ internal object ReachabilityMetadataParser {
         val instantiableReflectionTypes: Set<String> = emptySet(),
         val unconditionalReflectionMethods: Map<String, ReflectiveMethodSpec> = emptyMap(),
         val conditionalReflectionMethodsByTrigger: Map<String, Map<String, ReflectiveMethodSpec>> = emptyMap(),
-    )
+    ) {
+        companion object {
+            val EMPTY =
+                ParsedMetadata(
+                    unconditionalReflection = emptySet(),
+                    conditionalReflectionByTrigger = emptyMap(),
+                    allRegisteredReflectionTargets = emptySet(),
+                    unsafeAllocatedTypes = emptySet(),
+                    conditionalProxyByTrigger = emptyMap(),
+                    unconditionalProxies = emptyList(),
+                    jniTypes = emptySet(),
+                )
+        }
+    }
 
     private enum class NativeConfigKind {
         UNIFIED,
