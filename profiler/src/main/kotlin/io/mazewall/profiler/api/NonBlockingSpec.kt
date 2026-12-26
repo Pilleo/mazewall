@@ -42,7 +42,7 @@ public class NonBlockingSpec private constructor(
         public fun ignoreClasspathJars(enabled: Boolean = true): Builder = apply { this.ignoreClasspathJars = enabled }
 
         @JvmOverloads
-        public fun forbidContendedFutex(enabled: Boolean = false): Builder = apply { this.forbidContendedFutex = enabled }
+        public fun forbidContendedFutex(enabled: Boolean = true): Builder = apply { this.forbidContendedFutex = enabled }
 
         @JvmOverloads
         public fun captureStackTraces(enabled: Boolean = true): Builder = apply { this.captureStackTraces = enabled }

@@ -38,7 +38,9 @@ import io.mazewall.profiler.internal.engine.DAEMON_READY_SENTINEL
 import io.mazewall.profiler.internal.engine.ProfilerDaemon
 import java.util.Locale
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -94,6 +96,8 @@ internal object TestProfilerRuntime {
     private const val ALIGN_8 = 8L
 
     private val lifecycleLock = Any()
+    private val lifecycleGate = RuntimeLifecycleGate()
+    private val scopeCoordinator = RuntimeScopeCoordinator()
     private val sessionRef = AtomicReference<RuntimeSession?>(null)
     private val requestIds = AtomicLong(1L)
 
@@ -132,16 +136,14 @@ internal object TestProfilerRuntime {
                 } else {
                     throw UnsupportedKernelFeatureException("Linux kernel lacks SECCOMP_RET_USER_NOTIF support required by TestProfiler.")
                 }
-            OnUnsupportedPlatform.FAIL_ALWAYS -> throw unsupportedException(isLinux)
+            OnUnsupportedPlatform.FAIL_ALWAYS ->
+                throw if (!isLinux) {
+                    UnsupportedPlatformException("TestProfiler requires Linux (current OS: ${System.getProperty("os.name")}).")
+                } else {
+                    UnsupportedKernelFeatureException("Linux kernel lacks SECCOMP_RET_USER_NOTIF support required by TestProfiler.")
+                }
         }
     }
-
-    private fun unsupportedException(isLinux: Boolean): RuntimeException =
-        if (!isLinux) {
-            UnsupportedPlatformException("TestProfiler requires Linux (current OS: ${System.getProperty("os.name")}).")
-        } else {
-            UnsupportedKernelFeatureException("Linux kernel lacks SECCOMP_RET_USER_NOTIF support required by TestProfiler.")
-        }
 
     fun <T> withActiveHandler(
         ruleMask: Int,
@@ -151,19 +153,34 @@ internal object TestProfilerRuntime {
         block: () -> T,
     ): T {
         val session = ensureStarted()
-        val previous = session.activeHandler.getAndSet(handler)
-        session.setModeAndSync(ruleMask, forwardFutex, resetFutexCounts)
-        return try {
-            block()
-        } finally {
-            if (previous == null) {
-                session.setModeAndSync(ruleMask = 0, forwardFutex = false, resetFutexCounts = false)
-            } else {
+        return scopeCoordinator.withActiveScope(
+            ruleMask = ruleMask,
+            forwardFutex = forwardFutex,
+            resetFutexCounts = resetFutexCounts,
+            handler = handler,
+            applyMode = { mask, futex, reset -> session.setModeAndSync(mask, futex, reset) },
+            drainSync = {
                 val _ = session.queryFutexCounts(emptyList())
-            }
-            val _ = session.queryFutexCounts(emptyList())
-            session.activeHandler.set(previous)
-        }
+            },
+            setActiveHandler = { session.activeHandler.set(it) },
+            block = block,
+        )
+    }
+
+    fun <T> withExclusiveScope(block: () -> T): T {
+        val session = ensureStarted()
+        return scopeCoordinator.withActiveScope(
+            ruleMask = 0,
+            forwardFutex = false,
+            resetFutexCounts = false,
+            handler = NOOP_HANDLER,
+            applyMode = { mask, futex, reset -> session.setModeAndSync(mask, futex, reset) },
+            drainSync = {
+                val _ = session.queryFutexCounts(emptyList())
+            },
+            setActiveHandler = { session.activeHandler.set(it) },
+            block = block,
+        )
     }
 
     fun setModeAndSync(
@@ -197,7 +214,9 @@ internal object TestProfilerRuntime {
     fun shutdown() {
         val session =
             synchronized(lifecycleLock) {
-                sessionRef.getAndSet(null)
+                val existing = sessionRef.getAndSet(null)
+                lifecycleGate.markShutdown(hadSession = existing != null)
+                existing
             }
         session?.enterPassThroughAndStop()
         LiveStackCorrelator.stopSamplerForShutdown()
@@ -206,12 +225,18 @@ internal object TestProfilerRuntime {
     private fun ensureStarted(): RuntimeSession {
         sessionRef.get()?.let { return it }
         synchronized(lifecycleLock) {
+            lifecycleGate.ensureUsable()
             sessionRef.get()?.let { return it }
             val created = startRuntimeSession()
             sessionRef.set(created)
             return created
         }
     }
+
+    private val NOOP_HANDLER: InspectedNotifHandler =
+        object : InspectedNotifHandler {
+            override fun handle(ctx: InspectedNotifContext): NotifDecision = NotifDecision.Continue
+        }
 
     private fun startRuntimeSession(): RuntimeSession {
         val native = LinuxNative.snapshot()
@@ -644,4 +669,116 @@ internal object TestProfilerRuntime {
             val _ = resources
         }
     }
+}
+
+internal class RuntimeLifecycleGate {
+    private val shutdownAfterInstall = AtomicBoolean(false)
+
+    fun markShutdown(hadSession: Boolean) {
+        if (hadSession) {
+            shutdownAfterInstall.set(true)
+        }
+    }
+
+    fun ensureUsable() {
+        check(!shutdownAfterInstall.get()) {
+            "TestProfiler.shutdown() has already transitioned the process-wide seccomp supervisor into pass-through mode; " +
+                "call TestProfiler.shutdown() at most once per JVM (e.g., in @AfterAll)."
+        }
+    }
+}
+
+internal class RuntimeScopeCoordinator {
+    private val monitor = Any()
+    private val stack = ArrayDeque<ScopeFrame>()
+    private val waiters = ArrayDeque<CountDownLatch>()
+    private var ownerThread: Thread? = null
+
+    fun <T> withActiveScope(
+        ruleMask: Int,
+        forwardFutex: Boolean,
+        resetFutexCounts: Boolean,
+        handler: InspectedNotifHandler,
+        applyMode: (Int, Boolean, Boolean) -> Unit,
+        drainSync: () -> Unit,
+        setActiveHandler: (InspectedNotifHandler?) -> Unit,
+        block: () -> T,
+    ): T {
+        val current = Thread.currentThread()
+        acquireOwnership(current)
+        var pushed = false
+        try {
+            val frame = ScopeFrame(handler, ruleMask, forwardFutex)
+            synchronized(monitor) { stack.addLast(frame) }
+            pushed = true
+            setActiveHandler(handler)
+            applyMode(ruleMask, forwardFutex, resetFutexCounts)
+            return block()
+        } finally {
+            try {
+                val parent =
+                    if (pushed) {
+                        synchronized(monitor) {
+                            stack.removeLast()
+                            stack.lastOrNull()
+                        }
+                    } else {
+                        synchronized(monitor) { stack.lastOrNull() }
+                    }
+                if (pushed) {
+                    if (parent == null) {
+                        applyMode(0, false, false)
+                        drainSync()
+                        setActiveHandler(null)
+                    } else {
+                        applyMode(parent.ruleMask, parent.forwardFutex, false)
+                        drainSync()
+                        setActiveHandler(parent.handler)
+                    }
+                }
+            } finally {
+                releaseOwnership(current)
+            }
+        }
+    }
+
+    private fun acquireOwnership(current: Thread) {
+        var interrupted = false
+        while (true) {
+            val waitLatch =
+                synchronized(monitor) {
+                    if (ownerThread == null || ownerThread == current) {
+                        ownerThread = current
+                        null
+                    } else {
+                        CountDownLatch(1).also { waiters.addLast(it) }
+                    }
+                } ?: break
+            try {
+                waitLatch.await()
+            } catch (_: InterruptedException) {
+                interrupted = true
+            }
+        }
+        if (interrupted) current.interrupt()
+    }
+
+    private fun releaseOwnership(current: Thread) {
+        val toWake =
+            synchronized(monitor) {
+                if (stack.isEmpty() && ownerThread == current) {
+                    ownerThread = null
+                    waiters.toList().also { waiters.clear() }
+                } else {
+                    emptyList()
+                }
+            }
+        toWake.forEach { it.countDown() }
+    }
+
+    private class ScopeFrame(
+        val handler: InspectedNotifHandler,
+        val ruleMask: Int,
+        val forwardFutex: Boolean,
+    )
 }

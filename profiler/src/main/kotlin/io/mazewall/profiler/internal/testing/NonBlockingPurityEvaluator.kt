@@ -64,7 +64,7 @@ internal class NonBlockingPurityEvaluator(
 
     fun violations(): List<KernelViolation> = violations.toList()
 
-    private fun isMonitoredActiveThread(corr: TaskCorrelation): Boolean {
+    internal fun isMonitoredActiveThread(corr: TaskCorrelation): Boolean {
         if (!corr.isTaskActive) return false
         val excluded =
             matchesExcluded(corr.carrierThreadName) ||
@@ -306,8 +306,19 @@ internal class NonBlockingPurityEvaluator(
             spec: NonBlockingSpec,
             startNanos: AtomicLong,
         ) {
-            val corr = ActiveTaskRegistry.resolveAtFreeze(ctx.tid, captureStack = spec.captureStackTraces)
-            if (!corr.isTaskActive) return
+            val initialCorr = ActiveTaskRegistry.resolveAtFreeze(ctx.tid, captureStack = false)
+            if (!evaluator.isMonitoredActiveThread(initialCorr)) return
+            val corr =
+                if (spec.captureStackTraces) {
+                    ActiveTaskRegistry.resolveAtFreeze(
+                        tid = ctx.tid,
+                        osThreadNameOverride = initialCorr.osThreadName,
+                        captureStack = true,
+                    )
+                } else {
+                    initialCorr
+                }
+            if (!evaluator.isMonitoredActiveThread(corr)) return
             val fdMeta =
                 if (ctx.syscall in FD_ARG_SYSCALLS) {
                     val fd = ctx.args.getOrElse(0) { -1L }.toInt()

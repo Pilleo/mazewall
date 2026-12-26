@@ -142,6 +142,9 @@ public object TestProfiler {
     /**
      * Transitions the shared `--test-supervisor` daemon to pass-through mode and stops helper threads.
      * The daemon stays alive via `ParentPidfd` until JVM exit so any installed `TSYNC` filter remains valid.
+     *
+     * Call at most once per JVM (for example, in `@AfterAll`). Once a session has been installed and shut down,
+     * subsequent `TestProfiler` assertion calls in the same JVM fail fast with [IllegalStateException].
      */
     @JvmStatic
     public fun shutdown() {

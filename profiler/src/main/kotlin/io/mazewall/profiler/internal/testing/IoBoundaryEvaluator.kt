@@ -50,8 +50,7 @@ internal class IoBoundaryEvaluator(
 ) {
     private val socketStates = ConcurrentHashMap<Long, SocketState>()
     private val touchedFds = ConcurrentHashMap.newKeySet<Long>()
-    private val pendingByNotif = ConcurrentHashMap<Long, MutableList<KernelViolation>>()
-    private val notifSocketKey = ConcurrentHashMap<Long, Long>()
+    private val pendingByNotif = ConcurrentHashMap<Long, PendingNotifState>()
     private val violations = CopyOnWriteArrayList<KernelViolation>()
 
     fun evaluateSyscall(obs: IoSyscallObservation) {
@@ -61,7 +60,13 @@ internal class IoBoundaryEvaluator(
             return
         }
         if (!obs.isScopeAffiliated) return
-        if (fdKey != null) touchedFds.add(fdKey)
+        if (fdKey != null) {
+            if (obs.eventMeta.notifId > 0L) {
+                pendingState(obs.eventMeta.notifId).touchedFdKey = fdKey
+            } else {
+                touchedFds.add(fdKey)
+            }
+        }
         evaluateDns(obs)
         evaluateExternalNetwork(obs)
         evaluateDiskIo(obs)
@@ -74,14 +79,23 @@ internal class IoBoundaryEvaluator(
         notifId: Long,
         valid: Boolean,
     ) {
-        notifSocketKey.remove(notifId)?.let { fdKey ->
-            socketStates[fdKey]?.decrementInFlight()
-        }
         val staged = pendingByNotif.remove(notifId) ?: return
+        staged.dbCommit?.let { commit ->
+            val state = socketStates.computeIfAbsent(commit.fdKey) { SocketState() }
+            if (commit.trackedInFlight) {
+                state.decrementInFlight()
+            }
+            if (valid) {
+                state.commitAccess(commit.logicalThreadId, commit.isWriteLike, commit.isReadLike)
+            }
+        }
         if (valid) {
-            violations.addAll(staged)
+            staged.touchedFdKey?.let { touchedFds.add(it) }
+            violations.addAll(staged.violations)
         }
     }
+
+    private fun pendingState(notifId: Long): PendingNotifState = pendingByNotif.computeIfAbsent(notifId) { PendingNotifState() }
 
     fun isTouchedFd(fdMeta: ObservedFdMetadata?): Boolean = fdMeta != null && socketIdentityKey(fdMeta) in touchedFds
 
@@ -195,16 +209,39 @@ internal class IoBoundaryEvaluator(
         fdKey: Long,
     ) {
         val state = socketStates.computeIfAbsent(fdKey) { SocketState() }
-        val trackInFlight = obs.eventMeta.notifId > 0L && notifSocketKey.putIfAbsent(obs.eventMeta.notifId, fdKey) == null
+        val notifId = obs.eventMeta.notifId
+        val isWriteLike = obs.syscall.isWriteLike()
+        val isReadLike = obs.syscall.isReadLike()
         val sharingViolation =
-            state.recordAccess(
-                logicalThreadId = obs.correlation.logicalThreadId,
-                isWriteLike = obs.syscall.isWriteLike(),
-                isReadLike = obs.syscall.isReadLike(),
-                concurrentInFlight = obs.concurrentInFlight,
-                checkSharing = spec.forbidConcurrentFdSharing,
-                trackInFlight = trackInFlight,
-            )
+            if (notifId > 0L) {
+                val staged = pendingState(notifId)
+                val shouldTrack = staged.dbCommit == null
+                if (shouldTrack) {
+                    staged.dbCommit =
+                        PendingDbCommit(
+                            fdKey = fdKey,
+                            logicalThreadId = obs.correlation.logicalThreadId,
+                            isWriteLike = isWriteLike,
+                            isReadLike = isReadLike,
+                            trackedInFlight = true,
+                        )
+                }
+                state.enterInFlightAndCheckSharing(
+                    logicalThreadId = obs.correlation.logicalThreadId,
+                    concurrentInFlight = obs.concurrentInFlight,
+                    checkSharing = spec.forbidConcurrentFdSharing,
+                    trackInFlight = shouldTrack,
+                )
+            } else {
+                state.recordAccess(
+                    logicalThreadId = obs.correlation.logicalThreadId,
+                    isWriteLike = isWriteLike,
+                    isReadLike = isReadLike,
+                    concurrentInFlight = obs.concurrentInFlight,
+                    checkSharing = spec.forbidConcurrentFdSharing,
+                    trackInFlight = false,
+                )
+            }
         if (sharingViolation != null) {
             recordViolation(obs, ViolationRule.CONCURRENT_FD_SHARING, sharingViolation)
         }
@@ -244,7 +281,7 @@ internal class IoBoundaryEvaluator(
                 stackTrace = obs.correlation.stackTrace,
             )
         if (obs.eventMeta.notifId > 0L) {
-            pendingByNotif.computeIfAbsent(obs.eventMeta.notifId) { CopyOnWriteArrayList() }.add(violation)
+            pendingState(obs.eventMeta.notifId).violations.add(violation)
         } else {
             violations.add(violation)
         }
@@ -282,12 +319,48 @@ internal class IoBoundaryEvaluator(
         READ_PHASE,
     }
 
+    private class PendingDbCommit(
+        val fdKey: Long,
+        val logicalThreadId: Long,
+        val isWriteLike: Boolean,
+        val isReadLike: Boolean,
+        val trackedInFlight: Boolean,
+    )
+
+    private class PendingNotifState(
+        val violations: MutableList<KernelViolation> = CopyOnWriteArrayList(),
+        var touchedFdKey: Long? = null,
+        var dbCommit: PendingDbCommit? = null,
+    )
+
     private class SocketState {
         private val lock = Any()
         private var phase: IoPhase = IoPhase.IDLE
         private var roundtrips: Int = 0
         private var ownerLogicalThreadId: Long = -1L
         private var inFlightCount: Int = 0
+
+        fun enterInFlightAndCheckSharing(
+            logicalThreadId: Long,
+            concurrentInFlight: Int,
+            checkSharing: Boolean,
+            trackInFlight: Boolean,
+        ): String? =
+            synchronized(lock) {
+                if (trackInFlight) inFlightCount++
+                val observedInFlight = maxOf(concurrentInFlight, inFlightCount)
+                sharingDetailLocked(logicalThreadId, observedInFlight, checkSharing)
+            }
+
+        fun commitAccess(
+            logicalThreadId: Long,
+            isWriteLike: Boolean,
+            isReadLike: Boolean,
+        ) {
+            synchronized(lock) {
+                updateOwnershipAndPhaseLocked(logicalThreadId, isWriteLike, isReadLike)
+            }
+        }
 
         fun recordAccess(
             logicalThreadId: Long,
@@ -300,25 +373,39 @@ internal class IoBoundaryEvaluator(
             synchronized(lock) {
                 if (trackInFlight) inFlightCount++
                 val observedInFlight = maxOf(concurrentInFlight, inFlightCount)
-                val sharingDetail =
-                    when {
-                        !checkSharing -> null
-                        observedInFlight > 1 -> "Concurrent in-flight syscalls ($observedInFlight) detected on shared DB socket"
-                        ownerLogicalThreadId != -1L && logicalThreadId != -1L && ownerLogicalThreadId != logicalThreadId ->
-                            "DB socket shared across logical threads $ownerLogicalThreadId and $logicalThreadId"
-                        else -> null
-                    }
-                if (logicalThreadId != -1L && ownerLogicalThreadId == -1L) {
-                    ownerLogicalThreadId = logicalThreadId
-                }
-                if (isWriteLike) {
-                    phase = IoPhase.WRITE_PHASE
-                } else if (isReadLike) {
-                    if (phase == IoPhase.WRITE_PHASE) roundtrips++
-                    phase = IoPhase.READ_PHASE
-                }
+                val sharingDetail = sharingDetailLocked(logicalThreadId, observedInFlight, checkSharing)
+                updateOwnershipAndPhaseLocked(logicalThreadId, isWriteLike, isReadLike)
                 sharingDetail
             }
+
+        private fun sharingDetailLocked(
+            logicalThreadId: Long,
+            observedInFlight: Int,
+            checkSharing: Boolean,
+        ): String? =
+            when {
+                !checkSharing -> null
+                observedInFlight > 1 -> "Concurrent in-flight syscalls ($observedInFlight) detected on shared DB socket"
+                ownerLogicalThreadId != -1L && logicalThreadId != -1L && ownerLogicalThreadId != logicalThreadId ->
+                    "DB socket shared across logical threads $ownerLogicalThreadId and $logicalThreadId"
+                else -> null
+            }
+
+        private fun updateOwnershipAndPhaseLocked(
+            logicalThreadId: Long,
+            isWriteLike: Boolean,
+            isReadLike: Boolean,
+        ) {
+            if (logicalThreadId != -1L && ownerLogicalThreadId == -1L) {
+                ownerLogicalThreadId = logicalThreadId
+            }
+            if (isWriteLike) {
+                phase = IoPhase.WRITE_PHASE
+            } else if (isReadLike) {
+                if (phase == IoPhase.WRITE_PHASE) roundtrips++
+                phase = IoPhase.READ_PHASE
+            }
+        }
 
         fun decrementInFlight() {
             synchronized(lock) {
@@ -330,6 +417,11 @@ internal class IoBoundaryEvaluator(
     }
 
     internal companion object {
+        internal fun shouldReadConnectTarget(syscall: ObservedTestSyscall): Boolean =
+            syscall == ObservedTestSyscall.CONNECT ||
+                syscall == ObservedTestSyscall.SENDTO ||
+                syscall == ObservedTestSyscall.SENDMSG
+
         private val NETWORK_IO_SYSCALLS =
             setOf(
                 ObservedTestSyscall.CONNECT,
@@ -536,7 +628,7 @@ internal class IoBoundaryEvaluator(
                 if (ctx.syscall in FD_ARG_SYSCALLS) {
                     val fd = ctx.args.getOrElse(0) { -1L }.toInt()
                     val connectTarget =
-                        if (ctx.syscall == ObservedTestSyscall.CONNECT || ctx.syscall == ObservedTestSyscall.SENDTO) {
+                        if (shouldReadConnectTarget(ctx.syscall)) {
                             NativeArena.ofConfined().use { arena ->
                                 with(arena) { ctx.payloadReader.readSocketTarget(Tid(ctx.tid), ctx.syscall, ctx.args) }
                             }

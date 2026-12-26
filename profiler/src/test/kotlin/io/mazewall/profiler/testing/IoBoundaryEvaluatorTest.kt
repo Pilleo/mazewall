@@ -9,6 +9,7 @@ import io.mazewall.profiler.api.ObservedFdMetadata
 import io.mazewall.profiler.api.ViolationRule
 import io.mazewall.profiler.internal.testing.DescriptorKey
 import io.mazewall.profiler.internal.testing.IoBoundaryEvaluator
+import io.mazewall.profiler.internal.testing.IoEventMeta
 import io.mazewall.profiler.internal.testing.IoSyscallObservation
 import io.mazewall.profiler.internal.testing.ObservedTestSyscall
 import io.mazewall.profiler.internal.testing.TaskCorrelation
@@ -106,6 +107,66 @@ class IoBoundaryEvaluatorTest {
         assertTrue(ViolationRule.FD_LEAK_DETECTED in rules)
     }
 
+    @Test
+    fun `onCommit false discards staged DB roundtrips, ownerLogicalThreadId, and touchedFds`() {
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .dbPorts(setOf(5432))
+                .forbidConcurrentFdSharing(true)
+                .forbidOrphanedAsyncIo(true)
+                .maxDbRoundtrips(1)
+                .build()
+        val evaluator = IoBoundaryEvaluator(spec)
+        val dbMeta =
+            ObservedFdMetadata(
+                fd = 18,
+                kind = FdKind.DB_SOCKET,
+                nonBlocking = true,
+                path = null,
+                peer = NetworkEndpoint("127.0.0.1", 5432),
+                soCookie = 0x202L,
+                device = 1L,
+                inode = 18L,
+            )
+        val vt1 = correlation(logicalId = 101L, isVirtual = true, osName = "ForkJoinPool-1-")
+        val vt2 = correlation(logicalId = 102L, isVirtual = true, osName = "ForkJoinPool-2-")
+        val unrelated = correlation(logicalId = 999L, isVirtual = false, osName = "other", scopeId = 99L)
+
+        // Interrupted WRITE and READ on vt1 must roll back completely on onCommit(valid = false).
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, vt1, notifId = 1L))
+        evaluator.onCommit(1L, valid = false)
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.READ, dbMeta, vt1, notifId = 2L))
+        evaluator.onCommit(2L, valid = false)
+        assertEquals(0, evaluator.totalDbRoundtrips())
+        assertTrue(!evaluator.isTouchedFd(dbMeta))
+
+        // Because vt1 was rolled back, vt2 becomes the valid owner with zero CONCURRENT_FD_SHARING.
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, vt2, notifId = 3L))
+        evaluator.onCommit(3L, valid = true)
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.READ, dbMeta, vt2, notifId = 4L))
+        evaluator.onCommit(4L, valid = true)
+        assertEquals(1, evaluator.totalDbRoundtrips())
+        assertTrue(evaluator.isTouchedFd(dbMeta))
+        assertTrue(evaluator.violations().isEmpty())
+
+        // Stale post-close event from unrelated thread before vt2 commit must not trigger orphan on stale fd.
+        val freshEval = IoBoundaryEvaluator(spec)
+        freshEval.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, vt1, notifId = 5L))
+        freshEval.onCommit(5L, valid = false)
+        freshEval.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, unrelated, afterScopeClose = true, isAffiliated = false, notifId = 6L))
+        freshEval.onCommit(6L, valid = true)
+        assertTrue(freshEval.violations().isEmpty())
+    }
+
+    @Test
+    fun `shouldReadConnectTarget includes CONNECT, SENDTO, and SENDMSG`() {
+        assertTrue(IoBoundaryEvaluator.shouldReadConnectTarget(ObservedTestSyscall.CONNECT))
+        assertTrue(IoBoundaryEvaluator.shouldReadConnectTarget(ObservedTestSyscall.SENDTO))
+        assertTrue(IoBoundaryEvaluator.shouldReadConnectTarget(ObservedTestSyscall.SENDMSG))
+        assertTrue(!IoBoundaryEvaluator.shouldReadConnectTarget(ObservedTestSyscall.READ))
+    }
+
     private fun correlation(
         logicalId: Long,
         isVirtual: Boolean,
@@ -130,6 +191,7 @@ class IoBoundaryEvaluatorTest {
         afterScopeClose: Boolean = false,
         concurrentInFlight: Int = 1,
         isAffiliated: Boolean = true,
+        notifId: Long = 0L,
     ): IoSyscallObservation =
         IoSyscallObservation(
             syscall = syscall,
@@ -141,5 +203,6 @@ class IoBoundaryEvaluatorTest {
             afterScopeClose = afterScopeClose,
             concurrentInFlight = concurrentInFlight,
             isScopeAffiliated = isAffiliated,
+            eventMeta = IoEventMeta(tid = 1, notifId = notifId),
         )
 }

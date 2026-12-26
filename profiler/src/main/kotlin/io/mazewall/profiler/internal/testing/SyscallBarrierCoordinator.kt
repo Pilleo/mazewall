@@ -6,8 +6,12 @@ import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.profiler.api.BarrierReleaseOrder
 import io.mazewall.profiler.api.BarrierTimeoutException
+import io.mazewall.profiler.api.FdKind
+import io.mazewall.profiler.api.ObservedFdMetadata
+import io.mazewall.profiler.api.PathOpenSyscallMatcher
 import io.mazewall.profiler.api.SyscallBarrier
 import io.mazewall.profiler.api.SyscallMatchContext
+import io.mazewall.profiler.api.SyscallMatcher
 import io.mazewall.profiler.api.WriteOnlySyscallMatcher
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CountDownLatch
@@ -169,6 +173,40 @@ internal class SyscallBarrierCoordinator(
                 ObservedTestSyscall.OPENAT,
                 ObservedTestSyscall.OPENAT2,
                 ObservedTestSyscall.CREAT,
+                ObservedTestSyscall.STATX,
+                ObservedTestSyscall.NEWFSTATAT,
+                ObservedTestSyscall.UNLINK,
+                ObservedTestSyscall.UNLINKAT,
+            )
+
+        private val FD_ARG_SYSCALLS =
+            setOf(
+                ObservedTestSyscall.CONNECT,
+                ObservedTestSyscall.ACCEPT,
+                ObservedTestSyscall.ACCEPT4,
+                ObservedTestSyscall.SENDTO,
+                ObservedTestSyscall.RECVFROM,
+                ObservedTestSyscall.SENDMSG,
+                ObservedTestSyscall.RECVMSG,
+                ObservedTestSyscall.READ,
+                ObservedTestSyscall.WRITE,
+                ObservedTestSyscall.READV,
+                ObservedTestSyscall.WRITEV,
+                ObservedTestSyscall.PREAD64,
+                ObservedTestSyscall.PWRITE64,
+                ObservedTestSyscall.PREADV,
+                ObservedTestSyscall.PWRITEV,
+                ObservedTestSyscall.PREADV2,
+                ObservedTestSyscall.PWRITEV2,
+                ObservedTestSyscall.FSYNC,
+                ObservedTestSyscall.FDATASYNC,
+            )
+
+        private val SOCKET_FD_KINDS =
+            setOf(
+                FdKind.DB_SOCKET,
+                FdKind.DNS_SOCKET,
+                FdKind.EXTERNAL_NETWORK_SOCKET,
             )
 
         fun <T> execute(
@@ -184,12 +222,7 @@ internal class SyscallBarrierCoordinator(
                     .toInt()
             val config = FdClassifierConfig()
             val handler = createHandler(barrier, coordinator, config, holdTimeoutMs)
-            val ruleMask =
-                if (barrier.matcher is WriteOnlySyscallMatcher) {
-                    TestProfilerRuntime.RULE_BARRIER
-                } else {
-                    TestProfilerRuntime.RULE_BARRIER or TestProfilerRuntime.RULE_BARRIER_OPEN
-                }
+            val ruleMask = ruleMaskFor(barrier.matcher)
             prewarmBarrierClasses()
             val watchdogTimeoutMs = barrier.timeout.toMillis().coerceAtLeast(1L)
             try {
@@ -216,6 +249,34 @@ internal class SyscallBarrierCoordinator(
             }
         }
 
+        internal fun ruleMaskFor(matcher: SyscallMatcher): Int =
+            when (matcher) {
+                is WriteOnlySyscallMatcher -> TestProfilerRuntime.RULE_BARRIER
+                is PathOpenSyscallMatcher -> TestProfilerRuntime.RULE_BARRIER or TestProfilerRuntime.RULE_BARRIER_OPEN
+                else -> TestProfilerRuntime.RULE_IO_BOUNDARY
+            }
+
+        internal fun shouldInspectSyscall(
+            matcher: SyscallMatcher,
+            syscall: ObservedTestSyscall,
+        ): Boolean =
+            when (matcher) {
+                is WriteOnlySyscallMatcher -> syscall in WRITE_LIKE_SYSCALLS
+                is PathOpenSyscallMatcher -> syscall in WRITE_LIKE_SYSCALLS || syscall in PATH_SYSCALLS
+                else -> true
+            }
+
+        internal fun isTlsCandidateForMatcher(
+            matcher: SyscallMatcher,
+            fdMeta: ObservedFdMetadata?,
+        ): Boolean =
+            when {
+                fdMeta == null || fdMeta.kind !in SOCKET_FD_KINDS -> false
+                matcher is PathOpenSyscallMatcher -> false
+                matcher is WriteOnlySyscallMatcher && matcher.targetPort != null -> fdMeta.peer?.port == matcher.targetPort
+                else -> true
+            }
+
         private fun prewarmBarrierClasses() {
             val _ = BarrierPhase.TimedOut(0, false)
             val _ = BarrierTimeoutException(0, 1, false)
@@ -241,6 +302,24 @@ internal class SyscallBarrierCoordinator(
                 }
             }
 
+        private fun inspectFdMetadata(
+            ctx: InspectedNotifContext,
+            isWrite: Boolean,
+            config: FdClassifierConfig,
+        ): ObservedFdMetadata? {
+            if (!isWrite && ctx.syscall !in FD_ARG_SYSCALLS) return null
+            val fd = ctx.args.getOrElse(0) { -1L }.toInt()
+            val connectTarget =
+                if (IoBoundaryEvaluator.shouldReadConnectTarget(ctx.syscall)) {
+                    NativeArena.ofConfined().use { arena ->
+                        with(arena) { ctx.payloadReader.readSocketTarget(Tid(ctx.tid), ctx.syscall, ctx.args) }
+                    }
+                } else {
+                    null
+                }
+            return ctx.fdTable.inspectMetadata(fd, config, connectTarget)
+        }
+
         private fun inspectAndDecide(
             ctx: InspectedNotifContext,
             barrier: SyscallBarrier,
@@ -248,17 +327,9 @@ internal class SyscallBarrierCoordinator(
             config: FdClassifierConfig,
             holdTimeoutMs: Int,
         ): NotifDecision {
+            if (!shouldInspectSyscall(barrier.matcher, ctx.syscall)) return NotifDecision.Continue
             val isWrite = ctx.syscall in WRITE_LIKE_SYSCALLS
-            val isPath = ctx.syscall in PATH_SYSCALLS
-            if (!isWrite && !isPath) return NotifDecision.Continue
-
-            val fdMeta =
-                if (isWrite) {
-                    val fd = ctx.args.getOrElse(0) { -1L }.toInt()
-                    ctx.fdTable.inspectMetadata(fd, config)
-                } else {
-                    null
-                }
+            val fdMeta = inspectFdMetadata(ctx, isWrite, config)
             val payload =
                 if (isWrite) {
                     NativeArena.ofConfined().use { arena ->
@@ -268,7 +339,7 @@ internal class SyscallBarrierCoordinator(
                     null
                 }
             val path =
-                if (isPath) {
+                if (ctx.syscall in PATH_SYSCALLS) {
                     NativeArena.ofConfined().use { arena ->
                         with(arena) { ctx.payloadReader.readPathOperand(Tid(ctx.tid), ctx.syscall, ctx.args) }
                     }
@@ -276,7 +347,8 @@ internal class SyscallBarrierCoordinator(
                     null
                 }
             val tls = payload?.looksLikeTlsAppData == true
-            if (tls) coordinator.recordTlsSample(true)
+            val tlsForTarget = tls && isTlsCandidateForMatcher(barrier.matcher, fdMeta)
+            if (tlsForTarget) coordinator.recordTlsSample(true)
             val preview = payload?.previewBytes?.let { String(it, StandardCharsets.ISO_8859_1) }.orEmpty()
             val matchCtx =
                 SyscallMatchContext(
@@ -288,7 +360,7 @@ internal class SyscallBarrierCoordinator(
                     looksLikeTlsAppData = tls,
                     stackProvider = { ActiveTaskRegistry.resolveAtFreeze(ctx.tid, captureStack = true).stackTrace },
                 )
-            return if (barrier.matcher.matches(matchCtx) && coordinator.onCandidateMatched(ctx.notifId, tls)) {
+            return if (barrier.matcher.matches(matchCtx) && coordinator.onCandidateMatched(ctx.notifId, tlsForTarget)) {
                 NotifDecision.HoldBarrier(holdTimeoutMs)
             } else {
                 NotifDecision.Continue

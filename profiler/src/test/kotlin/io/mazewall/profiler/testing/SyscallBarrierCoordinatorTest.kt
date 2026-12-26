@@ -138,6 +138,46 @@ class SyscallBarrierCoordinatorTest {
         assertFalse(SyscallMatchers.fileWritePathContaining("other.log").matches(fileCtx))
     }
 
+    @Test
+    fun `scopes TLS observation to matching socket port and ignores regular files`() {
+        val writeMatcher = SyscallMatchers.socketWriteContaining(5432, "UPDATE")
+        val dbSocket = ObservedFdMetadata(12, FdKind.DB_SOCKET, false, null, NetworkEndpoint("127.0.0.1", 5432), 1L, 1L, 12L)
+        val httpsSocket = ObservedFdMetadata(13, FdKind.EXTERNAL_NETWORK_SOCKET, false, null, NetworkEndpoint("93.184.216.34", 443), 2L, 1L, 13L)
+        val tempFile = ObservedFdMetadata(14, FdKind.REGULAR_FILE_TEMP, false, "/tmp/tls.bin", null, 0L, 1L, 14L)
+
+        assertTrue(SyscallBarrierCoordinator.isTlsCandidateForMatcher(writeMatcher, dbSocket))
+        assertFalse(SyscallBarrierCoordinator.isTlsCandidateForMatcher(writeMatcher, httpsSocket))
+        assertFalse(SyscallBarrierCoordinator.isTlsCandidateForMatcher(writeMatcher, tempFile))
+        assertFalse(SyscallBarrierCoordinator.isTlsCandidateForMatcher(SyscallMatchers.fileWritePathContaining("tls.bin"), tempFile))
+        assertTrue(SyscallBarrierCoordinator.isTlsCandidateForMatcher(SyscallMatchers.stackFrameMatching("com.example", "call"), httpsSocket))
+    }
+
+    @Test
+    fun `routes general matchers including stackFrameMatching to RULE_IO_BOUNDARY for non-write syscalls`() {
+        val writeMatcher = SyscallMatchers.socketWriteContaining(5432, "UPDATE")
+        val pathMatcher = SyscallMatchers.fileWritePathContaining("audit.log")
+        val stackMatcher = SyscallMatchers.stackFrameMatching("com.example.Repo", "fetch")
+
+        assertEquals(
+            io.mazewall.profiler.internal.testing.TestProfilerRuntime.RULE_BARRIER,
+            SyscallBarrierCoordinator.ruleMaskFor(writeMatcher),
+        )
+        assertEquals(
+            io.mazewall.profiler.internal.testing.TestProfilerRuntime.RULE_BARRIER or
+                io.mazewall.profiler.internal.testing.TestProfilerRuntime.RULE_BARRIER_OPEN,
+            SyscallBarrierCoordinator.ruleMaskFor(pathMatcher),
+        )
+        assertEquals(
+            io.mazewall.profiler.internal.testing.TestProfilerRuntime.RULE_IO_BOUNDARY,
+            SyscallBarrierCoordinator.ruleMaskFor(stackMatcher),
+        )
+        assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(writeMatcher, io.mazewall.profiler.internal.testing.ObservedTestSyscall.CONNECT))
+        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(pathMatcher, io.mazewall.profiler.internal.testing.ObservedTestSyscall.OPENAT))
+        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(stackMatcher, io.mazewall.profiler.internal.testing.ObservedTestSyscall.CONNECT))
+        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(stackMatcher, io.mazewall.profiler.internal.testing.ObservedTestSyscall.READ))
+        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(stackMatcher, io.mazewall.profiler.internal.testing.ObservedTestSyscall.FSYNC))
+    }
+
     private fun recordingSink(
         immediate: MutableList<LongArray>,
         staggered: MutableList<Pair<Long, List<Long>>>,

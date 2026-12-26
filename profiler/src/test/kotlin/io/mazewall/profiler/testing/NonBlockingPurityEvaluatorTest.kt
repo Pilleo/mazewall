@@ -174,6 +174,16 @@ class NonBlockingPurityEvaluatorTest {
         )
     }
 
+    @Test
+    fun `forbidContendedFutex zero-arg builder call defaults to true while unset stays false`() {
+        val unset = NonBlockingSpec.builder().build()
+        val enabled = NonBlockingSpec.builder().forbidContendedFutex().build()
+        val disabled = NonBlockingSpec.builder().forbidContendedFutex(false).build()
+        assertTrue(!unset.forbidContendedFutex)
+        assertTrue(enabled.forbidContendedFutex)
+        assertTrue(!disabled.forbidContendedFutex)
+    }
+
     private fun activeCarrier(): TaskCorrelation =
         corr(
             threadName = "vt-worker",

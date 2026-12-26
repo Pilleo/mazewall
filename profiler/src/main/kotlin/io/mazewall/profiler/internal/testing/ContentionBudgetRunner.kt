@@ -33,33 +33,34 @@ internal object ContentionBudgetRunner {
     fun execute(
         spec: ContentionBudgetSpec,
         work: IntThrowingConsumer,
-    ): ContentionBudgetResult {
-        val state = BurstState(spec.workers)
-        val threads = startWorkers(spec, work, state)
-        val counts: Map<Int, Long>
-        try {
-            TestProfilerRuntime.setModeAndSync(ruleMask = 0, forwardFutex = false, resetFutexCounts = false)
-            state.awaitStarted()
-            state.advance(BurstPhase.Starting, BurstPhase.Warmup)
-            state.awaitReadyForMeasured()
-            TestProfilerRuntime.setModeAndSync(
-                ruleMask = TestProfilerRuntime.RULE_CONTENTION,
-                forwardFutex = false,
-                resetFutexCounts = true,
-            )
-            state.advance(BurstPhase.Warmup, BurstPhase.Measured)
-            state.awaitFinishedMeasured()
-            TestProfilerRuntime.setModeAndSync(ruleMask = 0, forwardFutex = false, resetFutexCounts = false)
-            counts = TestProfilerRuntime.queryFutexCounts(state.workerTids.toList())
-            state.advance(BurstPhase.Measured, BurstPhase.Done)
-        } finally {
-            state.releaseAll()
-            TestProfilerRuntime.setModeAndSync(ruleMask = 0, forwardFutex = false, resetFutexCounts = false)
-            joinAll(threads)
+    ): ContentionBudgetResult =
+        TestProfilerRuntime.withExclusiveScope {
+            val state = BurstState(spec.workers)
+            val threads = startWorkers(spec, work, state)
+            val counts: Map<Int, Long>
+            try {
+                TestProfilerRuntime.setModeAndSync(ruleMask = 0, forwardFutex = false, resetFutexCounts = false)
+                state.awaitStarted()
+                state.advance(BurstPhase.Starting, BurstPhase.Warmup)
+                state.awaitReadyForMeasured()
+                TestProfilerRuntime.setModeAndSync(
+                    ruleMask = TestProfilerRuntime.RULE_CONTENTION,
+                    forwardFutex = false,
+                    resetFutexCounts = true,
+                )
+                state.advance(BurstPhase.Warmup, BurstPhase.Measured)
+                state.awaitFinishedMeasured()
+                TestProfilerRuntime.setModeAndSync(ruleMask = 0, forwardFutex = false, resetFutexCounts = false)
+                counts = TestProfilerRuntime.queryFutexCounts(state.workerTids.toList())
+                state.advance(BurstPhase.Measured, BurstPhase.Done)
+            } finally {
+                state.releaseAll()
+                TestProfilerRuntime.setModeAndSync(ruleMask = 0, forwardFutex = false, resetFutexCounts = false)
+                joinAll(threads)
+            }
+            state.failureOrNull()?.let { throw it }
+            buildAndVerifyResult(spec, state, counts)
         }
-        state.failureOrNull()?.let { throw it }
-        return buildAndVerifyResult(spec, state, counts)
-    }
 
     private fun startWorkers(
         spec: ContentionBudgetSpec,

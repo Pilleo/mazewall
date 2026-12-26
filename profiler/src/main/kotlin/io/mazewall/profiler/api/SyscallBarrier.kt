@@ -43,7 +43,13 @@ public fun interface SyscallMatcher {
 
 /** Internal marker allowing [SyscallBarrierCoordinator] to skip forwarding open/path syscalls for write-only matchers. */
 @MazewallExperimental
-internal interface WriteOnlySyscallMatcher : SyscallMatcher
+internal interface WriteOnlySyscallMatcher : SyscallMatcher {
+    val targetPort: Int?
+}
+
+/** Internal marker allowing [SyscallBarrierCoordinator] to forward write and path-open syscalls without forwarding unrelated syscalls. */
+@MazewallExperimental
+internal interface PathOpenSyscallMatcher : SyscallMatcher
 
 /** Factory helpers for common [SyscallMatcher] predicates. */
 @MazewallExperimental
@@ -58,6 +64,8 @@ public object SyscallMatchers {
         require(port in MIN_PORT..MAX_PORT) { "port out of range: $port" }
         require(asciiSubstring.isNotEmpty()) { "asciiSubstring must not be empty" }
         return object : WriteOnlySyscallMatcher {
+            override val targetPort: Int = port
+
             override fun matches(context: SyscallMatchContext): Boolean =
                 context.isWriteLike &&
                     context.fdMetadata?.peer?.port == port &&
@@ -70,6 +78,8 @@ public object SyscallMatchers {
     public fun socketWriteToPort(port: Int): SyscallMatcher {
         require(port in MIN_PORT..MAX_PORT) { "port out of range: $port" }
         return object : WriteOnlySyscallMatcher {
+            override val targetPort: Int = port
+
             override fun matches(context: SyscallMatchContext): Boolean = context.isWriteLike && context.fdMetadata?.peer?.port == port
         }
     }
@@ -78,9 +88,11 @@ public object SyscallMatchers {
     @JvmStatic
     public fun fileWritePathContaining(pathSubstring: String): SyscallMatcher {
         require(pathSubstring.isNotEmpty()) { "pathSubstring must not be empty" }
-        return SyscallMatcher { ctx ->
-            val target = ctx.pathOperand ?: ctx.fdMetadata?.path
-            target != null && pathSubstring in target
+        return object : PathOpenSyscallMatcher {
+            override fun matches(context: SyscallMatchContext): Boolean {
+                val target = context.pathOperand ?: context.fdMetadata?.path
+                return target != null && pathSubstring in target
+            }
         }
     }
 

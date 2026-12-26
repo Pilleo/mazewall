@@ -12,14 +12,20 @@ import io.mazewall.ffi.memory.writeInt
 import io.mazewall.ffi.memory.writeShort
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.close
+import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.BarrierTimeoutException
 import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.FdKind
+import io.mazewall.profiler.api.IoBoundarySpec
 import io.mazewall.profiler.api.KernelViolation
 import io.mazewall.profiler.api.MazewallAssertionError
 import io.mazewall.profiler.api.NetworkEndpoint
@@ -29,9 +35,11 @@ import io.mazewall.profiler.api.ViolationRule
 import io.mazewall.profiler.api.ViolationThread
 import io.mazewall.profiler.api.ViolationTiming
 import io.mazewall.profiler.internal.SockaddrDecoder
+import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -42,7 +50,7 @@ import java.util.concurrent.atomic.AtomicReference
 /** Dedicated bypass-registered inspector loop exchanging frames with `ProfilerDaemon --test-supervisor`. */
 internal class TestInspectorBridge(
     private val native: NativeEngine,
-    arch: Arch,
+    private val arch: Arch,
 ) {
     val activeHandler = AtomicReference<InspectedNotifHandler?>(null)
     val fdTable = FdDescriptorTable(native)
@@ -92,25 +100,62 @@ internal class TestInspectorBridge(
         pendingQueries.clear()
     }
 
+    internal fun failLoopStateForTest(cause: Throwable) {
+        failPendingQueries(cause)
+    }
+
+    // SUPPRESSION-RATIONALE: [daemon-boundary] Inspector loop must capture any failure so pending callers fail fast instead of hanging.
+    @Suppress("TooGenericExceptionCaught")
     private fun runLoop() {
-        prewarmInspectionClasses()
-        tidReady.complete(native.process.gettid().value)
-        awaitStart()
-        val clientFd = socketRef.get() ?: return
-        val decoder = TestSupervisorProtocol.FrameStreamDecoder()
-        NativeArena.ofConfined().use { arena ->
-            val pfd = arena.allocate(Layouts.POLLFD_SIZE, ALIGN_8)
-            val readBuf = arena.allocate(IO_BUFFER_BYTES, ALIGN_8)
-            val writeBuf = arena.allocate(IO_BUFFER_BYTES, ALIGN_8)
-            while (!stopRequested.get()) {
+        try {
+            prewarmInspectionClasses()
+            tidReady.complete(native.process.gettid().value)
+            awaitStart()
+            val clientFd = socketRef.get() ?: return
+            val decoder = TestSupervisorProtocol.FrameStreamDecoder()
+            NativeArena.ofConfined().use { arena ->
+                val pfd = arena.allocate(Layouts.POLLFD_SIZE, ALIGN_8)
+                val readBuf = arena.allocate(IO_BUFFER_BYTES, ALIGN_8)
+                val writeBuf = arena.allocate(IO_BUFFER_BYTES, ALIGN_8)
+                while (!stopRequested.get()) {
+                    drainOutbound(clientFd, writeBuf)
+                    pollAndRead(clientFd, pfd, readBuf, decoder)
+                }
                 drainOutbound(clientFd, writeBuf)
-                pollAndRead(clientFd, pfd, readBuf, decoder)
             }
-            drainOutbound(clientFd, writeBuf)
+        } catch (t: Throwable) {
+            failLoop(t)
+        }
+    }
+
+    private fun failLoop(cause: Throwable) {
+        stopRequested.set(true)
+        tidReady.completeExceptionally(cause)
+        System.err.println("mazewall-test-inspector failed: ${cause.javaClass.simpleName}: ${cause.message.orEmpty()}")
+        failPendingQueries(cause)
+        val clientFd = socketRef.get()
+        if (clientFd != null && clientFd.isLiveForIo()) {
+            outbound.offer(TestSupervisorProtocol.encodeCommand(SupervisorCommand.EnterPassThrough))
+            NativeArena.ofConfined().use { arena ->
+                val writeBuf = arena.allocate(IO_BUFFER_BYTES, ALIGN_8)
+                drainOutbound(clientFd, writeBuf)
+            }
+        }
+    }
+
+    private fun failPendingQueries(cause: Throwable) {
+        val iterator = pendingQueries.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            iterator.remove()
+            entry.value.completeExceptionally(cause)
         }
     }
 
     private fun prewarmInspectionClasses() {
+        val selfTid = native.process.gettid().value
+        val _ = LiveStackCorrelator.readOsThreadComm(selfTid)
+        val _ = ActiveTaskRegistry.resolveAtFreeze(selfTid, captureStack = false)
         val _ = fdTable.inspect(0, FdClassifierConfig())
         val _ = PayloadMemoryReader.looksLikeTlsAppData(ByteArray(TLS_PREWARM_BYTES))
         val _ = LiveStackCorrelator.captureStackTrace(Thread.currentThread())
@@ -119,9 +164,62 @@ internal class TestInspectorBridge(
             java.nio.ByteBuffer
                 .allocate(1)
                 .order(java.nio.ByteOrder.nativeOrder())
+        prewarmSocketAndMemoryPaths(selfTid)
+        prewarmIoEvaluatorPaths()
         for (cls in PREWARM_CLASSES) {
             val _ = Class.forName(cls.name, true, cls.classLoader)
         }
+    }
+
+    private fun prewarmSocketAndMemoryPaths(selfTid: Int) {
+        val warmSock =
+            native.raw
+                .syscall(
+                    arch[Syscall.SOCKET].toLong(),
+                    NativeArg.LongArg(NativeConstants.AF_UNIX.toLong()),
+                    NativeArg.LongArg((NativeConstants.SOCK_DGRAM or NativeConstants.SOCK_CLOEXEC).toLong()),
+                    NativeArg.LongArg(0L),
+                ).getFdOrThrow("prewarm inspector socket", FileDescriptorRole.UnixSocket)
+        try {
+            val _ = fdTable.inspectMetadata(warmSock.value, FdClassifierConfig())
+        } finally {
+            warmSock.close(native.fileSystem)
+        }
+        NativeArena.ofConfined().use { arena ->
+            val pathSeg = arena.allocate(PREWARM_PATH_BYTES)
+            val pathBytes = "/dev/null\u0000".toByteArray(java.nio.charset.StandardCharsets.UTF_8)
+            ManagedSegment.copy(pathBytes, 0, pathSeg, 0L, pathBytes.size)
+            val _ = with(arena) { payloadReader.readPathOperand(Tid(selfTid), ObservedTestSyscall.OPEN, longArrayOf(pathSeg.address())) }
+            val tsSeg = arena.allocate(PREWARM_TIMESPEC_BYTES)
+            tsSeg.writeInt(0L, 0)
+            val _ = with(arena) { payloadReader.readTimespecNonZero(Tid(selfTid), tsSeg.address()) }
+        }
+        val loopbackSockaddr = ByteArray(PREWARM_SOCKADDR_BYTES)
+        loopbackSockaddr[0] = NativeConstants.AF_INET.toByte()
+        loopbackSockaddr[SIN_PORT_HI_OFFSET] = LOOPBACK_PORT_HI
+        loopbackSockaddr[SIN_PORT_LO_OFFSET] = LOOPBACK_PORT_LO
+        loopbackSockaddr[SIN_ADDR_FIRST_OFFSET] = LOOPBACK_OCTET_127
+        loopbackSockaddr[SIN_ADDR_LAST_OFFSET] = LOOPBACK_OCTET_1
+        val _ = SockaddrDecoder.decode(loopbackSockaddr)
+    }
+
+    private fun prewarmIoEvaluatorPaths() {
+        val evaluator = IoBoundaryEvaluator(IoBoundarySpec.builder().build())
+        val corr = TaskCorrelation(0L, -1L, "prewarm", false, false, emptyList(), "prewarm")
+        val obs =
+            IoSyscallObservation(
+                syscall = ObservedTestSyscall.READ,
+                syscallNumber = 0,
+                fdMeta = null,
+                pathOperand = null,
+                correlation = corr,
+                offsetMillis = 0.0,
+                afterScopeClose = false,
+                isScopeAffiliated = true,
+                eventMeta = IoEventMeta(tid = 0, notifId = 1L),
+            )
+        evaluator.evaluateSyscall(obs)
+        evaluator.onCommit(1L, valid = false)
     }
 
     private fun awaitStart() {
@@ -251,9 +349,22 @@ internal class TestInspectorBridge(
         private const val IO_BUFFER_BYTES = 16_384L
         private const val ALIGN_8 = 8L
         private const val TLS_PREWARM_BYTES = 5
+        private const val PREWARM_PATH_BYTES = 16L
+        private const val PREWARM_TIMESPEC_BYTES = 16L
+        private const val PREWARM_SOCKADDR_BYTES = 16
+        private const val SIN_PORT_HI_OFFSET = 2
+        private const val SIN_PORT_LO_OFFSET = 3
+        private const val SIN_ADDR_FIRST_OFFSET = 4
+        private const val SIN_ADDR_LAST_OFFSET = 7
+        private const val LOOPBACK_PORT_HI: Byte = 0x15
+        private const val LOOPBACK_PORT_LO: Byte = 0x38
+        private const val LOOPBACK_OCTET_127: Byte = 127
+        private const val LOOPBACK_OCTET_1: Byte = 1
 
         private val PREWARM_CLASSES: List<Class<*>> =
             listOf(
+                CopyOnWriteArrayList::class.java,
+                Instant::class.java,
                 ObservedFdMetadata::class.java,
                 FdKind::class.java,
                 NetworkEndpoint::class.java,

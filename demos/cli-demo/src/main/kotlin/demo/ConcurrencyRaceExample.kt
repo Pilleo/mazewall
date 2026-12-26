@@ -343,7 +343,8 @@ internal object ConcurrencyRaceExample {
     fun main(args: Array<String>) {
         require(args.isEmpty()) { "Usage: ConcurrencyRaceExample (uses private loopback fixtures only)" }
         val outcome = runConcurrencyRaceDemo()
-        println("1. NAIVE 2-THREAD RUN: final balance = ${outcome.naiveFinalBalance} (race usually hidden)")
+        val naiveNote = if (outcome.naiveFinalBalance == 20) "(lost update occurred by chance)" else "(race hidden in this run)"
+        println("1. NAIVE 2-THREAD RUN: final balance = ${outcome.naiveFinalBalance} $naiveNote")
         println("   WITH SyscallBarrier: ${outcome.barrierLostUpdateHits}/${outcome.barrierRuns} runs deterministically hit lost update (balance=20)")
         println("2. KERNEL BLOCKHOUND: caught ${outcome.nativeSleepRuleCaught} on FFM usleep (app stack frame=${outcome.nativeSleepHasAppFrame})")
         println("3. TX & ORPHAN HYGIENE: caught ${outcome.txViolationRules} (app stack frame=${outcome.txHasAppFrame})")
