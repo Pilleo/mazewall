@@ -16,6 +16,7 @@ These examples create owned synthetic fixtures, not arbitrary operator files.
 | Agent compartments | `./gradlew :demos:agent-sandbox-demo:presentationTest --console=plain` | [Agent guide](agent-sandbox-demo/README.md): synthetic `MockAttackLlm` calls blocked by Landlock, Seccomp, and `USER_NOTIF` stack checks |
 | Spring, no agent | [Independent Spring quickstart](spring-boot-sandbox/README.md#start-here-ordinary-report-generation) | Ordinary report code, retained transaction advice and explicitly approved finished-JAR binding |
 | Spring HTTP API | [Reviewed report HTTP API](spring-report-api/README.md) | Spring Security, H2 JDBC rollback/commit, owned platform workers, and Process Portal boundaries |
+| K8s + Kubescape SBoB | [K8s Spring Boot SBoB demo](k8s-sbob-kubescape-demo/README.md) | Helm v3 `restricted` Pod → `mw-ig-enricher` → native `ContainerProfile` CRD YAML → `sbob reconcile` non-governing draft |
 | Web CVE matrix | [Vulnerable web app guide](vulnerable-web-app/README.md) | Profile-first web comparison (`admin`, `upload`, `zip-slip`, `ssrf`, `sqli` limit) |
 
 The core command demonstrates an approved read, a real denied sibling open, an

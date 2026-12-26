@@ -1,0 +1,6 @@
+apiVersion: v2
+name: sbob-orders-demo
+description: Minimal Helm v3 chart for the Mazewall SBoB + Kubescape ContainerProfile reconciliation demo
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
