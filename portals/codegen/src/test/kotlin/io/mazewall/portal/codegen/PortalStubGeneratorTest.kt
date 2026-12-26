@@ -20,6 +20,7 @@ import io.mazewall.portal.codegen.testapi.UnreadablePojoService
 import io.mazewall.portal.codegen.testapi.ValidPojoService
 import io.mazewall.portal.codegen.testapi.WrongReaderPojoService
 import io.mazewall.portal.spi.PortalGeneratedNames
+import io.mazewall.portal.spi.schema.BoundaryTypes.Kind
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
@@ -337,8 +338,8 @@ class PortalStubGeneratorTest {
         val method = PortalServiceSchema.compile(KotlinDataDtoService::class.java).methods.single()
         val kind = method.request.parameters
             .single()
-            .kind as BoundaryTypes.Kind.RecordT
-        assertTrue(kind.components.all { it.reader is BoundaryTypes.Kind.Reader.KotlinProperty }, kind.toString())
+            .kind as Kind.RecordT
+        assertTrue(kind.components.all { it.reader is Kind.Reader.KotlinProperty }, kind.toString())
 
         val stub =
             PortalStubGenerator
@@ -356,8 +357,8 @@ class PortalStubGeneratorTest {
         val method = PortalServiceSchema.compile(KotlinJvmRecordDtoService::class.java).methods.single()
         val kind = method.request.parameters
             .single()
-            .kind as BoundaryTypes.Kind.RecordT
-        assertTrue(kind.components.all { it.reader is BoundaryTypes.Kind.Reader.KotlinProperty }, kind.toString())
+            .kind as Kind.RecordT
+        assertTrue(kind.components.all { it.reader is Kind.Reader.KotlinProperty }, kind.toString())
 
         val stub =
             PortalStubGenerator

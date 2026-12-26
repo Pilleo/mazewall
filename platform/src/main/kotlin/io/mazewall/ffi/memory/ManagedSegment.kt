@@ -3,6 +3,7 @@ package io.mazewall.ffi.memory
 import io.mazewall.platform.lifecycle.MazewallInternal
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
+import java.nio.ByteBuffer
 
 /**
  * Models ownership and confinement of a native memory segment.
@@ -44,6 +45,19 @@ public sealed interface ManagedSegment {
             address: Long,
             size: Long,
         ): ManagedSegment = SharedSegment(MemorySegment.ofAddress(address).reinterpret(size))
+
+        /**
+         * Wraps a raw native address and size into a [ManagedSegment] bounded by [arena]'s lifetime
+         * so closing [arena] deterministically invalidates derived views before unmapping.
+         */
+        public fun ofAddress(
+            address: Long,
+            size: Long,
+            arena: NativeArena,
+        ): ManagedSegment {
+            val segment = MemorySegment.ofAddress(address).reinterpret(size, arena.arena, null)
+            return if (arena.isShared) SharedSegment(segment) else ConfinedSegment(segment)
+        }
 
         /**
          * Copies a byte array into a managed segment.
@@ -185,3 +199,7 @@ public val ManagedSegment.unwrap: java.lang.foreign.MemorySegment get() = this.n
 
 @MazewallInternal
 public fun ManagedSegment.readString(offset: Long): String = this.native.getString(offset)
+
+/** Returns a read-only [ByteBuffer] view over this segment without exposing FFM types. */
+@MazewallInternal
+public fun ManagedSegment.asReadOnlyByteBuffer(): ByteBuffer = this.native.asReadOnly().asByteBuffer()

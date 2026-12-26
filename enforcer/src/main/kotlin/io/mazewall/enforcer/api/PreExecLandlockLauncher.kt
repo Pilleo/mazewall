@@ -20,9 +20,11 @@ public class PreExecLandlockLaunchRequest(
     environment: Map<String, String>,
     public val redirectErrorStream: Boolean = true,
     public val logNewExec: Boolean = false,
+    readWritePaths: Set<Path> = emptySet(),
 ) {
     public val command: List<String> = java.util.List.copyOf(command)
     public val readOnlyPaths: Set<Path> = java.util.Set.copyOf(readOnlyPaths)
+    public val readWritePaths: Set<Path> = java.util.Set.copyOf(readWritePaths)
     public val environment: Map<String, String> = java.util.Map.copyOf(environment)
 
     init {
@@ -46,12 +48,16 @@ public class PreExecLandlockLaunchResult internal constructor(
 @OptIn(MazewallExperimental::class)
 public object PreExecLandlockLauncher {
     public fun start(request: PreExecLandlockLaunchRequest): PreExecLandlockLaunchResult {
+        request.readWritePaths.forEach { path ->
+            val real = path.toRealPath()
+            require(real != real.root) { "Pre-exec Landlock refuses readWritePath at filesystem root: $path" }
+        }
         val spec =
             ProcessSandboxSpec(
                 command = request.command,
                 workingDir = request.workingDir,
                 readOnlyPaths = request.readOnlyPaths,
-                readWritePaths = emptySet(),
+                readWritePaths = request.readWritePaths,
                 extraExecutables = emptySet(),
                 environment = request.environment,
                 options =

@@ -43,11 +43,31 @@ public data class PortalWorkerReady(
         public const val BASELINE: String = "hotspot-jit-filesystem-no-process-no-network-signal-scope-v3"
         public const val BASELINE_PRE_EXEC_ABI6: String = "hotspot-jit-pre-exec-landlock-signal-scope-v4"
         public const val BASELINE_PRE_EXEC_ABI1: String = "hotspot-jit-pre-exec-landlock-seccomp-signal-v4"
+        public const val BASELINE_PRE_EXEC_SCRATCH_ABI6: String = "hotspot-jit-pre-exec-landlock-scratch-signal-scope-v4"
+        public const val BASELINE_PRE_EXEC_SCRATCH_ABI1: String = "hotspot-jit-pre-exec-landlock-scratch-seccomp-signal-v4"
         private const val ABI_IPC_SCOPING = 6
-        private val ALLOWED_BASELINES = setOf(BASELINE, BASELINE_PRE_EXEC_ABI6, BASELINE_PRE_EXEC_ABI1)
+        private val ALLOWED_BASELINES =
+            setOf(
+                BASELINE,
+                BASELINE_PRE_EXEC_ABI6,
+                BASELINE_PRE_EXEC_ABI1,
+                BASELINE_PRE_EXEC_SCRATCH_ABI6,
+                BASELINE_PRE_EXEC_SCRATCH_ABI1,
+            )
         public val METHOD: PortalMethod.Generated = PortalInternalMethods.WORKER_READY
 
-        public fun preExecBaselineForAbi(abi: Int): String = if (abi >= ABI_IPC_SCOPING) BASELINE_PRE_EXEC_ABI6 else BASELINE_PRE_EXEC_ABI1
+        public fun preExecBaselineForAbi(abi: Int): String = preExecBaselineForAbi(abi, allowScratchFsWrites = false)
+
+        public fun preExecBaselineForAbi(
+            abi: Int,
+            allowScratchFsWrites: Boolean,
+        ): String =
+            when {
+                allowScratchFsWrites && abi >= ABI_IPC_SCOPING -> BASELINE_PRE_EXEC_SCRATCH_ABI6
+                allowScratchFsWrites -> BASELINE_PRE_EXEC_SCRATCH_ABI1
+                abi >= ABI_IPC_SCOPING -> BASELINE_PRE_EXEC_ABI6
+                else -> BASELINE_PRE_EXEC_ABI1
+            }
 
         private val HEX_DIGEST = Regex("[0-9a-f]{64}")
 

@@ -40,6 +40,28 @@ internal class PreExecLandlockLauncherTest {
                 environment = emptyMap(),
             )
         assertTrue(req.environment.isEmpty())
+        assertTrue(req.readWritePaths.isEmpty())
+
+        val rwReq =
+            PreExecLandlockLaunchRequest(
+                command = listOf("/bin/true"),
+                workingDir = Path.of("/tmp"),
+                readOnlyPaths = emptySet(),
+                environment = emptyMap(),
+                readWritePaths = setOf(Path.of("/tmp")),
+            )
+        assertEquals(setOf(Path.of("/tmp")), rwReq.readWritePaths)
+        assertThrows(IllegalArgumentException::class.java) {
+            PreExecLandlockLauncher.start(
+                PreExecLandlockLaunchRequest(
+                    command = listOf("/bin/true"),
+                    workingDir = Path.of("/tmp"),
+                    readOnlyPaths = emptySet(),
+                    environment = emptyMap(),
+                    readWritePaths = setOf(Path.of("/")),
+                ),
+            )
+        }
     }
 
     @Test

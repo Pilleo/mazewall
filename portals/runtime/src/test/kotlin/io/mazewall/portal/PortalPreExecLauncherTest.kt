@@ -76,6 +76,7 @@ internal class PortalPreExecLauncherTest {
                 "-XX:Flags=/tmp/flags",
                 "-XX:FlagsFile=/tmp/flags",
                 "-Djava.system.class.loader=evil.Loader",
+                "-Djava.io.tmpdir=/tmp/spoof",
                 "-XX:SharedArchiveFile=/tmp/app.jsa",
                 "-XX:ArchiveClassesAtExit=/tmp/app.jsa",
                 "-XX:+UseAppCDS",

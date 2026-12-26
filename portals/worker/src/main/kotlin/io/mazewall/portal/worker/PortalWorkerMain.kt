@@ -54,15 +54,20 @@ public object PortalWorkerMain {
                     args = args,
                     plan = plan,
                     preExecLandlock = true,
-                    requiredPolicy = PortalWorkerContainment::expectedWorkerPolicy,
+                    requiredPolicy = { PortalWorkerContainment.expectedWorkerPolicy(preExec.allowScratchFsWrites) },
                     requireLandlockSignalScope = false,
                     policyBaselineProvider = {
-                        PortalWorkerReady.preExecBaselineForAbi(requireNotNull(preExecReceipt).landlockAbi)
+                        PortalWorkerReady.preExecBaselineForAbi(
+                            requireNotNull(preExecReceipt).landlockAbi,
+                            allowScratchFsWrites = preExec.allowScratchFsWrites,
+                        )
                     },
                     installContainment = {
                         PortalWorkerContainment
-                            .installOnPreExecLandlockedDedicatedProcess(preExec.canary)
-                            .also { receipt ->
+                            .installOnPreExecLandlockedDedicatedProcess(
+                                probeCanary = preExec.canary,
+                                allowScratchFsWrites = preExec.allowScratchFsWrites,
+                            ).also { receipt ->
                                 preExecReceipt = receipt
                                 if (receipt.signalScopedByLandlock) {
                                     val _ = receipt.installationReceipt.requireProcessWideSignalIsolation()
@@ -100,6 +105,7 @@ public object PortalWorkerMain {
         val expectedGeneration: String?,
         val auditCanary: Path?,
         val guestClasspath: List<Path> = emptyList(),
+        val runtimeConfig: RuntimePortalWorkerConfig? = null,
     )
 
     internal interface WorkerStartupChannel {
@@ -131,9 +137,9 @@ public object PortalWorkerMain {
         val idleTimeoutMs = parseIdleTimeoutMs(property("io.mazewall.portal.worker.idleTimeoutMs"))
         val rawConfig = RawPortalWorkerBootstrap.parse(args, property("io.mazewall.portal.worker.dispatchers"))
         val guestClasspath = PortalWorkerGuestClasspath.parse(args)
-        require(guestClasspath.isEmpty() || rawConfig == null) {
-            "raw portal worker cannot be combined with ${PortalWorkerArgs.GUEST_CLASSPATH}"
-        }
+        val runtimeConfig = RuntimePortalWorkerBootstrap.parse(args, property("io.mazewall.portal.worker.dispatchers"), guestClasspath)
+        require(guestClasspath.isEmpty() || rawConfig == null) { "raw portal worker cannot be combined with ${PortalWorkerArgs.GUEST_CLASSPATH}" }
+        require(rawConfig == null || runtimeConfig == null) { "raw portal worker cannot be combined with runtime portal worker" }
         val parentSession =
             PortalWorkerArgs.optionalValue(
                 args = args,
@@ -142,7 +148,7 @@ public object PortalWorkerMain {
                 missingMessage = "missing required parent session",
             )
         val parent = parseParentLaunchOptions(args, parentSession)
-        val (group, bundle) = parseGenerationSelectors(args, rawConfig, enforceStrict = parentSession != null)
+        val (group, bundle) = parseGenerationSelectors(args, rawConfig, enforceStrict = parentSession != null && runtimeConfig == null)
         return WorkerLaunchDecision.Ready(
             WorkerLaunchPlan(
                 socketPath = args[0],
@@ -159,6 +165,7 @@ public object PortalWorkerMain {
                 expectedGeneration = parent.expectedGeneration,
                 auditCanary = parseAuditCanary(args),
                 guestClasspath = guestClasspath,
+                runtimeConfig = runtimeConfig,
             ),
         )
     }
@@ -225,11 +232,16 @@ public object PortalWorkerMain {
 
         data class Enabled(
             val canary: Path?,
+            val allowScratchFsWrites: Boolean = false,
         ) : PreExecMode
     }
 
     internal fun parsePreExecArgs(args: Array<String>): PreExecMode {
         val enabled = PortalWorkerArgs.singleFlag(args, PortalWorkerArgs.PRE_EXEC_LANDLOCK)
+        val allowScratchFsWrites = PortalWorkerArgs.singleFlag(args, PortalWorkerArgs.ALLOW_SCRATCH_FS_WRITES)
+        require(!allowScratchFsWrites || enabled) {
+            "${PortalWorkerArgs.ALLOW_SCRATCH_FS_WRITES} requires ${PortalWorkerArgs.PRE_EXEC_LANDLOCK}"
+        }
         val rawCanary =
             PortalWorkerArgs.optionalValue(
                 args = args,
@@ -246,7 +258,7 @@ public object PortalWorkerMain {
             }
         if (enabled) {
             require(PortalWorkerArgs.ISOLATED_LAUNCH_ID !in args) { "--pre-exec-landlock cannot be combined with --isolated-launch-id" }
-            return PreExecMode.Enabled(canary = canary)
+            return PreExecMode.Enabled(canary = canary, allowScratchFsWrites = allowScratchFsWrites)
         }
         return PreExecMode.Disabled
     }
@@ -332,6 +344,7 @@ public object PortalWorkerMain {
                                 preExecLandlock = preExecLandlock,
                                 rawConfig = plan.rawConfig,
                                 guestClasspath = plan.guestClasspath,
+                                runtimeConfig = plan.runtimeConfig,
                             )
                         },
                         installContainment = installContainment,
@@ -346,6 +359,7 @@ public object PortalWorkerMain {
                                 maxResponseBytes = startup?.maxResponseBytes ?: PortalFrame.MAX_PAYLOAD,
                                 guestClasspath = plan.guestClasspath,
                                 onGuestLoader = { guestLoader = it },
+                                runtimeConfig = plan.runtimeConfig,
                             ) { rawHandle = it }
                         },
                         publishReady = {
@@ -405,17 +419,16 @@ public object PortalWorkerMain {
         maxResponseBytes: Int,
         guestClasspath: List<Path> = emptyList(),
         onGuestLoader: (URLClassLoader) -> Unit = {},
+        runtimeConfig: RuntimePortalWorkerConfig? = null,
         onRawHandle: (RawPortalDispatcherHandle) -> Unit,
     ): PortalWorkerDispatcher {
         auditCanary?.let(::verifyAuditCanary)
         if (rawConfig != null) {
-            require(guestClasspath.isEmpty()) {
-                "raw portal worker cannot be combined with ${PortalWorkerArgs.GUEST_CLASSPATH}"
-            }
-            return RawPortalWorkerBootstrap
-                .createDispatcher(rawConfig, PortalWorkerMain::class.java.classLoader, maxResponseBytes)
-                .also(onRawHandle)
-                .dispatcher
+            require(guestClasspath.isEmpty() && runtimeConfig == null) { "raw portal worker cannot be combined with guest or runtime flags" }
+            return RawPortalWorkerBootstrap.createDispatcher(rawConfig, PortalWorkerMain::class.java.classLoader, maxResponseBytes).also(onRawHandle).dispatcher
+        }
+        if (runtimeConfig != null) {
+            return RuntimePortalWorkerBootstrap.createDispatcher(runtimeConfig, PortalWorkerMain::class.java.classLoader, maxResponseBytes).also(onRawHandle).dispatcher
         }
         val parentLoader = PortalWorkerMain::class.java.classLoader
         val dispatcherTable =
@@ -512,9 +525,13 @@ public object PortalWorkerMain {
         rawConfig: RawPortalWorkerConfig?,
         hooks: StartupHooks = StartupHooks(),
         guestClasspath: List<Path> = emptyList(),
+        runtimeConfig: RuntimePortalWorkerConfig? = null,
     ): RequiredStartup? {
         require(guestClasspath.isEmpty() || rawConfig == null) {
             "raw portal worker cannot be combined with ${PortalWorkerArgs.GUEST_CLASSPATH}"
+        }
+        require(rawConfig == null || runtimeConfig == null) {
+            "raw portal worker cannot be combined with runtime portal worker"
         }
         val session =
             PortalWorkerArgs.optionalValue(
@@ -550,7 +567,20 @@ public object PortalWorkerMain {
             channel.checkStartupDescriptors(launch)
         }
         channel.sendControl(permit.acknowledgement(), deadline)
-        val generation = hooks.captureGeneration(args, group, rawConfig)
+        val generation =
+            if (runtimeConfig != null) {
+                RuntimePortalWorkerBootstrap
+                    .captureRequiredGeneration(
+                    PortalWorkerGuestClasspath.combineWithBootPath(emptyList()),
+                    runtimeConfig,
+                    PortalWorkerMain::class.java.classLoader,
+                ).also { actual ->
+                    val expected = PortalWorkerArgs.requiredValue(args, PortalWorkerArgs.WORKER_GENERATION, "missing or duplicate required worker generation")
+                    verifyWorkerGeneration(expected, actual)
+                }
+            } else {
+                hooks.captureGeneration(args, group, rawConfig)
+            }
         return RequiredStartup(
             session = session,
             pid = pid,
@@ -687,6 +717,7 @@ public object PortalWorkerMain {
     )
 
     internal fun installWorkerContainment(): InstallationReceipt {
+        PortalWorkerContainment.lockNonDumpable()
         val policies = staticWorkerPolicies()
         return installOnSignalIsolatedDedicatedProcess(
             policies.filesystem,

@@ -73,6 +73,7 @@ object ArchitectureAtlasPolicy {
             AtlasModuleMetadata(":portals:runtime", "portals/runtime", "portals/runtime/api/runtime.api"),
             AtlasModuleMetadata(":portals:codegen", "portals/codegen", "portals/codegen/api/codegen.api"),
             AtlasModuleMetadata(":portals:worker", "portals/worker", "portals/worker/api/worker.api"),
+            AtlasModuleMetadata(":portals:processor", "portals/processor", null),
             AtlasModuleMetadata(":sbob:annotations", "sbob/annotations", null),
             AtlasModuleMetadata(":sbob:schema", "sbob/schema", "sbob/schema/api/schema.api"),
             AtlasModuleMetadata(":sbob:core", "sbob/core", "sbob/core/api/core.api"),

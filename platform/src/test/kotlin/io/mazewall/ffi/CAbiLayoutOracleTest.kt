@@ -233,6 +233,9 @@ class CAbiLayoutOracleTest {
         assertEquals(Layouts.STAT_DEV_OFFSET, actual.getValue("offset.stat.st_dev"))
         assertEquals(Layouts.STAT_INO_OFFSET, actual.getValue("offset.stat.st_ino"))
         assertEquals(Layouts.STAT_MODE_OFFSET, actual.getValue("offset.stat.st_mode"))
+        assertEquals(Layouts.STAT_SIZE_OFFSET, actual.getValue("offset.stat.st_size"))
+        assertEquals(NativeConstants.PROT_READ.toLong(), actual.getValue("const.PROT_READ"))
+        assertEquals(NativeConstants.MAP_PRIVATE.toLong(), actual.getValue("const.MAP_PRIVATE"))
     }
 
     private fun assertStage5ProfilerOracleConstants(actual: Map<String, Long>) {

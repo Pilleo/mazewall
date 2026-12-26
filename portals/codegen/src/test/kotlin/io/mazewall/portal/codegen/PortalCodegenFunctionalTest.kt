@@ -43,6 +43,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import java.lang.reflect.InvocationTargetException
 import java.net.URLClassLoader
 import java.nio.file.Files
@@ -95,6 +96,7 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
         }
     }
 
+    @Timeout(value = 5, unit = TimeUnit.MINUTES)
     @Test
     fun `generated sources round trip primitive and boxed Boolean is accessors`() {
         val apiJar = compileApiJar(projectDir)
@@ -263,6 +265,7 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
         assertTrue(result.output.contains("ARRAY_AND_LIST_OK"), result.output)
     }
 
+    @Timeout(value = 5, unit = TimeUnit.MINUTES)
     @Test
     fun `generated dispatcher and stub decoding reject malformed payloads before service entry`() {
         val apiJar = compileApiJar(projectDir)

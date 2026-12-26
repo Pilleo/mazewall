@@ -37,11 +37,12 @@ internal object PortalWorkerGuestClasspath {
             ) {
                 "invalid guest classpath entry: $entry"
             }
-            val normalized = Path.of(entry).toAbsolutePath().normalize()
+            val absolute = Path.of(entry).toAbsolutePath()
+            RawPortalClasspathValidation.requireNoSymlinkChain(absolute)
+            val normalized = absolute.normalize()
             require(normalized.fileName?.toString()?.endsWith(".jar", ignoreCase = true) == true) {
                 "guest classpath entries must be .jar files: $normalized"
             }
-            RawPortalClasspathValidation.requireNoSymlinkChain(normalized)
             require(Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS)) {
                 "guest classpath entry must be a regular JAR file: $normalized"
             }

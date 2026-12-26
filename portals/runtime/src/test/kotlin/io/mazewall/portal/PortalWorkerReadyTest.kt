@@ -106,12 +106,20 @@ class PortalWorkerReadyTest {
         assertEquals(PortalWorkerReady.BASELINE_PRE_EXEC_ABI6, PortalWorkerReady.preExecBaselineForAbi(8))
         assertEquals(PortalWorkerReady.BASELINE_PRE_EXEC_ABI1, PortalWorkerReady.preExecBaselineForAbi(5))
         assertEquals(PortalWorkerReady.BASELINE_PRE_EXEC_ABI1, PortalWorkerReady.preExecBaselineForAbi(1))
+        assertEquals(PortalWorkerReady.BASELINE_PRE_EXEC_SCRATCH_ABI6, PortalWorkerReady.preExecBaselineForAbi(6, allowScratchFsWrites = true))
+        assertEquals(PortalWorkerReady.BASELINE_PRE_EXEC_SCRATCH_ABI1, PortalWorkerReady.preExecBaselineForAbi(5, allowScratchFsWrites = true))
 
         val abi6Ready = ready.copy(policyBaseline = PortalWorkerReady.BASELINE_PRE_EXEC_ABI6)
         val abi1Ready = ready.copy(policyBaseline = PortalWorkerReady.BASELINE_PRE_EXEC_ABI1)
+        val scratchAbi6Ready = ready.copy(policyBaseline = PortalWorkerReady.BASELINE_PRE_EXEC_SCRATCH_ABI6)
+        val scratchAbi1Ready = ready.copy(policyBaseline = PortalWorkerReady.BASELINE_PRE_EXEC_SCRATCH_ABI1)
         assertEquals(abi6Ready, PortalWorkerReady.accept(abi6Ready.frame(), abi6Ready))
         assertEquals(abi1Ready, PortalWorkerReady.accept(abi1Ready.frame(), abi1Ready))
+        assertEquals(scratchAbi6Ready, PortalWorkerReady.accept(scratchAbi6Ready.frame(), scratchAbi6Ready))
+        assertEquals(scratchAbi1Ready, PortalWorkerReady.accept(scratchAbi1Ready.frame(), scratchAbi1Ready))
         assertThrows(IllegalArgumentException::class.java) { PortalWorkerReady.accept(abi1Ready.frame(), abi6Ready) }
+        assertThrows(IllegalArgumentException::class.java) { PortalWorkerReady.accept(abi6Ready.frame(), scratchAbi6Ready) }
+        assertThrows(IllegalArgumentException::class.java) { PortalWorkerReady.accept(scratchAbi1Ready.frame(), scratchAbi6Ready) }
         assertThrows(IllegalArgumentException::class.java) { PortalWorkerReady.accept(abi6Ready.frame(), ready) }
         assertThrows(IllegalArgumentException::class.java) { ready.copy(policyBaseline = "unknown-v99") }
     }
