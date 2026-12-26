@@ -32,6 +32,10 @@ import java.nio.file.Path
 /** Strict, bounded, reflection-free JSON parser for [XrayReport] lockfiles. */
 internal object XrayReportJsonCodec {
     private const val MAX_JSON_BYTES: Long = 32L * 1024L * 1024L
+    private const val UTF8_MAX_1BYTE = 0x7F
+    private const val UTF8_MAX_2BYTE = 0x7FF
+    private const val UTF8_3BYTE_LEN = 3L
+    private const val UTF8_4BYTE_LEN = 4L
 
     fun readPath(path: Path): XrayReport {
         if (!Files.isRegularFile(path)) {
@@ -56,7 +60,7 @@ internal object XrayReportJsonCodec {
     }
 
     fun parse(json: String): XrayReport {
-        val byteLen = json.toByteArray(StandardCharsets.UTF_8).size.toLong()
+        val byteLen = utf8ByteLengthBounded(json, MAX_JSON_BYTES)
         if (byteLen > MAX_JSON_BYTES) {
             invalidInput("X-Ray JSON payload ($byteLen bytes) exceeds limit ($MAX_JSON_BYTES bytes)")
         }
@@ -75,10 +79,16 @@ internal object XrayReportJsonCodec {
     private fun decodeReport(obj: JsonObject): XrayReport {
         val subjectName = reqString(obj, "subjectName", "report")
         val completeness = reqEnum<XrayCompleteness>(obj, "completeness", "report")
-        val unanalyzedCount = optInt(obj, "unanalyzedArtifactCount", "report") ?: 0
+        val unanalyzedCount = optNonNegativeIntOrDefault(obj, "unanalyzedArtifactCount", "report", 0)
         val imageContext = optObject(obj, "imageContext", "report")?.let(::decodeImageContext)
         val gaps = reqArray(obj, "guaranteeGaps", "report").mapIndexed { idx, el -> decodeGap(asObj(el, "guaranteeGaps[$idx]"), "guaranteeGaps[$idx]") }
         val artifacts = reqArray(obj, "artifacts", "report").mapIndexed { idx, el -> decodeArtifact(asObj(el, "artifacts[$idx]"), "artifacts[$idx]") }
+        val seenIds = HashSet<String>(artifacts.size)
+        for (artifact in artifacts) {
+            if (!seenIds.add(artifact.id)) {
+                invalidInput("Duplicate artifact id '${artifact.id}' in X-Ray JSON report")
+            }
+        }
         return XrayReport(
             subjectName = subjectName,
             completeness = completeness,
@@ -94,16 +104,16 @@ internal object XrayReportJsonCodec {
             imageFormat = reqString(obj, "imageFormat", "imageContext"),
             platform = optString(obj, "platform", "imageContext"),
             imageDigest = optString(obj, "imageDigest", "imageContext"),
-            detectedJdkFeature = optInt(obj, "detectedJdkFeature", "imageContext"),
+            detectedJdkFeature = optPositiveInt(obj, "detectedJdkFeature", "imageContext"),
             user = optString(obj, "user", "imageContext"),
-            runsAsRoot = optBoolean(obj, "runsAsRoot", "imageContext") ?: false,
+            runsAsRoot = optBooleanOrDefault(obj, "runsAsRoot", "imageContext", false),
             entrypoint = optStringList(obj, "entrypoint", "imageContext"),
             cmd = optStringList(obj, "cmd", "imageContext"),
-            shellWrappedEntrypoint = optBoolean(obj, "shellWrappedEntrypoint", "imageContext") ?: false,
+            shellWrappedEntrypoint = optBooleanOrDefault(obj, "shellWrappedEntrypoint", "imageContext", false),
             envVarNames = optStringList(obj, "envVarNames", "imageContext"),
             detectedJvmFlags = optStringList(obj, "detectedJvmFlags", "imageContext"),
             skippedJdkRoots = optStringList(obj, "skippedJdkRoots", "imageContext"),
-            nonJvmFileCount = optInt(obj, "nonJvmFileCount", "imageContext") ?: 0,
+            nonJvmFileCount = optNonNegativeIntOrDefault(obj, "nonJvmFileCount", "imageContext", 0),
         )
 
     private fun decodeGap(
@@ -133,12 +143,12 @@ internal object XrayReportJsonCodec {
             effects = optEnumList(obj, "effects", ctx),
             clinitEffects = optEnumList(obj, "clinitEffects", ctx),
             envVars = optStringList(obj, "envVars", ctx),
-            readsFullEnv = optBoolean(obj, "readsFullEnv", ctx) ?: false,
-            hasDynamicEnv = optBoolean(obj, "hasDynamicEnv", ctx) ?: false,
+            readsFullEnv = optBooleanOrDefault(obj, "readsFullEnv", ctx, false),
+            hasDynamicEnv = optBooleanOrDefault(obj, "hasDynamicEnv", ctx, false),
             systemProperties = optStringList(obj, "systemProperties", ctx),
-            readsFullSysProps = optBoolean(obj, "readsFullSysProps", ctx) ?: false,
-            hasDynamicSysProp = optBoolean(obj, "hasDynamicSysProp", ctx) ?: false,
-            requiresNativeAccess = optBoolean(obj, "requiresNativeAccess", ctx) ?: false,
+            readsFullSysProps = optBooleanOrDefault(obj, "readsFullSysProps", ctx, false),
+            hasDynamicSysProp = optBooleanOrDefault(obj, "hasDynamicSysProp", ctx, false),
+            requiresNativeAccess = optBooleanOrDefault(obj, "requiresNativeAccess", ctx, false),
             bundledNativeLibraries = optStringList(obj, "bundledNativeLibraries", ctx),
             riskFlags = optEnumList(obj, "riskFlags", ctx),
             referencedHighImpactArtifacts = optStringList(obj, "referencedHighImpactArtifacts", ctx),
@@ -205,19 +215,33 @@ internal object XrayReportJsonCodec {
         return prim.content
     }
 
-    private fun optBoolean(
+    private fun optBooleanOrDefault(
         obj: JsonObject,
         key: String,
         ctx: String,
-    ): Boolean? {
-        val raw = obj[key] ?: return null
-        if (raw is JsonNull) return null
+        default: Boolean,
+    ): Boolean {
+        val raw = obj[key] ?: return default
         val prim = raw as? JsonPrimitive ?: invalidInput("Expected JSON boolean at '$ctx.$key'")
         if (prim.isString) invalidInput("Expected JSON boolean at '$ctx.$key'")
         return prim.booleanOrNull ?: invalidInput("Expected JSON boolean at '$ctx.$key'")
     }
 
-    private fun optInt(
+    private fun optNonNegativeIntOrDefault(
+        obj: JsonObject,
+        key: String,
+        ctx: String,
+        default: Int,
+    ): Int {
+        val raw = obj[key] ?: return default
+        val prim = raw as? JsonPrimitive ?: invalidInput("Expected JSON integer at '$ctx.$key'")
+        if (prim.isString) invalidInput("Expected JSON integer at '$ctx.$key'")
+        val value = prim.intOrNull ?: invalidInput("Expected JSON integer at '$ctx.$key'")
+        if (value < 0) invalidInput("Expected non-negative integer at '$ctx.$key' (got $value)")
+        return value
+    }
+
+    private fun optPositiveInt(
         obj: JsonObject,
         key: String,
         ctx: String,
@@ -226,7 +250,33 @@ internal object XrayReportJsonCodec {
         if (raw is JsonNull) return null
         val prim = raw as? JsonPrimitive ?: invalidInput("Expected JSON integer at '$ctx.$key'")
         if (prim.isString) invalidInput("Expected JSON integer at '$ctx.$key'")
-        return prim.intOrNull ?: invalidInput("Expected JSON integer at '$ctx.$key'")
+        val value = prim.intOrNull ?: invalidInput("Expected JSON integer at '$ctx.$key'")
+        if (value <= 0) invalidInput("Expected positive integer at '$ctx.$key' (got $value)")
+        return value
+    }
+
+    internal fun utf8ByteLengthBounded(
+        text: String,
+        limit: Long,
+    ): Long {
+        if (text.length.toLong() > limit) return text.length.toLong()
+        var bytes = 0L
+        var i = 0
+        while (i < text.length) {
+            val ch = text[i]
+            when {
+                ch.code <= UTF8_MAX_1BYTE -> bytes += 1L
+                ch.code <= UTF8_MAX_2BYTE -> bytes += 2L
+                Character.isHighSurrogate(ch) && i + 1 < text.length && Character.isLowSurrogate(text[i + 1]) -> {
+                    bytes += UTF8_4BYTE_LEN
+                    i++
+                }
+                else -> bytes += UTF8_3BYTE_LEN
+            }
+            if (bytes > limit) return bytes
+            i++
+        }
+        return bytes
     }
 
     private fun optStringList(

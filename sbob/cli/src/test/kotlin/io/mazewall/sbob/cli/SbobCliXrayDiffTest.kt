@@ -120,9 +120,17 @@ class SbobCliXrayDiffTest {
         assertEquals(ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED.code, partialCode)
         assertTrue(partialOut.contains("ESCALATION DETECTED"))
         assertTrue(partialErr.contains("PARTIAL_UNVERIFIED"))
+        assertTrue(partialErr.contains("incomplete gap(s)"))
 
         val (allowCode, _, _) = runCli("xray-diff", "--baseline", baseJson.toString(), "--dir", partialDir.toString(), "--allow-partial")
         assertEquals(0, allowCode)
+
+        val (allowEscCode, _, allowEscErr) =
+            runCli("xray-diff", "--baseline", baseJson.toString(), "--dir", partialDir.toString(), "--allow-partial", "--fail-on-escalation")
+        assertEquals(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE.code, allowEscCode)
+        assertTrue(allowEscErr.contains("unanalyzedIncreased=true"))
+        assertTrue(allowEscErr.contains("postureEscalated=false"))
+        assertTrue(allowEscErr.contains("escalatingGlobalGaps="))
 
         assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, runCli("xray-diff", "--baseline", baseJson.toString()).first)
         assertEquals(

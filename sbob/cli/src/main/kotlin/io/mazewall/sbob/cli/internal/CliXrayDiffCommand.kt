@@ -4,6 +4,7 @@ import io.mazewall.sbob.core.DependencyXrayOptions
 import io.mazewall.sbob.core.XrayCompleteness
 import io.mazewall.sbob.core.XrayDiffFormat
 import io.mazewall.sbob.core.XrayDiffReport
+import io.mazewall.sbob.core.XrayGuaranteeGapSeverity
 import io.mazewall.sbob.core.XrayReport
 import io.mazewall.sbob.core.XrayReportDiffer
 import io.mazewall.sbob.schema.ExitCode
@@ -77,17 +78,23 @@ internal object CliXrayDiffCommand {
         diff: XrayDiffReport,
     ) {
         if (diff.candidateCompleteness == XrayCompleteness.PARTIAL_UNVERIFIED && !parsed.hasFlag("allow-partial")) {
+            val incompleteGaps = diff.candidateGuaranteeGaps.count { it.severity == XrayGuaranteeGapSeverity.INCOMPLETE }
             throw SbobFailureException(
                 ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
                 "Candidate X-Ray scan '${diff.candidateSubject}' is PARTIAL_UNVERIFIED " +
-                    "(${diff.candidateUnanalyzedCount} unanalyzed artifact(s)); pass --allow-partial to accept incomplete results",
+                    "(${diff.candidateUnanalyzedCount} unanalyzed artifact(s), $incompleteGaps incomplete gap(s)); " +
+                    "pass --allow-partial to accept incomplete results",
             )
         }
         if (parsed.hasFlag("fail-on-escalation") && diff.hasEscalation) {
+            val unanalyzedIncreased = diff.candidateUnanalyzedCount > diff.baselineUnanalyzedCount
+            val postureEscalated = diff.imagePostureDiff?.hasEscalation == true
+            val escalatingGlobalGaps = diff.addedGlobalGaps.count { it.severity != XrayGuaranteeGapSeverity.LIMITATION }
             throw SbobFailureException(
                 ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
                 "X-Ray capability escalation detected between '${diff.baselineSubject}' and '${diff.candidateSubject}' " +
-                    "(escalatedArtifacts=${diff.escalatedArtifactCount}, completenessRegressed=${diff.completenessRegressed})",
+                    "(escalatedArtifacts=${diff.escalatedArtifactCount}, completenessRegressed=${diff.completenessRegressed}, " +
+                    "unanalyzedIncreased=$unanalyzedIncreased, postureEscalated=$postureEscalated, escalatingGlobalGaps=$escalatingGlobalGaps)",
             )
         }
     }

@@ -2,6 +2,7 @@ package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.core.XrayArtifactDiff
 import io.mazewall.sbob.core.XrayArtifactDiffStatus
+import io.mazewall.sbob.core.XrayArtifactRole
 import io.mazewall.sbob.core.XrayDiffReport
 import io.mazewall.sbob.core.XrayGuaranteeGapSeverity
 import io.mazewall.sbob.core.XrayImagePostureDiff
@@ -14,11 +15,16 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import java.nio.charset.StandardCharsets
 
 // @ref: docs/architecture/proposal-sbob-xray-diff.md
 
 /** Deterministic renderers for [XrayDiffReport] (`text`, `markdown`, `json`, and SARIF 2.1.0). */
 internal object XrayDiffRenderer {
+    private const val GUARANTEE_DISCLAIMER =
+        "NO ESCALATION does not mean guaranteed safe; offline static bytecode analysis cannot prove absence of dynamic, reflective, native, or non-JVM behavior."
+    private const val CONFINEMENT_NOTE =
+        "Enforce hard OS boundaries at the Linux kernel with MazeWall (ProcessLockdown / MazewallProcess / Portals)."
     private const val RULE_COMPLETENESS = "SBOB_XRAY_COMPLETENESS_REGRESSION"
     private const val RULE_GLOBAL_GAP = "SBOB_XRAY_GLOBAL_GAP"
     private const val RULE_POSTURE = "SBOB_XRAY_IMAGE_POSTURE_REGRESSION"
@@ -31,6 +37,10 @@ internal object XrayDiffRenderer {
     private const val RULE_GAP_CODE = "SBOB_XRAY_NEW_GAP_CODE"
     private const val RULE_HIGH_IMPACT_REF = "SBOB_XRAY_NEW_HIGH_IMPACT_REF"
     private const val RULE_ADDED_HIGH_IMPACT = "SBOB_XRAY_ADDED_HIGH_IMPACT_ARTIFACT"
+    private const val HEX_DIGITS = "0123456789ABCDEF"
+    private const val BYTE_MASK = 0xFF
+    private const val NIBBLE_SHIFT = 4
+    private const val NIBBLE_MASK = 0x0F
 
     private val ruleDescriptions: Map<String, String> =
         mapOf(
@@ -141,14 +151,19 @@ internal object XrayDiffRenderer {
             put("baselineUnanalyzedCount", diff.baselineUnanalyzedCount)
             put("candidateUnanalyzedCount", diff.candidateUnanalyzedCount)
             diff.imagePostureDiff?.let { put("imagePostureDiff", postureJson(it)) }
+            put("guaranteeLimitations", guaranteeLimitationsJson(diff))
             put("addedGlobalGaps", buildJsonArray { diff.addedGlobalGaps.forEach { add(gapJson(it)) } })
             put("candidateGuaranteeGapCount", diff.candidateGuaranteeGaps.size)
+            put("candidateGuaranteeGaps", buildJsonArray { diff.candidateGuaranteeGaps.forEach { add(gapJson(it)) } })
             put("artifactDiffs", buildJsonArray { diff.artifactDiffs.forEach { add(artifactDiffJson(it)) } })
         }.toString()
 
     fun renderSarif(diff: XrayDiffReport): String {
         val findings = buildSarifFindings(diff)
         val ruleIds = findings.map { it.ruleId }.distinct()
+        val inc = diff.candidateGuaranteeGaps.count { it.severity == XrayGuaranteeGapSeverity.INCOMPLETE }
+        val warn = diff.candidateGuaranteeGaps.count { it.severity == XrayGuaranteeGapSeverity.WARNING }
+        val lim = diff.candidateGuaranteeGaps.count { it.severity == XrayGuaranteeGapSeverity.LIMITATION }
         return buildJsonObject {
             put("\$schema", "https://json.schemastore.org/sarif-2.1.0.json")
             put("version", "2.1.0")
@@ -168,6 +183,21 @@ internal object XrayDiffRenderer {
                             }
                         }
                     }
+                    put("properties", guaranteeLimitationsJson(diff))
+                    putJsonArray("invocations") {
+                        addJsonObject {
+                            put("executionSuccessful", true)
+                            putJsonArray("toolExecutionNotifications") {
+                                addJsonObject {
+                                    put("level", "note")
+                                    putJsonObject("descriptor") { put("id", "SBOB_XRAY_STATIC_LIMITATIONS") }
+                                    putJsonObject("message") {
+                                        put("text", "Candidate active gaps: INCOMPLETE=$inc, WARNING=$warn, LIMITATION=$lim. $GUARANTEE_DISCLAIMER $CONFINEMENT_NOTE")
+                                    }
+                                }
+                            }
+                        }
+                    }
                     putJsonArray("results") {
                         findings.forEach { f ->
                             addJsonObject {
@@ -177,7 +207,7 @@ internal object XrayDiffRenderer {
                                 putJsonArray("locations") {
                                     addJsonObject {
                                         putJsonObject("physicalLocation") {
-                                            putJsonObject("artifactLocation") { put("uri", f.subject) }
+                                            putJsonObject("artifactLocation") { put("uri", toSarifUri(f.subject)) }
                                         }
                                     }
                                 }
@@ -229,13 +259,8 @@ internal object XrayDiffRenderer {
         if (art.addedRoles.isNotEmpty()) sb.appendLine("    + roles: ${art.addedRoles.joinToString(", ") { it.name }}")
         if (art.addedEffects.isNotEmpty()) sb.appendLine("    + effects: ${art.addedEffects.joinToString(", ") { it.name }}")
         if (art.addedClinitEffects.isNotEmpty()) sb.appendLine("    + clinitEffects: ${art.addedClinitEffects.joinToString(", ") { it.name }}")
-        val envAdditions =
-            buildList {
-                addAll(art.addedEnvVars)
-                if (art.readsFullEnvEscalated) add("<System.getenv()>")
-                if (art.hasDynamicEnvEscalated) add("<dynamic>")
-            }
-        if (envAdditions.isNotEmpty()) sb.appendLine("    + envReads: ${envAdditions.joinToString(", ")}")
+        val envList = envAdditions(art)
+        if (envList.isNotEmpty()) sb.appendLine("    + envReads: ${envList.joinToString(", ")}")
         if (art.requiresNativeAccessEscalated) sb.appendLine("    + nativeAccess: requires --enable-native-access")
         if (art.addedNativeLibraries.isNotEmpty()) sb.appendLine("    + nativeLibs: ${art.addedNativeLibraries.joinToString(", ")}")
         if (art.addedHighImpactRefs.isNotEmpty()) sb.appendLine("    + highImpactRefs: ${art.addedHighImpactRefs.joinToString(", ")}")
@@ -270,6 +295,7 @@ internal object XrayDiffRenderer {
         if (p.baselineUser != p.candidateUser) sb.appendLine("| `user` | ${mdCode(p.baselineUser ?: "<none>", true)} -> ${mdCode(p.candidateUser ?: "<none>", true)} |")
         if (p.baselineJdkFeature != p.candidateJdkFeature) sb.appendLine("| `jdkFeature` | `${p.baselineJdkFeature ?: "none"}` -> `${p.candidateJdkFeature ?: "none"}` |")
         if (p.addedJvmFlags.isNotEmpty()) sb.appendLine("| `+jvmFlags` | ${p.addedJvmFlags.joinToString(", ") { mdCode(it, true) }} |")
+        if (p.removedJvmFlags.isNotEmpty()) sb.appendLine("| `-jvmFlags` | ${p.removedJvmFlags.joinToString(", ") { mdCode(it, true) }} |")
         if (p.addedEnvVarNames.isNotEmpty()) sb.appendLine("| `+envVarNames` | ${p.addedEnvVarNames.joinToString(", ") { mdCode(it, true) }} |")
         if (p.entrypointChanged) sb.appendLine("| `entrypoint` | changed |")
         if (p.cmdChanged) sb.appendLine("| `cmd` | changed |")
@@ -283,14 +309,15 @@ internal object XrayDiffRenderer {
         sb.appendLine("| Artifact | Status | Added Risks / Roles | Added Effects / `<clinit>` | Env / Native / Gaps |")
         sb.appendLine("|---|---|---|---|---|")
         for (art in escalated) {
-            val idCell = "${mdCode(art.id, true)}${versionTransitionMd(art)}"
+            val idCell = "${mdCode(art.id, true)}${versionTransitionMd(art, inTable = true)}"
             val risksAndRoles = (art.addedRiskFlags.map { "`${it.name}`" } + art.addedRoles.map { "`${it.name}`" }).joinToString(", ").ifEmpty { "—" }
             val fx = (art.addedEffects.map { "`${it.name}`" } + art.addedClinitEffects.map { "`clinit:${it.name}`" }).joinToString(", ").ifEmpty { "—" }
+            val envList = envAdditions(art)
             val extras =
                 buildList {
-                    if (art.addedEnvVars.isNotEmpty() || art.readsFullEnvEscalated || art.hasDynamicEnvEscalated) add("env")
+                    if (envList.isNotEmpty()) add("env=${envList.joinToString(",") { mdCode(it, true) }}")
                     if (art.requiresNativeAccessEscalated) add("`--enable-native-access`")
-                    if (art.addedNativeLibraries.isNotEmpty()) add("nativeLibs=${art.addedNativeLibraries.size}")
+                    if (art.addedNativeLibraries.isNotEmpty()) add("nativeLibs=${art.addedNativeLibraries.joinToString(",") { mdCode(it, true) }}")
                     if (art.addedHighImpactRefs.isNotEmpty()) add("refs=${art.addedHighImpactRefs.joinToString(",") { mdCode(it, true) }}")
                     art.addedGapCodes.forEach { add("`${it.name}`") }
                 }.joinToString(", ").ifEmpty { "—" }
@@ -350,10 +377,18 @@ internal object XrayDiffRenderer {
         art: XrayArtifactDiff,
         out: MutableList<SarifFinding>,
     ) {
+        val privRoles = art.addedRoles.filter { it != XrayArtifactRole.LIBRARY }
         if (art.status == XrayArtifactDiffStatus.ADDED) {
-            out.add(SarifFinding(RULE_ADDED_HIGH_IMPACT, "warning", art.location, "Added high-impact artifact ${art.id}"))
+            val level = if (art.addedRiskFlags.isNotEmpty() || art.addedClinitEffects.isNotEmpty() || privRoles.isNotEmpty()) "error" else "warning"
+            out.add(SarifFinding(RULE_ADDED_HIGH_IMPACT, level, art.location, describeAddedArtifactEscalation(art, privRoles)))
             return
         }
+        val envList = envAdditions(art)
+        val nativeParts =
+            buildList {
+                if (art.requiresNativeAccessEscalated) add("--enable-native-access")
+                addAll(art.addedNativeLibraries)
+            }
         addSarifIf(art.addedRiskFlags.isNotEmpty(), out, RULE_RISK_FLAG, "error", art.location) {
             "${art.id} added risk flags: ${art.addedRiskFlags.joinToString(", ") { it.name }}"
         }
@@ -363,22 +398,49 @@ internal object XrayDiffRenderer {
         addSarifIf(art.addedEffects.isNotEmpty(), out, RULE_EFFECT, "warning", art.location) {
             "${art.id} added OS effects: ${art.addedEffects.joinToString(", ") { it.name }}"
         }
-        addSarifIf(art.addedNativeLibraries.isNotEmpty() || art.requiresNativeAccessEscalated, out, RULE_NATIVE, "warning", art.location) {
-            "${art.id} escalated native/FFI surface"
+        addSarifIf(nativeParts.isNotEmpty(), out, RULE_NATIVE, "warning", art.location) {
+            "${art.id} escalated native/FFI surface: ${nativeParts.joinToString(", ")}"
         }
-        addSarifIf(art.addedEnvVars.isNotEmpty() || art.readsFullEnvEscalated || art.hasDynamicEnvEscalated, out, RULE_ENV, "warning", art.location) {
-            "${art.id} escalated environment variable reads"
+        addSarifIf(envList.isNotEmpty(), out, RULE_ENV, "warning", art.location) {
+            "${art.id} escalated environment variable reads: ${envList.joinToString(", ")}"
         }
-        addSarifIf(art.addedRoles.any { it.name != "LIBRARY" }, out, RULE_ROLE, "error", art.location) {
-            "${art.id} added roles: ${art.addedRoles.joinToString(", ") { it.name }}"
+        addSarifIf(privRoles.isNotEmpty(), out, RULE_ROLE, "error", art.location) {
+            "${art.id} added roles: ${privRoles.joinToString(", ") { it.name }}"
         }
         addSarifIf(art.addedGapCodes.isNotEmpty(), out, RULE_GAP_CODE, "warning", art.location) {
             "${art.id} added gap codes: ${art.addedGapCodes.joinToString(", ") { it.name }}"
         }
-        addSarifIf(art.addedHighImpactRefs.isNotEmpty(), out, RULE_HIGH_IMPACT_REF, "warning", art.location) {
+        addSarifIf(art.baselineSha256 != art.candidateSha256 && art.addedHighImpactRefs.isNotEmpty(), out, RULE_HIGH_IMPACT_REF, "warning", art.location) {
             "${art.id} added high-impact refs: ${art.addedHighImpactRefs.joinToString(", ")}"
         }
     }
+
+    private fun describeAddedArtifactEscalation(
+        art: XrayArtifactDiff,
+        privRoles: List<XrayArtifactRole>,
+    ): String {
+        val parts = mutableListOf<String>()
+        val addPart: (String, List<String>) -> Unit = { label, items ->
+            if (items.isNotEmpty()) parts.add("$label=${items.joinToString(",")}")
+        }
+        addPart("riskFlags", art.addedRiskFlags.map { it.name })
+        addPart("roles", privRoles.map { it.name })
+        addPart("effects", art.addedEffects.map { it.name })
+        addPart("clinit", art.addedClinitEffects.map { it.name })
+        addPart("env", envAdditions(art))
+        if (art.requiresNativeAccessEscalated) parts.add("nativeAccess=--enable-native-access")
+        addPart("nativeLibs", art.addedNativeLibraries)
+        addPart("gaps", art.addedGapCodes.map { it.name })
+        val suffix = if (parts.isEmpty()) "" else " (${parts.joinToString("; ")})"
+        return "Added high-impact artifact ${art.id}$suffix"
+    }
+
+    private fun envAdditions(art: XrayArtifactDiff): List<String> =
+        buildList {
+            addAll(art.addedEnvVars)
+            if (art.readsFullEnvEscalated) add("<System.getenv()>")
+            if (art.hasDynamicEnvEscalated) add("<dynamic>")
+        }
 
     private fun addSarifIf(
         condition: Boolean,
@@ -390,6 +452,15 @@ internal object XrayDiffRenderer {
     ) {
         if (condition) out.add(SarifFinding(ruleId, level, location, message()))
     }
+
+    private fun guaranteeLimitationsJson(diff: XrayDiffReport): JsonObject =
+        buildJsonObject {
+            put("incompleteCount", diff.candidateGuaranteeGaps.count { it.severity == XrayGuaranteeGapSeverity.INCOMPLETE })
+            put("warningCount", diff.candidateGuaranteeGaps.count { it.severity == XrayGuaranteeGapSeverity.WARNING })
+            put("limitationCount", diff.candidateGuaranteeGaps.count { it.severity == XrayGuaranteeGapSeverity.LIMITATION })
+            put("disclaimer", GUARANTEE_DISCLAIMER)
+            put("confinementNote", CONFINEMENT_NOTE)
+        }
 
     private fun postureJson(p: XrayImagePostureDiff): JsonObject =
         buildJsonObject {
@@ -414,6 +485,7 @@ internal object XrayDiffRenderer {
             put("subject", g.subject)
             put("why", g.why)
             put("whatCannotBeGuaranteed", g.whatCannotBeGuaranteed)
+            put("sampleWitnesses", strArr(g.sampleWitnesses))
         }
 
     private fun artifactDiffJson(art: XrayArtifactDiff): JsonObject =
@@ -426,13 +498,16 @@ internal object XrayDiffRenderer {
             art.baselineSha256?.let { put("baselineSha256", it) }
             art.candidateSha256?.let { put("candidateSha256", it) }
             put("location", art.location)
+            put("roles", strArr(art.roles.map { it.name }))
             put("addedRoles", strArr(art.addedRoles.map { it.name }))
             put("addedEffects", strArr(art.addedEffects.map { it.name }))
             put("removedEffects", strArr(art.removedEffects.map { it.name }))
             put("addedClinitEffects", strArr(art.addedClinitEffects.map { it.name }))
+            put("removedClinitEffects", strArr(art.removedClinitEffects.map { it.name }))
             put("addedRiskFlags", strArr(art.addedRiskFlags.map { it.name }))
             put("removedRiskFlags", strArr(art.removedRiskFlags.map { it.name }))
             put("addedEnvVars", strArr(art.addedEnvVars))
+            put("removedEnvVars", strArr(art.removedEnvVars))
             put("readsFullEnvEscalated", art.readsFullEnvEscalated)
             put("hasDynamicEnvEscalated", art.hasDynamicEnvEscalated)
             put("addedSystemProperties", strArr(art.addedSystemProperties))
@@ -447,10 +522,11 @@ internal object XrayDiffRenderer {
                     art.newWitnesses.forEach { w ->
                         add(
                             buildJsonObject {
-                put("category", w.category)
-                put("caller", w.caller)
-                put("detail", w.detail)
-            },
+                                put("category", w.category)
+                                put("caller", w.caller)
+                                put("detail", w.detail)
+                                put("callChain", strArr(w.callChain))
+                            },
                         )
                     }
                 },
@@ -467,22 +543,44 @@ internal object XrayDiffRenderer {
             else -> ""
         }
 
-    private fun versionTransitionMd(art: XrayArtifactDiff): String =
+    private fun versionTransitionMd(
+        art: XrayArtifactDiff,
+        inTable: Boolean = false,
+    ): String =
         when {
             art.baselineVersion != null && art.candidateVersion != null && art.baselineVersion != art.candidateVersion ->
-                " (${mdCode(art.baselineVersion, true)} -> ${mdCode(art.candidateVersion, true)})"
-            art.candidateVersion != null -> " (${mdCode(art.candidateVersion, true)})"
-            art.baselineVersion != null -> " (${mdCode(art.baselineVersion, true)})"
+                " (${mdCode(art.baselineVersion, inTable)} -> ${mdCode(art.candidateVersion, inTable)})"
+            art.candidateVersion != null -> " (${mdCode(art.candidateVersion, inTable)})"
+            art.baselineVersion != null -> " (${mdCode(art.baselineVersion, inTable)})"
             else -> ""
         }
 
-    private fun sanitizeMd(raw: String): String = raw.replace('\r', ' ').replace('\n', ' ')
+    private fun sanitizeInlineText(raw: String): String = raw.replace('\r', ' ').replace('\n', ' ')
+
+    private fun sanitizeMd(raw: String): String =
+        buildString(raw.length) {
+            for (ch in raw) {
+                when (ch) {
+                    '\r', '\n' -> append(' ')
+                    '&' -> append("&amp;")
+                    '<' -> append("&lt;")
+                    '>' -> append("&gt;")
+                    '\\', '`', '*', '_', '[', ']', '(', ')', '!', '~', '|' -> {
+                        append('\\')
+                        append(ch)
+                    }
+                    else -> append(ch)
+                }
+            }
+        }
 
     private fun mdCode(
         raw: String,
         inTable: Boolean = false,
     ): String {
-        val cleaned = sanitizeMd(raw).let { if (inTable) it.replace("|", "\\|") else it }
+        val baseText = sanitizeInlineText(raw)
+        if (baseText.isEmpty()) return "(empty)"
+        val cleaned = if (inTable) escapeTablePipes(baseText) else baseText
         var longest = 0
         var current = 0
         for (ch in cleaned) {
@@ -496,5 +594,57 @@ internal object XrayDiffRenderer {
         val fence = "`".repeat(longest + 1)
         val padded = if (cleaned.startsWith('`') || cleaned.endsWith('`')) " $cleaned " else cleaned
         return "$fence$padded$fence"
+    }
+
+    private fun escapeTablePipes(text: String): String =
+        buildString(text.length) {
+            var pendingBackslashes = 0
+            for (ch in text) {
+                when (ch) {
+                    '\\' -> pendingBackslashes++
+                    '|' -> {
+                        repeat(pendingBackslashes * 2 + 1) { append('\\') }
+                        append('|')
+                        pendingBackslashes = 0
+                    }
+                    else -> {
+                        repeat(pendingBackslashes) { append('\\') }
+                        pendingBackslashes = 0
+                        append(ch)
+                    }
+                }
+            }
+            repeat(pendingBackslashes) { append('\\') }
+        }
+
+    private fun toSarifUri(subject: String): String {
+        val raw =
+            when (subject) {
+                "<scan>" -> "sbob-xray/scan"
+                "<image>" -> "sbob-xray/image"
+                else -> subject.trimStart('/').ifEmpty { "sbob-xray/unknown" }
+            }
+        val bytes = raw.toByteArray(StandardCharsets.UTF_8)
+        return buildString(bytes.size) {
+            for (b in bytes) {
+                val c = b.toInt() and BYTE_MASK
+                val safe =
+                    c in 'A'.code..'Z'.code ||
+                        c in 'a'.code..'z'.code ||
+                        c in '0'.code..'9'.code ||
+                        c == '-'.code ||
+                        c == '.'.code ||
+                        c == '_'.code ||
+                        c == '~'.code ||
+                        c == '/'.code
+                if (safe) {
+                    append(c.toChar())
+                } else {
+                    append('%')
+                    append(HEX_DIGITS[c ushr NIBBLE_SHIFT])
+                    append(HEX_DIGITS[c and NIBBLE_MASK])
+                }
+            }
+        }
     }
 }

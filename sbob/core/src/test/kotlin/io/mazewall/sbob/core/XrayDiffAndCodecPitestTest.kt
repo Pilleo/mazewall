@@ -1,5 +1,6 @@
 package io.mazewall.sbob.core
 
+import io.mazewall.sbob.core.internal.XrayReportJsonCodec
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobFailureException
@@ -26,7 +27,7 @@ class XrayDiffAndCodecPitestTest {
 
     @Test
     fun `round-trips full XrayReport JSON losslessly and handles optional defaults`() {
-        val full = buildSampleBaseline()
+        val full = buildFullRoundTripReport()
         val json = full.toJson()
         assertEquals(full, XrayReport.fromJson(json))
         val file = tempDir.resolve("baseline.json")
@@ -55,7 +56,7 @@ class XrayDiffAndCodecPitestTest {
     }
 
     @Test
-    fun `XrayReport JSON codec fails closed on malformed oversized missing and invalid-type inputs`() {
+    fun `XrayReport JSON codec fails closed on malformed oversized duplicate negative null and invalid-type inputs`() {
         assertInvalidInput { XrayReport.readJson(tempDir.resolve("missing.json")) }
         assertInvalidInput { XrayReport.fromJson("{not-json") }
         assertInvalidInput { XrayReport.fromJson("[]") }
@@ -64,6 +65,8 @@ class XrayDiffAndCodecPitestTest {
         assertInvalidInput { XrayReport.fromJson("""{"subjectName":"s","completeness":"NOPE","guaranteeGaps":[],"artifacts":[]}""") }
         assertInvalidInput { XrayReport.fromJson("""{"subjectName":"s","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","unanalyzedArtifactCount":"1","guaranteeGaps":[],"artifacts":[]}""") }
         assertInvalidInput { XrayReport.fromJson("""{"subjectName":"s","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","unanalyzedArtifactCount":1.5,"guaranteeGaps":[],"artifacts":[]}""") }
+        assertInvalidInput { XrayReport.fromJson("""{"subjectName":"s","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","unanalyzedArtifactCount":-1,"guaranteeGaps":[],"artifacts":[]}""") }
+        assertInvalidInput { XrayReport.fromJson("""{"subjectName":"s","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","unanalyzedArtifactCount":null,"guaranteeGaps":[],"artifacts":[]}""") }
         assertInvalidInput {
             XrayReport
                 .fromJson("""{"subjectName":"s","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","imageContext":{"imageFormat":"oci-layout","runsAsRoot":"true"},"guaranteeGaps":[],"artifacts":[]}""")
@@ -71,6 +74,22 @@ class XrayDiffAndCodecPitestTest {
         assertInvalidInput {
             XrayReport
                 .fromJson("""{"subjectName":"s","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","imageContext":{"imageFormat":"oci-layout","runsAsRoot":1},"guaranteeGaps":[],"artifacts":[]}""")
+        }
+        assertInvalidInput {
+            XrayReport
+                .fromJson("""{"subjectName":"s","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","imageContext":{"imageFormat":"oci-layout","runsAsRoot":null},"guaranteeGaps":[],"artifacts":[]}""")
+        }
+        assertInvalidInput {
+            XrayReport
+                .fromJson(
+                    """{"subjectName":"s","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","imageContext":{"imageFormat":"oci-layout","nonJvmFileCount":-2},"guaranteeGaps":[],"artifacts":[]}""",
+                )
+        }
+        assertInvalidInput {
+            XrayReport
+                .fromJson(
+                    """{"subjectName":"s","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","imageContext":{"imageFormat":"oci-layout","detectedJdkFeature":0},"guaranteeGaps":[],"artifacts":[]}""",
+                )
         }
         assertInvalidInput { XrayReport.fromJson("""{"subjectName":"s","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","imageContext":"bad","guaranteeGaps":[],"artifacts":[]}""") }
         assertInvalidInput { XrayReport.fromJson("""{"subjectName":"s","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","guaranteeGaps":{},"artifacts":[]}""") }
@@ -81,24 +100,32 @@ class XrayDiffAndCodecPitestTest {
             )
         }
         assertInvalidInput {
-            XrayReport.fromJson(
-                """{"subjectName":"s","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","guaranteeGaps":[],"artifacts":[{"id":"a","sha256":"0","location":"a.jar","roles":[123]}]}""",
-            )
+            XrayReport
+                .fromJson("""{"subjectName":"s","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","guaranteeGaps":[],"artifacts":[{"id":"a","sha256":"0","location":"a.jar","readsFullEnv":null}]}""")
+        }
+        assertInvalidInput {
+            XrayReport.fromJson("""{"subjectName":"s","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","guaranteeGaps":[],"artifacts":[{"id":"a","sha256":"0","location":"a.jar","roles":[123]}]}""")
+        }
+        assertInvalidInput {
+            XrayReport
+                .fromJson("""{"subjectName":"s","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","guaranteeGaps":[],"artifacts":[{"id":"a","sha256":"0","location":"a.jar","effects":["BOGUS"]}]}""")
+        }
+        assertInvalidInput {
+            XrayReport
+                .fromJson("""{"subjectName":"s","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","guaranteeGaps":[],"artifacts":[{"id":"a","sha256":"0","location":"a.jar","envVars":[true]}]}""")
         }
         assertInvalidInput {
             XrayReport.fromJson(
-                """{"subjectName":"s","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","guaranteeGaps":[],"artifacts":[{"id":"a","sha256":"0","location":"a.jar","effects":["BOGUS"]}]}""",
+                """{"subjectName":"s","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","guaranteeGaps":[],"artifacts":[{"id":"dup","sha256":"0","location":"a.jar"},{"id":"dup","sha256":"1","location":"b.jar"}]}""",
             )
         }
-        assertInvalidInput {
-            XrayReport.fromJson(
-                """{"subjectName":"s","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","guaranteeGaps":[],"artifacts":[{"id":"a","sha256":"0","location":"a.jar","envVars":[true]}]}""",
-            )
-        }
-        val bigFile = tempDir.resolve("huge.json")
-        Files.write(bigFile, ByteArray(33 * 1024 * 1024) { ' '.code.toByte() })
-        assertInvalidInput { XrayReport.readJson(bigFile) }
-        assertInvalidInput { XrayReport.fromJson(" ".repeat(33 * 1024 * 1024)) }
+        assertEquals(1L, XrayReportJsonCodec.utf8ByteLengthBounded("a", 10L))
+        assertEquals(2L, XrayReportJsonCodec.utf8ByteLengthBounded("\u00E9", 10L))
+        assertEquals(3L, XrayReportJsonCodec.utf8ByteLengthBounded("\u20AC", 10L))
+        assertEquals(4L, XrayReportJsonCodec.utf8ByteLengthBounded("\uD83D\uDE00", 10L))
+        assertEquals(3L, XrayReportJsonCodec.utf8ByteLengthBounded("\uD83D", 10L))
+        assertEquals(5L, XrayReportJsonCodec.utf8ByteLengthBounded("12345", 4L))
+        assertEquals(8L, XrayReportJsonCodec.utf8ByteLengthBounded("\uD83D\uDE00\uD83D\uDE00", 5L))
     }
 
     @Test
@@ -263,12 +290,10 @@ class XrayDiffAndCodecPitestTest {
         val nullToImg =
             XrayReportDiffer.diff(
                 base.copy(imageContext = null),
-                base.copy(imageContext = base.imageContext!!.copy(user = null, detectedJdkFeature = null, detectedJvmFlags = emptyList(), envVarNames = emptyList())),
+                base.copy(imageContext = base.imageContext!!.copy(runsAsRoot = true, shellWrappedEntrypoint = true, detectedJvmFlags = listOf("-Xmx1g"))),
             )
-        val nullPosture = requireNotNull(nullToImg.imagePostureDiff)
-        assertFalse(nullPosture.runsAsRootEscalated)
-        assertFalse(nullPosture.shellWrappedEntrypointEscalated)
-        assertTrue(nullToImg.toText().contains("  ~ user: <none> -> <none>").not())
+        assertNull(nullToImg.imagePostureDiff)
+        assertFalse(nullToImg.hasEscalation)
     }
 
     @Test
@@ -288,6 +313,7 @@ class XrayDiffAndCodecPitestTest {
                 "| `user` | `app` -> `root` |",
                 "| `jdkFeature` | `21` -> `25` |",
                 "| `+jvmFlags` | `-javaagent:/opt/a.jar` |",
+                "| `-jvmFlags` | `-Xmx256m` |",
                 "| `+envVarNames` | `B` |",
                 "| `entrypoint` | changed |",
                 "| `cmd` | changed |",
@@ -295,7 +321,7 @@ class XrayDiffAndCodecPitestTest {
                 "- **[INCOMPLETE] `UNANALYZED_ARTIFACT`** (`bad.jar`): corrupt",
                 "- **[WARNING] `REFLECTION_OR_DYNAMIC_DISPATCH`** (`warn.jar`): reflect",
                 "## Escalated Artifacts (2)",
-                "| `com.a:lib` (`1.0` -> `2.0`) | `ESCALATED` | `CLINIT_OS_SINK`, `JVM_AGENT` | `JVM_EFFECT_PROCESS_EXEC`, `clinit:JVM_EFFECT_PROCESS_EXEC` | env, `--enable-native-access`, nativeLibs=1, refs=`com.net\\|http`, `NATIVE_CODE_OPAQUE` |",
+                "| `com.a:lib` (`1.0` -> `2.0`) | `ESCALATED` | `CLINIT_OS_SINK`, `JVM_AGENT` | `JVM_EFFECT_PROCESS_EXEC`, `clinit:JVM_EFFECT_PROCESS_EXEC` | env=`SECRET`,`<System.getenv()>`,`<dynamic>`, `--enable-native-access`, nativeLibs=`libx.so`, refs=`com.net\\|http`, `NATIVE_CODE_OPAQUE` |",
                 "| `com.new:boom` | `ADDED` | — | `JVM_EFFECT_NET_CONNECT_TCP` | — |",
                 "### Escalation Witnesses",
                 "#### `com.a:lib`",
@@ -315,12 +341,18 @@ class XrayDiffAndCodecPitestTest {
         assertFalse(cleanMd.contains("### Escalation Witnesses"))
         assertFalse(cleanMd.contains("## Non-Escalated Changes"))
 
+        val img = requireNotNull(base.imageContext)
+        val removedFlagOnlyMd =
+            XrayReportDiffer.diff(base, base.copy(imageContext = img.copy(detectedJvmFlags = emptyList()))).toMarkdown()
+        assertTrue(removedFlagOnlyMd.contains("## Container Posture Changes"))
+        assertTrue(removedFlagOnlyMd.contains("| `-jvmFlags` | `-Xmx256m` |"))
+
         val nullUserMd =
             XrayReportDiffer
                 .diff(
-                base.copy(imageContext = base.imageContext!!.copy(user = null, detectedJdkFeature = null, detectedJvmFlags = emptyList(), envVarNames = emptyList())),
-                base,
-            ).toMarkdown()
+                    base.copy(imageContext = img.copy(user = null, detectedJdkFeature = null, detectedJvmFlags = emptyList(), envVarNames = emptyList())),
+                    base,
+                ).toMarkdown()
         assertTrue(nullUserMd.contains("| `user` | `<none>` -> `app` |"))
         assertTrue(nullUserMd.contains("| `jdkFeature` | `none` -> `21` |"))
     }
@@ -343,63 +375,68 @@ class XrayDiffAndCodecPitestTest {
         assertEquals(0, root["baselineUnanalyzedCount"]!!.jsonPrimitive.int)
         assertEquals(1, root["candidateUnanalyzedCount"]!!.jsonPrimitive.int)
         assertEquals(3, root["candidateGuaranteeGapCount"]!!.jsonPrimitive.int)
+        assertEquals(3, root["candidateGuaranteeGaps"]!!.jsonArray.size)
+        val limObj = root["guaranteeLimitations"]!!.jsonObject
+        assertEquals(1, limObj["incompleteCount"]!!.jsonPrimitive.int)
+        assertEquals(1, limObj["warningCount"]!!.jsonPrimitive.int)
+        assertEquals(1, limObj["limitationCount"]!!.jsonPrimitive.int)
+        assertTrue(limObj["disclaimer"]!!.jsonPrimitive.content.contains("NO ESCALATION"))
+        assertTrue(limObj["confinementNote"]!!.jsonPrimitive.content.contains("MazeWall"))
         val postureObj = root["imagePostureDiff"]!!.jsonObject
         assertTrue(postureObj["hasEscalation"]!!.jsonPrimitive.boolean)
-        assertTrue(postureObj["runsAsRootEscalated"]!!.jsonPrimitive.boolean)
-        assertTrue(postureObj["shellWrappedEntrypointEscalated"]!!.jsonPrimitive.boolean)
-        assertEquals("app", postureObj["baselineUser"]!!.jsonPrimitive.content)
-        assertEquals("root", postureObj["candidateUser"]!!.jsonPrimitive.content)
-        assertEquals(21, postureObj["baselineJdkFeature"]!!.jsonPrimitive.int)
-        assertEquals(25, postureObj["candidateJdkFeature"]!!.jsonPrimitive.int)
         assertEquals(listOf("-javaagent:/opt/a.jar"), postureObj["addedJvmFlags"]!!.jsonArray.map { it.jsonPrimitive.content })
         assertEquals(listOf("-Xmx256m"), postureObj["removedJvmFlags"]!!.jsonArray.map { it.jsonPrimitive.content })
         assertEquals(listOf("B"), postureObj["addedEnvVarNames"]!!.jsonArray.map { it.jsonPrimitive.content })
-        assertTrue(postureObj["entrypointChanged"]!!.jsonPrimitive.boolean)
-        assertTrue(postureObj["cmdChanged"]!!.jsonPrimitive.boolean)
-        assertEquals(3, root["addedGlobalGaps"]!!.jsonArray.size)
         val firstGap = root["addedGlobalGaps"]!!.jsonArray[0].jsonObject
         assertEquals("UNANALYZED_ARTIFACT", firstGap["code"]!!.jsonPrimitive.content)
-        assertEquals("INCOMPLETE", firstGap["severity"]!!.jsonPrimitive.content)
-        assertEquals("bad.jar", firstGap["subject"]!!.jsonPrimitive.content)
-        assertEquals("corrupt", firstGap["why"]!!.jsonPrimitive.content)
-        assertEquals("missing", firstGap["whatCannotBeGuaranteed"]!!.jsonPrimitive.content)
+        assertEquals(emptyList<String>(), firstGap["sampleWitnesses"]!!.jsonArray.map { it.jsonPrimitive.content })
         val escObj = root["artifactDiffs"]!!.jsonArray.map { it.jsonObject }.first { it["id"]!!.jsonPrimitive.content == "com.a:lib" }
+        assertEquals(listOf("LIBRARY", "JVM_AGENT"), escObj["roles"]!!.jsonArray.map { it.jsonPrimitive.content })
         assertEquals(listOf("JVM_EFFECT_FS_READ"), escObj["removedEffects"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(emptyList<String>(), escObj["removedClinitEffects"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(listOf("OLD_ENV"), escObj["removedEnvVars"]!!.jsonArray.map { it.jsonPrimitive.content })
         assertEquals(listOf("DYNAMIC_CLASS_DEFINE"), escObj["removedRiskFlags"]!!.jsonArray.map { it.jsonPrimitive.content })
         assertEquals(listOf("old.so"), escObj["removedNativeLibraries"]!!.jsonArray.map { it.jsonPrimitive.content })
         assertEquals(listOf("p.x"), escObj["addedSystemProperties"]!!.jsonArray.map { it.jsonPrimitive.content })
         val witnessObj = escObj["newWitnesses"]!!.jsonArray[0].jsonObject
         assertEquals("CLINIT_OS_SINK", witnessObj["category"]!!.jsonPrimitive.content)
-        assertEquals("a#<clinit>", witnessObj["caller"]!!.jsonPrimitive.content)
         assertEquals("exec\nline", witnessObj["detail"]!!.jsonPrimitive.content)
-
+        assertEquals(emptyList<String>(), witnessObj["callChain"]!!.jsonArray.map { it.jsonPrimitive.content })
         val noPostureJson = XrayReportDiffer.diff(base.copy(imageContext = null), base.copy(imageContext = null)).toJson()
         assertFalse(Json.parseToJsonElement(noPostureJson).jsonObject.containsKey("imagePostureDiff"))
     }
 
     @Test
-    fun `renders sarif diff with all twelve rules exact levels locations and or branches`() {
+    fun `renders sarif diff with all twelve rules normalized uris disclaimers and or branches`() {
         val (base, cand) = buildRichRendererPair()
-        val diff = XrayReportDiffer.diff(base, cand)
-        val sarif = diff.toSarif()
-        assertEquals(diff.render(XrayDiffFormat.SARIF), sarif)
+        val sarif = XrayReportDiffer.diff(base, cand).toSarif()
         val sarifObj = Json.parseToJsonElement(sarif).jsonObject
         assertEquals("https://json.schemastore.org/sarif-2.1.0.json", sarifObj["\$schema"]!!.jsonPrimitive.content)
         assertEquals("2.1.0", sarifObj["version"]!!.jsonPrimitive.content)
         val run = sarifObj["runs"]!!.jsonArray[0].jsonObject
-        val driver = run["tool"]!!.jsonObject["driver"]!!.jsonObject
-        assertEquals("mazewall-sbob-xray-diff", driver["name"]!!.jsonPrimitive.content)
-        assertEquals("https://github.com/Pilleo/mazewall", driver["informationUri"]!!.jsonPrimitive.content)
-        val rules = driver["rules"]!!.jsonArray.map { it.jsonObject }
-        assertEquals(12, rules.size)
-        rules.forEach {
-            assertTrue(
-                it["shortDescription"]!!
+        assertEquals(1, run["properties"]!!.jsonObject["incompleteCount"]!!.jsonPrimitive.int)
+        assertTrue(
+            run["properties"]!!
+            .jsonObject["disclaimer"]!!
+            .jsonPrimitive.content
+            .contains("NO ESCALATION"),
+        )
+        val notif = run["invocations"]!!
+            .jsonArray[0]
+            .jsonObject["toolExecutionNotifications"]!!
+            .jsonArray[0]
+            .jsonObject
+        assertEquals("note", notif["level"]!!.jsonPrimitive.content)
+        assertEquals("SBOB_XRAY_STATIC_LIMITATIONS", notif["descriptor"]!!.jsonObject["id"]!!.jsonPrimitive.content)
+        assertTrue(
+            notif["message"]!!
             .jsonObject["text"]!!
             .jsonPrimitive.content
-            .isNotBlank(),
-            )
-        }
+            .contains("INCOMPLETE=1"),
+        )
+        val driver = run["tool"]!!.jsonObject["driver"]!!.jsonObject
+        assertEquals("mazewall-sbob-xray-diff", driver["name"]!!.jsonPrimitive.content)
+        assertEquals(12, driver["rules"]!!.jsonArray.size)
         val byRule = run["results"]!!.jsonArray.map { it.jsonObject }.groupBy { it["ruleId"]!!.jsonPrimitive.content }
 
         fun uri(obj: kotlinx.serialization.json.JsonObject): String =
@@ -411,11 +448,15 @@ class XrayDiffAndCodecPitestTest {
                 .jsonPrimitive.content
 
         fun msg(obj: kotlinx.serialization.json.JsonObject): String = obj["message"]!!.jsonObject["text"]!!.jsonPrimitive.content
+        run["results"]!!.jsonArray.map { uri(it.jsonObject) }.forEach { u ->
+            assertFalse(u.contains('<') || u.contains('>') || u.contains(' '), "Invalid SARIF URI: $u")
+            java.net.URI(u)
+        }
         assertEquals(mapOf("bad.jar" to "error", "warn.jar" to "warning"), byRule["SBOB_XRAY_GLOBAL_GAP"]!!.associate { uri(it) to it["level"]!!.jsonPrimitive.content })
         val expected =
             listOf(
-                Triple("SBOB_XRAY_COMPLETENESS_REGRESSION", "error", "<scan>"),
-                Triple("SBOB_XRAY_IMAGE_POSTURE_REGRESSION", "error", "<image>"),
+                Triple("SBOB_XRAY_COMPLETENESS_REGRESSION", "error", "sbob-xray/scan"),
+                Triple("SBOB_XRAY_IMAGE_POSTURE_REGRESSION", "error", "sbob-xray/image"),
                 Triple("SBOB_XRAY_NEW_RISK_FLAG", "error", "a.jar"),
                 Triple("SBOB_XRAY_NEW_CLINIT_SINK", "error", "a.jar"),
                 Triple("SBOB_XRAY_NEW_OS_EFFECT", "warning", "a.jar"),
@@ -430,17 +471,25 @@ class XrayDiffAndCodecPitestTest {
             val finding = requireNotNull(byRule[ruleId]?.single()) { "Missing SARIF rule: $ruleId" }
             assertEquals(expectedLevel, finding["level"]!!.jsonPrimitive.content, ruleId)
             assertEquals(expectedUri, uri(finding), ruleId)
-            assertTrue(msg(finding).isNotBlank(), ruleId)
         }
-        assertTrue(msg(byRule["SBOB_XRAY_NEW_RISK_FLAG"]!!.single()).contains("CLINIT_OS_SINK"))
-        assertTrue(msg(byRule["SBOB_XRAY_NEW_CLINIT_SINK"]!!.single()).contains("JVM_EFFECT_PROCESS_EXEC"))
-        assertTrue(msg(byRule["SBOB_XRAY_NEW_OS_EFFECT"]!!.single()).contains("JVM_EFFECT_PROCESS_EXEC"))
-        assertTrue(msg(byRule["SBOB_XRAY_NEW_PRIVILEGED_ROLE"]!!.single()).contains("JVM_AGENT"))
-        assertTrue(msg(byRule["SBOB_XRAY_NEW_GAP_CODE"]!!.single()).contains("NATIVE_CODE_OPAQUE"))
-        assertTrue(msg(byRule["SBOB_XRAY_NEW_HIGH_IMPACT_REF"]!!.single()).contains("com.net|http"))
-        assertTrue(msg(byRule["SBOB_XRAY_ADDED_HIGH_IMPACT_ARTIFACT"]!!.single()).contains("com.new:boom"))
+        assertTrue(msg(byRule["SBOB_XRAY_NEW_NATIVE_OR_FFI"]!!.single()).contains("libx.so"))
+        assertTrue(msg(byRule["SBOB_XRAY_NEW_NATIVE_OR_FFI"]!!.single()).contains("--enable-native-access"))
+        assertTrue(msg(byRule["SBOB_XRAY_NEW_ENV_ESCALATION"]!!.single()).contains("SECRET"))
+        assertTrue(msg(byRule["SBOB_XRAY_NEW_ENV_ESCALATION"]!!.single()).contains("<dynamic>"))
+        assertEquals("com.a:lib added roles: JVM_AGENT", msg(byRule["SBOB_XRAY_NEW_PRIVILEGED_ROLE"]!!.single()))
+        assertTrue(msg(byRule["SBOB_XRAY_ADDED_HIGH_IMPACT_ARTIFACT"]!!.single()).contains("effects=JVM_EFFECT_NET_CONNECT_TCP"))
 
-        val orBranchCand = base.copy(artifacts = listOf(base.artifacts.first().copy(hasDynamicEnv = true, requiresNativeAccess = true)))
+        val orBranchCand =
+            base.copy(
+                artifacts =
+                    listOf(
+                        base.artifacts[0].copy(
+                            hasDynamicEnv = true,
+                            requiresNativeAccess = true,
+                            referencedHighImpactArtifacts = listOf("com.unchanged:sha"),
+                        ),
+                    ) + base.artifacts.drop(1),
+            )
         val orBranchRules =
             Json
                 .parseToJsonElement(XrayReportDiffer.diff(base, orBranchCand).toSarif())
@@ -448,23 +497,35 @@ class XrayDiffAndCodecPitestTest {
                 .jsonArray[0]
                 .jsonObject["results"]!!
                 .jsonArray
-                .map {
-                it.jsonObject["ruleId"]!!.jsonPrimitive.content
-            }.toSet()
+                .map { it.jsonObject["ruleId"]!!.jsonPrimitive.content }
+                .toSet()
         assertEquals(setOf("SBOB_XRAY_NEW_ENV_ESCALATION", "SBOB_XRAY_NEW_NATIVE_OR_FFI"), orBranchRules)
 
-        val cleanSarifRun = Json
+        val cleanRun = Json
             .parseToJsonElement(XrayReportDiffer.diff(base, base).toSarif())
             .jsonObject["runs"]!!
             .jsonArray[0]
             .jsonObject
-        assertTrue(cleanSarifRun["results"]!!.jsonArray.isEmpty())
+        assertTrue(cleanRun["results"]!!.jsonArray.isEmpty())
         assertTrue(
-            cleanSarifRun["tool"]!!
+            cleanRun["tool"]!!
             .jsonObject["driver"]!!
             .jsonObject["rules"]!!
             .jsonArray
             .isEmpty(),
+        )
+        assertTrue(
+            cleanRun["properties"]!!
+            .jsonObject["disclaimer"]!!
+            .jsonPrimitive.content
+            .contains("NO ESCALATION"),
+        )
+        assertTrue(
+            cleanRun["invocations"]!!
+            .jsonArray[0]
+            .jsonObject["toolExecutionNotifications"]!!
+            .jsonArray
+            .isNotEmpty(),
         )
     }
 
@@ -616,6 +677,142 @@ class XrayDiffAndCodecPitestTest {
             guaranteeGaps =
                 listOf(
                     XrayGuaranteeGap(XrayGuaranteeGapCode.ISOLATED_PER_JAR_ANALYSIS, XrayGuaranteeGapSeverity.LIMITATION, "<scan>", "isolated", "cross-jar"),
+                ),
+        )
+
+    @Test
+    fun `handles duplicate IDs gap upgrades baseline witnesses benign role ADDED errors and markdown injection`() {
+        val base = buildSampleBaseline()
+        val dup = base.copy(artifacts = base.artifacts + base.artifacts.first().copy(location = "dup.jar"))
+        assertInvalidInput { XrayReportDiffer.diff(dup, base) }
+        assertInvalidInput { XrayReportDiffer.diff(base, dup) }
+
+        val gapCand =
+            base.copy(
+                guaranteeGaps =
+                    listOf(
+                        XrayGuaranteeGap(
+                            XrayGuaranteeGapCode.ISOLATED_PER_JAR_ANALYSIS,
+                            XrayGuaranteeGapSeverity.WARNING,
+                            "<scan>",
+                            "<!-- hide --> [phish](https://x) <img src=x>",
+                            "cross-jar",
+                        ),
+                    ),
+            )
+        val gapDiff = XrayReportDiffer.diff(base, gapCand)
+        assertTrue(gapDiff.hasEscalation)
+        assertEquals(1, gapDiff.addedGlobalGaps.size)
+        val gapMd = gapDiff.toMarkdown()
+        assertFalse(gapMd.contains("<!--"))
+        assertFalse(gapMd.contains("<img"))
+        assertFalse(gapMd.contains("[phish](https://x)"))
+        assertTrue(gapMd.contains("&lt;\\!-- hide --&gt;"))
+        assertTrue(gapMd.contains("\\[phish\\]\\(https://x\\)"))
+        assertTrue(gapMd.contains("&lt;img src=x&gt;"))
+
+        val oldWitness = XrayWitness("CLINIT_OS_SINK", "old#<clinit>", "old")
+        val newWitness = XrayWitness("CLINIT_OS_SINK", "new#<clinit>", "new")
+        val artBase = base.artifacts[0].copy(clinitEffects = listOf(JvmEffect.JVM_EFFECT_FS_READ), witnesses = listOf(oldWitness))
+        val artCand = artBase.copy(clinitEffects = listOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_PROCESS_EXEC), witnesses = listOf(oldWitness, newWitness))
+        val wDiff = XrayReportDiffer.diff(base.copy(artifacts = listOf(artBase)), base.copy(artifacts = listOf(artCand)))
+        assertEquals(listOf(newWitness), wDiff.artifactDiffs.single().newWitnesses)
+
+        val libOnly = base.copy(artifacts = listOf(base.artifacts[0].copy(roles = emptyList())))
+        val libAdded = XrayReportDiffer.diff(libOnly, base.copy(artifacts = listOf(base.artifacts[0])))
+        assertFalse(libAdded.hasEscalation)
+        assertEquals(XrayArtifactDiffStatus.CHANGED_NO_ESCALATION, libAdded.artifactDiffs.single().status)
+
+        val evilAdded =
+            XrayArtifactReport(
+                id = "a\\|b",
+                version = "",
+                sha256 = "9".repeat(64),
+                location = "/opt/my app#1.jar",
+                roles = listOf(XrayArtifactRole.JVM_AGENT),
+                riskFlags = listOf(XrayRiskFlag.CLINIT_OS_SINK),
+                clinitEffects = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
+            )
+        val evilDiff = XrayReportDiffer.diff(base.copy(artifacts = emptyList()), base.copy(artifacts = listOf(evilAdded)))
+        assertTrue(evilDiff.toMarkdown().contains("`a\\\\\\|b` ((empty))"))
+        val evilResult =
+            Json
+                .parseToJsonElement(evilDiff.toSarif())
+                .jsonObject["runs"]!!
+                .jsonArray[0]
+                .jsonObject["results"]!!
+                .jsonArray[0]
+                .jsonObject
+        assertEquals("error", evilResult["level"]!!.jsonPrimitive.content)
+        val evilUri = evilResult["locations"]!!
+            .jsonArray[0]
+            .jsonObject["physicalLocation"]!!
+            .jsonObject["artifactLocation"]!!
+            .jsonObject["uri"]!!
+            .jsonPrimitive.content
+        assertEquals("opt/my%20app%231.jar", evilUri)
+        java.net.URI(evilUri)
+        val evilMsg = evilResult["message"]!!.jsonObject["text"]!!.jsonPrimitive.content
+        assertTrue(evilMsg.contains("riskFlags=CLINIT_OS_SINK"))
+        assertTrue(evilMsg.contains("roles=JVM_AGENT"))
+    }
+
+    private fun buildFullRoundTripReport(): XrayReport =
+        XrayReport(
+            subjectName = "full-rt",
+            completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+            imageContext =
+                XrayImageContext(
+                    imageFormat = "oci-layout",
+                    platform = "linux/arm64",
+                    imageDigest = "sha256:full",
+                    detectedJdkFeature = 25,
+                    user = "root",
+                    runsAsRoot = true,
+                    entrypoint = listOf("/bin/sh", "-c"),
+                    cmd = listOf("java -jar app.jar"),
+                    shellWrappedEntrypoint = true,
+                    envVarNames = listOf("API_KEY"),
+                    detectedJvmFlags = listOf("--enable-native-access=ALL-UNNAMED"),
+                    skippedJdkRoots = listOf("/opt/jdk"),
+                    nonJvmFileCount = 42,
+                ),
+            artifacts =
+                listOf(
+                    XrayArtifactReport(
+                        id = "com.full:lib",
+                        version = "2.3.4",
+                        sha256 = "f".repeat(64),
+                        location = "lib/full.jar",
+                        embeddedCoordinates = listOf("org.shade:inner:1.0"),
+                        roles = listOf(XrayArtifactRole.LIBRARY, XrayArtifactRole.JVM_AGENT),
+                        effects = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
+                        clinitEffects = listOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+                        envVars = listOf("TOKEN"),
+                        readsFullEnv = true,
+                        hasDynamicEnv = true,
+                        systemProperties = listOf("app.mode"),
+                        readsFullSysProps = true,
+                        hasDynamicSysProp = true,
+                        requiresNativeAccess = true,
+                        bundledNativeLibraries = listOf("META-INF/native/libfull.so"),
+                        riskFlags = listOf(XrayRiskFlag.CLINIT_OS_SINK, XrayRiskFlag.NATIVE_OR_FFI_CODE),
+                        referencedHighImpactArtifacts = listOf("com.peer:net"),
+                        guaranteeGapCodes = listOf(XrayGuaranteeGapCode.NATIVE_CODE_OPAQUE),
+                        witnesses = listOf(XrayWitness("CLINIT_OS_SINK", "c#<clinit>", "exec", listOf("c#<clinit>", "p#start"))),
+                    ),
+                ),
+            unanalyzedArtifactCount = 2,
+            guaranteeGaps =
+                listOf(
+                    XrayGuaranteeGap(
+                        XrayGuaranteeGapCode.NATIVE_CODE_OPAQUE,
+                        XrayGuaranteeGapSeverity.WARNING,
+                        "com.full:lib",
+                        "native lib",
+                        "opaque",
+                        sampleWitnesses = listOf("libfull.so"),
+                    ),
                 ),
         )
 

@@ -1,6 +1,8 @@
 package io.mazewall.sbob.core
 
+import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
+import io.mazewall.sbob.schema.SbobFailureException
 import java.nio.file.Path
 
 // @ref: docs/architecture/proposal-sbob-xray-diff.md
@@ -43,6 +45,8 @@ public object XrayReportDiffer {
         baseline: XrayReport,
         candidate: XrayReport,
     ): XrayDiffReport {
+        requireUniqueArtifactIds(baseline.artifacts, "baseline")
+        requireUniqueArtifactIds(candidate.artifacts, "candidate")
         val baseById = baseline.artifacts.associateBy { it.id }
         val candById = candidate.artifacts.associateBy { it.id }
         val diffs = mutableListOf<XrayArtifactDiff>()
@@ -67,15 +71,10 @@ public object XrayReportDiffer {
             diffs.sortedWith(
                 compareByDescending<XrayArtifactDiff> { it.isEscalated }
                     .thenBy { it.status.ordinal }
-                    .thenBy { it.id },
+                    .thenBy { it.id }
+                    .thenBy { it.location },
             )
-        val baseGlobalKeys = baseline.guaranteeGaps.map { it.code to it.subject }.toSet()
-        val candidateArtifactIds = candidate.artifacts.map { it.id }.toSet()
-        val addedGlobalGaps =
-            candidate.guaranteeGaps.filter { gap ->
-                val isGlobal = gap.subject == "<scan>" || gap.subject == "<image>" || gap.subject !in candidateArtifactIds
-                isGlobal && (gap.code to gap.subject) !in baseGlobalKeys
-            }
+        val addedGlobalGaps = computeAddedGlobalGaps(baseline, candidate)
         val completenessRegressed =
             baseline.completeness == XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS &&
                 candidate.completeness == XrayCompleteness.PARTIAL_UNVERIFIED
@@ -198,9 +197,9 @@ public object XrayReportDiffer {
         cand: XrayArtifactReport,
     ): XrayArtifactDiff? {
         val shaChanged = base.sha256 != cand.sha256
-        val addedEffects = cand.effects.filterNot { it in base.effects }
-        val addedClinit = cand.clinitEffects.filterNot { it in base.clinitEffects }
-        val addedRisks = cand.riskFlags.filterNot { it in base.riskFlags }
+        val addedEffects = addedDistinct(base.effects, cand.effects)
+        val addedClinit = addedDistinct(base.clinitEffects, cand.clinitEffects)
+        val addedRisks = addedDistinct(base.riskFlags, cand.riskFlags)
         val provisional =
             XrayArtifactDiff(
                 id = cand.id,
@@ -211,32 +210,33 @@ public object XrayReportDiffer {
                 candidateSha256 = cand.sha256,
                 location = cand.location,
                 roles = cand.roles,
-                addedRoles = cand.roles.filterNot { it in base.roles },
+                addedRoles = addedDistinct(base.roles, cand.roles),
                 addedEffects = addedEffects,
-                removedEffects = base.effects.filterNot { it in cand.effects },
+                removedEffects = addedDistinct(cand.effects, base.effects),
                 addedClinitEffects = addedClinit,
-                removedClinitEffects = base.clinitEffects.filterNot { it in cand.clinitEffects },
+                removedClinitEffects = addedDistinct(cand.clinitEffects, base.clinitEffects),
                 addedRiskFlags = addedRisks,
-                removedRiskFlags = base.riskFlags.filterNot { it in cand.riskFlags },
-                addedEnvVars = cand.envVars.filterNot { it in base.envVars },
-                removedEnvVars = base.envVars.filterNot { it in cand.envVars },
+                removedRiskFlags = addedDistinct(cand.riskFlags, base.riskFlags),
+                addedEnvVars = addedDistinct(base.envVars, cand.envVars),
+                removedEnvVars = addedDistinct(cand.envVars, base.envVars),
                 readsFullEnvEscalated = !base.readsFullEnv && cand.readsFullEnv,
                 hasDynamicEnvEscalated = !base.hasDynamicEnv && cand.hasDynamicEnv,
-                addedSystemProperties = cand.systemProperties.filterNot { it in base.systemProperties },
+                addedSystemProperties = addedDistinct(base.systemProperties, cand.systemProperties),
                 requiresNativeAccessEscalated = !base.requiresNativeAccess && cand.requiresNativeAccess,
-                addedNativeLibraries = cand.bundledNativeLibraries.filterNot { it in base.bundledNativeLibraries },
-                removedNativeLibraries = base.bundledNativeLibraries.filterNot { it in cand.bundledNativeLibraries },
-                addedHighImpactRefs = cand.referencedHighImpactArtifacts.filterNot { it in base.referencedHighImpactArtifacts },
-                addedGapCodes = cand.guaranteeGapCodes.filterNot { it in base.guaranteeGapCodes },
+                addedNativeLibraries = addedDistinct(base.bundledNativeLibraries, cand.bundledNativeLibraries),
+                removedNativeLibraries = addedDistinct(cand.bundledNativeLibraries, base.bundledNativeLibraries),
+                addedHighImpactRefs = addedDistinct(base.referencedHighImpactArtifacts, cand.referencedHighImpactArtifacts),
+                addedGapCodes = addedDistinct(base.guaranteeGapCodes, cand.guaranteeGapCodes),
                 newWitnesses = emptyList(),
                 isEscalated = false,
             )
         val isEscalated = hasMatchedEscalation(provisional, shaChanged)
         if (!isEscalated && !hasBenignChange(provisional, shaChanged)) return null
         val witnessCategories = buildWitnessCategories(addedEffects, addedClinit, addedRisks)
+        val baseWitnesses = base.witnesses.toSet()
         return provisional.copy(
             status = if (isEscalated) XrayArtifactDiffStatus.ESCALATED else XrayArtifactDiffStatus.CHANGED_NO_ESCALATION,
-            newWitnesses = cand.witnesses.filter { it.category in witnessCategories },
+            newWitnesses = cand.witnesses.filter { it.category in witnessCategories && it !in baseWitnesses },
             isEscalated = isEscalated,
         )
     }
@@ -266,6 +266,7 @@ public object XrayReportDiffer {
         shaChanged ||
             diff.baselineVersion != diff.candidateVersion ||
             listOf(
+                diff.addedRoles,
                 diff.removedEffects,
                 diff.removedClinitEffects,
                 diff.removedRiskFlags,
@@ -290,15 +291,7 @@ public object XrayReportDiffer {
         base: XrayImageContext?,
         cand: XrayImageContext?,
     ): XrayImagePostureDiff? {
-        if (cand == null) return null
-        if (base == null) {
-            return XrayImagePostureDiff(
-                candidateUser = cand.user,
-                candidateJdkFeature = cand.detectedJdkFeature,
-                addedJvmFlags = cand.detectedJvmFlags,
-                addedEnvVarNames = cand.envVarNames,
-            )
-        }
+        if (base == null || cand == null) return null
         return XrayImagePostureDiff(
             runsAsRootEscalated = !base.runsAsRoot && cand.runsAsRoot,
             shellWrappedEntrypointEscalated = !base.shellWrappedEntrypoint && cand.shellWrappedEntrypoint,
@@ -306,11 +299,53 @@ public object XrayReportDiffer {
             candidateUser = cand.user,
             baselineJdkFeature = base.detectedJdkFeature,
             candidateJdkFeature = cand.detectedJdkFeature,
-            addedJvmFlags = cand.detectedJvmFlags.filterNot { it in base.detectedJvmFlags },
-            removedJvmFlags = base.detectedJvmFlags.filterNot { it in cand.detectedJvmFlags },
-            addedEnvVarNames = cand.envVarNames.filterNot { it in base.envVarNames },
+            addedJvmFlags = addedDistinct(base.detectedJvmFlags, cand.detectedJvmFlags),
+            removedJvmFlags = addedDistinct(cand.detectedJvmFlags, base.detectedJvmFlags),
+            addedEnvVarNames = addedDistinct(base.envVarNames, cand.envVarNames),
             entrypointChanged = base.entrypoint != cand.entrypoint,
             cmdChanged = base.cmd != cand.cmd,
         )
+    }
+
+    private fun requireUniqueArtifactIds(
+        artifacts: List<XrayArtifactReport>,
+        side: String,
+    ) {
+        val seen = HashSet<String>(artifacts.size)
+        for (artifact in artifacts) {
+            if (!seen.add(artifact.id)) {
+                throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, "Duplicate artifact id '${artifact.id}' in $side X-Ray report")
+            }
+        }
+    }
+
+    private fun computeAddedGlobalGaps(
+        baseline: XrayReport,
+        candidate: XrayReport,
+    ): List<XrayGuaranteeGap> {
+        val baseGlobalSeverity =
+            buildMap<Pair<XrayGuaranteeGapCode, String>, Int> {
+                for (gap in baseline.guaranteeGaps) {
+                    val key = gap.code to gap.subject
+                    val current = this[key]
+                    if (current == null || gap.severity.ordinal > current) {
+                        this[key] = gap.severity.ordinal
+                    }
+                }
+            }
+        val candidateArtifactIds = candidate.artifacts.mapTo(HashSet()) { it.id }
+        return candidate.guaranteeGaps.filter { gap ->
+            val isGlobal = gap.subject == "<scan>" || gap.subject == "<image>" || gap.subject !in candidateArtifactIds
+            val baseSeverity = baseGlobalSeverity[gap.code to gap.subject]
+            isGlobal && (baseSeverity == null || gap.severity.ordinal > baseSeverity)
+        }
+    }
+
+    private fun <T> addedDistinct(
+        base: List<T>,
+        cand: List<T>,
+    ): List<T> {
+        val baseSet = base.toSet()
+        return cand.filter { it !in baseSet }.distinct()
     }
 }
