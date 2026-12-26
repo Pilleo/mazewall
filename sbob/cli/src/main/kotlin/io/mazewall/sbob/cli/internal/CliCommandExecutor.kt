@@ -176,7 +176,7 @@ internal object CliCommandExecutor {
                 ?: parsed.requiredSingle("profile-doc")
         val profilePath = Path.of(traceRaw)
         if (!Files.isRegularFile(profilePath)) {
-            throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Missing runtime trace JSON: $profilePath")
+            throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Missing runtime trace file: $profilePath")
         }
         val minCoverage = parseMinCoverage(parsed.optionalSingle("min-coverage"), "min-coverage")
         val minSteadyStateCoverage = parseMinCoverage(parsed.optionalSingle("min-steady-state-coverage"), "min-steady-state-coverage")

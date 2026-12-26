@@ -12,6 +12,8 @@ MERGER_BIN="${MERGER_BIN:-${REPO_ROOT}/profiler/jvm-enricher/build/mw-kubescape-
 SBOB_CLI="${SBOB_CLI:-${REPO_ROOT}/sbob/cli/build/install/cli/bin/cli}"
 PROFILERS="user-notif,jvm-enricher,ig-enricher"
 CAPTURE_DURATION="${CAPTURE_DURATION:-10s}"
+WITH_MICROK8S=false
+MICROK8S_NS=""
 
 for arg in "$@"; do
   case "${arg}" in
@@ -21,9 +23,12 @@ for arg in "$@"; do
     --duration=*)
       CAPTURE_DURATION="${arg#--duration=}"
       ;;
+    --with-microk8s)
+      WITH_MICROK8S=true
+      ;;
     *)
       echo "Unknown option: ${arg}" >&2
-      echo "Usage: $0 [--profilers=user-notif,jvm-enricher,ig-enricher] [--duration=10s]" >&2
+      echo "Usage: $0 [--profilers=user-notif,jvm-enricher,ig-enricher] [--duration=10s] [--with-microk8s]" >&2
       exit 2
       ;;
   esac
@@ -60,13 +65,28 @@ mkdir -p "${SRC_DIR}" "${CLASSES_DIR}" "${CONFIG_DIR}" "${WORK_DIR}" "${OUT_DIR}
   "${JVM_DELTAS_DIR}" "${IG_DELTAS_DIR}" "${MERGED_DIR}"
 echo "mode=production" > "${CONFIG_DIR}/service.conf"
 chmod -R a+rX "${CONFIG_DIR}"
+chmod 0755 "${TMP_DIR}"
 chmod 0777 "${WORK_DIR}" "${OUT_DIR}" "${JVM_DELTAS_DIR}" "${IG_DELTAS_DIR}" "${MERGED_DIR}"
+
+if [[ "${WITH_MICROK8S}" == "true" ]]; then
+  if ! command -v microk8s >/dev/null 2>&1; then
+    echo "ERROR: --with-microk8s requested but 'microk8s' is not installed" >&2
+    exit 1
+  fi
+  if [[ ! -x "${IG_ENRICHER_BIN}" ]]; then
+    echo "missing binary ${IG_ENRICHER_BIN}; run 'make -C profiler/ig-enricher build' first" >&2
+    exit 1
+  fi
+fi
 
 CONTAINERS=()
 cleanup() {
   for cid in "${CONTAINERS[@]}"; do
     "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" rm -f "${cid}" >/dev/null 2>&1 || true
   done
+  if [[ -n "${MICROK8S_NS}" ]]; then
+    microk8s kubectl delete namespace "${MICROK8S_NS}" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  fi
   rm -rf "${TMP_DIR}"
 }
 trap cleanup EXIT
@@ -250,6 +270,174 @@ reconcile_artifact() {
   echo "${label}|${report_json}|${draft_yaml}" >> "${REPORTS_LIST}"
 }
 
+build_kubescape_crd_from_single_json() {
+  local single_json="$1"
+  local namespace="$2"
+  local out_json="$3"
+  local out_yaml="${4:-}"
+  python3 - "${single_json}" "${namespace}" "${out_json}" "${out_yaml}" <<'PY'
+import hashlib, json, sys
+
+single_json_path, ns, out_json_path, out_yaml_path = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+symbols = {}
+stacks = []
+seen = set()
+
+def sym_key(sym):
+    payload = "\0".join([
+        sym.get("frameType", ""),
+        sym.get("functionName", ""),
+        sym.get("className", ""),
+        sym.get("methodName", ""),
+        sym.get("sourceFile", ""),
+        str(sym.get("line", 0)),
+    ]).encode("utf-8")
+    return "sym:" + hashlib.sha256(payload).hexdigest()[:32]
+
+doc = json.load(open(single_json_path))
+observations = list(doc.get("observations") or [])
+for ctr in (doc.get("containers") or []):
+    if isinstance(ctr, dict):
+        observations.extend(ctr.get("observations") or [])
+for ev in observations:
+    syscall = (ev.get("syscall") or "").lower()
+    frames = ev.get("frames") or []
+    if not syscall or not frames:
+        continue
+    # Reverse leaf-first frames into Kubescape root-to-leaf CallStackNode chain.
+    nodes = []
+    for f in reversed(frames):
+        if isinstance(f, str):
+            sym = {
+                "frameType": "",
+                "functionName": f,
+                "sourceFile": "",
+                "line": 0,
+            }
+        else:
+            if f.get("error_frame") or (f.get("scope_lookup") or "").lower() == "stub":
+                continue
+            sym = {
+                "frameType": (f.get("frame_type") or ""),
+                "functionName": (f.get("function_name") or ""),
+                "sourceFile": (f.get("source_file") or ""),
+                "line": int(f.get("source_line") or 0),
+            }
+        if not sym["functionName"]:
+            continue
+        k = sym_key(sym)
+        symbols[k] = sym
+        node = {"frame": {"fileID": k, "lineno": str(sym["line"]) if sym["line"] > 0 else ""}}
+        nodes.append(node)
+    if not nodes:
+        continue
+    for i in range(len(nodes) - 2, -1, -1):
+        nodes[i]["children"] = [nodes[i + 1]]
+    ctx = {"syscall": syscall}
+    if ev.get("path"):
+        ctx["path"] = ev["path"]
+    raw_flags = ev.get("open_flags")
+    if isinstance(raw_flags, list) and raw_flags:
+        ctx["openFlags"] = [str(x) for x in raw_flags]
+    elif isinstance(raw_flags, int) and syscall in ("openat", "openat2", "open"):
+        accmode = raw_flags & 3
+        decoded_flags = []
+        if accmode == 0:
+            decoded_flags.append("O_RDONLY")
+        elif accmode == 1:
+            decoded_flags.append("O_WRONLY")
+        elif accmode == 2:
+            decoded_flags.append("O_RDWR")
+        if raw_flags & 0o100:
+            decoded_flags.append("O_CREAT")
+        if raw_flags & 0o1000:
+            decoded_flags.append("O_TRUNC")
+        if raw_flags & 0o2000:
+            decoded_flags.append("O_APPEND")
+        if decoded_flags:
+            ctx["openFlags"] = decoded_flags
+    net_proto = (ev.get("net_proto") or "").lower()
+    if net_proto:
+        ctx["netProto"] = net_proto
+    addr = ev.get("net_addr") or ""
+    port = ev.get("net_port")
+    if addr:
+        if port:
+            ctx["endpoint"] = f"[{addr}]:{port}" if (":" in addr and not addr.startswith("[")) else f"{addr}:{port}"
+        else:
+            ctx["endpoint"] = addr
+    dedup = json.dumps({"root": nodes[0], "ctx": ctx}, sort_keys=True)
+    if dedup in seen:
+        continue
+    seen.add(dedup)
+    cid = "cs:" + hashlib.sha256(dedup.encode("utf-8")).hexdigest()[:16]
+    stacks.append({"callID": cid, "context": ctx, "callStack": {"root": nodes[0]}})
+
+crd = {
+    "apiVersion": "spdx.softwarecomposition.kubescape.io/v1beta1",
+    "kind": "ContainerProfile",
+    "metadata": {
+        "name": "parity-probe-profile",
+        "namespace": ns,
+        "labels": {"kubescape.io/workload-container-name": "app"},
+    },
+    "spec": {
+        "callStackSymbols": symbols,
+        "identifiedCallStacks": stacks,
+    },
+}
+with open(out_json_path, "w") as out:
+    json.dump(crd, out)
+
+def emit_yaml_key(k):
+    import re
+    s = str(k)
+    if re.fullmatch(r"[A-Za-z0-9_.-]+", s):
+        return s
+    return json.dumps(s)
+
+def emit_yaml(val, indent=0):
+    sp = "  " * indent
+    if isinstance(val, dict):
+        if not val:
+            return "{}"
+        lines = []
+        for k, v in val.items():
+            key_str = emit_yaml_key(k)
+            if isinstance(v, (dict, list)) and v:
+                lines.append(f"{sp}{key_str}:\n{emit_yaml(v, indent + 1)}")
+            else:
+                lines.append(f"{sp}{key_str}: {emit_yaml(v, indent + 1)}")
+        return "\n".join(lines)
+    if isinstance(val, list):
+        if not val:
+            return "[]"
+        lines = []
+        for item in val:
+            if isinstance(item, (dict, list)) and item:
+                sub = emit_yaml(item, indent + 1)
+                first, *rest = sub.splitlines()
+                entry = f"{sp}- {first.lstrip()}"
+                if rest:
+                    entry = entry + "\n" + "\n".join(rest)
+                lines.append(entry)
+            else:
+                lines.append(f"{sp}- {emit_yaml(item, indent + 1)}")
+        return "\n".join(lines)
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    if val is None:
+        return "null"
+    if isinstance(val, (int, float)):
+        return str(val)
+    return json.dumps(str(val))
+
+if out_yaml_path:
+    with open(out_yaml_path, "w") as yml:
+        yml.write(emit_yaml(crd) + "\n")
+PY
+}
+
 wait_for_ready() {
   local cid="$1"
   for _ in $(seq 1 100); do
@@ -394,7 +582,141 @@ if has_profiler "ig-enricher"; then
       reconcile_artifact "kubescape-merged" "${MERGED_JSON}"
     fi
   fi
+  build_kubescape_crd_from_single_json "${OUT_DIR}/ig-single.json" "default" \
+    "${OUT_DIR}/kubescape-crd.json" "${OUT_DIR}/kubescape-crd.yaml"
+  reconcile_artifact "kubescape-crd" "${OUT_DIR}/kubescape-crd.yaml" --container "app"
   "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" rm -f "${APP_CID}" >/dev/null 2>&1 || true
+fi
+
+if [[ "${WITH_MICROK8S}" == "true" ]]; then
+  echo "[parity] Running live MicroK8s ContainerProfile CRD parity check..."
+  NODE_LINES="$(microk8s kubectl get nodes --no-headers 2>&1)" || {
+    echo "ERROR: MicroK8s API server is unreachable (run 'sudo microk8s start' first): ${NODE_LINES}" >&2
+    exit 1
+  }
+  if ! printf '%s\n' "${NODE_LINES}" | awk '{print $2}' | grep -qx 'Ready'; then
+    echo "ERROR: MicroK8s node is not Ready (run 'sudo snap restart microk8s.daemon-kubelite' or 'sudo microk8s stop && sudo microk8s start'):" >&2
+    printf '%s\n' "${NODE_LINES}" >&2
+    exit 1
+  fi
+
+  microk8s kubectl apply -f - >/dev/null <<'CRD_YAML'
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: containerprofiles.spdx.softwarecomposition.kubescape.io
+spec:
+  group: spdx.softwarecomposition.kubescape.io
+  names:
+    kind: ContainerProfile
+    listKind: ContainerProfileList
+    plural: containerprofiles
+    singular: containerprofile
+  scope: Namespaced
+  versions:
+    - name: v1beta1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true
+CRD_YAML
+
+  MICROK8S_NS="mw-parity-$$"
+  microk8s kubectl create namespace "${MICROK8S_NS}" >/dev/null
+  microk8s kubectl apply -n "${MICROK8S_NS}" -f - >/dev/null <<POD_YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: parity-probe
+spec:
+  restartPolicy: Never
+  containers:
+    - name: app
+      image: ${TEMURIN_IMAGE}
+      imagePullPolicy: IfNotPresent
+      command:
+        - java
+        - -cp
+        - /app/classes
+        - com.acme.parity.ParityProbeApp
+        - --iterations
+        - "5000"
+        - --tcp-port
+        - "${TCP_PORT}"
+        - --udp-port
+        - "${UDP_PORT}"
+      volumeMounts:
+        - name: app-classes
+          mountPath: /app/classes
+          readOnly: true
+        - name: app-config
+          mountPath: /app/config
+          readOnly: true
+        - name: app-work
+          mountPath: /app/work
+  volumes:
+    - name: app-classes
+      hostPath:
+        path: ${CLASSES_DIR}
+        type: Directory
+    - name: app-config
+      hostPath:
+        path: ${CONFIG_DIR}
+        type: Directory
+    - name: app-work
+      hostPath:
+        path: ${WORK_DIR}
+        type: Directory
+POD_YAML
+
+  READY=false
+  for _ in $(seq 1 120); do
+    if microk8s kubectl logs -n "${MICROK8S_NS}" parity-probe 2>/dev/null | grep -q "PARITY_READY"; then
+      READY=true
+      break
+    fi
+    sleep 0.5
+  done
+  if [[ "${READY}" != "true" ]]; then
+    echo "ERROR: timed out waiting for PARITY_READY from MicroK8s pod parity-probe" >&2
+    microk8s kubectl describe pod -n "${MICROK8S_NS}" parity-probe >&2 || true
+    exit 1
+  fi
+
+  MK8S_JAVA_PID="$(pgrep -f "ParityProbeApp --iterations 5000 --tcp-port ${TCP_PORT}" | head -n 1 || true)"
+  if [[ -z "${MK8S_JAVA_PID}" ]]; then
+    echo "ERROR: unable to locate host PID for MicroK8s parity-probe pod" >&2
+    exit 1
+  fi
+  echo "[parity] Capturing live MicroK8s pod PID=${MK8S_JAVA_PID} via mw-ig-enricher..."
+  "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" run --rm --privileged --pid=host --cgroupns=host --network=none \
+    -v /sys/fs/cgroup:/sys/fs/cgroup:ro \
+    -v /sys/kernel/btf:/sys/kernel/btf:ro \
+    -v /sys/kernel/tracing:/sys/kernel/tracing:ro \
+    -v /sys/kernel/debug:/sys/kernel/debug:ro \
+    -v "$(dirname "${IG_ENRICHER_BIN}"):/work:ro" \
+    -v "${OUT_DIR}:/out:rw" \
+    "${TEMURIN_IMAGE}" \
+    /work/mw-ig-enricher \
+      --pid "${MK8S_JAVA_PID}" \
+      --container-name "app" \
+      --duration "${CAPTURE_DURATION}" \
+      --flush-interval 3s \
+      --cooldown-ns 0 \
+      --cooldown-burst 0 \
+      --output /out/mk8s-ig-single.json \
+      --ndjson-out /out/mk8s-ig-events.ndjson
+
+  MK8S_CRD_INPUT="${OUT_DIR}/mk8s-containerprofile-input.json"
+  build_kubescape_crd_from_single_json "${OUT_DIR}/mk8s-ig-single.json" "${MICROK8S_NS}" "${MK8S_CRD_INPUT}"
+  microk8s kubectl create -f "${MK8S_CRD_INPUT}" >/dev/null
+  MK8S_CRD_YAML="${OUT_DIR}/kubescape-containerprofile.yaml"
+  microk8s kubectl get containerprofile -n "${MICROK8S_NS}" parity-probe-profile -o yaml > "${MK8S_CRD_YAML}"
+  reconcile_artifact "kubescape-crd-microk8s" "${MK8S_CRD_YAML}" --container "app"
+  microk8s kubectl delete namespace "${MICROK8S_NS}" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  MICROK8S_NS=""
 fi
 
 python3 - "${REPORTS_LIST}" <<'PY'
