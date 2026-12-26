@@ -45,6 +45,11 @@ target_link_options(open_boundary_recorder_test PRIVATE -Wl,--wrap=__cxa_thread_
 add_test(NAME open_boundary_recorder_test COMMAND open_boundary_recorder_test)
 add_test(NAME open_boundary_export_test COMMAND open_boundary_recorder_test --exports $<TARGET_FILE:mazewall_jvmti_ebpf_profiler>)
 
+add_executable(boundary_event_recorder_test tests/boundary_event_recorder_test.cpp)
+target_include_directories(boundary_event_recorder_test PRIVATE include)
+target_compile_options(boundary_event_recorder_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME boundary_event_recorder_test COMMAND boundary_event_recorder_test)
+
 add_executable(invocation_registry_test tests/invocation_registry_test.cpp)
 target_include_directories(invocation_registry_test PRIVATE include)
 target_compile_options(invocation_registry_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
@@ -447,6 +452,7 @@ set_tests_properties(
 add_custom_target(mazewall_sanitizer_tests
     DEPENDS
         open_boundary_recorder_test
+        boundary_event_recorder_test
         invocation_registry_test
         binding_manifest_test
         capture_profile_test
@@ -472,6 +478,7 @@ add_custom_target(mazewall_sanitizer_tests
 set(MAZEWALL_SANITIZER_CTESTS
     open_boundary_recorder_test
     open_boundary_export_test
+    boundary_event_recorder_test
     invocation_registry_test
     binding_manifest_test
     capture_profile_test
