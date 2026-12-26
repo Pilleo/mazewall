@@ -4,6 +4,7 @@ module io.mazewall.platform {
 
     exports io.mazewall.platform;
     exports io.mazewall.platform.fd;
+    exports io.mazewall.platform.function;
     exports io.mazewall.platform.lifecycle;
     exports io.mazewall.platform.process;
     exports io.mazewall.platform.syscall;

@@ -6,7 +6,7 @@ import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.platform.syscall.Syscall
-import io.mazewall.profiler.api.Profiler
+import io.mazewall.profiler.api.MazewallProfiler
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.time.Duration
@@ -28,7 +28,7 @@ class ProfilingLifetimeNativeTest {
     fun lateBody() {
         val root = Files.createTempDirectory("web-profiler-lifetime-")
         val raw = Executors.newSingleThreadExecutor()
-        val wrapper = Profiler.wrap(
+        val wrapper = MazewallProfiler.wrapExecutor(
             raw,
             WorkerPolicyBuilder
                 .denyList(RuntimeProfile.HOTSPOT_JIT)
@@ -91,7 +91,7 @@ class ProfilingLifetimeNativeTest {
             caller.join(10_000)
             settleProfileOwners()
             wrapper.shutdown()
-            Profiler.shutdown()
+            MazewallProfiler.shutdown()
             root.toFile().deleteRecursively()
         }
     }

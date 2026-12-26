@@ -4,6 +4,7 @@ package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.function.ThrowingRunnable
 import io.mazewall.profiler.internal.scoped.ScopedBehaviorRunner
 import org.jetbrains.annotations.ApiStatus
 import java.util.concurrent.Callable
@@ -31,7 +32,7 @@ public object ScopedProfiler {
     /** Opens a named scoped measurement window. Always close via [ScopeHandle.end] or [ScopeHandle.abort] / try-with-resources. */
     @JvmStatic
     @JvmOverloads
-    public fun beginScope(
+    public fun begin(
         name: String,
         options: ScopeOptions = ScopeOptions.defaults(),
     ): ScopeHandle = ScopedBehaviorRunner.beginScope(name, options)
@@ -39,25 +40,27 @@ public object ScopedProfiler {
     /** Captures a [ScopedBillOfBehavior] for [block]; aborts the scope if [block] throws. */
     @JvmStatic
     @JvmOverloads
-    public fun captureScope(
+    @Throws(Exception::class)
+    public fun capture(
         name: String,
         options: ScopeOptions = ScopeOptions.defaults(),
         block: ThrowingRunnable,
     ): ScopedBillOfBehavior {
-        val handle = beginScope(name, options)
+        val handle = begin(name, options)
         ResourceRetirement.runWithRollback({ block.run() }, handle::abort)
         return handle.end()
     }
 
-    /** Value-returning counterpart to [captureScope] using JDK [Callable]. */
+    /** Value-returning counterpart to [capture] using JDK [Callable]. */
     @JvmStatic
     @JvmOverloads
-    public fun <T> captureScopeValue(
+    @Throws(Exception::class)
+    public fun <T> captureValue(
         name: String,
         options: ScopeOptions = ScopeOptions.defaults(),
         block: Callable<T>,
     ): ScopedCaptureResult<T> {
-        val handle = beginScope(name, options)
+        val handle = begin(name, options)
         val value = ResourceRetirement.runWithRollback({ block.call() }, handle::abort)
         return ScopedCaptureResult(value, handle.end())
     }

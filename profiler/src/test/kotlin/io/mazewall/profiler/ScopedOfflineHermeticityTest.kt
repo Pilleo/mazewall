@@ -42,7 +42,7 @@ class ScopedOfflineHermeticityTest {
     fun `BPF and daemon seccomp compilation and simulation stay offline with zero io_uring`() {
         assumeTrue(ScopedProfiler.isSupported(), "ScopedProfiler (Layer 1) unavailable on this host")
         val sbob =
-            ScopedProfiler.captureScope("offline-bpf-compile") {
+            ScopedProfiler.capture("offline-bpf-compile") {
                 val assessmentNoNet = ContainedExecutors.assessOnProcess(Policy.NO_NETWORK)
                 val assessmentNoExec = ContainedExecutors.assessOnProcess(Policy.NO_EXEC)
                 assertTrue(assessmentNoNet.toString().isNotEmpty())
@@ -69,7 +69,7 @@ class ScopedOfflineHermeticityTest {
             1001 connect(4, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("93.184.216.34")}, 16) = 0
             """.trimIndent()
         val sbob =
-            ScopedProfiler.captureScope("offline-sbob-compile") {
+            ScopedProfiler.capture("offline-sbob-compile") {
                 val observations = StraceLogParser.parse(straceSample)
                 val bob1 = BobCompiler.compileObservations(observations)
                 val bob2 = bob1 + bob1
@@ -100,7 +100,7 @@ class ScopedOfflineHermeticityTest {
             try {
                 val options = ScopeOptions.builder().excludeInJvmListeningSockets(false).build()
                 val sbob =
-                    ScopedProfiler.captureScope("positive-control-tcp", options) {
+                    ScopedProfiler.capture("positive-control-tcp", options) {
                         val socket = Socket(InetAddress.getLoopbackAddress(), port)
                         client = socket
                         socket.getOutputStream().write("mazewall-probe".toByteArray(StandardCharsets.UTF_8))

@@ -17,7 +17,7 @@ See the [preview scope and compatibility policy](STABILITY.md).
 | A document-processing plugin needs a separate address space and OS identity to keep host credentials out of reach. | Use a process Portal with the dedicated-identity launcher. Put the implementation on the worker classpath, send a bounded request, and grant only the needed data and read descriptors. See the [dedicated-identity deployment](docs/guides/portal-service-isolation.md#dedicated-identity-launcher-preview). |
 | You need to learn which files or syscalls a trusted workload uses before writing a policy. | Profile representative runs in a disposable test JVM. Review coverage and warnings, then independently review and test the policy before enforcement. See the [Profiler quickstart](#quickstart-profile-a-workload-in-tests). |
 | A Spring Boot 4.2+ AOT application needs an offline, sealed static capability ceiling with `-javaagent` Stage K0 + Stage K1 ratchet and explicit scoped enclaves. | Use the `io.mazewall.sbob` Gradle plugin, `:sbob:agent`, and `:sbob:spring-boot`. See the [SBoB for Spring Boot guide](docs/guides/sbob-spring-boot.md). |
-| You want CI tests to catch leaked HTTP/gRPC calls, synchronous dual-writes, or 2nd HikariCP sockets inside DB transactions. | Use [`ScopedProfiler`](#quickstart-verify-transaction-tcp-io-scopedbillofbehavior-experimental) (`ScopedProfiler.captureScope`, `@MazewallExperimental`). Zero `-javaagent`; works under container `RuntimeDefault` seccomp. |
+| You want CI tests to catch leaked HTTP/gRPC calls, synchronous dual-writes, or 2nd HikariCP sockets inside DB transactions. | Use [`ScopedProfiler`](#quickstart-verify-transaction-tcp-io-scopedbillofbehavior-experimental) (`ScopedProfiler.capture`, `@MazewallExperimental`). Zero `-javaagent`; works under container `RuntimeDefault` seccomp. |
 
 Owned workers share the host heap and the process descriptor table. Landlock
 can deny opening a path while a descriptor opened earlier still grants access.
@@ -162,7 +162,7 @@ Requires `--enable-native-access=io.mazewall.platform` on modular JDK 25+ runs, 
 void placeOrderDoesNotLeakTcpSideEffects() {
     Assumptions.assumeTrue(ScopedProfiler.isSupported()); // SKIPPED if unsupported
 
-    var txSbob = ScopedProfiler.captureScope("tx", () ->
+    var txSbob = ScopedProfiler.capture("tx", () ->
         checkoutService.placeOrder(cart)
     );
 
@@ -175,7 +175,7 @@ For Spring Boot / `DataSourceTransactionManager` suites, attach a compact
 `TransactionExecutionListener` (full working HikariCP + TCP H2 example in
 [ScopedTransactionGuardIntegrationTest.kt](demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/ScopedTransactionGuardIntegrationTest.kt)):
 
-- `beforeBegin`: if `tx.isNewTransaction && ScopedProfiler.isSupported()`, push `ScopedProfiler.beginScope("tx")` onto a `ThreadLocal<Deque<ScopeHandle>>`
+- `beforeBegin`: if `tx.isNewTransaction && ScopedProfiler.isSupported()`, push `ScopedProfiler.begin("tx")` onto a `ThreadLocal<Deque<ScopeHandle>>`
 - `afterBegin`: if `tx.isNewTransaction` and startup failed, pop and `abort()`
 - `afterCommit` / `afterRollback`: if `tx.isNewTransaction`, pop, call `end().assertOnlyTcpTo("127.0.0.1", dbPort).assertMaxActiveSockets(dbPort, 1)`
 

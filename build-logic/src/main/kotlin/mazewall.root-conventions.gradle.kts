@@ -396,6 +396,7 @@ val verifyJpmsModules =
                     setOf(
                         "io.mazewall.platform",
                         "io.mazewall.platform.fd",
+                        "io.mazewall.platform.function",
                         "io.mazewall.platform.lifecycle",
                         "io.mazewall.platform.process",
                         "io.mazewall.platform.syscall",

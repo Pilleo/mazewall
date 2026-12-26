@@ -5,6 +5,10 @@ public class io/mazewall/platform/MazewallException : java/lang/RuntimeException
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 }
 
+public abstract interface class io/mazewall/platform/function/ThrowingRunnable {
+	public abstract fun run ()V
+}
+
 public final class io/mazewall/platform/lifecycle/Deadline {
 	public static final field Companion Lio/mazewall/platform/lifecycle/Deadline$Companion;
 	public fun <init> (J)V

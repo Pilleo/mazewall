@@ -244,9 +244,9 @@ internal class ProfilerService(
         delegate: ExecutorService,
         captureStackTraces: Boolean = true,
         vararg policies: Policy<*, Uncompiled>,
-    ): Profiler.ProfilerExecutorWrapper {
+    ): ProfiledExecutor {
         val policy = if (policies.isEmpty()) PolicyPresets.PURE_COMPUTE_UNSAFE else PolicyDefinition.combine(policies = policies.map { it.definition }.toTypedArray())
-        return Profiler.ProfilerExecutorWrapper(delegate, openSession(policy, captureStackTraces = captureStackTraces))
+        return ProfiledExecutor(delegate, openSession(policy, captureStackTraces = captureStackTraces))
     }
 
     /** Closing sessions leaves the daemon serving permanent kernel filters in pass-through mode. */

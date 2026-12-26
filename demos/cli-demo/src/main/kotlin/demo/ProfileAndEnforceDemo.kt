@@ -4,7 +4,7 @@ import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.execution.DomainLimits
-import io.mazewall.profiler.api.Profiler
+import io.mazewall.profiler.api.MazewallProfiler
 import io.mazewall.profiler.api.ProfilingResult
 import java.io.File
 import java.util.concurrent.Callable
@@ -28,7 +28,7 @@ internal fun runProfileAndEnforce(): DemoReport = DemoFixture.create("profile").
     val sensitive = fixture.root.resolve("unprofiled.txt").toFile().apply { writeText("private fixture") }
     val workload = ProfiledFileWorkload(configuration)
     val results = mutableListOf<ScenarioResult>()
-    val profiled = Profiler.profile { workload.readConfiguration() }
+    val profiled = MazewallProfiler.open().use { it.profile { workload.readConfiguration() } }
     results += ScenarioResult("profiling workload", ExpectedResult.ALLOWED, ScenarioOutcome.Completed(profiled.value))
     println("Profile diagnostics:\n${profiled.toRuntimeProfileYaml("cli-demo")}")
     println("Coverage complete: ${profiled.coverage.complete}; warnings: ${profiled.coverage.warnings}")

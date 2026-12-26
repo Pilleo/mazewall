@@ -166,7 +166,7 @@ class ScopedTransactionGuardIntegrationTest {
 
         override fun beforeBegin(transaction: TransactionExecution) {
             if (transaction.isNewTransaction && ScopedProfiler.isSupported()) {
-                scopes.get().push(ScopedProfiler.beginScope("tx"))
+                scopes.get().push(ScopedProfiler.begin("tx"))
             }
         }
 

@@ -84,7 +84,7 @@ flowchart LR
 | Isolate an untrusted Java/JNI/FFM plugin | `PortalRuntime` or `RawPortal` | Linux 5.13+ (ABI v8 for isolated daemon), cgroup v2 | Shared `STATELESS` worker pool does not isolate tenants across sequential calls |
 | Seal a Spring Boot AOT / GraalVM app | `io.mazewall.sbob` + `:sbob:agent` + `:sbob:spring-boot` | Linux 6.x (K0/W0-W1); ABI v8 for K1 `W2` | Closed-world AOT only; dynamic reflection/native libs need waivers |
 | Discover syscalls/paths/ports pre-policy | `MazewallProfiler` or `profiler/jvm-enricher` | Disposable test JVM or K8s eBPF | Observer-only; requires human review (`policy_eligibility=false` for eBPF) |
-| Catch leaked HTTP/gRPC in DB tx tests | `ScopedProfiler.captureScope(...)` | Any Linux + `/proc/self/fd` (`RuntimeDefault`-safe) | Process-wide capture (`@ResourceLock`); TCP only |
+| Catch leaked HTTP/gRPC in DB tx tests | `ScopedProfiler.capture(...)` | Any Linux + `/proc/self/fd` (`RuntimeDefault`-safe) | Process-wide capture (`@ResourceLock`); TCP only |
 
 ### Zoom 3 (8:00–10:00) — The 5-Diagram Toolkit & Live Proof
 
