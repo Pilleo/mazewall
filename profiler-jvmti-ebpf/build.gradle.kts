@@ -64,27 +64,21 @@ tasks.named<ProcessResources>("processTestResources") {
     from(layout.projectDirectory.file("native/tests/TierEAllTargetWorkload.java")) { into("tierE") }
 }
 
-val triageClasspath =
-    configurations.create("triageClasspath") {
-        isCanBeConsumed = false
-        isCanBeResolved = true
-    }
-
 val toolingSourceSet =
     sourceSets.create("tooling") {
-        compileClasspath += sourceSets.main.get().output + triageClasspath
-        runtimeClasspath += sourceSets.main.get().output + triageClasspath
+        compileClasspath += sourceSets.main.get().output
+        runtimeClasspath += sourceSets.main.get().output
     }
 
 sourceSets.test {
-    compileClasspath += toolingSourceSet.output + triageClasspath
-    runtimeClasspath += toolingSourceSet.output + triageClasspath
+    compileClasspath += toolingSourceSet.output
+    runtimeClasspath += toolingSourceSet.output
 }
 
 for (suite in listOf("integrationTest", "freshJvmTest", "rootfulContainerTest")) {
     sourceSets.named(suite) {
-        compileClasspath += toolingSourceSet.output + triageClasspath
-        runtimeClasspath += toolingSourceSet.output + triageClasspath
+        compileClasspath += toolingSourceSet.output
+        runtimeClasspath += toolingSourceSet.output
     }
     configurations.named("${suite}Implementation") {
         extendsFrom(configurations.testImplementation.get())
@@ -102,7 +96,6 @@ dependencies {
     implementation(libs.kotlinxCoroutines)
     compileOnly(libs.jetbrains.annotations)
 
-    triageClasspath(project(mapOf("path" to ":profiler", "configuration" to "triageRuntimeElements")))
     "toolingImplementation"(project(":test-support:containers"))
 
     testImplementation(project(":test-support:shared"))
@@ -132,14 +125,6 @@ val containerSupportJars =
             }.files
     }
 
-val triageJars =
-    triageClasspath.incoming
-        .artifactView {
-            componentFilter { id ->
-                id is ProjectComponentIdentifier && id.projectPath == ":profiler"
-            }
-        }.files
-
 val tierEToolingJar =
     tasks.register<Jar>("tierEToolingJar") {
         archiveBaseName.set("jvmti-ebpf-tools")
@@ -151,7 +136,7 @@ val tierEToolsStartScripts =
     tasks.register<org.gradle.jvm.application.tasks.CreateStartScripts>("tierEToolsStartScripts") {
         applicationName = "jvmti-ebpf-tools"
         mainClass.set("io.mazewall.profiler.jvmtiebpf.tools.JvmtiEbpfToolsMainKt")
-        classpath = files(tierEToolingJar, triageJars, tasks.named("jar"), configurations.runtimeClasspath)
+        classpath = files(tierEToolingJar, tasks.named("jar"), configurations.runtimeClasspath)
         defaultJvmOpts = application.applicationDefaultJvmArgs
         outputDir =
             layout.buildDirectory
@@ -176,7 +161,6 @@ val tierETargetHelperStartScripts =
 distributions.main {
     contents {
         from(tierEToolingJar) { into("lib") }
-        from(triageJars) { into("lib") }
         from(tierEToolsStartScripts) {
             into("bin")
             filePermissions { unix("rwxr-xr-x") }
@@ -203,13 +187,6 @@ grantFriendAccess(
     ":test-support:enforcer-fixtures",
     ":test-support:containers",
 )
-for (compilationName in listOf("tooling", "test", "integrationTest", "freshJvmTest", "rootfulContainerTest")) {
-    kotlinCompilations.named(compilationName) {
-        compileTaskProvider.configure {
-            (this as org.jetbrains.kotlin.gradle.tasks.BaseKotlinCompile).friendPaths.from(triageJars)
-        }
-    }
-}
 kotlinCompilations.named("integrationTest") {
     associateWith(kotlinCompilations.getByName("main"))
     associateWith(kotlinCompilations.getByName("test"))

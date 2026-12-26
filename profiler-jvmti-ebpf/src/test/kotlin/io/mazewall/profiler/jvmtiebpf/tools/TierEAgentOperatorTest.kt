@@ -8,6 +8,7 @@ import io.mazewall.profiler.jvmtiebpf.agent.AgentEvent
 import io.mazewall.profiler.jvmtiebpf.agent.AgentFrame
 import io.mazewall.profiler.jvmtiebpf.agent.AgentProfiler
 import io.mazewall.profiler.jvmtiebpf.agent.AgentWorkload
+import io.mazewall.profiler.jvmtiebpf.api.AgentCollectionMode
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -122,6 +123,7 @@ class TierEAgentOperatorTest {
             )
         assertEquals(null, minimal.definitions)
         assertEquals("full", minimal.captureProfile)
+        assertEquals(AgentCollectionMode.JVMTI_EBPF, minimal.collectionMode)
         assertEquals(emptyList<Path>(), minimal.classpathEntries)
 
         val full =
@@ -167,6 +169,64 @@ class TierEAgentOperatorTest {
         assertThrows(IllegalArgumentException::class.java) {
             parseAgentRunArgs(
                 listOf("--agent", "/opt/agent.so", "--classpath", "   ", "--out", "/tmp/report.json", "--", "java"),
+            )
+        }
+    }
+
+    @Test
+    fun `parseAgentRunArgs validates mode and defaults capture-profile per mode`() {
+        val jvmtiOnly =
+            parseAgentRunArgs(
+                listOf("--agent", "/opt/agent.so", "--mode", "jvmti-only", "--out", "/tmp/report.json", "--", "java", "-version"),
+            )
+        assertEquals(AgentCollectionMode.JVMTI_ONLY, jvmtiOnly.collectionMode)
+        assertEquals("jdk25-unix-openat0", jvmtiOnly.captureProfile)
+
+        val explicitEbpf =
+            parseAgentRunArgs(
+                listOf("--agent", "/opt/agent.so", "--mode", "ebpf", "--out", "/tmp/report.json", "--", "java", "-version"),
+            )
+        assertEquals(AgentCollectionMode.JVMTI_EBPF, explicitEbpf.collectionMode)
+        assertEquals("full", explicitEbpf.captureProfile)
+
+        val explicitOverride =
+            parseAgentRunArgs(
+                listOf(
+                    "--agent",
+                    "/opt/agent.so",
+                    "--mode",
+                    "jvmti-only",
+                    "--capture-profile",
+                    "full",
+                    "--out",
+                    "/tmp/report.json",
+                    "--",
+                    "java",
+                    "-version",
+                ),
+            )
+        assertEquals(AgentCollectionMode.JVMTI_ONLY, explicitOverride.collectionMode)
+        assertEquals("full", explicitOverride.captureProfile)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            parseAgentRunArgs(
+                listOf("--agent", "/opt/agent.so", "--mode", "auto", "--out", "/tmp/report.json", "--", "java"),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseAgentRunArgs(
+                listOf(
+                    "--agent",
+                    "/opt/agent.so",
+                    "--mode",
+                    "ebpf",
+                    "--mode",
+                    "jvmti-only",
+                    "--out",
+                    "/tmp/report.json",
+                    "--",
+                    "java",
+                ),
             )
         }
     }

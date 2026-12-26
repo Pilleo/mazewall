@@ -33,32 +33,7 @@ class TierEInstalledLauncherTest {
     }
 
     @Test
-    fun `installed CLI resolves typed profile and rejects malformed input`() {
-        val repository = Path.of("..").toAbsolutePath().normalize()
-        val profile = repository.resolve("profiler-jvmti-ebpf/config/trustworthy.json")
-        val output = directory.resolve("resolved.json")
-        val result = invoke("experiment-config", profile.toString(), output.toString())
-        assertEquals(0, result.exitCode, result.combined)
-        assertTrue(Files.readString(output).contains("trustworthy"))
-        val conflictingOutput = directory.resolve("conflicting.json")
-        val conflicting = invoke(
-            "experiment-config",
-            profile.toString(),
-            conflictingOutput.toString(),
-            environmentOverrides = mapOf("TIER_E_CONTAINER_ENGINE" to "docker"),
-        )
-        assertTrue(conflicting.exitCode != 0 && conflicting.stderr.contains("conflicts with legacy settings"), conflicting.combined)
-        assertFalse(Files.exists(conflictingOutput))
-        val malformed = directory.resolve("malformed.json")
-        Files.writeString(malformed, "{not json}")
-        val refusedOutput = directory.resolve("refused.json")
-        val refused = invoke("experiment-config", malformed.toString(), refusedOutput.toString())
-        assertTrue(refused.exitCode != 0, refused.combined)
-        assertFalse(Files.exists(refusedOutput))
-    }
-
-    @Test
-    fun `installed distribution packages triage classes for Tier E tooling and benchmark bundles`() {
+    fun `installed distribution packages tooling classes without superseded triage jar`() {
         val libDir = Path.of("build/install/jvmti-ebpf-daemon/lib").toAbsolutePath()
         val launcher = Path.of("build/install/jvmti-ebpf-daemon/bin/jvmti-ebpf-tools").toAbsolutePath()
         assertTrue(Files.isDirectory(libDir), "Missing installed lib directory: $libDir")
@@ -69,12 +44,12 @@ class TierEInstalledLauncherTest {
                 .map { it.toUri().toURL() }
                 .toList()
         }
-        assertTrue(jarUrls.any { it.toString().endsWith("-triage.jar") }, "Missing -triage.jar in $libDir: $jarUrls")
+        assertFalse(jarUrls.any { it.toString().endsWith("-triage.jar") }, "Unexpected -triage.jar in $libDir: $jarUrls")
         URLClassLoader(jarUrls.toTypedArray(), ClassLoader.getPlatformClassLoader()).use { loader ->
-            Class.forName("io.mazewall.profiler.triage.ManagedProcessCapture", false, loader)
-            Class.forName("io.mazewall.profiler.jvmtiebpf.stress.TierEKernelSmoke", false, loader)
+            Class.forName("io.mazewall.profiler.jvmtiebpf.tools.JvmtiEbpfToolsMainKt", false, loader)
+            Class.forName("io.mazewall.profiler.jvmtiebpf.tools.CorridorPlanCommand", false, loader)
         }
-        assertTrue(Files.readString(launcher).contains("-triage.jar"), "Launcher classpath missing -triage.jar: $launcher")
+        assertFalse(Files.readString(launcher).contains("-triage.jar"), "Launcher classpath must not include -triage.jar: $launcher")
     }
 
     private data class CliOutput(

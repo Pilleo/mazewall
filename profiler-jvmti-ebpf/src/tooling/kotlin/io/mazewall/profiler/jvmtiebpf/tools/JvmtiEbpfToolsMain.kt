@@ -1,5 +1,6 @@
 package io.mazewall.profiler.jvmtiebpf.tools
 
+import io.mazewall.profiler.jvmtiebpf.api.AgentCollectionMode
 import io.mazewall.profiler.jvmtiebpf.api.AgentOptions
 import io.mazewall.profiler.jvmtiebpf.api.JvmtiEbpfProfiler
 import io.mazewall.profiler.jvmtiebpf.tools.controller.TierESplitFixtureController
@@ -7,26 +8,17 @@ import io.mazewall.testing.containers.ContainerEndpointDiscovery
 import io.mazewall.testing.containers.ContainerEngine
 import io.mazewall.testing.containers.EndpointConfig
 import io.mazewall.testing.containers.EndpointSelection
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import kotlin.system.exitProcess
 
 private const val USAGE: String =
-    "usage: agent-run --agent <so> [--definitions <file>] [--capture-profile <profile>] [--classpath <entry>]... --out <report.json> -- <java> [args]" +
+    "usage: agent-run --agent <so> [--mode <ebpf|jvmti-only>] [--definitions <file>] [--capture-profile <profile>] [--classpath <entry>]... --out <report.json> -- <java> [args]" +
         " | corridor-plan --profile <doc.json> --entry <owner#name(desc)ret> --pin-jar <[label=]jar>... [--read-root <dir>] [--no-canonical-path] --out <plan.json>" +
         " | corridor-plan --verify <plan.json> --sha256 <hex> --pin-jar <[label=]jar>..." +
         " | version" +
-        " | experiment-config <profile.json> <out.json>" +
-        " | config <config.json> <out.json>" +
-        " | fixture-run <config.json> <repo> <out-dir>" +
-        " | fixture-run-env <repo> <out-dir>" +
-        " | rootful-gate <repo> <out-dir>" +
-        " | fingerprint <repo> [--verify <before.json>]"
+        " | fixture-run-env <repo> <out-dir>"
 
 public fun main(args: Array<String>) {
     when (args.firstOrNull()) {
@@ -36,12 +28,7 @@ public fun main(args: Array<String>) {
             if (args.size != 1) failUsage()
             println("jvmti-ebpf-tools-1")
         }
-        "experiment-config" -> runExperimentConfig(args)
-        "config" -> runConfig(args)
-        "fixture-run" -> runFixture(args)
         "fixture-run-env" -> runFixtureEnv(args)
-        "rootful-gate" -> runRootfulGate(args)
-        "fingerprint" -> runFingerprint(args)
         else -> failUsage()
     }
 }
@@ -57,6 +44,7 @@ private fun runAgentCommand(args: List<String>) {
                         definitions = request.definitions,
                         classpathEntries = request.classpathEntries,
                         captureProfile = request.captureProfile,
+                        collectionMode = request.collectionMode,
                     ),
                 ).use { it.profileCommand(request.command) }
         writeAgentDocument(request.output, result.toProfileDocumentJson())
@@ -74,41 +62,6 @@ private fun runCorridorPlanCommand(args: List<String>) {
         System.err.println(failure.message)
         exitProcess(2)
     }
-}
-
-private fun runExperimentConfig(args: Array<String>) {
-    if (args.size != 3) failUsage()
-    TierEExperimentProfile.requireNoLegacyExperimentEnvironment()
-    val profile = TierEExperimentProfile.load(Path.of(args[1]))
-    Files.writeString(Path.of(args[2]), "${profile.resolvedJson()}\n")
-}
-
-private fun runConfig(args: Array<String>) {
-    if (args.size != 3) failUsage()
-    val config = TierERunConfiguration.load(Path.of(args[1]))
-    Files.writeString(Path.of(args[2]), "${config.resolvedJson()}\n")
-}
-
-private fun runFixture(args: Array<String>) {
-    if (args.size != 4) failUsage()
-    val configuration = TierERunConfiguration.load(Path.of(args[1]))
-    val endpoint =
-        discoverEndpoint(
-            ContainerEngine.valueOf(configuration.container.engine.uppercase()),
-            configuration.container.uri,
-            "JVMTI-eBPF Stack Profiler fixture requires a rootful endpoint",
-        )
-    val output = Path.of(args[3])
-    Files.createDirectories(output)
-    TierESplitFixtureController.run(
-        configuration,
-        endpoint,
-        Path.of(args[2]),
-        output,
-        configuration.build.nativeBuildDir,
-        configuration.measurement.seedStart,
-    )
-    println("JVMTI-eBPF Stack Profiler Kotlin fixture artifacts: $output")
 }
 
 private fun runFixtureEnv(args: Array<String>) {
@@ -144,32 +97,6 @@ private fun runFixtureEnv(args: Array<String>) {
     println("JVMTI-eBPF Stack Profiler Kotlin fixture artifacts: $output")
 }
 
-private fun runRootfulGate(args: Array<String>) {
-    if (args.size != 3) failUsage()
-    val engine = ContainerEngine.valueOf((System.getenv("TIER_E_CONTAINER_ENGINE") ?: "docker").uppercase())
-    val uri =
-        if (engine == ContainerEngine.PODMAN) {
-            System.getenv("MAZEWALL_CONTAINER_HOST")
-        } else {
-            System.getenv("MAZEWALL_DOCKER_HOST") ?: "unix:///var/run/docker.sock"
-        }
-    val endpoint = discoverEndpoint(engine, uri, "Tier E rootful gate requires local rootful engine")
-    TierERootfulGateRunner.run(
-        Path.of(args[1]),
-        Path.of(args[2]),
-        endpoint,
-        System.getenv("TIER_E_DOCKER_IMAGE") ?: "mazewall-tier-e-rootful:latest",
-    )
-}
-
-private fun runFingerprint(args: Array<String>) {
-    if (args.size != 2 && !(args.size == 4 && args[2] == "--verify")) failUsage()
-    val previous = if (args.size == 4) Json.parseToJsonElement(Files.readString(Path.of(args[3]))).jsonObject else null
-    val fingerprint = TierESourceFingerprint.read(Path.of(args[1]), previous)
-    println(Json.encodeToString(JsonElement.serializer(), fingerprint))
-    if (previous != null && fingerprint.getValue("unchanged").jsonPrimitive.content != "true") exitProcess(1)
-}
-
 private fun discoverEndpoint(
     engine: ContainerEngine,
     uri: String?,
@@ -189,8 +116,9 @@ internal data class AgentCliRequest(
     val definitions: Path?,
     val output: Path,
     val command: List<String>,
-    val captureProfile: String = "full",
+    val captureProfile: String = AgentOptions.DEFAULT_EBPF_CAPTURE_PROFILE,
     val classpathEntries: List<Path> = emptyList(),
+    val collectionMode: AgentCollectionMode = AgentCollectionMode.JVMTI_EBPF,
 )
 
 internal fun parseAgentRunArgs(args: List<String>): AgentCliRequest {
@@ -211,7 +139,7 @@ internal fun parseAgentRunArgs(args: List<String>): AgentCliRequest {
                 classpathEntries.add(Path.of(raw))
                 index += 2
             }
-            "--agent", "--definitions", "--out", "--capture-profile" -> {
+            "--agent", "--mode", "--definitions", "--out", "--capture-profile" -> {
                 require(index + 1 < separator) { "missing value for $key" }
                 require(values.put(key, args[index + 1]) == null) { "duplicate agent-run option: $key" }
                 index += 2
@@ -220,15 +148,24 @@ internal fun parseAgentRunArgs(args: List<String>): AgentCliRequest {
         }
     }
     require(values.containsKey("--agent") && values.containsKey("--out")) { "agent-run requires --agent and --out" }
+    val collectionMode = parseCollectionMode(values["--mode"])
     return AgentCliRequest(
         agentLibrary = Path.of(values.getValue("--agent")),
         definitions = values["--definitions"]?.let(Path::of),
         output = Path.of(values.getValue("--out")),
         command = command,
-        captureProfile = values["--capture-profile"] ?: "full",
+        captureProfile = values["--capture-profile"] ?: AgentOptions.defaultCaptureProfile(collectionMode),
         classpathEntries = classpathEntries,
+        collectionMode = collectionMode,
     )
 }
+
+private fun parseCollectionMode(raw: String?): AgentCollectionMode =
+    when (raw) {
+        null, "ebpf" -> AgentCollectionMode.JVMTI_EBPF
+        "jvmti-only" -> AgentCollectionMode.JVMTI_ONLY
+        else -> throw IllegalArgumentException("unknown agent-run --mode: $raw (expected ebpf or jvmti-only)")
+    }
 
 private fun writeAgentDocument(
     output: Path,
