@@ -179,12 +179,6 @@ internal class TierEbpfEngine(
                 ringReservationFailed
     }
 
-    /** Independent, descriptor-free target openat counts from the same quiescent audit window. */
-    internal data class EarlyTargetOpenatCounts(
-        val main: Long,
-        val raw: Long,
-    )
-
     /** Kernel-reported execution evidence; absent kernel fields are never coerced to zero. */
     internal sealed interface BpfProgramExecutionEvidence {
         data class Available(
@@ -738,50 +732,6 @@ internal class TierEbpfEngine(
         installed.earlyTargetOpenatArmed = true
     }
 
-    internal fun readPreGateAuditCounts(expectedDirectoryFds: Set<Int>): Map<Int, TierEPreGateAuditCount> {
-        val installed = requireInstalled()
-        check(installed.preGateAuditEnabled && installed.preGateAuditConfigured && installed.earlyTargetOpenatArmed) {
-            "pre-gate descriptor audit was not fully armed"
-        }
-        return TierEBenchmarkAuditMapReader.readPreGate(native, installed.requirePreGateAuditFd().value, expectedDirectoryFds)
-    }
-
-    internal fun readPreGateAuditFailures(): Map<Int, Long> {
-        val installed = requireInstalled()
-        check(installed.preGateAuditEnabled && installed.earlyTargetOpenatArmed) { "pre-gate failure counters were not armed" }
-        return TierEBenchmarkAuditMapReader.readPreGateFailures(native, installed.requireEarlyTargetOpenatFd().value)
-    }
-
-    internal fun readInvocationWitness(): Map<Long, TierEBenchmarkAuditMapReader.InvocationWitnessCount> {
-        check(options.benchmarkInvocationIdWitness) { "invocation-ID witness is not enabled" }
-        val installed = requireInstalled()
-        check(installed.earlyTargetOpenatArmed) { "invocation-ID witness was not armed" }
-        return TierEBenchmarkAuditMapReader.readInvocationWitness(native, installed.requireInvocationWitnessFd().value)
-    }
-
-    internal fun readInvocationWitnessFailures(): Map<Int, Long> {
-        check(options.benchmarkInvocationIdWitness) { "invocation-ID witness is not enabled" }
-        val installed = requireInstalled()
-        check(installed.earlyTargetOpenatArmed) { "invocation-ID witness was not armed" }
-        return TierEBenchmarkAuditMapReader.readInvocationWitnessFailures(native, installed.requireEarlyTargetOpenatFd().value)
-    }
-
-    /** Reads only the declared descriptors; absent entries are a configuration failure. */
-    internal fun readRawSysEnterAuditCounts(expectedDirectoryFds: Set<Int>): Map<Int, RawSysEnterAuditCount> {
-        check(options.benchmarkRawSysEnterAudit) { "raw sys_enter audit is not enabled" }
-        val installed = requireInstalled()
-        check(installed.rawSysEnterAuditConfigured) { "raw sys_enter audit was not configured" }
-        return TierEBenchmarkAuditMapReader.readRaw(native, installed.requireRawSysEnterAuditFd().value, expectedDirectoryFds)
-    }
-
-    /** Benchmark-only CPU-local raw-audit counts for declared workload descriptors. */
-    internal fun readRawSysEnterAuditCpuCounts(): Map<Int, Long> {
-        check(options.benchmarkRawSysEnterAudit) { "raw sys_enter audit is not enabled" }
-        val installed = requireInstalled()
-        check(installed.rawSysEnterAuditConfigured) { "raw sys_enter audit was not configured" }
-        return TierEBenchmarkAuditMapReader.readRawCpu(native, installed.requireRawSysEnterAuditCpuFd().value, possibleCpus())
-    }
-
     /** Captures terminal kernel execution evidence for both attachment programs. */
     internal fun readSysEnterProgramExecutionEvidence(): Map<String, BpfProgramExecutionEvidence> {
         val installed = requireInstalled()
@@ -791,22 +741,6 @@ internal class TierEbpfEngine(
             "main" to TierEBpfProgramInfoReader.read(native, installed.progFd?.value),
             "audit" to TierEBpfProgramInfoReader.read(native, installed.rawSysEnterAuditProgFd?.value),
         )
-    }
-
-    /** Reads post-marker admission and rejection reasons for each declared descriptor. */
-    internal fun readExactAdmissionAuditCounts(expectedDirectoryFds: Set<Int>): Map<Int, ExactAdmissionAuditCount> {
-        check(options.benchmarkExactAdmissionAudit) { "exact-admission audit is not enabled" }
-        val installed = requireInstalled()
-        check(installed.exactAdmissionAuditConfigured) { "exact-admission audit was not configured" }
-        return TierEBenchmarkAuditMapReader.readExact(native, installed.requireExactAdmissionAuditFd().value, expectedDirectoryFds)
-    }
-
-    /** Compare the same session window after the target exited; ownership stays with this engine. */
-    internal fun readEarlyTargetOpenatCounts(): EarlyTargetOpenatCounts {
-        check(options.usesPairedEarlyTargetAudit()) { "paired early target audit is not enabled" }
-        val installed = requireInstalled()
-        check(installed.earlyTargetOpenatArmed) { "paired early target audit was not armed" }
-        return TierEBenchmarkAuditMapReader.readEarlyTargetOpenat(native, installed.requireEarlyTargetOpenatFd().value)
     }
 
     /** Waits until all handlers admitted before marker detachment reach their completion epilogue. */
@@ -1578,8 +1512,6 @@ internal class TierEbpfEngine(
             is SyscallResult.Error -> result.throwErrno("close(Tier E resource fd=${fd.value})")
         }
     }
-
-    private fun onlineCpus(): List<Int> = cpusFrom(Path.of("/sys/devices/system/cpu/online"))
 
     /** CPUs this collector process may legally attach to under its current affinity/cgroup. */
     private fun traceAttachmentCpus(): List<Int> {
