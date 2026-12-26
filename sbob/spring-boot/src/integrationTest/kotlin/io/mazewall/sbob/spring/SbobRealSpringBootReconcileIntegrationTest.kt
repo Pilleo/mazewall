@@ -1,6 +1,8 @@
 package io.mazewall.sbob.spring
 
+import io.mazewall.profiler.api.MazewallProfiler
 import io.mazewall.profiler.api.ProfileDocument
+import io.mazewall.profiler.api.ProfileOptions
 import io.mazewall.sbob.cli.SbobCli
 import io.mazewall.sbob.core.AttributionRootKind
 import io.mazewall.sbob.core.EnforcementPrecondition
@@ -275,8 +277,8 @@ class SbobRealSpringBootReconcileIntegrationTest {
                             val appClass = loader.loadClass("com.acme.probe.LiveProbeApp")
                             val method = appClass.getMethod("exercise", String::class.java, String::class.java, Int::class.javaPrimitiveType)
                             val result =
-                                io.mazewall.profiler.api.MazewallProfiler
-                                    .open(io.mazewall.profiler.api.ProfileOptions(processWide = false, captureStacks = true))
+                                MazewallProfiler
+                                    .open(ProfileOptions(processWide = false, captureStacks = true))
                                     .use { profiler ->
                                         profiler.profile {
                                             method.invoke(null, secretFile.toString(), "127.0.0.1", port)
