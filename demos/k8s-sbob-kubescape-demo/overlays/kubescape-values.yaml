@@ -1,0 +1,16 @@
+# Minimal Helm values overlay for upstream kubescape/kubescape-operator.
+# Pair with ../../profiler/jvm-enricher/deploy/daemonset.yaml (not duplicated here):
+#
+#   helm upgrade --install kubescape kubescape/kubescape-operator \
+#     -n kubescape --create-namespace \
+#     -f demos/k8s-sbob-kubescape-demo/overlays/kubescape-values.yaml
+#   kubectl apply -f profiler/jvm-enricher/deploy/daemonset.yaml
+#
+capabilities:
+  runtimeObservability: enable
+  relevancy: enable
+
+nodeAgent:
+  config:
+    learningPeriod: 2m
+    updatePeriod: 10m

@@ -1,0 +1,15 @@
+# MicroK8s demo overlay: mounts the ~6 KB compiled demo classes JAR via ConfigMap
+# (zero hostPath, zero sudo, zero docker ctr image import) and optionally installs
+# the ContainerProfile CRD when Kubescape Operator is not present.
+image:
+  repository: docker.io/library/eclipse-temurin
+  tag: "25-jdk@sha256:119a3d18f160a3e7655a66034d0f43beee31cd7b3b9142d57a5de29772011de6"
+  pullPolicy: IfNotPresent
+
+jarConfigMap:
+  enabled: true
+  name: order-demo-jar
+  fileName: order-demo-classes.jar
+
+kubescapeCrd:
+  install: true

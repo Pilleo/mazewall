@@ -643,6 +643,12 @@ CRD_YAML
 
   MICROK8S_NS="mw-parity-$$"
   microk8s kubectl create namespace "${MICROK8S_NS}" >/dev/null
+  for _ in $(seq 1 30); do
+    if microk8s kubectl get serviceaccount default -n "${MICROK8S_NS}" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.5
+  done
   microk8s kubectl apply -n "${MICROK8S_NS}" -f - >/dev/null <<POD_YAML
 apiVersion: v1
 kind: Pod
