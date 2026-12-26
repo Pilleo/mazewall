@@ -155,10 +155,16 @@ class LiveCorridorPlanExporterTest {
                 StackTraceElement("com.evil.Unpinned", "open", "Unpinned.java", 1),
                 StackTraceElement("com.example.corridor.FixtureApp", "readSecret", "FixtureApp.java", 9),
             )
-        val forbiddenReflect =
+        val forbiddenInvoke =
             arrayOf(
                 StackTraceElement("sun.nio.fs.UnixNativeDispatcher", "open0", "UnixNativeDispatcher.java", -2),
-                StackTraceElement("java.lang.reflect.Method", "invoke", "Method.java", 580),
+                StackTraceElement("java.lang.invoke.MethodHandle", "invokeExact", "MethodHandle.java", 580),
+                StackTraceElement("com.example.corridor.FixtureApp", "readSecret", "FixtureApp.java", 9),
+            )
+        val forbiddenUnsafe =
+            arrayOf(
+                StackTraceElement("sun.nio.fs.UnixNativeDispatcher", "open0", "UnixNativeDispatcher.java", -2),
+                StackTraceElement("sun.misc.Unsafe", "getInt", "Unsafe.java", 1),
                 StackTraceElement("com.example.corridor.FixtureApp", "readSecret", "FixtureApp.java", 9),
             )
         val forbiddenClinit =
@@ -188,7 +194,7 @@ class LiveCorridorPlanExporterTest {
                 stackProfile =
                     linkedMapOf(
                         wrongRoot to listOf(ambiguousOverload),
-                        validRoot to listOf(unpinned, forbiddenReflect, forbiddenClinit, forbiddenLambda, ambiguousOverload),
+                        validRoot to listOf(unpinned, forbiddenInvoke, forbiddenUnsafe, forbiddenClinit, forbiddenLambda, ambiguousOverload),
                     ),
             )
         val document =
