@@ -35,8 +35,8 @@ class ProfilerJavaApiTest {
         var release = new CountDownLatch(1);
         var interrupted = new CountDownLatch(1);
         try {
-            var wrapped = Profiler.wrap(first);
-            var other = Profiler.wrap(second);
+            var wrapped = MazewallProfiler.wrapExecutor(first);
+            var other = MazewallProfiler.wrapExecutor(second);
             first.execute(() -> {
                 started.countDown();
                 try {
@@ -71,24 +71,28 @@ class ProfilerJavaApiTest {
     }
 
     @Test
-    void testProfilerJavaProfileRunnable() {
+    void testProfilerJavaProfileRunnable() throws Exception {
         AtomicInteger counter = new AtomicInteger(0);
-        ProfilingResult<?> result = Profiler.profile(() -> {
-            counter.incrementAndGet();
-        });
+        try (var profiler = MazewallProfiler.open()) {
+            ProfilingResult<Void> result = profiler.profile(() -> {
+                counter.incrementAndGet();
+            });
 
-        assertNotNull(result);
-        assertEquals(1, counter.get());
-        assertNotNull(result.getBehavior());
+            assertNotNull(result);
+            assertEquals(1, counter.get());
+            assertNotNull(result.getBehavior());
+        }
     }
 
     @Test
-    void testProfilerJavaProfileCallable() {
-        ProfilingResult<String> result = Profiler.profile(() -> "result-from-callable");
+    void testProfilerJavaProfileCallable() throws Exception {
+        try (var profiler = MazewallProfiler.open()) {
+            ProfilingResult<String> result = profiler.profile(() -> "result-from-callable");
 
-        assertNotNull(result);
-        assertEquals("result-from-callable", result.getValue());
-        assertNotNull(result.getBehavior());
+            assertNotNull(result);
+            assertEquals("result-from-callable", result.getValue());
+            assertNotNull(result.getBehavior());
+        }
     }
 
     @Test
@@ -112,7 +116,7 @@ class ProfilerJavaApiTest {
         AtomicInteger counter = new AtomicInteger(0);
         var directExecutor = Executors.newSingleThreadExecutor();
         try {
-            var wrapped = Profiler.wrap(directExecutor);
+            var wrapped = MazewallProfiler.wrapExecutor(directExecutor);
             wrapped.submit(() -> counter.incrementAndGet()).get();
             assertEquals(1, counter.get());
         } finally {
@@ -137,12 +141,12 @@ class ProfilerJavaApiTest {
             return;
         }
 
-        try (var handle = ScopedProfiler.beginScope("java-try-with-resources", options)) {
+        try (var handle = ScopedProfiler.begin("java-try-with-resources", options)) {
             handle.abort();
             handle.abort(); // Idempotent
         }
 
-        var sbob = ScopedProfiler.captureScope("java-run", options, () -> {
+        var sbob = ScopedProfiler.capture("java-run", options, () -> {
             // Checked-exception lambda signature works cleanly from Java.
         });
         sbob.assertNoTcp()
@@ -150,7 +154,7 @@ class ProfilerJavaApiTest {
                 .assertNone(effect -> false)
                 .assertOnlyTcpTo("127.0.0.1", 5432);
 
-        var valueResult = ScopedProfiler.captureScopeValue("java-val", options, () -> 42);
+        var valueResult = ScopedProfiler.captureValue("java-val", options, () -> 42);
         assertEquals(42, valueResult.getValue());
         valueResult.getBehavior().assertNoTcp();
     }
@@ -289,11 +293,27 @@ class ProfilerJavaApiTest {
             HotSpotOptions hotSpotOptions,
             HotSpotProfilingException exception,
             ProfilingResult<?> result
-    ) {
+    ) throws Exception {
         List<Integer> errnos = exception.getNativeErrnos();
         List<Integer> compatErrnos = exception.nativeErrnoInts();
-        profiler.profile((java.util.concurrent.Callable<String>) () -> "ok");
-        profiler.profile((Runnable) () -> {});
+        ProfilingResult<String> value = profiler.profile(() -> "ok");
+        ProfilingResult<Void> unit = profiler.profile(() -> {
+            if (Boolean.FALSE) {
+                throw new java.io.IOException("checked void lambda");
+            }
+        });
+        ProfilingResult<String> checkedValue = profiler.profile(() -> {
+            if (Boolean.FALSE) {
+                throw new java.sql.SQLException("checked value lambda");
+            }
+            return "checked";
+        });
+        ProfilingResult<Void> hotSpotVoid = profiler.profile(hotSpotOptions, () -> {
+            if (Boolean.FALSE) {
+                throw new java.io.IOException("checked hotspot void");
+            }
+        });
+        ProfilingResult<Integer> hotSpotValue = profiler.profile(hotSpotOptions, () -> 7);
         profiler.attach(new io.mazewall.platform.lifecycle.Pid(1), hotSpotOptions);
         MazewallProfiler.observeHotSpot(target, hotSpotOptions);
         ProfileDocument.from(result);

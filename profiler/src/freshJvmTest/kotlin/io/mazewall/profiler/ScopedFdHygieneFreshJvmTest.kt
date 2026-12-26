@@ -34,7 +34,7 @@ class ScopedFdHygieneFreshJvmTest : BaseIntegrationTest() {
         assertTrue(ScopedProfiler.isSupported(), "Expected Linux TCP_INFO + SO_COOKIE support in freshJvmTest")
 
         // Warm up lazy JVM, JFR dump/reader, timeout reaper, and error-path classes BEFORE capturing baseline.
-        ScopedProfiler.beginScope("warmup-abort").abort()
+        ScopedProfiler.begin("warmup-abort").abort()
         warmUpJfrDump()
         runAndClose(MazewallProcess.builder(Path.of("/bin/true")).start(), Duration.ofSeconds(5))
         runCatching {
@@ -52,7 +52,7 @@ class ScopedFdHygieneFreshJvmTest : BaseIntegrationTest() {
         val baseline = snapshotOpenFdInodes()
 
         repeat(20) { i ->
-            ScopedProfiler.beginScope("abort-$i").abort()
+            ScopedProfiler.begin("abort-$i").abort()
         }
         repeat(5) {
             assertEquals(0, runAndClose(MazewallProcess.builder(Path.of("/bin/true")).start(), Duration.ofSeconds(5)))
@@ -62,7 +62,7 @@ class ScopedFdHygieneFreshJvmTest : BaseIntegrationTest() {
             val timedOut = runCatching { runAndClose(proc, Duration.ofMillis(100)) }.exceptionOrNull()
             assertTrue(timedOut is TimeoutException, "Expected TimeoutException on /bin/sleep 60, got $timedOut")
             proc.onExit().get(5, TimeUnit.SECONDS)
-            ScopedProfiler.captureScope("post-reap") { }.assertNoTcp()
+            ScopedProfiler.capture("post-reap") { }.assertNoTcp()
         }
         repeat(3) {
             val failed = runCatching {
@@ -90,7 +90,7 @@ class ScopedFdHygieneFreshJvmTest : BaseIntegrationTest() {
             Socket(Proxy.NO_PROXY).use { sock ->
                 sock.soTimeout = 5_000
                 sock.connect(InetSocketAddress(loopback, port), 5_000)
-                ScopedProfiler.captureScope("warmup-jfr") {
+                ScopedProfiler.capture("warmup-jfr") {
                     sock.getOutputStream().write("hi".toByteArray(StandardCharsets.UTF_8))
                     sock.getOutputStream().flush()
                 }

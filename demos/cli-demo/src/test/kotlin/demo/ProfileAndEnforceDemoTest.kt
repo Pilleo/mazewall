@@ -24,7 +24,7 @@ class ProfileAndEnforceDemoTest {
         DemoFixture.create().use { fixture ->
             val file = fixture.root.resolve("config").toFile().apply { writeText("before") }
             val workload = ProfiledFileWorkload(file)
-            val result = io.mazewall.profiler.api.Profiler.profile { workload.readConfiguration() }
+            val result = io.mazewall.profiler.api.MazewallProfiler.open().use { it.profile { workload.readConfiguration() } }
             val policy = compileProfileForDemo(result)
             file.writeText("after")
             val baseline = io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList(io.mazewall.enforcer.api.RuntimeProfile.HOTSPOT_JIT).allowNonThreadClone().build()

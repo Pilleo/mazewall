@@ -53,7 +53,7 @@ class ScopedBillOfBehaviorTcpOnlyKernelTest : BaseIntegrationTest() {
                     val tmpDir = File(System.getProperty("java.io.tmpdir", "/tmp"))
                     val pid = ProcessHandle.current().pid()
                     val beforeJfrFiles = tmpDir.listFiles { _, name -> name.startsWith("mazewall-sbob-jfr-$pid-") }?.size ?: 0
-                    val clean = ScopedProfiler.captureScope("clean-noop") { }
+                    val clean = ScopedProfiler.capture("clean-noop") { }
                     clean.assertNoTcp()
                     val afterJfrFiles = tmpDir.listFiles { _, name -> name.startsWith("mazewall-sbob-jfr-$pid-") }?.size ?: 0
                     assertEquals(beforeJfrFiles, afterJfrFiles)
@@ -61,7 +61,7 @@ class ScopedBillOfBehaviorTcpOnlyKernelTest : BaseIntegrationTest() {
                     // 1. Vanished silent close with >60ms pause before close on FIRST JFR scope (no false ringWrapped).
                     Socket(Proxy.NO_PROXY).use { silentFirst ->
                         silentFirst.connect(InetSocketAddress(loopback, vanishPort), 5_000)
-                        val disambiguatedSilent = ScopedProfiler.captureScope(
+                        val disambiguatedSilent = ScopedProfiler.capture(
                             "vanish-silent-first",
                             ScopeOptions.builder().vanishedSocketPolicy(VanishedSocketPolicy.JFR_DISAMBIGUATED).build(),
                         ) {
@@ -100,7 +100,7 @@ class ScopedBillOfBehaviorTcpOnlyKernelTest : BaseIntegrationTest() {
                 roundTrip(warm2, "warmup-2")
 
                 // 2. Warm keep-alive transfer: must come from Layer 1 (non-zero socketKey) + JFR stack.
-                val warmSbob = ScopedProfiler.captureScope("warm-tx") {
+                val warmSbob = ScopedProfiler.capture("warm-tx") {
                     roundTrip(warm1, "payload-1")
                 }
                 val transfers = warmSbob.effects.filterIsInstance<SbobEffect.TcpTransfer>()
@@ -116,15 +116,15 @@ class ScopedBillOfBehaviorTcpOnlyKernelTest : BaseIntegrationTest() {
                 verifyRawNativeWriteDetected(port)
 
                 // 4. Law 2: second distinct socket to same port fails max=1, passes max=2.
-                val twoSocketSbob = ScopedProfiler.captureScope("two-conn-tx") {
+                val twoSocketSbob = ScopedProfiler.capture("two-conn-tx") {
                     roundTrip(warm1, "tx-a")
                     roundTrip(warm2, "tx-b")
                 }
                 twoSocketSbob.assertOnlyTcpTo("127.0.0.1", port).assertMaxActiveSockets(port, max = 2)
                 assertThrows<SbobAssertionError> { twoSocketSbob.assertMaxActiveSockets(port, max = 1) }
 
-                // 5. captureScopeValue + exception/abort lifecycle.
-                val captured = ScopedProfiler.captureScopeValue("value-scope") {
+                // 5. captureValue + exception/abort lifecycle.
+                val captured = ScopedProfiler.captureValue("value-scope") {
                     roundTrip(warm1, "value")
                     42
                 }
@@ -132,11 +132,11 @@ class ScopedBillOfBehaviorTcpOnlyKernelTest : BaseIntegrationTest() {
                 captured.behavior.assertOnlyTcpTo("127.0.0.1", port)
 
                 assertThrows<IllegalArgumentException> {
-                    ScopedProfiler.captureScope("failing-scope") {
+                    ScopedProfiler.capture("failing-scope") {
                         throw IllegalArgumentException("boom")
                     }
                 }
-                val handle = ScopedProfiler.beginScope("closed-once")
+                val handle = ScopedProfiler.begin("closed-once")
                 handle.abort()
                 handle.abort()
                 assertThrows<IllegalStateException> { handle.end() }
@@ -155,7 +155,7 @@ class ScopedBillOfBehaviorTcpOnlyKernelTest : BaseIntegrationTest() {
             connect(InetSocketAddress(loopback, vanishPort), 5_000)
         }
         val failClosedSbob = silentClose.use { sock ->
-            ScopedProfiler.captureScope("vanish-fail-closed") {
+            ScopedProfiler.capture("vanish-fail-closed") {
                 sock.close()
             }
         }
@@ -167,7 +167,7 @@ class ScopedBillOfBehaviorTcpOnlyKernelTest : BaseIntegrationTest() {
             connect(InetSocketAddress(loopback, vanishPort), 5_000)
         }
         val disambiguatedDirty = writeClose.use { sock ->
-            ScopedProfiler.captureScope(
+            ScopedProfiler.capture(
                 "vanish-dirty",
                 ScopeOptions.builder().vanishedSocketPolicy(VanishedSocketPolicy.JFR_DISAMBIGUATED).build(),
             ) {
@@ -188,7 +188,7 @@ class ScopedBillOfBehaviorTcpOnlyKernelTest : BaseIntegrationTest() {
         )
 
         // 7. Opt-in detectEphemeralViaJfr catches intra-scope connect -> write -> close.
-        val ephemeral = ScopedProfiler.captureScope(
+        val ephemeral = ScopedProfiler.capture(
             "ephemeral",
             ScopeOptions.builder().detectEphemeralViaJfr(true).build(),
         ) {
@@ -222,7 +222,7 @@ class ScopedBillOfBehaviorTcpOnlyKernelTest : BaseIntegrationTest() {
                 val connectRes = native.networking.connect(sock, addr, 16)
                 assertTrue(connectRes is LinuxNative.SyscallResult.Success, "Native connect failed: $connectRes")
                 val payload = arena.allocateFrom("native-ffm")
-                val sbob = ScopedProfiler.captureScope("raw-native-write") {
+                val sbob = ScopedProfiler.capture("raw-native-write") {
                     val wr = native.memory.write(sock, payload, 10L)
                     assertTrue(wr is LinuxNative.SyscallResult.Success && wr.value == 10L, "Native write failed: $wr")
                 }

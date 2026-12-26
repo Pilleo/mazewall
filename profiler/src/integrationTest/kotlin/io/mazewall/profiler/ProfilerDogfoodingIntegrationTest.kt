@@ -66,7 +66,7 @@ class ProfilerDogfoodingIntegrationTest : BaseIntegrationTest() {
         assumeTrue(ScopedProfiler.isSupported(), "ScopedProfiler (Layer 1) unavailable on this host")
         val arch = Arch.current()
         val sbob =
-            ScopedProfiler.captureScope("mazewall-policy-assess-offline") {
+            ScopedProfiler.capture("mazewall-policy-assess-offline") {
                 val policy = Policy.NO_NETWORK
                 val assessment = ContainedExecutors.assessOnProcess(policy)
                 assertTrue(assessment.toString().isNotEmpty(), "Process assessment must return a summary")

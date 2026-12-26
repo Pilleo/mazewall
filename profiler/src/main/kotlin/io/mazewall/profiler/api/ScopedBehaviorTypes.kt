@@ -107,15 +107,6 @@ public class ScopeOptions private constructor(
     }
 }
 
-/** Java-friendly checked-exception runnable for [ScopedProfiler.captureScope]. */
-@MazewallExperimental
-@ApiStatus.Experimental
-@FunctionalInterface
-public fun interface ThrowingRunnable {
-    @Throws(Exception::class)
-    public fun run()
-}
-
 /** Kernel socket identity pair preventing FD-number recycling collisions across scope boundaries. */
 @MazewallExperimental
 @ApiStatus.Experimental
@@ -225,6 +216,10 @@ public class ScopedCaptureResult<T> internal constructor(
     public val value: T,
     public val behavior: ScopedBillOfBehavior,
 ) {
+    public operator fun component1(): T = value
+
+    public operator fun component2(): ScopedBillOfBehavior = behavior
+
     override fun equals(other: Any?): Boolean = this === other || (other is ScopedCaptureResult<*> && value == other.value && behavior == other.behavior)
 
     override fun hashCode(): Int = Objects.hash(value, behavior)
@@ -232,7 +227,7 @@ public class ScopedCaptureResult<T> internal constructor(
     override fun toString(): String = "ScopedCaptureResult(value=${Objects.toString(value)}, behavior=$behavior)"
 }
 
-/** Active handle returned by [ScopedProfiler.beginScope]. Closing via try-with-resources calls [abort] idempotently. */
+/** Active handle returned by [ScopedProfiler.begin]. Closing via try-with-resources calls [abort] idempotently. */
 @MazewallExperimental
 @ApiStatus.Experimental
 public interface ScopeHandle : AutoCloseable {

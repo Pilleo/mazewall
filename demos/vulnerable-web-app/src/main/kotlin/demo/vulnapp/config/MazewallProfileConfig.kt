@@ -4,7 +4,7 @@ import demo.vulnapp.service.*
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.profiler.api.Profiler
+import io.mazewall.profiler.api.MazewallProfiler
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -22,7 +22,7 @@ internal class MazewallProfileConfig(
     private fun profiler(): ProfiledServiceExecutor {
         val raw = Executors.newFixedThreadPool(4)
         return profileManager.register(raw) {
-            Profiler.wrap(
+            MazewallProfiler.wrapExecutor(
                 raw,
                 WorkerPolicyBuilder
                     .denyList(RuntimeProfile.HOTSPOT_JIT)

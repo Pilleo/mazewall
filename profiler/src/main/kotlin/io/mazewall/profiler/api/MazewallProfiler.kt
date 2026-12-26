@@ -1,7 +1,10 @@
 package io.mazewall.profiler.api
 
+import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.platform.fd.retireAfter
+import io.mazewall.platform.function.ThrowingRunnable
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
@@ -16,6 +19,8 @@ import io.mazewall.profiler.internal.hotspot.HotSpotSessionFactory
 import io.mazewall.profiler.internal.hotspot.RealHotSpotSessionFactory
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 
 public data class ProfileOptions
@@ -68,6 +73,7 @@ public class MazewallProfiler private constructor(
     private var lastSnapshot: ProfilingResult<Unit>? = null
     private var hotSpotSession: HotSpotProfilingSession? = null
 
+    @JvmSynthetic
     public fun <T> profile(block: () -> T): ProfilingResult<T> {
         check(!closed) { "MazewallProfiler is closed" }
         return when (val current = mode) {
@@ -78,13 +84,27 @@ public class MazewallProfiler private constructor(
         }
     }
 
-    /** Java-friendly overload for profiling a [java.util.concurrent.Callable]. */
-    public fun <T> profile(callable: java.util.concurrent.Callable<T>): ProfilingResult<T> = profile { callable.call() }
+    /** Java-friendly overload for profiling a value-returning [Callable] (supports checked exceptions). */
+    @Throws(Exception::class)
+    public fun <T> profile(callable: Callable<T>): ProfilingResult<T> = profile(block = { callable.call() })
 
-    /** Java-friendly overload for profiling a [Runnable]. */
-    public fun profile(runnable: Runnable): ProfilingResult<Unit> = profile { runnable.run() }
+    /**
+     * Java-friendly overload for profiling a void [ThrowingRunnable] (supports checked exceptions).
+     *
+     * SUPPRESSION-RATIONALE: [java-interop] Java void ThrowingRunnable overload exposes ProfilingResult<Void> rather than kotlin.Unit.
+     */
+    @Suppress("ForbiddenVoid")
+    @Throws(Exception::class)
+    public fun profile(action: ThrowingRunnable): ProfilingResult<Void?> =
+        profile(
+            block = {
+                action.run()
+                null
+            },
+        )
 
     /** Separate immutable configuration keeps existing ProfileOptions constructor/copy descriptors intact. */
+    @JvmSynthetic
     public fun <T> profile(
         hotSpotOptions: HotSpotOptions,
         block: () -> T,
@@ -104,17 +124,31 @@ public class MazewallProfiler private constructor(
         }
     }
 
-    /** Java-friendly overload for profiling a [java.util.concurrent.Callable] with [hotSpotOptions]. */
+    /** Java-friendly overload for profiling a value-returning [Callable] with [hotSpotOptions]. */
+    @Throws(Exception::class)
     public fun <T> profile(
         hotSpotOptions: HotSpotOptions,
-        callable: java.util.concurrent.Callable<T>,
-    ): ProfilingResult<T> = profile(hotSpotOptions) { callable.call() }
+        callable: Callable<T>,
+    ): ProfilingResult<T> = profile(hotSpotOptions, block = { callable.call() })
 
-    /** Java-friendly overload for profiling a [Runnable] with [hotSpotOptions]. */
+    /**
+     * Java-friendly overload for profiling a void [ThrowingRunnable] with [hotSpotOptions].
+     *
+     * SUPPRESSION-RATIONALE: [java-interop] Java void ThrowingRunnable overload exposes ProfilingResult<Void> rather than kotlin.Unit.
+     */
+    @Suppress("ForbiddenVoid")
+    @Throws(Exception::class)
     public fun profile(
         hotSpotOptions: HotSpotOptions,
-        runnable: Runnable,
-    ): ProfilingResult<Unit> = profile(hotSpotOptions) { runnable.run() }
+        action: ThrowingRunnable,
+    ): ProfilingResult<Void?> =
+        profile(
+            hotSpotOptions,
+            block = {
+                action.run()
+                null
+            },
+        )
 
     /** Session owns its collector independently; keep target alive through finish and close the returned owner. */
     @OptIn(ExperimentalStdlibApi::class)
@@ -264,6 +298,27 @@ public class MazewallProfiler private constructor(
             target: HotSpotObservationTarget,
             options: HotSpotOptions,
         ): HotSpotProfilingSession = RealHotSpotSessionFactory.observe(target, options)
+
+        /** Wraps [delegate] to install a USER_NOTIF profiling filter on each worker task. */
+        @JvmStatic
+        public fun wrapExecutor(
+            delegate: ExecutorService,
+            vararg policies: Policy<*, Uncompiled>,
+        ): ProfiledExecutor = Profiler.wrap(delegate, true, *policies)
+
+        /** Wraps [delegate] with explicit stack-trace capture control. */
+        @JvmStatic
+        public fun wrapExecutor(
+            delegate: ExecutorService,
+            captureStackTraces: Boolean,
+            vararg policies: Policy<*, Uncompiled>,
+        ): ProfiledExecutor = Profiler.wrap(delegate, captureStackTraces, *policies)
+
+        /** Drains active default USER_NOTIF sessions into pass-through mode. */
+        @JvmStatic
+        public fun shutdown() {
+            Profiler.shutdown()
+        }
 
         /** Profiles an external process tree starting from [spec] under ephemeral `USER_NOTIF` containment. */
         @io.mazewall.enforcer.api.MazewallExperimental

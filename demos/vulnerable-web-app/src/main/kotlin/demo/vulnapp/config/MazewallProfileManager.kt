@@ -1,7 +1,8 @@
 package demo.vulnapp.config
 
 import io.mazewall.profiler.api.BillOfBehavior
-import io.mazewall.profiler.api.Profiler
+import io.mazewall.profiler.api.MazewallProfiler
+import io.mazewall.profiler.api.ProfiledExecutor
 import io.mazewall.profiler.api.ProfilingCoverage
 import io.mazewall.profiler.api.ProfilingResult
 import jakarta.annotation.PreDestroy
@@ -26,7 +27,7 @@ internal class MazewallProfileManager private constructor(
     private val shutdownProfiler: () -> Unit,
 ) {
     @org.springframework.beans.factory.annotation.Autowired
-    constructor(executorOwner: ServiceExecutorOwner) : this(executorOwner, Profiler::shutdown)
+    constructor(executorOwner: ServiceExecutorOwner) : this(executorOwner, MazewallProfiler::shutdown)
 
     private val logger = Logger.getLogger(MazewallProfileManager::class.java.name)
     private val collectors = CopyOnWriteArrayList<() -> ProfilingResult<Unit>>()
@@ -63,7 +64,7 @@ internal class MazewallProfileManager private constructor(
 
     fun register(
         raw: ExecutorService,
-        createWrapper: () -> Profiler.ProfilerExecutorWrapper,
+        createWrapper: () -> ProfiledExecutor,
     ): ProfiledServiceExecutor {
         synchronized(stateLock) { check(publicationPath == null) { "profile publication already started" } }
         return executorOwner.ownProfiling(raw) { acquired ->

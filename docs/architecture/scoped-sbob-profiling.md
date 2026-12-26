@@ -20,7 +20,7 @@ Database `ROLLBACK` only undoes SQL changes on one connection. Scoped SBoB lets 
 | **Optional slow-path JFR** | `jdk.jfr` (`requires static jdk.jfr`) with in-memory `Recording` (`isToDisk = false`), causal `io.mazewall.ScopeFence` events, `jdk.DataLoss` detection, and idle rotation | Runs `dumpScope()` (writes & deletes a temp `.jfr` file in `java.io.tmpdir`) **only** when TCP transfers occur, `JFR_DISAMBIGUATED` sees a vanished socket, or `detectEphemeralViaJfr(true)` is enabled | Attribution on transfer only |
 
 Key invariants:
-- **Fail-closed probing:** `ScopedProfiler.isSupported(options)` checks Linux, readable `/proc/self/fd`, a live `SO_COOKIE` + `TCP_INFO >= 216` socket probe, and `jdk.jfr` availability when `JFR_DISAMBIGUATED` or `detectEphemeralViaJfr` is requested. `beginScope` throws `UnsupportedPlatformException` off Linux, `IllegalStateException` on unreadable `/proc/self/fd` or missing JFR, and `UnsupportedKernelFeatureException` when `SO_COOKIE`/`TCP_INFO` is unavailable or denied.
+- **Fail-closed probing:** `ScopedProfiler.isSupported(options)` checks Linux, readable `/proc/self/fd`, a live `SO_COOKIE` + `TCP_INFO >= 216` socket probe, and `jdk.jfr` availability when `JFR_DISAMBIGUATED` or `detectEphemeralViaJfr` is requested. `begin` throws `UnsupportedPlatformException` off Linux, `IllegalStateException` on unreadable `/proc/self/fd` or missing JFR, and `UnsupportedKernelFeatureException` when `SO_COOKIE`/`TCP_INFO` is unavailable or denied.
 - **Retransmission-safe math:** `logicalBytes = max(0, tcpi_bytes_sent - tcpi_bytes_retrans) + Integer.toUnsignedLong(tcpi_notsent_bytes)`, keyed by `(SO_COOKIE, st_ino)` with double-`fstat` `(st_dev, st_ino)` checks on both established and `TCP_LISTEN` sockets.
 - **Causal JFR fencing:** `JfrFenceFilter` slices events strictly by `io.mazewall.ScopeFence` (`PHASE_BEGIN` / `PHASE_END`) inside JFR's own monotonic clock domain, avoiding `CLOCK_REALTIME` vs TSC skew and cross-scope bleed. Clean zero-delta scopes with default options perform **zero** JFR dumps to `/tmp`. If `dumpScope()` fails with `IOException` (e.g., read-only `/tmp`), `TCP_INFO` violations are preserved as `CallAttribution.NativeOrUnmatched` and vanished sockets fall back to `FAIL_CLOSED`.
 - **Vanished sockets:** `VanishedSocketPolicy.FAIL_CLOSED` is the default (`SbobEffect.VanishedSocket` fails `assertNoTcp()` and `assertOnlyTcpTo()`). Opt-in `VanishedSocketPolicy.JFR_DISAMBIGUATED` sums matching `jdk.SocketWrite` bytes and fails closed if the `PHASE_BEGIN` fence was evicted, `jdk.DataLoss` occurred, or the dump failed.
@@ -32,7 +32,7 @@ Key invariants:
 ## Operational Caveats
 
 - **JVM-wide capture (serialize parallel tests):** `/proc/self/fd` observes the entire JVM process. Concurrent tests running in the same JVM will cross-contaminate scopes; serialize them (e.g., JUnit `@ResourceLock("mazewall-scoped-sbob")`).
-- **Async / buffered dual-writes:** Only OS socket activity occurring between `beginScope()` and `end()` is observed. Buffered async producers (e.g., `KafkaProducer.send()` flushing after `linger.ms` or background executors running after `end()`) escape a window that closes before the write hits the socket.
+- **Async / buffered dual-writes:** Only OS socket activity occurring between `begin()` and `end()` is observed. Buffered async producers (e.g., `KafkaProducer.send()` flushing after `linger.ms` or background executors running after `end()`) escape a window that closes before the write hits the socket.
 - **Non-TCP effects out of scope in Layer 1:** File writes/deletes, `execve`, UDP, and `AF_UNIX` sockets are not observed by `TCP_INFO` (existing `anon_inode:[io_uring]` FDs are flagged as `SbobEffect.IoUringActivity` because `io_uring` bypasses TCP counters).
 - **Numeric IP / loopback matching:** `assertOnlyTcpTo(host, port)` matches numeric IP literals and loopback names; non-loopback DNS hostnames are not resolved.
 - **Optional `jdk.jfr` requirement:** Default `ScopeOptions.defaults()` works without `jdk.jfr` (reporting `NativeOrUnmatched`). `VanishedSocketPolicy.JFR_DISAMBIGUATED` and `detectEphemeralViaJfr(true)` require `jdk.jfr` with Flight Recorder enabled.
@@ -42,7 +42,7 @@ Key invariants:
 
 | Testing Scenario | Tool / Mode |
 |---|---|
-| Transaction TCP atomicity, warm keep-alive HTTP/gRPC leaks, 2nd DB socket checkouts | `ScopedProfiler.captureScope` (`ScopeOptions.defaults()`) |
+| Transaction TCP atomicity, warm keep-alive HTTP/gRPC leaks, 2nd DB socket checkouts | `ScopedProfiler.capture` (`ScopeOptions.defaults()`) |
 | Disambiguating idle pool evictions from dirty closed sockets | `ScopeOptions.builder().vanishedSocketPolicy(JFR_DISAMBIGUATED).build()` |
 | Short-lived intra-scope `connect -> write -> close` detection | `ScopeOptions.builder().detectEphemeralViaJfr(true).build()` |
 | File mutations, `execve`, UDP, read-only credential snooping | Full `MazewallProfiler.profile` / `profileProcess` (Layer 2 follow-up planned) |
@@ -55,7 +55,7 @@ Key invariants:
 @Test
 void placeOrderDoesNotLeakTcpSideEffects() {
     Assumptions.assumeTrue(ScopedProfiler.isSupported());
-    var sbob = ScopedProfiler.captureScope("tx", () -> checkoutService.placeOrder(cart));
+    var sbob = ScopedProfiler.capture("tx", () -> checkoutService.placeOrder(cart));
     sbob.assertOnlyTcpTo(postgres.getHost(), postgres.getFirstMappedPort())
         .assertMaxActiveSockets(postgres.getFirstMappedPort(), 1);
 }
@@ -71,7 +71,7 @@ public final class MazewallTxGuard implements TransactionExecutionListener {
 
     @Override public void beforeBegin(TransactionExecution tx) {
         if (!tx.isNewTransaction() || !ScopedProfiler.isSupported()) return;
-        scopes.get().push(ScopedProfiler.beginScope("tx"));
+        scopes.get().push(ScopedProfiler.begin("tx"));
     }
     @Override public void afterBegin(TransactionExecution tx, Throwable failure) {
         if (tx.isNewTransaction() && failure != null && !scopes.get().isEmpty()) {

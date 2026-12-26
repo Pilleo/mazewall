@@ -8,7 +8,7 @@ import java.util.function.Predicate
 
 /**
  * Immutable Layer 1 (`TCP_INFO` byte conservation) OS-boundary snapshot captured between
- * [ScopedProfiler.beginScope] and [ScopeHandle.end].
+ * [ScopedProfiler.begin] and [ScopeHandle.end].
  */
 @MazewallExperimental
 @ApiStatus.Experimental
