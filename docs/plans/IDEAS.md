@@ -35,6 +35,7 @@ Unscheduled enhancements and exploratory R&D ideas live here instead of occupyin
 - **Unfamiliar-developer feature tour rehearsal** — Live DX walkthrough of docs, quickstart, and examples after Track 0–2 stabilization (`issue-256` at `archive/pre-doc-prune`).
 - **Subprocess substrate profiling (`SUBPROCESS_USER_NOTIF`)** — Profile static binary dependencies once while passing dynamic session paths explicitly in code, superseding "Agentic Profiler Flavour" path-template inference ([ai-agent-threat-coverage-and-strategy.md](../internals/research/ai-agent-threat-coverage-and-strategy.md)).
 - **Kubescape upstream `StackFrame` symbol enrichment** — Upstream `kubescape/storage` `StackFrame` currently stores only `{FileID, Lineno, FrameType}` without class/method symbols, so SBoB reconciliation cannot read Java call-stack attribution directly from upstream Kubescape `ApplicationProfile`/`ContainerProfile` CRDs and relies on `mw-kubescape-merge` `EnrichmentDocument` or `mw-ig-enricher` / `ig -o json` streams instead.
+- **`TestProfiler.withFault` negative-`errno` syscall fault injection** — Deferred companion to `TestProfiler` ([proposal-testing-profiler.md](../architecture/proposal-testing-profiler.md)): selectively reply to matched `seccomp_unotify` notifications with negative `errno` (`ECONNRESET`, `ENOSPC`, `ETIMEDOUT`, `EMFILE`) to test native/JDBC retry and failure-handling paths without mocks or production hooks.
 
 ## Kotlin API Ergonomics (Long-Term)
 

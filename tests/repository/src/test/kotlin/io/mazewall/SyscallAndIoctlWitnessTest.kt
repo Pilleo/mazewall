@@ -147,6 +147,7 @@ internal class SyscallAndIoctlWitnessTest {
                 "io.mazewall.enforcer.internal.seccomp.BpfFilter",
                 "io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller",
                 "io.mazewall.profiler.internal.engine.SubprocessUserNotifFilter",
+                "io.mazewall.profiler.internal.testing.TestProfilerBpfFilter",
                 "io.mazewall.seccomp.BpfBuilder",
                 "io.mazewall.seccomp.PortalWorkerSeccompComposer",
                 "io.mazewall.seccomp.SealedSpawnerSeccompComposer",

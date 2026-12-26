@@ -1,0 +1,528 @@
+package io.mazewall.profiler.testing
+
+import io.mazewall.enforcer.api.MockNativeEngine
+import io.mazewall.ffi.IoctlCommand
+import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.readInt
+import io.mazewall.ffi.memory.readLong
+import io.mazewall.ffi.memory.readShort
+import io.mazewall.ffi.memory.writeInt
+import io.mazewall.ffi.memory.writeLong
+import io.mazewall.ffi.memory.writeShort
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.fd.FdOwnership
+import io.mazewall.platform.fd.FdState
+import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.close
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.profiler.internal.testing.ObservedTestSyscall
+import io.mazewall.profiler.internal.testing.SupervisorCommand
+import io.mazewall.profiler.internal.testing.SupervisorEvent
+import io.mazewall.profiler.internal.testing.TestSupervisorDaemonMode
+import io.mazewall.profiler.internal.testing.TestSupervisorProtocol
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.io.ByteArrayOutputStream
+import java.util.ArrayDeque
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.LockSupport
+
+class TestSupervisorSessionTest {
+    @Test
+    fun `holds 2 concurrent notifications, bypasses inspectorTid, discards stale ENOENT, counts futex, enforces deadline, and enters pass-through`() {
+        val arch = Arch.current()
+        val writeNr = ObservedTestSyscall.WRITE.numberFor(arch)
+        val futexNr = ObservedTestSyscall.FUTEX.numberFor(arch)
+        val nowNanos = AtomicLong(1_000_000_000L)
+        val harness = MockSupervisorHarness(arch, clockNanos = nowNanos::get, initialBypassTids = setOf(900))
+        harness.use { h ->
+            h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 1, forwardFutex = false, resetFutexCounts = true), requestId = 1L)
+            verifyBypass(h, writeNr)
+            verifyConcurrentHolds(h, writeNr)
+            verifyStaleCommit(h, writeNr)
+            verifyFutexCounting(h, futexNr)
+            nowNanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(600))
+            h.awaitCondition { h.hasReply(10L) && h.hasReply(11L) }
+            verifyPassThrough(h, writeNr)
+        }
+    }
+
+    @Test
+    fun `processes SetMode and QueryFutex without starvation when listenerFd never returns EAGAIN`() {
+        val arch = Arch.current()
+        val futexNr = ObservedTestSyscall.FUTEX.numberFor(arch)
+        val nextId = AtomicLong(1L)
+        val harness = MockSupervisorHarness(arch, continuousNotifNr = futexNr, continuousPid = 303, nextNotifId = nextId)
+        harness.use { h ->
+            h.send(SupervisorCommand.SetMode(ruleMask = 1, forwardFutex = false, resetFutexCounts = true))
+            h.send(SupervisorCommand.QueryFutex(requestId = 99L, tids = listOf(303)))
+            h.awaitCondition(timeoutSec = 3L) { h.hasFutexResponse(99L) }
+            assertTrue(h.hasFutexResponse(99L), "QueryFutex starved under continuous listenerFd traffic")
+        }
+    }
+
+    @Test
+    fun `forwards only ruleMask-interested syscalls during RULE_BARRIER and RULE_CONTENTION`() {
+        val arch = Arch.current()
+        val writeNr = ObservedTestSyscall.WRITE.numberFor(arch)
+        val readNr = ObservedTestSyscall.READ.numberFor(arch)
+        val newfstatatNr = ObservedTestSyscall.NEWFSTATAT.numberFor(arch)
+        val futexNr = ObservedTestSyscall.FUTEX.numberFor(arch)
+        val harness = MockSupervisorHarness(arch)
+        harness.use { h ->
+            h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 1 shl 2, forwardFutex = false, resetFutexCounts = true), requestId = 1L)
+            h.enqueueNotif(FakeNotif(id = 100L, pid = 500, nr = newfstatatNr))
+            h.enqueueNotif(FakeNotif(id = 101L, pid = 500, nr = readNr))
+            h.enqueueNotif(FakeNotif(id = 102L, pid = 500, nr = writeNr))
+            h.awaitCondition { h.hasReply(100L) && h.hasReply(101L) && h.hasNotifEvent(102L) }
+            assertTrue(!h.hasNotifEvent(100L) && !h.hasNotifEvent(101L))
+
+            h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 1 shl 3, forwardFutex = false, resetFutexCounts = true), requestId = 2L)
+            h.enqueueNotif(FakeNotif(id = 200L, pid = 600, nr = writeNr))
+            h.enqueueNotif(FakeNotif(id = 201L, pid = 600, nr = futexNr))
+            h.awaitCondition { h.hasReply(200L) && h.hasReply(201L) }
+            assertTrue(!h.hasNotifEvent(200L))
+            h.send(SupervisorCommand.QueryFutex(requestId = 3L, tids = listOf(600)))
+            h.awaitCondition { h.hasFutexResponse(3L) }
+            assertEquals(mapOf(600 to 1L), h.futexCounts(3L))
+        }
+    }
+
+    @Test
+    fun `runLoop releases held and in-flight notifications in finally when driveUntilExit throws on malformed frame`() {
+        val arch = Arch.current()
+        val writeNr = ObservedTestSyscall.WRITE.numberFor(arch)
+        val harness = MockSupervisorHarness(arch)
+        harness.use { h ->
+            h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 1, forwardFutex = false, resetFutexCounts = true), requestId = 1L)
+            h.enqueueNotif(FakeNotif(id = 700L, pid = 701, nr = writeNr))
+            h.awaitCondition { h.hasNotifEvent(700L) }
+            h.send(
+                SupervisorCommand.ValidateAndCommit(
+                    notifId = 700L,
+                    decision = io.mazewall.profiler.internal.testing.CommitDecision.HOLD_BARRIER,
+                    timeoutMs = 30_000,
+                ),
+            )
+            h.awaitCondition { h.commitOkCount() >= 1 }
+            // Leave notif 701 in-flight as well.
+            h.enqueueNotif(FakeNotif(id = 701L, pid = 702, nr = writeNr))
+            h.awaitCondition { h.hasNotifEvent(701L) }
+
+            // Inject unknown command type (99, length 0) so decodeCommand throws IllegalArgumentException inside driveUntilExit.
+            h.sendRawBytes(byteArrayOf(99, 0, 0, 0, 0))
+            h.awaitExit()
+
+            assertTrue(h.failureOrNull() is IllegalArgumentException, "Expected IllegalArgumentException, got ${h.failureOrNull()}")
+            assertTrue(h.hasReply(700L), "Held notification 700 must be ACKed with CONTINUE in finally")
+            assertEquals(NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt(), h.replyFlags(700L))
+            assertTrue(h.hasReply(701L), "In-flight notification 701 must be ACKed with CONTINUE in finally")
+            assertEquals(NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt(), h.replyFlags(701L))
+        }
+    }
+
+    @Test
+    fun `roundtrips every TestSupervisorProtocol command, event, HELLO, fragmented stream, and rejects malformed bytes`() {
+        val helloBytes = TestSupervisorProtocol.encodeHello(
+            io.mazewall.profiler.internal.testing
+            .TestSupervisorHello(123, 456),
+        )
+        val decodedHello = TestSupervisorProtocol.decodeHello(helloBytes)
+        assertEquals(123, decodedHello.inspectorTid)
+        assertEquals(456, decodedHello.samplerTid)
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeHello(ByteArray(4)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeHello(ByteArray(TestSupervisorProtocol.HELLO_SIZE_BYTES)) }
+
+        val commands =
+            listOf(
+                SupervisorCommand.SetMode(ruleMask = 7, forwardFutex = true, resetFutexCounts = false),
+                SupervisorCommand.RegisterBypassTid(tid = 999, enabled = true),
+                SupervisorCommand.ValidateAndCommit(notifId = 55L, decision = io.mazewall.profiler.internal.testing.CommitDecision.HOLD_BARRIER, timeoutMs = 250),
+                SupervisorCommand.ReleaseNotifs(longArrayOf(1L, 2L, 3L)),
+                SupervisorCommand.QueryFutex(requestId = 9L, tids = listOf(10, 20)),
+                SupervisorCommand.EnterPassThrough,
+            )
+        val decoder = TestSupervisorProtocol.FrameStreamDecoder()
+        for (cmd in commands) {
+            val encoded = TestSupervisorProtocol.encodeCommand(cmd)
+            for (b in encoded) {
+                decoder.append(byteArrayOf(b), 1)
+            }
+            val raw = decoder.nextFrame()!!
+            val roundtripped = TestSupervisorProtocol.decodeCommand(raw.type, raw.payload)
+            assertEquals(cmd::class, roundtripped::class)
+        }
+        assertEquals(null, decoder.nextFrame())
+
+        val events =
+            listOf(
+                SupervisorEvent.Notification(1L, 2, 3, longArrayOf(4L, 5L, 6L, 7L, 8L, 9L)),
+                SupervisorEvent.CommitOk(11L),
+                SupervisorEvent.CommitStale(12L),
+                SupervisorEvent.FutexCounts(13L, mapOf(101 to 3L, 102 to 0L)),
+            )
+        val allEvents = events.flatMap { TestSupervisorProtocol.encodeEvent(it).toList() }.toByteArray()
+        assertEquals(4, TestSupervisorProtocol.decodeEventsStream(allEvents).size)
+
+        org.junit.jupiter.api.assertThrows<IllegalArgumentException> {
+            io.mazewall.profiler.internal.testing.CommitDecision
+                .fromWire(99)
+        }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeCommand(99, ByteArray(0)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeCommand(TestSupervisorProtocol.CMD_SET_MODE, ByteArray(1)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeCommand(TestSupervisorProtocol.CMD_REGISTER_BYPASS_TID, ByteArray(1)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeCommand(TestSupervisorProtocol.CMD_VALIDATE_AND_COMMIT, ByteArray(1)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeCommand(TestSupervisorProtocol.CMD_RELEASE_NOTIFS, ByteArray(1)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeCommand(TestSupervisorProtocol.CMD_QUERY_FUTEX, ByteArray(1)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeCommand(TestSupervisorProtocol.CMD_ENTER_PASS_THROUGH, ByteArray(1)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeEvent(99, ByteArray(0)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeEvent(TestSupervisorProtocol.EVENT_NOTIF, ByteArray(1)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeEvent(TestSupervisorProtocol.RESP_COMMIT_OK, ByteArray(1)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeEvent(TestSupervisorProtocol.RESP_COMMIT_STALE, ByteArray(1)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeEvent(TestSupervisorProtocol.RESP_FUTEX_COUNTS, ByteArray(1)) }
+        val badLen = byteArrayOf(TestSupervisorProtocol.EVENT_NOTIF, 0x7F, 0x00, 0x00, 0x00)
+        val badDecoder = TestSupervisorProtocol.FrameStreamDecoder()
+        badDecoder.append(badLen, badLen.size)
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { badDecoder.nextFrame() }
+    }
+
+    private fun verifyBypass(
+        h: MockSupervisorHarness,
+        writeNr: Int,
+    ) {
+        h.enqueueNotif(FakeNotif(id = 1L, pid = 900, nr = writeNr))
+        h.awaitCondition { h.hasReply(1L) }
+        assertEquals(NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt(), h.replyFlags(1L))
+        assertTrue(!h.hasNotifEvent(1L))
+    }
+
+    private fun verifyConcurrentHolds(
+        h: MockSupervisorHarness,
+        writeNr: Int,
+    ) {
+        h.enqueueNotif(FakeNotif(id = 10L, pid = 101, nr = writeNr))
+        h.enqueueNotif(FakeNotif(id = 11L, pid = 102, nr = writeNr))
+        h.awaitCondition { h.hasNotifEvent(10L) && h.hasNotifEvent(11L) }
+        h.send(SupervisorCommand.ValidateAndCommit(10L, io.mazewall.profiler.internal.testing.CommitDecision.HOLD_BARRIER, timeoutMs = 500))
+        h.send(SupervisorCommand.ValidateAndCommit(11L, io.mazewall.profiler.internal.testing.CommitDecision.HOLD_BARRIER, timeoutMs = 500))
+        h.awaitCondition { h.commitOkCount() == 2 }
+        assertTrue(!h.hasReply(10L) && !h.hasReply(11L))
+    }
+
+    private fun verifyStaleCommit(
+        h: MockSupervisorHarness,
+        writeNr: Int,
+    ) {
+        h.markStaleOnSecondValidation(12L)
+        h.enqueueNotif(FakeNotif(id = 12L, pid = 103, nr = writeNr))
+        h.awaitCondition { h.hasNotifEvent(12L) }
+        h.send(SupervisorCommand.ValidateAndCommit(12L, io.mazewall.profiler.internal.testing.CommitDecision.HOLD_BARRIER, timeoutMs = 500))
+        h.awaitCondition { h.hasCommitStale(12L) }
+    }
+
+    private fun verifyFutexCounting(
+        h: MockSupervisorHarness,
+        futexNr: Int,
+    ) {
+        h.enqueueNotif(FakeNotif(id = 20L, pid = 200, nr = futexNr))
+        h.enqueueNotif(FakeNotif(id = 21L, pid = 200, nr = futexNr))
+        h.awaitCondition { h.hasReply(20L) && h.hasReply(21L) }
+        assertTrue(!h.hasNotifEvent(20L) && !h.hasNotifEvent(21L))
+        h.send(SupervisorCommand.QueryFutex(requestId = 77L, tids = listOf(200)))
+        h.awaitCondition { h.hasFutexResponse(77L) }
+        assertEquals(mapOf(200 to 2L), h.futexCounts(77L))
+    }
+
+    private fun verifyPassThrough(
+        h: MockSupervisorHarness,
+        writeNr: Int,
+    ) {
+        h.sendAndSync(SupervisorCommand.EnterPassThrough, requestId = 78L)
+        h.enqueueNotif(FakeNotif(id = 30L, pid = 104, nr = writeNr))
+        h.awaitCondition { h.hasReply(30L) }
+        assertTrue(!h.hasNotifEvent(30L))
+    }
+
+    private class FakeNotif(
+        val id: Long,
+        val pid: Int,
+        val nr: Int,
+        val args: LongArray = LongArray(6),
+    )
+
+    private class SentReply(
+        val id: Long,
+        val flags: Int,
+    )
+
+    private class MockSupervisorHarness(
+        arch: Arch,
+        clockNanos: () -> Long = System::nanoTime,
+        initialBypassTids: Set<Int> = emptySet(),
+        private val continuousNotifNr: Int? = null,
+        private val continuousPid: Int = 0,
+        private val nextNotifId: AtomicLong = AtomicLong(1L),
+    ) : AutoCloseable {
+        private val parentExited = AtomicBoolean(false)
+        private val incomingNotifs = LinkedBlockingQueue<FakeNotif>()
+        private val clientToDaemon = LinkedBlockingQueue<ByteArray>()
+        private val daemonToClient = ByteArrayOutputStream()
+        private val sentReplies = CopyOnWriteArrayList<SentReply>()
+        private val invalidIds = mutableSetOf<Long>()
+        private val validCalls = mutableMapOf<Long, Int>()
+        private val lock = Any()
+        private val clientReadBuffer = ArrayDeque<Byte>()
+        private val eventsOut = CopyOnWriteArrayList<SupervisorEvent>()
+        private val engine = MockNativeEngine()
+        private val socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> =
+            FileDescriptor.acquired(SOCKET_FD, FileDescriptorRole.UnixSocket)
+        private val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned> =
+            FileDescriptor.acquired(LISTENER_FD, FileDescriptorRole.SeccompNotif)
+        private val runFailure = AtomicReference<Throwable?>(null)
+        private val thread: Thread
+
+        init {
+            wireEngineCallbacks()
+            val mode = TestSupervisorDaemonMode(engine, clockNanos = clockNanos, arch = arch)
+            thread =
+                Thread({
+                    try {
+                        mode.runLoop(socketFd, listenerFd, PARENT_PIDFD, initialBypassTids = initialBypassTids)
+                    } catch (t: Throwable) {
+                        runFailure.set(t)
+                    }
+                }).apply {
+                    isDaemon = true
+                    start()
+                }
+        }
+
+        fun send(command: SupervisorCommand) {
+            clientToDaemon.add(TestSupervisorProtocol.encodeCommand(command))
+        }
+
+        fun sendRawBytes(bytes: ByteArray) {
+            clientToDaemon.add(bytes)
+        }
+
+        fun failureOrNull(): Throwable? = runFailure.get()
+
+        fun awaitExit(timeoutMillis: Long = 3_000L) {
+            thread.join(timeoutMillis)
+        }
+
+        fun sendAndSync(
+            command: SupervisorCommand,
+            requestId: Long,
+        ) {
+            send(command)
+            send(SupervisorCommand.QueryFutex(requestId, emptyList()))
+            awaitCondition { hasFutexResponse(requestId) }
+        }
+
+        fun enqueueNotif(notif: FakeNotif) {
+            incomingNotifs.add(notif)
+        }
+
+        fun markStaleOnSecondValidation(id: Long) {
+            synchronized(lock) { invalidIds.add(id) }
+        }
+
+        fun hasReply(id: Long): Boolean = sentReplies.any { it.id == id }
+
+        fun replyFlags(id: Long): Int = sentReplies.first { it.id == id }.flags
+
+        fun hasNotifEvent(id: Long): Boolean = eventsOut.any { it is SupervisorEvent.Notification && it.notifId == id }
+
+        fun commitOkCount(): Int = eventsOut.count { it is SupervisorEvent.CommitOk }
+
+        fun hasCommitStale(id: Long): Boolean = eventsOut.any { it is SupervisorEvent.CommitStale && it.notifId == id }
+
+        fun hasFutexResponse(reqId: Long): Boolean = eventsOut.any { it is SupervisorEvent.FutexCounts && it.requestId == reqId }
+
+        fun futexCounts(reqId: Long): Map<Int, Long> = eventsOut.filterIsInstance<SupervisorEvent.FutexCounts>().first { it.requestId == reqId }.counts
+
+        fun awaitCondition(
+            timeoutSec: Long = 5L,
+            predicate: () -> Boolean,
+        ) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSec)
+            while (System.nanoTime() < deadline) {
+                drainEvents()
+                if (predicate()) return
+                LockSupport.parkNanos(5_000_000L)
+            }
+            drainEvents()
+            throw AssertionError("Condition timed out; events=$eventsOut replies=$sentReplies")
+        }
+
+        override fun close() {
+            parentExited.set(true)
+            thread.join(2_000L)
+            if (socketFd.isLiveForIo()) socketFd.close(engine.fileSystem)
+            if (listenerFd.isLiveForIo()) listenerFd.close(engine.fileSystem)
+        }
+
+        private fun drainEvents() {
+            val bytes = synchronized(lock) { daemonToClient.toByteArray().also { daemonToClient.reset() } }
+            if (bytes.isNotEmpty()) {
+                eventsOut.addAll(TestSupervisorProtocol.decodeEventsStream(bytes))
+            }
+        }
+
+        private fun wireEngineCallbacks() {
+            engine.memory.onRead = { _, buf, count -> readFromClient(buf, count) }
+            engine.memory.onWrite = { _, buf, count -> writeToClient(buf, count) }
+            engine.onIoctl = { _, req, arg -> handleIoctl(req, arg) }
+            engine.onPoll = { fds, nfds, _ -> handlePoll(fds, nfds) }
+        }
+
+        private fun readFromClient(
+            buf: ManagedSegment,
+            count: Long,
+        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+            synchronized(lock) {
+                while (true) {
+                    val chunk = clientToDaemon.poll() ?: break
+                    chunk.forEach { clientReadBuffer.addLast(it) }
+                }
+                if (clientReadBuffer.isEmpty()) {
+                    LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L)
+                } else {
+                    val n = minOf(count.toInt(), clientReadBuffer.size)
+                    val arr = ByteArray(n) { clientReadBuffer.removeFirst() }
+                    ManagedSegment.copy(arr, 0, buf, 0L, n)
+                    LinuxNative.SyscallResult.Success(n.toLong())
+                }
+            }
+
+        private fun writeToClient(
+            buf: ManagedSegment,
+            count: Long,
+        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+            synchronized(lock) {
+                val arr = ByteArray(count.toInt())
+                ManagedSegment.copy(buf, 0L, arr, 0, arr.size)
+                daemonToClient.write(arr)
+                LinuxNative.SyscallResult.Success(count)
+            }
+
+        private fun handleIoctl(
+            req: Long,
+            arg: ManagedSegment,
+        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+            when (req) {
+                IoctlCommand.SECCOMP_IOCTL_NOTIF_RECV.code -> handleRecv(arg)
+                IoctlCommand.SECCOMP_IOCTL_NOTIF_ID_VALID.code -> handleIdValid(arg)
+                IoctlCommand.SECCOMP_IOCTL_NOTIF_SEND.code -> {
+                    sentReplies += SentReply(arg.readLong(Layouts.SECCOMP_NOTIF_RESP_ID_OFFSET), arg.readInt(Layouts.SECCOMP_NOTIF_RESP_FLAGS_OFFSET))
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+                else -> LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)
+            }
+
+        private fun handleRecv(arg: ManagedSegment): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+            val existing = ByteArray(Layouts.SECCOMP_NOTIF_SIZE.toInt())
+            ManagedSegment.copy(arg, 0L, existing, 0, existing.size)
+            if (existing.any { it != 0.toByte() }) return LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)
+            val streamNr = continuousNotifNr
+            val next =
+                if (streamNr != null) {
+                    FakeNotif(id = nextNotifId.getAndIncrement(), pid = continuousPid, nr = streamNr)
+                } else {
+                    incomingNotifs.poll()
+                }
+            return if (next == null) {
+                LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L)
+            } else {
+                arg.writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, next.id)
+                arg.writeInt(Layouts.SECCOMP_NOTIF_PID_OFFSET, next.pid)
+                arg.writeInt(Layouts.SECCOMP_NOTIF_NR_OFFSET, next.nr)
+                for (i in 0 until 6) {
+                    arg.writeLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET + i * 8L, next.args.getOrElse(i) { 0L })
+                }
+                LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+
+        private fun handleIdValid(arg: ManagedSegment): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+            val id = arg.readLong(0L)
+            val stale =
+                synchronized(lock) {
+                    val c = (validCalls[id] ?: 0) + 1
+                    validCalls[id] = c
+                    id in invalidIds && c >= 2
+                }
+            return if (stale) {
+                LinuxNative.SyscallResult.Error(NativeConstants.ENOENT, -1L)
+            } else {
+                LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+
+        private fun handlePoll(
+            fds: ManagedSegment,
+            nfds: Long,
+        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+            var ready = 0
+            val stride = Layouts.POLLFD_SIZE
+            for (i in 0 until nfds.toInt()) {
+                val revents = computeRevents(fds.readInt(i * stride + Layouts.POLLFD_FD_OFFSET), fds.readShort(i * stride + Layouts.POLLFD_EVENTS_OFFSET).toInt())
+                fds.writeShort(i * stride + Layouts.POLLFD_REVENTS_OFFSET, revents.toShort())
+                if (revents != 0) ready++
+            }
+            if (ready == 0 && continuousNotifNr == null) LockSupport.parkNanos(2_000_000L)
+            return LinuxNative.SyscallResult.Success(ready.toLong())
+        }
+
+        private fun computeRevents(
+            fd: Int,
+            events: Int,
+        ): Int {
+            var revents = 0
+            val wantIn = (events and NativeConstants.POLLIN.toInt()) != 0
+            if (fd == LISTENER_FD && wantIn && (continuousNotifNr != null || incomingNotifs.isNotEmpty())) {
+                revents = revents or NativeConstants.POLLIN.toInt()
+            }
+            if (fd == SOCKET_FD) {
+                val hasIn = synchronized(lock) { clientReadBuffer.isNotEmpty() || clientToDaemon.isNotEmpty() }
+                if (hasIn && wantIn) revents = revents or NativeConstants.POLLIN.toInt()
+                if ((events and NativeConstants.POLLOUT.toInt()) != 0) revents = revents or NativeConstants.POLLOUT.toInt()
+            }
+            if (fd == PARENT_PIDFD && parentExited.get()) {
+                revents = revents or NativeConstants.POLLIN.toInt()
+            }
+            return revents
+        }
+    }
+
+    private companion object {
+        const val SOCKET_FD = 40
+        const val LISTENER_FD = 41
+        const val PARENT_PIDFD = 42
+    }
+}

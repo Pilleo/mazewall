@@ -48,3 +48,13 @@ tasks.register<JavaExec>("runSubprocessWedgeExample") {
     mainClass.set("demo.SubprocessWedgeExample")
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
+
+tasks.register<JavaExec>("runConcurrencyRaceExample") {
+    group = "application"
+    description = "Demonstrate TestProfiler catching lost updates, native FFM carrier stalls, and orphaned async I/O."
+    dependsOn(tasks.jar)
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+    classpath = files(tasks.named<Jar>("jar").flatMap { it.archiveFile }, configurations.named("runtimeClasspath"))
+    mainClass.set("demo.ConcurrencyRaceExample")
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+}
