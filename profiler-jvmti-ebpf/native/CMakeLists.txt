@@ -183,7 +183,7 @@ add_custom_command(
 )
 add_custom_target(agent_workload_test_classes ALL DEPENDS "${AGENT_TEST_CLASSES}/AgentWorkload.class" "${AGENT_TEST_CLASSES}/OpenatProfileWorkload.class" "${AGENT_TEST_CLASSES}/AgentCoverageWorkload.class" "${AGENT_TEST_CLASSES}/NativeOutcomeWorkload.class" "${AGENT_TEST_CLASSES}/InvocationFdWorkload.class" "${AGENT_TEST_CLASSES}/TierEAllTargetWorkload.class" "${AGENT_TEST_CLASSES}/redefinition-agent.jar" "${AGENT_TEST_CLASSES}/OpenBoundaryWorkload.class")
 
-foreach(boundary_mode enabled disabled)
+foreach(boundary_mode enabled operator disabled)
     add_test(NAME agent_open_boundary_${boundary_mode}
         COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${AGENT_TEST_CLASSES}" OpenBoundaryWorkload
             ${boundary_mode} $<TARGET_FILE:mazewall_jvmti_ebpf_profiler>)

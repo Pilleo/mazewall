@@ -188,7 +188,8 @@ void serialized_layout_and_maximum() {
     assert(le(bytes, 212, 4) == 15 && le(bytes, 216, 4) == 1 && le(bytes, 220, 4) == 0);
     assert(std::memcmp(bytes.data() + 224, "/fixture/input", 15) == 0);
     assert(le(bytes, 480) == 0xabcdef);
-    for (int i = 488; i < 512; ++i) assert(bytes[i] == 0);
+    assert(le(bytes, 488, 4) == 1 && le(bytes, 492, 4) == 0xffffffffULL);
+    for (int i = 496; i < 512; ++i) assert(bytes[i] == 0);
     struct stat st{}; assert(::stat((directory + "/maximum").c_str(), &st) == 0);
     assert((st.st_mode & 0777) == 0600);
     assert(!recorder.write(directory + "/maximum", 0x4d5a, true));
@@ -199,6 +200,30 @@ void serialized_layout_and_maximum() {
     assert(::stat((directory + "/maximum").c_str(), &st) == 0 && st.st_size == 393344);
 }
 
+void binding_and_dirfd_are_serialized() {
+    static_assert(OpenBoundaryRecorder::production_capacity == 16384);
+    OpenBoundaryRecorder recorder(3, clock_read, tid_read, path_read);
+    OpenBoundaryBridge bridge;
+    const char* path = "/fixture/openat";
+    auto legacy = input(recorder, bridge);
+    assert(legacy.binding == OpenBoundaryBinding::unix_open0 && legacy.dirfd == -1);
+    recorder.finish(recorder.begin(legacy, 61, 7, true), 5);
+    auto at = recorder.prepare(bridge, reinterpret_cast<std::uint64_t>(path), 0x42, 0644,
+                               OpenBoundaryBinding::unix_openat0, -100);
+    recorder.finish(recorder.begin(at, 62, 7, true), 6);
+    auto bytes = snapshot(recorder, "binding");
+    assert(bytes.size() == 128 + 2 * 384);
+    assert(le(bytes, 40) == 2 && le(bytes, 48) == 2);
+    const std::size_t first = 128, second = 128 + 384;
+    assert(le(bytes, first + 360, 4) == 1 && le(bytes, first + 364, 4) == 0xffffffffULL);
+    assert(le(bytes, second + 360, 4) == 2 && std::int32_t(le(bytes, second + 364, 4)) == -100);
+    assert(le(bytes, second + 8) == 62 && le(bytes, second + 72, 4) == 0x42 && le(bytes, second + 76, 4) == 0644);
+    for (std::size_t i = first + 368; i < first + 384; ++i) assert(bytes[i] == 0);
+    for (std::size_t i = second + 368; i < second + 384; ++i) assert(bytes[i] == 0);
+    // v1 offsets are unchanged: commit, failures, id, ordinal, path, execution id.
+    assert(le(bytes, second, 4) == 3 && le(bytes, second + 4, 4) == 0 && le(bytes, second + 352) == 7);
+    assert(std::memcmp(bytes.data() + second + 96, path, std::strlen(path) + 1) == 0);
+}
 void bridge_exhaustion_has_no_thread_owners() {
     open_boundary_recorder = std::make_unique<OpenBoundaryRecorder>(1024, clock_read, tid_read, path_read);
     unsigned original_calls = 0;
@@ -306,5 +331,6 @@ int main(int argc, char** argv) {
     errno_and_result_preserved();
     serialized_layout_and_maximum();
     bridge_exhaustion_has_no_thread_owners();
-    std::cout << "open_boundary_recorder_test: 8 cases passed\n";
+    binding_and_dirfd_are_serialized();
+    std::cout << "open_boundary_recorder_test: 9 cases passed\n";
 }

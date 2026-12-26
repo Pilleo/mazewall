@@ -8,7 +8,7 @@ last_verified: 2026-12-26
 
 > **Scope (`REJECT_DEFAULT_PROMOTION`, `policy_eligibility = false`):** The JVMTI-eBPF Stack Profiler (historically called Tier E Mode A) is a non-blocking eBPF + JVMTI syscall attribution engine. It is **not** a containment or policy-authorization mechanism, and default promotion to production enforcement remains rejected. For historical design specifications and 2026-08/09 benchmark matrices, check out tag `archive/pre-doc-prune`.
 
-For the consolidated overview covering both the JVMTI-eBPF Stack Profiler and enforced Live Corridor, see [JVMTI-eBPF Stack Profiler & Live Corridor](jvmti-ebpf-and-live-corridor.md).
+For the consolidated overview covering both the JVMTI-eBPF Stack Profiler and enforced Live Corridor, see [JVMTI-eBPF Stack Profiler & Live Corridor](jvmti-ebpf-and-live-corridor.md). For the proposed unprivileged hybrid (`JVMTI` TLS + `USER_NOTIF`), see [proposal-jvmti-usernotif-hybrid.md](proposal-jvmti-usernotif-hybrid.md).
 
 ## Architectural Overview
 
@@ -31,4 +31,4 @@ The profiler attributes Linux kernel `raw_tp/sys_enter` syscall events back to J
 
 All Kotlin code (`JvmtiEbpfProfiler`, daemon, collector/attribution internals), BTF generation (`invocation_state.c`), operational test harnesses, and test suites live in the opt-in unpublished `:profiler-jvmti-ebpf` module (`-PincludeJvmtiEbpfProfiler=true`; builds `jvmti-ebpf-daemon` / `jvmti-ebpf-tools`), while JSON experiment configs and the native C++ agent live in `profiler-jvmti-ebpf/config/` and `profiler-jvmti-ebpf/native/`. Core `:profiler` stays decoupled.
 
-Per [ADR-008](../decisions/ADR-008-observational-seeding-of-live-corridor-plans.md), `ProfileDocument.toLiveCorridorPlanJson(...)` (`@MazewallExperimental` + `@ApiStatus.Experimental`), `LiveCorridorPlanExporter` / `LiveCorridorClassIndex` in `:profiler`, and `jvmti-ebpf-tools corridor-plan` (including `--verify`) let either `MazewallProfiler` (`USER_NOTIF`) or `JvmtiEbpfProfiler` (`EBPF`) seed operator-reviewed `LiveCorridorPlan` v1 JSON via offline JDK 25 `ClassFile` verification over `jrt:/modules/java.base` and SHA-256-pinned JARs.
+Per [ADR-008](../decisions/ADR-008-observational-seeding-of-live-corridor-plans.md), `ProfileDocument.toLiveCorridorPlanJson(...)` (`@MazewallExperimental` + `@ApiStatus.Experimental`), `LiveCorridorPlanExporter` / `LiveCorridorClassIndex` in `:profiler`, and `jvmti-ebpf-tools corridor-plan` (including `--verify`) let `MazewallProfiler` (`USER_NOTIF`), `JvmtiEbpfProfiler` (`--mode ebpf`), or unprivileged `AgentCollectionMode.JVMTI_ONLY` (`--mode jvmti-only`, `MZOB` + `MZSE` joined strictly by `invocation_id`) seed operator-reviewed `LiveCorridorPlan` v1 JSON via offline JDK 25 `ClassFile` verification over `jrt:/modules/java.base` and SHA-256-pinned JARs.

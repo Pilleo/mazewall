@@ -142,16 +142,21 @@ bool read_open_boundary_path(std::uint64_t pointer, char* owned, std::uint32_t& 
     return false;
 }
 
-mazewall::profiler::OpenBoundaryInput prepare_open_boundary(jlong path, jint flags, jint mode) noexcept {
+mazewall::profiler::OpenBoundaryInput prepare_open_boundary(
+    jlong path, jint flags, jint mode,
+    mazewall::profiler::OpenBoundaryBinding binding = mazewall::profiler::OpenBoundaryBinding::unix_open0,
+    jint dirfd = -1) noexcept {
     const int saved_errno = errno;
     // Recorder owns all 256 bridges; even rejected threads have no owner or cleanup registration.
     static thread_local auto* bridge = open_boundary_recorder->reserve_bridge();
     mazewall::profiler::OpenBoundaryInput input;
-    if (bridge) input = open_boundary_recorder->prepare(*bridge, static_cast<std::uint64_t>(path), flags, mode);
+    if (bridge) input = open_boundary_recorder->prepare(*bridge, static_cast<std::uint64_t>(path), flags, mode, binding, dirfd);
     else {
         input.path_pointer = static_cast<std::uint64_t>(path);
         input.flags = flags;
         input.mode = mode;
+        input.binding = binding;
+        input.dirfd = dirfd;
         input.failures = 2 | 4;
     }
     errno = saved_errno;
@@ -1475,6 +1480,24 @@ jint JNICALL proxy_unix_openat0(JNIEnv* env, jclass owner, jint dirfd, jlong pat
     const int entry_errno = errno;
     jint result;
     int original_errno;
+    if (open_boundary_recorder != nullptr) {
+        const auto input = prepare_open_boundary(
+            path, flags, mode, mazewall::profiler::OpenBoundaryBinding::unix_openat0, dirfd);
+        {
+            InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_openat0);
+            const auto id = invocation.published_invocation_id();
+            record_invocation_fd(id, dirfd);
+            const auto execution_id = invocation.execution_id();
+            const auto original = original_unix_openat0.load(std::memory_order_acquire);
+            errno = entry_errno;
+            result = mazewall::profiler::invoke_open_boundary(
+                open_boundary_recorder.get(), input, id, execution_id, original != nullptr,
+                [&] { return original == nullptr ? -1 : original(env, owner, dirfd, path, flags, mode); });
+            original_errno = errno;
+        }
+        errno = original_errno;
+        return result;
+    }
     {
         InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_openat0);
         record_invocation_fd(invocation.published_invocation_id(), dirfd);
@@ -2314,6 +2337,9 @@ bool apply_options(const char* options) {
     std::string remaining(options);
     bool selected_marker_version = false;
     bool boundary_compatible = true;
+    // Operator `open-boundary=` additionally admits a narrowed capture profile and needs no capture-yield file.
+    bool operator_boundary_compatible = true;
+    bool operator_boundary = false;
     bool boundary_session = false;
     std::size_t start = 0;
     while (start <= remaining.size()) {
@@ -2323,6 +2349,11 @@ bool apply_options(const char* options) {
               option.starts_with("test-open-boundary=") || option.starts_with("session=") ||
               option == "session-bound-definitions" || option == "mode=full-stream" ||
               option == "marker-version=v1" || option == "stack-transport=dictionary")) boundary_compatible = false;
+        if (!(option.starts_with("definitions=") || option.starts_with("ready-gate=") || option.starts_with("capture-yield=") ||
+              option.starts_with("open-boundary=") || option.starts_with("session=") ||
+              option.starts_with("capture-profile=") || option.starts_with("capture-bindings=") ||
+              option == "session-bound-definitions" || option == "mode=full-stream" ||
+              option == "marker-version=v1" || option == "stack-transport=dictionary")) operator_boundary_compatible = false;
         if (option.starts_with("live-stack=")) {
             return false;
         } else if (option.starts_with("definitions=")) {
@@ -2338,6 +2369,13 @@ bool apply_options(const char* options) {
         } else if (option.starts_with("test-open-boundary=")) {
             if (!open_boundary_path.empty()) return false;
             open_boundary_path = option.substr(std::strlen("test-open-boundary="));
+            if (open_boundary_path.empty() || open_boundary_path.size() > 4095 ||
+                open_boundary_path.front() != '/' || open_boundary_path.back() == '/' ||
+                open_boundary_path.find('%') != std::string::npos) return false;
+        } else if (option.starts_with("open-boundary=")) {
+            if (!open_boundary_path.empty()) return false;
+            open_boundary_path = option.substr(std::strlen("open-boundary="));
+            operator_boundary = true;
             if (open_boundary_path.empty() || open_boundary_path.size() > 4095 ||
                 open_boundary_path.front() != '/' || open_boundary_path.back() == '/' ||
                 open_boundary_path.find('%') != std::string::npos) return false;
@@ -2446,11 +2484,14 @@ bool apply_options(const char* options) {
         start = end + 1;
     }
     if (capture_timing_diagnostic_enabled && !benchmark_phases) return false;
-    if (!open_boundary_path.empty() && (!boundary_compatible || !boundary_session ||
-        !session_bound_definitions.load(std::memory_order_acquire) || definitions_path.empty() ||
-        definitions_path.front() != '/' || capture_yield_path.empty() || capture_yield_path.front() != '/' ||
-        emission_mode != EmissionMode::full_stream || stack_transport != StackTransport::dictionary ||
-        marker_version_v2.load(std::memory_order_acquire))) return false;
+    if (!open_boundary_path.empty()) {
+        const bool common = boundary_session && session_bound_definitions.load(std::memory_order_acquire) &&
+            !definitions_path.empty() && definitions_path.front() == '/' &&
+            emission_mode == EmissionMode::full_stream && stack_transport == StackTransport::dictionary &&
+            !marker_version_v2.load(std::memory_order_acquire);
+        const bool diagnostic = boundary_compatible && !capture_yield_path.empty() && capture_yield_path.front() == '/';
+        if (!common || !(operator_boundary ? operator_boundary_compatible : diagnostic)) return false;
+    }
     if (!definitions_path.empty()) {
         const auto replace = [](std::string& value, const std::string& needle, const std::string& replacement) {
             std::size_t position = 0;
@@ -2480,7 +2521,6 @@ bool apply_options(const char* options) {
             return false;
         }
     }
-    if (!capture_profile.is_full() && !benchmark_phases) return false;
     if (!marker_version_proof_path.empty() && !session_bound_definitions.load(std::memory_order_acquire)) return false;
     if (!open_boundary_path.empty()) {
         try {
