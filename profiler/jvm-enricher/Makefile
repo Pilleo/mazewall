@@ -64,4 +64,5 @@ build: deps bpf
 		-ldflags "-s -w" -o "build/mw-pin-jvm" ./cmd/mw-pin-jvm
 
 clean:
+	chmod -R u+w build 2>/dev/null || true
 	rm -rf build $(BPF_OBJ)

@@ -56,17 +56,15 @@ TMP_DIR="$(mktemp -d "${REPO_ROOT}/build/cross-profiler-parity-XXXXXX")"
 SRC_DIR="${TMP_DIR}/src/com/acme/parity"
 CLASSES_DIR="${TMP_DIR}/classes"
 CONFIG_DIR="${TMP_DIR}/config"
-WORK_DIR="${TMP_DIR}/work"
 OUT_DIR="${TMP_DIR}/out"
 JVM_DELTAS_DIR="${OUT_DIR}/jvm-deltas"
 IG_DELTAS_DIR="${OUT_DIR}/ig-deltas"
 MERGED_DIR="${OUT_DIR}/merged"
-mkdir -p "${SRC_DIR}" "${CLASSES_DIR}" "${CONFIG_DIR}" "${WORK_DIR}" "${OUT_DIR}" \
+mkdir -p "${SRC_DIR}" "${CLASSES_DIR}" "${CONFIG_DIR}" "${OUT_DIR}" \
   "${JVM_DELTAS_DIR}" "${IG_DELTAS_DIR}" "${MERGED_DIR}"
 echo "mode=production" > "${CONFIG_DIR}/service.conf"
 chmod -R a+rX "${CONFIG_DIR}"
-chmod 0755 "${TMP_DIR}"
-chmod 0777 "${WORK_DIR}" "${OUT_DIR}" "${JVM_DELTAS_DIR}" "${IG_DELTAS_DIR}" "${MERGED_DIR}"
+chmod 0755 "${TMP_DIR}" "${OUT_DIR}" "${JVM_DELTAS_DIR}" "${IG_DELTAS_DIR}" "${MERGED_DIR}"
 
 if [[ "${WITH_MICROK8S}" == "true" ]]; then
   if ! command -v microk8s >/dev/null 2>&1; then
@@ -89,7 +87,24 @@ cleanup() {
   fi
   rm -rf "${TMP_DIR}"
 }
-trap cleanup EXIT
+trap cleanup EXIT INT TERM
+
+# Runs a privileged container without any host :rw bind mount. Output files written
+# to /mw-out inside the container's writable rootfs layer are copied out via
+# `docker cp`, so every host artifact is owned by the invoking user.
+run_privileged_to_out() {
+  local dest_dir="$1"
+  shift
+  local cid rc=0
+  cid="$("${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" create "$@")"
+  CONTAINERS+=("${cid}")
+  "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" start --attach "${cid}" || rc=$?
+  if [[ "${rc}" -eq 0 ]]; then
+    "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" cp "${cid}:/mw-out/." "${dest_dir}/"
+  fi
+  "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" rm -f "${cid}" >/dev/null 2>&1 || true
+  return "${rc}"
+}
 
 TCP_PORT="$(python3 - <<'PY'
 import socket
@@ -477,22 +492,23 @@ GRADLE
       -PoutFile="${CP_FILE}"
   fi
   UN_CP="$(<"${CP_FILE}")"
-  "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" run --rm --privileged --network=none \
+  run_privileged_to_out "${OUT_DIR}" \
+    --privileged --network=none \
     --sysctl net.ipv6.conf.all.disable_ipv6=0 \
     --sysctl net.ipv6.conf.lo.disable_ipv6=0 \
     -v "${REPO_ROOT}:${REPO_ROOT}:ro" \
     -v "${GRADLE_USER_HOME:-$HOME/.gradle}:${GRADLE_USER_HOME:-$HOME/.gradle}:ro" \
     -v "${CLASSES_DIR}:/app/classes:ro" \
     -v "${CONFIG_DIR}:/app/config:ro" \
-    -v "${WORK_DIR}:/app/work:rw" \
-    -v "${OUT_DIR}:/out:rw" \
+    --tmpfs /app/work:rw,mode=1777 \
     "${TEMURIN_IMAGE}" \
+    sh -c 'mkdir -p /mw-out && exec "$@"' -- \
     java --enable-native-access=ALL-UNNAMED -cp "${UN_CP}" \
       io.mazewall.profiler.tooling.UserNotifProfileMain \
       --main-class com.acme.parity.ParityProbeApp \
       --app-classpath /app/classes \
-      --out-profile-doc /out/user-notif-profile.json \
-      --out-sbob-yaml /out/user-notif-sbob.yaml \
+      --out-profile-doc /mw-out/user-notif-profile.json \
+      --out-sbob-yaml /mw-out/user-notif-sbob.yaml \
       -- --iterations 4 --tcp-port "${TCP_PORT}" --udp-port "${UDP_PORT}"
   reconcile_artifact "user-notif" "${OUT_DIR}/user-notif-profile.json"
 fi
@@ -504,28 +520,29 @@ if has_profiler "jvm-enricher"; then
     --sysctl net.ipv6.conf.lo.disable_ipv6=0 \
     -v "${CLASSES_DIR}:/app/classes:ro" \
     -v "${CONFIG_DIR}:/app/config:ro" \
-    -v "${WORK_DIR}:/app/work:rw" \
+    --tmpfs /app/work:rw,mode=1777 \
     "${TEMURIN_IMAGE}" \
     java -cp /app/classes com.acme.parity.ParityProbeApp \
       --iterations 5000 --tcp-port "${TCP_PORT}" --udp-port "${UDP_PORT}")"
   CONTAINERS+=("${APP_CID}")
   wait_for_ready "${APP_CID}"
   APP_PID="$("${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" inspect -f '{{.State.Pid}}' "${APP_CID}")"
-  "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" run --rm --privileged --pid=host --cgroupns=host --network=none \
+  run_privileged_to_out "${OUT_DIR}" \
+    --privileged --pid=host --cgroupns=host --network=none \
     -v /sys/fs/cgroup:/sys/fs/cgroup:ro \
     -v /sys/kernel/btf:/sys/kernel/btf:ro \
     -v /sys/kernel/tracing:/sys/kernel/tracing:ro \
     -v "$(dirname "${JVM_ENRICHER_BIN}"):/work:ro" \
-    -v "${OUT_DIR}:/out:rw" \
     "${TEMURIN_IMAGE}" \
+    sh -c 'mkdir -p /mw-out/jvm-deltas && exec "$@"' -- \
     /work/mw-jvm-enricher \
       --pid "${APP_PID}" \
       --duration "${CAPTURE_DURATION}" \
       --flush-interval 3s \
       --cooldown-ms 0 \
       --cooldown-burst 0 \
-      --output /out/jvm-single.json \
-      --output-dir /out/jvm-deltas
+      --output /mw-out/jvm-single.json \
+      --output-dir /mw-out/jvm-deltas
   JVM_DELTA="$(find "${JVM_DELTAS_DIR}" -maxdepth 1 -name 'delta-*.v1.json' | sort | head -n 1)"
   if [[ -z "${JVM_DELTA}" ]]; then
     echo "ERROR: no delta-*.v1.json emitted by mw-jvm-enricher" >&2
@@ -545,21 +562,22 @@ if has_profiler "ig-enricher"; then
     --sysctl net.ipv6.conf.lo.disable_ipv6=0 \
     -v "${CLASSES_DIR}:/app/classes:ro" \
     -v "${CONFIG_DIR}:/app/config:ro" \
-    -v "${WORK_DIR}:/app/work:rw" \
+    --tmpfs /app/work:rw,mode=1777 \
     "${TEMURIN_IMAGE}" \
     java -cp /app/classes com.acme.parity.ParityProbeApp \
       --iterations 5000 --tcp-port "${TCP_PORT}" --udp-port "${UDP_PORT}")"
   CONTAINERS+=("${APP_CID}")
   wait_for_ready "${APP_CID}"
   APP_PID="$("${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" inspect -f '{{.State.Pid}}' "${APP_CID}")"
-  "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" run --rm --privileged --pid=host --cgroupns=host --network=none \
+  run_privileged_to_out "${OUT_DIR}" \
+    --privileged --pid=host --cgroupns=host --network=none \
     -v /sys/fs/cgroup:/sys/fs/cgroup:ro \
     -v /sys/kernel/btf:/sys/kernel/btf:ro \
     -v /sys/kernel/tracing:/sys/kernel/tracing:ro \
     -v /sys/kernel/debug:/sys/kernel/debug:ro \
     -v "$(dirname "${IG_ENRICHER_BIN}"):/work:ro" \
-    -v "${OUT_DIR}:/out:rw" \
     "${TEMURIN_IMAGE}" \
+    sh -c 'mkdir -p /mw-out/ig-deltas && exec "$@"' -- \
     /work/mw-ig-enricher \
       --pid "${APP_PID}" \
       --container-name "${IG_CTR_NAME}" \
@@ -567,9 +585,9 @@ if has_profiler "ig-enricher"; then
       --flush-interval 3s \
       --cooldown-ns 0 \
       --cooldown-burst 0 \
-      --output /out/ig-single.json \
-      --output-dir /out/ig-deltas \
-      --ndjson-out /out/ig-events.ndjson
+      --output /mw-out/ig-single.json \
+      --output-dir /mw-out/ig-deltas \
+      --ndjson-out /mw-out/ig-events.ndjson
   reconcile_artifact "ig-enricher-single" "${OUT_DIR}/ig-single.json"
   reconcile_artifact "ig-enricher-ndjson" "${OUT_DIR}/ig-events.ndjson" --container "${IG_CTR_NAME}"
   if [[ -x "${MERGER_BIN}" ]]; then
@@ -666,9 +684,7 @@ spec:
         path: ${CONFIG_DIR}
         type: Directory
     - name: app-work
-      hostPath:
-        path: ${WORK_DIR}
-        type: Directory
+      emptyDir: {}
 POD_YAML
 
   READY=false
@@ -691,14 +707,15 @@ POD_YAML
     exit 1
   fi
   echo "[parity] Capturing live MicroK8s pod PID=${MK8S_JAVA_PID} via mw-ig-enricher..."
-  "${DOCKER_BIN}" --host "${DOCKER_HOST_SOCK}" run --rm --privileged --pid=host --cgroupns=host --network=none \
+  run_privileged_to_out "${OUT_DIR}" \
+    --privileged --pid=host --cgroupns=host --network=none \
     -v /sys/fs/cgroup:/sys/fs/cgroup:ro \
     -v /sys/kernel/btf:/sys/kernel/btf:ro \
     -v /sys/kernel/tracing:/sys/kernel/tracing:ro \
     -v /sys/kernel/debug:/sys/kernel/debug:ro \
     -v "$(dirname "${IG_ENRICHER_BIN}"):/work:ro" \
-    -v "${OUT_DIR}:/out:rw" \
     "${TEMURIN_IMAGE}" \
+    sh -c 'mkdir -p /mw-out && exec "$@"' -- \
     /work/mw-ig-enricher \
       --pid "${MK8S_JAVA_PID}" \
       --container-name "app" \
@@ -706,8 +723,8 @@ POD_YAML
       --flush-interval 3s \
       --cooldown-ns 0 \
       --cooldown-burst 0 \
-      --output /out/mk8s-ig-single.json \
-      --ndjson-out /out/mk8s-ig-events.ndjson
+      --output /mw-out/mk8s-ig-single.json \
+      --ndjson-out /mw-out/mk8s-ig-events.ndjson
 
   MK8S_CRD_INPUT="${OUT_DIR}/mk8s-containerprofile-input.json"
   build_kubescape_crd_from_single_json "${OUT_DIR}/mk8s-ig-single.json" "${MICROK8S_NS}" "${MK8S_CRD_INPUT}"
