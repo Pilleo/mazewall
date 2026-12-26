@@ -22,7 +22,7 @@ def probes = [
     ExecutorType: ['rejected-api', 'UNRESOLVED_REFERENCE', 'ContainedExecutor'],
     ProcessFilesystem: ['scope', 'UNRESOLVED_REFERENCE', 'allowFsRead'],
     WorkerAsProcess: ['scope', 'ARGUMENT_TYPE_MISMATCH', 'ProcessWideSafe'],
-    ExperimentalSubprocessWithoutOptIn: ['rejected-api', 'OPT_IN_USAGE_ERROR', 'MazewallProcess']
+    ExperimentalSubprocessWithoutOptIn: ['rejected-api', 'OPT_IN_USAGE_ERROR', 'Experimental Mazewall API']
 ]
 probes.each { name, expected ->
     tasks.register("verify${name}", JavaExec) {
