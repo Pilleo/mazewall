@@ -20,6 +20,10 @@ open_questions: false
 2. Unify `RawPortalClasspathValidation` and `WorkerBundleMaterializer` around one single-pass content-addressed `0700` `VerifiedWorkerClasspath` validator/materializer (cold `WorkerBundleMaterializer.materialize` still reads the source ZIP across `verifiedArtifactSource`, `extractBundle`, and `WorkerBundleIntegrity.verify`; launch-path duplicate hashing is already resolved).
 3. Unify `ProcessBroker` parameter bags and duplicated 6-resource retirement (`StartupRetirement` vs `SlotDestroyer`) around `WorkerResourceBundle`.
 
+### Phase 2 Decision (`2026-12-26`)
+- **Decision:** Deferred to the single v1.0 cutover PR alongside `issue-20261225-021606-468` (zero breaking `.api` changes in Phase 2).
+- **Rationale:** Zero-plugin `Portals.isolate` already emits zero-reflection `java.lang.classfile` stubs via `RuntimeCodecClassGenerator`, so new adopters already avoid `java.lang.reflect.Proxy`.
+
 ### Focused Verification Gate
 - Run `./gradlew :portals:runtime:check :portals:codegen:check :portals:worker:check :portals:runtime:integrationTest :portals:worker:integrationTest` locally before opening/updating the module PR.
 

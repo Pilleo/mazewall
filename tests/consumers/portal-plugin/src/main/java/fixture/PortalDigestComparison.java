@@ -21,8 +21,8 @@ import java.util.concurrent.TimeoutException;
 
 /** Closed-loop comparison of in-process baselines and a staged Portal worker. */
 public final class PortalDigestComparison {
-    private static final int WARMUP_ROUNDS = 40;
-    private static final int MEASURED_ROUNDS = 200;
+    private static final int WARMUP_ROUNDS = 100;
+    private static final int MEASURED_ROUNDS = 1_000;
     private static final List<Route> ROUTES = List.of(Route.DIRECT, Route.EXECUTOR, Route.COPY, Route.GRANT, Route.HTTP);
 
     private enum Route { DIRECT, EXECUTOR, COPY, GRANT, HTTP }
@@ -89,9 +89,12 @@ public final class PortalDigestComparison {
         JavaDigestConsumer.requireRetired(worker);
 
         Files.writeString(output.resolve("environment.txt"), String.join("\n",
-            "artifactVersion=" + args[1], "fork=" + fork, "java=" + Runtime.version(),
-            "vm=" + System.getProperty("java.vm.name"), "kernel=" + System.getProperty("os.version"),
-            "arch=" + System.getProperty("os.arch"), "availableProcessors=" + Runtime.getRuntime().availableProcessors(),
+            "artifactVersion=" + args[1], "fork=" + fork, "osName=" + System.getProperty("os.name"),
+            "java=" + Runtime.version(), "javaVersion=" + System.getProperty("java.version"),
+            "vm=" + System.getProperty("java.vm.name"), "vmVersion=" + System.getProperty("java.vm.version"),
+            "kernel=" + System.getProperty("os.version"), "arch=" + System.getProperty("os.arch"),
+            "availableProcessors=" + Runtime.getRuntime().availableProcessors(),
+            "cpuModel=" + readCpuModel(),
             "hostPid=" + ProcessHandle.current().pid(), "workerPid=" + worker.pid(), "workerRetired=true",
             "httpPid=" + httpPid, "httpRetired=true", "httpConnectionReused=true",
             "workers=" + config.getLimits().getWorkers(), "executorWorkers=1", "warmupRounds=" + WARMUP_ROUNDS,
@@ -100,9 +103,48 @@ public final class PortalDigestComparison {
         csv.add("bytes,round,route,elapsed_ns,caller_allocated_bytes,executor_allocated_bytes");
         rows.forEach(row -> csv.add(row.csv()));
         Files.write(output.resolve("samples.csv"), csv);
+        Files.write(output.resolve("summary.csv"), buildSummaryCsv(rows));
         Files.write(output.resolve("startup.csv"), startup);
         offeredLoad.write(output);
         System.out.println("PORTAL_DIGEST_COMPARISON_OK " + output.toAbsolutePath());
+    }
+
+    private static List<String> buildSummaryCsv(List<Sample> rows) {
+        var grouped = new java.util.TreeMap<String, List<Long>>();
+        for (var row : rows) {
+            String key = row.route().name().toLowerCase(java.util.Locale.ROOT) + "," + row.bytes();
+            grouped.computeIfAbsent(key, ignored -> new ArrayList<>()).add(row.elapsed());
+        }
+        var out = new ArrayList<String>(grouped.size() + 1);
+        out.add("route,input_bytes,samples,p50_ns,p95_ns,p99_ns");
+        for (var entry : grouped.entrySet()) {
+            var values = entry.getValue();
+            values.sort(Long::compareTo);
+            out.add(entry.getKey() + "," + values.size()
+                + "," + percentile(values, 50)
+                + "," + percentile(values, 95)
+                + "," + percentile(values, 99));
+        }
+        return out;
+    }
+
+    private static long percentile(List<Long> sorted, int pct) {
+        int index = (int) Math.ceil((pct / 100.0) * sorted.size()) - 1;
+        return sorted.get(Math.max(0, Math.min(index, sorted.size() - 1)));
+    }
+
+    private static String readCpuModel() {
+        try {
+            for (var line : Files.readAllLines(Path.of("/proc/cpuinfo"))) {
+                if (line.startsWith("model name")) {
+                    int colon = line.indexOf(':');
+                    if (colon >= 0) return line.substring(colon + 1).trim();
+                }
+            }
+        } catch (Exception ignored) {
+            // Fall through to unknown on non-Linux or restricted procfs.
+        }
+        return "unknown";
     }
 
     private static void compare(PortalRuntime runtime, Path inputRoot, int size, int fork,

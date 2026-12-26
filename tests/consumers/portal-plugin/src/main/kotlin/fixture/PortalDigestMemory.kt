@@ -216,12 +216,16 @@ private class DigestMemorySamples {
             val observed = (listOf(host) + children).distinct()
             for (process in observed) {
                 val status = fields(read(Path.of("/proc/${process.pid()}/smaps_rollup")), ':')
+                val rssKiB =
+                    status["Rss"]?.substringBefore(' ')
+                        ?: fields(read(Path.of("/proc/${process.pid()}/status")), ':')["VmRSS"]?.substringBefore(' ')
+                        ?: ""
                 val clean = status["Private_Clean"]?.substringBefore(' ')?.toLongOrNull()
                 val dirty = status["Private_Dirty"]?.substringBefore(' ')?.toLongOrNull()
                 val privateKiB = if (clean != null && dirty != null) (clean + dirty).toString() else ""
                 processes += listOf(
                     phase, sample, tick, process.pid(), if (process == host) "host" else "child",
-                    status["Rss"]?.substringBefore(' ').orEmpty(), status["Pss"]?.substringBefore(' ').orEmpty(), privateKiB, retained,
+                    rssKiB, status["Pss"]?.substringBefore(' ').orEmpty(), privateKiB, retained,
                 ).joinToString("\t")
             }
             val groups = observed.mapNotNull { process ->

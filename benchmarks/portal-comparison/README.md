@@ -29,10 +29,24 @@ the backend PID. Both child processes must exit.
   cache, executor startup, HTTP launch and readiness, and each route's first
   call in the fork. The Portal routes share one child and their first-call
   samples can share initialization effects.
-- `samples.csv` records 200 closed-loop samples per route and input size in each
-  fork after 40 warmup rounds. Routes rotate within rounds and fork two starts
-  with the larger payload. Median or similar descriptive comparisons are
-  appropriate at this sample count. The task reports no p99.
+- `samples.csv` records 1,000 closed-loop samples per route and input size in each
+  fork after 100 warmup rounds (3,000 total samples per route/size). Routes rotate
+  within rounds and fork two starts with the larger payload.
+- `summary.csv` reports nearest-rank `p50_ns`, `p95_ns`, and `p99_ns` per route and
+  input size for each fork.
+- `wave4/wave4-summary.csv` measures Wave 3/4 routes: `Portals.isolate` copied
+  `byte[]` vs `PortalBlob` (sealed `memfd` at 64 KiB and 1 MiB; `portal_isolate_blob`
+  includes `PortalBlob.fromBytes` and `close` in the timed window),
+  `maxConcurrencyPerWorker = 4` multiplexing, `PortalRecyclePolicy.OneShot` (cold vs
+  `standbyWorkers = 2` with 2 s inter-call pacing so standby replenishment completes),
+  JDK 25 Leyden Tier A `-XX:AOTCache` cold start (training runs `PortalWorkerMain`
+  with no socket arg, exiting `1` on CLI usage after dumping `worker.aot`), and
+  (when `portal-native-worker` is built) GraalVM 25 native worker `Echo` directly over
+  `PortalChannel` (`useEpollWait = false`, bypassing `ProcessBroker`) in persistent
+  and `--isolate-per-call` modes with cold start, RTT (p50/p95/p99), `worker_pss_kib`,
+  and `worker_rss_kib`.
+- `summary.md` aggregates all three latency forks, Wave 3/4 rows, and the whole-deployment
+  memory matrix into Markdown tables alongside the environment fingerprint.
 - `offered-load.csv` records 48 scheduled arrivals per route, size, rate and
   client window at 200 or 2,000 arrivals per second. One or four client threads
   can have a call outstanding. Routes retain their original worker counts.
@@ -68,9 +82,12 @@ cover the same workers exactly once. Compare initialization and reuse separately
 and use the process memory rows to measure the cost of duplicated caches.
 
 Process RSS, PSS and private KiB come from readable `smaps_rollup` files.
-Sum PSS across a host and its children for a proportional deployment view.
-Summed RSS can double-count shared pages. Cgroup v2 current, peak and events
-are reported by unique observed group. The launch uses inherited groups,
-whose totals may include unrelated processes. An enclosing group contributes
+Because contained workers set `PR_SET_DUMPABLE = 0`, non-root same-UID processes
+cannot read child `/proc/<pid>/smaps_rollup` (`Pss:` and private KiB stay blank);
+for `rss_kib` (and `worker_rss_kib`), the harness falls back to `/proc/<pid>/status`
+`VmRSS:`. Sum PSS across a host and its children only when every row in the sample
+has readable `Pss:`. Summed RSS can double-count shared pages. Cgroup v2 current,
+peak and events are reported by unique observed group. The launch uses inherited
+groups, whose totals may include unrelated processes. An enclosing group contributes
 its own row and must not be added to its descendant. Blank or absent readings
 mean unavailable. The harness does not attach to contained JVMs for NMT.

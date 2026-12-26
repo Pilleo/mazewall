@@ -5,17 +5,66 @@ restricted local child JVM while callers retain its interface. This is a local
 process-isolation mechanism, not remote execution, a general DI framework, or
 a replacement for normal service boundaries.
 
+## Quickstart & Adoption Ladder
+
+Start small and layer hardening only when your threat model or latency budget asks for it:
+
+1. **Zero-codegen isolation (`Portals.isolate`):** Wrap a plain Java or Kotlin interface in a strict Linux worker JVM in a few lines — no framework integration or build plugin required.
+
+   ```kotlin
+   val config = PortalIsolateConfig(
+       workerClasspath = workerRuntimeJars + listOf(contractJar, implJar),
+       workerProfile = PortalWorkerProfile(maxHeapBytes = 64L * 1024 * 1024),
+       limits = PortalRuntimeLimits(workers = 1),
+   )
+   Portals.isolate(MyService::class.java, "example.MyServiceImpl", config).use { portal ->
+       val result = portal.service.process(input)
+   }
+   ```
+
+   ```java
+   var config = new PortalIsolateConfig(workerClasspath);
+   try (var portal = Portals.isolate(MyService.class, "example.MyServiceImpl", config)) {
+       var result = portal.getService().process(input);
+   }
+   ```
+
+   When you want zero reflection and build-tool-neutral compile-time stubs (Maven, Gradle, Bazel, javac, JDT), add `:portals:processor` as an annotation processor as an alternative to the Gradle plugin described below.
+
+   **Local non-Linux development:** Opt in with `PortalContainmentPolicy.CrossPlatformDevOnly` so developers on macOS or Windows can run the same Portal contract over JDK Unix domain sockets. **Warning: `CrossPlatformDevOnly` provides process and heap separation ONLY with zero OS kernel containment (no Seccomp, no Landlock, no cgroups). Never use it for untrusted inputs in production.** Set `MAZEWALL_REQUIRE_KERNEL_CONTAINMENT=true` in production environments to hard-refuse `CrossPlatformDevOnly` at runtime.
+
+2. **Bulk I/O, lifecycle & elasticity:** Move large payloads to `PortalBlob` (sealed `memfd` zero-copy), stream finite byte flows over `pipe2` `InputStream`/`OutputStream`, retain worker-owned state behind `@PortalHandle`, enable `maxConcurrencyPerWorker`, isolate per-request scratch files with `PortalScratchPolicy.EphemeralDir`, and tune stateless pools with `PortalRecyclePolicy` (`Reuse`, `OneShot`, `MaxCalls`, `MaxUptime`, `TenantLease`), `standbyWorkers`, and elastic `minWorkers..workers` (including scale-to-zero).
+
+3. **Production hardening & startup acceleration:** Combine `PortalSealedSpawner` (Linux pre-exec hardened launch) or `PortalIsolatedLauncherService` (dedicated UID/GID + PID/mount/IPC/net namespaces + Landlock ABI 8 `TSYNC`) with JDK 25 Leyden Tier A (`-XX:AOTCache` base archive verified via `worker.aot.attest`; guest-JAR Tier B training remains deferred pending real workload evidence) or GraalVM 25 Native Image (`portal-native-worker` persistent and `--isolate-per-call`). Note that `--isolate-per-call` is a **static-reset-only** boundary: each call executes in a fresh Graal `Isolate` (resetting Java heap and static state), but OS-level process/kernel state such as file descriptors, Seccomp, and Landlock remain process-wide.
+
+**Canonical API direction:** New code should prefer `Portals.isolate`, `PortalRuntime.open(config, PortalRuntimeOptions)`, `PortalGrantRoots.scoped`, and fluent `PortalRuntimeLimits.with*` builders. Legacy `PortalRuntime.open` overloads and `Proxy` wrappers remain supported for backwards compatibility until a single v1.0 graduation PR (`issue-468`, `issue-200`).
+
 ## What crosses the boundary
 
 Generated stubs copy request and response values. Supported values include
-primitives, strings, byte arrays (`byte[]`/`ByteArray`), `UUID`, `Instant`,
-`BigDecimal`, enum names, copied `List`/`MutableList` and `Map`/`MutableMap`
-contracts, and validated constructor-backed records/objects composed from those
-values. `Capability.ReadFd` is the explicit advanced inbound capability type. It
-is never returned and never flows worker-to-host.
+primitives, strings, byte arrays (`byte[]`/`ByteArray`), primitive arrays
+(`int[]`, `long[]`, `double[]`, etc.), `UUID`, `Instant`, `java.time.*`
+(`LocalDate`, `LocalTime`, `LocalDateTime`, `Duration`, `Period`), `URI`,
+`BigDecimal`, `BigInteger`, enum names, copied `List`/`MutableList` and
+`Map`/`MutableMap` contracts, closed `sealed` hierarchies and `data object`
+singletons, nullable DTO components (`T?` / `@Nullable`, excluding nullable
+generic type arguments), custom `PortalTypeAdapter` codecs, `suspend` functions,
+and validated constructor-backed records/objects composed from those values.
 
-Paths, callbacks, object identity, Java serialization, returned streams, and
-reactive streams are unsupported. Raw `InputStream` contracts remain rejected unless an inbound parameter explicitly
+For bulk data, stateful objects, and callbacks:
+
+- `PortalBlob` passes large read-only byte payloads through a sealed `memfd`.
+- Bounded `pipe2` `InputStream` / `OutputStream` streaming transfers finite streams
+  when declared on the contract.
+- `@PortalHandle` keeps worker-owned opaque object instances pinned across calls
+  without copying internal state to the host.
+- Caller-thread host callbacks let a worker invoke an explicit callback interface
+  supplied for the duration of a call.
+- `Capability.ReadFd` is the explicit advanced inbound capability type. It is
+  never returned and never flows worker-to-host.
+
+Paths, object identity, Java serialization, and reactive streams are unsupported.
+Raw `InputStream` contracts remain rejected unless an inbound parameter explicitly
 uses the `@PortalInputSnapshotAdapter(maximumBytes = …)` annotation. That adapter
 copies at most the declared count without closing the caller's stream, and the
 worker receives a fresh finite stream. Separately, `PortalInputSnapshot` is the
@@ -258,11 +307,20 @@ RawPortal
 ```
 
 - **Validation & strictness**: `RawPortal` requires `PortalLaunchProfile.strict()`
-  (unscoped `PortalGrantRoots` only), non-empty regular `.jar` files with no
-  symlinked ancestors or group/world write bits, a valid `toolId`
+  (unscoped `PortalGrantRoots` only), a valid `toolId`
   (`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$`), and a public concrete top-level or
   static-nested `RawPortalHandler` with a public no-arg constructor loaded only
-  after `TSYNC` Seccomp installs.
+  after `TSYNC` Seccomp installs. Under strict policies
+  (`PortalContainmentPolicy.LinuxKernelStrict` and `LinuxContainerSeccompOnly`),
+  `workerRuntimeClasspath` accepts only non-empty regular `.jar` files with no
+  symlinked ancestors (exploded directories are rejected under strict policies and
+  permitted only under `CrossPlatformDevOnly` or test-only helpers;
+  `handlerClasspath` rejects exploded directories under all policies).
+  Under strict policies, `OTHERS_WRITE`, `setuid`, and `setgid` bits are rejected
+  on non-sticky paths (root-owned sticky ancestors such as `/tmp` are permitted),
+  and group-writable entries are accepted only for single-member Linux User
+  Private Groups (UPGs) with no POSIX ACL extended attributes
+  (`lgetxattr == ENODATA`).
 - **Parity API**: `warmUp()`, `health()`, `diagnostics()`, and timeout-taking
   `invoke(toolId, payload, timeout, capabilities)` mirror `PortalRuntime` under
   the same single non-resetting monotonic deadline.
@@ -389,8 +447,15 @@ is not an automatic recovery procedure.
 ### Boundary and residual surface
 
 The qualified worker procfs contains its own PID namespace and excludes the
-broker. Dedicated credentials add the kernel's ordinary cross-UID checks. The
-fixed worker Seccomp policy also returns `EPERM` for `ptrace`,
+broker. Dedicated credentials add the kernel's ordinary cross-UID checks.
+Workers enforce `PortalWorkerSeccompComposer` plus Landlock ABI 8 `TSYNC`, run
+inside `unshare --fork --pid --ipc --net --mount-proc --propagation private --kill-child --`,
+and launch with `-XX:-EnableDynamicAgentLoading`. The launcher asserts all five
+capability masks (`CapInh`, `CapPrm`, `CapEff`, `CapBnd`, `CapAmb`) are zero,
+`NoNewPrivs == 1`, all four columns of `Uid:`/`Gid:` match the reserved worker
+identity, and `Groups:` is empty in `/proc/<pid>/status` (qualification tests
+additionally assert `Seccomp == 2` and inspect `/proc/<pid>/task/*/status`).
+The fixed worker Seccomp policy also returns `EPERM` for `ptrace`,
 `process_vm_readv`, `process_vm_writev`, and `pidfd_getfd`; native tests execute
 those syscall paths after containment. Startup descriptor validation permits
 only stdio, the owned control socket, verified read-only bootstrap files, and
@@ -428,8 +493,13 @@ application deliberately copies or grants across the Portal boundary.
 - `STATEFUL_SINGLETON` keeps one worker-side instance and admits one invocation
   at a time. If the runtime reports state loss, create a new runtime only after
   the application has decided how to recover.
-- Instance mode is the only lifetime setting. It cannot be combined with a
-  recycle, one-shot or process-per-call setting.
+- `STATELESS` pools support deterministic recycling via `PortalRecyclePolicy`
+  (`Reuse`, `OneShot`, `MaxCalls(maxCalls)`, `MaxUptime(maxUptime)`, and
+  `TenantLease(idleTimeout)` scoped by `PortalTenantContext`), warm
+  `standbyWorkers`, and elastic `minWorkers..workers` sizing (including
+  scale-to-zero). Deterministic recycles bypass `PortalRestartBudget` and do not
+  emit crash reports. `STATEFUL_SINGLETON` keeps its single-worker state
+  semantics and does not apply stateless recycle policies.
 - A timeout or cancellation does not undo work. Use invocation evidence; never infer
   that an unknown call is safe to retry. Result delivery and physical execution end
   are different, including when a future has already completed exceptionally.
@@ -687,18 +757,77 @@ intermediate computation. RSS sums can double-count shared pages; report PSS and
 cgroup usage with their scope. See the [memory model and aggregate capacity](../architecture/portals.md#memory-model-and-aggregate-capacity)
 for the capacity contract and measurement limits.
 
-The packaged digest fixture measured these approximate warm-idle totals on
-OpenJDK 25.0.5.1 and Linux 7.3.7. Each row sums samples from the host JVM and
-its workers. RSS can count shared pages more than once.
+## Benchmark comparison
 
-| Groups × workers per group | Summed PSS | Summed RSS |
-|---|---:|---:|
-| Host only, across runs | 36–41 MiB | 61–66 MiB |
-| 1 × 1 | 180 MiB | 231 MiB |
-| 1 × 2 | 273 MiB | 350 MiB |
-| 1 × 4 | 446–448 MiB | 576–577 MiB |
-| 2 × 1 | 277–279 MiB | 355–356 MiB |
-| 2 × 2 | 454–455 MiB | 584–585 MiB |
+All numbers below come verbatim from running:
+
+```bash
+JAVA_HOME=/path/to/jdk-25 ./benchmarks/portal-comparison/run.sh /tmp/portal-comparison-candidate
+```
+
+See [benchmarks/portal-comparison/README.md](../../benchmarks/portal-comparison/README.md)
+for methodology, accounting checks (`check.sh`), and aggregation (`summarize.py`).
+
+### Environment Fingerprint
+
+- **OS / Kernel:** `Linux` `7.3.8-x64v3-xanmod1` (`amd64`)
+- **CPU:** `13th Gen Intel(R) Core(TM) i5-1335U` (`12` logical cores)
+- **JDK / VM:** `25.0.4.1.1` (`25.0.4.1.1+1-LTS-jvmci-25.4-b23`)
+- **Native worker binary present:** `true`
+- **Source SHA:** `6de70c14516e`
+
+### Closed-loop latency (3 forks x 1,000 samples = 3,000 per route/size)
+
+| Route | Input | Samples | p50 | p95 | p99 |
+|---|---:|---:|---:|---:|---:|
+| `direct` | 64 B | 3000 | 22.57 us | 59.62 us | 99.10 us |
+| `direct` | 4096 B | 3000 | 17.84 us | 41.74 us | 86.29 us |
+| `executor` | 64 B | 3000 | 67.69 us | 233.59 us | 333.22 us |
+| `executor` | 4096 B | 3000 | 48.80 us | 163.26 us | 303.06 us |
+| `copy` | 64 B | 3000 | 518.11 us | 1852.66 us | 3181.80 us |
+| `copy` | 4096 B | 3000 | 361.50 us | 1340.14 us | 2484.68 us |
+| `grant` | 64 B | 3000 | 836.62 us | 2740.51 us | 4812.38 us |
+| `grant` | 4096 B | 3000 | 579.56 us | 1931.58 us | 3787.85 us |
+| `http` | 64 B | 3000 | 1086.99 us | 3305.11 us | 5048.94 us |
+| `http` | 4096 B | 3000 | 678.01 us | 2306.99 us | 4089.07 us |
+
+### Wave 3/4 physics (`PortalBlob`, multiplexing, `OneShot`, Leyden AOT, GraalVM native)
+
+| Benchmark | Mode | Payload | Samples | p50 | p95 | p99 | Cold start p50 / p95 | Worker Mem (PSS / RSS) | Status |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `portal_isolate_copy` | `bytes` | 65536 B | 500 | 984.79 us | 2126.11 us | 3333.39 us | - | 139.7 MiB RSS | `ok` |
+| `portal_isolate_blob` | `memfd` | 65536 B | 500 | 1677.06 us | 4602.15 us | 5617.95 us | - | 139.7 MiB RSS | `ok` |
+| `portal_isolate_copy` | `bytes` | 1048576 B | 500 | 2818.33 us | 5903.30 us | 8088.45 us | - | 154.0 MiB RSS | `ok` |
+| `portal_isolate_blob` | `memfd` | 1048576 B | 500 | 2710.00 us | 5390.13 us | 7842.86 us | - | 154.0 MiB RSS | `ok` |
+| `portal_isolate_mux` | `concurrency_4` | 4096 B | 500 | 1242.42 us | 2291.29 us | 3502.56 us | - | 134.7 MiB RSS | `ok` |
+| `portal_oneshot` | `oneshot_cold` | 4096 B | 10 | 992900.49 us | 1084697.22 us | 1084697.22 us | - | 114.4 MiB RSS | `ok` |
+| `portal_oneshot` | `oneshot_standby2` | 4096 B | 10 | 30627.33 us | 46267.22 us | 46267.22 us | - | 116.0 MiB RSS | `ok` |
+| `leyden_aot` | `baseline` | 0 B | 8 | - | - | - | 1063.57 / 1170.71 ms | 114.2 MiB RSS | `ok` |
+| `leyden_aot` | `tier_a_aot` | 0 B | 8 | - | - | - | 1111.43 / 1304.54 ms | 113.3 MiB RSS | `ok` |
+| `native_worker` | `persistent` | 64 B | 1000 | 39.45 us | 237.08 us | 626.15 us | 13.26 / 20.47 ms | 17.4 MiB RSS | `ok` |
+| `native_worker` | `persistent` | 4096 B | 1000 | 41.34 us | 78.28 us | 137.46 us | 13.26 / 20.47 ms | 17.4 MiB RSS | `ok` |
+| `native_worker` | `isolate_per_call` | 64 B | 1000 | 225.19 us | 1520.42 us | 2674.02 us | 14.46 / 22.31 ms | 18.1 MiB RSS | `ok` |
+| `native_worker` | `isolate_per_call` | 4096 B | 1000 | 225.61 us | 360.28 us | 693.02 us | 14.46 / 22.31 ms | 18.1 MiB RSS | `ok` |
+
+> Notes:
+> - `native_worker` sends `PortalMethod.Echo` directly over `PortalChannel` (`useEpollWait = false`) + `PreExecLandlockLauncher`, bypassing `ProcessBroker`, admission queueing, stub codec, and SHA-256. It is not directly comparable 1:1 to the JVM digest routes above.
+> - `portal_isolate_blob` includes `PortalBlob.fromBytes(payload)` and `.use` close inside the timed window (ephemeral per-call blob lifecycle), whereas `portal_isolate_copy` reuses a pre-allocated `byte[]`.
+> - On Oracle GraalVM 25 (`25.0.4.1.1+1-LTS-jvmci-25.4-b23`), `leyden_aot` training runs `PortalWorkerMain` with no `<socket_path>` arg (exiting `1` on CLI usage after dumping the base `worker.aot` archive), and the JVM injects `jdk.internal.vm.ci` via `JAVA_TOOL_OPTIONS` during AOT archive assembly, causing `Mismatched values for property jdk.module.addmods` and disabling optimized module handling in `tier_a_aot`; `-XX:AOTCache=` was verified in `/proc/<pid>/cmdline`.
+> - `portal_oneshot` `oneshot_standby2` uses 2 s inter-call pacing so standby replenishment completes between measured calls (`30.63 ms` p50 vs `992.90 ms` p50 cold — ~32x faster).
+> - GraalVM native `persistent` runs at `39.45 us` p50 (64 B) / `41.34 us` p50 (4 KiB) with `13.26 ms` p50 cold start and `17.4 MiB` RSS; `isolate_per_call` isolates heap/static state per call at `225.19 us` p50 (64 B) / `225.61 us` p50 (4 KiB) with `18.1 MiB` RSS.
+
+### Whole-deployment memory (warm-idle, summed across host + workers)
+
+| Shape | Host PSS | Summed PSS | Summed RSS | Per-worker marginal RSS |
+|---|---:|---:|---:|---:|
+| Host only | 89.6 MiB | 89.6 MiB | 147.8 MiB | - |
+| 1 x 1 | 141.1 MiB | N/A (`PR_SET_DUMPABLE=0`) | 320.5 MiB | 172.7 MiB |
+| 1 x 2 | 167.5 MiB | N/A (`PR_SET_DUMPABLE=0`) | 484.4 MiB | 168.3 MiB |
+| 1 x 4 | 141.7 MiB | N/A (`PR_SET_DUMPABLE=0`) | 707.8 MiB | 140.0 MiB |
+| 2 x 1 | 159.6 MiB | N/A (`PR_SET_DUMPABLE=0`) | 473.4 MiB | 162.8 MiB |
+| 2 x 2 | 142.5 MiB | N/A (`PR_SET_DUMPABLE=0`) | 683.5 MiB | 133.9 MiB |
+
+> Note: Contained workers set `PR_SET_DUMPABLE = 0`, which intentionally prevents non-root same-UID processes from reading child `/proc/<pid>/smaps_rollup` (`Pss:`), while `/proc/<pid>/status` (`VmRSS:`) remains readable. Summed RSS can double-count shared pages.
 
 These are samples from one workload with the 64 MiB per-worker JVM heap cap.
 The host run shared a cgroup with other processes, so the table uses process
@@ -858,9 +987,10 @@ worker-artifact key without running guest code.
 
 ## Non-goals
 
-This initial release deliberately excludes Spring integration, remote workers,
-sidecars, service discovery, host callbacks, bidirectional capabilities,
-automatic retries, and transparent state replication.
+Portals deliberately excludes framework-specific integration modules (Spring,
+Quarkus, Micronaut, Ktor, Vert.x, Guice — integrate through plain Java/Kotlin
+interfaces instead), remote workers, sidecars, service discovery, bidirectional
+capabilities, automatic retries, and transparent state replication.
 
 ## DTO shape rules
 
@@ -871,8 +1001,11 @@ shapes are accepted and which are rejected at resolution time (before any output
 |---|---|---|
 | `public record Foo(String x)` or a POJO with a public constructor and compatible public reader | ✅ | — |
 | `record Names(List<String> values)` | ✅ Generic preserved | — |
-| `abstract class Foo` | ❌ | `abstract DTO … is not constructible` |
-| `String? name` / `@Nullable String name` | ❌ | `nullable DTO components are not supported` |
+| `String? name` / `@Nullable String name` | ✅ `NullableT` / `TYPE_USE` nullable component | — |
+| `List<String?>` / `Map<String, String?>` (nullable generic type argument) | ❌ | Fails closed at compile time on unsupported nullable generic type argument |
+| Closed `sealed` hierarchy / `data object` | ✅ Exhaustive tagged codec | — |
+| Custom `PortalTypeAdapter` | ✅ | — |
+| `abstract class Foo` (non-sealed) | ❌ | `abstract DTO … is not constructible` |
 | Kotlin `inner class Dto` (non-static member) | ❌ | `member type … must be static` |
 | Non-public outer class containing a DTO | ❌ | `enclosing class … must be public` |
 | POJO with no public all-args constructor | ❌ | `need a java record or a single public all-args constructor` |

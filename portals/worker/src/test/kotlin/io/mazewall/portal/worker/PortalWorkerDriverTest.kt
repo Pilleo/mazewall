@@ -534,6 +534,73 @@ class PortalWorkerDriverTest {
         }
     }
 
+    @Test
+    fun `error frames shed trailing stackSummary frames to fit sendPayloadLimit`() {
+        val transport =
+            FakeTransport(
+                receives = listOf(PortalWorkerReceive.Frame(request()), PortalWorkerReceive.PeerClosed),
+                sendPayloadLimit = 512,
+            )
+        val driver =
+            PortalWorkerDriver(
+                transport = transport,
+                dispatcher = { _, _, _ ->
+                    val ex = IllegalStateException("fixture rejection")
+                    ex.stackTrace =
+                        Array(16) { idx ->
+                            StackTraceElement(
+                                "io.mazewall.example.VeryLongClassNameForStackFrameTruncationTest$idx",
+                                "veryLongMethodName$idx",
+                                "VeryLongFileName$idx.kt",
+                                idx + 1,
+                            )
+                        }
+                    throw ex
+                },
+            )
+        driver.run()
+        assertEquals(1, transport.sent.size)
+        val frame = transport.sent.single()
+        assertEquals(PortalKind.Error, frame.kind)
+        val bytes = frame.payload.copyToByteArray()
+        assertTrue(bytes.size <= 512, "error payload exceeded 512 bytes: ${bytes.size}")
+        val decoded = io.mazewall.portal.spi.PortalRemoteFailureCodec
+            .decode(bytes)
+        assertEquals("java.lang.IllegalStateException", decoded.type)
+        assertEquals("fixture rejection", decoded.message)
+        assertTrue(decoded.stackSummary.size < 16, "expected trailing frames to be shed")
+    }
+
+    @Test
+    fun `error frames truncate multi-byte messages cleanly when frames alone are insufficient`() {
+        val transport =
+            FakeTransport(
+                receives = listOf(PortalWorkerReceive.Frame(request()), PortalWorkerReceive.PeerClosed),
+                sendPayloadLimit = 96,
+            )
+        val driver =
+            PortalWorkerDriver(
+                transport = transport,
+                dispatcher = { _, _, _ ->
+                    throw IllegalStateException("😀".repeat(60))
+                },
+            )
+        driver.run()
+        val bytes = transport.sent
+            .single()
+            .payload
+            .copyToByteArray()
+        assertTrue(bytes.size <= 96, "error payload exceeded 96 bytes: ${bytes.size}")
+        val decoded = io.mazewall.portal.spi.PortalRemoteFailureCodec
+            .decode(bytes)
+        assertTrue(decoded.stackSummary.isEmpty())
+        assertTrue(decoded.message.length < 120, "expected message to be truncated")
+        assertTrue(
+            decoded.message.isEmpty() || !Character.isHighSurrogate(decoded.message.last()),
+            "expected no dangling high surrogate",
+        )
+    }
+
     private fun request(capabilities: List<Capability.ReadFd> = emptyList()) = PortalFrame(PortalKind.Request, 7, PortalMethod.Echo, PortalPayload(ByteArray(0)), capabilities.size)
 
     private fun openCapability(path: Path): Capability.ReadFd =
@@ -550,6 +617,7 @@ class PortalWorkerDriverTest {
         receives: List<PortalWorkerReceive>,
         private val sendFailure: Throwable? = null,
         private val closeFailure: Throwable? = null,
+        private val sendPayloadLimit: Int = PortalFrame.MAX_PAYLOAD,
     ) : PortalWorkerTransport {
         private val remaining = ArrayDeque(receives)
         val sent = mutableListOf<PortalFrame>()
@@ -568,6 +636,8 @@ class PortalWorkerDriverTest {
             sendFailure?.let { throw it }
             sent += frame
         }
+
+        override fun maxSendPayloadBytes(): Int = sendPayloadLimit
 
         override fun retire() {
             closeAttempts++

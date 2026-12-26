@@ -142,7 +142,11 @@ public final class JavaDigestConsumer {
     }
 
     static void requireRetired(ProcessHandle worker) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         worker.onExit().get(5, TimeUnit.SECONDS);
+        while (worker.isAlive() && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
         if (worker.isAlive()) throw new AssertionError("digest worker still alive after close");
     }
 
