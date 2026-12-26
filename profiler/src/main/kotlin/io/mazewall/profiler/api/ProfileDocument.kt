@@ -54,6 +54,54 @@ public class ProfileDocument private constructor(
             allowUnrestrictedNetworkFallback = allowUnrestrictedNetworkFallback,
         )
 
+    /**
+     * Exports an operator-reviewable `LiveCorridorPlan` v1 JSON artifact from this profile document
+     * using offline JDK 25 `java.lang.classfile` verification over `jrt:/modules/java.base` and
+     * operator-pinned JARs. Never grants authorization on its own: callers must review and pin the
+     * returned document SHA-256 via `LiveCorridorPlan.loadReviewed(...)`.
+     *
+     * @throws IllegalArgumentException if no eligible corridor reaches [entry]
+     */
+    @io.mazewall.enforcer.api.MazewallExperimental
+    @org.jetbrains.annotations.ApiStatus.Experimental
+    @JvmOverloads
+    public fun toLiveCorridorPlanJson(
+        entry: io.mazewall.enforcer.api.execution.LiveCorridorFrame,
+        pinnedJars: Map<String, java.nio.file.Path>,
+        readRoot: java.nio.file.Path? = null,
+        includeCanonicalPaths: Boolean = true,
+    ): String {
+        val specs =
+            pinnedJars.entries
+                .sortedBy { it.key }
+                .map { (label, path) ->
+                    io.mazewall.profiler.compiler.PinnedJarSpec(
+                        label = label,
+                        jarPath = path,
+                        includeCanonicalPath = includeCanonicalPaths,
+                    )
+                }
+        return when (
+            val result =
+                io.mazewall.profiler.compiler.LiveCorridorPlanExporter.export(
+                    document = this,
+                    options =
+                        io.mazewall.profiler.compiler.LiveCorridorExportOptions(
+                            entry = entry,
+                            pinnedJars = specs,
+                            readRoot = readRoot,
+                        ),
+                )
+        ) {
+            is io.mazewall.profiler.compiler.LiveCorridorExportResult.Success -> result.planJson
+            is io.mazewall.profiler.compiler.LiveCorridorExportResult.NoEligibleCorridors ->
+                throw IllegalArgumentException(
+                    "No eligible LiveCorridorPlan corridors for ${entry.owner}#${entry.name}${entry.descriptor} " +
+                        "(skipped=${result.review.skipped.size})",
+                )
+        }
+    }
+
     private fun encoded(): JsonObject =
         buildJsonObject {
             put("formatVersion", formatVersion)

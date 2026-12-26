@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.profiler.compiler
 
 import io.mazewall.enforcer.api.execution.LiveCorridorEntry
@@ -146,23 +148,7 @@ internal object LiveCorridorPlanExporter {
 
     private val OPEN_SYSCALL_NAMES = setOf("OPEN", "OPENAT")
 
-    fun parseCorridorEntry(spec: String): LiveCorridorFrame {
-        val hashIndex = spec.indexOf('#')
-        require(hashIndex > 0 && hashIndex == spec.lastIndexOf('#')) {
-            "Corridor entry must use '<owner>#<name><descriptor>' format: $spec"
-        }
-        val owner = spec.substring(0, hashIndex)
-        val member = spec.substring(hashIndex + 1)
-        val parenIndex = member.indexOf('(')
-        require(parenIndex > 0) {
-            "Corridor entry must include method descriptor '<owner>#<name>(...)...': $spec"
-        }
-        return LiveCorridorFrame(
-            owner = owner,
-            name = member.substring(0, parenIndex),
-            descriptor = member.substring(parenIndex),
-        )
-    }
+    fun parseCorridorEntry(spec: String): LiveCorridorFrame = LiveCorridorFrame.parse(spec)
 
     fun export(
         document: ProfileDocument,

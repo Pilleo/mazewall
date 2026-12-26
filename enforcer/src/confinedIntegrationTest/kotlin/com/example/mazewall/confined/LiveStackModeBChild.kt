@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package com.example.mazewall.confined
 
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact

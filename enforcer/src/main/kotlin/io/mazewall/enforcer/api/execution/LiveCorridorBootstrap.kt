@@ -1,6 +1,9 @@
+@file:OptIn(MazewallExperimental::class)
+
 package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.InstallationEnvironment
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyState
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
@@ -13,7 +16,7 @@ import io.mazewall.ffi.enforcer.internal.prepareOwnedStackScoping
 import io.mazewall.ffi.internal.LiveDeploymentHandle
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.LiveSetup
-import io.mazewall.platform.lifecycle.MazewallInternal
+import org.jetbrains.annotations.ApiStatus
 import java.io.File
 import java.lang.management.ManagementFactory
 import java.net.StandardProtocolFamily
@@ -25,10 +28,11 @@ import java.time.Duration
 import java.util.HexFormat
 
 /**
- * Narrow internal bridge allowing modular (`--module-path`) callers and confined integration tests
+ * Narrow experimental bridge allowing modular (`--module-path`) callers and confined integration tests
  * to bootstrap protected Live Corridor enforcement without accessing unexported internal packages.
  */
-@MazewallInternal
+@MazewallExperimental
+@ApiStatus.Experimental
 public class ProtectedLiveOwner internal constructor(
     public val agentArtifact: Path,
     private val handle: LiveDeploymentHandle,
@@ -53,7 +57,7 @@ public class ProtectedLiveOwner internal constructor(
         return prepareDomain(runtime, policy, reviewed, limits, resources, resolved.owners, resolved.methods, resolved.corridors)
     }
 
-    public fun prepareDomain(
+    private fun prepareDomain(
         runtime: ManagedRuntime,
         policy: Policy<*, PolicyState.Uncompiled>,
         reviewed: ReviewedOperationArtifact,
@@ -72,10 +76,12 @@ public class ProtectedLiveOwner internal constructor(
     }
 }
 
-@MazewallInternal
+@MazewallExperimental
+@ApiStatus.Experimental
 public object LiveCorridorBootstrap {
     private const val MAX_SUPPORT_FILES = 64
 
+    @JvmStatic
     public fun collectRuntimeSupportPaths(agent: Path): List<Path> {
         val canonicalAgent = agent.toRealPath()
         // Warm native libraries mapped by SocketHelperMain so /proc/self/maps captures the full runtime closure.
@@ -118,6 +124,7 @@ public object LiveCorridorBootstrap {
             .also { check(it.size in 1..MAX_SUPPORT_FILES) { "unexpected helper support count: ${it.size}" } }
     }
 
+    @JvmStatic
     public fun createProtectedOwner(supportPaths: List<Path>): ProtectedLiveOwner {
         val handle = LiveDeploymentHandle.fromProtectedStartup()
         val agent = handle.agentArtifact

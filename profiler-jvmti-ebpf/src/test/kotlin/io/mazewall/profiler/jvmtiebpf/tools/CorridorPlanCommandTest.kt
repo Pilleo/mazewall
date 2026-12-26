@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.profiler.jvmtiebpf.tools
 
 import io.mazewall.enforcer.api.execution.LiveCorridorPlan

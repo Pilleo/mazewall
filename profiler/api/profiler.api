@@ -326,6 +326,10 @@ public final class io/mazewall/profiler/api/ProfileDocument {
 	public final fun getCoverage ()Lio/mazewall/profiler/api/ProfilingCoverage;
 	public final fun getFormatVersion ()I
 	public final fun toJson ()Ljava/lang/String;
+	public final fun toLiveCorridorPlanJson (Lio/mazewall/enforcer/api/execution/LiveCorridorFrame;Ljava/util/Map;)Ljava/lang/String;
+	public final fun toLiveCorridorPlanJson (Lio/mazewall/enforcer/api/execution/LiveCorridorFrame;Ljava/util/Map;Ljava/nio/file/Path;)Ljava/lang/String;
+	public final fun toLiveCorridorPlanJson (Lio/mazewall/enforcer/api/execution/LiveCorridorFrame;Ljava/util/Map;Ljava/nio/file/Path;Z)Ljava/lang/String;
+	public static synthetic fun toLiveCorridorPlanJson$default (Lio/mazewall/profiler/api/ProfileDocument;Lio/mazewall/enforcer/api/execution/LiveCorridorFrame;Ljava/util/Map;Ljava/nio/file/Path;ZILjava/lang/Object;)Ljava/lang/String;
 	public final fun toProcessSandboxSpec (Lio/mazewall/enforcer/api/ProcessSandboxSpec;)Lio/mazewall/profiler/api/ProcessSandboxCompilation;
 	public final fun toProcessSandboxSpec (Lio/mazewall/enforcer/api/ProcessSandboxSpec;Z)Lio/mazewall/profiler/api/ProcessSandboxCompilation;
 	public static synthetic fun toProcessSandboxSpec$default (Lio/mazewall/profiler/api/ProfileDocument;Lio/mazewall/enforcer/api/ProcessSandboxSpec;ZILjava/lang/Object;)Lio/mazewall/profiler/api/ProcessSandboxCompilation;
