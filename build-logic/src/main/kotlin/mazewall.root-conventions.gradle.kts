@@ -2,6 +2,7 @@ import io.mazewall.build.ArchitectureAtlasPolicy
 import io.mazewall.build.BuildPolicy
 import io.mazewall.build.JacocoCoveragePolicy
 import io.mazewall.build.PackageTopologyPolicy
+import io.mazewall.build.ReportArchitectureMetrics
 import io.mazewall.build.ShrinkTestReflectionRatchet
 import io.mazewall.build.SupportedApiSurfacePolicy
 import io.mazewall.build.TestReflectionRatchetPolicy
@@ -483,9 +484,16 @@ val verifyArchitectureAtlas =
 
 tasks.register<UpdateArchitectureAtlas>("updateArchitectureAtlas") {
     group = "documentation"
-    description = "Regenerates docs/architecture/atlas.md from published modules, JPMS descriptors, and .api snapshots"
+    description = "Regenerates docs/architecture/atlas.md from published module topology, JPMS descriptors, and entrypoints"
     atlasFile.set(layout.projectDirectory.file(ArchitectureAtlasPolicy.ATLAS_RELATIVE_PATH))
     repositoryRoot.set(layout.projectDirectory)
+}
+
+tasks.register<ReportArchitectureMetrics>("reportArchitectureMetrics") {
+    group = "documentation"
+    description = "Writes volatile module volume metrics (files, LOC, .api lines, concepts, hotspots) to build/reports/architecture/metrics.md"
+    repositoryRoot.set(layout.projectDirectory)
+    reportFile.set(layout.projectDirectory.file(ArchitectureAtlasPolicy.METRICS_REPORT_RELATIVE_PATH))
 }
 
 val validateBacklog =

@@ -13,13 +13,16 @@ Repeatable guide for navigating Mazewall without reading 800 files cold, running
 | Zoom | Artifact / Tool | Budget | Purpose |
 |---|---|---|---|
 | **L0: System Spine** | [overview.md](overview.md) | 30 sec | 4 trust boundaries, module groups, and curated SVG index |
-| **L1: Boundary Atlas** | [atlas.md](atlas.md) (`:verifyArchitectureAtlas`) | 3 min | Machine-verified mass, JPMS exports, `main()` table, kernel sprawl ledger |
+| **L1: Boundary Atlas** | [atlas.md](atlas.md) (`:verifyArchitectureAtlas`) | 3 min | Machine-verified topology, JPMS exports, `main()` table, kernel sprawl ledger (volume metrics via `./gradlew reportArchitectureMetrics`) |
 | **L2: Subsystem Specs** | `AGENTS.md` `read_if` + `docs/architecture/*.md` | 5 min | Evergreen protocol/invariant contracts + `// @ref:` anchors |
 | **L3: Live Microscope** | `jbcontext search` or offline `ast-grep outline` / `./scripts/sg.sh` | Targeted | Exact symbols, signatures, and call sites (ephemeral `codanna` discs in `build/scratch/`) |
 
 ```bash
-# Refresh L1 baseline (verified automatically in unitCheck)
+# Refresh L1 structural baseline (verified automatically in unitCheck)
 ./gradlew updateArchitectureAtlas
+
+# Generate on-demand volume metrics (files, LOC, .api lines, concepts, hotspots)
+./gradlew reportArchitectureMetrics
 
 # Semantic search (requires one-time `jbcontext login`)
 jbcontext search "public entry point for installing seccomp and landlock containment policy"

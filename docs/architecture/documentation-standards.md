@@ -59,7 +59,7 @@ internal object BpfFilter { ... }
 
 ## Parallel Branch & Generated-Doc Merge Hygiene
 
-- `.gitattributes` configures `docs/internals/backlog/*.md merge=union` for conflict-free concurrent backlog entries and `docs/architecture/atlas.md merge=ours-regen` for the generated boundary atlas.
+- `.gitattributes` configures `docs/internals/backlog/*.md merge=union` for conflict-free concurrent backlog entries and `docs/architecture/atlas.md merge=ours-regen` for the generated boundary atlas (structural topology only; conflicts are rare).
 - Run `./scripts/adkw setup-git` once per machine checkout to register `merge.ours-regen.driver=true` and `rerere.enabled=true` locally. Without that driver, Git falls back to standard 3-way merge (`git checkout --theirs docs/architecture/atlas.md` during rebase).
-- Never hand-resolve conflicts in `docs/architecture/atlas.md` or `*/api/*.api`; after rebasing onto `origin/master`, regenerate them via `./gradlew updateArchitectureAtlas updateKotlinAbi` so `:verifyArchitectureAtlas` and `:checkKotlinAbi` pass.
+- Never hand-resolve conflicts in `docs/architecture/atlas.md` or `*/api/*.api`; after rebasing onto `origin/master`, regenerate them via `./gradlew updateArchitectureAtlas updateKotlinAbi` so `:verifyArchitectureAtlas` and `:checkKotlinAbi` pass. Volume metrics (files, LOC, `.api` lines, concepts, package hotspots) are generated on demand via `./gradlew reportArchitectureMetrics` (not tracked in Git).
 - Before editing shared modules or architecture docs in parallel across machines, run `./scripts/adkw pr-overlaps <path-or-prefix>...` to detect overlapping open/draft PRs, and open a Draft PR early to publish your claimed paths.

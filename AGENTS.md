@@ -20,7 +20,7 @@ Follow **Consult → Build → Update** on every non-trivial change: read the ma
 | If your task touches… | Read first (`read_if`) |
 |---|---|
 | System topology, module boundaries, sequence overview | [docs/architecture/overview.md](docs/architecture/overview.md) |
-| Module mass, JPMS export counts, `main()` entrypoints, kernel sprawl ledger | [docs/architecture/atlas.md](docs/architecture/atlas.md) (auto-generated via `./gradlew updateArchitectureAtlas`) |
+| Module topology, JPMS export counts, `main()` entrypoints, kernel sprawl ledger | [docs/architecture/atlas.md](docs/architecture/atlas.md) (structural only via `./gradlew updateArchitectureAtlas`; volume metrics via `./gradlew reportArchitectureMetrics`) |
 | Clean-slate rewrite audits, zoom-out navigation, 10-minute presentation diagrams | [docs/architecture/zoom-out-guide.md](docs/architecture/zoom-out-guide.md) |
 | Threat model, Tier 1 vs Tier 2, `NO_EXEC_HOTSPOT`, K8s profiles | [docs/architecture/security-model.md](docs/architecture/security-model.md) & [ADR-002](docs/decisions/ADR-002-bpf-linear-scan-and-tier1-baseline.md) |
 | BPF filter compiler, JVM syscall floor, FFM `Layouts`, install order | [docs/architecture/enforcer-bpf.md](docs/architecture/enforcer-bpf.md) & [ADR-001](docs/decisions/ADR-001-landlock-before-seccomp.md) |
@@ -79,7 +79,7 @@ Skills live in `.agents/skills/` and are loaded when their task applies; do not 
 - For parallel multi-machine work:
   - Run `./scripts/adkw setup-git` once per machine checkout to enable `rerere` and the `merge.ours-regen` driver for `docs/architecture/atlas.md`.
   - Run `./scripts/adkw pr-overlaps <target-path-or-dir>...` before editing shared modules or `docs/architecture/*.md`, and push an early Draft PR (`gh pr create --draft`) so peer agents see claimed files.
-  - Never hand-resolve conflicts in `docs/architecture/atlas.md` or `*/api/*.api`; after rebasing onto `origin/master` (`git fetch origin master && git rebase origin/master`), keep `origin/master`'s `atlas.md` (`git checkout --theirs docs/architecture/atlas.md` if the driver is unconfigured) and regenerate via `./gradlew updateArchitectureAtlas updateKotlinAbi`.
+  - Never hand-resolve conflicts in `docs/architecture/atlas.md` or `*/api/*.api`; `atlas.md` now tracks structural topology only (conflicts are rare), and volume metrics come from `./gradlew reportArchitectureMetrics`. If either conflicts after rebasing onto `origin/master` (`git fetch origin master && git rebase origin/master`), keep `origin/master`'s `atlas.md` (`git checkout --theirs docs/architecture/atlas.md` if the driver is unconfigured) and regenerate via `./gradlew updateArchitectureAtlas updateKotlinAbi`.
   - Rebase onto `origin/master` and re-verify before merging (`master` enforces strict up-to-date status checks).
 
 ## Verification

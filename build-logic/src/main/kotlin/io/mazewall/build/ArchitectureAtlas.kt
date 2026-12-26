@@ -58,9 +58,10 @@ data class AtlasSnapshot(
     val topPackages: List<AtlasPackageHotspot>,
 )
 
-/** Deterministically scans module mass, JPMS boundaries, entrypoints, and kernel sprawl into `docs/architecture/atlas.md`. */
+/** Deterministically scans module topology, JPMS boundaries, entrypoints, and kernel sprawl into `docs/architecture/atlas.md`. */
 object ArchitectureAtlasPolicy {
     const val ATLAS_RELATIVE_PATH = "docs/architecture/atlas.md"
+    const val METRICS_REPORT_RELATIVE_PATH = "build/reports/architecture/metrics.md"
     const val MAX_ATLAS_LINES = 180
     const val DEFAULT_LAST_VERIFIED = "2026-12-24"
     const val TOP_PACKAGE_LIMIT = 6
@@ -226,19 +227,16 @@ object ArchitectureAtlasPolicy {
                 appendLine("# Mazewall Architecture Atlas & Sprawl Ledger")
                 appendLine()
                 appendLine(
-                    "Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureAtlas`; " +
-                        "verified in `unitCheck` by `:verifyArchitectureAtlas`.",
+                    "Auto-generated L1 boundary atlas (structural topology only). Regenerate with `./gradlew updateArchitectureAtlas`; " +
+                        "verified in `unitCheck` by `:verifyArchitectureAtlas`. Volume metrics (files, LOC, `.api` lines, concepts, package hotspots) " +
+                        "come from `./gradlew reportArchitectureMetrics`.",
                 )
                 appendLine()
                 appendLine("## Kernel Surface & Sprawl Ledger")
                 appendLine()
                 appendLine("| Metric | Count | Details |")
                 appendLine("|---|---|---|")
-                appendLine("| Published modules | ${snapshot.modules.size} | `${snapshot.totalFiles}` files, `${snapshot.totalLoc}` LOC (`src/main`) |")
-                appendLine(
-                    "| Public `.api` surface | ${snapshot.totalApiLines} lines | " +
-                        "${snapshot.totalApiConcepts} top-level public concepts (no `$` synthetics) |",
-                )
+                appendLine("| Published modules | ${snapshot.modules.size} | Listed in the module table below |")
                 appendLine("| Production `main()` entrypoints | ${snapshot.entrypoints.size} | Listed in the entrypoint table below |")
                 appendLine(
                     "| Seccomp BPF composers | ${snapshot.seccompComposers.size} | " +
@@ -252,23 +250,14 @@ object ArchitectureAtlasPolicy {
                     "| `*Machine.kt` state machines | ${snapshot.stateMachineFiles.size} | " +
                         formatBasenames(snapshot.stateMachineFiles) + " |",
                 )
-                appendLine(
-                    "| Top $TOP_PACKAGE_LIMIT package hotspots | ${snapshot.topPackages.sumOf { it.fileCount }} files | " +
-                        snapshot.topPackages.joinToString(", ") { "`${it.packageName}` (${it.fileCount})" } + " |",
-                )
                 appendLine()
-                appendLine("## Module Mass, JPMS Exports & Dependencies")
+                appendLine("## Module JPMS Exports & Dependencies")
                 appendLine()
-                appendLine("| Module | Files | LOC | `.api` Lines | Concepts | JPMS Exports | Module Dependencies |")
-                appendLine("|---|---:|---:|---:|---:|---|---|")
+                appendLine("| Module | JPMS Exports | Module Dependencies |")
+                appendLine("|---|---|---|")
                 for (mod in snapshot.modules) {
-                    val apiLinesText = mod.apiLines?.toString() ?: "—"
-                    val apiConceptsText = mod.apiConceptCount?.toString() ?: "—"
                     val depsText = if (mod.dependencies.isEmpty()) "—" else mod.dependencies.joinToString(", ") { "`$it`" }
-                    appendLine(
-                        "| `${mod.modulePath}` | ${mod.fileCount} | ${mod.locCount} | $apiLinesText | " +
-                            "$apiConceptsText | ${mod.jpmsSummary} | $depsText |",
-                    )
+                    appendLine("| `${mod.modulePath}` | ${mod.jpmsSummary} | $depsText |")
                 }
                 appendLine()
                 appendLine("## Module Dependency Graph")
@@ -302,6 +291,37 @@ object ArchitectureAtlasPolicy {
         }
         return rendered
     }
+
+    fun renderMetricsMarkdown(snapshot: AtlasSnapshot): String =
+        buildString {
+            appendLine("# Mazewall Architecture Volume Metrics")
+            appendLine()
+            appendLine("Generated on demand by `./gradlew reportArchitectureMetrics` (not tracked in Git).")
+            appendLine()
+            appendLine("## Summary")
+            appendLine()
+            appendLine("| Metric | Count | Details |")
+            appendLine("|---|---|---|")
+            appendLine("| Published modules | ${snapshot.modules.size} | `${snapshot.totalFiles}` files, `${snapshot.totalLoc}` LOC (`src/main`) |")
+            appendLine(
+                "| Public `.api` surface | ${snapshot.totalApiLines} lines | " +
+                    "${snapshot.totalApiConcepts} top-level public concepts (no `$` synthetics) |",
+            )
+            appendLine(
+                "| Top $TOP_PACKAGE_LIMIT package hotspots | ${snapshot.topPackages.sumOf { it.fileCount }} files | " +
+                    snapshot.topPackages.joinToString(", ") { "`${it.packageName}` (${it.fileCount})" } + " |",
+            )
+            appendLine()
+            appendLine("## Module Mass")
+            appendLine()
+            appendLine("| Module | Files | LOC | `.api` Lines | Concepts |")
+            appendLine("|---|---:|---:|---:|---:|")
+            for (mod in snapshot.modules) {
+                val apiLinesText = mod.apiLines?.toString() ?: "—"
+                val apiConceptsText = mod.apiConceptCount?.toString() ?: "—"
+                appendLine("| `${mod.modulePath}` | ${mod.fileCount} | ${mod.locCount} | $apiLinesText | $apiConceptsText |")
+            }
+        }
 
     fun verify(
         repositoryRoot: Path,
@@ -429,6 +449,34 @@ abstract class VerifyArchitectureAtlas : DefaultTask() {
         val stamp = stampFile.asFile.get().toPath()
         Files.createDirectories(stamp.parent)
         Files.writeString(stamp, "ok\n")
+    }
+}
+
+/** Writes volatile module volume metrics to a local build report. */
+@UntrackedTask(because = "Generates an on-demand local architecture metrics report")
+abstract class ReportArchitectureMetrics : DefaultTask() {
+    @get:Internal
+    abstract val repositoryRoot: DirectoryProperty
+
+    @get:Internal
+    abstract val reportFile: RegularFileProperty
+
+    @TaskAction
+    fun report() {
+        val snapshot = ArchitectureAtlasPolicy.scanRepository(repositoryRoot.get().asFile.toPath())
+        val rendered = ArchitectureAtlasPolicy.renderMetricsMarkdown(snapshot)
+        val out = reportFile.get().asFile.toPath()
+        Files.createDirectories(out.parent)
+        Files.writeString(out, rendered)
+        logger.lifecycle(
+            "Wrote {} ({} modules, {} files, {} LOC, {} .api lines, {} concepts)",
+            out,
+            snapshot.modules.size,
+            snapshot.totalFiles,
+            snapshot.totalLoc,
+            snapshot.totalApiLines,
+            snapshot.totalApiConcepts,
+        )
     }
 }
 
