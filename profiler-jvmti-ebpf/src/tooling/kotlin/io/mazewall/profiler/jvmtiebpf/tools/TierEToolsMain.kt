@@ -19,6 +19,7 @@ import kotlin.system.exitProcess
 private const val USAGE: String =
     "usage: agent-run --agent <so> [--definitions <file>] [--capture-profile <profile>] [--classpath <entry>]... --out <report.json> -- <java> [args]" +
         " | corridor-plan --profile <doc.json> --entry <owner#name(desc)ret> --pin-jar <[label=]jar>... [--read-root <dir>] [--no-canonical-path] --out <plan.json>" +
+        " | corridor-plan --verify <plan.json> --sha256 <hex> --pin-jar <[label=]jar>..." +
         " | version" +
         " | experiment-config <profile.json> <out.json>" +
         " | config <config.json> <out.json>" +

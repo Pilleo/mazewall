@@ -49,6 +49,7 @@ internal data class LiveCorridorReviewSummary(
     val pinnedArtifacts: List<PinnedPlanArtifact>,
     val corridors: List<ExportedCorridorReview>,
     val skipped: List<SkippedCorridorCandidate>,
+    val unmediatedSyscalls: Set<String> = emptySet(),
 ) {
     fun formatReviewReport(planSha256: String?): String =
         buildString {
@@ -68,6 +69,7 @@ internal data class LiveCorridorReviewSummary(
             appendPinnedArtifacts()
             appendCoverageWarnings()
             appendCorridors()
+            appendUnmediated()
             appendSkipped()
         }
 
@@ -98,6 +100,15 @@ internal data class LiveCorridorReviewSummary(
         }
     }
 
+    private fun StringBuilder.appendUnmediated() {
+        if (unmediatedSyscalls.isEmpty()) return
+        val sorted = unmediatedSyscalls.sorted()
+        appendLine("unmediated_by_live_corridor (${sorted.size}):")
+        for (syscall in sorted) {
+            appendLine("  - $syscall (not mediated by Live Corridor open0/openat0)")
+        }
+    }
+
     private fun StringBuilder.appendSkipped() {
         if (skipped.isEmpty()) return
         appendLine("skipped_candidates (${skipped.size}):")
@@ -105,6 +116,17 @@ internal data class LiveCorridorReviewSummary(
             appendLine("  - syscall=${item.syscall} top=${item.topFrame ?: "<none>"} reason=${item.reason}")
         }
     }
+}
+
+internal sealed interface LiveCorridorVerifyResult {
+    data class Valid(
+        val plan: LiveCorridorPlan,
+        val documentSha256: String,
+    ) : LiveCorridorVerifyResult
+
+    data class Invalid(
+        val reason: String,
+    ) : LiveCorridorVerifyResult
 }
 
 internal sealed interface LiveCorridorExportResult {
@@ -148,6 +170,9 @@ internal object LiveCorridorPlanExporter {
 
     private val OPEN_SYSCALL_NAMES = setOf("OPEN", "OPENAT")
 
+    private val UNMEDIATED_SYSCALL_NAMES =
+        setOf("OPENAT2", "STAT", "LSTAT", "NEWFSTATAT", "STATX", "FACCESSAT", "FACCESSAT2", "READLINK", "READLINKAT")
+
     fun parseCorridorEntry(spec: String): LiveCorridorFrame = LiveCorridorFrame.parse(spec)
 
     fun export(
@@ -160,20 +185,22 @@ internal object LiveCorridorPlanExporter {
             validateEntry(options.entry, index)
             val resolvedMap = LinkedHashMap<LiveCorridorEntry, ExportedCorridorReview>()
             val skipped = ArrayList<SkippedCorridorCandidate>()
+            val unmediated = linkedSetOf<String>()
             for ((event, traces) in document.behavior.stackProfile) {
                 val syscall = event.syscallName.uppercase(Locale.ROOT)
-                if (syscall !in OPEN_SYSCALL_NAMES) continue
-                if (!matchesReadRoot(event, normalizedReadRoot)) {
-                    skipped.add(
-                        SkippedCorridorCandidate(
-                            syscall = syscall,
-                            topFrame = traces.firstOrNull()?.firstOrNull()?.let { "${it.className}.${it.methodName}" },
-                            reason = "Observed path outside operator readRoot",
-                        ),
-                    )
-                    continue
+                when {
+                    syscall in UNMEDIATED_SYSCALL_NAMES -> unmediated.add(syscall)
+                    syscall !in OPEN_SYSCALL_NAMES -> Unit
+                    !matchesReadRoot(event, normalizedReadRoot) ->
+                        skipped.add(
+                            SkippedCorridorCandidate(
+                                syscall = syscall,
+                                topFrame = traces.firstOrNull()?.firstOrNull()?.let { "${it.className}.${it.methodName}" },
+                                reason = "Observed path outside operator readRoot",
+                            ),
+                        )
+                    else -> processEventTraces(event, syscall, traces, options.entry, index, resolvedMap, skipped)
                 }
-                processEventTraces(event, syscall, traces, options.entry, index, resolvedMap, skipped)
             }
             val sortedEntries =
                 resolvedMap.keys.sortedWith(
@@ -191,6 +218,7 @@ internal object LiveCorridorPlanExporter {
                     pinnedArtifacts = index.pinnedArtifacts,
                     corridors = sortedReviews,
                     skipped = skipped,
+                    unmediatedSyscalls = unmediated,
                 )
             if (sortedEntries.isEmpty()) {
                 return LiveCorridorExportResult.NoEligibleCorridors(review)
@@ -210,6 +238,71 @@ internal object LiveCorridorPlanExporter {
                 review = review,
             )
         }
+    }
+
+    fun verify(
+        planJson: String,
+        expectedSha256: String,
+        pinnedJars: List<PinnedJarSpec>,
+    ): LiveCorridorVerifyResult =
+        try {
+            val reviewed = LiveCorridorPlan.loadReviewed(planJson, expectedSha256)
+            val plan = reviewed.plan
+            LiveCorridorClassIndex(pinnedJars).use { index ->
+                verifyPinnedArtifacts(plan, index)
+                validateEntry(plan.entry, index)
+                for (corridor in plan.corridors) {
+                    for (frameIndex in 1 until corridor.frames.size) {
+                        verifyCorridorFrame(corridor.frames[frameIndex], corridor.frames[frameIndex - 1], index)
+                    }
+                }
+                LiveCorridorVerifyResult.Valid(plan, reviewed.documentSha256)
+            }
+        } catch (invalid: IllegalArgumentException) {
+            LiveCorridorVerifyResult.Invalid(invalid.message ?: invalid.javaClass.simpleName)
+        }
+
+    private fun verifyPinnedArtifacts(
+        plan: LiveCorridorPlan,
+        index: LiveCorridorClassIndex,
+    ) {
+        val actualByLabel = index.pinnedArtifacts.associateBy { it.label }
+        for (expectedArtifact in plan.pinnedArtifacts) {
+            val actual =
+                actualByLabel[expectedArtifact.label]
+                    ?: throw IllegalArgumentException("Missing pinned JAR for label '${expectedArtifact.label}'")
+            require(actual.sha256 == expectedArtifact.sha256) {
+                "Pinned JAR SHA-256 mismatch for label '${expectedArtifact.label}'"
+            }
+            if (expectedArtifact.canonicalPath != null) {
+                require(actual.canonicalPath == expectedArtifact.canonicalPath) {
+                    "Pinned JAR canonicalPath mismatch for label '${expectedArtifact.label}'"
+                }
+            }
+        }
+    }
+
+    private fun verifyCorridorFrame(
+        frame: LiveCorridorFrame,
+        previousCallee: LiveCorridorFrame,
+        index: LiveCorridorClassIndex,
+    ) {
+        val ownerError = forbiddenOwnerReason(frame.owner)
+        require(ownerError == null) { ownerError ?: "Forbidden owner" }
+        val info =
+            when (val lookup = index.lookup(frame.owner)) {
+                is ClassLookup.Found -> lookup.info
+                ClassLookup.Missing -> throw IllegalArgumentException("Unpinned class ${frame.owner}")
+                is ClassLookup.Ambiguous -> throw IllegalArgumentException(lookup.reason)
+            }
+        val methodError = forbiddenReflectionMethodReason(frame.owner, frame.name, index)
+        require(methodError == null) { methodError ?: "Forbidden method" }
+        val matchError =
+            when (val matched = matchExplicitMethod(frame.owner, frame.name, frame.descriptor, info, previousCallee, index)) {
+                is MethodMatch.Found -> null
+                is MethodMatch.Rejected -> matched.reason
+            }
+        require(matchError == null) { matchError ?: "Method rejected" }
     }
 
     private fun processEventTraces(
@@ -415,7 +508,7 @@ internal object LiveCorridorPlanExporter {
         method: OfflineMethodInfo,
         expectedCallee: LiveCorridorFrame,
         index: LiveCorridorClassIndex,
-    ): Boolean = method.invokes.size == 1 && invokeMatches(method.invokes.single(), expectedCallee, index)
+    ): Boolean = !method.hasInvokeDynamic && method.invokes.size == 1 && invokeMatches(method.invokes.single(), expectedCallee, index)
 
     private fun invokeMatches(
         invoke: OfflineInvokeTarget,

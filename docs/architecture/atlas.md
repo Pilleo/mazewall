@@ -12,7 +12,7 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 
 | Metric | Count | Details |
 |---|---|---|
-| Published modules | 18 | `920` files, `178462` LOC (`src/main`) |
+| Published modules | 18 | `920` files, `178555` LOC (`src/main`) |
 | Public `.api` surface | 9034 lines | 446 top-level public concepts (no `$` synthetics) |
 | Production `main()` entrypoints | 12 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 6 | `BpfFilter.kt`, `PortalWorkerSeccompComposer.kt`, `SealedSpawnerSeccompComposer.kt`, `SubprocessSeccompComposer.kt`, `UserNotifDaemonSeccompComposer.kt`, `SubprocessUserNotifFilter.kt` |
@@ -26,7 +26,7 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 |---|---:|---:|---:|---:|---|---|
 | `:platform` | 118 | 24129 | 489 | 15 | 6 public, 10 qualified | — |
 | `:enforcer` | 264 | 50853 | 1902 | 104 | 3 public, 7 qualified | `:platform` |
-| `:profiler` | 147 | 23304 | 803 | 46 | 1 public | `:enforcer`, `:platform`, `:sbob:schema` |
+| `:profiler` | 147 | 23397 | 803 | 46 | 1 public | `:enforcer`, `:platform`, `:sbob:schema` |
 | `:portals:runtime` | 160 | 30689 | 1238 | 84 | 2 public, 2 qualified | `:enforcer`, `:platform` |
 | `:portals:codegen` | 16 | 3253 | 94 | 9 | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |
 | `:portals:worker` | 23 | 4390 | 20 | 3 | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
