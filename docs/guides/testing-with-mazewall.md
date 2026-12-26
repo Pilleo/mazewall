@@ -1,0 +1,310 @@
+# Testing with Mazewall
+
+This guide covers dev/test-only cooperative OS-boundary verification with `:profiler` (`io.mazewall:profiler`, annotated `@MazewallExperimental` and `@ApiStatus.Experimental`) on **Linux `x86_64`** and **JDK 25+**. Artifacts are currently built and staged locally (see [local snapshot installation](../../GETTING_STARTED.md#installation); Maven Central is not yet published), Linux `aarch64` is not yet CI-qualified, and both `--enable-native-access` and `@AfterAll` `TestProfiler.shutdown()` are currently explicit.
+
+For design specs, liveness proofs, and runnable tour sources, see [proposal-testing-profiler.md](../architecture/proposal-testing-profiler.md), [scoped-sbob-profiling.md](../architecture/scoped-sbob-profiling.md), and [demos/README.md](../../demos/README.md).
+
+> **Cooperative test sensor — not an ACE boundary:** `ScopedProfiler` and `TestProfiler` verify cooperative code paths in tests and CI. They are **not** a production arbitrary-code-execution boundary; use `:enforcer` (`ProcessLockdown` / Landlock) or `:portals` for runtime containment ([security-model.md](../architecture/security-model.md)).
+
+## Choosing Layer 1 (`ScopedProfiler`) vs Layer 2 (`TestProfiler`)
+
+| Dimension | Layer 1: `ScopedProfiler` | Layer 2: `TestProfiler` |
+| --- | --- | --- |
+| **Mechanism** | `/proc/self/fd` + `SO_COOKIE` + 216-byte `TCP_INFO` byte conservation (optional `jdk.jfr` on transfer) | Install-once Two-Step `TSYNC` `seccomp_unotify` + out-of-process `--test-supervisor` daemon |
+| **Docker/K8s `RuntimeDefault`** | **Compatible** (zero `seccomp(2)` / `ptrace(2)`) | **Blocked by `RuntimeDefault`** (works on host Linux CI like `ubuntu-latest` or custom seccomp / privileged containers) |
+| **Overhead** | Microseconds per window; zero JFR temp dumps on clean zero-delta scopes | One-time daemon + filter install per JVM fork; idle notifications fast-path `CONTINUE` |
+| **Bug classes caught** | Mid-TX HTTP/gRPC leaks, cache-miss TCP regressions, `REQUIRES_NEW` 2nd-socket checkouts, pre-existing `io_uring` FDs | External network/DNS/disk leaks, DB roundtrip/byte budgets, FD leaks, cross-thread FD sharing, orphaned async I/O, JNI/FFM carrier/event-loop blocking, deterministic I/O races, native `futex` contention |
+| **Non-Linux behavior** | Guard with `ScopedProfiler.isSupported()` | Configurable via `OnUnsupportedPlatform` (default `SKIP_NON_LINUX_FAIL_LINUX`) |
+
+## Honest Comparison vs JVM Testing Tools
+
+Mazewall inspects Linux syscalls and kernel socket state, complementing pure-JVM tools rather than replacing them:
+
+| Tool | Mechanism | Where It Wins | Blind Spots / Limits |
+| --- | --- | --- | --- |
+| **Mazewall Layer 1 (`ScopedProfiler`)** | Kernel `TCP_INFO` + `SO_COOKIE` | Container-safe (`RuntimeDefault`) TCP egress & 2nd-socket proofs across JDK and JNI/FFM clients | Linux only; no UDP, `AF_UNIX`, disk, or post-scope async |
+| **Mazewall Layer 2 (`TestProfiler`)** | `seccomp_unotify` + BPF `futex` filter | Catches JNI/FFM disk/sleep/socket blocking, C/C++ `std::mutex` futex storms, live I/O races, FD sharing/leaks | Linux `x86_64` + JDK 25+; requires `SECCOMP_RET_USER_NOTIF` |
+| **BlockHound** | Bytecode hooks on JDK blocking APIs | Cross-platform (macOS/Windows/Linux); fast pure-Java non-blocking unit checks | Blind to native JNI/FFM syscalls (`RocksDB`, `sqlite-jdbc`, `usleep`) and C/C++ mutex waits |
+| **Lincheck** | JVM concurrency model checker | Cross-platform; exhaustive in-memory interleaving search and linearizability proofs | Targets in-memory shared-state structures, not live kernel socket/DB I/O race windows |
+| **datasource-proxy** | JDBC `DataSource` wrapper | Cross-platform; full SQL text, bind parameters, and JDBC API telemetry | Blind to non-JDBC sockets, HTTP/DNS/disk egress, native libraries, and FD leaks |
+| **Byteman** | Java agent bytecode rule engine | Cross-platform; surgical pure-Java method fault injection and coordination hooks | Requires Java bytecode hook points; cannot inspect or hold opaque native syscalls |
+
+## Setup, JVM Flags & Lifecycle
+
+Publish local `0.1.0-SNAPSHOT` artifacts via [GETTING_STARTED.md#installation](../../GETTING_STARTED.md#installation) first (Maven Central is not yet published). Pass `--enable-native-access=ALL-UNNAMED` on the classpath or `--enable-native-access=io.mazewall.platform` on `--module-path`.
+
+### Gradle (Kotlin DSL)
+
+```kotlin
+dependencies {
+    testImplementation("io.mazewall:profiler:0.1.0-SNAPSHOT")
+}
+
+tasks.register<Test>("kernelVerifyTest") {
+    useJUnitPlatform { includeTags("mazewall-kernel") }
+    jvmArgs("--enable-native-access=ALL-UNNAMED") // or io.mazewall.platform on --module-path
+    forkEvery = 1
+}
+```
+
+### Maven Surefire
+
+Projects compiling `src/main` at Java 17 (such as Spring Boot apps) can compile `src/test` at JDK 25 with `<maven.compiler.testRelease>25</maven.compiler.testRelease>` while leaving `src/main` unchanged. On dual-JDK Linux hosts, export `JAVA_HOME` to JDK 25 before invoking `mvn`:
+
+```xml
+<properties>
+  <java.version>17</java.version>
+  <maven.compiler.testRelease>25</maven.compiler.testRelease>
+</properties>
+
+<dependency>
+  <groupId>io.mazewall</groupId>
+  <artifactId>profiler</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <scope>test</scope>
+</dependency>
+
+<plugin>
+  <groupId>org.apache.maven.plugins</groupId>
+  <artifactId>maven-surefire-plugin</artifactId>
+  <configuration>
+    <argLine>--enable-native-access=ALL-UNNAMED</argLine> <!-- append @{argLine} if using JaCoCo -->
+    <forkCount>1</forkCount>
+    <reuseForks>false</reuseForks>
+  </configuration>
+</plugin>
+```
+
+### Lifecycle & Isolation Rules
+
+- **Serialize concurrent tests:** Annotate profiler test classes with JUnit `@ResourceLock("mazewall-profiler")` (Layer 1 `/proc/self/fd` is JVM-wide; Layer 2 serializes active rules within a fork).
+- **Install once, multiplex across `@Test` methods:** `TestProfiler` installs its `seccomp_unotify` filter and `--test-supervisor` once per JVM fork and multiplexes rules across all `@Test` methods in that fork (when idle, notifications fast-path `CONTINUE`).
+- **Single `@AfterAll` `TestProfiler.shutdown()`:** Call `TestProfiler.shutdown()` at most once per JVM fork (never in `@AfterEach`). `shutdown()` switches the daemon to pass-through mode while keeping it alive via `ParentPidfd` until exit; subsequent `TestProfiler` calls in that JVM fail fast via `RuntimeLifecycleGate` with `IllegalStateException`.
+- **Keep separate from `ProcessLockdown.install(...)`:** Run `TestProfiler` tests in a separate Gradle `Test` task or Maven fork from `:enforcer` `ProcessLockdown` tests so process-wide seccomp filters do not collide.
+
+## Layer 1 (`ScopedProfiler`): Container-Safe Transaction TCP Verification
+
+Layer 1 tracks `TCP_INFO` byte deltas keyed by `(SO_COOKIE, st_ino)` across open windows without `seccomp(2)`, working inside standard Docker/K8s `RuntimeDefault` containers:
+
+```java
+@Test
+@ResourceLock("mazewall-profiler")
+void verifiesTransactionTcpAndCacheSilence() throws Exception {
+    Assumptions.assumeTrue(ScopedProfiler.isSupported());
+
+    ScopedProfiler.capture("cold-tx", () -> service.loadAndUpdate(1L))
+            .assertOnlyTcpTo("127.0.0.1", dbPort)
+            .assertMaxActiveSockets(dbPort, 1);
+
+    ScopedProfiler.capture("warm-cache", () -> service.findCached(1L))
+            .assertNoTcp();
+}
+```
+
+### Spring `TransactionExecutionListener` Pattern
+
+Register a `TransactionExecutionListener` on `DataSourceTransactionManager` and open/close scopes only when `tx.isNewTransaction()` is true. Nested `PROPAGATION_REQUIRED` calls reuse the outer window without false positives, while nested `PROPAGATION_REQUIRES_NEW` second-socket checkouts fail `assertMaxActiveSockets(dbPort, 1)` (full test: [ScopedTransactionGuardIntegrationTest.kt](../../demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/ScopedTransactionGuardIntegrationTest.kt)):
+
+```java
+public final class MazewallTxGuard implements TransactionExecutionListener {
+    private final ThreadLocal<Deque<ScopeHandle>> scopes = ThreadLocal.withInitial(ArrayDeque::new);
+    private final int dbPort;
+
+    public MazewallTxGuard(int dbPort) { this.dbPort = dbPort; }
+
+    @Override public void beforeBegin(TransactionExecution tx) {
+        if (tx.isNewTransaction() && ScopedProfiler.isSupported()) scopes.get().push(ScopedProfiler.begin("tx"));
+    }
+    @Override public void afterBegin(TransactionExecution tx, Throwable err) {
+        if (tx.isNewTransaction() && err != null && !scopes.get().isEmpty()) scopes.get().pop().abort();
+    }
+    @Override public void afterCommit(TransactionExecution tx, Throwable err) { if (tx.isNewTransaction()) finish(); }
+    @Override public void afterRollback(TransactionExecution tx, Throwable err) { if (tx.isNewTransaction()) finish(); }
+
+    private void finish() {
+        Deque<ScopeHandle> stack = scopes.get();
+        if (!stack.isEmpty()) {
+            stack.pop().end().assertOnlyTcpTo("127.0.0.1", dbPort).assertMaxActiveSockets(dbPort, 1);
+        }
+    }
+}
+```
+
+### `ScopeOptions` and Layer 1 Blind Spots
+
+- **`VanishedSocketPolicy`:** Defaults to `FAIL_CLOSED` (`SbobEffect.VanishedSocket` fails assertions when a pre-existing socket closes mid-scope). Opt into `JFR_DISAMBIGUATED` (requires `jdk.jfr`) to inspect `jdk.SocketWrite` and distinguish idle pool evictions from dirty closed sockets; it fails closed on ring wrap, `jdk.DataLoss`, or dump error.
+- **`detectEphemeralViaJfr(true)`:** Opt-in JFR check for short-lived intra-scope `connect -> write -> close` TCP sockets; writes and deletes a temp `.jfr` file in `java.io.tmpdir` even on zero-delta scopes.
+- **Explicit Layer 1 blind spots:** Layer 1 does **not** observe UDP (`DatagramSocket`/`DatagramChannel` — OpenJDK 25 has no `jdk.DatagramChannelWrite` event), `AF_UNIX` sockets, filesystem I/O, `execve`, ephemeral FFM/JNI or `AsynchronousSocketChannel` sockets, or async/buffered writes flushing after `end()` (pre-existing `anon_inode:[io_uring]` FDs fail closed as `SbobEffect.IoUringActivity`).
+
+## Layer 2 (`TestProfiler`): Five Kernel-Level Testing Capabilities
+
+### Capability 1 — Transaction & I/O Boundary Hygiene (`assertIoBoundary`)
+
+Assert that a Spring `TransactionTemplate` + HikariCP + H2 TCP (or Postgres/MySQL) scope talks only to declared DB ports, obeys roundtrip/byte budgets, performs no DNS or disk I/O, and leaks zero FDs:
+
+```java
+IoBoundarySpec spec = IoBoundarySpec.builder()
+        .scopeName("checkout-tx")
+        .dbPorts(dbPort)
+        .forbidExternalNetwork()
+        .forbidDnsLookups()
+        .forbidDiskIo(true, true) // enabled = true, ignoreClasspathJars = true
+        .maxDbRoundtrips(12)
+        .maxDbBytesTransferred(64 * 1024L)
+        .forbidFdLeaks()
+        .build();
+
+TestProfiler.assertIoBoundary(spec, () ->
+        txTemplate.executeWithoutResult(st -> jdbc.update("INSERT INTO orders(id, item) VALUES (?, ?)", 1, "book")));
+```
+
+With `ignoreClasspathJars = true` (default), read-only and `stat` syscalls on `.jar`/`.class` files, exploded `java.class.path` directory roots (`target/classes`, `target/test-classes`), and `/dev/{null,urandom,random}` are exempted; file writes, `fsync`, `unlink`, and write-intent opens stay flagged.
+
+### Capability 2 — Cross-Thread FD Sharing, Orphaned Async I/O & Async Attribution
+
+Enable `.forbidConcurrentFdSharing()` to flag simultaneous or multi-thread sharing of one `DB_SOCKET` (without false positives on sequential Virtual Thread carrier switches) and `.forbidOrphanedAsyncIo()` + `.orphanWindow(Duration.ofMillis(200))` (default `50ms`) to catch child tasks writing after scope return.
+
+Propagate scope attribution across async hops with three built-in JDK 25 adapters:
+
+1. **Dynamic once-per-suite executor wrapping (`Executor` / `ExecutorService`):** `TestProfiler.wrap(executor)` resolves the caller's active `ScopedValue` per submission (falling back to wrap-time scope) — wrap a Spring `TaskExecutor` or test pool once in `@BeforeAll` (or pin via `wrap(pool, scopeId)`).
+2. **Virtual threads & JDK 25 `StructuredTaskScope` (`ThreadFactory`):** `TestProfiler.wrap(Thread.ofVirtual().factory())` inherits JDK 25 `ScopedValue` bindings inside `StructuredTaskScope` (preview in JDK 25; Mazewall itself requires zero `--enable-preview`):
+   ```java
+   try (var scope = StructuredTaskScope.open(
+           StructuredTaskScope.Joiner.awaitAllSuccessfulOrThrow(),
+           cfg -> cfg.withThreadFactory(TestProfiler.wrap(Thread.ofVirtual().factory())))) {
+       scope.fork(() -> runAsyncStep());
+       scope.join();
+   }
+   ```
+   Use `wrap(ThreadFactory)` for thread-per-task factories (`Thread.ofVirtual().factory()`, `StructuredTaskScope`); use `wrap(ExecutorService)` for pooled executors whose threads are reused across tasks.
+3. **Kotlin Coroutines (`TestProfiler.coroutineContext()`):** `io.mazewall.profiler.api.coroutineContext` uses a soft `compileOnly` (`requires static kotlinx.coroutines.core`) adapter adding zero runtime dependency to `:profiler`, cleanly attaching and restoring `ActiveTaskRegistry` across `Dispatchers.Default` and `Dispatchers.IO` hops:
+   ```kotlin
+   TestProfiler.assertIoBoundary(spec) {
+       runBlocking(TestProfiler.coroutineContext()) {
+           withContext(Dispatchers.IO) { repository.save(entity) }
+       }
+   }
+   ```
+
+### Capability 3 — Native-Aware Non-Blocking Thread Purity (`assertNonBlockingThreads`)
+
+Catch blocking regular-file I/O (`pread64`/`write`/`fdatasync`), non-`O_NONBLOCK` sockets, native FFM/JNI `clock_nanosleep`/`nanosleep`, blocking `poll`/`ppoll`/`pselect6` on non-selector FDs, and opt-in contended `futex` waits (`forbidContendedFutex()`, evaluated on bound tasks so idle pool parking never false-positives):
+
+```java
+NonBlockingSpec spec = NonBlockingSpec.builder()
+        .scopeName("vt-and-netty-purity")
+        .includeUnboundMatchingThreads() // inspects Reactor Netty / Vert.x / FJP OS threads without enterTask()
+        .forbidContendedFutex()          // applies to wrap()/enterTask()-bound threads
+        .build();
+
+TestProfiler.assertNonBlockingThreads(spec, () -> {
+    Thread vt = TestProfiler.wrap(Thread.ofVirtual().factory()).newThread(() -> callNativeJniOrFfm());
+    vt.start();
+    vt.join(); // catches JNI pread64/fdatasync or FFM usleep on VT carrier
+    httpClient.send(reactorNettyReq, HttpResponse.BodyHandlers.ofString()); // catches unbound Netty loop blocking
+});
+```
+
+`NonBlockingSpec.DEFAULT_THREAD_NAME_REGEX` matches `reactor-http-.*`, `epollEventLoopGroup-.*`/`epollEventLoopG`, `nioEventLoopGroup-.*`/`nioEventLoopGro`, `vert.x-eventloop.*`/`vert.x-eventloo`, `ForkJoinPool-.*`, and `DefaultDispatcher-worker-\d+`/`DefaultDispatch` while excluding JDK `Poller`, GC, and JIT threads. On unbound event-loop threads whose Linux `comm` truncates to 15 chars (`reactor-http-ep`), Mazewall recovers the full thread name and live JNI/Java stack automatically.
+
+### Capability 4 — Deterministic I/O Race-Window Stretching (`withBarrier` / `SyscallBarrier`)
+
+Mazewall deliberately does **not** ship database wire-protocol parsers; all matchers are strictly protocol-agnostic:
+
+- **Recommended default for TLS 1.3, HTTPS, gRPC, and binary/UTF-16BE DB drivers:** `SyscallMatchers.socketWriteFromStack(port, classNamePrefix, methodName)` (or `SyscallMatchers.writeFromStack(classNamePrefix, methodName)` for Unix sockets, dynamic ports, or files). Both are write-only matchers checking kernel peer port + frozen Java stack frames with zero wire parsing.
+- **Additional built-in matchers:** `socketWriteContaining(port, asciiSubstring)` (plaintext wire protocols, including `writev`/`sendmsg` scatter-gather), `socketWriteToPort(port)`, `fileWritePathContaining(pathSubstring)`, and `stackFrameMatching(classNamePrefix, methodName)`.
+
+```java
+SyscallBarrier barrier = SyscallBarrier.builder()
+        .parties(2)
+        .timeout(Duration.ofSeconds(3))
+        .matcher(SyscallMatchers.socketWriteFromStack(dbPort, "com.example.owner.", "processUpdateOwnerForm"))
+        .releaseOrder(BarrierReleaseOrder.SIMULTANEOUS) // or FIFO_STAGGERED + .staggerDelay(Duration.ofMillis(10))
+        .build();
+
+ExecutorService pool = TestProfiler.wrap(Executors.newFixedThreadPool(2));
+TestProfiler.withBarrier(barrier, () -> {
+    Future<?> f1 = pool.submit(() -> updateOwner(1L, "555-0100"));
+    Future<?> f2 = pool.submit(() -> updateOwner(1L, "555-0199"));
+    return List.of(f1.get(5, TimeUnit.SECONDS), f2.get(5, TimeUnit.SECONDS));
+});
+```
+
+Use `BarrierReleaseOrder.SIMULTANEOUS` to collide check-then-act writes, or `FIFO_STAGGERED` with `.staggerDelay(...)` to force deterministic arrival order. When fewer than `parties` arrive, `BarrierTimeoutException` renders an ASCII timeline, near-miss hex/ASCII preview, user origin frame, and diagnosis (real output from unmodified Spring PetClinic):
+
+```text
+Only 1 of 2 parties reached the syscall barrier within timeout.
+Matcher: socketWriteFromStack(port=35747, classPrefix="org.springframework.samples.petclinic.", method="processUpdateOwnerForm")
+Release: SIMULTANEOUS (timeout=350ms)
+Outcome: timed out after 352ms
+Timeline (0ms --- 352ms):
+  #1  t=+305ms  tid=770471 (main, platform)  write  peer=127.0.0.1:35747  [frame: org.springframework.samples.petclinic.owner.OwnerController.processUpdateOwnerForm(OwnerController.java:169)]  [payload: "....."]
+  #2  (missing)
+Near misses: 8 write(s) hit target port/filter without matching
+  last preview: ascii="....." hex=00 00 00 0f 01 (5B)
+  last write origin: org.springframework.samples.petclinic.MazewallDogfoodIT.lambda$exp2e_barrierTimeoutAsciiTimelineAndNearMissDiagnostics$1(MazewallDogfoodIT.java:367)
+Diagnosis: Barrier timed out waiting for 1 remaining party/parties; worker threads may be starved waiting on a connection pool or carrier.
+Hint: Verify that your connection pool (e.g., HikariCP maximumPoolSize) and carrier pool have >= 2 capacity so secondary threads are not blocked in user space waiting for a pooled connection.
+```
+
+### Capability 5 — Hidden Lock Serialization Budgets (`assertContentionBudget`)
+
+Quantify kernel `FUTEX_WAIT` / `FUTEX_WAIT_BITSET` / `futex_waitv` contention across a warmed worker burst. Kernel BPF pre-filters `FUTEX_WAIT*` so `FUTEX_WAKE` stays `SECCOMP_RET_ALLOW` with zero IPC overhead, catching C/C++ `std::mutex` and native lock serialization invisible to JFR `jdk.JavaMonitorEnter`:
+
+```java
+ContentionBudgetSpec spec = ContentionBudgetSpec.builder()
+        .scopeName("hot-cache-reads")
+        .workers(8)
+        .warmupIterations(2)
+        .measuredIterations(1)
+        .maxFutexWaits(100L)
+        .build();
+
+ContentionBudgetResult result = TestProfiler.assertContentionBudget(spec, workerIdx -> readBurst(workerIdx));
+// Inspect result.getFutexWaitCount(), result.getEstimatedOffCpuNanos(), result.getPerWorkerFutexWaits()
+```
+
+## Real-World OSS Verification Highlights
+
+Verified on Linux `6.18.65 x86_64` with OpenJDK `25.0.5.1` against unmodified upstream targets (`src/main/**` untouched):
+
+| Upstream Target | Control / Baseline | Mazewall Verified Finding |
+| --- | --- | --- |
+| **Meta RocksDB JNI `11.14.0`** + **Reactor Netty `1.4.1`** (VT & unbound `reactor-http-epoll-2`) | JFR `jdk.VirtualThreadPinned = 0` | Caught `pread64` (`000009.sst`) and `write` + `fdatasync` (`000012.log`) with live `RocksDB.get`/`put(Native Method)` frames and full untruncated Reactor Netty thread name recovery |
+| **Xerial SQLite JDBC `3.55.0.0`** (`PRAGMA busy_timeout=200` on VT) | JFR `jdk.VirtualThreadPinned = 0` | Caught 11x `clock_nanosleep` (`BLOCKING_SLEEP_ON_NONBLOCKING_THREAD`) + 13x `pread64` with live `org.sqlite.core.NativeDB._exec_utf8(Native Method)` frames |
+| **Meta RocksDB JNI `11.14.0`** (8 workers x 15,000 hot SST reads) | JFR `jdk.JavaMonitorEnter` in `org.rocksdb.*` = `0` for both caches | `LRUCache`: **5,885** `FUTEX_WAIT`s (`estOffCpu=2,179ms`, `wall=2,769ms`) vs lock-free `HyperClockCache`: **9** `FUTEX_WAIT`s (**654x reduction**, `wall=764ms` = **3.6x faster**) |
+| **Spring PetClinic `3be767b4`** (Spring Boot `4.2.0`, Hibernate `7.4.15.Final`, H2 `2.5.252`, Caffeine) | Unmodified `src/main/**`, zero mocks | **5/5** silent lost updates on concurrent `POST /owners/1/edit`; **5/5** live H2 `SQLState 23505` (`UNIQUE_OWNER_PET_NAME`) races; **17** DB TCP roundtrips on `GET /owners/6`; OS-level Caffeine proof (`698B` cold -> `0` effects / `assertNoTcp()` warm) |
+
+## Environment Matrix, Troubleshooting & Runnable Demos
+
+### CI & Local Environment Matrix
+
+| Environment | Layer 1 (`ScopedProfiler`) | Layer 2 (`TestProfiler`) | Notes |
+| --- | --- | --- | --- |
+| **Linux `x86_64` host / GHA `ubuntu-latest` (+ Testcontainers)** | Supported | Supported | Works with zero `--privileged` |
+| **Docker / K8s `RuntimeDefault` seccomp container** | Supported | Blocked | `RuntimeDefault` denies `seccomp(2)`; use Layer 1 or custom seccomp |
+| **Custom seccomp / privileged Linux `x86_64` container** | Supported | Supported | Requires `SECCOMP_RET_USER_NOTIF` (Linux 5.15+ recommended) |
+| **macOS / Windows developer machines** | Auto-skip via `assumeTrue(isSupported())` | Auto-skip (default) | Default `OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX` throws `TestAbortedException` |
+| **Linux `aarch64`** | Not yet CI-qualified | Not yet CI-qualified | Qualified envelope is currently Linux `x86_64` + JDK 25+ |
+
+### Troubleshooting
+
+- **Barrier pool starvation (`1 of 2 parties`):** Ensure JDBC (`HikariCP maximumPoolSize`) and worker/carrier pool capacity are `>= parties` so the second party does not block in user space waiting for a connection.
+- **TLS ciphertext or binary DB wire bytes:** `socketWriteContaining` sees ciphertext under TLS 1.3 or UTF-16BE on H2; switch to protocol-agnostic `SyscallMatchers.socketWriteFromStack(port, classNamePrefix, methodName)`.
+- **H2 loopback TCP in Spring Boot tests:** Switching to `jdbc:h2:tcp://127.0.0.1:<port>/mem:...` requires `-ifNotExists` on `Server.createTcpServer("-tcp", "-tcpPort", "0", "-ifNotExists")` and `spring.sql.init.mode=always`.
+- **`IllegalStateException` after `TestProfiler.shutdown()`:** Call `TestProfiler.shutdown()` once in `@AfterAll` per JVM fork, never per `@Test` method.
+- **Mixing `TestProfiler` and `ProcessLockdown.install(...)`:** Isolate them in separate JVM forks so process-wide seccomp filters do not collide.
+- **Spring MVC `MockServletContext` disk probes:** `forbidDiskIo(true, true)` exempts read-only classpath JARs and exploded `java.class.path` roots (`0` violations on service/repository/REST calls), while full MockMvc Thymeleaf renders still emit relative `src/main/webapp/*` `stat` probes outside `java.class.path`.
+
+### Runnable Repository Demos
+
+Run directly from a Mazewall checkout on Linux `x86_64` + JDK 25:
+
+```bash
+./gradlew :demos:cli-demo:runConcurrencyRaceExample --console=plain
+./gradlew :demos:vulnerable-web-app:test --tests '*JdbcTestProfilerExampleTest' --console=plain
+./gradlew :demos:vulnerable-web-app:test --tests '*ScopedTransactionGuardIntegrationTest' --console=plain
+./gradlew :demos:cli-demo:presentationTest --tests '*TestingProfilerPresentationTest' --console=plain
+```
+
+Sources: [ConcurrencyRaceExample.kt](../../demos/cli-demo/src/main/kotlin/demo/ConcurrencyRaceExample.kt), [JdbcTestProfilerExampleTest.kt](../../demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/JdbcTestProfilerExampleTest.kt), [ScopedTransactionGuardIntegrationTest.kt](../../demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/ScopedTransactionGuardIntegrationTest.kt), and [TestingProfilerPresentationTest.kt](../../demos/cli-demo/src/test/kotlin/demo/TestingProfilerPresentationTest.kt).
