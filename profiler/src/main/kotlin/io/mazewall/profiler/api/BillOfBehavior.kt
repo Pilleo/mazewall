@@ -301,6 +301,10 @@ public class BillOfBehavior internal constructor(
         merge(stackProfile)
         merge(other.stackProfile)
 
+        val mergedEvidence = sbobEvidence + other.sbobEvidence
+        val hasUntypedBind =
+            (Syscall.BIND in syscalls && sbobEvidence.bindKinds.isEmpty()) ||
+                (Syscall.BIND in other.syscalls && other.sbobEvidence.bindKinds.isEmpty())
         return BillOfBehavior(
             opens = opens + other.opens,
             fsWritePaths = fsWritePaths + other.fsWritePaths,
@@ -310,7 +314,12 @@ public class BillOfBehavior internal constructor(
             ioUringOps = ioUringOps + other.ioUringOps,
             stackProfile = mergedStackProfile.values.associate { (event, traces) -> event to traces },
         ).also { merged ->
-            merged.sbobEvidence = sbobEvidence + other.sbobEvidence
+            merged.sbobEvidence =
+                if (hasUntypedBind) {
+                    mergedEvidence.copy(bindKinds = mergedEvidence.bindKinds + ObservedBindKind.UNRESOLVED)
+                } else {
+                    mergedEvidence
+                }
         }
     }
 

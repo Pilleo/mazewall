@@ -298,7 +298,8 @@ internal object SubprocessSpecCompiler {
             -> Unit
         }
         if (baseline.shouldStripWrite(target)) return null
-        val candidateParent = normalizedCandidate.parent?.takeIf { isHomeOrHomeDotPath(it, userHomeReal) && it !in baseRwReal }
+        val candidateParent =
+            normalizedCandidate.parent?.takeIf { isAnyHomeOrHomeDotPath(it, userHomeReal) && it !in baseRwReal }
         val forbiddenPromoted =
             resolved is ResolvedWriteTarget.PromotedToAncestor && target !in baseRwReal && candidateParent != null
         if (forbiddenPromoted ||
@@ -338,7 +339,8 @@ internal object SubprocessSpecCompiler {
                 null
             }
         if (rawLink != null) {
-            val rawTarget = (normalized.parent ?: normalized).resolve(rawLink).normalize()
+            val linkParent = normalized.parent?.let { toRealPathOrNull(it) ?: it } ?: normalized
+            val rawTarget = linkParent.resolve(rawLink).normalize()
             if (classifySpecialPath(rawTarget.toString(), AccessIntent.WRITE) == ProcClassification.RefuseUnsafeProc) {
                 error("Refusing to compile writable dangling symlink targeting /proc: $normalized -> $rawTarget")
             }
@@ -434,9 +436,13 @@ internal object SubprocessSpecCompiler {
         return normalized.nameCount <= 1 ||
             normalized in FORBIDDEN_DEPTH2_PATHS ||
             FORBIDDEN_PREFIX_PATHS.any { normalized.startsWith(it) } ||
-            isHomeOrHomeDotPath(normalized, userHomeReal) ||
-            isHomeOrHomeDotPath(normalized, Path.of("/root"))
+            isAnyHomeOrHomeDotPath(normalized, userHomeReal)
     }
+
+    private fun isAnyHomeOrHomeDotPath(
+        normalized: Path,
+        userHomeReal: Path?,
+    ): Boolean = isHomeOrHomeDotPath(normalized, userHomeReal) || isHomeOrHomeDotPath(normalized, Path.of("/root"))
 
     private fun isHomeOrHomeDotPath(
         normalized: Path,
@@ -646,8 +652,9 @@ internal object SubprocessSpecCompiler {
                     is ClassifiedEndpoint.UnixPath, is ClassifiedEndpoint.UnixAbstract -> ObservedBindKind.UNIX
                     is ClassifiedEndpoint.Inet -> ObservedBindKind.INET_OTHER
                 }
-            is ConnectResolution.Failed -> ObservedBindKind.UNRESOLVED
-            ConnectResolution.NotApplicable -> null
+            is ConnectResolution.Failed,
+            ConnectResolution.NotApplicable,
+            -> ObservedBindKind.UNRESOLVED
         }
     }
 

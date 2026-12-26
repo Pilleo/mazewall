@@ -463,7 +463,13 @@ internal class SubprocessUserNotifCollector(
         sockfd: Int,
     ): SocketKind {
         val cached = sessionSocketCache
-        if (cached is SocketCacheEntry.Homogeneous && cached.kind != SocketKind.Unknown) return cached.kind
+        if (cached is SocketCacheEntry.Homogeneous) {
+            if (cached.kind == SocketKind.LocalOrNetlink) {
+                sessionSocketCache = SocketCacheEntry.Heterogeneous
+            } else if (cached.kind != SocketKind.Unknown) {
+                return cached.kind
+            }
+        }
         val exact =
             socketKindOverride?.invoke(tid, sockfd, notifId, notifFd)
                 ?: SubprocessSocketInspector.inspectRemoteSocketKind(engine, notifFd, notifId, tid, sockfd)
@@ -482,7 +488,6 @@ internal class SubprocessUserNotifCollector(
         args: LongArray,
     ): ProfileObservation? {
         val decoded = connectResolver.resolveSockaddr(tid, args, Syscall.BIND.name)
-        val sockfd = args.getOrNull(0)?.toInt() ?: -1
         return when (decoded) {
             is ConnectResolution.Resolved ->
                 when (val classified = EndpointClassifier.classify(decoded.endpoint)) {
@@ -501,32 +506,30 @@ internal class SubprocessUserNotifCollector(
                             .Syscall(corr, ObservationSource.USER_NOTIF, Syscall.BIND.name)
                             .withBindKind(ObservedBindKind.NETLINK)
                     is ClassifiedEndpoint.Inet -> {
+                        val sockfd = args.getOrNull(0)?.toInt() ?: -1
                         val kind = resolveSocketKind(notifFd, notifId, tid, sockfd)
                         ProfileObservation
                             .Syscall(corr, ObservationSource.USER_NOTIF, Syscall.BIND.name)
-                            .withBindKind(socketKindToBindKind(kind, defaultInet = true))
+                            .withBindKind(socketKindToBindKind(kind))
                     }
                 }
             ConnectResolution.NotApplicable -> null
-            is ConnectResolution.Failed -> {
-                val kind = resolveSocketKind(notifFd, notifId, tid, sockfd)
+            is ConnectResolution.Failed ->
                 ProfileObservation
                     .Syscall(corr, ObservationSource.USER_NOTIF, Syscall.BIND.name)
-                    .withBindKind(socketKindToBindKind(kind, defaultInet = false))
-            }
+                    .withBindKind(ObservedBindKind.UNRESOLVED)
         }
     }
 
-    private fun socketKindToBindKind(
-        kind: SocketKind,
-        defaultInet: Boolean,
-    ): ObservedBindKind =
+    private fun socketKindToBindKind(kind: SocketKind): ObservedBindKind =
         when (kind) {
             SocketKind.Tcp -> ObservedBindKind.INET_TCP
             SocketKind.Udp -> ObservedBindKind.INET_UDP
-            SocketKind.Sctp, SocketKind.Raw -> ObservedBindKind.INET_OTHER
-            SocketKind.LocalOrNetlink -> ObservedBindKind.NETLINK
-            SocketKind.Unknown -> if (defaultInet) ObservedBindKind.INET_OTHER else ObservedBindKind.UNRESOLVED
+            SocketKind.Sctp,
+            SocketKind.Raw,
+            SocketKind.LocalOrNetlink,
+            SocketKind.Unknown,
+            -> ObservedBindKind.INET_OTHER
         }
 
     context(arena: NativeArena)

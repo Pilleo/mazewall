@@ -28,6 +28,7 @@ import io.mazewall.profiler.api.ProfilingResult
 import io.mazewall.profiler.api.SandboxedProcessOutcome
 import io.mazewall.profiler.api.SubprocessIoUringMode
 import io.mazewall.profiler.api.SubprocessProfileOptions
+import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.api.evidenceDigest
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -400,6 +401,73 @@ class SubprocessSpecCompilerTest {
         val bareBindBob = BillOfBehavior(syscalls = setOf(io.mazewall.platform.syscall.Syscall.BIND))
         assertThrows(IllegalStateException::class.java) {
             SubprocessSpecCompiler.compile(bareBindBob, completeCov.withTestBound(bareBindBob), base)
+        }
+    }
+
+    @Test
+    fun `untyped BIND cannot be masked by sibling NETLINK bind across BobCompiler BillOfBehavior plus and stackProfile`() {
+        val fakeBin = createDummyElf(tempDir.resolve("bin/app-bind-mask"))
+        val base = MazewallProcess.builder(fakeBin).workingDir(tempDir).buildSpec()
+        val completeEnv = ProfileEnvironment("6.12.0", EbpfLoad.Denied("test"), ioUringDisabled = true)
+        val completeCov = ProfilingCoverage.inferSubprocess("test", emptyList(), 0, true, completeEnv)
+        val corr = ObservationCorrelation(1, Tid(1))
+
+        // 1. BobCompiler: BIND(NETLINK) + untyped BIND (bindKind == null) must record UNRESOLVED and fail closed.
+        val mixedObs =
+            listOf(
+                ProfileObservation
+                    .Syscall(corr, ObservationSource.USER_NOTIF, "BIND")
+                    .withBindKind(ObservedBindKind.NETLINK),
+                ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, "BIND"),
+            )
+        val mixedBob = BobCompiler.compileObservations(mixedObs, allowIncompleteOpenFlags = true)
+        assertTrue(ObservedBindKind.UNRESOLVED in mixedBob.sbobEvidence.bindKinds)
+        assertThrows(IllegalStateException::class.java) {
+            SubprocessSpecCompiler.compile(mixedBob, completeCov.withTestBound(mixedBob), base)
+        }
+
+        // 2. BillOfBehavior.plus: merging BIND(NETLINK) with legacy untyped BIND must fail closed in both orders.
+        val netlinkOnlyBob =
+            BobCompiler.compileObservations(
+                listOf(
+                    ProfileObservation
+                        .Syscall(corr, ObservationSource.USER_NOTIF, "BIND")
+                        .withBindKind(ObservedBindKind.NETLINK),
+                ),
+                allowIncompleteOpenFlags = true,
+            )
+        val untypedBindBob = BillOfBehavior(syscalls = setOf(Syscall.BIND))
+        for (merged in listOf(netlinkOnlyBob + untypedBindBob, untypedBindBob + netlinkOnlyBob)) {
+            assertTrue(ObservedBindKind.UNRESOLVED in merged.sbobEvidence.bindKinds)
+            assertThrows(IllegalStateException::class.java) {
+                SubprocessSpecCompiler.compile(merged, completeCov.withTestBound(merged), base)
+            }
+        }
+
+        // 3. stackProfile: untyped BIND (ConnectResolution.NotApplicable) alongside NETLINK must fail closed.
+        val stackUntypedBob =
+            BillOfBehavior.withEvidence(
+                syscalls = setOf(Syscall.BIND),
+                stackProfile = mapOf(TraceEvent.Generic(Tid(1), "BIND", emptyList()) to emptyList()),
+                sbobEvidence = SbobObservationEvidence(bindKinds = setOf(ObservedBindKind.NETLINK)),
+            )
+        assertThrows(IllegalStateException::class.java) {
+            SubprocessSpecCompiler.compile(stackUntypedBob, completeCov.withTestBound(stackUntypedBob), base)
+        }
+
+        // 4. Relative dangling symlink targeting /proc through a symlinked parent directory must fail closed
+        //    (symlinked parent is deeper than its real target, so logical parent resolution would miss /proc).
+        val shallowDir = Files.createDirectories(tempDir.resolve("shallow"))
+        val deepParentHolder = Files.createDirectories(tempDir.resolve("d1/d2/d3"))
+        val deepParentLink = deepParentHolder.resolve("to-shallow")
+        Files.createSymbolicLink(deepParentLink, shallowDir)
+        val shallowDepth = shallowDir.toRealPath().nameCount
+        val relativeToProc = Path.of("../".repeat(shallowDepth) + "proc/nonexistent-mazewall-entry")
+        val danglingRelativeProc = shallowDir.resolve("rel-proc-link")
+        Files.createSymbolicLink(danglingRelativeProc, relativeToProc)
+        val relProcBob = BillOfBehavior(fsWritePaths = setOf(deepParentLink.resolve("rel-proc-link").toString()))
+        assertThrows(IllegalStateException::class.java) {
+            SubprocessSpecCompiler.compile(relProcBob, completeCov.withTestBound(relProcBob), base)
         }
     }
 

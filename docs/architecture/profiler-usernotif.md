@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.profiler.api", "io.mazewall.profiler.internal.engine", "io.mazewall.profiler.ffi"]
-last_verified: 2026-12-24
+last_verified: 2026-12-26
 ---
 
 # Profiler (`USER_NOTIF` & `BillOfBehavior`)

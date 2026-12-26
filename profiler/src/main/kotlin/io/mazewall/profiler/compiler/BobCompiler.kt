@@ -114,7 +114,7 @@ internal object BobCompiler {
         val name = obs.name.uppercase(Locale.US)
         Syscall.tryParse(name)?.let { state.syscalls.add(it) }
         if (name == "BIND") {
-            obs.bindKind?.let(state.bindKinds::add)
+            state.bindKinds.add(obs.bindKind ?: ObservedBindKind.UNRESOLVED)
         }
 
         when (classify(name)) {

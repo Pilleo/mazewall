@@ -63,11 +63,13 @@ internal object StraceLogParser {
         return if (call.name == "BIND") withPaths.withBindKind(parseBindKind(call.arguments)) else withPaths
     }
 
+    private val saFamilyPattern = Regex("""\bsa_family=([A-Z0-9_]+)""")
+
     private fun parseBindKind(arguments: String): ObservedBindKind =
-        when {
-            "AF_NETLINK" in arguments -> ObservedBindKind.NETLINK
-            "AF_UNIX" in arguments || "AF_LOCAL" in arguments -> ObservedBindKind.UNIX
-            "AF_INET6" in arguments || "AF_INET" in arguments -> ObservedBindKind.INET_OTHER
+        when (saFamilyPattern.find(arguments)?.groupValues?.get(1)) {
+            "AF_NETLINK" -> ObservedBindKind.NETLINK
+            "AF_UNIX", "AF_LOCAL" -> ObservedBindKind.UNIX
+            "AF_INET6", "AF_INET" -> ObservedBindKind.INET_OTHER
             else -> ObservedBindKind.UNRESOLVED
         }
 
