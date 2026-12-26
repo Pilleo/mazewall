@@ -4,6 +4,7 @@ package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.profiler.internal.testing.ActiveTaskRegistry
+import io.mazewall.profiler.internal.testing.ContentionBudgetRunner
 import io.mazewall.profiler.internal.testing.IoBoundaryEvaluator
 import io.mazewall.profiler.internal.testing.NonBlockingPurityEvaluator
 import io.mazewall.profiler.internal.testing.SyscallBarrierCoordinator
@@ -103,6 +104,40 @@ public object TestProfiler {
         if (!TestProfilerRuntime.checkPlatformGate(barrier.onUnsupportedPlatform)) return
         SyscallBarrierCoordinator.execute(barrier) { block.run() }
     }
+
+    /** Measures BPF-filtered `futex` wait contention across a warmed worker burst (Feature 5); returns `null` only if skipped. */
+    @JvmStatic
+    public fun assertContentionBudget(
+        spec: ContentionBudgetSpec,
+        work: IntThrowingConsumer,
+    ): ContentionBudgetResult? =
+        if (!TestProfilerRuntime.checkPlatformGate(spec.onUnsupportedPlatform)) {
+            null
+        } else {
+            ContentionBudgetRunner.execute(spec, work)
+        }
+
+    /** Convenience overload for [assertContentionBudget]. */
+    @JvmStatic
+    @JvmOverloads
+    public fun assertContentionBudget(
+        workers: Int = 4,
+        warmupIterations: Int = 2,
+        measuredIterations: Int = 1,
+        maxFutexWaits: Long,
+        onUnsupportedPlatform: OnUnsupportedPlatform = OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX,
+        work: IntThrowingConsumer,
+    ): ContentionBudgetResult? =
+        assertContentionBudget(
+            ContentionBudgetSpec.create(
+                workers = workers,
+                warmupIterations = warmupIterations,
+                measuredIterations = measuredIterations,
+                maxFutexWaits = maxFutexWaits,
+                onUnsupportedPlatform = onUnsupportedPlatform,
+            ),
+            work,
+        )
 
     /**
      * Transitions the shared `--test-supervisor` daemon to pass-through mode and stops helper threads.
