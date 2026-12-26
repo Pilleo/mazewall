@@ -74,13 +74,7 @@ pitest {
     )
     targetTests.set(
         setOf(
-            "io.mazewall.sbob.runtime.JvmRuntimeFlagValidatorTest",
-            "io.mazewall.sbob.runtime.NativeLibraryLoadGuardTest",
-            "io.mazewall.sbob.runtime.BytecodeGuardAndGateTest",
-            "io.mazewall.sbob.runtime.PlainJarBytecodeGuardTest",
-            "io.mazewall.sbob.runtime.SbobKernelLockdownTest",
-            "io.mazewall.sbob.runtime.SbobParserTest",
-            "io.mazewall.sbob.runtime.ArchiveLayoutDetectorTest",
+            "io.mazewall.sbob.runtime.*",
         ),
     )
     timeoutConstInMillis.set(2000)

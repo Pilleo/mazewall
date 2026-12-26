@@ -198,25 +198,14 @@ pitest {
     )
     targetTests.set(
         setOf(
-            "io.mazewall.portal.PortalFrameTest",
-            "io.mazewall.portal.PortalCodecTest",
-            "io.mazewall.portal.PortalBrokerCallMachineTest",
-            "io.mazewall.portal.PortalIsolatedLauncherSessionMachineTest",
-            "io.mazewall.portal.ProcessBrokerLifecycleMachineTest",
-            "io.mazewall.portal.RawPortalTest",
-            "io.mazewall.portal.PortalGrantRootsTest",
-            "io.mazewall.portal.PortalCapabilitySubmissionTest",
-            "io.mazewall.portal.PortalReplyBudgetTest",
-            "io.mazewall.portal.PortalConfiguredTransportBoundsTest",
-            "io.mazewall.portal.PortalReplacementMachineTest",
-            "io.mazewall.portal.PortalRetirementAdmissionTest",
-            "io.mazewall.portal.PortalParentAuthorizationTest",
-            "io.mazewall.portal.WorkerBundleMaterializerTest",
-            "io.mazewall.portal.PortalRuntimeClasspathTest",
-            "io.mazewall.portal.PortalRuntimeLimitsTest",
-            "io.mazewall.portal.PortalIsolatedLauncherAndCgroupUnitTest",
-            "io.mazewall.portal.PortalDeclaredExceptionMapperTest",
-            "io.mazewall.portal.spi.UserPrivateGroupTrustTest",
+            "io.mazewall.portal.*",
+        ),
+    )
+    excludedTestClasses.set(
+        setOf(
+            "io.mazewall.portal.fuzz.*",
+            // Reads -Dio.mazewall.portal.worker.classpath supplied only by tasks.test via CommandLineArgumentProvider.
+            "io.mazewall.portal.PortalPreExecLauncherTest",
         ),
     )
     timeoutConstInMillis.set(2000)

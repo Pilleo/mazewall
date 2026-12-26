@@ -311,9 +311,7 @@ pitest {
     )
     targetTests.set(
         setOf(
-            "io.mazewall.portal.worker.PortalWorkerMachineTest",
-            "io.mazewall.portal.worker.PortalDispatcherRegistryTest",
-            "io.mazewall.portal.worker.PortalDispatcherTableTest",
+            "io.mazewall.portal.worker.*",
         ),
     )
     timeoutConstInMillis.set(2000)

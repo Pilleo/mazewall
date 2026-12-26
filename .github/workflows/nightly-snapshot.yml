@@ -35,12 +35,13 @@ jobs:
                       printf 'run=true\n' >> "$GITHUB_OUTPUT"
                       exit 0
                   fi
-                  if ! changed="$(git log --since='25 hours ago' --name-only --pretty=format:)"; then
+                  if ! changed="$(git log --first-parent -m --since='25 hours ago' --name-only --pretty=format:)"; then
                       echo "git log failed; failing closed to publish"
                       printf 'run=true\n' >> "$GITHUB_OUTPUT"
                       exit 0
                   fi
-                  if printf '%s\n' "$changed" | grep -Eq '^(platform/|enforcer/|profiler/src/|profiler/build\.gradle\.kts|profiler/gradle\.lockfile|sbob/|build-logic/|gradle/|build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle\.lockfile|settings-gradle\.lockfile|gradlew)'; then
+                  if grep -Eq '^(platform/|enforcer/|profiler/src/|profiler/build\.gradle\.kts|profiler/gradle\.lockfile|sbob/|build-logic/|gradle/|build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle\.lockfile|settings-gradle\.lockfile|gradlew)' <<< "$changed"; then
+                      echo "Detected published module changes in the last 25 hours; publishing snapshot"
                       printf 'run=true\n' >> "$GITHUB_OUTPUT"
                   else
                       echo "No published module changes in the last 25 hours; skipping snapshot publish"
