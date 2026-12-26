@@ -44,6 +44,8 @@ internal interface PortalWorkerTransport : Retireable {
     fun receive(): PortalWorkerReceive
 
     fun send(frame: PortalFrame)
+
+    fun maxSendPayloadBytes(): Int = PortalFrame.MAX_PAYLOAD
 }
 
 internal fun interface PortalWorkerDispatcher {
@@ -564,14 +566,46 @@ internal class PortalWorkerDriver(
             return onFatal(capabilityFailure)
         }
         val rawMessage = actualFailure.message ?: actualFailure::class.java.simpleName
-        val failure =
-            PortalRemoteFailure(
-                actualFailure::class.java.name,
-                rawMessage.take(MAX_ERROR_MESSAGE_LENGTH),
-                sanitizeStackSummary(actualFailure),
-                declaredFailure?.declaredIndex ?: PortalRemoteFailureCodec.UNDECLARED_INDEX,
+        val declaredIndex = declaredFailure?.declaredIndex ?: PortalRemoteFailureCodec.UNDECLARED_INDEX
+        val encoded =
+            encodeBoundedFailure(
+                type = actualFailure::class.java.name,
+                message = rawMessage.take(MAX_ERROR_MESSAGE_LENGTH),
+                stackSummary = sanitizeStackSummary(actualFailure),
+                declaredIndex = declaredIndex,
+                maxBytes = transport.maxSendPayloadBytes(),
             )
-        return PortalPayload.wrapOwned(PortalRemoteFailureCodec.encode(failure))
+        return PortalPayload.wrapOwned(encoded)
+    }
+
+    private fun encodeBoundedFailure(
+        type: String,
+        message: String,
+        stackSummary: List<String>,
+        declaredIndex: Int,
+        maxBytes: Int,
+    ): ByteArray {
+        var encoded = PortalRemoteFailureCodec.encode(PortalRemoteFailure(type, message, stackSummary, declaredIndex))
+        var frameCount = stackSummary.size - 1
+        while (encoded.size > maxBytes && frameCount >= 0) {
+            encoded =
+                PortalRemoteFailureCodec.encode(
+                    PortalRemoteFailure(type, message, stackSummary.take(frameCount), declaredIndex),
+                )
+            frameCount--
+        }
+        var msgLen = message.length
+        while (encoded.size > maxBytes && msgLen > 0) {
+            msgLen /= 2
+            if (msgLen > 0 && Character.isHighSurrogate(message[msgLen - 1])) {
+                msgLen--
+            }
+            encoded =
+                PortalRemoteFailureCodec.encode(
+                    PortalRemoteFailure(type, message.take(msgLen), emptyList(), declaredIndex),
+                )
+        }
+        return encoded
     }
 
     private fun unwrapInvocation(

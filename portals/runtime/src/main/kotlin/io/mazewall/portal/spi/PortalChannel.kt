@@ -71,6 +71,9 @@ public class PortalChannel(
             setOf(PortalKind.Response, PortalKind.Error, PortalKind.CallbackYield)
     }
 
+    @MazewallInternal
+    public fun currentSendPayloadLimit(): Int = sendPayloadLimit
+
     private val closed = java.util.concurrent.atomic
         .AtomicBoolean()
 

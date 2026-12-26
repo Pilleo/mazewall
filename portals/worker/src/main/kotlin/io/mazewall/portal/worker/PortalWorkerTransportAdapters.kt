@@ -41,6 +41,8 @@ internal class ChannelWorkerTransport(
         channel.send(frame)
     }
 
+    override fun maxSendPayloadBytes(): Int = channel.currentSendPayloadLimit()
+
     override fun retire() {
         channel.retire()
     }

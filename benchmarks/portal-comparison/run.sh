@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 0022
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 cd "$root"
@@ -17,7 +18,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 
 mkdir -- "$1"
 output=$(realpath -- "$1")
-mkdir "$output/fixture"
+mkdir -m 0700 "$output/fixture" "$output/check" "$output/latency" "$output/memory" "$output/wave4"
 cp -a tests/consumers/portal-plugin/{settings.gradle,build.gradle,src} "$output/fixture/"
 source_sha=$(git rev-parse HEAD)
 version="0.1.0-candidate.${source_sha:0:9}.portal-comparison"
@@ -36,13 +37,18 @@ stage=(
     :portals:worker:publishAllPublicationsToConsumerBaselineRepository
     :portals:codegen:publishAllPublicationsToConsumerBaselineRepository
 )
-gradle=(timeout --kill-after=15s 5m ./gradlew --no-configuration-cache --console=plain)
+gradle=(timeout --kill-after=15s 10m ./gradlew --no-configuration-cache --console=plain)
 if [[ ${MAZEWALL_BENCHMARK_OFFLINE:-0} == 1 ]]; then gradle+=(--offline); fi
+native_arg=()
+native_bin="$root/portals/worker/build/native/portal-native-worker"
+if [[ -x $native_bin ]]; then native_arg=(-PportalNativeWorkerBinary="$native_bin"); fi
 "${gradle[@]}" -I tests/consumers/stage.init.gradle "${repository[@]}" "${stage[@]}" > "$output/stage.log" 2>&1
 "${gradle[@]}" "${fixture[@]}" -PconsumerEvidence="$output/check" portalComparisonSelfCheck --write-locks > "$output/check.log" 2>&1
 sha256sum "$output/fixture/"*lockfile > "$output/locks.sha256"
 "${gradle[@]}" "${fixture[@]}" -PconsumerEvidence="$output/latency" portalComparison > "$output/latency.log" 2>&1
 "${gradle[@]}" "${fixture[@]}" -PconsumerEvidence="$output/memory" -PportalMemoryMatrix portalDigestMemory > "$output/memory.log" 2>&1
+"${gradle[@]}" "${fixture[@]}" -PconsumerEvidence="$output" "${native_arg[@]}" portalWave4Comparison > "$output/wave4.log" 2>&1
 sha256sum -c "$output/locks.sha256"
 bash benchmarks/portal-comparison/check.sh "$output"
+python3 benchmarks/portal-comparison/summarize.py "$output" > "$output/summary.md"
 printf 'Portal comparison evidence: %s\n' "$output"

@@ -10,9 +10,15 @@ cases=("$output/memory"/memory-*)
 for run in "${forks[@]}"; do
     awk -F, '
         NR > 1 { seen[$1,$3]++; if ($4 <= 0) bad=1 }
-        END { for (key in seen) { groups++; if (seen[key] != 200) bad=1 }
-            exit (bad || groups != 10 || NR != 2001) }
+        END { for (key in seen) { groups++; if (seen[key] != 1000) bad=1 }
+            exit (bad || groups != 10 || NR != 10001) }
     ' "$run/samples.csv"
+    awk -F, '
+        NR > 1 {
+            if ($3 != 1000 || $4 <= 0 || $5 < $4 || $6 < $5) bad=1
+        }
+        END { exit (bad || NR != 11) }
+    ' "$run/summary.csv"
     awk -F, '
         NR > 1 {
             k=$1 "," $2 "," $3 "," $4
@@ -49,6 +55,7 @@ for run in "${cases[@]}"; do
     grep -qx 'allChildrenRetired=true' "$run/environment.txt"
     workers=$(awk -F= '$1=="workersPerGroup" { w=$2 } $1=="groups" { g=$2 } END { print w*g }' "$run/environment.txt")
     awk -F '\t' -v workers="$workers" '
+        $1=="portal_warm_idle" && $6 !~ /^[1-9][0-9]*$/ { bad=1 }
         $1=="portal_warm_idle" && $5=="child" { warm++ }
         $1=="portal_worker_caches" && $5=="child" { caches++ }
         $1=="portal_closed" && $5=="child" { bad=1 }
@@ -65,4 +72,21 @@ for run in "${cases[@]}"; do
     ' "$run/cache-locality.tsv"
     test -f "$run/cgroup-memory.tsv"
 done
+
+wave4="$output/wave4"
+grep -qx 'allChildrenRetired=true' "$wave4/environment.txt"
+awk -F, '
+    NR == 1 { if (NF != 12) bad=1; next }
+    {
+        if (NF != 12) bad=1
+        if ($12 == "ok") {
+            ok[$1]++
+            if ($4 + 0 <= 0) bad=1
+            if ($5 != "" && ($6 + 0 < $5 + 0 || $7 + 0 < $6 + 0)) bad=1
+            if ($8 != "" && ($9 + 0 < $8 + 0)) bad=1
+            if ($11 !~ /^[1-9][0-9]*$/) bad=1
+        }
+    }
+    END { exit (bad || !ok["portal_isolate_blob"] || !ok["portal_oneshot"]) }
+' "$wave4/wave4-summary.csv"
 printf 'PORTAL_COMPARISON_ACCOUNTING_OK\n'
