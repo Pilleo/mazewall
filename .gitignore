@@ -138,3 +138,7 @@ target/
 /.codanna/
 /W/
 .cifuzz-corpus/
+
+### Native sanitizer / alternate CMake build trees ###
+/enforcer/native/build-*/
+/profiler-jvmti-ebpf/native/build-*/

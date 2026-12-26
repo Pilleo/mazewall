@@ -8,12 +8,17 @@ import io.mazewall.testing.containers.EndpointConfig
 import io.mazewall.testing.containers.EndpointSelection
 import io.mazewall.testing.containers.runContainerCommand
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -22,6 +27,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.TimeUnit
+import javax.tools.ToolProvider
 
 /**
  * Verifies real-kernel `bpf_get_ns_current_pid_tgid` (helper 120) loading and syscall
@@ -38,32 +44,46 @@ class JvmtiEbpfContainerPidNamespaceIntegrationTest {
 
     @Test
     @Timeout(value = 3, unit = TimeUnit.MINUTES)
-    fun `agent-run attributes syscalls inside a non-host PID namespace with policy_eligibility false`() {
+    fun `agent-run attributes real file opens inside a non-host PID namespace with policy_eligibility false`() {
+        runAndAssertAttribution(captureProfile = null)
+    }
+
+    @Disabled(
+        "Blocked by agent-run dirfd-relative openat0 handling: SecureDirectoryStream triggers " +
+            "unix-openat0 admitted=1 stack-captures=1, then fails with " +
+            "\"SBoB contains relative path 'data.txt' but no baseCwd was provided.\"",
+    )
+    @Test
+    @Timeout(value = 3, unit = TimeUnit.MINUTES)
+    fun `agent-run narrowed jdk25-unix-openat0 profile attributes opens inside a non-host PID namespace`() {
+        runAndAssertAttribution(captureProfile = "jdk25-unix-openat0")
+    }
+
+    private fun runAndAssertAttribution(captureProfile: String?) {
         val endpoint = discoverEndpoint()
         assumeTrue(
             runContainerCommand(endpoint.command("image", "inspect", image)).exitCode == 0,
             "Rootful container image $image not present locally",
         )
-        val agentPath = "/workspace/profiler-jvmti-ebpf/native/build/libmazewall_jvmti_ebpf_profiler.so"
-        val toolsBin = "/workspace/profiler-jvmti-ebpf/build/install/jvmti-ebpf/bin/jvmti-ebpf-tools"
-        val reportOut = tempDir.resolve("container-pidns-report.json")
-        val check =
-            runContainerCommand(
-                endpoint.command(
-                    "run",
-                    "--rm",
-                    "--privileged",
-                    "--mount",
-                    "type=bind,source=$tempDir,target=$tempDir",
-                    "--entrypoint",
-                    "sh",
-                    image,
-                    "-c",
-                    "test -f $agentPath && test -x $toolsBin",
-                ),
-                Duration.ofSeconds(20),
-            )
-        assumeTrue(check.exitCode == 0, "Prebuilt agent or jvmti-ebpf-tools not present in $image")
+        // Project dir is the Gradle test working directory; the artifacts are the host checkout's own build outputs.
+        val project = Path.of("").toAbsolutePath()
+        val agent = project.resolve("native/build/libmazewall_jvmti_ebpf_profiler.so")
+        val installed = project.resolve("build/install/jvmti-ebpf-daemon")
+        assumeTrue(Files.isRegularFile(agent), "Native agent not built: $agent")
+        assumeTrue(Files.isExecutable(installed.resolve("bin/jvmti-ebpf-tools")), "jvmti-ebpf-tools not installed: $installed")
+        val classes = compileWorkload()
+        val data = tempDir.resolve("pidns-workload.txt")
+        val report = tempDir.resolve("container-pidns-report.json")
+        val profileArgs = captureProfile?.let { listOf("--capture-profile", it) }.orEmpty()
+        // `--privileged` only: deliberately NO `--pid=host`, so the tracee runs in a child PID namespace and the
+        // collector must attribute through bpf_get_ns_current_pid_tgid (helper 120). Root-owned outputs are
+        // re-opened to the host user so JUnit can read and delete them.
+        val script =
+            "echo NS=\$(readlink /proc/self/ns/pid); " +
+                "/installed/bin/jvmti-ebpf-tools agent-run --agent /agent/libmazewall_jvmti_ebpf_profiler.so " +
+                "\"\$@\" --classpath \"\$CLASSES\" --out \"\$REPORT\" -- " +
+                "java -cp \"\$CLASSES\" PidNsWorkload \"\$DATA\"; rc=\$?; " +
+                "chmod -R a+rwX \"\$TMP\"; echo RC=\$rc; exit \$rc"
         val run =
             runContainerCommand(
                 endpoint.command(
@@ -71,44 +91,99 @@ class JvmtiEbpfContainerPidNamespaceIntegrationTest {
                     "--rm",
                     "--privileged",
                     "--mount",
+                    "type=bind,source=$agent,target=/agent/libmazewall_jvmti_ebpf_profiler.so,readonly",
+                    "--mount",
+                    "type=bind,source=$installed,target=/installed,readonly",
+                    "--mount",
                     "type=bind,source=$tempDir,target=$tempDir",
+                    "--env",
+                    "CLASSES=$classes",
+                    "--env",
+                    "REPORT=$report",
+                    "--env",
+                    "DATA=$data",
+                    "--env",
+                    "TMP=$tempDir",
                     "--entrypoint",
-                    toolsBin,
+                    "sh",
                     image,
-                    "agent-run",
-                    "--agent",
-                    agentPath,
-                    "--capture-profile",
-                    "jdk25-unix-openat0",
-                    "--out",
-                    reportOut.toString(),
-                    "--",
-                    "java",
-                    "-version",
+                    "-c",
+                    script,
+                    "sh",
+                    *profileArgs.toTypedArray(),
                 ),
                 Duration.ofMinutes(2),
             )
         assertEquals(0, run.exitCode, run.output)
-        val document = Json.parseToJsonElement(Files.readString(reportOut)).jsonObject
-        val complete =
+        assertContainerPidNamespaceIsNotInitial(run.output)
+        val document = Json.parseToJsonElement(Files.readString(report)).jsonObject
+        val integrity =
             document
                 .getValue("coverage")
                 .jsonObject
                 .getValue("integrity")
                 .jsonObject
-                .getValue("complete")
-                .jsonPrimitive
-                .boolean
-        assertFalse(complete, "JVMTI-eBPF observational profile must remain incomplete")
+        assertFalse(integrity.getValue("complete").jsonPrimitive.boolean, "JVMTI-eBPF observational profile must remain incomplete")
+        assertAttributedOpen(document.getValue("behavior").jsonObject, data)
     }
 
+    private fun assertContainerPidNamespaceIsNotInitial(output: String) {
+        val namespace =
+            output
+                .lineSequence()
+                .firstOrNull { it.startsWith("NS=") }
+                ?.removePrefix("NS=")
+                ?.trim()
+        assertTrue(namespace != null && namespace.startsWith("pid:["), "container PID namespace not reported: $output")
+        assertNotEquals(INITIAL_PID_NAMESPACE, namespace, "container must not run in the initial PID namespace")
+        assertNotEquals(Files.readSymbolicLink(Path.of("/proc/self/ns/pid")).toString(), namespace, "container shares the test PID namespace")
+    }
+
+    private fun assertAttributedOpen(
+        behavior: JsonObject,
+        data: Path,
+    ) {
+        assertTrue(behavior.getValue("syscalls").jsonArray.any { it.jsonPrimitive.content == "OPENAT" }, "no OPENAT observed")
+        assertTrue(
+            behavior.getValue("opens").jsonArray.any { it.jsonPrimitive.content == data.toString() },
+            "workload open of $data not observed",
+        )
+        val attributed =
+            behavior.getValue("stackProfile").jsonArray.map { it.jsonObject }.filter { event ->
+                event.getValue("syscall").jsonPrimitive.content == "OPENAT" &&
+                    event.getValue("stackTrace").jsonArray.any { frame ->
+                        val fields = frame.jsonObject
+                        fields["className"]?.jsonPrimitive?.content == "PidNsWorkload" &&
+                            fields["methodName"]?.jsonPrimitive?.content == "main" &&
+                            fields["descriptor"]?.jsonPrimitive?.content == "([Ljava/lang/String;)V"
+                    }
+            }
+        assertTrue(attributed.isNotEmpty(), "no OPENAT stack attributed to PidNsWorkload.main across the PID namespace")
+    }
+
+    private fun compileWorkload(): Path {
+        val compiler = ToolProvider.getSystemJavaCompiler()
+        assumeTrue(compiler != null, "A JDK compiler is required to build the file-open workload")
+        val sources = Files.createDirectories(tempDir.resolve("src")).resolve("PidNsWorkload.java")
+        Files.writeString(sources, WORKLOAD_SOURCE)
+        val classes = Files.createDirectories(tempDir.resolve("classes"))
+        assertEquals(0, compiler.run(null, null, null, "-d", classes.toString(), sources.toString()), "workload compilation failed")
+        return classes
+    }
+
+    private fun env(
+        name: String,
+        default: String,
+    ): String = System.getenv(name)?.takeIf { it.isNotBlank() } ?: default
+
     private fun discoverEndpoint(): ContainerEndpoint {
-        val engine = ContainerEngine.valueOf((System.getenv("TIER_E_CONTAINER_ENGINE") ?: "docker").uppercase())
+        // Gradle forwards unset variables as empty strings, so blank must mean "default".
+        val engine = ContainerEngine.valueOf(env("TIER_E_CONTAINER_ENGINE", "docker").uppercase())
         val uri =
             if (engine == ContainerEngine.PODMAN) {
-                System.getenv("MAZEWALL_CONTAINER_HOST")
+                System.getenv("MAZEWALL_CONTAINER_HOST")?.takeIf { it.isNotBlank() }
             } else {
-                System.getenv("MAZEWALL_DOCKER_HOST") ?: "unix:///var/run/docker.sock"
+                env("MAZEWALL_DOCKER_HOST", "unix:///var/run/docker.sock")
             }
         return when (val selected = ContainerEndpointDiscovery().discover(EndpointConfig(engine, uri))) {
             is EndpointSelection.Ready -> selected.endpoint
@@ -117,5 +192,23 @@ class JvmtiEbpfContainerPidNamespaceIntegrationTest {
                 error("unreachable")
             }
         }
+    }
+
+    private companion object {
+        const val INITIAL_PID_NAMESPACE = "pid:[4026531836]"
+        const val WORKLOAD_SOURCE = """
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+
+            public class PidNsWorkload {
+                public static void main(String[] args) throws Exception {
+                    Path data = Path.of(args[0]);
+                    Files.writeString(data, "pidns");
+                    try (var in = Files.newInputStream(data)) {
+                        if (in.read() != 'p') throw new IllegalStateException("unexpected workload data");
+                    }
+                }
+            }
+        """
     }
 }

@@ -21,15 +21,17 @@ public final class OpenBoundaryWorkload {
             child(Path.of(args[1]));
             return;
         }
-        boolean enabled = args[0].equals("enabled");
+        boolean operator = args[0].equals("operator");
+        boolean enabled = args[0].equals("enabled") || operator;
         require(enabled || args[0].equals("disabled"), "invalid mode");
         Path directory = Files.createTempDirectory("a4-open-jni-");
         Files.writeString(directory.resolve("first-input"), "first");
         Files.writeString(directory.resolve("second-input"), "second");
         String options = "session=4d5a,session-bound-definitions,mode=full-stream,"
-                + "definitions=" + directory.resolve("definitions.mzse")
-                + ",capture-yield=" + directory.resolve("capture-yield.mzcy");
-        if (enabled) options += ",test-open-boundary=" + directory.resolve("open-calls.diag");
+                + "definitions=" + directory.resolve("definitions.mzse");
+        // The operator `open-boundary=` option needs no capture-yield sidecar; the diagnostic option does.
+        if (!operator) options += ",capture-yield=" + directory.resolve("capture-yield.mzcy");
+        if (enabled) options += (operator ? ",open-boundary=" : ",test-open-boundary=") + directory.resolve("open-calls.diag");
         List<String> command = new ArrayList<>(List.of(
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-agentpath:" + args[1] + "=" + options,
@@ -43,11 +45,53 @@ public final class OpenBoundaryWorkload {
         } else {
             require(Files.exists(sidecar), "enabled sidecar absent: " + sidecar);
             validate(Files.readAllBytes(sidecar), directory);
-            verifyRejectedOptions(args[1], directory);
+            if (operator) verifyOperatorOptions(args[1], directory);
+            else verifyRejectedOptions(args[1], directory);
         }
-        byte[] yield = Files.readAllBytes(directory.resolve("capture-yield.mzcy"));
-        require(yield.length >= 24 && yield[0] == 'M' && yield[3] == 'Y', "MZCY lost");
+        if (!operator) {
+            byte[] yield = Files.readAllBytes(directory.resolve("capture-yield.mzcy"));
+            require(yield.length >= 24 && yield[0] == 'M' && yield[3] == 'Y', "MZCY lost");
+        }
         System.out.println("open-boundary-workload: " + args[0] + " passed artifacts=" + directory);
+    }
+
+    private static int run(String library, String options, Path output) throws Exception {
+        return new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-agentpath:" + library + "=" + options, "-version")
+                .redirectErrorStream(true).redirectOutput(output.toFile()).start().waitFor();
+    }
+
+    private static void verifyOperatorOptions(String library, Path directory) throws Exception {
+        String base = "session=4d5a,session-bound-definitions,mode=full-stream,definitions="
+                + directory.resolve("operator.mzse");
+        String boundary = ",open-boundary=" + directory.resolve("operator-rejected.mzob");
+        var invalid = new ArrayList<>(List.of(
+                base + ",open-boundary=", base + ",open-boundary=relative", base + ",open-boundary=/",
+                base + boundary + boundary, base + boundary + ",test-open-boundary=" + directory.resolve("x.diag"),
+                base.replace("session=4d5a,", "") + boundary,
+                base.replace("session-bound-definitions,", "") + boundary,
+                base.replace("definitions=" + directory.resolve("operator.mzse"), "") + boundary));
+        for (String control : List.of("benchmark-phases", "force-capture-failure-once", "force-exec-once",
+                "callback-suppression-probe", "capture-timing-diagnostic", "mode=unique-stack-syscall",
+                "marker-version=v2", "stack-transport=inline-per-invocation", "live-definitions")) {
+            invalid.add(base + boundary + "," + control);
+        }
+        for (int i = 0; i < invalid.size(); ++i) {
+            Path output = directory.resolve("operator-rejection-" + i + ".log");
+            int exit = run(library, invalid.get(i), output);
+            require(exit != 0 && Files.readString(output).contains("load rejected invalid VM or options"),
+                    "invalid operator options accepted: " + invalid.get(i));
+        }
+        require(!Files.exists(directory.resolve("operator-rejected.mzob")), "rejected options created sidecar");
+        // A narrowed capture profile is admitted without benchmark-phases and must not corrupt the sidecar.
+        for (String profile : List.of("capture-profile=jdk25-unix-openat0", "capture-bindings=unix-open0")) {
+            Path artifact = directory.resolve("narrow-" + profile.replaceAll("[^a-z0-9]", "") + ".mzob");
+            Path output = directory.resolve(artifact.getFileName() + ".log");
+            int exit = run(library, base.replace("operator.mzse", artifact.getFileName() + ".mzse")
+                    + ",open-boundary=" + artifact + "," + profile, output);
+            require(exit == 0 && Files.exists(artifact), "narrowed profile rejected: " + profile + " " + Files.readString(output));
+        }
+        System.out.println("open-boundary-operator-options: rejected=" + invalid.size());
     }
 
     private static void verifyRejectedOptions(String library, Path directory) throws Exception {
@@ -104,9 +148,9 @@ public final class OpenBoundaryWorkload {
     private static void validate(byte[] bytes, Path directory) {
         ByteBuffer b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
         require(bytes.length >= 128 && b.getInt(0) == 0x424f5a4d, "MZOB magic");
-        require(b.getShort(4) == 1 && b.getShort(6) == 128 && b.getInt(8) == 384 && b.getInt(12) == 1024, "layout");
+        require(b.getShort(4) == 1 && b.getShort(6) == 128 && b.getInt(8) == 384 && b.getInt(12) == 16384, "layout");
         long count = b.getLong(32);
-        require(count > 0 && count <= 1024 && bytes.length == 128 + 384 * count, "record count/size");
+        require(count > 0 && count <= 16384 && bytes.length == 128 + 384 * count, "record count/size");
         require(b.getLong(16) == 0x4d5a && b.getLong(24) == count && b.getLong(40) == count
                 && b.getLong(48) == count && b.getLong(88) == 1, "incomplete producer");
         for (int offset = 56; offset <= 80; offset += 8) require(b.getLong(offset) == 0, "diagnostic failures @" + offset);
