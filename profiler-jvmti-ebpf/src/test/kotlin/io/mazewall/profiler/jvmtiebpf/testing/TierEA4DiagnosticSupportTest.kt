@@ -498,7 +498,7 @@ class TierEA4DiagnosticSupportTest {
     private val fixtureReceiptNames = listOf("configure", "build", "ctest", "source-before", "dependencies", "hashes")
         .map { "$fixtureWorkspace/a4-yield-diagnostic-001-$it.log" }
     private val fixtureMembers get() = fixtureOwned +
-        listOf("$fixtureNative/libmazewall_stack_agent.so", "$fixtureNative/agent-test-classes/TierEAllTargetWorkload.class") +
+        listOf("$fixtureNative/libmazewall_jvmti_ebpf_profiler.so", "$fixtureNative/agent-test-classes/TierEAllTargetWorkload.class") +
         fixtureGenerated.map { "$fixtureNative/$it" } +
         fixtureReceiptNames.dropLast(1)
     private val fixtureCopies get() = (fixtureReceiptNames + fixtureGenerated.map { "$fixtureNative/$it" }).mapIndexed { index, name ->
@@ -628,7 +628,12 @@ class TierEA4DiagnosticSupportTest {
                     } else {
                         ""
                     }
-            val link = if (production) "$compiler -fPIC -O3 -DNDEBUG -shared -Wl,-soname,libmazewall_stack_agent.so -o libmazewall_stack_agent.so " else "$compiler -O3 -DNDEBUG$wraps -o $target "
+            val link =
+                if (production) {
+                    "$compiler -fPIC -O3 -DNDEBUG -shared -Wl,-soname,libmazewall_jvmti_ebpf_profiler.so -o libmazewall_jvmti_ebpf_profiler.so "
+                } else {
+                    "$compiler -O3 -DNDEBUG$wraps -o $target "
+                }
             write("$fixtureNative/$prefix/link.txt", link + sources.joinToString(" ") { "$prefix/$it.o" } + if (target == "marker_export_test") " -ldl\n" else "\n")
         }
         val javaSources = listOf("AgentWorkload", "OpenatProfileWorkload", "AgentCoverageWorkload", "NativeOutcomeWorkload", "InvocationFdWorkload", "TierEAllTargetWorkload", "OpenBoundaryWorkload")
@@ -640,29 +645,39 @@ class TierEA4DiagnosticSupportTest {
         )
         val otherTests = listOf(
             "open_boundary_recorder_test" to listOf("$native/open_boundary_recorder_test"),
-            "open_boundary_export_test" to listOf("$native/open_boundary_recorder_test", "--exports", "$native/libmazewall_stack_agent.so"),
+            "open_boundary_export_test" to listOf("$native/open_boundary_recorder_test", "--exports", "$native/libmazewall_jvmti_ebpf_profiler.so"),
             "capture_yield_recorder_test" to listOf("$native/capture_yield_recorder_test"),
             "capture_yield_file_test" to listOf("$native/capture_yield_file_test", "$native/tier-e-capture-yield.mzcy"),
-            "marker_export_test" to listOf("$native/marker_export_test", "$native/libmazewall_stack_agent.so"),
+            "marker_export_test" to listOf("$native/marker_export_test", "$native/libmazewall_jvmti_ebpf_profiler.so"),
             "marker_version_proof_test" to listOf("$native/marker_version_proof_test"),
-            "usdt_marker_note_test" to listOf("$native/usdt_marker_note_test", "$native/libmazewall_stack_agent.so", "disabled"),
-            "agent_open_boundary_enabled" to listOf("/frozen-jdk/bin/java", "-cp", "$native/agent-test-classes", "OpenBoundaryWorkload", "enabled", "$native/libmazewall_stack_agent.so"),
-            "agent_open_boundary_disabled" to listOf("/frozen-jdk/bin/java", "-cp", "$native/agent-test-classes", "OpenBoundaryWorkload", "disabled", "$native/libmazewall_stack_agent.so"),
+            "usdt_marker_note_test" to listOf("$native/usdt_marker_note_test", "$native/libmazewall_jvmti_ebpf_profiler.so", "disabled"),
+            "agent_open_boundary_enabled" to listOf("/frozen-jdk/bin/java", "-cp", "$native/agent-test-classes", "OpenBoundaryWorkload", "enabled", "$native/libmazewall_jvmti_ebpf_profiler.so"),
+            "agent_open_boundary_disabled" to listOf("/frozen-jdk/bin/java", "-cp", "$native/agent-test-classes", "OpenBoundaryWorkload", "disabled", "$native/libmazewall_jvmti_ebpf_profiler.so"),
             "agent_native_outcome_preservation" to
                 listOf(
                     "/frozen-jdk/bin/java",
                     "--add-opens=java.base/sun.nio.fs=ALL-UNNAMED",
-                    "-agentpath:$native/libmazewall_stack_agent.so=benchmark-phases,capture-profile=jdk25-unix-openat0,force-capture-failure-once",
+                    "-agentpath:$native/libmazewall_jvmti_ebpf_profiler.so=benchmark-phases,capture-profile=jdk25-unix-openat0,force-capture-failure-once",
                     "-cp",
                     "$native/agent-test-classes",
                     "NativeOutcomeWorkload",
                 ),
-            "agent_smoke_test" to listOf("/frozen-jdk/bin/java", "-agentpath:$native/libmazewall_stack_agent.so", "-cp", "$native/agent-test-classes", "AgentWorkload"),
-            "agent_virtual_smoke_test" to listOf("/frozen-jdk/bin/java", "-agentpath:$native/libmazewall_stack_agent.so", "-cp", "$native/agent-test-classes", "AgentWorkload", "0", "virtual", "20"),
+            "agent_smoke_test" to listOf("/frozen-jdk/bin/java", "-agentpath:$native/libmazewall_jvmti_ebpf_profiler.so", "-cp", "$native/agent-test-classes", "AgentWorkload"),
+            "agent_virtual_smoke_test" to
+                listOf(
+                    "/frozen-jdk/bin/java",
+                    "-agentpath:$native/libmazewall_jvmti_ebpf_profiler.so",
+                    "-cp",
+                    "$native/agent-test-classes",
+                    "AgentWorkload",
+                    "0",
+                    "virtual",
+                    "20",
+                ),
             "agent_capture_yield_sidecar" to
                 listOf(
                     "/frozen-jdk/bin/java",
-                    "-agentpath:$native/libmazewall_stack_agent.so=benchmark-phases,capture-yield=$native/tier-e-capture-yield.mzcy",
+                    "-agentpath:$native/libmazewall_jvmti_ebpf_profiler.so=benchmark-phases,capture-yield=$native/tier-e-capture-yield.mzcy",
                     "-cp",
                     "$native/agent-test-classes",
                     "AgentWorkload",
@@ -694,7 +709,7 @@ class TierEA4DiagnosticSupportTest {
         val escaped = compiler.toString().replace("\\", "\\\\")
         write(fixtureReceiptNames[3], "{\"external\":{\"$escaped\":{\"canonical\":\"$escaped\",\"sha256\":\"${TierEA4DiagnosticSupport.sha256(compiler)}\"}}}")
         write(fixtureReceiptNames[4], "opaque complete offline closure; never reopen these paths\n")
-        write("$fixtureNative/libmazewall_stack_agent.so", "ELF fixture")
+        write("$fixtureNative/libmazewall_jvmti_ebpf_profiler.so", "ELF fixture")
         write("$fixtureNative/agent-test-classes/TierEAllTargetWorkload.class", "compiled workload")
         rehashFixture(repository)
         return repository to native
@@ -752,10 +767,10 @@ class TierEA4DiagnosticSupportTest {
         val header = repository.resolve("profiler-jvmti-ebpf/native/include/capture_yield_recorder.hpp")
         if (!Files.exists(header)) Files.writeString(header, "accepted recorder")
         TierEA4DiagnosticSupport.validatePrebuiltNative(repository, native)
-        val dso = TierEA4DiagnosticSupport.sha256(native.resolve("libmazewall_stack_agent.so"))
+        val dso = TierEA4DiagnosticSupport.sha256(native.resolve("libmazewall_jvmti_ebpf_profiler.so"))
         Files.writeString(header, "changed recorder")
         assertFailsWith<IllegalArgumentException> { TierEA4DiagnosticSupport.validatePrebuiltNative(repository, native) }
-        assertEquals(dso, TierEA4DiagnosticSupport.sha256(native.resolve("libmazewall_stack_agent.so")))
+        assertEquals(dso, TierEA4DiagnosticSupport.sha256(native.resolve("libmazewall_jvmti_ebpf_profiler.so")))
     }
 
     @Test
@@ -792,7 +807,7 @@ class TierEA4DiagnosticSupportTest {
             assertEquals(0, actors)
         }
         Files.writeString(cachePath, cache)
-        Files.writeString(native.resolve("libmazewall_stack_agent.so"), "wrong binary")
+        Files.writeString(native.resolve("libmazewall_jvmti_ebpf_profiler.so"), "wrong binary")
         assertFailsWith<IllegalArgumentException> { TierEA4DiagnosticSupport.validatePrebuiltNative(repository, native) }
     }
 
@@ -927,8 +942,8 @@ class TierEA4DiagnosticSupportTest {
         }
         defect(
             "CTestTestfile.cmake",
-            "\"$native/usdt_marker_note_test\" \"$native/libmazewall_stack_agent.so\" \"disabled\")",
-            "\"$native/usdt_marker_note_test\" \"$native/libmazewall_stack_agent.so\" \"enabled\")",
+            "\"$native/usdt_marker_note_test\" \"$native/libmazewall_jvmti_ebpf_profiler.so\" \"disabled\")",
+            "\"$native/usdt_marker_note_test\" \"$native/libmazewall_jvmti_ebpf_profiler.so\" \"enabled\")",
             "CTest registration: usdt_marker_note_test",
         )
         val compiler = repository.resolve("c++")

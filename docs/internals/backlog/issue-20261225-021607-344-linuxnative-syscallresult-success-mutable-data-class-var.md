@@ -13,7 +13,7 @@ open_questions: false
 
 # [HIGH] LinuxNative.SyscallResult.Success mutable data class vars break equals/hashCode, OwnedInvocation mutates Throwable in CAS loop, and RealNativeStackContexts uses untracked Arena
 
-**Context:** *(Partially fixed: `OwnedInvocation` no longer calls `CleanupFailures.merge` inside CAS retry lambdas.)* Remaining: `SyscallResult.Success` puts mutable receipt vars in a data class primary constructor (mutating `hashCode`/breaking `equals` on `takeDescriptorReceipt`); `RealNativeStackContexts` calls `Arena.ofConfined()` directly instead of `NativeArena.ofConfined()`.
+**Context:** *(Partially fixed: `OwnedInvocation` no longer calls `CleanupFailures.merge` inside CAS retry lambdas, and `RealNativeStackContexts` now uses `NativeArena.ofConfined()` at all 5 confined-arena sites.)* Remaining: `SyscallResult.Success` puts mutable receipt vars in a data class primary constructor (mutating `hashCode`/breaking `equals` on `takeDescriptorReceipt`).
 
 **Needed:** Move receipt consumption out of SyscallResult.Success primary constructor, move CleanupFailures.merge outside CAS retry lambdas in OwnedInvocation, and use NativeArena.ofConfined() in RealNativeStackContexts.
 

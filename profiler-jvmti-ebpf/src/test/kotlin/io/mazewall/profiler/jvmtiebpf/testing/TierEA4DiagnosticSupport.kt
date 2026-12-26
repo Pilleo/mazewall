@@ -664,7 +664,7 @@ internal object TierEA4DiagnosticSupport {
         val retained = linkedMapOf<String, String>()
         val members =
             nativeSources +
-                listOf("$nativeDirectory/libmazewall_stack_agent.so", "$nativeDirectory/agent-test-classes/TierEAllTargetWorkload.class") +
+                listOf("$nativeDirectory/libmazewall_jvmti_ebpf_profiler.so", "$nativeDirectory/agent-test-classes/TierEAllTargetWorkload.class") +
                 nativeGenerated.map { "$nativeDirectory/$it" } +
                 nativeReceipts.dropLast(1)
         val hashReceipt = requireOwnedFile(repository, nativeReceipts.last())
@@ -853,10 +853,10 @@ internal object TierEA4DiagnosticSupport {
             require(
                 link.firstOrNull() == compiler.toString() &&
                     link.filter { it.endsWith(".o") } == objects &&
-                    link.containsAll(listOf("-O3", "-DNDEBUG", "-o", if (production) "libmazewall_stack_agent.so" else target)) &&
+                    link.containsAll(listOf("-O3", "-DNDEBUG", "-o", if (production) "libmazewall_jvmti_ebpf_profiler.so" else target)) &&
                     link.none { "sanitize" in it || "MAZEWALL_CAPTURE_YIELD_TEST" in it },
             ) { "generated link contract: $target" }
-            if (production) require(link.containsAll(listOf("-fPIC", "-shared", "-Wl,-soname,libmazewall_stack_agent.so"))) { "production shared link contract" }
+            if (production) require(link.containsAll(listOf("-fPIC", "-shared", "-Wl,-soname,libmazewall_jvmti_ebpf_profiler.so"))) { "production shared link contract" }
             val wrappers = when (target) {
                 "open_boundary_recorder_test" -> listOf("__cxa_thread_atexit", "_Znwm", "_ZnwmRKSt9nothrow_t")
                 "capture_yield_agent_test" -> listOf("_Znwm")
@@ -866,7 +866,7 @@ internal object TierEA4DiagnosticSupport {
             if (target == "marker_export_test") require("-ldl" in link) { "marker export link contract" }
         }
         val registrations = generated("CTestTestfile.cmake").lines()
-        val library = "$native/libmazewall_stack_agent.so"
+        val library = "$native/libmazewall_jvmti_ebpf_profiler.so"
         val classpath = listOf("-cp", "$native/agent-test-classes")
         val contracts = linkedMapOf(
             "open_boundary_recorder_test" to listOf("$native/open_boundary_recorder_test"),

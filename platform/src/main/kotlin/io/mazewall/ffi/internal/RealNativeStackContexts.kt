@@ -3,6 +3,8 @@
 
 package io.mazewall.ffi.internal
 
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.unwrap
 import io.mazewall.platform.engine.ClassToken
 import io.mazewall.platform.engine.CodeGeneration
 import io.mazewall.platform.engine.EnrolledClass
@@ -203,7 +205,8 @@ public class RealNativeStackContexts private constructor(
             currentTid: Tid,
         ) {
             val operation = command.operation
-            Arena.ofConfined().use { arena ->
+            NativeArena.ofConfined().use { nativeArena ->
+                val arena = nativeArena.unwrap
                 val request = LiveStackProtocolCodec.request(process, arena, command)
                 val input = request.toArray(JAVA_INT)
                 val output = arena.allocate(LiveStackLayouts.receipt)
@@ -384,7 +387,8 @@ public class RealNativeStackContexts private constructor(
         if (corruption.get() != null) return LiveRead.Incomplete(LiveIncompleteReason.MalformedNativeResult)
         val retained = binding
         return try {
-            Arena.ofConfined().use { arena ->
+            NativeArena.ofConfined().use { nativeArena ->
+                val arena = nativeArena.unwrap
                 val request = LiveStackProtocolCodec.request(process, arena, LiveStackCommand.Copy(task, expectedInvocation))
                 val input = request.toArray(JAVA_INT)
                 val output = arena.allocate(LiveStackLayouts.snapshot)
@@ -434,7 +438,8 @@ public class RealNativeStackContexts private constructor(
         val retained = binding
         var interrupted = Thread.currentThread().isInterrupted
         return try {
-            Arena.ofConfined().use { arena ->
+            NativeArena.ofConfined().use { nativeArena ->
+                val arena = nativeArena.unwrap
                 val request = LiveStackProtocolCodec.matchRequest(process, arena, task, snapshot, arguments)
                 val input = request.toArray(JAVA_INT)
                 val output = arena.allocate(LiveStackLayouts.matchResult)
@@ -524,7 +529,8 @@ public class RealNativeStackContexts private constructor(
         val retained = binding
         val operation = command.operation
         return try {
-            Arena.ofConfined().use { arena ->
+            NativeArena.ofConfined().use { nativeArena ->
+                val arena = nativeArena.unwrap
                 val request = LiveStackProtocolCodec.request(process, arena, command)
                 val input = request.toArray(JAVA_INT)
                 val output = arena.allocate(LiveStackLayouts.receipt)
@@ -751,7 +757,8 @@ public class RealNativeStackContexts private constructor(
             mask: Int,
         ) {
             try {
-                Arena.ofConfined().use { arena ->
+                NativeArena.ofConfined().use { nativeArena ->
+                    val arena = nativeArena.unwrap
                     val output = arena.allocate(LiveStackLayouts.info)
                     val raw = binding.transport.info(output, LiveStackLayouts.infoBytes)
                     val reason = header(output, LiveStackLayouts.infoBytes, raw)
