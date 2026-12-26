@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.lang.classfile.ClassFile
 import java.lang.constant.ClassDesc
+import java.lang.constant.ConstantDescs
+import java.lang.constant.DynamicCallSiteDesc
 import java.lang.constant.MethodTypeDesc
 import java.net.URLClassLoader
 import java.nio.file.Files
@@ -150,6 +152,8 @@ class LiveCorridorPlanTest {
         assertEquals(provA, provB)
         assertEquals(provA.hashCode(), provB.hashCode())
         assertTrue(provA.toString().contains("src"))
+        assertFailsWith<IllegalArgumentException> { LiveCorridorProvenance("src\u0000bad", "note") }
+        assertFailsWith<IllegalArgumentException> { LiveCorridorProvenance("src", "note\u0000bad") }
 
         val artA = PinnedPlanArtifact("app", "a".repeat(64))
         val artB = PinnedPlanArtifact("app", "a".repeat(64), null)
@@ -278,6 +282,19 @@ class LiveCorridorPlanTest {
             assertFailsWith<IllegalArgumentException> {
                 LiveCorridorPlanResolver.resolve(LiveCorridorPlan.loadReviewed(syntheticPlan.toJson(), syntheticPlan.sha256()), appClass, loader)
             }
+
+            // Bridge containing invokedynamic + single invokevirtual fails closed
+            val indyBridge = LiveCorridorFrame("com.example.AppOp", "indyBridge", "()Ljava/lang/Object;")
+            val indyPlan =
+                LiveCorridorPlan(
+                    LiveCorridorProvenance("test", "note"),
+                    appEntry,
+                    pinned,
+                    listOf(LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), target, indyBridge, appEntry))),
+                )
+            assertFailsWith<IllegalArgumentException> {
+                LiveCorridorPlanResolver.resolve(LiveCorridorPlan.loadReviewed(indyPlan.toJson(), indyPlan.sha256()), appClass, loader)
+            }
         }
     }
 
@@ -386,6 +403,21 @@ class LiveCorridorPlanTest {
                 cb.withMethod("lambda\$fake", noArgObj, ClassFile.ACC_PUBLIC or ClassFile.ACC_SYNTHETIC) { mb ->
                     mb.withCode { code ->
                         code.aconst_null()
+                        code.areturn()
+                    }
+                }
+                val bsmDesc =
+                    ConstantDescs.ofCallsiteBootstrap(
+                        appDesc,
+                        "bsm",
+                        ConstantDescs.CD_CallSite,
+                    )
+                cb.withMethod("indyBridge", noArgObj, ClassFile.ACC_PUBLIC or ClassFile.ACC_SYNTHETIC or ClassFile.ACC_BRIDGE) { mb ->
+                    mb.withCode { code ->
+                        code.invokedynamic(DynamicCallSiteDesc.of(bsmDesc, "dyn", noArgObj))
+                        code.pop()
+                        code.aload(0)
+                        code.invokevirtual(appDesc, "target", noArgObj)
                         code.areturn()
                     }
                 }

@@ -13,7 +13,7 @@ open_questions: false
 
 # [HIGH] LiveListenerHandler permanent SupervisorOwnedFd leak on timeout, LandlockState fatal Error demotion, ConfinedHelperControl Ready-before-seal race, and TraceeAuthorityNotificationWork CompletionException
 
-**Context:** LiveListenerHandler.failHelperRead and post-read exceptions skip cancelling/disposing late helper descriptors (permanently leaking FDs); LandlockState.tryApplyRuleset catches Error and returns Rejected while subordinating fatal close Errors via addSuppressed; ConfinedHelperControl publishes Ready before onSealed installs daemon Seccomp/Landlock; TraceeAuthorityNotificationWork throws raw CompletionException.
+**Context:** *(Partially fixed: `LiveListenerHandler` late-read FD disposal & `ConfinedHelperControl` `Sealing` state before `Ready` are fixed on `master`.)* Remaining: `LandlockState.tryApplyRuleset` catches `Error` and returns `Rejected` while subordinating fatal close `Error`s via `addSuppressed`; `TraceeAuthorityNotificationWork` throws raw `CompletionException`.
 
 **Needed:** Cancel and attach a whenComplete retirement disposer on all AwaitHelperRead exit paths plus rollback in handleOpenedDescriptor, rethrow Error and use CleanupFailures.merge in LandlockState, seal daemon before publishing Ready in ConfinedHelperControl, and handle exceptional futures cleanly in TraceeAuthorityNotificationWork.
 

@@ -6,6 +6,7 @@ import io.mazewall.enforcer.api.execution.PinnedPlanArtifact
 import java.io.IOException
 import java.lang.classfile.Attributes
 import java.lang.classfile.ClassFile
+import java.lang.classfile.instruction.InvokeDynamicInstruction
 import java.lang.classfile.instruction.InvokeInstruction
 import java.net.URI
 import java.nio.file.FileSystem
@@ -55,6 +56,7 @@ internal data class OfflineMethodInfo(
     val minLine: Int?,
     val maxLine: Int?,
     val invokes: List<OfflineInvokeTarget>,
+    val hasInvokeDynamic: Boolean = false,
 )
 
 internal data class OfflineClassInfo(
@@ -230,17 +232,18 @@ internal class LiveCorridorClassIndex(
             model.methods().map { method ->
                 val mask = method.flags().flagsMask()
                 val code = method.code().orElse(null)
+                val elements = code?.elementList().orEmpty()
                 val invokes =
-                    code
-                        ?.elementList()
-                        ?.filterIsInstance<InvokeInstruction>()
-                        ?.map { invoke ->
+                    elements
+                        .filterIsInstance<InvokeInstruction>()
+                        .map { invoke ->
                             OfflineInvokeTarget(
                                 owner = invoke.owner().asInternalName().replace('/', '.'),
                                 name = invoke.name().stringValue(),
                                 descriptor = invoke.type().stringValue(),
                             )
-                        }.orEmpty()
+                        }
+                val hasInvokeDynamic = elements.any { it is InvokeDynamicInstruction }
                 val lineNumbers =
                     code
                         ?.findAttribute(Attributes.lineNumberTable())
@@ -258,6 +261,7 @@ internal class LiveCorridorClassIndex(
                     minLine = lineNumbers.minOrNull(),
                     maxLine = lineNumbers.maxOrNull(),
                     invokes = invokes,
+                    hasInvokeDynamic = hasInvokeDynamic,
                 )
             }
         return OfflineClassInfo(origin, superName, interfaces, methods)

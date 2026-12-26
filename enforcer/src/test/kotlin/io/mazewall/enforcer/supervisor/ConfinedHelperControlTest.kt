@@ -97,6 +97,7 @@ class ConfinedHelperControlTest {
         beforeForwarded: () -> Unit = {},
         afterForwarded: () -> Unit = {},
         sharedObservations: HelperSecurityObservation? = null,
+        onSealed: (() -> Unit)? = null,
     ) : AutoCloseable {
         val native = decorateNative(LinuxNative.snapshot())
         val observations = sharedObservations ?: HelperSecurityObservation()
@@ -187,7 +188,7 @@ class ConfinedHelperControlTest {
                     assertTrue(old.loopEnded.isDone)
                     old.closeAllowed.countDown()
                 }
-            })
+            }, onSealed = onSealed)
         }
 
         private fun pair() =

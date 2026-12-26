@@ -6,6 +6,7 @@ import io.mazewall.enforcer.api.execution.LiveCorridorFrame
 import io.mazewall.enforcer.api.execution.PinnedPlanArtifact
 import io.mazewall.enforcer.api.execution.ReviewedLiveCorridorPlan
 import java.lang.classfile.ClassFile
+import java.lang.classfile.instruction.InvokeDynamicInstruction
 import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.invoke.MethodType
 import java.nio.file.Files
@@ -271,7 +272,11 @@ internal object LiveCorridorPlanResolver {
             requireNotNull(methodModel.code().orElse(null)) {
                 "Bridge method has no bytecode: $bridgeFrame"
             }
-        val invokes = code.elementList().filterIsInstance<InvokeInstruction>()
+        val elements = code.elementList()
+        require(elements.none { it is InvokeDynamicInstruction }) {
+            "Bridge method must not contain invokedynamic: $bridgeFrame"
+        }
+        val invokes = elements.filterIsInstance<InvokeInstruction>()
         require(invokes.size == 1) {
             "Bridge method must contain exactly one invoke instruction (found ${invokes.size}): $bridgeFrame"
         }
@@ -304,8 +309,16 @@ internal object LiveCorridorPlanResolver {
         parameterTypes: Array<Class<*>>,
     ): String = MethodType.methodType(returnType, parameterTypes.toList()).toMethodDescriptorString()
 
-    private fun sha256File(path: Path): String =
-        HexFormat
-            .of()
-            .formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)))
+    private fun sha256File(path: Path): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        Files.newInputStream(path).use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return HexFormat.of().formatHex(digest.digest())
+    }
 }
