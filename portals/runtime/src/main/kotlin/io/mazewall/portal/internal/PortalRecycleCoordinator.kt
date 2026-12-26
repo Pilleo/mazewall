@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.logging.Level
 import java.util.logging.Logger
 
@@ -50,6 +51,7 @@ internal class PortalRecycleCoordinator(
         if (standbyCapacity > 0) ArrayBlockingQueue(standbyCapacity) else null
     private val slotStates = ConcurrentHashMap<WorkerSlot, SlotLeaseState>()
     private val refillScheduled = AtomicBoolean(false)
+    private val waitingCallers = AtomicInteger(0)
 
     @Volatile private var elasticScaler: PortalElasticScaler? = null
 
@@ -71,7 +73,39 @@ internal class PortalRecycleCoordinator(
         return nowNanos - state.lastReturnedToIdleNanos >= keepAliveNanos
     }
 
-    private fun markReturnedToIdle(slot: WorkerSlot) {
+    fun waitingCallersCount(): Int = waitingCallers.get()
+
+    fun standbySize(): Int = standby?.size ?: 0
+
+    fun activeNonStandbyLocked(): Int = registries.trackedSlots.size - standbySize()
+
+    fun hasWorkerCapacityLocked(): Boolean = (activeNonStandbyLocked() + registries.provisionalSlots.size + ownership.inFlightSpawns.get()) < limits.workers
+
+    fun isScaledToZeroLocked(): Boolean = limits.minWorkers == 0 && activeNonStandbyLocked() == 0
+
+    fun drainExpiredStandbyLocked(
+        nowNanos: Long,
+        keepAliveNanos: Long,
+    ): List<WorkerSlot> {
+        val queue = standby ?: return emptyList()
+        if (queue.isEmpty()) return emptyList()
+        val candidates = ArrayList<WorkerSlot>(queue.size)
+        queue.drainTo(candidates)
+        val victims = ArrayList<WorkerSlot>(candidates.size)
+        for (slot in candidates) {
+            if (isIdleExpired(slot, nowNanos, keepAliveNanos)) {
+                registries.trackedSlots.remove(slot)
+                registries.retiringSlots.add(slot)
+                onSlotRetired(slot)
+                victims.add(slot)
+            } else {
+                queue.offer(slot)
+            }
+        }
+        return victims
+    }
+
+    internal fun markReturnedToIdle(slot: WorkerSlot) {
         val now = nanoClock()
         slotStates.compute(slot) { _, existing ->
             (existing ?: SlotLeaseState(createdAtNanos = now)).copy(lastReturnedToIdleNanos = now)
@@ -109,13 +143,19 @@ internal class PortalRecycleCoordinator(
     }
 
     /** Returns whether the pool or standby queue still has capacity needing a replacement worker. */
-    fun needsReplacement(): Boolean =
-        synchronized(registries.lifecycleGate) {
-            if (getLifecycle() != ProcessBrokerLifecycle.Running) return@synchronized false
-            val activeNonStandby = registries.trackedSlots.size - (standby?.size ?: 0)
-            (activeNonStandby < limits.workers && registries.idle.remainingCapacity() > 0) ||
-                (standby?.remainingCapacity() ?: 0) > 0
-        }
+    fun needsReplacement(): Boolean = synchronized(registries.lifecycleGate) { needsReplacementLocked() }
+
+    /** Caller must hold [BrokerRegistries.lifecycleGate]. */
+    fun needsReplacementLocked(): Boolean {
+        if (getLifecycle() != ProcessBrokerLifecycle.Running) return false
+        val activeNonStandby = activeNonStandbyLocked()
+        val needsActive =
+            activeNonStandby < limits.workers &&
+                registries.idle.remainingCapacity() > 0 &&
+                (limits.minWorkers == limits.workers || activeNonStandby < limits.minWorkers || waitingCallers.get() > 0)
+        val needsStandby = !isScaledToZeroLocked() && (standby?.remainingCapacity() ?: 0) > 0
+        return needsActive || needsStandby
+    }
 
     /** Places a freshly spawned replacement worker into `idle` or `standby` without overflowing either queue. */
     fun placeReplacement(acquired: AcquiredWorker): Boolean =
@@ -140,10 +180,12 @@ internal class PortalRecycleCoordinator(
 
     fun refillStandby() {
         val queue = standby ?: return
-        val shouldSchedule =
+        val shouldSchedule = synchronized(registries.lifecycleGate) {
             getLifecycle() == ProcessBrokerLifecycle.Running &&
+                !isScaledToZeroLocked() &&
                 queue.remainingCapacity() > 0 &&
                 refillScheduled.compareAndSet(false, true)
+        }
         if (!shouldSchedule) return
         try {
             ownership.maintenance.execute {
@@ -152,9 +194,13 @@ internal class PortalRecycleCoordinator(
                     succeeded = runStandbyRefill(queue)
                 } finally {
                     refillScheduled.set(false)
-                    if (succeeded && getLifecycle() == ProcessBrokerLifecycle.Running && queue.remainingCapacity() > 0) {
-                        refillStandby()
+                    val shouldContinue = synchronized(registries.lifecycleGate) {
+                        succeeded &&
+                            getLifecycle() == ProcessBrokerLifecycle.Running &&
+                            !isScaledToZeroLocked() &&
+                            queue.remainingCapacity() > 0
                     }
+                    if (shouldContinue) refillStandby()
                 }
             }
         } catch (closed: RejectedExecutionException) {
@@ -166,7 +212,10 @@ internal class PortalRecycleCoordinator(
     // SUPPRESSION-RATIONALE: [worker-boundary] Log standby spawn Exceptions without terminating maintenance while letting fatal Errors propagate.
     @Suppress("TooGenericExceptionCaught")
     private fun runStandbyRefill(queue: ArrayBlockingQueue<WorkerSlot>): Boolean {
-        while (getLifecycle() == ProcessBrokerLifecycle.Running && queue.remainingCapacity() > 0) {
+        while (getLifecycle() == ProcessBrokerLifecycle.Running &&
+            !synchronized(registries.lifecycleGate) { isScaledToZeroLocked() } &&
+            queue.remainingCapacity() > 0
+        ) {
             try {
                 val fresh = spawnWorkerFn()
                 val placed = placeReplacement(fresh)
@@ -231,15 +280,25 @@ internal class PortalRecycleCoordinator(
             bindOnCheckout(picked.chosen, requestedTenant, nowNanos)
             return picked.chosen
         }
-        elasticScaler?.maybeScaleOut()
-        return awaitNextIdleSlot(requestedTenant, remainingMs)
+        waitingCallers.incrementAndGet()
+        return try {
+            elasticScaler?.maybeScaleOut(requireIdleEmpty = policy !is PortalRecyclePolicy.TenantLease)
+            awaitNextIdleSlot(requestedTenant, remainingMs)
+        } finally {
+            waitingCallers.decrementAndGet()
+        }
     }
 
     private fun pollReuseOrScaleOut(remainingMs: Long): WorkerSlot? {
         val immediate = registries.idle.poll()
         if (immediate != null) return immediate
-        elasticScaler?.maybeScaleOut()
-        return registries.idle.poll(minOf(remainingMs, BROKER_POLL_SLICE_MS.toLong()), TimeUnit.MILLISECONDS)
+        waitingCallers.incrementAndGet()
+        return try {
+            elasticScaler?.maybeScaleOut()
+            registries.idle.poll(minOf(remainingMs, BROKER_POLL_SLICE_MS.toLong()), TimeUnit.MILLISECONDS)
+        } finally {
+            waitingCallers.decrementAndGet()
+        }
     }
 
     private fun drainAndPick(
@@ -249,7 +308,8 @@ internal class PortalRecycleCoordinator(
         synchronized(registries.lifecycleGate) {
             val candidates = ArrayList<WorkerSlot>(registries.idle.size)
             registries.idle.drainTo(candidates)
-            val result = pickCandidate(candidates, requestedTenant, nowNanos)
+            val hasElasticHeadroom = hasWorkerCapacityLocked()
+            val result = pickCandidate(candidates, requestedTenant, nowNanos, hasElasticHeadroom)
             result.putBack.forEach { slot -> registries.idle.offer(slot) }
             if (result.chosen == null && result.evict.isEmpty() && standby != null) {
                 pollStandbySelection(standby, nowNanos)?.let { return@synchronized it }
@@ -265,7 +325,7 @@ internal class PortalRecycleCoordinator(
         while (true) {
             val standbySlot = queue.poll() ?: break
             val state = slotStates.computeIfAbsent(standbySlot) { SlotLeaseState(createdAtNanos = nowNanos) }
-            if (isTimeExpired(state, nowNanos)) {
+            if (isTimeExpired(policy, state, nowNanos)) {
                 expiredStandby.add(standbySlot)
             } else {
                 return CandidateSelection(standbySlot, expiredStandby, emptyList(), refillStandby = true)
@@ -293,88 +353,19 @@ internal class PortalRecycleCoordinator(
         return waitSlot
     }
 
-    private data class CandidateSelection(
-        val chosen: WorkerSlot?,
-        val evict: List<WorkerSlot>,
-        val putBack: List<WorkerSlot>,
-        val refillStandby: Boolean = false,
-    )
-
-    private class CandidateAccumulator(
-        private val rest: ArrayList<WorkerSlot>,
-    ) {
-        var matched: WorkerSlot? = null
-        var unbound: WorkerSlot? = null
-        var expiredVictim: WorkerSlot? = null
-
-        fun recordExpired(slot: WorkerSlot) {
-            if (expiredVictim == null) expiredVictim = slot else rest.add(slot)
-        }
-
-        fun recordTenantCandidate(
-            slot: WorkerSlot,
-            state: SlotLeaseState,
-            requestedTenant: String?,
-        ) {
-            when {
-                matched == null && requestedTenant != null && state.tenantId == requestedTenant -> matched = slot
-                unbound == null && state.tenantId == null -> unbound = slot
-                else -> rest.add(slot)
-            }
-        }
-
-        fun recordReusableCandidate(slot: WorkerSlot) {
-            if (matched == null) matched = slot else rest.add(slot)
-        }
-
-        fun finish(policy: PortalRecyclePolicy): CandidateSelection {
-            val localMatched = matched
-            val localUnbound = unbound
-            val chosen = localMatched ?: localUnbound
-            if (localMatched != null && localUnbound != null) rest.add(localUnbound)
-            val evict =
-                when {
-                    expiredVictim != null -> expiredVictim
-                    chosen == null && policy is PortalRecyclePolicy.TenantLease && rest.isNotEmpty() -> rest.removeAt(0)
-                    else -> null
-                }
-            return CandidateSelection(chosen, listOfNotNull(evict), rest)
-        }
-    }
-
     private fun pickCandidate(
         candidates: List<WorkerSlot>,
         requestedTenant: String?,
         nowNanos: Long,
+        hasElasticHeadroom: Boolean,
     ): CandidateSelection {
         if (candidates.isEmpty()) return CandidateSelection(null, emptyList(), emptyList())
         val accumulator = CandidateAccumulator(ArrayList(candidates.size))
         for (slot in candidates) {
             val state = slotStates.computeIfAbsent(slot) { SlotLeaseState(createdAtNanos = nowNanos) }
-            classifyCandidate(accumulator, slot, state, requestedTenant, nowNanos)
+            classifyCandidate(policy, accumulator, slot, state, requestedTenant, nowNanos)
         }
-        return accumulator.finish(policy)
-    }
-
-    private fun classifyCandidate(
-        accumulator: CandidateAccumulator,
-        slot: WorkerSlot,
-        state: SlotLeaseState,
-        requestedTenant: String?,
-        nowNanos: Long,
-    ) {
-        if (isTimeExpired(state, nowNanos)) {
-            accumulator.recordExpired(slot)
-            return
-        }
-        when (policy) {
-            is PortalRecyclePolicy.TenantLease -> accumulator.recordTenantCandidate(slot, state, requestedTenant)
-            PortalRecyclePolicy.Reuse,
-            PortalRecyclePolicy.OneShot,
-            is PortalRecyclePolicy.MaxCalls,
-            is PortalRecyclePolicy.MaxUptime,
-            -> accumulator.recordReusableCandidate(slot)
-        }
+        return accumulator.finish(policy, hasElasticHeadroom)
     }
 
     private fun isExpiredBeforeCheckout(
@@ -383,7 +374,7 @@ internal class PortalRecycleCoordinator(
         nowNanos: Long,
     ): Boolean {
         val state = slotStates.computeIfAbsent(slot) { SlotLeaseState(createdAtNanos = nowNanos) }
-        if (isTimeExpired(state, nowNanos)) return true
+        if (isTimeExpired(policy, state, nowNanos)) return true
         return when (policy) {
             is PortalRecyclePolicy.TenantLease -> state.tenantId != null && state.tenantId != requestedTenant
             PortalRecyclePolicy.Reuse,
@@ -393,19 +384,6 @@ internal class PortalRecycleCoordinator(
             -> false
         }
     }
-
-    private fun isTimeExpired(
-        state: SlotLeaseState,
-        nowNanos: Long,
-    ): Boolean =
-        when (policy) {
-            PortalRecyclePolicy.Reuse,
-            PortalRecyclePolicy.OneShot,
-            is PortalRecyclePolicy.MaxCalls,
-            -> false
-            is PortalRecyclePolicy.MaxUptime -> nowNanos - state.createdAtNanos >= policy.maxUptime.toNanosSaturated()
-            is PortalRecyclePolicy.TenantLease -> nowNanos - state.lastUsedNanos >= policy.idleTimeout.toNanosSaturated()
-        }
 
     private fun bindOnCheckout(
         slot: WorkerSlot,
@@ -425,7 +403,6 @@ internal class PortalRecycleCoordinator(
         val decision = onCallCompleted(slot)
         when (decision) {
             RecycleDecision.ReturnToPool -> {
-                markReturnedToIdle(slot)
                 ownership.returnToPoolOrDestroy(slot)
             }
             RecycleDecision.Recycle -> {
@@ -447,21 +424,110 @@ internal class PortalRecycleCoordinator(
             val base = existing ?: SlotLeaseState(createdAtNanos = nowNanos)
             base.copy(callsCompleted = base.callsCompleted + 1, lastUsedNanos = nowNanos)
         } ?: return RecycleDecision.Recycle
-        return evaluateDecision(updated, nowNanos)
+        return evaluateDecision(policy, updated, nowNanos)
+    }
+}
+
+private data class CandidateSelection(
+    val chosen: WorkerSlot?,
+    val evict: List<WorkerSlot>,
+    val putBack: List<WorkerSlot>,
+    val refillStandby: Boolean = false,
+)
+
+private class CandidateAccumulator(
+    private val rest: ArrayList<WorkerSlot>,
+) {
+    var matched: WorkerSlot? = null
+    var unbound: WorkerSlot? = null
+    var expiredVictim: WorkerSlot? = null
+
+    fun recordExpired(slot: WorkerSlot) {
+        if (expiredVictim == null) expiredVictim = slot else rest.add(slot)
     }
 
-    private fun evaluateDecision(
+    fun recordTenantCandidate(
+        slot: WorkerSlot,
         state: SlotLeaseState,
-        nowNanos: Long,
-    ): RecycleDecision =
-        when (policy) {
-            PortalRecyclePolicy.Reuse -> RecycleDecision.ReturnToPool
-            PortalRecyclePolicy.OneShot -> RecycleDecision.Recycle
-            is PortalRecyclePolicy.MaxCalls -> if (state.callsCompleted >= policy.maxCalls) RecycleDecision.Recycle else RecycleDecision.ReturnToPool
-            is PortalRecyclePolicy.MaxUptime ->
-                if (nowNanos - state.createdAtNanos >= policy.maxUptime.toNanosSaturated()) RecycleDecision.Recycle else RecycleDecision.ReturnToPool
-            is PortalRecyclePolicy.TenantLease -> RecycleDecision.ReturnToPool
+        requestedTenant: String?,
+    ) {
+        when {
+            matched == null && requestedTenant != null && state.tenantId == requestedTenant -> matched = slot
+            unbound == null && state.tenantId == null -> unbound = slot
+            else -> rest.add(slot)
         }
+    }
+
+    fun recordReusableCandidate(slot: WorkerSlot) {
+        if (matched == null) matched = slot else rest.add(slot)
+    }
+
+    fun finish(
+        policy: PortalRecyclePolicy,
+        hasElasticHeadroom: Boolean,
+    ): CandidateSelection {
+        val localMatched = matched
+        val localUnbound = unbound
+        val chosen = localMatched ?: localUnbound
+        if (localMatched != null && localUnbound != null) rest.add(localUnbound)
+        val evict =
+            when {
+                expiredVictim != null -> expiredVictim
+                chosen == null && !hasElasticHeadroom && policy is PortalRecyclePolicy.TenantLease && rest.isNotEmpty() -> rest.removeAt(0)
+                else -> null
+            }
+        return CandidateSelection(chosen, listOfNotNull(evict), rest)
+    }
+}
+
+private fun evaluateDecision(
+    policy: PortalRecyclePolicy,
+    state: SlotLeaseState,
+    nowNanos: Long,
+): RecycleDecision =
+    when (policy) {
+        PortalRecyclePolicy.Reuse -> RecycleDecision.ReturnToPool
+        PortalRecyclePolicy.OneShot -> RecycleDecision.Recycle
+        is PortalRecyclePolicy.MaxCalls -> if (state.callsCompleted >= policy.maxCalls) RecycleDecision.Recycle else RecycleDecision.ReturnToPool
+        is PortalRecyclePolicy.MaxUptime ->
+            if (nowNanos - state.createdAtNanos >= policy.maxUptime.toNanosSaturated()) RecycleDecision.Recycle else RecycleDecision.ReturnToPool
+        is PortalRecyclePolicy.TenantLease -> RecycleDecision.ReturnToPool
+    }
+
+private fun isTimeExpired(
+    policy: PortalRecyclePolicy,
+    state: SlotLeaseState,
+    nowNanos: Long,
+): Boolean =
+    when (policy) {
+        PortalRecyclePolicy.Reuse,
+        PortalRecyclePolicy.OneShot,
+        is PortalRecyclePolicy.MaxCalls,
+        -> false
+        is PortalRecyclePolicy.MaxUptime -> nowNanos - state.createdAtNanos >= policy.maxUptime.toNanosSaturated()
+        is PortalRecyclePolicy.TenantLease -> nowNanos - state.lastUsedNanos >= policy.idleTimeout.toNanosSaturated()
+    }
+
+private fun classifyCandidate(
+    policy: PortalRecyclePolicy,
+    accumulator: CandidateAccumulator,
+    slot: WorkerSlot,
+    state: SlotLeaseState,
+    requestedTenant: String?,
+    nowNanos: Long,
+) {
+    if (isTimeExpired(policy, state, nowNanos)) {
+        accumulator.recordExpired(slot)
+        return
+    }
+    when (policy) {
+        is PortalRecyclePolicy.TenantLease -> accumulator.recordTenantCandidate(slot, state, requestedTenant)
+        PortalRecyclePolicy.Reuse,
+        PortalRecyclePolicy.OneShot,
+        is PortalRecyclePolicy.MaxCalls,
+        is PortalRecyclePolicy.MaxUptime,
+        -> accumulator.recordReusableCandidate(slot)
+    }
 }
 
 internal fun Duration.toNanosSaturated(): Long =

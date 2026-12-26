@@ -32,7 +32,7 @@ public class PortalRuntimeLimits private constructor(
     /** Creates default runtime limits. */
     public constructor() : this(workers = 1)
 
-    /** Creates limits with default [PortalRecyclePolicy.Reuse] and zero standby workers. */
+    /** Creates limits with default [PortalRecyclePolicy.Reuse], zero standby workers, `minWorkers = workers`, and `idleKeepAlive = 5m`. */
     public constructor(
         workers: Int = 1,
         maxAdmissions: Int = 64,
@@ -75,6 +75,23 @@ public class PortalRuntimeLimits private constructor(
 
     /** Returns a copy reclaiming idle workers above [minWorkers] after [idleKeepAlive] elapses. */
     public fun withIdleKeepAlive(idleKeepAlive: Duration): PortalRuntimeLimits = withLifecycle(lifecycle.copy(idleKeepAlive = idleKeepAlive))
+
+    /** Atomically updates both [workers] and [minWorkers] so shrinking a fixed pool preserves validity. */
+    internal fun withWorkerBounds(
+        workers: Int,
+        minWorkers: Int,
+    ): PortalRuntimeLimits =
+        PortalRuntimeLimits(
+            workers = workers,
+            maxAdmissions = maxAdmissions,
+            callTimeoutMs = callTimeoutMs,
+            startupTimeoutMs = startupTimeoutMs,
+            closeTimeoutMs = closeTimeoutMs,
+            maxRequestBytes = maxRequestBytes,
+            maxResponseBytes = maxResponseBytes,
+            maxCapabilities = maxCapabilities,
+            lifecycle = lifecycle.copy(minWorkers = minWorkers),
+        )
 
     private fun withLifecycle(next: WorkerLifecycleLimits): PortalRuntimeLimits =
         PortalRuntimeLimits(

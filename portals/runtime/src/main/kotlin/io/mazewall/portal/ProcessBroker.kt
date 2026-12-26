@@ -141,6 +141,7 @@ public class ProcessBroker internal constructor(
         require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.standbyWorkers == 0) { "stateful Portal groups do not support standbyWorkers > 0" }
         require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.minWorkers > 0) { "stateful Portal groups do not support minWorkers == 0" }
         require(workerProfile.maxConcurrencyPerWorker == 1 || limits.recyclePolicy is PortalRecyclePolicy.Reuse) { "maxConcurrencyPerWorker > 1 does not support non-Reuse recyclePolicy" }
+        require(workerProfile.maxConcurrencyPerWorker == 1 || limits.minWorkers == limits.workers) { "multiplexed portal workers do not support elastic minWorkers < workers" }
         require(!workerProfile.requiresCgroup || cgroupRoot != null || launchProfile.isolatedEndpoint != null) {
             "limited portal worker profile requires a delegated cgroup root"
         }
@@ -342,7 +343,7 @@ public class ProcessBroker internal constructor(
                     synchronized(registries.lifecycleGate) {
                         val current = runtimeState
                         check(current.lifecycle == ProcessBrokerLifecycle.Starting) { "broker closed during startup" }
-                        acquired.forEach(workerOwnership::publishSlot)
+                        acquired.forEach { check(workerOwnership.publishSlot(it)) { "portal idle queue rejected startup worker" } }
                         acquired.forEach { worker -> multiplexedPool?.register(worker.slot) }
                         runtimeState = current.copy(
                             lifecycle = ProcessBrokerLifecycleMachine.evaluate(current.lifecycle, ProcessBrokerLifecycleEvent.StartupSucceeded).state,

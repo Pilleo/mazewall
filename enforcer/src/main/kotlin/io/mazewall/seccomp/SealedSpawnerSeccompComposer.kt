@@ -84,6 +84,7 @@ internal object SealedSpawnerSeccompComposer {
             Syscall.RT_SIGQUEUEINFO,
             Syscall.RT_TGSIGQUEUEINFO,
             Syscall.IOPRIO_SET,
+            Syscall.PERSONALITY,
         )
 
     fun compile(

@@ -165,6 +165,7 @@ internal class PortalWorkerSeccompComposerTest {
                 Syscall.PIDFD_GETFD,
                 Syscall.KEYCTL,
                 Syscall.UNSHARE,
+                Syscall.PERSONALITY,
                 Syscall.TRUNCATE,
                 Syscall.FTRUNCATE,
                 Syscall.RENAMEAT2,

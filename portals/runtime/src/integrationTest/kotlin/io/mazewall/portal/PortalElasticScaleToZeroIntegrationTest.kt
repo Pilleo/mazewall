@@ -129,10 +129,19 @@ class PortalElasticScaleToZeroIntegrationTest {
         assertFailsWith<IllegalArgumentException> {
             PortalRuntimeLimits(workers = 2).withMinWorkers(2).copy(workers = 1)
         }
+        val shrunk = PortalRuntimeLimits(workers = 2).withMinWorkers(2).withWorkerBounds(workers = 1, minWorkers = 1)
+        assertEquals(1, shrunk.workers)
+        assertEquals(1, shrunk.minWorkers)
         assertFailsWith<IllegalArgumentException> {
             ProcessBroker(
                 limits = PortalRuntimeLimits(workers = 1).withMinWorkers(0),
                 instanceMode = PortalInstanceMode.STATEFUL_SINGLETON,
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ProcessBroker(
+                limits = PortalRuntimeLimits(workers = 2).withMinWorkers(1),
+                workerProfile = PortalWorkerProfile(maxConcurrencyPerWorker = 2),
             )
         }
     }

@@ -93,6 +93,7 @@ internal object SeccompComposerPrimitives {
             Syscall.KEYCTL,
             Syscall.ADD_KEY,
             Syscall.REQUEST_KEY,
+            Syscall.PERSONALITY,
         )
 
     val READ_ONLY_FS_MUTATION_SYSCALLS: List<Syscall> =
@@ -394,6 +395,8 @@ internal object SeccompComposerPrimitives {
                 jumpUnconditional(denyLabel)
             } else {
                 jumpIfSet(PROT_WRITE_FLAG, jt = denyLabel)
+                loadAbsolute(argHi(MMAP_FLAGS_ARG_INDEX))
+                jumpIfEqual(0, jf = denyLabel)
                 loadAbsolute(argLo(MMAP_FLAGS_ARG_INDEX))
                 jumpIfSet(MAP_ANONYMOUS_FLAG, jt = denyLabel, jf = allowLabel)
             }

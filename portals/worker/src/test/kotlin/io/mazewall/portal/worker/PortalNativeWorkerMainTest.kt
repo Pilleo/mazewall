@@ -173,6 +173,7 @@ class PortalNativeWorkerMainTest {
         val probed = dispatcher.dispatch(PortalMethod.Generated(PortalNativeWorkerMain.MMAP_WX_PROBE_METHOD_ID), ByteArray(0), emptyList())
         assertEquals(NativeConstants.EPERM, ByteBuffer.wrap(probed).order(ByteOrder.BIG_ENDIAN).int)
 
+        var munmapCalledWith: Pair<Long, Long>? = null
         val allowEngine =
             object : io.mazewall.platform.engine.NativeEngine by LinuxNative.snapshot() {
                 override val fileSystem =
@@ -186,9 +187,40 @@ class PortalNativeWorkerMainTest {
                             offset: Long,
                         ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(4096L)
                     }
+                override val raw =
+                    object : io.mazewall.platform.engine.RawSyscallOperations by LinuxNative.snapshot().raw {
+                        override fun syscall(
+                            nr: Long,
+                            a1: io.mazewall.platform.syscall.NativeArg,
+                            a2: io.mazewall.platform.syscall.NativeArg,
+                            a3: io.mazewall.platform.syscall.NativeArg,
+                            a4: io.mazewall.platform.syscall.NativeArg,
+                            a5: io.mazewall.platform.syscall.NativeArg,
+                            a6: io.mazewall.platform.syscall.NativeArg,
+                        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                            val expectedMunmap =
+                                io.mazewall.platform.syscall.Syscall.MUNMAP
+                                    .numberFor(
+                                        io.mazewall.platform.syscall.Arch
+                                        .current(),
+                                    ).toLong()
+                            if (nr == expectedMunmap &&
+                                a1 is io.mazewall.platform.syscall.NativeArg.LongArg &&
+                                a2 is io.mazewall.platform.syscall.NativeArg.LongArg
+                            ) {
+                                munmapCalledWith = a1.value to a2.value
+                            }
+                            return LinuxNative.SyscallResult.Success(0L)
+                        }
+                    }
             }
         val allowedBytes = PortalNativeWorkerMain.probeMmapWxErrno(allowEngine)
         assertEquals(0, ByteBuffer.wrap(allowedBytes).order(ByteOrder.BIG_ENDIAN).int)
+        assertEquals(4096L to 4096L, munmapCalledWith)
+        assertFailsWith<IllegalArgumentException> {
+            PortalNativeWorkerMain.validateConfig(base.copy(isolatePerCall = true))
+        }
+        PortalNativeWorkerMain.validateConfig(base.copy(isolatePerCall = false))
         assertFailsWith<NoSuchElementException> {
             PortalNativeWorkerMain.dispatchBuiltin(PortalMethod.Checksum, ByteArray(0), emptyList(), allowEngine)
         }
@@ -197,6 +229,42 @@ class PortalNativeWorkerMainTest {
         PortalNativeWorkerMain.verifyExpectedPolicy(strictPolicy, allowScratchWrites = false)
         assertFailsWith<IllegalStateException> {
             PortalNativeWorkerMain.verifyExpectedPolicy(strictPolicy, allowScratchWrites = true)
+        }
+        val complete =
+            io.mazewall.enforcer.api.InstallationProgress(
+                processWide = true,
+                seccompApplied = true,
+                landlockApplied = true,
+            )
+        PortalNativeWorkerMain.validateReceiptFlags(
+            fallback = io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL,
+            processWide = true,
+            landlockApplied = true,
+            progress = complete,
+        )
+        val nonFailFallback = io.mazewall.enforcer.api.Platform.FallbackBehavior.entries
+            .first { it != io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL }
+        val invalidFlags =
+            listOf(
+                Triple(nonFailFallback, true, complete),
+                Triple(io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL, false, complete),
+                Triple(io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL, true, null),
+                Triple(io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL, true, complete.copy(processWide = false)),
+                Triple(io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL, true, complete.copy(seccompApplied = false)),
+                Triple(io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL, true, complete.copy(landlockApplied = false)),
+            )
+        for ((fb, pw, prog) in invalidFlags) {
+            assertFailsWith<IllegalStateException> {
+                PortalNativeWorkerMain.validateReceiptFlags(fb, pw, landlockApplied = true, progress = prog)
+            }
+        }
+        assertFailsWith<IllegalStateException> {
+            PortalNativeWorkerMain.validateReceiptFlags(
+                io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL,
+                processWide = true,
+                landlockApplied = false,
+                progress = complete,
+            )
         }
     }
 

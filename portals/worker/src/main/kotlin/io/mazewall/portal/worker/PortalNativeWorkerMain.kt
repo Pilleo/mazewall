@@ -1,5 +1,6 @@
 package io.mazewall.portal.worker
 
+import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.PortalWorkerContainment
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
@@ -10,6 +11,9 @@ import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.MmapFlags
 import io.mazewall.platform.lifecycle.MmapProt
 import io.mazewall.platform.socket.RealSocketManager
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
 import io.mazewall.portal.Capability
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalFrame
@@ -19,6 +23,7 @@ import io.mazewall.portal.wire.PortalRequestWriter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Dedicated GraalVM Native Image worker entrypoint enforcing inherited pre-exec Landlock
@@ -74,6 +79,7 @@ public object PortalNativeWorkerMain {
         onChannel: (PortalChannel) -> Unit,
     ) {
         val config = parseArgs(args)
+        validateConfig(config)
         val engine = LinuxNative.snapshot()
         val sockets = RealSocketManager
         // Adopt FD 3 and configure O_NONBLOCK before installing TSYNC Seccomp (which denies fcntl(F_SETFL)).
@@ -99,10 +105,22 @@ public object PortalNativeWorkerMain {
         verifyContainmentReceipt(receipt, receiptLifetime, config.allowScratchWrites)
         val dispatcher = createDispatcher(config.maxResponseBytes, engine)
         val driver = PortalWorkerDriver(ChannelWorkerTransport(channel, config.idleTimeoutMs), dispatcher, maxConcurrency = 1)
-        println(READY)
-        System.out.flush()
-        check(!System.out.checkError()) { "native portal worker readiness publication failed" }
-        driver.run()
+        val watchdogActive = AtomicBoolean(true)
+        var watchdog: Thread? = null
+        try {
+            watchdog = PortalBrokerWatchdog.start(channel, watchdogActive)
+            println(READY)
+            System.out.flush()
+            check(!System.out.checkError()) { "native portal worker readiness publication failed" }
+            driver.run()
+        } finally {
+            watchdogActive.set(false)
+            watchdog?.interrupt()
+        }
+    }
+
+    internal fun validateConfig(config: NativeWorkerConfig) {
+        require(!config.isolatePerCall) { "--isolate-per-call is not yet wired" }
     }
 
     internal fun verifyContainmentReceipt(
@@ -111,12 +129,38 @@ public object PortalNativeWorkerMain {
         allowScratchWrites: Boolean,
     ) {
         val installation = receipt.installationReceipt
-        receiptLifetime.retain(installation)
         val _ = installation.requireInstalled()
         installation.failure?.let { throw it }
+        validateReceiptFlags(
+            fallback = installation.fallback,
+            processWide = installation.processWide,
+            landlockApplied = installation.landlockApplied,
+            progress = installation.progress,
+        )
         verifyExpectedPolicy(installation.requestedPolicy, allowScratchWrites)
         if (receipt.signalScopedByLandlock) {
             val _ = installation.requireProcessWideSignalIsolation()
+        }
+        receiptLifetime.retain(installation)
+    }
+
+    internal fun validateReceiptFlags(
+        fallback: Platform.FallbackBehavior,
+        processWide: Boolean,
+        landlockApplied: Boolean,
+        progress: io.mazewall.enforcer.api.InstallationProgress?,
+    ) {
+        check(fallback == Platform.FallbackBehavior.FAIL) {
+            "native worker receipt forbids fallback"
+        }
+        check(
+            processWide &&
+                landlockApplied &&
+                progress?.processWide == true &&
+                progress.seccompApplied &&
+                progress.landlockApplied,
+        ) {
+            "native worker requires newly installed process-wide Seccomp and filesystem containment"
         }
     }
 
@@ -275,7 +319,16 @@ public object PortalNativeWorkerMain {
                         offset = 0L,
                     )
             ) {
-                is LinuxNative.SyscallResult.Success -> 0
+                is LinuxNative.SyscallResult.Success -> {
+                    val munmapNr = Syscall.MUNMAP.numberFor(Arch.current()).toLong()
+                    val _ =
+                        engine.raw.syscall(
+                            munmapNr,
+                            NativeArg.LongArg(result.value),
+                            NativeArg.LongArg(PROBE_PAGE_BYTES),
+                        )
+                    0
+                }
                 is LinuxNative.SyscallResult.Error<*> -> result.errno
             }
         return ByteBuffer

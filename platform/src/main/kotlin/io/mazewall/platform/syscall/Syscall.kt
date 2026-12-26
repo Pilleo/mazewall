@@ -63,6 +63,7 @@ public enum class Syscall private constructor(
     IOCTL(16, 29),
     PRCTL(157, 167),
     ARCH_PRCTL(158, -1),
+    PERSONALITY(135, 92),
     READ(0, 63),
     WRITE(1, 64),
     CLOSE(3, 57),

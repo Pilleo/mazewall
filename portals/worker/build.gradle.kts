@@ -86,11 +86,12 @@ tasks.test {
 val nativeWorkerBinary: Provider<RegularFile> = layout.buildDirectory.file("native/portal-native-worker")
 
 fun findGraalNativeImageExecutable(): String? {
+    val userHome = System.getProperty("user.home")
     val candidates =
         listOfNotNull(
+            System.getenv("GRAALVM_HOME")?.let { "$it/bin/native-image" },
             System.getenv("JAVA_HOME")?.let { "$it/bin/native-image" },
-            "/home/leanid/.sdkman/candidates/java/25.4.4+1-graal/bin/native-image",
-            "/home/leanid/.sdkman/candidates/java/current/bin/native-image",
+            userHome?.let { "$it/.sdkman/candidates/java/current/bin/native-image" },
         )
     return candidates.firstOrNull { File(it).canExecute() }
         ?: System
@@ -115,7 +116,7 @@ val compileNativePthreadEntry =
         doFirst {
             objFile.parentFile.mkdirs()
         }
-        commandLine("gcc", "-c", "-O2", "-fPIC", srcPath, "-o", objFile.absolutePath)
+        commandLine("gcc", "-c", "-O2", "-fPIC", "-Wall", "-Wextra", "-Werror", "-fstack-protector-strong", srcPath, "-o", objFile.absolutePath)
     }
 
 tasks.register<Exec>("nativeWorkerImage") {
@@ -129,7 +130,7 @@ tasks.register<Exec>("nativeWorkerImage") {
     doFirst {
         val nativeImageBin =
             findGraalNativeImageExecutable()
-                ?: throw GradleException("GraalVM native-image executable not found in JAVA_HOME, SDKMAN, or PATH")
+                ?: throw GradleException("GraalVM native-image executable not found in GRAALVM_HOME, JAVA_HOME, SDKMAN, or PATH")
         val objFile = pthreadEntryObject.get().asFile
         outputFile.parentFile.mkdirs()
         val cp = portalWorkerJarFiles.files.joinToString(File.pathSeparator) { it.absolutePath }
@@ -140,6 +141,7 @@ tasks.register<Exec>("nativeWorkerImage") {
             "-H:-UseContainerSupport",
             "-H:NativeLinkerOption=${objFile.absolutePath}",
             "-H:NativeLinkerOption=-Wl,--wrap=main",
+            "-H:NativeLinkerOption=-Wl,-z,noexecstack",
             "-H:NativeLinkerOption=-lpthread",
             "-cp",
             cp,

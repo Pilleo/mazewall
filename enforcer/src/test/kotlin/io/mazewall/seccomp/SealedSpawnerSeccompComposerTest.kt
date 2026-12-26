@@ -27,6 +27,7 @@ internal class SealedSpawnerSeccompComposerTest {
         const val CLONE_THREAD = 0x00010000L
         const val CLONE_NEWUSER = 0x10000000L
         const val SIGCHLD = 17L
+        const val HIGH_WORD_SPOOF = 1L shl 32
 
         @JvmStatic
         fun arches(): Stream<Arch> = Stream.of(Arch.AMD64, Arch.AARCH64)
@@ -73,11 +74,16 @@ internal class SealedSpawnerSeccompComposerTest {
         assertEquals(eperm(), simulate(insns, arch, Syscall.PRCTL, NativeConstants.PR_SET_PTRACER.toLong(), 0L))
         assertEquals(eperm(), simulate(insns, arch, Syscall.PRCTL, NativeConstants.PR_SET_MM.toLong(), 0L))
 
-        // Static-only W^X blocks all PROT_EXEC mmap & mprotect
+        // Static-only W^X blocks all PROT_EXEC mmap & mprotect (and non-zero argHi(2))
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.MMAP, 0L, 4096L, PROT_READ or PROT_WRITE, MAP_PRIVATE or MAP_ANONYMOUS))
         assertEquals(eperm(), simulate(insns, arch, Syscall.MMAP, 0L, 4096L, PROT_READ or PROT_EXEC, MAP_PRIVATE))
         assertEquals(eperm(), simulate(insns, arch, Syscall.MPROTECT, 0L, 4096L, PROT_READ or PROT_EXEC))
         assertEquals(eperm(), simulate(insns, arch, Syscall.PKEY_MPROTECT, 0L, 4096L, PROT_EXEC))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.MMAP, 0L, 4096L, HIGH_WORD_SPOOF or PROT_READ, MAP_PRIVATE or MAP_ANONYMOUS))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.MPROTECT, 0L, 4096L, HIGH_WORD_SPOOF or PROT_READ))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.PKEY_MPROTECT, 0L, 4096L, HIGH_WORD_SPOOF or PROT_READ))
+        // personality(READ_IMPLIES_EXEC) unconditionally denied
+        assertEquals(eperm(), simulate(insns, arch, Syscall.PERSONALITY, 0x0400000L))
 
         // clone3 -> ENOSYS; clone permits CLONE_THREAD and CLONE_VM|CLONE_VFORK only when !allowChildFork
         assertEquals(enosys(), simulate(insns, arch, Syscall.CLONE3, 0L))
@@ -131,9 +137,11 @@ internal class SealedSpawnerSeccompComposerTest {
 
         // File-backed RX mmap (ld-linux.so) allowed
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.MMAP, 0L, 4096L, PROT_READ or PROT_EXEC, MAP_PRIVATE))
-        // RWX and anonymous RX still blocked
+        // RWX, anonymous RX, and non-zero flags high word still blocked
         assertEquals(eperm(), simulate(insns, arch, Syscall.MMAP, 0L, 4096L, PROT_READ or PROT_WRITE or PROT_EXEC, MAP_PRIVATE))
         assertEquals(eperm(), simulate(insns, arch, Syscall.MMAP, 0L, 4096L, PROT_READ or PROT_EXEC, MAP_PRIVATE or MAP_ANONYMOUS))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.MMAP, 0L, 4096L, PROT_READ or PROT_EXEC, HIGH_WORD_SPOOF or MAP_PRIVATE))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.PERSONALITY, 0x0400000L))
         // TCP stream allowed, UDP/bind/listen blocked
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.SOCKET, NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_STREAM.toLong(), 0L))
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.CONNECT, 4L, 0L, 16L))

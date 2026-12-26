@@ -1,3 +1,4 @@
+#include <limits.h>
 #include <pthread.h>
 #include <stddef.h>
 
@@ -29,7 +30,13 @@ int __wrap_main(int argc, char **argv) {
     if (pthread_attr_init(&attr) != 0) {
         return 1;
     }
-    const size_t stack_size = 4u * 1024u * 1024u;
+    const size_t min_stack = 4u * 1024u * 1024u;
+#ifdef PTHREAD_STACK_MIN
+    const size_t pthread_min = (size_t)PTHREAD_STACK_MIN;
+    const size_t stack_size = min_stack < pthread_min ? pthread_min : min_stack;
+#else
+    const size_t stack_size = min_stack;
+#endif
     if (pthread_attr_setstacksize(&attr, stack_size) != 0) {
         pthread_attr_destroy(&attr);
         return 1;

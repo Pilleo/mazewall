@@ -23,6 +23,7 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlin.system.measureNanoTime
 
 class PortalNativeWorkerWxIntegrationTest {
@@ -45,6 +46,8 @@ class PortalNativeWorkerWxIntegrationTest {
         val workerFd = pair.second
         val channel = PortalChannel(brokerFd, sockets, useEpollWait = false)
         var process: Process? = null
+        var outputReader: BufferedReader? = null
+        var failed = false
         try {
             val startNanos = System.nanoTime()
             val launch =
@@ -60,10 +63,8 @@ class PortalNativeWorkerWxIntegrationTest {
                     ),
                 )
             process = launch.process
-            val readyLine =
-                BufferedReader(InputStreamReader(process.inputStream, Charsets.UTF_8)).use { reader ->
-                    reader.readLine()
-                }
+            outputReader = BufferedReader(InputStreamReader(process.inputStream, Charsets.UTF_8))
+            val readyLine = outputReader.readLine()
             val coldReadyMs = (System.nanoTime() - startNanos) / 1_000_000.0
             println("portal-native-worker cold readiness: %.2f ms".format(coldReadyMs))
             assertEquals(PortalNativeWorkerMain.READY, readyLine)
@@ -97,13 +98,27 @@ class PortalNativeWorkerWxIntegrationTest {
             assertEquals(2, probeReply.requestId)
             val probeErrno = ByteBuffer.wrap(probeReply.payload.unsafeBytes()).order(ByteOrder.BIG_ENDIAN).int
             assertEquals(NativeConstants.EPERM, probeErrno, "mmap(PROT_READ|PROT_EXEC) must fail with EPERM in native worker")
+        } catch (t: Throwable) {
+            failed = true
+            throw t
         } finally {
             channel.retire()
+            val exitedCleanly = process?.waitFor(5, TimeUnit.SECONDS) == true
+            if (!exitedCleanly) {
+                process?.destroyForcibly()
+                process?.waitFor()
+            }
+            val exitCode = process?.exitValue()
+            if (failed || (exitCode != null && exitCode != 0)) {
+                val remaining = outputReader?.let { reader -> runCatching { reader.readText() }.getOrNull() }.orEmpty()
+                if (remaining.isNotBlank()) {
+                    System.err.println("portal-native-worker output (exit=$exitCode):\n$remaining")
+                }
+            }
+            runCatching { outputReader?.close() }
             runCatching { process?.outputStream?.close() }
             runCatching { process?.inputStream?.close() }
             runCatching { process?.errorStream?.close() }
-            process?.destroyForcibly()
-            process?.waitFor()
         }
     }
 }

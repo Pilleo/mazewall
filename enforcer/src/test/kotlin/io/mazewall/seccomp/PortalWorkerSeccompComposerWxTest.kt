@@ -129,6 +129,18 @@ internal class PortalWorkerSeccompComposerWxTest {
                 longArrayOf(0L, 4096L, HIGH_WORD_SPOOF or PROT_READ, 0L),
             ),
         )
+        // personality(READ_IMPLIES_EXEC) -> EPERM
+        val personalityNr = Syscall.PERSONALITY.numberFor(arch)
+        assertTrue(personalityNr >= 0)
+        assertEquals(
+            eperm(),
+            BpfSymbolicVerifier.verdictForExact(
+                insns,
+                arch,
+                personalityNr,
+                longArrayOf(0x0400000L),
+            ),
+        )
     }
 
     @ParameterizedTest

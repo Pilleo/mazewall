@@ -276,12 +276,14 @@ class PortalSlotRetirementResilienceTest {
             assertEquals(ProcessBrokerLifecycle.Running, harness.lifecycle.get())
 
             // Caller timeouts do not consume the crash-loop budget.
+            harness.registries.idle.remove(afterCrash1)
             harness.ownership.scheduleRecycle(afterCrash1, RecycleReason.CALLER_TIMEOUT)
             val afterTimeout1 = assertNotNull(harness.registries.idle.poll(5, TimeUnit.SECONDS))
             extraSlots.add(afterTimeout1)
             assertEquals(ProcessBrokerLifecycle.Running, harness.lifecycle.get())
 
             // Crash 2 hits cooldown instead of permanently locking the broker into Failed, then recovers after the window.
+            harness.registries.idle.remove(afterTimeout1)
             harness.ownership.scheduleRecycle(afterTimeout1, RecycleReason.WORKER_FAILURE)
             val afterCooldown = assertNotNull(harness.registries.idle.poll(5, TimeUnit.SECONDS))
             extraSlots.add(afterCooldown)

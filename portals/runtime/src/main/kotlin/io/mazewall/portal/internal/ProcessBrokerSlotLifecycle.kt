@@ -36,6 +36,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import java.util.logging.Level
 import java.util.logging.Logger
@@ -413,6 +414,8 @@ internal class WorkerOwnership(
         Thread.ofVirtual().name("portal-broker-maintenance", 0).factory(),
     )
 
+    internal val inFlightSpawns = AtomicInteger(0)
+
     @Volatile private var recycleCoordinator: PortalRecycleCoordinator? = null
     private var replacementAttempts = emptyList<Long>() // Owned by the serial maintenance executor.
     private var cooldownUntilNanos: Long? = null // Guarded by registries.lifecycleGate.
@@ -523,8 +526,8 @@ internal class WorkerOwnership(
     // SUPPRESSION-RATIONALE: [worker-boundary] Serial maintenance executor logs replenishment Exceptions instead of terminating the pool while letting fatal Errors propagate.
     @Suppress("TooGenericExceptionCaught")
     private fun spawnReplacement(reason: RecycleReason) {
+        if (!tryReserveReplacement(reason)) return
         try {
-            if (!shouldAttemptReplacement(reason)) return
             val coordinator = recycleCoordinator
             val fresh = spawnWorkerFn()
             publishReplacement(fresh, reason, coordinator)
@@ -539,10 +542,12 @@ internal class WorkerOwnership(
                     registries.provisionalSlots.isEmpty()
             }
             if (depleted) handleDepletedReplenishmentFailure(failure)
+        } finally {
+            inFlightSpawns.decrementAndGet()
         }
     }
 
-    private fun shouldAttemptReplacement(reason: RecycleReason): Boolean {
+    private fun tryReserveReplacement(reason: RecycleReason): Boolean {
         if (getLifecycle() != ProcessBrokerLifecycle.Running) return false
         val proceed =
             when (val gate = consumeReplacementAttempt(reason)) {
@@ -555,7 +560,18 @@ internal class WorkerOwnership(
             }
         if (!proceed) return false
         val coordinator = recycleCoordinator
-        return reason != RecycleReason.DETERMINISTIC_RECYCLE || coordinator == null || coordinator.needsReplacement()
+        return synchronized(registries.lifecycleGate) {
+            if (getLifecycle() != ProcessBrokerLifecycle.Running) return@synchronized false
+            val needed =
+                if (reason == RecycleReason.DETERMINISTIC_RECYCLE) {
+                    coordinator == null || coordinator.needsReplacementLocked()
+                } else {
+                    coordinator == null || coordinator.hasWorkerCapacityLocked()
+                }
+            if (!needed) return@synchronized false
+            inFlightSpawns.incrementAndGet()
+            true
+        }
     }
 
     private fun publishReplacement(
@@ -571,9 +587,15 @@ internal class WorkerOwnership(
             }
             coordinator.refillStandby()
         } else {
-            // On rejection the provisional owner stays registered for close to retire.
+            // On shutdown rejection the provisional owner stays registered for close to retire.
+            var destroyOverflow = false
             synchronized(registries.lifecycleGate) {
-                if (getLifecycle() == ProcessBrokerLifecycle.Running) publishSlot(fresh)
+                if (getLifecycle() == ProcessBrokerLifecycle.Running) {
+                    destroyOverflow = !publishSlot(fresh)
+                }
+            }
+            if (destroyOverflow) {
+                val _ = destroyer.destroySlot(fresh.slot)
             }
         }
     }
@@ -676,7 +698,8 @@ internal class WorkerOwnership(
     }
 
     /** Moves a ready slot into the live pool while the caller holds the lifecycle gate. */
-    fun publishSlot(acquired: AcquiredWorker) {
+    fun publishSlot(acquired: AcquiredWorker): Boolean {
+        if (!registries.idle.offer(acquired.slot)) return false
         cooldownUntilNanos = null
         registries.trackedSlots.add(acquired.slot)
         check(registries.provisionalSlots.remove(acquired.slot)) { "portal worker was not registered before publication" }
@@ -684,14 +707,16 @@ internal class WorkerOwnership(
             ?.audit
             ?.markPublished()
         recycleCoordinator?.onSlotPublished(acquired.slot)
-        registries.idle.add(acquired.slot)
         onStartedLifecycle(acquired.startedLifecycle)
+        return true
     }
 
     /** Pool the slot unless the broker closed meanwhile; destroy orphans outside the lifecycle lock. */
     fun returnToPoolOrDestroy(slot: WorkerSlot) {
         val pooled = synchronized(registries.lifecycleGate) {
-            getLifecycle() == ProcessBrokerLifecycle.Running && registries.idle.offer(slot)
+            if (getLifecycle() != ProcessBrokerLifecycle.Running) return@synchronized false
+            recycleCoordinator?.markReturnedToIdle(slot)
+            registries.idle.offer(slot)
         }
         if (!pooled) destroyer.destroySlot(slot)
     }

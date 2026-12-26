@@ -7,7 +7,6 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.logging.Level
 
@@ -25,7 +24,6 @@ internal class PortalElasticScaler(
     private val recycleCoordinator: PortalRecycleCoordinator,
     private val nanoClock: () -> Long = System::nanoTime,
 ) {
-    private val inFlightSpawns = AtomicInteger(0)
     private val closed = AtomicBoolean(false)
     private val sweepFuture = AtomicReference<ScheduledFuture<*>?>(null)
 
@@ -52,49 +50,69 @@ internal class PortalElasticScaler(
         sweepFuture.getAndSet(null)?.cancel(false)
     }
 
-    fun maybeScaleOut() {
+    fun maybeScaleOut(requireIdleEmpty: Boolean = true) {
         if (limits.minWorkers >= limits.workers || closed.get()) return
-        val shouldSpawn = synchronized(registries.lifecycleGate) { reserveScaleOutSlotLocked() }
+        val shouldSpawn = synchronized(registries.lifecycleGate) { reserveScaleOutSlotLocked(requireIdleEmpty) }
         if (!shouldSpawn) return
         try {
-            ownership.maintenance.execute(::runScaleOutSpawn)
+            ownership.maintenance.execute { runScaleOutSpawn(requireIdleEmpty) }
         } catch (rejected: RejectedExecutionException) {
-            inFlightSpawns.decrementAndGet()
+            ownership.inFlightSpawns.decrementAndGet()
             ownership.logger.log(Level.FINE, "elastic scale-out skipped during shutdown", rejected)
         }
     }
 
-    private fun reserveScaleOutSlotLocked(): Boolean {
+    private fun reserveScaleOutSlotLocked(requireIdleEmpty: Boolean): Boolean {
+        val waiting = recycleCoordinator.waitingCallersCount()
+        val inFlight = ownership.inFlightSpawns.get()
+        val unmetDemand = maxOf(1, waiting) - registries.idle.size
+        val maxInFlight = if (requireIdleEmpty) unmetDemand else maxOf(1, waiting)
         val eligible =
             ownership.lifecycle() == ProcessBrokerLifecycle.Running &&
                 !ownership.isRestartCooldownActive(nanoClock()) &&
-                registries.idle.isEmpty() &&
-                (registries.trackedSlots.size + registries.provisionalSlots.size + inFlightSpawns.get()) < limits.workers
+                (!requireIdleEmpty || unmetDemand > 0) &&
+                recycleCoordinator.hasWorkerCapacityLocked() &&
+                inFlight < maxInFlight
         if (!eligible) return false
-        inFlightSpawns.incrementAndGet()
+        ownership.inFlightSpawns.incrementAndGet()
         return true
+    }
+
+    private fun shouldProceedWithSpawnLocked(requireIdleEmpty: Boolean): Boolean {
+        val otherInFlight = (ownership.inFlightSpawns.get() - 1).coerceAtLeast(0)
+        val activeNonStandby = recycleCoordinator.activeNonStandbyLocked()
+        val waiting = recycleCoordinator.waitingCallersCount()
+        val hasDemand = !requireIdleEmpty || registries.idle.size < maxOf(1, waiting)
+        return !closed.get() &&
+            ownership.lifecycle() == ProcessBrokerLifecycle.Running &&
+            hasDemand &&
+            (activeNonStandby + registries.provisionalSlots.size + otherInFlight) < limits.workers
     }
 
     // SUPPRESSION-RATIONALE: [worker-boundary] Log elastic spawn and cleanup Exceptions without terminating maintenance while letting fatal Errors propagate.
     @Suppress("TooGenericExceptionCaught")
-    private fun runScaleOutSpawn() {
-        var orphan: AcquiredWorker? = null
+    private fun runScaleOutSpawn(requireIdleEmpty: Boolean) {
         try {
-            if (closed.get() || ownership.lifecycle() != ProcessBrokerLifecycle.Running) return
-            val spawned = ownership.spawnWorker()
-            orphan = spawned
-            if (recycleCoordinator.placeReplacement(spawned)) {
-                ownership.notifyWorkerStarted(spawned.startedLifecycle)
-                orphan = null
+            var orphan: AcquiredWorker? = null
+            try {
+                val proceed = synchronized(registries.lifecycleGate) { shouldProceedWithSpawnLocked(requireIdleEmpty) }
+                if (!proceed) return
+                val spawned = ownership.spawnWorker()
+                orphan = spawned
+                if (recycleCoordinator.placeReplacement(spawned)) {
+                    ownership.notifyWorkerStarted(spawned.startedLifecycle)
+                    orphan = null
+                }
+            } catch (refused: ContainmentChildLaunch.Refused) {
+                ownership.stopAdmissionAfterWorkerLoss(requireNotNull(refused.message))
+                ownership.logger.log(Level.WARNING, "elastic scale-out worker launch refused", refused)
+            } catch (failure: Exception) {
+                ownership.logger.log(Level.WARNING, "elastic scale-out failed to spawn portal worker", failure)
+            } finally {
+                orphan?.let { rejected -> destroyRejectedSpawn(rejected) }
             }
-        } catch (refused: ContainmentChildLaunch.Refused) {
-            ownership.stopAdmissionAfterWorkerLoss(requireNotNull(refused.message))
-            ownership.logger.log(Level.WARNING, "elastic scale-out worker launch refused", refused)
-        } catch (failure: Exception) {
-            ownership.logger.log(Level.WARNING, "elastic scale-out failed to spawn portal worker", failure)
         } finally {
-            orphan?.let { rejected -> destroyRejectedSpawn(rejected) }
-            inFlightSpawns.decrementAndGet()
+            ownership.inFlightSpawns.decrementAndGet()
         }
     }
 
@@ -122,25 +140,38 @@ internal class PortalElasticScaler(
     ): List<WorkerSlot> =
         synchronized(registries.lifecycleGate) {
             if (ownership.lifecycle() != ProcessBrokerLifecycle.Running) return@synchronized emptyList()
-            val maxReclaim = registries.trackedSlots.size - limits.minWorkers
-            if (maxReclaim <= 0 || registries.idle.isEmpty()) return@synchronized emptyList()
-            val candidates = ArrayList<WorkerSlot>(registries.idle.size)
-            registries.idle.drainTo(candidates)
-            val victims = ArrayList<WorkerSlot>(minOf(maxReclaim, candidates.size))
-            val keep = ArrayList<WorkerSlot>(candidates.size)
-            for (slot in candidates) {
-                if (victims.size < maxReclaim && recycleCoordinator.isIdleExpired(slot, nowNanos, keepAliveNanos)) {
-                    registries.trackedSlots.remove(slot)
-                    registries.retiringSlots.add(slot)
-                    recycleCoordinator.onSlotRetired(slot)
-                    victims.add(slot)
-                } else {
-                    keep.add(slot)
-                }
+            val maxReclaim = recycleCoordinator.activeNonStandbyLocked() - limits.minWorkers
+            val victims = ArrayList<WorkerSlot>()
+            if (maxReclaim > 0 && registries.idle.isNotEmpty()) {
+                drainExpiredIdleLocked(maxReclaim, nowNanos, keepAliveNanos, victims)
             }
-            keep.forEach { slot -> registries.idle.offer(slot) }
+            if (recycleCoordinator.isScaledToZeroLocked()) {
+                victims.addAll(recycleCoordinator.drainExpiredStandbyLocked(nowNanos, keepAliveNanos))
+            }
             victims
         }
+
+    private fun drainExpiredIdleLocked(
+        maxReclaim: Int,
+        nowNanos: Long,
+        keepAliveNanos: Long,
+        victims: MutableList<WorkerSlot>,
+    ) {
+        val candidates = ArrayList<WorkerSlot>(registries.idle.size)
+        registries.idle.drainTo(candidates)
+        val keep = ArrayList<WorkerSlot>(candidates.size)
+        for (slot in candidates) {
+            if (victims.size < maxReclaim && recycleCoordinator.isIdleExpired(slot, nowNanos, keepAliveNanos)) {
+                registries.trackedSlots.remove(slot)
+                registries.retiringSlots.add(slot)
+                recycleCoordinator.onSlotRetired(slot)
+                victims.add(slot)
+            } else {
+                keep.add(slot)
+            }
+        }
+        keep.forEach { slot -> registries.idle.offer(slot) }
+    }
 
     // SUPPRESSION-RATIONALE: [cleanup-boundary] Log scale-in slot teardown Exceptions without triggering replenishment or crash counters while letting fatal Errors propagate.
     @Suppress("TooGenericExceptionCaught")
@@ -154,7 +185,13 @@ internal class PortalElasticScaler(
     }
 
     private fun sweepIntervalMillis(): Long {
-        val halfKeepAliveMs = limits.idleKeepAlive.toMillis() / 2L
+        val keepAliveMs =
+            try {
+                limits.idleKeepAlive.toMillis()
+            } catch (_: ArithmeticException) {
+                return MAX_SWEEP_INTERVAL_MS
+            }
+        val halfKeepAliveMs = keepAliveMs / 2L
         return halfKeepAliveMs.coerceIn(MIN_SWEEP_INTERVAL_MS, MAX_SWEEP_INTERVAL_MS)
     }
 }

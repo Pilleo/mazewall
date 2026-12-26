@@ -223,6 +223,7 @@ class SyscallTest {
             Syscall.SPLICE to if (arch == Arch.AMD64) 275 else 76,
             Syscall.TEE to if (arch == Arch.AMD64) 276 else 77,
             Syscall.VMSPLICE to if (arch == Arch.AMD64) 278 else 75,
+            Syscall.PERSONALITY to if (arch == Arch.AMD64) 135 else 92,
         )
 
     @Test
@@ -316,6 +317,7 @@ class SyscallTest {
                 Triple(Syscall.SOCKETPAIR, 53, 199),
                 Triple(Syscall.SETSID, 112, 157),
                 Triple(Syscall.SETPGID, 109, 154),
+                Triple(Syscall.PERSONALITY, 135, 92),
             )
         for ((syscall, amd64Nr, aarch64Nr) in expectedPairs) {
             assertEquals(amd64Nr, syscall.numberFor(Arch.AMD64), "AMD64 mismatch for $syscall")
