@@ -92,7 +92,10 @@ internal object LiveObservationProtocol {
     const val MAX_LIVE_SUFFIX_BYTES = 4095
     const val MAX_LIVE_RUNTIME_CAPABILITIES = 64
 
-    fun liveAllowedOpenFlags(arch: Arch): Int = NativeConstants.O_CLOEXEC or NativeConstants.openFlagsFor(arch).largefile
+    fun liveAllowedOpenFlags(arch: Arch): Int {
+        val archFlags = NativeConstants.openFlagsFor(arch)
+        return NativeConstants.O_CLOEXEC or archFlags.largefile or archFlags.nofollow
+    }
 
     fun isAllowedOpenFlagsAnySupportedArch(openFlags: Int): Boolean =
         (openFlags and liveAllowedOpenFlags(Arch.AMD64).inv()) == 0 ||

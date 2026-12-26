@@ -213,18 +213,32 @@ internal class SupervisorNotificationMachineTest {
 
     @Test
     fun `LiveObservationProtocol parseLiveOpen uses architecture-specific syscall numbers and O_LARGEFILE`() {
-        val amd64Largefile = NativeConstants.openFlagsFor(Arch.AMD64).largefile
-        val aarch64Largefile = NativeConstants.openFlagsFor(Arch.AARCH64).largefile
+        val amd64Flags = NativeConstants.openFlagsFor(Arch.AMD64)
+        val aarch64Flags = NativeConstants.openFlagsFor(Arch.AARCH64)
         val amd64Parsed = LiveObservationProtocol.parseLiveOpen(
             Arch.AUDIT_ARCH_X86_64,
             Syscall.OPENAT.numberFor(Arch.AMD64),
-            longArrayOf(NativeConstants.AT_FDCWD.toLong(), 0x1000L, (NativeConstants.O_CLOEXEC or amd64Largefile).toLong(), 0L, 0L, 0L),
+            longArrayOf(
+                NativeConstants.AT_FDCWD.toLong(),
+                0x1000L,
+                (NativeConstants.O_CLOEXEC or amd64Flags.largefile or amd64Flags.nofollow).toLong(),
+                0L,
+                0L,
+                0L,
+            ),
         )
         assertEquals(Syscall.OPENAT, amd64Parsed?.syscall)
         val aarch64Parsed = LiveObservationProtocol.parseLiveOpen(
             Arch.AUDIT_ARCH_AARCH64,
             Syscall.OPENAT.numberFor(Arch.AARCH64),
-            longArrayOf(NativeConstants.AT_FDCWD.toLong(), 0x1000L, (NativeConstants.O_CLOEXEC or aarch64Largefile).toLong(), 0L, 0L, 0L),
+            longArrayOf(
+                NativeConstants.AT_FDCWD.toLong(),
+                0x1000L,
+                (NativeConstants.O_CLOEXEC or aarch64Flags.largefile or aarch64Flags.nofollow).toLong(),
+                0L,
+                0L,
+                0L,
+            ),
         )
         assertEquals(Syscall.OPENAT, aarch64Parsed?.syscall)
         // AMD64 openat number (257) is not openat on aarch64 (56).
@@ -236,5 +250,29 @@ internal class SupervisorNotificationMachineTest {
                 longArrayOf(NativeConstants.AT_FDCWD.toLong(), 0x1000L, NativeConstants.O_CLOEXEC.toLong(), 0L, 0L, 0L),
             ),
         )
+        // Mutating/write flags remain rejected even alongside O_NOFOLLOW.
+        for (denied in listOf(
+            NativeConstants.O_WRONLY,
+            NativeConstants.O_RDWR,
+            NativeConstants.O_CREAT,
+            NativeConstants.O_TRUNC,
+            NativeConstants.O_APPEND,
+        )) {
+            assertEquals(
+                null,
+                LiveObservationProtocol.parseLiveOpen(
+                    Arch.AUDIT_ARCH_X86_64,
+                    Syscall.OPENAT.numberFor(Arch.AMD64),
+                    longArrayOf(
+                        NativeConstants.AT_FDCWD.toLong(),
+                        0x1000L,
+                        (NativeConstants.O_CLOEXEC or amd64Flags.nofollow or denied).toLong(),
+                        0L,
+                        0L,
+                        0L,
+                    ),
+                ),
+            )
+        }
     }
 }

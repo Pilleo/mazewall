@@ -8,6 +8,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.concurrent.TimeUnit
 import java.util.jar.JarEntry
 import java.util.jar.JarFile
@@ -19,8 +21,8 @@ import kotlin.test.assertTrue
 
 /**
  * End-to-end real-kernel Mode B (`libmazewall_manifest_probe.so` + `libmazewall_live_stack.so`
- * + Manifest v2 + JPMS `--module-path` + `/proc/self/map_files`) verification inside the confined
- * helper container.
+ * + Manifest v2 + JPMS `--module-path` + `LiveCorridorPlan` v1 + `O_NOFOLLOW` + `/proc/self/map_files`)
+ * verification inside the confined helper container.
  */
 class LiveStackModeBConfinedIntegrationTest {
     @TempDir
@@ -43,7 +45,7 @@ class LiveStackModeBConfinedIntegrationTest {
         listOf("helper", "enforcer", "kotlin_stdlib")
 
     @Test
-    fun `Manifest v2 probe and Mode B agent verify module-path boundaries and refuse tampered jars`() {
+    fun `Manifest v2 probe and Mode B agent verify module-path boundaries, plan v1, and refuse tampered jars or plan`() {
         cleanLiveDir()
         try {
             val work = tempDir.toRealPath()
@@ -55,6 +57,12 @@ class LiveStackModeBConfinedIntegrationTest {
             Files.createSymbolicLink(appDir.resolve("escape.txt"), outsideFile)
 
             val staged = stageModularJars(work)
+            val planFile = work.resolve("live-corridors.json")
+            val plan = buildCorridorPlan(staged.appJar)
+            val planJson = plan.toJson()
+            val planSha256 = plan.sha256()
+            Files.writeString(planFile, planJson)
+
             val mpString = staged.modulePathJars.joinToString(File.pathSeparator)
             val cpString = staged.appJar.toString()
 
@@ -88,6 +96,8 @@ class LiveStackModeBConfinedIntegrationTest {
                     add("target_arg=$stagedAgent")
                     add("target_arg=$appDir")
                     add("target_arg=$outsideFile")
+                    add("target_arg=$planFile")
+                    add("target_arg=$planSha256")
                     mpRoles.forEachIndexed { idx, role -> add("mp_role=$idx:$role") }
                     add("cp_role=0:app_fixture")
                     coreWitnesses.forEach { (cls, role) -> add("witness=$cls:$role") }
@@ -109,7 +119,7 @@ class LiveStackModeBConfinedIntegrationTest {
             assertTrue(Files.isRegularFile(manifestFile), "distribution.v1 was not generated")
             assertTrue(Files.isRegularFile(bindingFile), "startup-binding.v1 was not generated")
 
-            // 1. Happy path: Mode B verifies Manifest v2, JPMS isolation, FFM denial, /proc/self/map_files, 4 workers, ADDFD reads, denials, and clean drain.
+            // 1. Happy path: Manifest v2, JPMS isolation, FFM denial, LiveCorridorPlan v1, O_NOFOLLOW, 4 workers, ADDFD_SEND, denials, and clean drain.
             val targetCmd =
                 buildList {
                     add(javaBin)
@@ -121,14 +131,23 @@ class LiveStackModeBConfinedIntegrationTest {
                     add(stagedAgent.toString())
                     add(appDir.toString())
                     add(outsideFile.toString())
+                    add(planFile.toString())
+                    add(planSha256)
                 }
             val validResult = runChild(targetCmd, work)
             assertEquals(0, validResult.exitCode, "Mode B child failed: ${validResult.output}")
             assertTrue(validResult.output.contains("MODE_B_JPMS_FFM_BOUNDARY_OK"), validResult.output)
+            assertTrue(validResult.output.contains("MODE_B_NOFOLLOW_OK"), validResult.output)
             assertTrue(validResult.output.contains("MODE_B_CONFINED_ADDFD_OK"), validResult.output)
             assertTrue(validResult.output.contains("MODE_B_CONFINED_OK"), validResult.output)
 
-            // 2. Negative path A: flipping 1 byte in classpath app_fixture.jar must fail closed on startup.
+            // 2. Negative path A: tampered live-corridors.json must fail closed against pinned SHA-256.
+            Files.writeString(planFile, "$planJson ")
+            val tamperedPlanResult = runChild(targetCmd, work)
+            assertNotEquals(0, tamperedPlanResult.exitCode, "Tampered LiveCorridorPlan JSON must be refused: ${tamperedPlanResult.output}")
+            Files.writeString(planFile, planJson)
+
+            // 3. Negative path B: flipping 1 byte in classpath app_fixture.jar must fail closed on startup.
             val appBytes = Files.readAllBytes(staged.appJar)
             val origAppBytes = appBytes.copyOf()
             appBytes[appBytes.size - 1] = (appBytes[appBytes.size - 1].toInt() xor 0xFF).toByte()
@@ -137,7 +156,7 @@ class LiveStackModeBConfinedIntegrationTest {
             assertNotEquals(0, tamperedAppResult.exitCode, "Tampered classpath JAR must be refused: ${tamperedAppResult.output}")
             Files.write(staged.appJar, origAppBytes)
 
-            // 3. Negative path B: flipping 1 byte in module-path enforcer.jar must fail closed on startup.
+            // 4. Negative path C: flipping 1 byte in module-path enforcer.jar must fail closed on startup.
             val enforcerJar = staged.modulePathJars[1]
             val enforcerBytes = Files.readAllBytes(enforcerJar)
             enforcerBytes[enforcerBytes.size - 1] = (enforcerBytes[enforcerBytes.size - 1].toInt() xor 0xFF).toByte()
@@ -163,6 +182,11 @@ class LiveStackModeBConfinedIntegrationTest {
         Files.createSymbolicLink(appDir.resolve("escape.txt"), outsideFile)
 
         val staged = stageModularJars(work)
+        val planFile = work.resolve("live-corridors.json")
+        val plan = buildCorridorPlan(staged.appJar)
+        val planSha256 = plan.sha256()
+        Files.writeString(planFile, plan.toJson())
+
         val mpString = staged.modulePathJars.joinToString(File.pathSeparator)
         val cpString = staged.appJar.toString()
 
@@ -193,6 +217,8 @@ class LiveStackModeBConfinedIntegrationTest {
                 add("target_arg=$stagedAgent")
                 add("target_arg=$appDir")
                 add("target_arg=$outsideFile")
+                add("target_arg=$planFile")
+                add("target_arg=$planSha256")
             }
         Files.write(specConf, specLines)
 
@@ -228,12 +254,15 @@ class LiveStackModeBConfinedIntegrationTest {
                 add(stagedAgent.toString())
                 add(appDir.toString())
                 add(outsideFile.toString())
+                add(planFile.toString())
+                add(planSha256)
             }
 
         // Happy path with custom live-dir.
         val validResult = runChild(targetCmdFor(customLiveDir), work)
         assertEquals(0, validResult.exitCode, "Mode B custom live-dir child failed: ${validResult.output}")
         assertTrue(validResult.output.contains("MODE_B_JPMS_FFM_BOUNDARY_OK"), validResult.output)
+        assertTrue(validResult.output.contains("MODE_B_NOFOLLOW_OK"), validResult.output)
         assertTrue(validResult.output.contains("MODE_B_CONFINED_ADDFD_OK"), validResult.output)
         assertTrue(validResult.output.contains("MODE_B_CONFINED_OK"), validResult.output)
 
@@ -272,6 +301,81 @@ class LiveStackModeBConfinedIntegrationTest {
         } finally {
             Files.setPosixFilePermissions(customBinding, PosixFilePermissions.fromString("rw-r--r--"))
         }
+    }
+
+    private fun buildCorridorPlan(appJar: Path): LiveCorridorPlan {
+        val entry = LiveCorridorFrame("com.example.mazewall.confined.LiveStackModeBProbeDriver\$EnrolledOperation", "call", "()Ljava/lang/Object;")
+        val factoryOpen =
+            LiveCorridorFrame(
+                "sun.nio.fs.UnixChannelFactory",
+                "open",
+                "(ILsun/nio/fs/UnixPath;Lsun/nio/fs/UnixChannelFactory\$Flags;I)Ljava/io/FileDescriptor;",
+            )
+        val factoryNew4 =
+            LiveCorridorFrame(
+                "sun.nio.fs.UnixChannelFactory",
+                "newFileChannel",
+                "(ILsun/nio/fs/UnixPath;Ljava/util/Set;I)Ljava/nio/channels/FileChannel;",
+            )
+        val open0Corridor =
+            LiveCorridorEntry(
+                LiveCorridorRoute.OPEN0,
+                listOf(
+                    LiveCorridorRoute.OPEN0.boundaryFrame(),
+                    LiveCorridorFrame("sun.nio.fs.UnixNativeDispatcher", "open", "(Lsun/nio/fs/UnixPath;II)I"),
+                    factoryOpen,
+                    factoryNew4,
+                    LiveCorridorFrame(
+                        "sun.nio.fs.UnixChannelFactory",
+                        "newFileChannel",
+                        "(Lsun/nio/fs/UnixPath;Ljava/util/Set;I)Ljava/nio/channels/FileChannel;",
+                    ),
+                    LiveCorridorFrame(
+                        "sun.nio.fs.UnixFileSystemProvider",
+                        "newFileChannel",
+                        "(Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/FileChannel;",
+                    ),
+                    LiveCorridorFrame(
+                        "java.nio.channels.FileChannel",
+                        "open",
+                        "(Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/FileChannel;",
+                    ),
+                    LiveCorridorFrame(
+                        "java.nio.channels.FileChannel",
+                        "open",
+                        "(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/nio/channels/FileChannel;",
+                    ),
+                    entry,
+                ),
+            )
+        val openat0Corridor =
+            LiveCorridorEntry(
+                LiveCorridorRoute.OPENAT0,
+                listOf(
+                    LiveCorridorRoute.OPENAT0.boundaryFrame(),
+                    LiveCorridorFrame("sun.nio.fs.UnixNativeDispatcher", "openat", "(I[BII)I"),
+                    factoryOpen,
+                    factoryNew4,
+                    LiveCorridorFrame(
+                        "sun.nio.fs.UnixSecureDirectoryStream",
+                        "newByteChannel",
+                        "(Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/SeekableByteChannel;",
+                    ),
+                    LiveCorridorFrame(
+                        "sun.nio.fs.UnixSecureDirectoryStream",
+                        "newByteChannel",
+                        "(Ljava/lang/Object;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/SeekableByteChannel;",
+                    ),
+                    entry,
+                ),
+            )
+        val appSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(appJar)))
+        return LiveCorridorPlan(
+            provenance = LiveCorridorProvenance("confined-e2e-fixture", "operator-reviewed; raw observational telemetry is never authorizing"),
+            entry = entry,
+            pinnedArtifacts = listOf(PinnedPlanArtifact("app_fixture", appSha, appJar.toRealPath().toString())),
+            corridors = listOf(open0Corridor, openat0Corridor),
+        )
     }
 
     private data class StagedModularJars(

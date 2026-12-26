@@ -11,6 +11,7 @@ import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.DrainReport
 import io.mazewall.enforcer.api.execution.LiveCorridorBootstrap
+import io.mazewall.enforcer.api.execution.LiveCorridorPlan
 import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus
 import io.mazewall.enforcer.api.execution.PreparedOperationResources
 import java.nio.file.Files
@@ -19,14 +20,16 @@ import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** Target child process for real-kernel Mode B Manifest v2 + JPMS module-path + ADDFD_SEND verification. */
+/** Target child process for real-kernel Mode B Manifest v2 + JPMS module-path + LiveCorridorPlan v1 verification. */
 object LiveStackModeBChild {
     @JvmStatic
     fun main(args: Array<String>) {
-        check(args.size == 3) { "expected <agentPath> <appDir> <outsideFile>" }
+        check(args.size == 5) { "expected <agentPath> <appDir> <outsideFile> <planPath> <planSha256>" }
         val agent = Path.of(args[0]).toRealPath()
         val appDir = Path.of(args[1]).toRealPath()
         val outsideFile = Path.of(args[2]).toRealPath()
+        val planPath = Path.of(args[3]).toRealPath()
+        val planSha256 = args[4]
         val allowedFile = appDir.resolve("allowed.txt").toRealPath()
 
         // Confirm untrusted -cp code runs in unnamed module with zero FFM/internal access.
@@ -75,19 +78,10 @@ object LiveStackModeBChild {
                 )
             val doc = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy), emptySet(), emptyMap())
             val reviewed = ReviewedOperationArtifact.load(doc.toJson(), TrustedPolicyReview("confined-e2e", doc.sha256(), emptySet()), binding)
-            val enrollment = LiveStackModeBProbeDriver.buildEnrollment()
+            val reviewedPlan = LiveCorridorPlan.loadReviewed(Files.readString(planPath), planSha256)
             val limits = DomainLimits(4, 8)
-            val domain =
-                owner.prepareDomain(
-                    runtime,
-                    policy,
-                    reviewed,
-                    limits,
-                    resources,
-                    enrollment.owners,
-                    enrollment.methods,
-                    enrollment.corridors,
-                )
+            val domain = owner.prepareDomain(runtime, policy, reviewed, limits, resources, reviewedPlan)
+
             val barrier = CountDownLatch(4)
             val open0Futures =
                 (0 until 4).map {
@@ -115,11 +109,26 @@ object LiveStackModeBChild {
                 check(result.getOrThrow() == "mode-b-ok") { "open0 ADDFD read mismatch on worker $idx: $result" }
             }
 
+            // Verify O_NOFOLLOW regular-file read succeeds cleanly through ADDFD_SEND.
+            val nofollowFuture =
+                runtime.submit(
+                    domain,
+                    LiveStackModeBProbeDriver.EnrolledOperation(
+                        LiveStackModeBProbeDriver.Request(LiveStackModeBProbeDriver.Mode.OPEN0_NOFOLLOW_ALLOWED, appDir, outsideFile),
+                        null,
+                    ),
+                )
+            val nofollowOutcome = nofollowFuture.result().toCompletableFuture().get(10, TimeUnit.SECONDS)
+            check(nofollowOutcome == "mode-b-ok") { "open0 O_NOFOLLOW ADDFD read mismatch: $nofollowOutcome" }
+            nofollowFuture.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
+            println("MODE_B_NOFOLLOW_OK")
+
             for (deniedMode in listOf(
                 LiveStackModeBProbeDriver.Mode.OPENAT0_DFD_DENIED,
                 LiveStackModeBProbeDriver.Mode.UNENROLLED_DENIED,
                 LiveStackModeBProbeDriver.Mode.OUTSIDE_DENIED,
                 LiveStackModeBProbeDriver.Mode.SYMLINK_DENIED,
+                LiveStackModeBProbeDriver.Mode.SYMLINK_NOFOLLOW_DENIED,
             )) {
                 val f =
                     runtime.submit(
