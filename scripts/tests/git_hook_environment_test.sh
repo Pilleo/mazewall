@@ -744,4 +744,5 @@ if [[ -n "$cap_eff" ]] && (( (16#$cap_eff & (1 << 40)) == 0 )); then
     run_confined_case enforcer-confined-docker-force-fresh docker-force-fresh 0
   fi
 fi
+bash "$SCRIPT_DIR/git_hook_docs_only_test.sh"
 echo 'PASS: Git hook environment regression'
