@@ -62,8 +62,8 @@ class PortalElasticScaleToZeroIntegrationTest {
 
             val pool = Executors.newVirtualThreadPerTaskExecutor()
             try {
-                val first = pool.submit<Unit> { broker.sleep(500) }
-                val second = pool.submit<Unit> { broker.sleep(500) }
+                val first = pool.submit<Unit> { broker.sleep(2_500) }
+                val second = pool.submit<Unit> { broker.sleep(2_500) }
                 awaitCondition(timeoutMs = 15_000L, description = "concurrent burst scale-out to 2 distinct workers") {
                     broker.workerPids.toSet().size == 2
                 }
