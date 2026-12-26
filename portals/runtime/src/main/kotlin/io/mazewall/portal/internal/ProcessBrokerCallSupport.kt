@@ -55,8 +55,11 @@ internal data class BrokerCallContext(
     val recordTiming: (PortalInvocationTiming) -> Unit,
     val multiplexedPool: MultiplexedPool? = null,
     val releaseAfterCall: (WorkerSlot) -> Unit = returnToPoolOrDestroy,
+    val isolationGroup: String = "default",
 ) {
     fun withReleaseAfterCall(release: (WorkerSlot) -> Unit): BrokerCallContext = copy(releaseAfterCall = release)
+
+    fun withIsolationGroup(group: String): BrokerCallContext = copy(isolationGroup = group)
 }
 
 @OptIn(MazewallExperimental::class)
@@ -86,6 +89,23 @@ internal fun <T> callAdmittedFlow(
 ): T = callAdmittedWithDispatch(context, method, payload, fds, decodeReply, deadline, replyLease, AuxiliaryDispatch(auxiliary, auxiliaryFds, onDispatched))
 
 @OptIn(MazewallExperimental::class)
+private inline fun <T> withRpcJfrEvent(
+    groupId: String,
+    methodWire: Int,
+    block: () -> T,
+): T {
+    val jfrToken = PortalJfrBridge.sink.beginRpc()
+    var jfrStatus = "ERROR"
+    return try {
+        val result = block()
+        jfrStatus = "OK"
+        result
+    } finally {
+        PortalJfrBridge.sink.endRpc(jfrToken, groupId, methodWire, jfrStatus)
+    }
+}
+
+@OptIn(MazewallExperimental::class)
 @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Checked-out RPC synchronously destroys worker on Error and wraps transport Exceptions in PortalCallException.
 internal fun <T> callAdmittedWithDispatch(
     context: BrokerCallContext,
@@ -105,65 +125,69 @@ internal fun <T> callAdmittedWithDispatch(
         if (callbackHandler != null) {
             throw PortalCallException("caller-thread callbacks are unsupported on multiplexed pools", PortalInvocationEvidence.NOT_STARTED)
         }
-        return PortalCallbackContext.withActiveGroup(groupId) {
-            callMultiplexedFlow(context, muxPool, method, payload, fds, decodeReply, deadline, replyLease, dispatch)
+        return withRpcJfrEvent(context.isolationGroup, method.wire) {
+            PortalCallbackContext.withActiveGroup(groupId) {
+                callMultiplexedFlow(context, muxPool, method, payload, fds, decodeReply, deadline, replyLease, dispatch)
+            }
         }
     }
     PortalGrantTransfer.verify(context.policy.grantIssuer, method, fds)
-    val admittedAt = System.nanoTime()
-    val slot = context.checkoutWorker(deadline)
-    ensureAuditCoverage(context.policy, slot, context.returnToPoolOrDestroy, context.scheduleRecycle)
-    val dispatchedAt = System.nanoTime()
-    var returnedToPool = false
-    var callState: PortalBrokerCallState = PortalBrokerCallState.Idle
-    val outcome = try {
-        PortalCallbackContext.withActiveGroup(groupId) {
-            executeCheckedOutRpc(
-                context = context,
-                slot = slot,
-                method = method,
-                payload = payload,
-                fds = fds,
-                dispatch = dispatch,
-                decodeReply = decodeReply,
-                deadline = deadline,
-                replyLease = replyLease,
-                hooks =
-                    CallAttemptHooks(
-                        currentState = { callState },
-                        onStateChange = { callState = it },
-                        releaseWorker = {
-                            context.releaseAfterCall(slot)
-                            returnedToPool = true
-                        },
-                        callbackHandler = callbackHandler,
-                    ),
+    return withRpcJfrEvent(context.isolationGroup, method.wire) {
+        val admittedAt = System.nanoTime()
+        val slot = context.checkoutWorker(deadline)
+        ensureAuditCoverage(context.policy, slot, context.returnToPoolOrDestroy, context.scheduleRecycle)
+        val dispatchedAt = System.nanoTime()
+        var returnedToPool = false
+        var callState: PortalBrokerCallState = PortalBrokerCallState.Idle
+        val outcome = try {
+            PortalCallbackContext.withActiveGroup(groupId) {
+                executeCheckedOutRpc(
+                    context = context,
+                    slot = slot,
+                    method = method,
+                    payload = payload,
+                    fds = fds,
+                    dispatch = dispatch,
+                    decodeReply = decodeReply,
+                    deadline = deadline,
+                    replyLease = replyLease,
+                    hooks =
+                        CallAttemptHooks(
+                            currentState = { callState },
+                            onStateChange = { callState = it },
+                            releaseWorker = {
+                                context.releaseAfterCall(slot)
+                                returnedToPool = true
+                            },
+                            callbackHandler = callbackHandler,
+                        ),
+                )
+            }
+        } catch (e: PortalCallException) {
+            retireUnreturnedSlot(returnedToPool, slot, e, context.captureCrashReportNow, context.scheduleRecycle)?.let(e::attachWorkerCrash)
+            raiseBrokerFailure(e)
+        } catch (interrupted: InterruptedException) {
+            handleInterruptedCall(
+                onCleanup = { val _ = retireUnreturnedSlot(returnedToPool, slot, interrupted, context.captureCrashReportNow, context.scheduleRecycle) },
+                interrupted = interrupted,
+            )
+        } catch (expectedRpcFailure: Exception) {
+            val transportFailure = PortalBrokerCallMachine.evaluate(callState, PortalBrokerCallEvent.TransportFailed)
+            check(transportFailure.state == PortalBrokerCallState.Failed)
+            val crash = retireUnreturnedSlot(returnedToPool, slot, expectedRpcFailure, context.captureCrashReportNow, context.scheduleRecycle)
+            throw PortalCallException("portal RPC failed", PortalInvocationEvidence.UNKNOWN_COMPLETION, expectedRpcFailure, crash)
+        } catch (fatal: Error) {
+            retireFatalUnreturnedSlot(returnedToPool, slot, fatal, context.destroySlotNow, context.scheduleRecycle)
+        } finally {
+            context.recordTiming(
+                PortalInvocationTiming(
+                    queueWait = java.time.Duration.ofNanos(dispatchedAt - admittedAt),
+                    workerExecution = java.time.Duration.ofNanos(System.nanoTime() - dispatchedAt),
+                ),
             )
         }
-    } catch (e: PortalCallException) {
-        retireUnreturnedSlot(returnedToPool, slot, e, context.captureCrashReportNow, context.scheduleRecycle)?.let(e::attachWorkerCrash)
-        raiseBrokerFailure(e)
-    } catch (interrupted: InterruptedException) {
-        handleInterruptedCall(
-            onCleanup = { val _ = retireUnreturnedSlot(returnedToPool, slot, interrupted, context.captureCrashReportNow, context.scheduleRecycle) },
-            interrupted = interrupted,
-        )
-    } catch (expectedRpcFailure: Exception) {
-        val transportFailure = PortalBrokerCallMachine.evaluate(callState, PortalBrokerCallEvent.TransportFailed)
-        check(transportFailure.state == PortalBrokerCallState.Failed)
-        val crash = retireUnreturnedSlot(returnedToPool, slot, expectedRpcFailure, context.captureCrashReportNow, context.scheduleRecycle)
-        throw PortalCallException("portal RPC failed", PortalInvocationEvidence.UNKNOWN_COMPLETION, expectedRpcFailure, crash)
-    } catch (fatal: Error) {
-        retireFatalUnreturnedSlot(returnedToPool, slot, fatal, context.destroySlotNow, context.scheduleRecycle)
-    } finally {
-        context.recordTiming(
-            PortalInvocationTiming(
-                queueWait = java.time.Duration.ofNanos(dispatchedAt - admittedAt),
-                workerExecution = java.time.Duration.ofNanos(System.nanoTime() - dispatchedAt),
-            ),
-        )
+        outcome.valueOrThrow()
     }
-    return outcome.valueOrThrow()
 }
 
 private fun ensureAuditCoverage(

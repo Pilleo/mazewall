@@ -1,5 +1,15 @@
 package io.mazewall.portal
 
+/** Deterministic worker retirement cause tracked by [PortalServiceHealth.deterministicRecycleCounts]. */
+public enum class PortalRecycleReason {
+    ONE_SHOT,
+    MAX_CALLS,
+    MAX_UPTIME,
+    TENANT_IDLE,
+    TENANT_EVICTION,
+    IDLE_SCALE_IN,
+}
+
 /** Read-only local diagnostic state for one isolation group. */
 public class PortalServiceHealth private constructor(
     private val snapshot: HealthSnapshot,
@@ -53,6 +63,10 @@ public class PortalServiceHealth private constructor(
     public val oomKillCount: Long get() = snapshot.details.oomKillCount
     public val crashCount: Long get() = snapshot.details.crashCount
     public val lastCrash: PortalWorkerCrashReport? get() = snapshot.details.lastCrash
+    public val standbyHitCount: Long get() = snapshot.details.standbyHitCount
+    public val standbyMissCount: Long get() = snapshot.details.standbyMissCount
+    public val scaleFromZeroSpawnCount: Long get() = snapshot.details.scaleFromZeroSpawnCount
+    public val deterministicRecycleCounts: Map<PortalRecycleReason, Long> get() = snapshot.details.deterministicRecycleCounts
 
     public operator fun component1(): String = isolationGroup
 
@@ -130,6 +144,25 @@ public class PortalServiceHealth private constructor(
             ),
         )
 
+    /** Returns a copy with updated standby, scale-from-zero, and deterministic recycle counters. */
+    public fun withLifecycleCounters(
+        standbyHitCount: Long = this.standbyHitCount,
+        standbyMissCount: Long = this.standbyMissCount,
+        scaleFromZeroSpawnCount: Long = this.scaleFromZeroSpawnCount,
+        deterministicRecycleCounts: Map<PortalRecycleReason, Long> = this.deterministicRecycleCounts,
+    ): PortalServiceHealth =
+        PortalServiceHealth(
+            HealthSnapshot.of(
+                state,
+                snapshot.details.copy(
+                    standbyHitCount = standbyHitCount,
+                    standbyMissCount = standbyMissCount,
+                    scaleFromZeroSpawnCount = scaleFromZeroSpawnCount,
+                    deterministicRecycleCounts = java.util.Map.copyOf(deterministicRecycleCounts),
+                ),
+            ),
+        )
+
     override fun equals(other: Any?): Boolean = other is PortalServiceHealth && other.snapshot == snapshot
 
     override fun hashCode(): Int = snapshot.hashCode()
@@ -138,7 +171,9 @@ public class PortalServiceHealth private constructor(
         "PortalServiceHealth(isolationGroup=$isolationGroup, instanceMode=$instanceMode, state=$state, policyProfile=${java.util.Objects.toString(policyProfile)}, " +
             "workerProfile=${java.util.Objects.toString(workerProfile)}, cgroupUsage=$cgroupUsage, lastWorkerLifecycle=$lastWorkerLifecycle, workerPids=$workerPids, " +
             "lastInvocation=${java.util.Objects.toString(lastInvocation)}, spawnCount=$spawnCount, retirementCount=$retirementCount, " +
-            "oomKillCount=$oomKillCount, crashCount=$crashCount, lastCrash=${java.util.Objects.toString(lastCrash)})"
+            "oomKillCount=$oomKillCount, crashCount=$crashCount, lastCrash=${java.util.Objects.toString(lastCrash)}, " +
+            "standbyHitCount=$standbyHitCount, standbyMissCount=$standbyMissCount, scaleFromZeroSpawnCount=$scaleFromZeroSpawnCount, " +
+            "deterministicRecycleCounts=$deterministicRecycleCounts)"
 
     private data class Details(
         val isolationGroup: String,
@@ -154,6 +189,10 @@ public class PortalServiceHealth private constructor(
         val oomKillCount: Long,
         val crashCount: Long,
         val lastCrash: PortalWorkerCrashReport?,
+        val standbyHitCount: Long = 0L,
+        val standbyMissCount: Long = 0L,
+        val scaleFromZeroSpawnCount: Long = 0L,
+        val deterministicRecycleCounts: Map<PortalRecycleReason, Long> = emptyMap(),
     )
 
     private sealed interface HealthSnapshot {
@@ -176,9 +215,21 @@ public class PortalServiceHealth private constructor(
                 require(details.retirementCount >= 0L) { "portal health retirementCount must be non-negative" }
                 require(details.oomKillCount >= 0L) { "portal health oomKillCount must be non-negative" }
                 require(details.crashCount >= 0L) { "portal health crashCount must be non-negative" }
+                require(details.standbyHitCount >= 0L) { "portal health standbyHitCount must be non-negative" }
+                require(details.standbyMissCount >= 0L) { "portal health standbyMissCount must be non-negative" }
+                require(details.scaleFromZeroSpawnCount >= 0L) { "portal health scaleFromZeroSpawnCount must be non-negative" }
+                for ((reason, count) in details.deterministicRecycleCounts) {
+                    require(count >= 0L) { "portal health deterministicRecycleCounts[$reason] must be non-negative" }
+                }
+                val immutable =
+                    if (details.deterministicRecycleCounts.isEmpty()) {
+                        details
+                    } else {
+                        details.copy(deterministicRecycleCounts = java.util.Map.copyOf(details.deterministicRecycleCounts))
+                    }
                 return when (state) {
-                    PortalServiceHealthState.AVAILABLE -> Available(details)
-                    PortalServiceHealthState.STATE_LOST -> StateLost(details)
+                    PortalServiceHealthState.AVAILABLE -> Available(immutable)
+                    PortalServiceHealthState.STATE_LOST -> StateLost(immutable)
                 }
             }
         }

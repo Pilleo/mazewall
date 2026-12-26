@@ -4,6 +4,7 @@ module io.mazewall.portal.runtime {
     requires transitive io.mazewall.enforcer;
     requires java.logging;
     requires jdk.net;
+    requires static jdk.jfr;
 
     exports io.mazewall.portal;
     exports io.mazewall.portal.wire;

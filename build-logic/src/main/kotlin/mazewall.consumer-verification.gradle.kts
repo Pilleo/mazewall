@@ -133,6 +133,7 @@ tasks.register<Test>("consumerCheck") {
             consumerWriteLocks.set(providers.gradleProperty("consumerWriteLocks"))
             verificationLock.set(providers.gradleProperty("verificationLock"))
             includeProfilerApi.set(providers.gradleProperty("includeProfilerApi"))
+            includePortalApi.set(providers.gradleProperty("includePortalApi"))
             consumerRepositoryPath.set(providers.gradleProperty("consumerRepository"))
             if (localRepoDir != null) {
                 stagedLibraryArtifacts.from(

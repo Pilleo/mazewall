@@ -158,6 +158,7 @@ class CommandLineArgumentProvidersTest {
                 consumerWriteLocks.set("true")
                 verificationLock.set("/tmp/lock")
                 includeProfilerApi.set("true")
+                includePortalApi.set("true")
             }
         assertEquals(
             listOf(
@@ -171,6 +172,7 @@ class CommandLineArgumentProvidersTest {
                 "-DconsumerWriteLocks=true",
                 "-DverificationLock=/tmp/lock",
                 "-DincludeProfilerApi=true",
+                "-DincludePortalApi=true",
             ),
             fullConsumer.asArguments().toList(),
         )

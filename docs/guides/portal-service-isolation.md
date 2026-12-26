@@ -912,8 +912,22 @@ for process exit and cgroup removal.
 `PortalRuntime.health()` is local and read-only. It includes each group's
 resolved profile and resource contract alongside worker PIDs, state, latest
 call timing, cumulative counters (`spawnCount`, `retirementCount`,
-`oomKillCount`, `crashCount`), and `lastCrash` (`PortalWorkerCrashReport`); it
-does not perform an RPC, restart a worker, or alter state.
+`oomKillCount`, `crashCount`), `lastCrash` (`PortalWorkerCrashReport`), and
+additive lifecycle counters via `withLifecycleCounters` (`standbyHitCount`,
+`standbyMissCount`, `scaleFromZeroSpawnCount`, and
+`deterministicRecycleCounts` keyed by `PortalRecycleReason`); it does not
+perform an RPC, restart a worker, or alter state.
+
+When `jdk.jfr` is present on the boot layer (`requires static jdk.jfr;`, so
+minimal `jlink` images without `jdk.jfr` still boot cleanly), `:portals:runtime`
+emits low-frequency `io.mazewall.portal.WorkerSpawn`,
+`io.mazewall.portal.WorkerRetire`, and `@Threshold("10 ms")` caller-thread
+`io.mazewall.portal.Rpc` events.
+
+For end-to-end runnable references, see the JDK-only
+[portal-document-parser demo](../../demos/portal-document-parser/README.md)
+and the standalone offline Maven consumer smoke test in
+[tests/consumers/portal-maven](../../tests/consumers/portal-maven/README.md).
 
 When a worker crashes or is killed mid-call, the broker samples cgroup usage,
 `memory.peak`, process exit code/POSIX signal, and buffered stderr/stdout lines

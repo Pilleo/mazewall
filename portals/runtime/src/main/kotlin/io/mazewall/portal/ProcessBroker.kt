@@ -5,7 +5,6 @@ package io.mazewall.portal
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.execution.ExecutionDiagnosticState
 import io.mazewall.enforcer.api.execution.ExecutionDiagnostics
-import io.mazewall.enforcer.api.execution.ExecutionGeneration
 import io.mazewall.platform.MazewallException
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.retireAfter
@@ -19,9 +18,12 @@ import io.mazewall.portal.internal.AcquiredWorker
 import io.mazewall.portal.internal.BrokerCallContext
 import io.mazewall.portal.internal.BrokerCleanupFailure
 import io.mazewall.portal.internal.BrokerCloseResult
+import io.mazewall.portal.internal.BrokerObservation
 import io.mazewall.portal.internal.BrokerRegistries
+import io.mazewall.portal.internal.BrokerRuntimeState
 import io.mazewall.portal.internal.BrokerSpawnContext
 import io.mazewall.portal.internal.BrokerSpawnState
+import io.mazewall.portal.internal.BrokerTransition
 import io.mazewall.portal.internal.CloseOperation
 import io.mazewall.portal.internal.ClosePreparation
 import io.mazewall.portal.internal.EncodedCallEnv
@@ -32,6 +34,7 @@ import io.mazewall.portal.internal.PortalCallAdmission
 import io.mazewall.portal.internal.PortalCgroupController
 import io.mazewall.portal.internal.PortalElasticScaler
 import io.mazewall.portal.internal.PortalInvocationRetirement
+import io.mazewall.portal.internal.PortalLifecycleCounters
 import io.mazewall.portal.internal.PortalOperationOwner
 import io.mazewall.portal.internal.PortalRecycleCoordinator
 import io.mazewall.portal.internal.PortalSnapshotResources
@@ -50,7 +53,9 @@ import io.mazewall.portal.internal.callAdmittedFlow
 import io.mazewall.portal.internal.invokeEncodedWithAuxiliary
 import io.mazewall.portal.internal.newBrokerCallContext
 import io.mazewall.portal.internal.raiseBrokerFailure
+import io.mazewall.portal.internal.resolveBrokerIsolationGroup
 import io.mazewall.portal.internal.spawnWorkerFlow
+import io.mazewall.portal.internal.spawnWorkerWithJfr
 import io.mazewall.portal.spi.CleanupCollector
 import io.mazewall.portal.spi.PortalGenerationCaptures
 import io.mazewall.portal.spi.PortalGrantProvenance
@@ -205,6 +210,8 @@ public class ProcessBroker internal constructor(
         acceptedHandoffs = Collections.newSetFromMap(ConcurrentHashMap()),
         lifecycleGate = Any(),
     )
+    private val isolationGroup = resolveBrokerIsolationGroup(workerLaunch, policy)
+    private val lifecycleCounters = PortalLifecycleCounters()
     private val startupRetirement = StartupRetirement(sockets, cgroupController, logger)
     private val slotDestroyer = SlotDestroyer(
         sockets,
@@ -213,6 +220,7 @@ public class ProcessBroker internal constructor(
         logger,
         { lifecycle -> observationRef.updateAndGet { it.copy(workerLifecycle = lifecycle, retirementCount = it.retirementCount + 1L) } },
         { report -> observationRef.updateAndGet { it.copy(crashCount = it.crashCount + 1L, oomKillCount = if (report.oomKilled) it.oomKillCount + 1L else it.oomKillCount, lastCrash = report) } },
+        isolationGroup,
     )
     private val workerOwnership = WorkerOwnership(
         policy = policy,
@@ -267,45 +275,21 @@ public class ProcessBroker internal constructor(
         onGeneration = { gen -> observationRef.updateAndGet { it.copy(generation = gen) } },
         onFailedLifecycle = { failed -> observationRef.updateAndGet { it.copy(workerLifecycle = failed) } },
     )
-    private val recycleCoordinator = PortalRecycleCoordinator(limits, registries, workerOwnership, ::rejectFailedAdmission, { spawnWorker() }, { runtimeState.lifecycle }, logger)
-        .also(workerOwnership::attachRecycleCoordinator)
-    private val elasticScaler = PortalElasticScaler(limits, registries, workerOwnership, recycleCoordinator)
-        .also(recycleCoordinator::attachElasticScaler)
+    private val recycleCoordinator =
+        PortalRecycleCoordinator(limits, registries, workerOwnership, ::rejectFailedAdmission, {
+            spawnWorker()
+        }, { runtimeState.lifecycle }, logger, counters = lifecycleCounters).also(workerOwnership::attachRecycleCoordinator)
+    private val elasticScaler =
+        PortalElasticScaler(limits, registries, workerOwnership, recycleCoordinator, counters = lifecycleCounters, spawnFromZeroFn = {
+            spawnWorker(scaleFromZero = true)
+        }).also(recycleCoordinator::attachElasticScaler)
     private val multiplexedPool: MultiplexedPool? =
         MultiplexedPool.createOrNull(workerProfile.maxConcurrencyPerWorker, registries, workerOwnership, slotDestroyer, ::rejectFailedAdmission)
     private val callContext =
         newBrokerCallContext(this, policy, nextId, recycleCoordinator::checkoutWorker, workerOwnership, slotDestroyer, multiplexedPool) { timing ->
             observationRef.updateAndGet { it.copy(invocation = timing) }
         }.withReleaseAfterCall(recycleCoordinator::releaseAfterCall)
-
-    private sealed interface BrokerTransition {
-        data object Idle : BrokerTransition
-
-        data class Starting(
-            val completion: CountDownLatch,
-            val cancelled: Boolean = false,
-        ) : BrokerTransition
-
-        data class Closing(
-            val operation: CloseOperation,
-            val startupCompletion: CountDownLatch?,
-        ) : BrokerTransition
-    }
-
-    private data class BrokerObservation(
-        val invocation: PortalInvocationTiming? = null,
-        val workerLifecycle: PortalWorkerLifecycle = PortalWorkerLifecycle.notStarted(),
-        val generation: ExecutionGeneration = ExecutionGeneration.Unavailable,
-        val retirementCount: Long = 0L,
-        val oomKillCount: Long = 0L,
-        val crashCount: Long = 0L,
-        val lastCrash: PortalWorkerCrashReport? = null,
-    )
-
-    private data class BrokerRuntimeState(
-        val lifecycle: ProcessBrokerLifecycle = ProcessBrokerLifecycle.New,
-        val transition: BrokerTransition = BrokerTransition.Idle,
-    )
+            .withIsolationGroup(isolationGroup)
 
     private val observationRef = AtomicReference(BrokerObservation())
 
@@ -496,9 +480,11 @@ public class ProcessBroker internal constructor(
 
     internal fun health(baseline: PortalServiceHealth): PortalServiceHealth {
         val (obs, pids) = synchronized(registries.lifecycleGate) { observationRef.get() to workerPids }
+        val cnt = lifecycleCounters.snapshot()
         return baseline
             .copy(cgroupUsage = cgroupUsage, lastWorkerLifecycle = obs.workerLifecycle, workerPids = pids, lastInvocation = obs.invocation)
             .withLifecycleDiagnostics(spawned.get().toLong(), obs.retirementCount, obs.oomKillCount, obs.crashCount, obs.lastCrash)
+            .withLifecycleCounters(cnt.standbyHitCount, cnt.standbyMissCount, cnt.scaleFromZeroSpawnCount, cnt.deterministicRecycleCounts)
     }
 
     internal fun asHandle(): PortalBrokerHandle = PortalBrokerHandle(this)
@@ -783,8 +769,9 @@ public class ProcessBroker internal constructor(
 
     private fun spawnWorker(
         deadline: Deadline = Deadline.afterMillis(limits.startupTimeoutMs),
+        scaleFromZero: Boolean = false,
         active: () -> Boolean = { runtimeState.lifecycle == ProcessBrokerLifecycle.Running },
-    ): AcquiredWorker = spawnWorkerFlow(spawnContext, spawnState, deadline, active)
+    ): AcquiredWorker = spawnWorkerWithJfr(isolationGroup, scaleFromZero) { spawnWorkerFlow(spawnContext, spawnState, deadline, active) }
 
     private fun rejectFailedAdmission() {
         // The runtime's stateful gate owns the public state-loss outcome.

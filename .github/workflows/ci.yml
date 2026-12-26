@@ -182,6 +182,7 @@ jobs:
                   :demos:agent-sandbox-demo:check :demos:agent-sandbox-demo:assemble
                   :demos:vulnerable-web-app:check :demos:vulnerable-web-app:assemble
                   :demos:sbob-demo:check :demos:sbob-demo:assemble
+                  :demos:portal-document-parser:check :demos:portal-document-parser:assemble
                   --max-workers=2 --build-cache --configuration-cache --continue --console=plain
             - name: Verify Packaged Consumers on JDK 25
               if: github.event_name == 'pull_request' && needs.prepare-ci-tool.outputs.integrations_consumers == 'true'
@@ -191,6 +192,9 @@ jobs:
                       :sbob:schema:publishMavenJavaPublicationToStagingRepository \
                       :enforcer:publishMavenJavaPublicationToStagingRepository \
                       :profiler:publishMavenJavaPublicationToStagingRepository \
+                      :portals:runtime:publishMavenJavaPublicationToStagingRepository \
+                      :portals:worker:publishMavenJavaPublicationToStagingRepository \
+                      :portals:processor:publishMavenJavaPublicationToStagingRepository \
                       --build-cache --configuration-cache --console=plain
                   ./gradlew consumerCheck -PconsumerRepository="$RUNNER_TEMP/ci-maven" -PconsumerVersion=0.1.0-ci -PconsumerWriteLocks=true -PconsumerJdk=25 --build-cache --configuration-cache --console=plain
                   rm -rf tests/consumers/locks/0.1.0-ci

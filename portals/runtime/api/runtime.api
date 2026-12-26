@@ -651,6 +651,18 @@ public final class io/mazewall/portal/PortalRecyclePolicy$TenantLease : io/mazew
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class io/mazewall/portal/PortalRecycleReason : java/lang/Enum {
+	public static final field IDLE_SCALE_IN Lio/mazewall/portal/PortalRecycleReason;
+	public static final field MAX_CALLS Lio/mazewall/portal/PortalRecycleReason;
+	public static final field MAX_UPTIME Lio/mazewall/portal/PortalRecycleReason;
+	public static final field ONE_SHOT Lio/mazewall/portal/PortalRecycleReason;
+	public static final field TENANT_EVICTION Lio/mazewall/portal/PortalRecycleReason;
+	public static final field TENANT_IDLE Lio/mazewall/portal/PortalRecycleReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/portal/PortalRecycleReason;
+	public static fun values ()[Lio/mazewall/portal/PortalRecycleReason;
+}
+
 public final class io/mazewall/portal/PortalRemoteCallException : io/mazewall/portal/PortalCallException {
 	public static final field Companion Lio/mazewall/portal/PortalRemoteCallException$Companion;
 	public static final field UNDECLARED_INDEX I
@@ -918,6 +930,7 @@ public final class io/mazewall/portal/PortalServiceHealth {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCgroupUsage ()Ljava/util/List;
 	public final fun getCrashCount ()J
+	public final fun getDeterministicRecycleCounts ()Ljava/util/Map;
 	public final fun getInstanceMode ()Lio/mazewall/portal/PortalInstanceMode;
 	public final fun getIsolationGroup ()Ljava/lang/String;
 	public final fun getLastCrash ()Lio/mazewall/portal/PortalWorkerCrashReport;
@@ -926,12 +939,17 @@ public final class io/mazewall/portal/PortalServiceHealth {
 	public final fun getOomKillCount ()J
 	public final fun getPolicyProfile ()Ljava/lang/String;
 	public final fun getRetirementCount ()J
+	public final fun getScaleFromZeroSpawnCount ()J
 	public final fun getSpawnCount ()J
+	public final fun getStandbyHitCount ()J
+	public final fun getStandbyMissCount ()J
 	public final fun getState ()Lio/mazewall/portal/PortalServiceHealthState;
 	public final fun getWorkerPids ()Ljava/util/List;
 	public final fun getWorkerProfile ()Lio/mazewall/portal/PortalWorkerProfile;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+	public final fun withLifecycleCounters (JJJLjava/util/Map;)Lio/mazewall/portal/PortalServiceHealth;
+	public static synthetic fun withLifecycleCounters$default (Lio/mazewall/portal/PortalServiceHealth;JJJLjava/util/Map;ILjava/lang/Object;)Lio/mazewall/portal/PortalServiceHealth;
 	public final fun withLifecycleDiagnostics (JJJJLio/mazewall/portal/PortalWorkerCrashReport;)Lio/mazewall/portal/PortalServiceHealth;
 	public static synthetic fun withLifecycleDiagnostics$default (Lio/mazewall/portal/PortalServiceHealth;JJJJLio/mazewall/portal/PortalWorkerCrashReport;ILjava/lang/Object;)Lio/mazewall/portal/PortalServiceHealth;
 }

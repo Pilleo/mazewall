@@ -1,0 +1,20 @@
+# Standalone Maven Portal Consumer Smoke Test
+
+This fixture exercises zero-plugin `Portals.isolate` + `PortalBlob` and the build-agnostic JSR-269 `:portals:processor` (`@PortalContract` / `PortalContractProcessor`) using only published Maven artifacts (`io.mazewall:runtime`, `io.mazewall:worker`, `io.mazewall:portals-processor`).
+
+## Offline CI verification (`consumerCheck`)
+
+`consumerCheck` stages all artifacts into a local Maven repository and verifies:
+1. `verifyPortalMavenArtifacts`: checks every resolved artifact belongs to the staged candidate repository and validates `pom.xml` coordinates (`runtime`, `worker`, `portals-processor`).
+2. `verifyProcessorRejection`: compiles `InvalidPathContract.java` with `PortalContractProcessor` and asserts compile-time rejection of `java.nio.file.Path`.
+3. `runPortalMavenConsumer`: runs `PortalMavenConsumer` on strict Linux containment with `Portals.isolate` + `PortalBlob`, verifies SHA-256 output, checks `portal.health()`, and verifies physical worker exit.
+
+## Standalone Maven usage
+
+With a staged local repository (`-Dmazewall.version=<version>`), compile the contract/host sources with:
+
+```bash
+mvn -f tests/consumers/portal-maven/pom.xml -Dmazewall.version=0.1.0-ci compile
+```
+
+(The `src/worker/java` source set is packaged separately by `build.gradle` inside `consumerCheck` to keep worker implementations off the host classpath.)

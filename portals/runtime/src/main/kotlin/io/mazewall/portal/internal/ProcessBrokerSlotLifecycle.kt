@@ -299,6 +299,7 @@ internal class SlotDestroyer(
     private val logger: Logger,
     private val onRetiredLifecycle: (PortalWorkerLifecycle) -> Unit,
     private val onCrashObserved: (PortalWorkerCrashReport) -> Unit = {},
+    private val isolationGroup: String = "default",
 ) {
     @Volatile private var onSlotRetired: ((WorkerSlot) -> Unit)? = null
 
@@ -381,6 +382,15 @@ internal class SlotDestroyer(
             registries.retiringSlots.remove(slot)
             registries.provisionalSlots.remove(slot)
         }
+        val report = slot.crash.report.get()
+        PortalJfrBridge.sink.recordRetire(
+            isolationGroup = isolationGroup,
+            pid = slot.process.brokerPid,
+            reason = slot.crash.retirementReason.name,
+            crashed = report != null,
+            oomKilled = report?.oomKilled == true,
+            exitCode = report?.exitCode ?: slot.process.exitCodeOrNull() ?: -1,
+        )
         onSlotRetired?.invoke(slot)
         val retirementFailure = slot.retirementFailure
         if (retirementFailure == null) slot.retired.complete(Unit) else slot.retired.completeExceptionally(retirementFailure)

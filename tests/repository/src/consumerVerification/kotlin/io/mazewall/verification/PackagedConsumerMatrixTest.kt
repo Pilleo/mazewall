@@ -22,6 +22,7 @@ class PackagedConsumerMatrixTest {
         val springBootVersion = System.getProperty("consumerSpringBootVersion")?.takeIf(String::isNotBlank)
         val consumerJdk = System.getProperty("consumerJdk", "25")
         val includeProfilerApi = System.getProperty("includeProfilerApi", "true") != "false"
+        val includePortalApi = System.getProperty("includePortalApi", "true") != "false"
         val offlineRepo = System.getProperty("consumerOfflineRepo")?.takeIf(String::isNotBlank)?.let(Path::of)
         require(repository.isAbsolute && Files.isDirectory(repository)) { "An existing absolute publication repository is required" }
         if (offlineRepo != null) {
@@ -35,12 +36,19 @@ class PackagedConsumerMatrixTest {
         val lock = SharedVerificationLock.resolve(root, System.getProperty("verificationLock"))
         SharedVerificationLock.acquire(lock, waitSeconds = 60).use {
             Files.createDirectory(evidence.also { Files.createDirectories(it.parent) })
-            val expectedModules =
+            val expectedModules = buildList {
+                add("platform")
+                add("enforcer")
                 if (includeProfilerApi) {
-                    listOf("platform", "schema", "enforcer", "profiler")
-                } else {
-                    listOf("platform", "enforcer")
+                    add("schema")
+                    add("profiler")
                 }
+                if (includePortalApi) {
+                    add("runtime")
+                    add("worker")
+                    add("portals-processor")
+                }
+            }
             val hashes = buildList {
                 for (module in expectedModules) {
                     for (extension in listOf("jar", "pom", "module")) {
@@ -68,6 +76,7 @@ class PackagedConsumerMatrixTest {
                     System.getProperty("consumerWriteLocks") == "true",
                     consumerJdk,
                     includeProfilerApi,
+                    includePortalApi,
                     offlineRepo,
                     springBootVersion,
                 )
@@ -86,6 +95,7 @@ internal fun packagedConsumerArguments(
     writeLocks: Boolean,
     consumerJdk: String = "25",
     includeProfilerApi: Boolean = true,
+    includePortalApi: Boolean = true,
     offlineRepo: Path? = null,
     springBootVersion: String? = null,
 ): List<String> =
@@ -107,6 +117,7 @@ internal fun packagedConsumerArguments(
         if (springBootVersion != null) add("-PconsumerSpringBootVersion=$springBootVersion")
         add("-PconsumerJdk=$consumerJdk")
         if (includeProfilerApi) add("-PincludeProfilerApi=true")
+        if (includePortalApi) add("-PincludePortalApi=true")
         if (writeLocks) add("--write-locks")
         addAll(
             listOf(
@@ -134,6 +145,15 @@ internal fun packagedConsumerArguments(
                     ":profiler-api:clean",
                     ":profiler-api:check",
                     ":java-api:verifyProfilerTestScope",
+                ),
+            )
+        }
+        if (includePortalApi) {
+            addAll(
+                listOf(
+                    ":portal-maven:clean",
+                    ":portal-maven:consumerEnvironment",
+                    ":portal-maven:check",
                 ),
             )
         }
