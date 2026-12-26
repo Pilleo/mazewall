@@ -18,6 +18,7 @@ import kotlin.system.exitProcess
 
 private const val USAGE: String =
     "usage: agent-run --agent <so> [--definitions <file>] --out <report.json> -- <java> [args]" +
+        " | corridor-plan --profile <doc.json> --entry <owner#name(desc)ret> --pin-jar <[label=]jar>... [--read-root <dir>] [--no-canonical-path] --out <plan.json>" +
         " | version" +
         " | experiment-config <profile.json> <out.json>" +
         " | config <config.json> <out.json>" +
@@ -29,6 +30,7 @@ private const val USAGE: String =
 public fun main(args: Array<String>) {
     when (args.firstOrNull()) {
         "agent-run" -> runAgentCommand(args.drop(1))
+        "corridor-plan" -> runCorridorPlanCommand(args.drop(1))
         "version" -> {
             if (args.size != 1) failUsage()
             println("jvmti-ebpf-tools-1")
@@ -57,6 +59,15 @@ private fun runAgentCommand(args: List<String>) {
                 ).use { it.profileCommand(request.command) }
         writeAgentDocument(request.output, result.toProfileDocumentJson())
         exitProcess(result.value)
+    } catch (failure: IllegalArgumentException) {
+        System.err.println(failure.message)
+        exitProcess(2)
+    }
+}
+
+private fun runCorridorPlanCommand(args: List<String>) {
+    try {
+        exitProcess(CorridorPlanCommand.execute(args))
     } catch (failure: IllegalArgumentException) {
         System.err.println(failure.message)
         exitProcess(2)
