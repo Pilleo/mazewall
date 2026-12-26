@@ -3,6 +3,7 @@ package io.mazewall.profiler.jvmtiebpf
 import io.mazewall.profiler.api.IncompleteProfileException
 import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.api.PathResolution
+import io.mazewall.profiler.api.PathResolutionFailure
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.jvmtiebpf.agent.AgentCollection
 import io.mazewall.profiler.jvmtiebpf.agent.AgentEvent
@@ -97,6 +98,29 @@ class JvmtiEbpfProfilerOperandTest {
 
         assertTrue(result.behavior.opens.isEmpty())
         assertTrue(result.stackProfile.keys.all { it.pathResolution is PathResolution.Failed })
+    }
+
+    @Test
+    fun `relative path operand is classified as DirFdUnresolved and serializes cleanly`() {
+        val events =
+            listOf(
+                AgentEvent(257, 1, listOf(4L, 0L, 0L, 0L, 0L, 0L), frame, CapturedOperand.Path("allowed.txt", false, false)),
+            )
+        val runner = AgentCommandRunner { _, _, _ -> AgentRunOutcome(0, AgentCollection(events.size, events)) }
+        val result =
+            JvmtiEbpfProfiler
+                .open(AgentOptions(Path.of("/opt/agent.so"), Path.of("/opt/defs.mzse")), runner)
+                .use { it.profileCommand(listOf("java", "-version")) }
+
+        assertTrue(result.behavior.opens.isEmpty())
+        assertFalse(result.coverage.complete)
+        val event = result.stackProfile.keys.single()
+        assertEquals("OPENAT", event.syscallName)
+        val failed = event.pathResolution as PathResolution.Failed
+        assertEquals(PathResolutionFailure.Reason.DirFdUnresolved, failed.failures.single().reason)
+        val json = result.toProfileDocumentJson()
+        assertTrue(json.contains("\"OPENAT\""), json)
+        assertFalse(json.contains("\"allowed.txt\""), json)
     }
 
     @Test
