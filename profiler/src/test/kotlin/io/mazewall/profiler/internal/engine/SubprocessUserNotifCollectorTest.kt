@@ -486,6 +486,73 @@ class SubprocessUserNotifCollectorTest {
     }
 
     @Test
+    fun `cross-thread socket kinds and child EXECVE latch sessionSocketCache to Heterogeneous`() {
+        val arch = Arch.current()
+        val spawner = Tid(100)
+        val tidA = 200
+        val tidB = 201
+        val sockaddr =
+            byteArrayOf(
+                NativeConstants.AF_INET.toByte(),
+                0,
+                0x00,
+                0x50,
+                10,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            )
+        var overrideCalls = 0
+        val reader =
+            object : ProfilerMemoryReader {
+                context(arena: NativeArena)
+                override fun readStringFromProcess(
+                    tid: Tid,
+                    remoteAddr: Long,
+                    maxLen: Int,
+                ): String? = "/usr/bin/app"
+
+                context(arena: NativeArena)
+                override fun readBytes(
+                    tid: Tid,
+                    remoteAddr: Long,
+                    len: Int,
+                ): ByteArray? = if (remoteAddr == 0x300L && len == 16) sockaddr else null
+            }
+        val items =
+            listOf(
+                Triple(tidA, Syscall.EXECVE.numberFor(arch), longArrayOf(0x100L, 0L, 0L, 0L, 0L, 0L)),
+                Triple(tidA, Syscall.SOCKET.numberFor(arch), longArrayOf(NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_STREAM.toLong(), 0L, 0L, 0L, 0L)),
+                Triple(tidB, Syscall.SOCKET.numberFor(arch), longArrayOf(NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_DGRAM.toLong(), 0L, 0L, 0L, 0L)),
+                // Child EXECVE + TCP SOCKET must NOT reset sessionSocketCache back to Homogeneous(Tcp).
+                Triple(tidB, Syscall.EXECVE.numberFor(arch), longArrayOf(0x100L, 0L, 0L, 0L, 0L, 0L)),
+                Triple(tidB, Syscall.SOCKET.numberFor(arch), longArrayOf(NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_STREAM.toLong(), 0L, 0L, 0L, 0L)),
+                Triple(tidA, Syscall.CONNECT.numberFor(arch), longArrayOf(7L, 0x300L, 16L, 0L, 0L, 0L)),
+            )
+        val result =
+            collectNotifications(
+                arch = arch,
+                spawner = spawner,
+                items = items,
+                reader = reader,
+                socketKindOverride = { _, _, _, _ ->
+                    overrideCalls++
+                    SocketKind.Udp
+                },
+            )
+        assertEquals(1, overrideCalls, "Cross-thread UDP socket and child EXECVE must force pidfd_getfd inspection")
+        assertTrue(result.observations.any { it is ProfileObservation.Connect && it.endpoint.host.startsWith("udp:10.0.0.1") })
+    }
+
+    @Test
     fun `evaluateSessionGate accepts EXECVEAT as initial child exec`() {
         val spawner = Tid(100)
         val child = Tid(200)

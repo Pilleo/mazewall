@@ -10,6 +10,7 @@ import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.EndpointClassifier
+import io.mazewall.profiler.compiler.ObservedBindKind
 import io.mazewall.profiler.compiler.ObservedExecDetail
 import io.mazewall.profiler.compiler.ObservedOpenDetail
 import io.mazewall.profiler.compiler.ObservedTransportProtocol
@@ -401,7 +402,7 @@ public class BillOfBehavior internal constructor(
     }
 
     private fun encodeSbobEvidence(evidence: SbobObservationEvidence): SbobObservationEvidenceDto? {
-        if (evidence.openDetails.isEmpty() && evidence.execDetails.isEmpty() && evidence.connectProtocols.isEmpty()) {
+        if (evidence.openDetails.isEmpty() && evidence.execDetails.isEmpty() && evidence.connectProtocols.isEmpty() && evidence.bindKinds.isEmpty()) {
             return null
         }
         val openDetails =
@@ -431,7 +432,12 @@ public class BillOfBehavior internal constructor(
                 .associate { (endpoint, protocols) ->
                     endpoint.toString() to protocols.map(ObservedTransportProtocol::name).sorted().toSet()
                 }
-        return SbobObservationEvidenceDto(openDetails, execDetails, connectProtocols)
+        val bindKinds =
+            evidence.bindKinds
+                .map(ObservedBindKind::name)
+                .sorted()
+                .toSet()
+        return SbobObservationEvidenceDto(openDetails, execDetails, connectProtocols, bindKinds)
     }
 
     private fun formatBindEndpoint(resolvedEndpoint: NetworkEndpoint?): String? {
@@ -630,7 +636,14 @@ public class BillOfBehavior internal constructor(
                             }.toSet()
                     parseEndpoint(rawEndpoint) to protocols
                 }
-            return SbobObservationEvidence(openDetails, execDetails, connectProtocols)
+            val bindKinds =
+                dto.bindKinds
+                    .map { raw ->
+                        requireNotNull(ObservedBindKind.entries.firstOrNull { it.name == raw }) {
+                            "Unknown observed bind kind: $raw"
+                        }
+                    }.toSet()
+            return SbobObservationEvidence(openDetails, execDetails, connectProtocols, bindKinds)
         }
 
         private fun decodeStackEvent(entry: StackProfileEntryDto): TraceEvent {

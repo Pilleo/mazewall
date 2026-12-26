@@ -190,12 +190,21 @@ class SubprocessSpecCompilerTest {
         assertEquals(ProcessNetworkPolicy.Unrestricted, fallback.spec.networkPolicy)
         assertTrue(fallback.warnings.any { "Unrestricted" in it })
 
-        val symlinkLeaf = tempDir.resolve("link-leaf")
-        val targetElsewhere = Path.of("/tmp")
-        Files.createSymbolicLink(symlinkLeaf, targetElsewhere)
-        val symBob = BillOfBehavior(fsWritePaths = setOf(symlinkLeaf.toString()))
-        val symCompiled = SubprocessSpecCompiler.compile(symBob, completeCov.withTestBound(symBob), base)
-        assertEquals(setOf(tempDir.toRealPath()), symCompiled.spec.readWritePaths)
+        val symlinkToTmp = tempDir.resolve("link-leaf")
+        Files.createSymbolicLink(symlinkToTmp, Path.of("/tmp"))
+        val symTmpBob = BillOfBehavior(fsWritePaths = setOf(symlinkToTmp.toString()))
+        assertThrows(IllegalStateException::class.java) {
+            SubprocessSpecCompiler.compile(symTmpBob, completeCov.withTestBound(symTmpBob), base)
+        }
+
+        val realTargetDir = Files.createDirectories(tempDir.resolve("real-data"))
+        val realTargetFile = Files.writeString(realTargetDir.resolve("target.log"), "ok")
+        val linkDir = Files.createDirectories(tempDir.resolve("link-holder"))
+        val fileSymlink = linkDir.resolve("current.log")
+        Files.createSymbolicLink(fileSymlink, realTargetFile)
+        val fileSymBob = BillOfBehavior(fsWritePaths = setOf(fileSymlink.toString()))
+        val fileSymCompiled = SubprocessSpecCompiler.compile(fileSymBob, completeCov.withTestBound(fileSymBob), base)
+        assertEquals(setOf(realTargetFile.toRealPath()), fileSymCompiled.spec.readWritePaths)
 
         // PreConnectedProxy must never be silently downgraded to DenyAll; raw TCP/UDP connects must fail closed.
         val socketPairBase =
@@ -265,6 +274,132 @@ class SubprocessSpecCompilerTest {
         val procExecBob = BillOfBehavior(execs = setOf(procExeLink.toString()))
         assertThrows(IllegalStateException::class.java) {
             SubprocessSpecCompiler.compile(procExecBob, completeCov.withTestBound(procExecBob), base)
+        }
+    }
+
+    @Test
+    fun `handles dangling symlinks expands forbidden ceiling emits promotion warnings and gates bind by family`() {
+        val fakeBin = createDummyElf(tempDir.resolve("bin/app3"))
+        val fakeHome = Files.createDirectories(tempDir.resolve("home-user"))
+        val danglingBaseRw = tempDir.resolve("dangling-rw")
+        Files.createSymbolicLink(danglingBaseRw, tempDir.resolve("does-not-exist-rw"))
+        val base =
+            MazewallProcess
+                .builder(fakeBin)
+                .workingDir(tempDir)
+                .allowReadWrite(danglingBaseRw)
+                .buildSpec()
+        val completeEnv = ProfileEnvironment("6.12.0", EbpfLoad.Denied("test"), ioUringDisabled = true)
+        val completeCov = ProfilingCoverage.inferSubprocess("test", emptyList(), 0, true, completeEnv)
+
+        // Dangling symlink in reads/writes/parent-dir must never throw NoSuchFileException.
+        val workDir = Files.createDirectories(tempDir.resolve("work"))
+        val danglingRead = workDir.resolve("dangling-read")
+        Files.createSymbolicLink(danglingRead, workDir.resolve("missing-read-target"))
+        val danglingWrite = workDir.resolve("dangling-write")
+        Files.createSymbolicLink(danglingWrite, workDir.resolve("missing-write-target"))
+        val danglingDir = workDir.resolve("dangling-dir")
+        Files.createSymbolicLink(danglingDir, workDir.resolve("missing-dir-target"))
+        val danglingBob =
+            BillOfBehavior(
+                opens = setOf(danglingRead.toString()),
+                fsWritePaths = setOf(danglingWrite.toString(), danglingDir.resolve("child.txt").toString()),
+            )
+        val danglingCompiled = SubprocessSpecCompiler.compile(danglingBob, completeCov.withTestBound(danglingBob), base, userHomeOverride = fakeHome)
+        assertTrue(workDir.toRealPath() in danglingCompiled.spec.readWritePaths)
+        assertTrue(danglingCompiled.warnings.any { "dangling symlink" in it && "ENOENT" in it })
+        assertTrue(danglingCompiled.warnings.any { "promoted write" in it && "dangling symlink" in it })
+
+        // Expanded forbidden promotion ceiling.
+        val homeReal = fakeHome.toRealPath()
+        val forbiddenPaths =
+            listOf(
+                Path.of("/"),
+                Path.of("/tmp"),
+                homeReal,
+                homeReal.resolve(".ssh"),
+                homeReal.resolve(".ssh/controlmasters"),
+                homeReal.resolve(".aws"),
+                Path.of("/run/user"),
+                Path.of("/run/user/1000"),
+                Path.of("/usr/bin"),
+                Path.of("/usr/sbin"),
+                Path.of("/usr/lib"),
+                Path.of("/usr/lib/x86_64-linux-gnu"),
+                Path.of("/usr/lib64"),
+                Path.of("/var/lib"),
+                Path.of("/var/log"),
+                Path.of("/var/spool"),
+            )
+        for (forbidden in forbiddenPaths) {
+            assertTrue(
+                SubprocessSpecCompiler.isForbiddenPromotionTarget(forbidden, emptySet(), homeReal),
+                "Expected forbidden promotion target: $forbidden",
+            )
+        }
+        assertFalse(SubprocessSpecCompiler.isForbiddenPromotionTarget(homeReal.resolve(".ssh"), setOf(homeReal.resolve(".ssh")), homeReal))
+        assertFalse(SubprocessSpecCompiler.isForbiddenPromotionTarget(homeReal.resolve("work/app"), emptySet(), homeReal))
+
+        // Dangling symlink inside ~/.ssh must fail closed.
+        val dotSsh = Files.createDirectories(fakeHome.resolve(".ssh"))
+        val sshWriteBob = BillOfBehavior(fsWritePaths = setOf(dotSsh.resolve("missing.key").toString()))
+        assertThrows(IllegalStateException::class.java) {
+            SubprocessSpecCompiler.compile(sshWriteBob, completeCov.withTestBound(sshWriteBob), base, userHomeOverride = fakeHome)
+        }
+
+        // Dangling symlink targeting /proc must fail closed.
+        val danglingProc = workDir.resolve("dangling-proc-link")
+        Files.createSymbolicLink(danglingProc, Path.of("/proc/nonexistent-mazewall-entry"))
+        val danglingProcBob = BillOfBehavior(fsWritePaths = setOf(danglingProc.toString()))
+        assertThrows(IllegalStateException::class.java) {
+            SubprocessSpecCompiler.compile(danglingProcBob, completeCov.withTestBound(danglingProcBob), base, userHomeOverride = fakeHome)
+        }
+
+        // bind(AF_NETLINK) (glibc getaddrinfo) compiles cleanly to AllowTcpConnect with warning, both online and offline.
+        val corr = ObservationCorrelation(1, Tid(1))
+        val netlinkObs =
+            listOf(
+                ProfileObservation
+                    .Syscall(corr, ObservationSource.USER_NOTIF, "BIND")
+                    .withBindKind(ObservedBindKind.NETLINK),
+                ProfileObservation.Connect(corr, ObservationSource.USER_NOTIF, NetworkEndpoint("127.0.0.1", 443)),
+            )
+        val netlinkBob = BobCompiler.compileObservations(netlinkObs, allowIncompleteOpenFlags = true)
+        val netlinkCov = ProfilingCoverage.inferSubprocess("test", netlinkObs, 0, true, completeEnv).withTestBound(netlinkBob)
+        val netlinkResult = ProfilingResult(Unit, netlinkBob, emptyMap(), netlinkCov, netlinkObs)
+        val netlinkOnline = netlinkResult.toProcessSandboxSpec(base)
+        val netlinkOffline = ProfileDocument.fromJson(netlinkResult.toProfileDocumentJson()).toProcessSandboxSpec(base)
+        assertEquals(ProcessNetworkPolicy.AllowTcpConnect(setOf(443)), netlinkOnline.spec.networkPolicy)
+        assertEquals(netlinkOnline.spec, netlinkOffline.spec)
+        assertTrue(netlinkOnline.warnings.any { "AF_NETLINK" in it })
+
+        // bind(AF_UNIX) also permits AllowTcpConnect.
+        val unixObs =
+            listOf(
+                io.mazewall.profiler.api.ProfileObservation
+                    .Syscall(corr, io.mazewall.profiler.api.ObservationSource.USER_NOTIF, "BIND")
+                    .withBindKind(ObservedBindKind.UNIX),
+            )
+        val unixBob = BobCompiler.compileObservations(unixObs, allowIncompleteOpenFlags = true)
+        assertEquals(
+            ProcessNetworkPolicy.DenyAll,
+            SubprocessSpecCompiler.compile(unixBob, completeCov.withTestBound(unixBob), base).spec.networkPolicy,
+        )
+
+        // bind(AF_INET) and unverified bind() fail closed unless fallback enabled.
+        val inetObs =
+            listOf(
+                io.mazewall.profiler.api.ProfileObservation
+                    .Syscall(corr, io.mazewall.profiler.api.ObservationSource.USER_NOTIF, "BIND")
+                    .withBindKind(ObservedBindKind.INET_TCP),
+            )
+        val inetBob = BobCompiler.compileObservations(inetObs, allowIncompleteOpenFlags = true)
+        assertThrows(IllegalStateException::class.java) {
+            SubprocessSpecCompiler.compile(inetBob, completeCov.withTestBound(inetBob), base)
+        }
+        val bareBindBob = BillOfBehavior(syscalls = setOf(io.mazewall.platform.syscall.Syscall.BIND))
+        assertThrows(IllegalStateException::class.java) {
+            SubprocessSpecCompiler.compile(bareBindBob, completeCov.withTestBound(bareBindBob), base)
         }
     }
 

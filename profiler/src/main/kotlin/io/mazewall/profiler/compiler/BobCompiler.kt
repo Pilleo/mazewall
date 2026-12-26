@@ -52,6 +52,7 @@ internal object BobCompiler {
                     openDetails = state.openDetails,
                     execDetails = state.execDetails,
                     connectProtocols = state.connectProtocols,
+                    bindKinds = state.bindKinds,
                 ),
         )
     }
@@ -112,6 +113,9 @@ internal object BobCompiler {
     ) {
         val name = obs.name.uppercase(Locale.US)
         Syscall.tryParse(name)?.let { state.syscalls.add(it) }
+        if (name == "BIND") {
+            obs.bindKind?.let(state.bindKinds::add)
+        }
 
         when (classify(name)) {
             SyscallEffect.Exec -> applyExec(obs, state)
@@ -217,6 +221,7 @@ internal object BobCompiler {
         val openDetails = linkedMapOf<String, ObservedOpenDetail>()
         val execDetails = linkedMapOf<String, ObservedExecDetail>()
         val connectProtocols = linkedMapOf<NetworkEndpoint, MutableSet<ObservedTransportProtocol>>()
+        val bindKinds = linkedSetOf<ObservedBindKind>()
     }
 
     private fun classify(name: String): SyscallEffect =

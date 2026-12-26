@@ -39,6 +39,7 @@ import io.mazewall.profiler.api.ProfileObservation
 import io.mazewall.profiler.api.SubprocessIoUringMode
 import io.mazewall.profiler.compiler.ClassifiedEndpoint
 import io.mazewall.profiler.compiler.EndpointClassifier
+import io.mazewall.profiler.compiler.ObservedBindKind
 import io.mazewall.profiler.internal.ProfilerSyscallCatalog
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicReference
@@ -114,7 +115,7 @@ internal class SubprocessUserNotifCollector(
     private val syscallByNumber: Map<Int, Syscall> = buildSyscallNumberMap(arch)
     private val observations = ArrayList<ProfileObservation>()
     private val warnings = LinkedHashSet<String>()
-    private val tidSocketCache = HashMap<Tid, SocketCacheEntry>()
+    private var sessionSocketCache: SocketCacheEntry? = null
 
     private data class CollectionCounters(
         val droppedEvents: Int = 0,
@@ -395,9 +396,9 @@ internal class SubprocessUserNotifCollector(
         val corr = ObservationCorrelation(tid.value, tid)
         val args = notif.args
         return when (syscall) {
-            Syscall.SOCKET -> extractSocket(corr, tid, args)
+            Syscall.SOCKET -> extractSocket(corr, args)
             Syscall.CONNECT -> extractConnect(notifFd, corr, tid, notif.id, args)
-            Syscall.BIND -> extractBind(corr, tid, args)
+            Syscall.BIND -> extractBind(notifFd, corr, tid, notif.id, args)
             Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2 -> extractOpen(corr, tid, syscall, args)
             Syscall.EXECVE, Syscall.EXECVEAT -> extractExec(corr, tid, syscall, args)
             else -> extractPathBearing(corr, tid, syscall, args)
@@ -406,18 +407,21 @@ internal class SubprocessUserNotifCollector(
 
     private fun extractSocket(
         corr: ObservationCorrelation,
-        tid: Tid,
         args: LongArray,
     ): ProfileObservation {
         val domain = args.getOrNull(0)?.toInt()
         val type = args.getOrNull(1)?.toInt()
         val protocol = args.getOrNull(2)?.toInt()
         val kind = SubprocessSocketInspector.classifySocket(domain, type, protocol)
-        tidSocketCache[tid] =
-            when (val prior = tidSocketCache[tid]) {
-                null -> SocketCacheEntry.Homogeneous(kind)
-                is SocketCacheEntry.Homogeneous -> if (prior.kind == kind) prior else SocketCacheEntry.Heterogeneous
-                SocketCacheEntry.Heterogeneous -> SocketCacheEntry.Heterogeneous
+        sessionSocketCache =
+            if (kind == SocketKind.Unknown) {
+                SocketCacheEntry.Heterogeneous
+            } else {
+                when (val prior = sessionSocketCache) {
+                    null -> SocketCacheEntry.Homogeneous(kind)
+                    is SocketCacheEntry.Homogeneous -> if (prior.kind == kind) prior else SocketCacheEntry.Heterogeneous
+                    SocketCacheEntry.Heterogeneous -> SocketCacheEntry.Heterogeneous
+                }
             }
         return ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, Syscall.SOCKET.name)
     }
@@ -458,8 +462,8 @@ internal class SubprocessUserNotifCollector(
         tid: Tid,
         sockfd: Int,
     ): SocketKind {
-        val cached = tidSocketCache[tid]
-        if (cached is SocketCacheEntry.Homogeneous) return cached.kind
+        val cached = sessionSocketCache
+        if (cached is SocketCacheEntry.Homogeneous && cached.kind != SocketKind.Unknown) return cached.kind
         val exact =
             socketKindOverride?.invoke(tid, sockfd, notifId, notifFd)
                 ?: SubprocessSocketInspector.inspectRemoteSocketKind(engine, notifFd, notifId, tid, sockfd)
@@ -471,11 +475,14 @@ internal class SubprocessUserNotifCollector(
 
     context(arena: NativeArena)
     private fun extractBind(
+        notifFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
         corr: ObservationCorrelation,
         tid: Tid,
+        notifId: Long,
         args: LongArray,
     ): ProfileObservation? {
         val decoded = connectResolver.resolveSockaddr(tid, args, Syscall.BIND.name)
+        val sockfd = args.getOrNull(0)?.toInt() ?: -1
         return when (decoded) {
             is ConnectResolution.Resolved ->
                 when (val classified = EndpointClassifier.classify(decoded.endpoint)) {
@@ -488,13 +495,39 @@ internal class SubprocessUserNotifCollector(
                         } else {
                             null
                         }
-                    is ClassifiedEndpoint.UnixAbstract, is ClassifiedEndpoint.Netlink -> null
-                    is ClassifiedEndpoint.Inet -> ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, Syscall.BIND.name)
+                    is ClassifiedEndpoint.UnixAbstract -> null
+                    is ClassifiedEndpoint.Netlink ->
+                        ProfileObservation
+                            .Syscall(corr, ObservationSource.USER_NOTIF, Syscall.BIND.name)
+                            .withBindKind(ObservedBindKind.NETLINK)
+                    is ClassifiedEndpoint.Inet -> {
+                        val kind = resolveSocketKind(notifFd, notifId, tid, sockfd)
+                        ProfileObservation
+                            .Syscall(corr, ObservationSource.USER_NOTIF, Syscall.BIND.name)
+                            .withBindKind(socketKindToBindKind(kind, defaultInet = true))
+                    }
                 }
             ConnectResolution.NotApplicable -> null
-            is ConnectResolution.Failed -> ProfileObservation.Syscall(corr, ObservationSource.USER_NOTIF, Syscall.BIND.name)
+            is ConnectResolution.Failed -> {
+                val kind = resolveSocketKind(notifFd, notifId, tid, sockfd)
+                ProfileObservation
+                    .Syscall(corr, ObservationSource.USER_NOTIF, Syscall.BIND.name)
+                    .withBindKind(socketKindToBindKind(kind, defaultInet = false))
+            }
         }
     }
+
+    private fun socketKindToBindKind(
+        kind: SocketKind,
+        defaultInet: Boolean,
+    ): ObservedBindKind =
+        when (kind) {
+            SocketKind.Tcp -> ObservedBindKind.INET_TCP
+            SocketKind.Udp -> ObservedBindKind.INET_UDP
+            SocketKind.Sctp, SocketKind.Raw -> ObservedBindKind.INET_OTHER
+            SocketKind.LocalOrNetlink -> ObservedBindKind.NETLINK
+            SocketKind.Unknown -> if (defaultInet) ObservedBindKind.INET_OTHER else ObservedBindKind.UNRESOLVED
+        }
 
     context(arena: NativeArena)
     private fun extractOpen(
@@ -531,7 +564,10 @@ internal class SubprocessUserNotifCollector(
         syscall: Syscall,
         args: LongArray,
     ): ProfileObservation {
-        tidSocketCache.remove(tid)
+        val prior = sessionSocketCache
+        if (prior != null) {
+            sessionSocketCache = SocketCacheEntry.Heterogeneous
+        }
         val pathResolution = resolver.resolveEvidence(tid, syscall.name, args)
         val execArgv = ExecArgvResolver(memoryReader).resolve(tid, syscall.name, args.toList())
         return ProfileObservation
