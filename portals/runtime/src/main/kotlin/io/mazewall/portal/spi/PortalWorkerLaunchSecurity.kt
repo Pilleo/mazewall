@@ -73,6 +73,7 @@ public object PortalWorkerLaunchSecurity {
             "--upgrade-module-path=",
             "--module=",
             "-XX:SharedArchiveFile=",
+            "-XX:SharedArchiveConfigFile=",
             "-XX:ArchiveClassesAtExit=",
             "-XX:+UseAppCDS",
             "-XX:AOTCache=",

@@ -251,7 +251,7 @@ public class PortalRuntime private constructor(
                 val broker = brokerFor(manifest)
                 val health = groupHealth(manifest, broker)
                 if (health.state == PortalServiceHealthState.STATE_LOST) throw PortalStateLostException(manifest.isolationGroup)
-                if (health.workerPids.size != config.workerProcesses(manifest)) {
+                if (health.workerPids.size < config.minWorkerProcesses(manifest)) {
                     throw PortalIsolationException("portal isolation group ${manifest.isolationGroup} does not have its configured ready workers")
                 }
                 health
@@ -303,7 +303,10 @@ public class PortalRuntime private constructor(
                             replyBytes = replyBytes.group(),
                         ),
                         workerLaunch = PortalWorkerLaunch(config.manifests.filter { it.isolationGroup == manifest.isolationGroup }, config.workerArtifacts.getValue(manifest.workerArtifact)),
-                        limits = config.limits.copy(workers = config.workerProcesses(manifest)),
+                        limits = config.limits.withWorkerBounds(
+                            workers = config.workerProcesses(manifest),
+                            minWorkers = config.minWorkerProcesses(manifest),
+                        ),
                     )
                 }) { it.start() }
             },

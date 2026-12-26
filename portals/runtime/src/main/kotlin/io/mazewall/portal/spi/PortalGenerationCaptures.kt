@@ -182,9 +182,16 @@ public fun interface PortalGenerationMeasurement {
     @io.mazewall.platform.lifecycle.MazewallInternal
     public companion object {
         public val Actual: PortalGenerationMeasurement = PortalGenerationMeasurement { classpath, launch, budget ->
-            launch?.let { WorkerBundleMaterializer.verifyLaunch(it.artifact, classpath, budget) }
+            val receipt = launch?.let { WorkerBundleMaterializer.verifyLaunch(it.artifact, classpath, budget) }
             val manifests = launch?.manifests ?: PortalWorkerGeneration.readManifests(classpath, budget)
-            PortalWorkerGeneration.capture(classpath, launch?.artifact?.path, manifests, launch?.artifact?.sha256, budget)
+            PortalWorkerGeneration.capture(
+                classpath = classpath,
+                bundle = launch?.artifact?.path,
+                manifests = manifests,
+                expectedArtifactDigest = launch?.artifact?.sha256,
+                budget = budget,
+                verifiedReceipt = receipt,
+            )
         }
     }
 }

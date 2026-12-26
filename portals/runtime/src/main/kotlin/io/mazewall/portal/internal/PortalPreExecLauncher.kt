@@ -30,6 +30,7 @@ internal object PortalPreExecLauncher {
         workerClasspath: String,
         workerBundle: Path? = null,
         extraReadOnlyPaths: Collection<Path> = emptyList(),
+        verifiedAotCache: VerifiedAotCache? = null,
     ): Set<Path> {
         val paths = LinkedHashSet<Path>()
         val javaHome = Path.of(System.getProperty("java.home")).toRealPath()
@@ -43,6 +44,9 @@ internal object PortalPreExecLauncher {
         }
         if (workerBundle != null && Files.exists(workerBundle)) {
             paths.add(workerBundle.toRealPath())
+        }
+        if (verifiedAotCache != null) {
+            paths.add(PortalAotCacheAttestation.verifyPinned(verifiedAotCache))
         }
         for (extra in extraReadOnlyPaths) {
             if (Files.exists(extra)) {
@@ -60,9 +64,10 @@ internal object PortalPreExecLauncher {
     fun buildPreExecJvmArgs(
         extraJvmArgs: List<String>,
         defaultActiveProcessors: Int = Runtime.getRuntime().availableProcessors().coerceAtLeast(1),
+        verifiedAotCache: VerifiedAotCache? = null,
     ): List<String> {
         validateWorkerJvmArgs(extraJvmArgs)
-        val result = ArrayList<String>(extraJvmArgs.size + 3)
+        val result = ArrayList<String>(extraJvmArgs.size + if (verifiedAotCache != null) 6 else 5)
         result.addAll(extraJvmArgs)
         result.add(NO_PERF_DATA_FLAG)
         result.add(NO_CONTAINER_SUPPORT_FLAG)
@@ -70,6 +75,9 @@ internal object PortalPreExecLauncher {
         result.add("-XX:-EnableDynamicAgentLoading")
         if (extraJvmArgs.none { it.startsWith(ACTIVE_PROCESSOR_COUNT_PREFIX) }) {
             result.add("$ACTIVE_PROCESSOR_COUNT_PREFIX$defaultActiveProcessors")
+        }
+        if (verifiedAotCache != null) {
+            result.add("-XX:AOTCache=${verifiedAotCache.path}")
         }
         return result
     }
@@ -105,6 +113,7 @@ internal object PortalPreExecLauncher {
         logNewExec: Boolean,
         extraReadOnlyPaths: Collection<Path> = emptyList(),
         scratchDir: Path? = null,
+        verifiedAotCache: VerifiedAotCache? = null,
     ): PreExecLandlockLaunchResult {
         require(spec.modulePath.isNotEmpty()) {
             "pre-exec worker requires a valid JPMS modulePath"
@@ -123,11 +132,17 @@ internal object PortalPreExecLauncher {
             }
         val modulePath = spec.modulePath.joinToString(File.pathSeparator) { it.toString() }
         val hardenedArgs =
-            buildPreExecJvmArgs(spec.extraJvmArgs) +
+            buildPreExecJvmArgs(spec.extraJvmArgs, verifiedAotCache = verifiedAotCache) +
                 resolvedScratchDir?.let { listOf("$JAVA_IO_TMPDIR_PREFIX$it") }.orEmpty()
         val hardenedSpec = spec.copy(extraJvmArgs = hardenedArgs)
         val initialCommand = JvmChildProcess.commandLine(hardenedSpec)
-        val readOnlyPaths = resolvePreExecReadOnlyPaths(modulePath, workerBundle, extraReadOnlyPaths)
+        val readOnlyPaths =
+            resolvePreExecReadOnlyPaths(
+                workerClasspath = modulePath,
+                workerBundle = workerBundle,
+                extraReadOnlyPaths = extraReadOnlyPaths,
+                verifiedAotCache = verifiedAotCache,
+            )
         val context = materializeLaunchContext(initialCommand, preparation)
         return PreExecLandlockLauncher.start(
             PreExecLandlockLaunchRequest(

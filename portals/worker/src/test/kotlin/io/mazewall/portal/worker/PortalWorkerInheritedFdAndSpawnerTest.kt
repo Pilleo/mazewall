@@ -659,6 +659,49 @@ class PortalWorkerInheritedFdAndSpawnerTest {
         }
     }
 
+    @Test
+    fun `inheritedFdBootFrame round-trips and fails closed on session pid kind or method mismatch`() {
+        val session = "a".repeat(32)
+        val pid = 4242L
+        val frame = io.mazewall.portal.spi.PortalParentAuthorization
+            .inheritedFdBootFrame(session, pid)
+        io.mazewall.portal.spi.PortalParentAuthorization
+            .acceptInheritedFdBoot(frame, session, pid)
+
+        assertFailsWith<IllegalArgumentException> {
+            io.mazewall.portal.spi.PortalParentAuthorization
+                .acceptInheritedFdBoot(frame, "b".repeat(32), pid)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            io.mazewall.portal.spi.PortalParentAuthorization
+                .acceptInheritedFdBoot(frame, session, pid + 1L)
+        }
+        val wrongKind =
+            io.mazewall.portal.spi.PortalFrame(
+                io.mazewall.portal.spi.PortalKind.Request,
+                0,
+                frame.method,
+                frame.payload,
+                0,
+            )
+        assertFailsWith<IllegalArgumentException> {
+            io.mazewall.portal.spi.PortalParentAuthorization
+                .acceptInheritedFdBoot(wrongKind, session, pid)
+        }
+        val wrongMethod =
+            io.mazewall.portal.spi.PortalFrame(
+                io.mazewall.portal.spi.PortalKind.Response,
+                0,
+                io.mazewall.portal.wire.PortalMethod.Echo,
+                frame.payload,
+                0,
+            )
+        assertFailsWith<IllegalArgumentException> {
+            io.mazewall.portal.spi.PortalParentAuthorization
+                .acceptInheritedFdBoot(wrongMethod, session, pid)
+        }
+    }
+
     private class StubProcess(
         initiallyAlive: Boolean,
         private val exitCode: Int,

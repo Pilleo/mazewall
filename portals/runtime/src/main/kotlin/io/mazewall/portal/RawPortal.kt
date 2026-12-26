@@ -37,7 +37,7 @@ public class RawPortal private constructor(
     public fun warmUp(): PortalServiceHealth {
         if (closed.get()) throw PortalRuntimeClosedException()
         val health = health()
-        if (health.workerPids.size != limits.workers) {
+        if (health.workerPids.size < limits.minWorkers) {
             throw PortalIsolationException("raw portal does not have its configured ready workers")
         }
         return health

@@ -37,15 +37,32 @@ public data class PortalWorkerGeneration(
             expectedArtifactDigest: String? = null,
             budget: PortalMeasurementBudget = PortalMeasurementBudget(),
         ): PortalWorkerGeneration =
+            capture(
+                classpath = classpath,
+                bundle = bundle,
+                manifests = manifests,
+                expectedArtifactDigest = expectedArtifactDigest,
+                budget = budget,
+                verifiedReceipt = null,
+            )
+
+        internal fun capture(
+            classpath: String,
+            bundle: Path?,
+            manifests: List<PortalServiceManifest>,
+            expectedArtifactDigest: String? = null,
+            budget: PortalMeasurementBudget = PortalMeasurementBudget(),
+            verifiedReceipt: VerifiedBundleReceipt?,
+        ): PortalWorkerGeneration =
             PortalWorkerGeneration(
                 digest(
                     buildString {
-                        val artifactDigest = bundle?.let { fileDigest(it, budget) }
+                        val artifactDigest = bundle?.let { resolveBundleDigest(it, budget, verifiedReceipt) }
                         require(expectedArtifactDigest == null || artifactDigest == expectedArtifactDigest.lowercase(java.util.Locale.ROOT)) {
                             "worker artifact changed after verified materialization"
                         }
                         appendLine(artifactDigest ?: "direct-classpath")
-                        appendClasspathInputs(this, classpath, budget)
+                        appendClasspathInputs(this, classpath, budget, verifiedReceipt)
                     },
                 ),
                 digest(manifests.sortedBy { it.serviceId.value }.joinToString("") { PortalServiceManifestCodec.encode(it) }),
@@ -122,10 +139,58 @@ public data class PortalWorkerGeneration(
             return PortalWorkerGeneration(inputs, digest(attestation), runtimeDigest())
         }
 
+        private fun resolveBundleDigest(
+            bundle: Path,
+            budget: PortalMeasurementBudget,
+            verifiedReceipt: VerifiedBundleReceipt?,
+        ): String {
+            if (verifiedReceipt != null) {
+                val normalized = bundle.toAbsolutePath().normalize()
+                if (normalized == verifiedReceipt.sourcePath.toAbsolutePath().normalize()) {
+                    budget.check()
+                    val currentIdentity = FileIdentity.read(normalized)
+                    require(
+                        currentIdentity != null &&
+                            currentIdentity.dev == verifiedReceipt.sourceDev &&
+                            currentIdentity.ino == verifiedReceipt.sourceIno,
+                    ) {
+                        "worker artifact identity changed after verified materialization"
+                    }
+                    return verifiedReceipt.sourceSha256.lowercase(java.util.Locale.ROOT)
+                }
+            }
+            return fileDigest(bundle, budget)
+        }
+
+        private fun resolveEntryDigest(
+            path: Path,
+            budget: PortalMeasurementBudget,
+            verifiedReceipt: VerifiedBundleReceipt?,
+        ): String {
+            if (verifiedReceipt != null) {
+                val normalized = path.toAbsolutePath().normalize()
+                val cachedDigest = verifiedReceipt.entryDigestsByPath[normalized]
+                if (cachedDigest != null) {
+                    val expectedIdentity =
+                        requireNotNull(verifiedReceipt.entryIdentitiesByPath[normalized]) {
+                            "verified bundle receipt missing identity for classpath entry: $normalized"
+                        }
+                    budget.check()
+                    val currentIdentity = FileIdentity.read(normalized)
+                    require(currentIdentity == expectedIdentity) {
+                        "worker classpath entry identity changed after verified materialization: $normalized"
+                    }
+                    return cachedDigest
+                }
+            }
+            return fileDigest(path, budget)
+        }
+
         private fun appendClasspathInputs(
             out: StringBuilder,
             classpath: String,
             budget: PortalMeasurementBudget,
+            verifiedReceipt: VerifiedBundleReceipt? = null,
         ) {
             entries(classpath).forEach { path ->
                 budget.entry()
@@ -142,11 +207,11 @@ public data class PortalWorkerGeneration(
                             .sorted()
                             .forEach { file ->
                                 out.appendLine(path.relativize(file))
-                                out.appendLine(fileDigest(file, budget))
+                                out.appendLine(resolveEntryDigest(file, budget, verifiedReceipt))
                             }
                     }
                 } else {
-                    out.appendLine(fileDigest(path, budget))
+                    out.appendLine(resolveEntryDigest(path, budget, verifiedReceipt))
                 }
             }
         }

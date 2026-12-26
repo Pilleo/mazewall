@@ -4,5 +4,7 @@ module io.mazewall.portal.worker {
     requires io.mazewall.platform;
     requires io.mazewall.enforcer;
 
+    uses io.mazewall.portal.worker.NativeIsolateExecutor;
+
     exports io.mazewall.portal.worker;
 }

@@ -392,6 +392,7 @@ public final class io/mazewall/platform/syscall/Syscall : java/lang/Enum {
 	public static final field OPEN_TREE_ATTR Lio/mazewall/platform/syscall/Syscall;
 	public static final field PAUSE Lio/mazewall/platform/syscall/Syscall;
 	public static final field PERF_EVENT_OPEN Lio/mazewall/platform/syscall/Syscall;
+	public static final field PERSONALITY Lio/mazewall/platform/syscall/Syscall;
 	public static final field PIDFD_GETFD Lio/mazewall/platform/syscall/Syscall;
 	public static final field PIDFD_OPEN Lio/mazewall/platform/syscall/Syscall;
 	public static final field PIDFD_SEND_SIGNAL Lio/mazewall/platform/syscall/Syscall;

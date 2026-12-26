@@ -38,4 +38,19 @@ internal object PortalWorkerInheritedFd {
         val inheritedFd = plan.inheritedFd ?: return sockets.connect(plan.socketPath)
         return PortalSeqpacketBridge.adoptInheritedStream(engine, inheritedFd, MIN_DUP_FD)
     }
+
+    fun publishBootReadyIfInherited(
+        inheritedFd: Int?,
+        channel: PortalWorkerMain.WorkerStartupChannel,
+        session: String,
+        pid: Long,
+        deadline: io.mazewall.platform.lifecycle.Deadline,
+    ) {
+        if (inheritedFd == null) return
+        channel.sendControl(
+            io.mazewall.portal.spi.PortalParentAuthorization
+                .inheritedFdBootFrame(session, pid),
+            deadline,
+        )
+    }
 }

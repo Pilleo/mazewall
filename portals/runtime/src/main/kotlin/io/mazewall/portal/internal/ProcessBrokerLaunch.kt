@@ -17,6 +17,7 @@ import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.SocketManager
+import io.mazewall.portal.PortalDescriptorIdentity
 import io.mazewall.portal.PortalLaunchProfile
 import io.mazewall.portal.PortalRuntimeLimits
 import io.mazewall.portal.PortalScratchPolicy
@@ -38,6 +39,7 @@ import io.mazewall.portal.spi.PortalStartupDescriptors
 import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.spi.PortalWorkerGeneration
 import io.mazewall.portal.spi.PortalWorkerLaunch
+import io.mazewall.portal.spi.PortalWorkerLaunchSecurity
 import io.mazewall.portal.spi.PortalWorkerReady
 import io.mazewall.portal.spi.RawPortalLaunchSpec
 import io.mazewall.portal.spi.RuntimePortalLaunchSpec
@@ -227,6 +229,7 @@ private fun acquireWorkerResources(
         preExec,
         deadline,
         active,
+        awaitInheritedFdBoot = mode is LaunchMode.SealedSpawnerFd3,
     )
     audit?.awaitIdentification(deadline)
     auditRegistration?.canary?.let(Files::deleteIfExists)
@@ -320,6 +323,7 @@ internal data class PreExecLaunchMetadata(
     val policyBaseline: String,
     val resolvedClasspath: String,
     val workerBundle: Path?,
+    val aotCache: VerifiedAotCache? = null,
 )
 
 internal data class AuditRegistration(
@@ -556,7 +560,15 @@ internal class WorkerLaunchPreparer(
         DirectPortalWorkerLaunch(
             ContainmentChildLaunch.startUnfiltered("Portal worker") {
                 PortalMeasurementBudget(deadline, active).check()
-                JvmChildProcess.start(launcher, spec, preparation = launchProfile.preparation ?: JvmLaunchPreparation {})
+                PortalWorkerLaunchSecurity.validateWorkerJvmArgs(launchProfile.jvmArgs, "legacy launch policy")
+                val delegate = launchProfile.preparation
+                val sanitizedPreparation =
+                    JvmLaunchPreparation { builder ->
+                        delegate?.prepare(builder)
+                        val env = builder.environment()
+                        PortalWorkerLaunchSecurity.ENV_JVM_INJECTION_VARS.forEach(env::remove)
+                    }
+                JvmChildProcess.start(launcher, spec, preparation = sanitizedPreparation)
             },
         )
 
@@ -569,8 +581,12 @@ internal class WorkerLaunchPreparer(
         scratchDir: Path?,
         deadline: Deadline,
         active: () -> Boolean,
+        verifiedAotCache: VerifiedAotCache? = null,
     ): Pair<PortalWorkerLaunchHandle, PreExecLaunchMetadata> {
         val workerBundle = workerLaunch?.artifact?.path
+        val resolvedAotCache =
+            verifiedAotCache
+                ?: workerLaunch?.let { PortalAotCacheAttestation.resolveForBundle(it.artifact.path, it.artifact.sha256, guestClasspath) }
         var launchResult: PreExecLandlockLaunchResult? = null
         val launchedProcess =
             ContainmentChildLaunch.startUnfiltered("Portal worker") {
@@ -583,6 +599,7 @@ internal class WorkerLaunchPreparer(
                         logNewExec = hasAudit,
                         extraReadOnlyPaths = guestClasspath + rawLaunch?.handlerClasspath.orEmpty(),
                         scratchDir = scratchDir,
+                        verifiedAotCache = resolvedAotCache,
                     ).also { launchResult = it }
                     .process
             }
@@ -593,6 +610,7 @@ internal class WorkerLaunchPreparer(
                 policyBaseline = PortalWorkerReady.preExecBaselineForAbi(resolvedLaunch.landlockAbi, allowScratchFsWrites = scratchDir != null),
                 resolvedClasspath = moduleSplit.modulePath.joinToString(File.pathSeparator) { it.toString() },
                 workerBundle = workerBundle,
+                aotCache = resolvedAotCache,
             )
         return DirectPortalWorkerLaunch(launchedProcess) to metadata
     }
@@ -614,8 +632,16 @@ internal class StartupHandshake(
         preExec: PreExecLaunchMetadata?,
         deadline: Deadline,
         active: () -> Boolean,
+        awaitInheritedFdBoot: Boolean = false,
     ) {
         check(active()) { "portal worker acquisition cancelled before parent authorization" }
+        if (awaitInheritedFdBoot) {
+            PortalParentAuthorization.acceptInheritedFdBoot(
+                channel.receiveControl(deadline),
+                expectedSession = parentSession,
+                expectedPid = process.workerPid,
+            )
+        }
         val resources = measureAuthorizationResources(process, preExec)
         PortalMeasurementBudget(deadline, active).check()
         channel.sendControl(
@@ -664,7 +690,12 @@ internal class StartupHandshake(
         }
         if (preExec != null) {
             if (launchContract.requiresStrictDescriptors) {
-                PortalStartupDescriptors.checkBrokerObserved(process.brokerPid, preExec.resolvedClasspath, preExec.workerBundle)
+                PortalStartupDescriptors.checkBrokerObserved(
+                    process.brokerPid,
+                    preExec.resolvedClasspath,
+                    preExec.workerBundle,
+                    preExec.aotCache?.let { PortalDescriptorIdentity(it.dev, it.ino) },
+                )
             }
             return PortalParentResources.measureBrokerPreExec(
                 process.brokerPid,

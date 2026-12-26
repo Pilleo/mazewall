@@ -67,7 +67,7 @@ public object SyscallTaxonomy {
             Syscall.FSCONFIG, Syscall.FSMOUNT, Syscall.FSPICK, Syscall.MOUNT_SETATTR,
             Syscall.OPEN_TREE_ATTR, Syscall.OPEN_BY_HANDLE_AT, Syscall.LSM_SET_SELF_ATTR,
             Syscall.DELETE_MODULE, Syscall.KEXEC_LOAD, Syscall.KEXEC_FILE_LOAD,
-            Syscall.QUOTACTL_FD, Syscall.FCHROOT,
+            Syscall.QUOTACTL_FD, Syscall.FCHROOT, Syscall.PERSONALITY,
             -> SyscallFamily.KERNEL_ABUSE
             Syscall.KILL, Syscall.TGKILL, Syscall.TKILL, Syscall.PIDFD_SEND_SIGNAL,
             Syscall.RT_SIGQUEUEINFO, Syscall.RT_TGSIGQUEUEINFO, Syscall.SHMGET, Syscall.SHMAT, Syscall.SHMCTL,

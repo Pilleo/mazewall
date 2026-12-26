@@ -14,6 +14,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.zip.ZipFile
@@ -49,7 +50,40 @@ public object WorkerBundleMaterializer {
         artifact: PortalWorkerArtifact,
         cacheDirectory: Path,
         cacheKey: String,
-    ): MaterializedWorkerBundle = materialize(artifact, cacheDirectory, cacheKey, ::moveBundle) { it.toFile().deleteRecursively() }
+    ): MaterializedWorkerBundle = materialize(artifact, cacheDirectory, cacheKey, ::moveBundle, ::deleteStagingNoFollow)
+
+    internal fun deleteStagingNoFollow(path: Path): Boolean {
+        if (Files.exists(path, NOFOLLOW_LINKS)) {
+            if (Files.isSymbolicLink(path) || !Files.isDirectory(path, NOFOLLOW_LINKS)) {
+                val _ = Files.deleteIfExists(path)
+            } else {
+                Files.walkFileTree(
+                    path,
+                    java.util.EnumSet.noneOf(java.nio.file.FileVisitOption::class.java),
+                    Int.MAX_VALUE,
+                    object : java.nio.file.SimpleFileVisitor<Path>() {
+                        override fun visitFile(
+                            file: Path,
+                            attrs: java.nio.file.attribute.BasicFileAttributes,
+                        ): java.nio.file.FileVisitResult {
+                            val _ = Files.deleteIfExists(file)
+                            return java.nio.file.FileVisitResult.CONTINUE
+                        }
+
+                        override fun postVisitDirectory(
+                            dir: Path,
+                            exc: java.io.IOException?,
+                        ): java.nio.file.FileVisitResult {
+                            if (exc != null) throw exc
+                            val _ = Files.deleteIfExists(dir)
+                            return java.nio.file.FileVisitResult.CONTINUE
+                        }
+                    },
+                )
+            }
+        }
+        return Files.notExists(path, NOFOLLOW_LINKS)
+    }
 
     internal fun materialize(
         artifact: PortalWorkerArtifact,
@@ -59,21 +93,27 @@ public object WorkerBundleMaterializer {
         deleteStaging: (Path) -> Boolean,
     ): MaterializedWorkerBundle {
         require(cacheKey.isNotBlank()) { "worker bundle cache key must not be blank" }
-        val source = verifiedArtifact(artifact)
+        val verifiedSource = verifiedArtifactSource(artifact, PortalMeasurementBudget())
         val cache = verifiedCacheDirectory(cacheDirectory)
         val destination = cache.resolve(cacheDirectoryName(artifact, cacheKey)).normalize()
-        if (Files.exists(destination)) return verifiedMaterialization(source, destination, artifact.sha256)
+        if (Files.exists(destination, NOFOLLOW_LINKS)) return verifiedMaterialization(verifiedSource, destination, artifact.sha256)
         val staging = Files.createTempDirectory(cache, ".worker-")
         val result =
             io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
                 action = {
-                    extractBundle(source, staging)
+                    require(FileIdentity.read(verifiedSource.path) == verifiedSource.identity) {
+                        "worker bundle source identity changed before extraction: ${verifiedSource.path}"
+                    }
+                    extractBundle(verifiedSource.path, staging)
+                    require(FileIdentity.read(verifiedSource.path) == verifiedSource.identity) {
+                        "worker bundle source identity changed during extraction: ${verifiedSource.path}"
+                    }
                     Files.writeString(staging.resolve(completionMarker), artifact.sha256.lowercase(Locale.ROOT))
-                    val _ = verifiedMaterialization(source, staging, artifact.sha256)
+                    val _ = verifiedMaterialization(verifiedSource, staging, artifact.sha256)
                     if (publish(staging, destination, move)) {
                         materializedBundle(destination, artifact.sha256)
                     } else {
-                        verifiedMaterialization(source, destination, artifact.sha256)
+                        verifiedMaterialization(verifiedSource, destination, artifact.sha256)
                     }
                 },
                 rollback = { retireStaging(staging, deleteStaging) },
@@ -85,13 +125,27 @@ public object WorkerBundleMaterializer {
     internal fun verifiedArtifact(
         artifact: PortalWorkerArtifact,
         budget: PortalMeasurementBudget = PortalMeasurementBudget(),
-    ): Path {
+    ): Path = verifiedArtifactSource(artifact, budget).path
+
+    private data class VerifiedArtifactSource(
+        val path: Path,
+        val identity: FileIdentity,
+        val sha256: String,
+    )
+
+    private fun failArtifactUnavailable(source: Path): Nothing = throw PortalWorkerArtifactUnavailableException(PortalServiceId("worker"), source.toString())
+
+    private fun verifiedArtifactSource(
+        artifact: PortalWorkerArtifact,
+        budget: PortalMeasurementBudget,
+    ): VerifiedArtifactSource {
         val source = artifact.path.toAbsolutePath().normalize()
         budget.check()
-        if (Files.isSymbolicLink(source) || !Files.isRegularFile(source) || !Files.isReadable(source)) {
-            throw PortalWorkerArtifactUnavailableException(PortalServiceId("worker"), source.toString())
+        if (Files.isSymbolicLink(source) || !Files.isRegularFile(source, NOFOLLOW_LINKS) || !Files.isReadable(source)) {
+            failArtifactUnavailable(source)
         }
         PortalWorkerBundleFormat.requireCompressedSize(Files.size(source))
+        val identityBefore = FileIdentity.read(source) ?: failArtifactUnavailable(source)
         val digest = MessageDigest.getInstance("SHA-256")
         budget.file(source) { stream ->
             val buffer = ByteArray(8_192)
@@ -101,24 +155,34 @@ public object WorkerBundleMaterializer {
                 if (read > 0) digest.update(buffer, 0, read)
             }
         }
+        val identityAfter = FileIdentity.read(source)
+        if (identityAfter != identityBefore) failArtifactUnavailable(source)
         val encoded = digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it) }
-        if (!encoded.equals(artifact.sha256, ignoreCase = true)) {
-            throw PortalWorkerArtifactUnavailableException(PortalServiceId("worker"), source.toString())
-        }
-        return source
+        if (!encoded.equals(artifact.sha256, ignoreCase = true)) failArtifactUnavailable(source)
+        return VerifiedArtifactSource(source, identityBefore, encoded)
     }
 
     private fun verifiedMaterialization(
-        source: Path,
+        source: VerifiedArtifactSource,
         destination: Path,
         digest: String,
-    ): MaterializedWorkerBundle = materializedBundle(destination, digest).also { WorkerBundleIntegrity.verify(source, it.directory, it.classpath, PortalMeasurementBudget()) }
+    ): MaterializedWorkerBundle =
+        materializedBundle(destination, digest).also {
+            val _ =
+                WorkerBundleIntegrity.verify(
+                    source = source.path,
+                    directory = it.directory,
+                    classpath = it.classpath,
+                    budget = PortalMeasurementBudget(),
+                    expectedSourceIdentity = source.identity,
+                )
+        }
 
     internal fun verifyLaunch(
         artifact: PortalWorkerArtifact,
         classpath: String,
         budget: PortalMeasurementBudget,
-    ) {
+    ): VerifiedBundleReceipt {
         budget.check()
         require(classpath.length <= PortalMeasurementBudget.MAX_CLASSPATH_CHARS) { "worker classpath exceeds character bound" }
         val paths = classpath.split(java.io.File.pathSeparator).map(Path::of)
@@ -126,7 +190,23 @@ public object WorkerBundleMaterializer {
         val parentDir = requireNotNull(paths.first().parent) { "worker classpath has no cache root" }
         val directory = requireNotNull(parentDir.parent) { "worker classpath has no cache root" }
         val _ = verifiedPublishedBundle(directory, artifact.sha256, budget)
-        WorkerBundleIntegrity.verify(verifiedArtifact(artifact, budget), directory, paths, budget)
+        val verifiedSource = verifiedArtifactSource(artifact, budget)
+        val verifiedEntries =
+            WorkerBundleIntegrity.verify(
+                source = verifiedSource.path,
+                directory = directory,
+                classpath = paths,
+                budget = budget,
+                expectedSourceIdentity = verifiedSource.identity,
+            )
+        return VerifiedBundleReceipt(
+            sourcePath = verifiedSource.path,
+            sourceDev = verifiedSource.identity.dev,
+            sourceIno = verifiedSource.identity.ino,
+            sourceSha256 = verifiedSource.sha256,
+            entryDigestsByPath = verifiedEntries.digestsByPath,
+            entryIdentitiesByPath = verifiedEntries.identitiesByPath,
+        )
     }
 
     private fun verifiedCacheDirectory(cacheDirectory: Path): Path = VerifiedWorkerCache.directory(cacheDirectory)
@@ -215,7 +295,7 @@ public object WorkerBundleMaterializer {
     ): Long {
         var written = 0L
         zip.getInputStream(entry).use { input ->
-            Files.newOutputStream(output).use { outputStream ->
+            Files.newOutputStream(output, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, NOFOLLOW_LINKS).use { outputStream ->
                 val buffer = ByteArray(8_192)
                 while (true) {
                     val read = input.read(buffer)
@@ -245,11 +325,11 @@ public object WorkerBundleMaterializer {
 
     private fun classpathEntries(bundle: Path): List<Path> {
         val libraryDirectory = bundle.resolve("lib")
-        require(Files.isDirectory(libraryDirectory)) { "worker bundle does not contain a lib directory: $bundle" }
+        require(Files.isDirectory(libraryDirectory, NOFOLLOW_LINKS)) { "worker bundle does not contain a lib directory: $bundle" }
         val maximumEntries = PortalWorkerBundleFormat.MAX_ENTRIES
         val contents = Files.list(libraryDirectory).use { it.limit((maximumEntries + 1).toLong()).toList() }
         require(contents.size <= maximumEntries) { "worker cache contains too many library entries" }
-        val libraries = contents.filter { !Files.isSymbolicLink(it) && Files.isRegularFile(it) && it.fileName.toString().endsWith(".jar") }.sorted()
+        val libraries = contents.filter { !Files.isSymbolicLink(it) && Files.isRegularFile(it, NOFOLLOW_LINKS) && it.fileName.toString().endsWith(".jar") }.sorted()
         require(libraries.isNotEmpty()) { "worker bundle does not contain any worker jars: $bundle" }
         libraries.forEach(PortalWorkerBundleFormat::requireClasspathEntry)
         return libraries
@@ -260,14 +340,21 @@ public object WorkerBundleMaterializer {
         digest: String,
         budget: PortalMeasurementBudget = PortalMeasurementBudget(),
     ): Path {
-        require(!Files.isSymbolicLink(destination) && Files.isDirectory(destination)) {
+        require(!Files.isSymbolicLink(destination) && Files.isDirectory(destination, NOFOLLOW_LINKS)) {
             "worker bundle cache target is not a directory: $destination"
         }
         val marker = destination.resolve(completionMarker)
-        require(!Files.isSymbolicLink(marker) && Files.isRegularFile(marker)) {
+        require(!Files.isSymbolicLink(marker) && Files.isRegularFile(marker, NOFOLLOW_LINKS)) {
             "worker bundle cache target is unpublished: $destination"
         }
+        val markerIdentityBefore = requireNotNull(FileIdentity.read(marker)) {
+            "worker bundle cache marker disappeared: $marker"
+        }
         val markerText = budget.file(marker) { it.readNBytes(65).toString(Charsets.US_ASCII) }
+        val markerIdentityAfter = FileIdentity.read(marker)
+        require(markerIdentityAfter == markerIdentityBefore) {
+            "worker bundle cache marker replaced during verification: $marker"
+        }
         require(markerText == digest.lowercase(Locale.ROOT)) {
             "worker bundle cache target has an unexpected digest: $destination"
         }

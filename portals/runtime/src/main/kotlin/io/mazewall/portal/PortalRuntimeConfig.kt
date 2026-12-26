@@ -46,6 +46,8 @@ public class PortalRuntimeConfig(
 
     internal fun workerProcesses(manifest: PortalServiceManifest): Int = if (manifest.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) 1 else limits.workers
 
+    internal fun minWorkerProcesses(manifest: PortalServiceManifest): Int = if (manifest.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) 1 else limits.minWorkers
+
     /** An unnamed profile defaults to strict launch isolation and the required resource contract. */
     internal fun launchProfile(manifest: PortalServiceManifest): PortalLaunchProfile =
         launchProfiles[manifest.policyProfile]

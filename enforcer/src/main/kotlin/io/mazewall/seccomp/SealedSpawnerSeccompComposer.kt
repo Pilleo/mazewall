@@ -22,12 +22,6 @@ import io.mazewall.seccomp.SeccompComposerPrimitives.emitTcpConnectSocketRule
  * restricted at the child layer unless also allowed by the child's per-entry policy.
  */
 internal object SealedSpawnerSeccompComposer {
-    private const val PROT_WRITE_FLAG = 0x02
-    private const val PROT_EXEC_FLAG = 0x04
-    private const val MAP_ANONYMOUS_FLAG = 0x20
-    private const val MMAP_PROT_ARG_INDEX = 2
-    private const val MMAP_FLAGS_ARG_INDEX = 3
-
     private val SAFE_HELPER_PRCTL_OPTIONS: List<Int> =
         listOf(
             NativeConstants.PR_GET_DUMPABLE,
@@ -38,8 +32,6 @@ internal object SealedSpawnerSeccompComposer {
             NativeConstants.PR_SET_NO_NEW_PRIVS,
             NativeConstants.PR_GET_NO_NEW_PRIVS,
         )
-
-    private val PROT_EXEC_ONLY_SYSCALLS: List<Syscall> = listOf(Syscall.MPROTECT, Syscall.PKEY_MPROTECT)
 
     private val UNCONDITIONAL_EPERM_SYSCALLS: List<Syscall> =
         listOf(
@@ -92,6 +84,7 @@ internal object SealedSpawnerSeccompComposer {
             Syscall.RT_SIGQUEUEINFO,
             Syscall.RT_TGSIGQUEUEINFO,
             Syscall.IOPRIO_SET,
+            Syscall.PERSONALITY,
         )
 
     fun compile(
@@ -197,35 +190,12 @@ internal object SealedSpawnerSeccompComposer {
             allowedOptions = SAFE_HELPER_PRCTL_OPTIONS,
             labelPrefix = "helper",
         )
-        for (syscall in PROT_EXEC_ONLY_SYSCALLS) {
-            builder.expect(syscall, arch) {
-                val denyLabel = nextLabel("helper_${syscall.name.lowercase(java.util.Locale.ROOT)}_deny")
-                loadAbsolute(argLo(MMAP_PROT_ARG_INDEX))
-                jumpIfSet(PROT_EXEC_FLAG, jt = denyLabel)
-                allow()
-                mark(denyLabel)
-                deny(NativeConstants.EPERM)
-            }
-        }
-        builder.expect(Syscall.MMAP, arch) { emitMmapWxRule(allowDynamicSharedLibs) }
-    }
-
-    private fun BpfBuilder.Active.emitMmapWxRule(allowDynamicSharedLibs: Boolean): BpfBuilder.Terminated {
-        val allowLabel = nextLabel("helper_mmap_allow")
-        val denyLabel = nextLabel("helper_mmap_deny")
-        loadAbsolute(argLo(MMAP_PROT_ARG_INDEX))
-        jumpIfSet(PROT_EXEC_FLAG, jf = allowLabel)
-        if (!allowDynamicSharedLibs) {
-            jumpUnconditional(denyLabel)
-        } else {
-            jumpIfSet(PROT_WRITE_FLAG, jt = denyLabel)
-            loadAbsolute(argLo(MMAP_FLAGS_ARG_INDEX))
-            jumpIfSet(MAP_ANONYMOUS_FLAG, jt = denyLabel, jf = allowLabel)
-        }
-        mark(allowLabel)
-        allow()
-        mark(denyLabel)
-        return deny(NativeConstants.EPERM)
+        SeccompComposerPrimitives.emitWxMemoryProtectionRules(
+            builder = builder,
+            arch = arch,
+            allowDynamicSharedLibs = allowDynamicSharedLibs,
+            labelPrefix = "helper",
+        )
     }
 
     private fun emitSocketRules(

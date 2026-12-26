@@ -91,6 +91,12 @@ internal class SidecarConfinementWitnessTest {
                         requiredCallOwners = setOf("io/mazewall/enforcer/api/PortalWorkerContainment"),
                         requiredCallMethods = setOf("installOnPreExecLandlockedDedicatedProcess"),
                     ),
+                "io.mazewall.portal.worker.PortalNativeWorkerMain" to
+                    EntrypointClassification.SelfConfinedSidecar(
+                        witnessOwnerClass = "io.mazewall.portal.worker.PortalNativeWorkerMain",
+                        requiredCallOwners = setOf("io/mazewall/enforcer/api/PortalWorkerContainment"),
+                        requiredCallMethods = setOf("installOnPreExecLandlockedDedicatedProcess"),
+                    ),
                 "io.mazewall.profiler.strace.StraceWorkloadRunner" to
                     EntrypointClassification.NonSidecarEntrypoint("Developer strace workload harness"),
                 "io.mazewall.portal.internal.PortalIsolatedLauncherMain" to

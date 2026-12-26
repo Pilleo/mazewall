@@ -7,6 +7,7 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.portal.PortalDescriptorIdentity
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
@@ -38,10 +39,11 @@ internal object PortalStartupDescriptors {
         pid: Long,
         workerClasspath: String,
         workerBundle: Path? = null,
+        aotIdentity: PortalDescriptorIdentity? = null,
     ) {
         val fdDir = Path.of("/proc/$pid/fd")
         val fdInfoDir = Path.of("/proc/$pid/fdinfo")
-        val bootstrapFiles = bootstrapFiles(workerClasspath, workerBundle)
+        val bootstrapFiles = bootstrapFiles(workerClasspath, workerBundle, aotIdentity)
         val numbers = Files.newDirectoryStream(fdDir).use { entries -> entries.map { it.fileName.toString().toInt() } }
         var socketCount = 0
         for (number in numbers) {
@@ -65,9 +67,10 @@ internal object PortalStartupDescriptors {
             false
         }
 
-    private fun bootstrapFiles(
+    internal fun bootstrapFiles(
         classpathString: String,
         workerBundle: Path? = null,
+        aotIdentity: PortalDescriptorIdentity? = null,
     ): MutableSet<PortalDescriptorIdentity> {
         val runtimeImage = Path.of(System.getProperty("java.home"), "lib", "modules")
         val classpath = classpathString
@@ -75,9 +78,21 @@ internal object PortalStartupDescriptors {
             .filter(String::isNotEmpty)
             .map(Path::of)
         val entropy = listOf(Path.of("/dev/random"), Path.of("/dev/urandom")).filter(::isCharacterDevice)
-        val bundleFiles = workerBundle?.takeIf(Files::isRegularFile)?.let(::listOf).orEmpty()
-        val files = listOf(runtimeImage) + classpath.filter(Files::isRegularFile) + bundleFiles + entropy
-        return files.mapTo(mutableSetOf(), PortalDescriptorIdentity::measure)
+        val bundleFiles = workerBundle?.takeIf { Files.isRegularFile(it, NOFOLLOW_LINKS) }?.let(::listOf).orEmpty()
+        val files = listOf(runtimeImage) + classpath.filter { Files.isRegularFile(it, NOFOLLOW_LINKS) } + bundleFiles + entropy
+        val identities = files.mapTo(mutableSetOf(), ::measureNoFollow)
+        if (aotIdentity != null) {
+            identities.add(aotIdentity)
+        }
+        return identities
+    }
+
+    private fun measureNoFollow(path: Path): PortalDescriptorIdentity {
+        val attributes = Files.readAttributes(path, "unix:dev,ino", NOFOLLOW_LINKS)
+        return PortalDescriptorIdentity(
+            (attributes.getValue("dev") as Number).toLong(),
+            (attributes.getValue("ino") as Number).toLong(),
+        )
     }
 
     private fun isCharacterDevice(path: Path): Boolean =

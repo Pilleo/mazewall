@@ -251,5 +251,22 @@ class WorkerBundleMaterializerTest {
         }
     }
 
+    @Test
+    fun `deleteStagingNoFollow unlinks symlink without deleting target directory`() {
+        val root = Files.createTempDirectory("mazewall-staging-nofollow-")
+        val outside = Files.createDirectory(root.resolve("outside"))
+        val sentinel = Files.writeString(outside.resolve("keep.txt"), "safe")
+        val staging = Files.createDirectory(root.resolve("staging"))
+        val link = staging.resolve("escape-link")
+        Files.createSymbolicLink(link, outside)
+
+        assertTrue(WorkerBundleMaterializer.deleteStagingNoFollow(staging))
+        assertTrue(Files.notExists(staging))
+        assertTrue(Files.exists(outside))
+        assertTrue(Files.exists(sentinel))
+        assertTrue(outside.toFile().deleteRecursively())
+        assertTrue(Files.deleteIfExists(root))
+    }
+
     private fun sha256(file: java.nio.file.Path): String = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)).joinToString("") { "%02x".format(it) }
 }

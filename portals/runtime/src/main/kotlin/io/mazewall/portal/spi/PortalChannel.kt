@@ -254,7 +254,17 @@ public class PortalChannel(
         frame: PortalFrame,
         deadline: Deadline,
     ) {
-        require(frame.method in listOf(PortalParentAuthorization.METHOD, PortalWorkerReady.METHOD) && frame.requestId == 0 && frame.fdCount == 0 && frame.payload.size <= MAX_CONTROL_BYTES) {
+        require(
+            frame.method in
+                listOf(
+                    PortalParentAuthorization.METHOD,
+                    PortalWorkerReady.METHOD,
+                    PortalInternalMethods.INHERITED_FD_BOOT_READY,
+                ) &&
+                frame.requestId == 0 &&
+                frame.fdCount == 0 &&
+                frame.payload.size <= MAX_CONTROL_BYTES,
+        ) {
             "invalid startup control frame"
         }
         terminalOnFailure(sendLock, deadline) { writeFrame(frame, deadline) }
