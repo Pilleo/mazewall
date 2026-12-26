@@ -10,7 +10,7 @@ last_verified: 2026-12-26
 
 Database `ROLLBACK` only undoes SQL changes on one connection. Scoped SBoB lets tests verify what TCP activity crossed the Linux OS boundary inside a transaction or pure-compute block so leaked HTTP/gRPC calls, synchronous broker/cache dual-writes, and second HikariCP socket checkouts fail CI.
 
-> **Scope note:** This document describes **Layer 1 (`ScopedProfiler`)**. Layer 2 (`FULL_OS` persistent `SCOPED_IO_AUDIT` `USER_NOTIF` for file mutations, UDP, `execve`, and `io_uring`) is intentionally deferred to a follow-up PR.
+> **Scope note:** This document describes **Layer 1 (`ScopedProfiler`)**. Experimental **Layer 2 (`TestProfiler`)** adds persistent multiplexed `seccomp_unotify` inspection for disk/DNS/external-network hygiene, cross-thread FD sharing & orphaned async I/O, native-aware non-blocking carrier purity, deterministic `SyscallBarrier` race stretching, and BPF-filtered `futex` contention budgets — see [proposal-testing-profiler.md](proposal-testing-profiler.md).
 
 ## Architecture & Fail-Closed Invariants
 
@@ -46,8 +46,11 @@ Key invariants:
 | Transaction TCP atomicity, warm keep-alive HTTP/gRPC leaks, 2nd DB socket checkouts | `ScopedProfiler.capture` (`ScopeOptions.defaults()`) |
 | Disambiguating idle pool evictions from dirty closed sockets | `ScopeOptions.builder().vanishedSocketPolicy(JFR_DISAMBIGUATED).build()` |
 | Short-lived intra-scope `connect -> write -> close` detection | `ScopeOptions.builder().detectEphemeralViaJfr(true).build()` |
-| File mutations, `execve`, UDP, read-only credential snooping | Full `MazewallProfiler.profile` / `profileProcess` (Layer 2 follow-up planned) |
-| Kernel fault-injection / `EPERM` recovery tests | `:enforcer` |
+| Disk/DNS/external-network leaks, DB roundtrips, cross-thread FD sharing, orphaned async I/O, FD leaks | `TestProfiler.assertIoBoundary` ([proposal-testing-profiler.md](proposal-testing-profiler.md)) |
+| Native-aware non-blocking carrier purity (`usleep`, blocking sockets/files/polls, optional `futex`) | `TestProfiler.assertNonBlockingThreads` ([proposal-testing-profiler.md](proposal-testing-profiler.md)) |
+| Deterministic I/O race-window stretching (`writev`/`sendmsg` payload & stack matching, timeout diagnostics) | `TestProfiler.withBarrier` ([proposal-testing-profiler.md](proposal-testing-profiler.md)) |
+| Warmed `futex` lock contention budgets across worker bursts | `TestProfiler.assertContentionBudget` ([proposal-testing-profiler.md](proposal-testing-profiler.md)) |
+| Full process/exec SBoB discovery & `EPERM` recovery tests | `MazewallProfiler.profile` / `profileProcess` & `:enforcer` |
 
 ## Recipes
 

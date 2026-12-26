@@ -13,6 +13,7 @@ These examples create owned synthetic fixtures, not arbitrary operator files.
 |---|---|---|
 | Core, no framework | `./gradlew :demos:cli-demo:runWorkspaceExample --console=plain` | [WorkspaceExample](cli-demo/src/main/kotlin/demo/WorkspaceExample.kt): explicit baseline, fixed workspace grant and synchronous owned call |
 | Subprocess sandbox (experimental) | `./gradlew :demos:cli-demo:runSubprocessWedgeExample --console=plain` | [SubprocessWedgeExample](cli-demo/src/main/kotlin/demo/SubprocessWedgeExample.kt): `MazewallProcess` confining an external binary without `CLONE_NEWUSER` or host `NO_EXEC` |
+| Kernel-level testing profiler (experimental) | `./gradlew :demos:cli-demo:runConcurrencyRaceExample --console=plain` | [ConcurrencyRaceExample](cli-demo/src/main/kotlin/demo/ConcurrencyRaceExample.kt): `TestProfiler` reproducing 5/5 lost updates via `SyscallBarrier`, catching FFM `usleep` on a carrier, and catching leaked/orphaned I/O |
 | Agent compartments | `./gradlew :demos:agent-sandbox-demo:presentationTest --console=plain` | [Agent guide](agent-sandbox-demo/README.md): synthetic `MockAttackLlm` calls blocked by Landlock, Seccomp, and `USER_NOTIF` stack checks |
 | Spring, no agent | [Independent Spring quickstart](spring-boot-sandbox/README.md#start-here-ordinary-report-generation) | Ordinary report code, retained transaction advice and explicitly approved finished-JAR binding |
 | Spring HTTP API | [Reviewed report HTTP API](spring-report-api/README.md) | Spring Security, H2 JDBC rollback/commit, owned platform workers, and Process Portal boundaries |
@@ -45,6 +46,7 @@ an owned fresh JVM; teaching order does not create test dependencies.
 | 06 | [ReportHttpTest](spring-report-api/src/test/java/demo/report/ReportHttpTest.java) | How does a reviewed HTTP API combine Security, H2 transactions, and Process Portal workers? |
 | 07 | [SpringSecurityPresentationTest](../tests/consumers/spring-jdbc/src/test/java/consumer/spring/SpringSecurityPresentationTest.java) | How do principal restoration and post-authorization SQL rollback work? |
 | 08 | [WebPresentationTest](vulnerable-web-app/src/test/kotlin/demo/vulnapp/WebPresentationTest.kt) | What does the existing real web service comparison actually prove? |
+| 09 | [TestingProfilerPresentationTest](cli-demo/src/test/kotlin/demo/TestingProfilerPresentationTest.kt) | How can `TestProfiler` catch check-then-act races, FFM carrier stalls, and orphaned async I/O? |
 
 Use JDK25 on Linux with supported Seccomp/Landlock. Native prerequisites fail these
 showcase tests rather than silently skipping. Prepare dependencies/artifacts before

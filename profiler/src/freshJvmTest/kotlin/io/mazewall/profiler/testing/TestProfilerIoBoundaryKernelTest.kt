@@ -24,6 +24,7 @@ import java.nio.file.Files
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.LockSupport
 
 @NeedsFreshJvm
 class TestProfilerIoBoundaryKernelTest : BaseIntegrationTest() {
@@ -89,7 +90,7 @@ class TestProfilerIoBoundaryKernelTest : BaseIntegrationTest() {
                         asyncWrite = future
                         Thread.ofVirtual().name("orphan-writer-vt").start {
                             try {
-                                Thread.sleep(20L)
+                                LockSupport.parkNanos(20_000_000L) // Workload delay: trigger write after scope returns
                                 TestProfiler.enterTask(scopeId).use {
                                     Files.writeString(tempFile, "late-write")
                                 }

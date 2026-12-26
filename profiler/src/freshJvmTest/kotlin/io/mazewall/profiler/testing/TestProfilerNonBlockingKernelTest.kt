@@ -22,6 +22,7 @@ import java.nio.ByteBuffer
 import java.nio.channels.SocketChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.util.concurrent.locks.LockSupport
 
 @NeedsFreshJvm
 class TestProfilerNonBlockingKernelTest : BaseIntegrationTest() {
@@ -51,86 +52,110 @@ class TestProfilerNonBlockingKernelTest : BaseIntegrationTest() {
         try {
             // Pre-initialize JDK SelectorProvider (avoids one-time ServiceLoader META-INF/services directory scan).
             SocketChannel.open().close()
-
-            // 1. Clean VirtualThread Thread.sleep(15) + non-blocking SocketChannel I/O passes
-            TestProfiler.assertNonBlockingThreads(spec) {
-                val vt =
-                    Thread.ofVirtual().name("clean-nb-vt").start {
-                        TestProfiler.enterTask().use {
-                            Thread.sleep(15L)
-                            SocketChannel.open().use { ch ->
-                                ch.configureBlocking(false)
-                                ch.connect(InetSocketAddress(loopback, echo.port))
-                                while (!ch.finishConnect()) {
-                                    Thread.sleep(1L)
-                                }
-                                val out = ByteBuffer.wrap("PING\n".toByteArray(StandardCharsets.UTF_8))
-                                while (out.hasRemaining()) {
-                                    val wrote = ch.write(out)
-                                    assertTrue(wrote >= 0)
-                                    if (out.hasRemaining()) Thread.sleep(1L)
-                                }
-                                val inp = ByteBuffer.allocate(5)
-                                while (inp.hasRemaining()) {
-                                    val n = ch.read(inp)
-                                    if (n < 0) break
-                                    if (n == 0) Thread.sleep(1L)
-                                }
-                            }
-                        }
-                    }
-                vt.join(5_000L)
-                assertTrue(!vt.isAlive)
-            }
-
-            // 2. Native FFM libc usleep(10_000) routes to clock_nanosleep/nanosleep and trips BLOCKING_SLEEP_ON_NONBLOCKING_THREAD
-            val sleepErr =
-                assertThrows<MazewallAssertionError> {
-                    TestProfiler.assertNonBlockingThreads(spec) {
-                        val vt =
-                            Thread.ofVirtual().name("ffm-sleep-vt").start {
-                                TestProfiler.enterTask().use {
-                                    val rc = usleep.invokeExact(10_000) as Int
-                                    assertTrue(rc == 0)
-                                }
-                            }
-                        vt.join(5_000L)
-                        assertTrue(!vt.isAlive)
-                    }
-                }
-            assertTrue(
-                sleepErr.violations.any { it.rule == ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD },
-                "Expected BLOCKING_SLEEP_ON_NONBLOCKING_THREAD in ${sleepErr.message}",
-            )
-            assertTrue(
-                sleepErr.violations.any { v -> v.stackTrace.any { it.className.contains("TestProfilerNonBlockingKernelTest") } },
-                "Expected live Java stack frame from TestProfilerNonBlockingKernelTest in ${sleepErr.message}",
-            )
-
-            // 3. Blocking regular-file read trips BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD
-            val fileErr =
-                assertThrows<MazewallAssertionError> {
-                    TestProfiler.assertNonBlockingThreads(spec) {
-                        val vt =
-                            Thread.ofVirtual().name("file-read-vt").start {
-                                TestProfiler.enterTask().use {
-                                    val bytes = Files.readAllBytes(tempFile)
-                                    assertTrue(bytes.isNotEmpty())
-                                }
-                            }
-                        vt.join(5_000L)
-                        assertTrue(!vt.isAlive)
-                    }
-                }
-            assertTrue(
-                fileErr.violations.any { it.rule == ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD },
-                "Expected BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD in ${fileErr.message}",
-            )
+            runCleanNonBlockingCase(spec, loopback, echo.port)
+            runNativeSleepCase(spec, usleep)
+            runBlockingFileCase(spec, tempFile)
         } finally {
             TestProfiler.shutdown()
             echo.close()
             Files.deleteIfExists(tempFile)
         }
+    }
+
+    private fun runCleanNonBlockingCase(
+        spec: NonBlockingSpec,
+        loopback: InetAddress,
+        port: Int,
+    ) {
+        TestProfiler.assertNonBlockingThreads(spec) {
+            val vt =
+                Thread.ofVirtual().name("clean-nb-vt").start {
+                    TestProfiler.enterTask().use {
+                        LockSupport.parkNanos(15_000_000L) // Workload delay: verify VirtualThread park unmounts cleanly
+                        exerciseNonBlockingChannel(loopback, port)
+                    }
+                }
+            vt.join(5_000L)
+            assertTrue(!vt.isAlive)
+        }
+    }
+
+    private fun exerciseNonBlockingChannel(
+        loopback: InetAddress,
+        port: Int,
+    ) {
+        SocketChannel.open().use { ch ->
+            ch.configureBlocking(false)
+            ch.connect(InetSocketAddress(loopback, port))
+            while (!ch.finishConnect()) {
+                LockSupport.parkNanos(1_000_000L)
+            }
+            val out = ByteBuffer.wrap("PING\n".toByteArray(StandardCharsets.UTF_8))
+            while (out.hasRemaining()) {
+                val wrote = ch.write(out)
+                assertTrue(wrote >= 0)
+                if (out.hasRemaining()) LockSupport.parkNanos(1_000_000L)
+            }
+            val inp = ByteBuffer.allocate(5)
+            while (inp.hasRemaining()) {
+                val n = ch.read(inp)
+                if (n < 0) break
+                if (n == 0) LockSupport.parkNanos(1_000_000L)
+            }
+        }
+    }
+
+    private fun runNativeSleepCase(
+        spec: NonBlockingSpec,
+        usleep: java.lang.invoke.MethodHandle,
+    ) {
+        // Native FFM libc usleep(10_000) routes to clock_nanosleep/nanosleep and trips BLOCKING_SLEEP_ON_NONBLOCKING_THREAD.
+        val sleepErr =
+            assertThrows<MazewallAssertionError> {
+                TestProfiler.assertNonBlockingThreads(spec) {
+                    val vt =
+                        Thread.ofVirtual().name("ffm-sleep-vt").start {
+                            TestProfiler.enterTask().use {
+                                val rc = usleep.invokeExact(10_000) as Int
+                                assertTrue(rc == 0)
+                            }
+                        }
+                    vt.join(5_000L)
+                    assertTrue(!vt.isAlive)
+                }
+            }
+        assertTrue(
+            sleepErr.violations.any { it.rule == ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD },
+            "Expected BLOCKING_SLEEP_ON_NONBLOCKING_THREAD in ${sleepErr.message}",
+        )
+        assertTrue(
+            sleepErr.violations.any { v -> v.stackTrace.any { it.className.contains("TestProfilerNonBlockingKernelTest") } },
+            "Expected live Java stack frame from TestProfilerNonBlockingKernelTest in ${sleepErr.message}",
+        )
+    }
+
+    private fun runBlockingFileCase(
+        spec: NonBlockingSpec,
+        tempFile: java.nio.file.Path,
+    ) {
+        val fileErr =
+            assertThrows<MazewallAssertionError> {
+                TestProfiler.assertNonBlockingThreads(spec) {
+                    val vt =
+                        Thread.ofVirtual().name("file-read-vt").start {
+                            TestProfiler.enterTask().use {
+                                val bytes = Files.readAllBytes(tempFile)
+                                assertTrue(bytes.isNotEmpty())
+                            }
+                        }
+                    vt.join(5_000L)
+                    assertTrue(!vt.isAlive)
+                }
+            }
+        assertTrue(
+            fileErr.violations.any { it.rule == ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD },
+            "Expected BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD in ${fileErr.message}",
+        )
     }
 
     private fun startEchoServer(addr: InetAddress): EchoServer {
@@ -147,7 +172,7 @@ class TestProfilerNonBlockingKernelTest : BaseIntegrationTest() {
                             } catch (_: java.io.IOException) {
                                 break
                             }
-                        Thread.ofVirtual().start {
+                        Thread.ofPlatform().daemon(true).name("mock-nb-echo-handler").start {
                             client.use { sock ->
                                 val buf = ByteArray(256)
                                 val inp = sock.getInputStream()

@@ -63,7 +63,7 @@ class LiveStackCorrelatorTest {
         try {
             assertTrue(parkedEntered.await(5L, TimeUnit.SECONDS))
             assertTrue(activeReady.await(5L, TimeUnit.SECONDS))
-            Thread.sleep(20L)
+            awaitParkedState(parked)
 
             val correlation = ActiveTaskRegistry.resolveAtFreeze(tid = activeCarrierTid.get(), osThreadNameOverride = "ForkJoinPool-1-")
             assertTrue(correlation.isTaskActive)
@@ -168,9 +168,11 @@ class LiveStackCorrelatorTest {
         val blockers = ArrayList<Thread>()
         try {
             assertTrue(entered.await(5L, TimeUnit.SECONDS))
-            Thread.sleep(20L)
+            awaitParkedState(vt)
+            val blockerCount = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
+            val blockersReady = CountDownLatch(blockerCount)
             // Pin available ForkJoinPool carriers long enough to push vt onto a fresh unmapped carrier if possible.
-            repeat(Runtime.getRuntime().availableProcessors().coerceAtLeast(2)) { idx ->
+            repeat(blockerCount) { idx ->
                 blockers +=
                     Thread.ofVirtual().name("carrier-pin-$idx").start {
                         val tid =
@@ -179,12 +181,13 @@ class LiveStackCorrelatorTest {
                                 .process
                                 .gettid()
                                 .value
+                        blockersReady.countDown()
                         if (tid == firstCarrierTid.get()) {
                             while (!stopAll.get()) Thread.onSpinWait()
                         }
                     }
             }
-            Thread.sleep(20L)
+            assertTrue(blockersReady.await(5L, TimeUnit.SECONDS))
             releaseVt.countDown()
             assertTrue(migratedReady.await(5L, TimeUnit.SECONDS))
             if (migratedCarrierTid.get() != firstCarrierTid.get()) {
@@ -202,6 +205,15 @@ class LiveStackCorrelatorTest {
             scope.close()
             LiveStackCorrelator.stopSamplerForShutdown()
             ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    private fun awaitParkedState(thread: Thread) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L)
+        while (System.nanoTime() < deadline) {
+            val state = thread.state
+            if (state == Thread.State.WAITING || state == Thread.State.TIMED_WAITING) return
+            Thread.onSpinWait()
         }
     }
 }

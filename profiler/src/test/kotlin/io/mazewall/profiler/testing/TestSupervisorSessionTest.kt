@@ -33,6 +33,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.LockSupport
 
 class TestSupervisorSessionTest {
     @Test
@@ -40,209 +41,17 @@ class TestSupervisorSessionTest {
         val arch = Arch.current()
         val writeNr = ObservedTestSyscall.WRITE.numberFor(arch)
         val futexNr = ObservedTestSyscall.FUTEX.numberFor(arch)
-
         val nowNanos = AtomicLong(1_000_000_000L)
-        val parentExited = AtomicBoolean(false)
-        val incomingNotifs = LinkedBlockingQueue<FakeNotif>()
-        val clientToDaemon = LinkedBlockingQueue<ByteArray>()
-        val daemonToClient = ByteArrayOutputStream()
-        val sentReplies = CopyOnWriteArrayList<SentReply>()
-        val invalidIds = mutableSetOf<Long>()
-        val validCalls = mutableMapOf<Long, Int>()
-        val lock = Any()
-        val clientReadBuffer = ArrayDeque<Byte>()
-        val eventsOut = CopyOnWriteArrayList<SupervisorEvent>()
-
-        val engine = MockNativeEngine()
-        engine.raw.let { _ -> }
-        engine.memory.onRead = { _, buf, count ->
-            synchronized(lock) {
-                while (true) {
-                    val chunk = clientToDaemon.poll() ?: break
-                    chunk.forEach { clientReadBuffer.addLast(it) }
-                }
-                if (clientReadBuffer.isEmpty()) {
-                    LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L)
-                } else {
-                    val n = minOf(count.toInt(), clientReadBuffer.size)
-                    val arr = ByteArray(n) { clientReadBuffer.removeFirst() }
-                    ManagedSegment.copy(arr, 0, buf, 0L, n)
-                    LinuxNative.SyscallResult.Success(n.toLong())
-                }
-            }
-        }
-        engine.memory.onWrite = { _, buf, count ->
-            synchronized(lock) {
-                val arr = ByteArray(count.toInt())
-                ManagedSegment.copy(buf, 0L, arr, 0, arr.size)
-                daemonToClient.write(arr)
-                LinuxNative.SyscallResult.Success(count)
-            }
-        }
-        engine.onIoctl = { _, req, arg ->
-            when (req) {
-                IoctlCommand.SECCOMP_IOCTL_NOTIF_RECV.code -> {
-                    val existing = ByteArray(Layouts.SECCOMP_NOTIF_SIZE.toInt())
-                    ManagedSegment.copy(arg, 0L, existing, 0, existing.size)
-                    if (existing.any { it != 0.toByte() }) {
-                        LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)
-                    } else {
-                        val next = incomingNotifs.poll()
-                        if (next == null) {
-                            LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L)
-                        } else {
-                            arg.writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, next.id)
-                            arg.writeInt(Layouts.SECCOMP_NOTIF_PID_OFFSET, next.pid)
-                            arg.writeInt(Layouts.SECCOMP_NOTIF_NR_OFFSET, next.nr)
-                            for (i in 0 until 6) {
-                                arg.writeLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET + i * 8L, next.args.getOrElse(i) { 0L })
-                            }
-                            LinuxNative.SyscallResult.Success(0L)
-                        }
-                    }
-                }
-                IoctlCommand.SECCOMP_IOCTL_NOTIF_ID_VALID.code -> {
-                    val id = arg.readLong(0L)
-                    val count =
-                        synchronized(lock) {
-                            val c = (validCalls[id] ?: 0) + 1
-                            validCalls[id] = c
-                            c
-                        }
-                    val stale = synchronized(lock) { id in invalidIds && count >= 2 }
-                    if (stale) {
-                        LinuxNative.SyscallResult.Error(NativeConstants.ENOENT, -1L)
-                    } else {
-                        LinuxNative.SyscallResult.Success(0L)
-                    }
-                }
-                IoctlCommand.SECCOMP_IOCTL_NOTIF_SEND.code -> {
-                    val id = arg.readLong(Layouts.SECCOMP_NOTIF_RESP_ID_OFFSET)
-                    val flags = arg.readInt(Layouts.SECCOMP_NOTIF_RESP_FLAGS_OFFSET)
-                    sentReplies += SentReply(id, flags)
-                    LinuxNative.SyscallResult.Success(0L)
-                }
-                else -> LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)
-            }
-        }
-        engine.onPoll = { fds, nfds, _ ->
-            var ready = 0
-            val stride = Layouts.POLLFD_SIZE
-            for (i in 0 until nfds.toInt()) {
-                val off = i * stride
-                val fd = fds.readInt(off + Layouts.POLLFD_FD_OFFSET)
-                val events = fds.readShort(off + Layouts.POLLFD_EVENTS_OFFSET).toInt()
-                var revents = 0
-                if (fd == LISTENER_FD && incomingNotifs.isNotEmpty() && (events and NativeConstants.POLLIN.toInt()) != 0) {
-                    revents = revents or NativeConstants.POLLIN.toInt()
-                }
-                if (fd == SOCKET_FD) {
-                    val hasIn = synchronized(lock) { clientReadBuffer.isNotEmpty() || clientToDaemon.isNotEmpty() }
-                    if (hasIn && (events and NativeConstants.POLLIN.toInt()) != 0) {
-                        revents = revents or NativeConstants.POLLIN.toInt()
-                    }
-                    if ((events and NativeConstants.POLLOUT.toInt()) != 0) {
-                        revents = revents or NativeConstants.POLLOUT.toInt()
-                    }
-                }
-                if (fd == PARENT_PIDFD && parentExited.get()) {
-                    revents = revents or NativeConstants.POLLIN.toInt()
-                }
-                fds.writeShort(off + Layouts.POLLFD_REVENTS_OFFSET, revents.toShort())
-                if (revents != 0) ready++
-            }
-            if (ready == 0) Thread.sleep(2L)
-            LinuxNative.SyscallResult.Success(ready.toLong())
-        }
-
-        val socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> =
-            FileDescriptor.acquired(SOCKET_FD, FileDescriptorRole.UnixSocket)
-        val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned> =
-            FileDescriptor.acquired(LISTENER_FD, FileDescriptorRole.SeccompNotif)
-        val mode = TestSupervisorDaemonMode(engine, clockNanos = nowNanos::get, arch = arch)
-        val thread =
-            Thread({
-                mode.runLoop(socketFd, listenerFd, PARENT_PIDFD, initialBypassTids = setOf(900))
-            }).apply {
-                isDaemon = true
-                start()
-            }
-
-        try {
-            fun drainEvents() {
-                val bytes =
-                    synchronized(lock) {
-                        val b = daemonToClient.toByteArray()
-                        daemonToClient.reset()
-                        b
-                    }
-                if (bytes.isEmpty()) return
-                val decoded = TestSupervisorProtocol.decodeEventsStream(bytes)
-                eventsOut.addAll(decoded)
-            }
-
-            fun awaitCondition(predicate: () -> Boolean) {
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-                while (System.nanoTime() < deadline) {
-                    drainEvents()
-                    if (predicate()) return
-                    Thread.sleep(5L)
-                }
-                drainEvents()
-                throw AssertionError("Condition timed out; events=$eventsOut replies=$sentReplies")
-            }
-
-            // Enable active rule mask (non-zero, forwardFutex=false)
-            clientToDaemon.add(TestSupervisorProtocol.encodeCommand(SupervisorCommand.SetMode(ruleMask = 1, forwardFutex = false, resetFutexCounts = true)))
-            Thread.sleep(15L)
-
-            // 1. inspectorTid=900 bypasses immediately with 0 EVENT_NOTIF
-            incomingNotifs.add(FakeNotif(id = 1L, pid = 900, nr = writeNr))
-            awaitCondition { sentReplies.any { it.id == 1L } }
-            assertEquals(NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt(), sentReplies.first { it.id == 1L }.flags)
-            assertTrue(eventsOut.none { it is SupervisorEvent.Notification && it.notifId == 1L })
-
-            // 2. Concurrent notifications #10 and #11 both received & #10 held while #11 commits HOLD_BARRIER
-            incomingNotifs.add(FakeNotif(id = 10L, pid = 101, nr = writeNr))
-            incomingNotifs.add(FakeNotif(id = 11L, pid = 102, nr = writeNr))
-            awaitCondition { eventsOut.count { it is SupervisorEvent.Notification && (it.notifId == 10L || it.notifId == 11L) } == 2 }
-            clientToDaemon.add(TestSupervisorProtocol.encodeCommand(SupervisorCommand.ValidateAndCommit(10L, TestSupervisorProtocol.DECISION_HOLD_BARRIER, timeoutMs = 500)))
-            clientToDaemon.add(TestSupervisorProtocol.encodeCommand(SupervisorCommand.ValidateAndCommit(11L, TestSupervisorProtocol.DECISION_HOLD_BARRIER, timeoutMs = 500)))
-            awaitCondition { eventsOut.count { it is SupervisorEvent.CommitOk } == 2 }
-            assertTrue(sentReplies.none { it.id == 10L || it.id == 11L })
-
-            // 3. Stale ENOENT on #12 during post-read commit returns RESP_COMMIT_STALE
-            synchronized(lock) { invalidIds.add(12L) }
-            incomingNotifs.add(FakeNotif(id = 12L, pid = 103, nr = writeNr))
-            awaitCondition { eventsOut.any { it is SupervisorEvent.Notification && it.notifId == 12L } }
-            clientToDaemon.add(TestSupervisorProtocol.encodeCommand(SupervisorCommand.ValidateAndCommit(12L, TestSupervisorProtocol.DECISION_HOLD_BARRIER, timeoutMs = 500)))
-            awaitCondition { eventsOut.any { it is SupervisorEvent.CommitStale && it.notifId == 12L } }
-
-            // 4. Zero-IPC FUTEX counting
-            incomingNotifs.add(FakeNotif(id = 20L, pid = 200, nr = futexNr))
-            incomingNotifs.add(FakeNotif(id = 21L, pid = 200, nr = futexNr))
-            awaitCondition { sentReplies.count { it.id == 20L || it.id == 21L } == 2 }
-            assertTrue(eventsOut.none { it is SupervisorEvent.Notification && (it.notifId == 20L || it.notifId == 21L) })
-            clientToDaemon.add(TestSupervisorProtocol.encodeCommand(SupervisorCommand.QueryFutex(requestId = 77L, tids = listOf(200))))
-            awaitCondition { eventsOut.any { it is SupervisorEvent.FutexCounts && it.requestId == 77L } }
-            val counts = eventsOut.filterIsInstance<SupervisorEvent.FutexCounts>().first { it.requestId == 77L }
-            assertEquals(mapOf(200 to 2L), counts.counts)
-
-            // 5. Expired barrier deadline auto-releases #10 and #11 with CONTINUE
+        val harness = MockSupervisorHarness(arch, clockNanos = nowNanos::get, initialBypassTids = setOf(900))
+        harness.use { h ->
+            h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 1, forwardFutex = false, resetFutexCounts = true), requestId = 1L)
+            verifyBypass(h, writeNr)
+            verifyConcurrentHolds(h, writeNr)
+            verifyStaleCommit(h, writeNr)
+            verifyFutexCounting(h, futexNr)
             nowNanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(600))
-            awaitCondition { sentReplies.any { it.id == 10L } && sentReplies.any { it.id == 11L } }
-
-            // 6. CMD_ENTER_PASS_THROUGH keeps servicing listenerFd with CONTINUE until parent exits
-            clientToDaemon.add(TestSupervisorProtocol.encodeCommand(SupervisorCommand.EnterPassThrough))
-            Thread.sleep(15L)
-            incomingNotifs.add(FakeNotif(id = 30L, pid = 104, nr = writeNr))
-            awaitCondition { sentReplies.any { it.id == 30L } }
-            assertTrue(eventsOut.none { it is SupervisorEvent.Notification && it.notifId == 30L })
-        } finally {
-            parentExited.set(true)
-            thread.join(2000L)
-            if (socketFd.isLiveForIo()) socketFd.close(engine.fileSystem)
-            if (listenerFd.isLiveForIo()) listenerFd.close(engine.fileSystem)
+            h.awaitCondition { h.hasReply(10L) && h.hasReply(11L) }
+            verifyPassThrough(h, writeNr)
         }
     }
 
@@ -250,118 +59,13 @@ class TestSupervisorSessionTest {
     fun `processes SetMode and QueryFutex without starvation when listenerFd never returns EAGAIN`() {
         val arch = Arch.current()
         val futexNr = ObservedTestSyscall.FUTEX.numberFor(arch)
-        val parentExited = AtomicBoolean(false)
-        val clientToDaemon = LinkedBlockingQueue<ByteArray>()
-        val daemonToClient = ByteArrayOutputStream()
-        val lock = Any()
-        val clientReadBuffer = ArrayDeque<Byte>()
         val nextId = AtomicLong(1L)
-        val eventsOut = CopyOnWriteArrayList<SupervisorEvent>()
-
-        val engine = MockNativeEngine()
-        engine.memory.onRead = { _, buf, count ->
-            synchronized(lock) {
-                while (true) {
-                    val chunk = clientToDaemon.poll() ?: break
-                    chunk.forEach { clientReadBuffer.addLast(it) }
-                }
-                if (clientReadBuffer.isEmpty()) {
-                    LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L)
-                } else {
-                    val n = minOf(count.toInt(), clientReadBuffer.size)
-                    val arr = ByteArray(n) { clientReadBuffer.removeFirst() }
-                    ManagedSegment.copy(arr, 0, buf, 0L, n)
-                    LinuxNative.SyscallResult.Success(n.toLong())
-                }
-            }
-        }
-        engine.memory.onWrite = { _, buf, count ->
-            synchronized(lock) {
-                val arr = ByteArray(count.toInt())
-                ManagedSegment.copy(buf, 0L, arr, 0, arr.size)
-                daemonToClient.write(arr)
-                LinuxNative.SyscallResult.Success(count)
-            }
-        }
-        engine.onIoctl = { _, req, arg ->
-            when (req) {
-                IoctlCommand.SECCOMP_IOCTL_NOTIF_RECV.code -> {
-                    val existing = ByteArray(Layouts.SECCOMP_NOTIF_SIZE.toInt())
-                    ManagedSegment.copy(arg, 0L, existing, 0, existing.size)
-                    if (existing.any { it != 0.toByte() }) {
-                        LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)
-                    } else {
-                        arg.writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, nextId.getAndIncrement())
-                        arg.writeInt(Layouts.SECCOMP_NOTIF_PID_OFFSET, 303)
-                        arg.writeInt(Layouts.SECCOMP_NOTIF_NR_OFFSET, futexNr)
-                        LinuxNative.SyscallResult.Success(0L)
-                    }
-                }
-                IoctlCommand.SECCOMP_IOCTL_NOTIF_SEND.code -> LinuxNative.SyscallResult.Success(0L)
-                else -> LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)
-            }
-        }
-        engine.onPoll = { fds, nfds, _ ->
-            var ready = 0
-            val stride = Layouts.POLLFD_SIZE
-            for (i in 0 until nfds.toInt()) {
-                val off = i * stride
-                val fd = fds.readInt(off + Layouts.POLLFD_FD_OFFSET)
-                val events = fds.readShort(off + Layouts.POLLFD_EVENTS_OFFSET).toInt()
-                var revents = 0
-                if (fd == LISTENER_FD && (events and NativeConstants.POLLIN.toInt()) != 0) {
-                    revents = revents or NativeConstants.POLLIN.toInt()
-                }
-                if (fd == SOCKET_FD) {
-                    val hasIn = synchronized(lock) { clientReadBuffer.isNotEmpty() || clientToDaemon.isNotEmpty() }
-                    if (hasIn && (events and NativeConstants.POLLIN.toInt()) != 0) {
-                        revents = revents or NativeConstants.POLLIN.toInt()
-                    }
-                }
-                if (fd == PARENT_PIDFD && parentExited.get()) {
-                    revents = revents or NativeConstants.POLLIN.toInt()
-                }
-                fds.writeShort(off + Layouts.POLLFD_REVENTS_OFFSET, revents.toShort())
-                if (revents != 0) ready++
-            }
-            LinuxNative.SyscallResult.Success(ready.toLong())
-        }
-
-        val socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> =
-            FileDescriptor.acquired(SOCKET_FD, FileDescriptorRole.UnixSocket)
-        val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned> =
-            FileDescriptor.acquired(LISTENER_FD, FileDescriptorRole.SeccompNotif)
-        val mode = TestSupervisorDaemonMode(engine, arch = arch)
-        val thread =
-            Thread({
-                mode.runLoop(socketFd, listenerFd, PARENT_PIDFD)
-            }).apply {
-                isDaemon = true
-                start()
-            }
-        try {
-            clientToDaemon.add(TestSupervisorProtocol.encodeCommand(SupervisorCommand.SetMode(ruleMask = 1, forwardFutex = false, resetFutexCounts = true)))
-            clientToDaemon.add(TestSupervisorProtocol.encodeCommand(SupervisorCommand.QueryFutex(requestId = 99L, tids = listOf(303))))
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-            while (System.nanoTime() < deadline) {
-                val bytes =
-                    synchronized(lock) {
-                        val b = daemonToClient.toByteArray()
-                        daemonToClient.reset()
-                        b
-                    }
-                if (bytes.isNotEmpty()) {
-                    eventsOut.addAll(TestSupervisorProtocol.decodeEventsStream(bytes))
-                }
-                if (eventsOut.any { it is SupervisorEvent.FutexCounts && it.requestId == 99L }) break
-                Thread.sleep(5L)
-            }
-            assertTrue(eventsOut.any { it is SupervisorEvent.FutexCounts && it.requestId == 99L }, "QueryFutex starved under continuous listenerFd traffic")
-        } finally {
-            parentExited.set(true)
-            thread.join(2000L)
-            if (socketFd.isLiveForIo()) socketFd.close(engine.fileSystem)
-            if (listenerFd.isLiveForIo()) listenerFd.close(engine.fileSystem)
+        val harness = MockSupervisorHarness(arch, continuousNotifNr = futexNr, continuousPid = 303, nextNotifId = nextId)
+        harness.use { h ->
+            h.send(SupervisorCommand.SetMode(ruleMask = 1, forwardFutex = false, resetFutexCounts = true))
+            h.send(SupervisorCommand.QueryFutex(requestId = 99L, tids = listOf(303)))
+            h.awaitCondition(timeoutSec = 3L) { h.hasFutexResponse(99L) }
+            assertTrue(h.hasFutexResponse(99L), "QueryFutex starved under continuous listenerFd traffic")
         }
     }
 
@@ -372,142 +76,81 @@ class TestSupervisorSessionTest {
         val readNr = ObservedTestSyscall.READ.numberFor(arch)
         val newfstatatNr = ObservedTestSyscall.NEWFSTATAT.numberFor(arch)
         val futexNr = ObservedTestSyscall.FUTEX.numberFor(arch)
+        val harness = MockSupervisorHarness(arch)
+        harness.use { h ->
+            h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 1 shl 2, forwardFutex = false, resetFutexCounts = true), requestId = 1L)
+            h.enqueueNotif(FakeNotif(id = 100L, pid = 500, nr = newfstatatNr))
+            h.enqueueNotif(FakeNotif(id = 101L, pid = 500, nr = readNr))
+            h.enqueueNotif(FakeNotif(id = 102L, pid = 500, nr = writeNr))
+            h.awaitCondition { h.hasReply(100L) && h.hasReply(101L) && h.hasNotifEvent(102L) }
+            assertTrue(!h.hasNotifEvent(100L) && !h.hasNotifEvent(101L))
 
-        val parentExited = AtomicBoolean(false)
-        val incomingNotifs = LinkedBlockingQueue<FakeNotif>()
-        val clientToDaemon = LinkedBlockingQueue<ByteArray>()
-        val daemonToClient = ByteArrayOutputStream()
-        val sentReplies = CopyOnWriteArrayList<SentReply>()
-        val lock = Any()
-        val clientReadBuffer = ArrayDeque<Byte>()
-        val eventsOut = CopyOnWriteArrayList<SupervisorEvent>()
+            h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 1 shl 3, forwardFutex = false, resetFutexCounts = true), requestId = 2L)
+            h.enqueueNotif(FakeNotif(id = 200L, pid = 600, nr = writeNr))
+            h.enqueueNotif(FakeNotif(id = 201L, pid = 600, nr = futexNr))
+            h.awaitCondition { h.hasReply(200L) && h.hasReply(201L) }
+            assertTrue(!h.hasNotifEvent(200L))
+            h.send(SupervisorCommand.QueryFutex(requestId = 3L, tids = listOf(600)))
+            h.awaitCondition { h.hasFutexResponse(3L) }
+            assertEquals(mapOf(600 to 1L), h.futexCounts(3L))
+        }
+    }
 
-        val engine = MockNativeEngine()
-        engine.memory.onRead = { _, buf, count ->
-            synchronized(lock) {
-                while (true) {
-                    val chunk = clientToDaemon.poll() ?: break
-                    chunk.forEach { clientReadBuffer.addLast(it) }
-                }
-                if (clientReadBuffer.isEmpty()) {
-                    LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L)
-                } else {
-                    val n = minOf(count.toInt(), clientReadBuffer.size)
-                    val arr = ByteArray(n) { clientReadBuffer.removeFirst() }
-                    ManagedSegment.copy(arr, 0, buf, 0L, n)
-                    LinuxNative.SyscallResult.Success(n.toLong())
-                }
-            }
-        }
-        engine.memory.onWrite = { _, buf, count ->
-            synchronized(lock) {
-                val arr = ByteArray(count.toInt())
-                ManagedSegment.copy(buf, 0L, arr, 0, arr.size)
-                daemonToClient.write(arr)
-                LinuxNative.SyscallResult.Success(count)
-            }
-        }
-        engine.onIoctl = { _, req, arg ->
-            when (req) {
-                IoctlCommand.SECCOMP_IOCTL_NOTIF_RECV.code -> {
-                    val next = incomingNotifs.poll()
-                    if (next == null) {
-                        LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L)
-                    } else {
-                        arg.writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, next.id)
-                        arg.writeInt(Layouts.SECCOMP_NOTIF_PID_OFFSET, next.pid)
-                        arg.writeInt(Layouts.SECCOMP_NOTIF_NR_OFFSET, next.nr)
-                        LinuxNative.SyscallResult.Success(0L)
-                    }
-                }
-                IoctlCommand.SECCOMP_IOCTL_NOTIF_ID_VALID.code -> LinuxNative.SyscallResult.Success(0L)
-                IoctlCommand.SECCOMP_IOCTL_NOTIF_SEND.code -> {
-                    sentReplies += SentReply(arg.readLong(Layouts.SECCOMP_NOTIF_RESP_ID_OFFSET), arg.readInt(Layouts.SECCOMP_NOTIF_RESP_FLAGS_OFFSET))
-                    LinuxNative.SyscallResult.Success(0L)
-                }
-                else -> LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)
-            }
-        }
-        engine.onPoll = { fds, nfds, _ ->
-            var ready = 0
-            val stride = Layouts.POLLFD_SIZE
-            for (i in 0 until nfds.toInt()) {
-                val off = i * stride
-                val fd = fds.readInt(off + Layouts.POLLFD_FD_OFFSET)
-                val events = fds.readShort(off + Layouts.POLLFD_EVENTS_OFFSET).toInt()
-                var revents = 0
-                if (fd == LISTENER_FD && incomingNotifs.isNotEmpty() && (events and NativeConstants.POLLIN.toInt()) != 0) {
-                    revents = revents or NativeConstants.POLLIN.toInt()
-                }
-                if (fd == SOCKET_FD && synchronized(lock) { clientReadBuffer.isNotEmpty() || clientToDaemon.isNotEmpty() }) {
-                    revents = revents or NativeConstants.POLLIN.toInt()
-                }
-                if (fd == PARENT_PIDFD && parentExited.get()) {
-                    revents = revents or NativeConstants.POLLIN.toInt()
-                }
-                fds.writeShort(off + Layouts.POLLFD_REVENTS_OFFSET, revents.toShort())
-                if (revents != 0) ready++
-            }
-            if (ready == 0) Thread.sleep(2L)
-            LinuxNative.SyscallResult.Success(ready.toLong())
-        }
+    private fun verifyBypass(
+        h: MockSupervisorHarness,
+        writeNr: Int,
+    ) {
+        h.enqueueNotif(FakeNotif(id = 1L, pid = 900, nr = writeNr))
+        h.awaitCondition { h.hasReply(1L) }
+        assertEquals(NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt(), h.replyFlags(1L))
+        assertTrue(!h.hasNotifEvent(1L))
+    }
 
-        val socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> =
-            FileDescriptor.acquired(SOCKET_FD, FileDescriptorRole.UnixSocket)
-        val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned> =
-            FileDescriptor.acquired(LISTENER_FD, FileDescriptorRole.SeccompNotif)
-        val mode = TestSupervisorDaemonMode(engine, arch = arch)
-        val thread =
-            Thread({
-                mode.runLoop(socketFd, listenerFd, PARENT_PIDFD)
-            }).apply {
-                isDaemon = true
-                start()
-            }
-        try {
-            fun awaitCondition(predicate: () -> Boolean) {
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-                while (System.nanoTime() < deadline) {
-                    val bytes = synchronized(lock) { daemonToClient.toByteArray().also { daemonToClient.reset() } }
-                    if (bytes.isNotEmpty()) eventsOut.addAll(TestSupervisorProtocol.decodeEventsStream(bytes))
-                    if (predicate()) return
-                    Thread.sleep(5L)
-                }
-                throw AssertionError("Timed out; events=$eventsOut replies=$sentReplies")
-            }
+    private fun verifyConcurrentHolds(
+        h: MockSupervisorHarness,
+        writeNr: Int,
+    ) {
+        h.enqueueNotif(FakeNotif(id = 10L, pid = 101, nr = writeNr))
+        h.enqueueNotif(FakeNotif(id = 11L, pid = 102, nr = writeNr))
+        h.awaitCondition { h.hasNotifEvent(10L) && h.hasNotifEvent(11L) }
+        h.send(SupervisorCommand.ValidateAndCommit(10L, TestSupervisorProtocol.DECISION_HOLD_BARRIER, timeoutMs = 500))
+        h.send(SupervisorCommand.ValidateAndCommit(11L, TestSupervisorProtocol.DECISION_HOLD_BARRIER, timeoutMs = 500))
+        h.awaitCondition { h.commitOkCount() == 2 }
+        assertTrue(!h.hasReply(10L) && !h.hasReply(11L))
+    }
 
-            // RULE_BARRIER (1 shl 2): newfstatat and read get instant CONTINUE; write is forwarded.
-            clientToDaemon.add(TestSupervisorProtocol.encodeCommand(SupervisorCommand.SetMode(ruleMask = 1 shl 2, forwardFutex = false, resetFutexCounts = true)))
-            clientToDaemon.add(TestSupervisorProtocol.encodeCommand(SupervisorCommand.QueryFutex(requestId = 1L, tids = emptyList())))
-            awaitCondition { eventsOut.any { it is SupervisorEvent.FutexCounts && it.requestId == 1L } }
-            incomingNotifs.add(FakeNotif(id = 100L, pid = 500, nr = newfstatatNr))
-            incomingNotifs.add(FakeNotif(id = 101L, pid = 500, nr = readNr))
-            incomingNotifs.add(FakeNotif(id = 102L, pid = 500, nr = writeNr))
-            awaitCondition {
-                sentReplies.any { it.id == 100L } &&
-                    sentReplies.any { it.id == 101L } &&
-                    eventsOut.any { it is SupervisorEvent.Notification && it.notifId == 102L }
-            }
-            assertTrue(eventsOut.none { it is SupervisorEvent.Notification && (it.notifId == 100L || it.notifId == 101L) })
+    private fun verifyStaleCommit(
+        h: MockSupervisorHarness,
+        writeNr: Int,
+    ) {
+        h.markStaleOnSecondValidation(12L)
+        h.enqueueNotif(FakeNotif(id = 12L, pid = 103, nr = writeNr))
+        h.awaitCondition { h.hasNotifEvent(12L) }
+        h.send(SupervisorCommand.ValidateAndCommit(12L, TestSupervisorProtocol.DECISION_HOLD_BARRIER, timeoutMs = 500))
+        h.awaitCondition { h.hasCommitStale(12L) }
+    }
 
-            // RULE_CONTENTION (1 shl 3): write gets instant CONTINUE; futex increments counter.
-            clientToDaemon.add(TestSupervisorProtocol.encodeCommand(SupervisorCommand.SetMode(ruleMask = 1 shl 3, forwardFutex = false, resetFutexCounts = true)))
-            clientToDaemon.add(TestSupervisorProtocol.encodeCommand(SupervisorCommand.QueryFutex(requestId = 2L, tids = emptyList())))
-            awaitCondition { eventsOut.any { it is SupervisorEvent.FutexCounts && it.requestId == 2L } }
-            incomingNotifs.add(FakeNotif(id = 200L, pid = 600, nr = writeNr))
-            incomingNotifs.add(FakeNotif(id = 201L, pid = 600, nr = futexNr))
-            awaitCondition { sentReplies.any { it.id == 200L } && sentReplies.any { it.id == 201L } }
-            assertTrue(eventsOut.none { it is SupervisorEvent.Notification && it.notifId == 200L })
-            clientToDaemon.add(TestSupervisorProtocol.encodeCommand(SupervisorCommand.QueryFutex(requestId = 3L, tids = listOf(600))))
-            awaitCondition { eventsOut.any { it is SupervisorEvent.FutexCounts && it.requestId == 3L } }
-            val counts = eventsOut.filterIsInstance<SupervisorEvent.FutexCounts>().first { it.requestId == 3L }
-            assertEquals(mapOf(600 to 1L), counts.counts)
-        } finally {
-            parentExited.set(true)
-            thread.join(2000L)
-            if (socketFd.isLiveForIo()) socketFd.close(engine.fileSystem)
-            if (listenerFd.isLiveForIo()) listenerFd.close(engine.fileSystem)
-        }
+    private fun verifyFutexCounting(
+        h: MockSupervisorHarness,
+        futexNr: Int,
+    ) {
+        h.enqueueNotif(FakeNotif(id = 20L, pid = 200, nr = futexNr))
+        h.enqueueNotif(FakeNotif(id = 21L, pid = 200, nr = futexNr))
+        h.awaitCondition { h.hasReply(20L) && h.hasReply(21L) }
+        assertTrue(!h.hasNotifEvent(20L) && !h.hasNotifEvent(21L))
+        h.send(SupervisorCommand.QueryFutex(requestId = 77L, tids = listOf(200)))
+        h.awaitCondition { h.hasFutexResponse(77L) }
+        assertEquals(mapOf(200 to 2L), h.futexCounts(77L))
+    }
+
+    private fun verifyPassThrough(
+        h: MockSupervisorHarness,
+        writeNr: Int,
+    ) {
+        h.sendAndSync(SupervisorCommand.EnterPassThrough, requestId = 78L)
+        h.enqueueNotif(FakeNotif(id = 30L, pid = 104, nr = writeNr))
+        h.awaitCondition { h.hasReply(30L) }
+        assertTrue(!h.hasNotifEvent(30L))
     }
 
     private class FakeNotif(
@@ -521,6 +164,232 @@ class TestSupervisorSessionTest {
         val id: Long,
         val flags: Int,
     )
+
+    private class MockSupervisorHarness(
+        arch: Arch,
+        clockNanos: () -> Long = System::nanoTime,
+        initialBypassTids: Set<Int> = emptySet(),
+        private val continuousNotifNr: Int? = null,
+        private val continuousPid: Int = 0,
+        private val nextNotifId: AtomicLong = AtomicLong(1L),
+    ) : AutoCloseable {
+        private val parentExited = AtomicBoolean(false)
+        private val incomingNotifs = LinkedBlockingQueue<FakeNotif>()
+        private val clientToDaemon = LinkedBlockingQueue<ByteArray>()
+        private val daemonToClient = ByteArrayOutputStream()
+        private val sentReplies = CopyOnWriteArrayList<SentReply>()
+        private val invalidIds = mutableSetOf<Long>()
+        private val validCalls = mutableMapOf<Long, Int>()
+        private val lock = Any()
+        private val clientReadBuffer = ArrayDeque<Byte>()
+        private val eventsOut = CopyOnWriteArrayList<SupervisorEvent>()
+        private val engine = MockNativeEngine()
+        private val socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> =
+            FileDescriptor.acquired(SOCKET_FD, FileDescriptorRole.UnixSocket)
+        private val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned> =
+            FileDescriptor.acquired(LISTENER_FD, FileDescriptorRole.SeccompNotif)
+        private val thread: Thread
+
+        init {
+            wireEngineCallbacks()
+            val mode = TestSupervisorDaemonMode(engine, clockNanos = clockNanos, arch = arch)
+            thread =
+                Thread({
+                    mode.runLoop(socketFd, listenerFd, PARENT_PIDFD, initialBypassTids = initialBypassTids)
+                }).apply {
+                    isDaemon = true
+                    start()
+                }
+        }
+
+        fun send(command: SupervisorCommand) {
+            clientToDaemon.add(TestSupervisorProtocol.encodeCommand(command))
+        }
+
+        fun sendAndSync(
+            command: SupervisorCommand,
+            requestId: Long,
+        ) {
+            send(command)
+            send(SupervisorCommand.QueryFutex(requestId, emptyList()))
+            awaitCondition { hasFutexResponse(requestId) }
+        }
+
+        fun enqueueNotif(notif: FakeNotif) {
+            incomingNotifs.add(notif)
+        }
+
+        fun markStaleOnSecondValidation(id: Long) {
+            synchronized(lock) { invalidIds.add(id) }
+        }
+
+        fun hasReply(id: Long): Boolean = sentReplies.any { it.id == id }
+
+        fun replyFlags(id: Long): Int = sentReplies.first { it.id == id }.flags
+
+        fun hasNotifEvent(id: Long): Boolean = eventsOut.any { it is SupervisorEvent.Notification && it.notifId == id }
+
+        fun commitOkCount(): Int = eventsOut.count { it is SupervisorEvent.CommitOk }
+
+        fun hasCommitStale(id: Long): Boolean = eventsOut.any { it is SupervisorEvent.CommitStale && it.notifId == id }
+
+        fun hasFutexResponse(reqId: Long): Boolean = eventsOut.any { it is SupervisorEvent.FutexCounts && it.requestId == reqId }
+
+        fun futexCounts(reqId: Long): Map<Int, Long> = eventsOut.filterIsInstance<SupervisorEvent.FutexCounts>().first { it.requestId == reqId }.counts
+
+        fun awaitCondition(
+            timeoutSec: Long = 5L,
+            predicate: () -> Boolean,
+        ) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSec)
+            while (System.nanoTime() < deadline) {
+                drainEvents()
+                if (predicate()) return
+                LockSupport.parkNanos(5_000_000L)
+            }
+            drainEvents()
+            throw AssertionError("Condition timed out; events=$eventsOut replies=$sentReplies")
+        }
+
+        override fun close() {
+            parentExited.set(true)
+            thread.join(2_000L)
+            if (socketFd.isLiveForIo()) socketFd.close(engine.fileSystem)
+            if (listenerFd.isLiveForIo()) listenerFd.close(engine.fileSystem)
+        }
+
+        private fun drainEvents() {
+            val bytes = synchronized(lock) { daemonToClient.toByteArray().also { daemonToClient.reset() } }
+            if (bytes.isNotEmpty()) {
+                eventsOut.addAll(TestSupervisorProtocol.decodeEventsStream(bytes))
+            }
+        }
+
+        private fun wireEngineCallbacks() {
+            engine.memory.onRead = { _, buf, count -> readFromClient(buf, count) }
+            engine.memory.onWrite = { _, buf, count -> writeToClient(buf, count) }
+            engine.onIoctl = { _, req, arg -> handleIoctl(req, arg) }
+            engine.onPoll = { fds, nfds, _ -> handlePoll(fds, nfds) }
+        }
+
+        private fun readFromClient(
+            buf: ManagedSegment,
+            count: Long,
+        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+            synchronized(lock) {
+                while (true) {
+                    val chunk = clientToDaemon.poll() ?: break
+                    chunk.forEach { clientReadBuffer.addLast(it) }
+                }
+                if (clientReadBuffer.isEmpty()) {
+                    LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L)
+                } else {
+                    val n = minOf(count.toInt(), clientReadBuffer.size)
+                    val arr = ByteArray(n) { clientReadBuffer.removeFirst() }
+                    ManagedSegment.copy(arr, 0, buf, 0L, n)
+                    LinuxNative.SyscallResult.Success(n.toLong())
+                }
+            }
+
+        private fun writeToClient(
+            buf: ManagedSegment,
+            count: Long,
+        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+            synchronized(lock) {
+                val arr = ByteArray(count.toInt())
+                ManagedSegment.copy(buf, 0L, arr, 0, arr.size)
+                daemonToClient.write(arr)
+                LinuxNative.SyscallResult.Success(count)
+            }
+
+        private fun handleIoctl(
+            req: Long,
+            arg: ManagedSegment,
+        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+            when (req) {
+                IoctlCommand.SECCOMP_IOCTL_NOTIF_RECV.code -> handleRecv(arg)
+                IoctlCommand.SECCOMP_IOCTL_NOTIF_ID_VALID.code -> handleIdValid(arg)
+                IoctlCommand.SECCOMP_IOCTL_NOTIF_SEND.code -> {
+                    sentReplies += SentReply(arg.readLong(Layouts.SECCOMP_NOTIF_RESP_ID_OFFSET), arg.readInt(Layouts.SECCOMP_NOTIF_RESP_FLAGS_OFFSET))
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+                else -> LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)
+            }
+
+        private fun handleRecv(arg: ManagedSegment): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+            val existing = ByteArray(Layouts.SECCOMP_NOTIF_SIZE.toInt())
+            ManagedSegment.copy(arg, 0L, existing, 0, existing.size)
+            if (existing.any { it != 0.toByte() }) return LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)
+            val streamNr = continuousNotifNr
+            val next =
+                if (streamNr != null) {
+                    FakeNotif(id = nextNotifId.getAndIncrement(), pid = continuousPid, nr = streamNr)
+                } else {
+                    incomingNotifs.poll()
+                }
+            return if (next == null) {
+                LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L)
+            } else {
+                arg.writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, next.id)
+                arg.writeInt(Layouts.SECCOMP_NOTIF_PID_OFFSET, next.pid)
+                arg.writeInt(Layouts.SECCOMP_NOTIF_NR_OFFSET, next.nr)
+                for (i in 0 until 6) {
+                    arg.writeLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET + i * 8L, next.args.getOrElse(i) { 0L })
+                }
+                LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+
+        private fun handleIdValid(arg: ManagedSegment): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+            val id = arg.readLong(0L)
+            val stale =
+                synchronized(lock) {
+                    val c = (validCalls[id] ?: 0) + 1
+                    validCalls[id] = c
+                    id in invalidIds && c >= 2
+                }
+            return if (stale) {
+                LinuxNative.SyscallResult.Error(NativeConstants.ENOENT, -1L)
+            } else {
+                LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+
+        private fun handlePoll(
+            fds: ManagedSegment,
+            nfds: Long,
+        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+            var ready = 0
+            val stride = Layouts.POLLFD_SIZE
+            for (i in 0 until nfds.toInt()) {
+                val revents = computeRevents(fds.readInt(i * stride + Layouts.POLLFD_FD_OFFSET), fds.readShort(i * stride + Layouts.POLLFD_EVENTS_OFFSET).toInt())
+                fds.writeShort(i * stride + Layouts.POLLFD_REVENTS_OFFSET, revents.toShort())
+                if (revents != 0) ready++
+            }
+            if (ready == 0 && continuousNotifNr == null) LockSupport.parkNanos(2_000_000L)
+            return LinuxNative.SyscallResult.Success(ready.toLong())
+        }
+
+        private fun computeRevents(
+            fd: Int,
+            events: Int,
+        ): Int {
+            var revents = 0
+            val wantIn = (events and NativeConstants.POLLIN.toInt()) != 0
+            if (fd == LISTENER_FD && wantIn && (continuousNotifNr != null || incomingNotifs.isNotEmpty())) {
+                revents = revents or NativeConstants.POLLIN.toInt()
+            }
+            if (fd == SOCKET_FD) {
+                val hasIn = synchronized(lock) { clientReadBuffer.isNotEmpty() || clientToDaemon.isNotEmpty() }
+                if (hasIn && wantIn) revents = revents or NativeConstants.POLLIN.toInt()
+                if ((events and NativeConstants.POLLOUT.toInt()) != 0) revents = revents or NativeConstants.POLLOUT.toInt()
+            }
+            if (fd == PARENT_PIDFD && parentExited.get()) {
+                revents = revents or NativeConstants.POLLIN.toInt()
+            }
+            return revents
+        }
+    }
 
     private companion object {
         const val SOCKET_FD = 40
