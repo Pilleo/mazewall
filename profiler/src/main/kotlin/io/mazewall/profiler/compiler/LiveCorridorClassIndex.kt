@@ -84,7 +84,11 @@ internal class LiveCorridorClassIndex(
     private class OpenPinnedJar(
         val artifact: PinnedPlanArtifact,
         val zip: ZipFile,
-    )
+    ) : AutoCloseable {
+        override fun close() {
+            zip.close()
+        }
+    }
 
     private val openJars: List<OpenPinnedJar>
     val pinnedArtifacts: List<PinnedPlanArtifact>
@@ -116,10 +120,14 @@ internal class LiveCorridorClassIndex(
                         canonicalPath = if (spec.includeCanonicalPath) realPath.toString() else null,
                     )
 
-                // SUPPRESSION-RATIONALE: [ownership-transfer] ZipFile is owned by LiveCorridorClassIndex and closed in close() or init rollback.
+                // SUPPRESSION-RATIONALE: [ownership-transfer] OpenPinnedJar/ZipFile is owned by LiveCorridorClassIndex and closed in close() or init rollback.
                 @Suppress("MissingUseCall")
                 val zip = ZipFile(realPath.toFile())
-                opened.add(OpenPinnedJar(artifact, zip))
+
+                // SUPPRESSION-RATIONALE: [ownership-transfer] OpenPinnedJar is owned by LiveCorridorClassIndex and closed in close() or init rollback.
+                @Suppress("MissingUseCall")
+                val openJar = OpenPinnedJar(artifact, zip)
+                opened.add(openJar)
             }
         } catch (failure: IOException) {
             closeQuietly(opened, failure)
