@@ -40,6 +40,7 @@ object SupportedApiSurfacePolicy {
     val SUPPORTED_PLATFORM_TYPES =
         setOf(
             "io/mazewall/platform/MazewallException",
+            "io/mazewall/platform/function/ThrowingRunnable",
             "io/mazewall/platform/lifecycle/Pid",
             "io/mazewall/platform/lifecycle/SandboxedPath",
             "io/mazewall/platform/lifecycle/Tid",

@@ -22,7 +22,12 @@ class VerifySupportedApiSurfaceTest {
             ApiSnapshotInput(
                 relativePath = "profiler/api/profiler.api",
                 displayLabel = "profiler.api",
-                content = "public final class io/mazewall/profiler/api/Profiler {}\n",
+                content =
+                    """
+                    public final class io/mazewall/profiler/api/Profiler {
+                        public final fun profile (Lio/mazewall/platform/function/ThrowingRunnable;)V
+                    }
+                    """.trimIndent(),
             ),
             ApiSnapshotInput(
                 relativePath = "portals/runtime/api/runtime.api",
