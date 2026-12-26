@@ -5,6 +5,7 @@ package io.mazewall.profiler.testing
 import io.mazewall.enforcer.api.BaseIntegrationTest
 import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.NeedsFreshJvm
+import io.mazewall.profiler.api.ContentionBudgetResult
 import io.mazewall.profiler.api.MazewallAssertionError
 import io.mazewall.profiler.api.TestProfiler
 import io.mazewall.profiler.api.ViolationRule
@@ -12,9 +13,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.atomic.LongAdder
 import java.util.concurrent.locks.ReentrantLock
+import kotlin.test.fail
 
 @NeedsFreshJvm
 class TestProfilerContentionKernelTest : BaseIntegrationTest() {
@@ -25,26 +26,10 @@ class TestProfilerContentionKernelTest : BaseIntegrationTest() {
 
     fun contentionBody() {
         try {
-            val lock = ReentrantLock()
+            // Fair lock forbids non-fair barging when FUTEX_WAKE bypasses seccomp while FUTEX_WAIT pays USER_NOTIF overhead.
+            val lock = ReentrantLock(true)
             val budget = 25L
-            val err =
-                assertThrows<MazewallAssertionError> {
-                    TestProfiler.assertContentionBudget(
-                        workers = 8,
-                        warmupIterations = 2,
-                        measuredIterations = 1,
-                        maxFutexWaits = budget,
-                    ) { _ ->
-                        repeat(200) {
-                            lock.lock()
-                            try {
-                                spinNanos(10_000L)
-                            } finally {
-                                lock.unlock()
-                            }
-                        }
-                    }
-                }
+            val err = expectContendedBudgetExceeded(lock, budget)
             assertTrue(
                 err.violations.any { it.rule == ViolationRule.FUTEX_CONTENTION_BUDGET_EXCEEDED },
                 "Expected FUTEX_CONTENTION_BUDGET_EXCEEDED in ${err.message}",
@@ -68,6 +53,49 @@ class TestProfilerContentionKernelTest : BaseIntegrationTest() {
             assertEquals(8 * 3 * 200L, adder.sum())
         } finally {
             TestProfiler.shutdown()
+        }
+    }
+
+    private fun expectContendedBudgetExceeded(
+        lock: ReentrantLock,
+        budget: Long,
+    ): MazewallAssertionError {
+        val unexpected =
+            try {
+                runContendedLockBurst(lock, budget)
+            } catch (err: MazewallAssertionError) {
+                return err
+            }
+        val detail =
+            if (unexpected == null) {
+                "null result (platform skipped)"
+            } else {
+                "futexWaitCount=${unexpected.futexWaitCount}, perWorkerFutexWaits=${unexpected.perWorkerFutexWaits}, " +
+                    "totalWallTimeNanos=${unexpected.totalWallTimeNanos}"
+            }
+        fail("Expected MazewallAssertionError (> $budget futex waits), but burst passed with $detail")
+    }
+
+    private fun runContendedLockBurst(
+        lock: ReentrantLock,
+        budget: Long,
+    ): ContentionBudgetResult? {
+        val burstIterations = 200
+        val holdNanos = 50_000L
+        return TestProfiler.assertContentionBudget(
+            workers = 8,
+            warmupIterations = 2,
+            measuredIterations = 1,
+            maxFutexWaits = budget,
+        ) { _ ->
+            repeat(burstIterations) {
+                lock.lock()
+                try {
+                    spinNanos(durationNanos = holdNanos)
+                } finally {
+                    lock.unlock()
+                }
+            }
         }
     }
 
