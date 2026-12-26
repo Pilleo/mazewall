@@ -103,10 +103,7 @@ internal class RealDaemonRunner(
         pinnedParent: ParentPidfd.PinnedParent,
     ) {
         if (!awaitServerReadable(native, serverFd, pinnedParent.pidfd)) return
-        val clientFd =
-            native.networking
-                .accept4(serverFd, io.mazewall.ffi.memory.ManagedSegment.NULL, io.mazewall.ffi.memory.ManagedSegment.NULL, NativeConstants.SOCK_CLOEXEC)
-                .getFdOrThrow("accept4(test-supervisor)", FileDescriptorRole.UnixSocket)
+        val clientFd = acceptTestClientWithEintrRetry(native, serverFd)
         try {
             UnixPeerCredentials.verifyPeer(native, clientFd, pinnedParent.pid.toLong())
             val hello = readTestHello(native, clientFd)
@@ -133,6 +130,23 @@ internal class RealDaemonRunner(
             }
         } finally {
             if (clientFd.isLiveForIo()) clientFd.close(native.fileSystem)
+        }
+    }
+
+    private fun acceptTestClientWithEintrRetry(
+        native: NativeEngine,
+        serverFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+    ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
+        while (true) {
+            val res =
+                native.networking.accept4(
+                    serverFd,
+                    io.mazewall.ffi.memory.ManagedSegment.NULL,
+                    io.mazewall.ffi.memory.ManagedSegment.NULL,
+                    NativeConstants.SOCK_CLOEXEC,
+                )
+            if (res is LinuxNative.SyscallResult.Error && res.errno == NativeConstants.EINTR) continue
+            return res.getFdOrThrow("accept4(test-supervisor)", FileDescriptorRole.UnixSocket)
         }
     }
 

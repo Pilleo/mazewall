@@ -64,10 +64,13 @@ internal class TestSupervisorDaemonMode(
             val io = SocketChannelState()
             val ctx = LoopContext(socketFd, listenerFd, parentPidfd, buffers, ledger, config, io)
             onLoopReady()
-            with(arena) {
-                driveUntilExit(ctx)
+            try {
+                with(arena) {
+                    driveUntilExit(ctx)
+                }
+            } finally {
+                releaseAll(ctx, ledger.drainAll())
             }
-            releaseAll(ctx, ledger.drainAll())
         }
     }
 

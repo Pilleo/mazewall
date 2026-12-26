@@ -214,6 +214,19 @@ class SyscallBarrierCoordinatorTest {
         org.junit.jupiter.api
             .assertThrows<IllegalArgumentException> { SyscallBarrier.builder().timeout(Duration.ZERO) }
         org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { SyscallBarrier.builder().timeout(Duration.ofSeconds(61L)) }
+        assertEquals(
+            Duration.ofSeconds(60L),
+            SyscallBarrier
+                .builder()
+                .timeout(Duration.ofSeconds(60L))
+                .matcher(SyscallMatchers.socketWriteToPort(5432))
+                .build()
+                .timeout,
+        )
+        assertEquals(60_000 to 60_000L, SyscallBarrierCoordinator.computeTimeoutConfig(Duration.ofSeconds(120L)))
+        assertEquals(100 to 50L, SyscallBarrierCoordinator.computeTimeoutConfig(Duration.ofMillis(50L)))
+        org.junit.jupiter.api
             .assertThrows<IllegalArgumentException> { SyscallBarrier.builder().staggerDelay(Duration.ofMillis(-1L)) }
         org.junit.jupiter.api
             .assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteContaining(0, "x") }
@@ -227,6 +240,86 @@ class SyscallBarrierCoordinatorTest {
             .assertThrows<IllegalArgumentException> { SyscallMatchers.stackFrameMatching("", "m") }
         org.junit.jupiter.api
             .assertThrows<IllegalArgumentException> { SyscallMatchers.stackFrameMatching("c", "") }
+    }
+
+    @Test
+    fun `early normal block completion fails closed with BarrierTimeoutException and preserves TLS hint while leaving block exceptions unmasked`() {
+        val released = CopyOnWriteArrayList<LongArray>()
+        val sink = recordingSink(released, CopyOnWriteArrayList())
+        val barrier =
+            SyscallBarrier
+                .builder()
+                .parties(2)
+                .timeout(Duration.ofSeconds(10L))
+                .matcher(SyscallMatchers.socketWriteContaining(5432, "UPDATE"))
+                .build()
+
+        // 0-of-2 with TLS ciphertext observed: block returns early before watchdog fires -> must fail closed with observedTlsCiphertext == true.
+        val tlsCoord = SyscallBarrierCoordinator(barrier, sink)
+        val tlsEx =
+            org.junit.jupiter.api.assertThrows<io.mazewall.profiler.api.BarrierTimeoutException> {
+                SyscallBarrierCoordinator.executeWithRunner(
+                    coordinator = tlsCoord,
+                    watchdogTimeoutMs = 10_000L,
+                    withHandler = { it() },
+                ) {
+                    tlsCoord.recordTlsSample(true)
+                }
+            }
+        assertEquals(0, tlsEx.arrivedParties)
+        assertEquals(2, tlsEx.expectedParties)
+        assertTrue(tlsEx.observedTlsCiphertext)
+
+        // 1-of-2 early normal return -> must throw BarrierTimeoutException(1, 2, false) and release held ID in finally.
+        val partialCoord = SyscallBarrierCoordinator(barrier, sink)
+        val partialEx =
+            org.junit.jupiter.api.assertThrows<io.mazewall.profiler.api.BarrierTimeoutException> {
+                SyscallBarrierCoordinator.executeWithRunner(
+                    coordinator = partialCoord,
+                    watchdogTimeoutMs = 10_000L,
+                    withHandler = { it() },
+                ) {
+                    assertTrue(partialCoord.onCandidateMatched(77L, observedTls = false))
+                    partialCoord.onCommit(77L, valid = true)
+                }
+            }
+        assertEquals(1, partialEx.arrivedParties)
+        assertEquals(2, partialEx.expectedParties)
+        assertFalse(partialEx.observedTlsCiphertext)
+        assertTrue(released.any { 77L in it }, "Held notification 77 must be released in finally")
+
+        // 2-of-2 satisfied -> returns block value cleanly.
+        val okCoord = SyscallBarrierCoordinator(barrier, sink)
+        val okValue =
+            SyscallBarrierCoordinator.executeWithRunner(
+                coordinator = okCoord,
+                watchdogTimeoutMs = 10_000L,
+                withHandler = { it() },
+            ) {
+                assertTrue(okCoord.onCandidateMatched(80L, observedTls = false))
+                assertTrue(okCoord.onCandidateMatched(81L, observedTls = false))
+                okCoord.onCommit(80L, valid = true)
+                okCoord.onCommit(81L, valid = true)
+                "satisfied"
+            }
+        assertEquals("satisfied", okValue)
+
+        // block() throwing an exception while 0-of-2 must propagate unmasked (never replaced by BarrierTimeoutException).
+        val failCoord = SyscallBarrierCoordinator(barrier, sink)
+        val boom =
+            org.junit.jupiter.api.assertThrows<IllegalStateException> {
+                SyscallBarrierCoordinator.executeWithRunner<Unit>(
+                    coordinator = failCoord,
+                    watchdogTimeoutMs = 10_000L,
+                    withHandler = { it() },
+                ) {
+                    assertTrue(failCoord.onCandidateMatched(90L, observedTls = false))
+                    failCoord.onCommit(90L, valid = true)
+                    throw IllegalStateException("workload-boom")
+                }
+            }
+        assertEquals("workload-boom", boom.message)
+        assertTrue(released.any { 90L in it }, "Held notification 90 must be released when block throws")
     }
 
     private fun recordingSink(

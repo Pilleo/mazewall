@@ -139,8 +139,9 @@ internal class SyscallBarrierCoordinator(
     fun timeoutExceptionOrNull(): BarrierTimeoutException? =
         synchronized(lock) {
             when (val current = phase) {
+                BarrierPhase.Released -> null
                 is BarrierPhase.TimedOut -> BarrierTimeoutException(current.arrived, barrier.parties, current.tlsDetected)
-                BarrierPhase.Waiting, BarrierPhase.Released -> null
+                BarrierPhase.Waiting -> BarrierTimeoutException(heldIds.size, barrier.parties, tlsObserved)
             }
         }
 
@@ -209,29 +210,49 @@ internal class SyscallBarrierCoordinator(
                 FdKind.EXTERNAL_NETWORK_SOCKET,
             )
 
+        internal fun computeTimeoutConfig(timeout: java.time.Duration): Pair<Int, Long> {
+            val watchdogTimeoutMs = timeout.toMillis().coerceIn(1L, MAX_HOLD_MS)
+            val holdTimeoutMs = watchdogTimeoutMs.coerceIn(MIN_HOLD_MS, MAX_HOLD_MS).toInt()
+            return holdTimeoutMs to watchdogTimeoutMs
+        }
+
         fun <T> execute(
             barrier: SyscallBarrier,
             block: () -> T,
         ): T {
             val sink = RuntimeBarrierReleaseSink()
             val coordinator = SyscallBarrierCoordinator(barrier, sink)
-            val holdTimeoutMs =
-                barrier.timeout
-                    .toMillis()
-                    .coerceIn(MIN_HOLD_MS, MAX_HOLD_MS)
-                    .toInt()
+            val (holdTimeoutMs, watchdogTimeoutMs) = computeTimeoutConfig(barrier.timeout)
             val config = FdClassifierConfig()
             val handler = createHandler(barrier, coordinator, config, holdTimeoutMs)
             val ruleMask = ruleMaskFor(barrier.matcher)
             prewarmBarrierClasses()
-            val watchdogTimeoutMs = barrier.timeout.toMillis().coerceAtLeast(1L)
-            try {
-                val value =
+            return executeWithRunner(
+                coordinator = coordinator,
+                watchdogTimeoutMs = watchdogTimeoutMs,
+                onFinally = { sink.awaitAndDrain() },
+                withHandler = { body ->
                     TestProfilerRuntime.withActiveHandler(
                         ruleMask = ruleMask,
                         forwardFutex = false,
                         handler = handler,
-                    ) {
+                        block = body,
+                    )
+                },
+                block = block,
+            )
+        }
+
+        internal fun <T> executeWithRunner(
+            coordinator: SyscallBarrierCoordinator,
+            watchdogTimeoutMs: Long,
+            onFinally: () -> Unit = {},
+            withHandler: (() -> T) -> T,
+            block: () -> T,
+        ): T {
+            try {
+                val value =
+                    withHandler {
                         val watchdogDone = CountDownLatch(1)
                         val watchdog = startWatchdog(watchdogTimeoutMs, watchdogDone, coordinator)
                         try {
@@ -245,7 +266,7 @@ internal class SyscallBarrierCoordinator(
                 return value
             } finally {
                 coordinator.drainAllRemaining()
-                sink.awaitAndDrain()
+                onFinally()
             }
         }
 

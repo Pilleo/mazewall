@@ -33,6 +33,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
 
 class TestSupervisorSessionTest {
@@ -93,6 +94,39 @@ class TestSupervisorSessionTest {
             h.send(SupervisorCommand.QueryFutex(requestId = 3L, tids = listOf(600)))
             h.awaitCondition { h.hasFutexResponse(3L) }
             assertEquals(mapOf(600 to 1L), h.futexCounts(3L))
+        }
+    }
+
+    @Test
+    fun `runLoop releases held and in-flight notifications in finally when driveUntilExit throws on malformed frame`() {
+        val arch = Arch.current()
+        val writeNr = ObservedTestSyscall.WRITE.numberFor(arch)
+        val harness = MockSupervisorHarness(arch)
+        harness.use { h ->
+            h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 1, forwardFutex = false, resetFutexCounts = true), requestId = 1L)
+            h.enqueueNotif(FakeNotif(id = 700L, pid = 701, nr = writeNr))
+            h.awaitCondition { h.hasNotifEvent(700L) }
+            h.send(
+                SupervisorCommand.ValidateAndCommit(
+                    notifId = 700L,
+                    decision = io.mazewall.profiler.internal.testing.CommitDecision.HOLD_BARRIER,
+                    timeoutMs = 30_000,
+                ),
+            )
+            h.awaitCondition { h.commitOkCount() >= 1 }
+            // Leave notif 701 in-flight as well.
+            h.enqueueNotif(FakeNotif(id = 701L, pid = 702, nr = writeNr))
+            h.awaitCondition { h.hasNotifEvent(701L) }
+
+            // Inject unknown command type (99, length 0) so decodeCommand throws IllegalArgumentException inside driveUntilExit.
+            h.sendRawBytes(byteArrayOf(99, 0, 0, 0, 0))
+            h.awaitExit()
+
+            assertTrue(h.failureOrNull() is IllegalArgumentException, "Expected IllegalArgumentException, got ${h.failureOrNull()}")
+            assertTrue(h.hasReply(700L), "Held notification 700 must be ACKed with CONTINUE in finally")
+            assertEquals(NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt(), h.replyFlags(700L))
+            assertTrue(h.hasReply(701L), "In-flight notification 701 must be ACKed with CONTINUE in finally")
+            assertEquals(NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt(), h.replyFlags(701L))
         }
     }
 
@@ -268,6 +302,7 @@ class TestSupervisorSessionTest {
             FileDescriptor.acquired(SOCKET_FD, FileDescriptorRole.UnixSocket)
         private val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned> =
             FileDescriptor.acquired(LISTENER_FD, FileDescriptorRole.SeccompNotif)
+        private val runFailure = AtomicReference<Throwable?>(null)
         private val thread: Thread
 
         init {
@@ -275,7 +310,11 @@ class TestSupervisorSessionTest {
             val mode = TestSupervisorDaemonMode(engine, clockNanos = clockNanos, arch = arch)
             thread =
                 Thread({
-                    mode.runLoop(socketFd, listenerFd, PARENT_PIDFD, initialBypassTids = initialBypassTids)
+                    try {
+                        mode.runLoop(socketFd, listenerFd, PARENT_PIDFD, initialBypassTids = initialBypassTids)
+                    } catch (t: Throwable) {
+                        runFailure.set(t)
+                    }
                 }).apply {
                     isDaemon = true
                     start()
@@ -284,6 +323,16 @@ class TestSupervisorSessionTest {
 
         fun send(command: SupervisorCommand) {
             clientToDaemon.add(TestSupervisorProtocol.encodeCommand(command))
+        }
+
+        fun sendRawBytes(bytes: ByteArray) {
+            clientToDaemon.add(bytes)
+        }
+
+        fun failureOrNull(): Throwable? = runFailure.get()
+
+        fun awaitExit(timeoutMillis: Long = 3_000L) {
+            thread.join(timeoutMillis)
         }
 
         fun sendAndSync(

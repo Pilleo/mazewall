@@ -3,6 +3,7 @@
 package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.platform.function.ThrowingRunnable
 import io.mazewall.profiler.internal.testing.ActiveTaskRegistry
 import io.mazewall.profiler.internal.testing.ContentionBudgetRunner
 import io.mazewall.profiler.internal.testing.IoBoundaryEvaluator
@@ -67,6 +68,7 @@ public object TestProfiler {
      * to the scope for active boundary checks and post-close orphan detection on newly opened descriptors.
      */
     @JvmStatic
+    @Throws(Exception::class)
     public fun assertIoBoundary(
         spec: IoBoundarySpec,
         block: ThrowingRunnable,
@@ -78,6 +80,7 @@ public object TestProfiler {
 
     /** Value-returning counterpart to [assertIoBoundary]; returns `null` only if skipped via [OnUnsupportedPlatform]. */
     @JvmStatic
+    @Throws(Exception::class)
     public fun <T> assertIoBoundaryValue(
         spec: IoBoundarySpec,
         block: ThrowingCallable<T>,
@@ -98,6 +101,7 @@ public object TestProfiler {
      * for blocking file, socket, sleep, and poll syscalls.
      */
     @JvmStatic
+    @Throws(Exception::class)
     public fun assertNonBlockingThreads(
         spec: NonBlockingSpec,
         block: ThrowingRunnable,
@@ -108,6 +112,7 @@ public object TestProfiler {
 
     /** Value-returning counterpart to [assertNonBlockingThreads]; returns `null` only if skipped via [OnUnsupportedPlatform]. */
     @JvmStatic
+    @Throws(Exception::class)
     public fun <T> assertNonBlockingThreadsValue(
         spec: NonBlockingSpec,
         block: ThrowingCallable<T>,
@@ -120,6 +125,7 @@ public object TestProfiler {
 
     /** Executes [block] under a deterministic `seccomp_unotify` [barrier] (Feature 4); returns `null` only if skipped via [OnUnsupportedPlatform]. */
     @JvmStatic
+    @Throws(Exception::class)
     public fun <T> withBarrier(
         barrier: SyscallBarrier,
         block: ThrowingCallable<T>,
@@ -132,6 +138,7 @@ public object TestProfiler {
 
     /** Void counterpart to [withBarrier]. */
     @JvmStatic
+    @Throws(Exception::class)
     public fun withBarrierVoid(
         barrier: SyscallBarrier,
         block: ThrowingRunnable,
@@ -142,6 +149,7 @@ public object TestProfiler {
 
     /** Measures BPF-filtered `futex` wait contention across a warmed worker burst (Feature 5); returns `null` only if skipped. */
     @JvmStatic
+    @Throws(Exception::class)
     public fun assertContentionBudget(
         spec: ContentionBudgetSpec,
         work: IntThrowingConsumer,
@@ -155,6 +163,7 @@ public object TestProfiler {
     /** Convenience overload for [assertContentionBudget]. */
     @JvmStatic
     @JvmOverloads
+    @Throws(Exception::class)
     public fun assertContentionBudget(
         workers: Int = 4,
         warmupIterations: Int = 2,

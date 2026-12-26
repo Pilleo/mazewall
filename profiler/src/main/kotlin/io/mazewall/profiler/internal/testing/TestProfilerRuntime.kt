@@ -37,6 +37,7 @@ import io.mazewall.profiler.api.OnUnsupportedPlatform
 import io.mazewall.profiler.internal.engine.DAEMON_READY_SENTINEL
 import io.mazewall.profiler.internal.engine.ProfilerDaemon
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -70,6 +71,25 @@ internal interface InspectedNotifHandler {
         notifId: Long,
         valid: Boolean,
     ) {}
+}
+
+internal object InternalSnapshotGuard {
+    private val activeDepths = ConcurrentHashMap<Long, AtomicInteger>()
+
+    fun isActive(logicalThreadId: Long): Boolean = logicalThreadId > 0L && (activeDepths[logicalThreadId]?.get() ?: 0) > 0
+
+    fun <T> guarded(block: () -> T): T {
+        val tid = Thread.currentThread().threadId()
+        val counter = activeDepths.computeIfAbsent(tid) { AtomicInteger(0) }
+        counter.incrementAndGet()
+        return try {
+            block()
+        } finally {
+            if (counter.decrementAndGet() <= 0) {
+                activeDepths.remove(tid, counter)
+            }
+        }
+    }
 }
 
 /**
@@ -225,10 +245,12 @@ internal object TestProfilerRuntime {
         sessionRef.get()?.enqueueCommand(SupervisorCommand.RegisterBypassTid(tid, enabled))
     }
 
-    fun snapshotLiveDescriptors(): Set<DescriptorKey> {
-        val session = sessionRef.get()
-        val table = session?.fdTable ?: FdDescriptorTable(LinuxNative.snapshot())
-        return table.snapshotLiveDescriptors()
+    fun snapshotLiveDescriptors(ensureSession: Boolean = false): Set<DescriptorKey> {
+        val session = if (ensureSession) ensureStarted() else sessionRef.get()
+        return InternalSnapshotGuard.guarded {
+            val table = session?.fdTable ?: FdDescriptorTable(LinuxNative.snapshot())
+            table.snapshotLiveDescriptors()
+        }
     }
 
     fun shutdown() {
@@ -370,6 +392,9 @@ internal object TestProfilerRuntime {
         gateSegment: ManagedSegment,
     ) {
         try {
+            check(!Thread.currentThread().isVirtual) {
+                "Two-step TSYNC seccomp installation must execute on a platform thread"
+            }
             NativeArena.ofConfined().use { arena ->
                 val testFilter = TestProfilerBpfFilter.compile(arch)
                 val dummyAllow = TestProfilerBpfFilter.compileDummyAllow(arch)

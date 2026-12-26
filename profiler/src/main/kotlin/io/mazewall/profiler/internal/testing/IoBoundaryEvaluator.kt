@@ -11,6 +11,7 @@ import io.mazewall.profiler.api.MazewallAssertionError
 import io.mazewall.profiler.api.ObservedFdMetadata
 import io.mazewall.profiler.api.SbobEffect
 import io.mazewall.profiler.api.ScopeOptions
+import io.mazewall.profiler.api.ScopedBillOfBehavior
 import io.mazewall.profiler.api.ScopedProfiler
 import io.mazewall.profiler.api.ViolationRule
 import io.mazewall.profiler.api.ViolationThread
@@ -107,6 +108,7 @@ internal class IoBoundaryEvaluator(
         tcpBytesDelta: Long,
         beforeDescriptors: Set<DescriptorKey>,
         afterDescriptors: Set<DescriptorKey>,
+        unmeasurableByteReasons: List<String> = emptyList(),
     ) {
         val totalRt = totalDbRoundtrips()
         val rtLimit = spec.maxDbRoundtrips
@@ -117,11 +119,16 @@ internal class IoBoundaryEvaluator(
             )
         }
         val bytesLimit = spec.maxDbBytesTransferred
-        if (bytesLimit != null && tcpBytesDelta > bytesLimit) {
-            addSyntheticViolation(
-                ViolationRule.MAX_DB_BYTES_EXCEEDED,
-                "Observed $tcpBytesDelta DB TCP byte(s) transferred, exceeding limit $bytesLimit",
-            )
+        if (bytesLimit != null) {
+            for (reason in unmeasurableByteReasons) {
+                addSyntheticViolation(ViolationRule.MAX_DB_BYTES_EXCEEDED, reason)
+            }
+            if (tcpBytesDelta > bytesLimit) {
+                addSyntheticViolation(
+                    ViolationRule.MAX_DB_BYTES_EXCEEDED,
+                    "Observed $tcpBytesDelta DB TCP byte(s) transferred, exceeding limit $bytesLimit",
+                )
+            }
         }
         if (spec.forbidFdLeaks) {
             reportLeakedDescriptors(beforeDescriptors, afterDescriptors)
@@ -502,8 +509,13 @@ internal class IoBoundaryEvaluator(
                 val handler = createHandler(scopeHandle.scopeId, classifierConfig, evaluator, spec, startNanos, afterClose)
                 try {
                     val outcome = runWithSnapshots(spec, handler, afterClose, startNanos, block)
-                    val tcpBytesDelta = finishTcpScope(layer1Handle, spec.dbPorts)
-                    evaluator.finalizeScope(tcpBytesDelta, outcome.beforeFds, outcome.afterFds)
+                    val tcpAccounting = finishTcpScope(layer1Handle, spec.dbPorts)
+                    evaluator.finalizeScope(
+                        tcpBytesDelta = tcpAccounting.bytesDelta,
+                        beforeDescriptors = outcome.beforeFds,
+                        afterDescriptors = outcome.afterFds,
+                        unmeasurableByteReasons = tcpAccounting.unmeasurableReasons,
+                    )
                     val recorded = evaluator.violations()
                     if (recorded.isNotEmpty()) {
                         throw MazewallAssertionError(spec.scopeName, recorded)
@@ -522,10 +534,15 @@ internal class IoBoundaryEvaluator(
             val afterFds: Set<DescriptorKey>,
         )
 
+        internal class TcpScopeAccounting(
+            val bytesDelta: Long,
+            val unmeasurableReasons: List<String> = emptyList(),
+        )
+
         private fun openLayer1HandleIfNeeded(spec: IoBoundarySpec): io.mazewall.profiler.api.ScopeHandle? {
             if (spec.maxDbBytesTransferred == null) return null
             if (!TestProfilerRuntime.checkLayer1ByteBudgetGate(spec.onUnsupportedPlatform)) return null
-            return ScopedProfiler.beginScope(
+            return ScopedProfiler.begin(
                 spec.scopeName,
                 ScopeOptions.builder().excludeInJvmListeningSockets(false).build(),
             )
@@ -560,8 +577,13 @@ internal class IoBoundaryEvaluator(
             startNanos: AtomicLong,
             block: () -> T,
         ): ScopeRunOutcome<T> {
-            var beforeFds: Set<DescriptorKey> = emptySet()
-            var afterFds: Set<DescriptorKey> = emptySet()
+            val beforeFds =
+                if (spec.forbidFdLeaks) {
+                    // Ensure the persistent supervisor session socket is already open before taking the baseline snapshot.
+                    TestProfilerRuntime.snapshotLiveDescriptors(ensureSession = true)
+                } else {
+                    emptySet()
+                }
             val value =
                 TestProfilerRuntime.withActiveHandler(
                     ruleMask = TestProfilerRuntime.RULE_IO_BOUNDARY,
@@ -569,20 +591,20 @@ internal class IoBoundaryEvaluator(
                     handler = handler,
                 ) {
                     startNanos.set(System.nanoTime())
-                    if (spec.forbidFdLeaks) {
-                        beforeFds = TestProfilerRuntime.snapshotLiveDescriptors()
-                    }
                     try {
                         block()
                     } finally {
-                        if (spec.forbidFdLeaks) {
-                            afterFds = TestProfilerRuntime.snapshotLiveDescriptors()
-                        }
                         afterClose.set(true)
                         if (spec.forbidOrphanedAsyncIo && !spec.orphanWindow.isZero) {
                             awaitOrphanWindow(spec.orphanWindow.toMillis())
                         }
                     }
+                }
+            val afterFds =
+                if (spec.forbidFdLeaks) {
+                    TestProfilerRuntime.snapshotLiveDescriptors()
+                } else {
+                    emptySet()
                 }
             return ScopeRunOutcome(value, beforeFds, afterFds)
         }
@@ -590,13 +612,37 @@ internal class IoBoundaryEvaluator(
         private fun finishTcpScope(
             handle: io.mazewall.profiler.api.ScopeHandle?,
             dbPorts: Set<Int>,
-        ): Long {
-            if (handle == null) return 0L
-            val bill = handle.end()
-            return bill.effects
-                .filterIsInstance<SbobEffect.TcpTransfer>()
-                .filter { dbPorts.isEmpty() || it.remotePort in dbPorts }
-                .sumOf { it.bytesDelta }
+        ): TcpScopeAccounting {
+            if (handle == null) return TcpScopeAccounting(0L)
+            return accountTcpBill(handle.end(), dbPorts)
+        }
+
+        internal fun accountTcpBill(
+            bill: ScopedBillOfBehavior,
+            dbPorts: Set<Int>,
+        ): TcpScopeAccounting {
+            var bytesDelta = 0L
+            val unmeasurable = ArrayList<String>()
+            for (effect in bill.effects) {
+                when (effect) {
+                    is SbobEffect.TcpTransfer ->
+                        if (dbPorts.isEmpty() || effect.remotePort in dbPorts) {
+                            bytesDelta += effect.bytesDelta
+                        }
+                    is SbobEffect.VanishedSocket ->
+                        if (dbPorts.isEmpty() || effect.remotePort in dbPorts) {
+                            unmeasurable +=
+                                "DB TCP socket ${effect.remoteHost}:${effect.remotePort} " +
+                                "(cookie=${effect.socketKey.soCookie}, ino=${effect.socketKey.inode}) " +
+                                "vanished mid-scope; byte transfer cannot be bounded (fail-closed)"
+                        }
+                    is SbobEffect.IoUringActivity ->
+                        unmeasurable +=
+                            "Observed io_uring descriptor fd=${effect.fd} (${effect.kind}); " +
+                            "Layer 1 TCP_INFO byte transfer cannot be bounded (fail-closed)"
+                }
+            }
+            return TcpScopeAccounting(bytesDelta, unmeasurable)
         }
 
         private fun awaitOrphanWindow(millis: Long) {
@@ -617,6 +663,7 @@ internal class IoBoundaryEvaluator(
             afterClose: Boolean,
         ) {
             val corr = ActiveTaskRegistry.resolveAtFreeze(ctx.tid, captureStack = spec.captureStackTraces)
+            if (InternalSnapshotGuard.isActive(corr.logicalThreadId)) return
             val isAffiliated =
                 if (afterClose) {
                     ActiveTaskRegistry.isScopeAffiliated(scopeId, corr.logicalThreadId, ctx.tid)

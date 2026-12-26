@@ -23,6 +23,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -34,6 +35,89 @@ class TestProfilerIoBoundaryKernelTest : BaseIntegrationTest() {
     @Test
     fun `showcase A - catches mid-tx external connect, post-return orphaned disk write, and shared DB socket while allowing clean single VT`() {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "showcaseABody")
+    }
+
+    @Test
+    fun `forbidDiskIo combined with forbidFdLeaks passes on clean blocks and catches real disk IO, user proc opens, and FD leaks`() {
+        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "diskIoAndFdLeakBody")
+    }
+
+    fun diskIoAndFdLeakBody() {
+        val tempFile = Files.createTempFile("mazewall-disk-fd-test-", ".tmp")
+        var leakedSocket: ServerSocket? = null
+        try {
+            val combinedSpec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("disk-and-fd-combined")
+                    .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                    .forbidFdLeaks(true)
+                    .orphanWindow(Duration.ZERO)
+                    .build()
+
+            // 1. Clean block on first TestProfiler invocation in this JVM must pass with zero self-trap violations.
+            TestProfiler.assertIoBoundary(combinedSpec) {
+                val sum = (1..16).sum()
+                assertEquals(136, sum)
+            }
+
+            // 2. Nested assertIoBoundary(forbidFdLeaks) inside outer forbidDiskIo must also pass without self-trapping.
+            TestProfiler.assertIoBoundary(combinedSpec) {
+                TestProfiler.assertIoBoundary(
+                    IoBoundarySpec
+                        .builder()
+                        .scopeName("nested-fd-check")
+                        .forbidFdLeaks(true)
+                        .orphanWindow(Duration.ZERO)
+                        .build(),
+                ) {
+                    val product = 6 * 7
+                    assertEquals(42, product)
+                }
+            }
+
+            // 3. Real disk write (closed cleanly) triggers FORBID_DISK_IO without false FD_LEAK_DETECTED.
+            val diskErr =
+                assertThrows<MazewallAssertionError> {
+                    TestProfiler.assertIoBoundary(combinedSpec) {
+                        Files.writeString(tempFile, "forbidden-disk-write")
+                    }
+                }
+            val diskRules = diskErr.violations.map { it.rule }.toSet()
+            assertTrue(ViolationRule.FORBID_DISK_IO in diskRules, "Expected FORBID_DISK_IO in $diskRules (${diskErr.message})")
+            assertTrue(ViolationRule.FD_LEAK_DETECTED !in diskRules, "Did not expect FD_LEAK_DETECTED in $diskRules (${diskErr.message})")
+
+            // 4. User-initiated /proc/self/fd listing must still fail FORBID_DISK_IO (not whitelisted).
+            val procFdDir = Path.of("/proc/self/fd")
+            val procErr =
+                assertThrows<MazewallAssertionError> {
+                    TestProfiler.assertIoBoundary(combinedSpec) {
+                        Files.list(procFdDir).use { stream ->
+                            assertTrue(stream.count() >= 0L)
+                        }
+                    }
+                }
+            assertTrue(
+                procErr.violations.any { it.rule == ViolationRule.FORBID_DISK_IO },
+                "Expected user /proc/self/fd open to fail FORBID_DISK_IO: ${procErr.message}",
+            )
+
+            // 5. Real FD leak (unclosed socket) triggers FD_LEAK_DETECTED.
+            val leakErr =
+                assertThrows<MazewallAssertionError> {
+                    TestProfiler.assertIoBoundary(combinedSpec) {
+                        leakedSocket = ServerSocket(0, 1, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+                    }
+                }
+            assertTrue(
+                leakErr.violations.any { it.rule == ViolationRule.FD_LEAK_DETECTED },
+                "Expected FD_LEAK_DETECTED for leaked ServerSocket: ${leakErr.message}",
+            )
+        } finally {
+            leakedSocket?.close()
+            TestProfiler.shutdown()
+            Files.deleteIfExists(tempFile)
+        }
     }
 
     fun showcaseABody() {

@@ -2,10 +2,15 @@
 
 package io.mazewall.profiler.testing
 
+import io.mazewall.profiler.api.CallAttribution
 import io.mazewall.profiler.api.FdKind
 import io.mazewall.profiler.api.IoBoundarySpec
+import io.mazewall.profiler.api.IoUringActivityKind
 import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.api.ObservedFdMetadata
+import io.mazewall.profiler.api.SbobEffect
+import io.mazewall.profiler.api.ScopedBillOfBehavior
+import io.mazewall.profiler.api.SocketIdentity
 import io.mazewall.profiler.api.ViolationRule
 import io.mazewall.profiler.internal.testing.DescriptorKey
 import io.mazewall.profiler.internal.testing.IoBoundaryEvaluator
@@ -254,6 +259,74 @@ class IoBoundaryEvaluatorTest {
             .assertThrows<IllegalArgumentException> { IoBoundarySpec.builder().maxDbRoundtrips(-1) }
         org.junit.jupiter.api
             .assertThrows<IllegalArgumentException> { IoBoundarySpec.builder().maxDbBytesTransferred(-1L) }
+    }
+
+    @Test
+    fun `maxDbBytesTransferred fails closed on DB-matching VanishedSocket and any IoUringActivity while summing matching TcpTransfer bytes`() {
+        val dbPorts = setOf(5432)
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("byte-budget-fail-closed")
+                .dbPorts(dbPorts)
+                .maxDbBytesTransferred(1024L)
+                .build()
+
+        // 1. DB-matching VanishedSocket with 0 TcpTransfer bytes must fail closed with MAX_DB_BYTES_EXCEEDED.
+        val vanishedDbBill =
+            ScopedBillOfBehavior(
+                scopeName = "vanished-db",
+                effects =
+                    listOf(
+                        SbobEffect.VanishedSocket("127.0.0.1", 5432, SocketIdentity(11L, 101L)),
+                        SbobEffect.TcpTransfer("127.0.0.1", 8080, 9999L, SocketIdentity(12L, 102L), CallAttribution.NativeOrUnmatched),
+                    ),
+            )
+        val vanishedAccounting = IoBoundaryEvaluator.accountTcpBill(vanishedDbBill, dbPorts)
+        assertEquals(0L, vanishedAccounting.bytesDelta)
+        assertEquals(1, vanishedAccounting.unmeasurableReasons.size)
+        val vanishedEval = IoBoundaryEvaluator(spec)
+        vanishedEval.finalizeScope(vanishedAccounting.bytesDelta, emptySet(), emptySet(), vanishedAccounting.unmeasurableReasons)
+        val vanishedViolation = vanishedEval.violations().single()
+        assertEquals(ViolationRule.MAX_DB_BYTES_EXCEEDED, vanishedViolation.rule)
+        assertTrue(vanishedViolation.detail.contains("vanished mid-scope"))
+
+        // 2. Non-DB VanishedSocket is ignored when dbPorts is scoped, while matching TcpTransfer is summed.
+        val nonDbVanishedBill =
+            ScopedBillOfBehavior(
+                scopeName = "non-db-vanished",
+                effects =
+                    listOf(
+                        SbobEffect.VanishedSocket("127.0.0.1", 8080, SocketIdentity(13L, 103L)),
+                        SbobEffect.TcpTransfer("127.0.0.1", 5432, 256L, SocketIdentity(14L, 104L), CallAttribution.NativeOrUnmatched),
+                    ),
+            )
+        val nonDbAccounting = IoBoundaryEvaluator.accountTcpBill(nonDbVanishedBill, dbPorts)
+        assertEquals(256L, nonDbAccounting.bytesDelta)
+        assertTrue(nonDbAccounting.unmeasurableReasons.isEmpty())
+        val okEval = IoBoundaryEvaluator(spec)
+        okEval.finalizeScope(nonDbAccounting.bytesDelta, emptySet(), emptySet(), nonDbAccounting.unmeasurableReasons)
+        assertTrue(okEval.violations().isEmpty())
+
+        // 3. Any IoUringActivity fails closed regardless of dbPorts.
+        val uringBill =
+            ScopedBillOfBehavior(
+                scopeName = "uring",
+                effects = listOf(SbobEffect.IoUringActivity(fd = 9, kind = IoUringActivityKind.PRE_EXISTING_FD)),
+            )
+        val uringAccounting = IoBoundaryEvaluator.accountTcpBill(uringBill, dbPorts)
+        assertEquals(0L, uringAccounting.bytesDelta)
+        assertEquals(1, uringAccounting.unmeasurableReasons.size)
+        val uringEval = IoBoundaryEvaluator(spec)
+        uringEval.finalizeScope(uringAccounting.bytesDelta, emptySet(), emptySet(), uringAccounting.unmeasurableReasons)
+        val uringViolation = uringEval.violations().single()
+        assertEquals(ViolationRule.MAX_DB_BYTES_EXCEEDED, uringViolation.rule)
+        assertTrue(uringViolation.detail.contains("io_uring"))
+
+        // 4. Empty dbPorts treats any VanishedSocket as DB-matching (fail-closed).
+        val anyPortAccounting = IoBoundaryEvaluator.accountTcpBill(nonDbVanishedBill, emptySet())
+        assertEquals(256L, anyPortAccounting.bytesDelta)
+        assertEquals(1, anyPortAccounting.unmeasurableReasons.size)
     }
 
     private fun correlation(

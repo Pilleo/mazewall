@@ -144,6 +144,7 @@ public class SyscallBarrier private constructor(
         public fun timeout(duration: Duration): Builder =
             apply {
                 require(!duration.isZero && !duration.isNegative) { "timeout must be positive" }
+                require(duration <= MAX_TIMEOUT) { "timeout must be <= ${MAX_TIMEOUT_SECONDS}s (got $duration)" }
                 this.timeout = duration
             }
 
@@ -181,6 +182,8 @@ public class SyscallBarrier private constructor(
     public companion object {
         private const val DEFAULT_PARTIES = 2
         private const val DEFAULT_TIMEOUT_SECONDS = 3L
+        private const val MAX_TIMEOUT_SECONDS = 60L
+        private val MAX_TIMEOUT: Duration = Duration.ofSeconds(MAX_TIMEOUT_SECONDS)
 
         @JvmStatic
         @JvmOverloads
