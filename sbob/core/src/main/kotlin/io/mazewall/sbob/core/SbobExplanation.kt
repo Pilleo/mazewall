@@ -57,12 +57,25 @@ public data class SbobExplainReport(
     public val appliedWaiverIds: List<String>,
     public val boundedLibraryEscapeCount: Int,
     public val ioSurface: SbobIoSurface = SbobIoSurface(),
+    public val scopeSuitability: List<ScopeTargetAssessment> = emptyList(),
 ) {
+    /** Renders only the scope-suitability section in plain developer English. */
+    public fun renderScopeSuitabilityText(): String =
+        if (scopeSuitability.isEmpty()) {
+            ""
+        } else {
+            buildString { appendScopeSuitability(this) }
+        }
+
     /** Renders a human-readable diagnostic report with copy-pasteable summary suggestions. */
     public fun toText(): String =
         buildString {
             appendHeader(this)
             appendProcessEffects(this)
+            if (scopeSuitability.isNotEmpty()) {
+                appendScopeSuitability(this)
+                appendLine()
+            }
             ioSurface.appendText(this)
             appendWitnessSection(this, "Startup Effect Witnesses", ExplanationWindow.STARTUP_CEILING)
             appendWitnessSection(this, "Steady-State Retained Witnesses", ExplanationWindow.STEADY_STATE)
@@ -82,6 +95,7 @@ public data class SbobExplainReport(
                 put("steadyStateDroppedEffects", effectsJsonArray(steadyStateDroppedEffects))
                 put("steadyStateRetainedEffects", effectsJsonArray(steadyStateRetainedEffects))
                 put("ioSurface", ioSurface.toJsonObject())
+                put("scopeSuitability", scopeSuitabilityJsonArray())
                 put("effectWitnesses", witnessesJsonArray())
                 put("appliedLibrarySummaries", appliedSummariesJsonArray())
                 put("unsummarizedLibraries", unsummarizedJsonArray())
@@ -157,6 +171,22 @@ public data class SbobExplainReport(
             sb.appendLine("    hint: add a capability-summary.json entry or sbob.libraryCapabilities override for '${lib.suggestedModule}'")
         }
     }
+
+    private fun appendScopeSuitability(sb: StringBuilder) {
+        sb.appendLine("Scope Suitability (Can @SbobScope Isolate These Methods?)")
+        if (scopeSuitability.isEmpty()) {
+            sb.appendLine("  (none)")
+            return
+        }
+        for (index in scopeSuitability.indices) {
+            if (index > 0) {
+                sb.appendLine()
+            }
+            scopeSuitability[index].appendText(sb)
+        }
+    }
+
+    private fun scopeSuitabilityJsonArray(): JsonArray = buildJsonArray { scopeSuitability.forEach { add(it.toJsonObject()) } }
 
     private fun witnessesJsonArray(): JsonArray =
         buildJsonArray {

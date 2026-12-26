@@ -40,6 +40,7 @@ internal object SbobExplainBuilder {
         librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
         maxWitnessesPerEffect: Int,
         envAndRuntime: EnvAndRuntimeContractScanner.ScanResult? = null,
+        scopeSuitability: List<io.mazewall.sbob.core.ScopeTargetAssessment> = emptyList(),
     ): SbobExplainReport {
         val snapshot = universe as? SnapshotUniverse
         val classToJar = snapshot?.classToLibraryJar.orEmpty()
@@ -74,6 +75,7 @@ internal object SbobExplainBuilder {
             appliedWaiverIds = profile.audit.appliedWaivers.map { it.id },
             boundedLibraryEscapeCount = profile.audit.boundedLibraryEscapes.size,
             ioSurface = buildIoSurface(result, outcome, envAndRuntime),
+            scopeSuitability = scopeSuitability,
         )
     }
 

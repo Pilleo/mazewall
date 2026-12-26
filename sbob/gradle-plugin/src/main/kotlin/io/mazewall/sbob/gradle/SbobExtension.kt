@@ -33,6 +33,7 @@ public interface SbobExtension {
     public val jlinkOutputDir: Property<String>
     public val jlinkCommandFile: RegularFileProperty
     public val explainReportFile: RegularFileProperty
+    public val explainTargets: SetProperty<String>
     public val sinkSitesReportFile: RegularFileProperty
     public val reconcileTraceFile: RegularFileProperty
     public val reconcileContainerName: Property<String>

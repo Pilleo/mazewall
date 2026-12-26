@@ -3,6 +3,8 @@ public final class io/mazewall/sbob/schema/EscapeKind : java/lang/Enum {
 	public static final field DYNAMIC_CLASS_FOR_NAME Lio/mazewall/sbob/schema/EscapeKind;
 	public static final field FFI_DOWNCALL Lio/mazewall/sbob/schema/EscapeKind;
 	public static final field JNI_NATIVE_SUMMARY Lio/mazewall/sbob/schema/EscapeKind;
+	public static final field SCOPE_ASYNC_ESCAPE Lio/mazewall/sbob/schema/EscapeKind;
+	public static final field SCOPE_LIVE_HANDLE_OR_POOL Lio/mazewall/sbob/schema/EscapeKind;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/sbob/schema/EscapeKind;
 	public static fun values ()[Lio/mazewall/sbob/schema/EscapeKind;

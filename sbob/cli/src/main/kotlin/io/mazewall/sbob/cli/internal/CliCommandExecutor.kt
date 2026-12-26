@@ -96,16 +96,18 @@ internal object CliCommandExecutor {
             }
         val (universe, defaultLayout) = resolveUniverse(parsed)
         val options = parseGeneratorOptions(parsed, defaultLayout)
+        val targets = parsed.multi("target")
         val sinkSitesOutRaw = parsed.optionalSingle("sink-sites-out")
         val report =
             if (sinkSitesOutRaw != null) {
-                val (explainReport, manifest) = SbobGenerator.explainWithSinkSites(universe, options, maxWitnessesPerEffect = maxWitnesses)
+                val (explainReport, manifest) =
+                    SbobGenerator.explainWithSinkSites(universe, options, maxWitnessesPerEffect = maxWitnesses, targets = targets)
                 val dest = Path.of(sinkSitesOutRaw)
                 dest.parent?.let { Files.createDirectories(it) }
                 Files.writeString(dest, manifest.toJson(), StandardCharsets.UTF_8)
                 explainReport
             } else {
-                SbobGenerator.explain(universe, options, maxWitnessesPerEffect = maxWitnesses)
+                SbobGenerator.explain(universe, options, maxWitnessesPerEffect = maxWitnesses, targets = targets)
             }
         val rendered =
             when (format) {

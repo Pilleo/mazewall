@@ -55,6 +55,7 @@ public class SbobGradlePlugin : Plugin<Project> {
         ext.jlinkOutputDir.convention("/opt/jre-minimal")
         ext.jlinkCommandFile.convention(target.layout.buildDirectory.file("sbob/jlink-command.txt"))
         ext.explainReportFile.convention(target.layout.buildDirectory.file("reports/sbob/explain.txt"))
+        ext.explainTargets.convention(emptySet())
         ext.sinkSitesReportFile.convention(target.layout.buildDirectory.file("reports/sbob/sink-sites.json"))
         ext.reconcileReportFile.convention(target.layout.buildDirectory.file("reports/sbob/reconcile.txt"))
         ext.admissionDraftFile.convention(target.layout.buildDirectory.file("reports/sbob/sbob.admission.draft.yaml"))
@@ -130,6 +131,9 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.referenceDateUtc.set(ext.referenceDateUtc)
             task.format.convention("text")
             task.maxWitnessesPerEffect.convention(SbobGenerator.DEFAULT_MAX_WITNESSES_PER_EFFECT)
+            task.targets.set(ext.explainTargets)
+            task.propertyTargetSpec.set(target.providers.gradleProperty("sbob.target"))
+            task.optionTargets.convention(emptyList())
             task.reportFile.set(ext.explainReportFile)
         }
 

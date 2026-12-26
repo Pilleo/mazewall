@@ -577,6 +577,37 @@ class SbobGradlePluginTest {
         assertEquals("api-container", task.containerName.get())
     }
 
+    @Test
+    fun `wires explainTargets sbob_target property and optionTargets to explainSbob task`(
+        @TempDir tmp: Path,
+    ) {
+        val projectDir = tmp.resolve("explain-targets")
+        Files.createDirectories(projectDir)
+        val inputJar = buildBoot4AotJar(tmp.resolve("targets-raw.jar"))
+        val project = ProjectBuilder.builder().withProjectDir(projectDir.toFile()).build()
+        project.pluginManager.apply(SbobGradlePlugin::class.java)
+        val ext = project.extensions.getByType(SbobExtension::class.java)
+        ext.inputJar.set(inputJar.toFile())
+        ext.explainTargets.set(setOf("com.acme.orders.SampleApp#main"))
+
+        val task = project.tasks.named("explainSbob", ExplainSbobTask::class.java).get()
+        assertEquals(setOf("com.acme.orders.SampleApp#main"), task.targets.get())
+        task.setTargetOptions(listOf("com.acme.orders.SampleApp"))
+        assertEquals(listOf("com.acme.orders.SampleApp"), task.optionTargets.get())
+        task.propertyTargetSpec.set("com.acme.orders.SampleApp#main")
+        task.explain()
+        val reportText =
+            Files.readString(
+                ext.explainReportFile
+                    .get()
+                    .asFile
+                    .toPath(),
+                StandardCharsets.UTF_8,
+            )
+        assertTrue(reportText.contains("Scope Suitability"))
+        assertTrue(reportText.contains("com.acme.orders.SampleApp.main"))
+    }
+
     private companion object {
         const val CLASSFILE_MAJOR_25 = 69
     }
