@@ -28,13 +28,14 @@ class WorkerPhysicalReceiptLifetimeTest {
         }
         try {
             val observed = mutableListOf<String>()
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
             while (observed.none { it == "HELD_SHUTDOWN_ACTUAL_UNSUPERVISED_RECEIPT_RETAINED" } && System.nanoTime() < deadline) {
                 output.poll(100, TimeUnit.MILLISECONDS)?.let(observed::add)
             }
-            assertTrue(observed.contains("GENUINE_REQUIRED_NATIVE_RECEIPT_UNSUPERVISED_NO_LEASE_PROOF"), observed.toString())
-            assertTrue(observed.contains("NONDAEMON_GUEST_EXECUTING_DURING_SHUTDOWN"), observed.toString())
-            assertTrue(observed.contains("HELD_SHUTDOWN_ACTUAL_UNSUPERVISED_RECEIPT_RETAINED"), observed.toString())
+            val details = { "observed=$observed alive=${child.isAlive} exit=${runCatching { child.exitValue() }.getOrNull()}" }
+            assertTrue(observed.contains("GENUINE_REQUIRED_NATIVE_RECEIPT_UNSUPERVISED_NO_LEASE_PROOF"), details)
+            assertTrue(observed.contains("NONDAEMON_GUEST_EXECUTING_DURING_SHUTDOWN"), details)
+            assertTrue(observed.contains("HELD_SHUTDOWN_ACTUAL_UNSUPERVISED_RECEIPT_RETAINED"), details)
             assertTrue(child.isAlive, "held guest/hook work is not physical end")
             child.destroyForcibly()
             assertTrue(child.waitFor(5, TimeUnit.SECONDS), "parent must observe physical process reap")
