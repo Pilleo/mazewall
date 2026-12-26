@@ -124,7 +124,7 @@ class SyscallBarrierCoordinatorTest {
         assertTrue(SyscallMatchers.socketWriteToPort(5432).matches(writeCtx))
         assertTrue(SyscallMatchers.stackFrameMatching("com.example.Wallet", "withdraw").matches(writeCtx))
 
-        val fileCtx =
+        val readOpenCtx =
             SyscallMatchContext(
                 syscallName = "openat",
                 isWriteLike = false,
@@ -134,8 +134,19 @@ class SyscallBarrierCoordinatorTest {
                 looksLikeTlsAppData = false,
                 stackProvider = { emptyList() },
             )
-        assertTrue(SyscallMatchers.fileWritePathContaining("audit.log").matches(fileCtx))
-        assertFalse(SyscallMatchers.fileWritePathContaining("other.log").matches(fileCtx))
+        val writeOpenCtx =
+            SyscallMatchContext(
+                syscallName = "openat",
+                isWriteLike = true,
+                fdMetadata = null,
+                pathOperand = "/tmp/orders/audit.log",
+                payloadPreview = "",
+                looksLikeTlsAppData = false,
+                stackProvider = { emptyList() },
+            )
+        assertFalse(SyscallMatchers.fileWritePathContaining("audit.log").matches(readOpenCtx))
+        assertTrue(SyscallMatchers.fileWritePathContaining("audit.log").matches(writeOpenCtx))
+        assertFalse(SyscallMatchers.fileWritePathContaining("other.log").matches(writeOpenCtx))
     }
 
     @Test
@@ -153,7 +164,7 @@ class SyscallBarrierCoordinatorTest {
     }
 
     @Test
-    fun `routes general matchers including stackFrameMatching to RULE_IO_BOUNDARY for non-write syscalls`() {
+    fun `routes general matchers including stackFrameMatching to RULE_IO_BOUNDARY or RULE_NON_BLOCKING`() {
         val writeMatcher = SyscallMatchers.socketWriteContaining(5432, "UPDATE")
         val pathMatcher = SyscallMatchers.fileWritePathContaining("audit.log")
         val stackMatcher = SyscallMatchers.stackFrameMatching("com.example.Repo", "fetch")
@@ -168,7 +179,8 @@ class SyscallBarrierCoordinatorTest {
             SyscallBarrierCoordinator.ruleMaskFor(pathMatcher),
         )
         assertEquals(
-            io.mazewall.profiler.internal.testing.TestProfilerRuntime.RULE_IO_BOUNDARY,
+            io.mazewall.profiler.internal.testing.TestProfilerRuntime.RULE_IO_BOUNDARY or
+                io.mazewall.profiler.internal.testing.TestProfilerRuntime.RULE_NON_BLOCKING,
             SyscallBarrierCoordinator.ruleMaskFor(stackMatcher),
         )
         assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(writeMatcher, io.mazewall.profiler.internal.testing.ObservedTestSyscall.CONNECT))

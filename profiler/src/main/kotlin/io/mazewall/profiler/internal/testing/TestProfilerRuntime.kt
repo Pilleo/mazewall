@@ -37,10 +37,7 @@ import io.mazewall.profiler.api.OnUnsupportedPlatform
 import io.mazewall.profiler.internal.engine.DAEMON_READY_SENTINEL
 import io.mazewall.profiler.internal.engine.ProfilerDaemon
 import java.util.Locale
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -103,7 +100,12 @@ internal object TestProfilerRuntime {
 
     fun isSupported(): Boolean {
         if (!isLinuxOs()) return false
-        val arch = resolveArchOrNull() ?: return false
+        val arch =
+            try {
+                Arch.current()
+            } catch (_: UnsupportedOperationException) {
+                return false
+            }
         val native = LinuxNative.snapshot()
         val res =
             native.raw.syscall(
@@ -116,31 +118,43 @@ internal object TestProfilerRuntime {
     }
 
     fun checkPlatformGate(policy: OnUnsupportedPlatform): Boolean =
-        evaluatePlatformGate(
+        evaluateFeatureGate(
             policy = policy,
             isLinux = isLinuxOs(),
-            userNotifSupported = isSupported(),
+            supported = isSupported(),
+            featureMessage = "SECCOMP_RET_USER_NOTIF",
         )
 
-    internal fun evaluatePlatformGate(
+    fun checkLayer1ByteBudgetGate(policy: OnUnsupportedPlatform): Boolean =
+        evaluateFeatureGate(
+            policy = policy,
+            isLinux = isLinuxOs(),
+            supported =
+                io.mazewall.profiler.api.ScopedProfiler
+                    .isSupported(),
+            featureMessage = "IoBoundarySpec.maxDbBytesTransferred requires Layer 1 ScopedProfiler (Linux SO_COOKIE + TCP_INFO + /proc/self/fd)",
+        )
+
+    internal fun evaluateFeatureGate(
         policy: OnUnsupportedPlatform,
         isLinux: Boolean,
-        userNotifSupported: Boolean,
+        supported: Boolean,
+        featureMessage: String,
     ): Boolean {
-        if (isLinux && userNotifSupported) return true
+        if (isLinux && supported) return true
         return when (policy) {
-            OnUnsupportedPlatform.SKIP_ALWAYS -> skipOrFalse("TestProfiler requires Linux 5.0+ with SECCOMP_RET_USER_NOTIF.")
+            OnUnsupportedPlatform.SKIP_ALWAYS -> skipOrFalse("TestProfiler requires Linux with $featureMessage.")
             OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX ->
                 if (!isLinux) {
                     skipOrFalse("TestProfiler requires Linux (current OS: ${System.getProperty("os.name")}).")
                 } else {
-                    throw UnsupportedKernelFeatureException("Linux kernel lacks SECCOMP_RET_USER_NOTIF support required by TestProfiler.")
+                    throw UnsupportedKernelFeatureException("Linux kernel/environment lacks $featureMessage required by TestProfiler.")
                 }
             OnUnsupportedPlatform.FAIL_ALWAYS ->
                 throw if (!isLinux) {
                     UnsupportedPlatformException("TestProfiler requires Linux (current OS: ${System.getProperty("os.name")}).")
                 } else {
-                    UnsupportedKernelFeatureException("Linux kernel lacks SECCOMP_RET_USER_NOTIF support required by TestProfiler.")
+                    UnsupportedKernelFeatureException("Linux kernel/environment lacks $featureMessage required by TestProfiler.")
                 }
         }
     }
@@ -183,12 +197,18 @@ internal object TestProfilerRuntime {
         )
     }
 
-    fun setModeAndSync(
+    fun updateCurrentScopeMode(
         ruleMask: Int,
         forwardFutex: Boolean,
         resetFutexCounts: Boolean,
     ) {
-        ensureStarted().setModeAndSync(ruleMask, forwardFutex, resetFutexCounts)
+        val session = ensureStarted()
+        scopeCoordinator.updateCurrentScopeMode(
+            ruleMask = ruleMask,
+            forwardFutex = forwardFutex,
+            resetFutexCounts = resetFutexCounts,
+            applyMode = { mask, futex, reset -> session.setModeAndSync(mask, futex, reset) },
+        )
     }
 
     fun releaseNotifs(notifIds: LongArray) {
@@ -260,6 +280,9 @@ internal object TestProfilerRuntime {
             }
         detachShutdownHookAndEndpoint(resources)
         val session = RuntimeSession(resources, inspector, clientFd)
+        for (tid in LiveStackCorrelator.discoverJvmHousekeepingTids()) {
+            session.enqueueCommand(SupervisorCommand.RegisterBypassTid(tid, enabled = true))
+        }
         inspector.beginLoop(clientFd)
         return session
     }
@@ -597,13 +620,6 @@ internal object TestProfilerRuntime {
             .lowercase(Locale.ROOT)
             .contains("linux")
 
-    private fun resolveArchOrNull(): Arch? =
-        try {
-            Arch.current()
-        } catch (_: UnsupportedOperationException) {
-            null
-        }
-
     private fun skipOrFalse(message: String): Boolean {
         val aborted =
             try {
@@ -653,9 +669,7 @@ internal object TestProfilerRuntime {
 
         fun queryFutexCounts(tids: List<Int>): Map<Int, Long> {
             val reqId = requestIds.getAndIncrement()
-            val future = CompletableFuture<Map<Int, Long>>()
-            inspector.pendingQueries[reqId] = future
-            inspector.enqueueCommand(SupervisorCommand.QueryFutex(reqId, tids))
+            val future = inspector.submitFutexQuery(reqId, tids)
             return future.get(COMMAND_SYNC_TIMEOUT_SEC, TimeUnit.SECONDS)
         }
 
@@ -669,116 +683,4 @@ internal object TestProfilerRuntime {
             val _ = resources
         }
     }
-}
-
-internal class RuntimeLifecycleGate {
-    private val shutdownAfterInstall = AtomicBoolean(false)
-
-    fun markShutdown(hadSession: Boolean) {
-        if (hadSession) {
-            shutdownAfterInstall.set(true)
-        }
-    }
-
-    fun ensureUsable() {
-        check(!shutdownAfterInstall.get()) {
-            "TestProfiler.shutdown() has already transitioned the process-wide seccomp supervisor into pass-through mode; " +
-                "call TestProfiler.shutdown() at most once per JVM (e.g., in @AfterAll)."
-        }
-    }
-}
-
-internal class RuntimeScopeCoordinator {
-    private val monitor = Any()
-    private val stack = ArrayDeque<ScopeFrame>()
-    private val waiters = ArrayDeque<CountDownLatch>()
-    private var ownerThread: Thread? = null
-
-    fun <T> withActiveScope(
-        ruleMask: Int,
-        forwardFutex: Boolean,
-        resetFutexCounts: Boolean,
-        handler: InspectedNotifHandler,
-        applyMode: (Int, Boolean, Boolean) -> Unit,
-        drainSync: () -> Unit,
-        setActiveHandler: (InspectedNotifHandler?) -> Unit,
-        block: () -> T,
-    ): T {
-        val current = Thread.currentThread()
-        acquireOwnership(current)
-        var pushed = false
-        try {
-            val frame = ScopeFrame(handler, ruleMask, forwardFutex)
-            synchronized(monitor) { stack.addLast(frame) }
-            pushed = true
-            setActiveHandler(handler)
-            applyMode(ruleMask, forwardFutex, resetFutexCounts)
-            return block()
-        } finally {
-            try {
-                val parent =
-                    if (pushed) {
-                        synchronized(monitor) {
-                            stack.removeLast()
-                            stack.lastOrNull()
-                        }
-                    } else {
-                        synchronized(monitor) { stack.lastOrNull() }
-                    }
-                if (pushed) {
-                    if (parent == null) {
-                        applyMode(0, false, false)
-                        drainSync()
-                        setActiveHandler(null)
-                    } else {
-                        applyMode(parent.ruleMask, parent.forwardFutex, false)
-                        drainSync()
-                        setActiveHandler(parent.handler)
-                    }
-                }
-            } finally {
-                releaseOwnership(current)
-            }
-        }
-    }
-
-    private fun acquireOwnership(current: Thread) {
-        var interrupted = false
-        while (true) {
-            val waitLatch =
-                synchronized(monitor) {
-                    if (ownerThread == null || ownerThread == current) {
-                        ownerThread = current
-                        null
-                    } else {
-                        CountDownLatch(1).also { waiters.addLast(it) }
-                    }
-                } ?: break
-            try {
-                waitLatch.await()
-            } catch (_: InterruptedException) {
-                interrupted = true
-            }
-        }
-        if (interrupted) current.interrupt()
-    }
-
-    private fun releaseOwnership(current: Thread) {
-        val toWake =
-            synchronized(monitor) {
-                if (stack.isEmpty() && ownerThread == current) {
-                    ownerThread = null
-                    waiters.toList().also { waiters.clear() }
-                } else {
-                    emptyList()
-                }
-            }
-        toWake.forEach { it.countDown() }
-    }
-
-    private class ScopeFrame(
-        val handler: InspectedNotifHandler,
-        val ruleMask: Int,
-        val forwardFutex: Boolean,
-    )
 }

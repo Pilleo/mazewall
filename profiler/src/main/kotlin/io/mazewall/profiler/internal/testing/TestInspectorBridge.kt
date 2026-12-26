@@ -42,7 +42,6 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 // @ref: docs/architecture/proposal-testing-profiler.md
@@ -60,7 +59,7 @@ internal class TestInspectorBridge(
     private val outbound = ConcurrentLinkedQueue<ByteArray>()
     private val tidReady = CompletableFuture<Int>()
     private val loopStart = CountDownLatch(1)
-    private val stopRequested = AtomicBoolean(false)
+    private val loopState = AtomicReference<InspectorLoopState>(InspectorLoopState.Running)
     private val socketRef = AtomicReference<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?>(null)
 
     @Volatile
@@ -87,8 +86,28 @@ internal class TestInspectorBridge(
         outbound.offer(TestSupervisorProtocol.encodeCommand(cmd))
     }
 
+    fun submitFutexQuery(
+        reqId: Long,
+        tids: List<Int>,
+    ): CompletableFuture<Map<Int, Long>> {
+        val future = CompletableFuture<Map<Int, Long>>()
+        val preErr = terminalFailureOrNull()
+        if (preErr != null) {
+            future.completeExceptionally(preErr)
+        } else {
+            pendingQueries[reqId] = future
+            val postErr = terminalFailureOrNull()
+            if (postErr != null) {
+                pendingQueries.remove(reqId)?.completeExceptionally(postErr)
+            } else {
+                enqueueCommand(SupervisorCommand.QueryFutex(reqId, tids))
+            }
+        }
+        return future
+    }
+
     fun stopAndJoin() {
-        stopRequested.set(true)
+        requestStop()
         loopStart.countDown()
         val t = thread ?: return
         try {
@@ -101,6 +120,7 @@ internal class TestInspectorBridge(
     }
 
     internal fun failLoopStateForTest(cause: Throwable) {
+        recordFailure(cause)
         failPendingQueries(cause)
     }
 
@@ -117,11 +137,12 @@ internal class TestInspectorBridge(
                 val pfd = arena.allocate(Layouts.POLLFD_SIZE, ALIGN_8)
                 val readBuf = arena.allocate(IO_BUFFER_BYTES, ALIGN_8)
                 val writeBuf = arena.allocate(IO_BUFFER_BYTES, ALIGN_8)
-                while (!stopRequested.get()) {
-                    drainOutbound(clientFd, writeBuf)
-                    pollAndRead(clientFd, pfd, readBuf, decoder)
+                val writePfd = arena.allocate(Layouts.POLLFD_SIZE, ALIGN_8)
+                while (isRunning()) {
+                    drainOutbound(clientFd, writeBuf, writePfd)
+                    pollAndRead(clientFd, pfd, readBuf, writeBuf, writePfd, decoder)
                 }
-                drainOutbound(clientFd, writeBuf)
+                drainOutbound(clientFd, writeBuf, writePfd)
             }
         } catch (t: Throwable) {
             failLoop(t)
@@ -129,7 +150,7 @@ internal class TestInspectorBridge(
     }
 
     private fun failLoop(cause: Throwable) {
-        stopRequested.set(true)
+        recordFailure(cause)
         tidReady.completeExceptionally(cause)
         System.err.println("mazewall-test-inspector failed: ${cause.javaClass.simpleName}: ${cause.message.orEmpty()}")
         failPendingQueries(cause)
@@ -138,10 +159,32 @@ internal class TestInspectorBridge(
             outbound.offer(TestSupervisorProtocol.encodeCommand(SupervisorCommand.EnterPassThrough))
             NativeArena.ofConfined().use { arena ->
                 val writeBuf = arena.allocate(IO_BUFFER_BYTES, ALIGN_8)
-                drainOutbound(clientFd, writeBuf)
+                val writePfd = arena.allocate(Layouts.POLLFD_SIZE, ALIGN_8)
+                drainOutbound(clientFd, writeBuf, writePfd, allowWhenStopped = true)
             }
         }
     }
+
+    private fun isRunning(): Boolean = loopState.get() is InspectorLoopState.Running
+
+    private fun requestStop() {
+        loopState.compareAndSet(InspectorLoopState.Running, InspectorLoopState.Stopped)
+    }
+
+    private fun recordFailure(cause: Throwable) {
+        while (true) {
+            val current = loopState.get()
+            if (current is InspectorLoopState.Failed) return
+            if (loopState.compareAndSet(current, InspectorLoopState.Failed(cause))) return
+        }
+    }
+
+    private fun terminalFailureOrNull(): Throwable? =
+        when (val current = loopState.get()) {
+            InspectorLoopState.Running -> null
+            InspectorLoopState.Stopped -> IllegalStateException("mazewall-test-inspector loop is stopped")
+            is InspectorLoopState.Failed -> current.cause
+        }
 
     private fun failPendingQueries(cause: Throwable) {
         val iterator = pendingQueries.entries.iterator()
@@ -193,6 +236,10 @@ internal class TestInspectorBridge(
             val tsSeg = arena.allocate(PREWARM_TIMESPEC_BYTES)
             tsSeg.writeInt(0L, 0)
             val _ = with(arena) { payloadReader.readTimespecNonZero(Tid(selfTid), tsSeg.address()) }
+            val pollSeg = arena.allocate(Layouts.POLLFD_SIZE, ALIGN_8)
+            pollSeg.writeInt(Layouts.POLLFD_FD_OFFSET, -1)
+            val _ = with(arena) { payloadReader.readPollFds(Tid(selfTid), pollSeg.address(), 1L) }
+            val _ = with(arena) { payloadReader.hasPathWriteIntent(Tid(selfTid), ObservedTestSyscall.OPENAT, longArrayOf(0L, 0L, 0L), arch) }
         }
         val loopbackSockaddr = ByteArray(PREWARM_SOCKADDR_BYTES)
         loopbackSockaddr[0] = NativeConstants.AF_INET.toByte()
@@ -234,6 +281,8 @@ internal class TestInspectorBridge(
         clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         pfd: ManagedSegment,
         readBuf: ManagedSegment,
+        writeBuf: ManagedSegment,
+        writePfd: ManagedSegment,
         decoder: TestSupervisorProtocol.FrameStreamDecoder,
     ) {
         pfd.writeInt(Layouts.POLLFD_FD_OFFSET, clientFd.value)
@@ -243,35 +292,38 @@ internal class TestInspectorBridge(
         if (pollRes !is LinuxNative.SyscallResult.Success || pollRes.value <= 0L) return
         val revents = pfd.readShort(Layouts.POLLFD_REVENTS_OFFSET).toInt()
         if ((revents and NativeConstants.POLLIN.toInt()) != 0) {
-            readAvailable(clientFd, readBuf, decoder)
+            readAvailable(clientFd, readBuf, writeBuf, writePfd, decoder)
         }
         if ((revents and (NativeConstants.POLLHUP.toInt() or NativeConstants.POLLERR.toInt())) != 0) {
-            stopRequested.set(true)
+            requestStop()
         }
     }
 
     private fun readAvailable(
         clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         readBuf: ManagedSegment,
+        writeBuf: ManagedSegment,
+        writePfd: ManagedSegment,
         decoder: TestSupervisorProtocol.FrameStreamDecoder,
     ) {
-        while (!stopRequested.get()) {
+        while (isRunning()) {
             val res = native.memory.read(clientFd, readBuf, readBuf.byteSize())
             when (res) {
                 is LinuxNative.SyscallResult.Success -> {
                     val n = res.value.toInt()
                     if (n <= 0) {
-                        stopRequested.set(true)
+                        requestStop()
                         return
                     }
                     val chunk = ByteArray(n)
                     ManagedSegment.copy(readBuf, 0L, chunk, 0, n)
                     decoder.append(chunk, n)
                     handleDecodedEvents(decoder)
+                    drainOutbound(clientFd, writeBuf, writePfd)
                 }
                 is LinuxNative.SyscallResult.Error -> {
                     if (res.errno != NativeConstants.EAGAIN && res.errno != NativeConstants.EINTR) {
-                        stopRequested.set(true)
+                        requestStop()
                     }
                     return
                 }
@@ -313,8 +365,8 @@ internal class TestInspectorBridge(
             }
         val commitCmd =
             when (decision) {
-                NotifDecision.Continue -> SupervisorCommand.ValidateAndCommit(event.notifId, TestSupervisorProtocol.DECISION_CONTINUE, 0)
-                is NotifDecision.HoldBarrier -> SupervisorCommand.ValidateAndCommit(event.notifId, TestSupervisorProtocol.DECISION_HOLD_BARRIER, decision.timeoutMs)
+                NotifDecision.Continue -> SupervisorCommand.ValidateAndCommit(event.notifId, CommitDecision.CONTINUE, 0)
+                is NotifDecision.HoldBarrier -> SupervisorCommand.ValidateAndCommit(event.notifId, CommitDecision.HOLD_BARRIER, decision.timeoutMs)
             }
         enqueueCommand(commitCmd)
     }
@@ -322,24 +374,67 @@ internal class TestInspectorBridge(
     private fun drainOutbound(
         clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         writeBuf: ManagedSegment,
+        writePfd: ManagedSegment,
+        allowWhenStopped: Boolean = false,
     ) {
-        while (true) {
+        while (allowWhenStopped || isRunning()) {
             val frame = outbound.poll() ?: return
-            var offset = 0
-            while (offset < frame.size) {
-                val len = (frame.size - offset).coerceAtMost(writeBuf.byteSize().toInt())
-                ManagedSegment.copy(frame, offset, writeBuf, 0L, len)
-                val res = native.memory.write(clientFd, writeBuf, len.toLong())
-                if (res is LinuxNative.SyscallResult.Success && res.value > 0L) {
-                    offset += res.value.toInt()
-                } else if (res is LinuxNative.SyscallResult.Error && (res.errno == NativeConstants.EAGAIN || res.errno == NativeConstants.EINTR)) {
-                    Thread.onSpinWait()
-                } else {
-                    stopRequested.set(true)
-                    return
-                }
+            if (!writeFrame(clientFd, writeBuf, writePfd, frame, allowWhenStopped)) return
+        }
+    }
+
+    private fun writeFrame(
+        clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        writeBuf: ManagedSegment,
+        writePfd: ManagedSegment,
+        frame: ByteArray,
+        allowWhenStopped: Boolean,
+    ): Boolean {
+        var offset = 0
+        while (offset < frame.size && (allowWhenStopped || isRunning())) {
+            val len = (frame.size - offset).coerceAtMost(writeBuf.byteSize().toInt())
+            ManagedSegment.copy(frame, offset, writeBuf, 0L, len)
+            val res = native.memory.write(clientFd, writeBuf, len.toLong())
+            when (res) {
+                is LinuxNative.SyscallResult.Success ->
+                    if (res.value > 0L) {
+                        offset += res.value.toInt()
+                    } else {
+                        requestStop()
+                        return false
+                    }
+                is LinuxNative.SyscallResult.Error ->
+                    when (res.errno) {
+                        NativeConstants.EINTR -> Thread.onSpinWait()
+                        NativeConstants.EAGAIN -> awaitPollOut(clientFd, writePfd)
+                        else -> {
+                            requestStop()
+                            return false
+                        }
+                    }
             }
         }
+        return offset >= frame.size
+    }
+
+    private fun awaitPollOut(
+        clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        writePfd: ManagedSegment,
+    ) {
+        writePfd.writeInt(Layouts.POLLFD_FD_OFFSET, clientFd.value)
+        writePfd.writeShort(Layouts.POLLFD_EVENTS_OFFSET, NativeConstants.POLLOUT)
+        writePfd.writeShort(Layouts.POLLFD_REVENTS_OFFSET, 0)
+        val _ = native.raw.poll(writePfd, 1L, INSPECTOR_POLL_MS)
+    }
+
+    private sealed interface InspectorLoopState {
+        data object Running : InspectorLoopState
+
+        data object Stopped : InspectorLoopState
+
+        class Failed(
+            val cause: Throwable,
+        ) : InspectorLoopState
     }
 
     private companion object {

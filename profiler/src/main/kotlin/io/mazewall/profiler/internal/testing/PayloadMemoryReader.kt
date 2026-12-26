@@ -4,10 +4,13 @@ import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.syscall.Arch
 import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.NetworkEndpoint
+import io.mazewall.profiler.compiler.LinuxOpenFlags
 import io.mazewall.profiler.ffi.ProfilerFfiLayouts
 import io.mazewall.profiler.internal.SockaddrDecoder
+import io.mazewall.profiler.internal.engine.OpenHowFlagDecoder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -322,8 +325,139 @@ internal class PayloadMemoryReader(
         return copied
     }
 
+    context(arena: NativeArena)
+    fun readPollFds(
+        tid: Tid,
+        pollFdsPtr: Long,
+        nfds: Long,
+        maxFds: Int = MAX_POLL_FDS_INSPECTED,
+    ): IntArray? {
+        if (pollFdsPtr == 0L || nfds <= 0L) return null
+        val bounded = nfds.coerceAtMost(maxFds.toLong()).toInt()
+        val stride = Layouts.POLLFD_SIZE.toInt()
+        val bytes = memoryReader.readBytes(tid, pollFdsPtr, bounded * stride) ?: return null
+        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.nativeOrder())
+        val out = ArrayList<Int>(bounded)
+        var idx = 0
+        while ((idx + 1) * stride <= bytes.size) {
+            val fd = bb.getInt(idx * stride + Layouts.POLLFD_FD_OFFSET.toInt())
+            if (fd >= 0) out += fd
+            idx++
+        }
+        return out.toIntArray()
+    }
+
+    context(arena: NativeArena)
+    fun readSelectFds(
+        tid: Tid,
+        nfds: Long,
+        readFdsPtr: Long,
+        writeFdsPtr: Long,
+        exceptFdsPtr: Long,
+    ): IntArray? {
+        val boundedNfds = nfds.coerceIn(0L, MAX_SELECT_NFDS.toLong()).toInt()
+        if (boundedNfds <= 0) return null
+        val byteCount = ((boundedNfds + BITS_PER_BYTE - 1) / BITS_PER_BYTE).coerceAtLeast(1)
+        val found = LinkedHashSet<Int>()
+        for (ptr in longArrayOf(readFdsPtr, writeFdsPtr, exceptFdsPtr)) {
+            if (ptr == 0L) continue
+            val bytes = memoryReader.readBytes(tid, ptr, byteCount) ?: return null
+            collectSetBitFds(bytes, boundedNfds, found)
+        }
+        return found.toIntArray()
+    }
+
+    private fun collectSetBitFds(
+        bytes: ByteArray,
+        nfds: Int,
+        out: MutableSet<Int>,
+    ) {
+        val limit = nfds.coerceAtMost(bytes.size * BITS_PER_BYTE)
+        for (fd in 0 until limit) {
+            val byteIdx = fd / BITS_PER_BYTE
+            val bitMask = 1 shl (fd % BITS_PER_BYTE)
+            if ((bytes[byteIdx].toInt() and bitMask) != 0) {
+                out += fd
+            }
+        }
+    }
+
+    context(arena: NativeArena)
+    fun hasPathWriteIntent(
+        tid: Tid,
+        syscall: ObservedTestSyscall,
+        args: LongArray,
+        arch: Arch = Arch.current(),
+    ): Boolean =
+        when (syscall) {
+            ObservedTestSyscall.CREAT,
+            ObservedTestSyscall.UNLINK,
+            ObservedTestSyscall.UNLINKAT,
+            -> true
+            ObservedTestSyscall.OPEN -> LinuxOpenFlags.isWrite(args.getOrElse(1) { 0L }, arch)
+            ObservedTestSyscall.OPENAT -> LinuxOpenFlags.isWrite(args.getOrElse(2) { 0L }, arch)
+            ObservedTestSyscall.OPENAT2 -> readOpenAt2WriteIntent(tid, args, arch)
+            ObservedTestSyscall.STATX,
+            ObservedTestSyscall.NEWFSTATAT,
+            ObservedTestSyscall.SOCKET,
+            ObservedTestSyscall.CONNECT,
+            ObservedTestSyscall.ACCEPT,
+            ObservedTestSyscall.ACCEPT4,
+            ObservedTestSyscall.SENDTO,
+            ObservedTestSyscall.RECVFROM,
+            ObservedTestSyscall.SENDMSG,
+            ObservedTestSyscall.RECVMSG,
+            ObservedTestSyscall.READ,
+            ObservedTestSyscall.WRITE,
+            ObservedTestSyscall.READV,
+            ObservedTestSyscall.WRITEV,
+            ObservedTestSyscall.PREAD64,
+            ObservedTestSyscall.PWRITE64,
+            ObservedTestSyscall.PREADV,
+            ObservedTestSyscall.PWRITEV,
+            ObservedTestSyscall.PREADV2,
+            ObservedTestSyscall.PWRITEV2,
+            ObservedTestSyscall.FSYNC,
+            ObservedTestSyscall.FDATASYNC,
+            ObservedTestSyscall.FUTEX,
+            ObservedTestSyscall.FUTEX_WAITV,
+            ObservedTestSyscall.NANOSLEEP,
+            ObservedTestSyscall.CLOCK_NANOSLEEP,
+            ObservedTestSyscall.POLL,
+            ObservedTestSyscall.PPOLL,
+            ObservedTestSyscall.SELECT,
+            ObservedTestSyscall.PSELECT6,
+            ObservedTestSyscall.EPOLL_WAIT,
+            ObservedTestSyscall.EPOLL_PWAIT,
+            ObservedTestSyscall.EPOLL_PWAIT2,
+            -> false
+        }
+
+    context(arena: NativeArena)
+    private fun readOpenAt2WriteIntent(
+        tid: Tid,
+        args: LongArray,
+        arch: Arch,
+    ): Boolean {
+        val howPtr = args.getOrElse(OPENAT2_HOW_ARG_INDEX) { 0L }
+        val howSize = args.getOrElse(OPENAT2_SIZE_ARG_INDEX) { 0L }
+        val bytes =
+            if (howPtr != 0L && howSize in OpenHowFlagDecoder.OPEN_HOW_MIN_SIZE..OpenHowFlagDecoder.PAGE_SIZE) {
+                memoryReader.readBytes(tid, howPtr, howSize.toInt())
+            } else {
+                null
+            }
+        val flags = bytes?.let { OpenHowFlagDecoder.decodeOpenHowFlags(it, howSize) }
+        return flags != null && LinuxOpenFlags.isWrite(flags, arch)
+    }
+
     internal companion object {
         const val DEFAULT_MAX_PAYLOAD_BYTES = 512
+        const val MAX_POLL_FDS_INSPECTED = 64
+        private const val MAX_SELECT_NFDS = 1024
+        private const val BITS_PER_BYTE = 8
+        private const val OPENAT2_HOW_ARG_INDEX = 2
+        private const val OPENAT2_SIZE_ARG_INDEX = 3
         private const val HARD_MAX_PAYLOAD_BYTES = 4096
         private const val MAX_IOV_SEGMENTS = 8
         private const val MIN_SOCKADDR_LEN = 2

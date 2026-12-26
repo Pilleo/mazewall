@@ -1,5 +1,5 @@
 ---
-status: proposal
+status: experimental
 owner_packages: ["io.mazewall.profiler.api", "io.mazewall.profiler.internal.testing"]
 last_verified: 2026-12-26
 ---
@@ -34,8 +34,8 @@ Explicit non-goals for v1:
 Standard `ProfilerSessionHandler` and `SeccompSessionHandler` process strictly one pending notification per listener FD (`ActivePending`), which would deadlock a 2-party `SyscallBarrier` and hide concurrent FD overlap. `RealDaemonRunner` adds an internal `--test-supervisor <socketPath>` dispatch mode on the existing `ProfilerDaemon` entrypoint (preserving `SidecarConfinementWitnessTest` and `UserNotifDaemonRole.ProfilerDaemon` self-confinement):
 
 1. **Zero `TSYNC` Self-Trap:** Because `ProfilerDaemon` runs in a `ParentPidfd`-pinned child OS process, Two-Step `TSYNC` in the test JVM monitors pre-existing JDK Virtual Thread `ForkJoinPool` carriers without trapping the daemon's own `poll`/`ioctl` loop.
-2. **O(1) `inspectorTid` Bypass & Zero-IPC `futex` Accounting:** At handshake, the test JVM registers its dedicated uncontained `TestInspectorThread` `tid` (`inspectorTid`). Inside `ProfilerDaemon`:
-   - Any notification from `inspectorTid` (or registered internal helper `tid`s) is immediately replied to with `SECCOMP_USER_NOTIF_FLAG_CONTINUE` in O(1) without IPC, preventing recursive self-inspection deadlocks under `TSYNC`.
+2. **O(1) `inspectorTid` & `samplerTid` Bypass & Zero-IPC `futex` Accounting:** At handshake, the test JVM registers its dedicated uncontained `TestInspectorThread` `tid` (`inspectorTid`) and stack sampler `tid` (`samplerTid`). Inside `ProfilerDaemon`:
+   - Any notification from `inspectorTid`, `samplerTid`, or other registered internal helper `tid`s is immediately replied to with `SECCOMP_USER_NOTIF_FLAG_CONTINUE` in O(1) without IPC, preventing recursive self-inspection deadlocks under `TSYNC`.
    - When no test rule is active (`activeRuleMask == 0`), all notifications fast-path `CONTINUE` in the daemon, allowing **install-once filter multiplexing** per JVM fork across dozens of `@Test` methods.
    - `FUTEX` / `FUTEX_WAITV` notifications increment `futexWaitsByTid[notif.pid]` directly inside `ProfilerDaemon` and immediately `CONTINUE` without IPC (unless `forbidContendedFutex` stack capture is active), avoiding HotSpot monitor/allocator deadlocks.
 3. **Pre/Post `NOTIF_ID_VALID` TOCTOU Contract:**

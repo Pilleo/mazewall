@@ -10,6 +10,23 @@ internal class TestSupervisorHello(
     val samplerTid: Int,
 )
 
+internal enum class CommitDecision(
+    val wireByte: Byte,
+) {
+    CONTINUE(TestSupervisorProtocol.DECISION_CONTINUE),
+    HOLD_BARRIER(TestSupervisorProtocol.DECISION_HOLD_BARRIER),
+    ;
+
+    companion object {
+        fun fromWire(byte: Byte): CommitDecision =
+            when (byte) {
+                CONTINUE.wireByte -> CONTINUE
+                HOLD_BARRIER.wireByte -> HOLD_BARRIER
+                else -> throw IllegalArgumentException("Unknown TestSupervisor commit decision byte: $byte")
+            }
+    }
+}
+
 internal sealed interface SupervisorCommand {
     class SetMode(
         val ruleMask: Int,
@@ -24,7 +41,7 @@ internal sealed interface SupervisorCommand {
 
     class ValidateAndCommit(
         val notifId: Long,
-        val decision: Byte,
+        val decision: CommitDecision,
         val timeoutMs: Int,
     ) : SupervisorCommand
 
@@ -127,7 +144,7 @@ internal object TestSupervisorProtocol {
             is SupervisorCommand.ValidateAndCommit ->
                 frame(CMD_VALIDATE_AND_COMMIT, VALIDATE_COMMIT_BYTES) {
                     putLong(command.notifId)
-                    put(command.decision)
+                    put(command.decision.wireByte)
                     putInt(command.timeoutMs)
                 }
             is SupervisorCommand.ReleaseNotifs -> encodeReleaseNotifs(command)
@@ -177,7 +194,7 @@ internal object TestSupervisorProtocol {
             }
             CMD_VALIDATE_AND_COMMIT -> {
                 require(payload.size == VALIDATE_COMMIT_BYTES) { "Invalid CMD_VALIDATE_AND_COMMIT length ${payload.size}" }
-                SupervisorCommand.ValidateAndCommit(bb.long, bb.get(), bb.int)
+                SupervisorCommand.ValidateAndCommit(bb.long, CommitDecision.fromWire(bb.get()), bb.int)
             }
             CMD_RELEASE_NOTIFS -> decodeReleaseNotifs(bb, payload.size)
             CMD_QUERY_FUTEX -> decodeQueryFutex(bb, payload.size)

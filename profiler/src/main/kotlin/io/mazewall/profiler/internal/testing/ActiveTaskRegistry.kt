@@ -22,7 +22,6 @@ internal class TaskCorrelation(
 
 internal class ScopeRegistration(
     val scopeId: Long,
-    val captureChildTasks: Boolean,
     private val onClose: () -> Unit,
 ) : AutoCloseable {
     override fun close() {
@@ -51,13 +50,13 @@ internal object ActiveTaskRegistry {
     @Volatile
     private var latestActiveScopeId: Long = NO_SCOPE_ID
 
-    fun openScope(captureChildTasks: Boolean = true): ScopeRegistration {
+    fun openScope(): ScopeRegistration {
         val scopeId = nextScopeId.getAndIncrement()
-        val state = ScopeState(scopeId, captureChildTasks)
+        val state = ScopeState(scopeId)
         scopes[scopeId] = state
         latestActiveScopeId = scopeId
         val ownerToken = enterTask(scopeId)
-        return ScopeRegistration(scopeId, captureChildTasks) {
+        return ScopeRegistration(scopeId) {
             ownerToken.close()
             state.active = false
             if (latestActiveScopeId == scopeId) {
@@ -311,7 +310,6 @@ internal object ActiveTaskRegistry {
 
     private class ScopeState(
         val scopeId: Long,
-        val captureChildTasks: Boolean,
     ) {
         val affiliatedThreads: MutableSet<Long> = ConcurrentHashMap.newKeySet()
         val affiliatedPlatformTids: MutableSet<Int> = ConcurrentHashMap.newKeySet()

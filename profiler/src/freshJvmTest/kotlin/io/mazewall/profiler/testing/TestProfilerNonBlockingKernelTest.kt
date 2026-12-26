@@ -55,6 +55,7 @@ class TestProfilerNonBlockingKernelTest : BaseIntegrationTest() {
             runCleanNonBlockingCase(spec, loopback, echo.port)
             runNativeSleepCase(spec, usleep)
             runBlockingFileCase(spec, tempFile)
+            runUnboundCarrierSleepCase(usleep)
         } finally {
             TestProfiler.shutdown()
             echo.close()
@@ -155,6 +156,32 @@ class TestProfilerNonBlockingKernelTest : BaseIntegrationTest() {
         assertTrue(
             fileErr.violations.any { it.rule == ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD },
             "Expected BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD in ${fileErr.message}",
+        )
+    }
+
+    private fun runUnboundCarrierSleepCase(usleep: java.lang.invoke.MethodHandle) {
+        val spec =
+            NonBlockingSpec
+                .builder()
+                .scopeName("unbound-carrier-purity")
+                .includeUnboundMatchingThreads()
+                .forbidContendedFutex()
+                .build()
+        val err =
+            assertThrows<MazewallAssertionError> {
+                TestProfiler.assertNonBlockingThreads(spec) {
+                    val vt =
+                        Thread.ofVirtual().name("unbound-usleep-vt").start {
+                            val rc = usleep.invokeExact(2_000) as Int
+                            assertTrue(rc == 0)
+                        }
+                    vt.join(5_000L)
+                    assertTrue(!vt.isAlive)
+                }
+            }
+        assertTrue(
+            err.violations.any { it.rule == ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD },
+            "Expected BLOCKING_SLEEP_ON_NONBLOCKING_THREAD in ${err.message}",
         )
     }
 

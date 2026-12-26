@@ -1,12 +1,14 @@
 package io.mazewall.profiler.testing
 
 import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.syscall.Arch
 import io.mazewall.profiler.internal.testing.ObservedTestSyscall
 import io.mazewall.profiler.internal.testing.PayloadMemoryReader
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -79,6 +81,58 @@ class PayloadMemoryReaderTest {
                 val pathSeg = arena.allocate(pathBytes.size.toLong())
                 ManagedSegment.copy(pathBytes, 0, pathSeg, 0L, pathBytes.size)
                 assertEquals("/tmp/test.txt", reader.readPathOperand(selfTid, ObservedTestSyscall.OPENAT, longArrayOf(-100L, pathSeg.address(), 0L)))
+            }
+        }
+    }
+
+    @Test
+    fun `reads pollfd arrays, select fd_sets, and open write intent including openat2 open_how`() {
+        val reader = PayloadMemoryReader(TraceeMemoryReader.captured(LinuxNative.snapshot()))
+        val selfTid =
+            Tid(
+                LinuxNative
+                    .snapshot()
+                    .process
+                    .gettid()
+                    .value,
+            )
+        val arch = Arch.current()
+
+        NativeArena.ofConfined().use { arena ->
+            with(arena) {
+                val pollBuf = arena.allocate(Layouts.POLLFD_SIZE * 3L, 8L)
+                pollBuf.writeLong(0L, 7L)
+                pollBuf.writeLong(Layouts.POLLFD_SIZE, -1L and 0xFFFFFFFFL)
+                pollBuf.writeLong(Layouts.POLLFD_SIZE * 2L, 11L)
+                assertEquals(listOf(7, 11), reader.readPollFds(selfTid, pollBuf.address(), 3L)?.toList())
+
+                val readSet = arena.allocate(128L, 8L)
+                val writeSet = arena.allocate(128L, 8L)
+                readSet.writeLong(0L, (1L shl 3) or (1L shl 5))
+                writeSet.writeLong(0L, 1L shl 9)
+                assertEquals(listOf(3, 5, 9), reader.readSelectFds(selfTid, 16L, readSet.address(), writeSet.address(), 0L)?.toList())
+
+                assertFalse(reader.hasPathWriteIntent(selfTid, ObservedTestSyscall.OPENAT, longArrayOf(-100L, 0L, 0L), arch))
+                val writeFlags =
+                    (
+                        NativeConstants.O_WRONLY or
+                            NativeConstants.O_CREAT or
+                            NativeConstants.O_TRUNC
+                    ).toLong()
+                assertTrue(reader.hasPathWriteIntent(selfTid, ObservedTestSyscall.OPENAT, longArrayOf(-100L, 0L, writeFlags), arch))
+                assertTrue(reader.hasPathWriteIntent(selfTid, ObservedTestSyscall.CREAT, longArrayOf(0L, 0x1A4L), arch))
+                assertTrue(reader.hasPathWriteIntent(selfTid, ObservedTestSyscall.UNLINKAT, longArrayOf(-100L, 0L, 0L), arch))
+
+                val openHowRead = arena.allocate(Layouts.OPEN_HOW_SIZE, 8L)
+                openHowRead.writeLong(Layouts.OPEN_HOW_FLAGS_OFFSET, 0L)
+                assertFalse(
+                    reader.hasPathWriteIntent(selfTid, ObservedTestSyscall.OPENAT2, longArrayOf(-100L, 0L, openHowRead.address(), Layouts.OPEN_HOW_SIZE), arch),
+                )
+                val openHowWrite = arena.allocate(Layouts.OPEN_HOW_SIZE, 8L)
+                openHowWrite.writeLong(Layouts.OPEN_HOW_FLAGS_OFFSET, NativeConstants.O_RDWR.toLong())
+                assertTrue(
+                    reader.hasPathWriteIntent(selfTid, ObservedTestSyscall.OPENAT2, longArrayOf(-100L, 0L, openHowWrite.address(), Layouts.OPEN_HOW_SIZE), arch),
+                )
             }
         }
     }

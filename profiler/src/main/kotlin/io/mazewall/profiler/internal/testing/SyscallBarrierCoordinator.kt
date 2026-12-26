@@ -253,7 +253,7 @@ internal class SyscallBarrierCoordinator(
             when (matcher) {
                 is WriteOnlySyscallMatcher -> TestProfilerRuntime.RULE_BARRIER
                 is PathOpenSyscallMatcher -> TestProfilerRuntime.RULE_BARRIER or TestProfilerRuntime.RULE_BARRIER_OPEN
-                else -> TestProfilerRuntime.RULE_IO_BOUNDARY
+                else -> TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING
             }
 
         internal fun shouldInspectSyscall(
@@ -320,6 +320,12 @@ internal class SyscallBarrierCoordinator(
             return ctx.fdTable.inspectMetadata(fd, config, connectTarget)
         }
 
+        private fun hasOpenWriteIntent(ctx: InspectedNotifContext): Boolean =
+            ctx.syscall in PATH_SYSCALLS &&
+                NativeArena.ofConfined().use { arena ->
+                    with(arena) { ctx.payloadReader.hasPathWriteIntent(Tid(ctx.tid), ctx.syscall, ctx.args) }
+                }
+
         private fun inspectAndDecide(
             ctx: InspectedNotifContext,
             barrier: SyscallBarrier,
@@ -328,10 +334,11 @@ internal class SyscallBarrierCoordinator(
             holdTimeoutMs: Int,
         ): NotifDecision {
             if (!shouldInspectSyscall(barrier.matcher, ctx.syscall)) return NotifDecision.Continue
-            val isWrite = ctx.syscall in WRITE_LIKE_SYSCALLS
-            val fdMeta = inspectFdMetadata(ctx, isWrite, config)
+            val isWritePayload = ctx.syscall in WRITE_LIKE_SYSCALLS
+            val isWriteIntent = isWritePayload || hasOpenWriteIntent(ctx)
+            val fdMeta = inspectFdMetadata(ctx, isWritePayload, config)
             val payload =
-                if (isWrite) {
+                if (isWritePayload) {
                     NativeArena.ofConfined().use { arena ->
                         with(arena) { ctx.payloadReader.readWritePayload(Tid(ctx.tid), ctx.syscall, ctx.args) }
                     }
@@ -353,7 +360,7 @@ internal class SyscallBarrierCoordinator(
             val matchCtx =
                 SyscallMatchContext(
                     syscallName = ctx.syscall.linuxName,
-                    isWriteLike = isWrite,
+                    isWriteLike = isWriteIntent,
                     fdMetadata = fdMeta,
                     pathOperand = path,
                     payloadPreview = preview,

@@ -7,6 +7,8 @@ import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.NeedsFreshJvm
 import io.mazewall.profiler.api.IoBoundarySpec
 import io.mazewall.profiler.api.MazewallAssertionError
+import io.mazewall.profiler.api.SyscallBarrier
+import io.mazewall.profiler.api.SyscallMatchers
 import io.mazewall.profiler.api.TestProfiler
 import io.mazewall.profiler.api.ViolationRule
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -24,6 +26,7 @@ import java.nio.file.Files
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.LockSupport
 
 @NeedsFreshJvm
@@ -146,12 +149,86 @@ class TestProfilerIoBoundaryKernelTest : BaseIntegrationTest() {
                 "Expected CONCURRENT_FD_SHARING in ${shareErr.message}",
             )
             assertEquals("shared-fd-tx", shareErr.scopeName)
+            verifyNestedScopeComposition(loopback, mockDb.port, externalSvc.port)
+            verifyFileWriteBarrierIgnoresReadOpen(tempFile)
         } finally {
             TestProfiler.shutdown()
             mockDb.close()
             externalSvc.close()
             Files.deleteIfExists(tempFile)
         }
+    }
+
+    private fun verifyNestedScopeComposition(
+        loopback: InetAddress,
+        dbPort: Int,
+        externalPort: Int,
+    ) {
+        val outerSpec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("nested-outer-tx")
+                .dbPorts(setOf(dbPort))
+                .forbidExternalNetwork(true)
+                .orphanWindow(Duration.ZERO)
+                .build()
+        val innerBarrier =
+            SyscallBarrier
+                .builder()
+                .parties(1)
+                .timeout(Duration.ofSeconds(3L))
+                .matcher(SyscallMatchers.socketWriteContaining(dbPort, "NESTED"))
+                .build()
+        val err =
+            assertThrows<MazewallAssertionError> {
+                TestProfiler.assertIoBoundary(outerSpec) {
+                    TestProfiler.withBarrierVoid(innerBarrier) {
+                        Socket(java.net.Proxy.NO_PROXY).use { db ->
+                            db.connect(InetSocketAddress(loopback, dbPort), 5_000)
+                            roundtrip(db.getOutputStream(), db.getInputStream(), "NESTED\n")
+                        }
+                        Socket(java.net.Proxy.NO_PROXY).use { ext ->
+                            ext.connect(InetSocketAddress(loopback, externalPort), 5_000)
+                            ext.getOutputStream().write("LEAK\n".toByteArray(StandardCharsets.UTF_8))
+                            ext.getOutputStream().flush()
+                        }
+                    }
+                }
+            }
+        assertTrue(
+            err.violations.any { it.rule == ViolationRule.FORBID_EXTERNAL_NETWORK },
+            "Outer assertIoBoundary must still catch FORBID_EXTERNAL_NETWORK inside nested withBarrier: ${err.message}",
+        )
+    }
+
+    private fun verifyFileWriteBarrierIgnoresReadOpen(tempFile: java.nio.file.Path) {
+        Files.writeString(tempFile, "seed")
+        val barrier =
+            SyscallBarrier
+                .builder()
+                .parties(2)
+                .timeout(Duration.ofSeconds(3L))
+                .matcher(SyscallMatchers.fileWritePathContaining(tempFile.fileName.toString()))
+                .build()
+        val readFinished = AtomicInteger(0)
+        TestProfiler.withBarrierVoid(barrier) {
+            val t1 =
+                Thread.ofPlatform().name("file-race-1").start {
+                    assertEquals("seed", Files.readString(tempFile))
+                    readFinished.incrementAndGet()
+                    Files.writeString(tempFile, "w1")
+                }
+            val t2 =
+                Thread.ofPlatform().name("file-race-2").start {
+                    assertEquals("seed", Files.readString(tempFile))
+                    readFinished.incrementAndGet()
+                    Files.writeString(tempFile, "w2")
+                }
+            t1.join(5_000L)
+            t2.join(5_000L)
+            assertTrue(!t1.isAlive && !t2.isAlive)
+        }
+        assertEquals(2, readFinished.get())
     }
 
     private fun roundtrip(

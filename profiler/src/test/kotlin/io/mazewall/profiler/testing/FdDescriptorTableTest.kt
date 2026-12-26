@@ -169,6 +169,19 @@ class FdDescriptorTableTest {
         assertEquals(1, live.size)
         assertEquals(600L, live.single().ino)
         assertEquals("/data/orders.log", live.single().linkTarget)
+
+        // Unconnected UDP DNS socket: sendto supplies :53, subsequent recvfrom sees getpeername ENOTCONN (peer=null)
+        state.mode = NativeConstants.S_IFSOCK or 0x1FF
+        state.ino = 700L
+        state.domain = NativeConstants.AF_INET
+        state.sockType = NativeConstants.SOCK_DGRAM
+        state.peerIp = null
+        state.peerPort = 0
+        state.linkTarget = "socket:[700]"
+        val udpSend = table.inspect(fd = 12, config = config, connectTarget = NetworkEndpoint("127.0.0.53", 53))
+        assertEquals(FdKind.DNS_SOCKET, udpSend!!.kind)
+        val udpRecv = table.inspect(fd = 12, config = config, connectTarget = null)
+        assertEquals(FdKind.DNS_SOCKET, udpRecv!!.kind)
     }
 
     private fun writeIpv4Sockaddr(

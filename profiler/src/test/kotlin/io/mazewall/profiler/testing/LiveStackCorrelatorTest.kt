@@ -33,7 +33,7 @@ class LiveStackCorrelatorTest {
         val activeId = AtomicLong(-1L)
         val activeCarrierTid = AtomicInteger(-1)
 
-        val scope = ActiveTaskRegistry.openScope(captureChildTasks = true)
+        val scope = ActiveTaskRegistry.openScope()
         val parked =
             Thread.ofVirtual().name("parked-vt").start {
                 parkedId.set(Thread.currentThread().threadId())
@@ -93,38 +93,43 @@ class LiveStackCorrelatorTest {
     @Test
     fun `checkPlatformGate respects SKIP_NON_LINUX_FAIL_LINUX, SKIP_ALWAYS, and FAIL_ALWAYS`() {
         assertThrows(TestAbortedException::class.java) {
-            TestProfilerRuntime.evaluatePlatformGate(
+            TestProfilerRuntime.evaluateFeatureGate(
                 policy = OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX,
                 isLinux = false,
-                userNotifSupported = false,
+                supported = false,
+                featureMessage = "SECCOMP_RET_USER_NOTIF",
             )
         }
         assertThrows(UnsupportedKernelFeatureException::class.java) {
-            TestProfilerRuntime.evaluatePlatformGate(
+            TestProfilerRuntime.evaluateFeatureGate(
                 policy = OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX,
                 isLinux = true,
-                userNotifSupported = false,
+                supported = false,
+                featureMessage = "SECCOMP_RET_USER_NOTIF",
             )
         }
         assertThrows(TestAbortedException::class.java) {
-            TestProfilerRuntime.evaluatePlatformGate(
+            TestProfilerRuntime.evaluateFeatureGate(
                 policy = OnUnsupportedPlatform.SKIP_ALWAYS,
                 isLinux = true,
-                userNotifSupported = false,
+                supported = false,
+                featureMessage = "SECCOMP_RET_USER_NOTIF",
             )
         }
         assertThrows(UnsupportedPlatformException::class.java) {
-            TestProfilerRuntime.evaluatePlatformGate(
+            TestProfilerRuntime.evaluateFeatureGate(
                 policy = OnUnsupportedPlatform.FAIL_ALWAYS,
                 isLinux = false,
-                userNotifSupported = false,
+                supported = false,
+                featureMessage = "SECCOMP_RET_USER_NOTIF",
             )
         }
         assertTrue(
-            TestProfilerRuntime.evaluatePlatformGate(
+            TestProfilerRuntime.evaluateFeatureGate(
                 policy = OnUnsupportedPlatform.FAIL_ALWAYS,
                 isLinux = true,
-                userNotifSupported = true,
+                supported = true,
+                featureMessage = "SECCOMP_RET_USER_NOTIF",
             ),
         )
     }
@@ -132,7 +137,7 @@ class LiveStackCorrelatorTest {
     @Test
     fun `truncated ForkJoinPool comm match does not poison CarrierDirectory for later tids`() {
         ActiveTaskRegistry.clearForTest()
-        val scope = ActiveTaskRegistry.openScope(captureChildTasks = false)
+        val scope = ActiveTaskRegistry.openScope()
         val firstCarrierTid = AtomicInteger(-1)
         val migratedReady = CountDownLatch(1)
         val entered = CountDownLatch(1)

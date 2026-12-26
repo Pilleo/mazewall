@@ -22,6 +22,15 @@ internal object LiveStackCorrelator {
     private const val MAX_CARRIER_STOP_CHARS = " ,"
     private val queue = LinkedBlockingQueue<SampleRequest>()
     private val lifecycleLock = Any()
+    private val bypassedHousekeepingTids: MutableSet<Int> =
+        java.util.concurrent.ConcurrentHashMap
+            .newKeySet()
+    private val jvmHousekeepingCommRegex =
+        Regex(
+            "^(G1.*|GC Thread.*|ZGC.*|Shenandoah.*|C1 Compiler.*|C2 Compiler.*|VM Thread.*|" +
+                "Service Thread.*|Monitor Deflat.*|JFR.*|Reference Handl.*|Finalizer|Common-Cleaner.*|" +
+                "Signal Dispatch.*|Notification Th.*|Attach Listener.*)$",
+        )
 
     @Volatile
     private var samplerThread: Thread? = null
@@ -30,6 +39,35 @@ internal object LiveStackCorrelator {
     private var samplerTid: Int = -1
 
     fun readOsThreadComm(tid: Int): String? {
+        val comm = readRawTaskComm(tid)
+        if (comm != null && jvmHousekeepingCommRegex.matches(comm) && bypassedHousekeepingTids.add(tid)) {
+            TestProfilerRuntime.registerBypassTid(tid, enabled = true)
+        }
+        return comm
+    }
+
+    fun discoverJvmHousekeepingTids(): Set<Int> {
+        val discovered = LinkedHashSet<Int>()
+        try {
+            Files.list(Path.of("/proc/self/task")).use { entries ->
+                entries.forEach { entry ->
+                    val tid = entry.fileName?.toString()?.toIntOrNull() ?: return@forEach
+                    val comm = readRawTaskComm(tid) ?: return@forEach
+                    if (jvmHousekeepingCommRegex.matches(comm)) {
+                        bypassedHousekeepingTids.add(tid)
+                        discovered.add(tid)
+                    }
+                }
+            }
+        } catch (_: IOException) {
+            return discovered
+        } catch (_: SecurityException) {
+            return discovered
+        }
+        return discovered
+    }
+
+    private fun readRawTaskComm(tid: Int): String? {
         if (tid <= 0) return null
         return try {
             Files.readString(Path.of("/proc/self/task/$tid/comm")).trim().ifEmpty { null }
@@ -116,6 +154,7 @@ internal object LiveStackCorrelator {
                 Thread.currentThread().interrupt()
             }
         }
+        bypassedHousekeepingTids.clear()
         queue.clear()
     }
 

@@ -497,7 +497,7 @@ internal class IoBoundaryEvaluator(
             val afterClose = AtomicBoolean(false)
             val startNanos = AtomicLong(0L)
             val _ = SocketState().snapshotRoundtrips()
-            ActiveTaskRegistry.openScope(captureChildTasks = spec.forbidOrphanedAsyncIo).use { scopeHandle ->
+            ActiveTaskRegistry.openScope().use { scopeHandle ->
                 val layer1Handle = openLayer1HandleIfNeeded(spec)
                 val handler = createHandler(scopeHandle.scopeId, classifierConfig, evaluator, spec, startNanos, afterClose)
                 try {
@@ -522,15 +522,14 @@ internal class IoBoundaryEvaluator(
             val afterFds: Set<DescriptorKey>,
         )
 
-        private fun openLayer1HandleIfNeeded(spec: IoBoundarySpec): io.mazewall.profiler.api.ScopeHandle? =
-            if (spec.maxDbBytesTransferred != null && ScopedProfiler.isSupported()) {
-                ScopedProfiler.beginScope(
-                    spec.scopeName,
-                    ScopeOptions.builder().excludeInJvmListeningSockets(false).build(),
-                )
-            } else {
-                null
-            }
+        private fun openLayer1HandleIfNeeded(spec: IoBoundarySpec): io.mazewall.profiler.api.ScopeHandle? {
+            if (spec.maxDbBytesTransferred == null) return null
+            if (!TestProfilerRuntime.checkLayer1ByteBudgetGate(spec.onUnsupportedPlatform)) return null
+            return ScopedProfiler.beginScope(
+                spec.scopeName,
+                ScopeOptions.builder().excludeInJvmListeningSockets(false).build(),
+            )
+        }
 
         private fun createHandler(
             scopeId: Long,

@@ -108,11 +108,17 @@ public class IoBoundarySpec private constructor(
         public fun forbidDnsLookups(enabled: Boolean = true): Builder = apply { this.forbidDnsLookups = enabled }
 
         @JvmOverloads
-        public fun forbidDiskIo(ignoreClasspathJars: Boolean = true): Builder =
+        public fun forbidDiskIo(
+            enabled: Boolean = true,
+            ignoreClasspathJars: Boolean = this.ignoreClasspathJars,
+        ): Builder =
             apply {
-                this.forbidDiskIo = true
+                this.forbidDiskIo = enabled
                 this.ignoreClasspathJars = ignoreClasspathJars
             }
+
+        @JvmOverloads
+        public fun ignoreClasspathJars(enabled: Boolean = true): Builder = apply { this.ignoreClasspathJars = enabled }
 
         @JvmOverloads
         public fun forbidConcurrentFdSharing(enabled: Boolean = true): Builder = apply { this.forbidConcurrentFdSharing = enabled }

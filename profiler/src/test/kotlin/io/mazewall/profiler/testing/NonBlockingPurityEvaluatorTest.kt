@@ -184,6 +184,58 @@ class NonBlockingPurityEvaluatorTest {
         assertTrue(!disabled.forbidContendedFutex)
     }
 
+    @Test
+    fun `includeUnboundMatchingThreads flags blocking sleep without enterTask while ignoring idle futex park`() {
+        val spec =
+            NonBlockingSpec
+                .builder()
+                .includeUnboundMatchingThreads()
+                .forbidContendedFutex()
+                .build()
+        val evaluator = NonBlockingPurityEvaluator(spec)
+        val unboundCarrier = corr(threadName = "ForkJoinPool-1-worker-2", osThreadName = "ForkJoinPool-1-", carrierName = null, active = false)
+
+        evaluator.evaluateSyscall(
+            NonBlockingObservation(
+                syscall = ObservedTestSyscall.FUTEX,
+                syscallNumber = 202,
+                fdMeta = null,
+                pathOperand = null,
+                pollHasNonZeroTimeout = false,
+                correlation = unboundCarrier,
+            ),
+        )
+        assertTrue(evaluator.violations().isEmpty(), "Idle unbound worker futex park must not trip forbidContendedFutex")
+
+        evaluator.evaluateSyscall(
+            NonBlockingObservation(
+                syscall = ObservedTestSyscall.CLOCK_NANOSLEEP,
+                syscallNumber = 230,
+                fdMeta = null,
+                pathOperand = null,
+                pollHasNonZeroTimeout = false,
+                correlation = unboundCarrier,
+            ),
+        )
+        assertEquals(listOf(ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD), evaluator.violations().map { it.rule })
+
+        val truncatedOnly = corr(threadName = "ForkJoinPool-1-", osThreadName = "ForkJoinPool-1-", carrierName = null, active = false)
+        evaluator.evaluateSyscall(
+            NonBlockingObservation(
+                syscall = ObservedTestSyscall.CLOCK_NANOSLEEP,
+                syscallNumber = 230,
+                fdMeta = null,
+                pathOperand = null,
+                pollHasNonZeroTimeout = false,
+                correlation = truncatedOnly,
+            ),
+        )
+        assertEquals(
+            listOf(ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD, ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD),
+            evaluator.violations().map { it.rule },
+        )
+    }
+
     private fun activeCarrier(): TaskCorrelation =
         corr(
             threadName = "vt-worker",

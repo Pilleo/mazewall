@@ -196,7 +196,8 @@ internal class TestSupervisorDaemonMode(
             LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT) { idx ->
                 ctx.buffers.notifBuf.readLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET + idx * Long.SIZE_BYTES)
             }
-        ctx.ledger.markInFlight(id, preRead, clockNanos() + IN_FLIGHT_MAX_NANOS)
+        val timeoutNanos = if (nr == futexNr || nr == futexWaitvNr) FUTEX_IN_FLIGHT_MAX_NANOS else IN_FLIGHT_MAX_NANOS
+        ctx.ledger.markInFlight(id, preRead, clockNanos() + timeoutNanos)
         ctx.io.enqueue(TestSupervisorProtocol.encodeEvent(SupervisorEvent.Notification(id, pid, nr, args)))
         flushWrites(ctx)
     }
@@ -268,12 +269,12 @@ internal class TestSupervisorDaemonMode(
             return
         }
         when (command.decision) {
-            TestSupervisorProtocol.DECISION_HOLD_BARRIER -> {
+            CommitDecision.HOLD_BARRIER -> {
                 val timeoutMs = command.timeoutMs.coerceIn(MIN_BARRIER_MS, MAX_BARRIER_MS)
                 val deadline = clockNanos() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.toLong())
                 ctx.ledger.holdBarrier(command.notifId, deadline)
             }
-            else -> {
+            CommitDecision.CONTINUE -> {
                 val _ = ctx.ledger.remove(command.notifId)
                 sendContinue(ctx, command.notifId)
             }
@@ -607,6 +608,7 @@ internal class TestSupervisorDaemonMode(
         private const val IO_BUFFER_BYTES = 16_384L
         private const val ALIGN_8 = 8L
         private val IN_FLIGHT_MAX_NANOS = TimeUnit.SECONDS.toNanos(5L)
+        private val FUTEX_IN_FLIGHT_MAX_NANOS = TimeUnit.MILLISECONDS.toNanos(25L)
 
         private val PATH_OPEN_SYSCALLS =
             setOf(

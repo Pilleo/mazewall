@@ -84,12 +84,13 @@ public object SyscallMatchers {
         }
     }
 
-    /** Matches file open/write syscalls whose path contains [pathSubstring]. */
+    /** Matches file open-for-write/create/unlink/write syscalls whose path contains [pathSubstring]. */
     @JvmStatic
     public fun fileWritePathContaining(pathSubstring: String): SyscallMatcher {
         require(pathSubstring.isNotEmpty()) { "pathSubstring must not be empty" }
         return object : PathOpenSyscallMatcher {
             override fun matches(context: SyscallMatchContext): Boolean {
+                if (!context.isWriteLike) return false
                 val target = context.pathOperand ?: context.fdMetadata?.path
                 return target != null && pathSubstring in target
             }

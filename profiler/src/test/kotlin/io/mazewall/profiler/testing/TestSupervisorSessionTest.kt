@@ -113,8 +113,8 @@ class TestSupervisorSessionTest {
         h.enqueueNotif(FakeNotif(id = 10L, pid = 101, nr = writeNr))
         h.enqueueNotif(FakeNotif(id = 11L, pid = 102, nr = writeNr))
         h.awaitCondition { h.hasNotifEvent(10L) && h.hasNotifEvent(11L) }
-        h.send(SupervisorCommand.ValidateAndCommit(10L, TestSupervisorProtocol.DECISION_HOLD_BARRIER, timeoutMs = 500))
-        h.send(SupervisorCommand.ValidateAndCommit(11L, TestSupervisorProtocol.DECISION_HOLD_BARRIER, timeoutMs = 500))
+        h.send(SupervisorCommand.ValidateAndCommit(10L, io.mazewall.profiler.internal.testing.CommitDecision.HOLD_BARRIER, timeoutMs = 500))
+        h.send(SupervisorCommand.ValidateAndCommit(11L, io.mazewall.profiler.internal.testing.CommitDecision.HOLD_BARRIER, timeoutMs = 500))
         h.awaitCondition { h.commitOkCount() == 2 }
         assertTrue(!h.hasReply(10L) && !h.hasReply(11L))
     }
@@ -126,7 +126,7 @@ class TestSupervisorSessionTest {
         h.markStaleOnSecondValidation(12L)
         h.enqueueNotif(FakeNotif(id = 12L, pid = 103, nr = writeNr))
         h.awaitCondition { h.hasNotifEvent(12L) }
-        h.send(SupervisorCommand.ValidateAndCommit(12L, TestSupervisorProtocol.DECISION_HOLD_BARRIER, timeoutMs = 500))
+        h.send(SupervisorCommand.ValidateAndCommit(12L, io.mazewall.profiler.internal.testing.CommitDecision.HOLD_BARRIER, timeoutMs = 500))
         h.awaitCondition { h.hasCommitStale(12L) }
     }
 

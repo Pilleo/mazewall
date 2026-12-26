@@ -33,19 +33,46 @@ public object TestProfiler {
 
     /**
      * Binds the current platform thread or Virtual Thread to [scopeId] until the returned handle closes.
-     * Call inside async/coroutine worker hops to attribute I/O and stack traces cleanly.
+     *
+     * Child threads and worker pools do not inherit scope bindings automatically; call `enterTask(scopeId)`
+     * inside async/coroutine worker hops (or wrap test executors via [wrap]) so I/O, orphan tracking,
+     * and non-blocking carrier checks attribute work to the scope.
      */
     @JvmStatic
     @JvmOverloads
     public fun enterTask(scopeId: Long = ActiveTaskRegistry.currentScopeId()): AutoCloseable = ActiveTaskRegistry.enterTask(scopeId)
 
-    /** Asserts transaction & I/O boundary invariants (Features 1 & 2) around [block]. */
+    /**
+     * Wraps [executor] so submitted tasks execute inside [enterTask] for [scopeId].
+     * Use in test harnesses to propagate transaction/orphan/purity attribution across pools without editing production code.
+     */
+    @JvmStatic
+    @JvmOverloads
+    public fun wrap(
+        executor: java.util.concurrent.Executor,
+        scopeId: Long = ActiveTaskRegistry.currentScopeId(),
+    ): java.util.concurrent.Executor =
+        java.util.concurrent.Executor { command ->
+            executor.execute {
+                enterTask(scopeId).use {
+                    command.run()
+                }
+            }
+        }
+
+    /**
+     * Asserts transaction & I/O boundary invariants (Features 1 & 2) around [block].
+     *
+     * Child threads / async tasks must call [enterTask] (or run on an executor wrapped via [wrap]) to be attributed
+     * to the scope for active boundary checks and post-close orphan detection on newly opened descriptors.
+     */
     @JvmStatic
     public fun assertIoBoundary(
         spec: IoBoundarySpec,
         block: ThrowingRunnable,
     ) {
         if (!TestProfilerRuntime.checkPlatformGate(spec.onUnsupportedPlatform)) return
+        if (spec.maxDbBytesTransferred != null && !TestProfilerRuntime.checkLayer1ByteBudgetGate(spec.onUnsupportedPlatform)) return
         IoBoundaryEvaluator.execute(spec) { block.run() }
     }
 
@@ -57,11 +84,19 @@ public object TestProfiler {
     ): T? =
         if (!TestProfilerRuntime.checkPlatformGate(spec.onUnsupportedPlatform)) {
             null
+        } else if (spec.maxDbBytesTransferred != null && !TestProfilerRuntime.checkLayer1ByteBudgetGate(spec.onUnsupportedPlatform)) {
+            null
         } else {
             IoBoundaryEvaluator.execute(spec) { block.call() }
         }
 
-    /** Asserts non-blocking carrier/event-loop purity (Feature 3) around [block]. */
+    /**
+     * Asserts non-blocking carrier/event-loop purity (Feature 3) around [block].
+     *
+     * By default, only threads registered via [enterTask] or [wrap] are checked. Use
+     * [NonBlockingSpec.Builder.includeUnboundMatchingThreads] to also inspect matching unbound OS threads
+     * for blocking file, socket, sleep, and poll syscalls.
+     */
     @JvmStatic
     public fun assertNonBlockingThreads(
         spec: NonBlockingSpec,

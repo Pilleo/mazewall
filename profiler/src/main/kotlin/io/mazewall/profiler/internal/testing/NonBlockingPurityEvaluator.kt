@@ -65,14 +65,15 @@ internal class NonBlockingPurityEvaluator(
     fun violations(): List<KernelViolation> = violations.toList()
 
     internal fun isMonitoredActiveThread(corr: TaskCorrelation): Boolean {
-        if (!corr.isTaskActive) return false
+        val activeOrUnbound = corr.isTaskActive || spec.includeUnboundMatchingThreads
         val excluded =
             matchesExcluded(corr.carrierThreadName) ||
                 matchesExcluded(corr.osThreadName) ||
                 matchesExcluded(corr.threadName)
-        if (excluded) return false
-        val targetName = corr.carrierThreadName ?: corr.osThreadName ?: corr.threadName
-        return spec.threadNameRegex.matches(targetName)
+        if (!activeOrUnbound || excluded) return false
+        val primaryName = corr.carrierThreadName ?: corr.threadName
+        return spec.threadNameRegex.matches(primaryName) ||
+            (corr.osThreadName != null && spec.threadNameRegex.matches(corr.osThreadName))
     }
 
     private fun matchesExcluded(name: String?): Boolean = name != null && spec.excludedThreadNameRegex.matches(name)
@@ -85,7 +86,7 @@ internal class NonBlockingPurityEvaluator(
             ObservedTestSyscall.FUTEX,
             ObservedTestSyscall.FUTEX_WAITV,
             ->
-                if (spec.forbidContendedFutex) {
+                if (spec.forbidContendedFutex && obs.correlation.isTaskActive) {
                     recordViolation(obs, ViolationRule.CONTENDED_FUTEX_ON_NONBLOCKING_THREAD, "Contended futex wait on non-blocking thread")
                 }
             ObservedTestSyscall.SOCKET,
@@ -277,7 +278,7 @@ internal class NonBlockingPurityEvaluator(
                         evaluator.onCommit(notifId, valid)
                     }
                 }
-            ActiveTaskRegistry.openScope(captureChildTasks = false).use { scopeHandle ->
+            ActiveTaskRegistry.openScope().use { scopeHandle ->
                 try {
                     val value =
                         TestProfilerRuntime.withActiveHandler(
@@ -306,10 +307,11 @@ internal class NonBlockingPurityEvaluator(
             spec: NonBlockingSpec,
             startNanos: AtomicLong,
         ) {
+            val isFutex = ctx.syscall == ObservedTestSyscall.FUTEX || ctx.syscall == ObservedTestSyscall.FUTEX_WAITV
             val initialCorr = ActiveTaskRegistry.resolveAtFreeze(ctx.tid, captureStack = false)
-            if (!evaluator.isMonitoredActiveThread(initialCorr)) return
+            if (!evaluator.isMonitoredActiveThread(initialCorr) || (isFutex && !initialCorr.isTaskActive)) return
             val corr =
-                if (spec.captureStackTraces) {
+                if (spec.captureStackTraces && !isFutex) {
                     ActiveTaskRegistry.resolveAtFreeze(
                         tid = ctx.tid,
                         osThreadNameOverride = initialCorr.osThreadName,
@@ -319,13 +321,8 @@ internal class NonBlockingPurityEvaluator(
                     initialCorr
                 }
             if (!evaluator.isMonitoredActiveThread(corr)) return
-            val fdMeta =
-                if (ctx.syscall in FD_ARG_SYSCALLS) {
-                    val fd = ctx.args.getOrElse(0) { -1L }.toInt()
-                    ctx.fdTable.inspectMetadata(fd, config)
-                } else {
-                    null
-                }
+            val pollNonZero = hasNonZeroPollTimeout(ctx)
+            val fdMeta = resolveObservationFdMetadata(ctx, config, pollNonZero)
             val path =
                 if (ctx.syscall in PATH_DISK_SYSCALLS) {
                     NativeArena.ofConfined().use { arena ->
@@ -334,7 +331,6 @@ internal class NonBlockingPurityEvaluator(
                 } else {
                     null
                 }
-            val pollNonZero = hasNonZeroPollTimeout(ctx)
             val started = startNanos.get()
             val offsetMs = if (started > 0L) (System.nanoTime() - started) / NANOS_PER_MILLI else 0.0
             evaluator.evaluateSyscall(
@@ -349,6 +345,89 @@ internal class NonBlockingPurityEvaluator(
                 ),
             )
         }
+
+        private fun resolveObservationFdMetadata(
+            ctx: InspectedNotifContext,
+            config: FdClassifierConfig,
+            pollNonZero: Boolean,
+        ): ObservedFdMetadata? =
+            when {
+                ctx.syscall in FD_ARG_SYSCALLS -> ctx.fdTable.inspectMetadata(ctx.args.getOrElse(0) { -1L }.toInt(), config)
+                pollNonZero && ctx.syscall in BLOCKING_POLL_SYSCALLS -> resolveBlockingPollFdMetadata(ctx, config)
+                else -> null
+            }
+
+        private fun resolveBlockingPollFdMetadata(
+            ctx: InspectedNotifContext,
+            config: FdClassifierConfig,
+        ): ObservedFdMetadata? {
+            val fds = readPolledFdList(ctx)
+            if (fds == null || fds.isEmpty()) return null
+            var result: ObservedFdMetadata? = null
+            for (fd in fds) {
+                val meta = ctx.fdTable.inspectMetadata(fd, config)
+                if (meta == null || meta.kind != FdKind.EVENT_LOOP_SELECTOR) {
+                    result = meta
+                    break
+                }
+                if (result == null) result = meta
+            }
+            return result
+        }
+
+        private fun readPolledFdList(ctx: InspectedNotifContext): IntArray? =
+            NativeArena.ofConfined().use { arena ->
+                with(arena) {
+                    when (ctx.syscall) {
+                        ObservedTestSyscall.POLL, ObservedTestSyscall.PPOLL ->
+                            ctx.payloadReader.readPollFds(Tid(ctx.tid), ctx.args.getOrElse(0) { 0L }, ctx.args.getOrElse(1) { 0L })
+                        ObservedTestSyscall.SELECT, ObservedTestSyscall.PSELECT6 ->
+                            ctx.payloadReader.readSelectFds(
+                                Tid(ctx.tid),
+                                ctx.args.getOrElse(0) { 0L },
+                                ctx.args.getOrElse(1) { 0L },
+                                ctx.args.getOrElse(2) { 0L },
+                                ctx.args.getOrElse(SELECT_EXCEPTFDS_ARG_IDX) { 0L },
+                            )
+                        ObservedTestSyscall.SOCKET,
+                        ObservedTestSyscall.CONNECT,
+                        ObservedTestSyscall.ACCEPT,
+                        ObservedTestSyscall.ACCEPT4,
+                        ObservedTestSyscall.SENDTO,
+                        ObservedTestSyscall.RECVFROM,
+                        ObservedTestSyscall.SENDMSG,
+                        ObservedTestSyscall.RECVMSG,
+                        ObservedTestSyscall.READ,
+                        ObservedTestSyscall.WRITE,
+                        ObservedTestSyscall.READV,
+                        ObservedTestSyscall.WRITEV,
+                        ObservedTestSyscall.OPEN,
+                        ObservedTestSyscall.OPENAT,
+                        ObservedTestSyscall.OPENAT2,
+                        ObservedTestSyscall.CREAT,
+                        ObservedTestSyscall.PREAD64,
+                        ObservedTestSyscall.PWRITE64,
+                        ObservedTestSyscall.PREADV,
+                        ObservedTestSyscall.PWRITEV,
+                        ObservedTestSyscall.PREADV2,
+                        ObservedTestSyscall.PWRITEV2,
+                        ObservedTestSyscall.FSYNC,
+                        ObservedTestSyscall.FDATASYNC,
+                        ObservedTestSyscall.STATX,
+                        ObservedTestSyscall.NEWFSTATAT,
+                        ObservedTestSyscall.UNLINK,
+                        ObservedTestSyscall.UNLINKAT,
+                        ObservedTestSyscall.FUTEX,
+                        ObservedTestSyscall.FUTEX_WAITV,
+                        ObservedTestSyscall.NANOSLEEP,
+                        ObservedTestSyscall.CLOCK_NANOSLEEP,
+                        ObservedTestSyscall.EPOLL_WAIT,
+                        ObservedTestSyscall.EPOLL_PWAIT,
+                        ObservedTestSyscall.EPOLL_PWAIT2,
+                        -> null
+                    }
+                }
+            }
 
         private fun hasNonZeroPollTimeout(ctx: InspectedNotifContext): Boolean =
             when (ctx.syscall) {
@@ -405,6 +484,7 @@ internal class NonBlockingPurityEvaluator(
 
         private const val POLL_TIMEOUT_ARG_IDX = 2
         private const val PPOLL_TIMEOUT_ARG_IDX = 2
+        private const val SELECT_EXCEPTFDS_ARG_IDX = 3
         private const val SELECT_TIMEOUT_ARG_IDX = 4
         private const val NANOS_PER_MILLI = 1_000_000.0
     }

@@ -167,6 +167,30 @@ class IoBoundaryEvaluatorTest {
         assertTrue(!IoBoundaryEvaluator.shouldReadConnectTarget(ObservedTestSyscall.READ))
     }
 
+    @Test
+    fun `forbidDiskIo toggles on and off cleanly while ignoreClasspathJars stays independently configurable`() {
+        val disabled =
+            IoBoundarySpec
+                .builder()
+                .forbidDiskIo()
+                .forbidDiskIo(false)
+                .build()
+        assertTrue(!disabled.forbidDiskIo)
+
+        val strict = IoBoundarySpec.builder().forbidDiskIo(enabled = true, ignoreClasspathJars = false).build()
+        assertTrue(strict.forbidDiskIo)
+        assertTrue(!strict.ignoreClasspathJars)
+
+        val toggledJar =
+            IoBoundarySpec
+                .builder()
+                .forbidDiskIo()
+                .ignoreClasspathJars(false)
+                .build()
+        assertTrue(toggledJar.forbidDiskIo)
+        assertTrue(!toggledJar.ignoreClasspathJars)
+    }
+
     private fun correlation(
         logicalId: Long,
         isVirtual: Boolean,

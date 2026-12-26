@@ -49,6 +49,7 @@ internal class FdDescriptorTable(
     private val fdDirProvider: () -> Array<String>? = { File("/proc/self/fd").list() },
 ) {
     private val cache = ConcurrentHashMap<Int, RawFdFacts>()
+    private val lastObservedTarget = ConcurrentHashMap<Int, ObservedEndpointMemory>()
 
     fun inspect(
         fd: Int,
@@ -57,7 +58,7 @@ internal class FdDescriptorTable(
     ): ObservedFdMetadataResult? {
         if (fd < 0) return null
         val facts = readOrReuseFacts(fd, forcePeerRefresh = connectTarget == null) ?: return null
-        val effectivePeer = connectTarget ?: facts.peer
+        val effectivePeer = resolveEffectivePeer(fd, facts, connectTarget)
         val kind = classify(facts, config, effectivePeer)
         val path =
             when {
@@ -104,6 +105,44 @@ internal class FdDescriptorTable(
 
     fun clear() {
         cache.clear()
+        lastObservedTarget.clear()
+    }
+
+    private fun resolveEffectivePeer(
+        fd: Int,
+        facts: RawFdFacts,
+        connectTarget: NetworkEndpoint?,
+    ): NetworkEndpoint? =
+        when {
+            facts.fileType != NativeConstants.S_IFSOCK -> {
+                lastObservedTarget.remove(fd)
+                connectTarget ?: facts.peer
+            }
+            connectTarget != null -> {
+                if (facts.sockType == NativeConstants.SOCK_DGRAM && facts.peer == null) {
+                    lastObservedTarget[fd] = ObservedEndpointMemory(facts.dev, facts.ino, connectTarget)
+                }
+                connectTarget
+            }
+            facts.peer != null -> {
+                lastObservedTarget.remove(fd)
+                facts.peer
+            }
+            else -> lookupRememberedTarget(fd, facts.dev, facts.ino)
+        }
+
+    private fun lookupRememberedTarget(
+        fd: Int,
+        dev: Long,
+        ino: Long,
+    ): NetworkEndpoint? {
+        val remembered = lastObservedTarget[fd]
+        return if (remembered != null && remembered.dev == dev && remembered.ino == ino) {
+            remembered.endpoint
+        } else {
+            lastObservedTarget.remove(fd)
+            null
+        }
     }
 
     private fun readOrReuseFacts(
@@ -115,6 +154,7 @@ internal class FdDescriptorTable(
             val token = FileDescriptor.generic(fd)
             if (native.fileSystem.fstat(token, buf.statBefore) !is LinuxNative.SyscallResult.Success) {
                 cache.remove(fd)
+                lastObservedTarget.remove(fd)
                 return null
             }
             val devBefore = buf.statBefore.readLong(Layouts.STAT_DEV_OFFSET)
@@ -308,6 +348,12 @@ internal class FdDescriptorTable(
                 inode = inode,
             )
     }
+
+    private class ObservedEndpointMemory(
+        val dev: Long,
+        val ino: Long,
+        val endpoint: NetworkEndpoint,
+    )
 
     private class RawFdFacts(
         val dev: Long,
