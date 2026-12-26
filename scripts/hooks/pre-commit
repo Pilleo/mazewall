@@ -192,16 +192,111 @@ fi
 AUDIT_S=$(( $(date +%s) - PRECOMMIT_START_S ))
 echo '==> Staged security audit passed.'
 
-# 3. Run fast host-safe verification on commit (privileged kernelCheck + Docker CONFINED live in pre-push).
-# Full log kept at /tmp/mazewall-precommit-test.log: intermittent failures have occurred that
+# 3. Run host-safe verification on commit (privileged kernelCheck + Docker CONFINED live in pre-push).
+# Docs-only commits run only the lightweight documentation validators.
+# Full log kept in per-checkout HOOK_STATE_DIR: intermittent failures have occurred that
 # leave no trace in result XMLs (issue-20260823-172001 watch item) — always capture the run.
 # Set MAZEWALL_PRECOMMIT_FULL=1 to run the legacy full build + CONFINED gate on commit.
+
+CHECKOUT_KEY="$(printf '%s' "$ROOT_DIR" | sha256sum | cut -c1-12)"
+HOOK_USER_DIR="${XDG_RUNTIME_DIR:-/tmp}/mazewall-hooks-$(id -u)"
+HOOK_STATE_DIR="${HOOK_USER_DIR}/${CHECKOUT_KEY}"
+mkdir -p "$HOOK_STATE_DIR"
+chmod 700 "$HOOK_STATE_DIR"
+GRADLE_LOCK="$HOOK_STATE_DIR/gradle.lock"
+CONFINED_DOCKER_LOCK="$HOOK_USER_DIR/confined-docker.lock"
+PRECOMMIT_TEST_LOG="$HOOK_STATE_DIR/precommit-test.log"
+PRECOMMIT_CONFINED_LOG="$HOOK_STATE_DIR/precommit-confined.log"
+PRECOMMIT_CONFINED_FAIL_LOG="$HOOK_STATE_DIR/precommit-confined-last-fail.log"
+PRECOMMIT_BUILD_LOGIC_LOG="$HOOK_STATE_DIR/precommit-build-logic.log"
+PRECOMMIT_TOOLS_CI_LOG="$HOOK_STATE_DIR/precommit-tools-ci.log"
+
+run_without_git_local_environment() (
+  # The staged audit retains its Git context. Child build processes may use foreign repositories.
+  local names name
+  names=$(git rev-parse --local-env-vars) || exit $?
+  for name in $names; do
+    unset "$name" || exit $?
+  done
+  "$@"
+)
+
+run_locked_timed() {
+  local lock_file="$1"
+  shift
+  local stamp pre_s end_s start_s rc=0
+  stamp="$(mktemp "$HOOK_STATE_DIR/precommit-stamp.XXXXXX" 2>/dev/null || true)"
+  pre_s="$(date +%s)"
+  if ! run_without_git_local_environment \
+    flock -w 900 "$lock_file" bash -c '
+      stamp="$1"; shift
+      if [ -n "$stamp" ]; then date +%s > "$stamp" 2>/dev/null || true; fi
+      exec "$@"
+    ' _ "$stamp" "$@"; then
+    rc=1
+  fi
+  end_s="$(date +%s)"
+  start_s="$pre_s"
+  if [[ -n "$stamp" && -s "$stamp" ]]; then
+    read -r start_s < "$stamp" || start_s="$pre_s"
+  fi
+  rm -f "$stamp" 2>/dev/null || true
+  if [[ "$start_s" =~ ^[0-9]+$ ]] && (( start_s >= pre_s )); then
+    TIMED_STAGE_WAIT_S=$((start_s - pre_s))
+    TIMED_STAGE_RUN_S=$((end_s - start_s))
+  else
+    TIMED_STAGE_WAIT_S=0
+    TIMED_STAGE_RUN_S=$((end_s - pre_s))
+  fi
+  return "$rc"
+}
 
 # Portal tests are part of the commit gate when :portals:runtime participates in the build.
 # Inclusion is read directly from settings.gradle.kts: probing via './gradlew projects'
 # would cost two full Gradle configuration passes per commit for statically known facts.
 PRECOMMIT_FULL_LC="${MAZEWALL_PRECOMMIT_FULL:-0}"
 PRECOMMIT_FULL_LC="${PRECOMMIT_FULL_LC,,}"
+
+# keep in sync with scripts/hooks/pre-push
+DOCS_ONLY_REGEX='^(docs/|\.agents/)|^[^/]+\.md$|(^|/)AGENTS\.md$'
+DOCS_ONLY_COMMIT=false
+if [[ "$PRECOMMIT_FULL_LC" != "1" && "$PRECOMMIT_FULL_LC" != "true" && -n "$STAGED_FILES" ]]; then
+  DOCS_ONLY_COMMIT=true
+  while IFS= read -r staged_path; do
+    [[ -n "$staged_path" ]] || continue
+    if ! [[ "$staged_path" =~ $DOCS_ONLY_REGEX ]]; then
+      DOCS_ONLY_COMMIT=false
+      break
+    fi
+  done <<< "$STAGED_FILES"
+fi
+
+if [[ "$DOCS_ONLY_COMMIT" == true ]]; then
+  CONFINED_MODE="docs-only"
+  CURRENT_STAGE="gradle"
+  DOCS_TASKS=("validateBacklog" "validateDocRefs" "verifyArchitectureAtlas")
+  if [[ -f "$ROOT_DIR/build-logic/src/main/kotlin/mazewall.root-conventions.gradle.kts" ]] && grep -q verifyAgentRouting "$ROOT_DIR/build-logic/src/main/kotlin/mazewall.root-conventions.gradle.kts"; then
+    DOCS_TASKS+=("verifyAgentRouting")
+  fi
+  DOCS_ARGS=("${DOCS_TASKS[@]}" --build-cache --configuration-cache)
+  echo "==> Docs-only commit: running documentation validators only."
+  echo "==> Build tasks to run: ${DOCS_ARGS[*]}"
+  gradle_rc=0
+  run_locked_timed "$GRADLE_LOCK" ./gradlew "${DOCS_ARGS[@]}" > "$PRECOMMIT_TEST_LOG" 2>&1 || gradle_rc=$?
+  LOCK_WAIT_S=$((LOCK_WAIT_S + TIMED_STAGE_WAIT_S))
+  GRADLE_S=$TIMED_STAGE_RUN_S
+  if (( gradle_rc != 0 )); then
+    echo "--- Failing validators ---"
+    tail -30 "$PRECOMMIT_TEST_LOG" || true
+    echo "--------------------------"
+    echo "ERROR: Documentation validation failed. Commit aborted. Full log: $PRECOMMIT_TEST_LOG"
+    exit 1
+  fi
+  CURRENT_STAGE="done"
+  echo "==> Security audit and docs-only validation passed successfully."
+  exit 0
+fi
+
 if [[ "$PRECOMMIT_FULL_LC" == "1" || "$PRECOMMIT_FULL_LC" == "true" ]]; then
   BUILD_TASKS=("build")
   CONFINED_MODE="inline"
@@ -231,61 +326,20 @@ GRADLE_ARGS+=(--build-cache --configuration-cache)
 
 echo "==> Running fast Gradle unitCheck (privileged kernel/CONFINED checks run on pre-push)..."
 echo "==> Build tasks to run: ${GRADLE_ARGS[*]}"
-# Gradle test workers write module-local binary result files.  Concurrent commit hooks
-# in this checkout can otherwise race on those files and surface as EOF/missing-result
-# failures unrelated to either change.  Serialize only this shared-output gate.
-PRECOMMIT_TEST_LOCK=/tmp/mazewall-precommit-test.lock
-run_without_git_local_environment() (
-  # The staged audit retains its Git context. Child build processes may use foreign repositories.
-  local names name
-  names=$(git rev-parse --local-env-vars) || exit $?
-  for name in $names; do
-    unset "$name" || exit $?
-  done
-  "$@"
-)
-
-run_locked_timed() {
-  local stamp pre_s end_s start_s rc=0
-  stamp="$(mktemp /tmp/mazewall-precommit-stamp.XXXXXX 2>/dev/null || true)"
-  pre_s="$(date +%s)"
-  if ! run_without_git_local_environment \
-    flock -w 900 "$PRECOMMIT_TEST_LOCK" bash -c '
-      stamp="$1"; shift
-      if [ -n "$stamp" ]; then date +%s > "$stamp" 2>/dev/null || true; fi
-      exec "$@"
-    ' _ "$stamp" "$@"; then
-    rc=1
-  fi
-  end_s="$(date +%s)"
-  start_s="$pre_s"
-  if [[ -n "$stamp" && -s "$stamp" ]]; then
-    read -r start_s < "$stamp" || start_s="$pre_s"
-  fi
-  rm -f "$stamp" 2>/dev/null || true
-  if [[ "$start_s" =~ ^[0-9]+$ ]] && (( start_s >= pre_s )); then
-    TIMED_STAGE_WAIT_S=$((start_s - pre_s))
-    TIMED_STAGE_RUN_S=$((end_s - start_s))
-  else
-    TIMED_STAGE_WAIT_S=0
-    TIMED_STAGE_RUN_S=$((end_s - pre_s))
-  fi
-  return "$rc"
-}
 
 CURRENT_STAGE="gradle"
 gradle_rc=0
-run_locked_timed ./gradlew "${GRADLE_ARGS[@]}" > /tmp/mazewall-precommit-test.log 2>&1 || gradle_rc=$?
+run_locked_timed "$GRADLE_LOCK" ./gradlew "${GRADLE_ARGS[@]}" > "$PRECOMMIT_TEST_LOG" 2>&1 || gradle_rc=$?
 LOCK_WAIT_S=$((LOCK_WAIT_S + TIMED_STAGE_WAIT_S))
 GRADLE_S=$TIMED_STAGE_RUN_S
 if (( gradle_rc != 0 )); then
   echo "--- Failing tests ---"
-  grep -E "FAILED$|FAILED |e: " /tmp/mazewall-precommit-test.log | head -20 || true
+  grep -E "FAILED$|FAILED |e: " "$PRECOMMIT_TEST_LOG" | head -20 || true
   echo "-------------------"
   if [[ "$CONFINED_MODE" == "inline" ]]; then
-    echo "ERROR: Full Gradle build failed. Commit aborted. Full log: /tmp/mazewall-precommit-test.log"
+    echo "ERROR: Full Gradle build failed. Commit aborted. Full log: $PRECOMMIT_TEST_LOG"
   else
-    echo "ERROR: Fast Gradle unitCheck failed. Commit aborted. Full log: /tmp/mazewall-precommit-test.log"
+    echo "ERROR: Fast Gradle unitCheck failed. Commit aborted. Full log: $PRECOMMIT_TEST_LOG"
   fi
   exit 1
 fi
@@ -309,15 +363,15 @@ if [[ "$SPLIT_CONFINED_LANE" == true ]]; then
       CURRENT_STAGE="confined"
       echo "==> Running CONFINED kernel lane in rootful Docker (CAP_CHECKPOINT_RESTORE)..."
       confined_rc=0
-      run_locked_timed bash -eu -c 'source "$1/scripts/confined_build_lane.sh"; run_confined_build_lane "$1"' _ "$ROOT_DIR" > /tmp/mazewall-precommit-confined.log 2>&1 || confined_rc=$?
+      run_locked_timed "$CONFINED_DOCKER_LOCK" bash -eu -c 'source "$1/scripts/confined_build_lane.sh"; run_confined_build_lane "$1"' _ "$ROOT_DIR" > "$PRECOMMIT_CONFINED_LOG" 2>&1 || confined_rc=$?
       LOCK_WAIT_S=$((LOCK_WAIT_S + TIMED_STAGE_WAIT_S))
       CONFINED_S=$TIMED_STAGE_RUN_S
       if (( confined_rc != 0 )); then
-        cp -f /tmp/mazewall-precommit-confined.log /tmp/mazewall-precommit-confined-last-fail.log 2>/dev/null || true
+        cp -f "$PRECOMMIT_CONFINED_LOG" "$PRECOMMIT_CONFINED_FAIL_LOG" 2>/dev/null || true
         echo "--- Confined helper lane failure ---"
-        tail -30 /tmp/mazewall-precommit-confined.log || true
+        tail -30 "$PRECOMMIT_CONFINED_LOG" || true
         echo "------------------------------------"
-        echo "ERROR: CONFINED kernel lane failed. Commit aborted. Full log: /tmp/mazewall-precommit-confined.log (preserved at /tmp/mazewall-precommit-confined-last-fail.log)"
+        echo "ERROR: CONFINED kernel lane failed. Commit aborted. Full log: $PRECOMMIT_CONFINED_LOG (preserved at $PRECOMMIT_CONFINED_FAIL_LOG)"
         exit 1
       fi
       if [[ -s "$CONFINED_FP" ]]; then
@@ -332,14 +386,14 @@ if [[ -d "$ROOT_DIR/build-logic" ]] && grep -Eq '^build-logic/' <<< "$STAGED_FIL
   CURRENT_STAGE="build_logic"
   echo "==> Staged changes touch build-logic/; running fast plugin validation and unit tests..."
   build_logic_rc=0
-  run_locked_timed ./gradlew -p build-logic validatePlugins ktlintCheck test jacocoTestCoverageVerification --build-cache --configuration-cache > /tmp/mazewall-precommit-build-logic.log 2>&1 || build_logic_rc=$?
+  run_locked_timed "$GRADLE_LOCK" ./gradlew -p build-logic validatePlugins ktlintCheck test jacocoTestCoverageVerification --build-cache --configuration-cache > "$PRECOMMIT_BUILD_LOGIC_LOG" 2>&1 || build_logic_rc=$?
   LOCK_WAIT_S=$((LOCK_WAIT_S + TIMED_STAGE_WAIT_S))
   BUILD_LOGIC_S=$TIMED_STAGE_RUN_S
   if (( build_logic_rc != 0 )); then
     echo "--- build-logic check failures ---"
-    tail -30 /tmp/mazewall-precommit-build-logic.log || true
+    tail -30 "$PRECOMMIT_BUILD_LOGIC_LOG" || true
     echo "----------------------------------"
-    echo "ERROR: build-logic validation/unit tests failed. Commit aborted. Full log: /tmp/mazewall-precommit-build-logic.log"
+    echo "ERROR: build-logic validation/unit tests failed. Commit aborted. Full log: $PRECOMMIT_BUILD_LOGIC_LOG"
     exit 1
   fi
 fi
@@ -348,14 +402,14 @@ if [[ -d "$ROOT_DIR/tools/ci" ]] && grep -Eq '^(tools/ci/|\.github/|scripts/)' <
   CURRENT_STAGE="tools_ci"
   echo "==> Staged changes touch CI tooling/workflows/scripts/; running tools/ci check..."
   tools_ci_rc=0
-  run_locked_timed ./gradlew -p tools/ci check --build-cache --configuration-cache > /tmp/mazewall-precommit-tools-ci.log 2>&1 || tools_ci_rc=$?
+  run_locked_timed "$GRADLE_LOCK" ./gradlew -p tools/ci check --build-cache --configuration-cache > "$PRECOMMIT_TOOLS_CI_LOG" 2>&1 || tools_ci_rc=$?
   LOCK_WAIT_S=$((LOCK_WAIT_S + TIMED_STAGE_WAIT_S))
   TOOLS_CI_S=$TIMED_STAGE_RUN_S
   if (( tools_ci_rc != 0 )); then
     echo "--- tools/ci check failures ---"
-    tail -30 /tmp/mazewall-precommit-tools-ci.log || true
+    tail -30 "$PRECOMMIT_TOOLS_CI_LOG" || true
     echo "-------------------------------"
-    echo "ERROR: tools/ci check failed. Commit aborted. Full log: /tmp/mazewall-precommit-tools-ci.log"
+    echo "ERROR: tools/ci check failed. Commit aborted. Full log: $PRECOMMIT_TOOLS_CI_LOG"
     exit 1
   fi
 fi

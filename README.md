@@ -458,9 +458,13 @@ has real assertions, a short outcome trace and its own native/resource lifetime.
 
 Use `./gradlew unitCheck` for host-safe tests and coverage, `./gradlew kernelCheck` for privileged kernel integration tests, and `./gradlew build` for the full merge gate. Normal verification is read-only; run `./gradlew format` or `./gradlew installGitHooks` only when those explicit maintenance actions are intended. Dependency changes require a reviewed `./gradlew dependencies --write-locks --write-verification-metadata sha256` update.
 
-The installed version-controlled commit hook also requires the full `./gradlew build`
-without excluding `check`; any failed verification blocks the commit. See
-[commit verification](CONTRIBUTING.md#commit-verification) for its log and regression check.
+The installed version-controlled `pre-commit` hook runs staged security audits and
+`./gradlew unitCheck` (or lightweight documentation validators only on docs-only
+commits); `pre-push` runs `kernelCheck`, `verifyGradleReproducibility`, and the
+fingerprint-cached rootful Docker `CONFINED` lane (skipping pure-doc pushes, including
+new branches against `origin/master`). Any failed verification blocks the commit or
+push. See [commit verification](CONTRIBUTING.md#commit-verification) for log locations
+and regression checks.
 
 | I want to… | Go to |
 |---|---|

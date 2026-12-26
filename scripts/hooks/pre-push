@@ -70,6 +70,8 @@ record_prepush_timing() {
 
 trap record_prepush_timing EXIT
 
+# keep in sync with scripts/hooks/pre-commit
+DOCS_ONLY_REGEX='^(docs/|\.agents/)|^[^/]+\.md$|(^|/)AGENTS\.md$'
 ZERO_OID="0000000000000000000000000000000000000000"
 ref_count=0
 non_delete_count=0
@@ -86,24 +88,30 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
     continue
   fi
   non_delete_count=$((non_delete_count + 1))
+  diff_base="$remote_sha"
   if [[ "$remote_sha" == "$ZERO_OID" || "$remote_sha" =~ ^0+$ ]]; then
-    docs_only=false
-    continue
-  fi
-  if ! git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
+    if git rev-parse --verify -q refs/remotes/origin/master >/dev/null 2>&1 \
+      && diff_base="$(git merge-base refs/remotes/origin/master "$local_sha" 2>/dev/null)" \
+      && [[ -n "$diff_base" ]]; then
+      :
+    else
+      docs_only=false
+      continue
+    fi
+  elif ! git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
     docs_only=false
     continue
   fi
   if [[ "$docs_only" == true ]]; then
     range_files=""
-    if ! range_files="$(git diff --name-only "${remote_sha}..${local_sha}" 2>/dev/null)"; then
+    if ! range_files="$(git diff --name-only "${diff_base}..${local_sha}" 2>/dev/null)"; then
       docs_only=false
       continue
     fi
     while IFS= read -r changed_path; do
       [[ -n "$changed_path" ]] || continue
       changed_file_count=$((changed_file_count + 1))
-      if ! [[ "$changed_path" =~ ^(docs/|\.agents/|[^/]+\.md$) ]]; then
+      if ! [[ "$changed_path" =~ $DOCS_ONLY_REGEX ]]; then
         docs_only=false
         break
       fi
@@ -119,11 +127,21 @@ fi
 
 if (( non_delete_count > 0 && changed_file_count > 0 )) && [[ "$docs_only" == true ]]; then
   PREPUSH_MODE="docs-skip"
-  echo "==> Pure-doc push (${changed_file_count} file(s) matching docs/, .agents/, or root *.md); skipping kernelCheck and CONFINED verification."
+  echo "==> Pure-doc push (${changed_file_count} file(s) matching docs/, .agents/, root *.md, or AGENTS.md); skipping kernelCheck and CONFINED verification."
   exit 0
 fi
 
 ROOT_DIR="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+CHECKOUT_KEY="$(printf '%s' "$ROOT_DIR" | sha256sum | cut -c1-12)"
+HOOK_USER_DIR="${XDG_RUNTIME_DIR:-/tmp}/mazewall-hooks-$(id -u)"
+HOOK_STATE_DIR="${HOOK_USER_DIR}/${CHECKOUT_KEY}"
+mkdir -p "$HOOK_STATE_DIR"
+chmod 700 "$HOOK_STATE_DIR"
+GRADLE_LOCK="$HOOK_STATE_DIR/gradle.lock"
+CONFINED_DOCKER_LOCK="$HOOK_USER_DIR/confined-docker.lock"
+PREPUSH_TEST_LOG="$HOOK_STATE_DIR/prepush-test.log"
+PREPUSH_CONFINED_LOG="$HOOK_STATE_DIR/prepush-confined.log"
+PREPUSH_CONFINED_FAIL_LOG="$HOOK_STATE_DIR/prepush-confined-last-fail.log"
 
 if ! grep -Eq '^[[:space:]]*include\(":portals:runtime"\)' "$ROOT_DIR/settings.gradle.kts"; then
   echo "!!! GATE DEGRADED: ':portals:runtime' is not included in settings.gradle.kts."
@@ -148,7 +166,6 @@ GRADLE_ARGS+=(--build-cache --configuration-cache)
 echo "==> Running privileged kernelCheck and reproducibility verification before push..."
 echo "==> Build tasks to run: ${GRADLE_ARGS[*]}"
 
-PREPUSH_TEST_LOCK=/tmp/mazewall-precommit-test.lock
 run_without_git_local_environment() (
   local names name
   names=$(git rev-parse --local-env-vars) || exit $?
@@ -159,16 +176,18 @@ run_without_git_local_environment() (
 )
 
 run_locked() {
-  run_without_git_local_environment flock -w 900 "$PREPUSH_TEST_LOCK" "$@" </dev/null
+  local lock_file="$1"
+  shift
+  run_without_git_local_environment flock -w 900 "$lock_file" "$@" </dev/null
 }
 
 gradle_rc=0
-run_locked ./gradlew "${GRADLE_ARGS[@]}" > /tmp/mazewall-prepush-test.log 2>&1 || gradle_rc=$?
+run_locked "$GRADLE_LOCK" ./gradlew "${GRADLE_ARGS[@]}" > "$PREPUSH_TEST_LOG" 2>&1 || gradle_rc=$?
 if (( gradle_rc != 0 )); then
   echo "--- Failing tests ---"
-  grep -E "FAILED$|FAILED |e: " /tmp/mazewall-prepush-test.log | head -20 || true
+  grep -E "FAILED$|FAILED |e: " "$PREPUSH_TEST_LOG" | head -20 || true
   echo "-------------------"
-  echo "ERROR: Privileged kernelCheck failed. Push aborted. Full log: /tmp/mazewall-prepush-test.log"
+  echo "ERROR: Privileged kernelCheck failed. Push aborted. Full log: $PREPUSH_TEST_LOG"
   exit 1
 fi
 
@@ -187,13 +206,13 @@ if [[ "$SPLIT_CONFINED_LANE" == true ]]; then
       rm -f "$CONFINED_OK"
       echo "==> Running CONFINED kernel lane in rootful Docker (CAP_CHECKPOINT_RESTORE)..."
       confined_rc=0
-      run_locked bash -eu -c 'source "$1/scripts/confined_build_lane.sh"; run_confined_build_lane "$1"' _ "$ROOT_DIR" > /tmp/mazewall-prepush-confined.log 2>&1 || confined_rc=$?
+      run_locked "$CONFINED_DOCKER_LOCK" bash -eu -c 'source "$1/scripts/confined_build_lane.sh"; run_confined_build_lane "$1"' _ "$ROOT_DIR" > "$PREPUSH_CONFINED_LOG" 2>&1 || confined_rc=$?
       if (( confined_rc != 0 )); then
-        cp -f /tmp/mazewall-prepush-confined.log /tmp/mazewall-prepush-confined-last-fail.log 2>/dev/null || true
+        cp -f "$PREPUSH_CONFINED_LOG" "$PREPUSH_CONFINED_FAIL_LOG" 2>/dev/null || true
         echo "--- Confined helper lane failure ---"
-        tail -30 /tmp/mazewall-prepush-confined.log || true
+        tail -30 "$PREPUSH_CONFINED_LOG" || true
         echo "------------------------------------"
-        echo "ERROR: CONFINED kernel lane failed. Push aborted. Full log: /tmp/mazewall-prepush-confined.log (preserved at /tmp/mazewall-prepush-confined-last-fail.log)"
+        echo "ERROR: CONFINED kernel lane failed. Push aborted. Full log: $PREPUSH_CONFINED_LOG (preserved at $PREPUSH_CONFINED_FAIL_LOG)"
         exit 1
       fi
       if [[ -s "$CONFINED_FP" ]]; then
