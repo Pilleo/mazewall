@@ -1108,6 +1108,9 @@ public final class io/mazewall/sbob/core/SinkSiteReconciler {
 	public final fun parseJvmEnricherJson (Ljava/lang/String;)Ljava/util/List;
 	public final fun parseJvmEnricherJson (Ljava/lang/String;Ljava/lang/String;)Ljava/util/List;
 	public static synthetic fun parseJvmEnricherJson$default (Lio/mazewall/sbob/core/SinkSiteReconciler;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/List;
+	public final fun parseKubescapeCrdDocument (Ljava/lang/String;)Ljava/util/List;
+	public final fun parseKubescapeCrdDocument (Ljava/lang/String;Ljava/lang/String;)Ljava/util/List;
+	public static synthetic fun parseKubescapeCrdDocument$default (Lio/mazewall/sbob/core/SinkSiteReconciler;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/List;
 	public final fun parseKubescapeEnrichmentJson (Ljava/lang/String;)Ljava/util/List;
 	public final fun parseKubescapeEnrichmentJson (Ljava/lang/String;Ljava/lang/String;)Ljava/util/List;
 	public static synthetic fun parseKubescapeEnrichmentJson$default (Lio/mazewall/sbob/core/SinkSiteReconciler;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/List;
