@@ -22,7 +22,7 @@ public sealed class Arch private constructor(
     /** Returns the syscall number for [syscall] on this architecture, or `-1` if unavailable. */
     public operator fun get(syscall: Syscall): Int = syscall.numberFor(this)
 
-    // Frozen Tier E compat bridges (excluded from platform.api via @MazewallInternal).
+    // JVMTI-eBPF Stack Profiler compat bridges (excluded from platform.api via @MazewallInternal).
     @MazewallInternal
     public val clockGettime: Int get() = Syscall.CLOCK_GETTIME.numberFor(this)
 

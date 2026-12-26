@@ -22,11 +22,11 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
- * End-to-end real-kernel Mode B (`libmazewall_manifest_probe.so` + `libmazewall_live_stack.so`
+ * End-to-end real-kernel Live Corridor (`libmazewall_manifest_probe.so` + `libmazewall_live_stack.so`
  * + Manifest v2 + JPMS `--module-path` + `LiveCorridorPlan` v1 + `O_NOFOLLOW` + `/proc/self/map_files`)
  * verification inside the confined helper container.
  */
-class LiveStackModeBConfinedIntegrationTest {
+class LiveCorridorConfinedIntegrationTest {
     @TempDir
     lateinit var tempDir: Path
 
@@ -47,7 +47,7 @@ class LiveStackModeBConfinedIntegrationTest {
         listOf("helper", "enforcer", "kotlin_stdlib")
 
     @Test
-    fun `Manifest v2 probe and Mode B agent verify module-path boundaries, plan v1, and refuse tampered jars or plan`() {
+    fun `Manifest v2 probe and Live Corridor agent verify module-path boundaries, plan v1, and refuse tampered jars or plan`() {
         cleanLiveDir()
         try {
             val work = tempDir.toRealPath()
@@ -93,8 +93,8 @@ class LiveStackModeBConfinedIntegrationTest {
                     add("out_dir=$liveDir")
                     add("target_agent=$stagedAgent")
                     add("source=confined:mode-b-e2e")
-                    add("dump_class=com/example/mazewall/confined/LiveStackModeBProbeDriver")
-                    add("target_main=com.example.mazewall.confined.LiveStackModeBChild")
+                    add("dump_class=com/example/mazewall/confined/LiveCorridorProbeDriver")
+                    add("target_main=com.example.mazewall.confined.LiveCorridorConfinedChild")
                     add("target_arg=$stagedAgent")
                     add("target_arg=$appDir")
                     add("target_arg=$outsideFile")
@@ -113,7 +113,7 @@ class LiveStackModeBConfinedIntegrationTest {
                     add("-agentpath:$stagedProbe=$specConf")
                     add("-cp")
                     add(cpString)
-                    add("com.example.mazewall.confined.LiveStackModeBProbeDriver")
+                    add("com.example.mazewall.confined.LiveCorridorProbeDriver")
                     coreWitnesses.forEach { (cls, _) -> add(cls) }
                 }
             val probeResult = runChild(probeCmd, work)
@@ -129,7 +129,7 @@ class LiveStackModeBConfinedIntegrationTest {
                     add("-agentpath:$stagedAgent=live-stack=only")
                     add("-cp")
                     add(cpString)
-                    add("com.example.mazewall.confined.LiveStackModeBChild")
+                    add("com.example.mazewall.confined.LiveCorridorConfinedChild")
                     add(stagedAgent.toString())
                     add(appDir.toString())
                     add(outsideFile.toString())
@@ -137,7 +137,7 @@ class LiveStackModeBConfinedIntegrationTest {
                     add(planSha256)
                 }
             val validResult = runChild(targetCmd, work)
-            assertEquals(0, validResult.exitCode, "Mode B child failed: ${validResult.output}")
+            assertEquals(0, validResult.exitCode, "Live Corridor child failed: ${validResult.output}")
             assertTrue(validResult.output.contains("MODE_B_JPMS_FFM_BOUNDARY_OK"), validResult.output)
             assertTrue(validResult.output.contains("MODE_B_NOFOLLOW_OK"), validResult.output)
             assertTrue(validResult.output.contains("MODE_B_CONFINED_ADDFD_OK"), validResult.output)
@@ -214,8 +214,8 @@ class LiveStackModeBConfinedIntegrationTest {
                 add("live_dir=$customLiveDir")
                 add("target_agent=$stagedAgent")
                 add("source=confined:mode-b-custom-live-dir")
-                add("dump_class=com/example/mazewall/confined/LiveStackModeBProbeDriver")
-                add("target_main=com.example.mazewall.confined.LiveStackModeBChild")
+                add("dump_class=com/example/mazewall/confined/LiveCorridorProbeDriver")
+                add("target_main=com.example.mazewall.confined.LiveCorridorConfinedChild")
                 add("target_arg=$stagedAgent")
                 add("target_arg=$appDir")
                 add("target_arg=$outsideFile")
@@ -231,7 +231,7 @@ class LiveStackModeBConfinedIntegrationTest {
                 add("-agentpath:$stagedProbe=$specConf")
                 add("-cp")
                 add(cpString)
-                add("com.example.mazewall.confined.LiveStackModeBProbeDriver")
+                add("com.example.mazewall.confined.LiveCorridorProbeDriver")
                 coreWitnesses.forEach { (cls, _) -> add(cls) }
             }
         val probeResult = runChild(probeCmd, work)
@@ -252,7 +252,7 @@ class LiveStackModeBConfinedIntegrationTest {
                 add("-agentpath:$stagedAgent=live-stack=only,live-dir=$dir")
                 add("-cp")
                 add(cpString)
-                add("com.example.mazewall.confined.LiveStackModeBChild")
+                add("com.example.mazewall.confined.LiveCorridorConfinedChild")
                 add(stagedAgent.toString())
                 add(appDir.toString())
                 add(outsideFile.toString())
@@ -262,7 +262,7 @@ class LiveStackModeBConfinedIntegrationTest {
 
         // Happy path with custom live-dir.
         val validResult = runChild(targetCmdFor(customLiveDir), work)
-        assertEquals(0, validResult.exitCode, "Mode B custom live-dir child failed: ${validResult.output}")
+        assertEquals(0, validResult.exitCode, "Live Corridor custom live-dir child failed: ${validResult.output}")
         assertTrue(validResult.output.contains("MODE_B_JPMS_FFM_BOUNDARY_OK"), validResult.output)
         assertTrue(validResult.output.contains("MODE_B_NOFOLLOW_OK"), validResult.output)
         assertTrue(validResult.output.contains("MODE_B_CONFINED_ADDFD_OK"), validResult.output)
@@ -306,7 +306,7 @@ class LiveStackModeBConfinedIntegrationTest {
     }
 
     private fun buildCorridorPlan(appJar: Path): LiveCorridorPlan {
-        val entry = LiveCorridorFrame("com.example.mazewall.confined.LiveStackModeBProbeDriver\$EnrolledOperation", "call", "()Ljava/lang/Object;")
+        val entry = LiveCorridorFrame("com.example.mazewall.confined.LiveCorridorProbeDriver\$EnrolledOperation", "call", "()Ljava/lang/Object;")
         val factoryOpen =
             LiveCorridorFrame(
                 "sun.nio.fs.UnixChannelFactory",

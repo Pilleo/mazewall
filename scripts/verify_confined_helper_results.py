@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 
 CLASSES = frozenset({
     "io.mazewall.enforcer.api.execution.ConfinedHelperReadinessIntegrationTest",
-    "io.mazewall.enforcer.api.execution.LiveStackModeBConfinedIntegrationTest",
+    "io.mazewall.enforcer.api.execution.LiveCorridorConfinedIntegrationTest",
     "io.mazewall.ffi.networking.ConfinedHelperProcessIntegrationTest",
     "io.mazewall.ffi.networking.ConfinedHelperProcessWireFaultIntegrationTest",
     "io.mazewall.landlock.OwnedProcFdReopenKernelTest",

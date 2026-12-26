@@ -70,7 +70,7 @@ public class ProtectedLiveOwner internal constructor(
         val prepared =
             when (val res = prepareOwnedStackScoping(runtime, reviewed, limits, resources, agentArtifact, handle, owners, methods, corridors)) {
                 is LiveSetup.Ready -> res.value
-                is LiveSetup.Refused -> error("Mode B prepareOwnedStackScoping refused: ${res.failure}")
+                is LiveSetup.Refused -> error("Live Corridor prepareOwnedStackScoping refused: ${res.failure}")
             }
         return runtime.prepare(policy, limits, prepared)
     }

@@ -8,10 +8,10 @@
 
 Mazewall maintains two distinct mechanisms that historically shared the "Tier E" label:
 
-- **JVMTI-eBPF Stack Profiler** (formerly Mode A, `:profiler-tier-e` -> `:profiler-jvmti-ebpf`, `libmazewall_jvmti_ebpf_profiler.so`): non-blocking eBPF + JVMTI syscall attribution. Target markers and dictionaries are tracee-controlled, so raw output permanently carries `policy_eligibility = false` and `coverage.complete = false` (`toPolicy()` throws `IncompleteProfileException`).
-- **Live Corridor** (formerly Mode B, `FrozenStackScoping.Live` in `:enforcer`, `libmazewall_live_stack.so`): synchronous `USER_NOTIF` + `ConfinedHelperRelay` + `SECCOMP_IOCTL_NOTIF_ADDFD` enforcement restricting `open0`/`openat0` regular-file reads to exact enrolled Java call stacks.
+- **JVMTI-eBPF Stack Profiler** (historically called Tier E Mode A; `:profiler-jvmti-ebpf`, `libmazewall_jvmti_ebpf_profiler.so`): non-blocking eBPF + JVMTI syscall attribution. Target markers and dictionaries are tracee-controlled, so raw output permanently carries `policy_eligibility = false` and `coverage.complete = false` (`toPolicy()` throws `IncompleteProfileException`).
+- **Live Corridor** (historically called Tier E Mode B; `FrozenStackScoping.Live` in `:enforcer`, `libmazewall_live_stack.so`): synchronous `USER_NOTIF` + `ConfinedHelperRelay` + `SECCOMP_IOCTL_NOTIF_ADDFD` enforcement restricting `open0`/`openat0` regular-file reads to exact enrolled Java call stacks.
 
-Previously, [security-model.md](../architecture/security-model.md), [profiler-tier-e.md](../architecture/profiler-tier-e.md), and [tier-e-architecture.md](../architecture/tier-e-architecture.md) forbade any observational telemetry from reaching authorization code. In practice, operators could only build Live Corridor enrollments by hand-reflecting private JDK `sun.nio.fs.*` frames and `:enforcer` worker-tail frames.
+Previously, [security-model.md](../architecture/security-model.md), [profiler-jvmti-ebpf.md](../architecture/profiler-jvmti-ebpf.md), and [jvmti-ebpf-and-live-corridor.md](../architecture/jvmti-ebpf-and-live-corridor.md) forbade any observational telemetry from reaching authorization code. In practice, operators could only build Live Corridor enrollments by hand-reflecting private JDK `sun.nio.fs.*` frames and `:enforcer` worker-tail frames.
 
 ## Decision
 

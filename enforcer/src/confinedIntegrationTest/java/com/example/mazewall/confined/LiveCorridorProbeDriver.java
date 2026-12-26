@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit;
  * Probe driver executed under libmazewall_manifest_probe.so to resolve libnio PLT slots and emit
  * Manifest v2, kept outside io.mazewall.* so modular -cp isolation is proven.
  */
-public final class LiveStackModeBProbeDriver {
+public final class LiveCorridorProbeDriver {
     public enum Mode {
         OPEN0_ALLOWED,
         OPEN0_NOFOLLOW_ALLOWED,
@@ -35,7 +35,7 @@ public final class LiveStackModeBProbeDriver {
 
     public record Request(Mode mode, Path appDir, Path outsideFile) {}
 
-    /** Enrolled helper NOT listed in corridors so Mode B rejects its open0 frame chain. */
+    /** Enrolled helper NOT listed in corridors so Live Corridor rejects its open0 frame chain. */
     public static final class UnenrolledHelper {
         private UnenrolledHelper() {}
 
@@ -45,7 +45,7 @@ public final class LiveStackModeBProbeDriver {
     }
 
     /**
-     * Reviewed Mode B operation callable submitted directly across 4 concurrent worker threads.
+     * Reviewed Live Corridor operation callable submitted directly across 4 concurrent worker threads.
      * Implements Callable<Object> so javac emits no synthetic bridge call() method.
      */
     public static final class EnrolledOperation implements Callable<Object> {
@@ -157,7 +157,7 @@ public final class LiveStackModeBProbeDriver {
 
     private static native void dump0();
 
-    private LiveStackModeBProbeDriver() {}
+    private LiveCorridorProbeDriver() {}
 
     public static void main(String[] args) throws Exception {
         // Resolve both open0 and openat0 lazy PLT slots in libnio.so before dumping Manifest v2.

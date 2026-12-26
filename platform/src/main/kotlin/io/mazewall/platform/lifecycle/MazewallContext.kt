@@ -1,7 +1,7 @@
 package io.mazewall.platform.lifecycle
 
 /**
- * Explicit semantic execution scopes for Tier E syscall attribution.
+ * Explicit semantic execution scopes for JVMTI-eBPF syscall attribution.
  *
  * ```kotlin
  * MazewallContext.withContext(ContextId.of(PDF_PARSE)) { parser.parse(data) }
@@ -17,7 +17,7 @@ package io.mazewall.platform.lifecycle
  * Rationale: seccomp/eBPF task state binds to the underlying carrier LWP; a virtual thread
  * that parks mid-scope leaves its label on the carrier, and the next virtual thread scheduled
  * onto that carrier would inherit a fact about somebody else's work — wrong attribution, not
- * unknown attribution. See `docs/architecture/profiler-tier-e.md` (§11 Risk 5).
+ * unknown attribution. See `docs/architecture/profiler-jvmti-ebpf.md`.
  *
  * # Semantics
  *

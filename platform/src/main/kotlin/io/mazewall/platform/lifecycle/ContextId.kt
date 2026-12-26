@@ -1,8 +1,8 @@
 package io.mazewall.platform.lifecycle
 
 /**
- * Semantic execution context attributed to Linux syscalls by the Tier E enrichment plane
- * (`docs/architecture/profiler-tier-e.md`).
+ * Semantic execution context attributed to Linux syscalls by the JVMTI-eBPF Stack Profiler
+ * (`docs/architecture/profiler-jvmti-ebpf.md`).
  *
  * # UNTRUSTED ATTRIBUTION METADATA
  *

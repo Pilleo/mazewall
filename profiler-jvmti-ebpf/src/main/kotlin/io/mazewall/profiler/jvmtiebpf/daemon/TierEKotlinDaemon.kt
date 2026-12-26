@@ -1,4 +1,4 @@
-@file:JvmName("TierEKotlinDaemonMain")
+@file:JvmName("JvmtiEbpfDaemonMain")
 
 package io.mazewall.profiler.jvmtiebpf.daemon
 
