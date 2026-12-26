@@ -12,13 +12,13 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 
 | Metric | Count | Details |
 |---|---|---|
-| Published modules | 18 | `942` files, `185936` LOC (`src/main`) |
-| Public `.api` surface | 9377 lines | 465 top-level public concepts (no `$` synthetics) |
-| Production `main()` entrypoints | 12 | Listed in the entrypoint table below |
+| Published modules | 18 | `939` files, `185924` LOC (`src/main`) |
+| Public `.api` surface | 9388 lines | 466 top-level public concepts (no `$` synthetics) |
+| Production `main()` entrypoints | 11 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 7 | `BpfFilter.kt`, `PortalWorkerSeccompComposer.kt`, `SealedSpawnerSeccompComposer.kt`, `SubprocessSeccompComposer.kt`, `UserNotifDaemonSeccompComposer.kt`, `SubprocessUserNotifFilter.kt`, `TestProfilerBpfFilter.kt` |
 | Landlock appliers | 7 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `ProfilerPreparationMain.kt` |
 | `*Machine.kt` state machines | 14 | `ConfinedHelperMachine.kt`, `SupervisorNotificationMachine.kt`, `SupervisorSessionMachine.kt`, `TraceeAuthorityDecisionMachine.kt`, `SeccompConnectionMachine.kt`, `UnixListenDaemonMachine.kt`, `SeccompDaemonMachine.kt`, `PortalBrokerCallMachine.kt`, `PortalIsolatedLauncherSessionMachine.kt`, `PortalReplacementMachine.kt`, `PortalWorkerMachine.kt`, `TraceListenerMachine.kt`, `ProfilerSessionMachine.kt`, `HotSpotSessionMachine.kt` |
-| Top 6 package hotspots | 323 files | `io.mazewall.enforcer.internal.supervisor` (66), `io.mazewall.sbob.core.internal` (63), `io.mazewall.enforcer.api` (55), `io.mazewall.portal.internal` (53), `io.mazewall.profiler.api` (45), `io.mazewall.portal` (41) |
+| Top 6 package hotspots | 322 files | `io.mazewall.enforcer.internal.supervisor` (66), `io.mazewall.sbob.core.internal` (63), `io.mazewall.enforcer.api` (55), `io.mazewall.portal.internal` (53), `io.mazewall.profiler.api` (44), `io.mazewall.portal` (41) |
 
 ## Module Mass, JPMS Exports & Dependencies
 
@@ -26,10 +26,10 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 |---|---:|---:|---:|---:|---|---|
 | `:platform` | 118 | 24129 | 489 | 15 | 6 public, 10 qualified | — |
 | `:enforcer` | 264 | 50853 | 1902 | 104 | 3 public, 7 qualified | `:platform` |
-| `:profiler` | 169 | 30778 | 1146 | 65 | 1 public | `:enforcer`, `:platform`, `:sbob:schema` |
+| `:profiler` | 165 | 30605 | 1157 | 66 | 1 public | `:enforcer`, `:platform`, `:sbob:schema` |
 | `:portals:runtime` | 160 | 30689 | 1238 | 84 | 2 public, 2 qualified | `:enforcer`, `:platform` |
 | `:portals:codegen` | 16 | 3253 | 94 | 9 | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |
-| `:portals:worker` | 23 | 4390 | 20 | 3 | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
+| `:portals:worker` | 24 | 4534 | 20 | 3 | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
 | `:portals:processor` | 2 | 723 | — | — | 1 public | `:portals:runtime` |
 | `:sbob:annotations` | 2 | 60 | — | — | 1 public | — |
 | `:sbob:schema` | 24 | 3083 | 1466 | 24 | 1 public | — |
@@ -37,7 +37,7 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 | `:sbob:graalvm-feature` | 13 | 1708 | 208 | 13 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:schema` |
 | `:sbob:cli` | 7 | 1296 | 6 | 1 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
 | `:sbob:gradle-plugin` | 16 | 1973 | 276 | 15 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
-| `:sbob:runtime` | 17 | 3796 | 515 | 33 | 1 public | `:enforcer`, `:sbob:core`, `:sbob:schema` |
+| `:sbob:runtime` | 17 | 3813 | 515 | 33 | 1 public | `:enforcer`, `:sbob:core`, `:sbob:schema` |
 | `:sbob:agent` | 7 | 1971 | 90 | 6 | 1 public | `:sbob:runtime` |
 | `:sbob:spring-boot` | 9 | 1298 | 91 | 7 | automatic | `:sbob:agent`, `:sbob:runtime` |
 | `:sbob:adapters` | 3 | 441 | 30 | 3 | automatic | `:sbob:core` |
@@ -116,6 +116,5 @@ flowchart LR
 | `:portals:worker` | `PortalWorkerMain` | `portals/worker/src/main/kotlin/io/mazewall/portal/worker/PortalWorkerMain.kt` |
 | `:profiler` | `ProfilerDaemon` | `profiler/src/main/kotlin/io/mazewall/profiler/internal/engine/ProfilerDaemon.kt` |
 | `:profiler` | `ProfilerPreparationMain` | `profiler/src/main/kotlin/io/mazewall/profiler/internal/engine/ProfilerPreparationMain.kt` |
-| `:profiler` | `StraceWorkloadRunner` | `profiler/src/main/kotlin/io/mazewall/profiler/strace/StraceWorkloadRunner.kt` |
 | `:sbob:cli` | `SbobCli` | `sbob/cli/src/main/kotlin/io/mazewall/sbob/cli/SbobCli.kt` |
 | `:sbob:core` | `JdkSinkCatalogDeriver` | `sbob/core/src/main/kotlin/io/mazewall/sbob/core/internal/JdkSinkCatalogDeriver.kt` |

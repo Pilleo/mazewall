@@ -105,6 +105,7 @@ public class ProfileDocument private constructor(
                 )
         }
     }
+
     public companion object {
         public const val CURRENT_FORMAT_VERSION: Int = 1
 
