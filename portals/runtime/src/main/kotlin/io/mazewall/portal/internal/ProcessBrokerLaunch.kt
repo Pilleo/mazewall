@@ -229,6 +229,7 @@ private fun acquireWorkerResources(
         preExec,
         deadline,
         active,
+        awaitInheritedFdBoot = mode is LaunchMode.SealedSpawnerFd3,
     )
     audit?.awaitIdentification(deadline)
     auditRegistration?.canary?.let(Files::deleteIfExists)
@@ -631,8 +632,16 @@ internal class StartupHandshake(
         preExec: PreExecLaunchMetadata?,
         deadline: Deadline,
         active: () -> Boolean,
+        awaitInheritedFdBoot: Boolean = false,
     ) {
         check(active()) { "portal worker acquisition cancelled before parent authorization" }
+        if (awaitInheritedFdBoot) {
+            PortalParentAuthorization.acceptInheritedFdBoot(
+                channel.receiveControl(deadline),
+                expectedSession = parentSession,
+                expectedPid = process.workerPid,
+            )
+        }
         val resources = measureAuthorizationResources(process, preExec)
         PortalMeasurementBudget(deadline, active).check()
         channel.sendControl(

@@ -185,9 +185,7 @@ public object PortalWorkerMain {
         args: Array<String>,
         parentSession: String?,
     ): ParentLaunchOptions {
-        if (parentSession == null) {
-            return ParentLaunchOptions(null, null, false, null, null)
-        }
+        if (parentSession == null) return ParentLaunchOptions(null, null, false, null, null)
         val rawTimeout = PortalWorkerArgs.requiredValue(args, PortalWorkerArgs.PARENT_TIMEOUT_MS, "missing or duplicate parent startup deadline")
         val timeout = requireNotNull(rawTimeout.toLongOrNull()) { "invalid parent startup deadline" }
         require(timeout > 0) { "parent startup deadline must be positive" }
@@ -306,11 +304,8 @@ public object PortalWorkerMain {
         var exitCode = 0
         var activeChannel: PortalChannel? = null
         try {
-            // Idle workers must not exit on quiet periods: timeouts are an idle tick (continue),
-            // while clean peer EOF stops the loop and I/O failures terminate with their cause.
-            // The deadline is injectable so tests can prove
-            // idle-tick survival in milliseconds instead of minutes
-            // (issue-20260824-011654).
+            // Idle workers survive quiet ticks; clean peer EOF stops the loop and I/O failures terminate.
+            // Deadline is injectable for fast idle-tick tests (issue-20260824-011654).
             PortalWorkerOpenFiles.disableCoreDumps()
             val maxOpenFiles = PortalWorkerOpenFiles.apply(args)
             val receiptLifetime = PortalWorkerProcessReceiptLifetime()
@@ -344,6 +339,7 @@ public object PortalWorkerMain {
                                 rawConfig = plan.rawConfig,
                                 guestClasspath = plan.guestClasspath,
                                 runtimeConfig = plan.runtimeConfig,
+                                inheritedFd = plan.inheritedFd,
                             )
                         },
                         installContainment = installContainment,
@@ -526,6 +522,7 @@ public object PortalWorkerMain {
         hooks: StartupHooks = StartupHooks(),
         guestClasspath: List<Path> = emptyList(),
         runtimeConfig: RuntimePortalWorkerConfig? = null,
+        inheritedFd: Int? = null,
     ): RequiredStartup? {
         require(guestClasspath.isEmpty() || rawConfig == null) {
             "raw portal worker cannot be combined with ${PortalWorkerArgs.GUEST_CLASSPATH}"
@@ -548,6 +545,7 @@ public object PortalWorkerMain {
             .fromArgument(requireNotNull(parent.launchContractArg))
         val pid = hooks.currentPid()
         hooks.checkLaunch(launch, pid, preExecLandlock)
+        PortalWorkerInheritedFd.publishBootReadyIfInherited(inheritedFd, channel, session, pid, deadline)
         val authorization = channel.receiveControl(deadline)
         val resources = hooks.measureResources(pid, parent.requireCgroup, maxOpenFiles, preExecLandlock)
         val permit =

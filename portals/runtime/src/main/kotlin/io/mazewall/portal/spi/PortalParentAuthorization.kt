@@ -224,6 +224,42 @@ public data class PortalParentAuthorization(
                 Triple(PortalFrame.MAX_PAYLOAD, PortalFrame.MAX_PAYLOAD, PortalFrame.MAX_FDS)
             }
 
+        public fun inheritedFdBootFrame(
+            session: String,
+            childPid: Long,
+        ): PortalFrame {
+            require(session.matches(Regex("[0-9a-f]{32}"))) { "invalid parent startup session" }
+            require(childPid > 0) { "invalid parent-authorized child PID" }
+            val payload =
+                AsciiRecordCodec.encode {
+                    AsciiRecordCodec.appendField(this, "format", "1")
+                    AsciiRecordCodec.appendField(this, "session", session)
+                    AsciiRecordCodec.appendField(this, "childPid", childPid)
+                }
+            return PortalFrame(PortalKind.Response, 0, PortalInternalMethods.INHERITED_FD_BOOT_READY, payload, 0)
+        }
+
+        public fun acceptInheritedFdBoot(
+            frame: PortalFrame,
+            expectedSession: String,
+            expectedPid: Long,
+        ) {
+            require(frame.kind == PortalKind.Response) { "unexpected inherited-fd boot frame kind: ${frame.kind}" }
+            require(frame.requestId == 0) { "unexpected inherited-fd boot frame requestId: ${frame.requestId}" }
+            require(frame.method == PortalInternalMethods.INHERITED_FD_BOOT_READY) {
+                "unexpected inherited-fd boot frame method: ${frame.method}"
+            }
+            require(frame.fdCount == 0) { "unexpected descriptors on inherited-fd boot frame: ${frame.fdCount}" }
+            require(frame.payload.size <= PortalChannel.MAX_CONTROL_BYTES) { "oversized inherited-fd boot frame" }
+            val lines = AsciiRecordCodec.decodeLines(frame.payload.copyToByteArray(), "inherited-fd boot frame")
+            val values = AsciiRecordCodec.decodeFieldValues(lines, listOf("format", "session", "childPid"), "inherited-fd boot frame")
+            require(values[0] == "1") { "unsupported inherited-fd boot frame format" }
+            require(values[1] == expectedSession) { "inherited-fd boot session mismatch" }
+            require(AsciiRecordCodec.decodePositivePid(values[2], "inherited-fd boot PID") == expectedPid) {
+                "inherited-fd boot child PID mismatch"
+            }
+        }
+
         private fun decodeStrictInt(
             raw: String,
             label: String,
