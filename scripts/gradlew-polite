@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# Adaptive 2-slot local Gradle wrapper with OS priority (nice/ionice) and shared systemd user-slice quota.
+# Keeps concurrent local agent checkouts responsive by reserving CPU headroom and throttling Gradle workers/forks
+# when sibling local builds are active. Never leaks the slot lock FD into spawned Gradle/Kotlin daemons.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="${MAZEWALL_POLITE_ROOT:-$(cd -- "$SCRIPT_DIR/.." && pwd)}"
+GRADLEW_BIN="${MAZEWALL_POLITE_GRADLEW:-$ROOT_DIR/gradlew}"
+
+HOST_CPUS="${MAZEWALL_POLITE_CPUS:-$(nproc 2>/dev/null || echo 4)}"
+if ! [[ "$HOST_CPUS" =~ ^[1-9][0-9]*$ ]]; then
+  HOST_CPUS=4
+fi
+
+if [[ -n "${MAZEWALL_LOCAL_BUILD_SLOTS:-}" ]]; then
+  MAX_SLOTS="$MAZEWALL_LOCAL_BUILD_SLOTS"
+  if ! [[ "$MAX_SLOTS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: MAZEWALL_LOCAL_BUILD_SLOTS must be a positive integer (got '$MAX_SLOTS')." >&2
+    exit 2
+  fi
+elif (( HOST_CPUS >= 8 )); then
+  MAX_SLOTS=2
+else
+  MAX_SLOTS=1
+fi
+
+WAIT_TIMEOUT_S="${MAZEWALL_POLITE_WAIT_TIMEOUT_S:-900}"
+if ! [[ "$WAIT_TIMEOUT_S" =~ ^[0-9]+$ ]]; then
+  WAIT_TIMEOUT_S=900
+fi
+
+SLOTS_DIR="${MAZEWALL_BUILD_SLOTS_DIR:-${XDG_RUNTIME_DIR:-/tmp}/mazewall-hooks-$(id -u)/slots}"
+mkdir -p "$SLOTS_DIR"
+chmod 700 "$SLOTS_DIR"
+
+# Acquire a free build slot on FD 8 using non-blocking flock polling with timeout.
+now_s="$(date +%s)"
+deadline_s=$(( now_s + WAIT_TIMEOUT_S ))
+MY_SLOT=""
+waited_notice=false
+while [[ -z "$MY_SLOT" ]]; do
+  for (( i = 1; i <= MAX_SLOTS; i++ )); do
+    slot_file="${SLOTS_DIR}/slot-${i}.lock"
+    exec 8>>"$slot_file"
+    if flock -n 8; then
+      MY_SLOT="$i"
+      break
+    fi
+    exec 8>&-
+  done
+  if [[ -n "$MY_SLOT" ]]; then
+    break
+  fi
+  now_s="$(date +%s)"
+  if (( now_s >= deadline_s )); then
+    echo "ERROR: Timed out after ${WAIT_TIMEOUT_S}s waiting for a local build slot in ${SLOTS_DIR} (max slots: ${MAX_SLOTS})." >&2
+    exit 1
+  fi
+  if [[ "$waited_notice" == false ]]; then
+    echo "==> gradlew-polite: all ${MAX_SLOTS} local build slot(s) busy; waiting up to ${WAIT_TIMEOUT_S}s..." >&2
+    waited_notice=true
+  fi
+  sleep 1
+done
+
+# Count busy sibling slots to decide whether to throttle workers/forks.
+OTHER_BUSY=0
+for (( j = 1; j <= MAX_SLOTS; j++ )); do
+  if (( j == MY_SLOT )); then
+    continue
+  fi
+  sibling_file="${SLOTS_DIR}/slot-${j}.lock"
+  if [[ -e "$sibling_file" ]]; then
+    if ! ( exec 7>>"$sibling_file" && flock -n 7 ); then
+      OTHER_BUSY=$(( OTHER_BUSY + 1 ))
+    fi
+  fi
+done
+
+force_concurrent="${MAZEWALL_POLITE_FORCE_CONCURRENT:-0}"
+force_concurrent="${force_concurrent,,}"
+if [[ "$force_concurrent" == "1" || "$force_concurrent" == "true" ]] && (( OTHER_BUSY == 0 )); then
+  OTHER_BUSY=1
+fi
+
+# Reserve 2 cores for OS/IDE/agents on >= 8-core hosts.
+if (( HOST_CPUS >= 8 )); then
+  HEADROOM_CPUS=$(( HOST_CPUS - 2 ))
+else
+  HEADROOM_CPUS="$HOST_CPUS"
+fi
+TOTAL_QUOTA=$(( HEADROOM_CPUS * 100 ))
+
+has_max_workers=false
+has_unit_forks=false
+has_fresh_forks=false
+is_subbuild=false
+for arg in "$@"; do
+  case "$arg" in
+    --max-workers|--max-workers=*|-Dorg.gradle.workers.max=*)
+      has_max_workers=true
+      ;;
+    -Pmazewall.test.maxParallelForks=*)
+      has_unit_forks=true
+      ;;
+    -Pmazewall.freshJvm.maxParallelForks=*)
+      has_fresh_forks=true
+      ;;
+    -p|--project-dir|--project-dir=*)
+      is_subbuild=true
+      ;;
+  esac
+done
+
+INJECTED_ARGS=()
+if (( OTHER_BUSY >= 1 )); then
+  ACTIVE=$(( OTHER_BUSY + 1 ))
+  if (( ACTIVE > MAX_SLOTS )); then
+    ACTIVE="$MAX_SLOTS"
+  fi
+  CONCURRENT_WORKERS=$(( HEADROOM_CPUS / (ACTIVE * 2) ))
+  if (( CONCURRENT_WORKERS < 2 )); then
+    CONCURRENT_WORKERS=2
+  elif (( CONCURRENT_WORKERS > 4 )); then
+    CONCURRENT_WORKERS=4
+  fi
+  if [[ "$has_max_workers" == false ]]; then
+    INJECTED_ARGS+=("--max-workers=${CONCURRENT_WORKERS}")
+  fi
+  if [[ "$is_subbuild" == false ]]; then
+    if [[ "$has_unit_forks" == false ]]; then
+      INJECTED_ARGS+=("-Pmazewall.test.maxParallelForks=1")
+    fi
+    if [[ "$has_fresh_forks" == false ]]; then
+      INJECTED_ARGS+=("-Pmazewall.freshJvm.maxParallelForks=1")
+    fi
+  fi
+  if (( ${#INJECTED_ARGS[@]} > 0 )); then
+    echo "==> gradlew-polite: slot ${MY_SLOT}/${MAX_SLOTS} (concurrent: ${ACTIVE} active, slice quota ${TOTAL_QUOTA}%, injected: ${INJECTED_ARGS[*]})" >&2
+  else
+    echo "==> gradlew-polite: slot ${MY_SLOT}/${MAX_SLOTS} (concurrent: ${ACTIVE} active, slice quota ${TOTAL_QUOTA}%, injected: none)" >&2
+  fi
+fi
+
+# OS priority and shared systemd user slice (mazewall-build.slice).
+RUN_PREFIX=()
+disable_slice="${MAZEWALL_DISABLE_SYSTEMD_SLICE:-0}"
+disable_slice="${disable_slice,,}"
+ci_env="${CI:-}"
+ci_env="${ci_env,,}"
+gha_env="${GITHUB_ACTIONS:-}"
+gha_env="${gha_env,,}"
+if [[ "$disable_slice" != "1" && "$disable_slice" != "true" && "$ci_env" != "true" && "$gha_env" != "true" ]]; then
+  if command -v systemd-run >/dev/null 2>&1; then
+    if systemd-run --user --scope --quiet --slice=mazewall-build.slice -p CPUWeight=50 true 2>/dev/null; then
+      # Put CPUQuota on the shared slice so Gradle daemons surviving across runs share HEADROOM_CPUS
+      # without ever pinning a single daemon permanently to half capacity when running solo later.
+      if command -v systemctl >/dev/null 2>&1 \
+        && systemctl --user set-property --runtime mazewall-build.slice CPUWeight=50 "CPUQuota=${TOTAL_QUOTA}%" 2>/dev/null; then
+        RUN_PREFIX+=(systemd-run --user --scope --quiet --slice=mazewall-build.slice -p CPUWeight=50)
+      else
+        RUN_PREFIX+=(systemd-run --user --scope --quiet --slice=mazewall-build.slice -p CPUWeight=50 -p "CPUQuota=${TOTAL_QUOTA}%")
+      fi
+    fi
+  fi
+fi
+if command -v nice >/dev/null 2>&1; then
+  RUN_PREFIX+=(nice -n 10)
+fi
+if command -v ionice >/dev/null 2>&1; then
+  RUN_PREFIX+=(ionice -c 2 -n 7)
+fi
+
+# Place injected Gradle options before caller args so they never collide with task options like --tests.
+FINAL_ARGS=()
+if (( ${#INJECTED_ARGS[@]} > 0 )); then
+  FINAL_ARGS+=("${INJECTED_ARGS[@]}")
+fi
+FINAL_ARGS+=("$@")
+
+# CRITICAL: Run as a child process (never exec) and explicitly close FD 8 in the child so
+# long-lived Gradle/Kotlin daemons never inherit slot-${MY_SLOT}.lock.
+rc=0
+if (( ${#RUN_PREFIX[@]} > 0 )); then
+  "${RUN_PREFIX[@]}" "$GRADLEW_BIN" "${FINAL_ARGS[@]}" 8>&- || rc=$?
+else
+  "$GRADLEW_BIN" "${FINAL_ARGS[@]}" 8>&- || rc=$?
+fi
+exec 8>&-
+exit "$rc"

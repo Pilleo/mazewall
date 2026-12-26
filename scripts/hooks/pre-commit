@@ -228,7 +228,7 @@ run_locked_timed() {
   stamp="$(mktemp "$HOOK_STATE_DIR/precommit-stamp.XXXXXX" 2>/dev/null || true)"
   pre_s="$(date +%s)"
   if ! run_without_git_local_environment \
-    flock -w 900 "$lock_file" bash -c '
+    flock -o -w 900 "$lock_file" bash -c '
       stamp="$1"; shift
       if [ -n "$stamp" ]; then date +%s > "$stamp" 2>/dev/null || true; fi
       exec "$@"
@@ -324,12 +324,17 @@ if [[ -n "${MAZEWALL_PRECOMMIT_MAX_WORKERS:-}" ]]; then
 fi
 GRADLE_ARGS+=(--build-cache --configuration-cache)
 
+GRADLE_CMD="./gradlew"
+if [[ -x "$ROOT_DIR/scripts/gradlew-polite" ]]; then
+  GRADLE_CMD="$ROOT_DIR/scripts/gradlew-polite"
+fi
+
 echo "==> Running fast Gradle unitCheck (privileged kernel/CONFINED checks run on pre-push)..."
 echo "==> Build tasks to run: ${GRADLE_ARGS[*]}"
 
 CURRENT_STAGE="gradle"
 gradle_rc=0
-run_locked_timed "$GRADLE_LOCK" ./gradlew "${GRADLE_ARGS[@]}" > "$PRECOMMIT_TEST_LOG" 2>&1 || gradle_rc=$?
+run_locked_timed "$GRADLE_LOCK" "$GRADLE_CMD" "${GRADLE_ARGS[@]}" > "$PRECOMMIT_TEST_LOG" 2>&1 || gradle_rc=$?
 LOCK_WAIT_S=$((LOCK_WAIT_S + TIMED_STAGE_WAIT_S))
 GRADLE_S=$TIMED_STAGE_RUN_S
 if (( gradle_rc != 0 )); then
@@ -386,7 +391,7 @@ if [[ -d "$ROOT_DIR/build-logic" ]] && grep -Eq '^build-logic/' <<< "$STAGED_FIL
   CURRENT_STAGE="build_logic"
   echo "==> Staged changes touch build-logic/; running fast plugin validation and unit tests..."
   build_logic_rc=0
-  run_locked_timed "$GRADLE_LOCK" ./gradlew -p build-logic validatePlugins ktlintCheck test jacocoTestCoverageVerification --build-cache --configuration-cache > "$PRECOMMIT_BUILD_LOGIC_LOG" 2>&1 || build_logic_rc=$?
+  run_locked_timed "$GRADLE_LOCK" "$GRADLE_CMD" -p build-logic validatePlugins ktlintCheck test jacocoTestCoverageVerification --build-cache --configuration-cache > "$PRECOMMIT_BUILD_LOGIC_LOG" 2>&1 || build_logic_rc=$?
   LOCK_WAIT_S=$((LOCK_WAIT_S + TIMED_STAGE_WAIT_S))
   BUILD_LOGIC_S=$TIMED_STAGE_RUN_S
   if (( build_logic_rc != 0 )); then
@@ -402,7 +407,7 @@ if [[ -d "$ROOT_DIR/tools/ci" ]] && grep -Eq '^(tools/ci/|\.github/|scripts/)' <
   CURRENT_STAGE="tools_ci"
   echo "==> Staged changes touch CI tooling/workflows/scripts/; running tools/ci check..."
   tools_ci_rc=0
-  run_locked_timed "$GRADLE_LOCK" ./gradlew -p tools/ci check --build-cache --configuration-cache > "$PRECOMMIT_TOOLS_CI_LOG" 2>&1 || tools_ci_rc=$?
+  run_locked_timed "$GRADLE_LOCK" "$GRADLE_CMD" -p tools/ci check --build-cache --configuration-cache > "$PRECOMMIT_TOOLS_CI_LOG" 2>&1 || tools_ci_rc=$?
   LOCK_WAIT_S=$((LOCK_WAIT_S + TIMED_STAGE_WAIT_S))
   TOOLS_CI_S=$TIMED_STAGE_RUN_S
   if (( tools_ci_rc != 0 )); then

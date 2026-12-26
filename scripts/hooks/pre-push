@@ -138,6 +138,7 @@ HOOK_STATE_DIR="${HOOK_USER_DIR}/${CHECKOUT_KEY}"
 mkdir -p "$HOOK_STATE_DIR"
 chmod 700 "$HOOK_STATE_DIR"
 GRADLE_LOCK="$HOOK_STATE_DIR/gradle.lock"
+KERNEL_CHECK_LOCK="$HOOK_USER_DIR/kernel-check.lock"
 CONFINED_DOCKER_LOCK="$HOOK_USER_DIR/confined-docker.lock"
 PREPUSH_TEST_LOG="$HOOK_STATE_DIR/prepush-test.log"
 PREPUSH_CONFINED_LOG="$HOOK_STATE_DIR/prepush-confined.log"
@@ -158,10 +159,16 @@ if grep -Eq '^[[:space:]]*include\(":enforcer"\)' "$ROOT_DIR/settings.gradle.kts
   GRADLE_ARGS+=("-PmazewallKernelLane=BASELINE" ":enforcer:confinedLaneFingerprint")
   SPLIT_CONFINED_LANE=true
 fi
-if [[ -n "${MAZEWALL_PREPUSH_MAX_WORKERS:-}" ]]; then
-  GRADLE_ARGS+=("--max-workers=${MAZEWALL_PREPUSH_MAX_WORKERS}")
+PREPUSH_MAX_WORKERS="${MAZEWALL_PREPUSH_MAX_WORKERS:-2}"
+if [[ -n "$PREPUSH_MAX_WORKERS" ]]; then
+  GRADLE_ARGS+=("--max-workers=${PREPUSH_MAX_WORKERS}")
 fi
 GRADLE_ARGS+=(--build-cache --configuration-cache)
+
+GRADLE_CMD="./gradlew"
+if [[ -x "$ROOT_DIR/scripts/gradlew-polite" ]]; then
+  GRADLE_CMD="$ROOT_DIR/scripts/gradlew-polite"
+fi
 
 echo "==> Running privileged kernelCheck and reproducibility verification before push..."
 echo "==> Build tasks to run: ${GRADLE_ARGS[*]}"
@@ -178,11 +185,18 @@ run_without_git_local_environment() (
 run_locked() {
   local lock_file="$1"
   shift
-  run_without_git_local_environment flock -w 900 "$lock_file" "$@" </dev/null
+  run_without_git_local_environment flock -o -w 900 "$lock_file" "$@" </dev/null
+}
+
+run_locked_pair() {
+  local outer_lock="$1"
+  local inner_lock="$2"
+  shift 2
+  run_without_git_local_environment flock -o -w 900 "$outer_lock" flock -o -w 900 "$inner_lock" "$@" </dev/null
 }
 
 gradle_rc=0
-run_locked "$GRADLE_LOCK" ./gradlew "${GRADLE_ARGS[@]}" > "$PREPUSH_TEST_LOG" 2>&1 || gradle_rc=$?
+run_locked_pair "$GRADLE_LOCK" "$KERNEL_CHECK_LOCK" "$GRADLE_CMD" "${GRADLE_ARGS[@]}" > "$PREPUSH_TEST_LOG" 2>&1 || gradle_rc=$?
 if (( gradle_rc != 0 )); then
   echo "--- Failing tests ---"
   grep -E "FAILED$|FAILED |e: " "$PREPUSH_TEST_LOG" | head -20 || true
