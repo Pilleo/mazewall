@@ -1,5 +1,8 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.profiler.jvmtiebpf.tools
 
+import io.mazewall.enforcer.api.execution.PinnedArtifactsManifest
 import io.mazewall.profiler.jvmtiebpf.api.AgentCollectionMode
 import io.mazewall.profiler.jvmtiebpf.api.AgentOptions
 import io.mazewall.profiler.jvmtiebpf.api.JvmtiEbpfProfiler
@@ -14,9 +17,13 @@ import java.nio.file.StandardCopyOption
 import kotlin.system.exitProcess
 
 private const val USAGE: String =
-    "usage: agent-run --agent <so> [--mode <ebpf|jvmti-only>] [--definitions <file>] [--capture-profile <profile>] [--classpath <entry>]... --out <report.json> -- <java> [args]" +
-        " | corridor-plan --profile <doc.json> --entry <owner#name(desc)ret> --pin-jar <[label=]jar>... [--read-root <dir>] [--no-canonical-path] --out <plan.json>" +
-        " | corridor-plan --verify <plan.json> --sha256 <hex> --pin-jar <[label=]jar>..." +
+    "usage: agent-run --agent <so> [--artifacts <pinned-artifacts.json>] [--mode <ebpf|jvmti-only>] " +
+        "[--definitions <file>] [--capture-profile <profile>] [--classpath <entry>]... --out <report.json> -- <java> [args]" +
+        " | corridor-plan --profile <doc.json> " +
+        "(--artifacts <pinned-artifacts.json> | --entry <owner#name(desc)ret> --pin-jar <[label=]jar>... [--read-root <dir>]) " +
+        "[--no-canonical-path] --out <plan.json>" +
+        " | corridor-plan --verify <plan.json> " +
+        "(--artifacts <pinned-artifacts.json> [--sha256 <hex> | --sha256-file <path>] | --sha256 <hex> --pin-jar <[label=]jar>...)" +
         " | version" +
         " | fixture-run-env <repo> <out-dir>"
 
@@ -139,7 +146,7 @@ internal fun parseAgentRunArgs(args: List<String>): AgentCliRequest {
                 classpathEntries.add(Path.of(raw))
                 index += 2
             }
-            "--agent", "--mode", "--definitions", "--out", "--capture-profile" -> {
+            "--agent", "--artifacts", "--mode", "--definitions", "--out", "--capture-profile" -> {
                 require(index + 1 < separator) { "missing value for $key" }
                 require(values.put(key, args[index + 1]) == null) { "duplicate agent-run option: $key" }
                 index += 2
@@ -148,21 +155,36 @@ internal fun parseAgentRunArgs(args: List<String>): AgentCliRequest {
         }
     }
     require(values.containsKey("--agent") && values.containsKey("--out")) { "agent-run requires --agent and --out" }
-    val collectionMode = parseCollectionMode(values["--mode"])
+    val artifactsPath = values["--artifacts"]?.let(Path::of)
+    val manifest =
+        artifactsPath?.let { path ->
+            PinnedArtifactsManifest.load(path).also(PinnedArtifactsManifest::verifyFilesOnDisk)
+        }
+    val collectionMode = parseCollectionMode(values["--mode"], hasArtifacts = manifest != null)
+    val mergedClasspath =
+        if (manifest != null) {
+            (classpathEntries + manifest.classPath.map { it.path }).distinct()
+        } else {
+            classpathEntries
+        }
     return AgentCliRequest(
         agentLibrary = Path.of(values.getValue("--agent")),
         definitions = values["--definitions"]?.let(Path::of),
         output = Path.of(values.getValue("--out")),
         command = command,
         captureProfile = values["--capture-profile"] ?: AgentOptions.defaultCaptureProfile(collectionMode),
-        classpathEntries = classpathEntries,
+        classpathEntries = mergedClasspath,
         collectionMode = collectionMode,
     )
 }
 
-private fun parseCollectionMode(raw: String?): AgentCollectionMode =
+private fun parseCollectionMode(
+    raw: String?,
+    hasArtifacts: Boolean = false,
+): AgentCollectionMode =
     when (raw) {
-        null, "ebpf" -> AgentCollectionMode.JVMTI_EBPF
+        null -> if (hasArtifacts) AgentCollectionMode.JVMTI_ONLY else AgentCollectionMode.JVMTI_EBPF
+        "ebpf" -> AgentCollectionMode.JVMTI_EBPF
         "jvmti-only" -> AgentCollectionMode.JVMTI_ONLY
         else -> throw IllegalArgumentException("unknown agent-run --mode: $raw (expected ebpf or jvmti-only)")
     }

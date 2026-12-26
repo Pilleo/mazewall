@@ -21,6 +21,7 @@ import java.io.File
 import java.lang.management.ManagementFactory
 import java.net.StandardProtocolFamily
 import java.nio.channels.SocketChannel
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -80,6 +81,135 @@ public class ProtectedLiveOwner internal constructor(
 @ApiStatus.Experimental
 public object LiveCorridorBootstrap {
     private const val MAX_SUPPORT_FILES = 64
+    private const val MAX_SHA256_FILE_BYTES = 4096
+    private const val SHA256_HEX_LENGTH = 64
+    private val DEFAULT_LIVE_DIR: Path = Path.of("/etc/mazewall/live")
+
+    @JvmStatic
+    public fun renderProbeSpec(
+        manifest: PinnedArtifactsManifest,
+        targetAgent: Path,
+        source: String,
+        dumpClass: String,
+        targetMain: String,
+        targetArgs: List<String>,
+        witnesses: List<Pair<String, String>>,
+        outDir: Path? = null,
+    ): String {
+        manifest.verifyFilesOnDisk()
+        require(targetAgent.isAbsolute && Files.isRegularFile(targetAgent)) {
+            "targetAgent must be an existing absolute regular file: $targetAgent"
+        }
+        val targetAgentStr = targetAgent.toString()
+        requireNoSpecControlChars(targetAgentStr, "targetAgent")
+        require(source.isNotBlank()) { "probe spec source must not be blank" }
+        requireNoSpecControlChars(source, "source")
+        require(dumpClass.isNotBlank()) { "probe spec dumpClass must not be blank" }
+        requireNoSpecControlChars(dumpClass, "dumpClass")
+        require(targetMain.isNotBlank()) { "probe spec targetMain must not be blank" }
+        requireNoSpecControlChars(targetMain, "targetMain")
+        for (arg in targetArgs) {
+            requireNoSpecControlChars(arg, "targetArg")
+        }
+        val knownRoles = (manifest.modulePath + manifest.classPath).mapTo(HashSet()) { it.role }
+        for ((cls, role) in witnesses) {
+            require(cls.isNotBlank() && role.isNotBlank()) { "probe spec witness class and role must not be blank" }
+            requireNoSpecControlChars(cls, "witness class")
+            requireNoSpecControlChars(role, "witness role")
+            require(role in knownRoles) { "probe spec witness role '$role' for class '$cls' is not in manifest modulePath or classPath" }
+        }
+        val effectiveOutDir = outDir ?: manifest.liveDir ?: DEFAULT_LIVE_DIR
+        val effectiveOutDirStr = effectiveOutDir.toString()
+        require(effectiveOutDir.isAbsolute) { "probe spec outDir must be absolute: $effectiveOutDir" }
+        requireNoSpecControlChars(effectiveOutDirStr, "outDir")
+        return buildString {
+            append("out_dir=").append(effectiveOutDirStr).append('\n')
+            val liveDir = manifest.liveDir
+            if (liveDir != null) {
+                append("live_dir=").append(liveDir).append('\n')
+            }
+            append("target_agent=").append(targetAgentStr).append('\n')
+            append("source=").append(source).append('\n')
+            append("dump_class=").append(dumpClass).append('\n')
+            append("target_main=").append(targetMain).append('\n')
+            for (arg in targetArgs) {
+                append("target_arg=").append(arg).append('\n')
+            }
+            for ((index, entry) in manifest.modulePath.withIndex()) {
+                append("mp_role=")
+                    .append(index)
+                    .append(':')
+                    .append(entry.role)
+                    .append('\n')
+            }
+            for ((index, entry) in manifest.classPath.withIndex()) {
+                append("cp_role=")
+                    .append(index)
+                    .append(':')
+                    .append(entry.role)
+                    .append('\n')
+            }
+            for ((cls, role) in witnesses) {
+                append("witness=")
+                    .append(cls)
+                    .append(':')
+                    .append(role)
+                    .append('\n')
+            }
+        }
+    }
+
+    @JvmStatic
+    public fun loadReviewedPlan(
+        planPath: Path,
+        expectedSha256File: Path,
+    ): ReviewedLiveCorridorPlan {
+        require(planPath.isAbsolute && Files.isRegularFile(planPath)) {
+            "Corridor plan must be an existing absolute regular file: $planPath"
+        }
+        require(expectedSha256File.isAbsolute && Files.isRegularFile(expectedSha256File)) {
+            "Expected SHA-256 file must be an existing absolute regular file: $expectedSha256File"
+        }
+        val expectedSha = parseExpectedSha256File(expectedSha256File)
+        val planBytes = Files.newInputStream(planPath).use { it.readNBytes(LiveCorridorPlan.MAX_JSON_BYTES + 1) }
+        require(planBytes.size <= LiveCorridorPlan.MAX_JSON_BYTES) {
+            "LiveCorridorPlan file exceeds ${LiveCorridorPlan.MAX_JSON_BYTES} bytes: $planPath"
+        }
+        return LiveCorridorPlan.loadReviewed(String(planBytes, StandardCharsets.UTF_8), expectedSha)
+    }
+
+    private fun parseExpectedSha256File(path: Path): String {
+        val bytes = Files.newInputStream(path).use { it.readNBytes(MAX_SHA256_FILE_BYTES + 1) }
+        require(bytes.size <= MAX_SHA256_FILE_BYTES) {
+            "Expected SHA-256 file exceeds $MAX_SHA256_FILE_BYTES bytes: $path"
+        }
+        val raw = String(bytes, StandardCharsets.UTF_8).removeSuffix("\n").removeSuffix("\r")
+        require(raw.isNotEmpty() && '\n' !in raw && '\r' !in raw && '\u0000' !in raw) {
+            "Expected SHA-256 file must contain a single non-empty line: $path"
+        }
+        val digest =
+            if (raw.length == SHA256_HEX_LENGTH) {
+                raw
+            } else {
+                require(raw.length > SHA256_HEX_LENGTH + 2 && raw[SHA256_HEX_LENGTH] == ' ' && raw[SHA256_HEX_LENGTH + 1] == ' ') {
+                    "Expected SHA-256 file must be 64-hex or '<64-hex>  <filename>': $path"
+                }
+                raw.substring(0, SHA256_HEX_LENGTH)
+            }
+        require(digest.length == SHA256_HEX_LENGTH && digest.all { ch -> ch in '0'..'9' || ch in 'a'..'f' }) {
+            "Expected SHA-256 digest must be 64 lowercase hex characters: $path"
+        }
+        return digest
+    }
+
+    private fun requireNoSpecControlChars(
+        value: String,
+        field: String,
+    ) {
+        require('\u0000' !in value && '\n' !in value && '\r' !in value) {
+            "probe spec $field must not contain NUL, CR, or LF"
+        }
+    }
 
     @JvmStatic
     public fun collectRuntimeSupportPaths(agent: Path): List<Path> {
