@@ -83,6 +83,7 @@ Skills live in `.agents/skills/` and are loaded when their task applies; do not 
 - Coordinate concurrent agents so they do not mutate the same worktree without explicit assignment.
 - For parallel multi-machine work:
   - Run `./scripts/adkw setup-git` once per machine checkout to enable `rerere` and the `merge.ours-regen` driver for `docs/architecture/atlas.md`.
+  - For concurrent local agents on one machine, use 2–3 fixed manual `git clone`s (never `git worktree`s) sharing `~/.gradle/caches/build-cache-1`, with per-checkout hook locks/logs under `${XDG_RUNTIME_DIR:-/tmp}/mazewall-hooks-$(id -u)/<checkout-hash>/`.
   - Run `./scripts/adkw pr-overlaps <target-path-or-dir>...` before editing shared modules or `docs/architecture/*.md`, and push an early Draft PR (`gh pr create --draft`) so peer agents see claimed files.
   - Never hand-resolve conflicts in `docs/architecture/atlas.md` or `*/api/*.api`; `atlas.md` now tracks structural topology only (conflicts are rare), and volume metrics come from `./gradlew reportArchitectureMetrics`. If either conflicts after rebasing onto `origin/master` (`git fetch origin master && git rebase origin/master`), keep `origin/master`'s `atlas.md` (`git checkout --theirs docs/architecture/atlas.md` if the driver is unconfigured) and regenerate via `./gradlew updateArchitectureAtlas updateKotlinAbi`.
   - Rebase onto `origin/master` and re-verify before merging (`master` enforces strict up-to-date status checks).
@@ -110,6 +111,7 @@ Documentation-only changes need reference/link checks, `git diff --check`, and b
 Build maintenance commands are explicit: `./gradlew format` and `./gradlew installGitHooks` mutate source and checkout setup respectively. Use `./gradlew unitCheck` for host-safe verification and `./gradlew kernelCheck` for privileged integration verification. When dependency declarations change, regenerate and review locks and checksums with `./gradlew dependencies --write-locks --write-verification-metadata sha256`.
 
 Verification efficiency defaults:
+- Use `./scripts/gradlew-polite` for concurrent local checkouts: it maintains an adaptive 2-slot host pool (`MAZEWALL_LOCAL_BUILD_SLOTS` override; `1` slot below 8 cores), applies a shared `mazewall-build.slice` cgroup quota reserving 2 cores on `>= 8`-core hosts (`MAZEWALL_DISABLE_SYSTEMD_SLICE=1` opt-out) plus `nice -n 10` and `ionice -c 2 -n 7`, and injects `--max-workers` and 1-fork test overrides when a sibling slot is active. `pre-push` defaults to `--max-workers=2` and serializes host `kernelCheck` 1-wide on `kernel-check.lock`.
 - Prefer `--rerun` on the single target task rather than `--rerun-tasks`, which forces upstream `:build-logic`, `:platform`, and `:enforcer` tasks to re-run unnecessarily.
 - Keep unsandboxed `./gradlew` and `git` commands unchained (avoid joining helper shell/python steps with `&&`) so prefix auto-approval avoids repeated prompt stalls.
 

@@ -56,11 +56,17 @@ val unitTestForks =
         ).get()
         .toInt()
 val freshJvmForks =
-    BuildPolicy.adaptiveFreshJvmForks(
-        isCi,
-        Runtime.getRuntime().availableProcessors(),
-        totalMemGiB,
-    )
+    providers
+        .gradleProperty("mazewall.freshJvm.maxParallelForks")
+        .orElse(
+            BuildPolicy
+                .adaptiveFreshJvmForks(
+                    isCi,
+                    Runtime.getRuntime().availableProcessors(),
+                    totalMemGiB,
+                ).toString(),
+        ).get()
+        .toInt()
 val freshKernelProp =
     providers
         .gradleProperty("mazewall.freshKernelEvidence")

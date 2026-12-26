@@ -445,7 +445,7 @@ RUNNER
   status=$?
   set -e
 
-  printf '%s\n' kernelCheck verifyGradleReproducibility -PmazewallKernelLane=BASELINE :enforcer:confinedLaneFingerprint --build-cache --configuration-cache > "$case_dir/expected-args"
+  printf '%s\n' kernelCheck verifyGradleReproducibility -PmazewallKernelLane=BASELINE :enforcer:confinedLaneFingerprint --max-workers=2 --build-cache --configuration-cache > "$case_dir/expected-args"
   diff -u "$case_dir/expected-args" "$case_dir/gradle-args" || fail "$label: expected BASELINE gradle args"
 
   if [[ $mode == unavailable ]]; then
@@ -745,4 +745,5 @@ if [[ -n "$cap_eff" ]] && (( (16#$cap_eff & (1 << 40)) == 0 )); then
   fi
 fi
 bash "$SCRIPT_DIR/git_hook_docs_only_test.sh"
+bash "$SCRIPT_DIR/gradlew_polite_test.sh"
 echo 'PASS: Git hook environment regression'

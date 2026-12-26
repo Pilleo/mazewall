@@ -38,7 +38,7 @@ object BuildPolicy {
         if (isCi) {
             if (cpus >= 4 && totalMemGiB >= 12L) 2 else 1
         } else {
-            minOf(cpus / 4, (totalMemGiB / 16L).toInt()).coerceIn(1, 3)
+            minOf(cpus / 4, (totalMemGiB / 16L).toInt()).coerceIn(1, 2)
         }
 
     fun adaptiveTestHeap(

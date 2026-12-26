@@ -75,12 +75,15 @@ commit (including alternate indexes, filenames with spaces, and renames) and run
 cached Gradle `unitCheck` (or documentation validators only for docs-only commits matching
 `docs/`, `.agents/`, root `*.md`, or `AGENTS.md`), with Git-local environment isolation
 before invoking Gradle. Set `MAZEWALL_PRECOMMIT_FULL=1` to run the legacy full build +
-`CONFINED` gate on commit. On push, `pre-push` runs `kernelCheck`,
+`CONFINED` gate on commit. On push, `pre-push` runs `kernelCheck` (defaulting to `--max-workers=2` and serialized 1-wide across clones on host-wide `kernel-check.lock`),
 `verifyGradleReproducibility`, and the host `BASELINE` + rootful Docker `CONFINED` split
 when `CAP_CHECKPOINT_RESTORE` is absent (skipping pure-doc pushes, including new branches
-diffed against `origin/master`). Hook locks and logs are stored per checkout under
-`${XDG_RUNTIME_DIR:-/tmp}/mazewall-hooks-$(id -u)/<checkout-hash>/` (with a shared
-host-wide `confined-docker.lock` for the Docker `CONFINED` lane). Kernel integration suites
+diffed against `origin/master`). Non-docs Gradle invocations from both `pre-commit` and
+`pre-push` delegate through `./scripts/gradlew-polite` when executable (2-slot pool with
+shared `mazewall-build.slice` quota, `nice`/`ionice`, and concurrent worker/fork throttling).
+Hook locks and logs are stored per checkout under
+`${XDG_RUNTIME_DIR:-/tmp}/mazewall-hooks-$(id -u)/<checkout-hash>/` (with shared
+host-wide `kernel-check.lock` and `confined-docker.lock`). Kernel integration suites
 and the `CONFINED` container are reused locally when code and the kernel environment are
 unchanged; set `MAZEWALL_FRESH_KERNEL_EVIDENCE=1` (hook) or
 `-Pmazewall.freshKernelEvidence=true` (Gradle) to force fresh kernel evidence.
@@ -92,6 +95,7 @@ The hook regressions can be run independently:
 ```bash
 bash scripts/tests/git_hook_environment_test.sh
 bash scripts/tests/git_hook_docs_only_test.sh
+bash scripts/tests/gradlew_polite_test.sh
 ```
 
 It exercises disposable Git commits, including linked worktrees, alternate indexes,
