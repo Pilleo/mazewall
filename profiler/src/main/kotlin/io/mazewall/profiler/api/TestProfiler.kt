@@ -6,6 +6,7 @@ import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.profiler.internal.testing.ActiveTaskRegistry
 import io.mazewall.profiler.internal.testing.IoBoundaryEvaluator
 import io.mazewall.profiler.internal.testing.NonBlockingPurityEvaluator
+import io.mazewall.profiler.internal.testing.SyscallBarrierCoordinator
 import io.mazewall.profiler.internal.testing.TestProfilerRuntime
 import org.jetbrains.annotations.ApiStatus
 
@@ -80,6 +81,28 @@ public object TestProfiler {
         } else {
             NonBlockingPurityEvaluator.execute(spec) { block.call() }
         }
+
+    /** Executes [block] under a deterministic `seccomp_unotify` [barrier] (Feature 4); returns `null` only if skipped via [OnUnsupportedPlatform]. */
+    @JvmStatic
+    public fun <T> withBarrier(
+        barrier: SyscallBarrier,
+        block: ThrowingCallable<T>,
+    ): T? =
+        if (!TestProfilerRuntime.checkPlatformGate(barrier.onUnsupportedPlatform)) {
+            null
+        } else {
+            SyscallBarrierCoordinator.execute(barrier) { block.call() }
+        }
+
+    /** Void counterpart to [withBarrier]. */
+    @JvmStatic
+    public fun withBarrierVoid(
+        barrier: SyscallBarrier,
+        block: ThrowingRunnable,
+    ) {
+        if (!TestProfilerRuntime.checkPlatformGate(barrier.onUnsupportedPlatform)) return
+        SyscallBarrierCoordinator.execute(barrier) { block.run() }
+    }
 
     /**
      * Transitions the shared `--test-supervisor` daemon to pass-through mode and stops helper threads.

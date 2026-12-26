@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
@@ -402,12 +403,13 @@ internal class IoBoundaryEvaluator(
             val evaluator = IoBoundaryEvaluator(spec)
             val classifierConfig = FdClassifierConfig(spec.dbPorts, spec.dbUnixPrefixes)
             val afterClose = AtomicBoolean(false)
-            val startNanos = System.nanoTime()
+            val startNanos = AtomicLong(0L)
+            val _ = SocketState().snapshotRoundtrips()
             ActiveTaskRegistry.openScope(captureChildTasks = spec.forbidOrphanedAsyncIo).use { scopeHandle ->
                 val layer1Handle = openLayer1HandleIfNeeded(spec)
                 val handler = createHandler(scopeHandle.scopeId, classifierConfig, evaluator, spec, startNanos, afterClose)
                 try {
-                    val outcome = runWithSnapshots(spec, handler, afterClose, block)
+                    val outcome = runWithSnapshots(spec, handler, afterClose, startNanos, block)
                     val tcpBytesDelta = finishTcpScope(layer1Handle, spec.dbPorts)
                     evaluator.finalizeScope(tcpBytesDelta, outcome.beforeFds, outcome.afterFds)
                     val recorded = evaluator.violations()
@@ -443,7 +445,7 @@ internal class IoBoundaryEvaluator(
             classifierConfig: FdClassifierConfig,
             evaluator: IoBoundaryEvaluator,
             spec: IoBoundarySpec,
-            startNanos: Long,
+            startNanos: AtomicLong,
             afterClose: AtomicBoolean,
         ): InspectedNotifHandler =
             object : InspectedNotifHandler {
@@ -464,6 +466,7 @@ internal class IoBoundaryEvaluator(
             spec: IoBoundarySpec,
             handler: InspectedNotifHandler,
             afterClose: AtomicBoolean,
+            startNanos: AtomicLong,
             block: () -> T,
         ): ScopeRunOutcome<T> {
             var beforeFds: Set<DescriptorKey> = emptySet()
@@ -474,6 +477,7 @@ internal class IoBoundaryEvaluator(
                     forwardFutex = false,
                     handler = handler,
                 ) {
+                    startNanos.set(System.nanoTime())
                     if (spec.forbidFdLeaks) {
                         beforeFds = TestProfilerRuntime.snapshotLiveDescriptors()
                     }
@@ -518,7 +522,7 @@ internal class IoBoundaryEvaluator(
             classifierConfig: FdClassifierConfig,
             evaluator: IoBoundaryEvaluator,
             spec: IoBoundarySpec,
-            startNanos: Long,
+            startNanos: AtomicLong,
             afterClose: Boolean,
         ) {
             val corr = ActiveTaskRegistry.resolveAtFreeze(ctx.tid, captureStack = spec.captureStackTraces)
@@ -552,7 +556,7 @@ internal class IoBoundaryEvaluator(
                 } else {
                     null
                 }
-            val offsetMs = (System.nanoTime() - startNanos) / NANOS_PER_MILLI
+            val offsetMs = computeOffsetMillis(startNanos)
             evaluator.evaluateSyscall(
                 IoSyscallObservation(
                     syscall = ctx.syscall,
@@ -566,6 +570,11 @@ internal class IoBoundaryEvaluator(
                     eventMeta = IoEventMeta(tid = ctx.tid, notifId = ctx.notifId),
                 ),
             )
+        }
+
+        private fun computeOffsetMillis(startNanos: AtomicLong): Double {
+            val started = startNanos.get()
+            return if (started > 0L) (System.nanoTime() - started) / NANOS_PER_MILLI else 0.0
         }
 
         private const val NANOS_PER_MILLI = 1_000_000.0

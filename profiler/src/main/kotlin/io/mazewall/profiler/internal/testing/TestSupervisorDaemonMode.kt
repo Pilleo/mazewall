@@ -41,6 +41,7 @@ internal class TestSupervisorDaemonMode(
 ) {
     private val futexNr: Int = ObservedTestSyscall.FUTEX.numberFor(arch)
     private val futexWaitvNr: Int = ObservedTestSyscall.FUTEX_WAITV.numberFor(arch)
+    private val forwardRuleMaskByNr: Map<Int, Int> = buildForwardRuleMaskByNr(arch)
 
     @Volatile
     private var stopRequested: Boolean = false
@@ -54,6 +55,7 @@ internal class TestSupervisorDaemonMode(
         listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
         parentPidfd: Int,
         initialBypassTids: Set<Int> = emptySet(),
+        onLoopReady: () -> Unit = {},
     ) {
         NativeArena.ofConfined().use { arena ->
             val buffers = LoopBuffers(arena)
@@ -61,6 +63,7 @@ internal class TestSupervisorDaemonMode(
             val config = ModeConfig()
             val io = SocketChannelState()
             val ctx = LoopContext(socketFd, listenerFd, parentPidfd, buffers, ledger, config, io)
+            onLoopReady()
             with(arena) {
                 driveUntilExit(ctx)
             }
@@ -165,15 +168,17 @@ internal class TestSupervisorDaemonMode(
         val id = notif.readLong(Layouts.SECCOMP_NOTIF_ID_OFFSET)
         val pid = notif.readInt(Layouts.SECCOMP_NOTIF_PID_OFFSET)
         val nr = notif.readInt(Layouts.SECCOMP_NOTIF_NR_OFFSET)
-        val bypass = ctx.config.passThrough || ctx.config.ruleMask == 0 || ctx.ledger.isBypassed(pid)
+        val ruleMask = ctx.config.ruleMask
+        val bypass = ctx.config.passThrough || ruleMask == 0 || ctx.ledger.isBypassed(pid)
         val isFutex = nr == futexNr || nr == futexWaitvNr
+        val interested = isFutex || ((forwardRuleMaskByNr[nr] ?: 0) and ruleMask) != 0
         when {
             bypass -> sendContinue(ctx, id)
             isFutex && !ctx.config.forwardFutex -> {
                 ctx.ledger.incrementFutex(pid)
                 sendContinue(ctx, id)
             }
-            !ctx.io.socketOpen -> sendContinue(ctx, id)
+            !interested || !ctx.io.socketOpen -> sendContinue(ctx, id)
             else -> forwardForInspection(ctx, id, pid, nr)
         }
     }
@@ -602,5 +607,35 @@ internal class TestSupervisorDaemonMode(
         private const val IO_BUFFER_BYTES = 16_384L
         private const val ALIGN_8 = 8L
         private val IN_FLIGHT_MAX_NANOS = TimeUnit.SECONDS.toNanos(5L)
+
+        private val PATH_OPEN_SYSCALLS =
+            setOf(
+                ObservedTestSyscall.OPEN,
+                ObservedTestSyscall.OPENAT,
+                ObservedTestSyscall.OPENAT2,
+                ObservedTestSyscall.CREAT,
+            )
+
+        private fun buildForwardRuleMaskByNr(arch: Arch): Map<Int, Int> {
+            val map = HashMap<Int, Int>()
+            for (entry in ObservedTestSyscall.entries) {
+                if (entry == ObservedTestSyscall.FUTEX || entry == ObservedTestSyscall.FUTEX_WAITV) continue
+                val nr = entry.numberFor(arch)
+                if (nr < 0) continue
+                var mask =
+                    when (entry.category) {
+                        TestSyscallCategory.NETWORK_SOCKET,
+                        TestSyscallCategory.FILESYSTEM,
+                        -> TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING
+                        TestSyscallCategory.BLOCKING_SYNC,
+                        TestSyscallCategory.SLEEP,
+                        -> TestProfilerRuntime.RULE_NON_BLOCKING
+                    }
+                if (entry.isWriteLike()) mask = mask or TestProfilerRuntime.RULE_BARRIER
+                if (entry in PATH_OPEN_SYSCALLS) mask = mask or TestProfilerRuntime.RULE_BARRIER_OPEN
+                map[nr] = mask
+            }
+            return map
+        }
     }
 }

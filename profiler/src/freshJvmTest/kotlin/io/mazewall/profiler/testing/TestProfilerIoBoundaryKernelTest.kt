@@ -184,7 +184,7 @@ class TestProfilerIoBoundaryKernelTest : BaseIntegrationTest() {
                             } catch (_: java.io.IOException) {
                                 break
                             }
-                        Thread.ofVirtual().start {
+                        Thread.ofPlatform().daemon(true).name("mock-echo-handler").start {
                             client.use { sock ->
                                 val buf = ByteArray(1024)
                                 val inp = sock.getInputStream()

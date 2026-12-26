@@ -19,8 +19,15 @@ import io.mazewall.seccomp.BpfStatus
  * `getsockopt`, `getpeername`, `readlinkat`, `process_vm_readv`, `gettid`, `seccomp`) stay allowed.
  */
 internal object TestProfilerBpfFilter {
+    internal const val HANDSHAKE_FUTEX_OP: Int = 0x89
+    internal const val HANDSHAKE_FUTEX_WAKE_OP: Int = 0x8A
+    internal const val HANDSHAKE_FUTEX_VAL: Int = 0x5A4D_5748
+    internal const val HANDSHAKE_FUTEX_BITSET: Int = 0x4D57_5453
+
     private const val ARG_STRIDE_BYTES = 8
     private const val FUTEX_OP_ARG_INDEX = 1
+    private const val FUTEX_VAL_ARG_INDEX = 2
+    private const val FUTEX_VAL3_ARG_INDEX = 5
     private const val FUTEX_CMD_MASK = 0x7f
     private const val FUTEX_WAIT = 0
     private const val FUTEX_WAIT_BITSET = 9
@@ -77,9 +84,20 @@ internal object TestProfilerBpfFilter {
         val futexNr = ObservedTestSyscall.FUTEX.numberFor(arch)
         if (futexNr < 0) return
         val opOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + FUTEX_OP_ARG_INDEX * ARG_STRIDE_BYTES
+        val valOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + FUTEX_VAL_ARG_INDEX * ARG_STRIDE_BYTES
+        val val3Offset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + FUTEX_VAL3_ARG_INDEX * ARG_STRIDE_BYTES
         builder.expect(futexNr) {
+            val checkRegularLabel = nextLabel("futex_check_regular")
             val notifyLabel = nextLabel("futex_wait_notify")
             val allowLabel = nextLabel("futex_other_allow")
+            // Allow only the dedicated Two-Step TSYNC installer handshake futex triplet.
+            loadAbsolute(opOffset)
+            jumpIfEqual(HANDSHAKE_FUTEX_OP, jf = checkRegularLabel)
+            loadAbsolute(valOffset)
+            jumpIfEqual(HANDSHAKE_FUTEX_VAL, jf = checkRegularLabel)
+            loadAbsolute(val3Offset)
+            jumpIfEqual(HANDSHAKE_FUTEX_BITSET, jt = allowLabel, jf = checkRegularLabel)
+            mark(checkRegularLabel)
             loadAbsolute(opOffset)
             and(FUTEX_CMD_MASK)
             jumpIfEqual(FUTEX_WAIT, jt = notifyLabel)

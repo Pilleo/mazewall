@@ -249,7 +249,7 @@ internal object ActiveTaskRegistry {
                 carrier != null && prefixOk && (mappedTid == null || mappedTid == tid)
             }
         val matchedCarrier = match?.carrierName
-        if (matchedCarrier != null) {
+        if (matchedCarrier != null && osName != null && osName == matchedCarrier) {
             carriers.record(tid, matchedCarrier)
         }
         return match?.entry

@@ -1,0 +1,157 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.profiler.testing
+
+import io.mazewall.profiler.api.BarrierReleaseOrder
+import io.mazewall.profiler.api.FdKind
+import io.mazewall.profiler.api.NetworkEndpoint
+import io.mazewall.profiler.api.ObservedFdMetadata
+import io.mazewall.profiler.api.SyscallBarrier
+import io.mazewall.profiler.api.SyscallMatchContext
+import io.mazewall.profiler.api.SyscallMatchers
+import io.mazewall.profiler.internal.testing.BarrierReleaseSink
+import io.mazewall.profiler.internal.testing.SyscallBarrierCoordinator
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
+
+class SyscallBarrierCoordinatorTest {
+    @Test
+    fun `holds 2 committed parties, ignores CommitStale, and releases simultaneously`() {
+        val releasedBatches = CopyOnWriteArrayList<LongArray>()
+        val sink = recordingSink(releasedBatches, CopyOnWriteArrayList())
+        val barrier =
+            SyscallBarrier
+                .builder()
+                .parties(2)
+                .timeout(Duration.ofSeconds(2))
+                .matcher(SyscallMatchers.socketWriteContaining(5432, "UPDATE wallet"))
+                .releaseOrder(BarrierReleaseOrder.SIMULTANEOUS)
+                .build()
+        val coord = SyscallBarrierCoordinator(barrier, sink)
+
+        assertTrue(coord.onCandidateMatched(notifId = 10L, observedTls = false))
+        assertTrue(coord.onCandidateMatched(notifId = 11L, observedTls = false))
+        assertTrue(coord.onCandidateMatched(notifId = 12L, observedTls = false))
+
+        // CommitStale for 11 must not count as an arrival
+        coord.onCommit(10L, valid = true)
+        coord.onCommit(11L, valid = false)
+        assertTrue(releasedBatches.isEmpty())
+
+        // Second valid commit releases [10, 12] simultaneously
+        coord.onCommit(12L, valid = true)
+        assertEquals(1, releasedBatches.size)
+        assertEquals(listOf(10L, 12L), releasedBatches[0].toList())
+        assertNull(coord.timeoutExceptionOrNull())
+    }
+
+    @Test
+    fun `releases FIFO_STAGGERED parties in arrival order via staggered sink`() {
+        val releasedBatches = CopyOnWriteArrayList<LongArray>()
+        val staggeredBatches = CopyOnWriteArrayList<Pair<Long, List<Long>>>()
+        val sink = recordingSink(releasedBatches, staggeredBatches)
+        val barrier =
+            SyscallBarrier
+                .builder()
+                .parties(2)
+                .timeout(Duration.ofSeconds(2))
+                .releaseOrder(BarrierReleaseOrder.FIFO_STAGGERED)
+                .staggerDelay(Duration.ofMillis(25L))
+                .matcher(SyscallMatchers.socketWriteToPort(5432))
+                .build()
+        val coord = SyscallBarrierCoordinator(barrier, sink)
+
+        assertTrue(coord.onCandidateMatched(20L, observedTls = false))
+        assertTrue(coord.onCandidateMatched(21L, observedTls = false))
+        coord.onCommit(20L, valid = true)
+        coord.onCommit(21L, valid = true)
+
+        assertTrue(releasedBatches.isEmpty())
+        assertEquals(listOf(25L to listOf(20L, 21L)), staggeredBatches.toList())
+    }
+
+    @Test
+    fun `timeout releases held notifications and flags observedTlsCiphertext with actionable hint`() {
+        val releasedBatches = CopyOnWriteArrayList<LongArray>()
+        val sink = recordingSink(releasedBatches, CopyOnWriteArrayList())
+        val barrier =
+            SyscallBarrier
+                .builder()
+                .parties(2)
+                .timeout(Duration.ofMillis(100L))
+                .matcher(SyscallMatchers.socketWriteContaining(5432, "UPDATE"))
+                .build()
+        val coord = SyscallBarrierCoordinator(barrier, sink)
+
+        coord.recordTlsSample(observedTls = true)
+        assertTrue(coord.onCandidateMatched(30L, observedTls = false))
+        coord.onCommit(30L, valid = true)
+
+        coord.onTimeout()
+        assertEquals(1, releasedBatches.size)
+        assertEquals(listOf(30L), releasedBatches[0].toList())
+
+        val ex = coord.timeoutExceptionOrNull()
+        assertNotNull(ex)
+        assertEquals(1, ex!!.arrivedParties)
+        assertEquals(2, ex.expectedParties)
+        assertTrue(ex.observedTlsCiphertext)
+        assertTrue(ex.message!!.contains("TLS", ignoreCase = true))
+        assertTrue(ex.message!!.contains("connection pool", ignoreCase = true))
+    }
+
+    @Test
+    fun `SyscallMatchers match socket write payload, file path, and lazy stack frames`() {
+        val dbMeta = ObservedFdMetadata(12, FdKind.DB_SOCKET, false, null, NetworkEndpoint("127.0.0.1", 5432), 1L, 1L, 12L)
+        val writeCtx =
+            SyscallMatchContext(
+                syscallName = "writev",
+                isWriteLike = true,
+                fdMetadata = dbMeta,
+                pathOperand = null,
+                payloadPreview = "UPDATE wallet SET balance=20",
+                looksLikeTlsAppData = false,
+                stackProvider = { listOf(StackTraceElement("com.example.WalletService", "withdraw", "WalletService.kt", 42)) },
+            )
+        assertTrue(SyscallMatchers.socketWriteContaining(5432, "UPDATE wallet SET balance").matches(writeCtx))
+        assertFalse(SyscallMatchers.socketWriteContaining(3306, "UPDATE wallet").matches(writeCtx))
+        assertTrue(SyscallMatchers.socketWriteToPort(5432).matches(writeCtx))
+        assertTrue(SyscallMatchers.stackFrameMatching("com.example.Wallet", "withdraw").matches(writeCtx))
+
+        val fileCtx =
+            SyscallMatchContext(
+                syscallName = "openat",
+                isWriteLike = false,
+                fdMetadata = null,
+                pathOperand = "/tmp/orders/audit.log",
+                payloadPreview = "",
+                looksLikeTlsAppData = false,
+                stackProvider = { emptyList() },
+            )
+        assertTrue(SyscallMatchers.fileWritePathContaining("audit.log").matches(fileCtx))
+        assertFalse(SyscallMatchers.fileWritePathContaining("other.log").matches(fileCtx))
+    }
+
+    private fun recordingSink(
+        immediate: MutableList<LongArray>,
+        staggered: MutableList<Pair<Long, List<Long>>>,
+    ): BarrierReleaseSink =
+        object : BarrierReleaseSink {
+            override fun release(notifIds: LongArray) {
+                immediate += notifIds
+            }
+
+            override fun scheduleStaggered(
+                delayMillis: Long,
+                notifIds: LongArray,
+            ) {
+                staggered += delayMillis to notifIds.toList()
+            }
+        }
+}

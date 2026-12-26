@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.profiler.internal.testing
 
 import io.mazewall.ffi.Layouts
@@ -15,6 +17,18 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.profiler.api.BarrierTimeoutException
+import io.mazewall.profiler.api.ConnectResolution
+import io.mazewall.profiler.api.FdKind
+import io.mazewall.profiler.api.KernelViolation
+import io.mazewall.profiler.api.MazewallAssertionError
+import io.mazewall.profiler.api.NetworkEndpoint
+import io.mazewall.profiler.api.ObservedFdMetadata
+import io.mazewall.profiler.api.SyscallMatchContext
+import io.mazewall.profiler.api.ViolationRule
+import io.mazewall.profiler.api.ViolationThread
+import io.mazewall.profiler.api.ViolationTiming
+import io.mazewall.profiler.internal.SockaddrDecoder
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -79,6 +93,7 @@ internal class TestInspectorBridge(
     }
 
     private fun runLoop() {
+        prewarmInspectionClasses()
         tidReady.complete(native.process.gettid().value)
         awaitStart()
         val clientFd = socketRef.get() ?: return
@@ -92,6 +107,20 @@ internal class TestInspectorBridge(
                 pollAndRead(clientFd, pfd, readBuf, decoder)
             }
             drainOutbound(clientFd, writeBuf)
+        }
+    }
+
+    private fun prewarmInspectionClasses() {
+        val _ = fdTable.inspect(0, FdClassifierConfig())
+        val _ = PayloadMemoryReader.looksLikeTlsAppData(ByteArray(TLS_PREWARM_BYTES))
+        val _ = LiveStackCorrelator.captureStackTrace(Thread.currentThread())
+        val _ = java.nio.charset.StandardCharsets.ISO_8859_1
+        val _ =
+            java.nio.ByteBuffer
+                .allocate(1)
+                .order(java.nio.ByteOrder.nativeOrder())
+        for (cls in PREWARM_CLASSES) {
+            val _ = Class.forName(cls.name, true, cls.classLoader)
         }
     }
 
@@ -221,5 +250,37 @@ internal class TestInspectorBridge(
         private const val INSPECTOR_JOIN_MS = 2_000L
         private const val IO_BUFFER_BYTES = 16_384L
         private const val ALIGN_8 = 8L
+        private const val TLS_PREWARM_BYTES = 5
+
+        private val PREWARM_CLASSES: List<Class<*>> =
+            listOf(
+                ObservedFdMetadata::class.java,
+                FdKind::class.java,
+                NetworkEndpoint::class.java,
+                ConnectResolution.Resolved::class.java,
+                SockaddrDecoder::class.java,
+                PayloadSample::class.java,
+                TaskCorrelation::class.java,
+                ViolationRule::class.java,
+                ViolationThread::class.java,
+                ViolationTiming::class.java,
+                KernelViolation::class.java,
+                MazewallAssertionError::class.java,
+                BarrierTimeoutException::class.java,
+                SyscallMatchContext::class.java,
+                NotifDecision.Continue::class.java,
+                NotifDecision.HoldBarrier::class.java,
+                SupervisorCommand.ValidateAndCommit::class.java,
+                SupervisorEvent.Notification::class.java,
+                SupervisorEvent.CommitOk::class.java,
+                SupervisorEvent.CommitStale::class.java,
+                SupervisorEvent.FutexCounts::class.java,
+                IoBoundaryEvaluator::class.java,
+                IoSyscallObservation::class.java,
+                IoEventMeta::class.java,
+                NonBlockingPurityEvaluator::class.java,
+                NonBlockingObservation::class.java,
+                NonBlockingEventMeta::class.java,
+            )
     }
 }

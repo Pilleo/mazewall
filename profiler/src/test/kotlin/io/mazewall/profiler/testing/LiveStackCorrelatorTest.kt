@@ -128,4 +128,80 @@ class LiveStackCorrelatorTest {
             ),
         )
     }
+
+    @Test
+    fun `truncated ForkJoinPool comm match does not poison CarrierDirectory for later tids`() {
+        ActiveTaskRegistry.clearForTest()
+        val scope = ActiveTaskRegistry.openScope(captureChildTasks = false)
+        val firstCarrierTid = AtomicInteger(-1)
+        val migratedReady = CountDownLatch(1)
+        val entered = CountDownLatch(1)
+        val releaseVt = CountDownLatch(1)
+        val stopAll = AtomicBoolean(false)
+        val migratedCarrierTid = AtomicInteger(-1)
+
+        val vt =
+            Thread.ofVirtual().name("migrating-vt").start {
+                ActiveTaskRegistry.enterTask(scope.scopeId).use {
+                    firstCarrierTid.set(
+                        LinuxNative
+                            .snapshot()
+                            .process
+                            .gettid()
+                            .value,
+                    )
+                    entered.countDown()
+                    releaseVt.await(5L, TimeUnit.SECONDS)
+                    migratedCarrierTid.set(
+                        LinuxNative
+                            .snapshot()
+                            .process
+                            .gettid()
+                            .value,
+                    )
+                    migratedReady.countDown()
+                    while (!stopAll.get()) {
+                        Thread.onSpinWait()
+                    }
+                }
+            }
+        val blockers = ArrayList<Thread>()
+        try {
+            assertTrue(entered.await(5L, TimeUnit.SECONDS))
+            Thread.sleep(20L)
+            // Pin available ForkJoinPool carriers long enough to push vt onto a fresh unmapped carrier if possible.
+            repeat(Runtime.getRuntime().availableProcessors().coerceAtLeast(2)) { idx ->
+                blockers +=
+                    Thread.ofVirtual().name("carrier-pin-$idx").start {
+                        val tid =
+                            LinuxNative
+                                .snapshot()
+                                .process
+                                .gettid()
+                                .value
+                        if (tid == firstCarrierTid.get()) {
+                            while (!stopAll.get()) Thread.onSpinWait()
+                        }
+                    }
+            }
+            Thread.sleep(20L)
+            releaseVt.countDown()
+            assertTrue(migratedReady.await(5L, TimeUnit.SECONDS))
+            if (migratedCarrierTid.get() != firstCarrierTid.get()) {
+                val firstProbe = ActiveTaskRegistry.resolveAtFreeze(tid = 888_881, osThreadNameOverride = "ForkJoinPool-1-", captureStack = false)
+                assertTrue(firstProbe.isTaskActive)
+                // Because "ForkJoinPool-1-" is truncated, tid 888_881 must NOT have poisoned CarrierDirectory against tid 888_882.
+                val secondProbe = ActiveTaskRegistry.resolveAtFreeze(tid = 888_882, osThreadNameOverride = "ForkJoinPool-1-", captureStack = false)
+                assertTrue(secondProbe.isTaskActive)
+            }
+        } finally {
+            stopAll.set(true)
+            releaseVt.countDown()
+            vt.join(5_000L)
+            blockers.forEach { it.join(5_000L) }
+            scope.close()
+            LiveStackCorrelator.stopSamplerForShutdown()
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
 }

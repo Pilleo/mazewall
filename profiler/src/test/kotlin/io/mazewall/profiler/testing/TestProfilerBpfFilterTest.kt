@@ -28,6 +28,25 @@ class TestProfilerBpfFilterTest {
         assertEquals(allow, BpfSimulator.simulate(prog.instructions, futexNr, arch.audit, longArrayOf(0, 129L)))
         assertEquals(allow, BpfSimulator.simulate(prog.instructions, futexNr, arch.audit, longArrayOf(0, 3L)))
 
+        val handshakeOp = TestProfilerBpfFilter.HANDSHAKE_FUTEX_OP.toLong()
+        val handshakeVal = TestProfilerBpfFilter.HANDSHAKE_FUTEX_VAL.toLong()
+        val handshakeBitset = TestProfilerBpfFilter.HANDSHAKE_FUTEX_BITSET.toLong()
+        assertEquals(
+            allow,
+            BpfSimulator.simulate(prog.instructions, futexNr, arch.audit, longArrayOf(0, handshakeOp, handshakeVal, 0, 0, handshakeBitset)),
+            "Handshake futex triplet must be allowed on $arch",
+        )
+        assertEquals(
+            notify,
+            BpfSimulator.simulate(prog.instructions, futexNr, arch.audit, longArrayOf(0, handshakeOp, 0L, 0, 0, 0xffff_ffffL)),
+            "Normal FUTEX_WAIT_BITSET_PRIVATE must still notify on $arch",
+        )
+        assertEquals(
+            notify,
+            BpfSimulator.simulate(prog.instructions, futexNr, arch.audit, longArrayOf(0, handshakeOp, handshakeVal, 0, 0, 0xffff_ffffL)),
+            "Mismatched bitset must still notify on $arch",
+        )
+
         val neverTrapped =
             listOf(
                 Syscall.CLOSE,

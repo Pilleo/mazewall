@@ -14,6 +14,7 @@ import io.mazewall.profiler.api.ViolationThread
 import io.mazewall.profiler.api.ViolationTiming
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLong
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
@@ -260,7 +261,7 @@ internal class NonBlockingPurityEvaluator(
             block: () -> T,
         ): T {
             val evaluator = NonBlockingPurityEvaluator(spec)
-            val startNanos = System.nanoTime()
+            val startNanos = AtomicLong(0L)
             val config = FdClassifierConfig()
             val handler =
                 object : InspectedNotifHandler {
@@ -283,8 +284,10 @@ internal class NonBlockingPurityEvaluator(
                             ruleMask = TestProfilerRuntime.RULE_NON_BLOCKING,
                             forwardFutex = spec.forbidContendedFutex,
                             handler = handler,
-                            block = block,
-                        )
+                        ) {
+                            startNanos.set(System.nanoTime())
+                            block()
+                        }
                     val recorded = evaluator.violations()
                     if (recorded.isNotEmpty()) {
                         throw MazewallAssertionError(spec.scopeName, recorded)
@@ -301,7 +304,7 @@ internal class NonBlockingPurityEvaluator(
             config: FdClassifierConfig,
             evaluator: NonBlockingPurityEvaluator,
             spec: NonBlockingSpec,
-            startNanos: Long,
+            startNanos: AtomicLong,
         ) {
             val corr = ActiveTaskRegistry.resolveAtFreeze(ctx.tid, captureStack = spec.captureStackTraces)
             if (!corr.isTaskActive) return
@@ -321,7 +324,8 @@ internal class NonBlockingPurityEvaluator(
                     null
                 }
             val pollNonZero = hasNonZeroPollTimeout(ctx)
-            val offsetMs = (System.nanoTime() - startNanos) / NANOS_PER_MILLI
+            val started = startNanos.get()
+            val offsetMs = if (started > 0L) (System.nanoTime() - started) / NANOS_PER_MILLI else 0.0
             evaluator.evaluateSyscall(
                 NonBlockingObservation(
                     syscall = ctx.syscall,

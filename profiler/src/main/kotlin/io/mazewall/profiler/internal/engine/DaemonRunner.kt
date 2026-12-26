@@ -117,13 +117,16 @@ internal class RealDaemonRunner(
                     "Failed to receive seccomp listener FD in --test-supervisor mode"
                 }
             try {
-                writeReadyAck(native, clientFd)
-                setNonBlocking(native, clientFd)
+                setNonBlocking(native, listenerFd)
                 daemonMode.runLoop(
                     socketFd = clientFd,
                     listenerFd = listenerFd,
                     parentPidfd = pinnedParent.pidfd.value,
                     initialBypassTids = setOf(hello.inspectorTid, hello.samplerTid),
+                    onLoopReady = {
+                        writeReadyAck(native, clientFd)
+                        setNonBlocking(native, clientFd)
+                    },
                 )
             } finally {
                 if (listenerFd.isLiveForIo()) listenerFd.close(native.fileSystem)
