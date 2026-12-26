@@ -1,0 +1,367 @@
+package io.mazewall.enforcer.api.execution
+
+import io.mazewall.ffi.enforcer.internal.LiveCorridorPlanResolver
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.lang.classfile.ClassFile
+import java.lang.constant.ClassDesc
+import java.lang.constant.MethodTypeDesc
+import java.net.URLClassLoader
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+class LiveCorridorPlanTest {
+    @TempDir
+    lateinit var tempDir: Path
+
+    @Test
+    fun `canonical JSON round-trip and SHA-256 tamper verification`() {
+        val hash = "a".repeat(64)
+        val entry = LiveCorridorFrame("com.example.AppOp", "call", "()Ljava/lang/Object;")
+        val plan =
+            LiveCorridorPlan(
+                provenance = LiveCorridorProvenance("unit-test", "advisory only"),
+                entry = entry,
+                pinnedArtifacts =
+                    listOf(
+                        PinnedPlanArtifact("b_jar", "b".repeat(64)),
+                        PinnedPlanArtifact("a_jar", hash, "/opt/app/a.jar"),
+                    ),
+                corridors =
+                    listOf(
+                        LiveCorridorEntry(
+                            LiveCorridorRoute.OPEN0,
+                            listOf(
+                                LiveCorridorRoute.OPEN0.boundaryFrame(),
+                                entry,
+                            ),
+                        ),
+                    ),
+            )
+        val json = plan.toJson()
+        val decoded = LiveCorridorPlan.fromJson(json)
+        assertEquals(json, decoded.toJson())
+        assertEquals(plan.sha256(), decoded.sha256())
+        assertEquals(listOf("a_jar", "b_jar"), decoded.pinnedArtifacts.map { it.label })
+
+        val reviewed = LiveCorridorPlan.loadReviewed(json, plan.sha256())
+        assertEquals(plan.sha256(), reviewed.documentSha256)
+
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorPlan.loadReviewed("$json ", plan.sha256())
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorPlan.loadReviewed(json, "0".repeat(64))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorPlan.loadReviewed(json, "A".repeat(64))
+        }
+    }
+
+    @Test
+    fun `strict JSON schema rejects unknown fields, duplicate keys, wrong version, bad bounds, and mismatched endpoints`() {
+        val valid = samplePlanJson()
+        assertEquals(1, LiveCorridorPlan.fromJson(valid).corridors.size)
+
+        // Unknown top-level field
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorPlan.fromJson(valid.replace("\"formatVersion\":1", "\"formatVersion\":1,\"extra\":true"))
+        }
+        // Duplicate field
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorPlan.fromJson(valid.replace("\"formatVersion\":1", "\"formatVersion\":1,\"formatVersion\":1"))
+        }
+        // Wrong format version
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorPlan.fromJson(valid.replace("\"formatVersion\":1", "\"formatVersion\":2"))
+        }
+        // Bad SHA-256
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorPlan.fromJson(valid.replace("a".repeat(64), "not-a-hash"))
+        }
+        // Empty corridors
+        val entry = LiveCorridorFrame("com.example.AppOp", "call", "()Ljava/lang/Object;")
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorPlan(
+                LiveCorridorProvenance("src", "note"),
+                entry,
+                listOf(PinnedPlanArtifact("app", "a".repeat(64))),
+                emptyList(),
+            )
+        }
+        // Wrong boundary
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorEntry(
+                LiveCorridorRoute.OPEN0,
+                listOf(LiveCorridorRoute.OPENAT0.boundaryFrame(), entry),
+            )
+        }
+        // Mismatched entry
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorPlan(
+                LiveCorridorProvenance("src", "note"),
+                entry,
+                listOf(PinnedPlanArtifact("app", "a".repeat(64))),
+                listOf(
+                    LiveCorridorEntry(
+                        LiveCorridorRoute.OPEN0,
+                        listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), LiveCorridorFrame("com.example.Other", "call", "()Ljava/lang/Object;")),
+                    ),
+                ),
+            )
+        }
+        // Oversized JSON (> 512 KiB)
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorPlan.fromJson(" ".repeat(LiveCorridorPlan.MAX_JSON_BYTES + 1) + valid)
+        }
+    }
+
+    @Test
+    fun `frame validation and resolver reject forbidden owners, clinit, lambdas, proxies, reflection, and unpinned jars`() {
+        val entry = LiveCorridorFrame("com.example.AppOp", "call", "()Ljava/lang/Object;")
+        // <clinit>, hidden/lambda/proxy names rejected at construction
+        for ((owner, name, desc) in listOf(
+            Triple("com.example.AppOp", "<clinit>", "()V"),
+            Triple("com.example.AppOp\$\$Lambda/0x1", "run", "()V"),
+            Triple("com.example.\$Proxy1", "call", "()Ljava/lang/Object;"),
+            Triple("com/example/AppOp", "call", "()Ljava/lang/Object;"),
+        )) {
+            assertFailsWith<IllegalArgumentException>("expected rejection for $owner.$name$desc") {
+                LiveCorridorFrame(owner, name, desc)
+            }
+        }
+
+        // Forbidden JDK owners rejected by resolver
+        val jar = writeSyntheticJar(tempDir.resolve("app.jar"))
+        val jarSha = sha256(jar)
+        URLClassLoader(arrayOf(jar.toUri().toURL()), javaClass.classLoader).use { loader ->
+            val appClass = Class.forName("com.example.AppOp", false, loader)
+            val appEntry = LiveCorridorFrame("com.example.AppOp", "call", "()Ljava/lang/Object;")
+            val pinned = listOf(PinnedPlanArtifact("app", jarSha, jar.toRealPath().toString()))
+            for (forbiddenFrame in listOf(
+                LiveCorridorFrame("java.lang.ClassLoader", "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;"),
+                LiveCorridorFrame("java.lang.Class", "forName", "(Ljava/lang/String;)Ljava/lang/Class;"),
+                LiveCorridorFrame("java.lang.invoke.LambdaForm", "interpretWithArguments", "([Ljava/lang/Object;)Ljava/lang/Object;"),
+                LiveCorridorFrame("java.lang.foreign.Linker", "nativeLinker", "()Ljava/lang/foreign/Linker;"),
+                LiveCorridorFrame("jdk.internal.reflect.Reflection", "getCallerClass", "()Ljava/lang/Class;"),
+                LiveCorridorFrame("sun.misc.Unsafe", "getUnsafe", "()Lsun/misc/Unsafe;"),
+            )) {
+                val plan =
+                    LiveCorridorPlan(
+                        LiveCorridorProvenance("test", "note"),
+                        appEntry,
+                        pinned,
+                        listOf(LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), forbiddenFrame, appEntry))),
+                    )
+                val reviewed = LiveCorridorPlan.loadReviewed(plan.toJson(), plan.sha256())
+                assertFailsWith<IllegalArgumentException>("expected rejection for $forbiddenFrame") {
+                    LiveCorridorPlanResolver.resolve(reviewed, appClass, loader)
+                }
+            }
+
+            // Wrong JAR SHA-256 fails closed
+            val badShaPlan =
+                LiveCorridorPlan(
+                    LiveCorridorProvenance("test", "note"),
+                    appEntry,
+                    listOf(PinnedPlanArtifact("app", "f".repeat(64))),
+                    listOf(LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), appEntry))),
+                )
+            assertFailsWith<IllegalArgumentException> {
+                LiveCorridorPlanResolver.resolve(LiveCorridorPlan.loadReviewed(badShaPlan.toJson(), badShaPlan.sha256()), appClass, loader)
+            }
+
+            // Wrong canonical path fails closed
+            val badPathPlan =
+                LiveCorridorPlan(
+                    LiveCorridorProvenance("test", "note"),
+                    appEntry,
+                    listOf(PinnedPlanArtifact("app", jarSha, "/nonexistent/other.jar")),
+                    listOf(LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), appEntry))),
+                )
+            assertFailsWith<IllegalArgumentException> {
+                LiveCorridorPlanResolver.resolve(LiveCorridorPlan.loadReviewed(badPathPlan.toJson(), badPathPlan.sha256()), appClass, loader)
+            }
+        }
+    }
+
+    @Test
+    fun `resolver accepts single-target bridge, rejects multi-target bridge and synthetic non-bridge`() {
+        val jar = writeSyntheticJar(tempDir.resolve("bridges.jar"))
+        val jarSha = sha256(jar)
+        URLClassLoader(arrayOf(jar.toUri().toURL()), javaClass.classLoader).use { loader ->
+            val appClass = Class.forName("com.example.AppOp", false, loader)
+            val appEntry = LiveCorridorFrame("com.example.AppOp", "call", "()Ljava/lang/Object;")
+            val target = LiveCorridorFrame("com.example.AppOp", "target", "()Ljava/lang/Object;")
+            val pinned = listOf(PinnedPlanArtifact("bridges", jarSha, jar.toRealPath().toString()))
+
+            // Single-target bridge passes
+            val goodBridge = LiveCorridorFrame("com.example.AppOp", "goodBridge", "()Ljava/lang/Object;")
+            val goodPlan =
+                LiveCorridorPlan(
+                    LiveCorridorProvenance("test", "note"),
+                    appEntry,
+                    pinned,
+                    listOf(LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), target, goodBridge, appEntry))),
+                )
+            val resolved = LiveCorridorPlanResolver.resolve(LiveCorridorPlan.loadReviewed(goodPlan.toJson(), goodPlan.sha256()), appClass, loader)
+            assertTrue(resolved.owners.contains(appClass))
+            val resolvedOwnerNames = resolved.owners.map { it.name }.toSet()
+            assertTrue(resolvedOwnerNames.containsAll(LiveCorridorPlanResolver.workerTailClassNames()))
+            // Unenrolled helper method on appClass must NOT be auto-enrolled.
+            assertTrue(resolved.methods.none { it.declaringClass === appClass && it.name == "unrelated" })
+
+            // Multi-target bridge fails closed
+            val badBridge = LiveCorridorFrame("com.example.AppOp", "multiBridge", "()Ljava/lang/Object;")
+            val badBridgePlan =
+                LiveCorridorPlan(
+                    LiveCorridorProvenance("test", "note"),
+                    appEntry,
+                    pinned,
+                    listOf(LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), target, badBridge, appEntry))),
+                )
+            assertFailsWith<IllegalArgumentException> {
+                LiveCorridorPlanResolver.resolve(LiveCorridorPlan.loadReviewed(badBridgePlan.toJson(), badBridgePlan.sha256()), appClass, loader)
+            }
+
+            // Synthetic non-bridge fails closed
+            val syntheticNonBridge = LiveCorridorFrame("com.example.AppOp", "lambda\$fake", "()Ljava/lang/Object;")
+            val syntheticPlan =
+                LiveCorridorPlan(
+                    LiveCorridorProvenance("test", "note"),
+                    appEntry,
+                    pinned,
+                    listOf(LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), syntheticNonBridge, appEntry))),
+                )
+            assertFailsWith<IllegalArgumentException> {
+                LiveCorridorPlanResolver.resolve(LiveCorridorPlan.loadReviewed(syntheticPlan.toJson(), syntheticPlan.sha256()), appClass, loader)
+            }
+        }
+    }
+
+    @Test
+    fun `resolver accepts real JDK 25 UnixSecureDirectoryStream single-target bridge and auto-enrolls worker tail`() {
+        val jar = writeSyntheticJar(tempDir.resolve("jdk-bridge.jar"))
+        val jarSha = sha256(jar)
+        URLClassLoader(arrayOf(jar.toUri().toURL()), javaClass.classLoader).use { loader ->
+            val appClass = Class.forName("com.example.AppOp", false, loader)
+            val appEntry = LiveCorridorFrame("com.example.AppOp", "call", "()Ljava/lang/Object;")
+            val openatCorridor =
+                LiveCorridorEntry(
+                    LiveCorridorRoute.OPENAT0,
+                    listOf(
+                        LiveCorridorRoute.OPENAT0.boundaryFrame(),
+                        LiveCorridorFrame("sun.nio.fs.UnixNativeDispatcher", "openat", "(I[BII)I"),
+                        LiveCorridorFrame(
+                            "sun.nio.fs.UnixChannelFactory",
+                            "open",
+                            "(ILsun/nio/fs/UnixPath;Lsun/nio/fs/UnixChannelFactory\$Flags;I)Ljava/io/FileDescriptor;",
+                        ),
+                        LiveCorridorFrame(
+                            "sun.nio.fs.UnixChannelFactory",
+                            "newFileChannel",
+                            "(ILsun/nio/fs/UnixPath;Ljava/util/Set;I)Ljava/nio/channels/FileChannel;",
+                        ),
+                        LiveCorridorFrame(
+                            "sun.nio.fs.UnixSecureDirectoryStream",
+                            "newByteChannel",
+                            "(Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/SeekableByteChannel;",
+                        ),
+                        LiveCorridorFrame(
+                            "sun.nio.fs.UnixSecureDirectoryStream",
+                            "newByteChannel",
+                            "(Ljava/lang/Object;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/SeekableByteChannel;",
+                        ),
+                        appEntry,
+                    ),
+                )
+            val plan =
+                LiveCorridorPlan(
+                    LiveCorridorProvenance("unit-test", "advisory only"),
+                    appEntry,
+                    listOf(PinnedPlanArtifact("jdk-bridge", jarSha)),
+                    listOf(openatCorridor),
+                )
+            val resolved = LiveCorridorPlanResolver.resolve(LiveCorridorPlan.loadReviewed(plan.toJson(), plan.sha256()), appClass, loader)
+            assertEquals(1, resolved.corridors.size)
+            assertEquals(7, resolved.corridors.single().size)
+            assertTrue(resolved.owners.map { it.name }.containsAll(LiveCorridorPlanResolver.workerTailClassNames()))
+        }
+    }
+
+    private fun samplePlanJson(): String {
+        val entry = LiveCorridorFrame("com.example.AppOp", "call", "()Ljava/lang/Object;")
+        return LiveCorridorPlan(
+            LiveCorridorProvenance("sample", "advisory only"),
+            entry,
+            listOf(PinnedPlanArtifact("app", "a".repeat(64))),
+            listOf(LiveCorridorEntry(LiveCorridorRoute.OPEN0, listOf(LiveCorridorRoute.OPEN0.boundaryFrame(), entry))),
+        ).toJson()
+    }
+
+    private fun writeSyntheticJar(path: Path): Path {
+        val appDesc = ClassDesc.of("com.example.AppOp")
+        val objDesc = ClassDesc.of("java.lang.Object")
+        val noArgObj = MethodTypeDesc.of(objDesc)
+        val bytecode =
+            ClassFile.of().build(appDesc) { cb ->
+                cb.withFlags(ClassFile.ACC_PUBLIC or ClassFile.ACC_FINAL)
+                cb.withMethod("call", noArgObj, ClassFile.ACC_PUBLIC) { mb ->
+                    mb.withCode { code ->
+                        code.aconst_null()
+                        code.areturn()
+                    }
+                }
+                cb.withMethod("target", noArgObj, ClassFile.ACC_PUBLIC) { mb ->
+                    mb.withCode { code ->
+                        code.aconst_null()
+                        code.areturn()
+                    }
+                }
+                cb.withMethod("unrelated", noArgObj, ClassFile.ACC_PUBLIC) { mb ->
+                    mb.withCode { code ->
+                        code.aconst_null()
+                        code.areturn()
+                    }
+                }
+                cb.withMethod("goodBridge", noArgObj, ClassFile.ACC_PUBLIC or ClassFile.ACC_SYNTHETIC or ClassFile.ACC_BRIDGE) { mb ->
+                    mb.withCode { code ->
+                        code.aload(0)
+                        code.invokevirtual(appDesc, "target", noArgObj)
+                        code.areturn()
+                    }
+                }
+                cb.withMethod("multiBridge", noArgObj, ClassFile.ACC_PUBLIC or ClassFile.ACC_SYNTHETIC or ClassFile.ACC_BRIDGE) { mb ->
+                    mb.withCode { code ->
+                        code.aload(0)
+                        code.invokevirtual(appDesc, "target", noArgObj)
+                        code.pop()
+                        code.aload(0)
+                        code.invokevirtual(appDesc, "unrelated", noArgObj)
+                        code.areturn()
+                    }
+                }
+                cb.withMethod("lambda\$fake", noArgObj, ClassFile.ACC_PUBLIC or ClassFile.ACC_SYNTHETIC) { mb ->
+                    mb.withCode { code ->
+                        code.aconst_null()
+                        code.areturn()
+                    }
+                }
+            }
+        JarOutputStream(Files.newOutputStream(path)).use { out ->
+            out.putNextEntry(JarEntry("com/example/AppOp.class"))
+            out.write(bytecode)
+            out.closeEntry()
+        }
+        return path
+    }
+
+    private fun sha256(path: Path): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)))
+}

@@ -6,6 +6,7 @@ import io.mazewall.enforcer.api.PolicyState
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
 import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
+import io.mazewall.ffi.enforcer.internal.LiveCorridorPlanResolver
 import io.mazewall.ffi.enforcer.internal.TrustedHelperSupport
 import io.mazewall.ffi.enforcer.internal.newCheckedRuntimeOwner
 import io.mazewall.ffi.enforcer.internal.prepareOwnedStackScoping
@@ -39,6 +40,18 @@ public class ProtectedLiveOwner internal constructor(
     ): ManagedRuntime = owner.start(preparationTimeout, closeTimeout)
 
     public fun retire(timeout: Duration): ManagedRuntimeAcquisitionStatus = owner.retire(timeout)
+
+    public fun prepareDomain(
+        runtime: ManagedRuntime,
+        policy: Policy<*, PolicyState.Uncompiled>,
+        reviewed: ReviewedOperationArtifact,
+        limits: DomainLimits,
+        resources: PreparedOperationResources,
+        plan: ReviewedLiveCorridorPlan,
+    ): InProcessDomain {
+        val resolved = LiveCorridorPlanResolver.resolve(plan, resources.implementationClass)
+        return prepareDomain(runtime, policy, reviewed, limits, resources, resolved.owners, resolved.methods, resolved.corridors)
+    }
 
     public fun prepareDomain(
         runtime: ManagedRuntime,
