@@ -6,7 +6,7 @@ import io.mazewall.portal.codegen.testapi.AbstractDtoService
 import io.mazewall.portal.codegen.testapi.KotlinDataDtoService
 import io.mazewall.portal.codegen.testapi.KotlinJvmRecordDtoService
 import io.mazewall.portal.codegen.testapi.MethodIdShadowService
-import io.mazewall.portal.codegen.testapi.NullableMemberDtoService
+import io.mazewall.portal.codegen.testapi.NullableListMemberDtoService
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalKind
@@ -403,10 +403,10 @@ class PortalCodegenContractFunctionalTest : PortalCodegenFunctionalTestBase() {
         assertTrue(abstractResult.output.contains("AbstractDtoService.echo parameter dto"), abstractResult.output)
         assertEquals(before, generatedContents())
 
-        writeFixture(apiJar, listOf("fixture.A", NullableMemberDtoService::class.java.name))
+        writeFixture(apiJar, listOf("fixture.A", NullableListMemberDtoService::class.java.name))
         val nullableResult = runner("generatePortalStubs", "--rerun").buildAndFail()
-        assertTrue(nullableResult.output.contains("nullable DTO components are not supported"), nullableResult.output)
-        assertTrue(nullableResult.output.contains("NullableMemberDtoService.echo parameter dto field name"), nullableResult.output)
+        assertTrue(nullableResult.output.contains("nullable generic type arguments in DTO components are not supported"), nullableResult.output)
+        assertTrue(nullableResult.output.contains("NullableListMemberDtoService.echo parameter dto field values"), nullableResult.output)
         assertEquals(before, generatedContents())
     }
 

@@ -167,7 +167,7 @@ private fun <T> executeCheckedOutRpc(
         },
         onRemoteError = { failure ->
             hooks.releaseWorker()
-            throw PortalRemoteCallException(failure.type, failure.message, failure.stackSummary)
+            throw PortalRemoteCallException(failure.type, failure.message, failure.stackSummary, failure.declaredIndex)
         },
     )
 }

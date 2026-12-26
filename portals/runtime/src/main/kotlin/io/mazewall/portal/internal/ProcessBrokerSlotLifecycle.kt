@@ -258,6 +258,7 @@ internal class WorkerRetirementTracker(
         landlockCanary: Path?,
         endpoint: PrivateUnixEndpoint?,
         finalizeAbsent: Boolean,
+        scratchDir: Path? = null,
     ) {
         if (endpointRetired) return
         if (!finalizeAbsent) {
@@ -272,6 +273,7 @@ internal class WorkerRetirementTracker(
                 auditCanary = auditCanary,
                 landlockCanary = landlockCanary,
                 endpoint = endpoint,
+                scratchDir = scratchDir,
             )
         ) {
             state = state.copy(endpointRetired = true)
@@ -345,6 +347,7 @@ internal class SlotDestroyer(
                 landlockCanary = null,
                 endpoint = slot.direct?.endpoint,
                 finalizeAbsent = true,
+                scratchDir = slot.direct?.scratchDir,
             )
             val attemptFailure = recordCleanupOutcome(slot, cleanup)
             if (slot.fullyRetired) finalizeRetiredSlot(slot)

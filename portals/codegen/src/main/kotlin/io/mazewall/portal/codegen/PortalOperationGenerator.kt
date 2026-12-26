@@ -20,6 +20,7 @@ import io.mazewall.portal.codegen.PortalStubGenerator.MethodKotlinTypes
 import io.mazewall.portal.codegen.PortalStubGenerator.resolveMethodKotlinTypes
 import io.mazewall.portal.codegen.PortalStubGenerator.typeName
 import io.mazewall.portal.spi.PortalGeneratedNames
+import io.mazewall.portal.spi.schema.BoundaryTypes.Kind
 
 @OptIn(com.squareup.kotlinpoet.DelicateKotlinPoetApi::class)
 internal object PortalOperationGenerator {
@@ -102,7 +103,7 @@ internal object PortalOperationGenerator {
         addOperationEncoder(initializer, method)
         addOperationDecoder(initializer, method.reply, types, returnType, "${service.name}.${method.method.name}.return")
         val grantIndexes = method.request.parameters.indices
-            .filter { method.request.parameters[it].kind is BoundaryTypes.Kind.ReadFd }
+            .filter { method.request.parameters[it].kind is Kind.ReadFd }
         if (grantIndexes.isNotEmpty()) {
             initializer.add("grants = { argument -> listOf(")
             grantIndexes.forEachIndexed { index, parameter ->
@@ -125,7 +126,7 @@ internal object PortalOperationGenerator {
         code: CodeBlock.Builder,
         method: PortalMethodSchema,
     ) {
-        if (method.request.parameters.all { it.kind is BoundaryTypes.Kind.ReadFd }) {
+        if (method.request.parameters.all { it.kind is Kind.ReadFd }) {
             code.add("{ _, _ -> },\n")
             return
         }
@@ -135,7 +136,7 @@ internal object PortalOperationGenerator {
         }
         code.add("{ writer, argument ->\n").indent()
         method.request.parameters.forEachIndexed { index, parameter ->
-            if (parameter.kind !is BoundaryTypes.Kind.ReadFd) {
+            if (parameter.kind !is Kind.ReadFd) {
                 code.add(writeEncoded(parameter.kind, CodeBlock.of("writer"), argumentExpression(method, index), parameter.nullable, names, method.request.parameters.size == 1))
             }
         }
@@ -159,8 +160,8 @@ internal object PortalOperationGenerator {
         val reader = CodeBlock.of("reader")
         val names = NameAllocator().apply { newName("reader", "reader") }
         when (val kind = reply.kind) {
-            BoundaryTypes.Kind.UnitT -> code.addStatement("val build: () -> %T = { }", UNIT)
-            is BoundaryTypes.Kind.Value ->
+            Kind.UnitT -> code.addStatement("val build: () -> %T = { }", UNIT)
+            is Kind.Value ->
                 if (containsRecord(kind)) {
                     code.addStatement(
                         "val build: () -> %T = %L",

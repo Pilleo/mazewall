@@ -5,11 +5,10 @@ package io.mazewall.portal.codegen
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalGrantFrom
 import io.mazewall.portal.PortalGrantRootId
-import java.lang.reflect.GenericArrayType
-import java.lang.reflect.ParameterizedType
+import io.mazewall.portal.spi.schema.BoundaryTypes.Kind
+import io.mazewall.portal.spi.schema.BoundaryTypes.PathContext
+import io.mazewall.portal.spi.schema.PortalGenericTypeResolver
 import java.lang.reflect.Type
-import java.lang.reflect.TypeVariable
-import java.lang.reflect.WildcardType
 import kotlin.reflect.KParameter
 import kotlin.reflect.jvm.kotlinFunction
 
@@ -47,21 +46,21 @@ internal data class PortalServiceSchema(
             val methods =
                 effective.map { method ->
                     val nullability = kotlinNullability(service, method)
-                    val resolvedTypes = resolveMethodTypes(service, method)
+                    val resolvedTypes = PortalGenericTypeResolver.resolveMethodTypes(service, method)
                     val id = PortalStubGenerator.methodId(service, method)
                     val previous = seenIds.putIfAbsent(id, method)
                     require(previous == null) {
                         "portal method id collision on ${service.name}: ${displaySignature(checkNotNull(previous))} and " +
                             "${displaySignature(method)} both map to $id"
                     }
-                    val returnContext = BoundaryTypes.PathContext.returnType(service.name, method.name)
+                    val returnContext = PathContext.returnType(service.name, method.name)
                     val returnKind = BoundaryTypes.kindOfResult(resolvedTypes.returnType, returnContext)
                     val parameters = method.parameters.mapIndexed { index, parameter ->
-                        val context = BoundaryTypes.PathContext.parameter(service.name, method.name, parameter.name)
+                        val context = PathContext.parameter(service.name, method.name, parameter.name)
                         val snapshot = parameter.getAnnotation(io.mazewall.portal.PortalInputSnapshotAdapter::class.java)
                         val kind = BoundaryTypes.kindOfParameter(resolvedTypes.parameters[index], context, snapshot)
                         val nullable = nullability?.parameters?.get(index) ?: false
-                        if (kind is BoundaryTypes.Kind.ReadFd) {
+                        if (kind is Kind.ReadFd) {
                             require(!nullable) {
                                 "portal ReadFd parameter must be non-null: ${service.name}.${method.name}.${parameter.name}"
                             }
@@ -69,7 +68,7 @@ internal data class PortalServiceSchema(
                         val root = parameter.getAnnotation(PortalGrantFrom::class.java)?.root
                         if (root != null) {
                             val _ = PortalGrantRootId(root)
-                            require(kind is BoundaryTypes.Kind.ReadFd && parameter.type == Capability.ReadFd::class.java && !nullable) {
+                            require(kind is Kind.ReadFd && parameter.type == Capability.ReadFd::class.java && !nullable) {
                                 "portal grant root requires a direct non-null Capability.ReadFd: ${service.name}.${method.name}.${parameter.name}"
                             }
                         }
@@ -78,7 +77,7 @@ internal data class PortalServiceSchema(
                     if (parameters.any { it.grantRoot != null }) {
                         require(
                             parameters.withIndex().all { (index, parameter) ->
-                            parameter.kind !is BoundaryTypes.Kind.ReadFd || method.parameterTypes[index] == Capability.ReadFd::class.java
+                            parameter.kind !is Kind.ReadFd || method.parameterTypes[index] == Capability.ReadFd::class.java
                         },
                         ) { "scoped Portal methods require directly declared ReadFd slots: ${service.name}.${method.name}" }
                     }
@@ -165,77 +164,6 @@ internal data class PortalServiceSchema(
         private fun signature(method: java.lang.reflect.Method): String = method.name + "(" + method.parameterTypes.joinToString(",") { it.name } + ")"
 
         private fun displaySignature(method: java.lang.reflect.Method): String = signature(method)
-
-        private fun resolveMethodTypes(
-            service: Class<*>,
-            method: java.lang.reflect.Method,
-        ): ResolvedMethodTypes {
-            val bindings = findBindings(service, method.declaringClass)
-            return ResolvedMethodTypes(
-                method.genericParameterTypes.map { substitute(it, bindings) },
-                substitute(method.genericReturnType, bindings),
-            )
-        }
-
-        private fun findBindings(
-            service: Class<*>,
-            declaringClass: Class<*>,
-        ): Map<TypeVariable<*>, Type> {
-            if (service == declaringClass) return emptyMap()
-            return findBindings(service, declaringClass, emptyMap())
-                ?: throw IllegalArgumentException("portal service ${service.name} cannot resolve inherited contract ${declaringClass.name}")
-        }
-
-        private fun findBindings(
-            current: Class<*>,
-            target: Class<*>,
-            bindings: Map<TypeVariable<*>, Type>,
-        ): Map<TypeVariable<*>, Type>? {
-            current.genericInterfaces.forEach { parent ->
-                val raw = rawClass(parent) ?: return@forEach
-                val parentBindings = bindingsFor(parent, bindings)
-                if (raw == target) return parentBindings
-                findBindings(raw, target, parentBindings)?.let { return it }
-            }
-            return null
-        }
-
-        private fun bindingsFor(
-            type: Type,
-            inherited: Map<TypeVariable<*>, Type>,
-        ): Map<TypeVariable<*>, Type> {
-            val raw = rawClass(type) ?: return emptyMap()
-            val arguments = (type as? ParameterizedType)?.actualTypeArguments ?: return emptyMap()
-            return raw.typeParameters.zip(arguments.map { substitute(it, inherited) }).toMap()
-        }
-
-        private fun rawClass(type: Type): Class<*>? =
-            when (type) {
-                is Class<*> -> type
-                is ParameterizedType -> type.rawType as? Class<*>
-                else -> null
-            }
-
-        private fun substitute(
-            type: Type,
-            bindings: Map<TypeVariable<*>, Type>,
-        ): Type =
-            when (type) {
-                is TypeVariable<*> -> bindings[type]?.let { substitute(it, bindings) } ?: type
-                is ParameterizedType -> ResolvedParameterizedType(
-                    type.rawType,
-                    type.actualTypeArguments.map { substitute(it, bindings) }.toTypedArray(),
-                    type.ownerType?.let { substitute(it, bindings) },
-                )
-                is WildcardType -> {
-                    require(type.lowerBounds.isEmpty() && type.upperBounds.size == 1) {
-                        "portal boundary forbids wildcard type $type"
-                    }
-                    substitute(type.upperBounds.single(), bindings)
-                }
-                is GenericArrayType -> type
-                else -> type
-            }
     }
 }
 
@@ -249,38 +177,19 @@ internal data class PortalMethodSchema(
 internal data class PortalRequestSchema(
     val parameters: List<PortalParameterSchema>,
 ) {
-    val capabilityCount: Int = parameters.count { it.kind is BoundaryTypes.Kind.ReadFd }
+    val capabilityCount: Int = parameters.count { it.kind is Kind.ReadFd }
 }
 
 internal data class PortalReplySchema(
     val type: Type,
-    val kind: BoundaryTypes.Kind.Result,
+    val kind: Kind.Result,
     val nullable: Boolean,
 )
-
-private data class ResolvedMethodTypes(
-    val parameters: List<Type>,
-    val returnType: Type,
-)
-
-private class ResolvedParameterizedType(
-    private val raw: Type,
-    private val arguments: Array<Type>,
-    private val owner: Type?,
-) : ParameterizedType {
-    override fun getActualTypeArguments(): Array<Type> = arguments.clone()
-
-    override fun getRawType(): Type = raw
-
-    override fun getOwnerType(): Type? = owner
-
-    override fun getTypeName(): String = "$raw<${arguments.joinToString(",") { it.typeName }}>"
-}
 
 internal data class PortalParameterSchema(
     val sourceName: String,
     val type: java.lang.reflect.Type,
-    val kind: BoundaryTypes.Kind.Parameter,
+    val kind: Kind.Parameter,
     val nullable: Boolean,
     val grantRoot: String? = null,
 )

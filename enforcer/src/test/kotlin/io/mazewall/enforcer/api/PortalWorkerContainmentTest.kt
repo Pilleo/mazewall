@@ -31,11 +31,17 @@ internal class PortalWorkerContainmentTest {
             LinuxNative.SyscallResult.Error(NativeConstants.EACCES, -1L)
         },
         tsyncResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(0L),
+        setDumpableResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(0L),
+        getDumpableResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(0L),
+        prctlRecorder: (PrctlCommand) -> Unit = {},
     ): MockNativeEngine {
         val engine = MockNativeEngine()
         engine.process.onPrctl = { cmd ->
+            prctlRecorder(cmd)
             when (cmd) {
                 PrctlCommand.GetNoNewPrivs -> nnpResult
+                is PrctlCommand.SetDumpable -> setDumpableResult
+                PrctlCommand.GetDumpable -> getDumpableResult
                 PrctlCommand.GetSeccomp -> LinuxNative.SyscallResult.Success(2L)
                 is PrctlCommand.SetSeccomp ->
                     if (cmd.mode == -1L) {
@@ -150,6 +156,41 @@ internal class PortalWorkerContainmentTest {
         assertThrows(io.mazewall.platform.engine.NativeSyscallException::class.java) {
             PortalWorkerContainment.installVerified(
                 preExecEngine(tsyncResult = LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)),
+                abi = 6,
+                selfPid = 500,
+                arch = Arch.AMD64,
+            )
+        }
+    }
+
+    @Test
+    fun `installVerified locks PR_SET_DUMPABLE to 0 and fails closed on error or nonzero readback`() {
+        val recorded = mutableListOf<PrctlCommand>()
+        PortalWorkerContainment.installVerified(
+            preExecEngine(prctlRecorder = { recorded += it }),
+            abi = 6,
+            selfPid = 500,
+            arch = Arch.AMD64,
+        )
+        val setIdx = recorded.indexOfFirst { it is PrctlCommand.SetDumpable && !it.enabled }
+        val getIdx = recorded.indexOf(PrctlCommand.GetDumpable)
+        assertTrue(setIdx >= 0, "expected PrctlCommand.SetDumpable(false) to be invoked, got $recorded")
+        assertTrue(getIdx > setIdx, "expected PrctlCommand.GetDumpable after SetDumpable(false), got $recorded")
+
+        resetState()
+        assertThrows(io.mazewall.platform.engine.NativeSyscallException::class.java) {
+            PortalWorkerContainment.installVerified(
+                preExecEngine(setDumpableResult = LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1L)),
+                abi = 6,
+                selfPid = 500,
+                arch = Arch.AMD64,
+            )
+        }
+
+        resetState()
+        assertThrows(IllegalStateException::class.java) {
+            PortalWorkerContainment.installVerified(
+                preExecEngine(getDumpableResult = LinuxNative.SyscallResult.Success(1L)),
                 abi = 6,
                 selfPid = 500,
                 arch = Arch.AMD64,

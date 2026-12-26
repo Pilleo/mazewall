@@ -18,13 +18,14 @@ configure<KtlintExtension> {
 }
 
 /*
- * Non-published aggregate for the broker runtime, code generator, and isolated
- * worker. Child project dependencies retain the broker/worker classpath boundary.
+ * Non-published aggregate for the broker runtime, code generator, isolated
+ * worker, and JSR-269 contract processor. Child project dependencies retain the
+ * broker/worker classpath boundary.
  */
 tasks.register("test") {
     group = "verification"
     description = "Runs host tests for every portal-family module"
-    dependsOn(":portals:runtime:test", ":portals:codegen:test", ":portals:worker:test")
+    dependsOn(":portals:runtime:test", ":portals:codegen:test", ":portals:worker:test", ":portals:processor:test")
 }
 
 tasks.register("integrationTest") {
@@ -34,11 +35,11 @@ tasks.register("integrationTest") {
 }
 
 tasks.named("build") {
-    dependsOn(":portals:runtime:build", ":portals:codegen:build", ":portals:worker:build")
+    dependsOn(":portals:runtime:build", ":portals:codegen:build", ":portals:worker:build", ":portals:processor:build")
 }
 
 tasks.named("check") {
     group = "verification"
     description = "Runs all portal-family verification tasks"
-    dependsOn(":portals:runtime:check", ":portals:codegen:check", ":portals:worker:check", ":portals:integrationTest")
+    dependsOn(":portals:runtime:check", ":portals:codegen:check", ":portals:worker:check", ":portals:processor:check", ":portals:integrationTest")
 }

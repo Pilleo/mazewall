@@ -15,6 +15,7 @@ import io.mazewall.platform.process.JvmLaunchPreparation
 import io.mazewall.portal.spi.PosixPathTrust
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 
 /**
@@ -30,6 +31,7 @@ internal object PortalPreExecLauncher {
     private const val ACTIVE_PROCESSOR_COUNT_PREFIX = "-XX:ActiveProcessorCount="
     private const val MAZEWALL_PROP_PREFIX = "-Dio.mazewall."
     private const val IDLE_TIMEOUT_PROP_PREFIX = "-Dio.mazewall.portal.worker.idleTimeoutMs="
+    private const val JAVA_IO_TMPDIR_PREFIX = "-Djava.io.tmpdir="
 
     private val EXACT_FORBIDDEN_JVM_ARGS: Set<String> =
         setOf(
@@ -75,6 +77,7 @@ internal object PortalPreExecLauncher {
             "-XX:Flags=",
             "-XX:FlagsFile=",
             "-Djava.system.class.loader=",
+            JAVA_IO_TMPDIR_PREFIX,
             "-p=",
             "--module-path=",
             "--upgrade-module-path=",
@@ -169,6 +172,7 @@ internal object PortalPreExecLauncher {
         workerBundle: Path?,
         logNewExec: Boolean,
         extraReadOnlyPaths: Collection<Path> = emptyList(),
+        scratchDir: Path? = null,
     ): PreExecLandlockLaunchResult {
         require(spec.modulePath.isNotEmpty()) {
             "pre-exec worker requires a valid JPMS modulePath"
@@ -176,8 +180,20 @@ internal object PortalPreExecLauncher {
         require(spec.nativeAccessModules.none { it == "ALL-UNNAMED" }) {
             "pre-exec worker must not grant native access to ALL-UNNAMED"
         }
+        val resolvedScratchDir =
+            scratchDir?.let { candidate ->
+                require(!Files.isSymbolicLink(candidate) && Files.isDirectory(candidate, LinkOption.NOFOLLOW_LINKS)) {
+                    "portal scratch directory must be an existing non-symlink directory: $candidate"
+                }
+                candidate.toRealPath().also { real ->
+                    require(real != real.root) { "portal scratch directory must not be filesystem root" }
+                }
+            }
         val modulePath = spec.modulePath.joinToString(File.pathSeparator) { it.toString() }
-        val hardenedSpec = spec.copy(extraJvmArgs = buildPreExecJvmArgs(spec.extraJvmArgs))
+        val hardenedArgs =
+            buildPreExecJvmArgs(spec.extraJvmArgs) +
+                resolvedScratchDir?.let { listOf("$JAVA_IO_TMPDIR_PREFIX$it") }.orEmpty()
+        val hardenedSpec = spec.copy(extraJvmArgs = hardenedArgs)
         val initialCommand = JvmChildProcess.commandLine(hardenedSpec)
         val readOnlyPaths = resolvePreExecReadOnlyPaths(modulePath, workerBundle, extraReadOnlyPaths)
         val context = materializeLaunchContext(initialCommand, preparation)
@@ -186,6 +202,7 @@ internal object PortalPreExecLauncher {
                 command = context.command,
                 workingDir = context.workingDir,
                 readOnlyPaths = readOnlyPaths,
+                readWritePaths = resolvedScratchDir?.let(::setOf).orEmpty(),
                 environment = context.environment,
                 redirectErrorStream = true,
                 logNewExec = logNewExec,

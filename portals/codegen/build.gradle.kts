@@ -174,4 +174,6 @@ tasks.register<Test>("functionalTest") {
     systemProperty("portal.codegen.kotlinVersion", kotlinVersion)
     // Gradle TestKit daemons spawned by functionalTest intentionally outlive individual test classes.
     systemProperty("mazewall.leakAudit.descendants", "false")
+    // TestKit builds launch nested Gradle/Kotlin daemons and need headroom under parallel full-build load.
+    systemProperty("junit.jupiter.execution.timeout.default", "5 m")
 }

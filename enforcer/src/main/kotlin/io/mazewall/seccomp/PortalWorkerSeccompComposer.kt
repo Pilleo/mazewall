@@ -78,11 +78,37 @@ internal object PortalWorkerSeccompComposer {
         ) + SeccompComposerPrimitives.CROSS_PROCESS_AND_KERNEL_SURFACE_SYSCALLS +
             SeccompComposerPrimitives.READ_ONLY_FS_MUTATION_SYSCALLS
 
+    internal val SCRATCH_ALLOWED_FS_SYSCALLS: Set<Syscall> =
+        setOf(
+            Syscall.TRUNCATE,
+            Syscall.FTRUNCATE,
+            Syscall.RENAME,
+            Syscall.RENAMEAT,
+            Syscall.RENAMEAT2,
+            Syscall.UNLINK,
+            Syscall.UNLINKAT,
+            Syscall.MKDIR,
+            Syscall.MKDIRAT,
+            Syscall.RMDIR,
+            Syscall.CREAT,
+            Syscall.UTIME,
+            Syscall.UTIMES,
+            Syscall.UTIMENSAT,
+        )
+
+    internal fun unconditionalEpermSyscalls(allowScratchFsWrites: Boolean): List<Syscall> =
+        if (allowScratchFsWrites) {
+            UNCONDITIONAL_EPERM_SYSCALLS.filterNot { it in SCRATCH_ALLOWED_FS_SYSCALLS }
+        } else {
+            UNCONDITIONAL_EPERM_SYSCALLS
+        }
+
     internal fun extraUnconditionalEpermNrs(arch: Arch): List<Int> = SyscallGroups.numbersFor(arch, SyscallGroups.EXTRA_HARDENING_ALL)
 
     fun compile(
         arch: Arch,
         selfPid: Int,
+        allowScratchFsWrites: Boolean = false,
     ): BpfProgram<BpfStatus.Verified> {
         require(selfPid > 0) { "selfPid must be positive: $selfPid" }
         val builder =
@@ -98,7 +124,7 @@ internal object PortalWorkerSeccompComposer {
         SeccompComposerPrimitives.emitUnconditionalEpermDenylist(
             builder = builder,
             arch = arch,
-            syscalls = UNCONDITIONAL_EPERM_SYSCALLS,
+            syscalls = unconditionalEpermSyscalls(allowScratchFsWrites),
             extraNrs = extraUnconditionalEpermNrs(arch),
             labelPrefix = "worker",
             criticalOverlapMessagePrefix = "Portal worker Seccomp denylist overlapped JVM critical syscalls",

@@ -133,6 +133,7 @@ internal class PortalWorkerSeccompComposerTest {
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.PRCTL, NativeConstants.PR_SET_NAME.toLong()))
         assertEquals(eperm(), simulate(insns, arch, Syscall.PRCTL, NativeConstants.PR_SET_PDEATHSIG.toLong(), 9L))
         assertEquals(eperm(), simulate(insns, arch, Syscall.PRCTL, NativeConstants.PR_SET_PTRACER.toLong(), 1L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.PRCTL, NativeConstants.PR_SET_DUMPABLE.toLong(), 1L))
         assertEquals(eperm(), simulate(insns, arch, Syscall.PRCTL, (1L shl 32) or NativeConstants.PR_GET_SECCOMP.toLong()))
 
         // resource & scheduler: self allowed, other PID denied
@@ -207,6 +208,82 @@ internal class PortalWorkerSeccompComposerTest {
         }
         for (critical in listOf(Syscall.FUTEX, Syscall.SCHED_YIELD, Syscall.RT_SIGACTION, Syscall.RT_SIGPROCMASK, Syscall.RT_SIGRETURN, Syscall.CLOSE, Syscall.GETTID, Syscall.READ, Syscall.WRITE)) {
             simulate(insns, arch, critical)?.let { assertEquals(NativeConstants.SECCOMP_RET_ALLOW, it, "$critical must remain allowed") }
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("arches")
+    fun `allowScratchFsWrites permits only Landlock-confined temp-file syscalls and keeps escape syscalls denied`(arch: Arch) {
+        val defaultInsns = PortalWorkerSeccompComposer.compile(arch, selfPid, allowScratchFsWrites = false).instructions
+        val scratchInsns = PortalWorkerSeccompComposer.compile(arch, selfPid, allowScratchFsWrites = true).instructions
+
+        val allowedInScratch =
+            listOf(
+                Syscall.TRUNCATE,
+                Syscall.FTRUNCATE,
+                Syscall.RENAME,
+                Syscall.RENAMEAT,
+                Syscall.RENAMEAT2,
+                Syscall.UNLINK,
+                Syscall.UNLINKAT,
+                Syscall.MKDIR,
+                Syscall.MKDIRAT,
+                Syscall.RMDIR,
+                Syscall.CREAT,
+                Syscall.UTIME,
+                Syscall.UTIMES,
+                Syscall.UTIMENSAT,
+            )
+        assertEquals(allowedInScratch.toSet(), PortalWorkerSeccompComposer.SCRATCH_ALLOWED_FS_SYSCALLS)
+        for (syscall in allowedInScratch) {
+            simulate(defaultInsns, arch, syscall)?.let { assertEquals(eperm(), it, "$syscall must stay denied when allowScratchFsWrites=false") }
+            simulate(scratchInsns, arch, syscall)?.let { assertEquals(NativeConstants.SECCOMP_RET_ALLOW, it, "$syscall must be allowed when allowScratchFsWrites=true") }
+        }
+
+        val mustStayDenied =
+            listOf(
+                Syscall.LINK,
+                Syscall.LINKAT,
+                Syscall.SYMLINK,
+                Syscall.SYMLINKAT,
+                Syscall.CHMOD,
+                Syscall.FCHMOD,
+                Syscall.FCHMODAT,
+                Syscall.CHOWN,
+                Syscall.LCHOWN,
+                Syscall.FCHOWN,
+                Syscall.FCHOWNAT,
+                Syscall.EXECVE,
+                Syscall.EXECVEAT,
+                Syscall.MOUNT,
+                Syscall.UMOUNT2,
+                Syscall.MOVE_MOUNT,
+                Syscall.FLOCK,
+                Syscall.SOCKET,
+                Syscall.SOCKETPAIR,
+                Syscall.CONNECT,
+                Syscall.BIND,
+                Syscall.LISTEN,
+                Syscall.ACCEPT,
+                Syscall.ACCEPT4,
+                Syscall.SENDTO,
+                Syscall.SENDMSG,
+                Syscall.SENDMMSG,
+                Syscall.RECVMMSG,
+            )
+        for (syscall in mustStayDenied) {
+            simulate(scratchInsns, arch, syscall)?.let { assertEquals(eperm(), it, "$syscall must stay denied when allowScratchFsWrites=true") }
+        }
+        for (cmd in listOf(
+            NativeConstants.F_SETLK,
+            NativeConstants.F_SETLKW,
+            NativeConstants.F_OFD_SETLK,
+            NativeConstants.F_OFD_SETLKW,
+        )) {
+            assertEquals(eperm(), simulate(scratchInsns, arch, Syscall.FCNTL, 3L, cmd.toLong(), 0L), "fcntl($cmd) must stay denied")
+        }
+        for (nr in PortalWorkerSeccompComposer.extraUnconditionalEpermNrs(arch)) {
+            assertEquals(eperm(), BpfSimulator.simulate(scratchInsns, nr, arch.audit), "Extra hardening nr=$nr must stay denied")
         }
     }
 }

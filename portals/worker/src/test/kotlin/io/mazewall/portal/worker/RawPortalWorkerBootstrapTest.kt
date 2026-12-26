@@ -376,8 +376,9 @@ internal class RawPortalWorkerBootstrapTest {
         path: Path,
         entries: Map<String, ByteArray>,
     ): Path {
+        val effectiveEntries = if (entries.isEmpty()) mapOf("marker.txt" to "ok".encodeToByteArray()) else entries
         JarOutputStream(Files.newOutputStream(path)).use { out ->
-            for ((name, bytes) in entries) {
+            for ((name, bytes) in effectiveEntries) {
                 out.putNextEntry(JarEntry(name))
                 out.write(bytes)
                 out.closeEntry()

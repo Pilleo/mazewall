@@ -180,6 +180,7 @@ val verifyGradleReproducibility =
                 "portals/runtime/gradle.lockfile",
                 "portals/codegen/gradle.lockfile",
                 "portals/worker/gradle.lockfile",
+                "portals/processor/gradle.lockfile",
                 "test-support/containers/gradle.lockfile",
                 "test-support/shared/gradle.lockfile",
                 "test-support/native-fixtures/gradle.lockfile",
@@ -209,6 +210,7 @@ val verifyGradleReproducibility =
                 "portals/runtime/gradle.lockfile",
                 "portals/codegen/gradle.lockfile",
                 "portals/worker/gradle.lockfile",
+                "portals/processor/gradle.lockfile",
                 "sbob/annotations/gradle.lockfile",
                 "sbob/schema/gradle.lockfile",
                 "sbob/core/gradle.lockfile",
@@ -335,7 +337,7 @@ tasks.register<ShrinkTestReflectionRatchet>("shrinkTestReflectionRatchet") {
     repositoryRoot.set(layout.projectDirectory)
 }
 
-val coreJpmsModulePaths = setOf(":platform", ":sbob:schema", ":enforcer", ":profiler", ":portals:runtime", ":portals:worker")
+val coreJpmsModulePaths = setOf(":platform", ":sbob:schema", ":enforcer", ":profiler", ":portals:runtime", ":portals:worker", ":portals:processor")
 val sbobJpmsModulePaths = setOf(":sbob:annotations", ":sbob:core", ":sbob:runtime", ":sbob:agent")
 val sbobJpmsModules =
     configurations.create("sbobJpmsModules") {
@@ -410,6 +412,7 @@ val verifyJpmsModules =
                     ),
                 "io.mazewall.portal.runtime" to setOf("io.mazewall.portal", "io.mazewall.portal.wire"),
                 "io.mazewall.portal.worker" to setOf("io.mazewall.portal.worker"),
+                "io.mazewall.portal.processor" to setOf("io.mazewall.portal.processor"),
                 "io.mazewall.sbob.annotations" to setOf("io.mazewall.sbob.annotations"),
                 "io.mazewall.sbob.schema" to setOf("io.mazewall.sbob.schema"),
                 "io.mazewall.sbob.core" to setOf("io.mazewall.sbob.core"),
@@ -512,6 +515,7 @@ val validateDocRefs =
                 "portals/runtime/src",
                 "portals/codegen/src",
                 "portals/worker/src",
+                "portals/processor/src",
                 "sbob/annotations/src",
                 "sbob/schema/src",
                 "sbob/core/src",
