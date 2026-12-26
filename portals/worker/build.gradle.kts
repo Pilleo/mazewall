@@ -83,6 +83,73 @@ tasks.test {
     useJUnitPlatform()
 }
 
+val nativeWorkerBinary: Provider<RegularFile> = layout.buildDirectory.file("native/portal-native-worker")
+
+fun findGraalNativeImageExecutable(): String? {
+    val candidates =
+        listOfNotNull(
+            System.getenv("JAVA_HOME")?.let { "$it/bin/native-image" },
+            "/home/leanid/.sdkman/candidates/java/25.4.4+1-graal/bin/native-image",
+            "/home/leanid/.sdkman/candidates/java/current/bin/native-image",
+        )
+    return candidates.firstOrNull { File(it).canExecute() }
+        ?: System
+            .getenv("PATH")
+            ?.split(File.pathSeparator)
+            ?.map { "$it/native-image" }
+            ?.firstOrNull { File(it).canExecute() }
+}
+
+val pthreadEntrySource = layout.projectDirectory.file("src/nativeImage/c/portal_native_pthread_entry.c")
+val pthreadEntryObject = layout.buildDirectory.file("native/portal_native_pthread_entry.o")
+
+val compileNativePthreadEntry =
+    tasks.register<Exec>("compileNativePthreadEntry") {
+        group = "build"
+        description = "Compiles the pthread __wrap_main trampoline for GraalVM native worker under ProcAccess.NONE."
+        notCompatibleWithConfigurationCache("Compiles host C trampoline for opt-in GraalVM native-image.")
+        inputs.file(pthreadEntrySource)
+        outputs.file(pthreadEntryObject)
+        val srcPath = pthreadEntrySource.asFile.absolutePath
+        val objFile = pthreadEntryObject.get().asFile
+        doFirst {
+            objFile.parentFile.mkdirs()
+        }
+        commandLine("gcc", "-c", "-O2", "-fPIC", srcPath, "-o", objFile.absolutePath)
+    }
+
+tasks.register<Exec>("nativeWorkerImage") {
+    group = "build"
+    description = "Builds the opt-in GraalVM 25 Native Image portal worker binary with strict W^X Seccomp."
+    notCompatibleWithConfigurationCache("Opt-in GraalVM native-image build resolves host GraalVM binary dynamically.")
+    dependsOn(tasks.named("jar"), compileNativePthreadEntry)
+    inputs.files(portalWorkerJarFiles, pthreadEntryObject)
+    val outputFile = nativeWorkerBinary.get().asFile
+    outputs.file(outputFile)
+    doFirst {
+        val nativeImageBin =
+            findGraalNativeImageExecutable()
+                ?: throw GradleException("GraalVM native-image executable not found in JAVA_HOME, SDKMAN, or PATH")
+        val objFile = pthreadEntryObject.get().asFile
+        outputFile.parentFile.mkdirs()
+        val cp = portalWorkerJarFiles.files.joinToString(File.pathSeparator) { it.absolutePath }
+        commandLine(
+            nativeImageBin,
+            "--enable-native-access=ALL-UNNAMED",
+            "-H:+UnlockExperimentalVMOptions",
+            "-H:-UseContainerSupport",
+            "-H:NativeLinkerOption=${objFile.absolutePath}",
+            "-H:NativeLinkerOption=-Wl,--wrap=main",
+            "-H:NativeLinkerOption=-lpthread",
+            "-cp",
+            cp,
+            "-o",
+            outputFile.absolutePath,
+            "io.mazewall.portal.worker.PortalNativeWorkerMain",
+        )
+    }
+}
+
 fun Test.configureWorkerIntegrationSuite() {
     group = "verification"
     description = "Runs Linux Landlock and Seccomp worker isolation kernel tests."
@@ -92,6 +159,7 @@ fun Test.configureWorkerIntegrationSuite() {
     forkEvery = 0
     maxParallelForks = 1
     jvmArgumentProviders.add(portalWorkerCpArgProvider)
+    systemProperty("io.mazewall.portal.native.worker.binary", nativeWorkerBinary.get().asFile.absolutePath)
 }
 
 tasks.register<Test>("integrationTest") {

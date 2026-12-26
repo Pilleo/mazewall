@@ -50,6 +50,17 @@ public object PortalWorkerContainment {
     public fun installOnPreExecLandlockedDedicatedProcess(
         probeCanary: Path?,
         allowScratchFsWrites: Boolean,
+    ): PreExecWorkerContainmentReceipt =
+        installOnPreExecLandlockedDedicatedProcess(
+            probeCanary = probeCanary,
+            allowScratchFsWrites = allowScratchFsWrites,
+            allowMmapExec = true,
+        )
+
+    public fun installOnPreExecLandlockedDedicatedProcess(
+        probeCanary: Path?,
+        allowScratchFsWrites: Boolean,
+        allowMmapExec: Boolean,
     ): PreExecWorkerContainmentReceipt {
         requirePlatformThread()
         check(Platform.isLinux) { "Mazewall requires Linux for kernel-level containment." }
@@ -72,6 +83,7 @@ public object PortalWorkerContainment {
             selfPid = ProcessHandle.current().pid().toInt(),
             probeCanary = probeCanary,
             allowScratchFsWrites = allowScratchFsWrites,
+            allowMmapExec = allowMmapExec,
         )
     }
 
@@ -82,11 +94,22 @@ public object PortalWorkerContainment {
         probeCanary: Path? = null,
         arch: Arch = Arch.current(),
         allowScratchFsWrites: Boolean = false,
+        allowMmapExec: Boolean = true,
     ): PreExecWorkerContainmentReceipt {
         verifyPreExecLandlockActive(native, probeCanary)
         lockNonDumpable(native)
-        val program = PortalWorkerSeccompComposer.compile(arch, selfPid, allowScratchFsWrites = allowScratchFsWrites)
-        val definition = workerPolicyDefinition(allowScratchFsWrites = allowScratchFsWrites)
+        val program =
+            PortalWorkerSeccompComposer.compile(
+                arch,
+                selfPid,
+                allowScratchFsWrites = allowScratchFsWrites,
+                allowMmapExec = allowMmapExec,
+            )
+        val definition =
+            workerPolicyDefinition(
+                allowScratchFsWrites = allowScratchFsWrites,
+                allowMmapExec = allowMmapExec,
+            )
         val compiled = CompiledSandbox(definition, program)
         val scope = if (abi >= ABI_IPC_SCOPING) LandlockIpcScope.SIGNALS else LandlockIpcScope.NONE
         val receipt =
@@ -203,15 +226,23 @@ public object PortalWorkerContainment {
 
     public fun expectedWorkerPolicy(): PolicyDefinition<PolicyScope.ProcessWideSafe> = workerPolicyDefinition(allowScratchFsWrites = false)
 
-    public fun expectedWorkerPolicy(allowScratchFsWrites: Boolean): PolicyDefinition<PolicyScope.ProcessWideSafe> = workerPolicyDefinition(allowScratchFsWrites)
+    public fun expectedWorkerPolicy(allowScratchFsWrites: Boolean): PolicyDefinition<PolicyScope.ProcessWideSafe> = workerPolicyDefinition(allowScratchFsWrites, allowMmapExec = true)
 
-    private fun workerPolicyDefinition(allowScratchFsWrites: Boolean = false): PolicyDefinition<PolicyScope.ProcessWideSafe> =
+    public fun expectedWorkerPolicy(
+        allowScratchFsWrites: Boolean,
+        allowMmapExec: Boolean,
+    ): PolicyDefinition<PolicyScope.ProcessWideSafe> = workerPolicyDefinition(allowScratchFsWrites, allowMmapExec)
+
+    private fun workerPolicyDefinition(
+        allowScratchFsWrites: Boolean = false,
+        allowMmapExec: Boolean = true,
+    ): PolicyDefinition<PolicyScope.ProcessWideSafe> =
         PolicyDefinition<PolicyScope.ProcessWideSafe>(
             defaultAction = SeccompAction.ACT_ALLOW,
             syscallActions =
                 PortalWorkerSeccompComposer.unconditionalEpermSyscalls(allowScratchFsWrites).associateWith {
                     SeccompAction.ACT_ERRNO(NativeConstants.EPERM)
                 },
-            allowMmapExec = true,
+            allowMmapExec = allowMmapExec,
         ).frozenCopy()
 }

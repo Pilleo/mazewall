@@ -22,7 +22,14 @@ internal object SeccompComposerPrimitives {
     const val CLONE_VM_VFORK_MASK = CLONE_VM_FLAG or CLONE_VFORK_FLAG
     const val CLONE_THREAD_FLAG = 0x00010000
     const val EXECVEAT_FLAGS_ARG_INDEX = 4
+    const val PROT_WRITE_FLAG = 0x02
+    const val PROT_EXEC_FLAG = 0x04
+    const val MAP_ANONYMOUS_FLAG = 0x20
+    private const val MMAP_PROT_ARG_INDEX = 2
+    private const val MMAP_FLAGS_ARG_INDEX = 3
     val SECCOMP_DATA_ARGS_OFFSET = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt()
+
+    private val PROT_EXEC_ONLY_SYSCALLS: List<Syscall> = listOf(Syscall.MPROTECT, Syscall.PKEY_MPROTECT)
 
     val DENIED_FCNTL_COMMANDS: List<Int> =
         listOf(
@@ -356,6 +363,45 @@ internal object SeccompComposerPrimitives {
         allow()
         mark(denyLabel)
         return deny(NativeConstants.EPERM)
+    }
+
+    fun emitWxMemoryProtectionRules(
+        builder: BpfBuilder.Active,
+        arch: Arch,
+        allowDynamicSharedLibs: Boolean,
+        labelPrefix: String,
+    ) {
+        for (syscall in PROT_EXEC_ONLY_SYSCALLS) {
+            builder.expect(syscall, arch) {
+                val denyLabel = nextLabel("${labelPrefix}_${syscall.name.lowercase(java.util.Locale.ROOT)}_deny")
+                loadAbsolute(argHi(MMAP_PROT_ARG_INDEX))
+                jumpIfEqual(0, jf = denyLabel)
+                loadAbsolute(argLo(MMAP_PROT_ARG_INDEX))
+                jumpIfSet(PROT_EXEC_FLAG, jt = denyLabel)
+                allow()
+                mark(denyLabel)
+                deny(NativeConstants.EPERM)
+            }
+        }
+        builder.expect(Syscall.MMAP, arch) {
+            val allowLabel = nextLabel("${labelPrefix}_mmap_allow")
+            val denyLabel = nextLabel("${labelPrefix}_mmap_deny")
+            loadAbsolute(argHi(MMAP_PROT_ARG_INDEX))
+            jumpIfEqual(0, jf = denyLabel)
+            loadAbsolute(argLo(MMAP_PROT_ARG_INDEX))
+            jumpIfSet(PROT_EXEC_FLAG, jf = allowLabel)
+            if (!allowDynamicSharedLibs) {
+                jumpUnconditional(denyLabel)
+            } else {
+                jumpIfSet(PROT_WRITE_FLAG, jt = denyLabel)
+                loadAbsolute(argLo(MMAP_FLAGS_ARG_INDEX))
+                jumpIfSet(MAP_ANONYMOUS_FLAG, jt = denyLabel, jf = allowLabel)
+            }
+            mark(allowLabel)
+            allow()
+            mark(denyLabel)
+            deny(NativeConstants.EPERM)
+        }
     }
 
     fun emitUnconditionalEpermDenylist(

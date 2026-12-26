@@ -112,6 +112,7 @@ internal object PortalWorkerSeccompComposer {
         arch: Arch,
         selfPid: Int,
         allowScratchFsWrites: Boolean = false,
+        allowMmapExec: Boolean = true,
     ): BpfProgram<BpfStatus.Verified> {
         require(selfPid > 0) { "selfPid must be positive: $selfPid" }
         val builder =
@@ -121,6 +122,14 @@ internal object PortalWorkerSeccompComposer {
                 .loadSyscallNr()
 
         emitCloneAndPrctlRules(builder, arch)
+        if (!allowMmapExec) {
+            SeccompComposerPrimitives.emitWxMemoryProtectionRules(
+                builder = builder,
+                arch = arch,
+                allowDynamicSharedLibs = false,
+                labelPrefix = "worker",
+            )
+        }
         emitSignalRules(builder, arch, selfPid)
         emitAsyncSignalRules(builder, arch)
         SeccompComposerPrimitives.emitResourceSelfOnlyRules(builder, arch, checkArgHi = true, labelPrefix = "worker")
