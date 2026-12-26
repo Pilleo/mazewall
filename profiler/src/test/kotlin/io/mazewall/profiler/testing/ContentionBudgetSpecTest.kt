@@ -47,5 +47,14 @@ class ContentionBudgetSpecTest {
             @Suppress("UNCHECKED_CAST")
             (result.perWorkerFutexWaits as MutableMap<Int, Long>)[104] = 1L
         }
+
+        val created = ContentionBudgetSpec.create(maxFutexWaits = 2L, scopeName = "created-spec")
+        assertEquals("created-spec", created.scopeName)
+        assertEquals(4, created.workers)
+        assertEquals(2, created.warmupIterations)
+        assertEquals(1, created.measuredIterations)
+        assertEquals(2L, created.maxFutexWaits)
+        val positiveOffCpu = ContentionBudgetResult(0L, emptyMap(), totalWallTimeNanos = 250L, totalCpuTimeNanos = 100L)
+        assertEquals(150L, positiveOffCpu.estimatedOffCpuNanos)
     }
 }

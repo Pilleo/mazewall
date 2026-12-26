@@ -285,7 +285,7 @@ internal class SyscallBarrierCoordinator(
             val _ = RuntimeBarrierReleaseSink()
         }
 
-        private fun createHandler(
+        internal fun createHandler(
             barrier: SyscallBarrier,
             coordinator: SyscallBarrierCoordinator,
             config: FdClassifierConfig,
@@ -326,7 +326,7 @@ internal class SyscallBarrierCoordinator(
                     with(arena) { ctx.payloadReader.hasPathWriteIntent(Tid(ctx.tid), ctx.syscall, ctx.args) }
                 }
 
-        private fun inspectAndDecide(
+        internal fun inspectAndDecide(
             ctx: InspectedNotifContext,
             barrier: SyscallBarrier,
             coordinator: SyscallBarrierCoordinator,
@@ -409,13 +409,15 @@ internal class SyscallBarrierCoordinator(
         private const val WATCHDOG_JOIN_MS = 1_000L
     }
 
-    private class RuntimeBarrierReleaseSink : BarrierReleaseSink {
+    internal class RuntimeBarrierReleaseSink(
+        private val releaseFn: (LongArray) -> Unit = TestProfilerRuntime::releaseNotifs,
+    ) : BarrierReleaseSink {
         private val staggerThread = AtomicReference<Thread?>(null)
         private val pendingIds = AtomicReference<LongArray>(LongArray(0))
         private val cancelled = AtomicBoolean(false)
 
         override fun release(notifIds: LongArray) {
-            TestProfilerRuntime.releaseNotifs(notifIds)
+            releaseFn(notifIds)
         }
 
         override fun scheduleStaggered(
@@ -423,7 +425,7 @@ internal class SyscallBarrierCoordinator(
             notifIds: LongArray,
         ) {
             if (notifIds.isEmpty()) return
-            TestProfilerRuntime.releaseNotifs(longArrayOf(notifIds[0]))
+            releaseFn(longArrayOf(notifIds[0]))
             if (notifIds.size == 1) return
             val rest = notifIds.copyOfRange(1, notifIds.size)
             pendingIds.set(rest)
@@ -446,11 +448,11 @@ internal class SyscallBarrierCoordinator(
                         Thread.sleep(delayMillis)
                     } catch (_: InterruptedException) {
                         Thread.currentThread().interrupt()
-                        TestProfilerRuntime.releaseNotifs(rest.copyOfRange(idx, rest.size))
+                        releaseFn(rest.copyOfRange(idx, rest.size))
                         return
                     }
                 }
-                TestProfilerRuntime.releaseNotifs(longArrayOf(rest[idx]))
+                releaseFn(longArrayOf(rest[idx]))
             }
             pendingIds.set(LongArray(0))
         }
@@ -464,7 +466,7 @@ internal class SyscallBarrierCoordinator(
             }
             val leftover = pendingIds.getAndSet(LongArray(0))
             if (leftover.isNotEmpty()) {
-                TestProfilerRuntime.releaseNotifs(leftover)
+                releaseFn(leftover)
             }
         }
     }

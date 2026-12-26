@@ -136,4 +136,98 @@ class PayloadMemoryReaderTest {
             }
         }
     }
+
+    @Test
+    fun `covers edge cases across path operands, socket targets, pwritev, openat2 bounds, poll, select, timespec, and TLS headers`() {
+        val reader = PayloadMemoryReader(TraceeMemoryReader.captured(LinuxNative.snapshot()))
+        val selfTid =
+            Tid(
+                LinuxNative
+                    .snapshot()
+                    .process
+                    .gettid()
+                    .value,
+            )
+        val arch = Arch.current()
+
+        NativeArena.ofConfined().use { arena ->
+            with(arena) {
+                // Path operand syscalls + null ptr
+                val pathBytes = "/tmp/edge.tmp\u0000".toByteArray(StandardCharsets.UTF_8)
+                val pathSeg = arena.allocate(pathBytes.size.toLong()).also { ManagedSegment.copy(pathBytes, 0, it, 0L, pathBytes.size) }
+                assertEquals("/tmp/edge.tmp", reader.readPathOperand(selfTid, ObservedTestSyscall.OPEN, longArrayOf(pathSeg.address(), 0L)))
+                assertEquals("/tmp/edge.tmp", reader.readPathOperand(selfTid, ObservedTestSyscall.CREAT, longArrayOf(pathSeg.address(), 0x1A4L)))
+                assertEquals("/tmp/edge.tmp", reader.readPathOperand(selfTid, ObservedTestSyscall.UNLINK, longArrayOf(pathSeg.address())))
+                assertEquals("/tmp/edge.tmp", reader.readPathOperand(selfTid, ObservedTestSyscall.STATX, longArrayOf(-100L, pathSeg.address())))
+                assertEquals("/tmp/edge.tmp", reader.readPathOperand(selfTid, ObservedTestSyscall.NEWFSTATAT, longArrayOf(-100L, pathSeg.address())))
+                assertEquals("/tmp/edge.tmp", reader.readPathOperand(selfTid, ObservedTestSyscall.UNLINKAT, longArrayOf(-100L, pathSeg.address())))
+                assertEquals("/tmp/edge.tmp", reader.readPathOperand(selfTid, ObservedTestSyscall.OPENAT2, longArrayOf(-100L, pathSeg.address(), 0L, 0L)))
+                assertEquals(null, reader.readPathOperand(selfTid, ObservedTestSyscall.READ, longArrayOf(0L, pathSeg.address())))
+                assertEquals(null, reader.readPathOperand(selfTid, ObservedTestSyscall.OPENAT, longArrayOf(-100L, 0L, 0L)))
+
+                // Socket targets: CONNECT, SENDTO, SENDMSG, null/invalid
+                val sockaddr = ByteArray(16)
+                sockaddr[0] = NativeConstants.AF_INET.toByte()
+                sockaddr[2] = 0x15
+                sockaddr[3] = 0x38
+                sockaddr[4] = 127
+                sockaddr[7] = 1
+                val addrSeg = arena.allocate(16L).also { ManagedSegment.copy(sockaddr, 0, it, 0L, sockaddr.size) }
+                assertEquals(5432, reader.readSocketTarget(selfTid, ObservedTestSyscall.CONNECT, longArrayOf(5L, addrSeg.address(), 16L))?.port)
+                assertEquals(5432, reader.readSocketTarget(selfTid, ObservedTestSyscall.SENDTO, longArrayOf(5L, 0L, 0L, 0L, addrSeg.address(), 16L))?.port)
+                val msghdr = arena.allocate(Layouts.MSGHDR.byteSize(), 8L)
+                msghdr.writeLong(Layouts.MSGHDR_NAME_OFFSET, addrSeg.address())
+                msghdr.writeLong(Layouts.MSGHDR_NAMELEN_OFFSET, 16L)
+                assertEquals(5432, reader.readSocketTarget(selfTid, ObservedTestSyscall.SENDMSG, longArrayOf(5L, msghdr.address(), 0L))?.port)
+                assertEquals(null, reader.readSocketTarget(selfTid, ObservedTestSyscall.CONNECT, longArrayOf(5L, 0L, 16L)))
+                assertEquals(null, reader.readSocketTarget(selfTid, ObservedTestSyscall.CONNECT, longArrayOf(5L, addrSeg.address(), 1L)))
+                assertEquals(null, reader.readSocketTarget(selfTid, ObservedTestSyscall.READ, longArrayOf(5L, addrSeg.address(), 16L)))
+                assertEquals(null, reader.readSocketTarget(selfTid, ObservedTestSyscall.SENDMSG, longArrayOf(5L, 0L, 0L)))
+
+                // Flat PWRITE64 + scatter-gather PWRITEV / PWRITEV2 + empty/null cases
+                val data = "PING".toByteArray(StandardCharsets.UTF_8)
+                val dataSeg = arena.allocate(data.size.toLong()).also { ManagedSegment.copy(data, 0, it, 0L, data.size) }
+                val iov = arena.allocate(Layouts.IOVEC.byteSize(), 8L)
+                iov.writeLong(Layouts.IOVEC_BASE_OFFSET, dataSeg.address())
+                iov.writeLong(Layouts.IOVEC_LEN_OFFSET, data.size.toLong())
+                assertEquals("PING", String(reader.readWritePayload(selfTid, ObservedTestSyscall.PWRITE64, longArrayOf(5L, dataSeg.address(), 4L))!!.previewBytes, StandardCharsets.UTF_8))
+                assertEquals("PING", String(reader.readWritePayload(selfTid, ObservedTestSyscall.PWRITEV, longArrayOf(5L, iov.address(), 1L))!!.previewBytes, StandardCharsets.UTF_8))
+                assertEquals("PING", String(reader.readWritePayload(selfTid, ObservedTestSyscall.PWRITEV2, longArrayOf(5L, iov.address(), 1L))!!.previewBytes, StandardCharsets.UTF_8))
+                assertEquals(null, reader.readWritePayload(selfTid, ObservedTestSyscall.READ, longArrayOf(5L, dataSeg.address(), 4L)))
+                assertEquals(null, reader.readWritePayload(selfTid, ObservedTestSyscall.WRITE, longArrayOf(5L, 0L, 4L)))
+                assertEquals(null, reader.readWritePayload(selfTid, ObservedTestSyscall.WRITEV, longArrayOf(5L, iov.address(), 0L)))
+
+                // Timespec null/sec!=0/unreadable
+                assertTrue(reader.readTimespecNonZero(selfTid, 0L))
+                val tsSec = arena.allocate(16L, 8L).also {
+                    it.writeLong(0L, 2L)
+                    it.writeLong(8L, 0L)
+                }
+                assertTrue(reader.readTimespecNonZero(selfTid, tsSec.address()))
+                assertFalse(reader.readTimespecNonZero(selfTid, 0x10L))
+
+                // Poll & Select edge cases
+                assertEquals(null, reader.readPollFds(selfTid, 0L, 2L))
+                assertEquals(null, reader.readPollFds(selfTid, addrSeg.address(), 0L))
+                assertEquals(null, reader.readSelectFds(selfTid, 0L, 0L, 0L, 0L))
+                val emptySet = arena.allocate(16L, 8L)
+                assertEquals(emptyList<Int>(), reader.readSelectFds(selfTid, 8L, emptySet.address(), 0L, 0L)?.toList())
+
+                // openat2 invalid/oversized + OPEN + UNLINK + STATX write-intent checks
+                assertFalse(reader.hasPathWriteIntent(selfTid, ObservedTestSyscall.OPENAT2, longArrayOf(-100L, 0L, 0L, Layouts.OPEN_HOW_SIZE), arch))
+                assertFalse(reader.hasPathWriteIntent(selfTid, ObservedTestSyscall.OPENAT2, longArrayOf(-100L, 0L, addrSeg.address(), 8L), arch))
+                assertFalse(reader.hasPathWriteIntent(selfTid, ObservedTestSyscall.OPENAT2, longArrayOf(-100L, 0L, addrSeg.address(), 9999L), arch))
+                assertTrue(reader.hasPathWriteIntent(selfTid, ObservedTestSyscall.OPEN, longArrayOf(0L, NativeConstants.O_WRONLY.toLong()), arch))
+                assertTrue(reader.hasPathWriteIntent(selfTid, ObservedTestSyscall.UNLINK, longArrayOf(0L), arch))
+                assertFalse(reader.hasPathWriteIntent(selfTid, ObservedTestSyscall.STATX, longArrayOf(-100L, 0L), arch))
+                assertFalse(reader.hasPathWriteIntent(selfTid, ObservedTestSyscall.READ, longArrayOf(3L, 0L, 8L), arch))
+
+                // Non-TLS headers
+                assertFalse(PayloadMemoryReader.looksLikeTlsAppData(byteArrayOf(0x17, 0x03)))
+                assertFalse(PayloadMemoryReader.looksLikeTlsAppData(byteArrayOf(0x16, 0x03, 0x03, 0x00, 0x10)))
+                assertFalse(PayloadMemoryReader.looksLikeTlsAppData(byteArrayOf(0x17, 0x02, 0x03, 0x00, 0x10)))
+                assertFalse(PayloadMemoryReader.looksLikeTlsAppData(byteArrayOf(0x17, 0x03, 0x09, 0x00, 0x10)))
+            }
+        }
+    }
 }

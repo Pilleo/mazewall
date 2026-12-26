@@ -1,0 +1,326 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.profiler.testing
+
+import io.mazewall.enforcer.api.MockNativeEngine
+import io.mazewall.enforcer.api.MockNativeFileSystem
+import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.readInt
+import io.mazewall.ffi.memory.readShort
+import io.mazewall.ffi.memory.writeShort
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.fd.FdOwnership
+import io.mazewall.platform.fd.FdState
+import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.close
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
+import io.mazewall.profiler.internal.testing.CommitDecision
+import io.mazewall.profiler.internal.testing.InspectedNotifContext
+import io.mazewall.profiler.internal.testing.InspectedNotifHandler
+import io.mazewall.profiler.internal.testing.NotifDecision
+import io.mazewall.profiler.internal.testing.ObservedTestSyscall
+import io.mazewall.profiler.internal.testing.SupervisorCommand
+import io.mazewall.profiler.internal.testing.SupervisorEvent
+import io.mazewall.profiler.internal.testing.TestInspectorBridge
+import io.mazewall.profiler.internal.testing.TestSupervisorProtocol
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.io.ByteArrayOutputStream
+import java.util.ArrayDeque
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.LockSupport
+
+class TestInspectorBridgeTest {
+    @Test
+    fun `dispatches notifications, commit callbacks, futex queries, and partial IO with EINTR and EAGAIN`() {
+        val arch = Arch.current()
+        val writeNr = ObservedTestSyscall.WRITE.numberFor(arch)
+        val harness = BridgeHarness(arch, injectIoRetries = true)
+        val seenCommits = CopyOnWriteArrayList<Pair<Long, Boolean>>()
+        val seenNotifs = CopyOnWriteArrayList<Long>()
+
+        harness.bridge.activeHandler.set(
+            object : InspectedNotifHandler {
+                override fun handle(ctx: InspectedNotifContext): NotifDecision {
+                    seenNotifs += ctx.notifId
+                    return if (ctx.notifId == 2L) NotifDecision.HoldBarrier(450) else NotifDecision.Continue
+                }
+
+                override fun onCommit(
+                    notifId: Long,
+                    valid: Boolean,
+                ) {
+                    seenCommits += notifId to valid
+                }
+            },
+        )
+
+        harness.use { h ->
+            h.enqueueEvent(SupervisorEvent.Notification(1L, 100, writeNr, LongArray(6)))
+            h.enqueueEvent(SupervisorEvent.Notification(2L, 101, writeNr, LongArray(6)))
+            h.enqueueEvent(SupervisorEvent.Notification(3L, 102, 999_999, LongArray(6)))
+            h.enqueueEvent(SupervisorEvent.CommitOk(1L))
+            h.enqueueEvent(SupervisorEvent.CommitStale(2L))
+            val queryFuture = h.bridge.submitFutexQuery(77L, listOf(100, 101))
+            h.enqueueEvent(SupervisorEvent.FutexCounts(77L, mapOf(100 to 4L, 101 to 1L)))
+
+            val counts = queryFuture.get(5L, TimeUnit.SECONDS)
+            assertEquals(mapOf(100 to 4L, 101 to 1L), counts)
+            h.awaitCondition { h.commands.size >= 4 }
+            assertEquals(listOf(1L, 2L), seenNotifs.toList())
+            assertEquals(listOf(1L to true, 2L to false), seenCommits.toList())
+
+            val commits = h.commands.filterIsInstance<SupervisorCommand.ValidateAndCommit>()
+            assertEquals(CommitDecision.CONTINUE, commits.first { it.notifId == 1L }.decision)
+            assertEquals(CommitDecision.HOLD_BARRIER, commits.first { it.notifId == 2L }.decision)
+            assertEquals(450, commits.first { it.notifId == 2L }.timeoutMs)
+            assertEquals(CommitDecision.CONTINUE, commits.first { it.notifId == 3L }.decision)
+            assertTrue(h.pollOutObserved.get(), "Expected POLLOUT wait after write EAGAIN")
+        }
+    }
+
+    @Test
+    fun `defaults to CONTINUE when activeHandler is null and fails queries immediately after stop or crash`() {
+        val arch = Arch.current()
+        val writeNr = ObservedTestSyscall.WRITE.numberFor(arch)
+        val harness = BridgeHarness(arch)
+
+        harness.use { h ->
+            h.bridge.activeHandler.set(null)
+            h.enqueueEvent(SupervisorEvent.Notification(10L, 200, writeNr, LongArray(6)))
+            h.awaitCondition { h.commands.any { it is SupervisorCommand.ValidateAndCommit && it.notifId == 10L } }
+            val cmd = h.commands.filterIsInstance<SupervisorCommand.ValidateAndCommit>().first { it.notifId == 10L }
+            assertEquals(CommitDecision.CONTINUE, cmd.decision)
+        }
+
+        val postStop = harness.bridge.submitFutexQuery(88L, emptyList())
+        val stopEx = assertThrows(ExecutionException::class.java) { postStop.get(1L, TimeUnit.SECONDS) }
+        assertInstanceOf(IllegalStateException::class.java, stopEx.cause)
+
+        val failedHarness = BridgeHarness(arch)
+        val boom = IllegalStateException("loop-boom")
+        val pending = failedHarness.bridge.submitFutexQuery(90L, emptyList())
+        failedHarness.bridge.failLoopStateForTest(boom)
+        val pendingEx = assertThrows(ExecutionException::class.java) { pending.get(1L, TimeUnit.SECONDS) }
+        assertEquals(boom, pendingEx.cause)
+        val afterCrash = failedHarness.bridge.submitFutexQuery(91L, emptyList())
+        val afterCrashEx = assertThrows(ExecutionException::class.java) { afterCrash.get(1L, TimeUnit.SECONDS) }
+        assertEquals(boom, afterCrashEx.cause)
+        failedHarness.bridge.stopAndJoin()
+    }
+
+    @Test
+    fun `handler failure fails pending queries and enqueues EnterPassThrough`() {
+        val arch = Arch.current()
+        val writeNr = ObservedTestSyscall.WRITE.numberFor(arch)
+        val harness = BridgeHarness(arch)
+        harness.bridge.activeHandler.set(
+            object : InspectedNotifHandler {
+                override fun handle(ctx: InspectedNotifContext): NotifDecision {
+                    throw IllegalStateException("handler-crash")
+                }
+            },
+        )
+
+        harness.use { h ->
+            val pending = h.bridge.submitFutexQuery(12L, emptyList())
+            h.enqueueEvent(SupervisorEvent.Notification(50L, 300, writeNr, LongArray(6)))
+            val ex = assertThrows(ExecutionException::class.java) { pending.get(5L, TimeUnit.SECONDS) }
+            assertEquals("handler-crash", ex.cause?.message)
+            h.awaitCondition { h.commands.any { it is SupervisorCommand.EnterPassThrough } }
+        }
+    }
+
+    @Test
+    fun `stops cleanly on zero-byte read EOF, read error, POLLHUP, and write error`() {
+        val arch = Arch.current()
+
+        val eofHarness = BridgeHarness(arch, readBehavior = ReadBehavior.EOF)
+        eofHarness.use { h ->
+            h.awaitCondition { h.bridge.submitFutexQuery(2L, emptyList()).isCompletedExceptionally }
+        }
+
+        val errHarness = BridgeHarness(arch, readBehavior = ReadBehavior.ERRNO)
+        errHarness.use { h ->
+            h.awaitCondition { h.bridge.submitFutexQuery(3L, emptyList()).isCompletedExceptionally }
+        }
+
+        val hupHarness = BridgeHarness(arch, triggerPollHup = true)
+        hupHarness.use { h ->
+            h.awaitCondition { h.bridge.submitFutexQuery(4L, emptyList()).isCompletedExceptionally }
+        }
+
+        val writeErrHarness = BridgeHarness(arch, writeBehavior = WriteBehavior.ERRNO)
+        writeErrHarness.use { h ->
+            h.bridge.enqueueCommand(SupervisorCommand.EnterPassThrough)
+            h.awaitCondition { h.bridge.submitFutexQuery(6L, emptyList()).isCompletedExceptionally }
+        }
+
+        val writeZeroHarness = BridgeHarness(arch, writeBehavior = WriteBehavior.ZERO)
+        writeZeroHarness.use { h ->
+            h.bridge.enqueueCommand(SupervisorCommand.EnterPassThrough)
+            h.awaitCondition { h.bridge.submitFutexQuery(8L, emptyList()).isCompletedExceptionally }
+        }
+    }
+
+    private enum class ReadBehavior { NORMAL, EOF, ERRNO }
+
+    private enum class WriteBehavior { NORMAL, ERRNO, ZERO }
+
+    private class BridgeHarness(
+        arch: Arch,
+        private val injectIoRetries: Boolean = false,
+        private val readBehavior: ReadBehavior = ReadBehavior.NORMAL,
+        private val writeBehavior: WriteBehavior = WriteBehavior.NORMAL,
+        private val triggerPollHup: Boolean = false,
+    ) : AutoCloseable {
+        val commands = CopyOnWriteArrayList<SupervisorCommand>()
+        val pollOutObserved = AtomicBoolean(false)
+        private val socketNr = arch[Syscall.SOCKET].toLong()
+        private val lock = Any()
+        private val toBridge = LinkedBlockingQueue<ByteArray>()
+        private val bridgeReadBuf = ArrayDeque<Byte>()
+        private val fromBridge = ByteArrayOutputStream()
+        private val cmdDecoder = TestSupervisorProtocol.FrameStreamDecoder()
+        private val writeCalls = AtomicInteger(0)
+        private val readCalls = AtomicInteger(0)
+        private val fs = MockNativeFileSystem()
+        private val engine = MockNativeEngine(fileSystem = fs)
+        private val clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> =
+            FileDescriptor.acquired(CLIENT_FD, FileDescriptorRole.UnixSocket)
+        val bridge = TestInspectorBridge(engine, arch)
+
+        init {
+            engine.onSyscall = { nr, _, _, _, _, _, _ ->
+                if (nr == socketNr) {
+                    LinuxNative.SyscallResult.Success(WARM_SOCKET_FD)
+                } else {
+                    LinuxNative.SyscallResult.Error(NativeConstants.ENOSYS, -1L)
+                }
+            }
+            engine.memory.onRead = { _, buf, count -> handleRead(buf, count) }
+            engine.memory.onWrite = { _, buf, count -> handleWrite(buf, count) }
+            engine.onPoll = { pfd, _, _ -> handlePoll(pfd) }
+            val tid = bridge.startAndCaptureTid()
+            assertTrue(tid > 0)
+            bridge.beginLoop(clientFd)
+        }
+
+        fun enqueueEvent(event: SupervisorEvent) {
+            toBridge.add(TestSupervisorProtocol.encodeEvent(event))
+        }
+
+        fun awaitCondition(
+            timeoutSec: Long = 5L,
+            predicate: () -> Boolean,
+        ) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSec)
+            while (System.nanoTime() < deadline) {
+                drainCommands()
+                if (predicate()) return
+                LockSupport.parkNanos(2_000_000L)
+            }
+            drainCommands()
+            throw AssertionError("Bridge harness timed out; commands=$commands")
+        }
+
+        override fun close() {
+            bridge.stopAndJoin()
+            drainCommands()
+            if (clientFd.isLiveForIo()) {
+                clientFd.close(fs)
+            }
+        }
+
+        private fun handlePoll(pfd: ManagedSegment): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+            val events = pfd.readShort(Layouts.POLLFD_EVENTS_OFFSET).toInt()
+            if ((events and NativeConstants.POLLOUT.toInt()) != 0) {
+                pollOutObserved.set(true)
+                pfd.writeShort(Layouts.POLLFD_REVENTS_OFFSET, NativeConstants.POLLOUT)
+                return LinuxNative.SyscallResult.Success(1L)
+            }
+            var revents = 0
+            val hasData = synchronized(lock) { bridgeReadBuf.isNotEmpty() || toBridge.isNotEmpty() }
+            if (triggerPollHup) {
+                revents = NativeConstants.POLLHUP.toInt()
+            } else if (hasData || readBehavior != ReadBehavior.NORMAL) {
+                revents = NativeConstants.POLLIN.toInt()
+            }
+            pfd.writeShort(Layouts.POLLFD_REVENTS_OFFSET, revents.toShort())
+            if (revents == 0) {
+                LockSupport.parkNanos(2_000_000L)
+            }
+            return LinuxNative.SyscallResult.Success(if (revents != 0) 1L else 0L)
+        }
+
+        private fun handleRead(
+            buf: ManagedSegment,
+            count: Long,
+        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+            if (readBehavior == ReadBehavior.EOF) return LinuxNative.SyscallResult.Success(0L)
+            if (readBehavior == ReadBehavior.ERRNO) return LinuxNative.SyscallResult.Error(NativeConstants.ECONNRESET, -1L)
+            return synchronized(lock) {
+                while (true) {
+                    val next = toBridge.poll() ?: break
+                    next.forEach { bridgeReadBuf.addLast(it) }
+                }
+                if (bridgeReadBuf.isEmpty()) {
+                    LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L)
+                } else {
+                    val cap = if (injectIoRetries && readCalls.incrementAndGet() % 2 == 1) 3 else count.toInt()
+                    val n = minOf(cap, bridgeReadBuf.size)
+                    val arr = ByteArray(n) { bridgeReadBuf.removeFirst() }
+                    ManagedSegment.copy(arr, 0, buf, 0L, n)
+                    LinuxNative.SyscallResult.Success(n.toLong())
+                }
+            }
+        }
+
+        private fun handleWrite(
+            buf: ManagedSegment,
+            count: Long,
+        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+            if (writeBehavior == WriteBehavior.ERRNO) return LinuxNative.SyscallResult.Error(NativeConstants.EPIPE, -1L)
+            if (writeBehavior == WriteBehavior.ZERO) return LinuxNative.SyscallResult.Success(0L)
+            if (injectIoRetries) {
+                val call = writeCalls.incrementAndGet()
+                if (call == 1) return LinuxNative.SyscallResult.Error(NativeConstants.EINTR, -1L)
+                if (call == 2) return LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L)
+            }
+            val n = if (injectIoRetries && count > 2L) 2 else count.toInt()
+            val arr = ByteArray(n)
+            ManagedSegment.copy(buf, 0L, arr, 0, n)
+            synchronized(lock) {
+                fromBridge.write(arr)
+            }
+            return LinuxNative.SyscallResult.Success(n.toLong())
+        }
+
+        private fun drainCommands() {
+            val bytes = synchronized(lock) { fromBridge.toByteArray().also { fromBridge.reset() } }
+            if (bytes.isEmpty()) return
+            cmdDecoder.append(bytes, bytes.size)
+            while (true) {
+                val frame = cmdDecoder.nextFrame() ?: break
+                commands += TestSupervisorProtocol.decodeCommand(frame.type, frame.payload)
+            }
+        }
+    }
+
+    private companion object {
+        const val CLIENT_FD = 60
+        const val WARM_SOCKET_FD = 61L
+    }
+}

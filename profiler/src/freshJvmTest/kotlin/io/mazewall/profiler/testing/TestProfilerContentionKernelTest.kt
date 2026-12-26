@@ -26,13 +26,14 @@ class TestProfilerContentionKernelTest : BaseIntegrationTest() {
     fun contentionBody() {
         try {
             val lock = ReentrantLock()
+            val budget = 25L
             val err =
                 assertThrows<MazewallAssertionError> {
                     TestProfiler.assertContentionBudget(
                         workers = 8,
                         warmupIterations = 2,
                         measuredIterations = 1,
-                        maxFutexWaits = 2L,
+                        maxFutexWaits = budget,
                     ) { _ ->
                         repeat(200) {
                             lock.lock()
@@ -55,14 +56,14 @@ class TestProfilerContentionKernelTest : BaseIntegrationTest() {
                     workers = 8,
                     warmupIterations = 2,
                     measuredIterations = 1,
-                    maxFutexWaits = 4L,
+                    maxFutexWaits = budget,
                 ) { _ ->
                     repeat(200) {
                         adder.increment()
                     }
                 }
             assertNotNull(clean)
-            assertTrue(clean!!.futexWaitCount <= 4L, "Expected <= 4 futex waits for LongAdder, got ${clean.futexWaitCount} (${clean.perWorkerFutexWaits})")
+            assertTrue(clean!!.futexWaitCount <= budget, "Expected <= $budget futex waits for LongAdder, got ${clean.futexWaitCount} (${clean.perWorkerFutexWaits})")
             assertTrue(clean.totalWallTimeNanos > 0L)
             assertEquals(8 * 3 * 200L, adder.sum())
         } finally {

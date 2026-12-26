@@ -213,6 +213,29 @@ class LiveStackCorrelatorTest {
         }
     }
 
+    @Test
+    fun `LiveStackCorrelator parses carrier names, reads task comm, discovers housekeeping tids, and manages sampler lifecycle`() {
+        assertEquals("ForkJoinPool-1-worker-2", LiveStackCorrelator.parseCarrierName("VirtualThread[#42,vt]/runnable@ForkJoinPool-1-worker-2"))
+        assertEquals(null, LiveStackCorrelator.parseCarrierName("VirtualThread[#42,vt]/waiting"))
+        assertEquals(null, LiveStackCorrelator.parseCarrierName("VirtualThread[#42,vt]/runnable@"))
+        assertEquals(null, LiveStackCorrelator.readOsThreadComm(0))
+        assertEquals(null, LiveStackCorrelator.readOsThreadComm(999_999_999))
+        val selfTid =
+            LinuxNative
+                .snapshot()
+                .process
+                .gettid()
+                .value
+        assertTrue(!LiveStackCorrelator.readOsThreadComm(selfTid).isNullOrEmpty())
+        assertTrue(LiveStackCorrelator.discoverJvmHousekeepingTids().isNotEmpty())
+        assertTrue(LiveStackCorrelator.captureStackTrace(null).isEmpty())
+        val samplerTid = LiveStackCorrelator.ensureSamplerStarted()
+        assertTrue(samplerTid > 0)
+        assertEquals(samplerTid, LiveStackCorrelator.ensureSamplerStarted())
+        assertTrue(LiveStackCorrelator.captureStackTrace(Thread.currentThread()).isNotEmpty())
+        LiveStackCorrelator.stopSamplerForShutdown()
+    }
+
     private fun awaitParkedState(thread: Thread) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L)
         while (System.nanoTime() < deadline) {

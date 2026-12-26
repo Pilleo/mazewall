@@ -96,6 +96,86 @@ class TestSupervisorSessionTest {
         }
     }
 
+    @Test
+    fun `roundtrips every TestSupervisorProtocol command, event, HELLO, fragmented stream, and rejects malformed bytes`() {
+        val helloBytes = TestSupervisorProtocol.encodeHello(
+            io.mazewall.profiler.internal.testing
+            .TestSupervisorHello(123, 456),
+        )
+        val decodedHello = TestSupervisorProtocol.decodeHello(helloBytes)
+        assertEquals(123, decodedHello.inspectorTid)
+        assertEquals(456, decodedHello.samplerTid)
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeHello(ByteArray(4)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeHello(ByteArray(TestSupervisorProtocol.HELLO_SIZE_BYTES)) }
+
+        val commands =
+            listOf(
+                SupervisorCommand.SetMode(ruleMask = 7, forwardFutex = true, resetFutexCounts = false),
+                SupervisorCommand.RegisterBypassTid(tid = 999, enabled = true),
+                SupervisorCommand.ValidateAndCommit(notifId = 55L, decision = io.mazewall.profiler.internal.testing.CommitDecision.HOLD_BARRIER, timeoutMs = 250),
+                SupervisorCommand.ReleaseNotifs(longArrayOf(1L, 2L, 3L)),
+                SupervisorCommand.QueryFutex(requestId = 9L, tids = listOf(10, 20)),
+                SupervisorCommand.EnterPassThrough,
+            )
+        val decoder = TestSupervisorProtocol.FrameStreamDecoder()
+        for (cmd in commands) {
+            val encoded = TestSupervisorProtocol.encodeCommand(cmd)
+            for (b in encoded) {
+                decoder.append(byteArrayOf(b), 1)
+            }
+            val raw = decoder.nextFrame()!!
+            val roundtripped = TestSupervisorProtocol.decodeCommand(raw.type, raw.payload)
+            assertEquals(cmd::class, roundtripped::class)
+        }
+        assertEquals(null, decoder.nextFrame())
+
+        val events =
+            listOf(
+                SupervisorEvent.Notification(1L, 2, 3, longArrayOf(4L, 5L, 6L, 7L, 8L, 9L)),
+                SupervisorEvent.CommitOk(11L),
+                SupervisorEvent.CommitStale(12L),
+                SupervisorEvent.FutexCounts(13L, mapOf(101 to 3L, 102 to 0L)),
+            )
+        val allEvents = events.flatMap { TestSupervisorProtocol.encodeEvent(it).toList() }.toByteArray()
+        assertEquals(4, TestSupervisorProtocol.decodeEventsStream(allEvents).size)
+
+        org.junit.jupiter.api.assertThrows<IllegalArgumentException> {
+            io.mazewall.profiler.internal.testing.CommitDecision
+                .fromWire(99)
+        }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeCommand(99, ByteArray(0)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeCommand(TestSupervisorProtocol.CMD_SET_MODE, ByteArray(1)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeCommand(TestSupervisorProtocol.CMD_REGISTER_BYPASS_TID, ByteArray(1)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeCommand(TestSupervisorProtocol.CMD_VALIDATE_AND_COMMIT, ByteArray(1)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeCommand(TestSupervisorProtocol.CMD_RELEASE_NOTIFS, ByteArray(1)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeCommand(TestSupervisorProtocol.CMD_QUERY_FUTEX, ByteArray(1)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeCommand(TestSupervisorProtocol.CMD_ENTER_PASS_THROUGH, ByteArray(1)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeEvent(99, ByteArray(0)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeEvent(TestSupervisorProtocol.EVENT_NOTIF, ByteArray(1)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeEvent(TestSupervisorProtocol.RESP_COMMIT_OK, ByteArray(1)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeEvent(TestSupervisorProtocol.RESP_COMMIT_STALE, ByteArray(1)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { TestSupervisorProtocol.decodeEvent(TestSupervisorProtocol.RESP_FUTEX_COUNTS, ByteArray(1)) }
+        val badLen = byteArrayOf(TestSupervisorProtocol.EVENT_NOTIF, 0x7F, 0x00, 0x00, 0x00)
+        val badDecoder = TestSupervisorProtocol.FrameStreamDecoder()
+        badDecoder.append(badLen, badLen.size)
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { badDecoder.nextFrame() }
+    }
+
     private fun verifyBypass(
         h: MockSupervisorHarness,
         writeNr: Int,

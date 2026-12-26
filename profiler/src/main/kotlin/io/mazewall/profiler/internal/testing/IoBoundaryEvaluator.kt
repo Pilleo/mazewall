@@ -531,7 +531,7 @@ internal class IoBoundaryEvaluator(
             )
         }
 
-        private fun createHandler(
+        internal fun createHandler(
             scopeId: Long,
             classifierConfig: FdClassifierConfig,
             evaluator: IoBoundaryEvaluator,
@@ -607,7 +607,7 @@ internal class IoBoundaryEvaluator(
             }
         }
 
-        private fun inspectAndEvaluate(
+        internal fun inspectAndEvaluate(
             ctx: InspectedNotifContext,
             scopeId: Long,
             classifierConfig: FdClassifierConfig,

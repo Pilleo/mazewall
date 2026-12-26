@@ -33,29 +33,33 @@ internal object ContentionBudgetRunner {
     fun execute(
         spec: ContentionBudgetSpec,
         work: IntThrowingConsumer,
+    ): ContentionBudgetResult = executeWithRuntime(spec, work)
+
+    internal fun executeWithRuntime(
+        spec: ContentionBudgetSpec,
+        work: IntThrowingConsumer,
+        runExclusive: (() -> ContentionBudgetResult) -> ContentionBudgetResult = { TestProfilerRuntime.withExclusiveScope(it) },
+        updateMode: (Int, Boolean, Boolean) -> Unit = TestProfilerRuntime::updateCurrentScopeMode,
+        queryCounts: (List<Int>) -> Map<Int, Long> = TestProfilerRuntime::queryFutexCounts,
     ): ContentionBudgetResult =
-        TestProfilerRuntime.withExclusiveScope {
+        runExclusive {
             val state = BurstState(spec.workers)
             val threads = startWorkers(spec, work, state)
             val counts: Map<Int, Long>
             try {
-                TestProfilerRuntime.updateCurrentScopeMode(ruleMask = 0, forwardFutex = false, resetFutexCounts = false)
+                updateMode(0, false, false)
                 state.awaitStarted()
                 state.advance(BurstPhase.Starting, BurstPhase.Warmup)
                 state.awaitReadyForMeasured()
-                TestProfilerRuntime.updateCurrentScopeMode(
-                    ruleMask = TestProfilerRuntime.RULE_CONTENTION,
-                    forwardFutex = false,
-                    resetFutexCounts = true,
-                )
+                updateMode(TestProfilerRuntime.RULE_CONTENTION, false, true)
                 state.advance(BurstPhase.Warmup, BurstPhase.Measured)
                 state.awaitFinishedMeasured()
-                TestProfilerRuntime.updateCurrentScopeMode(ruleMask = 0, forwardFutex = false, resetFutexCounts = false)
-                counts = TestProfilerRuntime.queryFutexCounts(state.workerTids.toList())
+                updateMode(0, false, false)
+                counts = queryCounts(state.workerTids.toList())
                 state.advance(BurstPhase.Measured, BurstPhase.Done)
             } finally {
                 state.releaseAll()
-                TestProfilerRuntime.updateCurrentScopeMode(ruleMask = 0, forwardFutex = false, resetFutexCounts = false)
+                updateMode(0, false, false)
                 joinAll(threads)
             }
             state.failureOrNull()?.let { throw it }

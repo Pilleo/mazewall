@@ -191,6 +191,71 @@ class IoBoundaryEvaluatorTest {
         assertTrue(!toggledJar.ignoreClasspathJars)
     }
 
+    @Test
+    fun `TestProfiler wrap propagates scopeId across executor tasks and IoBoundarySpec validates budgets`() {
+        io.mazewall.profiler.internal.testing.ActiveTaskRegistry
+            .clearForTest()
+        val observedScope = java.util.concurrent.atomic
+            .AtomicLong(-1L)
+        val wrapped =
+            io.mazewall.profiler.api.TestProfiler.wrap(
+                java.util.concurrent.Executor { it.run() },
+                scopeId = 42L,
+            )
+        wrapped.execute {
+            observedScope.set(
+                io.mazewall.profiler.api.TestProfiler
+                .currentScopeId(),
+            )
+        }
+        assertEquals(42L, observedScope.get())
+        assertEquals(
+            0L,
+            io.mazewall.profiler.api.TestProfiler
+            .currentScopeId(),
+        )
+
+        io.mazewall.profiler.api.TestProfiler
+            .enterTask(77L)
+            .use {
+                assertEquals(
+                    77L,
+                    io.mazewall.profiler.api.TestProfiler
+                    .currentScopeId(),
+                )
+            }
+        assertEquals(
+            0L,
+            io.mazewall.profiler.api.TestProfiler
+            .currentScopeId(),
+        )
+
+        val built =
+            IoBoundarySpec
+                .builder()
+                .scopeName("full-builder")
+                .dbPorts(5432, 3306)
+                .dbUnixPrefixes(listOf("/var/run/postgresql/"))
+                .orphanWindow(java.time.Duration.ofMillis(25L))
+                .onUnsupportedPlatform(io.mazewall.profiler.api.OnUnsupportedPlatform.FAIL_ALWAYS)
+                .maxDbRoundtrips(3)
+                .maxDbBytesTransferred(1024L)
+                .captureStackTraces(false)
+                .build()
+        assertEquals("full-builder", built.scopeName)
+        assertEquals(setOf(5432, 3306), built.dbPorts)
+        assertEquals(setOf("/var/run/postgresql/"), built.dbUnixPrefixes)
+        assertEquals(3, built.maxDbRoundtrips)
+        assertEquals(1024L, built.maxDbBytesTransferred)
+        assertTrue(!built.captureStackTraces)
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { IoBoundarySpec.builder().orphanWindow(java.time.Duration.ofMillis(-1L)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { IoBoundarySpec.builder().maxDbRoundtrips(-1) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { IoBoundarySpec.builder().maxDbBytesTransferred(-1L) }
+    }
+
     private fun correlation(
         logicalId: Long,
         isVirtual: Boolean,

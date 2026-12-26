@@ -300,7 +300,7 @@ internal class NonBlockingPurityEvaluator(
             }
         }
 
-        private fun inspectAndEvaluate(
+        internal fun inspectAndEvaluate(
             ctx: InspectedNotifContext,
             config: FdClassifierConfig,
             evaluator: NonBlockingPurityEvaluator,

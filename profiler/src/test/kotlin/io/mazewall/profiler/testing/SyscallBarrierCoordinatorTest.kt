@@ -190,6 +190,45 @@ class SyscallBarrierCoordinatorTest {
         assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(stackMatcher, io.mazewall.profiler.internal.testing.ObservedTestSyscall.FSYNC))
     }
 
+    @Test
+    fun `SyscallBarrier create and builder enforce preconditions and expose fields`() {
+        val created =
+            SyscallBarrier.create(
+                parties = 3,
+                timeout = Duration.ofSeconds(1),
+                matcher = SyscallMatchers.socketWriteToPort(5432),
+                releaseOrder = BarrierReleaseOrder.FIFO_STAGGERED,
+                staggerDelay = Duration.ofMillis(10L),
+                onUnsupportedPlatform = io.mazewall.profiler.api.OnUnsupportedPlatform.SKIP_ALWAYS,
+            )
+        assertEquals(3, created.parties)
+        assertEquals(Duration.ofSeconds(1), created.timeout)
+        assertEquals(BarrierReleaseOrder.FIFO_STAGGERED, created.releaseOrder)
+        assertEquals(Duration.ofMillis(10L), created.staggerDelay)
+        assertEquals(io.mazewall.profiler.api.OnUnsupportedPlatform.SKIP_ALWAYS, created.onUnsupportedPlatform)
+
+        org.junit.jupiter.api
+            .assertThrows<IllegalStateException> { SyscallBarrier.builder().build() }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { SyscallBarrier.builder().parties(0) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { SyscallBarrier.builder().timeout(Duration.ZERO) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { SyscallBarrier.builder().staggerDelay(Duration.ofMillis(-1L)) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteContaining(0, "x") }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteContaining(5432, "") }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteToPort(70_000) }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { SyscallMatchers.fileWritePathContaining("") }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { SyscallMatchers.stackFrameMatching("", "m") }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { SyscallMatchers.stackFrameMatching("c", "") }
+    }
+
     private fun recordingSink(
         immediate: MutableList<LongArray>,
         staggered: MutableList<Pair<Long, List<Long>>>,
