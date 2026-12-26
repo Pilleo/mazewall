@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.profiler.internal.hotspot
 
 /** Pure, focused admission/join transitions used only by the exhaustive session dispatcher. */

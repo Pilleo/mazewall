@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.profiler.api
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.platform.engine.*
@@ -422,7 +424,6 @@ class ProfilerSessionApiTest {
         for (load in listOf(EbpfLoad.Available, EbpfLoad.UserNamespaceRoot, EbpfLoad.Denied("x"))) {
             val (resolved, _) = MazewallProfiler.resolve(ProfileStrategy.AUTO, load)
             assertEquals(ProfileStrategy.USER_NOTIF, resolved)
-            assertTrue(resolved != ProfileStrategy.STRACE)
         }
     }
 
@@ -525,9 +526,7 @@ class ProfilerSessionApiTest {
                 session.profile { 1 }
             }
         }
-        assertFailsWith<IllegalArgumentException> {
-            MazewallProfiler.open(ProfileOptions(strategy = ProfileStrategy.STRACE))
-        }
+        assertTrue(ProfileStrategy.entries.none { it.name == "STRACE" })
     }
 
     @Test

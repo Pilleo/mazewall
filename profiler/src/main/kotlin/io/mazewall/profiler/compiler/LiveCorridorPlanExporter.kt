@@ -8,8 +8,8 @@ import io.mazewall.enforcer.api.execution.LiveCorridorPlan
 import io.mazewall.enforcer.api.execution.LiveCorridorProvenance
 import io.mazewall.enforcer.api.execution.LiveCorridorRoute
 import io.mazewall.enforcer.api.execution.PinnedPlanArtifact
+import io.mazewall.profiler.api.ProfileCollectorKind
 import io.mazewall.profiler.api.ProfileDocument
-import io.mazewall.profiler.api.ProfileStrategy
 import io.mazewall.profiler.api.StackFrameDetail
 import io.mazewall.profiler.api.TraceEvent
 import java.io.IOException
@@ -41,7 +41,7 @@ internal data class ExportedCorridorReview(
 )
 
 internal data class LiveCorridorReviewSummary(
-    val strategy: ProfileStrategy,
+    val collectorKind: ProfileCollectorKind,
     val complete: Boolean,
     val coverageWarnings: List<String>,
     val provenance: LiveCorridorProvenance,
@@ -54,13 +54,13 @@ internal data class LiveCorridorReviewSummary(
     fun formatReviewReport(planSha256: String?): String =
         buildString {
             val banner =
-                if (strategy == ProfileStrategy.EBPF) {
+                if (collectorKind == ProfileCollectorKind.EBPF) {
                     "UNTRUSTED OBSERVATIONAL SEED — OPERATOR REVIEW REQUIRED"
                 } else {
                     "OBSERVATIONAL SEED — OPERATOR REVIEW REQUIRED"
                 }
             appendLine("=== $banner ===")
-            appendLine("strategy: $strategy")
+            appendLine("strategy: $collectorKind")
             appendLine("coverage_complete: $complete")
             appendLine("provenance_source: ${provenance.source}")
             appendLine("policy_eligibility_note: ${provenance.policyEligibilityNote}")
@@ -180,7 +180,7 @@ internal object LiveCorridorPlanExporter {
         options: LiveCorridorExportOptions,
     ): LiveCorridorExportResult {
         val normalizedReadRoot = options.readRoot?.let(::normalizeReadRoot)
-        val provenance = provenanceFor(document.coverage.strategy)
+        val provenance = provenanceFor(document.coverage.collectorKind)
         LiveCorridorClassIndex(options.pinnedJars).use { index ->
             validateEntry(options.entry, index)
             val resolvedMap = LinkedHashMap<LiveCorridorEntry, ExportedCorridorReview>()
@@ -210,7 +210,7 @@ internal object LiveCorridorPlanExporter {
             val sortedReviews = sortedEntries.map { resolvedMap.getValue(it) }
             val review =
                 LiveCorridorReviewSummary(
-                    strategy = document.coverage.strategy,
+                    collectorKind = document.coverage.collectorKind,
                     complete = document.coverage.complete,
                     coverageWarnings = document.coverage.warnings,
                     provenance = provenance,
@@ -624,32 +624,31 @@ internal object LiveCorridorPlanExporter {
         }
     }
 
-    private fun provenanceFor(strategy: ProfileStrategy): LiveCorridorProvenance =
-        when (strategy) {
-            ProfileStrategy.EBPF ->
+    private fun provenanceFor(collectorKind: ProfileCollectorKind): LiveCorridorProvenance =
+        when (collectorKind) {
+            ProfileCollectorKind.EBPF ->
                 LiveCorridorProvenance(
                     source = "jvmti-ebpf-seed",
                     policyEligibilityNote =
                         "Untrusted JVMTI-eBPF observational seed (policy_eligibility=false); " +
                             "operator review and SHA-256 pinning required before enforcement",
                 )
-            ProfileStrategy.USER_NOTIF ->
+            ProfileCollectorKind.USER_NOTIF ->
                 LiveCorridorProvenance(
                     source = "profiler-usernotif-seed",
                     policyEligibilityNote =
                         "Observational MazewallProfiler USER_NOTIF corridor seed; " +
                             "operator review and SHA-256 pinning required before enforcement",
                 )
-            ProfileStrategy.STRACE,
-            ProfileStrategy.HYBRID_NO_URING,
-            ProfileStrategy.AUTO,
-            ProfileStrategy.HOTSPOT_AGENTLESS,
-            ProfileStrategy.SUBPROCESS_USER_NOTIF,
+            ProfileCollectorKind.STRACE,
+            ProfileCollectorKind.HYBRID_NO_URING,
+            ProfileCollectorKind.HOTSPOT_AGENTLESS,
+            ProfileCollectorKind.SUBPROCESS_USER_NOTIF,
             ->
                 LiveCorridorProvenance(
-                    source = "profiler-${strategy.name.lowercase(Locale.ROOT)}-seed",
+                    source = "profiler-${collectorKind.name.lowercase(Locale.ROOT)}-seed",
                     policyEligibilityNote =
-                        "Observational ${strategy.name} corridor seed; " +
+                        "Observational ${collectorKind.name} corridor seed; " +
                             "operator review and SHA-256 pinning required before enforcement",
                 )
         }

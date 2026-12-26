@@ -412,6 +412,60 @@ class PortalWorkerMainDecisionTest {
             )
         assertFalse(isolatedChannel.descriptorsChecked)
         assertEquals(isolatedIdentity, isolatedStartup.isolatedLaunch)
+
+        val plan =
+            (
+                PortalWorkerMain.parseWorkerLaunchPlan(
+                    arrayOf(
+                        "/sock",
+                        io.mazewall.portal.spi.PortalOpenFileLimit.ARGUMENT,
+                        "128",
+                        PortalWorkerArgs.PARENT_SESSION,
+                        sampleSession,
+                        PortalWorkerArgs.PARENT_TIMEOUT_MS,
+                        "5000",
+                        PortalWorkerArgs.LAUNCH_CONTRACT,
+                        sampleLaunchArg,
+                        PortalWorkerArgs.WORKER_GENERATION,
+                        sampleGenerationString,
+                    ),
+                ) as PortalWorkerMain.WorkerLaunchDecision.Ready
+            ).plan
+        assertEquals(128, plan.maxOpenFiles)
+        val absentChannel = FakeStartupChannel(PortalParentAuthorization(sampleSession, 4242L, sampleLaunch, "none").frame())
+        assertNull(PortalWorkerMain.authorizeRequiredStartup(plan.copy(parentSession = null), absentChannel, preExecLandlock = false))
+        assertEquals(0, absentChannel.sentFrames.size)
+
+        val planChannel = FakeStartupChannel(PortalParentAuthorization(sampleSession, 4242L, sampleLaunch, "none").frame())
+        val planStartup =
+            assertNotNull(
+                PortalWorkerMain.authorizeRequiredStartup(
+                    plan = plan,
+                    channel = planChannel,
+                    preExecLandlock = false,
+                    hooks =
+                        PortalWorkerMain.StartupHooks(
+                            publishPending = {},
+                            currentPid = { 4242L },
+                            checkLaunch = { _, _, _ -> },
+                            measureResources = { _, _, _, _ -> "none" },
+                            capturePlanGeneration = { sampleGeneration },
+                        ),
+                ),
+            )
+        assertEquals(1, planChannel.sentFrames.size)
+        assertEquals(sampleGeneration, planStartup.generation)
+
+        val rawConfig = RawPortalWorkerConfig("test.handlers.MainEchoHandler", emptyList())
+        val planRawCaptured =
+            PortalWorkerMain.captureRequiredGenerationForPlan(
+                plan = plan.copy(rawConfig = rawConfig),
+                captureRaw = { _, cfg, _ ->
+                    assertEquals(rawConfig, cfg)
+                    sampleGeneration
+                },
+            )
+        assertEquals(sampleGeneration, planRawCaptured)
     }
 
     @Test

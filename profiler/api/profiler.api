@@ -554,6 +554,18 @@ public final class io/mazewall/profiler/api/ProcessSandboxCompilation {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class io/mazewall/profiler/api/ProfileCollectorKind : java/lang/Enum {
+	public static final field EBPF Lio/mazewall/profiler/api/ProfileCollectorKind;
+	public static final field HOTSPOT_AGENTLESS Lio/mazewall/profiler/api/ProfileCollectorKind;
+	public static final field HYBRID_NO_URING Lio/mazewall/profiler/api/ProfileCollectorKind;
+	public static final field STRACE Lio/mazewall/profiler/api/ProfileCollectorKind;
+	public static final field SUBPROCESS_USER_NOTIF Lio/mazewall/profiler/api/ProfileCollectorKind;
+	public static final field USER_NOTIF Lio/mazewall/profiler/api/ProfileCollectorKind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/profiler/api/ProfileCollectorKind;
+	public static fun values ()[Lio/mazewall/profiler/api/ProfileCollectorKind;
+}
+
 public final class io/mazewall/profiler/api/ProfileDocument {
 	public static final field CURRENT_FORMAT_VERSION I
 	public static final field Companion Lio/mazewall/profiler/api/ProfileDocument$Companion;
@@ -652,8 +664,6 @@ public final class io/mazewall/profiler/api/ProfileStrategy : java/lang/Enum {
 	public static final field EBPF Lio/mazewall/profiler/api/ProfileStrategy;
 	public static final field HOTSPOT_AGENTLESS Lio/mazewall/profiler/api/ProfileStrategy;
 	public static final field HYBRID_NO_URING Lio/mazewall/profiler/api/ProfileStrategy;
-	public static final field STRACE Lio/mazewall/profiler/api/ProfileStrategy;
-	public static final field SUBPROCESS_USER_NOTIF Lio/mazewall/profiler/api/ProfileStrategy;
 	public static final field USER_NOTIF Lio/mazewall/profiler/api/ProfileStrategy;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/profiler/api/ProfileStrategy;
@@ -684,6 +694,7 @@ public final class io/mazewall/profiler/api/ProfilingCoverage {
 	public static final fun absent ()Lio/mazewall/profiler/api/ProfilingCoverage;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun evidence ()Lio/mazewall/profiler/api/ProfileEvidence;
+	public final fun getCollectorKind ()Lio/mazewall/profiler/api/ProfileCollectorKind;
 	public final fun getComplete ()Z
 	public final fun getDrainComplete ()Z
 	public final fun getDroppedEvents ()I

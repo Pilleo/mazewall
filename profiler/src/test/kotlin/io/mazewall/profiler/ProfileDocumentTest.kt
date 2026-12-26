@@ -216,6 +216,42 @@ class ProfileDocumentTest {
         assertFailsWith<IllegalArgumentException> { ProfileDocument.fromJson(unknownReason) }
     }
 
+    @Test
+    fun `ProfileDocument round trips non-session SUBPROCESS_USER_NOTIF and STRACE collector kinds`() {
+        val subprocessCoverage =
+            ProfilingCoverage.inferSubprocess(
+                strategyReason = "subprocess user_notif test",
+                observations = emptyList(),
+                droppedEvents = 0,
+                drainComplete = true,
+                environment = ProfileEnvironment("test", EbpfLoad.Denied("not enabled")),
+            )
+        val subprocessJson = ProfilingResult(Unit, BillOfBehavior(), emptyMap(), subprocessCoverage).toProfileDocumentJson()
+        assertTrue(subprocessJson.contains("\"strategy\": \"SUBPROCESS_USER_NOTIF\""))
+        val decodedSubprocess = ProfileDocument.fromJson(subprocessJson)
+        assertEquals(io.mazewall.profiler.api.ProfileCollectorKind.SUBPROCESS_USER_NOTIF, decodedSubprocess.coverage.collectorKind)
+        assertEquals(null, decodedSubprocess.coverage.strategy)
+        assertTrue(decodedSubprocess.coverage.complete)
+
+        val straceCoverage =
+            ProfilingCoverage.infer(
+                collectorKind = io.mazewall.profiler.api.ProfileCollectorKind.STRACE,
+                strategyReason = "strace tooling test",
+                processWide = true,
+                observations = emptyList(),
+                stacks = StackAttribution.SKIPPED,
+                droppedEvents = 0,
+                drainComplete = true,
+                environment = ProfileEnvironment("test", EbpfLoad.Denied("not enabled")),
+            )
+        val straceJson = ProfilingResult(Unit, BillOfBehavior(), emptyMap(), straceCoverage).toProfileDocumentJson()
+        assertTrue(straceJson.contains("\"strategy\": \"STRACE\""))
+        val decodedStrace = ProfileDocument.fromJson(straceJson)
+        assertEquals(io.mazewall.profiler.api.ProfileCollectorKind.STRACE, decodedStrace.coverage.collectorKind)
+        assertEquals(null, decodedStrace.coverage.strategy)
+        assertTrue(decodedStrace.coverage.complete)
+    }
+
     private fun openObservation(path: String): ProfileObservation =
         ProfileObservation.Syscall(
             correlation = ObservationCorrelation(1, Tid(1)),

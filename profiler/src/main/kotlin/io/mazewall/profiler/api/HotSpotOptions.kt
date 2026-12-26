@@ -1,8 +1,12 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.profiler.api
 
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.profiler.internal.hotspot.HotSpotAttachOptions
 import io.mazewall.profiler.internal.hotspot.HotSpotCollectorTiming
 import io.mazewall.profiler.internal.hotspot.HotSpotReplayLimits
+import org.jetbrains.annotations.ApiStatus
 import java.nio.file.Path
 import java.time.Duration
 
@@ -12,6 +16,8 @@ private const val RETAINED_OCCURRENCES = 4096
 private const val RETAINED_BYTES = 33554432
 
 /** Trusted local assets and launch authority. Strict APIs stay strict; [MazewallProfiler.observeHotSpot] explicitly observes ordinary JVMs. */
+@MazewallExperimental
+@ApiStatus.Experimental
 public class HotSpotOptions(
     public val assetsDirectory: Path,
     collectorArgvPrefix: List<String> = emptyList(),

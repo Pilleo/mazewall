@@ -56,6 +56,7 @@ public class BillOfBehavior internal constructor(
      * may produce different stack entries if triggered from different call sites.
      */
     stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>>,
+    internal val sbobEvidence: SbobObservationEvidence = SbobObservationEvidence.EMPTY,
 ) {
     @JvmOverloads
     public constructor(
@@ -74,8 +75,6 @@ public class BillOfBehavior internal constructor(
     public val connects: Set<NetworkEndpoint> = java.util.Set.copyOf(connects)
     public val ioUringOps: Set<String> = java.util.Set.copyOf(ioUringOps)
     private val stackProfileStorage = ImmutableStackProfile.copyOf(stackProfile)
-    internal var sbobEvidence: SbobObservationEvidence = SbobObservationEvidence.EMPTY
-        private set
     internal val stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>>
         get() = stackProfileStorage.snapshot()
 
@@ -86,15 +85,34 @@ public class BillOfBehavior internal constructor(
         execs: Set<String> = this.execs,
         connects: Set<NetworkEndpoint> = this.connects,
         ioUringOps: Set<String> = this.ioUringOps,
-    ): BillOfBehavior =
-        BillOfBehavior(opens, fsWritePaths, syscalls, execs, connects, ioUringOps, this.stackProfile).also { copied ->
-            copied.sbobEvidence = sbobEvidence.pruneTo(copied.opens, copied.fsWritePaths, copied.execs, copied.connects)
-        }
+    ): BillOfBehavior {
+        val copiedOpens = java.util.Set.copyOf(opens)
+        val copiedWrites = java.util.Set.copyOf(fsWritePaths)
+        val copiedExecs = java.util.Set.copyOf(execs)
+        val copiedConnects = java.util.Set.copyOf(connects)
+        return BillOfBehavior(
+            opens = copiedOpens,
+            fsWritePaths = copiedWrites,
+            syscalls = syscalls,
+            execs = copiedExecs,
+            connects = copiedConnects,
+            ioUringOps = ioUringOps,
+            stackProfile = this.stackProfile,
+            sbobEvidence = sbobEvidence.pruneTo(copiedOpens, copiedWrites, copiedExecs, copiedConnects),
+        )
+    }
 
     internal fun withStackProfile(stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>>): BillOfBehavior =
-        BillOfBehavior(opens, fsWritePaths, syscalls, execs, connects, ioUringOps, stackProfile).also { copied ->
-            copied.sbobEvidence = sbobEvidence.pruneTo(copied.opens, copied.fsWritePaths, copied.execs, copied.connects)
-        }
+        BillOfBehavior(
+            opens = opens,
+            fsWritePaths = fsWritePaths,
+            syscalls = syscalls,
+            execs = execs,
+            connects = connects,
+            ioUringOps = ioUringOps,
+            stackProfile = stackProfile,
+            sbobEvidence = sbobEvidence.pruneTo(opens, fsWritePaths, execs, connects),
+        )
 
     override fun equals(other: Any?): Boolean =
         other is BillOfBehavior &&
@@ -305,6 +323,12 @@ public class BillOfBehavior internal constructor(
         val hasUntypedBind =
             (Syscall.BIND in syscalls && sbobEvidence.bindKinds.isEmpty()) ||
                 (Syscall.BIND in other.syscalls && other.sbobEvidence.bindKinds.isEmpty())
+        val finalEvidence =
+            if (hasUntypedBind) {
+                mergedEvidence.copy(bindKinds = mergedEvidence.bindKinds + ObservedBindKind.UNRESOLVED)
+            } else {
+                mergedEvidence
+            }
         return BillOfBehavior(
             opens = opens + other.opens,
             fsWritePaths = fsWritePaths + other.fsWritePaths,
@@ -313,22 +337,16 @@ public class BillOfBehavior internal constructor(
             connects = connects + other.connects,
             ioUringOps = ioUringOps + other.ioUringOps,
             stackProfile = mergedStackProfile.values.associate { (event, traces) -> event to traces },
-        ).also { merged ->
-            merged.sbobEvidence =
-                if (hasUntypedBind) {
-                    mergedEvidence.copy(bindKinds = mergedEvidence.bindKinds + ObservedBindKind.UNRESOLVED)
-                } else {
-                    mergedEvidence
-                }
-        }
+            sbobEvidence = finalEvidence,
+        )
     }
 
     /**
      * Returns a new [BillOfBehavior] where paths matching the given [BaselinePathProfile]
      * are excluded from [opens], [fsWritePaths], and [execs].
      */
-    public fun filterPaths(profile: BaselinePathProfile): BillOfBehavior {
-        return BillOfBehavior(
+    public fun filterPaths(profile: BaselinePathProfile): BillOfBehavior =
+        BillOfBehavior(
             opens = opens.filterNot { profile.matches(it) }.toSet(),
             fsWritePaths = fsWritePaths.filterNot { profile.matches(it) }.toSet(),
             syscalls = syscalls,
@@ -338,10 +356,8 @@ public class BillOfBehavior internal constructor(
             stackProfile = stackProfile.filterKeys { event ->
                 event.paths.none { profile.matches(it) }
             },
-        ).also { filtered ->
-            filtered.sbobEvidence = sbobEvidence.filterPaths(profile)
-        }
-    }
+            sbobEvidence = sbobEvidence.filterPaths(profile),
+        )
 
     /**
      * Exports this learned [BillOfBehavior] into a standard SBOB v0.4.0 [RuntimeProfileDocument]
@@ -369,26 +385,27 @@ public class BillOfBehavior internal constructor(
      * used by [ProfileDocument]. External SBOB exports use [toRuntimeProfileYaml].
      */
     @JvmSynthetic
-    internal fun encodeBehaviorJson(): String {
+    internal fun encodeBehaviorJson(): String = jsonSerializer.encodeToString<BillOfBehaviorDto>(toDto())
+
+    @JvmSynthetic
+    internal fun toDto(): BillOfBehaviorDto {
         val prunedOpens = PathNormalizer.normalizeAndPrune(opens, null).sorted().toSet()
         val prunedWrites = PathNormalizer.normalizeAndPrune(fsWritePaths, null).sorted().toSet()
         val sortedSyscalls = syscalls.sortedBy { it.name }.map { it.name }.toSet()
         val sortedExecs = execs.sorted().toSet()
 
-        val rekeyedEvidence = rekeyOpenEvidence(sbobEvidence)
+        val rekeyedEvidence = rekeyOpenEvidence(sbobEvidence, prunedOpens, prunedWrites)
         val prunedEvidence = rekeyedEvidence.pruneTo(prunedOpens, prunedWrites, sortedExecs, connects)
-        val dto = BillOfBehaviorDto(
+        return BillOfBehaviorDto(
             opens = prunedOpens,
             fsWritePaths = prunedWrites,
             syscalls = sortedSyscalls,
             execs = sortedExecs,
-            connects = connects.map { it.toString() }.toSet(),
+            connects = connects.map { it.toString() }.sorted().toSet(),
             ioUringOps = ioUringOps.sorted().toSet(),
             stackProfile = stackProfileDtos(includeOpenFlagsEvidence = true),
             sbobEvidence = encodeSbobEvidence(prunedEvidence),
         )
-
-        return jsonSerializer.encodeToString<BillOfBehaviorDto>(dto)
     }
 
     /**
@@ -399,15 +416,35 @@ public class BillOfBehavior internal constructor(
             stackProfileDtos(includeOpenFlagsEvidence = false),
         )
 
-    private fun rekeyOpenEvidence(evidence: SbobObservationEvidence): SbobObservationEvidence {
+    private fun rekeyOpenEvidence(
+        evidence: SbobObservationEvidence,
+        prunedOpens: Set<String>,
+        prunedWrites: Set<String>,
+    ): SbobObservationEvidence {
         if (evidence.openDetails.isEmpty()) return evidence
+        val allPruned = prunedOpens + prunedWrites
+        val prunedPaths = allPruned.map { it to Path.of(it) }
         val rekeyed = LinkedHashMap<String, ObservedOpenDetail>()
         for ((rawPath, detail) in evidence.openDetails) {
             if (rawPath !in opens && rawPath !in fsWritePaths) continue
             val normalized = PathNormalizer.normalizeAndPrune(setOf(rawPath), null).singleOrNull() ?: rawPath
-            rekeyed[normalized] = rekeyed[normalized]?.merge(detail) ?: detail
+            val targetKey = resolvePrunedAncestorKey(normalized, allPruned, prunedPaths) ?: continue
+            rekeyed[targetKey] = rekeyed[targetKey]?.merge(detail) ?: detail
         }
         return evidence.copy(openDetails = rekeyed)
+    }
+
+    private fun resolvePrunedAncestorKey(
+        normalized: String,
+        allPruned: Set<String>,
+        prunedPaths: List<Pair<String, Path>>,
+    ): String? {
+        if (normalized in allPruned) return normalized
+        val normalizedPath = Path.of(normalized)
+        return prunedPaths
+            .filter { (_, candidate) -> normalizedPath.startsWith(candidate) }
+            .maxByOrNull { (_, candidate) -> candidate.nameCount }
+            ?.first
     }
 
     private fun encodeSbobEvidence(evidence: SbobObservationEvidence): SbobObservationEvidenceDto? {
@@ -431,7 +468,7 @@ public class BillOfBehavior internal constructor(
                 .associate { (path, detail) ->
                     path to
                         ObservedExecDetailDto(
-                            resolvedArgvs = detail.resolvedArgvs,
+                            resolvedArgvs = detail.resolvedArgvs.sortedWith(STRING_LIST_COMPARATOR).toSet(),
                             hasUnresolvedArgv = detail.hasUnresolvedArgv,
                         )
                 }
@@ -495,33 +532,61 @@ public class BillOfBehavior internal constructor(
         }
     }
 
-    private fun stackProfileDtos(includeOpenFlagsEvidence: Boolean): List<StackProfileEntryDto> {
-        val stackEntries = stackProfile.entries.sortedBy { it.key.syscallName }
-        return stackEntries.flatMap { (event, tracesList) ->
-            val openEvidence = if (includeOpenFlagsEvidence) (event as? TraceEvent.Open)?.openFlagsEvidence else null
-            val flagValue = openEvidence?.value ?: genericOpenFlags(event, includeOpenFlagsEvidence, openEvidence)
-            val unknownFlags = (openEvidence as? OpenFlagsEvidence.Incomplete)?.unknownSymbols.orEmpty()
-            val resolvedEndpoint = (event.connectResolution as? ConnectResolution.Resolved)?.endpoint
-            val isBind = event.syscallName.equals("BIND", ignoreCase = true)
-            val bindEndpointStr = if (isBind) formatBindEndpoint(resolvedEndpoint) else null
-            val connectEndpointStr = if (isBind) null else resolvedEndpoint?.toString()
-            tracesList.map { frames ->
-                StackProfileEntryDto(
-                    syscall = event.syscallName,
-                    paths = event.paths,
-                    args = if (event is TraceEvent.Generic) event.args else emptyList(),
-                    openFlagsEvidenceValue = flagValue,
-                    openFlagsUnknownSymbols = unknownFlags,
-                    connectEndpoint = connectEndpointStr,
-                    bindEndpoint = bindEndpointStr,
-                    transportProtocol = event.transportProtocol?.name,
-                    stackTrace = toStackFrameDtos(frames, event.stackFrameDetails),
-                )
-            }
-        }
-    }
+    private fun stackProfileDtos(includeOpenFlagsEvidence: Boolean): List<StackProfileEntryDto> =
+        stackProfile.entries
+            .flatMap { (event, tracesList) ->
+                val openEvidence = if (includeOpenFlagsEvidence) (event as? TraceEvent.Open)?.openFlagsEvidence else null
+                val flagValue = openEvidence?.value ?: genericOpenFlags(event, includeOpenFlagsEvidence, openEvidence)
+                val unknownFlags =
+                    (openEvidence as? OpenFlagsEvidence.Incomplete)
+                        ?.unknownSymbols
+                        .orEmpty()
+                        .sorted()
+                        .toSet()
+                val resolvedEndpoint = (event.connectResolution as? ConnectResolution.Resolved)?.endpoint
+                val isBind = event.syscallName.equals("BIND", ignoreCase = true)
+                val bindEndpointStr = if (isBind) formatBindEndpoint(resolvedEndpoint) else null
+                val connectEndpointStr = if (isBind) null else resolvedEndpoint?.toString()
+                val args = if (event is TraceEvent.Generic) event.args else emptyList()
+                tracesList.map { frames ->
+                    StackProfileEntryDto(
+                        syscall = event.syscallName,
+                        paths = event.paths,
+                        args = args,
+                        openFlagsEvidenceValue = flagValue,
+                        openFlagsUnknownSymbols = unknownFlags,
+                        connectEndpoint = connectEndpointStr,
+                        bindEndpoint = bindEndpointStr,
+                        transportProtocol = event.transportProtocol?.name,
+                        stackTrace = toStackFrameDtos(frames, event.stackFrameDetails),
+                    )
+                }
+            }.sortedWith(STACK_PROFILE_ENTRY_COMPARATOR)
 
     public companion object {
+        private val STRING_LIST_COMPARATOR: Comparator<List<String>> =
+            Comparator { left, right ->
+                val limit = minOf(left.size, right.size)
+                for (i in 0 until limit) {
+                    val cmp = left[i].compareTo(right[i])
+                    if (cmp != 0) return@Comparator cmp
+                }
+                left.size.compareTo(right.size)
+            }
+
+        private val STACK_PROFILE_ENTRY_COMPARATOR: Comparator<StackProfileEntryDto> =
+            compareBy<StackProfileEntryDto>(
+                { it.syscall },
+                { it.paths.joinToString("\u0000") },
+                { it.args.joinToString(",") },
+                { it.openFlagsEvidenceValue ?: Long.MIN_VALUE },
+                { it.openFlagsUnknownSymbols.joinToString(",") },
+                { it.connectEndpoint.orEmpty() },
+                { it.bindEndpoint.orEmpty() },
+                { it.transportProtocol.orEmpty() },
+                { it.stackTrace.toString() },
+            )
+
         @JvmSynthetic
         internal fun withEvidence(
             opens: Set<String> = emptySet(),
@@ -532,10 +597,7 @@ public class BillOfBehavior internal constructor(
             ioUringOps: Set<String> = emptySet(),
             stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>> = emptyMap(),
             sbobEvidence: SbobObservationEvidence = SbobObservationEvidence.EMPTY,
-        ): BillOfBehavior =
-            BillOfBehavior(opens, fsWritePaths, syscalls, execs, connects, ioUringOps, stackProfile).also {
-                it.sbobEvidence = sbobEvidence
-            }
+        ): BillOfBehavior = BillOfBehavior(opens, fsWritePaths, syscalls, execs, connects, ioUringOps, stackProfile, sbobEvidence)
 
         /**
          * Monoid identity for formal composition (issue-018): an empty SBoB that leaves any
@@ -575,14 +637,20 @@ public class BillOfBehavior internal constructor(
         internal fun decodeJson(
             json: String,
             requireKnownSyscalls: Boolean,
+        ): BillOfBehavior = fromDto(jsonSerializer.decodeFromString<BillOfBehaviorDto>(json), requireKnownSyscalls)
+
+        @JvmSynthetic
+        internal fun fromDto(
+            dto: BillOfBehaviorDto,
+            requireKnownSyscalls: Boolean,
         ): BillOfBehavior {
-            val dto = jsonSerializer.decodeFromString<BillOfBehaviorDto>(json)
-            val mappedSyscalls = dto.syscalls
-                .mapNotNull { name ->
-                    val syscall = Syscall.tryParse(name)
-                    require(!requireKnownSyscalls || syscall != null) { "Unknown syscall in complete profile document: $name" }
-                    syscall
-                }.toSet()
+            val mappedSyscalls =
+                dto.syscalls
+                    .mapNotNull { name ->
+                        val syscall = Syscall.tryParse(name)
+                        require(!requireKnownSyscalls || syscall != null) { "Unknown syscall in complete profile document: $name" }
+                        syscall
+                    }.toSet()
 
             val stackProfile = mutableMapOf<TraceEvent, MutableList<Array<StackTraceElement>>>()
             for (entry in dto.stackProfile) {
@@ -590,18 +658,19 @@ public class BillOfBehavior internal constructor(
                 if (entry.stackTrace.any { it.descriptor != null || it.bci != null }) {
                     event.stackFrameDetails = entry.stackTrace.map { StackFrameDetail(it.descriptor, it.bci) }
                 }
-                val frames = entry.stackTrace
-                    .map { frameDto ->
-                    StackTraceElement(
-                        frameDto.classLoader,
-                        frameDto.module,
-                        frameDto.moduleVersion,
-                        frameDto.className,
-                        frameDto.methodName,
-                        frameDto.fileName,
-                        frameDto.lineNumber,
-                    )
-                }.toTypedArray()
+                val frames =
+                    entry.stackTrace
+                        .map { frameDto ->
+                            StackTraceElement(
+                                frameDto.classLoader,
+                                frameDto.module,
+                                frameDto.moduleVersion,
+                                frameDto.className,
+                                frameDto.methodName,
+                                frameDto.fileName,
+                                frameDto.lineNumber,
+                            )
+                        }.toTypedArray()
                 stackProfile.getOrPut(event) { mutableListOf() }.add(frames)
             }
 

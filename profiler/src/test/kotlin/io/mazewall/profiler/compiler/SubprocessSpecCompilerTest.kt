@@ -47,10 +47,8 @@ class SubprocessSpecCompilerTest {
     lateinit var tempDir: Path
 
     @Test
-    fun `MazewallProfiler open rejects SUBPROCESS_USER_NOTIF and options defend arrays`() {
-        assertThrows(IllegalArgumentException::class.java) {
-            MazewallProfiler.open(ProfileOptions(strategy = ProfileStrategy.SUBPROCESS_USER_NOTIF))
-        }
+    fun `SUBPROCESS_USER_NOTIF is absent from ProfileStrategy and options defend arrays`() {
+        assertFalse(ProfileStrategy.entries.any { it.name == "SUBPROCESS_USER_NOTIF" })
 
         val inputBytes = byteArrayOf(1, 2, 3)
         val options =
@@ -472,16 +470,7 @@ class SubprocessSpecCompilerTest {
     }
 
     private fun ProfilingCoverage.withTestBound(bob: BillOfBehavior): ProfilingCoverage =
-        ProfilingCoverage(
-            strategy = strategy,
-            strategyReason = strategyReason,
-            processWide = processWide,
-            ioUring = ioUring,
-            pathResolution = pathResolution,
-            stacks = stacks,
-            droppedEvents = droppedEvents,
-            drainComplete = drainComplete,
-            environment = environment,
+        copy(
             integrity =
                 ProfileIntegrity(
                     true,

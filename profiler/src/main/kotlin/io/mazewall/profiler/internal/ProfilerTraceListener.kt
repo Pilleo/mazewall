@@ -20,10 +20,6 @@ import io.mazewall.profiler.api.throwIfIncomplete
 import io.mazewall.profiler.ffi.ProfilerNativeCommandWriter
 import io.mazewall.profiler.internal.engine.PASS_THROUGH_COMMAND_BYTE
 import io.mazewall.profiler.internal.engine.PROTOCOL_ACK_BYTE
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.runBlocking
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.InputStream
@@ -158,8 +154,6 @@ internal class ProfilerTraceListener(
         }
 
     internal val eventQueue = TraceEventQueue()
-    val eventChannel = eventQueue.channel
-    val eventFlow: Flow<TraceEvent> = eventChannel.receiveAsFlow()
 
     internal val workerTerminatedLatch = CountDownLatch(1)
     internal val collectorTerminatedLatch = CountDownLatch(1)
@@ -382,22 +376,21 @@ internal class ProfilerTraceListener(
     @Suppress("TooGenericExceptionCaught")
     private fun runCollectorWorker() {
         try {
-            runBlocking {
-                for (event in eventChannel) {
-                    val jvmFrames = event.jvmStackTrace
-                    if (evidence != null) {
-                        evidence.record(event, jvmFrames)
-                    } else {
-                        accumulatedLogs.add(event)
-                        if (jvmFrames != null && stackTracesMap != null) {
-                            stackTracesMap
-                                .computeIfAbsent(event) {
-                                    CopyOnWriteArrayList<Array<StackTraceElement>>()
-                                }.add(jvmFrames)
-                        }
+            while (true) {
+                val event = eventQueue.takeOrNull() ?: break
+                val jvmFrames = event.jvmStackTrace
+                if (evidence != null) {
+                    evidence.record(event, jvmFrames)
+                } else {
+                    accumulatedLogs.add(event)
+                    if (jvmFrames != null && stackTracesMap != null) {
+                        stackTracesMap
+                            .computeIfAbsent(event) {
+                                CopyOnWriteArrayList<Array<StackTraceElement>>()
+                            }.add(jvmFrames)
                     }
-                    onEventCollected?.invoke(event)
                 }
+                onEventCollected?.invoke(event)
             }
             runtimeRef.updateAndGet { it.copy(collectionOutcome = CollectionOutcome.DRAINED) }
         } catch (expectedCollectorFailure: Exception) {

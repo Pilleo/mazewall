@@ -1,6 +1,10 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.profiler.api
 
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.profiler.api.TraceEvent
+import org.jetbrains.annotations.ApiStatus
 
 /**
  * The result of a [Profiler.profile] invocation.
@@ -57,6 +61,8 @@ public class ProfilingResult<T> private constructor(
         }
 
     /** Ordered immutable provider evidence; absent for existing profiling mechanisms. */
+    @MazewallExperimental
+    @get:ApiStatus.Experimental
     public val structuredEvidence: StructuredProfileEvidence? get() = structuredOwner
     private val stackProfileStorage = ImmutableStackProfile.copyOf(stackProfile)
     internal val stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>>

@@ -67,6 +67,7 @@ class PortalWorkerOpenFilesTest {
     @Test
     fun `apply returns null when no cap flag is present`() {
         assertNull(PortalWorkerOpenFiles.apply(arrayOf("/socket")))
+        assertNull(PortalWorkerOpenFiles.applyLimit(null))
     }
 
     @Test

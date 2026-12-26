@@ -1,5 +1,8 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.profiler.api
 
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
@@ -17,6 +20,7 @@ import io.mazewall.profiler.compiler.BobCompiler
 import io.mazewall.profiler.internal.UserNotifRunner
 import io.mazewall.profiler.internal.hotspot.HotSpotSessionFactory
 import io.mazewall.profiler.internal.hotspot.RealHotSpotSessionFactory
+import org.jetbrains.annotations.ApiStatus
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Callable
@@ -105,6 +109,8 @@ public class MazewallProfiler private constructor(
 
     /** Separate immutable configuration keeps existing ProfileOptions constructor/copy descriptors intact. */
     @JvmSynthetic
+    @MazewallExperimental
+    @ApiStatus.Experimental
     public fun <T> profile(
         hotSpotOptions: HotSpotOptions,
         block: () -> T,
@@ -125,6 +131,8 @@ public class MazewallProfiler private constructor(
     }
 
     /** Java-friendly overload for profiling a value-returning [Callable] with [hotSpotOptions]. */
+    @MazewallExperimental
+    @ApiStatus.Experimental
     @Throws(Exception::class)
     public fun <T> profile(
         hotSpotOptions: HotSpotOptions,
@@ -137,6 +145,8 @@ public class MazewallProfiler private constructor(
      * SUPPRESSION-RATIONALE: [java-interop] Java void ThrowingRunnable overload exposes ProfilingResult<Void> rather than kotlin.Unit.
      */
     @Suppress("ForbiddenVoid")
+    @MazewallExperimental
+    @ApiStatus.Experimental
     @Throws(Exception::class)
     public fun profile(
         hotSpotOptions: HotSpotOptions,
@@ -151,6 +161,8 @@ public class MazewallProfiler private constructor(
         )
 
     /** Session owns its collector independently; keep target alive through finish and close the returned owner. */
+    @MazewallExperimental
+    @ApiStatus.Experimental
     @OptIn(ExperimentalStdlibApi::class)
     @JvmExposeBoxed
     public fun attach(
@@ -293,6 +305,8 @@ public class MazewallProfiler private constructor(
 
     public companion object {
         /** Observe an ordinary JVM without granting policy eligibility. Keep the target alive through finish. */
+        @MazewallExperimental
+        @ApiStatus.Experimental
         @JvmStatic
         public fun observeHotSpot(
             target: HotSpotObservationTarget,
@@ -321,8 +335,8 @@ public class MazewallProfiler private constructor(
         }
 
         /** Profiles an external process tree starting from [spec] under ephemeral `USER_NOTIF` containment. */
-        @io.mazewall.enforcer.api.MazewallExperimental
-        @org.jetbrains.annotations.ApiStatus.Experimental
+        @MazewallExperimental
+        @ApiStatus.Experimental
         @JvmStatic
         @JvmOverloads
         public fun profileProcess(
@@ -338,6 +352,8 @@ public class MazewallProfiler private constructor(
             return open(options, null, RealHotSpotSessionFactory)
         }
 
+        @MazewallExperimental
+        @ApiStatus.Experimental
         @JvmStatic
         public fun open(
             options: ProfileOptions,
@@ -358,13 +374,6 @@ public class MazewallProfiler private constructor(
                     "HotSpot requires processWide/captureStacks and supports no recorded-log or io_uring override"
                 }
             }
-            require(options.strategy != ProfileStrategy.STRACE) {
-                "STRACE is not an operator session strategy. Use profile { } (USER_NOTIF). " +
-                    "Descendant strace is an internal floor/lab probe, not a workload API."
-            }
-            require(options.strategy != ProfileStrategy.SUBPROCESS_USER_NOTIF) {
-                "SUBPROCESS_USER_NOTIF profiles an external ProcessSandboxSpec; call MazewallProfiler.profileProcess(spec, options)."
-            }
             val env = ProfileEnvironment(
                 kernelRelease = io.mazewall.profiler.internal
                     .readKernelRelease(),
@@ -381,7 +390,7 @@ public class MazewallProfiler private constructor(
                 ProfileStrategy.EBPF -> ResolvedMode.Ebpf
                 ProfileStrategy.HYBRID_NO_URING -> ResolvedMode.UserNotif(hybridNoUring = true)
                 ProfileStrategy.USER_NOTIF -> ResolvedMode.UserNotif(hybridNoUring = false)
-                ProfileStrategy.STRACE, ProfileStrategy.SUBPROCESS_USER_NOTIF, ProfileStrategy.AUTO ->
+                ProfileStrategy.AUTO ->
                     error("Unexpected strategy resolved for MazewallProfiler session: $resolved")
             }
             return MazewallProfiler(options, env, mode, reason, factory, userNotifRunner)
@@ -395,10 +404,6 @@ public class MazewallProfiler private constructor(
                 ProfileStrategy.HOTSPOT_AGENTLESS -> ProfileStrategy.HOTSPOT_AGENTLESS to "explicit external HotSpot process-wide selected-event collector"
                 ProfileStrategy.USER_NOTIF ->
                     ProfileStrategy.USER_NOTIF to "explicit USER_NOTIF"
-                ProfileStrategy.STRACE ->
-                    ProfileStrategy.STRACE to "explicit STRACE"
-                ProfileStrategy.SUBPROCESS_USER_NOTIF ->
-                    ProfileStrategy.SUBPROCESS_USER_NOTIF to "explicit SUBPROCESS_USER_NOTIF"
                 ProfileStrategy.HYBRID_NO_URING ->
                     ProfileStrategy.HYBRID_NO_URING to "USER_NOTIF with io_uring disabled by the operator"
                 ProfileStrategy.EBPF ->

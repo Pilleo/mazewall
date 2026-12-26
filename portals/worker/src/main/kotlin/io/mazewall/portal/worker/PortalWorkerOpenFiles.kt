@@ -13,8 +13,13 @@ internal object PortalWorkerOpenFiles {
     fun apply(
         args: Array<String>,
         engine: NativeEngine = LinuxNative.snapshot(),
+    ): Int? = applyLimit(parse(args), engine)
+
+    fun applyLimit(
+        cap: Int?,
+        engine: NativeEngine = LinuxNative.snapshot(),
     ): Int? {
-        val cap = parse(args) ?: return null
+        if (cap == null) return null
         val inherited = PortalOpenFileLimit.readSelf(engine)
         engine.process
             .setOpenFileLimit(minOf(inherited.soft, cap.toLong()), minOf(inherited.hard, cap.toLong()))

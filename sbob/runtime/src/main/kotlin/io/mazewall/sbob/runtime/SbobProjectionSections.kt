@@ -353,51 +353,88 @@ internal object SbobProjectionSections {
         return ModePathSets(reads, writes)
     }
 
+    private class PathStagingContext(
+        val section: String,
+        val category: SbobProjectionCategory,
+        val sourcePrefix: String,
+        val baseCwd: Path?,
+        val widenedParents: MutableSet<String>,
+        val entries: MutableList<SbobFidelityEntry>,
+    )
+
+    private fun classifyAndStagePath(
+        rawPath: String,
+        context: PathStagingContext,
+        onLiteral: (String) -> Unit,
+        onWidenedParent: (String) -> Unit,
+        onRoot: () -> Unit,
+    ) {
+        when (val classification = SbobPathPattern.classify(rawPath)) {
+            is SbobPathClassification.DeadPattern ->
+                context.entries +=
+                    SbobFidelityEntry(
+                        category = context.category,
+                        disposition = SbobProjectionDisposition.NOT_ENFORCED,
+                        source = "${context.sourcePrefix}.${context.section}[$rawPath]",
+                        detail = classification.reason,
+                    )
+            is SbobPathClassification.Literal -> {
+                val resolved = PathNormalizer.normalizeAndPrune(setOf(classification.rawPath), context.baseCwd).single()
+                onLiteral(resolved)
+            }
+            is SbobPathClassification.WidenedParent -> {
+                val resolvedParent = PathNormalizer.normalizeAndPrune(setOf(classification.parentPath), context.baseCwd).single()
+                context.widenedParents += resolvedParent
+                onWidenedParent(resolvedParent)
+                context.entries +=
+                    SbobFidelityEntry(
+                        category = context.category,
+                        disposition = SbobProjectionDisposition.WIDENED,
+                        source = "${context.sourcePrefix}.${context.section}[$rawPath]",
+                        detail = classification.reason,
+                    )
+            }
+            is SbobPathClassification.UnrestrictedRoot -> {
+                context.widenedParents += ROOT_PATH
+                onRoot()
+                context.entries +=
+                    SbobFidelityEntry(
+                        category = context.category,
+                        disposition = SbobProjectionDisposition.WIDENED,
+                        source = "${context.sourcePrefix}.${context.section}[$rawPath]",
+                        detail = classification.reason,
+                    )
+            }
+        }
+    }
+
     private fun classifyAndStageOpen(
         openPath: String,
         grantsRead: Boolean,
         grantsWrite: Boolean,
         state: OpenProjectionState,
     ) {
-        when (val classification = SbobPathPattern.classify(openPath)) {
-            is SbobPathClassification.DeadPattern ->
-                state.entries +=
-                    SbobFidelityEntry(
-                        category = SbobProjectionCategory.OPEN_PATH,
-                        disposition = SbobProjectionDisposition.NOT_ENFORCED,
-                        source = "${state.sourcePrefix}.opens[$openPath]",
-                        detail = classification.reason,
-                    )
-            is SbobPathClassification.Literal -> {
-                val resolved = PathNormalizer.normalizeAndPrune(setOf(classification.rawPath), state.baseCwd).single()
-                stageLiteralOpen(openPath, resolved, grantsRead, grantsWrite, state)
-            }
-            is SbobPathClassification.WidenedParent -> {
-                val resolvedParent = PathNormalizer.normalizeAndPrune(setOf(classification.parentPath), state.baseCwd).single()
-                state.widenedParents += resolvedParent
+        classifyAndStagePath(
+            rawPath = openPath,
+            context =
+                PathStagingContext(
+                    section = "opens",
+                    category = SbobProjectionCategory.OPEN_PATH,
+                    sourcePrefix = state.sourcePrefix,
+                    baseCwd = state.baseCwd,
+                    widenedParents = state.widenedParents,
+                    entries = state.entries,
+                ),
+            onLiteral = { resolved -> stageLiteralOpen(openPath, resolved, grantsRead, grantsWrite, state) },
+            onWidenedParent = { resolvedParent ->
                 if (grantsRead) state.readCandidates += resolvedParent
                 if (grantsWrite) state.writeCandidates += resolvedParent
-                state.entries +=
-                    SbobFidelityEntry(
-                        category = SbobProjectionCategory.OPEN_PATH,
-                        disposition = SbobProjectionDisposition.WIDENED,
-                        source = "${state.sourcePrefix}.opens[$openPath]",
-                        detail = classification.reason,
-                    )
-            }
-            is SbobPathClassification.UnrestrictedRoot -> {
-                state.widenedParents += ROOT_PATH
+            },
+            onRoot = {
                 if (grantsRead && ROOT_PATH !in state.base.reads) state.readCandidates += ROOT_PATH
                 if (grantsWrite && ROOT_PATH !in state.base.writes) state.writeCandidates += ROOT_PATH
-                state.entries +=
-                    SbobFidelityEntry(
-                        category = SbobProjectionCategory.OPEN_PATH,
-                        disposition = SbobProjectionDisposition.WIDENED,
-                        source = "${state.sourcePrefix}.opens[$openPath]",
-                        detail = classification.reason,
-                    )
-            }
-        }
+            },
+        )
     }
 
     private fun stageLiteralOpen(
@@ -527,17 +564,18 @@ internal object SbobProjectionSections {
         execPath: String,
         state: ExecProjectionState,
     ) {
-        when (val classification = SbobPathPattern.classify(execPath)) {
-            is SbobPathClassification.DeadPattern ->
-                state.entries +=
-                    SbobFidelityEntry(
-                        category = SbobProjectionCategory.EXEC_PATH,
-                        disposition = SbobProjectionDisposition.NOT_ENFORCED,
-                        source = "${state.sourcePrefix}.execs[$execPath]",
-                        detail = classification.reason,
-                    )
-            is SbobPathClassification.Literal -> {
-                val resolved = PathNormalizer.normalizeAndPrune(setOf(classification.rawPath), state.baseCwd).single()
+        classifyAndStagePath(
+            rawPath = execPath,
+            context =
+                PathStagingContext(
+                    section = "execs",
+                    category = SbobProjectionCategory.EXEC_PATH,
+                    sourcePrefix = state.sourcePrefix,
+                    baseCwd = state.baseCwd,
+                    widenedParents = state.widenedParents,
+                    entries = state.entries,
+                ),
+            onLiteral = { resolved ->
                 if (resolved in state.subtractedExecs) {
                     state.entries +=
                         SbobFidelityEntry(
@@ -549,31 +587,10 @@ internal object SbobProjectionSections {
                 } else {
                     state.execCandidates += resolved
                 }
-            }
-            is SbobPathClassification.WidenedParent -> {
-                val resolvedParent = PathNormalizer.normalizeAndPrune(setOf(classification.parentPath), state.baseCwd).single()
-                state.widenedParents += resolvedParent
-                state.execCandidates += resolvedParent
-                state.entries +=
-                    SbobFidelityEntry(
-                        category = SbobProjectionCategory.EXEC_PATH,
-                        disposition = SbobProjectionDisposition.WIDENED,
-                        source = "${state.sourcePrefix}.execs[$execPath]",
-                        detail = classification.reason,
-                    )
-            }
-            is SbobPathClassification.UnrestrictedRoot -> {
-                state.widenedParents += ROOT_PATH
-                if (ROOT_PATH !in state.baseExecs) state.execCandidates += ROOT_PATH
-                state.entries +=
-                    SbobFidelityEntry(
-                        category = SbobProjectionCategory.EXEC_PATH,
-                        disposition = SbobProjectionDisposition.WIDENED,
-                        source = "${state.sourcePrefix}.execs[$execPath]",
-                        detail = classification.reason,
-                    )
-            }
-        }
+            },
+            onWidenedParent = { resolvedParent -> state.execCandidates += resolvedParent },
+            onRoot = { if (ROOT_PATH !in state.baseExecs) state.execCandidates += ROOT_PATH },
+        )
     }
 
     private fun allowExecSyscallsIfNotSubtracted(
