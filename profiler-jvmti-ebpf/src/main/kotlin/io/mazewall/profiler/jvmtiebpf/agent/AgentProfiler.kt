@@ -125,7 +125,7 @@ internal object AgentProfiler {
             definitions,
             command,
             start = { argv -> ProcessAgentWorkload(ProcessBuilder(argv).inheritIO().start()) },
-            openCollector = { pid -> openLiveCollector(pid, pidNamespace) },
+            openCollector = { pid -> openLiveCollector(pid, agentLibrary, pidNamespace) },
             markerOffset = { agent -> ElfSymbolOffset.resolve(agent, "mazewall_stack_marker") },
             readyGate = readyGate,
             captureProfile = captureProfile,
@@ -142,10 +142,32 @@ internal object AgentProfiler {
         require(reason == null) { "TIER_E_AGENT cannot load tracing eBPF: ${reason ?: "unknown"}" }
     }
 
+    internal fun verifyTargetBinary(
+        pid: Int,
+        agentLibrary: Path,
+        pidNamespace: PidNamespaceIdentity?,
+        verifyBinary: (Int, Path) -> UprobeBinaryVerification = UprobeBinaryVerifier::verifyMappedBinary,
+    ) {
+        when (val result = verifyBinary(pid, agentLibrary)) {
+            is UprobeBinaryVerification.Matched -> Unit
+            is UprobeBinaryVerification.NotMapped ->
+                error(
+                    "Target pid $pid does not map agent library $agentLibrary " +
+                        "(expected dev=${result.expectedDev}, ino=${result.expectedIno}; checked=${result.checkedMappings})",
+                )
+            is UprobeBinaryVerification.Unreadable ->
+                if (pidNamespace != null) {
+                    error("Cannot verify mapped agent library $agentLibrary for container pid $pid: ${result.reason}")
+                }
+        }
+    }
+
     private fun openLiveCollector(
         pid: Int,
+        agentLibrary: Path,
         pidNamespace: PidNamespaceIdentity?,
     ): AgentCollector {
+        verifyTargetBinary(pid, agentLibrary, pidNamespace)
         val epoch = TierEProcessIdentityVerifier.observeLinuxIncarnation(pid) ?: error("target exited before attach")
         val session =
             TierEProfilerSession(

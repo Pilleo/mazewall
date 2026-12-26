@@ -115,6 +115,63 @@ class TierEAgentOperatorTest {
     }
 
     @Test
+    fun `parseAgentRunArgs supports capture-profile repeatable classpath and nullable definitions`() {
+        val minimal =
+            parseAgentRunArgs(
+                listOf("--agent", "/opt/agent.so", "--out", "/tmp/report.json", "--", "java", "-version"),
+            )
+        assertEquals(null, minimal.definitions)
+        assertEquals("full", minimal.captureProfile)
+        assertEquals(emptyList<Path>(), minimal.classpathEntries)
+
+        val full =
+            parseAgentRunArgs(
+                listOf(
+                    "--agent",
+                    "/opt/agent.so",
+                    "--definitions",
+                    "/tmp/defs.mzse",
+                    "--capture-profile",
+                    "jdk25-unix-openat0",
+                    "--classpath",
+                    "/opt/a.jar",
+                    "--classpath",
+                    "/opt/b.jar",
+                    "--out",
+                    "/tmp/report.json",
+                    "--",
+                    "java",
+                    "Main",
+                ),
+            )
+        assertEquals(Path.of("/tmp/defs.mzse"), full.definitions)
+        assertEquals("jdk25-unix-openat0", full.captureProfile)
+        assertEquals(listOf(Path.of("/opt/a.jar"), Path.of("/opt/b.jar")), full.classpathEntries)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            parseAgentRunArgs(
+                listOf(
+                    "--agent",
+                    "/opt/agent.so",
+                    "--capture-profile",
+                    "full",
+                    "--capture-profile",
+                    "jdk25-unix-openat0",
+                    "--out",
+                    "/tmp/report.json",
+                    "--",
+                    "java",
+                ),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseAgentRunArgs(
+                listOf("--agent", "/opt/agent.so", "--classpath", "   ", "--out", "/tmp/report.json", "--", "java"),
+            )
+        }
+    }
+
+    @Test
     fun `ready gate is written only after attach`() {
         val gate = directory.resolve("ready")
         val collector = GateOrderCollector(gate)
