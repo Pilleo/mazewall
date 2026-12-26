@@ -84,14 +84,14 @@ internal data class PrunePlan(
 )
 
 internal object MasterCachePruner {
-    const val DEFAULT_MIN_AGE_MINUTES = 30L
-    const val HIGH_WATER_MARK_BYTES = 6_500_000_000L
+    const val DEFAULT_MIN_AGE_MINUTES = 15L
+    const val HIGH_WATER_MARK_BYTES = 6_000_000_000L
     const val WARN_THRESHOLD_BYTES = 8_500_000_000L
     const val OPAQUE_MIN_AGE_HOURS = 24L
-    const val OPAQUE_HIGH_PRESSURE_GRACE_MINUTES = 45L
-    const val BURST_EMERGENCY_MIN_AGE_MINUTES = 60L
-    const val KEPT_HOME_BEFORE_MINUTES = 30L
-    const val KEPT_HOME_AFTER_MINUTES = 5L
+    const val OPAQUE_HIGH_PRESSURE_GRACE_MINUTES = 15L
+    const val BURST_EMERGENCY_MIN_AGE_MINUTES = 20L
+    const val KEPT_HOME_BEFORE_MINUTES = 3L
+    const val KEPT_HOME_AFTER_MINUTES = 1L
     internal val WRITER_GRADLE_HOME_JOBS: Set<String> = setOf("core-quality", "integrations-and-consumers")
 
     private val CONTAINER_BUILD_CACHE_RE =
@@ -113,6 +113,7 @@ internal object MasterCachePruner {
         "confined-image-v1-",
         "mazewall-ci-v1-",
         "native-ccache-v2-",
+        "actionlint-v1-",
         "govulncheck-v1-",
         "go-agentless-deps-v1-",
         "go-build-cache-v3-",
@@ -147,6 +148,15 @@ internal object MasterCachePruner {
             prefix.startsWith("gradle-home-v2|") ||
             prefix.startsWith("codeql-trap-") ||
             classifyMasterCacheKey(sample) !is CacheFamily.Unclassified
+    }
+
+    private data class HomeWindow(
+        val bucketKey: String,
+        val homeCreatedAt: Instant,
+        val start: Instant,
+        val end: Instant,
+    ) {
+        fun contains(instant: Instant): Boolean = !instant.isBefore(start) && !instant.isAfter(end)
     }
 
     private val ENTRY_RECENCY_DESC: Comparator<ActionsCacheEntry> =
@@ -237,25 +247,40 @@ internal object MasterCachePruner {
         val totalDefaultBytesBefore = defaultCaches.sumOf { it.sizeInBytes }
         val nonDefaultBytes = nonDefaultCaches.sumOf { it.sizeInBytes }
         val effectiveMinAgeMinutes = if (burstMode) maxOf(minAgeMinutes, BURST_EMERGENCY_MIN_AGE_MINUTES) else minAgeMinutes
-        val extraKeep = if (burstMode) 1 else 0
 
         val classified = defaultCaches.map { it to classifyMasterCacheKey(it.key) }
         val decisions = mutableListOf<CacheDecision>()
 
         decisions.addAll(evaluateUnclassified(classified))
         decisions.addAll(evaluateRetired(classified, now, effectiveMinAgeMinutes))
-        decisions.addAll(evaluateSingleActive(classified, now, effectiveMinAgeMinutes, extraKeep))
-        decisions.addAll(evaluatePartitioned(classified, now, effectiveMinAgeMinutes, extraKeep))
+        decisions.addAll(evaluateSingleActive(classified, now, effectiveMinAgeMinutes))
+        decisions.addAll(evaluatePartitioned(classified, now, effectiveMinAgeMinutes))
 
         val explicitReclaimable = decisions.filter { it.delete }.sumOf { it.entry.sizeInBytes }
         val repoBytesAfterExplicit = (totalRepoBytesBefore - explicitReclaimable).coerceAtLeast(0L)
-        val keptHomeWindows: List<Pair<Instant, Instant>> =
+        val keptHomeWindows: List<HomeWindow> =
             decisions
                 .asSequence()
-                .filter { !it.delete && it.family.familyName == "gradle-home-v2" }
-                .map {
-                    it.entry.createdAt.minus(Duration.ofMinutes(KEPT_HOME_BEFORE_MINUTES)) to
-                        it.entry.createdAt.plus(Duration.ofMinutes(KEPT_HOME_AFTER_MINUTES))
+                .filter { it.family.familyName == "gradle-home-v2" && it.reason is PruneDecisionReason.KeepLatest }
+                .map { decision ->
+                    HomeWindow(
+                        bucketKey = (decision.family as? CacheFamily.Partitioned)?.bucketKey.orEmpty(),
+                        homeCreatedAt = decision.entry.createdAt,
+                        start = decision.entry.createdAt.minus(Duration.ofMinutes(KEPT_HOME_BEFORE_MINUTES)),
+                        end = decision.entry.createdAt.plus(Duration.ofMinutes(KEPT_HOME_AFTER_MINUTES)),
+                    )
+                }.toList()
+        val supersededHomeWindows: List<HomeWindow> =
+            decisions
+                .asSequence()
+                .filter { it.family.familyName == "gradle-home-v2" && it.reason !is PruneDecisionReason.KeepLatest }
+                .map { decision ->
+                    HomeWindow(
+                        bucketKey = (decision.family as? CacheFamily.Partitioned)?.bucketKey.orEmpty(),
+                        homeCreatedAt = decision.entry.createdAt,
+                        start = decision.entry.createdAt.minus(Duration.ofMinutes(KEPT_HOME_BEFORE_MINUTES)),
+                        end = decision.entry.createdAt.plus(Duration.ofMinutes(KEPT_HOME_AFTER_MINUTES)),
+                    )
                 }.toList()
 
         decisions.addAll(
@@ -265,7 +290,7 @@ internal object MasterCachePruner {
                 repoBytesAfterExplicit = repoBytesAfterExplicit,
                 highWaterMarkBytes = highWaterMarkBytes,
                 keptHomeWindows = keptHomeWindows,
-                extraKeep = extraKeep,
+                supersededHomeWindows = supersededHomeWindows,
                 highPressureGraceMinutes = if (burstMode) BURST_EMERGENCY_MIN_AGE_MINUTES else OPAQUE_HIGH_PRESSURE_GRACE_MINUTES,
             ),
         )
@@ -316,7 +341,6 @@ internal object MasterCachePruner {
         classified: List<Pair<ActionsCacheEntry, CacheFamily>>,
         now: Instant,
         minAgeMinutes: Long,
-        extraKeep: Int = 0,
     ): List<CacheDecision> {
         val decisions = mutableListOf<CacheDecision>()
         val byFamily =
@@ -324,7 +348,7 @@ internal object MasterCachePruner {
                 .mapNotNull { (entry, fam) -> (fam as? CacheFamily.SingleActive)?.let { Triple(entry, fam, it.familyName) } }
                 .groupBy { it.third }
         for ((familyName, group) in byFamily) {
-            val keepCount = group.first().second.keepCount + extraKeep
+            val keepCount = group.first().second.keepCount
             val sorted = group.sortedWith { a, b -> ENTRY_RECENCY_DESC.compare(a.first, b.first) }
             for ((idx, item) in sorted.withIndex()) {
                 val entry = item.first
@@ -343,7 +367,6 @@ internal object MasterCachePruner {
         classified: List<Pair<ActionsCacheEntry, CacheFamily>>,
         now: Instant,
         minAgeMinutes: Long,
-        extraKeep: Int = 0,
     ): List<CacheDecision> {
         val decisions = mutableListOf<CacheDecision>()
         val byFamily =
@@ -375,7 +398,7 @@ internal object MasterCachePruner {
                 val bucketIsLive = bucketKey in liveBucketKeys
                 for ((idx, pair) in sorted.withIndex()) {
                     val (entry, fam) = pair
-                    if (bucketIsLive && idx < fam.keepPerBucket + extraKeep) {
+                    if (bucketIsLive && idx < fam.keepPerBucket) {
                         decisions.add(
                             CacheDecision(
                                 entry,
@@ -422,8 +445,8 @@ internal object MasterCachePruner {
         now: Instant,
         repoBytesAfterExplicit: Long,
         highWaterMarkBytes: Long,
-        keptHomeWindows: List<Pair<Instant, Instant>>,
-        extraKeep: Int = 0,
+        keptHomeWindows: List<HomeWindow>,
+        supersededHomeWindows: List<HomeWindow>,
         highPressureGraceMinutes: Long = OPAQUE_HIGH_PRESSURE_GRACE_MINUTES,
     ): List<CacheDecision> {
         val decisions = mutableListOf<CacheDecision>()
@@ -438,21 +461,49 @@ internal object MasterCachePruner {
         val highPressureGrace = Duration.ofMinutes(highPressureGraceMinutes)
 
         for ((familyName, items) in byFamily) {
-            val minKeep = opaqueMinKeep(familyName) + extraKeep
+            val minKeep = opaqueMinKeep(familyName)
             val sorted = items.sortedWith { a, b -> OPAQUE_RECENCY_DESC.compare(a.first, b.first) }
-            for ((idx, pair) in sorted.withIndex()) {
-                val (entry, fam) = pair
-                val inKeptHomeWindow =
-                    keptHomeWindows.any { (start, end) ->
-                        !entry.createdAt.isBefore(start) && !entry.createdAt.isAfter(end)
+            val inKeptHomeIds = linkedSetOf<Long>()
+            val matchedKeptBuckets = linkedSetOf<String>()
+            for ((entry, _) in sorted) {
+                val nearest = nearestMatchingWindow(entry.createdAt, keptHomeWindows)
+                if (nearest != null) {
+                    inKeptHomeIds.add(entry.id)
+                    if (nearest.bucketKey.isNotEmpty()) {
+                        matchedKeptBuckets.add(nearest.bucketKey)
                     }
-                val withinGrace = !isOlderThan(entry, now, highPressureGrace)
-                if (idx < minKeep || inKeptHomeWindow || withinGrace) {
+                }
+            }
+            val remainingMinKeep = (minKeep - inKeptHomeIds.size).coerceAtLeast(0)
+            val topReusedIds =
+                sorted
+                    .asSequence()
+                    .filter { (entry, _) -> entry.id !in inKeptHomeIds }
+                    .sortedWith { a, b ->
+                        val aNearestBucket = nearestMatchingWindow(a.first.createdAt, supersededHomeWindows)?.bucketKey
+                        val bNearestBucket = nearestMatchingWindow(b.first.createdAt, supersededHomeWindows)?.bucketKey
+                        val aReplaced = !aNearestBucket.isNullOrEmpty() && aNearestBucket in matchedKeptBuckets
+                        val bReplaced = !bNearestBucket.isNullOrEmpty() && bNearestBucket in matchedKeptBuckets
+                        if (aReplaced != bReplaced) {
+                            aReplaced.compareTo(bReplaced)
+                        } else {
+                            OPAQUE_RECENCY_DESC.compare(a.first, b.first)
+                        }
+                    }.take(remainingMinKeep)
+                    .map { it.first.id }
+                    .toSet()
+
+            for (pair in sorted) {
+                val (entry, fam) = pair
+                val inKeptHomeWindow = entry.id in inKeptHomeIds
+                val inTopReused = entry.id in topReusedIds
+                val withinGrace = !isCreatedOlderThan(entry, now, highPressureGrace)
+                if (inKeptHomeWindow || inTopReused || withinGrace) {
                     val reason =
                         when {
-                            idx < minKeep -> "top-$minKeep in $familyName"
                             inKeptHomeWindow -> "within kept gradle-home-v2 creation window in $familyName"
-                            else -> "< ${highPressureGraceMinutes}m grace floor in $familyName"
+                            inTopReused -> "top-$minKeep in $familyName"
+                            else -> "< ${highPressureGraceMinutes}m createdAt grace floor in $familyName"
                         }
                     decisions.add(
                         CacheDecision(
@@ -477,7 +528,7 @@ internal object MasterCachePruner {
                 .thenBy { it.first.id }
 
         // Stage 1: evict >24h orphans first (Tier 1 -> Tier 2 -> Tier 3, oldest-accessed first).
-        // Stage 2: if repo total still exceeds HWM, evict 45m/60m..24h non-protected orphans in the same tier order.
+        // Stage 2: if repo total still exceeds HWM, evict 15m/20m..24h non-protected orphans in the same tier order.
         var projected = repoBytesAfterExplicit
         for ((stageLabel, pool) in listOf(
             "stage1 >${OPAQUE_MIN_AGE_HOURS}h" to stage1Overflow.sortedWith(evictionOrder),
@@ -534,6 +585,18 @@ internal object MasterCachePruner {
             )
         }
     }
+
+    private fun nearestMatchingWindow(
+        instant: Instant,
+        windows: List<HomeWindow>,
+    ): HomeWindow? =
+        windows
+            .filter { it.contains(instant) }
+            .minWithOrNull(
+                compareBy<HomeWindow> { Duration.between(instant, it.homeCreatedAt).abs() }
+                    .thenBy { instant.isAfter(it.homeCreatedAt) }
+                    .thenBy { it.bucketKey },
+            )
 
     private fun isCreatedOlderThan(
         entry: ActionsCacheEntry,
@@ -598,7 +661,7 @@ internal object MasterCachePruner {
             }
         val totalBefore = caches.sumOf { it.sizeInBytes }
         val burstMode = activeRuns > 0
-        if (burstMode && totalBefore < WARN_THRESHOLD_BYTES) {
+        if (burstMode && totalBefore < HIGH_WATER_MARK_BYTES) {
             val msg = "Skipping master cache pruning: $activeRuns active (in_progress/queued) run(s) on '$branch'."
             out.println(msg)
             appendSummaryIfConfigured(env, "## Master Cache Prune Skipped\n\n$msg\n", err)
@@ -607,8 +670,8 @@ internal object MasterCachePruner {
         if (burstMode) {
             val msg =
                 "Active run(s) detected on '$branch' ($activeRuns), but cache total is " +
-                    "${formatGiB(totalBefore)} (>= ${formatGiB(WARN_THRESHOLD_BYTES)}); " +
-                    "engaging conservative burst-mode pruning (keep+1, ${BURST_EMERGENCY_MIN_AGE_MINUTES}m grace)."
+                    "${formatGiB(totalBefore)} (>= ${formatGiB(HIGH_WATER_MARK_BYTES)}); " +
+                    "engaging burst-mode pruning (${BURST_EMERGENCY_MIN_AGE_MINUTES}m createdAt grace)."
             out.println(msg)
         }
         val plan = planPrune(caches, branch, now, minAgeMinutes, burstMode = burstMode)
