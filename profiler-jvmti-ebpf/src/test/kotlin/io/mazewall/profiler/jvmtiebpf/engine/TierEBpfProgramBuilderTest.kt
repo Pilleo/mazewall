@@ -4,6 +4,7 @@ import io.mazewall.platform.syscall.*
 import io.mazewall.profiler.api.*
 import io.mazewall.profiler.jvmtiebpf.attribution.CoverageRecoveryMode
 import io.mazewall.profiler.jvmtiebpf.attribution.MarkerVersion
+import io.mazewall.profiler.jvmtiebpf.attribution.PidNamespaceIdentity
 import io.mazewall.profiler.jvmtiebpf.attribution.TierEEmissionMode
 import io.mazewall.profiler.jvmtiebpf.attribution.TierEKernelCoverageMode
 import io.mazewall.profiler.jvmtiebpf.attribution.TierEOptions
@@ -817,6 +818,61 @@ class TierEBpfProgramBuilderTest {
                 reachableInstructions(program, 0),
                 "$name captureOperands program must have 100% reachable instructions",
             )
+        }
+    }
+
+    @Test
+    fun `container pid namespace emits get_ns_current_pid_tgid helper 120 with 64-bit dev and ino`() {
+        val ns = PidNamespaceIdentity(dev = 0x0000_0001_0000_0005L, ino = 4_026_539_999L)
+        val options = TierEOptions(pidNamespace = ns)
+        val operandOptions = TierEOptions(captureOperands = true, pidNamespace = ns)
+        val programs =
+            listOf(
+                "sys-enter" to TierEBpfProgramBuilder.buildSysEnterProgram(options),
+                "raw-sys-enter" to TierEBpfProgramBuilder.buildRawTracepointSysEnterProgram(options),
+                "raw-operands" to TierEBpfProgramBuilder.buildRawTracepointSysEnterProgram(operandOptions),
+                "marker" to TierEBpfProgramBuilder.buildMarkerProgram(options),
+                "exec" to TierEBpfProgramBuilder.buildProcessExecProgram(options),
+            )
+        for ((name, program) in programs) {
+            assertEquals(0, program.count { it.code == 0x85 && it.imm == 14 }, "$name must not call bpf_get_current_pid_tgid")
+            val nsCallIndex = program.indexOfFirst { it.code == 0x85 && it.imm == 120 }
+            assertTrue(nsCallIndex >= 0, "$name must call bpf_get_ns_current_pid_tgid (120)")
+            assertEquals(1, program.count { it.code == 0x85 && it.imm == 120 }, "$name must call helper 120 once")
+
+            // LD_IMM64 (src = 0) carries exact 64-bit dev and ino halves.
+            val ldDevIndex = program.indexOfFirst { it.code == 0x18 && it.src == 0 && it.dst == 1 }
+            assertTrue(ldDevIndex >= 0, "$name must load ns dev into r1")
+            assertEquals(ns.dev.toInt(), program[ldDevIndex].imm)
+            assertEquals((ns.dev ushr 32).toInt(), program[ldDevIndex + 1].imm)
+
+            val ldInoIndex = program.indexOfFirst { it.code == 0x18 && it.src == 0 && it.dst == 2 }
+            assertTrue(ldInoIndex >= 0, "$name must load ns ino into r2")
+            assertEquals(ns.ino.toInt(), program[ldInoIndex].imm)
+            assertEquals((ns.ino ushr 32).toInt(), program[ldInoIndex + 1].imm)
+
+            // Non-zero return from helper 120 must jump directly to MOV_IMM r0, 0; EXIT.
+            val notInNs = program[nsCallIndex + 1]
+            assertEquals(0x55, notInNs.code, "$name must branch on non-zero return from helper 120")
+            val target = (nsCallIndex + 1) + 1 + notInNs.off
+            assertTrue(target in 0 until program.lastIndex, "$name jump target out of bounds: $target")
+            assertEquals(0xb7, program[target].code, "$name jump target must be MOV_IMM r0, 0")
+            assertEquals(0, program[target].dst)
+            assertEquals(0, program[target].imm)
+            assertEquals(0x95, program[target + 1].code, "$name jump target + 1 must be EXIT")
+
+            // Stack offsets remain within the 512-byte BPF stack.
+            assertTrue(
+                program.filter { it.code in listOf(0x61, 0x79, 0x63, 0x7b) && (it.src == 10 || it.dst == 10) }.all { it.off.toInt() in -512..-1 },
+                "$name stack offset out of -512..-1 bounds",
+            )
+
+            // Encoder must accept LD_IMM64 (src = 0) without treating imm as a map FD index.
+            java.lang.foreign.Arena.ofConfined().use { arena ->
+                val progType = if (name == "marker") 2 else 17
+                val encoded = BpfProgLoadRequestEncoder.encode(arena, program, (0..11).toList(), progType, "ns_test")
+                assertEquals(program.size, encoded.attr.get(java.lang.foreign.ValueLayout.JAVA_INT, BpfProgLoadLayout.INSTRUCTION_COUNT))
+            }
         }
     }
 

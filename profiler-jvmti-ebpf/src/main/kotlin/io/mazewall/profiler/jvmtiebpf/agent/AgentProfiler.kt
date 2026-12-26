@@ -5,6 +5,7 @@ import io.mazewall.profiler.api.EbpfCapability
 import io.mazewall.profiler.api.EbpfLoad
 import io.mazewall.profiler.jvmtiebpf.attribution.AgentDefinitionFile
 import io.mazewall.profiler.jvmtiebpf.attribution.ManagedFrameKind
+import io.mazewall.profiler.jvmtiebpf.attribution.PidNamespaceIdentity
 import io.mazewall.profiler.jvmtiebpf.attribution.ResolutionStatus
 import io.mazewall.profiler.jvmtiebpf.attribution.SessionEpoch
 import io.mazewall.profiler.jvmtiebpf.attribution.TierECaptureProfile
@@ -112,7 +113,11 @@ internal object AgentProfiler {
         require(definitions.parent != null && Files.isDirectory(definitions.parent)) { "definitions directory must exist" }
         require(!Files.exists(definitions)) { "definitions file already exists" }
         requireCollectorAuthority(EbpfCapability.probe())
-        HostPidGate.requireInitialNamespaceFromProc()
+        val pidNamespace =
+            when (val resolved = HostPidGate.resolveNamespaceFromProc()) {
+                PidNamespaceResolution.Initial -> null
+                is PidNamespaceResolution.Container -> resolved.identity
+            }
         val readyGate = definitions.resolveSibling("ready")
         require(!Files.exists(readyGate)) { "ready gate already exists" }
         return run(
@@ -120,7 +125,7 @@ internal object AgentProfiler {
             definitions,
             command,
             start = { argv -> ProcessAgentWorkload(ProcessBuilder(argv).inheritIO().start()) },
-            openCollector = ::openLiveCollector,
+            openCollector = { pid -> openLiveCollector(pid, pidNamespace) },
             markerOffset = { agent -> ElfSymbolOffset.resolve(agent, "mazewall_stack_marker") },
             readyGate = readyGate,
             captureProfile = captureProfile,
@@ -137,13 +142,16 @@ internal object AgentProfiler {
         require(reason == null) { "TIER_E_AGENT cannot load tracing eBPF: ${reason ?: "unknown"}" }
     }
 
-    private fun openLiveCollector(pid: Int): AgentCollector {
+    private fun openLiveCollector(
+        pid: Int,
+        pidNamespace: PidNamespaceIdentity?,
+    ): AgentCollector {
         val epoch = TierEProcessIdentityVerifier.observeLinuxIncarnation(pid) ?: error("target exited before attach")
         val session =
             TierEProfilerSession(
                 TierEbpfEngine(RealNativeEngine),
                 epoch,
-                TierEOptions(captureOperands = true),
+                TierEOptions(captureOperands = true, pidNamespace = pidNamespace),
                 configuredSessionEpoch = SessionEpoch(SESSION_TAG.toLong()),
             )
         return SessionAgentCollector(session)
