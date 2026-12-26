@@ -4,6 +4,7 @@ import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.execution.LiveCorridorFrame
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.IncompleteProfileException
 import io.mazewall.profiler.api.ProfileDocument
 import io.mazewall.profiler.jvmtiebpf.agent.JvmtiOnlyProfiler
@@ -254,6 +255,138 @@ class JvmtiOnlyProfilerTest {
             )
         assertTrue(planJson.contains("ReaderApp"))
         assertTrue(planJson.contains("readTarget"))
+    }
+
+    @Test
+    fun `agentPathArgument includes boundary-events when requested`() {
+        val argument =
+            JvmtiOnlyProfiler.agentPathArgument(
+                agentLibrary = Path.of("/opt/libmazewall_jvmti_ebpf_profiler.so"),
+                definitions = Path.of("/tmp/run/definitions.mzse"),
+                openBoundary = Path.of("/tmp/run/definitions.mzse.mzob"),
+                boundaryEvents = Path.of("/tmp/run/definitions.mzse.mzbe"),
+            )
+        assertTrue(argument.contains("boundary-events=/tmp/run/definitions.mzse.mzbe"))
+        assertTrue(argument.contains("open-boundary=/tmp/run/definitions.mzse.mzob"))
+    }
+
+    @Test
+    fun `unprivileged child JVM attributes open, unlink, mkdir, connect, and exec without eBPF`() {
+        val found = agentLibrary()
+        assumeTrue(found != null) { "built libmazewall_jvmti_ebpf_profiler.so is required" }
+        val library = checkNotNull(found)
+
+        val sourceDir = Files.createDirectories(tempDir.resolve("src-full"))
+        val classesDir = Files.createDirectories(tempDir.resolve("classes-full"))
+        val workDir = Files.createDirectories(tempDir.resolve("work-full"))
+        val createdDir = workDir.resolve("sub")
+        val targetFile = workDir.resolve("item.txt")
+
+        val sourceFile = sourceDir.resolve("MultiBoundaryApp.java")
+        Files.writeString(
+            sourceFile,
+            """
+            import java.net.InetAddress;
+            import java.net.InetSocketAddress;
+            import java.net.ServerSocket;
+            import java.net.Socket;
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+
+            public final class MultiBoundaryApp {
+                public static void doMkdir(Path dir) throws Exception {
+                    Files.createDirectory(dir);
+                }
+
+                public static void doOpenAndUnlink(Path file) throws Exception {
+                    Files.writeString(file, "payload");
+                    Files.readString(file);
+                    Files.delete(file);
+                }
+
+                public static void doConnect() throws Exception {
+                    try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+                        int port = server.getLocalPort();
+                        Thread acceptThread = new Thread(() -> {
+                            try (Socket ignored = server.accept()) {
+                            } catch (Exception ignored) {
+                            }
+                        });
+                        acceptThread.start();
+                        try (Socket client = new Socket()) {
+                            client.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 2000);
+                        }
+                        acceptThread.join(2000);
+                    }
+                }
+
+                public static void doExec() throws Exception {
+                    int rc = new ProcessBuilder("/bin/true").start().waitFor();
+                    if (rc != 0) throw new AssertionError("exec failed: " + rc);
+                }
+
+                public static void main(String[] args) throws Exception {
+                    Path dir = Path.of(args[0]);
+                    Path file = Path.of(args[1]);
+                    doMkdir(dir);
+                    doOpenAndUnlink(file);
+                    doConnect();
+                    doExec();
+                }
+            }
+            """.trimIndent(),
+        )
+        val javac = checkNotNull(ToolProvider.getSystemJavaCompiler()) { "JDK compiler required" }
+        assertEquals(0, javac.run(null, null, null, "-d", classesDir.toString(), sourceFile.toString()))
+
+        val definitions = tempDir.resolve("multi.mzse")
+        val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
+        val options =
+            AgentOptions(
+                agentLibrary = library,
+                definitions = definitions,
+                classpathEntries = listOf(classesDir),
+                captureProfile = "full",
+                collectionMode = AgentCollectionMode.JVMTI_ONLY,
+            )
+        val result =
+            JvmtiEbpfProfiler.open(options).use { profiler ->
+                profiler.profileCommand(listOf(java, "-cp", classesDir.toString(), "MultiBoundaryApp", createdDir.toString(), targetFile.toString()))
+            }
+
+        assertEquals(0, result.value)
+        assertFalse(result.coverage.complete)
+        assertThrows(IncompleteProfileException::class.java) { result.toPolicy() }
+
+        val traces = result.stackProfile.keys
+        assertTrue(
+            traces.any { trace ->
+                trace.paths.any { it == targetFile.toString() } &&
+                    trace.jvmStackTrace?.any { it.className == "MultiBoundaryApp" && it.methodName == "doOpenAndUnlink" } == true
+            },
+            "expected open/unlink event for $targetFile",
+        )
+        assertTrue(
+            traces.any { trace ->
+                trace.paths.any { it == createdDir.toString() } &&
+                    trace.jvmStackTrace?.any { it.className == "MultiBoundaryApp" && it.methodName == "doMkdir" } == true
+            },
+            "expected mkdir event for $createdDir",
+        )
+        assertTrue(
+            traces.any { trace ->
+                trace.connectResolution is ConnectResolution.Resolved &&
+                    trace.jvmStackTrace?.any { it.className == "MultiBoundaryApp" && it.methodName == "doConnect" } == true
+            },
+            "expected connect event with MultiBoundaryApp.doConnect",
+        )
+        assertTrue(
+            traces.any { trace ->
+                trace.paths.any { it == "/bin/true" } &&
+                    trace.jvmStackTrace?.any { it.className == "MultiBoundaryApp" && it.methodName == "doExec" } == true
+            },
+            "expected exec event for /bin/true with MultiBoundaryApp.doExec",
+        )
     }
 }
 

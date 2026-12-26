@@ -3,13 +3,17 @@ package io.mazewall.profiler.jvmtiebpf.agent
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.jvmtiebpf.attribution.AgentDefinitionFile
+import io.mazewall.profiler.jvmtiebpf.attribution.BoundaryEventFile
 import io.mazewall.profiler.jvmtiebpf.attribution.InvocationId
 import io.mazewall.profiler.jvmtiebpf.attribution.OpenBoundaryFile
 import io.mazewall.profiler.jvmtiebpf.attribution.SessionEpoch
 import io.mazewall.profiler.jvmtiebpf.attribution.StackDefinition
 import io.mazewall.profiler.jvmtiebpf.attribution.StackTraceId
+import io.mazewall.profiler.jvmtiebpf.attribution.TierECaptureBinding
 import io.mazewall.profiler.jvmtiebpf.attribution.TierECaptureProfile
 import io.mazewall.profiler.jvmtiebpf.ringbuf.CapturedOperand
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -28,19 +32,45 @@ internal object JvmtiOnlyProfiler {
 
     internal fun defaultCaptureProfile(): TierECaptureProfile = TierECaptureProfile.fromProperty(DEFAULT_CAPTURE_PROFILE)
 
+    private val EXTENDED_BOUNDARY_BINDINGS: Set<TierECaptureBinding> =
+        setOf(
+            TierECaptureBinding.UNIX_UNLINK0,
+            TierECaptureBinding.UNIX_UNLINKAT0,
+            TierECaptureBinding.UNIX_MKDIR0,
+            TierECaptureBinding.UNIX_RMDIR0,
+            TierECaptureBinding.UNIX_RENAME0,
+            TierECaptureBinding.UNIX_RENAMEAT0,
+            TierECaptureBinding.UNIX_CHMOD0,
+            TierECaptureBinding.NET_CONNECT0,
+            TierECaptureBinding.NET_BIND0,
+            TierECaptureBinding.PROCESS_FORK_AND_EXEC,
+        )
+
+    internal fun usesBoundaryEvents(captureProfile: TierECaptureProfile): Boolean =
+        captureProfile is TierECaptureProfile.Full ||
+            captureProfile.bindings.any { it in EXTENDED_BOUNDARY_BINDINGS }
+
     internal fun agentPathArgument(
         agentLibrary: Path,
         definitions: Path,
         openBoundary: Path,
         captureProfile: TierECaptureProfile = defaultCaptureProfile(),
+        boundaryEvents: Path? = null,
     ): String {
         requireTokenPath(agentLibrary, "agent library")
         requireTokenPath(definitions, "definitions")
         requireTokenPath(openBoundary, "open boundary")
         val sessionHex = SESSION_TAG.toString(SESSION_HEX_RADIX)
+        val boundaryPart =
+            if (boundaryEvents != null) {
+                requireTokenPath(boundaryEvents, "boundary events")
+                ",boundary-events=$boundaryEvents"
+            } else {
+                ""
+            }
         val base =
             "-agentpath:$agentLibrary=session=$sessionHex,session-bound-definitions," +
-                "definitions=$definitions,open-boundary=$openBoundary,mode=full-stream"
+                "definitions=$definitions,open-boundary=$openBoundary$boundaryPart,mode=full-stream"
         val option = captureProfile.agentOption
         return if (option == null) base else "$base,$option"
     }
@@ -57,7 +87,15 @@ internal object JvmtiOnlyProfiler {
         require(!Files.exists(definitions)) { "definitions file already exists" }
         val openBoundary = definitions.resolveSibling("${definitions.fileName}.mzob")
         require(!Files.exists(openBoundary)) { "open-boundary file already exists" }
-        val argument = agentPathArgument(agentLibrary, definitions, openBoundary, captureProfile)
+        val boundaryEvents =
+            if (usesBoundaryEvents(captureProfile)) {
+                definitions.resolveSibling("${definitions.fileName}.mzbe").also {
+                    require(!Files.exists(it)) { "boundary-events file already exists" }
+                }
+            } else {
+                null
+            }
+        val argument = agentPathArgument(agentLibrary, definitions, openBoundary, captureProfile, boundaryEvents)
         val argv = listOf(command.first(), argument) + command.drop(1)
         val process = ProcessBuilder(argv).inheritIO().start()
         val exitCode = process.waitFor()
@@ -67,10 +105,14 @@ internal object JvmtiOnlyProfiler {
         if (!Files.isRegularFile(openBoundary)) {
             error("JVMTI-only child exited ($exitCode) without writing open-boundary file $openBoundary")
         }
+        if (boundaryEvents != null && !Files.isRegularFile(boundaryEvents)) {
+            error("JVMTI-only child exited ($exitCode) without writing boundary-events file $boundaryEvents")
+        }
         val collection =
             joinArtifacts(
                 definitions = definitions,
                 openBoundary = openBoundary,
+                boundaryEvents = boundaryEvents,
                 expectedSessionEpoch = SessionEpoch(SESSION_TAG.toLong()),
                 arch = Arch.current(),
             )
@@ -78,13 +120,14 @@ internal object JvmtiOnlyProfiler {
     }
 
     /**
-     * Joins `MZOB` records to `MZSE v2` stack definitions strictly by [InvocationId] (never timestamps).
-     * Records whose `invocation_id` is absent, has no stack definition, or has an unrepresentable
-     * syscall number for [arch] are counted as losses so they cannot vanish silently.
+     * Joins `MZOB` (and optional `MZBE`) records to `MZSE v2` stack definitions strictly by [InvocationId]
+     * (never timestamps). Records whose `invocation_id` is absent, has no stack definition, or has an
+     * unrepresentable syscall number for [arch] are counted as losses so they cannot vanish silently.
      */
     internal fun joinArtifacts(
         definitions: Path,
         openBoundary: Path,
+        boundaryEvents: Path? = null,
         expectedSessionEpoch: SessionEpoch = SessionEpoch(SESSION_TAG.toLong()),
         arch: Arch = Arch.current(),
     ): AgentCollection {
@@ -93,13 +136,22 @@ internal object JvmtiOnlyProfiler {
         require(obContents.header.session == expectedSessionEpoch.value) {
             "open-boundary session ${obContents.header.session} does not match expected ${expectedSessionEpoch.value}"
         }
-        return joinContents(defContents, obContents, arch)
+        val beContents =
+            boundaryEvents?.let { path ->
+                BoundaryEventFile.read(path).also { contents ->
+                    require(contents.header.session == expectedSessionEpoch.value) {
+                        "boundary-events session ${contents.header.session} does not match expected ${expectedSessionEpoch.value}"
+                    }
+                }
+            }
+        return joinContents(defContents, obContents, arch, beContents)
     }
 
     internal fun joinContents(
         definitions: AgentDefinitionFile.Contents,
         openBoundary: OpenBoundaryFile.Contents,
         arch: Arch = Arch.current(),
+        boundaryEvents: BoundaryEventFile.Contents? = null,
     ): AgentCollection {
         val stacksById: Map<StackTraceId, StackDefinition> = definitions.stacks.associateBy { it.stackTraceId }
         val stackByInvocationId: Map<InvocationId, StackDefinition> =
@@ -150,6 +202,51 @@ internal object JvmtiOnlyProfiler {
                 )
         }
 
+        var boundaryEventLosses = 0L
+        if (boundaryEvents != null) {
+            for (record in boundaryEvents.records) {
+                val invocationId = record.invocationId
+                if (invocationId == null) {
+                    unmatchedOrFailed++
+                    continue
+                }
+                val stack = stackByInvocationId[invocationId]
+                if (stack == null || stack.frames.isEmpty()) {
+                    unmatchedOrFailed++
+                    continue
+                }
+                val syscallNumber = resolveBoundarySyscallNumber(record.kind, arch)
+                if (syscallNumber < 0) {
+                    unmatchedOrFailed++
+                    continue
+                }
+                events +=
+                    AgentEvent(
+                        syscallNumber = syscallNumber,
+                        tid = record.tid,
+                        args = buildBoundaryArgs(record),
+                        frames =
+                            stack.frames.map { frame ->
+                                AgentFrame(
+                                    className = frame.className,
+                                    methodName = frame.methodName,
+                                    descriptor = frame.descriptor,
+                                    bytecodeLocation = frame.bytecodeLocation,
+                                    kind = frame.kind,
+                                )
+                            },
+                        operand = buildBoundaryOperand(record),
+                    )
+            }
+            val beHeader = boundaryEvents.header
+            boundaryEventLosses =
+                beHeader.overflow +
+                    beHeader.clockFailures +
+                    beHeader.inputFailures +
+                    beHeader.identityFailures +
+                    boundaryEvents.unpublishedSlots.toLong()
+        }
+
         val header = openBoundary.header
         val boundaryLosses =
             header.overflow +
@@ -157,6 +254,7 @@ internal object JvmtiOnlyProfiler {
                 header.inputFailures +
                 header.identityFailures +
                 openBoundary.unpublishedSlots.toLong() +
+                boundaryEventLosses +
                 unmatchedOrFailed
         val totalAgentLosses = definitions.agentLosses + boundaryLosses
         return AgentCollection(
@@ -165,6 +263,115 @@ internal object JvmtiOnlyProfiler {
             agentLosses = totalAgentLosses,
             kernelLosses = 0L,
         )
+    }
+
+    private fun resolveBoundarySyscallNumber(
+        kind: BoundaryEventFile.Kind,
+        arch: Arch,
+    ): Int =
+        when (kind) {
+            BoundaryEventFile.Kind.UNLINK0 -> fallbackSyscall(Syscall.UNLINK, Syscall.UNLINKAT, arch)
+            BoundaryEventFile.Kind.UNLINKAT0 -> Syscall.UNLINKAT.numberFor(arch)
+            BoundaryEventFile.Kind.MKDIR0 -> Syscall.MKDIR.numberFor(arch)
+            BoundaryEventFile.Kind.RMDIR0 -> Syscall.RMDIR.numberFor(arch)
+            BoundaryEventFile.Kind.RENAME0 -> fallbackSyscall(Syscall.RENAME, Syscall.RENAMEAT, arch)
+            BoundaryEventFile.Kind.RENAMEAT0 -> Syscall.RENAMEAT.numberFor(arch)
+            BoundaryEventFile.Kind.CHMOD0 -> fallbackSyscall(Syscall.CHMOD, Syscall.FCHMODAT, arch)
+            BoundaryEventFile.Kind.NET_CONNECT0 -> Syscall.CONNECT.numberFor(arch)
+            BoundaryEventFile.Kind.NET_BIND0 -> Syscall.BIND.numberFor(arch)
+            BoundaryEventFile.Kind.PROCESS_FORK_AND_EXEC -> Syscall.EXECVE.numberFor(arch)
+        }
+
+    private fun fallbackSyscall(
+        primary: Syscall,
+        fallback: Syscall,
+        arch: Arch,
+    ): Int {
+        val number = primary.numberFor(arch)
+        return if (number >= 0) number else fallback.numberFor(arch)
+    }
+
+    private fun buildBoundaryArgs(record: BoundaryEventFile.Record): List<Long> =
+        when (record.kind) {
+            BoundaryEventFile.Kind.UNLINK0,
+            BoundaryEventFile.Kind.RMDIR0,
+            -> listOf(0L)
+            BoundaryEventFile.Kind.UNLINKAT0 -> listOf(record.dirfd1.toLong(), 0L, record.arg1.toLong() and 0xFFFF_FFFFL)
+            BoundaryEventFile.Kind.MKDIR0,
+            BoundaryEventFile.Kind.CHMOD0,
+            -> listOf(0L, record.arg1.toLong() and 0xFFFF_FFFFL)
+            BoundaryEventFile.Kind.RENAME0 -> listOf(0L, 0L)
+            BoundaryEventFile.Kind.RENAMEAT0 -> listOf(record.dirfd1.toLong(), 0L, record.dirfd2.toLong(), 0L)
+            BoundaryEventFile.Kind.NET_CONNECT0,
+            BoundaryEventFile.Kind.NET_BIND0,
+            -> {
+                val len =
+                    when (record.addrFamily) {
+                        BoundaryEventFile.FAMILY_IPV4 -> 16L
+                        BoundaryEventFile.FAMILY_IPV6 -> 28L
+                        else -> 0L
+                    }
+                listOf(0L, 0L, len)
+            }
+            BoundaryEventFile.Kind.PROCESS_FORK_AND_EXEC -> listOf(0L, 0L, 0L)
+        }
+
+    private fun buildBoundaryOperand(record: BoundaryEventFile.Record): CapturedOperand =
+        when (record.kind) {
+            BoundaryEventFile.Kind.UNLINK0,
+            BoundaryEventFile.Kind.UNLINKAT0,
+            BoundaryEventFile.Kind.MKDIR0,
+            BoundaryEventFile.Kind.RMDIR0,
+            BoundaryEventFile.Kind.CHMOD0,
+            BoundaryEventFile.Kind.PROCESS_FORK_AND_EXEC,
+            -> singlePathOperand(record.path1, record.failures.input)
+            BoundaryEventFile.Kind.RENAME0,
+            BoundaryEventFile.Kind.RENAMEAT0,
+            ->
+                CapturedOperand.TwoPaths(
+                    first = singlePathOperand(record.path1, record.failures.input),
+                    second = singlePathOperand(record.path2, record.failures.input),
+                )
+            BoundaryEventFile.Kind.NET_CONNECT0,
+            BoundaryEventFile.Kind.NET_BIND0,
+            -> buildSockAddrOperand(record)
+        }
+
+    private fun singlePathOperand(
+        path: String?,
+        inputFailed: Boolean,
+    ): CapturedOperand.Path =
+        if (path != null && !inputFailed) {
+            CapturedOperand.Path(path = path, truncated = false, readFailed = false)
+        } else {
+            CapturedOperand.Path(path = null, truncated = false, readFailed = true)
+        }
+
+    private fun buildSockAddrOperand(record: BoundaryEventFile.Record): CapturedOperand.SockAddr {
+        val rawAddr = record.addrBytes
+        if (record.failures.input || rawAddr.isEmpty()) {
+            return CapturedOperand.SockAddr(ByteArray(0), 0, truncated = false, readFailed = true)
+        }
+        val port = record.arg1 and 0xFFFF
+        return when (record.addrFamily) {
+            BoundaryEventFile.FAMILY_IPV4 -> {
+                val buf = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+                buf.putShort(BoundaryEventFile.FAMILY_IPV4.toShort())
+                buf.order(ByteOrder.BIG_ENDIAN).putShort(port.toShort())
+                buf.put(rawAddr, 0, 4)
+                CapturedOperand.SockAddr(buf.array(), 16, truncated = false, readFailed = false)
+            }
+            BoundaryEventFile.FAMILY_IPV6 -> {
+                val buf = ByteBuffer.allocate(28).order(ByteOrder.LITTLE_ENDIAN)
+                buf.putShort(BoundaryEventFile.FAMILY_IPV6.toShort())
+                buf.order(ByteOrder.BIG_ENDIAN).putShort(port.toShort())
+                buf.putInt(0) // flowinfo
+                buf.put(rawAddr, 0, 16)
+                buf.putInt(0) // scope_id
+                CapturedOperand.SockAddr(buf.array(), 28, truncated = false, readFailed = false)
+            }
+            else -> CapturedOperand.SockAddr(ByteArray(0), 0, truncated = false, readFailed = true)
+        }
     }
 
     private fun resolveSyscallNumber(
