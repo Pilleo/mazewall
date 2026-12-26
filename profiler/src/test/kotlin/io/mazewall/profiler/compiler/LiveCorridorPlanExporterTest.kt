@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.profiler.compiler
 
 import io.mazewall.enforcer.api.execution.LiveCorridorFrame
@@ -260,6 +262,39 @@ class LiveCorridorPlanExporterTest {
         val resB = assertIs<LiveCorridorExportResult.Success>(LiveCorridorPlanExporter.export(docB, opts))
         assertEquals(resA.planJson, resB.planJson)
         assertEquals(resA.planSha256, resB.planSha256)
+    }
+
+    @Test
+    fun `public experimental ProfileDocument toLiveCorridorPlanJson exports plan and rejects empty corridors`() {
+        val appJar = compileFixtureJar()
+        val entry = LiveCorridorFrame.parse("com.example.corridor.FixtureApp#readSecret(Ljava/nio/file/Path;)[B")
+        val trace =
+            arrayOf(
+                StackTraceElement("sun.nio.fs.UnixNativeDispatcher", "open0", "UnixNativeDispatcher.java", -2),
+                StackTraceElement("java.nio.file.Files", "readAllBytes", "Files.java", 3288),
+                StackTraceElement("com.example.corridor.FixtureApp", "readSecret", "FixtureApp.java", 9),
+            )
+        val openEvent = TraceEvent.Open(Tid(5), "OPENAT", "/srv/secrets/token", 0L, 0)
+        val behavior =
+            BillOfBehavior(
+                opens = setOf("/srv/secrets/token"),
+                syscalls = setOf(Syscall.OPENAT),
+                stackProfile = mapOf(openEvent to listOf(trace)),
+            )
+        val doc =
+            ProfileDocument.fromJson(
+                ProfilingResult(Unit, behavior, behavior.stackProfile, incompleteCoverage(ProfileStrategy.EBPF)).toProfileDocumentJson(),
+            )
+        val json = doc.toLiveCorridorPlanJson(entry = entry, pinnedJars = mapOf("app" to appJar), readRoot = Path.of("/srv/secrets"))
+        val parsed = LiveCorridorPlan.fromJson(json)
+        assertEquals(1, parsed.corridors.size)
+        assertEquals("jvmti-ebpf-seed", parsed.provenance.source)
+        assertFailsWith<IncompleteProfileException> {
+            doc.behavior.toPolicy(coverage = doc.coverage)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            doc.toLiveCorridorPlanJson(entry = entry, pinnedJars = mapOf("app" to appJar), readRoot = Path.of("/srv/other"))
+        }
     }
 
     private fun incompleteCoverage(strategy: ProfileStrategy): ProfilingCoverage =

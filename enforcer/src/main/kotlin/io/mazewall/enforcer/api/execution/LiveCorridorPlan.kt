@@ -1,13 +1,17 @@
+@file:OptIn(MazewallExperimental::class)
+
 package io.mazewall.enforcer.api.execution
 
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.internal.artifact.LiveCorridorPlanJson
-import io.mazewall.platform.lifecycle.MazewallInternal
+import org.jetbrains.annotations.ApiStatus
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
 
 /** Syscall route covered by a [LiveCorridorEntry]. */
-@MazewallInternal
+@MazewallExperimental
+@ApiStatus.Experimental
 public enum class LiveCorridorRoute(
     public val boundaryOwner: String,
     public val boundaryName: String,
@@ -29,8 +33,9 @@ public enum class LiveCorridorRoute(
 }
 
 /** Advisory provenance metadata carried with a [LiveCorridorPlan]; never grants authorization. */
-@MazewallInternal
-public data class LiveCorridorProvenance(
+@MazewallExperimental
+@ApiStatus.Experimental
+public class LiveCorridorProvenance(
     public val source: String,
     public val policyEligibilityNote: String,
 ) {
@@ -41,6 +46,15 @@ public data class LiveCorridorProvenance(
         }
     }
 
+    override fun equals(other: Any?): Boolean =
+        other is LiveCorridorProvenance &&
+            source == other.source &&
+            policyEligibilityNote == other.policyEligibilityNote
+
+    override fun hashCode(): Int = 31 * source.hashCode() + policyEligibilityNote.hashCode()
+
+    override fun toString(): String = "LiveCorridorProvenance(source=$source, policyEligibilityNote=$policyEligibilityNote)"
+
     private companion object {
         const val MAX_SOURCE_LENGTH = 128
         const val MAX_NOTE_LENGTH = 256
@@ -48,8 +62,9 @@ public data class LiveCorridorProvenance(
 }
 
 /** Exact JVM method identity in a [LiveCorridorPlan] corridor. */
-@MazewallInternal
-public data class LiveCorridorFrame(
+@MazewallExperimental
+@ApiStatus.Experimental
+public class LiveCorridorFrame(
     public val owner: String,
     public val name: String,
     public val descriptor: String,
@@ -62,13 +77,44 @@ public data class LiveCorridorFrame(
         }
     }
 
-    private companion object {
-        const val MAX_OWNER_LENGTH = 512
-        const val MAX_NAME_LENGTH = 256
-        const val MIN_DESCRIPTOR_LENGTH = 3
-        const val MAX_DESCRIPTOR_LENGTH = 1024
+    override fun equals(other: Any?): Boolean =
+        other is LiveCorridorFrame &&
+            owner == other.owner &&
+            name == other.name &&
+            descriptor == other.descriptor
 
-        fun isValidOwner(owner: String): Boolean =
+    override fun hashCode(): Int = 31 * (31 * owner.hashCode() + name.hashCode()) + descriptor.hashCode()
+
+    override fun toString(): String = "LiveCorridorFrame(owner=$owner, name=$name, descriptor=$descriptor)"
+
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    public companion object {
+        private const val MAX_OWNER_LENGTH = 512
+        private const val MAX_NAME_LENGTH = 256
+        private const val MIN_DESCRIPTOR_LENGTH = 3
+        private const val MAX_DESCRIPTOR_LENGTH = 1024
+
+        @JvmStatic
+        public fun parse(spec: String): LiveCorridorFrame {
+            val hashIndex = spec.indexOf('#')
+            require(hashIndex > 0 && hashIndex == spec.lastIndexOf('#')) {
+                "Corridor entry must use '<owner>#<name><descriptor>' format: $spec"
+            }
+            val owner = spec.substring(0, hashIndex)
+            val member = spec.substring(hashIndex + 1)
+            val parenIndex = member.indexOf('(')
+            require(parenIndex > 0) {
+                "Corridor entry must include method descriptor '<owner>#<name>(...)...': $spec"
+            }
+            return LiveCorridorFrame(
+                owner = owner,
+                name = member.substring(0, parenIndex),
+                descriptor = member.substring(parenIndex),
+            )
+        }
+
+        private fun isValidOwner(owner: String): Boolean =
             owner.isNotBlank() &&
                 owner.length <= MAX_OWNER_LENGTH &&
                 '/' !in owner &&
@@ -77,7 +123,7 @@ public data class LiveCorridorFrame(
                 "\$Proxy" !in owner &&
                 owner.none(Char::isWhitespace)
 
-        fun isValidMethodName(name: String): Boolean =
+        private fun isValidMethodName(name: String): Boolean =
             name.isNotBlank() &&
                 name.length <= MAX_NAME_LENGTH &&
                 name != "<clinit>" &&
@@ -87,8 +133,11 @@ public data class LiveCorridorFrame(
 }
 
 /** SHA-256-pinned application artifact authorized to supply non-`java.base` corridor frames. */
-@MazewallInternal
-public data class PinnedPlanArtifact(
+@MazewallExperimental
+@ApiStatus.Experimental
+public class PinnedPlanArtifact
+    @JvmOverloads
+    constructor(
     public val label: String,
     public val sha256: String,
     public val canonicalPath: String? = null,
@@ -109,6 +158,16 @@ public data class PinnedPlanArtifact(
         }
     }
 
+    override fun equals(other: Any?): Boolean =
+        other is PinnedPlanArtifact &&
+            label == other.label &&
+            sha256 == other.sha256 &&
+            canonicalPath == other.canonicalPath
+
+    override fun hashCode(): Int = 31 * (31 * label.hashCode() + sha256.hashCode()) + (canonicalPath?.hashCode() ?: 0)
+
+    override fun toString(): String = "PinnedPlanArtifact(label=$label, sha256=$sha256, canonicalPath=${canonicalPath ?: "null"})"
+
     private companion object {
         const val MAX_LABEL_LENGTH = 256
         const val MAX_PATH_LENGTH = 4000
@@ -116,7 +175,8 @@ public data class PinnedPlanArtifact(
 }
 
 /** Ordered stack corridor from the native `open0`/`openat0` boundary up to the plan's entry frame. */
-@MazewallInternal
+@MazewallExperimental
+@ApiStatus.Experimental
 public class LiveCorridorEntry(
     public val route: LiveCorridorRoute,
     frames: List<LiveCorridorFrame>,
@@ -143,7 +203,8 @@ public class LiveCorridorEntry(
 }
 
 /** Zero-dependency operator-reviewed plan defining allowed Live Corridor call stacks. */
-@MazewallInternal
+@MazewallExperimental
+@ApiStatus.Experimental
 public class LiveCorridorPlan(
     public val provenance: LiveCorridorProvenance,
     public val entry: LiveCorridorFrame,
@@ -183,7 +244,8 @@ public class LiveCorridorPlan(
 
     public fun sha256(): String = sha256Hex(toJson().toByteArray(Charsets.UTF_8))
 
-    @MazewallInternal
+    @MazewallExperimental
+    @ApiStatus.Experimental
     public companion object {
         public const val FORMAT_VERSION: Int = 1
         public const val MAX_JSON_BYTES: Int = 524_288
@@ -227,7 +289,8 @@ public class LiveCorridorPlan(
 }
 
 /** Verified [LiveCorridorPlan] bound to an operator-pinned lowercase SHA-256 digest. */
-@MazewallInternal
+@MazewallExperimental
+@ApiStatus.Experimental
 public class ReviewedLiveCorridorPlan internal constructor(
     public val plan: LiveCorridorPlan,
     public val documentSha256: String,

@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.enforcer.internal.artifact
 
 import io.mazewall.enforcer.api.execution.LiveCorridorEntry

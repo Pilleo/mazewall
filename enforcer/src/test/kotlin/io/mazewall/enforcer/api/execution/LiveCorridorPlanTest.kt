@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.enforcer.api.execution
 
 import io.mazewall.ffi.enforcer.internal.LiveCorridorPlanResolver
@@ -121,6 +123,39 @@ class LiveCorridorPlanTest {
         assertFailsWith<IllegalArgumentException> {
             LiveCorridorPlan.fromJson(" ".repeat(LiveCorridorPlan.MAX_JSON_BYTES + 1) + valid)
         }
+    }
+
+    @Test
+    fun `LiveCorridorFrame parse and value equality on non-data classes`() {
+        val parsed = LiveCorridorFrame.parse("com.example.AppOp#call()Ljava/lang/Object;")
+        val direct = LiveCorridorFrame("com.example.AppOp", "call", "()Ljava/lang/Object;")
+        assertEquals(direct, parsed)
+        assertEquals(direct.hashCode(), parsed.hashCode())
+        assertEquals("LiveCorridorFrame(owner=com.example.AppOp, name=call, descriptor=()Ljava/lang/Object;)", parsed.toString())
+
+        for (badSpec in listOf(
+            "com.example.AppOp",
+            "#call()V",
+            "com.example.AppOp#call#extra()V",
+            "com.example.AppOp#call",
+            "com.example.AppOp#(I)V",
+        )) {
+            assertFailsWith<IllegalArgumentException>("expected rejection for $badSpec") {
+                LiveCorridorFrame.parse(badSpec)
+            }
+        }
+
+        val provA = LiveCorridorProvenance("src", "note")
+        val provB = LiveCorridorProvenance("src", "note")
+        assertEquals(provA, provB)
+        assertEquals(provA.hashCode(), provB.hashCode())
+        assertTrue(provA.toString().contains("src"))
+
+        val artA = PinnedPlanArtifact("app", "a".repeat(64))
+        val artB = PinnedPlanArtifact("app", "a".repeat(64), null)
+        assertEquals(artA, artB)
+        assertEquals(artA.hashCode(), artB.hashCode())
+        assertTrue(artA.toString().contains("app"))
     }
 
     @Test

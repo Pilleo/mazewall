@@ -1,6 +1,6 @@
 package io.mazewall.enforcer.api
 
-/** Marks experimental [MazewallProcess] subprocess sandboxing APIs prior to Preview stabilization. */
-@RequiresOptIn(level = RequiresOptIn.Level.ERROR, message = "Experimental MazewallProcess API")
+/** Marks experimental Mazewall APIs prior to stabilization. */
+@RequiresOptIn(level = RequiresOptIn.Level.ERROR, message = "Experimental Mazewall API")
 @Retention(AnnotationRetention.BINARY)
 public annotation class MazewallExperimental
