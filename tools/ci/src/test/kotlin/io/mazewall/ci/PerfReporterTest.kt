@@ -191,6 +191,58 @@ class PerfReporterTest {
             ),
         )
 
+        assertTrue(
+            PerfReporter.isJobActive(
+                WorkflowJobSummary(
+                    id = 43L,
+                    name = "Integrations, Demos & Packaged Consumers",
+                    conclusion = "success",
+                    startedAt = now.minusSeconds(300),
+                    completedAt = now.minusSeconds(120),
+                    steps = listOf(
+                        JobStepSummary("Run Plugin and Spring Integration Checks", "skipped"),
+                        JobStepSummary("Run JVMTI-eBPF Host Quality Checks", "success"),
+                    ),
+                ),
+            ),
+        )
+        assertTrue(
+            PerfReporter.isPrInfraOrFlakeRun(
+                WorkflowRunSummary(50L, "pull_request", "completed", "success", 2, now.minusSeconds(600), now.minusSeconds(300), "Flake rerun"),
+                emptyList(),
+            ),
+        )
+        assertFalse(
+            PerfReporter.isPrInfraOrFlakeRun(
+                WorkflowRunSummary(51L, "pull_request", "completed", "failure", 1, now.minusSeconds(600), now.minusSeconds(300), "Dev unit test failure"),
+                listOf(
+                    WorkflowJobSummary(
+                        id = 510L,
+                        name = "Core Host Quality",
+                        conclusion = "failure",
+                        startedAt = now.minusSeconds(600),
+                        completedAt = now.minusSeconds(300),
+                        steps = listOf(JobStepSummary("Run Host Unit and Reproducibility Gates", "failure")),
+                    ),
+                ),
+            ),
+        )
+        assertTrue(
+            PerfReporter.isPrInfraOrFlakeRun(
+                WorkflowRunSummary(52L, "pull_request", "completed", "failure", 1, now.minusSeconds(600), now.minusSeconds(300), "Setup crash"),
+                listOf(
+                    WorkflowJobSummary(
+                        id = 520L,
+                        name = "Core Host Quality",
+                        conclusion = "failure",
+                        startedAt = now.minusSeconds(600),
+                        completedAt = now.minusSeconds(580),
+                        steps = listOf(JobStepSummary("Setup JDK 25 & Gradle", "failure")),
+                    ),
+                ),
+            ),
+        )
+
         val md = PerfReporter.renderMarkdown(report)
         assertTrue("Actions Cache Total" in md)
         assertTrue("CI Active vs Fast-Skipped Lanes" in md)
@@ -235,7 +287,8 @@ class PerfReporterTest {
                     limit: Int,
                 ) = Result.success(
                     listOf(
-                        WorkflowRunSummary(10L, "push", "completed", "failure", 1, now.minusSeconds(runUpdatedAgoSeconds + 600), now.minusSeconds(runUpdatedAgoSeconds), "Old run"),
+                        WorkflowRunSummary(10L, "push", "completed", "failure", 1, now.minusSeconds(runUpdatedAgoSeconds + 600), now.minusSeconds(runUpdatedAgoSeconds), "Old run 1", "master"),
+                        WorkflowRunSummary(11L, "push", "completed", "failure", 1, now.minusSeconds(runUpdatedAgoSeconds + 300), now.minusSeconds(runUpdatedAgoSeconds), "Old run 2", "master"),
                     ),
                 )
 

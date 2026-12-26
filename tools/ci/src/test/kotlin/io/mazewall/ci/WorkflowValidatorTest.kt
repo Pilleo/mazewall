@@ -463,6 +463,52 @@ class WorkflowValidatorTest {
         assertTrue(ecoViolations.any { "issues: write without contents permissions" in it })
     }
 
+    @Test
+    fun `nightly-snapshot policy enforces schedule-only triggers, cache-free publishing, and least privilege`(
+        @TempDir tempDir: Path,
+    ) {
+        Files.createDirectories(tempDir.resolve(".github/workflows"))
+        Files.writeString(
+            tempDir.resolve(".github/workflows/nightly-snapshot.yml"),
+            """
+            name: Bad Nightly Snapshot
+            on:
+              push: {}
+            permissions:
+              contents: write
+            jobs:
+              publish-snapshot:
+                runs-on: ubuntu-26.04
+                permissions:
+                  contents: read
+                steps:
+                  - name: Setup JDK 25 & Gradle
+                    uses: ./.github/actions/setup-jdk-gradle
+                    with:
+                      cache-read-only: "true"
+                  - name: Publish to GitHub Packages
+                    run: ./gradlew :platform:publish
+              report-status:
+                needs: [other]
+                runs-on: ubuntu-26.04
+                permissions:
+                  packages: write
+                steps:
+                  - run: echo hi
+            """.trimIndent(),
+        )
+        val violations = mutableListOf<String>()
+        WorkflowValidator.validateNightlySnapshotWorkflow(tempDir, violations)
+        assertTrue(violations.any { "top-level permissions" in it })
+        assertTrue(violations.any { "schedule trigger" in it })
+        assertTrue(violations.any { "must not trigger on pull_request or push" in it })
+        assertTrue(violations.any { "packages: write" in it })
+        assertTrue(violations.any { "must not use setup-jdk-gradle" in it })
+        assertTrue(violations.any { "--no-build-cache and --no-configuration-cache" in it })
+        assertTrue(violations.any { "needs: [publish-snapshot]" in it })
+        assertTrue(violations.any { "issues: write without contents or packages permissions" in it })
+    }
+
     private fun findRepoRoot(): Path {
         var current = Path.of(".").toAbsolutePath().normalize()
         while (!Files.exists(current.resolve(".git"))) {

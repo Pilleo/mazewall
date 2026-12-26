@@ -1,0 +1,148 @@
+name: Nightly Snapshot Publish
+
+on:
+    schedule:
+        - cron: '0 6 * * *'
+    workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+    group: nightly-snapshot
+    cancel-in-progress: false
+
+jobs:
+    publish-snapshot:
+        name: Publish Nightly Snapshot Packages
+        runs-on: ubuntu-26.04
+        timeout-minutes: 30
+        permissions:
+            contents: read
+            packages: write
+        steps:
+            - name: Checkout Code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+            - name: Check Published Module Changes
+              id: publish_gate
+              env:
+                  EVENT_NAME: ${{ github.event_name }}
+              run: |
+                  set -euo pipefail
+                  if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+                      printf 'run=true\n' >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+                  if ! changed="$(git log --since='25 hours ago' --name-only --pretty=format:)"; then
+                      echo "git log failed; failing closed to publish"
+                      printf 'run=true\n' >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+                  if printf '%s\n' "$changed" | grep -Eq '^(platform/|enforcer/|profiler/src/|profiler/build\.gradle\.kts|profiler/gradle\.lockfile|sbob/|build-logic/|gradle/|build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle\.lockfile|settings-gradle\.lockfile|gradlew)'; then
+                      printf 'run=true\n' >> "$GITHUB_OUTPUT"
+                  else
+                      echo "No published module changes in the last 25 hours; skipping snapshot publish"
+                      printf 'run=false\n' >> "$GITHUB_OUTPUT"
+                  fi
+            - name: Set up JDK 25
+              if: steps.publish_gate.outputs.run == 'true'
+              uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+              with:
+                  java-version: "25"
+                  distribution: temurin
+            - name: Publish to GitHub Packages
+              if: steps.publish_gate.outputs.run == 'true'
+              run: >-
+                  ./gradlew
+                  :platform:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :sbob:annotations:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :sbob:schema:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :sbob:core:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :sbob:graalvm-feature:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :sbob:cli:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :sbob:gradle-plugin:publishPluginMavenPublicationToGitHubPackagesRepository
+                  :sbob:gradle-plugin:publishSbobPluginMarkerMavenPublicationToGitHubPackagesRepository
+                  :sbob:runtime:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :sbob:agent:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :sbob:spring-boot:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :sbob:adapters:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :sbob:micronaut:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :enforcer:publishMavenJavaPublicationToGitHubPackagesRepository
+                  :profiler:publishMavenJavaPublicationToGitHubPackagesRepository
+                  --no-build-cache --no-configuration-cache --no-daemon --console=plain
+              env:
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  GITHUB_ACTOR: ${{ github.actor }}
+
+    report-status:
+        name: Update Snapshot Publish Status Issue
+        needs: [publish-snapshot]
+        if: always() && github.event_name == 'schedule'
+        runs-on: ubuntu-26.04
+        timeout-minutes: 5
+        permissions:
+            issues: write
+        steps:
+            - name: Sync Snapshot Publish Alert Issue
+              uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+              env:
+                  SNAPSHOT_RESULT: ${{ needs.publish-snapshot.result }}
+                  WORKFLOW_REF: ${{ github.ref }}
+                  WORKFLOW_SHA: ${{ github.sha }}
+              with:
+                  script: |
+                      const TITLE = "[nightly-snapshot] Snapshot package publish failure";
+                      const result = process.env.SNAPSHOT_RESULT || "unknown";
+                      const ref = process.env.WORKFLOW_REF || "unknown";
+                      const sha = process.env.WORKFLOW_SHA || "unknown";
+                      const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+
+                      const { data: issues } = await github.rest.issues.listForRepo({
+                          owner: context.repo.owner,
+                          repo: context.repo.repo,
+                          state: "open",
+                          per_page: 100,
+                      });
+                      const existing = issues.find((i) => !i.pull_request && i.title === TITLE);
+
+                      if (result !== "success") {
+                          const body = [
+                              `Nightly snapshot package publish finished with result \`${result}\`.`,
+                              "",
+                              `- Ref: \`${ref}\``,
+                              `- Commit: \`${sha}\``,
+                              `- Run: ${runUrl}`,
+                          ].join("\n");
+                          if (existing) {
+                              await github.rest.issues.createComment({
+                                  owner: context.repo.owner,
+                                  repo: context.repo.repo,
+                                  issue_number: existing.number,
+                                  body,
+                              });
+                          } else {
+                              await github.rest.issues.create({
+                                  owner: context.repo.owner,
+                                  repo: context.repo.repo,
+                                  title: TITLE,
+                                  body,
+                                  labels: ["ci", "publish"],
+                              });
+                          }
+                      } else if (existing) {
+                          await github.rest.issues.createComment({
+                              owner: context.repo.owner,
+                              repo: context.repo.repo,
+                              issue_number: existing.number,
+                              body: `Nightly snapshot package publish recovered on \`${ref}\` (\`${sha}\`).\n\nRun: ${runUrl}`,
+                          });
+                          await github.rest.issues.update({
+                              owner: context.repo.owner,
+                              repo: context.repo.repo,
+                              issue_number: existing.number,
+                              state: "closed",
+                              state_reason: "completed",
+                          });
+                      }
