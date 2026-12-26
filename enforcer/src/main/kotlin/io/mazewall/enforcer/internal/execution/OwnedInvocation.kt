@@ -67,6 +67,7 @@ internal class OwnedInvocation<T>(
     private val resultView = delivered.minimalCompletionStage()
     private val endView = ended.minimalCompletionStage()
     private val observedFailure = AtomicReference<Throwable?>()
+    private val failureLock = Any()
     private var liveTaskLease: LiveTaskLease = LiveTaskLease.None
     internal val taskReceipt: io.mazewall.platform.engine.TaskBeginReceipt?
         get() =
@@ -81,13 +82,24 @@ internal class OwnedInvocation<T>(
     private val isLive = owner.scoping is FrozenStackScoping.Live
     private val liveCancellationFailure = if (isLive) CancellationException("Owned invocation cancellation requested") else null
 
+    private fun mergeObservedFailure(failure: Throwable): Throwable =
+        synchronized(failureLock) {
+            val merged = CleanupFailures.merge(observedFailure.get(), failure)
+            observedFailure.set(merged)
+            merged
+        }
+
     fun recordObservedFailure(failure: Throwable) {
-        observedFailure.compareAndSet(null, failure)
+        synchronized(failureLock) {
+            if (observedFailure.get() == null) {
+                observedFailure.set(failure)
+            }
+        }
     }
 
     internal fun retainInlineFatal(failure: Error) {
-        val primary = observedFailure.updateAndGet { CleanupFailures.merge(it, failure) }
-        owner.fail(checkNotNull(primary))
+        val primary = mergeObservedFailure(failure)
+        owner.fail(primary)
     }
 
     internal fun refuseUnhealthyInstallation() {
@@ -95,16 +107,14 @@ internal class OwnedInvocation<T>(
         val unhealthy = io.mazewall.enforcer.internal.supervisor.SupervisorInstaller
             .installationHealthFailure() ?: return
         val refusal = IllegalStateException("Permanent supervisor installation failed or retired; use a new platform thread", unhealthy)
-        observedFailure.updateAndGet { CleanupFailures.merge(it, refusal) }
+        val _ = mergeObservedFailure(refusal)
         owner.fail(unhealthy)
         throw refusal
     }
 
     private fun contextFailed(failure: Throwable) {
-        val primary = observedFailure.updateAndGet {
-            CleanupFailures.merge(it, failure)
-        }
-        owner.fail(checkNotNull(primary))
+        val primary = mergeObservedFailure(failure)
+        owner.fail(primary)
     }
 
     @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Quarantine on apply/restore failure or Error; leave ordinary body exceptions unquarantined.

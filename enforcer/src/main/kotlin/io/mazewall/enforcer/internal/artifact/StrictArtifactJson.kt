@@ -1,6 +1,11 @@
 package io.mazewall.enforcer.internal.artifact
 
 private const val MAX_JSON_DEPTH = 32
+private const val MAX_DOCUMENT_CHARS = 2_097_152
+private const val MAX_NODES = 32_768
+private const val MAX_STRING_CHARS = 16_384
+private const val MAX_INT_DIGITS = 11
+private const val MAX_ERROR_TOKEN_CHARS = 64
 private const val CONTROL_CHAR_LIMIT = 0x20
 private const val HEX_DIGITS = "0123456789abcdef"
 private const val UNICODE_ESCAPE_LENGTH = 4
@@ -18,15 +23,11 @@ private const val LITERAL_NULL = "null"
 internal sealed interface ArtifactJson {
     fun toJson(): String = buildString { writeJson(this@ArtifactJson, this) }
 
-    data class Obj(
-        val entries: Map<String, ArtifactJson>,
+    public class Obj(
+        entries: Map<String, ArtifactJson>,
     ) : ArtifactJson {
-        init {
-            val copy = LinkedHashMap<String, ArtifactJson>(entries.size)
-            copy.putAll(entries)
-            // Keep canonical insertion order without exposing caller mutability.
-            check(copy.size == entries.size)
-        }
+        public val entries: Map<String, ArtifactJson> =
+            java.util.Collections.unmodifiableMap(LinkedHashMap(entries))
 
         val keys: Set<String> get() = entries.keys
 
@@ -35,6 +36,12 @@ internal sealed interface ArtifactJson {
         fun getValue(key: String): ArtifactJson = entries.getValue(key)
 
         operator fun contains(key: String): Boolean = key in entries
+
+        override fun equals(other: Any?): Boolean = other is Obj && entries == other.entries
+
+        override fun hashCode(): Int = entries.hashCode()
+
+        override fun toString(): String = "Obj(entries=$entries)"
     }
 
     data class Arr(
@@ -219,8 +226,10 @@ private class StrictJsonParser(
     private val input: String,
 ) {
     private var pos = 0
+    private var nodeCount = 0
 
     fun parseRootObject(): ArtifactJson.Obj {
+        require(input.length <= MAX_DOCUMENT_CHARS) { "Artifact JSON exceeds maximum length of $MAX_DOCUMENT_CHARS characters" }
         skipWhitespace()
         val value = parseValue(depth = 1)
         skipWhitespace()
@@ -229,6 +238,8 @@ private class StrictJsonParser(
     }
 
     private fun parseValue(depth: Int): ArtifactJson {
+        nodeCount += 1
+        require(nodeCount <= MAX_NODES) { "Artifact JSON exceeds maximum node count of $MAX_NODES" }
         require(depth <= MAX_JSON_DEPTH) { "Artifact JSON exceeds maximum nesting depth" }
         require(pos < input.length) { "Unexpected end of artifact JSON" }
         val ch = input[pos]
@@ -256,7 +267,7 @@ private class StrictJsonParser(
             skipWhitespace()
             require(peek() == '"') { "Expected object field name string at index $pos" }
             val key = parseString()
-            require(key !in entries) { "Duplicate field in artifact JSON: $key" }
+            require(key !in entries) { "Duplicate field in artifact JSON: ${truncateToken(key)}" }
             skipWhitespace()
             expect(':')
             skipWhitespace()
@@ -309,6 +320,7 @@ private class StrictJsonParser(
             } else {
                 appendUnescapedChar(ch, out)
             }
+            require(out.length <= MAX_STRING_CHARS) { "Artifact JSON string exceeds maximum length of $MAX_STRING_CHARS characters" }
         }
         throw IllegalArgumentException("Unterminated artifact JSON string")
     }
@@ -357,7 +369,7 @@ private class StrictJsonParser(
             val value = parseLowercaseHexDigit(digit)
             code = (code shl HEX_SHIFT_ONE_NIBBLE) or value
         }
-        require(code < CONTROL_CHAR_LIMIT) { "Noncanonical unicode escape in artifact JSON string" }
+        require(code in 1 until CONTROL_CHAR_LIMIT) { "Noncanonical or forbidden unicode escape in artifact JSON string" }
         val ch = code.toChar()
         require(!isShortEscapedControl(ch)) { "Control character must use short escape in artifact JSON string" }
         return ch
@@ -386,6 +398,7 @@ private class StrictJsonParser(
         } else {
             while (pos < input.length && input[pos] in '0'..'9') {
                 pos += 1
+                require(pos - digitStart <= MAX_INT_DIGITS) { "Artifact JSON integer exceeds maximum digit length of $MAX_INT_DIGITS" }
             }
         }
         val trailing = peek()
@@ -394,8 +407,8 @@ private class StrictJsonParser(
         }
         val raw = input.substring(start, pos)
         require(!(raw == "-0" && pos - digitStart == 1)) { "Noncanonical negative zero in artifact JSON" }
-        val parsed = raw.toIntOrNull() ?: throw IllegalArgumentException("Artifact JSON integer out of range: $raw")
-        require(parsed.toString() == raw) { "Noncanonical integer spelling in artifact JSON: $raw" }
+        val parsed = raw.toIntOrNull() ?: throw IllegalArgumentException("Artifact JSON integer out of range: ${truncateToken(raw)}")
+        require(parsed.toString() == raw) { "Noncanonical integer spelling in artifact JSON: ${truncateToken(raw)}" }
         return parsed
     }
 
@@ -427,4 +440,6 @@ private class StrictJsonParser(
         }
         pos += 1
     }
+
+    private fun truncateToken(token: String): String = if (token.length <= MAX_ERROR_TOKEN_CHARS) token else token.take(MAX_ERROR_TOKEN_CHARS) + "..."
 }

@@ -13,7 +13,7 @@ open_questions: false
 
 # [HIGH] CanonicalPolicyJson skips applyIoUringRules plus StrictArtifactJson DoS bounds, pre-SHA-256 ReDoS, NUL escape, dead Obj.init, and NoSuchElementException
 
-**Context:** CanonicalPolicyJson constructs PolicyDefinition directly without applyIoUringRules (leaving io_uring_* open under Landlock), throws NoSuchElementException on missing kind, and compiles unbounded Regexes before ReviewedOperationArtifact verifies documentSha256; StrictArtifactJson lacks document/node/string/digit caps, accepts \u0000, and has a no-op Obj.init copy.
+**Context:** *(Partially fixed: `StrictArtifactJson` now enforces immutable `Obj` defensive copy, document/node/string/digit caps, `\u0000` rejection, and truncated error tokens.)* Remaining: `CanonicalPolicyJson` constructs `PolicyDefinition` directly without `applyIoUringRules` (leaving `io_uring_*` open under Landlock), throws `NoSuchElementException` on missing `kind`, and compiles unbounded `Regex`es before `ReviewedOperationArtifact` verifies `documentSha256`.
 
 **Needed:** Enforce applyIoUringRules (or fail-closed io_uring check) in CanonicalPolicyJson, verify raw UTF-8 SHA-256 before JSON parsing in ReviewedOperationArtifact.load, add document/node/string/digit/regex caps, reject \u0000, validate missing kind with IllegalArgumentException, and fix Obj.init.
 

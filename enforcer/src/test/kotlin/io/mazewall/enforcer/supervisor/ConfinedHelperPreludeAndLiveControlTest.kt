@@ -350,6 +350,64 @@ class ConfinedHelperPreludeAndLiveControlTest {
     }
 
     @Test
+    fun `live listener is refused while setup is sealing and accepted once sealed`() {
+        val enteredSeal = java.util.concurrent.CountDownLatch(1)
+        val allowSealFinish = java.util.concurrent.CountDownLatch(1)
+        val sealed =
+            java.util.concurrent.atomic
+                .AtomicBoolean(false)
+        val observingSealed =
+            io.mazewall.ffi.enforcer.internal.HelperSecurityObservation(
+                readBounded = { path, limit ->
+                    val raw =
+                        java.nio.file.Files
+                            .newInputStream(path)
+                            .use { it.readNBytes(limit + 1) }
+                    if (sealed.get() && path.fileName.toString() == "status") {
+                        raw
+                            .toString(Charsets.UTF_8)
+                            .replace(Regex("""(?m)^NoNewPrivs:\s*\d+$"""), "NoNewPrivs:\t1")
+                            .replace(Regex("""(?m)^Seccomp:\s*\d+$"""), "Seccomp:\t2")
+                            .replace(Regex("""(?m)^Seccomp_filters:\s*(\d+)$""")) { m ->
+                                "Seccomp_filters:\t${m.groupValues[1].toInt() + 1}"
+                            }.toByteArray(Charsets.UTF_8)
+                    } else {
+                        raw
+                    }
+                },
+            )
+        ConfinedHelperControlTest
+            .RelayFixture(
+                directory,
+                sharedObservations = observingSealed,
+                onSealed = {
+                    enteredSeal.countDown()
+                    assertTrue(allowSealFinish.await(5, TimeUnit.SECONDS))
+                    sealed.set(true)
+                },
+            ).use { fixture ->
+            val setup = fixture.connect()
+            val deadline = ConfinedDeadline.mint(fixture.native) { 5_000_000_000 }
+            val setupFuture =
+                java.util.concurrent.CompletableFuture.runAsync {
+                    fixture.setup(setup, deadline)
+                }
+            assertTrue(enteredSeal.await(5, TimeUnit.SECONDS))
+            fixture.connect().use { duringSeal ->
+                duringSeal.parent.send(livePrelude(fixture.manifest.binding, 21), deadline)
+                val failure = assertFailsWith<java.util.concurrent.ExecutionException> { duringSeal.loopEnded.get(2, TimeUnit.SECONDS) }
+                assertEquals("Live setup is not active", failure.cause?.message)
+            }
+            allowSealFinish.countDown()
+            setupFuture.get(5, TimeUnit.SECONDS)
+            fixture.connect().use { afterSeal ->
+                afterSeal.parent.send(livePrelude(fixture.manifest.binding, 22), deadline)
+                assertIs<PreludeOutcome.LiveListener>(afterSeal.loopEnded.get(2, TimeUnit.SECONDS))
+            }
+        }
+    }
+
+    @Test
     fun `live listener attempts remain spent until setup ends`() {
         ConfinedHelperControlTest.RelayFixture(directory).use { fixture ->
             val setup = fixture.connect()

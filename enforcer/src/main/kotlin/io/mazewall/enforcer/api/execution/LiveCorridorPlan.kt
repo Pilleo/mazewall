@@ -40,8 +40,10 @@ public class LiveCorridorProvenance(
     public val policyEligibilityNote: String,
 ) {
     init {
-        require(source.isNotBlank() && source.length <= MAX_SOURCE_LENGTH) { "Invalid plan provenance source" }
-        require(policyEligibilityNote.isNotBlank() && policyEligibilityNote.length <= MAX_NOTE_LENGTH) {
+        require(source.isNotBlank() && source.length <= MAX_SOURCE_LENGTH && '\u0000' !in source) {
+            "Invalid plan provenance source"
+        }
+        require(policyEligibilityNote.isNotBlank() && policyEligibilityNote.length <= MAX_NOTE_LENGTH && '\u0000' !in policyEligibilityNote) {
             "Invalid plan provenance policyEligibilityNote"
         }
     }

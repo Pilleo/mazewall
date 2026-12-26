@@ -49,6 +49,11 @@ internal class ConfinedHelperControl(
             override val conversationOrNull: Conversation? = null,
         ) : ControlSession
 
+        data class Sealing(
+            override val bindingOrNull: ConfinedBinding,
+            override val conversationOrNull: Conversation,
+        ) : ControlSession
+
         data class Ready(
             override val bindingOrNull: ConfinedBinding,
             override val conversationOrNull: Conversation,
@@ -287,6 +292,40 @@ internal class ConfinedHelperControl(
         return PreludeOutcome.Handled
     }
 
+    private fun sealControlSession(
+        owner: Conversation,
+        session: SocketHelperPool.Session,
+    ) {
+        val firstSeal =
+            synchronized(gate) {
+                val current = controlSession
+                check(current.conversationOrNull === owner && !owner.cancelled.get() && reason.get() == null) { "Confined setup was retired" }
+                when (current) {
+                    is ControlSession.SettingUp -> {
+                        controlSession = ControlSession.Sealing(current.bindingOrNull, owner)
+                        true
+                    }
+                    is ControlSession.Ready -> false
+                    ControlSession.Unbound,
+                    is ControlSession.Sealing,
+                    is ControlSession.Retired,
+                    -> error("Confined setup is not ready to seal")
+                }
+            }
+        if (!firstSeal) return
+        if (onSealed != null) {
+            onSealed.invoke()
+            daemonSealed.set(true)
+        }
+        synchronized(gate) {
+            val current = controlSession
+            check(current is ControlSession.Sealing && current.conversationOrNull === owner && !owner.cancelled.get() && reason.get() == null) {
+                "Confined setup was retired during sealing"
+            }
+            controlSession = ControlSession.Ready(current.bindingOrNull, owner, session)
+        }
+    }
+
     private fun acceptLiveListener(
         socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         channel: ConfinedHelperChannel,
@@ -326,18 +365,7 @@ internal class ConfinedHelperControl(
                     authenticate(owner.socket)
                     observations.requireSetupOwner(manifest, bootstrap.parent)
                 }, { capability, descriptor -> check(observations.observeRoot(descriptor.handle) == capability.identity) { "Confined root identity differs" } }, {
-                    val firstSeal =
-                        synchronized(gate) {
-                            val current = controlSession
-                            check(current.conversationOrNull === owner && !owner.cancelled.get() && reason.get() == null) { "Confined setup was retired" }
-                            val first = !current.isSetupReady
-                            controlSession = ControlSession.Ready(checkNotNull(current.bindingOrNull), owner, session)
-                            first
-                        }
-                    if (firstSeal && onSealed != null) {
-                        onSealed.invoke()
-                        daemonSealed.set(true)
-                    }
+                    sealControlSession(owner, session)
                 })
                 relay = active
                 active.accept(ConfinedRelayEvent.ParentFrame(frame, received.localDeadline))

@@ -18,7 +18,7 @@ class StrictArtifactJsonTest {
     @Test
     fun `round trips canonical strings numbers booleans null nested structures and RFC whitespace`() {
         val obj = buildArtifactJsonObject {
-            put("text", "a\"b\\c/d\be\u000Cf\ng\rh\ti\u0000j\u0007k\u000bl\u001fm\u007fn-π-😀")
+            put("text", "a\"b\\c/d\be\u000Cf\ng\rh\ti\u0007k\u000bl\u001fm\u007fn-π-😀")
             put("zero", 0)
             put("pos", Int.MAX_VALUE)
             put("neg", Int.MIN_VALUE)
@@ -36,7 +36,6 @@ class StrictArtifactJsonTest {
             )
         }
         val canonical = obj.toJson()
-        assertTrue(canonical.contains("""\u0000"""))
         assertTrue(canonical.contains("""\u0007"""))
         assertTrue(canonical.contains("""\u000b"""))
         assertTrue(canonical.contains("""\u001f"""))
@@ -88,6 +87,7 @@ class StrictArtifactJsonTest {
             """{"nested":{"x":1,"x":1}}""",
             """{"a":"\/"}""",
             """{"a":"\u0061"}""",
+            """{"a":"\u0000"}""",
             """{"a":"\u000a"}""",
             """{"a":"\u000B"}""",
             """{"a":"\x"}""",
@@ -129,5 +129,29 @@ class StrictArtifactJsonTest {
 
         val deepArrays = "{\"a\":" + "[".repeat(40) + "]".repeat(40) + "}"
         assertFailsWith<IllegalArgumentException> { StrictArtifactJson.parse(deepArrays) }
+    }
+
+    @Test
+    fun `enforces document string node digit caps and immutable Obj map`() {
+        val mutable = linkedMapOf<String, ArtifactJson>("a" to ArtifactJson.Num(1))
+        val obj = ArtifactJson.Obj(mutable)
+        mutable["b"] = ArtifactJson.Num(2)
+        assertEquals(setOf("a"), obj.keys)
+
+        val longStr = """{"k":"${"x".repeat(16_385)}"}"""
+        assertFailsWith<IllegalArgumentException> { StrictArtifactJson.parse(longStr) }
+
+        val longInt = """{"k":${"9".repeat(12)}}"""
+        assertFailsWith<IllegalArgumentException> { StrictArtifactJson.parse(longInt) }
+
+        val longDoc = " ".repeat(2_097_153) + "{}"
+        assertFailsWith<IllegalArgumentException> { StrictArtifactJson.parse(longDoc) }
+
+        val tooManyNodes = """{"k":[""" + "0,".repeat(32_768) + "0]}"
+        assertFailsWith<IllegalArgumentException> { StrictArtifactJson.parse(tooManyNodes) }
+
+        val dupKey = "d".repeat(200)
+        val dupError = assertFailsWith<IllegalArgumentException> { StrictArtifactJson.parse("""{"$dupKey":1,"$dupKey":2}""") }
+        assertTrue(dupError.message.orEmpty().length < 150)
     }
 }
