@@ -281,4 +281,99 @@ internal object RtaCallGraphEngine {
             escapeFindings = out.escapeFindings,
         )
     }
+
+    /** Runs one raw uncapped RTA pass seeding every declared method with all built-in suppressions disabled. */
+    fun analyzeSinglePassRaw(
+        universe: ClasspathUniverse,
+        jdkIndex: JdkRuntimeIndex,
+    ): AnalysisOutcome {
+        val hierarchy = HierarchyIndex(universe, jdkIndex)
+        val ctx =
+            RtaPassContext(
+                hierarchy = hierarchy,
+                jdkIndex = jdkIndex,
+                reachability = ReachabilityMetadataParser.ParsedMetadata.EMPTY,
+                syntheticEdges = emptyMap(),
+                waivers = SbobWaivers(),
+                seeds = RtaPassSeeds.NONE,
+                appClasses = universe.allClassNames,
+                librarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
+                disableBuiltinSuppressions = true,
+            )
+        val allRoots = sortedSetOf<MethodSignature>()
+        for (cls in universe.allClassNames) {
+            allRoots.addAll(hierarchy.methodSignaturesForClass(cls))
+        }
+        val passOutput =
+            RtaPassRunner(
+                ctx = ctx,
+                initialInstantiated = universe.allClassNames,
+                steadyStateNativeOnly = false,
+                recordWitnessParents = true,
+                recordGraphDetails = true,
+            ).run(allRoots)
+        val view =
+            RtaCallGraphView(
+                reachableClasses = passOutput.reachableClasses,
+                phaseAMethods = passOutput.visitedMethods,
+                phaseBMethods = passOutput.visitedMethods,
+                callEdges = passOutput.callEdges,
+                instantiatedTypes = passOutput.instantiatedTypes,
+                dynamicProxyTuples = passOutput.proxyTuples,
+                lambdaHostClasses = passOutput.lambdaHosts,
+                phase0PreInitClasses = emptySet(),
+                methodEffectsMap = passOutput.methodEffects,
+                witnessParents = passOutput.witnessParents,
+                nativeMethods = passOutput.nativeMethods,
+            )
+        return AnalysisOutcome(
+            callGraph = view,
+            phaseAEffects = passOutput.effects,
+            phaseBEffects = passOutput.effects,
+            escapeFindings = passOutput.escapeFindings.distinct(),
+            classHierarchy = hierarchy,
+            phaseBMethodEffects = passOutput.methodEffects,
+            phaseBWitnessParents = passOutput.witnessParents,
+            phaseASinkSites = passOutput.rawSinkSites,
+            phaseBSinkSites = passOutput.rawSinkSites,
+            appToLibraryEdges = passOutput.appToLibraryEdges,
+        )
+    }
+
+    /**
+     * Runs a sound `<clinit>()V`-only raw RTA pass starting with zero pre-instantiated types so
+     * virtual/interface calls only dispatch to classes actually instantiated during static init.
+     */
+    fun analyzeClinitRaw(
+        hierarchy: HierarchyIndex,
+        universe: ClasspathUniverse,
+        jdkIndex: JdkRuntimeIndex,
+    ): RtaPassOutput? {
+        val clinitRoots = sortedSetOf<MethodSignature>()
+        for (cls in universe.allClassNames) {
+            hierarchy
+                .methodSignaturesForClass(cls)
+                .filterTo(clinitRoots) { it.name == "<clinit>" && it.descriptor == "()V" }
+        }
+        if (clinitRoots.isEmpty()) return null
+        val ctx =
+            RtaPassContext(
+                hierarchy = hierarchy,
+                jdkIndex = jdkIndex,
+                reachability = ReachabilityMetadataParser.ParsedMetadata.EMPTY,
+                syntheticEdges = emptyMap(),
+                waivers = SbobWaivers(),
+                seeds = RtaPassSeeds.NONE,
+                appClasses = universe.allClassNames,
+                librarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
+                disableBuiltinSuppressions = true,
+            )
+        return RtaPassRunner(
+            ctx = ctx,
+            initialInstantiated = emptySet(),
+            steadyStateNativeOnly = false,
+            recordWitnessParents = true,
+            recordGraphDetails = true,
+        ).run(clinitRoots)
+    }
 }

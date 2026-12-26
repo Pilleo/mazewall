@@ -1,0 +1,169 @@
+package io.mazewall.sbob.core
+
+import io.mazewall.sbob.core.internal.XrayReportRenderer
+import io.mazewall.sbob.schema.JvmEffect
+import java.nio.file.Path
+
+// @ref: docs/architecture/proposal-sbob-dependency-xray.md
+
+/** Output format for [XrayReport.render]. */
+public enum class XrayOutputFormat {
+    TEXT,
+    MARKDOWN,
+    JSON,
+    HTML,
+}
+
+/** Completeness status classifying an offline X-Ray scan. */
+public enum class XrayCompleteness {
+    /** All discovered JVM artifacts and layers were parsed; static analysis limits still apply. */
+    COMPLETE_WITH_STATIC_LIMITATIONS,
+
+    /** One or more JVM artifacts, symlinks, or classfiles could not be analyzed. */
+    PARTIAL_UNVERIFIED,
+}
+
+/** Detected supply-chain or runtime role of a scanned JVM artifact. */
+public enum class XrayArtifactRole {
+    LIBRARY,
+    APP_ARCHIVE,
+    JVM_AGENT,
+    ANNOTATION_PROCESSOR,
+    GRADLE_PLUGIN,
+    MAVEN_PLUGIN,
+    SERVICE_PROVIDER,
+}
+
+/** Deterministic high-signal supply-chain risk flags emitted for an artifact. */
+public enum class XrayRiskFlag {
+    CLINIT_OS_SINK,
+    ENV_AND_NET_EXFIL_PAIR,
+    BUILD_OR_AGENT_OS_HOOK,
+    NATIVE_OR_FFI_CODE,
+    DYNAMIC_CLASS_DEFINE,
+}
+
+/** Severity level for a static analysis guarantee gap. */
+public enum class XrayGuaranteeGapSeverity {
+    LIMITATION,
+    WARNING,
+    INCOMPLETE,
+}
+
+/** Machine-readable code explaining what an offline X-Ray scan cannot guarantee. */
+public enum class XrayGuaranteeGapCode {
+    ISOLATED_PER_JAR_ANALYSIS,
+    REFLECTION_OR_DYNAMIC_DISPATCH,
+    NATIVE_CODE_OPAQUE,
+    UNRESOLVED_ENV_OR_SYSPROP,
+    NON_JVM_IMAGE_CONTENT_UNSCANNED,
+    UNRESOLVED_IMAGE_JVM_PATH,
+    ZIP_HYGIENE_FALLBACK,
+    SHADED_OR_UNIDENTIFIED_ARTIFACT,
+    DUPLICATE_COORDINATE_IN_SCAN,
+    UNANALYZED_ARTIFACT,
+    UNANALYZED_CLASSFILE,
+}
+
+/** Structured explanation of a static limit, warning, or incomplete scan condition. */
+public data class XrayGuaranteeGap(
+    public val code: XrayGuaranteeGapCode,
+    public val severity: XrayGuaranteeGapSeverity,
+    public val subject: String,
+    public val why: String,
+    public val whatCannotBeGuaranteed: String,
+    public val sampleWitnesses: List<String> = emptyList(),
+)
+
+/** Redacted container runtime posture extracted from OCI/Docker config or rootfs metadata. */
+public data class XrayImageContext(
+    public val imageFormat: String,
+    public val platform: String? = null,
+    public val imageDigest: String? = null,
+    public val detectedJdkFeature: Int? = null,
+    public val user: String? = null,
+    public val runsAsRoot: Boolean = false,
+    public val entrypoint: List<String> = emptyList(),
+    public val cmd: List<String> = emptyList(),
+    public val shellWrappedEntrypoint: Boolean = false,
+    public val envVarNames: List<String> = emptyList(),
+    public val detectedJvmFlags: List<String> = emptyList(),
+    public val skippedJdkRoots: List<String> = emptyList(),
+    public val nonJvmFileCount: Int = 0,
+)
+
+/** Bytecode call-chain witness supporting a detected effect or risk flag. */
+public data class XrayWitness(
+    public val category: String,
+    public val caller: String,
+    public val detail: String,
+    public val callChain: List<String> = emptyList(),
+)
+
+/** Per-artifact capability nutrition label for a single parsed JAR, WAR, or loose class root. */
+public data class XrayArtifactReport(
+    public val id: String,
+    public val version: String? = null,
+    public val sha256: String,
+    public val location: String,
+    public val embeddedCoordinates: List<String> = emptyList(),
+    public val roles: List<XrayArtifactRole> = emptyList(),
+    public val effects: List<JvmEffect> = emptyList(),
+    public val clinitEffects: List<JvmEffect> = emptyList(),
+    public val envVars: List<String> = emptyList(),
+    public val readsFullEnv: Boolean = false,
+    public val hasDynamicEnv: Boolean = false,
+    public val systemProperties: List<String> = emptyList(),
+    public val readsFullSysProps: Boolean = false,
+    public val hasDynamicSysProp: Boolean = false,
+    public val requiresNativeAccess: Boolean = false,
+    public val bundledNativeLibraries: List<String> = emptyList(),
+    public val riskFlags: List<XrayRiskFlag> = emptyList(),
+    public val referencedHighImpactArtifacts: List<String> = emptyList(),
+    public val guaranteeGapCodes: List<XrayGuaranteeGapCode> = emptyList(),
+    public val witnesses: List<XrayWitness> = emptyList(),
+)
+
+/** Complete offline X-Ray report with vocal guarantee gaps and per-artifact capability labels. */
+public data class XrayReport(
+    public val subjectName: String,
+    public val completeness: XrayCompleteness,
+    public val imageContext: XrayImageContext? = null,
+    public val artifacts: List<XrayArtifactReport> = emptyList(),
+    public val unanalyzedArtifactCount: Int = 0,
+    public val guaranteeGaps: List<XrayGuaranteeGap> = emptyList(),
+) {
+    /** Renders this report in the requested [format]. */
+    public fun render(format: XrayOutputFormat): String =
+        when (format) {
+            XrayOutputFormat.TEXT -> toText()
+            XrayOutputFormat.MARKDOWN -> toMarkdown()
+            XrayOutputFormat.JSON -> toJson()
+            XrayOutputFormat.HTML -> toHtml()
+        }
+
+    /** Renders a terminal-ready Capability Nutrition Label leading with guarantee gaps. */
+    public fun toText(): String = XrayReportRenderer.renderText(this)
+
+    /** Renders a GitHub-flavored Markdown report suitable for issues, PRs, and READMEs. */
+    public fun toMarkdown(): String = XrayReportRenderer.renderMarkdown(this)
+
+    /** Renders a deterministic reflection-free JSON payload. */
+    public fun toJson(): String = XrayReportRenderer.renderJson(this)
+
+    /** Renders a self-contained offline HTML X-Ray Card with strict CSP and safe text DOM rendering. */
+    public fun toHtml(): String = XrayReportRenderer.renderHtml(this)
+}
+
+/** Configuration options for [DependencyXrayScanner]. */
+public data class DependencyXrayOptions(
+    public val platform: String? = null,
+    public val imageTag: String? = null,
+    public val maxWitnessesPerCategory: Int = DEFAULT_MAX_WITNESSES,
+    public val targetJdkHome: Path? = null,
+) {
+    public companion object {
+        /** Default maximum number of sample witnesses retained per effect/risk category per artifact. */
+        public const val DEFAULT_MAX_WITNESSES: Int = 3
+    }
+}

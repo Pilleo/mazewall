@@ -38,31 +38,38 @@ import java.util.zip.ZipFile
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 internal object CliCommandExecutor {
-    fun run(
-        parsed: ParsedCliArgs,
-        out: PrintWriter,
-    ): Int {
-        when (parsed.subcommand) {
-            "generate" -> executeGenerate(parsed, out)
-            "explain" -> executeExplain(parsed, out)
-            "diff" -> executeDiff(parsed, out)
-            "reconcile" -> executeReconcile(parsed, out)
-            "seal-jar" -> executeSealJar(parsed, out)
-            "seal-classpath-dir" ->
+    private val subcommandHandlers: Map<String, (ParsedCliArgs, PrintWriter) -> Unit> =
+        mapOf(
+            "generate" to ::executeGenerate,
+            "explain" to ::executeExplain,
+            "diff" to ::executeDiff,
+            "reconcile" to ::executeReconcile,
+            "xray" to CliXrayCommand::execute,
+            "seal-jar" to ::executeSealJar,
+            "seal-classpath-dir" to { parsed, out ->
                 CliLibraryCommands.executeSealClasspathDir(
                     parsed = parsed,
                     out = out,
                     options = parseGeneratorOptions(parsed, PackagingLayout.CLASSPATH_DIR),
                 )
-            "seal-native" -> executeSealNative(parsed, out)
-            "generate-library" -> CliLibraryCommands.executeGenerateLibrary(parsed, out)
-            "seal-library" -> CliLibraryCommands.executeSealLibrary(parsed, out)
-            "attach-signature" -> executeAttachSignature(parsed, out)
-            "verify-digest" -> executeVerifyDigest(parsed, out)
-            "benchmark-graalvm" -> executeBenchmarkGraalvm(parsed, out)
-            "print-jlink" -> executePrintJlink(parsed, out)
-            else -> throw IllegalArgumentException("Unknown subcommand '${parsed.subcommand}'")
-        }
+            },
+            "seal-native" to ::executeSealNative,
+            "generate-library" to CliLibraryCommands::executeGenerateLibrary,
+            "seal-library" to CliLibraryCommands::executeSealLibrary,
+            "attach-signature" to ::executeAttachSignature,
+            "verify-digest" to ::executeVerifyDigest,
+            "benchmark-graalvm" to ::executeBenchmarkGraalvm,
+            "print-jlink" to ::executePrintJlink,
+        )
+
+    fun run(
+        parsed: ParsedCliArgs,
+        out: PrintWriter,
+    ): Int {
+        val handler =
+            subcommandHandlers[parsed.subcommand]
+                ?: throw IllegalArgumentException("Unknown subcommand '${parsed.subcommand}'")
+        handler(parsed, out)
         return 0
     }
 

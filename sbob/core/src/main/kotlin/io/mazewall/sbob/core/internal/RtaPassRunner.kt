@@ -48,6 +48,7 @@ internal class RtaPassRunner(
     private val isolatedBuildToolClassPrefixes = ctx.isolatedBuildToolClassPrefixes
     private val exemptReflectiveBootstrapOwners = ctx.exemptReflectiveBootstrapOwners
     private val reflectiveLookupWrappers = ctx.reflectiveLookupWrappers
+    private val disableBuiltinSuppressions = ctx.disableBuiltinSuppressions
     private val visited = HashSet<MethodSignature>()
     private val queue = ArrayDeque<MethodSignature>()
     private val witnessParents = LinkedHashMap<MethodSignature, MethodSignature?>()
@@ -144,7 +145,9 @@ internal class RtaPassRunner(
         val model = hierarchy.modelOf(internalName)
         if (model != null) {
             allowRefs(ClassStructureTypeExtractor.extractDefineTimeTypes(model), caller)
-            if (!steadyStateNativeOnly && !BytecodeLookupHelpers.isIsolatedTcbOrBuildTool(internalName, isolatedBuildToolClassPrefixes)) {
+            if (!steadyStateNativeOnly &&
+                (disableBuiltinSuppressions || !BytecodeLookupHelpers.isIsolatedTcbOrBuildTool(internalName, isolatedBuildToolClassPrefixes))
+            ) {
                 initializePresentClasses(ClassStructureTypeExtractor.extractDefineTimeAnnotationEnums(model), caller)
             }
         }
@@ -240,29 +243,6 @@ internal class RtaPassRunner(
         }
     }
 
-    private object RtaPassHelpers {
-        fun shouldSkipPhase0Body(
-            steadyStateNativeOnly: Boolean,
-            isNative: Boolean,
-            sig: MethodSignature,
-            skipClasses: Set<String>,
-            clinitSkipClasses: Set<String>,
-        ): Boolean = steadyStateNativeOnly && !isNative && (sig.owner in skipClasses || (sig.name == "<clinit>" && sig.owner in clinitSkipClasses))
-
-        fun applyBuiltinEffects(
-            internalName: String,
-            steadyStateNativeOnly: Boolean,
-            readOnlySummaries: Boolean,
-            librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
-            effects: MutableSet<JvmEffect>,
-        ) {
-            JniLibraryCatalog.findBuiltinForClass(internalName)?.let { builtin ->
-                val raw = if (steadyStateNativeOnly) builtin.steadyStateEffects else builtin.phase0Effects
-                effects.addAll(librarySummaries.cap(internalName, raw, steadyStateNativeOnly, readOnlySummaries))
-            }
-        }
-    }
-
     private fun initializeClass(
         rawName: String,
         caller: MethodSignature?,
@@ -272,7 +252,7 @@ internal class RtaPassRunner(
         allowClass(internalName, caller)
         if (!clinitDone.add(internalName)) return
         val model = hierarchy.modelOf(internalName)
-        if (!steadyStateNativeOnly && !BytecodeLookupHelpers.isIsolatedTcbOrBuildTool(internalName, isolatedBuildToolClassPrefixes)) {
+        if (RtaPassHelpers.shouldInspectClassLinks(internalName, steadyStateNativeOnly, disableBuiltinSuppressions, isolatedBuildToolClassPrefixes)) {
             model?.let {
                 allowRefs(ClassStructureTypeExtractor.extractLinkTimeTypes(it), caller)
                 initializePresentClasses(ClassStructureTypeExtractor.extractAnnotationEnumTypes(it), caller)
@@ -286,7 +266,9 @@ internal class RtaPassRunner(
         BytecodeLookupHelpers.findSuperinterfacesWithCode(internalName, hierarchy).forEach { initializeClass(it, caller) }
         hierarchy.resolveMethodHierarchy(internalName, "<clinit>", "()V")?.takeIf { it.owner == internalName }?.let { enqueueMethod(it, caller) }
         if (!steadyStateNativeOnly && !readOnlySummaries) librarySummaries.markTouched(internalName)
-        if (model != null) RtaPassHelpers.applyBuiltinEffects(internalName, steadyStateNativeOnly, readOnlySummaries, librarySummaries, effects)
+        if (model != null) {
+            RtaPassHelpers.applyBuiltinEffects(internalName, steadyStateNativeOnly, readOnlySummaries, disableBuiltinSuppressions, librarySummaries, effects)
+        }
     }
 
     private fun instantiateReflectionTarget(
@@ -335,7 +317,7 @@ internal class RtaPassRunner(
 
     private fun analyzeMethod(sig: MethodSignature) {
         val model =
-            if (BytecodeLookupHelpers.isIsolatedTcbOrBuildTool(sig.owner, isolatedBuildToolClassPrefixes)) {
+            if (!disableBuiltinSuppressions && BytecodeLookupHelpers.isIsolatedTcbOrBuildTool(sig.owner, isolatedBuildToolClassPrefixes)) {
                 null
             } else {
                 hierarchy.findMethod(sig)
@@ -366,7 +348,7 @@ internal class RtaPassRunner(
 
     private fun handleNativeMethod(sig: MethodSignature) {
         nativeMethods.add(sig)
-        val jniModel = JniLibraryCatalog.resolveForNativeMethod(sig.toString(), waivers)
+        val jniModel = if (disableBuiltinSuppressions) null else JniLibraryCatalog.resolveForNativeMethod(sig.toString(), waivers)
         if (jniModel == null) {
             escapeFindings.add(
                 RtaCallGraphEngine.EscapeFinding(
@@ -493,7 +475,8 @@ internal class RtaPassRunner(
         target: MethodSignature,
     ) {
         val isBuiltinFfi =
-            target.owner == "java/lang/foreign/Linker" &&
+            !disableBuiltinSuppressions &&
+                target.owner == "java/lang/foreign/Linker" &&
                 target.name == "downcallHandle" &&
                 JniLibraryCatalog.findBuiltinFfi(caller.toString()) != null
         val bci = currentCursor.bytecodeIndex
@@ -513,9 +496,16 @@ internal class RtaPassRunner(
                 lineNumber = line,
             )
         }
-        BytecodeLookupHelpers.classifyMethodHandleEscape(caller, target, reflectiveLookupWrappers)?.let { outcome ->
-            applyEscapeOutcome(caller, outcome, target)
-        }
+        BytecodeLookupHelpers
+            .classifyMethodHandleEscape(
+                caller = caller,
+                target = target,
+                reflectiveLookupWrappers = reflectiveLookupWrappers,
+                hierarchy = hierarchy,
+                disableBuiltinSuppressions = disableBuiltinSuppressions,
+            )?.let { outcome ->
+                applyEscapeOutcome(caller, outcome, target)
+            }
     }
 
     private fun handleInvoke(
@@ -606,7 +596,8 @@ internal class RtaPassRunner(
         occurrence: Int,
     ) {
         val isBuiltinFfi =
-            callee.owner == "java/lang/foreign/Linker" &&
+            !disableBuiltinSuppressions &&
+                callee.owner == "java/lang/foreign/Linker" &&
                 callee.name == "downcallHandle" &&
                 JniLibraryCatalog.findBuiltinFfi(caller.toString()) != null
         val bci = currentCursor.bytecodeIndex
@@ -684,6 +675,7 @@ internal class RtaPassRunner(
                 hierarchy = hierarchy,
                 exemptReflectiveBootstrapOwners = exemptReflectiveBootstrapOwners,
                 reflectiveLookupWrappers = reflectiveLookupWrappers,
+                disableBuiltinSuppressions = disableBuiltinSuppressions,
             ) ?: return
         applyEscapeOutcome(caller, outcome, callee)
     }
