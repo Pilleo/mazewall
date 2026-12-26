@@ -326,6 +326,9 @@ internal class PortalRecycleCoordinator(
             val standbySlot = queue.poll() ?: break
             val state = slotStates.computeIfAbsent(standbySlot) { SlotLeaseState(createdAtNanos = nowNanos) }
             if (isTimeExpired(policy, state, nowNanos)) {
+                registries.trackedSlots.remove(standbySlot)
+                registries.retiringSlots.add(standbySlot)
+                slotStates.remove(standbySlot)
                 expiredStandby.add(standbySlot)
             } else {
                 return CandidateSelection(standbySlot, expiredStandby, emptyList(), refillStandby = true)
@@ -344,14 +347,44 @@ internal class PortalRecycleCoordinator(
     ): WorkerSlot? {
         val waitSlot = registries.idle.poll(minOf(remainingMs, BROKER_POLL_SLICE_MS.toLong()), TimeUnit.MILLISECONDS) ?: return null
         val now = nanoClock()
-        if (isExpiredBeforeCheckout(waitSlot, requestedTenant, now)) {
-            slotStates.remove(waitSlot)
-            ownership.scheduleRecycle(waitSlot, RecycleReason.DETERMINISTIC_RECYCLE)
-            return null
+        val action =
+            synchronized(registries.lifecycleGate) {
+                val state = slotStates.computeIfAbsent(waitSlot) { SlotLeaseState(createdAtNanos = now) }
+                val timeExpired = isTimeExpired(policy, state, now)
+                val tenantMismatch =
+                    policy is PortalRecyclePolicy.TenantLease &&
+                        state.tenantId != null &&
+                        state.tenantId != requestedTenant
+                when {
+                    timeExpired -> {
+                        slotStates.remove(waitSlot)
+                        WaitSlotAction.RECYCLE
+                    }
+                    tenantMismatch && hasWorkerCapacityLocked() -> {
+                        registries.idle.offer(waitSlot)
+                        WaitSlotAction.PUT_BACK
+                    }
+                    tenantMismatch -> {
+                        slotStates.remove(waitSlot)
+                        WaitSlotAction.RECYCLE
+                    }
+                    else -> {
+                        bindOnCheckout(waitSlot, requestedTenant, now)
+                        WaitSlotAction.USE
+                    }
+                }
+            }
+        return when (action) {
+            WaitSlotAction.USE -> waitSlot
+            WaitSlotAction.PUT_BACK -> null
+            WaitSlotAction.RECYCLE -> {
+                ownership.scheduleRecycle(waitSlot, RecycleReason.DETERMINISTIC_RECYCLE)
+                null
+            }
         }
-        bindOnCheckout(waitSlot, requestedTenant, now)
-        return waitSlot
     }
+
+    private enum class WaitSlotAction { USE, PUT_BACK, RECYCLE }
 
     private fun pickCandidate(
         candidates: List<WorkerSlot>,
@@ -366,23 +399,6 @@ internal class PortalRecycleCoordinator(
             classifyCandidate(policy, accumulator, slot, state, requestedTenant, nowNanos)
         }
         return accumulator.finish(policy, hasElasticHeadroom)
-    }
-
-    private fun isExpiredBeforeCheckout(
-        slot: WorkerSlot,
-        requestedTenant: String?,
-        nowNanos: Long,
-    ): Boolean {
-        val state = slotStates.computeIfAbsent(slot) { SlotLeaseState(createdAtNanos = nowNanos) }
-        if (isTimeExpired(policy, state, nowNanos)) return true
-        return when (policy) {
-            is PortalRecyclePolicy.TenantLease -> state.tenantId != null && state.tenantId != requestedTenant
-            PortalRecyclePolicy.Reuse,
-            PortalRecyclePolicy.OneShot,
-            is PortalRecyclePolicy.MaxCalls,
-            is PortalRecyclePolicy.MaxUptime,
-            -> false
-        }
     }
 
     private fun bindOnCheckout(

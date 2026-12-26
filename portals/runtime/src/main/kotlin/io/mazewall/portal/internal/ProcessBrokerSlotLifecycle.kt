@@ -699,7 +699,7 @@ internal class WorkerOwnership(
 
     /** Moves a ready slot into the live pool while the caller holds the lifecycle gate. */
     fun publishSlot(acquired: AcquiredWorker): Boolean {
-        if (!registries.idle.offer(acquired.slot)) return false
+        if (registries.idle.remainingCapacity() == 0) return false
         cooldownUntilNanos = null
         registries.trackedSlots.add(acquired.slot)
         check(registries.provisionalSlots.remove(acquired.slot)) { "portal worker was not registered before publication" }
@@ -707,6 +707,7 @@ internal class WorkerOwnership(
             ?.audit
             ?.markPublished()
         recycleCoordinator?.onSlotPublished(acquired.slot)
+        check(registries.idle.offer(acquired.slot)) { "portal idle queue unexpectedly full during publication" }
         onStartedLifecycle(acquired.startedLifecycle)
         return true
     }

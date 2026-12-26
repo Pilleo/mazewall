@@ -7,6 +7,7 @@ import io.mazewall.platform.socket.StrictUtf8
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.portal.spi.RawPortalClasspathValidation
+import io.mazewall.portal.spi.VerifiedWorkerCache
 import java.io.File
 import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
@@ -99,8 +100,12 @@ internal object PortalAotCacheAttestation {
         require(expectedJavaVmVersion.isNotBlank() && '\n' !in expectedJavaVmVersion && '\r' !in expectedJavaVmVersion) {
             "expected java.vm.version must be a non-blank single line"
         }
-        val normalizedAot = aotPath.toAbsolutePath().normalize()
-        val normalizedAttest = attestationPath.toAbsolutePath().normalize()
+        val rawAot = aotPath.toAbsolutePath()
+        val rawAttest = attestationPath.toAbsolutePath()
+        requireNoSymlinkChain(rawAot, "AOT cache")
+        requireNoSymlinkChain(rawAttest, "AOT attestation sidecar")
+        val normalizedAot = rawAot.normalize()
+        val normalizedAttest = rawAttest.normalize()
         requireNoSymlinkChain(normalizedAot, "AOT cache")
         requireNoSymlinkChain(normalizedAttest, "AOT attestation sidecar")
 
@@ -156,7 +161,9 @@ internal object PortalAotCacheAttestation {
         verified: VerifiedAotCache,
         expectedUid: Long = currentEffectiveUid(),
     ): Path {
-        val normalized = verified.path.toAbsolutePath().normalize()
+        val raw = verified.path.toAbsolutePath()
+        requireNoSymlinkChain(raw, "verified AOT cache")
+        val normalized = raw.normalize()
         requireNoSymlinkChain(normalized, "verified AOT cache")
         requireSafeRealPath(normalized)
         val snapshot = requireStrictOwnedRegularFile(normalized, expectedUid, "verified AOT cache")
@@ -252,6 +259,9 @@ internal object PortalAotCacheAttestation {
         }
         require(snapshot.uid == expectedUid) {
             "$label must be owned by uid $expectedUid (got ${snapshot.uid}): $path"
+        }
+        require(VerifiedWorkerCache.isTrustedAncestorChain(path.parent, expectedUid)) {
+            "$label parent or ancestor directory is not trusted for uid $expectedUid: $path"
         }
         return snapshot
     }

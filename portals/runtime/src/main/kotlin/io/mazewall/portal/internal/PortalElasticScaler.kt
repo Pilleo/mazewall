@@ -85,6 +85,7 @@ internal class PortalElasticScaler(
         val hasDemand = !requireIdleEmpty || registries.idle.size < maxOf(1, waiting)
         return !closed.get() &&
             ownership.lifecycle() == ProcessBrokerLifecycle.Running &&
+            !ownership.isRestartCooldownActive(nanoClock()) &&
             hasDemand &&
             (activeNonStandby + registries.provisionalSlots.size + otherInFlight) < limits.workers
     }
@@ -119,6 +120,7 @@ internal class PortalElasticScaler(
     // SUPPRESSION-RATIONALE: [cleanup-boundary] Log rejected elastic spawn teardown Exceptions without leaking the in-flight counter while letting fatal Errors propagate.
     @Suppress("TooGenericExceptionCaught")
     private fun destroyRejectedSpawn(rejected: AcquiredWorker) {
+        rejected.slot.crash.retirementReason = SlotRetirementReason.SHUTDOWN
         try {
             val _ = ownership.destroyer.destroySlot(rejected.slot)
         } catch (cleanupFailure: Exception) {
