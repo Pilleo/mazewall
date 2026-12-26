@@ -282,6 +282,12 @@ public class JvmtiEbpfProfiler private constructor(
                     reason = PathResolutionFailure.Reason.Missing,
                     detail = "eBPF path operand was absent",
                 )
+            !operand.path.startsWith('/') ->
+                PathResolutionFailure(
+                    operandIndex = operandIndex,
+                    reason = PathResolutionFailure.Reason.DirFdUnresolved,
+                    detail = "relative path operand cannot be resolved without dirfd/cwd",
+                )
             else -> null
         }
 

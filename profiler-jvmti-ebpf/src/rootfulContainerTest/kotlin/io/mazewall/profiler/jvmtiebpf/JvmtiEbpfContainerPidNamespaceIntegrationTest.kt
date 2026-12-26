@@ -18,7 +18,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -48,11 +47,6 @@ class JvmtiEbpfContainerPidNamespaceIntegrationTest {
         runAndAssertAttribution(captureProfile = null)
     }
 
-    @Disabled(
-        "Blocked by agent-run dirfd-relative openat0 handling: SecureDirectoryStream triggers " +
-            "unix-openat0 admitted=1 stack-captures=1, then fails with " +
-            "\"SBoB contains relative path 'data.txt' but no baseCwd was provided.\"",
-    )
     @Test
     @Timeout(value = 3, unit = TimeUnit.MINUTES)
     fun `agent-run narrowed jdk25-unix-openat0 profile attributes opens inside a non-host PID namespace`() {
@@ -75,6 +69,7 @@ class JvmtiEbpfContainerPidNamespaceIntegrationTest {
         val data = tempDir.resolve("pidns-workload.txt")
         val report = tempDir.resolve("container-pidns-report.json")
         val profileArgs = captureProfile?.let { listOf("--capture-profile", it) }.orEmpty()
+        val workloadMode = if (captureProfile == null) "open0" else "openat0"
         // `--privileged` only: deliberately NO `--pid=host`, so the tracee runs in a child PID namespace and the
         // collector must attribute through bpf_get_ns_current_pid_tgid (helper 120). Root-owned outputs are
         // re-opened to the host user so JUnit can read and delete them.
@@ -82,7 +77,7 @@ class JvmtiEbpfContainerPidNamespaceIntegrationTest {
             "echo NS=\$(readlink /proc/self/ns/pid); " +
                 "/installed/bin/jvmti-ebpf-tools agent-run --agent /agent/libmazewall_jvmti_ebpf_profiler.so " +
                 "\"\$@\" --classpath \"\$CLASSES\" --out \"\$REPORT\" -- " +
-                "java -cp \"\$CLASSES\" PidNsWorkload \"\$DATA\"; rc=\$?; " +
+                "java -cp \"\$CLASSES\" PidNsWorkload \"\$DATA\" \"\$MODE\"; rc=\$?; " +
                 "chmod -R a+rwX \"\$TMP\"; echo RC=\$rc; exit \$rc"
         val run =
             runContainerCommand(
@@ -102,6 +97,8 @@ class JvmtiEbpfContainerPidNamespaceIntegrationTest {
                     "REPORT=$report",
                     "--env",
                     "DATA=$data",
+                    "--env",
+                    "MODE=$workloadMode",
                     "--env",
                     "TMP=$tempDir",
                     "--entrypoint",
@@ -124,7 +121,7 @@ class JvmtiEbpfContainerPidNamespaceIntegrationTest {
                 .getValue("integrity")
                 .jsonObject
         assertFalse(integrity.getValue("complete").jsonPrimitive.boolean, "JVMTI-eBPF observational profile must remain incomplete")
-        assertAttributedOpen(document.getValue("behavior").jsonObject, data)
+        assertAttributedOpen(document.getValue("behavior").jsonObject, data, expectResolvedPath = captureProfile == null)
     }
 
     private fun assertContainerPidNamespaceIsNotInitial(output: String) {
@@ -142,12 +139,15 @@ class JvmtiEbpfContainerPidNamespaceIntegrationTest {
     private fun assertAttributedOpen(
         behavior: JsonObject,
         data: Path,
+        expectResolvedPath: Boolean,
     ) {
         assertTrue(behavior.getValue("syscalls").jsonArray.any { it.jsonPrimitive.content == "OPENAT" }, "no OPENAT observed")
-        assertTrue(
-            behavior.getValue("opens").jsonArray.any { it.jsonPrimitive.content == data.toString() },
-            "workload open of $data not observed",
-        )
+        if (expectResolvedPath) {
+            assertTrue(
+                behavior.getValue("opens").jsonArray.any { it.jsonPrimitive.content == data.toString() },
+                "workload open of $data not observed",
+            )
+        }
         val attributed =
             behavior.getValue("stackProfile").jsonArray.map { it.jsonObject }.filter { event ->
                 event.getValue("syscall").jsonPrimitive.content == "OPENAT" &&
@@ -197,8 +197,13 @@ class JvmtiEbpfContainerPidNamespaceIntegrationTest {
     private companion object {
         const val INITIAL_PID_NAMESPACE = "pid:[4026531836]"
         const val WORKLOAD_SOURCE = """
+            import java.nio.ByteBuffer;
+            import java.nio.file.DirectoryStream;
             import java.nio.file.Files;
             import java.nio.file.Path;
+            import java.nio.file.SecureDirectoryStream;
+            import java.nio.file.StandardOpenOption;
+            import java.util.Set;
 
             public class PidNsWorkload {
                 public static void main(String[] args) throws Exception {
@@ -206,6 +211,19 @@ class JvmtiEbpfContainerPidNamespaceIntegrationTest {
                     Files.writeString(data, "pidns");
                     try (var in = Files.newInputStream(data)) {
                         if (in.read() != 'p') throw new IllegalStateException("unexpected workload data");
+                    }
+                    if ("openat0".equals(args[1])) {
+                        try (DirectoryStream<Path> ds = Files.newDirectoryStream(data.getParent())) {
+                            if (!(ds instanceof SecureDirectoryStream<Path> sds)) {
+                                throw new IllegalStateException("expected SecureDirectoryStream on Linux");
+                            }
+                            try (var ch = sds.newByteChannel(data.getFileName(), Set.of(StandardOpenOption.READ))) {
+                                ByteBuffer buf = ByteBuffer.allocate(1);
+                                if (ch.read(buf) != 1 || buf.get(0) != 'p') {
+                                    throw new IllegalStateException("unexpected openat0 workload data");
+                                }
+                            }
+                        }
                     }
                 }
             }
