@@ -486,6 +486,13 @@ class WorkflowValidatorTest {
                     uses: ./.github/actions/setup-jdk-gradle
                     with:
                       cache-read-only: "true"
+                  - name: Check Published Module Changes
+                    run: |
+                      set -euo pipefail
+                      changed="$(git log --since='25 hours ago' --name-only --pretty=format:)"
+                      if printf '%s\n' "${'$'}changed" | grep -Eq '^(platform/)'; then
+                        echo run=true
+                      fi
                   - name: Publish to GitHub Packages
                     run: ./gradlew :platform:publish
               report-status:
@@ -505,6 +512,8 @@ class WorkflowValidatorTest {
         assertTrue(violations.any { "packages: write" in it })
         assertTrue(violations.any { "must not use setup-jdk-gradle" in it })
         assertTrue(violations.any { "--no-build-cache and --no-configuration-cache" in it })
+        assertTrue(violations.any { "must not pipe into grep -q/-Eq under pipefail" in it })
+        assertTrue(violations.any { "must pass --first-parent and -m to git log" in it })
         assertTrue(violations.any { "needs: [publish-snapshot]" in it })
         assertTrue(violations.any { "issues: write without contents or packages permissions" in it })
     }

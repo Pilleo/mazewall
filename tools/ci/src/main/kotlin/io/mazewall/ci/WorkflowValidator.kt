@@ -1080,6 +1080,13 @@ internal object WorkflowValidator {
             if ("--no-build-cache" !in publishRun || "--no-configuration-cache" !in publishRun) {
                 violations.add("nightly-snapshot.yml: Publish to GitHub Packages must pass --no-build-cache and --no-configuration-cache")
             }
+            val gateRun = steps["Check Published Module Changes"]?.get("run") as? String ?: ""
+            if (gateRun.contains("| grep -Eq") || gateRun.contains("| grep -q")) {
+                violations.add("nightly-snapshot.yml: Check Published Module Changes must not pipe into grep -q/-Eq under pipefail (use a here-string to avoid SIGPIPE false-skip)")
+            }
+            if (!gateRun.contains("--first-parent") || !Regex("""\bgit log\b[^\n]*\s-m\b""").containsMatchIn(gateRun)) {
+                violations.add("nightly-snapshot.yml: Check Published Module Changes must pass --first-parent and -m to git log")
+            }
         }
         val reportJob = asStringMap(jobs["report-status"])
         if (reportJob == null) {

@@ -145,9 +145,20 @@ class SbobAgentHardeningTest {
             backend = throwingBackend,
         ) { state ->
             failOnStageK1 = true
-            val wrapped = assertThrows<SbobFailureException> { SbobAgent.engageSteadyState() }
+            val errBuf = java.io.ByteArrayOutputStream()
+            val origErr = System.err
+            System.setErr(java.io.PrintStream(errBuf, true, StandardCharsets.UTF_8))
+            val wrapped =
+                try {
+                    assertThrows<SbobFailureException> { SbobAgent.engageSteadyState() }
+                } finally {
+                    System.setErr(origErr)
+                }
             assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, wrapped.exitCode)
             assertTrue(wrapped.message.orEmpty().contains("simulated seccomp error"))
+            val steadyErr = errBuf.toString(StandardCharsets.UTF_8)
+            assertTrue(steadyErr.contains("ERR_KERNEL_CONFINEMENT_UNAVAILABLE"), "Expected stderr error code, got: $steadyErr")
+            assertTrue(steadyErr.contains("simulated seccomp error"), "Expected stderr cause message, got: $steadyErr")
 
             val transformer =
                 SbobClassFileTransformer(
@@ -251,6 +262,43 @@ class SbobAgentHardeningTest {
         }
         assertNull(SbobPremain.resolveJavaAgentBundleJar(listOf("-javaagent:$otherAgentJar"), null))
         assertNull(SbobPremain.resolveJavaAgentBundleJar(listOf("-javaagent:$shadowingJar"), null))
+
+        // Verify bootstrapState invokes appendBootstrapJars and prints the OBSERVE banner.
+        val rawJar = buildMinimalAotJar(tmp.resolve("observe-bundle-raw.jar"))
+        val sealedJar = tmp.resolve("observe-bundle-sealed.jar")
+        JarSealer.sealFatJar(rawJar, sealedJar)
+        val initAppended = mutableListOf<JarFile>()
+        val initInst =
+            object : NoopInstrumentation() {
+                override fun appendToBootstrapClassLoaderSearch(jarfile: JarFile) {
+                    initAppended.add(jarfile)
+                }
+            }
+        val errBuf = java.io.ByteArrayOutputStream()
+        val origErr = System.err
+        System.setErr(java.io.PrintStream(errBuf, true, StandardCharsets.UTF_8))
+        try {
+            SbobAgent.withInProcessState(
+                options =
+                    AgentOptions(
+                        kernelMode = KernelMode.OBSERVE,
+                        requireReadOnlyMountOverride = false,
+                        haltOnFailure = false,
+                        classpathOverride = sealedJar.toString(),
+                    ),
+                instrumentation = initInst,
+                flagInput = StartupFlagCheckInput(vmArgs = vmArgsWithBundle, systemProperties = emptyMap()),
+                backend = null,
+            ) { state ->
+                assertNotNull(state.observationRecorder)
+            }
+        } finally {
+            System.setErr(origErr)
+            initAppended.forEach { it.close() }
+        }
+        assertEquals(1, initAppended.size)
+        assertEquals(selfContainedBundle.toRealPath().toString(), initAppended.single().name)
+        assertTrue(errBuf.toString(StandardCharsets.UTF_8).contains("[SBOB-AGENT OBSERVE] Staging observe-only mode active"))
     }
 
     @Test
