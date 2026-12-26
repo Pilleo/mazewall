@@ -33,6 +33,7 @@
 #include "capture_yield_recorder.hpp"
 #include "invocation_fd_recorder.hpp"
 #include "invocation_registry.hpp"
+#include "boundary_event_recorder.hpp"
 #include "open_boundary_recorder.hpp"
 #include "lifecycle_barrier.hpp"
 #include "marker_version_proof.hpp"
@@ -121,6 +122,9 @@ std::string capture_yield_path;
 std::unique_ptr<mazewall::profiler::CaptureYieldRecorder> capture_yield_recorder;
 std::string open_boundary_path;
 std::unique_ptr<mazewall::profiler::OpenBoundaryRecorder> open_boundary_recorder;
+std::string boundary_event_path;
+std::unique_ptr<mazewall::profiler::BoundaryEventRecorder> boundary_event_recorder;
+std::atomic<jmethodID> inet_address_get_address{nullptr};
 
 bool read_open_boundary_clock(std::uint64_t& nanos) noexcept {
     timespec time{};
@@ -161,6 +165,98 @@ mazewall::profiler::OpenBoundaryInput prepare_open_boundary(
     }
     errno = saved_errno;
     return input;
+}
+
+mazewall::profiler::BoundaryEventInput prepare_boundary_event(
+    mazewall::profiler::BoundaryEventKind kind) noexcept {
+    const int saved_errno = errno;
+    static thread_local auto* bridge = boundary_event_recorder->reserve_bridge();
+    auto input = boundary_event_recorder->init_input(bridge, kind);
+    errno = saved_errno;
+    return input;
+}
+
+void capture_boundary_inet_address(
+    JNIEnv* env,
+    mazewall::profiler::BoundaryEventInput& input,
+    jobject address,
+    jint port) noexcept {
+    const int saved_errno = errno;
+    input.arg1 = port >= 0 ? static_cast<std::uint32_t>(port) : 0U;
+    if (env == nullptr || address == nullptr || env->ExceptionCheck()) {
+        input.failures |= mazewall::profiler::BoundaryEventRecorder::input_failure;
+        errno = saved_errno;
+        return;
+    }
+    auto get_address = inet_address_get_address.load(std::memory_order_acquire);
+    if (get_address == nullptr) {
+        jclass cls = env->GetObjectClass(address);
+        if (cls == nullptr || env->ExceptionCheck()) {
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            input.failures |= mazewall::profiler::BoundaryEventRecorder::input_failure;
+            errno = saved_errno;
+            return;
+        }
+        get_address = env->GetMethodID(cls, "getAddress", "()[B");
+        env->DeleteLocalRef(cls);
+        if (get_address == nullptr || env->ExceptionCheck()) {
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            input.failures |= mazewall::profiler::BoundaryEventRecorder::input_failure;
+            errno = saved_errno;
+            return;
+        }
+        inet_address_get_address.store(get_address, std::memory_order_release);
+    }
+    auto raw = static_cast<jbyteArray>(env->CallObjectMethod(address, get_address));
+    if (env->ExceptionCheck() || raw == nullptr) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (raw != nullptr) env->DeleteLocalRef(raw);
+        input.failures |= mazewall::profiler::BoundaryEventRecorder::input_failure;
+        errno = saved_errno;
+        return;
+    }
+    const auto len = env->GetArrayLength(raw);
+    if (len == 4 || len == 16) {
+        unsigned char buf[16]{};
+        env->GetByteArrayRegion(raw, 0, len, reinterpret_cast<jbyte*>(buf));
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            input.failures |= mazewall::profiler::BoundaryEventRecorder::input_failure;
+        } else {
+            boundary_event_recorder->set_addr(input, buf, static_cast<std::uint32_t>(len), input.arg1);
+        }
+    } else {
+        input.failures |= mazewall::profiler::BoundaryEventRecorder::input_failure;
+    }
+    env->DeleteLocalRef(raw);
+    errno = saved_errno;
+}
+
+void capture_boundary_byte_array_path(
+    JNIEnv* env,
+    mazewall::profiler::BoundaryEventInput& input,
+    jbyteArray array) noexcept {
+    const int saved_errno = errno;
+    if (env == nullptr || array == nullptr || env->ExceptionCheck()) {
+        input.failures |= mazewall::profiler::BoundaryEventRecorder::input_failure;
+        errno = saved_errno;
+        return;
+    }
+    const auto len = env->GetArrayLength(array);
+    if (len <= 0 || static_cast<std::size_t>(len) >= input.path1.size()) {
+        input.failures |= mazewall::profiler::BoundaryEventRecorder::input_failure;
+        errno = saved_errno;
+        return;
+    }
+    char buf[256]{};
+    env->GetByteArrayRegion(array, 0, len, reinterpret_cast<jbyte*>(buf));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        input.failures |= mazewall::profiler::BoundaryEventRecorder::input_failure;
+    } else {
+        boundary_event_recorder->set_path1_bytes(input, buf, static_cast<std::size_t>(len));
+    }
+    errno = saved_errno;
 }
 std::string invocation_fd_path;
 std::mutex invocation_fd_mutex;
@@ -1525,6 +1621,23 @@ void JNICALL proxy_unix_close0(JNIEnv* env, jclass owner, jint fd) {
 
 void JNICALL proxy_unix_unlink0(JNIEnv* env, jclass owner, jlong path) {
     const int entry_errno = errno;
+    if (boundary_event_recorder != nullptr) {
+        auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::unlink0);
+        boundary_event_recorder->capture_path1(input, static_cast<std::uint64_t>(path));
+        int original_errno = entry_errno;
+        {
+            InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_unlink0);
+            const auto original = original_unix_unlink0.load(std::memory_order_acquire);
+            errno = entry_errno;
+            mazewall::profiler::invoke_boundary_event(
+                boundary_event_recorder.get(), input,
+                invocation.published_invocation_id(), invocation.execution_id(), original != nullptr,
+                [&] { if (original != nullptr) original(env, owner, path); });
+            original_errno = errno;
+        }
+        errno = original_errno;
+        return;
+    }
     int original_errno = entry_errno;
     {
         InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_unlink0);
@@ -1620,6 +1733,24 @@ jint JNICALL proxy_net_socket0(JNIEnv* env, jclass owner, jboolean ipv6, jboolea
 }
 jint JNICALL proxy_net_connect0(JNIEnv* env, jclass owner, jboolean ipv6, jobject fd, jobject address, jint port) {
     const int entry_errno = errno;
+    if (boundary_event_recorder != nullptr) {
+        auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::net_connect0);
+        capture_boundary_inet_address(env, input, address, port);
+        jint result = -1;
+        int original_errno = entry_errno;
+        {
+            InvocationScope invocation(env, mazewall::profiler::BindingKind::net_connect0);
+            const auto original = original_net_connect0.load(std::memory_order_acquire);
+            errno = entry_errno;
+            result = mazewall::profiler::invoke_boundary_event(
+                boundary_event_recorder.get(), input,
+                invocation.published_invocation_id(), invocation.execution_id(), original != nullptr,
+                [&]() -> jint { return original == nullptr ? -1 : original(env, owner, ipv6, fd, address, port); });
+            original_errno = errno;
+        }
+        errno = original_errno;
+        return result;
+    }
     jint result = -1;
     int original_errno = entry_errno;
     {
@@ -1648,6 +1779,25 @@ jint JNICALL proxy_net_accept(JNIEnv* env, jclass owner, jobject fd, jobject acc
 }
 void JNICALL proxy_unix_unlinkat0(JNIEnv* env, jclass owner, jint dirfd, jlong path, jint flags) {
     const int entry_errno = errno;
+    if (boundary_event_recorder != nullptr) {
+        auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::unlinkat0);
+        input.dirfd1 = dirfd;
+        input.arg1 = static_cast<std::uint32_t>(flags);
+        boundary_event_recorder->capture_path1(input, static_cast<std::uint64_t>(path));
+        int original_errno = entry_errno;
+        {
+            InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_unlinkat0);
+            const auto original = original_unix_unlinkat0.load(std::memory_order_acquire);
+            errno = entry_errno;
+            mazewall::profiler::invoke_boundary_event(
+                boundary_event_recorder.get(), input,
+                invocation.published_invocation_id(), invocation.execution_id(), original != nullptr,
+                [&] { if (original != nullptr) original(env, owner, dirfd, path, flags); });
+            original_errno = errno;
+        }
+        errno = original_errno;
+        return;
+    }
     int original_errno = entry_errno;
     {
         InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_unlinkat0);
@@ -1660,6 +1810,24 @@ void JNICALL proxy_unix_unlinkat0(JNIEnv* env, jclass owner, jint dirfd, jlong p
 }
 void JNICALL proxy_unix_mkdir0(JNIEnv* env, jclass owner, jlong path, jint mode) {
     const int entry_errno = errno;
+    if (boundary_event_recorder != nullptr) {
+        auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::mkdir0);
+        input.arg1 = static_cast<std::uint32_t>(mode);
+        boundary_event_recorder->capture_path1(input, static_cast<std::uint64_t>(path));
+        int original_errno = entry_errno;
+        {
+            InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_mkdir0);
+            const auto original = original_unix_mkdir0.load(std::memory_order_acquire);
+            errno = entry_errno;
+            mazewall::profiler::invoke_boundary_event(
+                boundary_event_recorder.get(), input,
+                invocation.published_invocation_id(), invocation.execution_id(), original != nullptr,
+                [&] { if (original != nullptr) original(env, owner, path, mode); });
+            original_errno = errno;
+        }
+        errno = original_errno;
+        return;
+    }
     int original_errno = entry_errno;
     {
         InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_mkdir0);
@@ -1672,6 +1840,23 @@ void JNICALL proxy_unix_mkdir0(JNIEnv* env, jclass owner, jlong path, jint mode)
 }
 void JNICALL proxy_unix_rmdir0(JNIEnv* env, jclass owner, jlong path) {
     const int entry_errno = errno;
+    if (boundary_event_recorder != nullptr) {
+        auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::rmdir0);
+        boundary_event_recorder->capture_path1(input, static_cast<std::uint64_t>(path));
+        int original_errno = entry_errno;
+        {
+            InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_rmdir0);
+            const auto original = original_unix_rmdir0.load(std::memory_order_acquire);
+            errno = entry_errno;
+            mazewall::profiler::invoke_boundary_event(
+                boundary_event_recorder.get(), input,
+                invocation.published_invocation_id(), invocation.execution_id(), original != nullptr,
+                [&] { if (original != nullptr) original(env, owner, path); });
+            original_errno = errno;
+        }
+        errno = original_errno;
+        return;
+    }
     int original_errno = entry_errno;
     {
         InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_rmdir0);
@@ -1684,6 +1869,24 @@ void JNICALL proxy_unix_rmdir0(JNIEnv* env, jclass owner, jlong path) {
 }
 void JNICALL proxy_unix_rename0(JNIEnv* env, jclass owner, jlong from, jlong to) {
     const int entry_errno = errno;
+    if (boundary_event_recorder != nullptr) {
+        auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::rename0);
+        boundary_event_recorder->capture_path1(input, static_cast<std::uint64_t>(from));
+        boundary_event_recorder->capture_path2(input, static_cast<std::uint64_t>(to));
+        int original_errno = entry_errno;
+        {
+            InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_rename0);
+            const auto original = original_unix_rename0.load(std::memory_order_acquire);
+            errno = entry_errno;
+            mazewall::profiler::invoke_boundary_event(
+                boundary_event_recorder.get(), input,
+                invocation.published_invocation_id(), invocation.execution_id(), original != nullptr,
+                [&] { if (original != nullptr) original(env, owner, from, to); });
+            original_errno = errno;
+        }
+        errno = original_errno;
+        return;
+    }
     int original_errno = entry_errno;
     {
         InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_rename0);
@@ -1696,6 +1899,26 @@ void JNICALL proxy_unix_rename0(JNIEnv* env, jclass owner, jlong from, jlong to)
 }
 void JNICALL proxy_unix_renameat0(JNIEnv* env, jclass owner, jint fromdir, jlong from, jint todir, jlong to) {
     const int entry_errno = errno;
+    if (boundary_event_recorder != nullptr) {
+        auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::renameat0);
+        input.dirfd1 = fromdir;
+        input.dirfd2 = todir;
+        boundary_event_recorder->capture_path1(input, static_cast<std::uint64_t>(from));
+        boundary_event_recorder->capture_path2(input, static_cast<std::uint64_t>(to));
+        int original_errno = entry_errno;
+        {
+            InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_renameat0);
+            const auto original = original_unix_renameat0.load(std::memory_order_acquire);
+            errno = entry_errno;
+            mazewall::profiler::invoke_boundary_event(
+                boundary_event_recorder.get(), input,
+                invocation.published_invocation_id(), invocation.execution_id(), original != nullptr,
+                [&] { if (original != nullptr) original(env, owner, fromdir, from, todir, to); });
+            original_errno = errno;
+        }
+        errno = original_errno;
+        return;
+    }
     int original_errno = entry_errno;
     {
         InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_renameat0);
@@ -1708,6 +1931,24 @@ void JNICALL proxy_unix_renameat0(JNIEnv* env, jclass owner, jint fromdir, jlong
 }
 void JNICALL proxy_unix_chmod0(JNIEnv* env, jclass owner, jlong path, jint mode) {
     const int entry_errno = errno;
+    if (boundary_event_recorder != nullptr) {
+        auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::chmod0);
+        input.arg1 = static_cast<std::uint32_t>(mode);
+        boundary_event_recorder->capture_path1(input, static_cast<std::uint64_t>(path));
+        int original_errno = entry_errno;
+        {
+            InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_chmod0);
+            const auto original = original_unix_chmod0.load(std::memory_order_acquire);
+            errno = entry_errno;
+            mazewall::profiler::invoke_boundary_event(
+                boundary_event_recorder.get(), input,
+                invocation.published_invocation_id(), invocation.execution_id(), original != nullptr,
+                [&] { if (original != nullptr) original(env, owner, path, mode); });
+            original_errno = errno;
+        }
+        errno = original_errno;
+        return;
+    }
     int original_errno = entry_errno;
     {
         InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_chmod0);
@@ -1760,6 +2001,23 @@ jint JNICALL proxy_unix_access0(JNIEnv* env, jclass owner, jlong path, jint mode
 }
 void JNICALL proxy_net_bind0(JNIEnv* env, jclass owner, jobject fd, jboolean prefer_ipv6, jboolean use_excl_bind, jobject address, jint port) {
     const int entry_errno = errno;
+    if (boundary_event_recorder != nullptr) {
+        auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::net_bind0);
+        capture_boundary_inet_address(env, input, address, port);
+        int original_errno = entry_errno;
+        {
+            InvocationScope invocation(env, mazewall::profiler::BindingKind::net_bind0);
+            const auto original = original_net_bind0.load(std::memory_order_acquire);
+            errno = entry_errno;
+            mazewall::profiler::invoke_boundary_event(
+                boundary_event_recorder.get(), input,
+                invocation.published_invocation_id(), invocation.execution_id(), original != nullptr,
+                [&] { if (original != nullptr) original(env, owner, fd, prefer_ipv6, use_excl_bind, address, port); });
+            original_errno = errno;
+        }
+        errno = original_errno;
+        return;
+    }
     int original_errno = entry_errno;
     {
         InvocationScope invocation(env, mazewall::profiler::BindingKind::net_bind0);
@@ -1822,6 +2080,28 @@ jint JNICALL proxy_process_fork_and_exec(
     jintArray std_fds,
     jboolean redirect_error_stream) {
     const int entry_errno = errno;
+    if (boundary_event_recorder != nullptr) {
+        auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::process_fork_and_exec);
+        capture_boundary_byte_array_path(env, input, prog);
+        jint result = -1;
+        int original_errno = entry_errno;
+        {
+            InvocationScope invocation(env, mazewall::profiler::BindingKind::process_fork_and_exec);
+            const auto original = original_process_fork_and_exec.load(std::memory_order_acquire);
+            errno = entry_errno;
+            result = mazewall::profiler::invoke_boundary_event(
+                boundary_event_recorder.get(), input,
+                invocation.published_invocation_id(), invocation.execution_id(), original != nullptr,
+                [&]() -> jint {
+                    return original == nullptr
+                        ? -1
+                        : original(env, self, mode, helperpath, prog, arg_block, argc, env_block, envc, dir, std_fds, redirect_error_stream);
+                });
+            original_errno = errno;
+        }
+        errno = original_errno;
+        return result;
+    }
     jint result = -1;
     int original_errno = entry_errno;
     {
@@ -2350,7 +2630,7 @@ bool apply_options(const char* options) {
               option == "session-bound-definitions" || option == "mode=full-stream" ||
               option == "marker-version=v1" || option == "stack-transport=dictionary")) boundary_compatible = false;
         if (!(option.starts_with("definitions=") || option.starts_with("ready-gate=") || option.starts_with("capture-yield=") ||
-              option.starts_with("open-boundary=") || option.starts_with("session=") ||
+              option.starts_with("open-boundary=") || option.starts_with("boundary-events=") || option.starts_with("session=") ||
               option.starts_with("capture-profile=") || option.starts_with("capture-bindings=") ||
               option == "session-bound-definitions" || option == "mode=full-stream" ||
               option == "marker-version=v1" || option == "stack-transport=dictionary")) operator_boundary_compatible = false;
@@ -2379,6 +2659,13 @@ bool apply_options(const char* options) {
             if (open_boundary_path.empty() || open_boundary_path.size() > 4095 ||
                 open_boundary_path.front() != '/' || open_boundary_path.back() == '/' ||
                 open_boundary_path.find('%') != std::string::npos) return false;
+        } else if (option.starts_with("boundary-events=")) {
+            if (!boundary_event_path.empty()) return false;
+            boundary_event_path = option.substr(std::strlen("boundary-events="));
+            operator_boundary = true;
+            if (boundary_event_path.empty() || boundary_event_path.size() > 4095 ||
+                boundary_event_path.front() != '/' || boundary_event_path.back() == '/' ||
+                boundary_event_path.find('%') != std::string::npos) return false;
         } else if (option.starts_with("invocation-fd=")) {
             if (!invocation_fd_path.empty()) return false;
             invocation_fd_path = option.substr(std::strlen("invocation-fd="));
@@ -2484,12 +2771,13 @@ bool apply_options(const char* options) {
         start = end + 1;
     }
     if (capture_timing_diagnostic_enabled && !benchmark_phases) return false;
-    if (!open_boundary_path.empty()) {
+    if (!open_boundary_path.empty() || !boundary_event_path.empty()) {
         const bool common = boundary_session && session_bound_definitions.load(std::memory_order_acquire) &&
             !definitions_path.empty() && definitions_path.front() == '/' &&
             emission_mode == EmissionMode::full_stream && stack_transport == StackTransport::dictionary &&
             !marker_version_v2.load(std::memory_order_acquire);
-        const bool diagnostic = boundary_compatible && !capture_yield_path.empty() && capture_yield_path.front() == '/';
+        const bool diagnostic = boundary_event_path.empty() && boundary_compatible &&
+            !capture_yield_path.empty() && capture_yield_path.front() == '/';
         if (!common || !(operator_boundary ? operator_boundary_compatible : diagnostic)) return false;
     }
     if (!definitions_path.empty()) {
@@ -2526,6 +2814,15 @@ bool apply_options(const char* options) {
         try {
             open_boundary_recorder = std::make_unique<mazewall::profiler::OpenBoundaryRecorder>(
                 mazewall::profiler::OpenBoundaryRecorder::production_capacity,
+                read_open_boundary_clock, read_open_boundary_tid, read_open_boundary_path);
+        } catch (...) {
+            return false;
+        }
+    }
+    if (!boundary_event_path.empty()) {
+        try {
+            boundary_event_recorder = std::make_unique<mazewall::profiler::BoundaryEventRecorder>(
+                mazewall::profiler::BoundaryEventRecorder::production_capacity,
                 read_open_boundary_clock, read_open_boundary_tid, read_open_boundary_path);
         } catch (...) {
             return false;
@@ -2615,6 +2912,12 @@ extern "C" JNIEXPORT void JNICALL Agent_OnUnload(JavaVM* vm) {
         const bool written = open_boundary_recorder->write(open_boundary_path, session_tag, true);
         const int write_errno = errno;
         std::fprintf(stderr, "mazewall-jvmti-ebpf-profiler: open-boundary=%s errno=%d\n",
+                     written ? "written" : "failed", written ? 0 : write_errno);
+    }
+    if (boundary_event_recorder != nullptr) {
+        const bool written = boundary_event_recorder->write(boundary_event_path, session_tag, true);
+        const int write_errno = errno;
+        std::fprintf(stderr, "mazewall-jvmti-ebpf-profiler: boundary-events=%s errno=%d\n",
                      written ? "written" : "failed", written ? 0 : write_errno);
     }
     const char* const capture_yield_status = capture_yield_path.empty()

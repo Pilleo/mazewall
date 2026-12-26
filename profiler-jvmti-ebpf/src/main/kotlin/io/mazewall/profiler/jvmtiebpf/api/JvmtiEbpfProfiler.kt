@@ -100,9 +100,9 @@ public class JvmtiEbpfProfiler private constructor(
                 val known = Syscall.entries.find { it.numberFor(Arch.current()) == event.syscallNumber }
                 val name = known?.name ?: FALLBACK_X86_64_SYSCALL_NAMES[event.syscallNumber] ?: "syscall_${event.syscallNumber}"
                 val frameNames = event.frames.map { "${it.className}.${it.methodName}" }
-                val isConnect = name.equals("CONNECT", ignoreCase = true)
+                val supportsSockaddr = name.equals("CONNECT", ignoreCase = true) || name.equals("BIND", ignoreCase = true)
                 val pathResolution = toPathResolution(name, event.operand)
-                val connectResolution = toConnectResolution(isConnect, event.operand)
+                val connectResolution = toConnectResolution(supportsSockaddr, event.operand)
                 val openHowFlags =
                     if (name.equals("OPENAT2", ignoreCase = true)) {
                         val openAt2 = event.operand as? CapturedOperand.OpenAt2
