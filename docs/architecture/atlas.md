@@ -6,42 +6,40 @@ last_verified: 2026-12-24
 
 # Mazewall Architecture Atlas & Sprawl Ledger
 
-Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureAtlas`; verified in `unitCheck` by `:verifyArchitectureAtlas`.
+Auto-generated L1 boundary atlas (structural topology only). Regenerate with `./gradlew updateArchitectureAtlas`; verified in `unitCheck` by `:verifyArchitectureAtlas`. Volume metrics (files, LOC, `.api` lines, concepts, package hotspots) come from `./gradlew reportArchitectureMetrics`.
 
 ## Kernel Surface & Sprawl Ledger
 
 | Metric | Count | Details |
 |---|---|---|
-| Published modules | 18 | `939` files, `185954` LOC (`src/main`) |
-| Public `.api` surface | 9388 lines | 466 top-level public concepts (no `$` synthetics) |
+| Published modules | 18 | Listed in the module table below |
 | Production `main()` entrypoints | 11 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 7 | `BpfFilter.kt`, `PortalWorkerSeccompComposer.kt`, `SealedSpawnerSeccompComposer.kt`, `SubprocessSeccompComposer.kt`, `UserNotifDaemonSeccompComposer.kt`, `SubprocessUserNotifFilter.kt`, `TestProfilerBpfFilter.kt` |
 | Landlock appliers | 7 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `ProfilerPreparationMain.kt` |
 | `*Machine.kt` state machines | 14 | `ConfinedHelperMachine.kt`, `SupervisorNotificationMachine.kt`, `SupervisorSessionMachine.kt`, `TraceeAuthorityDecisionMachine.kt`, `SeccompConnectionMachine.kt`, `UnixListenDaemonMachine.kt`, `SeccompDaemonMachine.kt`, `PortalBrokerCallMachine.kt`, `PortalIsolatedLauncherSessionMachine.kt`, `PortalReplacementMachine.kt`, `PortalWorkerMachine.kt`, `TraceListenerMachine.kt`, `ProfilerSessionMachine.kt`, `HotSpotSessionMachine.kt` |
-| Top 6 package hotspots | 322 files | `io.mazewall.enforcer.internal.supervisor` (66), `io.mazewall.sbob.core.internal` (63), `io.mazewall.enforcer.api` (55), `io.mazewall.portal.internal` (53), `io.mazewall.profiler.api` (44), `io.mazewall.portal` (41) |
 
-## Module Mass, JPMS Exports & Dependencies
+## Module JPMS Exports & Dependencies
 
-| Module | Files | LOC | `.api` Lines | Concepts | JPMS Exports | Module Dependencies |
-|---|---:|---:|---:|---:|---|---|
-| `:platform` | 118 | 24136 | 489 | 15 | 6 public, 10 qualified | — |
-| `:enforcer` | 264 | 50876 | 1902 | 104 | 3 public, 7 qualified | `:platform` |
-| `:profiler` | 165 | 30605 | 1157 | 66 | 1 public | `:enforcer`, `:platform`, `:sbob:schema` |
-| `:portals:runtime` | 160 | 30689 | 1238 | 84 | 2 public, 2 qualified | `:enforcer`, `:platform` |
-| `:portals:codegen` | 16 | 3253 | 94 | 9 | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |
-| `:portals:worker` | 24 | 4534 | 20 | 3 | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
-| `:portals:processor` | 2 | 723 | — | — | 1 public | `:portals:runtime` |
-| `:sbob:annotations` | 2 | 60 | — | — | 1 public | — |
-| `:sbob:schema` | 24 | 3083 | 1466 | 24 | 1 public | — |
-| `:sbob:core` | 85 | 24901 | 1806 | 83 | 1 public, 1 qualified | `:sbob:annotations`, `:sbob:schema` |
-| `:sbob:graalvm-feature` | 13 | 1708 | 208 | 13 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:schema` |
-| `:sbob:cli` | 7 | 1296 | 6 | 1 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
-| `:sbob:gradle-plugin` | 16 | 1973 | 276 | 15 | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
-| `:sbob:runtime` | 17 | 3813 | 515 | 33 | 1 public | `:enforcer`, `:sbob:core`, `:sbob:schema` |
-| `:sbob:agent` | 7 | 1971 | 90 | 6 | 1 public | `:sbob:runtime` |
-| `:sbob:spring-boot` | 9 | 1298 | 91 | 7 | automatic | `:sbob:agent`, `:sbob:runtime` |
-| `:sbob:adapters` | 3 | 441 | 30 | 3 | automatic | `:sbob:core` |
-| `:sbob:micronaut` | 7 | 594 | — | — | automatic | `:sbob:agent`, `:sbob:annotations`, `:sbob:runtime` |
+| Module | JPMS Exports | Module Dependencies |
+|---|---|---|
+| `:platform` | 6 public, 10 qualified | — |
+| `:enforcer` | 3 public, 7 qualified | `:platform` |
+| `:profiler` | 1 public | `:enforcer`, `:platform`, `:sbob:schema` |
+| `:portals:runtime` | 2 public, 2 qualified | `:enforcer`, `:platform` |
+| `:portals:codegen` | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |
+| `:portals:worker` | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
+| `:portals:processor` | 1 public | `:portals:runtime` |
+| `:sbob:annotations` | 1 public | — |
+| `:sbob:schema` | 1 public | — |
+| `:sbob:core` | 1 public, 1 qualified | `:sbob:annotations`, `:sbob:schema` |
+| `:sbob:graalvm-feature` | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:schema` |
+| `:sbob:cli` | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
+| `:sbob:gradle-plugin` | automatic | `:sbob:annotations`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:schema` |
+| `:sbob:runtime` | 1 public | `:enforcer`, `:sbob:core`, `:sbob:schema` |
+| `:sbob:agent` | 1 public | `:sbob:runtime` |
+| `:sbob:spring-boot` | automatic | `:sbob:agent`, `:sbob:runtime` |
+| `:sbob:adapters` | automatic | `:sbob:core` |
+| `:sbob:micronaut` | automatic | `:sbob:agent`, `:sbob:annotations`, `:sbob:runtime` |
 
 ## Module Dependency Graph
 
