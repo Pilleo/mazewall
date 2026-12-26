@@ -58,6 +58,18 @@ internal object TestProfilerBpfFilter {
         return BpfStaticVerifier.verify(program)
     }
 
+    /** Compiles a verified allow-all filter used strictly for Step 2 `SECCOMP_FILTER_FLAG_TSYNC`. */
+    fun compileDummyAllow(arch: Arch): BpfProgram<BpfStatus.Verified> {
+        val program =
+            BpfProgram
+                .builder()
+                .checkArch(arch)
+                .loadSyscallNr()
+                .ret(SeccompAction.ACT_ALLOW)
+                .build()
+        return BpfStaticVerifier.verify(program)
+    }
+
     private fun emitFutexWaitOnlyFilter(
         builder: BpfBuilder.Active,
         arch: Arch,

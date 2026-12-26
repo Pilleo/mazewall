@@ -1,0 +1,149 @@
+package io.mazewall.profiler.internal.testing
+
+import io.mazewall.platform.engine.LinuxNative
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+
+// @ref: docs/architecture/proposal-testing-profiler.md
+
+/**
+ * Reads OS thread names (`/proc/self/task/<tid>/comm`) and captures bounded Java stack traces
+ * on a dedicated bypass-registered daemon thread so frozen `seccomp_unotify` targets reveal exact call sites.
+ */
+internal object LiveStackCorrelator {
+    private const val DEFAULT_CAPTURE_TIMEOUT_MS = 50L
+    private const val CARRIER_MARKER = "/runnable@"
+    private const val MAX_CARRIER_STOP_CHARS = " ,"
+    private val queue = LinkedBlockingQueue<SampleRequest>()
+    private val lifecycleLock = Any()
+
+    @Volatile
+    private var samplerThread: Thread? = null
+
+    @Volatile
+    private var samplerTid: Int = -1
+
+    fun readOsThreadComm(tid: Int): String? {
+        if (tid <= 0) return null
+        return try {
+            Files.readString(Path.of("/proc/self/task/$tid/comm")).trim().ifEmpty { null }
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+
+    /** Extracts the carrier platform thread name from HotSpot's `VirtualThread.toString()` when mounted. */
+    fun parseCarrierName(virtualThreadToString: String): String? {
+        val markerIdx = virtualThreadToString.indexOf(CARRIER_MARKER)
+        if (markerIdx < 0) return null
+        val start = markerIdx + CARRIER_MARKER.length
+        var end = start
+        while (end < virtualThreadToString.length && virtualThreadToString[end] !in MAX_CARRIER_STOP_CHARS) {
+            end++
+        }
+        return if (end > start) virtualThreadToString.substring(start, end) else null
+    }
+
+    fun ensureSamplerStarted(): Int {
+        val readyToAwait: CompletableFuture<Int>
+        val cached =
+            synchronized(lifecycleLock) {
+                val existing = samplerThread
+                if (existing != null && existing.isAlive && samplerTid > 0) {
+                    return samplerTid
+                }
+                val ready = CompletableFuture<Int>()
+                val thread =
+                    Thread
+                        .ofPlatform()
+                        .daemon(true)
+                        .inheritInheritableThreadLocals(false)
+                        .name("mazewall-test-stack-sampler")
+                        .start { runSamplerLoop(ready) }
+                samplerThread = thread
+                readyToAwait = ready
+                -1
+            }
+        if (cached > 0) return cached
+        val tid = readyToAwait.get(SAMPLER_START_TIMEOUT_SEC, TimeUnit.SECONDS)
+        samplerTid = tid
+        return tid
+    }
+
+    fun captureStackTrace(
+        target: Thread?,
+        timeoutMs: Long = DEFAULT_CAPTURE_TIMEOUT_MS,
+    ): List<StackTraceElement> {
+        if (target == null) return emptyList()
+        val activeSampler = samplerThread
+        if (activeSampler == null || !activeSampler.isAlive) {
+            return target.stackTrace.toList()
+        }
+        val req = SampleRequest(target, CompletableFuture())
+        queue.offer(req)
+        return try {
+            req.result.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            emptyList()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            emptyList()
+        } catch (_: ExecutionException) {
+            emptyList()
+        }
+    }
+
+    fun stopSamplerForShutdown() {
+        val toJoin: Thread?
+        synchronized(lifecycleLock) {
+            toJoin = samplerThread
+            samplerThread = null
+            samplerTid = -1
+        }
+        if (toJoin != null) {
+            toJoin.interrupt()
+            try {
+                toJoin.join(SAMPLER_JOIN_TIMEOUT_MS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        queue.clear()
+    }
+
+    private fun runSamplerLoop(ready: CompletableFuture<Int>) {
+        val tid =
+            LinuxNative
+                .snapshot()
+                .process
+                .gettid()
+                .value
+        ready.complete(tid)
+        while (!Thread.currentThread().isInterrupted) {
+            val req =
+                try {
+                    queue.take()
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            req.result.complete(req.target.stackTrace.toList())
+        }
+    }
+
+    private class SampleRequest(
+        val target: Thread,
+        val result: CompletableFuture<List<StackTraceElement>>,
+    )
+
+    private const val SAMPLER_START_TIMEOUT_SEC = 5L
+    private const val SAMPLER_JOIN_TIMEOUT_MS = 1_000L
+}
