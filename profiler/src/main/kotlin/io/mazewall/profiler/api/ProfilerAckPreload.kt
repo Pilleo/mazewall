@@ -23,9 +23,6 @@ import io.mazewall.profiler.internal.TraceListenerEvent
 import io.mazewall.profiler.internal.TraceListenerState
 import io.mazewall.profiler.internal.TraceStreamEndWire
 import io.mazewall.profiler.internal.shouldDeduplicateTraceEvent
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import java.util.logging.Logger
 
 /**
@@ -219,17 +216,13 @@ internal object ProfilerAckPreload {
         for (name in requiredBinaryNames) {
             Class.forName(name, true, cl)
         }
-        // Initialize send, suspended receive and retirement before TSYNC can filter their class I/O.
+        // Initialize offer, takeOrNull and close before TSYNC can filter their class I/O.
         val queue = TraceEventQueue(1)
         val warmup = TraceEvent.Generic(Tid(1), "GETPID", emptyList())
-        runBlocking {
-            val consumer = launch(start = CoroutineStart.UNDISPATCHED) {
-                for (event in queue.channel) check(event === warmup)
-            }
-            check(queue.offer(warmup))
-            queue.close()
-            consumer.join()
-        }
+        check(queue.offer(warmup))
+        queue.close()
+        check(queue.takeOrNull() === warmup)
+        check(queue.takeOrNull() == null)
         val openWarmup = TraceEvent.Open(Tid(1), "OPENAT", "/warmup", 0L, 0)
         val _ = shouldDeduplicateTraceEvent(
             event = openWarmup,

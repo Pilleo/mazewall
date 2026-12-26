@@ -3,8 +3,8 @@ package io.mazewall.profiler.internal
 import io.mazewall.platform.fd.retireAfter
 import io.mazewall.profiler.api.BillOfBehavior
 import io.mazewall.profiler.api.EbpfCapability
+import io.mazewall.profiler.api.ProfileCollectorKind
 import io.mazewall.profiler.api.ProfileEnvironment
-import io.mazewall.profiler.api.ProfileStrategy
 import io.mazewall.profiler.api.ProfilingCoverage
 import io.mazewall.profiler.api.ProfilingResult
 import io.mazewall.profiler.api.StackAttribution
@@ -23,7 +23,7 @@ internal object DescendantStrace {
         val drain = collector.retireAfter { it.drain() }
         val bob = BobCompiler.compileObservations(drain.observations, allowIncompleteOpenFlags = true)
         val coverage = ProfilingCoverage.infer(
-            strategy = ProfileStrategy.STRACE,
+            collectorKind = ProfileCollectorKind.STRACE,
             strategyReason = "internal descendant strace (JVM floor / USER_NOTIF-unavailable lab)",
             processWide = true,
             observations = drain.observations,

@@ -270,7 +270,6 @@ dependencies {
     api(project(":enforcer"))
     api(project(":sbob:schema"))
     api(libs.kotlinxSerialization)
-    implementation(libs.kotlinxCoroutines)
     compileOnly(libs.jetbrains.annotations)
 
     testImplementation(project(":test-support:shared"))

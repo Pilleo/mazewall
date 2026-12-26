@@ -27,7 +27,7 @@ class JvmFloorProfilingTest : BaseIntegrationTest() {
 
         val result = DescendantStrace.profile(JvmFloorWorkloadWrapper::class.java)
         val bob = result.behavior
-        assert(result.coverage.strategy == ProfileStrategy.STRACE)
+        assert(result.coverage.collectorKind == ProfileCollectorKind.STRACE)
 
         println("\n=== GENERATED JVM FLOOR BILL OF BEHAVIOR ===")
         println(

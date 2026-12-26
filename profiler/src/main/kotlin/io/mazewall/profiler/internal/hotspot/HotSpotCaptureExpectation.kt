@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.profiler.internal.hotspot
 
 import io.mazewall.profiler.api.HotSpotObservationTarget

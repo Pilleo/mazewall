@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.profiler.hotspot.performance
 
 /** Diagnostic fixture limits, independent of collector deadlines and retention budgets. */

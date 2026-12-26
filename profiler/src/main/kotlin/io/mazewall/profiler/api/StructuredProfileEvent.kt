@@ -1,5 +1,8 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.profiler.api
 
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.profiler.internal.hotspot.HotSpotEvent
@@ -8,6 +11,7 @@ import io.mazewall.profiler.internal.hotspot.optionalUlong
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.jetbrains.annotations.ApiStatus
 import java.util.Base64
 
 /**
@@ -17,6 +21,8 @@ import java.util.Base64
  * carry raw 64-bit bits in signed [Long]; use [java.lang.Long.compareUnsigned] /
  * [java.lang.Long.toUnsignedString] when interpreting them.
  */
+@MazewallExperimental
+@ApiStatus.Experimental
 @OptIn(ExperimentalStdlibApi::class)
 @JvmExposeBoxed
 public class StructuredProfileEvent internal constructor(

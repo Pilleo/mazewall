@@ -20,10 +20,12 @@ internal object StraceLogParser {
         val observations: List<ProfileObservation> = java.util.List.copyOf(observations)
     }
 
-    fun parseWithStats(log: String): StraceParseResult {
+    fun parseWithStats(log: String): StraceParseResult = parseLines(log.lineSequence())
+
+    fun parseLines(lines: Sequence<String>): StraceParseResult {
         val observations = mutableListOf<ProfileObservation>()
         var dropped = 0
-        for (line in log.lineSequence()) {
+        for (line in lines) {
             val cleaned = line.trim()
             if (cleaned.isEmpty() || cleaned.startsWith("+++") || cleaned.startsWith("---")) continue
             if (cleaned.contains("<unfinished") || cleaned.contains("resumed>")) {

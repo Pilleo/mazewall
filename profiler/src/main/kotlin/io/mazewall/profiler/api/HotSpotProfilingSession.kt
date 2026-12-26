@@ -1,15 +1,21 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.profiler.api
 
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.platform.MazewallException
 import io.mazewall.profiler.internal.hotspot.HotSpotCollectorProcess
 import io.mazewall.profiler.internal.hotspot.HotSpotCollectorSnapshot
 import io.mazewall.profiler.internal.hotspot.HotSpotCoverageAdapter
 import io.mazewall.profiler.internal.hotspot.HotSpotSessionFailure
 import io.mazewall.profiler.internal.hotspot.HotSpotSessionState
+import org.jetbrains.annotations.ApiStatus
 import java.util.concurrent.atomic.AtomicReference
 import io.mazewall.profiler.internal.hotspot.HotSpotProfilingSession as OwnedSession
 
 /** Independently owned process-wide observation window. Keep the target alive through [finish]. */
+@MazewallExperimental
+@ApiStatus.Experimental
 public class HotSpotProfilingSession internal constructor(
     private val owner: OwnedSession,
 ) : AutoCloseable {
@@ -46,6 +52,8 @@ public class HotSpotProfilingSession internal constructor(
 }
 
 /** Failed admission/collection/cleanup preserves partial evidence and an inspectable real cleanup owner. */
+@MazewallExperimental
+@ApiStatus.Experimental
 public class HotSpotProfilingException internal constructor(
     message: String,
     cause: Throwable,

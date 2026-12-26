@@ -1,14 +1,20 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.profiler.api
 
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.profiler.internal.hotspot.HotSpotEvidenceDocument
 import io.mazewall.profiler.internal.hotspot.HotSpotFrame
 import io.mazewall.profiler.internal.hotspot.HotSpotOccurrence
 import io.mazewall.profiler.internal.hotspot.HotSpotProvider
 import io.mazewall.profiler.internal.hotspot.HotSpotReplaySummary
 import io.mazewall.profiler.internal.hotspot.HotSpotStackEvidence
+import org.jetbrains.annotations.ApiStatus
 import io.mazewall.profiler.internal.hotspot.StructuredProfileEvidence as InternalEvidence
 
 /** Immutable selected-event diagnostics. Physical finalization is independent of collection completeness. */
+@MazewallExperimental
+@ApiStatus.Experimental
 public class StructuredProfileEvidence internal constructor(
     internal val owner: InternalEvidence,
 ) {
@@ -36,6 +42,8 @@ public class StructuredProfileEvidence internal constructor(
     }
 }
 
+@MazewallExperimental
+@ApiStatus.Experimental
 public class StructuredProfileOccurrence internal constructor(
     value: HotSpotOccurrence,
 ) {
@@ -44,6 +52,8 @@ public class StructuredProfileOccurrence internal constructor(
     public val evidence: StructuredProfileStackEvidence = StructuredProfileStackEvidence(value.evidence)
 }
 
+@MazewallExperimental
+@ApiStatus.Experimental
 public class StructuredProfileStackEvidence internal constructor(
     private val value: HotSpotStackEvidence,
 ) {
@@ -57,6 +67,8 @@ public class StructuredProfileStackEvidence internal constructor(
     public val rawJson: String get() = value.rawJson
 }
 
+@MazewallExperimental
+@ApiStatus.Experimental
 public class StructuredProfileProvider internal constructor(
     value: HotSpotProvider,
 ) {
@@ -67,6 +79,8 @@ public class StructuredProfileProvider internal constructor(
 }
 
 /** Leaf/root order, unsigned provider positions and optional source/BCI domains are preserved verbatim. */
+@MazewallExperimental
+@ApiStatus.Experimental
 public class StructuredProfileFrame internal constructor(
     private val value: HotSpotFrame,
 ) {
@@ -90,6 +104,8 @@ public class StructuredProfileFrame internal constructor(
     public val rawJson: String get() = value.rawJson
 }
 
+@MazewallExperimental
+@ApiStatus.Experimental
 public class StructuredProfileSummary internal constructor(
     value: HotSpotReplaySummary,
 ) {

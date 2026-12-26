@@ -195,7 +195,7 @@ For detailed design and lifecycle rules, see [docs/architecture/profiler-usernot
 - **`Profiler` / `ProfilerDaemon`**: Implements the out-of-process `USER_NOTIF` engine. The daemon receives the seccomp listener FD via UNIX socket `SCM_RIGHTS` passing, intercepts trapped syscalls, resolves paths via `process_vm_readv`, and sends an ACK back to release the worker thread.
 - **`ProfilerTraceListener`**: Bridge between the daemon and the JVM — receives `TraceEvent`s and correlates them with JVM stack traces via `ThreadRegistry`.
 - **`MazewallProfiler`**: Owned session, strategy selection, coverage on the result. eBPF fails closed until a collector exists.
-- **`DescendantStrace` / `StraceCollector`**: Internal child-JVM `strace -f` for floor dumps. Not operator API.
+- **`DescendantStrace` / `StraceCollector`**: Internal child-JVM `strace -f` tooling (`src/tooling`) for floor dumps (traces `file,network,io_uring_setup,io_uring_enter,io_uring_register` with streaming parsing). Not part of the runtime JAR or operator API.
 - **`BobCompiler` / `BillOfBehavior`**: Deduplicates raw high-frequency syscall streams and compiles the structured behavioral contract.
 
 For the critical ACK loop architecture and deadlock prevention rules, see [docs/architecture/usernotif-liveness.md](../docs/architecture/usernotif-liveness.md) and [docs/architecture/overview.md](../docs/architecture/overview.md).
@@ -207,32 +207,17 @@ For the critical ACK loop architecture and deadlock prevention rules, see [docs/
 > Use `./scripts/sg.sh` (`ast-grep`) or `jbcontext` (`code_search`) to explore unfamiliar subsystems or call sites.
 
 ```
-profiler/src/main/kotlin/io/mazewall/profiler/
-│
-├── Profiler.kt                # ⭐ Primary public entry point: Profiler.profile { }
-├── BillOfBehavior.kt          # Structured behavioral contract output (syscalls, paths, network) + SBOB v0.4.0 export
-├── TraceableWorkload.kt       # Internal descendant-strace child contract (not operator API)
-├── ProfilingResult.kt         # Result value wrapping BillOfBehavior + metadata
-│
-├── engine/
-│   ├── ProfilerDaemon.kt         # Daemon entry point (separate JVM process)
-│   ├── ProfilerDaemonEngine.kt   # Core USER_NOTIF ACK loop logic
-│   ├── ProfilerSessionHandler.kt # Handles a single profiling session's lifecycle
-│   ├── ProfilerTransport.kt      # UNIX socket + SCM_RIGHTS FD passing
-│   ├── ProfilerInstaller.kt      # Installs the NOTIFY filter on the target thread
-│   ├── HandshakeSession.kt       # Startup handshake protocol between JVM and daemon
-│   ├── SyscallPathResolver.kt    # Resolves path args via process_vm_readv
-│   ├── TraceEvent.kt             # Sealed hierarchy of syscall trace events
-│   └── SyscallEvent.kt           # Raw syscall intercept data
-│
-├── compiler/
-│   └── BobCompiler.kt         # Compiles raw TraceEvents into a BillOfBehavior
-│
-├── strace/
-│   └── StraceWorkloadRunner.kt # Internal child workload runner for DescendantStrace
-│
-└── triage/
-    └── (internal diagnostic tooling)
+profiler/src/
+├── main/kotlin/io/mazewall/profiler/
+│   ├── api/                 # MazewallProfiler, BillOfBehavior, ProfilingResult, ProfilingCoverage, ProfileCollectorKind, experimental HotSpot*/StructuredProfile*
+│   ├── compiler/            # BobCompiler, StraceLogParser, SubprocessSpecCompiler, RuntimeProfileExporter
+│   ├── internal/            # TraceEventQueue (intrinsic monitor, no kotlinx-coroutines), ProfilerTraceListener, engine/
+│   └── triage/              # Internal diagnostic tooling
+└── tooling/kotlin/io/mazewall/profiler/
+    ├── api/TraceableWorkload.kt
+    ├── collector/StraceCollector.kt
+    ├── internal/DescendantStrace.kt
+    └── strace/StraceWorkloadRunner.kt
 ```
 
 

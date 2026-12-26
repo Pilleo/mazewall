@@ -268,14 +268,25 @@ class CollectorHybridTest {
             )
             Files.writeString(logDir.resolve("other.txt"), "openat(AT_FDCWD, \"/ignored\", O_RDONLY) = 4\n")
 
-            val combined = StraceCollector.readPerThreadTraceLogs(logDir)
-            val parsed = StraceLogParser.parseWithStats(combined)
+            val parsed = StraceCollector.parsePerThreadTraceLogs(logDir)
             assertEquals(0, parsed.droppedRecords)
             assertEquals(2, parsed.observations.size)
             assertEquals(listOf("/tmp/missing.txt"), parsed.observations[0].paths)
             assertEquals(Tid(101), parsed.observations[0].correlation.tid)
             assertEquals(listOf("/etc/hostname"), parsed.observations[1].paths)
             assertEquals(Tid(102), parsed.observations[1].correlation.tid)
+
+            val cmd = StraceCollector.buildStraceCommand(logDir.resolve("trace"), "example.Workload")
+            val filterIndex = cmd.indexOf("-e")
+            assertTrue(filterIndex >= 0 && cmd[filterIndex + 1] == "trace=file,network,io_uring_setup,io_uring_enter,io_uring_register")
+
+            val lowerUring =
+                ProfileObservation.Syscall(
+                    ObservationCorrelation(1, Tid(1)),
+                    ObservationSource.STRACE,
+                    "io_uring_setup",
+                )
+            assertTrue(StraceCollector.hasUringSyscall(lowerUring))
         } finally {
             Files.walk(logDir).use { walk ->
                 for (path in walk.sorted(java.util.Comparator.reverseOrder())) {

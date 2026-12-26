@@ -6,21 +6,46 @@ import io.mazewall.profiler.api.PathResolutionFailure
 import io.mazewall.profiler.internal.ProfilerSyscallCatalog
 
 /**
- * How the profile was collected. [AUTO] records the concrete choice in [ProfilingCoverage.strategyReason].
+ * Operator-selectable session strategy. [AUTO] records the concrete choice in [ProfilingCoverage.strategyReason].
+ * Non-session collectors (`STRACE`, `SUBPROCESS_USER_NOTIF`) are represented by [ProfileCollectorKind].
  */
 public enum class ProfileStrategy {
     USER_NOTIF,
-    STRACE,
     EBPF,
     HYBRID_NO_URING,
     AUTO,
 
     /** Explicit external collector; pinned interpreter/Serial runtime, process-wide selected openat entries only. */
     HOTSPOT_AGENTLESS,
-
-    /** Observes an external OS process and descendants via ephemeral seccomp USER_NOTIF. */
-    SUBPROCESS_USER_NOTIF,
 }
+
+/** Concrete collector mechanism recorded in [ProfilingCoverage] and serialized profile documents. */
+public enum class ProfileCollectorKind {
+    USER_NOTIF,
+    STRACE,
+    EBPF,
+    HYBRID_NO_URING,
+    HOTSPOT_AGENTLESS,
+    SUBPROCESS_USER_NOTIF,
+    ;
+
+    internal fun toStrategyOrNull(): ProfileStrategy? =
+        when (this) {
+            USER_NOTIF -> ProfileStrategy.USER_NOTIF
+            EBPF -> ProfileStrategy.EBPF
+            HYBRID_NO_URING -> ProfileStrategy.HYBRID_NO_URING
+            HOTSPOT_AGENTLESS -> ProfileStrategy.HOTSPOT_AGENTLESS
+            STRACE, SUBPROCESS_USER_NOTIF -> null
+        }
+}
+
+internal fun ProfileStrategy.toCollectorKind(): ProfileCollectorKind =
+    when (this) {
+        ProfileStrategy.USER_NOTIF, ProfileStrategy.AUTO -> ProfileCollectorKind.USER_NOTIF
+        ProfileStrategy.EBPF -> ProfileCollectorKind.EBPF
+        ProfileStrategy.HYBRID_NO_URING -> ProfileCollectorKind.HYBRID_NO_URING
+        ProfileStrategy.HOTSPOT_AGENTLESS -> ProfileCollectorKind.HOTSPOT_AGENTLESS
+    }
 
 public enum class IoUringVisibility {
     /** eBPF (or equivalent) saw io_uring submission paths. */
@@ -76,22 +101,31 @@ internal class ProfileIntegrity internal constructor(
     public val complete: Boolean,
     warnings: List<String> = emptyList(),
     internal val boundBehaviorDigest: String? = null,
+    pathFailures: List<PathResolutionFailure> = emptyList(),
 ) {
-    public val warnings: List<String> = if (warnings is PathDiagnostics) warnings else java.util.List.copyOf(warnings)
+    public val pathFailures: List<PathResolutionFailure> = java.util.List.copyOf(pathFailures)
+    public val warnings: List<String> =
+        java.util.List.copyOf(
+            (warnings + this.pathFailures.map { "path operand ${it.operandIndex}: ${it.reason}; ${it.detail}" }).distinct(),
+        )
 
     internal fun copy(
         complete: Boolean = this.complete,
         warnings: List<String> = this.warnings,
         boundBehaviorDigest: String? = this.boundBehaviorDigest,
-    ): ProfileIntegrity = ProfileIntegrity(complete, warnings, boundBehaviorDigest)
+        pathFailures: List<PathResolutionFailure> = this.pathFailures,
+    ): ProfileIntegrity = ProfileIntegrity(complete, warnings, boundBehaviorDigest, pathFailures)
 
     override fun equals(other: Any?): Boolean =
         other is ProfileIntegrity &&
             complete == other.complete &&
             warnings == other.warnings &&
-            boundBehaviorDigest == other.boundBehaviorDigest
+            boundBehaviorDigest == other.boundBehaviorDigest &&
+            pathFailures == other.pathFailures
 
-    override fun hashCode(): Int = (31 * complete.hashCode() + warnings.hashCode()) * 31 + (boundBehaviorDigest?.hashCode() ?: 0)
+    override fun hashCode(): Int =
+        ((31 * complete.hashCode() + warnings.hashCode()) * 31 + (boundBehaviorDigest?.hashCode() ?: 0)) * 31 +
+            pathFailures.hashCode()
 }
 
 /**
@@ -102,8 +136,13 @@ internal class ProfileIntegrity internal constructor(
  * make the immutable evidence less cohesive, so completeness and diagnostics are grouped in
  * [ProfileIntegrity] while the remaining observation dimensions stay directly addressable.
  */
+internal data class CollectorSelection(
+    val strategy: ProfileStrategy?,
+    val collectorKind: ProfileCollectorKind,
+)
+
 public class ProfilingCoverage internal constructor(
-    public val strategy: ProfileStrategy,
+    private val selection: CollectorSelection,
     public val strategyReason: String,
     public val processWide: Boolean,
     public val ioUring: IoUringVisibility,
@@ -114,11 +153,40 @@ public class ProfilingCoverage internal constructor(
     public val environment: ProfileEnvironment,
     internal val integrity: ProfileIntegrity,
 ) {
+    public val strategy: ProfileStrategy? get() = selection.strategy
+    public val collectorKind: ProfileCollectorKind get() = selection.collectorKind
+
+    internal constructor(
+        strategy: ProfileStrategy?,
+        strategyReason: String,
+        processWide: Boolean,
+        ioUring: IoUringVisibility,
+        pathResolution: PathResolutionQuality,
+        stacks: StackAttribution,
+        droppedEvents: Int,
+        drainComplete: Boolean,
+        environment: ProfileEnvironment,
+        integrity: ProfileIntegrity,
+    ) : this(
+        selection =
+            requireNotNull(strategy) { "strategy is required; use CollectorSelection for non-session collectors" }
+                .let { CollectorSelection(it, it.toCollectorKind()) },
+        strategyReason = strategyReason,
+        processWide = processWide,
+        ioUring = ioUring,
+        pathResolution = pathResolution,
+        stacks = stacks,
+        droppedEvents = droppedEvents,
+        drainComplete = drainComplete,
+        environment = environment,
+        integrity = integrity,
+    )
+
     init {
         require(droppedEvents >= 0) { "Dropped event count must be nonnegative" }
         require(
             !integrity.complete ||
-                (supportsCompleteEvidence(strategy, ioUring, pathResolution, droppedEvents, drainComplete, environment) && pathFailures.isEmpty()),
+                (supportsCompleteEvidence(collectorKind, ioUring, pathResolution, droppedEvents, drainComplete, environment) && pathFailures.isEmpty()),
         ) { "Complete coverage contradicts persisted collector, drain, loss or path evidence" }
     }
 
@@ -126,7 +194,7 @@ public class ProfilingCoverage internal constructor(
     public val warnings: List<String> get() = integrity.warnings
 
     internal fun copy(
-        strategy: ProfileStrategy = this.strategy,
+        strategy: ProfileStrategy? = this.strategy,
         strategyReason: String = this.strategyReason,
         processWide: Boolean = this.processWide,
         ioUring: IoUringVisibility = this.ioUring,
@@ -138,21 +206,21 @@ public class ProfilingCoverage internal constructor(
         integrity: ProfileIntegrity = this.integrity,
     ): ProfilingCoverage =
         ProfilingCoverage(
-            strategy,
-            strategyReason,
-            processWide,
-            ioUring,
-            pathResolution,
-            stacks,
-            droppedEvents,
-            drainComplete,
-            environment,
-            integrity,
+            selection = CollectorSelection(strategy, strategy?.toCollectorKind() ?: this.collectorKind),
+            strategyReason = strategyReason,
+            processWide = processWide,
+            ioUring = ioUring,
+            pathResolution = pathResolution,
+            stacks = stacks,
+            droppedEvents = droppedEvents,
+            drainComplete = drainComplete,
+            environment = environment,
+            integrity = integrity,
         )
 
     override fun equals(other: Any?): Boolean =
         other is ProfilingCoverage &&
-            strategy == other.strategy &&
+            selection == other.selection &&
             strategyReason == other.strategyReason &&
             processWide == other.processWide &&
             ioUring == other.ioUring &&
@@ -161,12 +229,11 @@ public class ProfilingCoverage internal constructor(
             droppedEvents == other.droppedEvents &&
             drainComplete == other.drainComplete &&
             environment == other.environment &&
-            integrity == other.integrity &&
-            pathFailures == other.pathFailures
+            integrity == other.integrity
 
     override fun hashCode(): Int =
         listOf(
-            strategy,
+            selection,
             strategyReason,
             processWide,
             ioUring,
@@ -176,19 +243,15 @@ public class ProfilingCoverage internal constructor(
             drainComplete,
             environment,
             integrity,
-            pathFailures,
         ).hashCode()
 
     /**
      * Operand diagnostics retained independently of the compatibility quality summary.
-     * Generated copies retain them unless callers explicitly replace the warnings projection.
      */
     public val pathFailures: List<PathResolutionFailure>
-        get() = (warnings as? PathDiagnostics)?.failures.orEmpty()
+        get() = integrity.pathFailures
 
-    private fun withPathEvidence(observations: List<ProfileObservation>): ProfilingCoverage = withPathFailures(observations.flatMap { it.pathResolution.failures })
-
-    internal fun withPathFailures(failures: List<PathResolutionFailure>): ProfilingCoverage = copy(integrity = integrity.copy(warnings = PathDiagnostics(warnings, failures)))
+    internal fun withPathFailures(failures: List<PathResolutionFailure>): ProfilingCoverage = copy(integrity = integrity.copy(pathFailures = failures))
 
     /** Internal warning augmentation preserves evidence independently of the new list projection. */
     internal fun withWarnings(
@@ -197,9 +260,9 @@ public class ProfilingCoverage internal constructor(
         drainComplete: Boolean = this.drainComplete,
     ): ProfilingCoverage =
         copy(
-        drainComplete = drainComplete,
-        integrity = integrity.copy(complete = complete, warnings = PathDiagnostics(warnings, pathFailures)),
-    )
+            drainComplete = drainComplete,
+            integrity = integrity.copy(complete = complete, warnings = warnings, pathFailures = pathFailures),
+        )
 
     public fun evidence(): ProfileEvidence =
         if (complete) {
@@ -228,8 +291,9 @@ public class ProfilingCoverage internal constructor(
             integrity = integrity.copy(
                 complete = complete && kept !in incompletePathQualities,
                 warnings = warnings + extra,
+                pathFailures = failures,
             ),
-        ).withPathFailures(failures)
+        )
     }
 
     public companion object {
@@ -273,10 +337,11 @@ public class ProfilingCoverage internal constructor(
             deniedIoUringAttempts: Int = 0,
             extraWarnings: List<String> = emptyList(),
         ): ProfilingCoverage {
+            val collectorKind = ProfileCollectorKind.SUBPROCESS_USER_NOTIF
             val ioUring = inferIoUring(observations, environment, deniedIoUringAttempts)
             val pathQuality = inferPaths(observations)
-            val facts = analyzeObservations(ProfileStrategy.SUBPROCESS_USER_NOTIF, observations, environment)
-            val baseWarnings = inferWarnings(ProfileStrategy.SUBPROCESS_USER_NOTIF, ioUring, pathQuality, droppedEvents, drainComplete, facts)
+            val facts = analyzeObservations(collectorKind, observations, environment)
+            val baseWarnings = inferWarnings(collectorKind, ioUring, pathQuality, droppedEvents, drainComplete, facts)
             val uringWarnings =
                 if (deniedIoUringAttempts > 0) {
                     listOf("blocked $deniedIoUringAttempts io_uring syscall attempt(s) with -EPERM under SUBPROCESS_USER_NOTIF")
@@ -286,7 +351,7 @@ public class ProfilingCoverage internal constructor(
             val allWarnings = (baseWarnings + uringWarnings + extraWarnings).distinct()
             val complete =
                 supportsCompleteEvidence(
-                    ProfileStrategy.SUBPROCESS_USER_NOTIF,
+                    collectorKind,
                     ioUring,
                     pathQuality,
                     droppedEvents,
@@ -302,7 +367,7 @@ public class ProfilingCoverage internal constructor(
                     null
                 }
             return ProfilingCoverage(
-                strategy = ProfileStrategy.SUBPROCESS_USER_NOTIF,
+                selection = CollectorSelection(collectorKind.toStrategyOrNull(), collectorKind),
                 strategyReason = strategyReason,
                 processWide = true,
                 ioUring = ioUring,
@@ -311,8 +376,8 @@ public class ProfilingCoverage internal constructor(
                 droppedEvents = droppedEvents,
                 drainComplete = drainComplete,
                 environment = environment,
-                integrity = ProfileIntegrity(complete, allWarnings, boundDigest),
-            ).withPathEvidence(observations)
+                integrity = ProfileIntegrity(complete, allWarnings, boundDigest, observations.flatMap { it.pathResolution.failures }),
+            )
         }
 
         @JvmStatic
@@ -345,13 +410,59 @@ public class ProfilingCoverage internal constructor(
             droppedEvents: Int,
             drainComplete: Boolean,
             environment: ProfileEnvironment,
+        ): ProfilingCoverage =
+            inferForCollector(
+                strategy = strategy,
+                collectorKind = strategy.toCollectorKind(),
+                strategyReason = strategyReason,
+                processWide = processWide,
+                observations = observations,
+                stacks = stacks,
+                droppedEvents = droppedEvents,
+                drainComplete = drainComplete,
+                environment = environment,
+            )
+
+        internal fun infer(
+            collectorKind: ProfileCollectorKind,
+            strategyReason: String,
+            processWide: Boolean,
+            observations: List<ProfileObservation>,
+            stacks: StackAttribution,
+            droppedEvents: Int,
+            drainComplete: Boolean,
+            environment: ProfileEnvironment,
+        ): ProfilingCoverage =
+            inferForCollector(
+                strategy = collectorKind.toStrategyOrNull(),
+                collectorKind = collectorKind,
+                strategyReason = strategyReason,
+                processWide = processWide,
+                observations = observations,
+                stacks = stacks,
+                droppedEvents = droppedEvents,
+                drainComplete = drainComplete,
+                environment = environment,
+            )
+
+        private fun inferForCollector(
+            strategy: ProfileStrategy?,
+            collectorKind: ProfileCollectorKind,
+            strategyReason: String,
+            processWide: Boolean,
+            observations: List<ProfileObservation>,
+            stacks: StackAttribution,
+            droppedEvents: Int,
+            drainComplete: Boolean,
+            environment: ProfileEnvironment,
         ): ProfilingCoverage {
             val ioUring = inferIoUring(observations, environment)
             val pathQuality = inferPaths(observations)
-            val facts = analyzeObservations(strategy, observations, environment)
-            val warnings = inferWarnings(strategy, ioUring, pathQuality, droppedEvents, drainComplete, facts)
-            val complete = supportsCompleteEvidence(strategy, ioUring, pathQuality, droppedEvents, drainComplete, environment) &&
-                completeObservations(facts)
+            val facts = analyzeObservations(collectorKind, observations, environment)
+            val warnings = inferWarnings(collectorKind, ioUring, pathQuality, droppedEvents, drainComplete, facts)
+            val complete =
+                supportsCompleteEvidence(collectorKind, ioUring, pathQuality, droppedEvents, drainComplete, environment) &&
+                    completeObservations(facts)
             val boundDigest =
                 if (complete) {
                     io.mazewall.profiler.compiler.BobCompiler
@@ -361,7 +472,7 @@ public class ProfilingCoverage internal constructor(
                     null
                 }
             return ProfilingCoverage(
-                strategy = strategy,
+                selection = CollectorSelection(strategy, collectorKind),
                 strategyReason = strategyReason,
                 processWide = processWide,
                 ioUring = ioUring,
@@ -370,12 +481,12 @@ public class ProfilingCoverage internal constructor(
                 droppedEvents = droppedEvents,
                 drainComplete = drainComplete,
                 environment = environment,
-                integrity = ProfileIntegrity(complete, warnings, boundDigest),
-            ).withPathEvidence(observations)
+                integrity = ProfileIntegrity(complete, warnings, boundDigest, observations.flatMap { it.pathResolution.failures }),
+            )
         }
 
         private fun analyzeObservations(
-            strategy: ProfileStrategy,
+            collectorKind: ProfileCollectorKind,
             observations: List<ProfileObservation>,
             environment: ProfileEnvironment,
         ): InferenceFacts {
@@ -389,7 +500,7 @@ public class ProfilingCoverage internal constructor(
                 },
                 unknownOpenFlags = syscalls.mapNotNull { it.openFlagsEvidence as? OpenFlagsEvidence.Incomplete }.flatMap { it.unknownSymbols }.distinct(),
                 uringOpenUninspected = uring.any { UringOp.parse(it.opcode) is UringOp.Open },
-                hybridUnproven = strategy == ProfileStrategy.HYBRID_NO_URING && environment.ioUringDisabled != true,
+                hybridUnproven = collectorKind == ProfileCollectorKind.HYBRID_NO_URING && environment.ioUringDisabled != true,
                 unparsedConnectCount = syscalls.count { it.name.uppercase(java.util.Locale.ROOT) == "CONNECT" },
                 hasParsedConnect = observations.any { it is ProfileObservation.Connect },
                 unmappedSyscalls = syscalls
@@ -403,18 +514,18 @@ public class ProfilingCoverage internal constructor(
         }
 
         private fun inferWarnings(
-            strategy: ProfileStrategy,
+            collectorKind: ProfileCollectorKind,
             ioUring: IoUringVisibility,
             pathQuality: PathResolutionQuality,
             droppedEvents: Int,
             drainComplete: Boolean,
             facts: InferenceFacts,
         ): List<String> =
-            inferTransportWarnings(strategy, ioUring, pathQuality, droppedEvents, drainComplete) +
+            inferTransportWarnings(collectorKind, ioUring, pathQuality, droppedEvents, drainComplete) +
                 inferObservationWarnings(facts)
 
         private fun inferTransportWarnings(
-            strategy: ProfileStrategy,
+            collectorKind: ProfileCollectorKind,
             ioUring: IoUringVisibility,
             pathQuality: PathResolutionQuality,
             droppedEvents: Int,
@@ -424,7 +535,7 @@ public class ProfilingCoverage internal constructor(
                 if (ioUring == IoUringVisibility.BLIND) add("io_uring destinations were not observed; do not treat this BoB as an async path profile")
                 if (!drainComplete) add("event drain did not complete")
                 if (droppedEvents > 0) add("dropped $droppedEvents events")
-                if (ioUring == IoUringVisibility.UNSEEN && strategy == ProfileStrategy.EBPF) add("eBPF did not observe io_uring; destinations are unproven")
+                if (ioUring == IoUringVisibility.UNSEEN && collectorKind == ProfileCollectorKind.EBPF) add("eBPF did not observe io_uring; destinations are unproven")
                 if (pathQuality in incompletePathQualities) add("one or more path-bearing events did not fully resolve a path")
             }
 
@@ -458,7 +569,7 @@ public class ProfilingCoverage internal constructor(
             }
 
         private fun supportsCompleteEvidence(
-            strategy: ProfileStrategy,
+            collectorKind: ProfileCollectorKind,
             ioUring: IoUringVisibility,
             pathQuality: PathResolutionQuality,
             droppedEvents: Int,
@@ -466,12 +577,12 @@ public class ProfilingCoverage internal constructor(
             environment: ProfileEnvironment,
         ): Boolean =
             listOf(
-                strategy != ProfileStrategy.HOTSPOT_AGENTLESS,
+                collectorKind != ProfileCollectorKind.HOTSPOT_AGENTLESS,
                 drainComplete,
                 droppedEvents == 0,
                 ioUring != IoUringVisibility.BLIND,
-                ioUring != IoUringVisibility.UNSEEN || strategy != ProfileStrategy.EBPF,
-                strategy != ProfileStrategy.HYBRID_NO_URING || environment.ioUringDisabled == true,
+                ioUring != IoUringVisibility.UNSEEN || collectorKind != ProfileCollectorKind.EBPF,
+                collectorKind != ProfileCollectorKind.HYBRID_NO_URING || environment.ioUringDisabled == true,
                 ioUring != IoUringVisibility.DISABLED_FOR_HYBRID || environment.ioUringDisabled == true,
                 pathQuality !in incompletePathQualities,
             ).all { it }
@@ -552,25 +663,6 @@ public class ProfilingCoverage internal constructor(
             }
         }
     }
-}
-
-/**
- * Internal owner of typed diagnostics with the existing warnings-list projection.
- * Coverage copies retain this immutable record unless callers replace warnings.
- */
-private class PathDiagnostics(
-    warnings: List<String>,
-    failures: List<PathResolutionFailure>,
-) : java.util.AbstractList<String>() {
-    val failures: List<PathResolutionFailure> = java.util.List.copyOf(failures)
-    private val messages: List<String> =
-        java.util.List.copyOf(
-            (warnings + failures.map { "path operand ${it.operandIndex}: ${it.reason}; ${it.detail}" }).distinct(),
-        )
-
-    override val size: Int get() = messages.size
-
-    override fun get(index: Int): String = messages[index]
 }
 
 public class IncompleteProfileException(

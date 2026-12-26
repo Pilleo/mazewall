@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.profiler.hotspot.example
 
 import io.mazewall.platform.fd.CleanupFailures

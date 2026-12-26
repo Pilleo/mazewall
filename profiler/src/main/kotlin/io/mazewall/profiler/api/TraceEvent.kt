@@ -121,6 +121,14 @@ internal data class StackFrameDetail(
  * any [TraceEvent] instance.
  */
 internal sealed class TraceEvent {
+    private data class TraceEventEvidence(
+        val pathResolution: PathResolution? = null,
+        val connect: ConnectResolution? = null,
+        val execArgv: ExecArgvResolution? = null,
+        val openerExecutable: String? = null,
+        val transportProtocol: io.mazewall.profiler.compiler.ObservedTransportProtocol? = null,
+    )
+
     abstract val tid: Tid
     abstract val syscallName: String
     abstract val stackTrace: List<String>?
@@ -132,42 +140,62 @@ internal sealed class TraceEvent {
      */
     open val paths: List<String> get() = emptyList()
 
-    private var resolutionEvidence: PathResolution? = null
-    private var connectEvidence: ConnectResolution? = null
-    private var execArgvEvidence: ExecArgvResolution? = null
-    private var openerExeEvidence: String? = null
-    private var transportProtocolEvidence: io.mazewall.profiler.compiler.ObservedTransportProtocol? = null
+    private var evidence: TraceEventEvidence = TraceEventEvidence()
 
     @Volatile
     private var stackFrameDetailsStorage: List<StackFrameDetail>? = null
-    internal val connectResolution: ConnectResolution get() = connectEvidence ?: legacyConnectResolution(syscallName)
-    internal val execArgvResolution: ExecArgvResolution get() = execArgvEvidence ?: legacyExecArgvResolution(syscallName)
-    internal val openerExecutableInternal: String? get() = openerExeEvidence
+    internal val connectResolution: ConnectResolution get() = evidence.connect ?: legacyConnectResolution(syscallName)
+    internal val execArgvResolution: ExecArgvResolution get() = evidence.execArgv ?: legacyExecArgvResolution(syscallName)
+    internal val openerExecutableInternal: String? get() = evidence.openerExecutable
     internal var transportProtocol: io.mazewall.profiler.compiler.ObservedTransportProtocol?
-        get() = transportProtocolEvidence
+        get() = evidence.transportProtocol
         set(value) {
-            transportProtocolEvidence = value
+            evidence = evidence.copy(transportProtocol = value)
         }
 
     /** Typed collector evidence, or the explicitly lossy legacy-constructor projection. */
-    val pathResolution: PathResolution get() = resolutionEvidence ?: legacyPathResolution(syscallName, paths)
+    val pathResolution: PathResolution get() = evidence.pathResolution ?: legacyPathResolution(syscallName, paths)
 
     /** Copies attach immutable evidence before publishing the newly constructed event. */
     protected fun <E : TraceEvent> copyEvidenceTo(copy: E): E {
+        val current = evidence
+        var copiedEvidence = (copy as TraceEvent).evidence
         if (copy.syscallName == syscallName && copy.paths == paths) {
-            (copy as TraceEvent).resolutionEvidence = resolutionEvidence
-            copy.openerExeEvidence = openerExeEvidence
+            copiedEvidence =
+                copiedEvidence.copy(
+                    pathResolution = current.pathResolution,
+                    openerExecutable = current.openerExecutable,
+                )
         }
         if (this is Exec && copy is Exec && copy.syscallName == syscallName && copy.path == path) {
-            (copy as TraceEvent).execArgvEvidence = execArgvEvidence
+            copiedEvidence = copiedEvidence.copy(execArgv = current.execArgv)
         }
         if (this is Generic && copy is Generic && copy.syscallName == syscallName && copy.args == args) {
-            (copy as TraceEvent).connectEvidence = connectEvidence
-            copy.transportProtocolEvidence = transportProtocolEvidence
+            copiedEvidence =
+                copiedEvidence.copy(
+                    connect = current.connect,
+                    transportProtocol = current.transportProtocol,
+                )
         }
-        jvmStackTraceStorage?.let { (copy as TraceEvent).jvmStackTraceStorage = it }
-        stackFrameDetailsStorage?.let { (copy as TraceEvent).stackFrameDetailsStorage = it }
+        copy.evidence = copiedEvidence
+        jvmStackTraceStorage?.let { copy.jvmStackTraceStorage = it }
+        stackFrameDetailsStorage?.let { copy.stackFrameDetailsStorage = it }
         return copy
+    }
+
+    protected fun attachResolvedEvidence(
+        pathResolution: PathResolution,
+        connect: ConnectResolution,
+        execArgv: ExecArgvResolution,
+        openerExecutable: String?,
+    ) {
+        evidence =
+            evidence.copy(
+                pathResolution = pathResolution,
+                connect = connect,
+                execArgv = execArgv,
+                openerExecutable = openerExecutable,
+            )
     }
 
     @Volatile
@@ -570,11 +598,11 @@ internal sealed class TraceEvent {
     }
 
     internal fun attachConnectEvidence(evidence: ConnectResolution) {
-        connectEvidence = evidence
+        this.evidence = this.evidence.copy(connect = evidence)
     }
 
     internal fun attachExecArgvEvidence(evidence: ExecArgvResolution) {
-        execArgvEvidence = evidence
+        this.evidence = this.evidence.copy(execArgv = evidence)
     }
 
     companion object {
@@ -596,10 +624,12 @@ internal sealed class TraceEvent {
                     invoke(event.tid.value, event.syscallName, event.args.toLongArray(), event.paths, event.stackTrace)
                 }
             return base.also {
-                it.resolutionEvidence = event.pathResolution
-                it.connectEvidence = event.connectResolution
-                it.execArgvEvidence = event.execArgvResolution
-                it.openerExeEvidence = event.openerExecutable
+                it.attachResolvedEvidence(
+                    pathResolution = event.pathResolution,
+                    connect = event.connectResolution,
+                    execArgv = event.execArgvResolution,
+                    openerExecutable = event.openerExecutable,
+                )
             }
         }
 

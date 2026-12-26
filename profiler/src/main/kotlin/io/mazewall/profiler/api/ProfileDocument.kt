@@ -1,19 +1,16 @@
 package io.mazewall.profiler.api
 
+import io.mazewall.profiler.internal.EbpfLoadDto
+import io.mazewall.profiler.internal.PathResolutionCauseDto
+import io.mazewall.profiler.internal.PathResolutionFailureDto
+import io.mazewall.profiler.internal.ProfileDocumentDto
+import io.mazewall.profiler.internal.ProfileEnvironmentDto
+import io.mazewall.profiler.internal.ProfileIntegrityDto
+import io.mazewall.profiler.internal.ProfilingCoverageDto
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.boolean
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 
 /**
  * Versioned, operator-portable profile evidence. It carries the observed SBoB and
@@ -24,7 +21,14 @@ public class ProfileDocument private constructor(
     public val behavior: BillOfBehavior,
     public val coverage: ProfilingCoverage,
 ) {
-    public fun toJson(): String = serializer.encodeToString(JsonObject.serializer(), encoded())
+    public fun toJson(): String =
+        serializer.encodeToString(
+            ProfileDocumentDto(
+                formatVersion = formatVersion,
+                behavior = behavior.toDto(),
+                coverage = coverage.toDto(),
+            ),
+        )
 
     /** Exports the observed behavior and measured coverage as an SBOB v0.4.0 `RuntimeProfile`. */
     @JvmOverloads
@@ -102,13 +106,6 @@ public class ProfileDocument private constructor(
         }
     }
 
-    private fun encoded(): JsonObject =
-        buildJsonObject {
-            put("formatVersion", formatVersion)
-            put("behavior", serializer.parseToJsonElement(behavior.encodeBehaviorJson()))
-            put("coverage", coverage.encode())
-        }
-
     public companion object {
         public const val CURRENT_FORMAT_VERSION: Int = 1
 
@@ -117,142 +114,112 @@ public class ProfileDocument private constructor(
 
         @JvmStatic
         public fun fromJson(json: String): ProfileDocument {
-            val root = serializer.parseToJsonElement(json).jsonObject
-            val version = root.requiredInt("formatVersion")
-            require(version == CURRENT_FORMAT_VERSION) { "Unsupported profile document format version: $version" }
-            val coverage = root.required("coverage").jsonObject.decodeCoverage()
-            val behavior = BillOfBehavior.decodeJson(root.required("behavior").toString(), requireKnownSyscalls = coverage.complete)
-            return ProfileDocument(version, behavior, coverage.boundTo(behavior))
+            val dto = serializer.decodeFromString<ProfileDocumentDto>(json)
+            require(dto.formatVersion == CURRENT_FORMAT_VERSION) { "Unsupported profile document format version: ${dto.formatVersion}" }
+            val coverage = dto.coverage.toDomain()
+            val behavior = BillOfBehavior.fromDto(dto.behavior, requireKnownSyscalls = coverage.complete)
+            return ProfileDocument(dto.formatVersion, behavior, coverage.boundTo(behavior))
         }
     }
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 private val serializer = Json {
     prettyPrint = true
+    encodeDefaults = true
+    explicitNulls = false
     ignoreUnknownKeys = false
 }
 
-private fun ProfilingCoverage.encode(): JsonObject =
-    buildJsonObject {
-        put("strategy", strategy.name)
-        put("strategyReason", strategyReason)
-        put("processWide", processWide)
-        put("ioUring", ioUring.name)
-        put("pathResolution", pathResolution.name)
-        put("stacks", stacks.name)
-        put("droppedEvents", droppedEvents)
-        put("drainComplete", drainComplete)
-        put(
-            "environment",
-            buildJsonObject {
-                put("kernelRelease", environment.kernelRelease)
-                put("ebpfLoad", environment.ebpfLoad.encode())
-                environment.landlockAbi?.let { put("landlockAbi", it) }
-                environment.ioUringDisabled?.let { put("ioUringDisabled", it) }
+private fun ProfilingCoverage.toDto(): ProfilingCoverageDto =
+    ProfilingCoverageDto(
+        strategy = collectorKind.name,
+        strategyReason = strategyReason,
+        processWide = processWide,
+        ioUring = ioUring.name,
+        pathResolution = pathResolution.name,
+        stacks = stacks.name,
+        droppedEvents = droppedEvents,
+        drainComplete = drainComplete,
+        environment =
+            ProfileEnvironmentDto(
+                kernelRelease = environment.kernelRelease,
+                ebpfLoad = environment.ebpfLoad.toDto(),
+                landlockAbi = environment.landlockAbi,
+                ioUringDisabled = environment.ioUringDisabled,
+            ),
+        integrity =
+            ProfileIntegrityDto(
+                complete = complete,
+                warnings = warnings,
+            ),
+        pathFailures =
+            pathFailures.map { failure ->
+                PathResolutionFailureDto(
+                    operandIndex = failure.operandIndex,
+                    reason = encodePathFailureReason(failure.reason),
+                    detail = failure.detail,
+                    cause = failure.cause?.let { PathResolutionCauseDto(it.type, it.message) },
+                )
             },
-        )
-        put(
-            "integrity",
-            buildJsonObject {
-                put("complete", complete)
-                put("warnings", buildJsonArray { warnings.forEach { add(JsonPrimitive(it)) } })
-            },
-        )
-        put(
-            "pathFailures",
-            buildJsonArray {
-                pathFailures.forEach { failure ->
-                    add(
-                        buildJsonObject {
-                            put("operandIndex", failure.operandIndex)
-                            put("reason", encodePathFailureReason(failure.reason))
-                            put("detail", failure.detail)
-                            failure.cause?.let { cause ->
-                                put(
-                                    "cause",
-                                    buildJsonObject {
-                                        put("type", cause.type)
-                                        cause.message?.let { put("message", it) }
-                                    },
-                                )
-                            }
-                        },
-                    )
-                }
-            },
-        )
+    )
+
+private fun EbpfLoad.toDto(): EbpfLoadDto =
+    when (this) {
+        EbpfLoad.Available -> EbpfLoadDto(kind = "AVAILABLE")
+        EbpfLoad.UserNamespaceRoot -> EbpfLoadDto(kind = "USER_NAMESPACE_ROOT")
+        is EbpfLoad.Denied -> EbpfLoadDto(kind = "DENIED", reason = reason)
     }
 
-private fun EbpfLoad.encode(): JsonObject =
-    buildJsonObject {
-        when (this@encode) {
-            EbpfLoad.Available -> put("kind", "AVAILABLE")
-            EbpfLoad.UserNamespaceRoot -> put("kind", "USER_NAMESPACE_ROOT")
-            is EbpfLoad.Denied -> {
-                put("kind", "DENIED")
-                put("reason", reason)
-            }
-        }
-    }
-
-private fun JsonObject.decodeCoverage(): ProfilingCoverage {
-    val environment = required("environment").jsonObject
-    val integrity = required("integrity").jsonObject
-    val decoded =
-        ProfilingCoverage(
-            strategy = enumValueOf(requiredString("strategy")),
-            strategyReason = requiredString("strategyReason"),
-            processWide = requiredBoolean("processWide"),
-            ioUring = enumValueOf(requiredString("ioUring")),
-            pathResolution = enumValueOf(requiredString("pathResolution")),
-            stacks = enumValueOf(requiredString("stacks")),
-            droppedEvents = requiredInt("droppedEvents"),
-            drainComplete = requiredBoolean("drainComplete"),
-            environment = ProfileEnvironment(
-                kernelRelease = environment.requiredString("kernelRelease"),
-                ebpfLoad = environment.required("ebpfLoad").jsonObject.decodeEbpfLoad(),
-                landlockAbi = environment["landlockAbi"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.int,
-                ioUringDisabled = environment["ioUringDisabled"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.boolean,
+private fun ProfilingCoverageDto.toDomain(): ProfilingCoverage {
+    val collectorKind = enumValueOf<ProfileCollectorKind>(strategy)
+    return ProfilingCoverage(
+        selection = CollectorSelection(collectorKind.toStrategyOrNull(), collectorKind),
+        strategyReason = strategyReason,
+        processWide = processWide,
+        ioUring = enumValueOf(ioUring),
+        pathResolution = enumValueOf(pathResolution),
+        stacks = enumValueOf(stacks),
+        droppedEvents = droppedEvents,
+        drainComplete = drainComplete,
+        environment =
+            ProfileEnvironment(
+                kernelRelease = environment.kernelRelease,
+                ebpfLoad = environment.ebpfLoad.toDomain(),
+                landlockAbi = environment.landlockAbi,
+                ioUringDisabled = environment.ioUringDisabled,
             ),
-            integrity = ProfileIntegrity(
-                complete = integrity.requiredBoolean("complete"),
-                warnings = integrity.required("warnings").jsonArray.map { it.jsonPrimitive.content },
+        integrity =
+            ProfileIntegrity(
+                complete = integrity.complete,
+                warnings = integrity.warnings,
+                pathFailures = pathFailures.map(PathResolutionFailureDto::toDomain),
             ),
-        )
-    return decoded.withPathFailures(required("pathFailures").jsonArray.map(JsonElement::decodePathFailure))
+    )
 }
 
-private fun JsonObject.decodeEbpfLoad(): EbpfLoad =
-    when (requiredString("kind")) {
+private fun EbpfLoadDto.toDomain(): EbpfLoad =
+    when (kind) {
         "AVAILABLE" -> EbpfLoad.Available
         "USER_NAMESPACE_ROOT" -> EbpfLoad.UserNamespaceRoot
-        "DENIED" -> EbpfLoad.Denied(requiredString("reason"))
+        "DENIED" -> EbpfLoad.Denied(requireNotNull(reason) { "eBPF load status 'DENIED' is missing 'reason'" })
         else -> throw IllegalArgumentException("Unknown eBPF load status")
     }
 
-private fun JsonElement.decodePathFailure(): PathResolutionFailure {
-    val raw = jsonObject
-    val cause =
-        raw["cause"]?.takeUnless { it is JsonNull }?.jsonObject?.let {
-            PathResolutionCause(
-                it.requiredString("type"),
-                it["message"]?.takeUnless { msg -> msg is JsonNull }?.jsonPrimitive?.content,
-            )
-        }
-    return PathResolutionFailure(
-        operandIndex = raw.requiredInt("operandIndex"),
+private fun PathResolutionFailureDto.toDomain(): PathResolutionFailure =
+    PathResolutionFailure(
+        operandIndex = operandIndex,
         reason =
-            when (raw.requiredString("reason")) {
+            when (reason) {
                 "VmReadDenied" -> PathResolutionFailure.Reason.VmReadDenied
                 "Missing" -> PathResolutionFailure.Reason.Missing
                 "DirFdUnresolved" -> PathResolutionFailure.Reason.DirFdUnresolved
                 "Truncated" -> PathResolutionFailure.Reason.Truncated
                 else -> throw IllegalArgumentException("Unknown path failure reason")
             },
-        detail = raw.requiredString("detail"),
-        cause = cause,
+        detail = detail,
+        cause = cause?.let { PathResolutionCause(it.type, it.message) },
     )
-}
 
 private fun encodePathFailureReason(reason: PathResolutionFailure.Reason): String =
     when (reason) {
@@ -261,11 +228,3 @@ private fun encodePathFailureReason(reason: PathResolutionFailure.Reason): Strin
         PathResolutionFailure.Reason.DirFdUnresolved -> "DirFdUnresolved"
         PathResolutionFailure.Reason.Truncated -> "Truncated"
     }
-
-private fun JsonObject.required(name: String): JsonElement = requireNotNull(this[name]) { "Profile document is missing '$name'" }
-
-private fun JsonObject.requiredString(name: String): String = required(name).jsonPrimitive.content
-
-private fun JsonObject.requiredInt(name: String): Int = required(name).jsonPrimitive.int
-
-private fun JsonObject.requiredBoolean(name: String): Boolean = required(name).jsonPrimitive.boolean

@@ -164,7 +164,7 @@ internal object ProfileArtifactPublisher {
             collectors.add(
                 JSON
                     .createObjectNode()
-                    .put("strategy", coverage.strategy.name)
+                    .put("strategy", coverage.collectorKind.name)
                     .put("strategyReason", coverage.strategyReason)
                     .put("processWide", coverage.processWide)
                     .put("ioUring", coverage.ioUring.name)

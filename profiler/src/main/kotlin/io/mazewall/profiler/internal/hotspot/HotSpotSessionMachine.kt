@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.profiler.internal.hotspot
 
 private const val STARTUP_NANOS = 10_000_000_000L

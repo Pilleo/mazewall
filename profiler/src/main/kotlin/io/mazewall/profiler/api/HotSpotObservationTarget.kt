@@ -1,6 +1,10 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.profiler.api
 
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.platform.lifecycle.Pid
+import org.jetbrains.annotations.ApiStatus
 
 /**
  * Independently discovered host identity, not identity learned from collector output.
@@ -9,6 +13,8 @@ import io.mazewall.platform.lifecycle.Pid
  * in JVM signed [Long] fields. Compare them with [java.lang.Long.compareUnsigned] and format them
  * with [java.lang.Long.toUnsignedString].
  */
+@MazewallExperimental
+@ApiStatus.Experimental
 @OptIn(ExperimentalStdlibApi::class)
 @JvmExposeBoxed
 public data class HotSpotObservationTarget(

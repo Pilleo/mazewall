@@ -750,4 +750,106 @@ class BillOfBehaviorTest {
         val parsed = BillOfBehavior.decodeJson(original.encodeBehaviorJson(), requireKnownSyscalls = false)
         assertEquals(original.connects, parsed.connects)
     }
+
+    @Test
+    fun `encodeBehaviorJson rolls up pruned child openDetails into surviving ancestor directory`(
+        @org.junit.jupiter.api.io.TempDir tempDir: java.nio.file.Path,
+    ) {
+        val dir = tempDir.toRealPath()
+        val childA = dir.resolve("a.conf")
+        val childB = dir.resolve("sub/b.conf")
+        Files.createDirectories(childB.parent)
+        Files.writeString(childA, "a")
+        Files.writeString(childB, "b")
+        val original =
+            BillOfBehavior.withEvidence(
+                opens = setOf(dir.toString(), childA.toString(), childB.toString()),
+                syscalls = setOf(Syscall.OPENAT),
+                sbobEvidence =
+                    io.mazewall.profiler.compiler.SbobObservationEvidence(
+                        openDetails =
+                            mapOf(
+                                dir.toString() to
+                                    io.mazewall.profiler.compiler.ObservedOpenDetail(
+                                        flagMasks = setOf(0L),
+                                        hasIncompleteFlags = false,
+                                        processes = setOf("/usr/bin/app"),
+                                    ),
+                                childA.toString() to
+                                    io.mazewall.profiler.compiler.ObservedOpenDetail(
+                                        flagMasks = setOf(0x80000L), // O_CLOEXEC
+                                        hasIncompleteFlags = false,
+                                        processes = setOf("/usr/bin/helper"),
+                                    ),
+                                childB.toString() to
+                                    io.mazewall.profiler.compiler.ObservedOpenDetail(
+                                        flagMasks = setOf(1L),
+                                        hasIncompleteFlags = true,
+                                        processes = setOf("/usr/bin/worker"),
+                                    ),
+                            ),
+                    ),
+            )
+        val dto = original.toDto()
+        assertEquals(setOf(dir.toString()), dto.opens)
+        val merged = dto.sbobEvidence?.openDetails?.get(dir.toString())
+        assertEquals(setOf(0L, 1L, 0x80000L), merged?.flagMasks)
+        assertTrue(merged?.hasIncompleteFlags == true)
+        assertEquals(setOf("/usr/bin/app", "/usr/bin/helper", "/usr/bin/worker"), merged.processes)
+    }
+
+    @Test
+    fun `toDto sorts connects resolvedArgvs openFlagsUnknownSymbols and stackProfile deterministically`() {
+        val openA =
+            TraceEvent.Open(
+                tid = Tid(1),
+                syscallName = "OPENAT",
+                path = "/b",
+                flags = 0L,
+                mode = 0,
+                openFlagsEvidence = OpenFlagsEvidence.Incomplete(0L, linkedSetOf("Z_FLAG", "A_FLAG")),
+            )
+        val openB =
+            TraceEvent.Open(
+                tid = Tid(2),
+                syscallName = "OPENAT",
+                path = "/a",
+                flags = 0L,
+                mode = 0,
+                openFlagsEvidence = OpenFlagsEvidence.Incomplete(0L, linkedSetOf("B_FLAG", "A_FLAG")),
+            )
+        val frame = StackTraceElement("pkg.App", "run", "App.kt", 10)
+        val bob =
+            BillOfBehavior.withEvidence(
+                opens = setOf("/a", "/b"),
+                execs = setOf("/bin/tool"),
+                connects = linkedSetOf(NetworkEndpoint("127.0.0.1", 9000), NetworkEndpoint("127.0.0.1", 5432)),
+                syscalls = setOf(Syscall.OPENAT, Syscall.EXECVE, Syscall.CONNECT),
+                stackProfile = linkedMapOf(openA to listOf(arrayOf(frame)), openB to listOf(arrayOf(frame))),
+                sbobEvidence =
+                    io.mazewall.profiler.compiler.SbobObservationEvidence(
+                        execDetails =
+                            mapOf(
+                                "/bin/tool" to
+                                    io.mazewall.profiler.compiler.ObservedExecDetail(
+                                        resolvedArgvs = linkedSetOf(listOf("/bin/tool", "z"), listOf("/bin/tool", "a")),
+                                        hasUnresolvedArgv = false,
+                                    ),
+                            ),
+                    ),
+            )
+        val dto = bob.toDto()
+        assertEquals(listOf("127.0.0.1:5432", "127.0.0.1:9000"), dto.connects.toList())
+        assertEquals(
+            listOf(listOf("/bin/tool", "a"), listOf("/bin/tool", "z")),
+            dto.sbobEvidence
+                ?.execDetails
+                ?.get("/bin/tool")
+                ?.resolvedArgvs
+                ?.toList(),
+        )
+        assertEquals(listOf(listOf("/a"), listOf("/b")), dto.stackProfile.map { it.paths })
+        assertEquals(listOf("A_FLAG", "B_FLAG"), dto.stackProfile[0].openFlagsUnknownSymbols.toList())
+        assertEquals(listOf("A_FLAG", "Z_FLAG"), dto.stackProfile[1].openFlagsUnknownSymbols.toList())
+    }
 }

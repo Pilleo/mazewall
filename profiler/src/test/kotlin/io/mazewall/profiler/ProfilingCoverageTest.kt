@@ -8,6 +8,7 @@ import io.mazewall.profiler.api.IoUringVisibility
 import io.mazewall.profiler.api.ObservationCorrelation
 import io.mazewall.profiler.api.ObservationSource
 import io.mazewall.profiler.api.PathResolutionQuality
+import io.mazewall.profiler.api.ProfileCollectorKind
 import io.mazewall.profiler.api.ProfileDocument
 import io.mazewall.profiler.api.ProfileEnvironment
 import io.mazewall.profiler.api.ProfileEvidence
@@ -20,6 +21,7 @@ import io.mazewall.profiler.api.StackAttribution
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -44,7 +46,8 @@ class ProfilingCoverageTest {
 
         val docJson = ProfilingResult(Unit, BillOfBehavior(), emptyMap(), blocked).toProfileDocumentJson()
         val roundTripped = ProfileDocument.fromJson(docJson)
-        assertEquals(ProfileStrategy.SUBPROCESS_USER_NOTIF, roundTripped.coverage.strategy)
+        assertEquals(ProfileCollectorKind.SUBPROCESS_USER_NOTIF, roundTripped.coverage.collectorKind)
+        assertNull(roundTripped.coverage.strategy)
         assertEquals(IoUringVisibility.BLOCKED, roundTripped.coverage.ioUring)
         assertTrue(roundTripped.coverage.complete)
 
@@ -149,5 +152,51 @@ class ProfilingCoverageTest {
             ),
             coverage.warnings,
         )
+    }
+
+    @Test
+    fun `ProfileIntegrity stores explicit pathFailures and ProfileCollectorKind separates non-session collectors`() {
+        val failure =
+            io.mazewall.profiler.api.PathResolutionFailure(
+                operandIndex = 0,
+                reason = io.mazewall.profiler.api.PathResolutionFailure.Reason.Missing,
+                detail = "missing operand",
+            )
+        val integrity = ProfileIntegrity(complete = false, warnings = listOf("base warning"), pathFailures = listOf(failure))
+        assertEquals(listOf(failure), integrity.pathFailures)
+        assertEquals(
+            listOf("base warning", "path operand 0: Missing; missing operand"),
+            integrity.warnings,
+        )
+        val withFailure = ProfilingCoverage.absent().copy(integrity = integrity)
+        assertEquals(listOf(failure), withFailure.pathFailures)
+
+        val strace =
+            ProfilingCoverage.infer(
+                collectorKind = ProfileCollectorKind.STRACE,
+                strategyReason = "floor probe",
+                processWide = true,
+                observations = emptyList(),
+                stacks = StackAttribution.SKIPPED,
+                droppedEvents = 0,
+                drainComplete = true,
+                environment = ProfilingCoverage.absent().environment,
+            )
+        assertEquals(ProfileCollectorKind.STRACE, strace.collectorKind)
+        assertNull(strace.strategy)
+
+        val auto =
+            ProfilingCoverage.infer(
+                strategy = ProfileStrategy.AUTO,
+                strategyReason = "auto selected user_notif",
+                processWide = true,
+                observations = emptyList(),
+                stacks = StackAttribution.SKIPPED,
+                droppedEvents = 0,
+                drainComplete = true,
+                environment = ProfilingCoverage.absent().environment,
+            )
+        assertEquals(ProfileCollectorKind.USER_NOTIF, auto.collectorKind)
+        assertEquals(ProfileStrategy.AUTO, auto.strategy)
     }
 }

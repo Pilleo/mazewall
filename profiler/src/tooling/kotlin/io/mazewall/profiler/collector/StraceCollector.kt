@@ -14,32 +14,52 @@ import io.mazewall.profiler.internal.ProfilerSyscallCatalog
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.Locale
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.locks.LockSupport
 
 /**
- * Descendant `strace -ff` collector. Emits [ProfileObservation]s only.
+ * Descendant `strace -ff` collector (tooling-only). Emits [ProfileObservation]s only.
  *
- * Parent-child ptrace is allowed under Yama `ptrace_scope=1`. This is not an
- * `io_uring` tracer.
+ * Parent-child ptrace is allowed under Yama `ptrace_scope=1`. `io_uring` syscalls are traced
+ * solely to mark visibility as [IoUringVisibility.BLIND] (destinations remain unobserved).
  */
 internal class StraceCollector(
     private val workloadClass: Class<out TraceableWorkload>? = null,
     private val recordedLog: Path? = null,
 ) : ProfileCollector {
     internal companion object {
+        internal const val STRACE_TRACE_FILTER: String = "trace=file,network,io_uring_setup,io_uring_enter,io_uring_register"
         private const val TRACE_FILE_PREFIX = "trace"
         const val WORKLOAD_TIMEOUT_SECONDS = 60L
         val workloadTimeout: Duration = Duration.ofSeconds(WORKLOAD_TIMEOUT_SECONDS)
 
-        /** Reconstructs single-log `<tid> <syscall>` lines from `strace -ff` per-thread files. */
-        internal fun readPerThreadTraceLogs(
+        internal fun buildStraceCommand(
+            outputPrefix: Path,
+            workloadClassName: String,
+        ): List<String> =
+            listOf(
+                "strace",
+                "-ff",
+                "-e",
+                STRACE_TRACE_FILTER,
+                "-o",
+                outputPrefix.toAbsolutePath().toString(),
+                System.getProperty("java.home") + "/bin/java",
+                "-cp",
+                System.getProperty("java.class.path"),
+                "io.mazewall.profiler.strace.StraceWorkloadRunner",
+                workloadClassName,
+            )
+
+        /** Streams `strace -ff` per-thread trace files line-by-line into [StraceLogParser]. */
+        internal fun parsePerThreadTraceLogs(
             logDir: Path,
             prefix: String = TRACE_FILE_PREFIX,
-        ): String {
-            if (!Files.isDirectory(logDir)) return ""
+        ): StraceLogParser.StraceParseResult {
+            if (!Files.isDirectory(logDir)) return StraceLogParser.StraceParseResult(emptyList(), 0)
             val filePrefix = "$prefix."
             val threadFiles =
                 Files.list(logDir).use { entries ->
@@ -48,9 +68,14 @@ internal class StraceCollector(
                         .mapNotNull { parseThreadTraceFile(it, filePrefix) }
                         .sortedBy { it.first }
                 }
-            return buildString {
-                threadFiles.forEach { (tid, file) -> appendThreadTraceLines(tid, file) }
+            val observations = mutableListOf<ProfileObservation>()
+            var dropped = 0
+            for ((tid, file) in threadFiles) {
+                val parsed = parseSingleThreadFile(tid, file)
+                observations += parsed.observations
+                dropped += parsed.droppedRecords
             }
+            return StraceLogParser.StraceParseResult(observations, dropped)
         }
 
         private fun parseThreadTraceFile(
@@ -63,20 +88,28 @@ internal class StraceCollector(
             return tid?.let { it to path }
         }
 
-        private fun StringBuilder.appendThreadTraceLines(
+        private fun parseSingleThreadFile(
             tid: Int,
             file: Path,
-        ) {
-            for (line in Files.readAllLines(file)) {
-                val trimmed = line.trim()
-                if (trimmed.isEmpty()) continue
-                if (trimmed.startsWith("+++") || trimmed.startsWith("---")) {
-                    append(trimmed).append('\n')
-                } else {
-                    append(tid).append(' ').append(trimmed).append('\n')
-                }
+        ): StraceLogParser.StraceParseResult =
+            Files.newBufferedReader(file).use { reader ->
+                val prefixedLines =
+                    reader
+                        .lineSequence()
+                        .mapNotNull { raw ->
+                            val trimmed = raw.trim()
+                            when {
+                                trimmed.isEmpty() -> null
+                                trimmed.startsWith("+++") || trimmed.startsWith("---") -> trimmed
+                                else -> "$tid $trimmed"
+                            }
+                        }
+                StraceLogParser.parseLines(prefixedLines)
             }
-        }
+
+        internal fun hasUringSyscall(obs: ProfileObservation): Boolean =
+            obs is ProfileObservation.Syscall &&
+                obs.name.uppercase(Locale.ROOT) in ProfilerSyscallCatalog.IO_URING_SYSCALLS
 
         private fun deleteDirectoryTree(dir: Path) {
             if (!Files.exists(dir)) return
@@ -89,56 +122,42 @@ internal class StraceCollector(
     }
 
     override val source: ObservationSource = ObservationSource.STRACE
-    private var logText: String? = null
+    private var collectedDrain: CollectorDrain? = null
 
     override fun start() {
-        logText = when {
-            recordedLog != null -> Files.readString(recordedLog)
-            workloadClass != null -> spawnAndRead(workloadClass)
-            else -> throw IllegalArgumentException("StraceCollector needs a workload class or a recorded log")
-        }
+        val parsed =
+            when {
+                recordedLog != null ->
+                    Files.newBufferedReader(recordedLog).use { reader ->
+                        StraceLogParser.parseLines(reader.lineSequence())
+                    }
+                workloadClass != null -> spawnAndParse(workloadClass)
+                else -> throw IllegalArgumentException("StraceCollector needs a workload class or a recorded log")
+            }
+        val ioUring =
+            if (parsed.observations.any(::hasUringSyscall)) {
+                IoUringVisibility.BLIND
+            } else {
+                IoUringVisibility.UNSEEN
+            }
+        collectedDrain =
+            CollectorDrain(
+                observations = parsed.observations,
+                droppedEvents = parsed.droppedRecords,
+                drainComplete = true,
+                ioUring = ioUring,
+            )
     }
 
-    override fun drain(): CollectorDrain {
-        val text = checkNotNull(logText) { "StraceCollector.start() was not called" }
-        val parseResult = StraceLogParser.parseWithStats(text)
-        val observations = parseResult.observations
-        val ioUring = if (observations.any { hasUring(it) }) {
-            IoUringVisibility.BLIND
-        } else {
-            IoUringVisibility.UNSEEN
-        }
-        return CollectorDrain(
-            observations = observations,
-            droppedEvents = parseResult.droppedRecords,
-            drainComplete = true,
-            ioUring = ioUring,
-        )
-    }
+    override fun drain(): CollectorDrain = checkNotNull(collectedDrain) { "StraceCollector.start() was not called" }
 
     override fun retire() {
-        logText = null
+        collectedDrain = null
     }
 
-    private fun hasUring(obs: ProfileObservation): Boolean =
-        obs is ProfileObservation.Syscall &&
-            obs.name in ProfilerSyscallCatalog.IO_URING_SYSCALLS
-
-    private fun spawnAndRead(workloadClass: Class<out TraceableWorkload>): String =
+    private fun spawnAndParse(workloadClass: Class<out TraceableWorkload>): StraceLogParser.StraceParseResult =
         executeTraceSession(StraceProcessTree::terminate) { tempLogDir, tempOut, tempErr, registerProcess ->
-            val cmd = listOf(
-                "strace",
-                "-ff",
-                "-e",
-                "trace=file,network",
-                "-o",
-                tempLogDir.resolve(TRACE_FILE_PREFIX).toAbsolutePath().toString(),
-                System.getProperty("java.home") + "/bin/java",
-                "-cp",
-                System.getProperty("java.class.path"),
-                "io.mazewall.profiler.strace.StraceWorkloadRunner",
-                workloadClass.name,
-            )
+            val cmd = buildStraceCommand(tempLogDir.resolve(TRACE_FILE_PREFIX), workloadClass.name)
             val ownedProcess = StraceProcessTree.start(cmd, tempOut, tempErr)
             registerProcess(ownedProcess)
             StraceProcessTree.await(ownedProcess, workloadTimeout, "child strace process")
@@ -146,13 +165,13 @@ internal class StraceCollector(
             check(exitCode == 0) {
                 "Child JVM failed with exit code $exitCode. Stdout: ${Files.readString(tempOut)}, Stderr: ${Files.readString(tempErr)}"
             }
-            readPerThreadTraceLogs(tempLogDir)
+            parsePerThreadTraceLogs(tempLogDir)
         }
 
-    internal fun executeTraceSession(
+    internal fun <T> executeTraceSession(
         terminateProcess: (OwnedStraceProcess) -> Unit = StraceProcessTree::terminate,
-        block: (tempLogDir: Path, tempOut: Path, tempErr: Path, registerProcess: (OwnedStraceProcess) -> Unit) -> String,
-    ): String {
+        block: (tempLogDir: Path, tempOut: Path, tempErr: Path, registerProcess: (OwnedStraceProcess) -> Unit) -> T,
+    ): T {
         var tempLogDir: Path? = null
         var tempOut: Path? = null
         var tempErr: Path? = null
@@ -251,7 +270,7 @@ internal object StraceProcessTree {
         val initialHandles = snapshotTree(owned.process)
         try {
             initialHandles.filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroy)
-            ownedPgid?.let { pgid -> val _ = native.process.kill(-pgid, NativeConstants.SIGTERM) }
+            ownedPgid?.let { pgid -> native.process.kill(-pgid, NativeConstants.SIGTERM) }
             awaitGroupAndHandles(owned, ownedPgid, initialHandles, timeout, native, interruption)
 
             if (hasLivingTargets(owned, ownedPgid, initialHandles, native)) {
@@ -262,7 +281,7 @@ internal object StraceProcessTree {
                 do {
                     liveHandles = (snapshotTree(owned.process) + liveHandles).distinct()
                     liveHandles.filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroyForcibly)
-                    ownedPgid?.let { pgid -> val _ = native.process.kill(-pgid, NativeConstants.SIGKILL) }
+                    ownedPgid?.let { pgid -> native.process.kill(-pgid, NativeConstants.SIGKILL) }
                     awaitStep(owned, ownedPgid, liveHandles, killDeadline, native, interruption)
                 } while (hasLivingTargets(owned, ownedPgid, liveHandles, native) && System.nanoTime() - killStart < killTimeoutNanos)
             }
