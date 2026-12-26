@@ -162,10 +162,9 @@ internal object LiveCorridorPlanResolver {
             }
             return
         }
-        val location =
-            requireNotNull(cls.protectionDomain?.codeSource?.location) {
-                "Missing CodeSource for class ${cls.name}"
-            }
+        val protectionDomain = requireNotNull(cls.protectionDomain) { "Missing ProtectionDomain for class ${cls.name}" }
+        val codeSource = requireNotNull(protectionDomain.codeSource) { "Missing CodeSource for class ${cls.name}" }
+        val location = requireNotNull(codeSource.location) { "Missing CodeSource location for class ${cls.name}" }
         val jarPath = Path.of(location.toURI()).toRealPath()
         require(Files.isRegularFile(jarPath)) {
             "Pinned artifact must be a regular JAR file for class ${cls.name}: $jarPath"
@@ -237,11 +236,11 @@ internal object LiveCorridorPlanResolver {
         cls: Class<*>,
         methodName: String,
     ) {
-        if (ClassLoader::class.java.isAssignableFrom(cls) && methodName in FORBIDDEN_CLASSLOADER_METHODS) {
-            throw IllegalArgumentException("ClassLoader method forbidden in LiveCorridorPlan: ${cls.name}.$methodName")
+        require(!(ClassLoader::class.java.isAssignableFrom(cls) && methodName in FORBIDDEN_CLASSLOADER_METHODS)) {
+            "ClassLoader method forbidden in LiveCorridorPlan: ${cls.name}.$methodName"
         }
-        if (cls === Class::class.java && methodName in FORBIDDEN_CLASS_METHODS) {
-            throw IllegalArgumentException("Reflective Class method forbidden in LiveCorridorPlan: ${cls.name}.$methodName")
+        require(!(cls === Class::class.java && methodName in FORBIDDEN_CLASS_METHODS)) {
+            "Reflective Class method forbidden in LiveCorridorPlan: ${cls.name}.$methodName"
         }
     }
 
