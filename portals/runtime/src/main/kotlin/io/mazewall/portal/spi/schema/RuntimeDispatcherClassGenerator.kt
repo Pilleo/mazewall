@@ -2,6 +2,7 @@ package io.mazewall.portal.spi.schema
 
 import io.mazewall.portal.spi.schema.BoundaryTypes.Kind
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_ADAPTER_ARRAY
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_AUX_CODEC
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_BYTE_ARRAY
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_CODEC
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_CONTINUATION
@@ -134,9 +135,15 @@ internal object RuntimeDispatcherClassGenerator {
             orderMostSpecificFirst(
                 method.declaredExceptions.withIndex().filter { Exception::class.java.isAssignableFrom(it.value) },
             )
+        val hasAuxiliary = method.parameters.any { it.kind is Kind.Blob || it.kind is Kind.InputSnapshot }
+        if (hasAuxiliary) {
+            val target = DispatchMethodSpec(contract, method, methodIndex, mtd, contractDesc, suspendTargetName, catchEntries)
+            emitAuxiliaryDispatcherMethod(clb, dispatcherDesc, target, adapterCtx, helpers)
+            return
+        }
         clb.withMethodBody("dispatchMethod_$methodIndex", mtd, ACC_PRIVATE or ACC_STATIC) { cb ->
             val adaptersSlot = if (adapterCtx.hasAdapters) cb.parameterSlot(DISPATCH_METHOD_ADAPTERS_PARAM) else -1
-            val readerSlot = emitDispatcherReaderSetup(cb, "${contract.name}.${method.method.name}", method.capabilityCount)
+            val readerSlot = emitDispatcherReaderSetup(cb, "${contract.name}.${method.method.name}", method.capabilityCount, hasAuxiliary = false)
             val (argSlots, argDeferred) = emitDecodeParameters(cb, dispatcherDesc, method, readerSlot, adaptersSlot, adapterCtx, helpers)
             cb.aload(readerSlot)
             cb.invokevirtual(CD_READER, "requireExhausted", MTD_VOID)
@@ -144,23 +151,102 @@ internal object RuntimeDispatcherClassGenerator {
         }
     }
 
+    private class DispatchMethodSpec(
+        val contract: Class<*>,
+        val method: RuntimeMethodSchema,
+        val methodIndex: Int,
+        val mtd: MethodTypeDesc,
+        val contractDesc: ClassDesc,
+        val suspendTargetName: String?,
+        val catchEntries: List<IndexedValue<Class<out Throwable>>>,
+    )
+
+    private fun emitAuxiliaryDispatcherMethod(
+        clb: ClassBuilder,
+        dispatcherDesc: ClassDesc,
+        spec: DispatchMethodSpec,
+        adapterCtx: RuntimeAdapterCodecCtx,
+        helpers: RuntimeCodecHelperEmitter,
+    ) {
+        val bodyMtd =
+            if (adapterCtx.hasAdapters) {
+                MethodTypeDesc.of(CD_BYTE_ARRAY, CD_OBJECT, CD_READER, CD_LIST, CD_ADAPTER_ARRAY)
+            } else {
+                MethodTypeDesc.of(CD_BYTE_ARRAY, CD_OBJECT, CD_READER, CD_LIST)
+            }
+        val bodyName = "dispatchMethodBody_${spec.methodIndex}"
+        clb.withMethodBody(bodyName, bodyMtd, ACC_PRIVATE or ACC_STATIC) { cb ->
+            val adaptersSlot = if (adapterCtx.hasAdapters) cb.parameterSlot(DISPATCH_METHOD_ADAPTERS_PARAM) else -1
+            val readerSlot = cb.parameterSlot(1)
+            val (argSlots, argDeferred) = emitDecodeParameters(cb, dispatcherDesc, spec.method, readerSlot, adaptersSlot, adapterCtx, helpers)
+            cb.aload(readerSlot)
+            cb.invokevirtual(CD_READER, "requireExhausted", MTD_VOID)
+            emitGuardedTargetCall(
+                cb,
+                dispatcherDesc,
+                spec.contractDesc,
+                spec.method,
+                spec.suspendTargetName,
+                spec.catchEntries,
+                argSlots,
+                argDeferred,
+                adaptersSlot,
+                helpers,
+            )
+        }
+        clb.withMethodBody("dispatchMethod_${spec.methodIndex}", spec.mtd, ACC_PRIVATE or ACC_STATIC) { cb ->
+            val readerSlot = emitDispatcherReaderSetup(cb, "${spec.contract.name}.${spec.method.method.name}", spec.method.capabilityCount, hasAuxiliary = true)
+            val tryStart = cb.newLabel()
+            val tryEnd = cb.newLabel()
+            val catchAll = cb.newLabel()
+            cb.labelBinding(tryStart)
+            cb.aload(cb.parameterSlot(0))
+            cb.aload(readerSlot)
+            cb.aload(cb.parameterSlot(DISPATCH_METHOD_GRANTED_PARAM))
+            if (adapterCtx.hasAdapters) cb.aload(cb.parameterSlot(DISPATCH_METHOD_ADAPTERS_PARAM))
+            cb.invokestatic(dispatcherDesc, bodyName, bodyMtd)
+            cb.labelBinding(tryEnd)
+            val resultSlot = cb.allocateLocal(TypeKind.REFERENCE)
+            cb.astore(resultSlot)
+            cb.aload(readerSlot)
+            cb.invokestatic(CD_AUX_CODEC, "closeAuxiliaryBlobs", MethodTypeDesc.of(CD_VOID, CD_READER))
+            cb.aload(resultSlot)
+            cb.areturn()
+            cb.labelBinding(catchAll)
+            val errSlot = cb.allocateLocal(TypeKind.REFERENCE)
+            cb.astore(errSlot)
+            cb.aload(readerSlot)
+            cb.invokestatic(CD_AUX_CODEC, "closeAuxiliaryBlobs", MethodTypeDesc.of(CD_VOID, CD_READER))
+            cb.aload(errSlot)
+            cb.athrow()
+            cb.exceptionCatchAll(tryStart, tryEnd, catchAll)
+        }
+    }
+
     private fun emitDispatcherReaderSetup(
         cb: CodeBuilder,
         methodContext: String,
         capabilityCount: Int,
+        hasAuxiliary: Boolean,
     ): Int {
         cb.getstatic(CD_CODEC, "INSTANCE", CD_CODEC)
         cb.aload(cb.parameterSlot(DISPATCH_METHOD_GRANTED_PARAM))
         cb.invokeinterface(CD_LIST, "size", MethodTypeDesc.of(CD_INT))
         cb.loadConstant(capabilityCount)
         cb.ldcString(methodContext)
-        cb.invokevirtual(CD_CODEC, "requireCapabilityCount", MethodTypeDesc.of(CD_VOID, CD_INT, CD_INT, CD_STRING))
+        val countCheck = if (hasAuxiliary) "requireMinCapabilityCount" else "requireCapabilityCount"
+        cb.invokevirtual(CD_CODEC, countCheck, MethodTypeDesc.of(CD_VOID, CD_INT, CD_INT, CD_STRING))
 
         cb.new_(CD_READER)
         cb.dup()
         cb.aload(cb.parameterSlot(1))
         cb.ldcString(methodContext)
         cb.invokespecial(CD_READER, ConstantDescs.INIT_NAME, MethodTypeDesc.of(CD_VOID, CD_BYTE_ARRAY, CD_STRING))
+        if (hasAuxiliary) {
+            cb.aload(cb.parameterSlot(DISPATCH_METHOD_GRANTED_PARAM))
+            cb.loadConstant(capabilityCount)
+            cb.invokestatic(CD_AUX_CODEC, "withAuxiliaryDescriptors", MethodTypeDesc.of(CD_READER, CD_READER, CD_LIST, CD_INT))
+        }
         val readerSlot = cb.allocateLocal(TypeKind.REFERENCE)
         cb.astore(readerSlot)
         return readerSlot
@@ -189,7 +275,7 @@ internal object RuntimeDispatcherClassGenerator {
                     cb.checkcast(CD_READ_FD)
                     cb.astore(localSlot)
                 }
-                is Kind.InputSnapshot, is Kind.Value -> {
+                Kind.Blob, is Kind.InputSnapshot, is Kind.Value -> {
                     val deferred = containsRecord(kind)
                     argDeferred[index] = deferred
                     val readFnName = helpers.emitParamReadFn(kind, param.nullable, deferred)

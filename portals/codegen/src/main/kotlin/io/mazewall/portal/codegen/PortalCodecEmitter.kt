@@ -29,6 +29,8 @@ internal object PortalCodecEmitter {
             Kind.CharT to "char",
             Kind.StringT to "string",
             Kind.BytesT to "bytes",
+            Kind.UuidT to "uuid",
+            Kind.InstantT to "instant",
             Kind.BigIntegerT to "bigInteger",
             Kind.IntArrayT to "intArray",
             Kind.LongArrayT to "longArray",
@@ -123,16 +125,17 @@ internal object PortalCodecEmitter {
         when (kind) {
             Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT, Kind.LongT,
             Kind.FloatT, Kind.DoubleT, Kind.CharT, Kind.StringT, Kind.BytesT,
+            Kind.UuidT, Kind.InstantT,
             Kind.BigIntegerT, Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
             -> CodeBlock.of("%L.${SCALAR_WRITE_METHODS.getValue(kind)}(%L)\n", writer, expression)
-            Kind.UuidT, Kind.InstantT, Kind.BigDecimalT,
+            Kind.BigDecimalT,
             Kind.LocalDateT, Kind.LocalTimeT, Kind.LocalDateTimeT,
             Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT, Kind.UriT,
             -> CodeBlock.of("%L.string(%L.toString())\n", writer, expression)
-            is Kind.EnumT -> CodeBlock.of("%L.string(%L.name)\n", writer, expression)
+            is Kind.EnumT -> CodeBlock.of("%L.enumValue(%L)\n", writer, expression)
             is Kind.EmptyObjectT, Kind.UnitT -> CodeBlock.of("")
             Kind.ReadFd -> error("ReadFd is not encoded in the payload")
-            is Kind.InputSnapshot -> CodeBlock.of("%L.inputSnapshot(%L, %L)\n", writer, expression, kind.maximumBytes)
+            Kind.Blob, is Kind.InputSnapshot -> writeEncodedAuxiliary(kind as Kind.Parameter, writer, expression)
             is Kind.RecordT -> writeEncodedRecord(kind, writer, expression, names, isLocalVariable)
             is Kind.AdaptedT -> error("PortalTypeAdapter is supported only by Portals.isolate runtime synthesis")
             is Kind.SealedT -> writeEncodedSealed(kind, writer, expression, names, isLocalVariable)
@@ -141,6 +144,18 @@ internal object PortalCodecEmitter {
             is Kind.ListT -> writeEncodedCollection("list", kind.element, writer, expression, names)
             is Kind.SetT -> writeEncodedCollection("set", kind.element, writer, expression, names)
             is Kind.MapT -> writeEncodedMap(kind, writer, expression, names)
+        }
+
+    private fun writeEncodedAuxiliary(
+        kind: Kind.Parameter,
+        writer: CodeBlock,
+        expression: CodeBlock,
+    ): CodeBlock =
+        when (kind) {
+            Kind.Blob -> CodeBlock.of("%L.%M(%L)\n", writer, MemberName("io.mazewall.portal.wire", "blob"), expression)
+            is Kind.InputSnapshot -> CodeBlock.of("%L.inputSnapshot(%L, %L)\n", writer, expression, kind.maximumBytes)
+            Kind.ReadFd -> error("ReadFd is not encoded in the payload")
+            is Kind.Value -> error("value kind passed to writeEncodedAuxiliary: $kind")
         }
 
     private fun writeEncodedRecord(
@@ -319,7 +334,7 @@ internal object PortalCodecEmitter {
             Kind.UriT, Kind.BigIntegerT,
             Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
             is Kind.EmptyObjectT, is Kind.EnumT,
-            Kind.ReadFd, is Kind.InputSnapshot, Kind.UnitT,
+            Kind.ReadFd, Kind.Blob, is Kind.InputSnapshot, Kind.UnitT,
             -> error("deferred decode requested for non-record portal boundary kind: $kind")
         }
     }
@@ -547,7 +562,7 @@ internal object PortalCodecEmitter {
             is Kind.EnumT -> CodeBlock.of("%L.enumValue(%T::class.java)", reader, kind.typeName.toKotlinPoetClassName())
             is Kind.EmptyObjectT -> CodeBlock.of("%T", kind.typeName.toKotlinPoetClassName())
             Kind.ReadFd -> error("ReadFd is taken from granted FDs")
-            is Kind.InputSnapshot -> CodeBlock.of("%L.bytes().inputStream()", reader)
+            Kind.Blob, is Kind.InputSnapshot -> decodeAuxiliary(kind as Kind.Parameter, reader)
             Kind.UnitT -> CodeBlock.of("Unit")
             is Kind.RecordT, is Kind.AdaptedT -> error("unsupported codegen decode kind (requires deferred construction or runtime synthesis): $kind")
             is Kind.SealedT -> decodeSealed(kind, reader, resolvedKotlinType, bindings)
@@ -556,6 +571,17 @@ internal object PortalCodecEmitter {
             is Kind.ListT -> decodeList(kind, reader, resolvedKotlinType, bindings)
             is Kind.SetT -> decodeSet(kind, reader, resolvedKotlinType, bindings)
             is Kind.MapT -> decodeMap(kind, reader, resolvedKotlinType, bindings)
+        }
+
+    private fun decodeAuxiliary(
+        kind: Kind.Parameter,
+        reader: CodeBlock,
+    ): CodeBlock =
+        when (kind) {
+            Kind.Blob -> CodeBlock.of("%L.%M()", reader, MemberName("io.mazewall.portal.wire", "portalBlob"))
+            is Kind.InputSnapshot -> CodeBlock.of("%L.%M(%L)", reader, MemberName("io.mazewall.portal.wire", "inputSnapshot"), kind.maximumBytes)
+            Kind.ReadFd -> error("ReadFd is taken from granted FDs")
+            is Kind.Value -> error("value kind passed to decodeAuxiliary: $kind")
         }
 
     private fun decodeSealed(

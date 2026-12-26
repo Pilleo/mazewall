@@ -52,3 +52,10 @@ Experimental `CLONE_NEWNET` support (`network-namespace-design.md`) requires unp
 - `LandlockRules.writeRights(abi, directory)` is the single source of truth shared by both `LandlockRules.applyUserRules` and `PreparedLandlock.grantAccess`, including `LANDLOCK_ACCESS_FS_REFER` on ABI v2+ and `LANDLOCK_ACCESS_FS_TRUNCATE` on ABI v3+.
 - `Landlock.calculateFinalAccess` classifies the opened `O_PATH` descriptor via `fstat(pathFd)` (`st_mode and S_IFMT`) rather than re-statting the pathname string, falling back to `Files.isDirectory`/`Files.isSymbolicLink` only when a mock engine returns `ENOSYS`.
 - `LandlockRules.openWriteFallbackParent` retains `O_NOFOLLOW` to prevent symlink-swap traversal during missing-target parent fallback.
+
+## `PreExecLandlockLaunchRequest` Inherited FD 3 & Chained Executables
+
+`PreExecLandlockLaunchRequest` (`io.mazewall.enforcer.api`, `@MazewallInternal`) supports two additional containment-preserving options for `:portals:*` without exporting `io.mazewall.enforcer.subprocess`:
+
+- **`inheritedFd3`**: Optional owned `AF_UNIX` socket transferred to `PreExecLandlockLauncher.start`, normalized to a safe slot (`>= 4`), duplicated onto child FD 3 without `FD_CLOEXEC`, and closed in the parent on both success and validation/spawn failure (via `ResourceRetirement.runWithRollback`). `SubprocessLauncher.startLandlockOnly` selects `CloseFrom(4)` or `CloseRangeUnshare(4)` and rejects `PreConnectedProxy` when `inheritedFd3` is set.
+- **`extraExecutables`**: Optional set of additional executable paths granted `LANDLOCK_ACCESS_FS_EXECUTE` alongside `command.first()` for multi-step pre-exec launchers (such as `setpriv` → `unshare` → `java`).

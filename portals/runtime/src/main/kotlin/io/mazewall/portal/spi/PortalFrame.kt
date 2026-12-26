@@ -20,14 +20,24 @@ public sealed class PortalKind(
     public data object Error : PortalKind(WIRE_ERROR)
 
     @MazewallInternal
+    public data object CallbackYield : PortalKind(WIRE_CALLBACK_YIELD)
+
+    @MazewallInternal
+    public data object CallbackReply : PortalKind(WIRE_CALLBACK_REPLY)
+
+    @MazewallInternal
     public companion object {
         private const val WIRE_ERROR: Byte = 3
+        private const val WIRE_CALLBACK_YIELD: Byte = 4
+        private const val WIRE_CALLBACK_REPLY: Byte = 5
 
         public fun fromWire(wire: Byte): PortalKind =
             when (wire) {
                 Request.wire -> Request
                 Response.wire -> Response
                 Error.wire -> Error
+                CallbackYield.wire -> CallbackYield
+                CallbackReply.wire -> CallbackReply
                 else -> throw IllegalArgumentException("unknown portal kind $wire")
             }
     }
@@ -51,9 +61,7 @@ public class PortalFrame(
     init {
         require(payload.size <= MAX_PAYLOAD) { "payload ${payload.size} exceeds $MAX_PAYLOAD" }
         require(fdCount in 0..MAX_FDS) { "fdCount $fdCount not in 0..$MAX_FDS" }
-        if (kind == PortalKind.Response || kind == PortalKind.Error) {
-            require(fdCount == 0) { "worker→broker FDs are forbidden" }
-        }
+        validateFdCount(kind, fdCount)
     }
 
     public fun headerBytes(): ByteArray {
@@ -114,10 +122,22 @@ public class PortalFrame(
             }
             require(payloadLen in 0..MAX_PAYLOAD) { "payloadLen $payloadLen" }
             require(fdCount in 0..MAX_FDS) { "fdCount $fdCount" }
-            if (kind == PortalKind.Response || kind == PortalKind.Error) {
-                require(fdCount == 0) { "worker→broker FDs are forbidden" }
-            }
+            validateFdCount(kind, fdCount)
             return ParsedHeader(kind, requestId, method, payloadLen, fdCount)
+        }
+
+        private fun validateFdCount(
+            kind: PortalKind,
+            fdCount: Int,
+        ) {
+            when (kind) {
+                PortalKind.Request -> Unit
+                PortalKind.Response,
+                PortalKind.Error,
+                PortalKind.CallbackYield,
+                -> require(fdCount == 0) { "worker→broker FDs are forbidden" }
+                PortalKind.CallbackReply -> require(fdCount == 0) { "callback replies cannot carry FDs" }
+            }
         }
     }
 

@@ -152,9 +152,10 @@ internal object RuntimeSchemaCompiler {
             }
         validateScopedReadFdSlots(service, method, parameters)
         val capabilityCount = parameters.count { it.kind is BoundaryTypes.Kind.ReadFd }
-        require(capabilityCount <= PortalFrame.MAX_FDS) {
-            "portal method ${service.name}.${method.name} declares $capabilityCount ReadFd parameters, " +
-                "exceeding limit ${PortalFrame.MAX_FDS}"
+        val blobCount = parameters.count { it.kind is BoundaryTypes.Kind.Blob }
+        require(capabilityCount + blobCount <= PortalFrame.MAX_FDS) {
+            "portal method ${service.name}.${method.name} declares ${capabilityCount + blobCount} FD parameters " +
+                "($capabilityCount ReadFd, $blobCount PortalBlob), exceeding limit ${PortalFrame.MAX_FDS}"
         }
         val declaredExceptions = method.exceptionTypes.map { it.asSubclass(Throwable::class.java) }.sortedBy { it.name }
         return RuntimeMethodSchema(
@@ -185,6 +186,11 @@ internal object RuntimeSchemaCompiler {
         if (kind is BoundaryTypes.Kind.ReadFd) {
             require(!nullable) {
                 "portal ReadFd parameter must be non-null: ${service.name}.${method.name}.${parameter.name}"
+            }
+        }
+        if (kind is BoundaryTypes.Kind.Blob) {
+            require(!nullable) {
+                "portal PortalBlob parameter must be non-null: ${service.name}.${method.name}.${parameter.name}"
             }
         }
         val root = parameter.getAnnotation(PortalGrantFrom::class.java)?.root

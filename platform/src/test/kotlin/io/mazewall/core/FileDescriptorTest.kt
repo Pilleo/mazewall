@@ -52,6 +52,7 @@ class FileDescriptorTest {
                 Arguments.of("pid", FileDescriptorRole.Pid),
                 Arguments.of("granted", FileDescriptorRole.Granted),
                 Arguments.of("bpf", FileDescriptorRole.Bpf),
+                Arguments.of("memfd", FileDescriptorRole.Memfd),
             )
     }
 
@@ -542,6 +543,9 @@ class FileDescriptorTest {
                 FileDescriptorRole.Epoll ->
                     TestFileDescriptors
                     .adopt(realFd(), FileDescriptorRole.Epoll)
+                FileDescriptorRole.Memfd ->
+                    TestFileDescriptors
+                    .adopt(realFd(), FileDescriptorRole.Memfd)
             }
             assertTrue(fd.isValid, roleName)
             assertFalse(fd.isInvalid, roleName)

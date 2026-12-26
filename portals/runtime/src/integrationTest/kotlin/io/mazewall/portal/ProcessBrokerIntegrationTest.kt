@@ -46,7 +46,7 @@ class ProcessBrokerIntegrationTest {
 
     @Test
     fun `request budget rejects once incremental encoding exceeds limit and returns after the first exits`() {
-        val budget = PortalRequestByteBudget(PortalSubmissionLimits(maxRetainedRequestBytes = 64, maxRuntimeRequestBytes = 64))
+        val budget = PortalRequestByteBudget(PortalSubmissionLimits(maxRetainedRequestBytes = 48, maxRuntimeRequestBytes = 48))
         val decode: (ByteArray) -> Int = { PortalCodec.Reader(it).int() }
         ProcessBroker(limits = PortalRuntimeLimits(maxRequestBytes = 16), policy = PortalBrokerPolicy(requestBytes = budget.group())).use { broker ->
             broker.start()

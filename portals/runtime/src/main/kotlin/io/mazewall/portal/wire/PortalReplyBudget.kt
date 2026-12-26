@@ -4,6 +4,7 @@ import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -29,25 +30,27 @@ internal class PortalReplyBudget(
         private val deadline: Deadline?,
         private val evidence: PortalInvocationEvidence,
     ) : Retireable {
-        private var acquired: Reservation? = null
+        private val acquired = AtomicReference<Reservation?>()
 
         fun acquire(
             payloadBytes: Int,
             aborted: () -> Boolean = { false },
         ) {
-            check(acquired == null) { "portal reply lease already acquired" }
-            acquired = group.acquire(payloadBytes, raw, deadline, evidence, aborted)
+            check(acquired.get() == null) { "portal reply lease already acquired" }
+            val reservation = group.acquire(payloadBytes, raw, deadline, evidence, aborted)
+            if (!acquired.compareAndSet(null, reservation)) {
+                reservation.retire()
+                error("portal reply lease already acquired")
+            }
         }
 
         fun <T> runWithMeter(action: () -> T): T {
-            val reservation = acquired ?: return action()
+            val reservation = acquired.get() ?: return action()
             return ScopedValue.where(active, reservation.meter).call<T, RuntimeException> { action() }
         }
 
         override fun retire() {
-            val reservation = acquired ?: return
-            acquired = null
-            reservation.retire()
+            acquired.getAndSet(null)?.retire()
         }
     }
 

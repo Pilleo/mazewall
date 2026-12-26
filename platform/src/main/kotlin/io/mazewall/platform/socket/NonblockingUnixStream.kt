@@ -5,6 +5,7 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
+import io.mazewall.ffi.networking.SupervisorSocketUtils
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeMemory
 import io.mazewall.platform.engine.RawSyscallOperations
@@ -99,17 +100,59 @@ public class NonblockingUnixStream(
             ManagedSegment.copy(bytes, 0, buffer, 0L, bytes.size)
             var position = 0
             while (position < bytes.size) {
-                awaitReady(NativeConstants.POLLOUT, deadline, checkAbort, onTimeout, onIoFailure)
+                checkAbort()
+                if (deadline != null && deadline.isExpired()) onTimeout()
                 val remaining = bytes.size - position
                 val slice = buffer.asSlice(position.toLong(), remaining.toLong())
                 val moved = when (val result = memory.write(socket, slice, slice.byteSize())) {
                     is LinuxNative.SyscallResult.Success -> validateTransfer(result.value, remaining, onIoFailure)
-                    is LinuxNative.SyscallResult.Error -> retryableOrFail(result.errno, onIoFailure)
+                    is LinuxNative.SyscallResult.Error -> retryOptimistic(result.errno, NativeConstants.POLLOUT, deadline, checkAbort, onTimeout, onIoFailure)
                 }
                 position += moved
             }
         }
     }
+
+    public fun writeVectored(
+        header: ByteArray,
+        payload: ByteArray,
+        deadline: Deadline?,
+        checkAbort: () -> Unit,
+        onTimeout: () -> Nothing,
+        onIoFailure: (String) -> Nothing,
+        startOffset: Int = 0,
+    ) {
+        val total = header.size + payload.size
+        require(startOffset in 0..total) { "startOffset $startOffset out of 0..$total" }
+        if (startOffset == total) return
+        val slice = vectoredSlice(header, payload, startOffset)
+        NativeArena.ofConfined().use { arena ->
+            val hSeg = copyRangeOrNull(arena, header, slice.headerStart, slice.headerLen)
+            val pSeg = copyRangeOrNull(arena, payload, slice.payloadStart, slice.payloadLen)
+            val iovSeg = arena.allocate(SupervisorSocketUtils.IOVEC_BYTE_SIZE * slice.maxIov)
+            var position = 0
+            while (position < slice.remainingTotal) {
+                checkAbort()
+                if (deadline != null && deadline.isExpired()) onTimeout()
+                val iovcnt = SupervisorSocketUtils.populateWriteIov(iovSeg, hSeg, slice.headerLen, pSeg, slice.payloadLen, position)
+                position += writevOnce(iovSeg, iovcnt, slice.remainingTotal - position, deadline, checkAbort, onTimeout, onIoFailure)
+            }
+        }
+    }
+
+    private fun writevOnce(
+        iovSeg: ManagedSegment,
+        iovcnt: Int,
+        remaining: Int,
+        deadline: Deadline?,
+        checkAbort: () -> Unit,
+        onTimeout: () -> Nothing,
+        onIoFailure: (String) -> Nothing,
+    ): Int =
+        when (val result = memory.writev(socket, iovSeg, iovcnt)) {
+            is LinuxNative.SyscallResult.Success -> validateTransfer(result.value, remaining, onIoFailure)
+            is LinuxNative.SyscallResult.Error -> retryOptimistic(result.errno, NativeConstants.POLLOUT, deadline, checkAbort, onTimeout, onIoFailure)
+        }
 
     public fun readExact(
         size: Int,
@@ -128,12 +171,14 @@ public class NonblockingUnixStream(
             var position = 0
             while (position < size) {
                 val beforeFrame = idleAllowed && position == 0
-                awaitReady(NativeConstants.POLLIN, deadline, checkAbort, { onTimeout(beforeFrame) }, onIoFailure)
+                checkAbort()
+                if (deadline != null && deadline.isExpired()) onTimeout(beforeFrame)
                 val remaining = size - position
                 val slice = buffer.asSlice(position.toLong(), remaining.toLong())
                 val moved = when (val result = memory.read(socket, slice, slice.byteSize())) {
                     is LinuxNative.SyscallResult.Success -> handleReadSuccess(result.value, remaining, beforeFrame, onIdlePeerClosed, onIoFailure)
-                    is LinuxNative.SyscallResult.Error -> retryableOrFail(result.errno, onIoFailure)
+                    is LinuxNative.SyscallResult.Error ->
+                        retryOptimistic(result.errno, NativeConstants.POLLIN, deadline, checkAbort, { onTimeout(beforeFrame) }, onIoFailure)
                 }
                 position += moved
             }
@@ -162,11 +207,19 @@ public class NonblockingUnixStream(
         return count.toInt()
     }
 
-    private fun retryableOrFail(
+    private fun retryOptimistic(
         errno: Int,
+        event: Short,
+        deadline: Deadline?,
+        checkAbort: () -> Unit,
+        onTimeout: () -> Nothing,
         onIoFailure: (String) -> Nothing,
     ): Int {
-        if (errno != NativeConstants.EINTR && errno != NativeConstants.EAGAIN) onIoFailure("transfer errno=$errno")
+        when (errno) {
+            NativeConstants.EINTR -> Unit
+            NativeConstants.EAGAIN -> awaitReady(event, deadline, checkAbort, onTimeout, onIoFailure)
+            else -> onIoFailure("transfer errno=$errno")
+        }
         return 0
     }
 
@@ -174,6 +227,40 @@ public class NonblockingUnixStream(
         public const val DEFAULT_POLL_SLICE_MS: Int = 50
         private val POLL_INVALID = NativeConstants.POLLNVAL.toInt()
         private val POLL_ERROR_OR_HANGUP = NativeConstants.POLLERR.toInt() or NativeConstants.POLLHUP.toInt()
+
+        public data class VectoredSlice(
+            public val headerStart: Int,
+            public val headerLen: Int,
+            public val payloadStart: Int,
+            public val payloadLen: Int,
+        ) {
+            public val remainingTotal: Int get() = headerLen + payloadLen
+            public val maxIov: Int get() = (if (headerLen > 0) 1 else 0) + (if (payloadLen > 0) 1 else 0)
+        }
+
+        public fun vectoredSlice(
+            header: ByteArray,
+            payload: ByteArray,
+            startOffset: Int,
+        ): VectoredSlice {
+            val total = header.size + payload.size
+            require(startOffset in 0..total) { "startOffset $startOffset out of 0..$total" }
+            val hStart = minOf(startOffset, header.size)
+            val pStart = if (startOffset > header.size) startOffset - header.size else 0
+            return VectoredSlice(hStart, header.size - hStart, pStart, payload.size - pStart)
+        }
+
+        public fun copyRangeOrNull(
+            arena: NativeArena,
+            bytes: ByteArray,
+            start: Int,
+            length: Int,
+        ): ManagedSegment? =
+            if (length > 0) {
+                arena.allocate(length.toLong()).also { ManagedSegment.copy(bytes, start, it, 0L, length) }
+            } else {
+                null
+            }
 
         public fun setNonblocking(
             raw: RawSyscallOperations,

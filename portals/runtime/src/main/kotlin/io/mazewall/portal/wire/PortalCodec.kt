@@ -7,7 +7,6 @@ import java.nio.ByteOrder
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.StandardCharsets
 import java.time.Instant
-import java.time.format.DateTimeParseException
 import java.util.Collections
 import java.util.LinkedHashSet
 import java.util.UUID
@@ -28,6 +27,19 @@ public object PortalCodec {
     private const val SHORT_BYTES: Int = 2
     private const val INT_BYTES: Int = 4
     private const val LONG_BYTES: Int = 8
+    private const val UUID_BYTES: Int = 16
+    private const val INSTANT_BYTES: Int = 12
+    private const val MAX_INSTANT_NANO: Int = 999_999_999
+    private const val BYTE_MASK: Int = 0xff
+    private const val SHORT_HIGH_SHIFT: Int = 8
+    private const val INT_SHIFT_24: Int = 24
+    private const val INT_SHIFT_16: Int = 16
+    private const val INT_SHIFT_8: Int = 8
+    private const val INT_LAST_BYTE_OFFSET: Int = 3
+    private const val LONG_HIGH_SHIFT: Int = 32
+    private const val UINT_MASK: Long = 0xffff_ffffL
+    private const val INITIAL_CONTEXT_DEPTH: Int = 8
+    private val EMPTY_CONTEXT_SEGMENTS: Array<String?> = arrayOfNulls(0)
     private const val VARINT_BYTE_SHIFT: Int = 7
     private const val VARINT_MAX_SHIFT: Int = 28
     private const val VARINT_VALUE_MASK: Int = 0x7f
@@ -36,6 +48,47 @@ public object PortalCodec {
     private const val COLLECTION_ENTRY_CHARGE = 192L
     private const val STRING_BYTE_CHARGE = 8L
     private const val MAX_DECIMAL_BYTES: Int = 4_096
+
+    internal class EnumWireTable(
+        enumClass: Class<*>,
+    ) {
+        val byWireOrdinal: Array<Enum<*>>
+        val wireOrdinalByDeclOrdinal: IntArray
+
+        init {
+            val rawConstants = requireNotNull(enumClass.enumConstants) { "${enumClass.name} is not an enum class" }
+            val constants = rawConstants.map { it as Enum<*> }
+            val sorted = constants.sortedBy { it.name }
+            byWireOrdinal = sorted.toTypedArray()
+            wireOrdinalByDeclOrdinal = IntArray(constants.size)
+            sorted.forEachIndexed { wireOrdinal, constant ->
+                wireOrdinalByDeclOrdinal[constant.ordinal] = wireOrdinal
+            }
+        }
+    }
+
+    private val ENUM_TABLES: ClassValue<EnumWireTable> =
+        object : ClassValue<EnumWireTable>() {
+            override fun computeValue(type: Class<*>): EnumWireTable = EnumWireTable(type)
+        }
+
+    internal fun enumTableFor(enumClass: Class<*>): EnumWireTable = ENUM_TABLES.get(enumClass)
+
+    internal fun readIntAt(
+        buf: ByteArray,
+        offset: Int,
+    ): Int =
+        ((buf[offset].toInt() and BYTE_MASK) shl INT_SHIFT_24) or
+            ((buf[offset + 1].toInt() and BYTE_MASK) shl INT_SHIFT_16) or
+            ((buf[offset + 2].toInt() and BYTE_MASK) shl INT_SHIFT_8) or
+            (buf[offset + INT_LAST_BYTE_OFFSET].toInt() and BYTE_MASK)
+
+    internal fun readLongAt(
+        buf: ByteArray,
+        offset: Int,
+    ): Long =
+        (readIntAt(buf, offset).toLong() shl LONG_HIGH_SHIFT) or
+            (readIntAt(buf, offset + INT_BYTES).toLong() and UINT_MASK)
 
     @JvmOverloads
     public fun <T> buildUniqueSet(
@@ -60,6 +113,20 @@ public object PortalCodec {
     ) {
         if (actual != expected) {
             throw PortalMalformedPayloadException("expected $expected granted capabilities, received $actual", context)
+        }
+    }
+
+    @JvmOverloads
+    public fun requireMinCapabilityCount(
+        actual: Int,
+        expectedCapabilities: Int,
+        context: String? = null,
+    ) {
+        if (actual < expectedCapabilities || actual > MAX_FDS) {
+            throw PortalMalformedPayloadException(
+                "expected between $expectedCapabilities and $MAX_FDS descriptors, received $actual",
+                context,
+            )
         }
     }
 
@@ -126,21 +193,34 @@ public object PortalCodec {
             context: String? = null,
         ) {
         private var pos: Int = 0
-        private var currentContext: String? = context
+        private val baseContext: String? = context
+        private var contextSegments: Array<String?> = EMPTY_CONTEXT_SEGMENTS
+        private var contextDepth: Int = 0
+        private var contextLen: Long = if (context.isNullOrBlank()) 0L else context.length.toLong()
         private var remainingCollectionElements = PortalRequestWriter.DEFAULT_MAX_TOTAL_ELEMENTS
         private val replyMeter = PortalReplyBudget.current()
+        internal val auxiliaryState: ReaderAuxiliaryState = ReaderAuxiliaryState()
 
         public fun <T> inContext(
             segment: String,
             block: () -> T,
         ): T {
-            val previous = currentContext
-            charge(NODE_CHARGE + 2L * ((previous?.length ?: 0).toLong() + segment.length + 1))
-            currentContext = if (previous.isNullOrBlank()) segment else "$previous.$segment"
+            val prevLen = contextLen
+            val addedLen = if (prevLen == 0L) segment.length.toLong() else segment.length.toLong() + 1L
+            charge(NODE_CHARGE + 2L * (prevLen + addedLen))
+            if (contextDepth == contextSegments.size) {
+                val nextSize = if (contextSegments.isEmpty()) INITIAL_CONTEXT_DEPTH else contextSegments.size * 2
+                contextSegments = contextSegments.copyOf(nextSize)
+            }
+            val slot = contextDepth++
+            contextSegments[slot] = segment
+            contextLen = prevLen + addedLen
             return try {
                 block()
             } finally {
-                currentContext = previous
+                contextSegments[slot] = null
+                contextDepth = slot
+                contextLen = prevLen
             }
         }
 
@@ -158,14 +238,14 @@ public object PortalCodec {
 
         public fun short(): Short {
             requireRemaining(SHORT_BYTES)
-            val v = ByteBuffer.wrap(buf, pos, SHORT_BYTES).order(ByteOrder.BIG_ENDIAN).short
+            val v = (((buf[pos].toInt() and BYTE_MASK) shl SHORT_HIGH_SHIFT) or (buf[pos + 1].toInt() and BYTE_MASK)).toShort()
             pos += SHORT_BYTES
             return v
         }
 
         public fun int(): Int {
             requireRemaining(INT_BYTES)
-            val v = ByteBuffer.wrap(buf, pos, INT_BYTES).order(ByteOrder.BIG_ENDIAN).int
+            val v = readIntAt(buf, pos)
             pos += INT_BYTES
             return v
         }
@@ -185,7 +265,7 @@ public object PortalCodec {
 
         public fun long(): Long {
             requireRemaining(LONG_BYTES)
-            val v = ByteBuffer.wrap(buf, pos, LONG_BYTES).order(ByteOrder.BIG_ENDIAN).long
+            val v = readLongAt(buf, pos)
             pos += LONG_BYTES
             return v
         }
@@ -236,31 +316,35 @@ public object PortalCodec {
             }
         }
 
-        public fun uuid(): UUID =
-            try {
-                UUID.fromString(string())
-            } catch (invalid: IllegalArgumentException) {
-                throw malformed("malformed UUID value", invalid)
-            }
+        public fun uuid(): UUID {
+            requireRemaining(UUID_BYTES)
+            val msb = readLongAt(buf, pos)
+            val lsb = readLongAt(buf, pos + LONG_BYTES)
+            pos += UUID_BYTES
+            return UUID(msb, lsb)
+        }
 
-        public fun instant(): Instant =
-            try {
-                Instant.parse(string())
-            } catch (invalid: DateTimeParseException) {
-                throw malformed("malformed Instant value", invalid)
-            }
+        public fun instant(): Instant {
+            requireRemaining(INSTANT_BYTES)
+            val epochSecond = readLongAt(buf, pos)
+            val nano = readIntAt(buf, pos + LONG_BYTES)
+            pos += INSTANT_BYTES
+            return decodeInstant(this, epochSecond, nano, MAX_INSTANT_NANO)
+        }
 
-        internal fun readPrimitiveArraySlice(elementBytes: Int): Pair<Int, ByteBuffer> {
+        internal fun readPrimitiveArrayRange(elementBytes: Int): Pair<Int, Int> {
             val count = int()
             val error = validatePrimitiveArrayCount(count, elementBytes, remainingCollectionElements, buf.size - pos)
             if (error != null) throw malformed(error)
             val dataBytes = Math.multiplyExact(count.toLong(), elementBytes.toLong())
             charge(Math.addExact(NODE_CHARGE, dataBytes))
             remainingCollectionElements -= count
-            val data = ByteBuffer.wrap(buf, pos, dataBytes.toInt()).order(ByteOrder.BIG_ENDIAN)
+            val start = pos
             pos += dataBytes.toInt()
-            return count to data
+            return count to start
         }
+
+        internal fun backingBytes(): ByteArray = buf
 
         public fun <T> set(decodeElement: () -> T): Set<T> = Collections.unmodifiableSet(mutableSet(decodeElement))
 
@@ -282,12 +366,14 @@ public object PortalCodec {
             return parsed
         }
 
-        public fun <E : Enum<E>> enumValue(enumClass: Class<E>): E =
-            try {
-                java.lang.Enum.valueOf(enumClass, string())
-            } catch (invalid: IllegalArgumentException) {
-                throw malformed("unknown enum constant for ${enumClass.name}", invalid)
+        public fun <E : Enum<E>> enumValue(enumClass: Class<E>): E {
+            val ordinal = varint()
+            val constants = enumTableFor(enumClass).byWireOrdinal
+            if (ordinal !in constants.indices) {
+                throw malformed("unknown enum constant ordinal for ${enumClass.name}")
             }
+            return enumClass.cast(constants[ordinal])
+        }
 
         public fun <K, V> map(
             decodeKey: () -> K,
@@ -330,6 +416,7 @@ public object PortalCodec {
             if (pos != buf.size) {
                 throw malformed("trailing payload bytes (${buf.size - pos} unconsumed)")
             }
+            auxiliaryState.requireAllConsumed(this)
         }
 
         private fun requireRemaining(size: Int) {
@@ -349,7 +436,7 @@ public object PortalCodec {
         internal fun malformed(
             message: String,
             cause: Throwable? = null,
-        ): PortalMalformedPayloadException = PortalMalformedPayloadException(message, currentContext, cause)
+        ): PortalMalformedPayloadException = PortalMalformedPayloadException(message, formatContext(baseContext, contextSegments, contextDepth, contextLen), cause)
     }
 
     internal enum class PayloadShape(
@@ -367,6 +454,35 @@ private const val VARINT_MAX_SHIFT_TOP: Int = 28
 private const val VARINT_CONT_BIT_TOP: Int = 0x80
 private const val VARINT_VALUE_MASK_TOP: Int = 0x7f
 private const val VARINT_LAST_BYTE_MAX_TOP: Int = 0x07
+
+private fun formatContext(
+    baseContext: String?,
+    segments: Array<String?>,
+    depth: Int,
+    contextLen: Long,
+): String? {
+    if (depth == 0) return baseContext
+    val sb = StringBuilder(minOf(contextLen, Int.MAX_VALUE.toLong()).toInt())
+    if (!baseContext.isNullOrBlank()) sb.append(baseContext)
+    for (index in 0 until depth) {
+        val segment = segments[index] ?: continue
+        if (sb.isNotEmpty()) sb.append('.')
+        sb.append(segment)
+    }
+    return sb.toString()
+}
+
+private fun decodeInstant(
+    reader: PortalCodec.Reader,
+    epochSecond: Long,
+    nano: Int,
+    maxNano: Int,
+): Instant {
+    if (nano !in 0..maxNano || epochSecond < Instant.MIN.epochSecond || epochSecond > Instant.MAX.epochSecond) {
+        throw reader.malformed("noncanonical or out-of-range Instant value")
+    }
+    return Instant.ofEpochSecond(epochSecond, nano.toLong())
+}
 
 private fun validateVarintByte(
     reader: PortalCodec.Reader,

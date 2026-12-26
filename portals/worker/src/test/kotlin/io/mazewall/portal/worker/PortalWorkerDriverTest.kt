@@ -19,10 +19,12 @@ import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalPayload
 import io.mazewall.portal.spi.PortalReadTimeoutException
 import io.mazewall.portal.spi.PortalRemoteFailureCodec
+import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -35,6 +37,12 @@ import java.io.IOException
 import java.lang.reflect.InvocationTargetException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class PortalWorkerDriverTest {
     @Test
@@ -280,6 +288,252 @@ class PortalWorkerDriverTest {
         assertEquals(PortalWorkerState.Stopped, driver.state)
     }
 
+    @Test
+    fun `maxConcurrency rejects values below one and parseMaxConcurrency validates flag`() {
+        val transport = FakeTransport(emptyList())
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalWorkerDriver(transport, { _, _, _ -> ByteArray(0) }, maxConcurrency = 0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalWorkerDriver(transport, { _, _, _ -> ByteArray(0) }, maxConcurrency = -2)
+        }
+        assertEquals(1, PortalWorkerMain.parseMaxConcurrency(arrayOf("/tmp/portal.sock")))
+        assertEquals(8, PortalWorkerMain.parseMaxConcurrency(arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "8")))
+        listOf(
+            arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY),
+            arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "0"),
+            arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "-1"),
+            arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "08"),
+            arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "abc"),
+            arrayOf("/tmp/portal.sock", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "2", PortalWorkerArgs.WORKER_MAX_CONCURRENCY, "4"),
+        ).forEach { args ->
+            assertThrows(IllegalArgumentException::class.java) { PortalWorkerMain.parseMaxConcurrency(args) }
+        }
+    }
+
+    @Test
+    fun `multiplexed driver dispatches four concurrent requests with idle tick and synchronized sends`() {
+        val frames =
+            listOf(PortalWorkerReceive.Idle) +
+                (1..4).map { id ->
+                    PortalWorkerReceive.Frame(
+                        PortalFrame(PortalKind.Request, id, PortalMethod.Echo, PortalPayload(byteArrayOf(id.toByte())), 0),
+                    )
+                } +
+                PortalWorkerReceive.Frame(
+                    PortalFrame(PortalKind.Request, 5, PortalMethod.Echo, PortalPayload(byteArrayOf(5)), 0),
+                ) +
+                PortalWorkerReceive.PeerClosed
+        val transport = ConcurrentFakeTransport(frames)
+        val firstFourEntered = CountDownLatch(4)
+        val concurrentSending = AtomicInteger(0)
+        val maxConcurrentSends = AtomicInteger(0)
+        transport.onSend = {
+            val active = concurrentSending.incrementAndGet()
+            maxConcurrentSends.accumulateAndGet(active, ::maxOf)
+            try {
+                assertFalse(CountDownLatch(1).await(5, TimeUnit.MILLISECONDS))
+            } finally {
+                concurrentSending.decrementAndGet()
+            }
+        }
+        val driver =
+            PortalWorkerDriver(
+                transport = transport,
+                dispatcher = { _, payload, _ ->
+                    if (payload[0].toInt() <= 4) {
+                        firstFourEntered.countDown()
+                        check(firstFourEntered.await(5, TimeUnit.SECONDS))
+                    }
+                    payload
+                },
+                maxConcurrency = 4,
+            )
+
+        driver.run()
+
+        assertEquals(PortalWorkerState.Stopped, driver.state)
+        assertEquals(1, maxConcurrentSends.get())
+        assertEquals((1..5).toSet(), transport.sent.map(PortalFrame::requestId).toSet())
+        assertTrue(transport.sent.all { it.kind == PortalKind.Response && it.fdCount == 0 })
+        assertEquals(transport.sent.map { it.requestId.toByte() }.toSet(), transport.sent.map { it.payload.copyToByteArray().single() }.toSet())
+    }
+
+    @Test
+    fun `multiplexed driver encodes business exception as Error frame and preserves sibling`() {
+        val transport =
+            ConcurrentFakeTransport(
+                listOf(
+                    PortalWorkerReceive.Frame(PortalFrame(PortalKind.Request, 1, PortalMethod.Echo, PortalPayload(byteArrayOf(1)), 0)),
+                    PortalWorkerReceive.Frame(PortalFrame(PortalKind.Request, 2, PortalMethod.Echo, PortalPayload(byteArrayOf(2)), 0)),
+                    PortalWorkerReceive.PeerClosed,
+                ),
+            )
+        val driver =
+            PortalWorkerDriver(
+                transport = transport,
+                dispatcher = { _, payload, _ ->
+                    if (payload[0].toInt() == 1) throw IllegalArgumentException("mux boom")
+                    payload
+                },
+                maxConcurrency = 2,
+            )
+
+        driver.run()
+
+        val byId = transport.sent.associateBy(PortalFrame::requestId)
+        assertEquals(2, byId.size)
+        assertEquals(PortalKind.Error, byId.getValue(1).kind)
+        assertEquals(0, byId.getValue(1).fdCount)
+        assertEquals("mux boom", PortalRemoteFailureCodec.decode(byId.getValue(1).payload.copyToByteArray()).message)
+        assertEquals(PortalKind.Response, byId.getValue(2).kind)
+        assertArrayEquals(byteArrayOf(2), byId.getValue(2).payload.copyToByteArray())
+    }
+
+    @Test
+    fun `multiplexed driver closes capabilities and stops on non-request frame`(
+        @TempDir directory: Path,
+    ) {
+        Files.writeString(directory.resolve("grant"), "x")
+        val capability = openCapability(directory.resolve("grant"))
+        val transport =
+            ConcurrentFakeTransport(
+                listOf(
+                    PortalWorkerReceive.Frame(
+                        PortalFrame(PortalKind.Response, 9, PortalMethod.Echo, PortalPayload(ByteArray(0)), 0),
+                        listOf(capability),
+                    ),
+                ),
+            )
+        val driver = PortalWorkerDriver(transport, { _, _, _ -> ByteArray(0) }, maxConcurrency = 2)
+
+        driver.run()
+
+        assertEquals(PortalWorkerState.Stopped, driver.state)
+        assertEquals(0, transport.sent.size)
+        assertTrue(transport.retired.get())
+        assertThrows(IllegalStateException::class.java) { capability.borrow { it.value } }
+    }
+
+    @Test
+    fun `multiplexed driver escalates fatal error and malformed request while closing capabilities`(
+        @TempDir directory: Path,
+    ) {
+        Files.writeString(directory.resolve("grant1"), "x")
+        Files.writeString(directory.resolve("grant2"), "y")
+        val cap1 = openCapability(directory.resolve("grant1"))
+        val fatal = AssertionError("mux fatal")
+        val fatalTransport =
+            ConcurrentFakeTransport(
+                listOf(PortalWorkerReceive.Frame(request(listOf(cap1)), listOf(cap1))),
+            )
+        val fatalDriver = PortalWorkerDriver(fatalTransport, { _, _, _ -> throw fatal }, maxConcurrency = 2)
+        assertSame(fatal, assertThrows(AssertionError::class.java) { fatalDriver.run() })
+        assertEquals(0, fatalTransport.sent.size)
+        assertEquals(PortalWorkerState.Stopped, fatalDriver.state)
+        assertThrows(IllegalStateException::class.java) { cap1.borrow { it.value } }
+
+        val cap2 = openCapability(directory.resolve("grant2"))
+        val malformed = PortalMalformedPayloadException("bad mux input")
+        val malformedTransport =
+            ConcurrentFakeTransport(
+                listOf(PortalWorkerReceive.Frame(request(listOf(cap2)), listOf(cap2))),
+            )
+        val malformedDriver = PortalWorkerDriver(malformedTransport, { _, _, _ -> throw malformed }, maxConcurrency = 2)
+        assertSame(malformed, assertThrows(PortalMalformedPayloadException::class.java) { malformedDriver.run() })
+        assertEquals(0, malformedTransport.sent.size)
+        assertEquals(PortalWorkerState.Stopped, malformedDriver.state)
+        assertThrows(IllegalStateException::class.java) { cap2.borrow { it.value } }
+    }
+
+    @Test
+    fun `multiplexed driver propagates receive and send transport failures`() {
+        val receiveFailure = IOException("mux read broken")
+        val failingReceive = ConcurrentFakeTransport(listOf(PortalWorkerReceive.Failure(receiveFailure)))
+        val receiveDriver = PortalWorkerDriver(failingReceive, { _, _, _ -> ByteArray(0) }, maxConcurrency = 2)
+        assertSame(receiveFailure, assertThrows(IOException::class.java) { receiveDriver.run() })
+        assertEquals(PortalWorkerState.Stopped, receiveDriver.state)
+
+        val sendFailure = IOException("mux write broken")
+        val failingSend =
+            ConcurrentFakeTransport(
+                listOf(PortalWorkerReceive.Frame(request()), PortalWorkerReceive.PeerClosed),
+                sendFailure = sendFailure,
+            )
+        val sendDriver = PortalWorkerDriver(failingSend, { _, _, _ -> byteArrayOf(1) }, maxConcurrency = 2)
+        assertSame(sendFailure, assertThrows(IOException::class.java) { sendDriver.run() })
+        assertEquals(PortalWorkerState.Stopped, sendDriver.state)
+        assertTrue(failingSend.retired.get())
+    }
+
+    @Test
+    fun `multiplexed driver fails worker closed when reply frame construction throws`() {
+        val transport = ConcurrentFakeTransport(listOf(PortalWorkerReceive.Frame(request()), PortalWorkerReceive.PeerClosed))
+        val driver = PortalWorkerDriver(transport, { _, _, _ -> ByteArray(PortalFrame.MAX_PAYLOAD + 1) }, maxConcurrency = 2)
+
+        assertThrows(IllegalArgumentException::class.java) { driver.run() }
+
+        assertEquals(0, transport.sent.size)
+        assertTrue(transport.retired.get())
+        assertEquals(PortalWorkerState.Stopped, driver.state)
+    }
+
+    @OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+    @Test
+    fun `driver closes auxiliary PortalBlob scope before closing adopted capabilities on sequential and multiplexed dispatch`() {
+        val events = CopyOnWriteArrayList<String>()
+        val blob1 =
+            io.mazewall.portal.PortalBlob
+                .fromBytes(byteArrayOf(1, 2, 3))
+        val blob2 =
+            io.mazewall.portal.PortalBlob
+                .fromBytes(byteArrayOf(4, 5, 6))
+        val capPath1 = Files.createTempFile("worker-aux-1-", ".txt")
+        val capPath2 = Files.createTempFile("worker-aux-2-", ".txt")
+        try {
+            val cap1 = openCapability(capPath1)
+            val seqTransport = FakeTransport(listOf(PortalWorkerReceive.Frame(request(listOf(cap1)), listOf(cap1)), PortalWorkerReceive.PeerClosed))
+            val seqDriver =
+                PortalWorkerDriver(seqTransport) { _, _, _ ->
+                    assertTrue(
+                        io.mazewall.portal.wire.PortalAuxiliaryDescriptors
+                            .registerIfScoped(blob1),
+                    )
+                    events += "dispatch-seq"
+                    "ok".encodeToByteArray()
+                }
+            seqDriver.run()
+            assertEquals(1, seqTransport.sent.size)
+            assertThrows(IllegalStateException::class.java) { blob1.asReadOnlyByteBuffer() }
+            assertThrows(IllegalStateException::class.java) { cap1.sizeBytes() }
+
+            val cap2 = openCapability(capPath2)
+            val muxTransport = ConcurrentFakeTransport(listOf(PortalWorkerReceive.Frame(request(listOf(cap2)), listOf(cap2)), PortalWorkerReceive.PeerClosed))
+            val muxDriver =
+                PortalWorkerDriver(
+                    muxTransport,
+                    { _, _, _ ->
+                        assertTrue(
+                            io.mazewall.portal.wire.PortalAuxiliaryDescriptors
+                                .registerIfScoped(blob2),
+                        )
+                        events += "dispatch-mux"
+                        throw IllegalStateException("boom")
+                    },
+                    maxConcurrency = 2,
+                )
+            muxDriver.run()
+            assertEquals(1, muxTransport.sent.size)
+            assertEquals(PortalKind.Error, muxTransport.sent.single().kind)
+            assertThrows(IllegalStateException::class.java) { blob2.asReadOnlyByteBuffer() }
+            assertThrows(IllegalStateException::class.java) { cap2.sizeBytes() }
+            assertEquals(listOf("dispatch-seq", "dispatch-mux"), events.toList())
+        } finally {
+            Files.deleteIfExists(capPath1)
+            Files.deleteIfExists(capPath2)
+        }
+    }
+
     private fun request(capabilities: List<Capability.ReadFd> = emptyList()) = PortalFrame(PortalKind.Request, 7, PortalMethod.Echo, PortalPayload(ByteArray(0)), capabilities.size)
 
     private fun openCapability(path: Path): Capability.ReadFd =
@@ -318,6 +572,28 @@ class PortalWorkerDriverTest {
         override fun retire() {
             closeAttempts++
             closeFailure?.let { throw it }
+        }
+    }
+
+    private class ConcurrentFakeTransport(
+        receives: List<PortalWorkerReceive>,
+        private val sendFailure: Throwable? = null,
+    ) : PortalWorkerTransport {
+        private val remaining = LinkedBlockingQueue(receives)
+        val sent = CopyOnWriteArrayList<PortalFrame>()
+        val retired = AtomicBoolean(false)
+        var onSend: () -> Unit = {}
+
+        override fun receive(): PortalWorkerReceive = if (retired.get()) PortalWorkerReceive.PeerClosed else remaining.poll() ?: PortalWorkerReceive.PeerClosed
+
+        override fun send(frame: PortalFrame) {
+            onSend()
+            sendFailure?.let { throw it }
+            sent.add(frame)
+        }
+
+        override fun retire() {
+            retired.set(true)
         }
     }
 }

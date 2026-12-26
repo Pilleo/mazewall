@@ -58,26 +58,30 @@ public fun PortalCodec.Reader.bigInteger(): BigInteger {
 
 @MazewallInternal
 public fun PortalCodec.Reader.intArray(): IntArray {
-    val (count, data) = readPrimitiveArraySlice(INT_BYTES)
-    return IntArray(count) { data.int }
+    val (count, start) = readPrimitiveArrayRange(INT_BYTES)
+    val bytes = backingBytes()
+    return IntArray(count) { i -> PortalCodec.readIntAt(bytes, start + i * INT_BYTES) }
 }
 
 @MazewallInternal
 public fun PortalCodec.Reader.longArray(): LongArray {
-    val (count, data) = readPrimitiveArraySlice(LONG_BYTES)
-    return LongArray(count) { data.long }
+    val (count, start) = readPrimitiveArrayRange(LONG_BYTES)
+    val bytes = backingBytes()
+    return LongArray(count) { i -> PortalCodec.readLongAt(bytes, start + i * LONG_BYTES) }
 }
 
 @MazewallInternal
 public fun PortalCodec.Reader.floatArray(): FloatArray {
-    val (count, data) = readPrimitiveArraySlice(INT_BYTES)
-    return FloatArray(count) { Float.fromBits(data.int) }
+    val (count, start) = readPrimitiveArrayRange(INT_BYTES)
+    val bytes = backingBytes()
+    return FloatArray(count) { i -> Float.fromBits(PortalCodec.readIntAt(bytes, start + i * INT_BYTES)) }
 }
 
 @MazewallInternal
 public fun PortalCodec.Reader.doubleArray(): DoubleArray {
-    val (count, data) = readPrimitiveArraySlice(LONG_BYTES)
-    return DoubleArray(count) { Double.fromBits(data.long) }
+    val (count, start) = readPrimitiveArrayRange(LONG_BYTES)
+    val bytes = backingBytes()
+    return DoubleArray(count) { i -> Double.fromBits(PortalCodec.readLongAt(bytes, start + i * LONG_BYTES)) }
 }
 
 private inline fun <T> PortalCodec.Reader.parseTemporal(

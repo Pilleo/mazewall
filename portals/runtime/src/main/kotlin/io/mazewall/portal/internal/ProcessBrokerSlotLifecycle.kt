@@ -25,6 +25,7 @@ import io.mazewall.portal.spi.withRetirementDeadline
 import java.io.InputStream
 import java.nio.file.Path
 import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -410,6 +411,7 @@ internal class WorkerOwnership(
     )
     private var replacementAttempts = emptyList<Long>() // Owned by the serial maintenance executor.
     private var cooldownUntilNanos: Long? = null // Guarded by registries.lifecycleGate.
+    private val scheduledRecycles = WeakHashMap<WorkerSlot, Unit>() // Guarded by registries.lifecycleGate.
 
     // SUPPRESSION-RATIONALE: [cleanup-boundary] Log shutdown-fallback slot destroy Exception without masking caller RPC failure while letting fatal Errors propagate; broker.close retries.
     @Suppress("TooGenericExceptionCaught")
@@ -424,12 +426,16 @@ internal class WorkerOwnership(
                     RecycleReason.CALLER_TIMEOUT -> SlotRetirementReason.CALLER_TIMEOUT
                 }
         }
-        synchronized(registries.lifecycleGate) {
+        val firstRecycle = synchronized(registries.lifecycleGate) {
+            if (dead in scheduledRecycles) return@synchronized false
+            scheduledRecycles[dead] = Unit
             if (!dead.fullyRetired) {
                 registries.trackedSlots.remove(dead)
                 registries.retiringSlots.add(dead)
             }
+            true
         }
+        if (!firstRecycle) return
         if (policy.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) {
             stopAdmissionAfterWorkerLoss("stateful portal worker lost; guest state cannot be recreated")
         }

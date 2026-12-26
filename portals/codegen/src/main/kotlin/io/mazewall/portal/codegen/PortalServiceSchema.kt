@@ -16,6 +16,9 @@ internal data class PortalServiceSchema(
     val service: Class<*>,
     val methods: List<PortalMethodSchema>,
 ) {
+    val hasBlobParameters: Boolean
+        get() = methods.any { it.request.blobCount > 0 }
+
     init {
         require(service.isInterface)
         require(methods.isNotEmpty()) { "portal service ${service.name} has no callable methods" }
@@ -65,6 +68,11 @@ internal data class PortalServiceSchema(
                                 "portal ReadFd parameter must be non-null: ${service.name}.${method.name}.${parameter.name}"
                             }
                         }
+                        if (kind is Kind.Blob) {
+                            require(!nullable) {
+                                "portal PortalBlob parameter must be non-null: ${service.name}.${method.name}.${parameter.name}"
+                            }
+                        }
                         val root = parameter.getAnnotation(PortalGrantFrom::class.java)?.root
                         if (root != null) {
                             val _ = PortalGrantRootId(root)
@@ -82,9 +90,9 @@ internal data class PortalServiceSchema(
                         ) { "scoped Portal methods require directly declared ReadFd slots: ${service.name}.${method.name}" }
                     }
                     val request = PortalRequestSchema(java.util.List.copyOf(parameters))
-                    require(request.capabilityCount <= io.mazewall.portal.spi.PortalFrame.MAX_FDS) {
-                        "portal method ${service.name}.${method.name} declares ${request.capabilityCount} ReadFd parameters, " +
-                            "exceeding limit ${io.mazewall.portal.spi.PortalFrame.MAX_FDS}"
+                    require(request.capabilityCount + request.blobCount <= io.mazewall.portal.spi.PortalFrame.MAX_FDS) {
+                        "portal method ${service.name}.${method.name} declares ${request.capabilityCount + request.blobCount} FD parameters " +
+                            "(${request.capabilityCount} ReadFd, ${request.blobCount} PortalBlob), exceeding limit ${io.mazewall.portal.spi.PortalFrame.MAX_FDS}"
                     }
                     PortalMethodSchema(
                         method = method,
@@ -178,6 +186,8 @@ internal data class PortalRequestSchema(
     val parameters: List<PortalParameterSchema>,
 ) {
     val capabilityCount: Int = parameters.count { it.kind is Kind.ReadFd }
+    val blobCount: Int = parameters.count { it.kind is Kind.Blob }
+    val hasAuxiliaryDescriptors: Boolean = blobCount > 0 || parameters.any { it.kind is Kind.InputSnapshot }
 }
 
 internal data class PortalReplySchema(

@@ -12,24 +12,24 @@ Auto-generated L1 boundary atlas. Regenerate with `./gradlew updateArchitectureA
 
 | Metric | Count | Details |
 |---|---|---|
-| Published modules | 18 | `874` files, `160881` LOC (`src/main`) |
-| Public `.api` surface | 8340 lines | 408 top-level public concepts (no `$` synthetics) |
-| Production `main()` entrypoints | 10 | Listed in the entrypoint table below |
+| Published modules | 18 | `891` files, `168361` LOC (`src/main`) |
+| Public `.api` surface | 8443 lines | 416 top-level public concepts (no `$` synthetics) |
+| Production `main()` entrypoints | 11 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 6 | `BpfFilter.kt`, `PortalWorkerSeccompComposer.kt`, `SealedSpawnerSeccompComposer.kt`, `SubprocessSeccompComposer.kt`, `UserNotifDaemonSeccompComposer.kt`, `SubprocessUserNotifFilter.kt` |
 | Landlock appliers | 7 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `ProfilerPreparationMain.kt` |
 | `*Machine.kt` state machines | 14 | `ConfinedHelperMachine.kt`, `SupervisorNotificationMachine.kt`, `SupervisorSessionMachine.kt`, `TraceeAuthorityDecisionMachine.kt`, `SeccompConnectionMachine.kt`, `UnixListenDaemonMachine.kt`, `SeccompDaemonMachine.kt`, `PortalBrokerCallMachine.kt`, `PortalIsolatedLauncherSessionMachine.kt`, `PortalReplacementMachine.kt`, `PortalWorkerMachine.kt`, `TraceListenerMachine.kt`, `ProfilerSessionMachine.kt`, `HotSpotSessionMachine.kt` |
-| Top 6 package hotspots | 292 files | `io.mazewall.enforcer.internal.supervisor` (66), `io.mazewall.enforcer.api` (55), `io.mazewall.sbob.core.internal` (52), `io.mazewall.portal.internal` (44), `io.mazewall.profiler.api` (38), `io.mazewall.portal` (37) |
+| Top 6 package hotspots | 300 files | `io.mazewall.enforcer.internal.supervisor` (66), `io.mazewall.enforcer.api` (55), `io.mazewall.sbob.core.internal` (52), `io.mazewall.portal.internal` (49), `io.mazewall.portal` (40), `io.mazewall.portal.spi` (38) |
 
 ## Module Mass, JPMS Exports & Dependencies
 
 | Module | Files | LOC | `.api` Lines | Concepts | JPMS Exports | Module Dependencies |
 |---|---:|---:|---:|---:|---|---|
-| `:platform` | 116 | 23576 | 481 | 14 | 5 public, 10 qualified | — |
-| `:enforcer` | 264 | 50251 | 1806 | 95 | 3 public, 7 qualified | `:platform` |
+| `:platform` | 116 | 24078 | 484 | 14 | 5 public, 10 qualified | — |
+| `:enforcer` | 264 | 50342 | 1806 | 95 | 3 public, 7 qualified | `:platform` |
 | `:profiler` | 146 | 22814 | 814 | 47 | 1 public | `:enforcer`, `:platform`, `:sbob:schema` |
-| `:portals:runtime` | 140 | 22855 | 1074 | 74 | 2 public, 2 qualified | `:enforcer`, `:platform` |
-| `:portals:codegen` | 16 | 3018 | 94 | 9 | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |
-| `:portals:worker` | 17 | 2492 | 20 | 3 | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
+| `:portals:runtime` | 154 | 28204 | 1174 | 82 | 2 public, 2 qualified | `:enforcer`, `:platform` |
+| `:portals:codegen` | 16 | 3110 | 94 | 9 | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |
+| `:portals:worker` | 20 | 3938 | 20 | 3 | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
 | `:portals:processor` | 2 | 723 | — | — | 1 public | `:portals:runtime` |
 | `:sbob:annotations` | 2 | 60 | — | — | 1 public | — |
 | `:sbob:schema` | 24 | 3083 | 1466 | 24 | 1 public | — |
@@ -111,6 +111,7 @@ flowchart LR
 | `:enforcer` | `SupervisorDaemon` | `enforcer/src/main/kotlin/io/mazewall/enforcer/internal/supervisor/SupervisorDaemon.kt` |
 | `:enforcer` | `SealedSpawnerMain` | `enforcer/src/main/kotlin/io/mazewall/enforcer/subprocess/SealedSpawnerMain.kt` |
 | `:portals:runtime` | `PortalIsolatedLauncherService` | `portals/runtime/src/main/kotlin/io/mazewall/portal/internal/PortalIsolatedLauncherService.kt` |
+| `:portals:worker` | `PortalSealedSpawnerMain` | `portals/worker/src/main/kotlin/io/mazewall/portal/worker/PortalSealedSpawnerMain.kt` |
 | `:portals:worker` | `PortalWorkerMain` | `portals/worker/src/main/kotlin/io/mazewall/portal/worker/PortalWorkerMain.kt` |
 | `:profiler` | `ProfilerDaemon` | `profiler/src/main/kotlin/io/mazewall/profiler/internal/engine/ProfilerDaemon.kt` |
 | `:profiler` | `ProfilerPreparationMain` | `profiler/src/main/kotlin/io/mazewall/profiler/internal/engine/ProfilerPreparationMain.kt` |

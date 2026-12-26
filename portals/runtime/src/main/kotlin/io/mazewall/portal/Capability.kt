@@ -61,6 +61,7 @@ public class Capability private constructor() {
         private var retired = false
         private var readOnlyMapping: NativeMapping? = null
         internal val isRetired: Boolean get() = lock.withLock { retired && readOnlyMapping == null }
+        internal val lockOrder: Long get() = fd.generation
 
         /** The descriptor must not escape this borrow. Close waits until the action returns. */
         @MazewallInternal
