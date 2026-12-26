@@ -686,7 +686,7 @@ public object PortalWorkerMain {
                 rollback = { failure ->
                     // Closing RPC permits parent rollback before the JVM can print an uncaught failure.
                     attempt {
-                        System.err.println("portal worker startup rejected: ${failure.message?.take(MAX_REJECTION_MESSAGE_CHARS) ?: failure.javaClass.simpleName}")
+                        System.err.println("portal worker startup rejected: ${formatFailureMessage(failure)}")
                         System.err.flush()
                     }
                     attempt { transport.retire() }
