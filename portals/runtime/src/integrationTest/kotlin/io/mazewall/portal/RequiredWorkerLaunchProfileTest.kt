@@ -267,7 +267,12 @@ class RequiredWorkerLaunchProfileTest {
                 broker.start()
                 assertEquals("GUEST_ENTERED:approved:null", broker.call(PortalMethod.Generated(102030), byteArrayOf(), emptyList()).toString(Charsets.UTF_8))
                 assertEquals("alive", broker.echo("alive"))
-                assertSame(profile.preparation, receipts.prepared)
+                val probeBuilder = ProcessBuilder("true")
+                probeBuilder.environment()["JAVA_TOOL_OPTIONS"] = "-Xmx1m"
+                requireNotNull(receipts.prepared).prepare(probeBuilder)
+                assertEquals("approved", probeBuilder.environment()[APPROVED])
+                assertFalse(HOST in probeBuilder.environment())
+                assertFalse("JAVA_TOOL_OPTIONS" in probeBuilder.environment())
             }
             receipts.assertRetired()
         }

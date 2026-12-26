@@ -672,7 +672,10 @@ class ProcessBrokerIntegrationTest {
             }
             awaitCondition(java.time.Duration.ofSeconds(5), "competing caller blocked waiting for worker checkout") {
                 (competingThread.state == Thread.State.TIMED_WAITING || competingThread.state == Thread.State.WAITING) &&
-                    competingThread.stackTrace.any { it.className == "io.mazewall.portal.ProcessBroker" && it.methodName.startsWith("checkoutWorker") } &&
+                    competingThread.stackTrace.any {
+                        (it.className == "io.mazewall.portal.ProcessBroker" || it.className == "io.mazewall.portal.internal.PortalRecycleCoordinator") &&
+                            it.methodName.startsWith("checkoutWorker")
+                    } &&
                     competingResult.get() == null &&
                     broker.idleSize() == 0
             }
