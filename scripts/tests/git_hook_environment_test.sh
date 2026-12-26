@@ -475,10 +475,13 @@ RUNNER
   else
     [[ $status == 1 ]] || fail "$label: failed confined lane did not abort push"
     [[ ! -e $case_dir/repo/enforcer/build/confined-lane/last-success.txt ]] || fail "$label: failed confined lane left last-success.txt behind"
-    grep -q 'ERROR: CONFINED kernel lane failed. Push aborted.' "$case_dir/commit.log" || fail 'missing confined lane failure diagnostic'
-    grep -Fq 'preserved at /tmp/mazewall-prepush-confined-last-fail.log' "$case_dir/commit.log" || fail 'missing preserved confined failure log path'
-    [[ -s /tmp/mazewall-prepush-confined-last-fail.log ]] || fail 'preserved confined failure log missing or empty'
-    grep -Fq 'mock confined runner failure' /tmp/mazewall-prepush-confined-last-fail.log || fail 'preserved confined failure log missing failure output'
+    grep -Fq 'ERROR: CONFINED kernel lane failed. Push aborted.' "$case_dir/commit.log" || fail 'missing confined lane failure diagnostic'
+    local checkout_key expected_fail_log
+    checkout_key=$(printf '%s' "$case_dir/repo" | sha256sum | cut -c1-12)
+    expected_fail_log="${XDG_RUNTIME_DIR:-/tmp}/mazewall-hooks-$(id -u)/${checkout_key}/prepush-confined-last-fail.log"
+    grep -Fq "preserved at $expected_fail_log" "$case_dir/commit.log" || fail 'missing preserved confined failure log path'
+    [[ -s "$expected_fail_log" ]] || fail 'preserved confined failure log missing or empty'
+    grep -Fq 'mock confined runner failure' "$expected_fail_log" || fail 'preserved confined failure log missing failure output'
     echo "PASS: $label — failed CONFINED container lane aborted push cleanly"
   fi
 }
@@ -741,4 +744,5 @@ if [[ -n "$cap_eff" ]] && (( (16#$cap_eff & (1 << 40)) == 0 )); then
     run_confined_case enforcer-confined-docker-force-fresh docker-force-fresh 0
   fi
 fi
+bash "$SCRIPT_DIR/git_hook_docs_only_test.sh"
 echo 'PASS: Git hook environment regression'

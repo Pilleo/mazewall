@@ -2,11 +2,13 @@ import io.mazewall.build.ArchitectureAtlasPolicy
 import io.mazewall.build.BuildPolicy
 import io.mazewall.build.JacocoCoveragePolicy
 import io.mazewall.build.PackageTopologyPolicy
+import io.mazewall.build.ReportArchitectureMetrics
 import io.mazewall.build.ShrinkTestReflectionRatchet
 import io.mazewall.build.SupportedApiSurfacePolicy
 import io.mazewall.build.TestReflectionRatchetPolicy
 import io.mazewall.build.UpdateArchitectureAtlas
 import io.mazewall.build.ValidateBacklogAction
+import io.mazewall.build.VerifyAgentRouting
 import io.mazewall.build.VerifyArchitectureAtlas
 import io.mazewall.build.VerifyDependencyState
 import io.mazewall.build.VerifyJpmsModules
@@ -71,6 +73,7 @@ tasks.register("unitCheck") {
                             "detektTest",
                             "validateBacklog",
                             "validateDocRefs",
+                            "verifyAgentRouting",
                             "verifyArchitectureAtlas",
                             "verifySupportedApiSurface",
                             "verifyPackageTopology",
@@ -441,7 +444,7 @@ val verifyArchitectureAtlas =
     tasks.register<VerifyArchitectureAtlas>("verifyArchitectureAtlas") {
         group = "verification"
         description = "Verifies that docs/architecture/atlas.md matches module mass, JPMS exports, entrypoints, and kernel sprawl"
-        val moduleRoots = ArchitectureAtlasPolicy.PUBLISHED_MODULES
+        val moduleRoots = ArchitectureAtlasPolicy.discoverPublishedModules(layout.projectDirectory.asFile.toPath())
         productionSources.from(
             moduleRoots.flatMap { mod ->
                 (PackageTopologyPolicy.PUBLISHED_MODULE_ROOTS[mod.modulePath] ?: listOf("${mod.directory}/src/main/kotlin"))
@@ -483,10 +486,43 @@ val verifyArchitectureAtlas =
 
 tasks.register<UpdateArchitectureAtlas>("updateArchitectureAtlas") {
     group = "documentation"
-    description = "Regenerates docs/architecture/atlas.md from published modules, JPMS descriptors, and .api snapshots"
+    description = "Regenerates docs/architecture/atlas.md from published module topology, JPMS descriptors, and entrypoints"
     atlasFile.set(layout.projectDirectory.file(ArchitectureAtlasPolicy.ATLAS_RELATIVE_PATH))
     repositoryRoot.set(layout.projectDirectory)
 }
+
+tasks.register<ReportArchitectureMetrics>("reportArchitectureMetrics") {
+    group = "documentation"
+    description = "Writes volatile module volume metrics (files, LOC, .api lines, concepts, hotspots) to build/reports/architecture/metrics.md"
+    repositoryRoot.set(layout.projectDirectory)
+    reportFile.set(layout.projectDirectory.file(ArchitectureAtlasPolicy.METRICS_REPORT_RELATIVE_PATH))
+}
+
+val verifyAgentRouting =
+    tasks.register<VerifyAgentRouting>("verifyAgentRouting") {
+        group = "verification"
+        description = "Verifies that every published module is covered by an AGENTS.md and that AGENTS.md links and anchors resolve"
+        agentsFiles.from(
+            fileTree(layout.projectDirectory) {
+                include("AGENTS.md", "**/AGENTS.md")
+                exclude("**/build/**", "**/.gradle/**", "**/.git/**", "**/vendor/**", "**/node_modules/**")
+            },
+        )
+        linkedMarkdownFiles.from(
+            fileTree(layout.projectDirectory) {
+                include("*.md", "docs/**/*.md", "enforcer/README.md", "platform/README.md", "profiler/README.md", "portals/**/README.md", "sbob/**/README.md")
+                exclude("**/build/**", "**/.gradle/**", "**/.git/**", "**/vendor/**", "**/node_modules/**")
+            },
+        )
+        settingsAndBuildScripts.from(
+            fileTree(layout.projectDirectory) {
+                include("settings.gradle.kts", "*/build.gradle.kts", "*/*/build.gradle.kts")
+                exclude("**/build/**", "**/.gradle/**", "**/.git/**")
+            },
+        )
+        repositoryRoot.set(layout.projectDirectory)
+        stampFile.set(layout.buildDirectory.file("verification-stamps/agent-routing.stamp"))
+    }
 
 val validateBacklog =
     tasks.register("validateBacklog") {

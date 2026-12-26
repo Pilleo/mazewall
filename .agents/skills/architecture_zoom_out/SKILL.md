@@ -13,7 +13,7 @@ Use this workflow to navigate Mazewall's 800-file codebase without drowning in c
 ## 4-Zoom Progressive Disclosure (L0 -> L1 -> L2 -> L3)
 
 1. **L0 — System Spine (30 sec):** Read [docs/architecture/overview.md](../../../docs/architecture/overview.md) for the 4 trust boundaries, module topology, and curated SVG index.
-2. **L1 — Boundary Atlas (3 min):** Read [docs/architecture/atlas.md](../../../docs/architecture/atlas.md) (regenerate via `./gradlew updateArchitectureAtlas`; verified by `:verifyArchitectureAtlas`) for exact module mass, JPMS exports, `main()` entrypoints, Seccomp composers, Landlock appliers, `*Machine.kt` state machines, and top package hotspots.
+2. **L1 — Boundary Atlas (3 min):** Read [docs/architecture/atlas.md](../../../docs/architecture/atlas.md) (regenerate via `./gradlew updateArchitectureAtlas`; verified by `:verifyArchitectureAtlas`) for structural topology, JPMS exports, `main()` entrypoints, Seccomp composers, Landlock appliers, and `*Machine.kt` state machines. Run `./gradlew reportArchitectureMetrics` for volume metrics (module mass, `.api` lines, concepts, and package hotspots).
 3. **L2 — Subsystem Specs (5 min):** Follow `AGENTS.md` `read_if` routing to the 1–2 relevant `docs/architecture/*.md` specs and `// @ref:` anchors.
 4. **L3 — Live Code Microscope:**
    - If authenticated (`jbcontext status`), run one broad `jbcontext search "<intent>"` bootstrap, inspect the top hit, and narrow with `jbcontext search -p <dir> ...`.
@@ -21,7 +21,7 @@ Use this workflow to navigate Mazewall's 800-file codebase without drowning in c
 
 ## 5-Step Repeatable Clean-Slate Rewrite Exercise
 
-1. **Capture L1 Scorecard:** Run `./gradlew updateArchitectureAtlas` and diff module LOC, `.api` lines, `main()` count, Seccomp composers, Landlock appliers, and `*Machine.kt` counts against the previous baseline.
+1. **Capture L1 Scorecard:** Run `./gradlew updateArchitectureAtlas` for structural changes and `./gradlew reportArchitectureMetrics` to inspect module LOC, `.api` lines, and package hotspots against the previous baseline.
 2. **Write the Clean-Slate Ideal:** Forget the current code and sketch the minimal 5-box polyglot design (`linux-abi`, `policy-ir`, `sandbox`, `isolate`, `observe` + optional `lang-adapters`).
 3. **Sort Into 3 Buckets:**
    - **Keep & Port** (universal Linux kernel contracts & verified algorithms)

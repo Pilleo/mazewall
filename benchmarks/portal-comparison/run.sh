@@ -25,7 +25,11 @@ version="0.1.0-candidate.${source_sha:0:9}.portal-comparison"
 printf '%s\n' "$source_sha" > "$output/source-sha.txt"
 printf '%s\n' "$java_version" > "$output/java-version.txt"
 
-exec 9>/tmp/mazewall-precommit-test.lock
+checkout_key=$(printf '%s' "$root" | sha256sum | cut -c1-12)
+hook_state_dir="${XDG_RUNTIME_DIR:-/tmp}/mazewall-hooks-$(id -u)/${checkout_key}"
+mkdir -p "$hook_state_dir"
+chmod 700 "$hook_state_dir"
+exec 9>"$hook_state_dir/gradle.lock"
 flock -w 900 9
 repository=(-PconsumerVersion="$version" -PconsumerRepository="$output/repository")
 fixture=(-p "$output/fixture" "${repository[@]}")

@@ -10,7 +10,8 @@ mazewall is a Linux JVM sandboxing library built on Seccomp-BPF, Landlock, and t
 - Never combine `SECCOMP_FILTER_FLAG_TSYNC` with `SECCOMP_FILTER_FLAG_NEW_LISTENER`.
 - Match every `sock_filter` member to the Linux UAPI: `code` is 16-bit, `jt`/`jf` are 8-bit, and `k` is 32-bit. Never widen `k` or a C `int` to `JAVA_LONG`.
 - Never modify, filter, or handle `GITHUB_TOKEN`; credential management is the operator's responsibility.
-- Do not make breaking API changes, add dependencies, or change the core BPF linear-scan design without explicit approval.
+- Breaking API changes are allowed before the first release; update `*/api/*.api` snapshots (`./gradlew updateKotlinAbi`) in the same commit so the surface change is reviewable.
+- Do not add dependencies or change the core BPF linear-scan design without explicit approval.
 - Thread-scoped containment is not a complete ACE boundary. Preserve the process-wide Tier 1 baseline and document exact limitations.
 
 ## Architecture routing (`read_if`) & Consult → Build → Update
@@ -20,7 +21,7 @@ Follow **Consult → Build → Update** on every non-trivial change: read the ma
 | If your task touches… | Read first (`read_if`) |
 |---|---|
 | System topology, module boundaries, sequence overview | [docs/architecture/overview.md](docs/architecture/overview.md) |
-| Module mass, JPMS export counts, `main()` entrypoints, kernel sprawl ledger | [docs/architecture/atlas.md](docs/architecture/atlas.md) (auto-generated via `./gradlew updateArchitectureAtlas`) |
+| Module topology, JPMS export counts, `main()` entrypoints, kernel sprawl ledger | [docs/architecture/atlas.md](docs/architecture/atlas.md) (structural only via `./gradlew updateArchitectureAtlas`; volume metrics via `./gradlew reportArchitectureMetrics`) |
 | Clean-slate rewrite audits, zoom-out navigation, 10-minute presentation diagrams | [docs/architecture/zoom-out-guide.md](docs/architecture/zoom-out-guide.md) |
 | Threat model, Tier 1 vs Tier 2, `NO_EXEC_HOTSPOT`, K8s profiles | [docs/architecture/security-model.md](docs/architecture/security-model.md) & [ADR-002](docs/decisions/ADR-002-bpf-linear-scan-and-tier1-baseline.md) |
 | BPF filter compiler, JVM syscall floor, FFM `Layouts`, install order | [docs/architecture/enforcer-bpf.md](docs/architecture/enforcer-bpf.md) & [ADR-001](docs/decisions/ADR-001-landlock-before-seccomp.md) |
@@ -28,6 +29,9 @@ Follow **Consult → Build → Update** on every non-trivial change: read the ma
 | Landlock rulesets, `FileDescriptor` epochs, `ManagedRuntime` workers | [docs/architecture/enforcer-landlock-workers.md](docs/architecture/enforcer-landlock-workers.md) & [ADR-004](docs/decisions/ADR-004-usernotif-vs-tsync-and-fd-ownership.md) |
 | `SeccompNotifLoop`, `ADDFD`, `ID_VALID` TOCTOU, supervisor `connect()` | [docs/architecture/usernotif-liveness.md](docs/architecture/usernotif-liveness.md) |
 | Tier S `Profiler`, `BillOfBehavior`, Yama/ptrace, agentless overlays | [docs/architecture/profiler-usernotif.md](docs/architecture/profiler-usernotif.md) |
+| `ScopedProfiler` & transaction TCP I/O verification | [docs/architecture/scoped-sbob-profiling.md](docs/architecture/scoped-sbob-profiling.md) |
+| `MazewallProcess` / `SealedProcessSpawner` external subprocess confinement | [enforcer/README.md](enforcer/README.md#confining-external-subprocesses-mazewallprocess-experimental) |
+| `:sbob:*` static generator, dependency X-Ray, and Spring Boot sealing | [docs/guides/sbob-spring-boot.md](docs/guides/sbob-spring-boot.md), [proposal-sbob-static-generator.md](docs/architecture/proposal-sbob-static-generator.md), [proposal-sbob-dependency-xray.md](docs/architecture/proposal-sbob-dependency-xray.md), [proposal-sbob-xray-diff.md](docs/architecture/proposal-sbob-xray-diff.md) |
 | `:portals:*` broker/worker IPC, `Capability.ReadFd`, cgroups, reply caps | [docs/architecture/portals.md](docs/architecture/portals.md) |
 | JVMTI-eBPF Stack Profiler & Live Corridor (`:profiler-jvmti-ebpf`, `LiveCorridorPlan`) | [docs/architecture/jvmti-ebpf-and-live-corridor.md](docs/architecture/jvmti-ebpf-and-live-corridor.md), [docs/architecture/profiler-jvmti-ebpf.md](docs/architecture/profiler-jvmti-ebpf.md), [docs/architecture/live-corridor.md](docs/architecture/live-corridor.md), & [ADR-003](docs/decisions/ADR-003-loom-virtual-thread-prohibition.md) |
 | Build gates, 7-lane CI, `KernelEnvironmentFingerprint`, C ABI oracle | [docs/architecture/testing-strategy.md](docs/architecture/testing-strategy.md) |
@@ -40,7 +44,8 @@ Read the nearest module instructions before changing code:
 - [platform/AGENTS.md](platform/AGENTS.md): FFM layouts, syscall metadata, native-engine isolation.
 - [enforcer/AGENTS.md](enforcer/AGENTS.md): containment, JVM floor, Loom, Landlock, and native safety.
 - [profiler/AGENTS.md](profiler/AGENTS.md): USER_NOTIF, ptrace/Yama, and profiler protocol.
-- [portals/runtime/AGENTS.md](portals/runtime/AGENTS.md), [portals/codegen/AGENTS.md](portals/codegen/AGENTS.md), and [portals/worker/AGENTS.md](portals/worker/AGENTS.md): broker/worker process isolation.
+- [portals/runtime/AGENTS.md](portals/runtime/AGENTS.md), [portals/codegen/AGENTS.md](portals/codegen/AGENTS.md), [portals/worker/AGENTS.md](portals/worker/AGENTS.md), and [portals/processor/AGENTS.md](portals/processor/AGENTS.md): broker/worker process isolation.
+- [sbob/AGENTS.md](sbob/AGENTS.md): static SBoB analysis, X-Ray scanning, AOT/GraalVM sealing, and runtime agent enforcement.
 
 Skills live in `.agents/skills/` and are loaded when their task applies; do not inline their procedures here. Follow [the code-quality standards](.agents/CODE_QUALITY.md) for design and implementation.
 
@@ -79,7 +84,7 @@ Skills live in `.agents/skills/` and are loaded when their task applies; do not 
 - For parallel multi-machine work:
   - Run `./scripts/adkw setup-git` once per machine checkout to enable `rerere` and the `merge.ours-regen` driver for `docs/architecture/atlas.md`.
   - Run `./scripts/adkw pr-overlaps <target-path-or-dir>...` before editing shared modules or `docs/architecture/*.md`, and push an early Draft PR (`gh pr create --draft`) so peer agents see claimed files.
-  - Never hand-resolve conflicts in `docs/architecture/atlas.md` or `*/api/*.api`; after rebasing onto `origin/master` (`git fetch origin master && git rebase origin/master`), keep `origin/master`'s `atlas.md` (`git checkout --theirs docs/architecture/atlas.md` if the driver is unconfigured) and regenerate via `./gradlew updateArchitectureAtlas updateKotlinAbi`.
+  - Never hand-resolve conflicts in `docs/architecture/atlas.md` or `*/api/*.api`; `atlas.md` now tracks structural topology only (conflicts are rare), and volume metrics come from `./gradlew reportArchitectureMetrics`. If either conflicts after rebasing onto `origin/master` (`git fetch origin master && git rebase origin/master`), keep `origin/master`'s `atlas.md` (`git checkout --theirs docs/architecture/atlas.md` if the driver is unconfigured) and regenerate via `./gradlew updateArchitectureAtlas updateKotlinAbi`.
   - Rebase onto `origin/master` and re-verify before merging (`master` enforces strict up-to-date status checks).
 
 ## Verification

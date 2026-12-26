@@ -72,20 +72,26 @@ Convention plugins live in the standalone included build `build-logic` (`./gradl
 
 The version-controlled `scripts/hooks/pre-commit` audits the staged source on every
 commit (including alternate indexes, filenames with spaces, and renames) and runs the
-full cached Gradle build (`./gradlew build`, which already covers `:portals:runtime`
-and uses the host `BASELINE` + rootful Docker `CONFINED` split when
-`CAP_CHECKPOINT_RESTORE` is absent on the host), with Git-local environment
-isolation before invoking Gradle or Docker. Kernel integration suites and the `CONFINED`
-container are reused locally when code and the kernel environment are unchanged; set
-`MAZEWALL_FRESH_KERNEL_EVIDENCE=1` (hook) or `-Pmazewall.freshKernelEvidence=true` (Gradle)
-to force fresh kernel evidence.
+cached Gradle `unitCheck` (or documentation validators only for docs-only commits matching
+`docs/`, `.agents/`, root `*.md`, or `AGENTS.md`), with Git-local environment isolation
+before invoking Gradle. Set `MAZEWALL_PRECOMMIT_FULL=1` to run the legacy full build +
+`CONFINED` gate on commit. On push, `pre-push` runs `kernelCheck`,
+`verifyGradleReproducibility`, and the host `BASELINE` + rootful Docker `CONFINED` split
+when `CAP_CHECKPOINT_RESTORE` is absent (skipping pure-doc pushes, including new branches
+diffed against `origin/master`). Hook locks and logs are stored per checkout under
+`${XDG_RUNTIME_DIR:-/tmp}/mazewall-hooks-$(id -u)/<checkout-hash>/` (with a shared
+host-wide `confined-docker.lock` for the Docker `CONFINED` lane). Kernel integration suites
+and the `CONFINED` container are reused locally when code and the kernel environment are
+unchanged; set `MAZEWALL_FRESH_KERNEL_EVIDENCE=1` (hook) or
+`-Pmazewall.freshKernelEvidence=true` (Gradle) to force fresh kernel evidence.
 
 Run `./gradlew build` directly for host verification (using `BASELINE` automatically when `CAP_CHECKPOINT_RESTORE` is absent) or `./scripts/run_confined_helper_tests.sh` to run the confined container lane explicitly. The full GitHub CI gate is required before merging.
 
-The hook regression can be run independently:
+The hook regressions can be run independently:
 
 ```bash
 bash scripts/tests/git_hook_environment_test.sh
+bash scripts/tests/git_hook_docs_only_test.sh
 ```
 
 It exercises disposable Git commits, including linked worktrees, alternate indexes,
