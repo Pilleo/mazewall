@@ -1,5 +1,5 @@
 ---
-title: "PortalRuntime.open 2-arg overloads are mutually exclusive alongside raw-ms PortalRuntimeLimits, 9-arg PortalRuntimeConfig, and dead PortalOperation/PortalReadRoot ABI"
+title: "v1.0 API cutover: Duration limits, PortalRuntimeConfig.builder(), legacy PortalReadRoot/PortalOperation, and RawPortal.builder()"
 severity: "HIGH"
 status: "open"
 dependencies: []
@@ -11,32 +11,15 @@ target_symbols:
 open_questions: false
 ---
 
-# [HIGH] PortalRuntime.open 2-arg overloads are mutually exclusive alongside raw-ms PortalRuntimeLimits, 9-arg PortalRuntimeConfig, and dead PortalOperation/PortalReadRoot ABI
+# [HIGH] v1.0 API cutover: Duration limits, PortalRuntimeConfig.builder(), legacy PortalReadRoot/PortalOperation, and RawPortal.builder()
 
-**Context:** PortalRuntime exposes 5 mutually exclusive open() overloads preventing callers from combining capacity, restart, submission, and denial-observation controls; PortalRuntimeLimits uses 8 raw ms primitives; PortalRuntimeConfig exposes 9-arg constructors; runtime.api ships unconstructible PortalOperation/PortalReadRoot/PortalReadGrant/bind surface.
+**Context:** Wave 1 shipped `PortalRuntimeOptions` and `PortalRuntime.open(config, options)` so capacity, restart, submission, and denial-observation controls can be combined without mutually exclusive 2-arg overloads.
 
-**Needed:** Introduce PortalRuntime.builder(config), Duration-based PortalRuntimeLimits.builder(), and PortalRuntimeConfig.builder(); add PreparedPortalOperation.call(A) and RawPortal auto-discovered runtime classpath builder; delete dead PortalReadRoot/PortalReadGrant/PortalGroup/PortalServiceRef.
-
-## Multi-Agent Delegation Specification
-
-- **Owning Module Agent:** Agent-Portals (`:portals:runtime` public API)
-- **Execution Phase:** Phase B (Public API Cutover — see `docs/plans/EGM_MODULE_DELEGATION_PLAN.md` Workflow 4)
-- **Master Coordination & Target API Spec:** `docs/plans/EGM_MODULE_DELEGATION_PLAN.md`
-
-### Verified Source Locations & Mechanism
-- `PortalRuntime.kt:306-339`: 5 separate 2-arg `open(config, X)` overloads make combining `PortalCapacityBudget`, `PortalRestartBudget`, `PortalSubmissionLimits`, and `PortalDenialObservation` impossible, and `open()` lacks `@JvmOverloads`.
-- `PortalRuntimeLimits`: 8 primitive args using raw millisecond `Long`s instead of `Duration`; `PortalRuntimeConfig`: 9-arg positional constructors/`load` overloads.
-- `portals/runtime/api/runtime.api:444-500`: `PortalOperation` and `PortalReadRoot` have zero public constructors/factories, making `PortalRuntime.bind(...)` and `openReadOnly(..., PortalReadRoot, ...)` dead public ABI alongside `PortalGrantRootId` -> `Capability.ReadFd`.
-
-### Implementation Blueprint
-1. Add `PortalRuntime.builder(config = PortalRuntimeConfig.loadBaseline())` combining all four controls, keeping `@JvmStatic @JvmOverloads fun open(config = ...)` for 1-liner use.
-2. Convert `PortalRuntimeLimits` to `java.time.Duration` with `defaults()` + `builder()`, and replace 9-arg `PortalRuntimeConfig` factories with `PortalRuntimeConfig.builder()`.
-3. Delete dead public `PortalReadRoot`, `PortalReadGrant`, `PortalGroup`, `PortalServiceRef`, and `PortalRuntime.bind(...)` (internalizing `PortalOperation`), add synchronous `PreparedPortalOperation.call(A)` / `call(A, Duration)`, and add `RawPortal.builder(handlerClassName, handlerClasspath)` auto-discovering validated worker runtime JARs.
-
-### Module Boundary & Parallel-Agent Guardrails
-- Touch `portals/runtime/` and `portals/runtime/api/runtime.api`.
-- Never edit frozen directories (`profiler-tier-e/`, `profiler/jvm-enricher/`, `profiler/hotspot-agentless/`, `sbob/core/`, `sbob/graalvm-feature/`, `sbob/cli/`, `sbob/gradle-plugin/`).
-- Follow **Consult -> Build -> Update** on the owning `docs/architecture/*.md` spec and delete (`git rm`) this backlog issue file in the resolving commit.
+**Remaining open work (breaking v1.0 cleanup):**
+1. Convert `PortalRuntimeLimits` raw millisecond fields to `java.time.Duration` with `defaults()` + `builder()`.
+2. Replace 9-arg positional `PortalRuntimeConfig` constructors/factories with `PortalRuntimeConfig.builder()`.
+3. Delete dead public `PortalReadRoot`, `PortalReadGrant`, `PortalGroup`, `PortalServiceRef`, and `openReadOnly` legacy overloads (internalizing `PortalOperation`), and add synchronous `PreparedPortalOperation.call(A)` / `call(A, Duration)`.
+4. Provide `RawPortal.builder(handlerClassName, handlerClasspath)` auto-discovering validated worker runtime JARs.
 
 ### Focused Verification Gate
 - Run `./gradlew :portals:runtime:apiDump :portals:runtime:check :portals:codegen:check` locally before opening/updating the module PR.
