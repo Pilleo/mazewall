@@ -78,6 +78,85 @@ class LibrarySbobGeneratorTest {
                 it.id == "embedded-library:com.acme:sample-lib:1.0.0" && it.module == "com.acme:sample-lib"
             },
         )
+        java.util.jar.JarInputStream(Files.newInputStream(sealedLibJar)).use { jis ->
+            assertTrue(jis.manifest != null, "META-INF/MANIFEST.MF must be first entry for JarInputStream.getManifest()")
+        }
+    }
+
+    @Test
+    fun `diff detects steady state wildcard env native hash native access and entrypoint escalations and rejects expired waivers`(
+        @TempDir tmp: Path,
+    ) {
+        val base =
+            SbobLibraryManifest(
+                module = "com.acme:diff-lib",
+                version = "1.0.0",
+                jarName = "diff-lib-1.0.0.jar",
+                canonicalContentSha256 = "0".repeat(64),
+                ceilingEffects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                steadyStateEffects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                bundledNativeLibraries =
+                    listOf(
+                        io.mazewall.sbob.schema.SbobJvmProfile
+                            .BundledLibrary("META-INF/native/liba.so", "a".repeat(64), "custom-jni"),
+                    ),
+                entrypointEffects =
+                    listOf(
+                        io.mazewall.sbob.schema
+                            .LibraryEntrypointEffects("com/acme/A#m()V", emptyList()),
+                    ),
+            )
+        val cand =
+            base.copy(
+                version = "1.1.0",
+                steadyStateEffects = listOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                environmentContract =
+                    io.mazewall.sbob.schema.SbobJvmProfile.EnvironmentContract(
+                        hasUnresolvedEnvLookup = true,
+                        readsFullSystemProperties = true,
+                    ),
+                requiresNativeAccess = true,
+                bundledNativeLibraries =
+                    listOf(
+                        io.mazewall.sbob.schema.SbobJvmProfile
+                            .BundledLibrary("META-INF/native/liba.so", "b".repeat(64), "custom-jni"),
+                    ),
+                entrypointEffects =
+                    listOf(
+                        io.mazewall.sbob.schema.LibraryEntrypointEffects(
+                            "com/acme/A#m()V",
+                            listOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+                        ),
+                    ),
+            )
+        val diff = LibrarySbobGenerator.diff(base, cand)
+        assertTrue(diff.hasEscalation)
+        assertTrue(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in diff.addedEffects)
+        assertTrue("<wildcard:env>" in diff.addedEnvVars)
+        assertTrue("<wildcard:full-sysprop-map>" in diff.addedEnvVars)
+        assertTrue(diff.addedNativeLibraries.any { it.contains("@sha256:") })
+        assertTrue("<requires-native-access>" in diff.addedNativeLibraries)
+        assertTrue(diff.addedReflectiveEscapes.any { it.contains("ENTRYPOINT_EFFECT_ADDED:") })
+
+        val libJar = buildLibraryJar(tmp.resolve("expired-waiver-lib-1.0.0.jar"), includeEnvToken = false)
+        val expired =
+            io.mazewall.sbob.schema.SbobWaivers(
+                waivers =
+                    listOf(
+                        io.mazewall.sbob.schema.SbobWaivers.WaiverEntry(
+                            id = "W-EXPIRED",
+                            caller = "com/acme/lib/api/Reader#readFile(Ljava/lang/String;)V",
+                            escapeKind = io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
+                            expiresOnUtc = "2020-01-01",
+                            justification = "Expired waiver",
+                        ),
+                    ),
+            )
+        val ex =
+            org.junit.jupiter.api.Assertions.assertThrows(io.mazewall.sbob.schema.SbobFailureException::class.java) {
+                LibrarySbobGenerator.analyzeLibraryJar(libJar, LibraryGeneratorOptions(waivers = expired))
+            }
+        assertEquals(io.mazewall.sbob.schema.ExitCode.ERR_EXPIRED_WAIVER, ex.exitCode)
     }
 
     @Test
@@ -294,6 +373,9 @@ class LibrarySbobGeneratorTest {
             jos.closeEntry()
             jos.putNextEntry(JarEntry("META-INF/maven/com.acme/sample-lib/pom.properties"))
             jos.write("groupId=com.acme\nartifactId=sample-lib\nversion=1.0.0\n".toByteArray(StandardCharsets.UTF_8))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            jos.write("Manifest-Version: 1.0\n\n".toByteArray(StandardCharsets.UTF_8))
             jos.closeEntry()
         }
         return target

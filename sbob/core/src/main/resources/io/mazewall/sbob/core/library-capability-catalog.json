@@ -1,31 +1,67 @@
 [
   {
-    "id": "builtin:tools.jackson.core:*",
-    "module": "tools.jackson.core:*",
+    "id": "builtin:tools.jackson.core:jackson-core",
+    "module": "tools.jackson.core:jackson-core",
+    "packagePrefixes": ["tools/jackson/core/"],
     "ceilingEffects": [],
-    "rationale": "Jackson 3 parser and databind operate on streams passed by caller without opening OS resources"
+    "rationale": "Jackson 3 streaming core performs in-memory parsing and generation over caller-supplied streams only"
   },
   {
-    "id": "builtin:com.fasterxml.jackson.core:*",
-    "module": "com.fasterxml.jackson.core:*",
+    "id": "builtin:tools.jackson.core:jackson-databind",
+    "module": "tools.jackson.core:jackson-databind",
+    "packagePrefixes": ["tools/jackson/databind/"],
+    "ceilingEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM"
+    ],
+    "rationale": "Jackson 3 ObjectMapper supports File/URL readValue and writeValue without exec, bind, or native load"
+  },
+  {
+    "id": "builtin:com.fasterxml.jackson.core:jackson-core",
+    "module": "com.fasterxml.jackson.core:jackson-core",
+    "packagePrefixes": ["com/fasterxml/jackson/core/"],
     "ceilingEffects": [],
-    "rationale": "Jackson 2 core and annotations perform in-memory parsing and serialization only"
+    "rationale": "Jackson 2 streaming core performs in-memory parsing and serialization only"
+  },
+  {
+    "id": "builtin:com.fasterxml.jackson.core:jackson-annotations",
+    "module": "com.fasterxml.jackson.core:jackson-annotations",
+    "packagePrefixes": ["com/fasterxml/jackson/annotation/"],
+    "ceilingEffects": [],
+    "rationale": "Jackson 2 annotations perform no runtime OS operations"
+  },
+  {
+    "id": "builtin:com.fasterxml.jackson.core:jackson-databind",
+    "module": "com.fasterxml.jackson.core:jackson-databind",
+    "packagePrefixes": ["com/fasterxml/jackson/databind/"],
+    "ceilingEffects": [
+      "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
+      "JVM_EFFECT_NET_CONNECT_TCP",
+      "JVM_EFFECT_NET_DATAGRAM"
+    ],
+    "rationale": "Jackson 2 ObjectMapper supports File/URL readValue and writeValue without exec, bind, or native load"
   },
   {
     "id": "builtin:com.fasterxml.jackson.datatype:*",
     "module": "com.fasterxml.jackson.datatype:*",
+    "packagePrefixes": ["com/fasterxml/jackson/datatype/"],
     "ceilingEffects": [],
     "rationale": "Jackson datatype modules perform in-memory serialization only"
   },
   {
     "id": "builtin:com.fasterxml.jackson.module:*",
     "module": "com.fasterxml.jackson.module:*",
+    "packagePrefixes": ["com/fasterxml/jackson/module/"],
     "ceilingEffects": [],
     "rationale": "Jackson language modules perform in-memory serialization only"
   },
   {
     "id": "builtin:com.fasterxml.jackson.dataformat:*",
     "module": "com.fasterxml.jackson.dataformat:*",
+    "packagePrefixes": ["com/fasterxml/jackson/dataformat/"],
     "ceilingEffects": [],
     "rationale": "Jackson dataformat codecs perform in-memory parsing and encoding only"
   },
@@ -51,12 +87,14 @@
   {
     "id": "builtin:jakarta.xml.bind:*",
     "module": "jakarta.xml.bind:*",
+    "packagePrefixes": ["jakarta/xml/bind/"],
     "ceilingEffects": [],
     "rationale": "Jakarta XML Binding API performs no direct OS operations"
   },
   {
     "id": "builtin:com.sun.istack:*",
     "module": "com.sun.istack:*",
+    "packagePrefixes": ["com/sun/istack/"],
     "ceilingEffects": [],
     "rationale": "istack XML support helpers perform in-memory operations only"
   },
@@ -124,12 +162,14 @@
   {
     "id": "builtin:ch.qos.logback:*",
     "module": "ch.qos.logback:*",
+    "packagePrefixes": ["ch/qos/logback/"],
     "ceilingEffects": ["JVM_EFFECT_FS_READ"],
     "rationale": "Logback reads config files; file writes are added by LoggingConfigAnalyzer when configured, and network appenders require explicit opt-in"
   },
   {
     "id": "builtin:org.slf4j:*",
     "module": "org.slf4j:*",
+    "packagePrefixes": ["org/slf4j/"],
     "ceilingEffects": [],
     "rationale": "SLF4J facade and bridges delegate to the configured logging backend"
   },
@@ -412,6 +452,7 @@
     "module": "io.netty:netty-codec-classes-quic",
     "ceilingEffects": [
       "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
       "JVM_EFFECT_NET_BIND_LISTEN",
       "JVM_EFFECT_NET_ACCEPT",
       "JVM_EFFECT_NET_CONNECT_TCP",
@@ -424,13 +465,14 @@
       "JVM_EFFECT_NET_CONNECT_TCP",
       "JVM_EFFECT_NET_DATAGRAM"
     ],
-    "rationale": "Netty QUIC codec loads native BoringSSL and binds at startup"
+    "rationale": "Netty QUIC codec unpacks native BoringSSL and binds at startup"
   },
   {
     "id": "builtin:io.netty:netty-codec-native-quic",
     "module": "io.netty:netty-codec-native-quic",
     "ceilingEffects": [
       "JVM_EFFECT_FS_READ",
+      "JVM_EFFECT_FS_WRITE_MUTATE",
       "JVM_EFFECT_NET_BIND_LISTEN",
       "JVM_EFFECT_NET_ACCEPT",
       "JVM_EFFECT_NET_CONNECT_TCP",
@@ -443,7 +485,7 @@
       "JVM_EFFECT_NET_CONNECT_TCP",
       "JVM_EFFECT_NET_DATAGRAM"
     ],
-    "rationale": "Netty QUIC native bundle loads native BoringSSL and binds at startup"
+    "rationale": "Netty QUIC native bundle unpacks native BoringSSL and binds at startup"
   },
   {
     "id": "builtin:io.projectreactor.netty:*",
@@ -508,44 +550,47 @@
   {
     "id": "builtin:com.squareup.okhttp3:*",
     "module": "com.squareup.okhttp3:*",
-    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP"],
-    "rationale": "OkHttp client opens outbound TCP/TLS connections and reads TLS/cache files"
+    "packagePrefixes": ["okhttp3/"],
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP", "JVM_EFFECT_NET_DATAGRAM"],
+    "rationale": "OkHttp client resolves DNS, opens outbound TCP/TLS connections, and reads TLS/cache files"
   },
   {
     "id": "builtin:org.apache.httpcomponents.client5:*",
     "module": "org.apache.httpcomponents.client5:*",
-    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP"],
-    "rationale": "Apache HttpClient 5 opens outbound TCP/TLS connections and reads TLS config"
+    "packagePrefixes": ["org/apache/hc/client5/"],
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP", "JVM_EFFECT_NET_DATAGRAM"],
+    "rationale": "Apache HttpClient 5 resolves DNS, opens outbound TCP/TLS connections, and reads TLS config"
   },
   {
     "id": "builtin:org.apache.httpcomponents.core5:*",
     "module": "org.apache.httpcomponents.core5:*",
-    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP"],
-    "rationale": "Apache HttpCore 5 supports outbound HTTP connections"
+    "packagePrefixes": ["org/apache/hc/core5/"],
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP", "JVM_EFFECT_NET_DATAGRAM"],
+    "rationale": "Apache HttpCore 5 resolves DNS and supports outbound HTTP connections"
   },
   {
     "id": "builtin:org.postgresql:postgresql",
     "module": "org.postgresql:postgresql",
-    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP", "JVM_EFFECT_NET_UNIX_SOCKET"],
-    "rationale": "PostgreSQL JDBC driver reads TLS certs and connects over TCP or Unix socket"
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP", "JVM_EFFECT_NET_DATAGRAM", "JVM_EFFECT_NET_UNIX_SOCKET"],
+    "rationale": "PostgreSQL JDBC driver reads TLS certs, resolves DNS, and connects over TCP or Unix socket"
   },
   {
     "id": "builtin:com.mysql:mysql-connector-j",
     "module": "com.mysql:mysql-connector-j",
-    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP", "JVM_EFFECT_NET_UNIX_SOCKET"],
-    "rationale": "MySQL JDBC driver reads TLS certs and connects over TCP or Unix socket"
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP", "JVM_EFFECT_NET_DATAGRAM", "JVM_EFFECT_NET_UNIX_SOCKET"],
+    "rationale": "MySQL JDBC driver reads TLS certs, resolves DNS, and connects over TCP or Unix socket"
   },
   {
     "id": "builtin:org.mariadb.jdbc:mariadb-java-client",
     "module": "org.mariadb.jdbc:mariadb-java-client",
-    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP", "JVM_EFFECT_NET_UNIX_SOCKET"],
-    "rationale": "MariaDB JDBC driver reads TLS certs and connects over TCP or Unix socket"
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP", "JVM_EFFECT_NET_DATAGRAM", "JVM_EFFECT_NET_UNIX_SOCKET"],
+    "rationale": "MariaDB JDBC driver reads TLS certs, resolves DNS, and connects over TCP or Unix socket"
   },
   {
     "id": "builtin:com.microsoft.sqlserver:mssql-jdbc",
     "module": "com.microsoft.sqlserver:mssql-jdbc",
-    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP"],
-    "rationale": "SQL Server JDBC driver reads TLS certs and connects over TCP"
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP", "JVM_EFFECT_NET_DATAGRAM"],
+    "rationale": "SQL Server JDBC driver reads TLS certs, resolves DNS, and connects over TCP"
   },
   {
     "id": "builtin:com.h2database:h2",
@@ -576,8 +621,8 @@
     "id": "builtin:org.springframework.security:*",
     "module": "org.springframework.security:*",
     "packagePrefixes": ["org/springframework/security/"],
-    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP"],
-    "rationale": "Spring Security handles auth, crypto, and optional outbound OAuth2/JWKS/LDAP calls"
+    "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP", "JVM_EFFECT_NET_DATAGRAM"],
+    "rationale": "Spring Security handles auth, crypto, DNS resolution, and optional outbound OAuth2/JWKS/LDAP calls"
   },
   {
     "id": "builtin:org.springframework.data:*",

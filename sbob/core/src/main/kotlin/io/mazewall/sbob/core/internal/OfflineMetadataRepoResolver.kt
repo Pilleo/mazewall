@@ -2,7 +2,6 @@ package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.core.ClasspathUniverse
 import java.io.IOException
-import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -16,6 +15,8 @@ import kotlin.io.path.invariantSeparatorsPathString
  */
 internal object OfflineMetadataRepoResolver {
     const val CAPABILITY_SUMMARY_FILENAME: String = "capability-summary.json"
+    private const val MAX_WALK_DEPTH = 32
+    private const val MAX_WALK_ENTRIES = 10_000
 
     val supportedFilenames: Set<String> =
         setOf(
@@ -23,6 +24,7 @@ internal object OfflineMetadataRepoResolver {
             "reflect-config.json",
             "jni-config.json",
             "proxy-config.json",
+            "serialization-config.json",
         )
 
     data class MetadataDocument(
@@ -96,16 +98,18 @@ internal object OfflineMetadataRepoResolver {
         targetFilenames: Set<String>,
         out: MutableList<MetadataDocument>,
     ) {
-        val safeIndex = resolveContained(repoRoot, indexFile, indexFile.toString())
+        val safeCatalogRoot = resolveContained(repoRoot, catalogRoot, catalogRoot.toString())
+        val safeIndex = resolveContained(safeCatalogRoot, indexFile, indexFile.toString())
         val entries = MetadataCatalogIndex.parseCatalogIndex(safeIndex)
         val resolvedCoords = ClasspathCoordinateIndex.enrichWithGradleJarCoords(entries.map { it.module }, artifactIndex)
         val byModule = entries.groupBy { it.module }
         val matched = MetadataCatalogIndex.expandCatalogClosure(resolvedCoords.keys, byModule)
-        val safeCatalogRoot = resolveContained(repoRoot, catalogRoot, catalogRoot.toString())
         for (entry in matched) {
-            val moduleDir = resolveContained(repoRoot, safeCatalogRoot.resolve(entry.directory), entry.directory)
+            val moduleDir = resolveContained(safeCatalogRoot, safeCatalogRoot.resolve(entry.directory), entry.directory)
             if (!Files.isDirectory(moduleDir, LinkOption.NOFOLLOW_LINKS)) {
-                continue
+                throw MetadataCatalogIndex.invalidRepo(
+                    "Declared metadata module directory '${entry.directory}' is missing or not a directory in $repoRoot",
+                )
             }
             val versions = resolvedCoords[entry.module].orEmpty()
             collectModuleMetadata(repoRoot, moduleDir, entry.module, versions, targetFilenames, out)
@@ -125,7 +129,7 @@ internal object OfflineMetadataRepoResolver {
             readMetadataFilesInDir(repoRoot, moduleDir, defaultModule, targetFilenames, out)
             return
         }
-        val safeModuleIndex = resolveContained(repoRoot, moduleIndex, moduleIndex.toString())
+        val safeModuleIndex = resolveContained(moduleDir, moduleIndex, moduleIndex.toString())
         val versionEntries = MetadataCatalogIndex.parseVersionIndex(safeModuleIndex)
         if (versionEntries.isEmpty()) {
             return
@@ -139,10 +143,13 @@ internal object OfflineMetadataRepoResolver {
             }
         }
         for (dirName in selectedDirs) {
-            val versionDir = resolveContained(repoRoot, moduleDir.resolve(dirName), dirName)
-            if (Files.isDirectory(versionDir, LinkOption.NOFOLLOW_LINKS)) {
-                readMetadataFilesInDir(repoRoot, versionDir, defaultModule, targetFilenames, out)
+            val versionDir = resolveContained(moduleDir, moduleDir.resolve(dirName), dirName)
+            if (!Files.isDirectory(versionDir, LinkOption.NOFOLLOW_LINKS)) {
+                throw MetadataCatalogIndex.invalidRepo(
+                    "Declared metadata version directory '$dirName' is missing or not a directory under $moduleDir",
+                )
             }
+            readMetadataFilesInDir(repoRoot, versionDir, defaultModule, targetFilenames, out)
         }
     }
 
@@ -159,12 +166,15 @@ internal object OfflineMetadataRepoResolver {
             }
         for (candidate in candidates) {
             val name = candidate.fileName.toString()
-            if (name in targetFilenames) {
-                val safeFile = resolveContained(repoRoot, candidate, name)
-                if (Files.isRegularFile(safeFile, LinkOption.NOFOLLOW_LINKS)) {
-                    val label = repoRoot.relativize(safeFile).invariantSeparatorsPathString
-                    out.add(MetadataDocument(label, name, Files.readString(safeFile, StandardCharsets.UTF_8), defaultModule))
-                }
+            if (name !in targetFilenames) continue
+            if (Files.isSymbolicLink(candidate)) {
+                val _ = resolveContained(dir, candidate, name)
+                continue
+            }
+            val safeFile = resolveContained(dir, candidate, name)
+            if (Files.isRegularFile(safeFile, LinkOption.NOFOLLOW_LINKS)) {
+                val label = repoRoot.relativize(safeFile).invariantSeparatorsPathString
+                out.add(MetadataDocument(label, name, MetadataCatalogIndex.readBoundedUtf8(safeFile), defaultModule))
             }
         }
     }
@@ -176,8 +186,16 @@ internal object OfflineMetadataRepoResolver {
         out: MutableList<MetadataDocument>,
     ) {
         val discovered =
-            Files.walk(repo).use { stream ->
-                stream.toList()
+            Files.walk(repo, MAX_WALK_DEPTH).use { stream ->
+                val list = mutableListOf<Path>()
+                val it = stream.iterator()
+                while (it.hasNext()) {
+                    if (list.size >= MAX_WALK_ENTRIES) {
+                        throw MetadataCatalogIndex.invalidRepo("Metadata overlay exceeds max entry count ($MAX_WALK_ENTRIES): $repo")
+                    }
+                    list.add(it.next())
+                }
+                list
             }
         val files = mutableListOf<Pair<String, Path>>()
         for (path in discovered) {
@@ -196,29 +214,53 @@ internal object OfflineMetadataRepoResolver {
         }
         files.sortBy { it.first }
         for ((rel, safeFile) in files) {
-            out.add(MetadataDocument(rel, safeFile.fileName.toString(), Files.readString(safeFile, StandardCharsets.UTF_8)))
+            out.add(MetadataDocument(rel, safeFile.fileName.toString(), MetadataCatalogIndex.readBoundedUtf8(safeFile)))
         }
     }
 
     private fun resolveContained(
-        repoRoot: Path,
+        boundaryRoot: Path,
         candidate: Path,
         label: String,
     ): Path {
         val normalized = candidate.toAbsolutePath().normalize()
         val realPath =
             if (Files.exists(candidate, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(candidate)) {
-                try {
-                    candidate.toRealPath()
-                } catch (ex: IOException) {
-                    throw MetadataCatalogIndex.invalidRepo("Unresolvable metadata path '$label': ${ex.message.orEmpty()}", ex)
-                }
+                realPathOrThrow(candidate, label)
             } else {
+                verifyExistingAncestorContained(boundaryRoot, normalized, label)
                 normalized
             }
-        if (!realPath.startsWith(repoRoot)) {
-            throw MetadataCatalogIndex.invalidRepo("Metadata path '$label' escapes repository root '$repoRoot'")
+        if (!realPath.startsWith(boundaryRoot)) {
+            throw MetadataCatalogIndex.invalidRepo("Metadata path '$label' escapes allowed directory '$boundaryRoot'")
         }
         return realPath
     }
+
+    private fun verifyExistingAncestorContained(
+        boundaryRoot: Path,
+        normalized: Path,
+        label: String,
+    ) {
+        var ancestor: Path? = normalized.parent
+        while (ancestor != null && !Files.exists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
+            ancestor = ancestor.parent
+        }
+        if (ancestor != null) {
+            val realAncestor = realPathOrThrow(ancestor, label)
+            if (!realAncestor.startsWith(boundaryRoot)) {
+                throw MetadataCatalogIndex.invalidRepo("Metadata path '$label' traverses outside allowed directory '$boundaryRoot'")
+            }
+        }
+    }
+
+    private fun realPathOrThrow(
+        path: Path,
+        label: String,
+    ): Path =
+        try {
+            path.toRealPath()
+        } catch (ex: IOException) {
+            throw MetadataCatalogIndex.invalidRepo("Unresolvable metadata path '$label': ${ex.message.orEmpty()}", ex)
+        }
 }

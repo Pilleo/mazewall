@@ -15,6 +15,7 @@ import java.lang.classfile.Label
 import java.lang.classfile.PseudoInstruction
 import java.lang.classfile.instruction.BranchInstruction
 import java.lang.classfile.instruction.ConstantInstruction
+import java.lang.classfile.instruction.InvokeDynamicInstruction
 import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.classfile.instruction.LabelTarget
 import java.lang.classfile.instruction.LookupSwitchInstruction
@@ -22,17 +23,19 @@ import java.lang.classfile.instruction.ReturnInstruction
 import java.lang.classfile.instruction.StoreInstruction
 import java.lang.classfile.instruction.TableSwitchInstruction
 import java.lang.classfile.instruction.ThrowInstruction
+import java.lang.constant.DirectMethodHandleDesc
 import java.util.TreeMap
 import java.util.TreeSet
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 /**
- * Bytecode scanner extracting environment-variable reads, JVM system-property reads,
- * classfile major bounds, preview-feature usage, and `--enable-native-access` requirements.
+ * Bytecode scanner extracting environment-variable reads, JVM system-property reads/writes,
+ * classfile major bounds, preview-feature usage, and JEP 472 `--enable-native-access` requirements.
  */
 internal object EnvAndRuntimeContractScanner {
     private const val PREVIEW_MINOR_VERSION = 0xFFFF
+    private const val MIN_PREVIEW_CLASSFILE_MAJOR = 56
     private const val MAX_LOOKBACK = 8
     private const val MAX_CALLERS_PER_ENTRY = 5
 
@@ -48,12 +51,82 @@ internal object EnvAndRuntimeContractScanner {
     private val oneArgSysPropCalls =
         setOf(
             Triple("java/lang/System", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;"),
+            Triple("java/lang/System", "clearProperty", "(Ljava/lang/String;)Ljava/lang/String;"),
             Triple("java/lang/Boolean", "getBoolean", "(Ljava/lang/String;)Z"),
             Triple("java/lang/Integer", "getInteger", "(Ljava/lang/String;)Ljava/lang/Integer;"),
             Triple("java/lang/Long", "getLong", "(Ljava/lang/String;)Ljava/lang/Long;"),
         )
 
     private val twoArgSysPropOwners = setOf("java/lang/System", "java/lang/Integer", "java/lang/Long")
+
+    private val fullEnvDumpCalls =
+        setOf(
+            Triple("java/lang/System", "getenv", "()Ljava/util/Map;"),
+            Triple("java/lang/ProcessBuilder", "environment", "()Ljava/util/Map;"),
+        )
+
+    private val fullSysPropDumpCalls =
+        setOf(
+            Triple("java/lang/System", "getProperties", "()Ljava/util/Properties;"),
+            Triple("java/lang/System", "setProperties", "(Ljava/util/Properties;)V"),
+            Triple("java/lang/management/RuntimeMXBean", "getSystemProperties", "()Ljava/util/Map;"),
+        )
+
+    private val jep472RestrictedCalls =
+        setOf(
+            Triple("java/lang/System", "load", "(Ljava/lang/String;)V"),
+            Triple("java/lang/System", "loadLibrary", "(Ljava/lang/String;)V"),
+            Triple("java/lang/Runtime", "load", "(Ljava/lang/String;)V"),
+            Triple("java/lang/Runtime", "loadLibrary", "(Ljava/lang/String;)V"),
+            Triple(
+                "java/lang/foreign/SymbolLookup",
+                "libraryLookup",
+                "(Ljava/lang/String;Ljava/lang/foreign/Arena;)Ljava/lang/foreign/SymbolLookup;",
+            ),
+            Triple(
+                "java/lang/foreign/SymbolLookup",
+                "libraryLookup",
+                "(Ljava/nio/file/Path;Ljava/lang/foreign/Arena;)Ljava/lang/foreign/SymbolLookup;",
+            ),
+            Triple(
+                "java/lang/foreign/Linker",
+                "downcallHandle",
+                "(Ljava/lang/foreign/FunctionDescriptor;[Ljava/lang/foreign/Linker\$Option;)Ljava/lang/invoke/MethodHandle;",
+            ),
+            Triple(
+                "java/lang/foreign/Linker",
+                "downcallHandle",
+                "(Ljava/lang/foreign/MemorySegment;Ljava/lang/foreign/FunctionDescriptor;" +
+                    "[Ljava/lang/foreign/Linker\$Option;)Ljava/lang/invoke/MethodHandle;",
+            ),
+            Triple(
+                "java/lang/foreign/Linker",
+                "upcallStub",
+                "(Ljava/lang/invoke/MethodHandle;Ljava/lang/foreign/FunctionDescriptor;" +
+                    "Ljava/lang/foreign/Arena;[Ljava/lang/foreign/Linker\$Option;)Ljava/lang/foreign/MemorySegment;",
+            ),
+            Triple("java/lang/foreign/MemorySegment", "reinterpret", "(J)Ljava/lang/foreign/MemorySegment;"),
+            Triple(
+                "java/lang/foreign/MemorySegment",
+                "reinterpret",
+                "(Ljava/lang/foreign/Arena;Ljava/util/function/Consumer;)Ljava/lang/foreign/MemorySegment;",
+            ),
+            Triple(
+                "java/lang/foreign/MemorySegment",
+                "reinterpret",
+                "(JLjava/lang/foreign/Arena;Ljava/util/function/Consumer;)Ljava/lang/foreign/MemorySegment;",
+            ),
+            Triple(
+                "java/lang/foreign/AddressLayout",
+                "withTargetLayout",
+                "(Ljava/lang/foreign/MemoryLayout;)Ljava/lang/foreign/AddressLayout;",
+            ),
+            Triple(
+                "java/lang/ModuleLayer\$Controller",
+                "enableNativeAccess",
+                "(Ljava/lang/Module;)Ljava/lang/ModuleLayer\$Controller;",
+            ),
+        )
 
     internal data class ScanResult(
         val environmentContract: SbobJvmProfile.EnvironmentContract,
@@ -71,13 +144,23 @@ internal object EnvAndRuntimeContractScanner {
         val key: String?,
         val tier: SinkSiteTier,
     ) : Comparable<AccessKey> {
-        override fun compareTo(other: AccessKey): Int = compareValuesBy(this, other, { it.source.ordinal }, { it.tier.ordinal }, { it.resolution.ordinal }, { it.key.orEmpty() })
+        override fun compareTo(other: AccessKey): Int {
+            return compareValuesBy(
+                this,
+                other,
+                { it.source.ordinal },
+                { it.tier.ordinal },
+                { it.resolution.ordinal },
+                { it.key.orEmpty() },
+            )
+        }
     }
 
     private class Accumulator {
         var minMajor: Int? = null
         var maxMajor: Int? = null
         var requiresPreview: Boolean = false
+        var callsJep472Restricted: Boolean = false
         val appEnvVars = TreeSet<String>()
         val libEnvVars = TreeSet<String>()
         var hasUnresolvedEnv = false
@@ -94,7 +177,7 @@ internal object EnvAndRuntimeContractScanner {
         ) {
             minMajor = minMajor?.let { minOf(it, major) } ?: major
             maxMajor = maxMajor?.let { maxOf(it, major) } ?: major
-            if (minor == PREVIEW_MINOR_VERSION) {
+            if (major >= MIN_PREVIEW_CLASSFILE_MAJOR && minor == PREVIEW_MINOR_VERSION) {
                 requiresPreview = true
             }
         }
@@ -160,11 +243,10 @@ internal object EnvAndRuntimeContractScanner {
             scanClassMethods(model, methods.toSet(), tier, acc)
         }
         val requiresNative =
-            JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD in outcome.phaseAEffects ||
+            acc.callsJep472Restricted ||
+                JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD in outcome.phaseAEffects ||
                 JvmEffect.JVM_EFFECT_FFI_DOWNCALL in outcome.phaseAEffects ||
                 outcome.callGraph.nativeMethods.isNotEmpty()
-        val envReads = buildAccessList(acc, ConfigSourceKind.ENV_VAR)
-        val propReads = buildAccessList(acc, ConfigSourceKind.SYSTEM_PROPERTY)
         return ScanResult(
             environmentContract =
                 SbobJvmProfile.EnvironmentContract(
@@ -177,8 +259,8 @@ internal object EnvAndRuntimeContractScanner {
                     hasUnresolvedSystemPropertyLookup = acc.hasUnresolvedSysProp,
                     readsFullSystemProperties = acc.readsFullSysProps,
                 ),
-            environmentReads = envReads,
-            systemPropertyReads = propReads,
+            environmentReads = buildAccessList(acc, ConfigSourceKind.ENV_VAR),
+            systemPropertyReads = buildAccessList(acc, ConfigSourceKind.SYSTEM_PROPERTY),
             minClassfileMajor = acc.minMajor,
             maxClassfileMajor = acc.maxMajor,
             requiresPreviewFeatures = acc.requiresPreview,
@@ -200,8 +282,15 @@ internal object EnvAndRuntimeContractScanner {
             val elements = code.elementList()
             val jumpTargets = BytecodeLookupHelpers.collectJumpTargets(elements)
             for (idx in elements.indices) {
-                val invoke = elements[idx] as? InvokeInstruction ?: continue
-                inspectInvoke(invoke, elements, idx, jumpTargets, sig, tier, acc)
+                when (val el = elements[idx]) {
+                    is InvokeInstruction -> inspectInvoke(el, elements, idx, jumpTargets, sig, tier, acc)
+                    is InvokeDynamicInstruction -> inspectInvokeDynamic(el, sig, tier, acc)
+                    is ConstantInstruction ->
+                        (el.constantValue() as? DirectMethodHandleDesc)?.let { handle ->
+                            inspectMethodHandle(handle, sig, tier, acc)
+                        }
+                    else -> Unit
+                }
             }
         }
     }
@@ -219,19 +308,70 @@ internal object EnvAndRuntimeContractScanner {
         val name = invoke.name().stringValue()
         val desc = invoke.typeSymbol().descriptorString()
         val call = Triple(owner, name, desc)
+        if (call in jep472RestrictedCalls) {
+            acc.callsJep472Restricted = true
+        }
         when {
-            call == Triple("java/lang/System", "getenv", "()Ljava/util/Map;") ->
+            call in fullEnvDumpCalls ->
                 acc.recordAccess(ConfigSourceKind.ENV_VAR, ConfigResolutionKind.FULL_MAP_DUMP, null, tier, caller)
             call == Triple("java/lang/System", "getenv", "(Ljava/lang/String;)Ljava/lang/String;") ->
                 recordLiteralOrUnresolved(ConfigSourceKind.ENV_VAR, argLiteral(elements, idx, jumpTargets, 0), tier, caller, acc)
-            call == Triple("java/lang/System", "getProperties", "()Ljava/util/Properties;") ->
+            call in fullSysPropDumpCalls ->
                 acc.recordAccess(ConfigSourceKind.SYSTEM_PROPERTY, ConfigResolutionKind.FULL_MAP_DUMP, null, tier, caller)
             call in oneArgSysPropCalls ->
                 recordLiteralOrUnresolved(ConfigSourceKind.SYSTEM_PROPERTY, argLiteral(elements, idx, jumpTargets, 0), tier, caller, acc)
-            owner in twoArgSysPropOwners && (name == "getProperty" || name == "getInteger" || name == "getLong") && desc in twoArgSysPropDescs ->
+            isTwoArgSysPropCall(owner, name, desc) ->
                 recordLiteralOrUnresolved(ConfigSourceKind.SYSTEM_PROPERTY, argLiteral(elements, idx, jumpTargets, 1), tier, caller, acc)
         }
     }
+
+    private fun inspectInvokeDynamic(
+        indy: InvokeDynamicInstruction,
+        caller: MethodSignature,
+        tier: SinkSiteTier,
+        acc: Accumulator,
+    ) {
+        inspectMethodHandle(indy.bootstrapMethod(), caller, tier, acc)
+        for (arg in indy.bootstrapArgs()) {
+            if (arg is DirectMethodHandleDesc) {
+                inspectMethodHandle(arg, caller, tier, acc)
+            }
+        }
+    }
+
+    private fun inspectMethodHandle(
+        handle: DirectMethodHandleDesc,
+        caller: MethodSignature,
+        tier: SinkSiteTier,
+        acc: Accumulator,
+    ) {
+        val owner = handle.owner().descriptorString().removeSurrounding("L", ";")
+        val name = handle.methodName()
+        val desc = handle.lookupDescriptor()
+        val call = Triple(owner, name, desc)
+        if (call in jep472RestrictedCalls) {
+            acc.callsJep472Restricted = true
+        }
+        when {
+            call in fullEnvDumpCalls ->
+                acc.recordAccess(ConfigSourceKind.ENV_VAR, ConfigResolutionKind.FULL_MAP_DUMP, null, tier, caller)
+            call == Triple("java/lang/System", "getenv", "(Ljava/lang/String;)Ljava/lang/String;") ->
+                acc.recordAccess(ConfigSourceKind.ENV_VAR, ConfigResolutionKind.UNRESOLVED_KEY, null, tier, caller)
+            call in fullSysPropDumpCalls ->
+                acc.recordAccess(ConfigSourceKind.SYSTEM_PROPERTY, ConfigResolutionKind.FULL_MAP_DUMP, null, tier, caller)
+            call in oneArgSysPropCalls || isTwoArgSysPropCall(owner, name, desc) ->
+                acc.recordAccess(ConfigSourceKind.SYSTEM_PROPERTY, ConfigResolutionKind.UNRESOLVED_KEY, null, tier, caller)
+        }
+    }
+
+    private fun isTwoArgSysPropCall(
+        owner: String,
+        name: String,
+        desc: String,
+    ): Boolean =
+        owner in twoArgSysPropOwners &&
+            (name == "getProperty" || name == "setProperty" || name == "getInteger" || name == "getLong") &&
+            desc in twoArgSysPropDescs
 
     private fun recordLiteralOrUnresolved(
         source: ConfigSourceKind,
@@ -266,12 +406,10 @@ internal object EnvAndRuntimeContractScanner {
             idx--
         }
         val keyElement = if (!blocked) collected.getOrNull(skipTrailingArgs) else null
-        val trailingOk = skipTrailingArgs == 0 || (collected.isNotEmpty() && isSimpleConstantLoad(collected[0]))
+        val trailingOk = skipTrailingArgs == 0 || (collected.isNotEmpty() && collected[0] is ConstantInstruction)
         val raw: Any? = if (trailingOk) (keyElement as? ConstantInstruction)?.constantValue() else null
         return raw as? String
     }
-
-    private fun isSimpleConstantLoad(el: CodeElement): Boolean = el is ConstantInstruction
 
     private fun isControlBoundary(
         el: CodeElement,
@@ -286,6 +424,7 @@ internal object EnvAndRuntimeContractScanner {
             is ThrowInstruction,
             is StoreInstruction,
             is InvokeInstruction,
+            is InvokeDynamicInstruction,
             -> true
             else -> false
         }

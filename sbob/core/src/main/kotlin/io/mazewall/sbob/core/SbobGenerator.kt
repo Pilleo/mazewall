@@ -204,6 +204,9 @@ public object SbobGenerator {
                             recordLocalCallEdges = true,
                             dispatchRootVirtually = true,
                             appClasses = detailed.resolvedUniverse.appClassNames,
+                            classToLibraryJar = (detailed.resolvedUniverse as? SnapshotUniverse)?.classToLibraryJar.orEmpty(),
+                            libraryOriginsByJar = (detailed.resolvedUniverse as? SnapshotUniverse)?.libraryOriginsByJar.orEmpty(),
+                            excludeRootDispatchOwners = detailed.appGraph.syntheticGlueClasses,
                         ),
                 )
             val candidate = explicitScopesByMethod[target.method]
@@ -277,6 +280,9 @@ public object SbobGenerator {
                     waivers = options.waivers,
                     explicitReferenceDate = options.referenceDateUtc,
                     strictLibraryClassLoading = options.strictLibraryClassLoading,
+                    appClasses = universe.appClassNames,
+                    classToLibraryJar = (universe as? SnapshotUniverse)?.classToLibraryJar.orEmpty(),
+                    hierarchy = rawRtaOutcome.classHierarchy,
                 )
 
             val appIndex = ScopeAppIndex.build(universe, rawRtaOutcome)
@@ -301,6 +307,7 @@ public object SbobGenerator {
                     hierarchy = rtaOutcome.classHierarchy,
                     jdkIndex = jdkIndex,
                     layout = options.packagingLayout,
+                    phaseAMethods = rtaOutcome.callGraph.phaseAMethods,
                 )
 
             val envAndRuntime = EnvAndRuntimeContractScanner.scan(universe, rtaOutcome)
@@ -381,9 +388,11 @@ public object SbobGenerator {
         if (scopedResult.extraProcessEffects.isEmpty() && scopedResult.extraSteadyStateEffects.isEmpty()) {
             rawOutcome
         } else {
+            val mergedPhaseB = rawOutcome.phaseBEffects + scopedResult.extraSteadyStateEffects
+            val mergedPhaseA = rawOutcome.phaseAEffects + scopedResult.extraProcessEffects + mergedPhaseB
             rawOutcome.copy(
-                phaseAEffects = rawOutcome.phaseAEffects + scopedResult.extraProcessEffects,
-                phaseBEffects = rawOutcome.phaseBEffects + scopedResult.extraSteadyStateEffects,
+                phaseAEffects = mergedPhaseA,
+                phaseBEffects = mergedPhaseB,
             )
         }
 

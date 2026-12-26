@@ -1,10 +1,9 @@
 package io.mazewall.sbob.core.internal
 
-import io.mazewall.sbob.core.CallGraphView
-import io.mazewall.sbob.core.ClasspathUniverse
 import io.mazewall.sbob.core.MethodSignature
 import io.mazewall.sbob.core.SinkOriginKind
 import io.mazewall.sbob.core.StaticHoleArgument
+import io.mazewall.sbob.schema.EscapeKind
 import io.mazewall.sbob.schema.JvmEffect
 import java.lang.classfile.ClassFile
 import java.lang.classfile.CodeElement
@@ -19,10 +18,8 @@ import java.lang.classfile.instruction.NewMultiArrayInstruction
 import java.lang.classfile.instruction.NewObjectInstruction
 import java.lang.classfile.instruction.NewReferenceArrayInstruction
 import java.lang.classfile.instruction.TypeCheckInstruction
-import java.lang.constant.ClassDesc
 import java.lang.constant.DirectMethodHandleDesc
 import java.lang.constant.DirectMethodHandleDesc.Kind
-import java.lang.constant.MethodTypeDesc
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -36,6 +33,7 @@ internal class RtaPassRunner(
     private val recordWitnessParents: Boolean = !steadyStateNativeOnly,
     private val recordGraphDetails: Boolean = !steadyStateNativeOnly,
     private val dispatchRootVirtually: Boolean = false,
+    private val excludeRootDispatchOwners: Set<String> = emptySet(),
 ) {
     private val hierarchy = ctx.hierarchy
     private val jdkIndex = ctx.jdkIndex
@@ -49,11 +47,15 @@ internal class RtaPassRunner(
     private val exemptReflectiveBootstrapOwners = ctx.exemptReflectiveBootstrapOwners
     private val reflectiveLookupWrappers = ctx.reflectiveLookupWrappers
     private val disableBuiltinSuppressions = ctx.disableBuiltinSuppressions
+    private val classToLibraryJar = ctx.classToLibraryJar
+    private val libraryOriginsByJar = ctx.libraryOriginsByJar
     private val visited = HashSet<MethodSignature>()
     private val queue = ArrayDeque<MethodSignature>()
+    private val closure = RtaPassHelpers.ClassClosureQueues()
     private val witnessParents = LinkedHashMap<MethodSignature, MethodSignature?>()
     private val callEdges = LinkedHashMap<MethodSignature, MutableSet<MethodSignature>>()
     private val reachableClasses = sortedSetOf<String>()
+    private val triggeredConditions = HashSet<String>()
     private val instantiatedTypes = initialInstantiated.toMutableSet()
     private val clinitDone = HashSet<String>()
     private val virtualWaitlist = HashMap<String, LinkedHashMap<MethodSignature, MethodSignature?>>()
@@ -68,38 +70,36 @@ internal class RtaPassRunner(
     private val rawSinkSites = mutableListOf<RawSinkSite>()
     private val appToLibraryEdges = mutableListOf<AppLibraryBoundaryEdge>()
     private var currentCursor: MethodLocationCursor = MethodLocationCursor()
+    private val constantCallbacks =
+        RtaPassHelpers.ConstantDescCallbacks(
+            allowClass = ::allowClass,
+            initializeClass = ::initializeClass,
+            allowDescriptorTypes = ::allowDescriptorTypes,
+            handleMethodHandle = ::handleDirectMethodHandleArg,
+            recordLambdaHost = { lambdaHosts.add(it) },
+            recordDynamicEscape = { caller, detail -> escapeFindings.add(RtaPassHelpers.dynamicLookupFinding(caller, detail, appClasses)) },
+        )
 
     fun run(roots: Set<MethodSignature>): RtaPassOutput {
         if (!steadyStateNativeOnly && seeds.seedUnconditionalReflection) {
-            seedReflectionTargets(
-                reachability.unconditionalReflection,
-                reachability.unconditionalReflectionMethods,
-                null,
-            )
-            for (t in seeds.instantiated) {
-                instantiateClass(t, null)
-            }
-            for (cls in seeds.rootClasses) {
-                hierarchy.methodSignaturesForClass(cls).forEach { enqueueMethod(it, null) }
-            }
+            reachability.unconditionalProxies.forEach { tuple -> tuple.forEach { allowClass(it, null) } }
+            seedReflectionTargets(reachability.unconditionalReflection, reachability.unconditionalReflectionMethods, null)
+            seeds.instantiated.forEach { instantiateClass(it, null) }
+            seeds.rootClasses.forEach { cls -> hierarchy.methodSignaturesForClass(cls).forEach { enqueueMethod(it, null) } }
         }
         for (root in roots) {
             if (dispatchRootVirtually) {
-                seedVirtualRoot(
-                    root = root,
-                    hierarchy = hierarchy,
-                    recordGraphDetails = recordGraphDetails,
-                    callEdges = callEdges,
-                    enqueue = ::enqueueMethod,
-                    dispatch = ::dispatchVirtual,
-                )
+                seedVirtualRoot(root, hierarchy, recordGraphDetails, callEdges, ::enqueueMethod) { owner, sig, caller ->
+                    dispatchVirtual(owner, sig, caller, excludeRootDispatchOwners)
+                }
             } else {
                 enqueueMethod(root, null)
             }
         }
+        drainClassWorklists()
         while (queue.isNotEmpty()) {
-            val method = queue.removeFirst()
-            analyzeMethod(method)
+            analyzeMethod(queue.removeFirst())
+            drainClassWorklists()
         }
         return RtaPassOutput(
             nativeMethods = nativeMethods,
@@ -127,9 +127,7 @@ internal class RtaPassRunner(
             callEdges.computeIfAbsent(caller) { LinkedHashSet() }.add(sig)
         }
         if (visited.add(sig)) {
-            if (recordWitnessParents) {
-                witnessParents.putIfAbsent(sig, caller)
-            }
+            if (recordWitnessParents) witnessParents.putIfAbsent(sig, caller)
             queue.addLast(sig)
         }
     }
@@ -138,31 +136,116 @@ internal class RtaPassRunner(
         rawName: String,
         caller: MethodSignature?,
     ) {
+        closure.enqueueAllow(rawName, caller)
+        drainClassWorklists()
+    }
+
+    private fun initializeClass(
+        rawName: String,
+        caller: MethodSignature?,
+    ) {
+        closure.enqueueInit(rawName, caller)
+        drainClassWorklists()
+    }
+
+    private fun instantiateClass(
+        rawName: String,
+        caller: MethodSignature?,
+    ) {
+        closure.enqueueInstantiate(rawName, caller)
+        drainClassWorklists()
+    }
+
+    private fun drainClassWorklists() = closure.drain(::processAllowClass, ::processInitClass, ::processInstantiateClass)
+
+    private fun isIsolatedClass(internalName: String): Boolean =
+        !disableBuiltinSuppressions &&
+            (
+                BytecodeLookupHelpers.isIsolatedTcbOrBuildTool(
+                    internalName,
+                    isolatedBuildToolClassPrefixes,
+                    appClasses,
+                    classToLibraryJar,
+                    libraryOriginsByJar,
+                ) ||
+                    BytecodeLookupHelpers.isConfigGatedLogbackJndiHandler(
+                        internalName,
+                        appClasses,
+                        classToLibraryJar,
+                        libraryOriginsByJar,
+                    )
+            )
+
+    private fun processAllowClass(
+        rawName: String,
+        caller: MethodSignature?,
+    ) {
         val internalName = ClassStructureTypeExtractor.stripArrayComponent(rawName) ?: return
-        if (jdkIndex.classExists(internalName) || !reachableClasses.add(internalName)) {
-            return
-        }
-        val model = hierarchy.modelOf(internalName)
-        if (model != null) {
-            allowRefs(ClassStructureTypeExtractor.extractDefineTimeTypes(model), caller)
-            if (!steadyStateNativeOnly &&
-                (disableBuiltinSuppressions || !BytecodeLookupHelpers.isIsolatedTcbOrBuildTool(internalName, isolatedBuildToolClassPrefixes))
-            ) {
-                initializePresentClasses(ClassStructureTypeExtractor.extractDefineTimeAnnotationEnums(model), caller)
-            }
-        }
         if (!steadyStateNativeOnly && seeds.seedUnconditionalReflection) {
-            triggerConditionalMetadata(internalName, caller)
+            hierarchy.supertypesPlusSelf(internalName).filter(triggeredConditions::add).forEach { triggerConditionalMetadata(it, caller) }
+        }
+        if (jdkIndex.classExists(internalName) || !reachableClasses.add(internalName)) return
+        val model = hierarchy.modelOf(internalName) ?: return
+        RtaPassHelpers.enqueuePresent(ClassStructureTypeExtractor.extractDefineTimeTypes(model), hierarchy) {
+            closure.enqueueAllow(it, caller)
+        }
+        if (!steadyStateNativeOnly && !isIsolatedClass(internalName)) {
+            RtaPassHelpers.enqueuePresent(ClassStructureTypeExtractor.extractDefineTimeAnnotationEnums(model), hierarchy) {
+                closure.enqueueInit(it, caller)
+            }
+            RtaPassHelpers.inspectJacksonTypeInfoAnnotations(
+                internalName = internalName,
+                model = model,
+                isApplicationCode = internalName in appClasses,
+                allowClass = { closure.enqueueAllow(it, caller) },
+                recordFinding = { escapeFindings.add(it) },
+            )
         }
     }
 
-    private fun allowRefs(
-        refs: Set<String>,
+    private fun processInitClass(
+        rawName: String,
         caller: MethodSignature?,
     ) {
-        for (ref in refs) {
-            if (hierarchy.modelOf(ref) != null) {
-                allowClass(ref, caller)
+        val internalName = ClassStructureTypeExtractor.stripArrayComponent(rawName) ?: return
+        closure.enqueueAllow(internalName, caller)
+        if (jdkIndex.classExists(internalName) || !clinitDone.add(internalName)) return
+        val model = hierarchy.modelOf(internalName)
+        if (!steadyStateNativeOnly && !isIsolatedClass(internalName)) {
+            RtaPassHelpers.inspectInitLinks(internalName, model, caller, hierarchy, closure, ::enqueueMethod)
+        }
+        model?.superclass()?.ifPresent { closure.enqueueInit(it.asInternalName(), caller) }
+        BytecodeLookupHelpers.findSuperinterfacesWithCode(internalName, hierarchy).forEach { closure.enqueueInit(it, caller) }
+        hierarchy
+            .resolveMethodHierarchy(internalName, "<clinit>", "()V")
+            ?.takeIf { it.owner == internalName }
+            ?.let { enqueueMethod(it, caller) }
+        if (!steadyStateNativeOnly && !readOnlySummaries) librarySummaries.markTouched(internalName)
+        model?.let {
+            RtaPassHelpers.applyBuiltinEffects(
+                internalName,
+                steadyStateNativeOnly,
+                readOnlySummaries,
+                disableBuiltinSuppressions,
+                librarySummaries,
+                effects,
+                appClasses,
+                classToLibraryJar,
+            )
+        }
+    }
+
+    private fun processInstantiateClass(
+        rawName: String,
+        caller: MethodSignature?,
+    ) {
+        val internalName = ClassStructureTypeExtractor.stripArrayComponent(rawName) ?: return
+        closure.enqueueInit(internalName, caller)
+        if (!instantiatedTypes.add(internalName)) return
+        for (ancestor in hierarchy.supertypesPlusSelf(internalName)) {
+            val pending = virtualWaitlist[ancestor] ?: continue
+            for ((sig, waitCaller) in pending) {
+                dispatchResolvedTarget(internalName, sig, waitCaller, bci = 0, lineNumber = null)
             }
         }
     }
@@ -178,7 +261,10 @@ internal class RtaPassRunner(
                 caller,
             )
         }
-        reachability.conditionalProxyByTrigger[internalName]?.forEach { proxyTuples.add(it) }
+        reachability.conditionalProxyByTrigger[internalName]?.forEach { tuple ->
+            proxyTuples.add(tuple)
+            tuple.forEach { closure.enqueueAllow(it, caller) }
+        }
     }
 
     private fun seedReflectionTargets(
@@ -188,7 +274,10 @@ internal class RtaPassRunner(
     ) {
         for (target in targets) {
             if (target in reachability.instantiableReflectionTypes) {
-                instantiateReflectionTarget(target, caller)
+                instantiateClass(target, caller)
+                if (target !in reachability.unsafeAllocatedTypes) {
+                    hierarchy.methodSignaturesForClass(target).filter { it.name == "<init>" }.forEach { enqueueMethod(it, caller) }
+                }
             } else {
                 initializeClass(target, caller)
             }
@@ -219,90 +308,6 @@ internal class RtaPassRunner(
         }
     }
 
-    private fun initializePresentClasses(
-        classes: Set<String>,
-        caller: MethodSignature?,
-    ) {
-        for (cls in classes) {
-            if (hierarchy.modelOf(cls) != null) {
-                initializeClass(cls, caller)
-            }
-        }
-    }
-
-    private fun seedJniUpcallTargets(
-        targets: List<String>,
-        caller: MethodSignature,
-    ) {
-        for (rawTarget in targets) {
-            val target = rawTarget.replace('.', '/')
-            if (hierarchy.modelOf(target) != null) {
-                instantiateClass(target, caller)
-                hierarchy.methodSignaturesForClass(target).forEach { enqueueMethod(it, caller) }
-            }
-        }
-    }
-
-    private fun initializeClass(
-        rawName: String,
-        caller: MethodSignature?,
-    ) {
-        val internalName = ClassStructureTypeExtractor.stripArrayComponent(rawName) ?: return
-        if (jdkIndex.classExists(internalName)) return
-        allowClass(internalName, caller)
-        if (!clinitDone.add(internalName)) return
-        val model = hierarchy.modelOf(internalName)
-        if (RtaPassHelpers.shouldInspectClassLinks(internalName, steadyStateNativeOnly, disableBuiltinSuppressions, isolatedBuildToolClassPrefixes)) {
-            model?.let {
-                allowRefs(ClassStructureTypeExtractor.extractLinkTimeTypes(it), caller)
-                initializePresentClasses(ClassStructureTypeExtractor.extractAnnotationEnumTypes(it), caller)
-            }
-            for (companion in BytecodeLookupHelpers.findJbossLoggingCompanions(internalName, hierarchy)) {
-                instantiateClass(companion, caller)
-                hierarchy.methodSignaturesForClass(companion).filter { it.name == "<init>" }.forEach { enqueueMethod(it, caller) }
-            }
-        }
-        model?.superclass()?.ifPresent { initializeClass(it.asInternalName(), caller) }
-        BytecodeLookupHelpers.findSuperinterfacesWithCode(internalName, hierarchy).forEach { initializeClass(it, caller) }
-        hierarchy.resolveMethodHierarchy(internalName, "<clinit>", "()V")?.takeIf { it.owner == internalName }?.let { enqueueMethod(it, caller) }
-        if (!steadyStateNativeOnly && !readOnlySummaries) librarySummaries.markTouched(internalName)
-        if (model != null) {
-            RtaPassHelpers.applyBuiltinEffects(internalName, steadyStateNativeOnly, readOnlySummaries, disableBuiltinSuppressions, librarySummaries, effects)
-        }
-    }
-
-    private fun instantiateReflectionTarget(
-        target: String,
-        caller: MethodSignature?,
-    ) {
-        instantiateClass(target, caller)
-        if (target !in reachability.unsafeAllocatedTypes) {
-            for (ctor in hierarchy.methodSignaturesForClass(target)) {
-                if (ctor.name == "<init>") {
-                    enqueueMethod(ctor, caller)
-                }
-            }
-        }
-    }
-
-    private fun instantiateClass(
-        rawName: String,
-        caller: MethodSignature?,
-    ) {
-        val internalName = ClassStructureTypeExtractor.stripArrayComponent(rawName) ?: return
-        initializeClass(internalName, caller)
-        if (!instantiatedTypes.add(internalName)) return
-        for (ancestor in hierarchy.supertypesPlusSelf(internalName)) {
-            val pending = virtualWaitlist[ancestor] ?: continue
-            for ((sig, waitCaller) in pending) {
-                hierarchy.resolveMethodHierarchy(internalName, sig.name, sig.descriptor)?.let { resolved ->
-                    if (recordGraphDetails) callEdges.recordDispatchEdge(sig, resolved)
-                    enqueueMethod(resolved, waitCaller)
-                }
-            }
-        }
-    }
-
     private fun allowDescriptorTypes(
         descriptor: String,
         caller: MethodSignature?,
@@ -316,25 +321,21 @@ internal class RtaPassRunner(
     }
 
     private fun analyzeMethod(sig: MethodSignature) {
-        val model =
-            if (!disableBuiltinSuppressions && BytecodeLookupHelpers.isIsolatedTcbOrBuildTool(sig.owner, isolatedBuildToolClassPrefixes)) {
-                null
-            } else {
-                hierarchy.findMethod(sig)
-            }
+        val model = if (isIsolatedClass(sig.owner)) null else hierarchy.findMethod(sig)
         if (model == null) return
         val isNative = (model.flags().flagsMask() and ClassFile.ACC_NATIVE) != 0
         if (isNative && !jdkIndex.classExists(sig.owner)) handleNativeMethod(sig)
         val skip = RtaPassHelpers.shouldSkipPhase0Body(steadyStateNativeOnly, isNative, sig, phase0SkipClasses, phase0ClinitSkipClasses)
-        val code = if (skip) {
-            null
-        } else {
-            syntheticEdges[sig]?.forEach { target ->
-                instantiateClass(target, sig)
-                hierarchy.methodSignaturesForClass(target).forEach { enqueueMethod(it, sig) }
-            }
-            model.code().orElse(null)
-        } ?: return
+        val code =
+            if (skip) {
+                null
+            } else {
+                syntheticEdges[sig]?.forEach { target ->
+                    instantiateClass(target, sig)
+                    hierarchy.methodSignaturesForClass(target).forEach { enqueueMethod(it, sig) }
+                }
+                model.code().orElse(null)
+            } ?: return
         val elements = code.elementList()
         val cursor = MethodLocationCursor()
         currentCursor = cursor
@@ -343,12 +344,18 @@ internal class RtaPassRunner(
             if (el is LineNumber) cursor.lineNumber = el.line()
             inspectElement(sig, elements, index)
             if (el is Instruction) cursor.bytecodeIndex += el.sizeInBytes()
+            drainClassWorklists()
         }
     }
 
     private fun handleNativeMethod(sig: MethodSignature) {
         nativeMethods.add(sig)
-        val jniModel = if (disableBuiltinSuppressions) null else JniLibraryCatalog.resolveForNativeMethod(sig.toString(), waivers)
+        val jniModel =
+            if (disableBuiltinSuppressions) {
+                null
+            } else {
+                JniLibraryCatalog.resolveForNativeMethod(sig.toString(), waivers, appClasses, classToLibraryJar)
+            }
         if (jniModel == null) {
             escapeFindings.add(
                 RtaCallGraphEngine.EscapeFinding(
@@ -358,24 +365,27 @@ internal class RtaPassRunner(
                     isApplicationCode = sig.owner in appClasses,
                 ),
             )
-        } else {
-            val fx = if (steadyStateNativeOnly) jniModel.steadyStateEffects else jniModel.phase0Effects
-            val isBuiltin = JniLibraryCatalog.findBuiltinForClass(sig.owner) != null
-            recordEffects(
-                caller = sig,
-                fx = fx,
-                bypassSummaryCap = !isBuiltin,
-                sinkCallee = sig,
-                originKind = if (isBuiltin) SinkOriginKind.JNI_BUILTIN else SinkOriginKind.JNI_WAIVER,
-                bci = 0,
-                lineNumber = null,
-                occurrence = 0,
-            )
-            if (!steadyStateNativeOnly &&
-                jniModel.jniUpcallTargets.isNotEmpty() &&
-                jniUpcallsSeeded.add(jniModel.catalogId)
-            ) {
-                seedJniUpcallTargets(jniModel.jniUpcallTargets, sig)
+            return
+        }
+        val fx = if (steadyStateNativeOnly) jniModel.steadyStateEffects else jniModel.phase0Effects
+        val isBuiltin = JniLibraryCatalog.findBuiltinForClass(sig.owner, appClasses, classToLibraryJar) != null
+        recordEffects(
+            caller = sig,
+            fx = fx,
+            bypassSummaryCap = !isBuiltin,
+            sinkCallee = sig,
+            originKind = if (isBuiltin) SinkOriginKind.JNI_BUILTIN else SinkOriginKind.JNI_WAIVER,
+            bci = 0,
+            lineNumber = null,
+            occurrence = 0,
+        )
+        if (!steadyStateNativeOnly && jniModel.jniUpcallTargets.isNotEmpty() && jniUpcallsSeeded.add(jniModel.catalogId)) {
+            for (rawTarget in jniModel.jniUpcallTargets) {
+                val target = rawTarget.replace('.', '/')
+                if (hierarchy.modelOf(target) != null) {
+                    instantiateClass(target, sig)
+                    hierarchy.methodSignaturesForClass(target).forEach { enqueueMethod(it, sig) }
+                }
             }
         }
     }
@@ -387,40 +397,31 @@ internal class RtaPassRunner(
     ) {
         val el = elements[index]
         when (el) {
-            is NewObjectInstruction -> instantiateClass(el.className().asInternalName(), caller)
+            is NewObjectInstruction -> {
+                val className = el.className().asInternalName()
+                instantiateClass(className, caller)
+                if (BytecodeLookupHelpers.isUnsafeSpelOwner(className, hierarchy)) {
+                    val detail = "Unsafe SpEL StandardEvaluationContext instantiation in $caller"
+                    escapeFindings.add(RtaPassHelpers.hardFailFinding(caller, detail, appClasses))
+                }
+            }
             is NewReferenceArrayInstruction -> instantiateClass(el.componentType().asInternalName(), caller)
             is NewMultiArrayInstruction -> instantiateClass(el.arrayType().asInternalName(), caller)
             is TypeCheckInstruction -> allowClass(el.type().asInternalName(), caller)
-            is FieldInstruction -> handleFieldInstruction(caller, el)
+            is FieldInstruction -> {
+                val op = el.opcode().name
+                if (op == "GETSTATIC" || op == "PUTSTATIC") {
+                    initializeClass(el.owner().asInternalName(), caller)
+                } else {
+                    allowClass(el.owner().asInternalName(), caller)
+                }
+                allowDescriptorTypes(el.typeSymbol().descriptorString(), caller)
+            }
             is ExceptionCatch -> el.catchType().ifPresent { allowClass(it.asInternalName(), caller) }
-            is ConstantInstruction -> handleConstantInstruction(caller, el)
+            is ConstantInstruction -> el.constantValue()?.let { RtaPassHelpers.inspectConstantDesc(caller, it, constantCallbacks) }
             is InvokeDynamicInstruction -> handleInvokeDynamic(caller, el)
             is InvokeInstruction -> handleInvoke(caller, elements, index, el)
             else -> Unit
-        }
-    }
-
-    private fun handleFieldInstruction(
-        caller: MethodSignature,
-        el: FieldInstruction,
-    ) {
-        val op = el.opcode().name
-        if (op == "GETSTATIC" || op == "PUTSTATIC") {
-            initializeClass(el.owner().asInternalName(), caller)
-        } else {
-            allowClass(el.owner().asInternalName(), caller)
-        }
-        allowDescriptorTypes(el.typeSymbol().descriptorString(), caller)
-    }
-
-    private fun handleConstantInstruction(
-        caller: MethodSignature,
-        el: ConstantInstruction,
-    ) {
-        when (val value = el.constantValue()) {
-            is ClassDesc -> if (!value.isPrimitive) allowClass(value.descriptorString(), caller)
-            is DirectMethodHandleDesc -> handleDirectMethodHandleArg(caller, value)
-            else -> {}
         }
     }
 
@@ -429,16 +430,22 @@ internal class RtaPassRunner(
         el: InvokeDynamicInstruction,
     ) {
         allowDescriptorTypes(el.typeSymbol().descriptorString(), caller)
-        val owner = BytecodeLookupHelpers.descriptorToInternal(el.bootstrapMethod().owner().descriptorString())
-        if (owner in BytecodeLookupHelpers.bootstrapHiddenHostOwners) {
+        val bsm = el.bootstrapMethod()
+        val bsmOwner = BytecodeLookupHelpers.descriptorToInternal(bsm.owner().descriptorString())
+        if (bsmOwner in BytecodeLookupHelpers.bootstrapHiddenHostOwners) {
             lambdaHosts.add(caller.owner)
         }
+        handleDirectMethodHandleArg(caller, bsm)
+        if (!RtaPassHelpers.isStandardBootstrapOwner(bsmOwner)) {
+            val detail = "Dynamic invokedynamic bootstrap method $bsmOwner#${bsm.methodName()} in $caller"
+            escapeFindings.add(RtaPassHelpers.dynamicLookupFinding(caller, detail, appClasses))
+        }
+        if (bsmOwner == "java/lang/invoke/LambdaMetafactory") {
+            val retType = el.typeSymbol().returnType()
+            if (!retType.isPrimitive) instantiateClass(retType.descriptorString(), caller)
+        }
         for (arg in el.bootstrapArgs()) {
-            when {
-                arg is DirectMethodHandleDesc -> handleDirectMethodHandleArg(caller, arg)
-                arg is MethodTypeDesc -> allowDescriptorTypes(arg.descriptorString(), caller)
-                arg is ClassDesc && !arg.isPrimitive -> allowClass(arg.descriptorString(), caller)
-            }
+            RtaPassHelpers.inspectConstantDesc(caller, arg, constantCallbacks)
         }
     }
 
@@ -453,17 +460,28 @@ internal class RtaPassRunner(
             Kind.CONSTRUCTOR -> {
                 instantiateClass(owner, caller)
                 checkMethodHandleSinkAndEscapes(caller, target)
-                enqueueMethod(target, caller)
+                hierarchy.resolveMethodHierarchy(owner, target.name, target.descriptor)?.let { resolved ->
+                    if (recordGraphDetails) callEdges.recordDispatchEdge(target, resolved)
+                    enqueueMethod(resolved, caller)
+                }
             }
             Kind.VIRTUAL, Kind.INTERFACE_VIRTUAL -> {
                 allowClass(owner, caller)
                 checkMethodHandleSinkAndEscapes(caller, target)
                 dispatchVirtual(owner, target, caller)
-                enqueueMethod(target, caller)
+                hierarchy.resolveMethodHierarchy(owner, target.name, target.descriptor)?.let { resolved ->
+                    if (recordGraphDetails) callEdges.recordDispatchEdge(target, resolved)
+                    enqueueMethod(resolved, caller)
+                }
+                dispatchCallbacks(caller, target, emptyList(), -1)
             }
             Kind.STATIC, Kind.INTERFACE_STATIC, Kind.SPECIAL, Kind.INTERFACE_SPECIAL -> {
                 checkMethodHandleSinkAndEscapes(caller, target)
-                enqueueMethod(target, caller)
+                hierarchy.resolveMethodHierarchy(owner, target.name, target.descriptor)?.let { resolved ->
+                    if (recordGraphDetails) callEdges.recordDispatchEdge(target, resolved)
+                    enqueueMethod(resolved, caller)
+                }
+                dispatchCallbacks(caller, target, emptyList(), -1)
             }
             Kind.STATIC_GETTER, Kind.STATIC_SETTER -> initializeClass(owner, caller)
             Kind.GETTER, Kind.SETTER -> allowClass(owner, caller)
@@ -478,7 +496,7 @@ internal class RtaPassRunner(
             !disableBuiltinSuppressions &&
                 target.owner == "java/lang/foreign/Linker" &&
                 target.name == "downcallHandle" &&
-                JniLibraryCatalog.findBuiltinFfi(caller.toString()) != null
+                JniLibraryCatalog.findBuiltinFfi(caller.toString(), appClasses, classToLibraryJar) != null
         val bci = currentCursor.bytecodeIndex
         val line = currentCursor.lineNumber
         if (!isBuiltinFfi) {
@@ -498,14 +516,14 @@ internal class RtaPassRunner(
         }
         BytecodeLookupHelpers
             .classifyMethodHandleEscape(
-                caller = caller,
-                target = target,
-                reflectiveLookupWrappers = reflectiveLookupWrappers,
-                hierarchy = hierarchy,
-                disableBuiltinSuppressions = disableBuiltinSuppressions,
-            )?.let { outcome ->
-                applyEscapeOutcome(caller, outcome, target)
-            }
+                caller,
+                target,
+                reflectiveLookupWrappers,
+                hierarchy,
+                disableBuiltinSuppressions,
+                appClasses,
+                classToLibraryJar,
+            )?.let { applyEscapeOutcome(caller, it, target) }
     }
 
     private fun handleInvoke(
@@ -524,15 +542,11 @@ internal class RtaPassRunner(
             allowClass(owner, caller)
         }
         allowDescriptorTypes(desc, caller)
-
         val occ = currentCursor.nextOccurrence(callee)
         if (caller.owner in appClasses && !jdkIndex.classExists(owner) && owner !in appClasses) {
-            appToLibraryEdges.add(
-                AppLibraryBoundaryEdge(caller, callee, currentCursor.bytecodeIndex, currentCursor.lineNumber, occ),
-            )
+            appToLibraryEdges.add(AppLibraryBoundaryEdge(caller, callee, currentCursor.bytecodeIndex, currentCursor.lineNumber, occ))
         }
         checkSinkAndEscapes(caller, elements, index, callee, occ)
-
         if (el.opcode().name == "INVOKESTATIC" || el.opcode().name == "INVOKESPECIAL") {
             hierarchy.resolveMethodHierarchy(owner, name, desc)?.let { resolved ->
                 if (recordGraphDetails) callEdges.recordDispatchEdge(callee, resolved)
@@ -541,10 +555,20 @@ internal class RtaPassRunner(
         } else {
             dispatchVirtual(owner, callee, caller)
         }
-        when (val callback = JdkCallbackDispatches.resolve(callee, elements, index, hierarchy)) {
-            is JdkCallbackDispatches.DispatchTarget.Exact -> enqueueMethod(callback.method, caller)
-            is JdkCallbackDispatches.DispatchTarget.Virtual -> dispatchVirtual(callback.owner, callback.method, caller)
-            null -> Unit
+        dispatchCallbacks(caller, callee, elements, index)
+    }
+
+    private fun dispatchCallbacks(
+        caller: MethodSignature,
+        callee: MethodSignature,
+        elements: List<CodeElement>,
+        index: Int,
+    ) {
+        for (callback in JdkCallbackDispatches.resolveAll(callee, elements, index, hierarchy)) {
+            when (callback) {
+                is JdkCallbackDispatches.DispatchTarget.Exact -> enqueueMethod(callback.method, caller)
+                is JdkCallbackDispatches.DispatchTarget.Virtual -> dispatchVirtual(callback.owner, callback.method, caller)
+            }
         }
     }
 
@@ -552,7 +576,14 @@ internal class RtaPassRunner(
         owner: String,
         callee: MethodSignature,
         caller: MethodSignature?,
+        excludedSubtypes: Set<String> = emptySet(),
     ) {
+        val directFlags = hierarchy.findMethod(callee)?.flags()?.flagsMask() ?: 0
+        if ((directFlags and ClassFile.ACC_PRIVATE) != 0) {
+            // JEP 181 / JVMS §5.4.3.3: invokevirtual on a private method binds directly to callee.
+            enqueueMethod(callee, caller)
+            return
+        }
         val waitForOwner = virtualWaitlist.computeIfAbsent(owner) { LinkedHashMap() }
         if (waitForOwner.containsKey(callee)) {
             if (recordGraphDetails && caller != null) {
@@ -561,29 +592,38 @@ internal class RtaPassRunner(
             return
         }
         waitForOwner[callee] = caller
-        dispatchToInstantiatedSubtypes(owner, callee, caller)
+        if (owner in instantiatedTypes) {
+            dispatchResolvedTarget(owner, callee, caller, currentCursor.bytecodeIndex, currentCursor.lineNumber)
+        }
+        RtaPassHelpers.dispatchVirtualSubtypes(owner, hierarchy, instantiatedTypes, excludedSubtypes) { effective ->
+            dispatchResolvedTarget(effective, callee, caller, currentCursor.bytecodeIndex, currentCursor.lineNumber)
+        }
     }
 
-    private fun dispatchToInstantiatedSubtypes(
-        owner: String,
-        callee: MethodSignature,
-        caller: MethodSignature?,
+    private fun dispatchResolvedTarget(
+        cls: String,
+        declared: MethodSignature,
+        waitCaller: MethodSignature?,
+        bci: Int,
+        lineNumber: Int?,
     ) {
-        if (owner in instantiatedTypes) {
-            hierarchy.resolveMethodHierarchy(owner, callee.name, callee.descriptor)?.let { resolved ->
-                if (recordGraphDetails) callEdges.recordDispatchEdge(callee, resolved)
-                enqueueMethod(resolved, caller)
-            }
+        val resolved = hierarchy.resolveMethodHierarchy(cls, declared.name, declared.descriptor)
+        if (resolved != null) {
+            if (recordGraphDetails) callEdges.recordDispatchEdge(declared, resolved)
+            enqueueMethod(resolved, waitCaller)
         }
-        val subtypes = hierarchy.subtypesOf(owner)
-        val (candidates, filterSet) =
-            if (subtypes.size <= instantiatedTypes.size) subtypes to instantiatedTypes else instantiatedTypes to subtypes
-        for (cls in candidates) {
-            if (cls in filterSet) {
-                hierarchy.resolveMethodHierarchy(cls, callee.name, callee.descriptor)?.let { resolved ->
-                    if (recordGraphDetails) callEdges.recordDispatchEdge(callee, resolved)
-                    enqueueMethod(resolved, caller)
-                }
+        val resolvedModel = resolved?.let { hierarchy.modelOf(it.owner) }
+        val resolvedFlags = resolved?.let { hierarchy.findMethod(it)?.flags()?.flagsMask() } ?: 0
+        val isConcreteClassOverride =
+            resolved != null &&
+                (resolvedFlags and ClassFile.ACC_ABSTRACT) == 0 &&
+                ((resolvedModel?.flags()?.flagsMask() ?: 0) and ClassFile.ACC_INTERFACE) == 0
+        if (!isConcreteClassOverride && inheritedSinkEffects(declared).isEmpty()) {
+            val subtypeSig = MethodSignature(cls, declared.name, declared.descriptor)
+            val fx = inheritedSinkEffects(subtypeSig)
+            if (fx.isNotEmpty()) {
+                val targetCaller = waitCaller ?: subtypeSig
+                recordEffects(targetCaller, fx, sinkCallee = subtypeSig, bci = bci, lineNumber = lineNumber)
             }
         }
     }
@@ -599,86 +639,49 @@ internal class RtaPassRunner(
             !disableBuiltinSuppressions &&
                 callee.owner == "java/lang/foreign/Linker" &&
                 callee.name == "downcallHandle" &&
-                JniLibraryCatalog.findBuiltinFfi(caller.toString()) != null
+                JniLibraryCatalog.findBuiltinFfi(caller.toString(), appClasses, classToLibraryJar) != null
         val bci = currentCursor.bytecodeIndex
         val line = currentCursor.lineNumber
         val hint = SinkLiteralExtractor.extract(callee, elements, index)
         if (!isBuiltinFfi) {
             inheritedSinkEffects(callee).takeIf { it.isNotEmpty() }?.let {
-                recordEffects(
-                    caller,
-                    it,
-                    sinkCallee = callee,
-                    originKind = SinkOriginKind.JDK_CATALOG,
-                    bci = bci,
-                    lineNumber = line,
-                    occurrence = occurrence,
-                    argumentHint = hint,
-                )
+                recordEffects(caller, it, sinkCallee = callee, bci = bci, lineNumber = line, occurrence = occurrence, argumentHint = hint)
             }
         }
         if (SinkCatalog.isConfigurableOpenChannel(callee)) {
-            recordEffects(
-                caller,
-                BytecodeLookupHelpers.classifyChannelOpenEffects(elements, index),
-                sinkCallee = callee,
-                originKind = SinkOriginKind.JDK_CATALOG,
-                bci = bci,
-                lineNumber = line,
-                occurrence = occurrence,
-                argumentHint = hint,
-            )
+            val fx = BytecodeLookupHelpers.classifyChannelOpenEffects(elements, index)
+            recordEffects(caller, fx, sinkCallee = callee, bci = bci, lineNumber = line, occurrence = occurrence, argumentHint = hint)
         }
         if (SinkCatalog.isConfigurableRandomAccessFile(callee)) {
-            recordEffects(
-                caller,
-                BytecodeLookupHelpers.classifyRandomAccessFileMode(elements, index),
-                sinkCallee = callee,
-                originKind = SinkOriginKind.JDK_CATALOG,
-                bci = bci,
-                lineNumber = line,
-                occurrence = occurrence,
-                argumentHint = hint,
-            )
+            val fx = BytecodeLookupHelpers.classifyRandomAccessFileMode(elements, index)
+            recordEffects(caller, fx, sinkCallee = callee, bci = bci, lineNumber = line, occurrence = occurrence, argumentHint = hint)
         }
-        StaticProxyTupleExtractor.collectIfProxyCall(callee, elements, index, hierarchy, proxyTuples)
-        checkEscapeCallSite(caller, elements, index, callee)
+        val collectedTuples = LinkedHashSet<List<String>>()
+        StaticProxyTupleExtractor.collectIfProxyCall(callee, elements, index, hierarchy, collectedTuples)
+        for (tuple in collectedTuples) {
+            proxyTuples.add(tuple)
+            tuple.forEach { allowClass(it, caller) }
+        }
+        BytecodeLookupHelpers
+            .classifyEscapeCallSite(
+                caller,
+                elements,
+                index,
+                callee,
+                hierarchy,
+                exemptReflectiveBootstrapOwners,
+                reflectiveLookupWrappers,
+                disableBuiltinSuppressions,
+                appClasses,
+                classToLibraryJar,
+            )?.let { applyEscapeOutcome(caller, it, callee) }
     }
 
-    /**
-     * Exact catalog effects for [callee], or for the same name/descriptor declared on a supertype of its owner
-     * (constructors are never inherited). javac emits the static receiver type as owner, so
-     * `SSLSocketFactory.createSocket(String,int)` must resolve to the `SocketFactory` declaration.
-     */
     private fun inheritedSinkEffects(callee: MethodSignature): Set<JvmEffect> =
         sinkMemo.getOrPut(callee) {
             val direct = SinkCatalog.effectsForExactCall(callee)
-            if (direct.isNotEmpty() || callee.name == "<init>") {
-                direct
-            } else {
-                BytecodeLookupHelpers.walkSupertypesForSink(callee, hierarchy)
-            }
+            if (direct.isNotEmpty() || callee.name == "<init>") direct else BytecodeLookupHelpers.walkSupertypesForSink(callee, hierarchy)
         }
-
-    private fun checkEscapeCallSite(
-        caller: MethodSignature,
-        elements: List<CodeElement>,
-        index: Int,
-        callee: MethodSignature,
-    ) {
-        val outcome =
-            BytecodeLookupHelpers.classifyEscapeCallSite(
-                caller = caller,
-                elements = elements,
-                index = index,
-                callee = callee,
-                hierarchy = hierarchy,
-                exemptReflectiveBootstrapOwners = exemptReflectiveBootstrapOwners,
-                reflectiveLookupWrappers = reflectiveLookupWrappers,
-                disableBuiltinSuppressions = disableBuiltinSuppressions,
-            ) ?: return
-        applyEscapeOutcome(caller, outcome, callee)
-    }
 
     private fun applyEscapeOutcome(
         caller: MethodSignature,
@@ -686,8 +689,7 @@ internal class RtaPassRunner(
         callee: MethodSignature,
     ) {
         when (outcome) {
-            is BytecodeLookupHelpers.EscapeCallOutcome.InstantiateTarget ->
-                instantiateClass(outcome.internalName, caller)
+            is BytecodeLookupHelpers.EscapeCallOutcome.InstantiateTarget -> instantiateClass(outcome.internalName, caller)
             is BytecodeLookupHelpers.EscapeCallOutcome.BuiltinFfi ->
                 recordEffects(
                     caller,
@@ -705,39 +707,16 @@ internal class RtaPassRunner(
                         detail = outcome.detail,
                         isApplicationCode = caller.owner in appClasses,
                         targetsJdkSinkClass = outcome.targetsJdkSinkClass,
+                        forceHardFail = outcome.forceHardFail,
                     ),
                 )
-                outcome.waiverKind?.let { applyWaiverDeclaredEffects(caller, it, callee) }
+                val waiverKind = outcome.waiverKind ?: return
+                val waiver = waivers.waivers.firstOrNull { it.escapeKind == waiverKind && it.caller == caller.toString() } ?: return
+                val fx = if (steadyStateNativeOnly) waiver.steadyStateEffects ?: waiver.declaredEffects else waiver.declaredEffects
+                val kind = if (waiverKind == EscapeKind.FFI_DOWNCALL) SinkOriginKind.FFI_DOWNCALL else SinkOriginKind.JDK_CATALOG
+                recordEffects(caller, fx, bypassSummaryCap = true, sinkCallee = callee, originKind = kind)
             }
         }
-    }
-
-    private fun applyWaiverDeclaredEffects(
-        caller: MethodSignature,
-        escapeKind: io.mazewall.sbob.schema.EscapeKind,
-        callee: MethodSignature,
-    ) {
-        val callerStr = caller.toString()
-        val waiver = waivers.waivers.firstOrNull { it.escapeKind == escapeKind && it.caller == callerStr } ?: return
-        val fx =
-            if (steadyStateNativeOnly) {
-                waiver.steadyStateEffects ?: waiver.declaredEffects
-            } else {
-                waiver.declaredEffects
-            }
-        recordEffects(
-            caller,
-            fx,
-            bypassSummaryCap = true,
-            sinkCallee = callee,
-            originKind = if (escapeKind == io.mazewall.sbob.schema.EscapeKind.FFI_DOWNCALL) {
-                SinkOriginKind.FFI_DOWNCALL
-            } else {
-                SinkOriginKind.JDK_CATALOG
-            },
-            bci = currentCursor.bytecodeIndex,
-            lineNumber = currentCursor.lineNumber,
-        )
     }
 
     private fun recordEffects(
@@ -752,11 +731,7 @@ internal class RtaPassRunner(
         argumentHint: StaticHoleArgument = StaticHoleArgument.Unresolved,
     ) {
         val effective =
-            if (bypassSummaryCap) {
-                fx
-            } else {
-                librarySummaries.cap(caller.owner, fx, steadyStateNativeOnly, readOnlySummaries)
-            }
+            if (bypassSummaryCap) fx else librarySummaries.cap(caller.owner, fx, steadyStateNativeOnly, readOnlySummaries)
         val capped = if (bypassSummaryCap) emptySet() else fx.filter { it !in effective }.toSet()
         if (sinkCallee != null && (effective.isNotEmpty() || capped.isNotEmpty())) {
             rawSinkSites.add(RawSinkSite(caller, sinkCallee, bci, lineNumber, occurrence, originKind, fx, effective, capped, argumentHint))

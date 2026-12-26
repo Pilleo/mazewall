@@ -8,10 +8,13 @@ import java.lang.classfile.ClassModel
 import java.lang.classfile.instruction.InvokeInstruction
 import java.net.URI
 import java.net.URLClassLoader
+import java.nio.charset.StandardCharsets
 import java.nio.file.FileSystem
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.spi.FileSystemProvider
+import java.util.ServiceLoader
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.invariantSeparatorsPathString
 
@@ -28,6 +31,7 @@ internal class JdkRuntimeIndex private constructor(
     val allowedJdkHiddenClassCallers: List<String>,
 ) : Closeable {
     private val classHierarchyCache = ConcurrentHashMap<String, ClassHeader>()
+    private val classMethodsCache = ConcurrentHashMap<String, Set<String>>()
 
     data class ClassHeader(
         val moduleName: String,
@@ -71,14 +75,19 @@ internal class JdkRuntimeIndex private constructor(
         descriptor: String,
     ): Boolean {
         val mod = classToModule[internalClassName] ?: return false
-        val classPath = jrtFs.getPath("/modules/$mod/$internalClassName.class")
-        if (!Files.isRegularFile(classPath)) {
-            return false
-        }
-        val model = ClassFile.of().parse(Files.readAllBytes(classPath))
-        return model.methods().any { m ->
-            m.methodName().equalsString(methodName) && m.methodTypeSymbol().descriptorString() == descriptor
-        }
+        val methods =
+            classMethodsCache.computeIfAbsent(internalClassName) { cls ->
+                val classPath = jrtFs.getPath("/modules/$mod/$cls.class")
+                if (!Files.isRegularFile(classPath)) {
+                    emptySet()
+                } else {
+                    val model = ClassFile.of().parse(Files.readAllBytes(classPath))
+                    model.methods().mapTo(HashSet()) { m ->
+                        m.methodName().stringValue() + m.methodTypeSymbol().descriptorString()
+                    }
+                }
+            }
+        return (methodName + descriptor) in methods
     }
 
     fun classExists(internalClassName: String): Boolean = internalClassName in classToModule
@@ -90,9 +99,25 @@ internal class JdkRuntimeIndex private constructor(
     companion object {
         private const val INITIAL_CLASS_MAP_CAPACITY = 32_768
         private const val CLASSFILE_MAJOR_OFFSET = 44
+        private val hiddenOwnerMarkerBytes =
+            "java/lang/invoke/MethodHandles\$Lookup".toByteArray(StandardCharsets.US_ASCII)
         private val hiddenLookupMethods =
             setOf("defineHiddenClass", "defineHiddenClassWithClassData", "makeHiddenClassDefiner")
         private val hiddenDefinerMethods = setOf("defineClass", "defineClassAsLookup")
+        private val excludedHiddenClassCallers =
+            setOf(
+                "java/lang/invoke/MethodHandles\$Lookup",
+                "java/lang/invoke/MethodHandles\$Lookup\$ClassDefiner",
+            )
+
+        private data class HostImageSnapshot(
+            val version: String,
+            val classToModule: Map<String, String>,
+            val hiddenCallers: List<String>,
+        )
+
+        @Volatile
+        private var cachedHostSnapshot: HostImageSnapshot? = null
 
         fun open(targetJdkHome: Path?): JdkRuntimeIndex {
             val runningHome = Path.of(System.getProperty("java.home")).toRealPath()
@@ -105,7 +130,37 @@ internal class JdkRuntimeIndex private constructor(
                 )
             }
             val resolvedHome = candidateHome.toRealPath()
-            return openWithJrtOpener(resolvedHome, runningHome, ::openJrtFileSystem)
+            return if (resolvedHome == runningHome) {
+                val fs = FileSystems.getFileSystem(URI.create("jrt:/"))
+                val snap =
+                    cachedHostSnapshot
+                        ?: synchronized(this) {
+                            cachedHostSnapshot ?: loadHostSnapshot(fs, resolvedHome).also { cachedHostSnapshot = it }
+                        }
+                // SUPPRESSION-RATIONALE: [ownership-transfer] Caller owns the returned Closeable JdkRuntimeIndex.
+                @Suppress("MissingUseCall")
+                JdkRuntimeIndex(
+                    jdkVersion = snap.version,
+                    jrtFs = fs,
+                    closeableFs = null,
+                    classToModule = snap.classToModule,
+                    allowedJdkHiddenClassCallers = snap.hiddenCallers,
+                )
+            } else {
+                // SUPPRESSION-RATIONALE: [ownership-transfer] Caller owns the returned Closeable JdkRuntimeIndex.
+                @Suppress("MissingUseCall")
+                openWithJrtOpener(resolvedHome, runningHome, ::openJrtFileSystem)
+            }
+        }
+
+        private fun loadHostSnapshot(
+            fs: FileSystem,
+            resolvedHome: Path,
+        ): HostImageSnapshot {
+            val version = detectJdkVersion(fs, resolvedHome)
+            val classMap = indexModuleClasses(fs)
+            val hiddenCallers = discoverHiddenClassCallers(fs, classMap)
+            return HostImageSnapshot(version, classMap, hiddenCallers)
         }
 
         internal fun openWithJrtOpener(
@@ -137,7 +192,7 @@ internal class JdkRuntimeIndex private constructor(
         internal fun openJrtFileSystem(
             resolvedHome: Path,
             runningHome: Path,
-            newFileSystem: (URI, Map<String, Any>, ClassLoader) -> FileSystem = FileSystems::newFileSystem,
+            newFileSystem: (URI, Map<String, Any>, ClassLoader) -> FileSystem = ::newTargetJrtFileSystem,
         ): Pair<FileSystem, Closeable?> {
             if (resolvedHome == runningHome) {
                 return FileSystems.getFileSystem(URI.create("jrt:/")) to null
@@ -149,20 +204,22 @@ internal class JdkRuntimeIndex private constructor(
                     "Target JDK image is missing lib/jrt-fs.jar: $resolvedHome",
                 )
             }
+            validateJrtFsProviderEntry(jrtJar, resolvedHome)
             // SUPPRESSION-RATIONALE: [ownership-transfer] URLClassLoader is closed on rollback here or by the returned closer.
             @Suppress("MissingUseCall")
             val loader = URLClassLoader(arrayOf(jrtJar.toUri().toURL()), null)
-            return openJrtWithLoader(loader, newFileSystem)
+            return openJrtWithLoader(loader, newFileSystem, mapOf("java.home" to resolvedHome.toString()))
         }
 
         internal fun openJrtWithLoader(
             loader: URLClassLoader,
             newFileSystem: (URI, Map<String, Any>, ClassLoader) -> FileSystem,
+            env: Map<String, Any> = emptyMap(),
         ): Pair<FileSystem, Closeable> {
             val fs = try {
-                newFileSystem(URI.create("jrt:/"), emptyMap(), loader)
+                newFileSystem(URI.create("jrt:/"), env, loader)
             } catch (
-                // SUPPRESSION-RATIONALE: [cleanup-boundary] Roll back loader on any failure creating the JRT FileSystem, merging fatal Errors first.
+                // SUPPRESSION-RATIONALE: [cleanup-boundary] Roll back loader on any failure creating the JRT FS.
                 @Suppress("TooGenericExceptionCaught")
                 failure: Throwable,
             ) {
@@ -173,6 +230,56 @@ internal class JdkRuntimeIndex private constructor(
             @Suppress("MissingUseCall")
             val closer = Closeable { closeIndependently(fs, loader) }
             return fs to closer
+        }
+
+        private fun validateJrtFsProviderEntry(
+            jrtJar: Path,
+            resolvedHome: Path,
+        ) {
+            val hasProvider =
+                try {
+                    java.util.jar.JarFile(jrtJar.toFile()).use { jf ->
+                        val entry = jf.getEntry("META-INF/services/java.nio.file.spi.FileSystemProvider")
+                        entry != null &&
+                            jf.getInputStream(entry).use { input ->
+                                String(input.readAllBytes(), StandardCharsets.UTF_8)
+                                    .lineSequence()
+                                    .map { it.substringBefore('#').trim() }
+                                    .any(String::isNotEmpty)
+                            }
+                    }
+                } catch (ex: java.io.IOException) {
+                    throw SbobFailureException(
+                        ExitCode.ERR_INVALID_JDK_IMAGE,
+                        "Target JDK lib/jrt-fs.jar is unreadable or corrupt: $resolvedHome",
+                        cause = ex,
+                    )
+                }
+            if (!hasProvider) {
+                throw SbobFailureException(
+                    ExitCode.ERR_INVALID_JDK_IMAGE,
+                    "Target JDK lib/jrt-fs.jar does not declare a 'jrt' FileSystemProvider: $resolvedHome",
+                )
+            }
+        }
+
+        private fun newTargetJrtFileSystem(
+            uri: URI,
+            env: Map<String, Any>,
+            loader: ClassLoader,
+        ): FileSystem {
+            // Only invoke a ServiceLoader provider directly when it actually originates from target jrt-fs.jar;
+            // OpenJDK's built-in JrtFileSystemProvider lives in the boot layer (classLoader == null) and must
+            // receive env["java.home"] via FileSystems.newFileSystem so it opens the target lib/modules.
+            val customProvider =
+                ServiceLoader
+                    .load(FileSystemProvider::class.java, loader)
+                    .firstOrNull { it.scheme.equals("jrt", ignoreCase = true) && it.javaClass.classLoader === loader }
+            return if (customProvider != null) {
+                customProvider.newFileSystem(uri, env)
+            } else {
+                FileSystems.newFileSystem(uri, env, loader)
+            }
         }
 
         internal fun closeIndependently(
@@ -240,7 +347,7 @@ internal class JdkRuntimeIndex private constructor(
         ): String {
             val releaseFile = home.resolve("release")
             if (Files.isRegularFile(releaseFile)) {
-                val line = Files.readAllLines(releaseFile).firstOrNull { it.startsWith("JAVA_VERSION=") }
+                val line = Files.readAllLines(releaseFile, StandardCharsets.UTF_8).firstOrNull { it.startsWith("JAVA_VERSION=") }
                 if (line != null) {
                     return line.substringAfter("JAVA_VERSION=").trim().trim('"')
                 }
@@ -290,19 +397,39 @@ internal class JdkRuntimeIndex private constructor(
         ): List<String> {
             val cf = ClassFile.of()
             val callers = sortedSetOf<String>()
-            val prefixes = listOf("java/lang/invoke/", "jdk/internal/reflect/")
             for ((internalName, modName) in classToModule) {
-                if (modName == "java.base" && prefixes.any { internalName.startsWith(it) }) {
-                    val path = fs.getPath("/modules/java.base/$internalName.class")
-                    if (Files.isRegularFile(path)) {
-                        val model = cf.parse(Files.readAllBytes(path))
-                        if (invokesDefineHiddenClass(model)) {
-                            callers.add(internalName)
-                        }
+                val eligible = modName == "java.base" && internalName !in excludedHiddenClassCallers
+                val path = if (eligible) fs.getPath("/modules/java.base/$internalName.class") else null
+                if (path != null && Files.isRegularFile(path)) {
+                    val bytes = Files.readAllBytes(path)
+                    if (containsBytes(bytes, hiddenOwnerMarkerBytes) && invokesDefineHiddenClass(cf.parse(bytes))) {
+                        callers.add(internalName)
                     }
                 }
             }
             return callers.toList()
+        }
+
+        private fun containsBytes(
+            haystack: ByteArray,
+            needle: ByteArray,
+        ): Boolean {
+            val limit = haystack.size - needle.size
+            if (limit < 0 || needle.isEmpty()) return false
+            val first = needle[0]
+            var found = false
+            var i = 0
+            while (!found && i <= limit) {
+                if (haystack[i] == first) {
+                    var j = 1
+                    while (j < needle.size && haystack[i + j] == needle[j]) {
+                        j++
+                    }
+                    found = j == needle.size
+                }
+                i++
+            }
+            return found
         }
 
         private fun invokesDefineHiddenClass(model: ClassModel): Boolean =

@@ -119,4 +119,142 @@ class SbobIoSurfaceAndEnvContractTest {
         }
         return target
     }
+
+    @Test
+    fun `detects ProcessBuilder environment RuntimeMXBean getSystemProperties mutations method refs and JEP 472 native access`(
+        @TempDir tmp: Path,
+    ) {
+        val jarPath = tmp.resolve("env-methods.jar")
+        val appBytes =
+            ClassFile.of().build(ClassDesc.of("com.acme.env.EnvApp")) { cb ->
+                cb.withVersion(69, 0)
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.withMethodBody(
+                    "main",
+                    MethodTypeDesc.ofDescriptor("([Ljava/lang/String;)V"),
+                    ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC,
+                ) { code ->
+                    code
+                        .aconst_null()
+                        .invokevirtual(
+                            ClassDesc.of("java.lang.ProcessBuilder"),
+                            "environment",
+                            MethodTypeDesc.ofDescriptor("()Ljava/util/Map;"),
+                        ).pop()
+                        .aconst_null()
+                        .invokeinterface(
+                            ClassDesc.of("java.lang.management.RuntimeMXBean"),
+                            "getSystemProperties",
+                            MethodTypeDesc.ofDescriptor("()Ljava/util/Map;"),
+                        ).pop()
+                        .ldc(code.constantPool().stringEntry("app.write"))
+                        .ldc(code.constantPool().stringEntry("1"))
+                        .invokestatic(
+                            ClassDesc.of("java.lang.System"),
+                            "setProperty",
+                            MethodTypeDesc.ofDescriptor("(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+                        ).pop()
+                        .aconst_null()
+                        .lconst_0()
+                        .invokeinterface(
+                            ClassDesc.of("java.lang.foreign.MemorySegment"),
+                            "reinterpret",
+                            MethodTypeDesc.ofDescriptor("(J)Ljava/lang/foreign/MemorySegment;"),
+                        ).pop()
+                        .invokedynamic(
+                            java.lang.constant.DynamicCallSiteDesc.of(
+                                java.lang.constant.MethodHandleDesc.ofMethod(
+                                    java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+                                    ClassDesc.of("java.lang.invoke.LambdaMetafactory"),
+                                    "metafactory",
+                                    MethodTypeDesc.ofDescriptor(
+                                        "(Ljava/lang/invoke/MethodHandles\$Lookup;Ljava/lang/String;" +
+                                            "Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;" +
+                                            "Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)" +
+                                            "Ljava/lang/invoke/CallSite;",
+                                    ),
+                                ),
+                                "apply",
+                                MethodTypeDesc.ofDescriptor("()Ljava/util/function/Function;"),
+                                MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;)Ljava/lang/Object;"),
+                                java.lang.constant.MethodHandleDesc.ofMethod(
+                                    java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+                                    ClassDesc.of("java.lang.System"),
+                                    "getenv",
+                                    MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/String;"),
+                                ),
+                                MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/String;"),
+                            ),
+                        ).pop()
+                        .return_()
+                }
+            }
+        JarOutputStream(Files.newOutputStream(jarPath)).use { jos ->
+            jos.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            jos.write("Manifest-Version: 1.0\nMain-Class: com.acme.env.EnvApp\n\n".toByteArray(StandardCharsets.UTF_8))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("com/acme/env/EnvApp.class"))
+            jos.write(appBytes)
+            jos.closeEntry()
+        }
+        val res = SbobGenerator.analyze(FatJarUniverse.open(jarPath))
+        val env = res.jvmProfile.environmentContract
+        assertTrue(env.readsFullEnvironmentMap)
+        assertTrue(env.readsFullSystemProperties)
+        assertTrue(env.hasUnresolvedEnvLookup)
+        assertTrue("app.write" in env.appSystemProperties)
+        assertFalse(res.jvmProfile.runtimeInvariants.requiresPreviewFeatures)
+        assertTrue(res.jvmProfile.runtimeInvariants.requiresNativeAccess)
+
+        // JVMS §4.1: major < 56 with minor 0xFFFF must not set requiresPreviewFeatures
+        val legacyJar = tmp.resolve("legacy-preview-minor.jar")
+        val legacyBytes =
+            ClassFile.of().build(ClassDesc.of("com.acme.env.LegacyApp")) { cb ->
+                cb.withVersion(55, 0xFFFF)
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.withMethodBody("main", MethodTypeDesc.ofDescriptor("([Ljava/lang/String;)V"), ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) {
+                    it.return_()
+                }
+            }
+        JarOutputStream(Files.newOutputStream(legacyJar)).use { jos ->
+            jos.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            jos.write("Manifest-Version: 1.0\nMain-Class: com.acme.env.LegacyApp\n\n".toByteArray(StandardCharsets.UTF_8))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("com/acme/env/LegacyApp.class"))
+            jos.write(legacyBytes)
+            jos.closeEntry()
+        }
+        val legacyUniverse = FatJarUniverse.open(legacyJar)
+        val jdkIndex =
+            io.mazewall.sbob.core.internal.JdkRuntimeIndex
+                .open(null)
+        jdkIndex.use { jdk ->
+            val outcome =
+                io.mazewall.sbob.core.internal.RtaCallGraphEngine.AnalysisOutcome(
+                    callGraph =
+                        io.mazewall.sbob.core.internal.RtaCallGraphEngine.RtaCallGraphView(
+                            reachableClasses = setOf("com/acme/env/LegacyApp"),
+                            phaseAMethods = setOf(MethodSignature("com/acme/env/LegacyApp", "main", "([Ljava/lang/String;)V")),
+                            phaseBMethods = emptySet(),
+                            callEdges = emptyMap(),
+                            instantiatedTypes = emptySet(),
+                            dynamicProxyTuples = emptySet(),
+                            lambdaHostClasses = emptySet(),
+                            phase0PreInitClasses = emptySet(),
+                            methodEffectsMap = emptyMap(),
+                            witnessParents = emptyMap(),
+                        ),
+                    phaseAEffects = emptySet(),
+                    phaseBEffects = emptySet(),
+                    escapeFindings = emptyList(),
+                    classHierarchy =
+                        io.mazewall.sbob.core.internal
+                            .HierarchyIndex(legacyUniverse, jdk),
+                )
+            val scan =
+                io.mazewall.sbob.core.internal.EnvAndRuntimeContractScanner
+                    .scan(legacyUniverse, outcome)
+            assertFalse(scan.requiresPreviewFeatures)
+        }
+    }
 }

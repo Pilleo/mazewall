@@ -389,6 +389,122 @@ class MultiReleaseAndSinkTest {
             }
         assertTrue(JvmEffect.JVM_EFFECT_FS_READ in setEffects)
         assertFalse(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in setEffects)
+
+        val enumSetReadEffects =
+            analyzeMain(tmp.resolve("bc-enumset-read.jar")) { code ->
+                code.aconst_null()
+                code.getstatic(
+                    ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
+                    "READ",
+                    ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
+                )
+                code.invokestatic(
+                    ClassDesc.ofInternalName("java/util/EnumSet"),
+                    "of",
+                    MethodTypeDesc.ofDescriptor("(Ljava/lang/Enum;)Ljava/util/EnumSet;"),
+                )
+                code.iconst_0()
+                code.anewarray(ClassDesc.ofInternalName("java/nio/file/attribute/FileAttribute"))
+                code.invokestatic(
+                    ClassDesc.ofInternalName("java/nio/file/Files"),
+                    "newByteChannel",
+                    MethodTypeDesc.ofDescriptor(
+                        "(Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/SeekableByteChannel;",
+                    ),
+                )
+                code.pop()
+            }
+        assertTrue(JvmEffect.JVM_EFFECT_FS_READ in enumSetReadEffects)
+        assertFalse(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in enumSetReadEffects)
+    }
+
+    @Test
+    fun `OPEN_OPTIONS fails closed on dynamic Set element, EnumSet complementOf, and long varargs with WRITE`(
+        @TempDir tmp: Path,
+    ) {
+        val mixedSet =
+            analyzeMain(tmp.resolve("bc-set-dynamic.jar")) { code ->
+                code.aconst_null()
+                code.getstatic(
+                    ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
+                    "READ",
+                    ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
+                )
+                code.aconst_null()
+                code.invokestatic(
+                    ClassDesc.ofInternalName("java/util/Set"),
+                    "of",
+                    MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/Set;"),
+                    true,
+                )
+                code.iconst_0()
+                code.anewarray(ClassDesc.ofInternalName("java/nio/file/attribute/FileAttribute"))
+                code.invokestatic(
+                    ClassDesc.ofInternalName("java/nio/file/Files"),
+                    "newByteChannel",
+                    MethodTypeDesc.ofDescriptor(
+                        "(Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/SeekableByteChannel;",
+                    ),
+                )
+                code.pop()
+            }
+        assertTrue(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in mixedSet)
+
+        val complementSet =
+            analyzeMain(tmp.resolve("bc-enumset-complement.jar")) { code ->
+                code.aconst_null()
+                code.getstatic(
+                    ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
+                    "READ",
+                    ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
+                )
+                code.invokestatic(
+                    ClassDesc.ofInternalName("java/util/EnumSet"),
+                    "of",
+                    MethodTypeDesc.ofDescriptor("(Ljava/lang/Enum;)Ljava/util/EnumSet;"),
+                )
+                code.invokestatic(
+                    ClassDesc.ofInternalName("java/util/EnumSet"),
+                    "complementOf",
+                    MethodTypeDesc.ofDescriptor("(Ljava/util/EnumSet;)Ljava/util/EnumSet;"),
+                )
+                code.iconst_0()
+                code.anewarray(ClassDesc.ofInternalName("java/nio/file/attribute/FileAttribute"))
+                code.invokestatic(
+                    ClassDesc.ofInternalName("java/nio/file/Files"),
+                    "newByteChannel",
+                    MethodTypeDesc.ofDescriptor(
+                        "(Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/SeekableByteChannel;",
+                    ),
+                )
+                code.pop()
+            }
+        assertTrue(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in complementSet)
+
+        val longVarargs =
+            analyzeMain(tmp.resolve("fc-long-varargs.jar")) { code ->
+                code.aconst_null()
+                code.loadConstant(6)
+                code.anewarray(ClassDesc.ofInternalName("java/nio/file/OpenOption"))
+                for (slot in 0 until 6) {
+                    code.dup()
+                    code.loadConstant(slot)
+                    val optName = if (slot == 0) "WRITE" else "READ"
+                    code.getstatic(
+                        ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
+                        optName,
+                        ClassDesc.ofInternalName("java/nio/file/StandardOpenOption"),
+                    )
+                    code.aastore()
+                }
+                code.invokestatic(
+                    ClassDesc.ofInternalName("java/nio/channels/FileChannel"),
+                    "open",
+                    MethodTypeDesc.ofDescriptor("(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/nio/channels/FileChannel;"),
+                )
+                code.pop()
+            }
+        assertTrue(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in longVarargs)
     }
 
     private fun emitFileChannelOpenWithRead(code: CodeBuilder) {
@@ -535,5 +651,48 @@ class MultiReleaseAndSinkTest {
             MethodTypeDesc.ofDescriptor("()Ljava/lang/Process;"),
         )
         code.pop()
+    }
+
+    @Test
+    fun `I1 and Minor cover classpath idx, MR origin sha256, generic Inner signature, and MethodSignature`(
+        @TempDir tmp: Path,
+    ) {
+        val idxJar =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("classpath-idx.jar")) {
+                rawEntry("BOOT-INF/classpath.idx", "- \"BOOT-INF/lib/b-first.jar\"\n- \"BOOT-INF/lib/a-second.jar\"\n".encodeToByteArray())
+                libClass("b-first.jar", "com/dup/Shared") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "who", "()V") { code ->
+                        emitProcessStart(code)
+                        code.return_()
+                    }
+                }
+                libClass("a-second.jar", "com/dup/Shared") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "who", "()V") { it.return_() }
+                }
+                appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                        code.invokestatic(ClassDesc.ofInternalName("com/dup/Shared"), "who", MethodTypeDesc.ofDescriptor("()V"))
+                        code.return_()
+                    }
+                }
+            }
+        val idxUniverse = FatJarUniverse.open(idxJar) as SnapshotUniverse
+        assertTrue(idxUniverse.libraryOriginsByJar["b-first.jar"]?.canonicalContentSha256 != null)
+        assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in SbobGenerator.analyze(idxUniverse).processEffects)
+
+        val extracted = LinkedHashSet<String>()
+        io.mazewall.sbob.core.internal.ClassStructureTypeExtractor.extractGenericSignatureTypes(
+            "<TVAL:Ljava/lang/Object;>(Lcom/acme/Outer<TTVAL;>.Inner;)V",
+            extracted,
+        )
+        assertTrue("com/acme/Outer" in extracted)
+        assertTrue("com/acme/Outer\$Inner" in extracted)
+        assertFalse("VAL" in extracted)
+
+        org.junit.jupiter.api.Assertions
+            .assertThrows(IllegalArgumentException::class.java) { MethodSignature.parse("com/acme/A#m(") }
+        org.junit.jupiter.api.Assertions
+            .assertThrows(IllegalArgumentException::class.java) { MethodSignature.parse("com/acme/A#m()") }
+        assertNull(MethodSignature.parseOrNull("com/acme/A#m()"))
     }
 }

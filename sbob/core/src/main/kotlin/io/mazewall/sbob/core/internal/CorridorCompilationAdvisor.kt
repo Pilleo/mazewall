@@ -5,6 +5,7 @@ import io.mazewall.sbob.core.AttributionRootKind
 import io.mazewall.sbob.core.CorridorEnforcementAdvice
 import io.mazewall.sbob.core.EnforcementPrecondition
 import io.mazewall.sbob.core.EnforcementTargetRecommendation
+import io.mazewall.sbob.core.MatchConfidence
 import io.mazewall.sbob.core.ObservedValueState
 import io.mazewall.sbob.core.ReconciledObservation
 import io.mazewall.sbob.core.SinkOriginKind
@@ -68,6 +69,25 @@ internal object CorridorCompilationAdvisor {
             "java/util/jar/JarFile",
         )
 
+    private val asyncChannelOwners: Set<String> =
+        setOf(
+            "java/nio/channels/AsynchronousFileChannel",
+            "java/nio/channels/AsynchronousSocketChannel",
+            "java/nio/channels/AsynchronousServerSocketChannel",
+            "java/nio/channels/AsynchronousByteChannel",
+            "java/nio/channels/AsynchronousChannel",
+        )
+
+    private val forbiddenModeBCallerPrefixes: List<String> =
+        listOf(
+            "java/lang/invoke/",
+            "java/lang/reflect/",
+            "jdk/internal/reflect/",
+            "java/lang/foreign/",
+            "jdk/internal/foreign/",
+            "jdk/internal/loader/",
+        )
+
     private val nonModeBCompartmentEffects: Set<JvmEffect> =
         setOf(
             JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE,
@@ -78,6 +98,7 @@ internal object CorridorCompilationAdvisor {
             JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET,
             JvmEffect.JVM_EFFECT_PROCESS_EXEC,
             JvmEffect.JVM_EFFECT_JVM_ATTACH_JMX,
+            JvmEffect.JVM_EFFECT_IO_URING,
         )
 
     private val nativeOrigins: Set<SinkOriginKind> =
@@ -96,6 +117,7 @@ internal object CorridorCompilationAdvisor {
         val observedValues: List<String>,
         val scopedWitnesses: List<ReconciledObservation.ScopedWitness>,
         val sharedAsyncWitnesses: List<ReconciledObservation.SharedAsyncWitness>,
+        val staticAiToolReachable: Boolean,
         val scopedRootIds: List<String>,
         val corridorChain: List<String>,
         val staticLiteral: String?,
@@ -162,17 +184,23 @@ internal object CorridorCompilationAdvisor {
             }
         sb.appendLine("  summary: $counts")
         for (entry in advice) {
-            sb.appendLine("  - [${entry.siteId}] ${entry.target.name} ${entry.callerMethod} -> ${entry.sinkCallee}")
+            val siteId = term(entry.siteId)
+            val caller = term(entry.callerMethod)
+            val callee = term(entry.sinkCallee)
+            sb.appendLine("  - [$siteId] ${entry.target.name} $caller -> $callee")
             if (entry.preconditions.isNotEmpty()) {
                 sb.appendLine("    preconditions=${entry.preconditions.joinToString(",") { it.name }}")
             }
-            val hint = entry.staticLiteralHint?.let { " literal=$it" }.orEmpty()
+            val hint = entry.staticLiteralHint?.let { " literal=${term(it)}" }.orEmpty()
             if (entry.observedValues.isNotEmpty() || hint.isNotEmpty()) {
-                sb.appendLine("    values=${entry.observedValues}$hint")
+                val safeValues = entry.observedValues.map(::term)
+                sb.appendLine("    values=$safeValues$hint")
             }
-            sb.appendLine("    rationale: ${entry.rationale}")
+            sb.appendLine("    rationale: ${term(entry.rationale)}")
         }
     }
+
+    private fun term(raw: String): String = MarkdownSanitizer.sanitizeTerminal(raw)
 
     fun encodeAdviceJson(advice: List<CorridorEnforcementAdvice>): JsonArray =
         buildJsonArray {
@@ -235,11 +263,13 @@ internal object CorridorCompilationAdvisor {
             (binding?.valueState as? ObservedValueState.Observed)?.values.orEmpty()
         val scopedRootIds = scoped.map { it.rootId }.distinct().sorted()
         val staticLiteral = (site.argumentHint as? StaticHoleArgument.StaticLiteral)?.value
+        val staticAiTool = site.reachableFromRoots.any { id -> rootsById[id]?.kind == AttributionRootKind.AI_TOOL }
         return SiteContext(
             site = site,
             observedValues = observedValues,
             scopedWitnesses = scoped,
             sharedAsyncWitnesses = async,
+            staticAiToolReachable = staticAiTool,
             scopedRootIds = scopedRootIds,
             corridorChain = resolveCorridorChain(site, scopedRootIds, rootsById),
             staticLiteral = staticLiteral,
@@ -250,6 +280,8 @@ internal object CorridorCompilationAdvisor {
 
     private fun classify(ctx: SiteContext): Decision {
         val observed = ctx.scopedWitnesses.isNotEmpty() || ctx.sharedAsyncWitnesses.isNotEmpty()
+        val hasAiTool =
+            ctx.staticAiToolReachable || ctx.scopedWitnesses.any { it.rootKind == AttributionRootKind.AI_TOOL }
         return when {
             !observed -> classifyUnobserved(ctx)
             isNativeOrFfi(ctx.site) ->
@@ -257,15 +289,25 @@ internal object CorridorCompilationAdvisor {
                     ctx,
                     "Native JNI/FFM call shares process memory (CLONE_VM) and can forge in-process LiveStackContext",
                 )
-            ctx.site.phase == SinkReachabilityWindow.PHASE_A_STARTUP_ONLY ->
-                tier1Decision(
+            hasIoUring(ctx) ->
+                portalDecision(
                     ctx,
-                    "Startup-only site enforced by startup Tier 1 Landlock/Seccomp and dropped at Stage K1",
+                    "io_uring bypasses synchronous syscall inspection; isolate via :portals:*",
+                )
+            hasAiTool ->
+                portalDecision(
+                    ctx,
+                    "AI tool boundary processes untrusted prompt-driven inputs and Mode B rejects tool adapters",
                 )
             ctx.sharedAsyncWitnesses.isNotEmpty() ->
                 portalDecision(
                     ctx,
                     "Observed off-stack as SHARED_ASYNC_WITNESS; Mode B requires synchronous on-stack execution",
+                )
+            ctx.site.phase == SinkReachabilityWindow.PHASE_A_STARTUP_ONLY ->
+                tier1Decision(
+                    ctx,
+                    "Startup-only site enforced by startup Tier 1 Landlock/Seccomp and dropped at Stage K1",
                 )
             else -> classifyScopedObserved(ctx)
         }
@@ -279,7 +321,7 @@ internal object CorridorCompilationAdvisor {
                 rationale = "Startup-only sink site has zero observed runtime witnesses",
             )
         } else {
-            val hintNote = ctx.staticLiteral?.let { " (static literal hint: $it)" }.orEmpty()
+            val hintNote = ctx.staticLiteral?.let { " (static literal hint: ${term(it)})" }.orEmpty()
             Decision(
                 target = EnforcementTargetRecommendation.UNEXERCISED_STEADY_STATE,
                 preconditions = withReviewIfUnresolved(ctx.basePreconditions, ctx.isUnresolved),
@@ -288,24 +330,19 @@ internal object CorridorCompilationAdvisor {
         }
 
     private fun classifyScopedObserved(ctx: SiteContext): Decision {
-        val hasAiTool = ctx.scopedWitnesses.any { it.rootKind == AttributionRootKind.AI_TOOL }
         val modeBEligible =
             ctx.site.tier == SinkSiteTier.APPLICATION &&
                 isModeBNioReadOpenSink(ctx.site) &&
                 ctx.scopedWitnesses.all { witness ->
                     witness.rootKind in modeBEligibleRootKinds &&
+                        witness.confidence == MatchConfidence.OBSERVED &&
                         witness.syscall.lowercase(java.util.Locale.ROOT) in modeBOpenSyscalls &&
-                        JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE !in witness.effects
+                        witness.effects == setOf(JvmEffect.JVM_EFFECT_FS_READ)
                 }
         val appEligible =
             ctx.site.tier == SinkSiteTier.APPLICATION &&
                 ctx.scopedWitnesses.any { it.rootKind in modeBEligibleRootKinds }
         return when {
-            hasAiTool ->
-                portalDecision(
-                    ctx,
-                    "AI tool boundary processes untrusted prompt-driven inputs and Mode B rejects tool adapters",
-                )
             modeBEligible ->
                 Decision(
                     target = EnforcementTargetRecommendation.MODE_B_LIVE_CANDIDATE,
@@ -313,6 +350,12 @@ internal object CorridorCompilationAdvisor {
                     rationale =
                         "Read-only NIO open corridor observed synchronously under eligible root; " +
                             "requires Tier 1 secret-root denial, sealed bytecode, and platform threads",
+                )
+            ctx.site.tier == SinkSiteTier.APPLICATION && isAsynchronousChannelSink(ctx.site) ->
+                portalDecision(
+                    ctx,
+                    "Asynchronous channel executes I/O on pooled threads outside synchronous Mode B hooks; " +
+                        "isolate via :portals:*",
                 )
             appEligible && isLegacyJavaIoReadSink(ctx.site) ->
                 portalDecision(
@@ -380,14 +423,26 @@ internal object CorridorCompilationAdvisor {
     }
 
     private fun isModeBNioReadOpenSink(site: SinkSite): Boolean {
-        val validOrigin = site.originKind == SinkOriginKind.JDK_CATALOG || site.originKind == SinkOriginKind.JDK_METHOD_HANDLE
+        val validOrigin = site.originKind == SinkOriginKind.JDK_CATALOG
+        val callerOwner = site.callerMethod.substringBefore('#')
+        val callerName = site.callerMethod.substringAfter('#').substringBefore('(')
+        val allowedCaller =
+            callerName != "<clinit>" &&
+                forbiddenModeBCallerPrefixes.none { callerOwner.startsWith(it) }
         val readOnly = site.effects == listOf(JvmEffect.JVM_EFFECT_FS_READ)
         val sinkKey = site.sinkCallee.substringBefore('(')
         val allowedSink = sinkKey in modeBNioReadSinkKeys || site.sinkCallee == MODE_B_FILES_COPY_TO_STREAM
-        return validOrigin && readOnly && allowedSink
+        return validOrigin && allowedCaller && readOnly && allowedSink
     }
 
+    private fun isAsynchronousChannelSink(site: SinkSite): Boolean = site.sinkCallee.substringBefore('#') in asyncChannelOwners
+
     private fun isLegacyJavaIoReadSink(site: SinkSite): Boolean = site.sinkCallee.substringBefore('#') in legacyJavaIoReadOwners
+
+    private fun hasIoUring(ctx: SiteContext): Boolean =
+        JvmEffect.JVM_EFFECT_IO_URING in ctx.site.effects ||
+            ctx.scopedWitnesses.any { JvmEffect.JVM_EFFECT_IO_URING in it.effects } ||
+            ctx.sharedAsyncWitnesses.any { JvmEffect.JVM_EFFECT_IO_URING in it.effects }
 
     private fun isNativeOrFfi(site: SinkSite): Boolean =
         site.originKind in nativeOrigins ||

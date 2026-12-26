@@ -3,6 +3,7 @@ package io.mazewall.sbob.core.internal
 import io.mazewall.sbob.core.CallGraphView
 import io.mazewall.sbob.core.ClasspathUniverse
 import io.mazewall.sbob.core.MethodSignature
+import io.mazewall.sbob.core.SnapshotUniverse
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobWaivers
 
@@ -27,6 +28,7 @@ internal object RtaCallGraphEngine {
         val detail: String,
         val isApplicationCode: Boolean = true,
         val targetsJdkSinkClass: Boolean = false,
+        val forceHardFail: Boolean = false,
     )
 
     data class AnalysisOutcome(
@@ -81,6 +83,7 @@ internal object RtaCallGraphEngine {
         waivers: SbobWaivers,
         librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
     ): AnalysisOutcome {
+        val snapshot = universe as? SnapshotUniverse
         val hierarchy = HierarchyIndex(universe, jdkIndex)
         val syntheticReflectiveEdges = UniversalEntrypointExtractor.buildSyntheticReflectionMap(appGraph, waivers)
         val jniUpcallTypes = reachability.jniTypes.filter { hierarchy.modelOf(it) != null }.toSortedSet()
@@ -105,6 +108,8 @@ internal object RtaCallGraphEngine {
                 isolatedBuildToolClassPrefixes = appGraph.isolatedBuildToolClassPrefixes,
                 exemptReflectiveBootstrapOwners = appGraph.exemptReflectiveBootstrapOwners,
                 reflectiveLookupWrappers = appGraph.reflectiveLookupWrappers,
+                classToLibraryJar = snapshot?.classToLibraryJar.orEmpty(),
+                libraryOriginsByJar = snapshot?.libraryOriginsByJar.orEmpty(),
             )
 
         val phaseARoots = UniversalEntrypointExtractor.collectPhaseARoots(appGraph, logging, hierarchy)
@@ -138,11 +143,11 @@ internal object RtaCallGraphEngine {
         val phaseBEffects = passB.effects.toMutableSet()
         phaseAEffects.addAll(appGraph.additionalEffects)
         phaseBEffects.addAll(appGraph.additionalEffects)
-        phaseBEffects.addAll(JniLibraryCatalog.collectNettySteadyStateEffects(passA.reachableClasses, phaseAEffects, hierarchy))
-        if (logging.usesFileAppender) {
-            phaseAEffects.add(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
-            phaseBEffects.add(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
-        }
+        phaseBEffects.addAll(
+            JniLibraryCatalog.collectNettySteadyStateEffects(passA.reachableClasses, phaseAEffects, hierarchy, librarySummaries),
+        )
+        phaseAEffects.addAll(logging.detectedEffects)
+        phaseBEffects.addAll(logging.detectedEffects)
         val nativeMethods = (passA.nativeMethods + passB.nativeMethods).toSortedSet()
         val preInit =
             JniLibraryCatalog
@@ -200,6 +205,9 @@ internal object RtaCallGraphEngine {
         val recordLocalCallEdges: Boolean = false,
         val dispatchRootVirtually: Boolean = false,
         val appClasses: Set<String> = emptySet(),
+        val classToLibraryJar: Map<String, String> = emptyMap(),
+        val libraryOriginsByJar: Map<String, io.mazewall.sbob.core.LibraryJarOrigin> = emptyMap(),
+        val excludeRootDispatchOwners: Set<String> = emptySet(),
     )
 
     /** Computes bean-scoped local RTA reachable effects starting from a single enclave [entrypoint]. */
@@ -257,6 +265,8 @@ internal object RtaCallGraphEngine {
                 isolatedBuildToolClassPrefixes = frameworkHooks.isolatedBuildToolClassPrefixes,
                 exemptReflectiveBootstrapOwners = frameworkHooks.exemptReflectiveBootstrapOwners,
                 reflectiveLookupWrappers = frameworkHooks.reflectiveLookupWrappers,
+                classToLibraryJar = options.classToLibraryJar,
+                libraryOriginsByJar = options.libraryOriginsByJar,
             )
         val out =
             RtaPassRunner(
@@ -269,6 +279,7 @@ internal object RtaCallGraphEngine {
                 recordWitnessParents = true,
                 recordGraphDetails = options.recordLocalCallEdges,
                 dispatchRootVirtually = options.dispatchRootVirtually,
+                excludeRootDispatchOwners = options.excludeRootDispatchOwners,
             ).run(setOf(entrypoint))
         return LocalSliceOutcome(
             effects = out.effects,

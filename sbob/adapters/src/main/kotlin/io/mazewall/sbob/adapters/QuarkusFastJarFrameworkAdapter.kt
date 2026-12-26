@@ -62,6 +62,7 @@ public class QuarkusFastJarFrameworkAdapter : SbobFrameworkAdapter {
                 setOf(
                     APPLICATION_IMPL_INTERNAL,
                     QUARKUS_ENTRY_POINT_INTERNAL,
+                    AOT_QUARKUS_ENTRY_POINT_INTERNAL,
                     RUNNER_CLASS_LOADER_INTERNAL,
                     SERIALIZED_APPLICATION_INTERNAL,
                     SMALLRYE_CONFIG_BUILDER_INTERNAL,
@@ -111,6 +112,7 @@ public class QuarkusFastJarFrameworkAdapter : SbobFrameworkAdapter {
         const val GENERATED_MAIN_INTERNAL = "io/quarkus/runner/GeneratedMain"
         const val APPLICATION_IMPL_INTERNAL = "io/quarkus/runner/ApplicationImpl"
         const val QUARKUS_ENTRY_POINT_INTERNAL = "io/quarkus/bootstrap/runner/QuarkusEntryPoint"
+        const val AOT_QUARKUS_ENTRY_POINT_INTERNAL = "io/quarkus/bootstrap/runner/AotQuarkusEntryPoint"
         const val RUNNER_CLASS_LOADER_INTERNAL = "io/quarkus/bootstrap/runner/RunnerClassLoader"
         const val SERIALIZED_APPLICATION_INTERNAL = "io/quarkus/bootstrap/runner/SerializedApplication"
         const val SMALLRYE_CONFIG_BUILDER_INTERNAL = "io/smallrye/config/SmallRyeConfigBuilder"

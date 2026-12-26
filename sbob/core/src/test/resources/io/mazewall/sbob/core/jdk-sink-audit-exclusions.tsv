@@ -4,3 +4,7 @@
 java/io/FileInputStream#<init>(Ljava/io/FileDescriptor;)V	Wraps an already-open FileDescriptor
 java/io/FileOutputStream#<init>(Ljava/io/FileDescriptor;)V	Wraps an already-open FileDescriptor
 java/io/FileReader#<init>(Ljava/io/FileDescriptor;)V	Wraps an already-open FileDescriptor
+java/io/File#toURI()Ljava/net/URI;	Formats URI path; Linux stat only decides trailing slash
+java/io/File#toURL()Ljava/net/URL;	Delegates to File#toURI() path formatting
+java/nio/file/Path#toUri()Ljava/net/URI;	Formats URI path; stat only decides trailing slash
+java/util/logging/FileHandler#close()V	Closes lockfile and stream already opened by FileHandler#<init>

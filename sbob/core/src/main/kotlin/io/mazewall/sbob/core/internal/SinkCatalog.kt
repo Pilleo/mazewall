@@ -57,6 +57,12 @@ internal object SinkCatalog {
         "javax/net/ssl/",
         "sun/security/ssl/",
         "jdk/internal/net/http/",
+        "java/net/http/",
+        "java/security/KeyStore",
+        "java/security/Signature",
+        "java/security/KeyPairGenerator",
+        "java/security/KeyAgreement",
+        "java/net/URL",
     )
 
     fun effectsForExactCall(sig: MethodSignature): Set<JvmEffect> = exactLookup[sig].orEmpty()
@@ -73,10 +79,11 @@ internal object SinkCatalog {
         val exact = mutableListOf<CatalogEntry>()
         val openOptions = linkedSetOf<MethodSignature>()
         val randomAccess = linkedSetOf<MethodSignature>()
+        val seenSignatures = HashSet<MethodSignature>()
         for (raw in lines) {
             val line = raw.trim()
             if (line.isNotEmpty() && !line.startsWith("#")) {
-                parseCatalogLine(line, exact, openOptions, randomAccess)
+                parseCatalogLine(line, exact, openOptions, randomAccess, seenSignatures)
             }
         }
         return ParsedCatalog(exact, openOptions, randomAccess)
@@ -87,19 +94,25 @@ internal object SinkCatalog {
         exact: MutableList<CatalogEntry>,
         openOptions: MutableSet<MethodSignature>,
         randomAccess: MutableSet<MethodSignature>,
+        seenSignatures: MutableSet<MethodSignature>,
     ) {
         val cols = line.split('\t')
         if (cols.size != COLUMN_COUNT) {
-            throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Malformed sink catalog line: $line")
+            failCatalog("Malformed sink catalog line: $line")
         }
         val sig = MethodSignature.parse(cols[1])
+        if (!seenSignatures.add(sig)) {
+            failCatalog("Duplicate sink catalog signature: $sig")
+        }
         when (cols[0]) {
             "EXACT" -> exact.add(CatalogEntry(sig.owner, sig.name, sig.descriptor, parseEffects(cols[2])))
             "OPEN_OPTIONS" -> openOptions.add(sig)
             "RAF_MODE" -> randomAccess.add(sig)
-            else -> throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Unknown sink catalog kind: ${cols[0]}")
+            else -> failCatalog("Unknown sink catalog kind: ${cols[0]}")
         }
     }
+
+    private fun failCatalog(message: String): Nothing = throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, message)
 
     private fun parseEffects(column: String): Set<JvmEffect> =
         column

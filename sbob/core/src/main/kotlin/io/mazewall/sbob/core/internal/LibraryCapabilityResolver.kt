@@ -2,6 +2,7 @@ package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.core.ClasspathUniverse
 import io.mazewall.sbob.core.LibraryJarOrigin
+import io.mazewall.sbob.core.MethodSignature
 import io.mazewall.sbob.core.SnapshotUniverse
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
@@ -11,6 +12,7 @@ import io.mazewall.sbob.schema.LibraryCapabilitySummary
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobJvmProfile
 import io.mazewall.sbob.schema.SbobLibraryManifest
+import io.mazewall.sbob.schema.SbobSealManifest
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -27,18 +29,18 @@ import java.util.TreeSet
 // @ref: docs/decisions/ADR-006-library-capability-summaries-over-bytecode-heuristics.md
 
 /**
- * Loads built-in, offline-repository (`capability-summary.json`), and user-configured
- * [LibraryCapabilitySummary] definitions, matches them per library JAR origin (never across
- * unrelated JARs), applies widening/disable overrides, and caps library-attributed effects.
+ * Loads built-in, offline-repository (`capability-summary.json`), embedded (`sbob-library.yaml`),
+ * and user-configured [LibraryCapabilitySummary] definitions, matches them per library JAR origin,
+ * verifies embedded digests, fails closed on malformed JSON or contradictory self-attestation,
+ * applies widening/disable overrides, and caps library-attributed effects.
  */
 internal object LibraryCapabilityResolver {
     const val BUILTIN_CATALOG_RESOURCE: String = "/io/mazewall/sbob/core/library-capability-catalog.json"
 
-    private const val SOURCE_PRIORITY_BUILTIN = 1
-    private const val SOURCE_PRIORITY_EMBEDDED_LIBRARY = 2
+    private const val SOURCE_PRIORITY_EMBEDDED_LIBRARY = 1
+    private const val SOURCE_PRIORITY_BUILTIN = 2
     private const val SOURCE_PRIORITY_REPO = 3
     private const val SOURCE_PRIORITY_CUSTOM = 4
-    private const val MIN_TWO_SEGMENT_GROUP_PARTS = 3
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -56,6 +58,7 @@ internal object LibraryCapabilityResolver {
         val steadyStateEffects: Set<JvmEffect>,
         val sha256: String,
         val embeddedManifest: SbobLibraryManifest? = null,
+        val isEmbeddedSelfAttested: Boolean = false,
     )
 
     internal class ResolvedLibrarySummaries(
@@ -82,6 +85,19 @@ internal object LibraryCapabilityResolver {
             val summary = byClass[internalClassName] ?: return rawEffects
             touchedJars.add(summary.matchedJar)
             val allowed = if (steadyState) summary.steadyStateEffects else summary.ceilingEffects
+            if (summary.isEmbeddedSelfAttested) {
+                val contradictions =
+                    rawEffects
+                        .filter { it !in summary.ceilingEffects || (!steadyState && it !in allowed) }
+                        .sortedBy { it.ordinal }
+                if (contradictions.isNotEmpty()) {
+                    throw SbobFailureException(
+                        ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                        "Embedded self-attested manifest '${summary.id}' in '${summary.matchedJar}' contradicts reached bytecode effects " +
+                            "$contradictions on '$internalClassName'",
+                    )
+                }
+            }
             val kept = rawEffects.filterTo(LinkedHashSet()) { it in allowed }
             val removed = rawEffects.filter { it !in allowed }
             if (removed.isNotEmpty()) {
@@ -144,12 +160,13 @@ internal object LibraryCapabilityResolver {
         val summary: LibraryCapabilitySummary,
         val matchedModule: String,
         val matchedVersion: String?,
+        val sourcePriority: Int,
     )
 
     fun loadBuiltinCatalog(): List<LibraryCapabilitySummary> {
         val stream =
             LibraryCapabilityResolver::class.java.getResourceAsStream(BUILTIN_CATALOG_RESOURCE)
-                ?: throw invalidConfig("Missing built-in library capability catalog resource $BUILTIN_CATALOG_RESOURCE")
+                ?: failConfig("Missing built-in library capability catalog resource $BUILTIN_CATALOG_RESOURCE")
         val raw = stream.use { String(it.readAllBytes(), StandardCharsets.UTF_8) }
         return parseSummaryDocument(raw, BUILTIN_CATALOG_RESOURCE, defaultModule = null)
     }
@@ -161,7 +178,17 @@ internal object LibraryCapabilityResolver {
     ): ResolvedLibrarySummaries {
         val snapshot = universe as? SnapshotUniverse ?: return ResolvedLibrarySummaries.EMPTY
         val repoDocs = OfflineMetadataRepoResolver.resolveCapabilitySummaries(universe, metadataRepos)
-        val candidates = collectCandidates(policy, repoDocs)
+        val candidates =
+            buildList {
+                if (policy.useBuiltinCatalog) {
+                    loadBuiltinCatalog().forEach { add(PrioritizedSummary(it, SOURCE_PRIORITY_BUILTIN)) }
+                }
+                for (doc in repoDocs) {
+                    parseSummaryDocument(doc.content, doc.sourceLabel, doc.defaultModule)
+                        .forEach { add(PrioritizedSummary(it, SOURCE_PRIORITY_REPO)) }
+                }
+                policy.customSummaries.forEach { add(PrioritizedSummary(it, SOURCE_PRIORITY_CUSTOM)) }
+            }
         val hasEmbedded = snapshot.libraryOriginsByJar.values.any { it.embeddedLibraryManifestYaml != null }
         val effectiveByJar =
             if ((candidates.isEmpty() && !hasEmbedded) || snapshot.libraryOriginsByJar.isEmpty()) {
@@ -169,33 +196,14 @@ internal object LibraryCapabilityResolver {
             } else {
                 resolveEffectiveByJar(snapshot.libraryOriginsByJar, candidates, policy.overrides)
             }
-        if (effectiveByJar.isEmpty()) {
-            return ResolvedLibrarySummaries.EMPTY
-        }
+        if (effectiveByJar.isEmpty()) return ResolvedLibrarySummaries.EMPTY
         val byClass = LinkedHashMap<String, EffectiveLibrarySummary>()
         for ((internalClass, jarName) in snapshot.classToLibraryJar) {
-            if (internalClass in snapshot.appClassNames) {
-                continue
+            if (internalClass !in snapshot.appClassNames) {
+                effectiveByJar[jarName]?.let { byClass[internalClass] = it }
             }
-            effectiveByJar[jarName]?.let { byClass[internalClass] = it }
         }
         return ResolvedLibrarySummaries(byClass)
-    }
-
-    private fun collectCandidates(
-        policy: LibraryCapabilityPolicy,
-        repoDocs: List<OfflineMetadataRepoResolver.CapabilitySummaryDocument>,
-    ): List<PrioritizedSummary> {
-        val candidates = mutableListOf<PrioritizedSummary>()
-        if (policy.useBuiltinCatalog) {
-            loadBuiltinCatalog().forEach { candidates.add(PrioritizedSummary(it, SOURCE_PRIORITY_BUILTIN)) }
-        }
-        for (doc in repoDocs) {
-            parseSummaryDocument(doc.content, doc.sourceLabel, doc.defaultModule)
-                .forEach { candidates.add(PrioritizedSummary(it, SOURCE_PRIORITY_REPO)) }
-        }
-        policy.customSummaries.forEach { candidates.add(PrioritizedSummary(it, SOURCE_PRIORITY_CUSTOM)) }
-        return candidates
     }
 
     private fun resolveEffectiveByJar(
@@ -208,8 +216,16 @@ internal object LibraryCapabilityResolver {
             val origin = originsByJar.getValue(jarName)
             val embeddedManifest =
                 origin.embeddedLibraryManifestYaml?.let { yaml ->
-                    io.mazewall.sbob.schema.SbobLibraryManifest
-                        .fromYaml(yaml)
+                    val parsed = SbobLibraryManifest.fromYaml(yaml)
+                    val actualDigest = origin.canonicalContentSha256
+                    if (actualDigest == null || parsed.canonicalContentSha256 != actualDigest) {
+                        throw SbobFailureException(
+                            ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                            "Embedded ${SbobSealManifest.PATH_LIBRARY_YAML} canonicalContentSha256 mismatch for '${origin.jarName}': " +
+                                "manifest=${parsed.canonicalContentSha256}, actual=${actualDigest ?: "missing"}",
+                        )
+                    }
+                    parsed
                 }
             val jarCandidates =
                 if (embeddedManifest != null) {
@@ -217,14 +233,8 @@ internal object LibraryCapabilityResolver {
                 } else {
                     candidates
                 }
-            val match =
-                selectBestMatch(origin, jarCandidates)
-                    ?: embeddedManifest?.let {
-                        JarSummaryMatch(it.toCapabilitySummary(), it.module, it.version)
-                    }
-                    ?: continue
-            val effective = applyOverrides(match, origin.jarName, overrides, embeddedManifest) ?: continue
-            result[jarName] = effective
+            val match = selectBestMatch(origin, jarCandidates) ?: continue
+            applyOverrides(match, origin.jarName, overrides, embeddedManifest)?.let { result[jarName] = it }
         }
         return result
     }
@@ -236,18 +246,29 @@ internal object LibraryCapabilityResolver {
     ): ResolvedLibrarySummaries? {
         val snapshot = universe as? SnapshotUniverse ?: return null
         val candidateJars = initialSummaries.allByJar().filterValues { it.embeddedManifest != null }
+        if (candidateJars.isEmpty()) return null
         val escapedJars = outcome.escapeFindings.mapNotNullTo(HashSet()) { snapshot.classToLibraryJar[it.caller.owner] }
+        val serviceProviders =
+            snapshot
+                .listResources("META-INF/services/")
+                .flatMapTo(HashSet()) { path ->
+                    snapshot.readAllResources(path).flatMap { raw ->
+                        String(raw, StandardCharsets.UTF_8)
+                            .lineSequence()
+                            .map { it.substringBefore('#').trim() }
+                            .filter(String::isNotEmpty)
+                            .map { it.replace('.', '/') }
+                    }
+                }
         val updatedByJar = LinkedHashMap<String, EffectiveLibrarySummary>()
         for ((jarName, summary) in candidateJars) {
-            narrowSingleJar(jarName, summary, snapshot, outcome, escapedJars)?.let { updatedByJar[jarName] = it }
+            narrowSingleJar(jarName, summary, snapshot, outcome, escapedJars, serviceProviders)?.let { updatedByJar[jarName] = it }
         }
         return if (updatedByJar.isEmpty()) {
             null
         } else {
             ResolvedLibrarySummaries(
-                initialSummaries.allByClass().mapValues { (_, existing) ->
-                    updatedByJar[existing.matchedJar] ?: existing
-                },
+                initialSummaries.allByClass().mapValues { (_, existing) -> updatedByJar[existing.matchedJar] ?: existing },
             )
         }
     }
@@ -258,54 +279,78 @@ internal object LibraryCapabilityResolver {
         snapshot: SnapshotUniverse,
         outcome: RtaCallGraphEngine.AnalysisOutcome,
         escapedJars: Set<String>,
+        serviceProviders: Set<String>,
     ): EffectiveLibrarySummary? {
-        val manifest = summary.embeddedManifest
-        val result: EffectiveLibrarySummary?
-        if (manifest == null || jarName in escapedJars) {
-            result = null
+        val manifest = summary.embeddedManifest ?: return null
+        val exportedSet = manifest.exportedPackages.toSet()
+        if (jarName in escapedJars || exportedSet.isEmpty()) return null
+        val classToJar = snapshot.classToLibraryJar
+        val boundaryCallees = collectBoundaryCallees(jarName, classToJar, outcome)
+        val reachedClinits =
+            outcome.callGraph.phaseAMethods.filterTo(LinkedHashSet()) {
+                it.name == "<clinit>" && classToJar[it.owner] == jarName
+            }
+        val reachedJarClasses = outcome.callGraph.reachableClasses.filterTo(HashSet()) { classToJar[it] == jarName }
+        val effectsBySig = manifest.entrypointEffects.associate { it.method to it.effects.toSet() }
+        val entryRoots = boundaryCallees + reachedClinits
+        val hasSpiOrInternalBoundary =
+            reachedJarClasses.any { it in serviceProviders } ||
+                boundaryCallees.any { it.owner.substringBeforeLast('/', "") !in exportedSet }
+        val bailedOut =
+            (entryRoots.isEmpty() && reachedJarClasses.isNotEmpty()) ||
+                hasSpiOrInternalBoundary ||
+                entryRoots.any { it.toString() !in effectsBySig } ||
+                hasUnaccountedReachedJarMethod(jarName, classToJar, entryRoots, outcome)
+        return if (bailedOut) {
+            null
         } else {
-            val classToJar = snapshot.classToLibraryJar
-            val boundaryCallees = collectBoundaryCallees(jarName, classToJar, outcome)
-            val reachedClinits =
-                outcome.callGraph.phaseAMethods.filterTo(LinkedHashSet()) {
-                    it.name == "<clinit>" && classToJar[it.owner] == jarName
-                }
-            val hasReachableClasses = outcome.callGraph.reachableClasses.any { classToJar[it] == jarName }
-            val exportedSet = manifest.exportedPackages.toSet()
-            val hasInternalBoundaryCall =
-                exportedSet.isNotEmpty() && boundaryCallees.any { pkgOf(it.owner) !in exportedSet }
-            val bailedOut =
-                (boundaryCallees.isEmpty() && reachedClinits.isEmpty() && hasReachableClasses) || hasInternalBoundaryCall
-            result =
-                if (bailedOut) {
-                    null
-                } else {
-                    buildNarrowedSummary(summary, manifest, boundaryCallees, reachedClinits, outcome)
-                }
+            buildNarrowedSummary(summary, manifest, effectsBySig, boundaryCallees, reachedClinits, outcome)
         }
-        return result
+    }
+
+    private fun hasUnaccountedReachedJarMethod(
+        jarName: String,
+        classToJar: Map<String, String>,
+        entryRoots: Set<MethodSignature>,
+        outcome: RtaCallGraphEngine.AnalysisOutcome,
+    ): Boolean {
+        val reachedFromEntries = HashSet<MethodSignature>(entryRoots)
+        val queue = ArrayDeque<MethodSignature>(entryRoots)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            for (callee in outcome.callGraph.callEdges[current].orEmpty()) {
+                if (classToJar[callee.owner] == jarName && reachedFromEntries.add(callee)) {
+                    queue.addLast(callee)
+                }
+            }
+        }
+        return outcome.callGraph.phaseAMethods.any { method ->
+            classToJar[method.owner] == jarName && method !in reachedFromEntries
+        }
     }
 
     private fun buildNarrowedSummary(
         summary: EffectiveLibrarySummary,
         manifest: SbobLibraryManifest,
-        boundaryCallees: Set<io.mazewall.sbob.core.MethodSignature>,
-        reachedClinits: Set<io.mazewall.sbob.core.MethodSignature>,
+        effectsBySig: Map<String, Set<JvmEffect>>,
+        boundaryCallees: Set<MethodSignature>,
+        reachedClinits: Set<MethodSignature>,
         outcome: RtaCallGraphEngine.AnalysisOutcome,
     ): EffectiveLibrarySummary? {
-        val effectsBySig = manifest.entrypointEffects.associate { it.method to it.effects.toSet() }
-        val narrowedCeiling = computeUnionEffects(boundaryCallees + reachedClinits, effectsBySig, summary.ceilingEffects)
+        val narrowedCeiling =
+            (boundaryCallees + reachedClinits).flatMapTo(TreeSet()) { method ->
+                effectsBySig[method.toString()].orEmpty().filter { it in summary.ceilingEffects }
+            }
         val phaseBMethods = outcome.callGraph.phaseBMethods
         val phase0Classes = outcome.callGraph.phase0PreInitClasses
         val steadyRoots =
             boundaryCallees.filter { it in phaseBMethods } +
                 reachedClinits.filter { it in phaseBMethods && it.owner !in phase0Classes }
         val narrowedSteady =
-            computeUnionEffects(steadyRoots, effectsBySig, summary.steadyStateEffects)
-                .filterTo(TreeSet()) { it in narrowedCeiling }
-        if (narrowedCeiling == summary.ceilingEffects && narrowedSteady == summary.steadyStateEffects) {
-            return null
-        }
+            steadyRoots.flatMapTo(TreeSet()) { method ->
+                effectsBySig[method.toString()].orEmpty().filter { it in summary.steadyStateEffects && it in narrowedCeiling }
+            }
+        if (narrowedCeiling == summary.ceilingEffects && narrowedSteady == summary.steadyStateEffects) return null
         val updatedDigest =
             manifest
                 .toCapabilitySummary()
@@ -323,77 +368,87 @@ internal object LibraryCapabilityResolver {
         jarName: String,
         classToJar: Map<String, String>,
         outcome: RtaCallGraphEngine.AnalysisOutcome,
-    ): Set<io.mazewall.sbob.core.MethodSignature> {
-        val callees = LinkedHashSet<io.mazewall.sbob.core.MethodSignature>()
+    ): Set<MethodSignature> {
+        val callees = LinkedHashSet<MethodSignature>()
         for (edge in outcome.appToLibraryEdges) {
-            if (classToJar[edge.libraryCallee.owner] == jarName) {
-                callees.add(edge.libraryCallee)
-            }
+            if (classToJar[edge.libraryCallee.owner] == jarName) callees.add(edge.libraryCallee)
         }
         for ((caller, targets) in outcome.callGraph.callEdges) {
-            if (classToJar[caller.owner] == jarName) {
-                continue
-            }
+            if (classToJar[caller.owner] == jarName) continue
             for (target in targets) {
-                if (classToJar[target.owner] == jarName) {
-                    callees.add(target)
-                }
+                if (classToJar[target.owner] == jarName) callees.add(target)
             }
         }
         return callees
     }
 
-    private fun computeUnionEffects(
-        methods: Collection<io.mazewall.sbob.core.MethodSignature>,
-        effectsBySig: Map<String, Set<JvmEffect>>,
-        cap: Set<JvmEffect>,
-    ): Set<JvmEffect> {
-        val union = TreeSet<JvmEffect>()
-        for (method in methods) {
-            effectsBySig[method.toString()]?.forEach { fx ->
-                if (fx in cap) {
-                    union.add(fx)
-                }
-            }
-        }
-        return union
-    }
-
-    private fun pkgOf(internalClassName: String): String = internalClassName.substringBeforeLast('/', "")
-
     private fun selectBestMatch(
         origin: LibraryJarOrigin,
         candidates: List<PrioritizedSummary>,
     ): JarSummaryMatch? {
-        var bestPriority = -1
-        var bestExact = false
-        var bestMatch: JarSummaryMatch? = null
+        var bestRank: Triple<Int, Int, Int>? = null
+        val winners = mutableListOf<JarSummaryMatch>()
         for (candidate in candidates) {
             val matched = matchJarToSummary(origin, candidate.summary) ?: continue
-            val exact = !candidate.summary.isGroupWildcard
-            val wins =
-                candidate.sourcePriority > bestPriority ||
-                    (candidate.sourcePriority == bestPriority && exact && !bestExact)
-            if (wins) {
-                bestPriority = candidate.sourcePriority
-                bestExact = exact
-                bestMatch = JarSummaryMatch(candidate.summary, matched.first, matched.second)
+            val rank =
+                Triple(
+                    candidate.sourcePriority,
+                    if (candidate.summary.isGroupWildcard) 0 else 1,
+                    if (!candidate.summary.versionPattern.isNullOrBlank()) 1 else 0,
+                )
+            val prev = bestRank
+            val cmp = if (prev == null) 1 else compareValuesBy(rank, prev, { it.first }, { it.second }, { it.third })
+            if (cmp > 0) {
+                bestRank = rank
+                winners.clear()
+                winners.add(JarSummaryMatch(candidate.summary, matched.first, matched.second, candidate.sourcePriority))
+            } else if (cmp == 0) {
+                winners.add(JarSummaryMatch(candidate.summary, matched.first, matched.second, candidate.sourcePriority))
             }
         }
-        return bestMatch
+        val first = winners.firstOrNull() ?: return null
+        val conflict =
+            winners.firstOrNull { candidate ->
+                first.summary.ceilingEffects != candidate.summary.ceilingEffects ||
+                    first.summary.effectiveSteadyStateEffects != candidate.summary.effectiveSteadyStateEffects
+            }
+        if (conflict != null) {
+            failConfig(
+                "Conflicting capability summaries '${first.summary.id}' and '${conflict.summary.id}' " +
+                    "match '${origin.jarName}' at equal priority",
+            )
+        }
+        return first
     }
 
     private fun matchJarToSummary(
         origin: LibraryJarOrigin,
         summary: LibraryCapabilitySummary,
     ): Pair<String, String?>? {
+        val groupId = summary.module.substringBefore(':')
         val matched =
             if (origin.mavenCoords.isNotEmpty()) {
-                matchViaMavenCoords(origin, summary)
+                val groupPrefix = "$groupId:"
+                val preferredKey =
+                    primaryMavenCoords(origin).firstOrNull { coord ->
+                        if (summary.isGroupWildcard) coord.startsWith(groupPrefix) else coord == summary.module
+                    }
+                preferredKey?.let { it to origin.mavenCoords[it]?.sorted()?.firstOrNull() }
             } else {
-                matchViaGradleJarOrigin(origin, summary)
-            } ?: return null
-        return matched.takeIf { (_, ver) -> summary.matchesVersion(ver) }
+                val version =
+                    if (summary.isGroupWildcard) {
+                        extractTrailingVersion(origin.jarName)
+                    } else {
+                        extractVersionByArtifactPrefix(origin.jarName, summary.module.substringAfter(':'))
+                    }
+                val fullPrefix = groupId.replace('.', '/') + "/"
+                val corroborated =
+                    summary.packagePrefixes.any { prefix -> origin.classNames.any { it.startsWith(prefix) } } ||
+                        origin.manifestModuleNames.any { it == groupId || it.startsWith("$groupId.") } ||
+                        origin.classNames.any { it.startsWith(fullPrefix) }
+                if (version != null && corroborated) summary.module to version else null
+            }
+        return matched?.takeIf { (_, ver) -> summary.matchesVersion(ver) }
     }
 
     internal fun primaryMavenCoords(origin: LibraryJarOrigin): List<String> {
@@ -401,56 +456,11 @@ internal object LibraryCapabilityResolver {
             origin.mavenCoords.keys
                 .filter { coord -> extractVersionByArtifactPrefix(origin.jarName, coord.substringAfter(':')) != null }
                 .sorted()
-        return primary.ifEmpty { origin.mavenCoords.keys.sorted() }
-    }
-
-    private fun matchViaMavenCoords(
-        origin: LibraryJarOrigin,
-        summary: LibraryCapabilitySummary,
-    ): Pair<String, String?>? {
-        val groupPrefix = summary.module.substringBefore(':') + ":"
-        val effectiveCoordKeys = primaryMavenCoords(origin)
-        val preferredKey =
-            effectiveCoordKeys.firstOrNull { coord ->
-                if (summary.isGroupWildcard) coord.startsWith(groupPrefix) else coord == summary.module
-            } ?: return null
-        return preferredKey to origin.mavenCoords[preferredKey]?.sorted()?.firstOrNull()
-    }
-
-    private fun matchViaGradleJarOrigin(
-        origin: LibraryJarOrigin,
-        summary: LibraryCapabilitySummary,
-    ): Pair<String, String?>? {
-        val groupId = summary.module.substringBefore(':')
-        val version =
-            if (summary.isGroupWildcard) {
-                extractTrailingVersion(origin.jarName)
-            } else {
-                extractVersionByArtifactPrefix(origin.jarName, summary.module.substringAfter(':'))
-            } ?: return null
-        return if (corroboratedBySingleJar(origin, groupId, summary.packagePrefixes)) {
-            summary.module to version
-        } else {
-            null
+        return when {
+            primary.isNotEmpty() -> primary
+            origin.mavenCoords.size == 1 -> origin.mavenCoords.keys.sorted()
+            else -> emptyList()
         }
-    }
-
-    private fun corroboratedBySingleJar(
-        origin: LibraryJarOrigin,
-        groupId: String,
-        packagePrefixes: List<String>,
-    ): Boolean {
-        val fullPrefix = groupId.replace('.', '/') + "/"
-        val matchesExplicit =
-            packagePrefixes.any { prefix -> origin.classNames.any { it.startsWith(prefix) } } ||
-                origin.manifestModuleNames.any { it == groupId || it.startsWith("$groupId.") } ||
-                origin.classNames.any { it.startsWith(fullPrefix) }
-        if (packagePrefixes.isNotEmpty()) {
-            return matchesExplicit
-        }
-        val segments = groupId.split('.')
-        val twoSegPrefix = if (segments.size >= MIN_TWO_SEGMENT_GROUP_PARTS) "${segments[0]}/${segments[1]}/" else null
-        return matchesExplicit || (twoSegPrefix != null && origin.classNames.any { it.startsWith(twoSegPrefix) })
     }
 
     private fun applyOverrides(
@@ -463,13 +473,9 @@ internal object LibraryCapabilityResolver {
         val groupWildcard = match.matchedModule.substringBefore(':') + ":*"
         val applicable =
             overrides.filter { override ->
-                override.module == match.matchedModule ||
-                    override.module == summary.module ||
-                    override.module == groupWildcard
+                override.module == match.matchedModule || override.module == summary.module || override.module == groupWildcard
             }
-        if (applicable.any { it.disableSummary }) {
-            return null
-        }
+        if (applicable.any { it.disableSummary }) return null
         val ceiling = summary.ceilingEffects.toMutableSet()
         val steady = summary.effectiveSteadyStateEffects.toMutableSet()
         for (override in applicable) {
@@ -478,18 +484,10 @@ internal object LibraryCapabilityResolver {
             steady.addAll(override.allowEffects)
         }
         val unchanged = ceiling == summary.ceilingEffects && steady == summary.effectiveSteadyStateEffects
-        val effectiveSummary =
-            if (unchanged) {
-                summary
-            } else {
-                summary.copy(ceilingEffects = ceiling, steadyStateEffects = steady)
-            }
+        val effectiveSummary = if (unchanged) summary else summary.copy(ceilingEffects = ceiling, steadyStateEffects = steady)
+        val isEmbedded = match.sourcePriority == SOURCE_PRIORITY_EMBEDDED_LIBRARY
         val soundEmbedded =
-            if (unchanged && summary.id.startsWith("embedded-library:") && embeddedManifest?.reflectiveEscapes?.isEmpty() == true) {
-                embeddedManifest
-            } else {
-                null
-            }
+            if (unchanged && isEmbedded && embeddedManifest?.reflectiveEscapes?.isEmpty() == true) embeddedManifest else null
         return EffectiveLibrarySummary(
             id = effectiveSummary.id,
             module = effectiveSummary.module,
@@ -499,6 +497,7 @@ internal object LibraryCapabilityResolver {
             steadyStateEffects = steady,
             sha256 = effectiveSummary.auditDigest(),
             embeddedManifest = soundEmbedded,
+            isEmbeddedSelfAttested = isEmbedded && unchanged,
         )
     }
 
@@ -511,48 +510,41 @@ internal object LibraryCapabilityResolver {
             try {
                 json.parseToJsonElement(raw)
             } catch (ex: SerializationException) {
-                failInvalidJson(sourceLabel, ex)
+                failConfig("Invalid JSON in capability summary '$sourceLabel': ${ex.message.orEmpty()}", ex)
             } catch (ex: IllegalArgumentException) {
-                failInvalidJson(sourceLabel, ex)
+                failConfig("Invalid JSON in capability summary '$sourceLabel': ${ex.message.orEmpty()}", ex)
             }
         return when (root) {
             is JsonArray -> root.map { elem -> parseSummaryObject(elem, sourceLabel, defaultModule) }
             is JsonObject -> listOf(parseSummaryObject(root, sourceLabel, defaultModule))
-            is JsonPrimitive -> throw invalidConfig("Expected JSON object or array in capability summary '$sourceLabel'")
+            is JsonPrimitive -> failConfig("Expected JSON object or array in capability summary '$sourceLabel'")
         }
     }
-
-    private fun failInvalidJson(
-        sourceLabel: String,
-        ex: Exception,
-    ): Nothing = throw invalidConfig("Invalid JSON in capability summary '$sourceLabel': ${ex.message.orEmpty()}", ex)
 
     private fun parseSummaryObject(
         element: JsonElement,
         sourceLabel: String,
         defaultModule: String?,
     ): LibraryCapabilitySummary {
-        val obj = element as? JsonObject ?: throw invalidConfig("Expected JSON object entry in '$sourceLabel'")
+        val obj = element as? JsonObject ?: failConfig("Expected JSON object entry in '$sourceLabel'")
         val module =
-            obj.stringField("module")
+            obj.optionalStrictString("module", sourceLabel)
                 ?: defaultModule
-                ?: throw invalidConfig("Missing 'module' in capability summary '$sourceLabel'")
-        val id = obj.stringField("id") ?: "repo:$module"
-        val ceiling = obj.effectSetField("ceilingEffects", sourceLabel).orEmpty()
-        val steady =
-            if (obj.containsKey("steadyStateEffects")) {
-                obj.effectSetField("steadyStateEffects", sourceLabel)
-            } else {
-                null
-            }
+                ?: failConfig("Missing 'module' in capability summary '$sourceLabel'")
+        val id = obj.optionalStrictString("id", sourceLabel) ?: "repo:$module"
+        if (!obj.containsKey("ceilingEffects")) {
+            failConfig("Missing required 'ceilingEffects' array in capability summary '$sourceLabel'")
+        }
+        val ceiling = obj.requireEffectSet("ceilingEffects", sourceLabel)
+        val steady = if (obj.containsKey("steadyStateEffects")) obj.requireEffectSet("steadyStateEffects", sourceLabel) else null
         return LibraryCapabilitySummary(
             id = id,
             module = module,
-            versionPattern = obj.stringField("versionPattern"),
-            packagePrefixes = obj.stringListField("packagePrefixes"),
+            versionPattern = obj.optionalStrictString("versionPattern", sourceLabel),
+            packagePrefixes = obj.optionalStrictStringList("packagePrefixes", sourceLabel),
             ceilingEffects = ceiling,
             steadyStateEffects = steady,
-            rationale = obj.stringField("rationale").orEmpty(),
+            rationale = obj.optionalStrictString("rationale", sourceLabel).orEmpty(),
         )
     }
 
@@ -561,18 +553,14 @@ internal object LibraryCapabilityResolver {
         artifactId: String,
     ): String? {
         val prefix = "$artifactId-"
-        if (!jarName.startsWith(prefix) || !jarName.endsWith(".jar")) {
-            return null
-        }
+        if (!jarName.startsWith(prefix) || !jarName.endsWith(".jar")) return null
         val ver = jarName.removePrefix(prefix).removeSuffix(".jar")
         return ver.takeIf { it.isNotEmpty() && it[0] in '0'..'9' }
     }
 
     private fun extractTrailingVersion(jarName: String): String? {
         val base = jarName.removeSuffix(".jar")
-        if (base == jarName) {
-            return null
-        }
+        if (base == jarName) return null
         val parts = base.split('-')
         for (i in 1 until parts.size) {
             if (parts[i].isNotEmpty() && parts[i][0] in '0'..'9') {
@@ -582,30 +570,47 @@ internal object LibraryCapabilityResolver {
         return null
     }
 
-    private fun JsonObject.stringField(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
-
-    private fun JsonObject.stringListField(key: String): List<String> =
-        (this[key] as? JsonArray)
-            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty) }
-            .orEmpty()
-
-    private fun JsonObject.effectSetField(
+    private fun JsonObject.optionalStrictString(
         key: String,
         sourceLabel: String,
-    ): Set<JvmEffect>? {
-        val arr = this[key] as? JsonArray ?: return null
+    ): String? {
+        val elem = this[key] ?: return null
+        val prim = elem as? JsonPrimitive ?: failConfig("Field '$key' must be a string in '$sourceLabel'")
+        if (!prim.isString) failConfig("Field '$key' must be a JSON string primitive in '$sourceLabel'")
+        return prim.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
+    }
+
+    private fun JsonObject.optionalStrictStringList(
+        key: String,
+        sourceLabel: String,
+    ): List<String> {
+        val elem = this[key] ?: return emptyList()
+        val arr = elem as? JsonArray ?: failConfig("Field '$key' must be a JSON array in '$sourceLabel'")
+        return arr.map { item ->
+            val prim = item as? JsonPrimitive ?: failConfig("Non-string entry in '$key' of '$sourceLabel'")
+            if (!prim.isString) failConfig("Non-string entry in '$key' of '$sourceLabel'")
+            prim.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
+                ?: failConfig("Blank entry in '$key' of '$sourceLabel'")
+        }
+    }
+
+    private fun JsonObject.requireEffectSet(
+        key: String,
+        sourceLabel: String,
+    ): Set<JvmEffect> {
+        val arr = this[key] as? JsonArray ?: failConfig("Field '$key' must be a JSON array in '$sourceLabel'")
         return arr
             .map { elem ->
-                val raw =
-                    (elem as? JsonPrimitive)?.contentOrNull?.trim()
-                        ?: throw invalidConfig("Non-string effect in '$key' of '$sourceLabel'")
+                val prim = elem as? JsonPrimitive ?: failConfig("Non-string effect in '$key' of '$sourceLabel'")
+                if (!prim.isString) failConfig("Non-string effect in '$key' of '$sourceLabel'")
+                val raw = prim.contentOrNull?.trim().orEmpty()
                 JvmEffect.entries.firstOrNull { it.name == raw }
-                    ?: throw invalidConfig("Unsupported JvmEffect '$raw' in '$sourceLabel'")
+                    ?: failConfig("Unsupported JvmEffect '$raw' in '$sourceLabel'")
             }.toSet()
     }
 
-    private fun invalidConfig(
+    private fun failConfig(
         message: String,
         cause: Throwable? = null,
-    ): SbobFailureException = SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, message, cause = cause)
+    ): Nothing = throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, message, cause = cause)
 }

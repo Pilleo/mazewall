@@ -57,16 +57,17 @@ internal object ScopeTargetResolver {
         appIndex: ScopeAppIndex,
     ): List<ResolvedScopeTarget> =
         when {
-            selector.startsWith("jar:") -> resolveJarSelector(selector, universe, appIndex)
-            selector.contains('#') -> resolveMethodSelector(selector, hierarchy, passAMethods)
+            selector.startsWith("jar:") -> resolveJarSelector(selector, universe, hierarchy, appIndex)
+            selector.contains('#') -> resolveMethodSelector(selector, hierarchy, passAMethods, appIndex)
             selector.endsWith(".**") || selector.endsWith("/**") -> resolvePackageSelector(selector, true, passAMethods, hierarchy)
             selector.endsWith(".*") || selector.endsWith("/*") -> resolvePackageSelector(selector, false, passAMethods, hierarchy)
-            else -> resolveClassSelector(selector, hierarchy, passAMethods)
+            else -> resolveClassSelector(selector, hierarchy, passAMethods, appIndex)
         }
 
     private fun resolveJarSelector(
         selector: String,
         universe: ClasspathUniverse,
+        hierarchy: HierarchyIndex,
         appIndex: ScopeAppIndex,
     ): List<ResolvedScopeTarget> {
         val snapshot = universe as? SnapshotUniverse
@@ -91,13 +92,16 @@ internal object ScopeTargetResolver {
         for (jarName in matchingJars) {
             entries.addAll(appIndex.libraryEntriesByJar[jarName].orEmpty())
         }
-        return entries.map { ResolvedScopeTarget(it, isReachable = true) }
+        return entries
+            .filter { sig -> isEligibleMethod(sig, hierarchy.findMethod(sig)) }
+            .map { ResolvedScopeTarget(it, isReachable = true) }
     }
 
     private fun resolveMethodSelector(
         selector: String,
         hierarchy: HierarchyIndex,
         passAMethods: Set<MethodSignature>,
+        appIndex: ScopeAppIndex,
     ): List<ResolvedScopeTarget> {
         val hashIdx = selector.indexOf('#')
         val owner = normalizeInternalClass(selector.substring(0, hashIdx))
@@ -115,12 +119,14 @@ internal object ScopeTargetResolver {
                 if (hierarchy.findMethod(exact) != null) {
                     listOf(exact)
                 } else {
-                    listOfNotNull(hierarchy.resolveMethodHierarchy(exact.owner, exact.name, exact.descriptor)?.let { exact })
+                    listOfNotNull(hierarchy.resolveMethodHierarchy(exact.owner, exact.name, exact.descriptor))
                 }
             } else {
                 findMethodsByName(owner, member, hierarchy)
             }
-        return matched.sorted().map { ResolvedScopeTarget(it, isReachable = it in passAMethods) }
+        return matched.sorted().map { sig ->
+            ResolvedScopeTarget(sig, isReachable = isTargetReachable(sig, hierarchy, passAMethods, appIndex))
+        }
     }
 
     private fun findMethodsByName(
@@ -128,32 +134,93 @@ internal object ScopeTargetResolver {
         name: String,
         hierarchy: HierarchyIndex,
     ): List<MethodSignature> {
-        val declared = hierarchy.methodSignaturesForClass(owner).filter { it.name == name }
-        if (declared.isNotEmpty()) {
-            return declared
+        if (name == "<init>" || name == "<clinit>") {
+            return emptyList()
         }
-        val inherited = LinkedHashSet<MethodSignature>()
+        val allMatches = LinkedHashSet<MethodSignature>()
         val seenDesc = HashSet<String>()
-        val queue = ArrayDeque<String>()
-        val visited = HashSet<String>()
-        queue.addAll(hierarchy.directSupertypes(owner))
-        while (queue.isNotEmpty()) {
-            val sup = queue.removeFirst()
-            if (!visited.add(sup)) continue
-            for (sig in hierarchy.methodSignaturesForClass(sup)) {
-                if (sig.name == name && seenDesc.add(sig.descriptor)) {
-                    inherited.add(MethodSignature(owner, sig.name, sig.descriptor))
-                }
-            }
-            queue.addAll(hierarchy.directSupertypes(sup))
+        collectNamedMethods(owner, name, isSupertype = false, hierarchy, seenDesc, allMatches)
+
+        val superQueue = ArrayDeque<String>()
+        val visited = hashSetOf(owner)
+        val deferredIfaces = ArrayDeque<String>()
+        enqueueClassFirstSupertypes(owner, hierarchy, visited, superQueue, deferredIfaces)
+        while (superQueue.isNotEmpty() || deferredIfaces.isNotEmpty()) {
+            val sup = if (superQueue.isNotEmpty()) superQueue.removeFirst() else deferredIfaces.removeFirst()
+            collectNamedMethods(sup, name, isSupertype = true, hierarchy, seenDesc, allMatches)
+            enqueueClassFirstSupertypes(sup, hierarchy, visited, superQueue, deferredIfaces)
         }
-        return inherited.toList()
+        return allMatches.toList()
+    }
+
+    private fun collectNamedMethods(
+        cls: String,
+        name: String,
+        isSupertype: Boolean,
+        hierarchy: HierarchyIndex,
+        seenDesc: MutableSet<String>,
+        out: MutableSet<MethodSignature>,
+    ) {
+        for (sig in hierarchy.methodSignaturesForClass(cls).sorted()) {
+            val flags = hierarchy.findMethod(sig)?.flags()?.flagsMask() ?: 0
+            if (sig.name == name && !isDisallowedMemberFlags(flags, isSupertype) && seenDesc.add(sig.descriptor)) {
+                out.add(sig)
+            }
+        }
+    }
+
+    private fun isDisallowedMemberFlags(
+        flags: Int,
+        isSupertype: Boolean,
+    ): Boolean {
+        if ((flags and (ClassFile.ACC_SYNTHETIC or ClassFile.ACC_BRIDGE)) != 0) return true
+        return isSupertype && (flags and ClassFile.ACC_PRIVATE) != 0
+    }
+
+    private fun enqueueClassFirstSupertypes(
+        cls: String,
+        hierarchy: HierarchyIndex,
+        visited: MutableSet<String>,
+        superQueue: ArrayDeque<String>,
+        ifaceQueue: ArrayDeque<String>,
+    ) {
+        val model = hierarchy.modelOf(cls) ?: return
+        model.superclass().ifPresent { sup ->
+            val name = sup.asInternalName()
+            if (visited.add(name)) superQueue.addLast(name)
+        }
+        for (iface in model.interfaces()) {
+            val name = iface.asInternalName()
+            if (visited.add(name)) ifaceQueue.addLast(name)
+        }
+    }
+
+    private fun isTargetReachable(
+        sig: MethodSignature,
+        hierarchy: HierarchyIndex,
+        passAMethods: Set<MethodSignature>,
+        appIndex: ScopeAppIndex,
+    ): Boolean {
+        if (sig in passAMethods) return true
+        val methodFlags = hierarchy.findMethod(sig)?.flags()?.flagsMask() ?: 0
+        val ownerFlags = hierarchy.modelOf(sig.owner)?.flags()?.flagsMask() ?: 0
+        val isAbstractOrInterface =
+            (methodFlags and ClassFile.ACC_ABSTRACT) != 0 || (ownerFlags and ClassFile.ACC_INTERFACE) != 0
+        return isAbstractOrInterface &&
+            (
+                appIndex.passACallEdges[sig].orEmpty().any { it in passAMethods } ||
+                    hierarchy.subtypesOf(sig.owner).any { sub ->
+                        val resolved = hierarchy.resolveMethodHierarchy(sub, sig.name, sig.descriptor)
+                        resolved != null && resolved != sig && resolved in passAMethods
+                    }
+            )
     }
 
     private fun resolveClassSelector(
         selector: String,
         hierarchy: HierarchyIndex,
         passAMethods: Set<MethodSignature>,
+        appIndex: ScopeAppIndex,
     ): List<ResolvedScopeTarget> {
         val owner = normalizeInternalClass(selector)
         val eligible =
@@ -161,7 +228,7 @@ internal object ScopeTargetResolver {
                 .methodSignaturesForClass(owner)
                 .filter { sig -> isEligibleMethod(sig, hierarchy.findMethod(sig)) }
                 .sorted()
-        val reachable = eligible.filter { it in passAMethods }
+        val reachable = eligible.filter { isTargetReachable(it, hierarchy, passAMethods, appIndex) }
         return if (reachable.isNotEmpty()) {
             reachable.map { ResolvedScopeTarget(it, isReachable = true) }
         } else {
@@ -203,7 +270,7 @@ internal object ScopeTargetResolver {
         model: MethodModel?,
     ): Boolean {
         val flags = model?.flags()?.flagsMask() ?: 0
-        if ((flags and (ClassFile.ACC_SYNTHETIC or ClassFile.ACC_BRIDGE)) != 0) {
+        if ((flags and (ClassFile.ACC_SYNTHETIC or ClassFile.ACC_BRIDGE or ClassFile.ACC_PRIVATE)) != 0) {
             return false
         }
         val name = sig.name

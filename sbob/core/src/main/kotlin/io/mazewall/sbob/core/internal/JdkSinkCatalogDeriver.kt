@@ -4,7 +4,9 @@ import io.mazewall.sbob.core.MethodSignature
 import io.mazewall.sbob.schema.JvmEffect
 import java.lang.classfile.ClassFile
 import java.lang.classfile.ClassModel
+import java.lang.classfile.instruction.InvokeDynamicInstruction
 import java.lang.classfile.instruction.InvokeInstruction
+import java.lang.constant.DirectMethodHandleDesc
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -16,17 +18,27 @@ import java.util.TreeSet
 /**
  * Derives public JDK OS-boundary sinks by walking backward from the small Linux native choke-point
  * table (`jdk-native-chokepoints.tsv`) across `jrt:/`, including interface/abstract supertype
- * dispatch (`FileSystemProvider`, `FileSystem`, `SocketImpl`, `URLStreamHandler`, `HttpClient`,
- * `SocketFactory`, `ServerSocketFactory`).
+ * dispatch and `InvokeDynamicInstruction` bootstrap method handles.
  */
 internal object JdkSinkCatalogDeriver {
     const val CHOKEPOINTS_RESOURCE: String = "/io/mazewall/sbob/core/jdk-native-chokepoints.tsv"
 
     private const val EFFECT_PREFIX = "JVM_EFFECT_"
-    private val auditedModules = listOf("java.base", "java.net.http", "java.management", "jdk.attach")
+    private val auditedModules =
+        listOf(
+            "java.base",
+            "java.net.http",
+            "java.management",
+            "jdk.attach",
+            "jdk.httpserver",
+            "java.rmi",
+            "java.logging",
+            "jdk.jfr",
+        )
 
     val auditedPublicClasses: Set<String> =
         setOf(
+            "java/io/File",
             "java/io/FileInputStream",
             "java/io/FileOutputStream",
             "java/io/FileReader",
@@ -35,6 +47,9 @@ internal object JdkSinkCatalogDeriver {
             "java/io/PrintWriter",
             "java/io/PrintStream",
             "java/nio/file/Files",
+            "java/nio/file/Path",
+            "java/nio/file/FileSystems",
+            "java/nio/file/spi/FileSystemProvider",
             "java/nio/channels/FileChannel",
             "java/nio/channels/AsynchronousFileChannel",
             "java/nio/channels/SocketChannel",
@@ -42,6 +57,8 @@ internal object JdkSinkCatalogDeriver {
             "java/nio/channels/DatagramChannel",
             "java/nio/channels/AsynchronousSocketChannel",
             "java/nio/channels/AsynchronousServerSocketChannel",
+            "java/nio/channels/NetworkChannel",
+            "java/nio/channels/spi/SelectorProvider",
             "java/net/Socket",
             "java/net/ServerSocket",
             "java/net/DatagramSocket",
@@ -49,12 +66,28 @@ internal object JdkSinkCatalogDeriver {
             "java/net/URL",
             "java/net/InetAddress",
             "java/net/http/HttpClient",
+            "java/net/http/WebSocket\$Builder",
+            "com/sun/net/httpserver/HttpServer",
+            "com/sun/net/httpserver/HttpsServer",
+            "java/rmi/registry/LocateRegistry",
+            "java/rmi/Naming",
             "java/util/zip/ZipFile",
             "java/util/jar/JarFile",
+            "java/util/Formatter",
+            "java/util/Scanner",
+            "java/util/logging/FileHandler",
+            "java/util/logging/SocketHandler",
+            "jdk/jfr/Recording",
             "java/lang/ProcessBuilder",
+            "java/lang/ProcessHandle",
             "java/lang/Runtime",
+            "java/lang/System",
             "java/lang/foreign/Linker",
             "java/lang/foreign/SymbolLookup",
+            "com/sun/tools/attach/VirtualMachine",
+            "javax/management/remote/JMXConnectorFactory",
+            "javax/management/MBeanServerFactory",
+            "javax/management/MBeanServer",
         )
 
     private val scannedPrefixes: List<String> =
@@ -62,19 +95,34 @@ internal object JdkSinkCatalogDeriver {
             "sun/nio/fs/",
             "sun/nio/ch/",
             "sun/net/",
+            "sun/net/httpserver/",
             "java/io/",
             "java/nio/file/",
             "java/nio/channels/",
             "java/net/",
             "javax/net/",
             "jdk/internal/net/http/",
+            "com/sun/net/httpserver/",
+            "java/rmi/",
+            "sun/rmi/",
             "java/util/zip/",
             "java/util/jar/",
+            "java/util/logging/",
+            "java/util/Formatter",
+            "java/util/Scanner",
             "java/lang/Process",
             "java/lang/Runtime",
             "java/lang/System",
             "java/lang/foreign/",
             "jdk/internal/foreign/",
+            "jdk/internal/loader/",
+            "java/lang/management/",
+            "javax/management/",
+            "sun/management/",
+            "com/sun/management/",
+            "com/sun/tools/attach/",
+            "sun/tools/attach/",
+            "jdk/jfr/",
         )
 
     private val plumbingFencePrefixes: List<String> =
@@ -85,18 +133,32 @@ internal object JdkSinkCatalogDeriver {
             "java/util/Locale",
             "java/util/TimeZone",
             "java/security/SecureRandom",
-            "java/util/logging/",
         )
 
     private val dispatchBridgeSupertypes: Set<String> =
         setOf(
             "java/nio/file/spi/FileSystemProvider",
+            "java/nio/file/Path",
             "java/io/FileSystem",
+            "java/nio/file/attribute/FileAttributeView",
+            "java/nio/file/attribute/BasicFileAttributeView",
+            "java/nio/file/attribute/PosixFileAttributeView",
+            "sun/nio/fs/DynamicFileAttributeView",
+            "java/nio/channels/NetworkChannel",
+            "java/nio/channels/AsynchronousServerSocketChannel",
+            "java/nio/channels/spi/SelectorProvider",
             "java/net/SocketImpl",
             "java/net/URLStreamHandler",
             "java/net/http/HttpClient",
+            "java/net/http/WebSocket\$Builder",
+            "java/net/spi/InetAddressResolver",
             "javax/net/SocketFactory",
             "javax/net/ServerSocketFactory",
+            "java/lang/foreign/Linker",
+            "com/sun/tools/attach/spi/AttachProvider",
+            "com/sun/net/httpserver/HttpServer",
+            "java/lang/ProcessHandle",
+            "javax/management/MBeanServer",
         )
 
     data class DerivedCatalog(
@@ -209,26 +271,57 @@ internal object JdkSinkCatalogDeriver {
             val sig = MethodSignature(internal, name, desc)
             declared.add(sig)
             val flags = method.flags().flagsMask()
-            if (isAuditedPublic && (flags and ClassFile.ACC_PUBLIC) != 0 && (flags and ClassFile.ACC_SYNTHETIC) == 0 && name != "<clinit>") {
+            val isPublic = (flags and ClassFile.ACC_PUBLIC) != 0 && (flags and ClassFile.ACC_SYNTHETIC) == 0
+            if (isAuditedPublic && isPublic && name != "<clinit>") {
                 acc.publicMethods.add(sig)
             }
             seedIfChokepoint(sig, chokepoints, acc)
             val code = method.code().orElse(null) ?: continue
-            indexMethodCalls(sig, code.elementList().filterIsInstance<InvokeInstruction>(), chokepoints, acc)
+            indexMethodCalls(sig, code.elementList(), chokepoints, acc)
         }
     }
 
     private fun indexMethodCalls(
         caller: MethodSignature,
-        invokes: List<InvokeInstruction>,
+        elements: List<java.lang.classfile.CodeElement>,
         chokepoints: Map<MethodSignature, Set<JvmEffect>>,
         acc: GraphAccumulator,
     ) {
-        for (el in invokes) {
-            val callee = MethodSignature(el.owner().asInternalName(), el.name().stringValue(), el.typeSymbol().descriptorString())
-            seedIfChokepoint(callee, chokepoints, acc)
-            acc.reverseEdges.computeIfAbsent(callee) { HashSet() }.add(caller)
+        for (el in elements) {
+            when (el) {
+                is InvokeInstruction -> {
+                    val callee =
+                        MethodSignature(
+                            el.owner().asInternalName(),
+                            el.name().stringValue(),
+                            el.typeSymbol().descriptorString(),
+                        )
+                    seedIfChokepoint(callee, chokepoints, acc)
+                    acc.reverseEdges.computeIfAbsent(callee) { HashSet() }.add(caller)
+                }
+                is InvokeDynamicInstruction -> {
+                    recordMethodHandleTarget(caller, el.bootstrapMethod(), chokepoints, acc)
+                    for (arg in el.bootstrapArgs()) {
+                        if (arg is DirectMethodHandleDesc) {
+                            recordMethodHandleTarget(caller, arg, chokepoints, acc)
+                        }
+                    }
+                }
+                else -> Unit
+            }
         }
+    }
+
+    private fun recordMethodHandleTarget(
+        caller: MethodSignature,
+        handle: DirectMethodHandleDesc,
+        chokepoints: Map<MethodSignature, Set<JvmEffect>>,
+        acc: GraphAccumulator,
+    ) {
+        val owner = handle.owner().descriptorString().removeSurrounding("L", ";")
+        val callee = MethodSignature(owner, handle.methodName(), handle.lookupDescriptor())
+        seedIfChokepoint(callee, chokepoints, acc)
+        acc.reverseEdges.computeIfAbsent(callee) { HashSet() }.add(caller)
     }
 
     private fun newEffectSet(): MutableSet<JvmEffect> = TreeSet(compareBy(JvmEffect::ordinal))

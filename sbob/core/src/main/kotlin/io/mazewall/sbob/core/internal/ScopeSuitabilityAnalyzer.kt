@@ -67,7 +67,8 @@ internal object ScopeSuitabilityAnalyzer {
         evaluateLoopCallSites(method, appIndex, findings)
 
         val allowedEffects = (slice.effects + extraSteadyEffects).sortedBy { it.ordinal }
-        val blockedEffects = outcome.phaseBEffects.filter { it !in allowedEffects }.sortedBy { it.ordinal }
+        val allowedSet = allowedEffects.toSet()
+        val blockedEffects = outcome.phaseBEffects.filter { it !in allowedSet }.sortedBy { it.ordinal }
         val cleanupTips =
             ScopeDominatorCutFinder.findCleanupTips(
                 root = method,
@@ -75,19 +76,12 @@ internal object ScopeSuitabilityAnalyzer {
                 hierarchy = hierarchy,
                 appClasses = appIndex.appClasses,
                 sourceFileOf = appIndex::sourceFileOf,
+                allowedEffects = allowedSet,
+                extraSteadyEffects = extraSteadyEffects,
             )
 
         if (blockedEffects.isEmpty()) {
-            findings.add(
-                ScopeFinding(
-                    kind = ScopeFindingKind.NO_EXTRA_OS_RESTRICTION,
-                    severity = ScopeFindingSeverity.INFO,
-                    summary = "No extra OS restriction compared to your running app",
-                    detail =
-                        "After startup, this method needs the same OS permissions as the rest of your app, " +
-                            "so sandboxing it separately does not lock down any extra OS capability.",
-                ),
-            )
+            findings.add(noExtraRestrictionFinding())
         }
         if (!isReachable) {
             findings.add(
@@ -102,12 +96,7 @@ internal object ScopeSuitabilityAnalyzer {
             )
         }
 
-        val sortedFindings =
-            findings.sortedWith(
-                compareBy<ScopeFinding> { it.severity.ordinal }
-                    .thenBy { it.kind.ordinal }
-                    .thenBy { it.summary },
-            )
+        val sortedFindings = sortFindings(findings)
         val waiverIds = appliedWaivers.keys.sorted()
         val verdict = chooseVerdict(sortedFindings, cleanupTips.isNotEmpty())
         val assessment =
@@ -133,9 +122,53 @@ internal object ScopeSuitabilityAnalyzer {
         )
     }
 
+    fun finalizeWithSteadyState(
+        result: ScopeEvaluationResult,
+        mergedSteadyStateEffects: Set<JvmEffect>,
+    ): ScopeEvaluationResult {
+        val current = result.assessment
+        val allowedSet = current.allowedEffects.toSet()
+        val blockedEffects = mergedSteadyStateEffects.filter { it !in allowedSet }.sortedBy { it.ordinal }
+        val updatedFindings =
+            current.findings
+                .filterNot { it.kind == ScopeFindingKind.NO_EXTRA_OS_RESTRICTION }
+                .toMutableList()
+        if (blockedEffects.isEmpty()) {
+            updatedFindings.add(noExtraRestrictionFinding())
+        }
+        val sortedFindings = sortFindings(updatedFindings)
+        val verdict = chooseVerdict(sortedFindings, current.cleanupTips.isNotEmpty())
+        val updatedAssessment =
+            current.copy(
+                verdict = verdict,
+                verdictHeadline = ScopeSuitabilityFormatter.verdictHeadline(verdict, current.cleanupTips.size, current.appliedWaiverIds),
+                blockedEffectsVsSteadyState = blockedEffects,
+                findings = sortedFindings,
+            )
+        return result.copy(assessment = updatedAssessment)
+    }
+
+    private fun noExtraRestrictionFinding(): ScopeFinding =
+        ScopeFinding(
+            kind = ScopeFindingKind.NO_EXTRA_OS_RESTRICTION,
+            severity = ScopeFindingSeverity.INFO,
+            summary = "No extra OS restriction compared to your running app",
+            detail =
+                "After startup, this method needs the same OS permissions as the rest of your app, " +
+                    "so sandboxing it separately does not lock down any extra OS capability.",
+        )
+
+    private fun sortFindings(findings: List<ScopeFinding>): List<ScopeFinding> =
+        findings.sortedWith(
+            compareBy<ScopeFinding> { it.severity.ordinal }
+                .thenBy { it.kind.ordinal }
+                .thenBy { it.summary },
+        )
+
     private data class SliceSignals(
         val asyncWitnesses: List<String>,
         val poolWitnesses: List<String>,
+        val liveHandleFieldWitnesses: List<String>,
         val threadLocalReads: List<ThreadLocalReadWitness>,
         val threadLocalWrites: Set<ThreadLocalKey>,
         val hasFfiDowncall: Boolean,
@@ -149,6 +182,7 @@ internal object ScopeSuitabilityAnalyzer {
         val methodsToScan = (slice.visitedMethods + root).toSortedSet()
         val asyncWitnesses = sortedSetOf<String>()
         val poolWitnesses = sortedSetOf<String>()
+        val fieldWitnesses = sortedSetOf<String>()
         val tlReads = mutableListOf<ThreadLocalReadWitness>()
         val tlWrites = HashSet<ThreadLocalKey>()
         var hasFfi = false
@@ -161,13 +195,21 @@ internal object ScopeSuitabilityAnalyzer {
             for (call in sig.poolCalls) {
                 poolWitnesses.add(formatCallWitness(call, appIndex))
             }
+            for (field in sig.liveHandleFieldReads) {
+                val loc = formatSourceLocation(field.caller, field.lineNumber, appIndex)
+                val ownerShort = field.fieldOwner.substringAfterLast('/')
+                fieldWitnesses.add(
+                    "$loc reads field $ownerShort.${field.fieldName} " +
+                        "(${field.internalType.replace('/', '.')}, a live ${field.matchedHandle.substringAfterLast('/')} handle)",
+                )
+            }
             tlReads.addAll(sig.threadLocalReads)
             tlWrites.addAll(sig.threadLocalWrites)
             if (sig.hasFfiDowncall) {
                 hasFfi = true
             }
         }
-        return SliceSignals(asyncWitnesses.toList(), poolWitnesses.toList(), tlReads, tlWrites, hasFfi)
+        return SliceSignals(asyncWitnesses.toList(), poolWitnesses.toList(), fieldWitnesses.toList(), tlReads, tlWrites, hasFfi)
     }
 
     private fun evaluateAsyncEscape(
@@ -219,6 +261,7 @@ internal object ScopeSuitabilityAnalyzer {
     ) {
         val witnesses = mutableListOf<String>()
         witnesses.addAll(ScopeSignatureInspector.findLiveHandleSignatureIssues(method, hierarchy))
+        witnesses.addAll(sliceSignals.liveHandleFieldWitnesses)
         witnesses.addAll(sliceSignals.poolWitnesses)
         if (witnesses.isEmpty()) {
             return
@@ -249,8 +292,10 @@ internal object ScopeSuitabilityAnalyzer {
     ) {
         val externalReads =
             sliceSignals.threadLocalReads
-                .filter { it.key !in sliceSignals.threadLocalWrites && it.key !in appIndex.selfInitializingThreadLocals }
-                .sortedWith(compareBy({ it.key.toString() }, { it.caller.toString() }, { it.lineNumber ?: Int.MAX_VALUE }))
+                .filter { read ->
+                    read.key !in sliceSignals.threadLocalWrites &&
+                        (read.key !in appIndex.selfInitializingThreadLocals || read.key in appIndex.appThreadLocalWriters)
+                }.sortedWith(compareBy({ it.key.toString() }, { it.caller.toString() }, { it.lineNumber ?: Int.MAX_VALUE }))
         if (externalReads.isEmpty()) {
             return
         }
@@ -258,16 +303,21 @@ internal object ScopeSuitabilityAnalyzer {
             externalReads
                 .map { read ->
                     val loc = formatSourceLocation(read.caller, read.lineNumber, appIndex)
-                    val scopeNote = if (read.key in appIndex.appThreadLocalWriters) "populated elsewhere in your app" else "not populated inside this method"
+                    val scopeNote =
+                        if (read.key in appIndex.appThreadLocalWriters) {
+                            "populated elsewhere in your app"
+                        } else {
+                            "not populated inside this method"
+                        }
                     "$loc reads ${read.key} ($scopeNote)"
                 }.distinct()
         findings.add(
             ScopeFinding(
                 kind = ScopeFindingKind.CALLER_THREAD_LOCAL_READ,
                 severity = ScopeFindingSeverity.WARNING,
-                summary = "Reads ThreadLocal state that does not cross to the sandbox thread",
+                summary = "Reads ThreadLocal or ScopedValue state that does not cross to the sandbox thread",
                 detail =
-                    "Running @SbobScope hops to a fresh platform thread, so caller ThreadLocal values " +
+                    "Running @SbobScope hops to a fresh platform thread, so caller ThreadLocal and ScopedValue bindings " +
                         "(such as active transactions, security context, request scope, or logging MDC) will be missing or null. " +
                         "Pass the values you need as plain method arguments instead.",
                 witnesses = witnesses,
@@ -280,30 +330,73 @@ internal object ScopeSuitabilityAnalyzer {
         sliceSignals: SliceSignals,
         findings: MutableList<ScopeFinding>,
     ) {
-        val witnesses = sortedSetOf<String>()
-        slice.nativeMethods.forEach { witnesses.add("Native method: ${ScopeSignatureInspector.formatDisplaySignature(it)}") }
+        val nativeWitnesses = sortedSetOf<String>()
+        slice.nativeMethods.forEach { nativeWitnesses.add("Native method: ${ScopeSignatureInspector.formatDisplaySignature(it)}") }
         slice.escapeFindings
-            .filter { it.type == RtaCallGraphEngine.EscapeType.FFI_DOWNCALL }
-            .forEach { witnesses.add("Foreign function call in ${ScopeSignatureInspector.formatDisplaySignature(it.caller)}") }
-        if (witnesses.isEmpty() && (sliceSignals.hasFfiDowncall || JvmEffect.JVM_EFFECT_FFI_DOWNCALL in slice.effects)) {
-            witnesses.add("Reachable foreign function downcall inside this method")
+            .filter { it.type == RtaCallGraphEngine.EscapeType.FFI_DOWNCALL || it.type == RtaCallGraphEngine.EscapeType.UNMODELED_NATIVE }
+            .forEach { nativeWitnesses.add("${escapeLabel(it.type)} in ${ScopeSignatureInspector.formatDisplaySignature(it.caller)}") }
+        if (slice.rawSinkSites.any { it.callee.owner == "java/lang/foreign/Linker" && it.callee.name == "upcallStub" }) {
+            nativeWitnesses.add("Foreign function upcall stub registration inside this method")
         }
-        if (witnesses.isEmpty()) {
-            return
+        if (JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD in slice.effects) {
+            nativeWitnesses.add("Loads a native shared library inside this method")
         }
+        if (nativeWitnesses.isEmpty() && (sliceSignals.hasFfiDowncall || JvmEffect.JVM_EFFECT_FFI_DOWNCALL in slice.effects)) {
+            nativeWitnesses.add("Reachable foreign function downcall or upcall inside this method")
+        }
+        if (nativeWitnesses.isNotEmpty()) {
+            findings.add(
+                ScopeFinding(
+                    kind = ScopeFindingKind.SHARED_HEAP_NATIVE_CODE,
+                    severity = ScopeFindingSeverity.WARNING,
+                    summary = "Reaches native or foreign-function code in shared process memory",
+                    detail =
+                        "A thread sandbox shares memory with the rest of your JVM. " +
+                            "If native code handles untrusted input and crashes or corrupts memory, the whole app is affected. " +
+                            "Consider running it in a separate process (:portals:* or MazewallProcess) instead.",
+                    witnesses = nativeWitnesses.toList(),
+                ),
+            )
+        }
+        evaluateDynamicEscapes(slice, findings)
+    }
+
+    private fun evaluateDynamicEscapes(
+        slice: LocalSliceOutcome,
+        findings: MutableList<ScopeFinding>,
+    ) {
+        val dynamicWitnesses =
+            slice.escapeFindings
+                .filter {
+                    it.type != RtaCallGraphEngine.EscapeType.FFI_DOWNCALL &&
+                        it.type != RtaCallGraphEngine.EscapeType.UNMODELED_NATIVE
+                }.map { "${escapeLabel(it.type)} in ${ScopeSignatureInspector.formatDisplaySignature(it.caller)}: ${it.detail}" }
+                .distinct()
+                .sorted()
+        if (dynamicWitnesses.isEmpty()) return
         findings.add(
             ScopeFinding(
                 kind = ScopeFindingKind.SHARED_HEAP_NATIVE_CODE,
                 severity = ScopeFindingSeverity.WARNING,
-                summary = "Reaches native or foreign-function code in shared process memory",
+                summary = "Dynamic reflection, class loading, or unsafe deserialization prevents full static verification",
                 detail =
-                    "A thread sandbox shares memory with the rest of your JVM. " +
-                        "If native code handles untrusted input and crashes or corrupts memory, the whole app is affected. " +
-                        "Consider running it in a separate process (:portals:* or MazewallProcess) instead.",
-                witnesses = witnesses.toList(),
+                    "This method reaches dynamic class loading, reflective lookup, runtime bytecode definition, or unsafe " +
+                        "deserialization, so static analysis cannot guarantee every OS call inside the thread sandbox. " +
+                        "Remove the dynamic call, narrow it with an explicit waiver, or isolate it in a separate process.",
+                witnesses = dynamicWitnesses,
             ),
         )
     }
+
+    private fun escapeLabel(type: RtaCallGraphEngine.EscapeType): String =
+        when (type) {
+            RtaCallGraphEngine.EscapeType.FFI_DOWNCALL -> "Foreign function call"
+            RtaCallGraphEngine.EscapeType.UNMODELED_NATIVE -> "Unmodeled native call"
+            RtaCallGraphEngine.EscapeType.DYNAMIC_CLASS_FOR_NAME -> "Dynamic Class.forName"
+            RtaCallGraphEngine.EscapeType.DYNAMIC_METHOD_HANDLE_LOOKUP -> "Dynamic MethodHandles lookup"
+            RtaCallGraphEngine.EscapeType.DYNAMIC_DEFINE_CLASS -> "Dynamic class definition"
+            RtaCallGraphEngine.EscapeType.UNSAFE_JACKSON_TYPING -> "Unsafe Jackson polymorphic typing"
+        }
 
     private fun evaluateLoopCallSites(
         method: MethodSignature,

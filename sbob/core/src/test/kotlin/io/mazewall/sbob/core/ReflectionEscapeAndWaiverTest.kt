@@ -12,11 +12,14 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.lang.classfile.ClassFile
+import java.lang.classfile.attribute.ModuleAttribute
 import java.lang.constant.ClassDesc
 import java.lang.constant.DirectMethodHandleDesc
 import java.lang.constant.DynamicCallSiteDesc
 import java.lang.constant.MethodHandleDesc
 import java.lang.constant.MethodTypeDesc
+import java.lang.constant.ModuleDesc
 import java.nio.file.Path
 import java.time.LocalDate
 
@@ -421,71 +424,49 @@ class ReflectionEscapeAndWaiverTest {
             SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("tcb-and-aot-pruning.jar")) {
                 appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
                     SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
-                        code.invokestatic(
-                            ClassDesc.ofInternalName("com/acme/framework/BuildTimeAotProcessor"),
-                            "run",
-                            MethodTypeDesc.ofDescriptor("()V"),
-                        )
-                        code.invokestatic(
-                            ClassDesc.ofInternalName("com/acme/framework/StageK1BootstrapListener"),
-                            "touch",
-                            MethodTypeDesc.ofDescriptor("()V"),
-                        )
-                        code.invokestatic(
-                            ClassDesc.ofInternalName("io/mazewall/sbob/runtime/SbobKernelLockdown"),
-                            "engage",
-                            MethodTypeDesc.ofDescriptor("()V"),
-                        )
+                        val voidDesc = MethodTypeDesc.ofDescriptor("()V")
+                        code.invokestatic(ClassDesc.ofInternalName("com/acme/framework/BuildTimeAotProcessor"), "run", voidDesc)
+                        code.invokestatic(ClassDesc.ofInternalName("com/acme/framework/StageK1BootstrapListener"), "touch", voidDesc)
+                        code.invokestatic(ClassDesc.ofInternalName("io/mazewall/sbob/runtime/SbobKernelLockdown"), "engage", voidDesc)
                         code.return_()
                     }
                 }
                 libClass("framework-build.jar", "com/acme/framework/BuildTimeAotProcessor") { cb ->
                     SyntheticSpringJarBuilder.addVoidMethod(cb, "run", "()V") { code ->
-                        code.invokestatic(
-                            ClassDesc.ofInternalName("com/acme/buildonly/UnreachableBuildTool"),
-                            "execBuild",
-                            MethodTypeDesc.ofDescriptor("()V"),
-                        )
+                        val voidDesc = MethodTypeDesc.ofDescriptor("()V")
+                        code.invokestatic(ClassDesc.ofInternalName("com/acme/buildonly/UnreachableBuildTool"), "execBuild", voidDesc)
                         code.return_()
                     }
                 }
                 libClass("framework-build.jar", "com/acme/buildonly/UnreachableBuildTool") { cb ->
                     SyntheticSpringJarBuilder.addVoidMethod(cb, "execBuild", "()V") { code ->
+                        val procDesc = MethodTypeDesc.ofDescriptor("()Ljava/lang/Process;")
                         code.aconst_null()
-                        code.invokevirtual(
-                            ClassDesc.ofInternalName("java/lang/ProcessBuilder"),
-                            "start",
-                            MethodTypeDesc.ofDescriptor("()Ljava/lang/Process;"),
-                        )
+                        code.invokevirtual(ClassDesc.ofInternalName("java/lang/ProcessBuilder"), "start", procDesc)
                         code.pop()
                         code.return_()
                     }
                 }
                 libClass("framework-runtime.jar", "com/acme/framework/StageK1BootstrapListener") { cb ->
                     SyntheticSpringJarBuilder.addVoidMethod(cb, "touch", "()V") { code ->
+                        val forNameDesc = MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/Class;")
                         SyntheticSpringJarBuilder.ldcString(code, "unused")
-                        code.invokestatic(
-                            ClassDesc.ofInternalName("java/lang/Class"),
-                            "forName",
-                            MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/Class;"),
-                        )
+                        code.invokestatic(ClassDesc.ofInternalName("java/lang/Class"), "forName", forNameDesc)
                         code.pop()
                         code.return_()
                     }
                 }
+                val tcbPom = "groupId=io.mazewall\nartifactId=sbob-runtime\nversion=1.0.0\n".encodeToByteArray()
+                libEntry("sbob-runtime.jar", "META-INF/maven/io.mazewall/sbob-runtime/pom.properties", tcbPom)
                 libClass("sbob-runtime.jar", "io/mazewall/sbob/runtime/SbobKernelLockdown") { cb ->
                     SyntheticSpringJarBuilder.addVoidMethod(cb, "engage", "()V") { code ->
+                        val dcDesc =
+                            "(Ljava/lang/foreign/FunctionDescriptor;[Ljava/lang/foreign/Linker\$Option;)Ljava/lang/invoke/MethodHandle;"
                         code.aconst_null()
                         code.aconst_null()
                         code.aconst_null()
-                        code.invokeinterface(
-                            ClassDesc.ofInternalName("java/lang/foreign/Linker"),
-                            "downcallHandle",
-                            MethodTypeDesc.ofDescriptor(
-                                "(Ljava/lang/foreign/FunctionDescriptor;[Ljava/lang/foreign/Linker\$Option;)" +
-                                    "Ljava/lang/invoke/MethodHandle;",
-                            ),
-                        )
+                        val linker = ClassDesc.ofInternalName("java/lang/foreign/Linker")
+                        code.invokeinterface(linker, "downcallHandle", MethodTypeDesc.ofDescriptor(dcDesc))
                         code.pop()
                         code.return_()
                     }
@@ -510,6 +491,44 @@ class ReflectionEscapeAndWaiverTest {
         assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC !in res.processEffects)
     }
 
+    @Test
+    fun `corroborates TCB JAR via JPMS module-info and rejects spoofed module-info`(
+        @TempDir tmp: Path,
+    ) {
+        val okJar = buildJpmsTcbJar(tmp.resolve("tcb-jpms-ok.jar"), "tcb.jar", "io.mazewall.sbob.runtime")
+        assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC !in SbobGenerator.analyze(FatJarUniverse.open(okJar)).processEffects)
+        val spoofJar = buildJpmsTcbJar(tmp.resolve("tcb-jpms-spoof.jar"), "spoof.jar", "com.evil.spoof")
+        assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in SbobGenerator.analyze(FatJarUniverse.open(spoofJar)).processEffects)
+    }
+
+    private fun buildJpmsTcbJar(
+        path: Path,
+        jarName: String,
+        moduleName: String,
+    ): Path {
+        val modAttr = ModuleAttribute.of(ModuleDesc.of(moduleName)) {}
+        val modBytes = ClassFile.of().buildModule(modAttr)
+        val fake = ClassDesc.ofInternalName("io/mazewall/sbob/runtime/Fake")
+        val pb = ClassDesc.ofInternalName("java/lang/ProcessBuilder")
+        return SyntheticSpringJarBuilder.buildFatJar(path) {
+            appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                    code.invokestatic(fake, "boom", MethodTypeDesc.ofDescriptor("()V"))
+                    code.return_()
+                }
+            }
+            libEntry(jarName, "module-info.class", modBytes)
+            libClass(jarName, "io/mazewall/sbob/runtime/Fake") { cb ->
+                SyntheticSpringJarBuilder.addVoidMethod(cb, "boom", "()V") { code ->
+                    code.aconst_null()
+                    code.invokevirtual(pb, "start", MethodTypeDesc.ofDescriptor("()Ljava/lang/Process;"))
+                    code.pop()
+                    code.return_()
+                }
+            }
+        }
+    }
+
     private fun buildReflectiveApp(
         path: Path,
         annotated: Boolean,
@@ -529,12 +548,7 @@ class ReflectionEscapeAndWaiverTest {
                     } else {
                         emptyList()
                     }
-                SyntheticSpringJarBuilder.addVoidMethod(
-                    cb,
-                    "loadPlugin",
-                    "(Ljava/lang/String;)V",
-                    invisibleAnnotations = invis,
-                ) { code ->
+                SyntheticSpringJarBuilder.addVoidMethod(cb, "loadPlugin", "(Ljava/lang/String;)V", invisibleAnnotations = invis) { code ->
                     code.aload(0)
                     code.invokestatic(
                         ClassDesc.ofInternalName("java/lang/Class"),
@@ -547,12 +561,9 @@ class ReflectionEscapeAndWaiverTest {
             }
             appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
                 SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                    val desc = MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)V")
                     SyntheticSpringJarBuilder.ldcString(code, "stripe")
-                    code.invokestatic(
-                        ClassDesc.ofInternalName("com/acme/orders/PluginLoader"),
-                        "loadPlugin",
-                        MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)V"),
-                    )
+                    code.invokestatic(ClassDesc.ofInternalName("com/acme/orders/PluginLoader"), "loadPlugin", desc)
                     code.return_()
                 }
             }
@@ -956,24 +967,16 @@ class ReflectionEscapeAndWaiverTest {
             SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("class-forname-mref.jar")) {
                 appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
                     SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
-                        val bsm =
-                            MethodHandleDesc.ofMethod(
-                                DirectMethodHandleDesc.Kind.STATIC,
-                                ClassDesc.ofInternalName("java/lang/invoke/LambdaMetafactory"),
-                                "metafactory",
-                                MethodTypeDesc.ofDescriptor(
-                                    "(Ljava/lang/invoke/MethodHandles\$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;" +
-                                        "Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)" +
-                                        "Ljava/lang/invoke/CallSite;",
-                                ),
-                            )
-                        val forNameHandle =
-                            MethodHandleDesc.ofMethod(
-                                DirectMethodHandleDesc.Kind.STATIC,
-                                ClassDesc.ofInternalName("java/lang/Class"),
-                                "forName",
-                                MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/Class;"),
-                            )
+                        val bsmDesc =
+                            "(Ljava/lang/invoke/MethodHandles\$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;" +
+                                "Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)" +
+                                "Ljava/lang/invoke/CallSite;"
+                        val lm = ClassDesc.ofInternalName("java/lang/invoke/LambdaMetafactory")
+                        val bsmMtd = MethodTypeDesc.ofDescriptor(bsmDesc)
+                        val bsm = MethodHandleDesc.ofMethod(DirectMethodHandleDesc.Kind.STATIC, lm, "metafactory", bsmMtd)
+                        val cls = ClassDesc.ofInternalName("java/lang/Class")
+                        val forNameType = MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/Class;")
+                        val forNameHandle = MethodHandleDesc.ofMethod(DirectMethodHandleDesc.Kind.STATIC, cls, "forName", forNameType)
                         code.invokedynamic(
                             DynamicCallSiteDesc.of(
                                 bsm,
@@ -981,18 +984,14 @@ class ReflectionEscapeAndWaiverTest {
                                 MethodTypeDesc.ofDescriptor("()Ljava/util/function/Function;"),
                                 MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;)Ljava/lang/Object;"),
                                 forNameHandle,
-                                MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/Class;"),
+                                forNameType,
                             ),
                         )
-                        code.pop()
-                        code.return_()
+                        code.pop().return_()
                     }
                 }
             }
-
-        val ex = assertThrows(SbobFailureException::class.java) {
-            SbobGenerator.analyze(FatJarUniverse.open(jar))
-        }
+        val ex = assertThrows(SbobFailureException::class.java) { SbobGenerator.analyze(FatJarUniverse.open(jar)) }
         assertEquals(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, ex.exitCode)
     }
 }

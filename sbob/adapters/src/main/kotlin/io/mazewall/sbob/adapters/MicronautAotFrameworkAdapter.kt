@@ -165,6 +165,8 @@ public class MicronautAotFrameworkAdapter : SbobFrameworkAdapter {
         val EXEMPT_BOOTSTRAP_OWNERS =
             setOf(
                 "io/micronaut/core/io/service/SoftServiceLoader",
+                "io/micronaut/core/io/service/MicronautMetaServiceLoaderUtils",
+                "io/micronaut/core/io/service/ServiceScanner",
                 "io/micronaut/core/reflect/ReflectionUtils",
                 "io/micronaut/core/reflect/InstantiationUtils",
             )

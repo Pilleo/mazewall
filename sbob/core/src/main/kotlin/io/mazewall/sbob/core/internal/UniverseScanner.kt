@@ -14,6 +14,9 @@ import io.mazewall.sbob.schema.Sha256
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import java.io.IOException
+import java.lang.classfile.Attributes
+import java.lang.classfile.ClassFile
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -29,9 +32,11 @@ internal object UniverseScanner {
     private const val BOOT_INF_PREFIX = "BOOT-INF/"
     private const val BOOT_INF_CLASSES = "BOOT-INF/classes/"
     private const val BOOT_INF_LIB = "BOOT-INF/lib/"
+    private const val BOOT_INF_CLASSPATH_IDX = "BOOT-INF/classpath.idx"
     private const val WEB_INF_PREFIX = "WEB-INF/"
     private const val WEB_INF_CLASSES = "WEB-INF/classes/"
     private const val WEB_INF_LIB = "WEB-INF/lib/"
+    private const val WEB_INF_CLASSPATH_IDX = "WEB-INF/classpath.idx"
     private const val PLAIN_LIB = "lib/"
     private const val META_INF_PREFIX = "META-INF/"
     private const val CLASS_SUFFIX = ".class"
@@ -45,15 +50,22 @@ internal object UniverseScanner {
     fun hasNestedClassesRoot(entryNames: Collection<String>): Boolean = entryNames.any { it.startsWith(BOOT_INF_CLASSES) || it.startsWith(WEB_INF_CLASSES) }
 
     fun extractMainClass(manifestBytes: ByteArray?): String? {
-        if (manifestBytes == null) {
-            return null
-        }
-        return Manifest(ByteArrayInputStream(manifestBytes))
-            .mainAttributes
-            .getValue("Main-Class")
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
+        if (manifestBytes == null) return null
+        val attrs = Manifest(ByteArrayInputStream(manifestBytes)).mainAttributes
+        return attrs.getValue("Main-Class")?.trim()?.takeIf { it.isNotEmpty() }
     }
+
+    internal fun parseManifestSafe(
+        bytes: ByteArray,
+        label: String,
+    ): Manifest =
+        try {
+            Manifest(ByteArrayInputStream(bytes))
+        } catch (ex: IOException) {
+            throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, "Corrupt JAR manifest '$label': ${ex.message.orEmpty()}", cause = ex)
+        } catch (ex: IllegalArgumentException) {
+            throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, "Invalid JAR manifest '$label': ${ex.message.orEmpty()}", cause = ex)
+        }
 
     fun isNestedLoaderClassPath(
         path: String,
@@ -87,64 +99,97 @@ internal object UniverseScanner {
         jarFileName: String,
         rawJarBytes: ByteArray,
         layout: PackagingLayout,
-        scan: ZipHygieneScanner.CentralDirectoryScan,
+        scan: ZipHygieneScanner.CentralDirectoryScan? = null,
     ): ClasspathUniverse {
         val unsealedSha = Sha256.hex(rawJarBytes)
-        val (_, rawEntries) = ZipHygieneScanner.readVerifiedEntries(rawJarBytes, jarFileName)
+        val (verifiedScan, rawEntries) = ZipHygieneScanner.readVerifiedEntries(rawJarBytes, jarFileName)
+        val effectiveScan = scan ?: verifiedScan
         val hasNestedRoot = hasNestedClassesRoot(rawEntries.keys)
-        val manifestMainClass = extractMainClass(rawEntries[JAR_MANIFEST])
+        val manifestAttrs = rawEntries[JAR_MANIFEST]?.let { parseManifestSafe(it, jarFileName).mainAttributes }
+        val manifestMainClass = manifestAttrs?.getValue("Main-Class")?.trim()?.takeIf { it.isNotEmpty() }
+        val hasStartClass = !manifestAttrs?.getValue("Start-Class").isNullOrBlank()
         val builder = UniverseBuilder(
             runtimeKind = RuntimeKind.HOTSPOT_AOT,
             packagingLayout = layout,
             jarName = jarFileName,
             unsealedArchiveSha256 = unsealedSha,
-            isSignedOuterJar = scan.hasOuterSignature,
+            isSignedOuterJar = effectiveScan.hasOuterSignature,
             hasNestedRoot = hasNestedRoot,
+            hasGenuineNestedLauncher = computeGenuineNestedLauncher(hasNestedRoot, hasStartClass, manifestMainClass, rawEntries.keys),
             manifestMainClass = manifestMainClass,
         )
-        for ((entryName, content) in rawEntries) {
-            builder.ingestTopLevelEntry(entryName, content)
+        for (entryName in orderedEntryKeys(rawEntries)) {
+            builder.ingestTopLevelEntry(entryName, rawEntries.getValue(entryName))
         }
         return builder.build()
     }
 
     fun loadExtractedLauncher(appRoot: Path): ClasspathUniverse {
         requireExtractedLauncherDir(appRoot)
-        val entries = TreeMap<String, ByteArray>()
-        var hasOuterSig = false
-        Files.walk(appRoot).use { stream ->
-            val paths = stream.toList()
-            for (path in paths) {
-                if (Files.isSymbolicLink(path)) {
-                    throw SbobFailureException(
-                        ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
-                        "Symlink prohibited inside extracted appRoot: $path",
-                    )
-                }
-                if (Files.isRegularFile(path)) {
-                    val rel = appRoot.relativize(path).invariantSeparatorsPathString
-                    if (ZipHygieneScanner.isSignatureEntry(rel)) {
-                        hasOuterSig = true
-                    }
-                    entries[rel] = Files.readAllBytes(path)
-                }
-            }
-        }
-        val manifestMainClass = extractMainClass(entries[JAR_MANIFEST])
+        val (entries, hasOuterSig) = collectDirectoryEntries(appRoot, "extracted appRoot")
+        val hasNestedRoot = hasNestedClassesRoot(entries.keys)
+        val manifestAttrs = entries[JAR_MANIFEST]?.let { parseManifestSafe(it, JAR_MANIFEST).mainAttributes }
+        val manifestMainClass = manifestAttrs?.getValue("Main-Class")?.trim()?.takeIf { it.isNotEmpty() }
+        val hasStartClass = !manifestAttrs?.getValue("Start-Class").isNullOrBlank()
         val builder = UniverseBuilder(
             runtimeKind = RuntimeKind.HOTSPOT_AOT,
             packagingLayout = PackagingLayout.EXTRACTED_LAUNCHER,
             jarName = appRoot.fileName.toString(),
             unsealedArchiveSha256 = computeCanonicalHash(entries),
             isSignedOuterJar = hasOuterSig,
-            hasNestedRoot = hasNestedClassesRoot(entries.keys),
+            hasNestedRoot = hasNestedRoot,
+            hasGenuineNestedLauncher = computeGenuineNestedLauncher(hasNestedRoot, hasStartClass, manifestMainClass, entries.keys),
             manifestMainClass = manifestMainClass,
         )
-        for ((relPath, content) in entries) {
-            builder.ingestTopLevelEntry(relPath, content)
+        for (relPath in orderedEntryKeys(entries)) {
+            builder.ingestTopLevelEntry(relPath, entries.getValue(relPath))
         }
         return builder.build()
     }
+
+    private fun computeGenuineNestedLauncher(
+        hasNestedRoot: Boolean,
+        hasStartClass: Boolean,
+        manifestMainClass: String?,
+        entryNames: Collection<String>,
+    ): Boolean =
+        hasNestedRoot &&
+            (
+                hasStartClass ||
+                    manifestMainClass?.startsWith("org.springframework.boot.loader.") == true ||
+                    entryNames.any { (it.startsWith(BOOT_INF_LIB) || it.startsWith(WEB_INF_LIB)) && it.endsWith(".jar") }
+            )
+
+    private fun orderedEntryKeys(entries: Map<String, ByteArray>): List<String> {
+        val idxBytes = entries[BOOT_INF_CLASSPATH_IDX] ?: entries[WEB_INF_CLASSPATH_IDX] ?: return entries.keys.toList()
+        val prefix = if (entries.containsKey(BOOT_INF_CLASSPATH_IDX)) BOOT_INF_LIB else WEB_INF_LIB
+        val indexedOrder = parseClasspathIdx(idxBytes, prefix)
+        if (indexedOrder.isEmpty()) return entries.keys.toList()
+        val libKeys = entries.keys.filterTo(LinkedHashSet()) { it.startsWith(prefix) && it.endsWith(".jar") }
+        val ordered = LinkedHashSet<String>(entries.size)
+        entries.keys.filterTo(ordered) { it !in libKeys }
+        indexedOrder.filterTo(ordered) { it in libKeys }
+        ordered.addAll(libKeys)
+        return ordered.toList()
+    }
+
+    private fun parseClasspathIdx(
+        bytes: ByteArray,
+        defaultPrefix: String,
+    ): List<String> =
+        String(bytes, StandardCharsets.UTF_8)
+            .lineSequence()
+            .map { it.trim() }
+            .filter { it.startsWith("-") }
+            .mapNotNull { line ->
+                val raw = line.removePrefix("-").trim()
+                val value = raw.removeSurrounding("\"").removeSurrounding("'")
+                when {
+                    value.isEmpty() -> null
+                    value.contains('/') -> value
+                    else -> "$defaultPrefix$value"
+                }
+            }.toList()
 
     fun loadClasspathDir(appRoot: Path): ClasspathUniverse {
         requireExtractedLauncherDir(appRoot)
@@ -331,6 +376,7 @@ internal object UniverseScanner {
         private val unsealedArchiveSha256: String,
         private val isSignedOuterJar: Boolean,
         private val hasNestedRoot: Boolean,
+        private val hasGenuineNestedLauncher: Boolean = false,
         private val manifestMainClass: String? = null,
         initialManifest: Map<String, String> = emptyMap(),
         private val canonicalHashOverride: String? = null,
@@ -345,6 +391,7 @@ internal object UniverseScanner {
         private val nativeLibs = mutableListOf<ClasspathUniverse.NativeLibraryEntry>()
         private val versionedClassBytes = TreeMap<String, MutableMap<Int, ByteArray>>()
         private val outerVersionedAppClasses = TreeMap<String, MutableMap<Int, ByteArray>>()
+        private val appJarVersionedClasses = TreeMap<String, MutableMap<Int, ByteArray>>()
         private var outerMultiRelease = false
         private val libraryJarNames = sortedSetOf<String>()
         private val libraryOriginsByJar = TreeMap<String, LibraryJarOrigin>()
@@ -358,7 +405,7 @@ internal object UniverseScanner {
             canonicalEntries[name] = content
             if (name == JAR_MANIFEST) {
                 parseManifest(content)
-                outerMultiRelease = isMultiReleaseManifest(content)
+                outerMultiRelease = isMultiReleaseManifest(content, jarName)
                 return
             }
             if (hasNestedRoot) {
@@ -373,7 +420,7 @@ internal object UniverseScanner {
             content: ByteArray,
         ) {
             when {
-                isNestedLoaderClassPath(name, manifestMainClass) -> {
+                hasGenuineNestedLauncher && isNestedLoaderClassPath(name, manifestMainClass) -> {
                     val internal = name.removeSuffix(CLASS_SUFFIX)
                     loaderClasses.add(internal)
                     classBytesByName.putIfAbsent(internal, content)
@@ -382,6 +429,7 @@ internal object UniverseScanner {
                 name.startsWith(WEB_INF_CLASSES) -> ingestAppEntry(WEB_INF_CLASSES, name.removePrefix(WEB_INF_CLASSES), content)
                 (name.startsWith(BOOT_INF_LIB) || name.startsWith(WEB_INF_LIB)) && name.endsWith(".jar") ->
                     ingestLibraryJar(name, content)
+                !hasGenuineNestedLauncher -> ingestFlatEntry(name, content)
                 else -> ingestGenericResourceOrNative(name, content)
             }
         }
@@ -397,8 +445,9 @@ internal object UniverseScanner {
                 name.startsWith(PLAIN_LIB) && name.endsWith(".jar") -> ingestLibraryJar(name, content)
                 !name.startsWith(META_INF_PREFIX) && name.endsWith(CLASS_SUFFIX) && name != MODULE_INFO_CLASS -> {
                     val internal = name.removeSuffix(CLASS_SUFFIX)
-                    appClasses.add(internal)
-                    classBytesByName[internal] = content
+                    if (classBytesByName.putIfAbsent(internal, content) == null) {
+                        appClasses.add(internal)
+                    }
                 }
                 else -> ingestGenericResourceOrNative(name, content)
             }
@@ -419,21 +468,50 @@ internal object UniverseScanner {
         ) {
             canonicalEntries.putIfAbsent(jarEntryPath, jarBytes)
             val (_, nestedEntries) = ZipHygieneScanner.readVerifiedEntries(jarBytes, jarEntryPath, allowDuplicateDirectories = true)
-            nestedEntries[JAR_MANIFEST]?.let { manifestBytes ->
-                val attrs = Manifest(ByteArrayInputStream(manifestBytes)).mainAttributes
-                attrs.getValue("Main-Class")?.trim()?.let { putManifestAttributeIfAbsent("Main-Class", it) }
-                attrs.getValue("Start-Class")?.trim()?.let { putManifestAttributeIfAbsent("Start-Class", it) }
-            }
+            val isMr = ingestAppJarManifest(nestedEntries[JAR_MANIFEST], jarEntryPath)
+            val appVersioned = HashMap<String, MutableMap<Int, ByteArray>>()
             for ((entryName, bytes) in nestedEntries) {
-                when {
-                    entryName == JAR_MANIFEST -> Unit
-                    !entryName.startsWith(META_INF_PREFIX) && entryName.endsWith(CLASS_SUFFIX) && entryName != MODULE_INFO_CLASS -> {
-                        val internal = entryName.removeSuffix(CLASS_SUFFIX)
+                ingestAppJarEntry(entryName, bytes, appVersioned)
+            }
+            if (isMr) {
+                mergeAppJarOverlays(appVersioned)
+            }
+        }
+
+        private fun ingestAppJarManifest(
+            manifestBytes: ByteArray?,
+            jarEntryPath: String,
+        ): Boolean {
+            manifestBytes ?: return false
+            val attrs = parseManifestSafe(manifestBytes, jarEntryPath).mainAttributes
+            attrs.getValue("Main-Class")?.trim()?.let { putManifestAttributeIfAbsent("Main-Class", it) }
+            attrs.getValue("Start-Class")?.trim()?.let { putManifestAttributeIfAbsent("Start-Class", it) }
+            return attrs.getValue("Multi-Release")?.trim()?.equals("true", ignoreCase = true) == true
+        }
+
+        private fun ingestAppJarEntry(
+            entryName: String,
+            bytes: ByteArray,
+            appVersioned: MutableMap<String, MutableMap<Int, ByteArray>>,
+        ) {
+            val overlay = parseVersionedClassEntry(entryName)
+            when {
+                entryName == JAR_MANIFEST -> Unit
+                overlay != null -> appVersioned.getOrPut(overlay.second) { TreeMap() }.putIfAbsent(overlay.first, bytes)
+                !entryName.startsWith(META_INF_PREFIX) && entryName.endsWith(CLASS_SUFFIX) && entryName != MODULE_INFO_CLASS -> {
+                    val internal = entryName.removeSuffix(CLASS_SUFFIX)
+                    if (classBytesByName.putIfAbsent(internal, bytes) == null) {
                         appClasses.add(internal)
-                        classBytesByName[internal] = bytes
                     }
-                    else -> ingestGenericResourceOrNative(entryName, bytes)
                 }
+                else -> ingestGenericResourceOrNative(entryName, bytes)
+            }
+        }
+
+        private fun mergeAppJarOverlays(appVersioned: Map<String, Map<Int, ByteArray>>) {
+            for ((internal, byVer) in appVersioned) {
+                val target = appJarVersionedClasses.getOrPut(internal) { TreeMap() }
+                byVer.forEach { (v, b) -> target.putIfAbsent(v, b) }
             }
         }
 
@@ -445,6 +523,7 @@ internal object UniverseScanner {
             val jarName = jarEntryPath.substringAfterLast('/')
             libraryJarNames.add(jarName)
             val (_, nestedEntries) = ZipHygieneScanner.readVerifiedEntries(jarBytes, jarEntryPath, allowDuplicateDirectories = true)
+            val canonicalSha = computeCanonicalHash(nestedEntries)
             val insertedBase = HashSet<String>()
             val versioned = HashMap<String, MutableMap<Int, ByteArray>>()
             val jarCoords = TreeMap<String, MutableSet<String>>()
@@ -462,7 +541,7 @@ internal object UniverseScanner {
             if (multiRelease) {
                 mergeVersionedOverlays(versioned, insertedBase, jarName, jarClasses)
             }
-            recordLibraryOrigin(jarName, jarCoords, jarManifestModules, jarClasses, embeddedManifestYaml)
+            recordLibraryOrigin(jarName, jarCoords, jarManifestModules, jarClasses, embeddedManifestYaml, canonicalSha)
         }
 
         private fun ingestLibraryJarEntry(
@@ -477,19 +556,15 @@ internal object UniverseScanner {
             when {
                 overlay != null -> versioned.getOrPut(overlay.second) { TreeMap() }.putIfAbsent(overlay.first, bytes)
                 entryName == JAR_MANIFEST -> {
-                    val isMr = isMultiReleaseManifest(bytes)
+                    val isMr = isMultiReleaseManifest(bytes, jarName)
                     val _ = ingestLibraryEntry(entryName, bytes)
                     return isMr
                 }
-                else -> {
-                    if (entryName.endsWith(CLASS_SUFFIX) && !entryName.endsWith(MODULE_INFO_CLASS) && !entryName.startsWith(VERSIONS_PREFIX)) {
-                        jarClasses.add(entryName.removeSuffix(CLASS_SUFFIX))
-                    }
-                    if (ingestLibraryEntry(entryName, bytes)) {
-                        val internal = entryName.removeSuffix(CLASS_SUFFIX)
-                        insertedBase.add(internal)
-                        classToLibraryJar.putIfAbsent(internal, jarName)
-                    }
+                ingestLibraryEntry(entryName, bytes) -> {
+                    val internal = entryName.removeSuffix(CLASS_SUFFIX)
+                    jarClasses.add(internal)
+                    insertedBase.add(internal)
+                    classToLibraryJar.putIfAbsent(internal, jarName)
                 }
             }
             return false
@@ -502,9 +577,10 @@ internal object UniverseScanner {
             jarClasses: MutableSet<String>,
         ) {
             for ((internal, byVersion) in versioned) {
+                val alreadyOverlayed = internal in versionedClassBytes
                 val ownedByThisJar = internal in insertedBase
-                val unclaimed = internal !in classBytesByName && internal !in versionedClassBytes
-                if (ownedByThisJar || unclaimed) {
+                val unclaimed = internal !in classBytesByName && !alreadyOverlayed
+                if ((ownedByThisJar && !alreadyOverlayed) || unclaimed) {
                     jarClasses.add(internal)
                     versionedClassBytes.getOrPut(internal) { TreeMap() }.putAll(byVersion)
                     if (unclaimed) {
@@ -520,18 +596,34 @@ internal object UniverseScanner {
             jarCoords: MutableMap<String, MutableSet<String>>,
             jarManifestModules: MutableSet<String>,
         ) {
-            if (entryName == JAR_MANIFEST) {
-                ClasspathCoordinateIndex.extractManifestModuleNames(bytes, jarManifestModules)
-            } else if (entryName.startsWith("META-INF/maven/") && entryName.endsWith("/pom.properties")) {
-                ClasspathCoordinateIndex.parsePomProperties(bytes)?.let { (coord, ver) ->
-                    jarCoords.computeIfAbsent(coord) { sortedSetOf() }.add(ver)
-                }
-            } else if (entryName.startsWith("META-INF/maven/") && entryName.endsWith("/pom.xml")) {
-                ClasspathCoordinateIndex.parsePomXmlCoordinate(entryName, bytes)?.let { (coord, ver) ->
-                    jarCoords.computeIfAbsent(coord) { sortedSetOf() }.add(ver)
-                }
+            when {
+                entryName == JAR_MANIFEST -> ClasspathCoordinateIndex.extractManifestModuleNames(bytes, jarManifestModules)
+                entryName == MODULE_INFO_CLASS || (entryName.startsWith(VERSIONS_PREFIX) && entryName.endsWith("/$MODULE_INFO_CLASS")) ->
+                    extractModuleInfoName(bytes)?.let(jarManifestModules::add)
+                entryName.startsWith("META-INF/maven/") && entryName.endsWith("/pom.properties") ->
+                    ClasspathCoordinateIndex.parsePomProperties(bytes)?.let { (c, v) ->
+                        jarCoords.computeIfAbsent(c) { sortedSetOf() }.add(v)
+                    }
+                entryName.startsWith("META-INF/maven/") && entryName.endsWith("/pom.xml") ->
+                    ClasspathCoordinateIndex.parsePomXmlCoordinate(entryName, bytes)?.let { (c, v) ->
+                        jarCoords.computeIfAbsent(c) { sortedSetOf() }.add(v)
+                    }
             }
         }
+
+        // SUPPRESSION-RATIONALE: [jdk-classfile-parse-bounds]
+        @Suppress("TooGenericExceptionCaught")
+        private fun extractModuleInfoName(bytes: ByteArray): String? =
+            try {
+                val model = ClassFile.of().parse(bytes)
+                val attr = model.findAttribute(Attributes.module()).orElse(null)
+                val nameEntry = attr?.moduleName()?.name()
+                nameEntry?.stringValue()
+            } catch (_: IllegalArgumentException) {
+                null
+            } catch (_: IndexOutOfBoundsException) {
+                null
+            }
 
         private fun recordLibraryOrigin(
             jarName: String,
@@ -539,6 +631,7 @@ internal object UniverseScanner {
             jarManifestModules: Set<String>,
             jarClasses: Set<String>,
             embeddedLibraryManifestYaml: String? = null,
+            canonicalContentSha256: String? = null,
         ) {
             val prev = libraryOriginsByJar[jarName]
             if (prev == null) {
@@ -549,6 +642,7 @@ internal object UniverseScanner {
                         manifestModuleNames = jarManifestModules.toSortedSet(),
                         classNames = jarClasses.toSortedSet(),
                         embeddedLibraryManifestYaml = embeddedLibraryManifestYaml,
+                        canonicalContentSha256 = canonicalContentSha256,
                     )
                 return
             }
@@ -562,14 +656,19 @@ internal object UniverseScanner {
                     manifestModuleNames = (prev.manifestModuleNames + jarManifestModules).toSortedSet(),
                     classNames = (prev.classNames + jarClasses).toSortedSet(),
                     embeddedLibraryManifestYaml = prev.embeddedLibraryManifestYaml ?: embeddedLibraryManifestYaml,
+                    canonicalContentSha256 = prev.canonicalContentSha256 ?: canonicalContentSha256,
                 )
         }
 
         fun build(): ClasspathUniverse {
-            if (outerMultiRelease) {
-                for ((internal, byVersion) in outerVersionedAppClasses) {
-                    appClasses.add(internal)
-                    versionedClassBytes.getOrPut(internal) { TreeMap() }.putAll(byVersion)
+            val versionedApps = LinkedHashSet<String>()
+            val mergedAppOverlays =
+                if (outerMultiRelease) listOf(outerVersionedAppClasses, appJarVersionedClasses) else listOf(appJarVersionedClasses)
+            for (overlayMap in mergedAppOverlays) {
+                for ((internal, byVersion) in overlayMap) {
+                    versionedApps.add(internal)
+                    val target = versionedClassBytes.getOrPut(internal) { TreeMap() }
+                    byVersion.forEach { (v, b) -> target.putIfAbsent(v, b) }
                 }
             }
             return SnapshotUniverse(
@@ -590,18 +689,19 @@ internal object UniverseScanner {
                         loaderClassNames = loaderClasses.toSortedSet(),
                         classBytesByName = classBytesByName.toMap(),
                         resourcesByPath = resourcesByPath.mapValues { it.value.toList() },
-                        nativeLibraryEntries = nativeLibs.sortedBy { it.entryPath },
+                        nativeLibraryEntries = nativeLibs.sortedWith(compareBy({ it.entryPath }, { it.sha256 })),
                         versionedClassBytes = versionedClassBytes.mapValues { (_, byVersion) -> byVersion.toSortedMap() },
                         libraryJarNames = libraryJarNames.toSortedSet(),
                         libraryOriginsByJar = libraryOriginsByJar.toMap(),
                         classToLibraryJar = classToLibraryJar.toMap(),
                         versionedClassJar = versionedClassJar.toMap(),
+                        versionedAppClasses = versionedApps,
                     ),
             )
         }
 
         private fun parseManifest(bytes: ByteArray) {
-            val manifest = Manifest(ByteArrayInputStream(bytes))
+            val manifest = parseManifestSafe(bytes, jarName)
             for ((k, v) in manifest.mainAttributes) {
                 mainAttributes[k.toString()] = v.toString()
             }
@@ -612,7 +712,7 @@ internal object UniverseScanner {
             relPath: String,
             content: ByteArray,
         ) {
-            if (relPath.endsWith(CLASS_SUFFIX) && !relPath.endsWith(MODULE_INFO_CLASS)) {
+            if (relPath.endsWith(CLASS_SUFFIX) && !relPath.endsWith(MODULE_INFO_CLASS) && !relPath.startsWith(META_INF_PREFIX)) {
                 val internal = relPath.removeSuffix(CLASS_SUFFIX)
                 appClasses.add(internal)
                 classBytesByName[internal] = content
@@ -629,10 +729,12 @@ internal object UniverseScanner {
             content: ByteArray,
         ): Boolean {
             if (nestedName.endsWith(CLASS_SUFFIX) && !nestedName.endsWith(MODULE_INFO_CLASS)) {
-                if (!nestedName.startsWith(VERSIONS_PREFIX)) {
+                if (!nestedName.startsWith(META_INF_PREFIX)) {
                     val internal = nestedName.removeSuffix(CLASS_SUFFIX)
-                    libClasses.add(internal)
-                    return classBytesByName.putIfAbsent(internal, content) == null
+                    if (classBytesByName.putIfAbsent(internal, content) == null) {
+                        libClasses.add(internal)
+                        return true
+                    }
                 }
             } else {
                 addResource(nestedName, content)
@@ -685,8 +787,11 @@ internal object UniverseScanner {
         return if (version >= MIN_MULTI_RELEASE_VERSION && internal.isNotEmpty()) version to internal else null
     }
 
-    private fun isMultiReleaseManifest(bytes: ByteArray): Boolean =
-        Manifest(ByteArrayInputStream(bytes))
+    private fun isMultiReleaseManifest(
+        bytes: ByteArray,
+        label: String,
+    ): Boolean =
+        parseManifestSafe(bytes, label)
             .mainAttributes
             .getValue("Multi-Release")
             ?.trim()

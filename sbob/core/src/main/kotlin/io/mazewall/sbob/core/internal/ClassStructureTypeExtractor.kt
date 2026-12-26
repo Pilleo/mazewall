@@ -23,8 +23,6 @@ import java.util.Optional
  * and field/method/signature metadata on initialized classes.
  */
 internal object ClassStructureTypeExtractor {
-    private val genericSignatureTypeRegex = Regex("""L([a-zA-Z0-9_/$]+)[<;]""")
-
     fun stripArrayComponent(raw: String): String? =
         when {
             raw.isEmpty() -> null
@@ -70,9 +68,117 @@ internal object ClassStructureTypeExtractor {
         rawSignature: String,
         out: MutableCollection<String>,
     ) {
-        for (match in genericSignatureTypeRegex.findAll(rawSignature)) {
-            out.add(match.groupValues[1])
+        val stack = ArrayDeque<String>()
+        var i = 0
+        while (i < rawSignature.length) {
+            when (rawSignature[i]) {
+                'L' -> i = readClassTypeSignature(rawSignature, i, stack, out)
+                'T' -> {
+                    val semi = rawSignature.indexOf(';', i + 1)
+                    i = if (semi >= 0) semi + 1 else rawSignature.length
+                }
+                '<' -> i = enterAngleFrame(rawSignature, i, stack)
+                '>' -> i = exitAngleFrame(rawSignature, i, stack, out)
+                else -> i++
+            }
         }
+    }
+
+    private fun enterAngleFrame(
+        rawSignature: String,
+        start: Int,
+        stack: ArrayDeque<String>,
+    ): Int {
+        stack.addLast("")
+        return if (start == 0) skipFormalTypeParamName(rawSignature, start + 1) else start + 1
+    }
+
+    private fun exitAngleFrame(
+        rawSignature: String,
+        gtIndex: Int,
+        stack: ArrayDeque<String>,
+        out: MutableCollection<String>,
+    ): Int {
+        val outer = if (stack.isNotEmpty()) stack.removeLast() else ""
+        var i = gtIndex + 1
+        var current = outer
+        while (current.isNotEmpty() && i < rawSignature.length && rawSignature[i] == '.') {
+            val end = findClassSegmentEnd(rawSignature, i + 1)
+            val inner = rawSignature.substring(i + 1, end)
+            if (inner.isNotEmpty()) {
+                current = "$current\$$inner"
+                out.add(current)
+            }
+            i = end
+            if (i < rawSignature.length && rawSignature[i] == '<') {
+                stack.addLast(current)
+                return i + 1
+            }
+        }
+        if (stack.lastOrNull() == "" && i < rawSignature.length && rawSignature[i] == ';') {
+            val next = i + 1
+            return if (next < rawSignature.length && isNextFormalParamStart(rawSignature[next])) {
+                skipFormalTypeParamName(rawSignature, next)
+            } else {
+                next
+            }
+        }
+        return i
+    }
+
+    private fun readClassTypeSignature(
+        rawSignature: String,
+        start: Int,
+        stack: ArrayDeque<String>,
+        out: MutableCollection<String>,
+    ): Int {
+        var end = findClassSegmentEnd(rawSignature, start + 1)
+        var current = rawSignature.substring(start + 1, end)
+        if (current.isNotEmpty()) {
+            out.add(current)
+        }
+        while (current.isNotEmpty() && end < rawSignature.length && rawSignature[end] == '.') {
+            val nextEnd = findClassSegmentEnd(rawSignature, end + 1)
+            val inner = rawSignature.substring(end + 1, nextEnd)
+            if (inner.isNotEmpty()) {
+                current = "$current\$$inner"
+                out.add(current)
+            }
+            end = nextEnd
+        }
+        if (end < rawSignature.length && rawSignature[end] == '<') {
+            stack.addLast(current)
+            return end + 1
+        }
+        val next = if (end < rawSignature.length && rawSignature[end] == ';') end + 1 else end
+        return if (stack.lastOrNull() == "" && next < rawSignature.length && isNextFormalParamStart(rawSignature[next])) {
+            skipFormalTypeParamName(rawSignature, next)
+        } else {
+            next
+        }
+    }
+
+    private fun findClassSegmentEnd(
+        rawSignature: String,
+        start: Int,
+    ): Int {
+        var i = start
+        while (i < rawSignature.length) {
+            val ch = rawSignature[i]
+            if (ch == '<' || ch == ';' || ch == '.') break
+            i++
+        }
+        return i
+    }
+
+    private fun isNextFormalParamStart(ch: Char): Boolean = ch != ':' && ch != '>'
+
+    private fun skipFormalTypeParamName(
+        rawSignature: String,
+        start: Int,
+    ): Int {
+        val colon = rawSignature.indexOf(':', start)
+        return if (colon >= 0) colon + 1 else rawSignature.length
     }
 
     fun extractDefineTimeTypes(model: ClassModel): Set<String> {
