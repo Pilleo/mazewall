@@ -1,0 +1,101 @@
+// @ref: docs/architecture/portals.md
+package io.mazewall.portal.wire
+
+import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.portal.PortalBlob
+import java.util.Locale
+
+/** Tracks a single broker-side auxiliary descriptor attached to an outbound portal request. */
+@MazewallInternal
+@OptIn(MazewallExperimental::class)
+public data class PortalAuxiliaryEntry(
+    public val blob: PortalBlob,
+    public val owned: Boolean,
+)
+
+/**
+ * Coordinates worker-side lifetime of auxiliary `PortalBlob` wrappers created while decoding
+ * one request so every `PROT_READ` mapping is unmapped deterministically before the worker
+ * closes its adopted `Capability.ReadFd` descriptors.
+ */
+@MazewallInternal
+@OptIn(MazewallExperimental::class)
+public object PortalAuxiliaryDescriptors {
+    private val activeScope: ScopedValue<WorkerScope> = ScopedValue.newInstance()
+
+    internal val isLinuxHost: Boolean =
+        System.getProperty("os.name").lowercase(Locale.ROOT).contains("linux")
+
+    @MazewallInternal
+    public class WorkerScope internal constructor() {
+        private val lock = Any()
+        private val opened = ArrayList<PortalBlob>()
+
+        internal fun register(blob: PortalBlob) {
+            synchronized(lock) {
+                opened.add(blob)
+            }
+        }
+
+        /** Closes every tracked [PortalBlob] and returns any merged failure without throwing. */
+        public fun closeOutcome(): Throwable? {
+            val snapshot =
+                synchronized(lock) {
+                    if (opened.isEmpty()) return null
+                    opened.toList().also { opened.clear() }
+                }
+            val retirement = ResourceRetirement()
+            for (blob in snapshot) {
+                retirement.attempt { blob.close() }
+            }
+            return retirement.finishFailure()
+        }
+
+        public fun close() {
+            closeOutcome()?.let { throw it }
+        }
+    }
+
+    public fun openWorkerScope(): WorkerScope = WorkerScope()
+
+    public fun <T> withScope(
+        scope: WorkerScope,
+        action: () -> T,
+    ): T = ScopedValue.where(activeScope, scope).call<T, Throwable>(action)
+
+    public fun registerIfScoped(blob: PortalBlob): Boolean {
+        if (!activeScope.isBound) return false
+        activeScope.get().register(blob)
+        return true
+    }
+
+    public fun closeTemporary(auxiliary: List<PortalAuxiliaryEntry>) {
+        if (auxiliary.isEmpty()) return
+        val retirement = ResourceRetirement()
+        for (entry in auxiliary) {
+            if (entry.owned) {
+                retirement.attempt { entry.blob.close() }
+            }
+        }
+        retirement.finish()
+    }
+
+    public fun closeTemporarySafely(
+        auxiliary: List<PortalAuxiliaryEntry>,
+        primary: Throwable,
+    ) {
+        if (auxiliary.isEmpty()) return
+        val retirement = ResourceRetirement()
+        for (entry in auxiliary) {
+            if (entry.owned) {
+                retirement.attempt { entry.blob.close() }
+            }
+        }
+        val secondary = retirement.finishFailure()
+        if (secondary != null && secondary !== primary) {
+            primary.addSuppressed(secondary)
+        }
+    }
+}

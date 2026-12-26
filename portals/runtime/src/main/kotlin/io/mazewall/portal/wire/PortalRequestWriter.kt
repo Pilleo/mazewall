@@ -4,7 +4,9 @@ import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
 import java.io.InputStream
 import java.math.BigInteger
+import java.time.Instant
 import java.util.Optional
+import java.util.UUID
 
 /**
  * Bounded single-buffer binary encoder matching [PortalCodec] layouts.
@@ -37,6 +39,9 @@ public class PortalRequestWriter
     private var peakBytes: Long = 0L
     private var totalElementsVisited: Int = 0
     private var reserveCapacity: ((targetCapacity: Int) -> Unit)? = null
+    internal val auxiliaryState: WriterAuxiliaryState = WriterAuxiliaryState()
+    internal val isFinished: Boolean
+        get() = finished
 
     internal fun withCapacityReservation(reserve: (targetCapacity: Int) -> Unit): PortalRequestWriter {
         check(position == 0 && buffer.isEmpty()) { "capacity reservation must be attached before encoding" }
@@ -81,7 +86,7 @@ public class PortalRequestWriter
     }
 
     public fun varint(value: Int) {
-        checkOpen()
+        checkWriterOpen(finished)
         if (value < 0) {
             invalidInput("encoded varint cannot be negative: $value")
         }
@@ -95,9 +100,29 @@ public class PortalRequestWriter
 
     public fun long(value: Long) {
         ensureCapacity(LONG_BYTES)
-        writeIntAt(buffer, position, (value ushr LONG_HIGH_SHIFT).toInt())
-        writeIntAt(buffer, position + INT_BYTES, value.toInt())
+        writeLongAt(buffer, position, value)
         position += LONG_BYTES
+    }
+
+    public fun uuid(value: UUID) {
+        ensureCapacity(UUID_BYTES)
+        writeLongAt(buffer, position, value.mostSignificantBits)
+        writeLongAt(buffer, position + LONG_BYTES, value.leastSignificantBits)
+        position += UUID_BYTES
+    }
+
+    public fun instant(value: Instant) {
+        ensureCapacity(INSTANT_BYTES)
+        writeLongAt(buffer, position, value.epochSecond)
+        writeIntAt(buffer, position + LONG_BYTES, value.nano)
+        position += INSTANT_BYTES
+    }
+
+    public fun enumValue(value: Enum<*>) {
+        val rawClass = value.javaClass
+        val enumClass = if (rawClass.isEnum) rawClass else rawClass.superclass
+        val table = PortalCodec.enumTableFor(enumClass)
+        varint(table.wireOrdinalByDeclOrdinal[value.ordinal])
     }
 
     public fun float(value: Float) {
@@ -109,7 +134,7 @@ public class PortalRequestWriter
     }
 
     public fun char(value: Char) {
-        checkOpen()
+        checkWriterOpen(finished)
         if (value.isSurrogate()) {
             invalidInput("encoded char cannot be an unpaired UTF-16 surrogate")
         }
@@ -117,10 +142,10 @@ public class PortalRequestWriter
     }
 
     public fun bytes(value: ByteArray) {
-        checkOpen()
+        checkWriterOpen(finished)
         val total = INT_BYTES.toLong() + value.size.toLong()
-        if (total > remainingBytes().toLong()) {
-            limitExceeded("encoded byte array requires $total bytes, exceeding remaining budget of ${remainingBytes()} bytes")
+        if (total > remainingBytes.toLong()) {
+            limitExceeded("encoded byte array requires $total bytes, exceeding remaining budget of $remainingBytes bytes")
         }
         ensureCapacity(total.toInt())
         writeIntAt(buffer, position, value.size)
@@ -130,7 +155,7 @@ public class PortalRequestWriter
     }
 
     public fun bigInteger(value: BigInteger) {
-        checkOpen()
+        checkWriterOpen(finished)
         val estimatedBytes = value.bitLength() / Byte.SIZE_BITS + 1
         if (estimatedBytes > PortalCodec.MAX_BIG_INTEGER_BYTES) {
             limitExceeded("encoded BigInteger requires $estimatedBytes bytes, exceeding limit ${PortalCodec.MAX_BIG_INTEGER_BYTES}")
@@ -139,7 +164,8 @@ public class PortalRequestWriter
     }
 
     public fun intArray(value: IntArray) {
-        val count = beginPrimitiveArray(value.size, INT_BYTES.toLong(), "int[]")
+        val count = beginCollection(value.size, minBytesPerElement = INT_BYTES.toLong(), kindLabel = "int[]")
+        totalElementsVisited += count
         ensureCapacity(INT_BYTES + count * INT_BYTES)
         writeIntAt(buffer, position, count)
         position += INT_BYTES
@@ -150,19 +176,20 @@ public class PortalRequestWriter
     }
 
     public fun longArray(value: LongArray) {
-        val count = beginPrimitiveArray(value.size, LONG_BYTES.toLong(), "long[]")
+        val count = beginCollection(value.size, minBytesPerElement = LONG_BYTES.toLong(), kindLabel = "long[]")
+        totalElementsVisited += count
         ensureCapacity(INT_BYTES + count * LONG_BYTES)
         writeIntAt(buffer, position, count)
         position += INT_BYTES
         for (element in value) {
-            writeIntAt(buffer, position, (element ushr LONG_HIGH_SHIFT).toInt())
-            writeIntAt(buffer, position + INT_BYTES, element.toInt())
+            writeLongAt(buffer, position, element)
             position += LONG_BYTES
         }
     }
 
     public fun floatArray(value: FloatArray) {
-        val count = beginPrimitiveArray(value.size, INT_BYTES.toLong(), "float[]")
+        val count = beginCollection(value.size, minBytesPerElement = INT_BYTES.toLong(), kindLabel = "float[]")
+        totalElementsVisited += count
         ensureCapacity(INT_BYTES + count * INT_BYTES)
         writeIntAt(buffer, position, count)
         position += INT_BYTES
@@ -173,35 +200,24 @@ public class PortalRequestWriter
     }
 
     public fun doubleArray(value: DoubleArray) {
-        val count = beginPrimitiveArray(value.size, LONG_BYTES.toLong(), "double[]")
+        val count = beginCollection(value.size, minBytesPerElement = LONG_BYTES.toLong(), kindLabel = "double[]")
+        totalElementsVisited += count
         ensureCapacity(INT_BYTES + count * LONG_BYTES)
         writeIntAt(buffer, position, count)
         position += INT_BYTES
         for (element in value) {
-            val bits = element.toRawBits()
-            writeIntAt(buffer, position, (bits ushr LONG_HIGH_SHIFT).toInt())
-            writeIntAt(buffer, position + INT_BYTES, bits.toInt())
+            writeLongAt(buffer, position, element.toRawBits())
             position += LONG_BYTES
         }
     }
 
-    private fun beginPrimitiveArray(
-        size: Int,
-        elementBytes: Long,
-        kindLabel: String,
-    ): Int {
-        val declared = beginCollection(size, minBytesPerElement = elementBytes, kindLabel = kindLabel)
-        totalElementsVisited += declared
-        return declared
-    }
-
     public fun string(value: String) {
-        checkOpen()
+        checkWriterOpen(finished)
         val lowerBound = INT_BYTES.toLong() + value.length.toLong()
-        if (lowerBound > remainingBytes().toLong()) {
-            limitExceeded("encoded string requires at least $lowerBound bytes, exceeding remaining budget of ${remainingBytes()} bytes")
+        if (lowerBound > remainingBytes.toLong()) {
+            limitExceeded("encoded string requires at least $lowerBound bytes, exceeding remaining budget of $remainingBytes bytes")
         }
-        val maxDataBytes = remainingBytes() - INT_BYTES
+        val maxDataBytes = remainingBytes - INT_BYTES
         val utf8Bytes = measureUtf8Bytes(value, maxDataBytes)
         if (utf8Bytes < 0) {
             limitExceeded("encoded string UTF-8 length exceeds remaining budget of $maxDataBytes bytes")
@@ -219,10 +235,16 @@ public class PortalRequestWriter
         maximumBytes: Int,
     ) {
         require(maximumBytes >= 0) { "portal input snapshot maximumBytes must not be negative" }
+        checkWriterOpen(finished)
+        if (auxiliaryState.canUpgradeSnapshot(maximumBytes)) {
+            writeProbeableInputSnapshot(this, source, maximumBytes)
+            return
+        }
+        byte(SNAPSHOT_MODE_INLINE)
         ensureCapacity(INT_BYTES)
         val lengthOffset = position
         position += INT_BYTES
-        val remainingForData = remainingBytes()
+        val remainingForData = remainingBytes
         val chunk = ByteArray(minOf(maxOf(minOf(maximumBytes, remainingForData), 1), SNAPSHOT_SCRATCH_BYTES))
         peakBytes = maxOf(peakBytes, buffer.size.toLong() + chunk.size.toLong())
         var written = 0
@@ -231,14 +253,7 @@ public class PortalRequestWriter
             val read = source.read(chunk, 0, readLimit)
             if (read < 0) break
             if (read > 0) {
-                if (written > maximumBytes - read) {
-                    limitExceeded("portal input snapshot exceeds configured limit of $maximumBytes bytes")
-                }
-                if (written > remainingForData - read) {
-                    limitExceeded(
-                        "encoded input snapshot exceeds remaining transport budget of $remainingForData bytes",
-                    )
-                }
+                checkSnapshotInlineBounds(written, read, maximumBytes, remainingForData)
                 ensureCapacity(read)
                 peakBytes = maxOf(peakBytes, buffer.size.toLong() + chunk.size.toLong())
                 chunk.copyInto(buffer, position, 0, read)
@@ -340,7 +355,7 @@ public class PortalRequestWriter
     }
 
     public fun toByteArray(): ByteArray {
-        checkOpen()
+        checkWriterOpen(finished)
         finished = true
         if (position == 0) {
             buffer = EMPTY_BYTES
@@ -362,7 +377,7 @@ public class PortalRequestWriter
         minBytesPerElement: Long,
         kindLabel: String,
     ): Int {
-        checkOpen()
+        checkWriterOpen(finished)
         if (declaredSize !in 0..maxCollectionElements) {
             limitExceeded("portal $kindLabel count $declaredSize exceeds limit $maxCollectionElements")
         }
@@ -371,14 +386,14 @@ public class PortalRequestWriter
             limitExceeded("portal aggregate element count would exceed budget $maxTotalElements")
         }
         val minBytesRequired = INT_BYTES.toLong() + declaredSize.toLong() * minBytesPerElement
-        if (minBytesRequired > remainingBytes().toLong()) {
-            limitExceeded("encoded $kindLabel requires at least $minBytesRequired bytes, exceeding remaining budget of ${remainingBytes()} bytes")
+        if (minBytesRequired > remainingBytes.toLong()) {
+            limitExceeded("encoded $kindLabel requires at least $minBytesRequired bytes, exceeding remaining budget of $remainingBytes bytes")
         }
         return declaredSize
     }
 
     private fun ensureCapacity(additional: Int) {
-        checkOpen()
+        checkWriterOpen(finished)
         require(additional >= 0) { "negative encoded length $additional" }
         val required = position.toLong() + additional.toLong()
         if (required > maxBytes.toLong()) {
@@ -395,21 +410,21 @@ public class PortalRequestWriter
         }
     }
 
-    private fun checkOpen() {
-        check(!finished) { "portal request writer is already finished" }
-    }
-
-    private fun remainingBytes(): Int = maxBytes - position
+    private val remainingBytes: Int get() = maxBytes - position
 
     @MazewallInternal
     public companion object {
         public const val DEFAULT_MAX_TOTAL_ELEMENTS: Int = 262_144
+        public const val INLINE_SNAPSHOT_THRESHOLD_BYTES: Int = 64 * 1024
+        internal const val SNAPSHOT_MODE_INLINE: Byte = 0
+        internal const val SNAPSHOT_MODE_MEMFD: Byte = 1
         private const val DEFAULT_INITIAL_CAPACITY: Int = 256
         private const val SNAPSHOT_SCRATCH_BYTES: Int = 8_192
         private const val SHORT_BYTES: Int = 2
         private const val INT_BYTES: Int = 4
         private const val LONG_BYTES: Int = 8
-        private const val LONG_HIGH_SHIFT: Int = 32
+        private const val UUID_BYTES: Int = 16
+        private const val INSTANT_BYTES: Int = 12
         private const val MIN_MAP_ENTRY_BYTES: Long = 2L
         private val EMPTY_BYTES: ByteArray = ByteArray(0)
         private val replyByteLimit: ScopedValue<Int> = ScopedValue.newInstance()
@@ -438,6 +453,7 @@ private const val SHORT_HIGH_SHIFT: Int = 8
 private const val INT_SHIFT_24: Int = 24
 private const val INT_SHIFT_16: Int = 16
 private const val INT_SHIFT_8: Int = 8
+private const val LONG_HIGH_SHIFT: Int = 32
 private const val UTF8_1_BYTE_MAX: Int = 0x7f
 private const val UTF8_2_BYTE_MAX: Int = 0x7ff
 private const val UTF8_3_BYTE_LEN: Int = 3
@@ -451,9 +467,29 @@ private const val UTF8_SHIFT_6: Int = 6
 private const val UTF8_SHIFT_12: Int = 12
 private const val UTF8_SHIFT_18: Int = 18
 
+private fun checkWriterOpen(finished: Boolean) {
+    check(!finished) { "portal request writer is already finished" }
+}
+
 private fun limitExceeded(message: String): Nothing = throw PortalCallException(message, PortalInvocationEvidence.NOT_STARTED)
 
 private fun invalidInput(message: String): Nothing = throw PortalCallException(message, PortalInvocationEvidence.NOT_STARTED)
+
+private fun checkSnapshotInlineBounds(
+    written: Int,
+    read: Int,
+    maximumBytes: Int,
+    remainingForData: Int,
+) {
+    if (written > maximumBytes - read) {
+        limitExceeded("portal input snapshot exceeds configured limit of $maximumBytes bytes")
+    }
+    if (written > remainingForData - read) {
+        limitExceeded(
+            "encoded input snapshot exceeds remaining transport budget of $remainingForData bytes",
+        )
+    }
+}
 
 private fun writeShortAt(
     target: ByteArray,
@@ -475,6 +511,15 @@ private fun writeIntAt(
     target[index++] = ((value ushr INT_SHIFT_16) and BYTE_MASK).toByte()
     target[index++] = ((value ushr INT_SHIFT_8) and BYTE_MASK).toByte()
     target[index] = (value and BYTE_MASK).toByte()
+}
+
+private fun writeLongAt(
+    target: ByteArray,
+    offset: Int,
+    value: Long,
+) {
+    writeIntAt(target, offset, (value ushr LONG_HIGH_SHIFT).toInt())
+    writeIntAt(target, offset + Long.SIZE_BYTES / 2, value.toInt())
 }
 
 private fun measureUtf8Bytes(

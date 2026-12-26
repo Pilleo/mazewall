@@ -2,7 +2,6 @@ package io.mazewall.portal.internal
 import io.mazewall.enforcer.api.PreExecLandlockLaunchRequest
 import io.mazewall.enforcer.api.PreExecLandlockLaunchResult
 import io.mazewall.enforcer.api.PreExecLandlockLauncher
-import io.mazewall.ffi.networking.UnixPeerCredentials
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -12,7 +11,6 @@ import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
 import io.mazewall.platform.process.JvmLaunchPreparation
-import io.mazewall.portal.spi.PosixPathTrust
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -23,71 +21,10 @@ import java.nio.file.Path
  * kernel `SO_PEERCRED` verification for direct `:portals:runtime` workers.
  */
 internal object PortalPreExecLauncher {
-    private const val UNSIGNED_INT_MASK = 0xffff_ffffL
-    private const val USE_PERF_DATA_FLAG = "-XX:+UsePerfData"
     private const val NO_PERF_DATA_FLAG = "-XX:-UsePerfData"
-    private const val USE_CONTAINER_SUPPORT_FLAG = "-XX:+UseContainerSupport"
     private const val NO_CONTAINER_SUPPORT_FLAG = "-XX:-UseContainerSupport"
     private const val ACTIVE_PROCESSOR_COUNT_PREFIX = "-XX:ActiveProcessorCount="
-    private const val MAZEWALL_PROP_PREFIX = "-Dio.mazewall."
-    private const val IDLE_TIMEOUT_PROP_PREFIX = "-Dio.mazewall.portal.worker.idleTimeoutMs="
     private const val JAVA_IO_TMPDIR_PREFIX = "-Djava.io.tmpdir="
-
-    private val EXACT_FORBIDDEN_JVM_ARGS: Set<String> =
-        setOf(
-            "-cp",
-            "-classpath",
-            "--class-path",
-            "-p",
-            "--module-path",
-            "--upgrade-module-path",
-        )
-
-    private val ENV_JVM_INJECTION_VARS: List<String> =
-        listOf(
-            "JAVA_TOOL_OPTIONS",
-            "_JAVA_OPTIONS",
-            "JDK_JAVA_OPTIONS",
-            "LD_PRELOAD",
-            "LD_AUDIT",
-            "LD_LIBRARY_PATH",
-            "LD_DEBUG",
-            "LD_PROFILE",
-            "GLIBC_TUNABLES",
-        )
-
-    private val FORBIDDEN_JVM_ARG_PREFIXES: List<String> =
-        listOf(
-            USE_PERF_DATA_FLAG,
-            USE_CONTAINER_SUPPORT_FLAG,
-            "-javaagent:",
-            "-agentlib:",
-            "-agentpath:",
-            "-Xbootclasspath",
-            "-XX:OnError=",
-            "-XX:OnOutOfMemoryError=",
-            "--patch-module",
-            "--enable-native-access",
-            "--illegal-native-access",
-            "-XX:+EnableJVMCI",
-            "-XX:+UseJVMCICompiler",
-            "--class-path=",
-            "@",
-            "-Xrun",
-            "-XX:Flags=",
-            "-XX:FlagsFile=",
-            "-Djava.system.class.loader=",
-            JAVA_IO_TMPDIR_PREFIX,
-            "-p=",
-            "--module-path=",
-            "--upgrade-module-path=",
-            "-XX:SharedArchiveFile=",
-            "-XX:ArchiveClassesAtExit=",
-            "-XX:+UseAppCDS",
-            "-XX:+EnableDynamicAgentLoading",
-            "-XX:-DisableAttachMechanism",
-            "-XX:+StartAttachListener",
-        )
 
     fun resolvePreExecReadOnlyPaths(
         workerClasspath: String,
@@ -116,17 +53,9 @@ internal object PortalPreExecLauncher {
     }
 
     fun validateWorkerJvmArgs(jvmArgs: List<String>) {
-        for (arg in jvmArgs) {
-            require(!isForbiddenJvmArg(arg)) {
-                "Portal worker JVM argument is forbidden under hardened launch policy: $arg"
-            }
-        }
+        io.mazewall.portal.spi.PortalWorkerLaunchSecurity
+            .validateWorkerJvmArgs(jvmArgs, "hardened launch policy")
     }
-
-    private fun isForbiddenJvmArg(arg: String): Boolean =
-        FORBIDDEN_JVM_ARG_PREFIXES.any(arg::startsWith) ||
-            arg in EXACT_FORBIDDEN_JVM_ARGS ||
-            (arg.startsWith(MAZEWALL_PROP_PREFIX) && !arg.startsWith(IDLE_TIMEOUT_PROP_PREFIX))
 
     fun buildPreExecJvmArgs(
         extraJvmArgs: List<String>,
@@ -137,6 +66,8 @@ internal object PortalPreExecLauncher {
         result.addAll(extraJvmArgs)
         result.add(NO_PERF_DATA_FLAG)
         result.add(NO_CONTAINER_SUPPORT_FLAG)
+        result.add("-XX:+DisableAttachMechanism")
+        result.add("-XX:-EnableDynamicAgentLoading")
         if (extraJvmArgs.none { it.startsWith(ACTIVE_PROCESSOR_COUNT_PREFIX) }) {
             result.add("$ACTIVE_PROCESSOR_COUNT_PREFIX$defaultActiveProcessors")
         }
@@ -160,7 +91,8 @@ internal object PortalPreExecLauncher {
             "portal launch preparation must not modify the worker command line"
         }
         val builderEnv = builder.environment()
-        ENV_JVM_INJECTION_VARS.forEach(builderEnv::remove)
+        io.mazewall.portal.spi.PortalWorkerLaunchSecurity.ENV_JVM_INJECTION_VARS
+            .forEach(builderEnv::remove)
         val env = java.util.Map.copyOf(builderEnv)
         val workingDir = builder.directory()?.toPath() ?: Path.of(System.getProperty("user.dir"))
         return MaterializedLaunchContext(preparedCommand, env, workingDir)
@@ -215,12 +147,7 @@ internal object PortalPreExecLauncher {
         peer: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         expectedPid: Long,
     ) {
-        val peerCred = UnixPeerCredentials.observe(LinuxNative.snapshot(), peer)
-        val brokerUid = PosixPathTrust.currentUid() and UNSIGNED_INT_MASK
-        val brokerGid = PosixPathTrust.currentGid() and UNSIGNED_INT_MASK
-        require(peerCred.pid == expectedPid && peerCred.uid == brokerUid && peerCred.gid == brokerGid) {
-            "portal worker peer credentials (${peerCred.pid}:${peerCred.uid}:${peerCred.gid}) " +
-                "do not match spawned worker ($expectedPid:$brokerUid:$brokerGid)"
-        }
+        io.mazewall.portal.spi.PortalSeqpacketBridge
+            .verifyPeerCredentials(LinuxNative.snapshot(), peer, expectedPid)
     }
 }

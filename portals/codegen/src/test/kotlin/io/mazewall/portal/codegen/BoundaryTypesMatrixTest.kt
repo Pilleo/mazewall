@@ -214,6 +214,20 @@ class BoundaryTypesMatrixTest {
         assertTrue(bad.message.orEmpty().contains("InputStream"))
     }
 
+    @OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+    @Test
+    fun `accepts PortalBlob only as direct inbound parameter`() {
+        val ctx = PathContext.parameter("Svc", "upload", "blob")
+        assertEquals(Kind.Blob, BoundaryTypes.kindOfParameter(io.mazewall.portal.PortalBlob::class.java, ctx))
+        assertEquals(Kind.Blob, BoundaryTypes.kindOf(io.mazewall.portal.PortalBlob::class.java))
+        assertFailsWith<IllegalArgumentException> {
+            BoundaryTypes.kindOfResult(io.mazewall.portal.PortalBlob::class.java, ctx)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            BoundaryTypes.kindOfValue(io.mazewall.portal.PortalBlob::class.java, ctx)
+        }
+    }
+
     @Test
     fun `rejects schema nesting depth above 32`() {
         var ctx = PathContext.unspecified("root")

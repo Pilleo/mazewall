@@ -143,6 +143,12 @@ class ProcessBrokerStartupCleanupIntegrationTest {
                     buf: io.mazewall.ffi.memory.ManagedSegment,
                     count: Long,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = throw fatal
+
+                override fun writev(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    iov: io.mazewall.ffi.memory.ManagedSegment,
+                    iovcnt: Int,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = throw fatal
             }
         })
         try {
@@ -708,6 +714,18 @@ class ProcessBrokerStartupCleanupIntegrationTest {
                             check(releaseWrite.await(2, TimeUnit.SECONDS))
                         }
                         return runtime.memory.write(fd, buf, count)
+                    }
+
+                    override fun writev(
+                        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                        iov: io.mazewall.ffi.memory.ManagedSegment,
+                        iovcnt: Int,
+                    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                        if (Thread.currentThread() === firstThread.get() && gateOnce.compareAndSet(true, false)) {
+                            firstWrite.countDown()
+                            check(releaseWrite.await(2, TimeUnit.SECONDS))
+                        }
+                        return runtime.memory.writev(fd, iov, iovcnt)
                     }
                 }
             })

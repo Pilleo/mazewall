@@ -155,6 +155,32 @@ public interface NativeFileSystem {    /** Optional capability; unsupported engi
     ): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
+    /**
+     * Creates an anonymous memory file descriptor via `memfd_create(2)`.
+     * On pre-6.3 kernels where `MFD_NOEXEC_SEAL` fails with `EINVAL`, implementations may fall
+     * back only to `MFD_CLOEXEC | MFD_ALLOW_SEALING` (omitting `MFD_NOEXEC_SEAL` and without
+     * applying `F_SEAL_EXEC` before the caller populates the descriptor), never downgrading
+     * write/shrink/grow/seal immutability guarantees.
+     */
+    public fun memfdCreate(
+        name: String,
+        flags: Int,
+    ): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+
+    /** Applies [seals] (`F_SEAL_*`) to a sealable descriptor via `fcntl(F_ADD_SEALS)`. */
+    public fun fcntlAddSeals(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        seals: Int,
+    ): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+
+    /** Queries applied `F_SEAL_*` flags on [fd] via `fcntl(F_GET_SEALS)`. */
+    public fun fcntlGetSeals(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+    ): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+
     public fun mmap(
         addr: Long,
         length: Long,
@@ -349,6 +375,13 @@ public interface NativeMemory {    public fun processVmReadv(
         buf: ManagedSegment,
         count: Long,
     ): SyscallResult<Long, SyscallHandledState.Unhandled>
+
+    public fun writev(
+        fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+        iov: ManagedSegment,
+        iovcnt: Int,
+    ): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
     public context(arena: NativeArena)
     fun newSockFProg(

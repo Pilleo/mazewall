@@ -167,6 +167,7 @@ public object NativeConstants { // Poll events
 
     // mmap(2) constants (linux/mman.h, arch-independent on amd64/aarch64)
     public const val PROT_READ: Int = 0x1
+    public const val PROT_WRITE: Int = 0x2
     public const val MAP_PRIVATE: Int = 0x2
 
     /** pidfd_open(2): acquire a pidfd for the exact thread rather than its thread-group leader. */
@@ -199,9 +200,22 @@ public object NativeConstants { // Poll events
     public const val F_OFD_SETLKW: Int = 38
     public const val F_SETLEASE: Int = 1024
     public const val F_NOTIFY: Int = 1026
+    public const val F_ADD_SEALS: Int = 1033
+    public const val F_GET_SEALS: Int = 1034
     public const val FD_CLOEXEC: Int = 1
     public const val O_NONBLOCK: Long = 0x800L
     public const val O_ASYNC: Int = 0x2000
+
+    // memfd_create(2) flags and file seals (linux/memfd.h / fcntl.h, arch-independent)
+    public const val MFD_CLOEXEC: Int = 0x0001
+    public const val MFD_ALLOW_SEALING: Int = 0x0002
+    public const val MFD_NOEXEC_SEAL: Int = 0x0008
+    public const val F_SEAL_SEAL: Int = 0x0001
+    public const val F_SEAL_SHRINK: Int = 0x0002
+    public const val F_SEAL_GROW: Int = 0x0004
+    public const val F_SEAL_WRITE: Int = 0x0008
+    public const val F_SEAL_FUTURE_WRITE: Int = 0x0010
+    public const val F_SEAL_EXEC: Int = 0x0020
 
     // ioctl(2) requests
     public const val TCGETS: Int = 0x5401
@@ -251,6 +265,7 @@ public object NativeConstants { // Poll events
     // Scheduler / priority / clone flags
     public const val PRIO_PROCESS: Int = 0
     public const val CLONE_NEW_MASK: Int = 0x7E020000
+    public const val CLONE_INTO_CGROUP: Long = 0x200000000L
 
     // POSIX signals
     public const val SIGKILL: Int = 9

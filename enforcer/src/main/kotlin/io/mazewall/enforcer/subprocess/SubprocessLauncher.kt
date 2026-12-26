@@ -19,9 +19,11 @@ import io.mazewall.landlock.SubprocessLandlockRuleset
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.NativeSyscallException
+import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.subprocess.ChildCloseStrategy
+import io.mazewall.platform.subprocess.Dup2Binding
 import io.mazewall.platform.subprocess.ElfInterpreterParser
 import io.mazewall.platform.subprocess.ElfLinkage
 import io.mazewall.platform.subprocess.MIN_SAFE_CHILD_FD
@@ -34,6 +36,7 @@ import io.mazewall.platform.subprocess.SubprocessSocketChannel
 import io.mazewall.platform.subprocess.SubprocessSpawnHelper
 import io.mazewall.platform.subprocess.SubprocessSpawnRequest
 import io.mazewall.platform.subprocess.isFdMissingCloseOnExec
+import io.mazewall.platform.subprocess.normalizeChildStdioFd
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.ErrnoMapping
 import io.mazewall.platform.syscall.PrctlCommand
@@ -116,6 +119,8 @@ internal data class SpawnExecutionInputs(
 internal object SubprocessLauncher {
     private const val MIN_LANDLOCK_ABI = 1
     private const val ABI_IPC_SCOPING = 6
+    private const val INHERITED_CHILD_FD3 = 3
+    private const val INHERITED_FD3_MIN_UNRESERVED = 4
     private val PROC_SELF_FD = Path.of("/proc/self/fd")
 
     internal val logger: Logger = Logger.getLogger(SubprocessLauncher::class.java.name)
@@ -241,58 +246,110 @@ internal object SubprocessLauncher {
         landlockAbiProvider: () -> Int = { Platform.featureSnapshot.matrix.landlockAbiVersion },
         arch: Arch = Arch.current(),
         logNewExec: Boolean = false,
+        inheritedFd3: OwnedUnixSocketFd? = null,
     ): PreExecLandlockOutcome {
+        var unownedFd3: OwnedUnixSocketFd? = inheritedFd3
+        var preparedLandlock: SubprocessLandlockRuleset? = null
+        return ResourceRetirement.runWithRollback(
+            action = {
+                val (landlockAbi, resolvedWorkingDir, linkages) = prepareLandlockOnlyPrerequisites(spec, engine, isLinux, landlockAbiProvider, inheritedFd3)
+                val landlock = SubprocessLandlockComposer.prepare(spec, linkages, landlockAbi, engine).also { preparedLandlock = it }
+                val (stdio, consumedFd3) = prepareLandlockOnlyStdio(spec, engine, inheritedFd3)
+                if (consumedFd3) unownedFd3 = null
+                preparedLandlock = null
+                val process =
+                    ResourceRetirement.runWithRollback(
+                        action = {
+                            val minUnreservedFd = landlockOnlyMinUnreservedFd(spec, inheritedFd3)
+                            val closeStrategy =
+                                if (engine.subprocess.spawnCapabilities().hasAddCloseFromNp) {
+                                    ChildCloseStrategy.CloseFrom(minUnreservedFd)
+                                } else {
+                                    ChildCloseStrategy.CloseRangeUnshare(minUnreservedFd)
+                                }
+                            val inputs =
+                                SpawnExecutionInputs(
+                                    engine = engine,
+                                    poller = pollerProvider(),
+                                    arch = arch,
+                                    resolvedExecutable = linkages.keys.first(),
+                                    argv = listOf(linkages.keys.first().toString()) + spec.command.drop(1),
+                                    envp = spec.environment.entries.map { (key, value) -> "$key=$value" },
+                                    fileActionsPlan = SubprocessFileActionsPlan(resolvedWorkingDir.toString(), stdio.bindings, closeStrategy, minUnreservedFd),
+                                    landlock = landlock,
+                                    bpfProgram = null,
+                                    stdio = stdio,
+                                    securityMode = SpawnSecurityMode.UnfilteredHost("Portal worker"),
+                                    logNewExec = logNewExec,
+                                )
+                            launchAndAwait(inputs)
+                        },
+                        rollback = {
+                            closeDescriptorsQuietly(engine, stdio.allOwnedFds())
+                            landlock.retire()
+                        },
+                    )
+                PreExecLandlockOutcome(
+                    process = process,
+                    landlockAbi = landlockAbi,
+                    signalScopedByLandlock = landlockAbi >= ABI_IPC_SCOPING,
+                )
+            },
+            rollback = {
+                preparedLandlock?.let { it.retire() }
+                unownedFd3?.let { closeDescriptorsQuietly(engine, listOf(it)) }
+            },
+        )
+    }
+
+    private fun prepareLandlockOnlyPrerequisites(
+        spec: ProcessSandboxSpec,
+        engine: NativeEngine,
+        isLinux: Boolean,
+        landlockAbiProvider: () -> Int,
+        inheritedFd3: OwnedUnixSocketFd?,
+    ): Triple<Int, Path, LinkedHashMap<Path, ElfLinkage>> {
         if (!isLinux) {
             throw UnsupportedPlatformException("Portal worker pre-exec Landlock requires Linux.")
         }
+        if (inheritedFd3 != null) {
+            require(inheritedFd3.isLiveForIo()) { "inheritedFd3 must be an open owned UnixSocket descriptor" }
+            require(spec.networkPolicy !is io.mazewall.enforcer.api.ProcessNetworkPolicy.PreConnectedProxy) {
+                "inheritedFd3 cannot be combined with PreConnectedProxy"
+            }
+        }
         val landlockAbi = verifyLandlockOnlyPrerequisites(engine, landlockAbiProvider)
         ContainmentChildLaunch.requireUnfiltered("Portal worker")
-        val caps = engine.subprocess.spawnCapabilities()
-        val resolvedWorkingDir = resolveWorkingDirectory(spec.workingDir)
-        val linkages = parseExecutableLinkages(spec)
-        val resolvedExecutable = linkages.keys.first()
-        val landlock = SubprocessLandlockComposer.prepare(spec, linkages, landlockAbi, engine)
-        var stdio: PreparedStdio? = null
-        val process =
+        return Triple(landlockAbi, resolveWorkingDirectory(spec.workingDir), parseExecutableLinkages(spec))
+    }
+
+    private fun landlockOnlyMinUnreservedFd(
+        spec: ProcessSandboxSpec,
+        inheritedFd3: OwnedUnixSocketFd?,
+    ): Int {
+        val base = minUnreservedFdFor(spec.networkPolicy)
+        return if (inheritedFd3 != null) maxOf(base, INHERITED_FD3_MIN_UNRESERVED) else base
+    }
+
+    private fun prepareLandlockOnlyStdio(
+        spec: ProcessSandboxSpec,
+        engine: NativeEngine,
+        inheritedFd3: OwnedUnixSocketFd?,
+    ): Pair<PreparedStdio, Boolean> {
+        val minUnreservedFd = landlockOnlyMinUnreservedFd(spec, inheritedFd3)
+        val baseStdio = prepareStdio(spec, engine, minUnreservedFd)
+        if (inheritedFd3 == null) return baseStdio to false
+        val normalizedFd3 =
             ResourceRetirement.runWithRollback(
-                action = {
-                    val minUnreservedFd = minUnreservedFdFor(spec.networkPolicy)
-                    val preparedStdio = prepareStdio(spec, engine, minUnreservedFd)
-                    stdio = preparedStdio
-                    val closeStrategy =
-                        if (caps.hasAddCloseFromNp) {
-                            ChildCloseStrategy.CloseFrom(minUnreservedFd)
-                        } else {
-                            ChildCloseStrategy.CloseRangeUnshare(minUnreservedFd)
-                        }
-                    val inputs =
-                        SpawnExecutionInputs(
-                            engine = engine,
-                            poller = pollerProvider(),
-                            arch = arch,
-                            resolvedExecutable = resolvedExecutable,
-                            argv = listOf(resolvedExecutable.toString()) + spec.command.drop(1),
-                            envp = spec.environment.entries.map { (key, value) -> "$key=$value" },
-                            fileActionsPlan = SubprocessFileActionsPlan(resolvedWorkingDir.toString(), preparedStdio.bindings, closeStrategy, minUnreservedFd),
-                            landlock = landlock,
-                            bpfProgram = null,
-                            stdio = preparedStdio,
-                            securityMode = SpawnSecurityMode.UnfilteredHost("Portal worker"),
-                            logNewExec = logNewExec,
-                        )
-                    stdio = null
-                    launchAndAwait(inputs)
-                },
-                rollback = {
-                    stdio?.let { closeDescriptorsQuietly(engine, it.allOwnedFds()) }
-                    landlock.retire()
-                },
+                action = { normalizeChildStdioFd(engine, inheritedFd3, FileDescriptorRole.UnixSocket, minUnreservedFd) },
+                rollback = { closeDescriptorsQuietly(engine, baseStdio.allOwnedFds()) },
             )
-        return PreExecLandlockOutcome(
-            process = process,
-            landlockAbi = landlockAbi,
-            signalScopedByLandlock = landlockAbi >= ABI_IPC_SCOPING,
-        )
+        val merged =
+            baseStdio.copy(
+                bindings = baseStdio.bindings + Dup2Binding(normalizedFd3.value, INHERITED_CHILD_FD3),
+                childOwnedFds = baseStdio.childOwnedFds + normalizedFd3,
+            )
+        return merged to true
     }
 
     private fun verifyLandlockOnlyPrerequisites(

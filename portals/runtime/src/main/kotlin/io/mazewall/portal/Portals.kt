@@ -95,7 +95,19 @@ public object Portals {
                 schemaFingerprint = schema.fingerprint,
                 guestClasspath = guestClasspath,
             )
-        val effectiveLimits = if (config.grantRoots.isEmpty) config.limits.copy(maxCapabilities = 0) else config.limits
+        val hasAuxiliaryParams =
+            schema.methods.any { method ->
+                method.parameters.any {
+                    it.kind is io.mazewall.portal.spi.schema.BoundaryTypes.Kind.Blob ||
+                        it.kind is io.mazewall.portal.spi.schema.BoundaryTypes.Kind.InputSnapshot
+                }
+            }
+        val effectiveLimits =
+            if (config.grantRoots.isEmpty && !hasAuxiliaryParams) {
+                config.limits.copy(maxCapabilities = 0)
+            } else {
+                config.limits
+            }
         val issuer = PortalGrantIssuer()
         val policy =
             PortalBrokerPolicy(

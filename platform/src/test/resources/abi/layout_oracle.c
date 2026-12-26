@@ -7,7 +7,9 @@
 #include <stdio.h>
 #include <linux/filter.h>
 #include <linux/landlock.h>
+#include <linux/memfd.h>
 #include <linux/openat2.h>
+#include <linux/sched.h>
 #include <linux/seccomp.h>
 #include <linux/tcp.h>
 #include <netinet/in.h>
@@ -176,6 +178,18 @@ int main(void) {
 #ifdef __NR_memfd_create
     CONST(__NR_memfd_create);
 #endif
+#ifdef __NR_splice
+    CONST(__NR_splice);
+#endif
+#ifdef __NR_tee
+    CONST(__NR_tee);
+#endif
+#ifdef __NR_vmsplice
+    CONST(__NR_vmsplice);
+#endif
+#ifdef __NR_pipe2
+    CONST(__NR_pipe2);
+#endif
 #ifdef __NR_bpf
     CONST(__NR_bpf);
 #endif
@@ -245,7 +259,41 @@ int main(void) {
     OFFSET(stat, st_mode);
     OFFSET(stat, st_size);
     CONST(PROT_READ);
+    CONST(PROT_WRITE);
     CONST(MAP_PRIVATE);
+#ifdef MFD_CLOEXEC
+    CONST(MFD_CLOEXEC);
+#endif
+#ifdef MFD_ALLOW_SEALING
+    CONST(MFD_ALLOW_SEALING);
+#endif
+#ifdef MFD_NOEXEC_SEAL
+    CONST(MFD_NOEXEC_SEAL);
+#endif
+#ifdef F_ADD_SEALS
+    CONST(F_ADD_SEALS);
+#endif
+#ifdef F_GET_SEALS
+    CONST(F_GET_SEALS);
+#endif
+#ifdef F_SEAL_SEAL
+    CONST(F_SEAL_SEAL);
+#endif
+#ifdef F_SEAL_SHRINK
+    CONST(F_SEAL_SHRINK);
+#endif
+#ifdef F_SEAL_GROW
+    CONST(F_SEAL_GROW);
+#endif
+#ifdef F_SEAL_WRITE
+    CONST(F_SEAL_WRITE);
+#endif
+#ifdef F_SEAL_FUTURE_WRITE
+    CONST(F_SEAL_FUTURE_WRITE);
+#endif
+#ifdef F_SEAL_EXEC
+    CONST(F_SEAL_EXEC);
+#endif
     CONST(SECCOMP_IOCTL_NOTIF_ID_VALID);
 #ifdef __NR_fchmodat2
     CONST(__NR_fchmodat2);
@@ -306,6 +354,14 @@ int main(void) {
 #endif
 #ifdef PIDFD_THREAD
     CONST(PIDFD_THREAD);
+#endif
+#ifdef CLONE_INTO_CGROUP
+    CONST(CLONE_INTO_CGROUP);
+    SIZE(clone_args); ALIGN(clone_args);
+    OFFSET(clone_args, flags); OFFSET(clone_args, pidfd); OFFSET(clone_args, child_tid);
+    OFFSET(clone_args, parent_tid); OFFSET(clone_args, exit_signal); OFFSET(clone_args, stack);
+    OFFSET(clone_args, stack_size); OFFSET(clone_args, tls); OFFSET(clone_args, set_tid);
+    OFFSET(clone_args, set_tid_size); OFFSET(clone_args, cgroup);
 #endif
     RECORD(mw_live_request_v1);
     OFFSET(mw_live_request_v1, abi_version); OFFSET(mw_live_request_v1, struct_bytes); OFFSET(mw_live_request_v1, operation); OFFSET(mw_live_request_v1, reserved0);

@@ -26,6 +26,7 @@ internal class PortalOperationOwner(
     private val limits: PortalRuntimeLimits,
     private val admission: PortalCallAdmission = PortalCallAdmission(limits),
     private val checkAdmission: () -> Unit = {},
+    maxConcurrencyPerWorker: Int = 1,
 ) {
     private sealed interface AdmissionPhase {
         data object Active : AdmissionPhase
@@ -72,7 +73,10 @@ internal class PortalOperationOwner(
     private val metrics = AtomicReference(OperationMetrics())
     private val queueLock = Any()
     private val pendingQueue = ArrayDeque<OwnedPortalInvocation<*>>()
-    private val dispatchPermits = Semaphore(limits.workers, true)
+    private val dispatchPermits = Semaphore(
+        (limits.workers.toLong() * maxConcurrencyPerWorker.toLong()).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt(),
+        true,
+    )
     private val dispatch = Executors.newThreadPerTaskExecutor(
         Thread
             .ofVirtual()

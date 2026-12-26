@@ -98,7 +98,16 @@ class NonblockingUnixStreamTest {
         private val onRead: (ManagedSegment, Long) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _ ->
             LinuxNative.SyscallResult.Success(0L)
         },
+        private val onWritev: (ManagedSegment, Int) -> LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = { _, _ ->
+            LinuxNative.SyscallResult.Error(NativeConstants.ENOSYS, -1L)
+        },
     ) : NativeMemory {
+        override fun writev(
+            fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+            iov: ManagedSegment,
+            iovcnt: Int,
+        ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = onWritev(iov, iovcnt)
+
         override fun write(
             fd: FileDescriptor<*, FdState.Open, FdOwnership>,
             buf: ManagedSegment,
@@ -231,6 +240,41 @@ class NonblockingUnixStreamTest {
             onIoFailure = { throw IOException(it) },
         )
         assertContentEquals(payload, received.toByteArray())
+    }
+
+    @Test
+    fun `writeVectored performs optimistic writev and handles short write across header and payload`() {
+        val header = byteArrayOf(1, 2, 3, 4)
+        val payload = byteArrayOf(5, 6, 7, 8, 9)
+        var polls = 0
+        val raw = FakeRaw(onPoll = { pfd, _ ->
+            polls++
+            pfd.setRevents(pfd.getEvents())
+            LinuxNative.SyscallResult.Success(1L)
+        })
+        val seenIovcnt = mutableListOf<Int>()
+        var step = 0
+        val memory = FakeMemory(onWritev = { _, iovcnt ->
+            step++
+            seenIovcnt += iovcnt
+            when (step) {
+                1 -> LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L)
+                2 -> LinuxNative.SyscallResult.Success(2L) // mid-header
+                3 -> LinuxNative.SyscallResult.Success(4L) // crosses into payload
+                else -> LinuxNative.SyscallResult.Success(3L) // remainder of payload
+            }
+        })
+        val stream = NonblockingUnixStream(raw, memory, socket)
+        stream.writeVectored(
+            header = header,
+            payload = payload,
+            deadline = Deadline.afterMillis(1_000),
+            checkAbort = {},
+            onTimeout = { throw TimeoutException() },
+            onIoFailure = { throw IOException(it) },
+        )
+        assertEquals(listOf(2, 2, 2, 1), seenIovcnt)
+        assertEquals(1, polls, "poll must run only after EAGAIN")
     }
 
     @Test

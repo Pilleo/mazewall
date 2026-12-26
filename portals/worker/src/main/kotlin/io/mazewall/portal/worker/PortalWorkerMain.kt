@@ -106,6 +106,8 @@ public object PortalWorkerMain {
         val auditCanary: Path?,
         val guestClasspath: List<Path> = emptyList(),
         val runtimeConfig: RuntimePortalWorkerConfig? = null,
+        val maxConcurrency: Int = 1,
+        val inheritedFd: Int? = null,
     )
 
     internal interface WorkerStartupChannel {
@@ -141,14 +143,13 @@ public object PortalWorkerMain {
         require(guestClasspath.isEmpty() || rawConfig == null) { "raw portal worker cannot be combined with ${PortalWorkerArgs.GUEST_CLASSPATH}" }
         require(rawConfig == null || runtimeConfig == null) { "raw portal worker cannot be combined with runtime portal worker" }
         val parentSession =
-            PortalWorkerArgs.optionalValue(
-                args = args,
-                flag = PortalWorkerArgs.PARENT_SESSION,
-                duplicateMessage = "duplicate required parent startup session",
-                missingMessage = "missing required parent session",
-            )
+            PortalWorkerArgs.optionalValue(args, PortalWorkerArgs.PARENT_SESSION, "duplicate required parent startup session", "missing required parent session")
         val parent = parseParentLaunchOptions(args, parentSession)
         val (group, bundle) = parseGenerationSelectors(args, rawConfig, enforceStrict = parentSession != null && runtimeConfig == null)
+        val inheritedFd = PortalWorkerInheritedFd.parse(args)
+        if (inheritedFd != null) {
+            require(args[0] == "inherited-fd:3") { "Expected socket placeholder 'inherited-fd:3' when --inherited-fd 3 is set" }
+        }
         return WorkerLaunchDecision.Ready(
             WorkerLaunchPlan(
                 socketPath = args[0],
@@ -166,6 +167,8 @@ public object PortalWorkerMain {
                 auditCanary = parseAuditCanary(args),
                 guestClasspath = guestClasspath,
                 runtimeConfig = runtimeConfig,
+                maxConcurrency = parseMaxConcurrency(args),
+                inheritedFd = inheritedFd,
             ),
         )
     }
@@ -257,7 +260,6 @@ public object PortalWorkerMain {
                 null
             }
         if (enabled) {
-            require(PortalWorkerArgs.ISOLATED_LAUNCH_ID !in args) { "--pre-exec-landlock cannot be combined with --isolated-launch-id" }
             return PreExecMode.Enabled(canary = canary, allowScratchFsWrites = allowScratchFsWrites)
         }
         return PreExecMode.Disabled
@@ -282,16 +284,13 @@ public object PortalWorkerMain {
         return timeout
     }
 
+    internal fun parseMaxConcurrency(args: Array<String>): Int = PortalWorkerArgs.parseMaxConcurrency(args)
+
     internal fun parseAuditCanary(args: Array<String>): Path? =
-        PortalWorkerArgs
-            .optionalValue(
-                args = args,
-                flag = PortalWorkerArgs.AUDIT_CANARY,
-                missingMessage = "missing --audit-canary path",
-            )?.let { raw ->
-                require(raw.isNotEmpty() && !raw.startsWith("--")) { "invalid --audit-canary path" }
-                Path.of(raw)
-            }
+        PortalWorkerArgs.optionalValue(args, PortalWorkerArgs.AUDIT_CANARY, missingMessage = "missing --audit-canary path")?.let { raw ->
+            require(raw.isNotEmpty() && !raw.startsWith("--")) { "invalid --audit-canary path" }
+            Path.of(raw)
+        }
 
     // SUPPRESSION-RATIONALE: [process-exit-boundary] Any uncaught worker Throwable must map to halt(1) so non-daemon guest threads or hung shutdown hooks cannot keep the worker alive.
     @Suppress("TooGenericExceptionCaught")
@@ -316,7 +315,7 @@ public object PortalWorkerMain {
             val maxOpenFiles = PortalWorkerOpenFiles.apply(args)
             val receiptLifetime = PortalWorkerProcessReceiptLifetime()
             val sockets = RealSocketManager
-            val connected = sockets.connect(plan.socketPath)
+            val connected = PortalWorkerInheritedFd.openSocket(plan, sockets)
             val channel =
                 io.mazewall.platform.fd.ResourceRetirement
                     .runWithRollback(
@@ -362,6 +361,7 @@ public object PortalWorkerMain {
                                 runtimeConfig = plan.runtimeConfig,
                             ) { rawHandle = it }
                         },
+                        maxConcurrency = plan.maxConcurrency,
                         publishReady = {
                             if (plan.parentSession != null) {
                                 val checked = requireNotNull(startup)
@@ -650,6 +650,7 @@ public object PortalWorkerMain {
         requiredPolicy: () -> io.mazewall.enforcer.api.PolicyDefinition<*>? = { null },
         receiptLifetime: PortalWorkerReceiptLifetime = PortalWorkerReceiptLifetime.Execution,
         requireLandlockSignalScope: Boolean = true,
+        maxConcurrency: Int = 1,
     ) {
         var receipt: InstallationReceipt? = null
         val (driver, installed) =
@@ -678,14 +679,14 @@ public object PortalWorkerMain {
                             val _ = current.requireProcessWideSignalIsolation()
                         }
                     }
-                    val initialized = PortalWorkerDriver(transport, createDispatcher())
+                    val initialized = PortalWorkerDriver(transport, createDispatcher(), maxConcurrency = maxConcurrency)
                     publishReady(current)
                     initialized to current
                 },
                 rollback = { failure ->
                     // Closing RPC permits parent rollback before the JVM can print an uncaught failure.
                     attempt {
-                        System.err.println("portal worker startup rejected: ${failure.message?.take(MAX_REJECTION_MESSAGE_CHARS) ?: failure.javaClass.simpleName}")
+                        System.err.println("portal worker startup rejected: ${formatFailureMessage(failure)}")
                         System.err.flush()
                     }
                     attempt { transport.retire() }

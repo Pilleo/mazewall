@@ -34,7 +34,9 @@ class CAbiLayoutOracleTest {
         assertSubprocessOracleContracts(actual)
         assertStage5ProfilerOracleConstants(actual)
         assertScopedTcpInfoAndStatPrefix(actual)
+        assertMemfdAndSealConstants(actual)
         assertOpenFlagsAndHostSyscalls(actual)
+        assertCloneArgsAndCgroupConstants(actual)
     }
 
     @Test
@@ -185,6 +187,10 @@ class CAbiLayoutOracleTest {
                 "__NR_process_vm_readv" to arch[Syscall.PROCESS_VM_READV],
                 "__NR_process_vm_writev" to arch[Syscall.PROCESS_VM_WRITEV],
                 "__NR_memfd_create" to arch[Syscall.MEMFD_CREATE],
+                "__NR_splice" to arch[Syscall.SPLICE],
+                "__NR_tee" to arch[Syscall.TEE],
+                "__NR_vmsplice" to arch[Syscall.VMSPLICE],
+                "__NR_pipe2" to if (arch == Arch.AMD64) 293 else 59,
                 "__NR_bpf" to arch[Syscall.BPF],
             )
         expectedNrs.forEach { (macro, expected) ->
@@ -235,7 +241,51 @@ class CAbiLayoutOracleTest {
         assertEquals(Layouts.STAT_MODE_OFFSET, actual.getValue("offset.stat.st_mode"))
         assertEquals(Layouts.STAT_SIZE_OFFSET, actual.getValue("offset.stat.st_size"))
         assertEquals(NativeConstants.PROT_READ.toLong(), actual.getValue("const.PROT_READ"))
+        assertEquals(NativeConstants.PROT_WRITE.toLong(), actual.getValue("const.PROT_WRITE"))
         assertEquals(NativeConstants.MAP_PRIVATE.toLong(), actual.getValue("const.MAP_PRIVATE"))
+    }
+
+    private fun assertCloneArgsAndCgroupConstants(actual: Map<String, Long>) {
+        actual["const.CLONE_INTO_CGROUP"]?.let { value ->
+            assertEquals(NativeConstants.CLONE_INTO_CGROUP, value, "C ABI mismatch for CLONE_INTO_CGROUP")
+        }
+        actual["size.clone_args"]?.let { size ->
+            assertEquals(Layouts.CLONE_ARGS_SIZE, size, "clone_args size mismatch")
+            assertEquals(Layouts.CLONE_ARGS.byteAlignment(), actual.getValue("align.clone_args"))
+            assertEquals(Layouts.CLONE_ARGS_FLAGS_OFFSET, actual.getValue("offset.clone_args.flags"))
+            assertEquals(Layouts.CLONE_ARGS_PIDFD_OFFSET, actual.getValue("offset.clone_args.pidfd"))
+            assertEquals(Layouts.CLONE_ARGS_CHILD_TID_OFFSET, actual.getValue("offset.clone_args.child_tid"))
+            assertEquals(Layouts.CLONE_ARGS_PARENT_TID_OFFSET, actual.getValue("offset.clone_args.parent_tid"))
+            assertEquals(Layouts.CLONE_ARGS_EXIT_SIGNAL_OFFSET, actual.getValue("offset.clone_args.exit_signal"))
+            assertEquals(Layouts.CLONE_ARGS_STACK_OFFSET, actual.getValue("offset.clone_args.stack"))
+            assertEquals(Layouts.CLONE_ARGS_STACK_SIZE_OFFSET, actual.getValue("offset.clone_args.stack_size"))
+            assertEquals(Layouts.CLONE_ARGS_TLS_OFFSET, actual.getValue("offset.clone_args.tls"))
+            assertEquals(Layouts.CLONE_ARGS_SET_TID_OFFSET, actual.getValue("offset.clone_args.set_tid"))
+            assertEquals(Layouts.CLONE_ARGS_SET_TID_SIZE_OFFSET, actual.getValue("offset.clone_args.set_tid_size"))
+            assertEquals(Layouts.CLONE_ARGS_CGROUP_OFFSET, actual.getValue("offset.clone_args.cgroup"))
+        }
+    }
+
+    private fun assertMemfdAndSealConstants(actual: Map<String, Long>) {
+        val expected =
+            mapOf(
+                "const.MFD_CLOEXEC" to NativeConstants.MFD_CLOEXEC.toLong(),
+                "const.MFD_ALLOW_SEALING" to NativeConstants.MFD_ALLOW_SEALING.toLong(),
+                "const.MFD_NOEXEC_SEAL" to NativeConstants.MFD_NOEXEC_SEAL.toLong(),
+                "const.F_ADD_SEALS" to NativeConstants.F_ADD_SEALS.toLong(),
+                "const.F_GET_SEALS" to NativeConstants.F_GET_SEALS.toLong(),
+                "const.F_SEAL_SEAL" to NativeConstants.F_SEAL_SEAL.toLong(),
+                "const.F_SEAL_SHRINK" to NativeConstants.F_SEAL_SHRINK.toLong(),
+                "const.F_SEAL_GROW" to NativeConstants.F_SEAL_GROW.toLong(),
+                "const.F_SEAL_WRITE" to NativeConstants.F_SEAL_WRITE.toLong(),
+                "const.F_SEAL_FUTURE_WRITE" to NativeConstants.F_SEAL_FUTURE_WRITE.toLong(),
+                "const.F_SEAL_EXEC" to NativeConstants.F_SEAL_EXEC.toLong(),
+            )
+        expected.forEach { (key, value) ->
+            actual[key]?.let { hostValue ->
+                assertEquals(value, hostValue, "C ABI mismatch for $key")
+            }
+        }
     }
 
     private fun assertStage5ProfilerOracleConstants(actual: Map<String, Long>) {

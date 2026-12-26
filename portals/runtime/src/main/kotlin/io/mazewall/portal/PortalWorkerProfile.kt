@@ -14,8 +14,18 @@ public data class PortalWorkerProfile(
     public val memoryMaxBytes: Long? = null,
     public val cpuLimit: PortalCpuLimit? = null,
     public val maxTasks: Int? = null,
-    public val resources: PortalWorkerResourceLimits,
+    public val resources: PortalWorkerResourceLimits = PortalWorkerResourceLimits.none,
+    public val maxConcurrencyPerWorker: Int,
 ) {
+    /** Retains the constructor signature for profiles without explicit worker concurrency. */
+    public constructor(
+        maxHeapBytes: Long? = null,
+        memoryMaxBytes: Long? = null,
+        cpuLimit: PortalCpuLimit? = null,
+        maxTasks: Int? = null,
+        resources: PortalWorkerResourceLimits,
+    ) : this(maxHeapBytes, memoryMaxBytes, cpuLimit, maxTasks, resources, maxConcurrencyPerWorker = 1)
+
     /** Retains the original constructor with a task cap. */
     public constructor(
         maxHeapBytes: Long? = null,
@@ -34,6 +44,9 @@ public data class PortalWorkerProfile(
     public constructor() : this(maxTasks = null)
 
     init {
+        require(maxConcurrencyPerWorker in 1..MAX_CONCURRENCY_PER_WORKER) {
+            "portal worker maxConcurrencyPerWorker must be in 1..$MAX_CONCURRENCY_PER_WORKER"
+        }
         require(maxTasks == null || maxTasks > 0) { "portal worker maxTasks must be positive" }
         require(memoryMaxBytes == null || maxHeapBytes != null) {
             "portal worker memoryMaxBytes requires an explicit maxHeapBytes limit"
@@ -60,7 +73,7 @@ public data class PortalWorkerProfile(
         maxHeapBytes: Long? = this.maxHeapBytes,
         memoryMaxBytes: Long? = this.memoryMaxBytes,
         cpuLimit: PortalCpuLimit? = this.cpuLimit,
-    ): PortalWorkerProfile = copy(maxHeapBytes, memoryMaxBytes, cpuLimit, maxTasks, resources)
+    ): PortalWorkerProfile = copy(maxHeapBytes, memoryMaxBytes, cpuLimit, maxTasks, resources, maxConcurrencyPerWorker)
 
     /** Retains the copy signature for profiles with a task cap. */
     public fun copy(
@@ -68,7 +81,16 @@ public data class PortalWorkerProfile(
         memoryMaxBytes: Long? = this.memoryMaxBytes,
         cpuLimit: PortalCpuLimit? = this.cpuLimit,
         maxTasks: Int? = this.maxTasks,
-    ): PortalWorkerProfile = copy(maxHeapBytes, memoryMaxBytes, cpuLimit, maxTasks, resources)
+    ): PortalWorkerProfile = copy(maxHeapBytes, memoryMaxBytes, cpuLimit, maxTasks, resources, maxConcurrencyPerWorker)
+
+    /** Retains the copy signature for profiles with resource limits. */
+    public fun copy(
+        maxHeapBytes: Long? = this.maxHeapBytes,
+        memoryMaxBytes: Long? = this.memoryMaxBytes,
+        cpuLimit: PortalCpuLimit? = this.cpuLimit,
+        maxTasks: Int? = this.maxTasks,
+        resources: PortalWorkerResourceLimits = this.resources,
+    ): PortalWorkerProfile = copy(maxHeapBytes, memoryMaxBytes, cpuLimit, maxTasks, resources, maxConcurrencyPerWorker)
 
     internal fun resourceArguments(): List<String> =
         buildList {
@@ -83,6 +105,7 @@ public data class PortalWorkerProfile(
         const val MINIMUM_HEAP_BYTES: Long = 2L * 1024L * 1024L
         const val HEAP_ALIGNMENT_BYTES: Long = 1024L
         const val MINIMUM_NON_HEAP_HEADROOM_BYTES: Long = 32L * 1024L * 1024L
+        const val MAX_CONCURRENCY_PER_WORKER: Int = io.mazewall.portal.spi.PortalWorkerArgs.MAX_CONCURRENCY_PER_WORKER
     }
 }
 

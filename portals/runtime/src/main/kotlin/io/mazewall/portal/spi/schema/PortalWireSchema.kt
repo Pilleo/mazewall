@@ -46,7 +46,7 @@ public data class PortalWireReplyDescriptor(
 public object PortalWireSchema {
     // Schema version governs this representation. Codec version governs wire encoding rules.
     private const val SCHEMA_VERSION = "portal-schema-1"
-    private const val CODEC_VERSION = "portal-codec-1"
+    private const val CODEC_VERSION = "portal-codec-3"
     private const val GENERATED_ID_MODULUS = 1_000_000_000
     private const val GENERATED_ID_OFFSET = 1_000
 
@@ -136,7 +136,7 @@ public object PortalWireSchema {
             Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT,
             Kind.UriT, Kind.BigIntegerT,
             Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
-            Kind.ReadFd, Kind.UnitT,
+            Kind.ReadFd, Kind.Blob, Kind.UnitT,
             -> appendLine(field)
         }
     }
@@ -202,7 +202,7 @@ public object PortalWireSchema {
             Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT,
             Kind.UriT, Kind.BigIntegerT,
             Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
-            Kind.ReadFd, Kind.UnitT,
+            Kind.ReadFd, Kind.Blob, Kind.UnitT,
             -> Unit
         }
     }
@@ -230,7 +230,7 @@ public object PortalWireSchema {
             Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT,
             Kind.UriT, Kind.BigIntegerT,
             Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
-            Kind.ReadFd, Kind.UnitT,
+            Kind.ReadFd, Kind.Blob, Kind.UnitT,
             -> error("unexpected non-named kind: $kind")
         }
     }

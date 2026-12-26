@@ -43,7 +43,7 @@ internal object RuntimeClassfileDescs {
     val CD_SET: ClassDesc = ClassDesc.of("java.util.Set")
     val CD_OBJECTS: ClassDesc = ClassDesc.of("java.util.Objects")
     val CD_INPUT_STREAM: ClassDesc = ClassDesc.of("java.io.InputStream")
-    val CD_BYTE_ARRAY_INPUT_STREAM: ClassDesc = ClassDesc.of("java.io.ByteArrayInputStream")
+    val CD_PORTAL_BLOB: ClassDesc = ClassDesc.of("io.mazewall.portal.PortalBlob")
     val CD_UUID: ClassDesc = ClassDesc.of("java.util.UUID")
     val CD_INSTANT: ClassDesc = ClassDesc.of("java.time.Instant")
     val CD_LOCAL_DATE: ClassDesc = ClassDesc.of("java.time.LocalDate")
@@ -68,6 +68,7 @@ internal object RuntimeClassfileDescs {
     val CD_GENERATED_METHOD: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalMethod\$Generated")
     val CD_CODEC: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalCodec")
     val CD_RICH_CODEC: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalRichCodec")
+    val CD_AUX_CODEC: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalAuxiliaryCodec")
     val CD_READER: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalCodec\$Reader")
     val CD_WRITER: ClassDesc = ClassDesc.of("io.mazewall.portal.wire.PortalRequestWriter")
     val CD_READ_FD: ClassDesc = ClassDesc.of("io.mazewall.portal.Capability\$ReadFd")
@@ -263,5 +264,93 @@ internal object RuntimeClassfileDescs {
         data class FieldMember(
             val field: Field,
         ) : ReaderMember
+    }
+
+    fun emitWriteToString(
+        cb: CodeBuilder,
+        writerSlot: Int,
+        valueSlot: Int,
+    ) {
+        cb.aload(writerSlot)
+        cb.aload(valueSlot)
+        cb.invokevirtual(CD_OBJECT, "toString", MethodTypeDesc.of(CD_STRING))
+        cb.invokevirtual(CD_WRITER, "string", MethodTypeDesc.of(CD_VOID, CD_STRING))
+    }
+
+    fun emitWriteEnum(
+        cb: CodeBuilder,
+        writerSlot: Int,
+        valueSlot: Int,
+    ) {
+        cb.aload(writerSlot)
+        cb.aload(valueSlot)
+        cb.checkcast(CD_ENUM)
+        cb.invokevirtual(CD_WRITER, "enumValue", MethodTypeDesc.of(CD_VOID, CD_ENUM))
+    }
+
+    fun emitWriteBlob(
+        cb: CodeBuilder,
+        writerSlot: Int,
+        valueSlot: Int,
+    ) {
+        cb.aload(writerSlot)
+        cb.aload(valueSlot)
+        cb.checkcast(CD_PORTAL_BLOB)
+        cb.invokestatic(CD_AUX_CODEC, "blob", MethodTypeDesc.of(CD_VOID, CD_WRITER, CD_PORTAL_BLOB))
+    }
+
+    fun emitWriteSnapshot(
+        cb: CodeBuilder,
+        writerSlot: Int,
+        valueSlot: Int,
+        kind: Kind.InputSnapshot,
+    ) {
+        cb.aload(writerSlot)
+        cb.aload(valueSlot)
+        cb.checkcast(CD_INPUT_STREAM)
+        cb.loadConstant(kind.maximumBytes)
+        cb.invokevirtual(CD_WRITER, "inputSnapshot", MethodTypeDesc.of(CD_VOID, CD_INPUT_STREAM, CD_INT))
+    }
+
+    fun emitReadBlob(
+        cb: CodeBuilder,
+        readerSlot: Int,
+    ) {
+        cb.aload(readerSlot)
+        cb.invokestatic(CD_AUX_CODEC, "portalBlob", MethodTypeDesc.of(CD_PORTAL_BLOB, CD_READER))
+    }
+
+    fun emitReadSnapshot(
+        cb: CodeBuilder,
+        readerSlot: Int,
+        kind: Kind.InputSnapshot,
+    ) {
+        cb.aload(readerSlot)
+        cb.loadConstant(kind.maximumBytes)
+        cb.invokestatic(CD_AUX_CODEC, "inputSnapshot", MethodTypeDesc.of(CD_INPUT_STREAM, CD_READER, CD_INT))
+    }
+
+    fun emitWritePrimitive(
+        cb: CodeBuilder,
+        writerSlot: Int,
+        valueSlot: Int,
+        spec: RuntimeCodecHelperEmitter.PrimitiveSpec,
+    ) {
+        cb.aload(writerSlot)
+        cb.aload(valueSlot)
+        emitUnboxOrCast(cb, spec.primitive)
+        cb.invokevirtual(CD_WRITER, spec.methodName, MethodTypeDesc.of(CD_VOID, spec.desc))
+    }
+
+    fun emitWriteRef(
+        cb: CodeBuilder,
+        writerSlot: Int,
+        valueSlot: Int,
+        spec: RuntimeCodecHelperEmitter.RefSpec,
+    ) {
+        cb.aload(writerSlot)
+        cb.aload(valueSlot)
+        cb.checkcast(spec.desc)
+        cb.invokevirtual(CD_WRITER, spec.methodName, MethodTypeDesc.of(CD_VOID, spec.desc))
     }
 }

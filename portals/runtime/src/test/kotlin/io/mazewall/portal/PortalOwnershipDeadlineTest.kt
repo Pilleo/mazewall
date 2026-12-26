@@ -3,7 +3,7 @@ package io.mazewall.portal
 import io.mazewall.enforcer.api.*
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readByte
-import io.mazewall.ffi.memory.writeByte
+import io.mazewall.ffi.networking.SupervisorSocketUtils
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.*
@@ -156,7 +156,8 @@ class PortalOwnershipDeadlineTest {
     ) {
         connection(dir) { channel, peer ->
             peer.write(ByteBuffer.wrap(PortalFrame(PortalKind.Request, 1, PortalMethod.Checksum, PortalPayload(ByteArray(0)), 1).headerBytes()))
-            assertThrows(PortalIncompleteFrameException::class.java) { channel.receive(500) }
+            assertThrows(IllegalArgumentException::class.java) { channel.receive(500) }
+            assertThrows(IllegalStateException::class.java) { channel.receive(500) }
         }
     }
 
@@ -235,14 +236,11 @@ class PortalOwnershipDeadlineTest {
             try {
                 PortalChannel(RealSocketManager.accept(server)).retireAfter { channel ->
                     val frame = PortalFrame(PortalKind.Request, 1, PortalMethod.Checksum, PortalPayload(ByteArray(0)), 2)
-                    NativeArena.ofConfined().use { arena ->
-                        val bytes = frame.headerBytes()
-                        val buffer = arena.allocate(bytes.size.toLong())
-                        bytes.forEachIndexed { i, b -> buffer.writeByte(i.toLong(), b) }
-                        SocketIo.writeFully(LinuxNative.memory, sender, buffer, bytes.size.toLong()).getOrThrow("write fixture")
+                    grant.borrow { fd ->
+                        val sent = SupervisorSocketUtils.sendFrameWithDescriptors(sender, frame.headerBytes(), ByteArray(0), listOf(fd), LinuxNative.networking)
+                        assertTrue(sent is LinuxNative.SyscallResult.Success<*, *>)
                     }
-                    grant.borrow { assertTrue(RealSocketManager.sendDescriptor(sender, it)) }
-                    assertThrows(PortalIncompleteFrameException::class.java) { channel.receive(1_000) }
+                    assertThrows(IllegalArgumentException::class.java) { channel.receive(1_000) }
                     val pathText = dir.resolve("unique-grant").toString()
                     val surviving = Files.list(Path.of("/proc/self/fd")).use { fds ->
                         fds.filter { runCatching { Files.readSymbolicLink(it).toString() }.getOrNull() == pathText }.count()

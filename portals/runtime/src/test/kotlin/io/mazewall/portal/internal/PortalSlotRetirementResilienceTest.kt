@@ -260,11 +260,9 @@ class PortalSlotRetirementResilienceTest {
         val cgroups = failingCgroupController {}
         val spawnedPids = AtomicInteger(1000)
         val harness = ownershipHarness(cgroups, PortalRestartBudget(maxRestarts = 1, window = Duration.ofMillis(150)))
-        val replacements = ArrayBlockingQueue<WorkerSlot>(8)
         harness.nextReplacement = {
             val pid = spawnedPids.incrementAndGet().toLong()
             val slot = harness.newSlot(pid)
-            replacements.add(slot)
             AcquiredWorker(slot, PortalWorkerLifecycle(io.mazewall.portal.PortalWorkerLifecycleState.STARTED, pid))
         }
         val firstDead = harness.newSlot(pid = 900L)
@@ -273,19 +271,19 @@ class PortalSlotRetirementResilienceTest {
         try {
             // Crash 1 consumes the single budget slot and replaces immediately.
             harness.ownership.scheduleRecycle(firstDead, RecycleReason.WORKER_FAILURE)
-            val afterCrash1 = assertNotNull(replacements.poll(5, TimeUnit.SECONDS))
+            val afterCrash1 = assertNotNull(harness.registries.idle.poll(5, TimeUnit.SECONDS))
             extraSlots.add(afterCrash1)
             assertEquals(ProcessBrokerLifecycle.Running, harness.lifecycle.get())
 
             // Caller timeouts do not consume the crash-loop budget.
             harness.ownership.scheduleRecycle(afterCrash1, RecycleReason.CALLER_TIMEOUT)
-            val afterTimeout1 = assertNotNull(replacements.poll(5, TimeUnit.SECONDS))
+            val afterTimeout1 = assertNotNull(harness.registries.idle.poll(5, TimeUnit.SECONDS))
             extraSlots.add(afterTimeout1)
             assertEquals(ProcessBrokerLifecycle.Running, harness.lifecycle.get())
 
             // Crash 2 hits cooldown instead of permanently locking the broker into Failed, then recovers after the window.
             harness.ownership.scheduleRecycle(afterTimeout1, RecycleReason.WORKER_FAILURE)
-            val afterCooldown = assertNotNull(replacements.poll(5, TimeUnit.SECONDS))
+            val afterCooldown = assertNotNull(harness.registries.idle.poll(5, TimeUnit.SECONDS))
             extraSlots.add(afterCooldown)
             assertEquals(ProcessBrokerLifecycle.Running, harness.lifecycle.get())
             assertEquals(setOf(afterCooldown), harness.registries.trackedSlots.toSet())

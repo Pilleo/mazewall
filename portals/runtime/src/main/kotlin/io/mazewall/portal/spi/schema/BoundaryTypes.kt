@@ -20,68 +20,12 @@ import java.lang.reflect.TypeVariable
 @MazewallInternal
 public object BoundaryTypes {
     public const val READ_FD: String = "io.mazewall.portal.Capability\$ReadFd"
+    public const val PORTAL_BLOB: String = "io.mazewall.portal.PortalBlob"
     private const val MAX_SCHEMA_DEPTH = 32
 
-    private val BOXED_PRIMITIVES: Map<Class<*>, Class<*>> =
-        mapOf(
-            java.lang.Boolean.TYPE to Boolean::class.javaObjectType,
-            java.lang.Byte.TYPE to Byte::class.javaObjectType,
-            java.lang.Short.TYPE to Short::class.javaObjectType,
-            java.lang.Integer.TYPE to Int::class.javaObjectType,
-            java.lang.Long.TYPE to Long::class.javaObjectType,
-            java.lang.Float.TYPE to Float::class.javaObjectType,
-            java.lang.Double.TYPE to Double::class.javaObjectType,
-            java.lang.Character.TYPE to Char::class.javaObjectType,
-            Void.TYPE to Void::class.java,
-        )
+    internal fun isBuiltInScalar(type: Class<*>): Boolean = type in BoundaryTypeTables.scalarValueKinds
 
-    private val scalarValueKinds: Map<Class<*>?, Kind.Value> =
-        mapOf(
-            Boolean::class.javaPrimitiveType to Kind.BooleanT,
-            Boolean::class.javaObjectType to Kind.BooleanT,
-            Byte::class.javaPrimitiveType to Kind.ByteT,
-            Byte::class.javaObjectType to Kind.ByteT,
-            Short::class.javaPrimitiveType to Kind.ShortT,
-            Short::class.javaObjectType to Kind.ShortT,
-            Int::class.javaPrimitiveType to Kind.IntT,
-            Int::class.javaObjectType to Kind.IntT,
-            Long::class.javaPrimitiveType to Kind.LongT,
-            Long::class.javaObjectType to Kind.LongT,
-            Float::class.javaPrimitiveType to Kind.FloatT,
-            Float::class.javaObjectType to Kind.FloatT,
-            Double::class.javaPrimitiveType to Kind.DoubleT,
-            Double::class.javaObjectType to Kind.DoubleT,
-            Char::class.javaPrimitiveType to Kind.CharT,
-            Char::class.javaObjectType to Kind.CharT,
-            String::class.java to Kind.StringT,
-            ByteArray::class.java to Kind.BytesT,
-            java.util.UUID::class.java to Kind.UuidT,
-            java.time.Instant::class.java to Kind.InstantT,
-            java.time.LocalDate::class.java to Kind.LocalDateT,
-            java.time.LocalTime::class.java to Kind.LocalTimeT,
-            java.time.LocalDateTime::class.java to Kind.LocalDateTimeT,
-            java.time.OffsetDateTime::class.java to Kind.OffsetDateTimeT,
-            java.time.ZonedDateTime::class.java to Kind.ZonedDateTimeT,
-            java.time.Duration::class.java to Kind.DurationT,
-            java.time.Period::class.java to Kind.PeriodT,
-            java.net.URI::class.java to Kind.UriT,
-            java.math.BigDecimal::class.java to Kind.BigDecimalT,
-            java.math.BigInteger::class.java to Kind.BigIntegerT,
-            IntArray::class.java to Kind.IntArrayT,
-            LongArray::class.java to Kind.LongArrayT,
-            FloatArray::class.java to Kind.FloatArrayT,
-            DoubleArray::class.java to Kind.DoubleArrayT,
-        )
-
-    private val MAP_KEY_EXCLUDED_SCALARS: Set<Kind.Value> =
-        setOf(Kind.BytesT, Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT)
-
-    private val BUILT_IN_CONTAINERS: Set<Class<*>> =
-        setOf(List::class.java, Set::class.java, java.util.Optional::class.java, Map::class.java)
-
-    internal fun isBuiltInScalar(type: Class<*>): Boolean = type in scalarValueKinds
-
-    internal fun isBuiltInContainer(type: Class<*>): Boolean = type in BUILT_IN_CONTAINERS
+    internal fun isBuiltInContainer(type: Class<*>): Boolean = type in BoundaryTypeTables.BUILT_IN_CONTAINERS
 
     @MazewallInternal
     public interface NullableInspector {
@@ -340,6 +284,9 @@ public object BoundaryTypes {
         public data object ReadFd : Parameter
 
         @MazewallInternal
+        public data object Blob : Parameter
+
+        @MazewallInternal
         public data class InputSnapshot(
             public val maximumBytes: Int,
         ) : Parameter {
@@ -465,10 +412,11 @@ public object BoundaryTypes {
             }
             return Kind.InputSnapshot(snapshot.maximumBytes)
         }
-        if (type is Class<*> && type.name == READ_FD) {
-            return Kind.ReadFd
+        return when {
+            type is Class<*> && type.name == READ_FD -> Kind.ReadFd
+            type is Class<*> && type.name == PORTAL_BLOB -> Kind.Blob
+            else -> kindOfValue(type, context, mutableSetOf(), nullableInspector, adapters)
         }
-        return kindOfValue(type, context, mutableSetOf(), nullableInspector, adapters)
     }
 
     public fun kindOfResult(
@@ -482,6 +430,9 @@ public object BoundaryTypes {
         }
         require(type !is Class<*> || type.name != READ_FD) {
             "portal boundary ${context.path}: Capability.ReadFd is supported only as a direct inbound parameter"
+        }
+        require(type !is Class<*> || type.name != PORTAL_BLOB) {
+            "portal boundary ${context.path}: PortalBlob is supported only as a direct inbound parameter"
         }
         return kindOfValue(type, context, mutableSetOf(), nullableInspector, adapters)
     }
@@ -512,12 +463,11 @@ public object BoundaryTypes {
         nullableInspector: NullableInspector = AnnotationNullableInspector,
         adapters: Map<Class<*>, AdapterSpec> = emptyMap(),
     ): Kind =
-        if (type == Void.TYPE || type == Void::class.java) {
-            Kind.UnitT
-        } else if (type is Class<*> && type.name == READ_FD) {
-            Kind.ReadFd
-        } else {
-            kindOfValue(type, PathContext.unspecified(type.typeName), stack, nullableInspector, adapters)
+        when {
+            type == Void.TYPE || type == Void::class.java -> Kind.UnitT
+            type is Class<*> && type.name == READ_FD -> Kind.ReadFd
+            type is Class<*> && type.name == PORTAL_BLOB -> Kind.Blob
+            else -> kindOfValue(type, PathContext.unspecified(type.typeName), stack, nullableInspector, adapters)
         }
 
     public fun kindOf(
@@ -539,7 +489,10 @@ public object BoundaryTypes {
         require(type.name != READ_FD) {
             "portal boundary ${context.path}: Capability.ReadFd is supported only as a direct inbound parameter"
         }
-        scalarValueKinds[type]?.let { return it }
+        require(type.name != PORTAL_BLOB) {
+            "portal boundary ${context.path}: PortalBlob is supported only as a direct inbound parameter"
+        }
+        BoundaryTypeTables.scalarValueKinds[type]?.let { return it }
         adapters[type]?.let { spec ->
             return Kind.AdaptedT(spec.id, BoundaryTypeName.fromClass(type), spec.wireKind)
         }
@@ -604,8 +557,8 @@ public object BoundaryTypes {
 
     private fun mapKeyKind(type: Type): Kind.Value? {
         val clazz = type as? Class<*> ?: return null
-        scalarValueKinds[clazz]?.let { scalar ->
-            return if (scalar in MAP_KEY_EXCLUDED_SCALARS) null else scalar
+        BoundaryTypeTables.scalarValueKinds[clazz]?.let { scalar ->
+            return if (scalar in BoundaryTypeTables.MAP_KEY_EXCLUDED_SCALARS) null else scalar
         }
         return if (clazz.isEnum) {
             Kind.EnumT(
@@ -746,7 +699,7 @@ public object BoundaryTypes {
         expected: Class<*>,
     ): Boolean = boxed(actual) == boxed(expected)
 
-    public fun boxed(type: Class<*>): Class<*> = if (type.isPrimitive) BOXED_PRIMITIVES[type] ?: type else type
+    public fun boxed(type: Class<*>): Class<*> = if (type.isPrimitive) BoundaryTypeTables.BOXED_PRIMITIVES[type] ?: type else type
 
     internal fun capitalizeAscii(name: String): String = name.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
 
@@ -768,7 +721,7 @@ public object BoundaryTypes {
             Kind.UriT, Kind.BigIntegerT,
             Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
             is Kind.EmptyObjectT, is Kind.EnumT,
-            Kind.ReadFd, is Kind.InputSnapshot, Kind.UnitT,
+            Kind.ReadFd, Kind.Blob, is Kind.InputSnapshot, Kind.UnitT,
             -> false
         }
 

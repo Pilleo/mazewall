@@ -18,6 +18,8 @@ public enum class FcntlCommand(
     SETOWN_EX(NativeConstants.F_SETOWN_EX),
     SETLEASE(NativeConstants.F_SETLEASE),
     NOTIFY(NativeConstants.F_NOTIFY),
+    ADD_SEALS(NativeConstants.F_ADD_SEALS),
+    GET_SEALS(NativeConstants.F_GET_SEALS),
 }
 
 /** Closed classification of a `waitid(2)` `siginfo_t` child status outcome. */

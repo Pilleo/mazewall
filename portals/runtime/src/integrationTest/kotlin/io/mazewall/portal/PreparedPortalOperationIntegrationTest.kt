@@ -158,6 +158,17 @@ class PreparedPortalOperationIntegrationTest {
                             requestProgress.countDown()
                         }
                     }
+
+                override fun writev(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    iov: io.mazewall.ffi.memory.ManagedSegment,
+                    iovcnt: Int,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                    snapshot.memory.writev(fd, iov, iovcnt).also { result ->
+                        if (Thread.currentThread() === invokingThread.get() && result is LinuxNative.SyscallResult.Success && result.value > 0L) {
+                            requestProgress.countDown()
+                        }
+                    }
             }
         })
         try {

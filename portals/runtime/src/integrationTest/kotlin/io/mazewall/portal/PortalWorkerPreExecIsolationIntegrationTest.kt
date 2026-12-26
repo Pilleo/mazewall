@@ -235,7 +235,7 @@ class PortalWorkerPreExecIsolationIntegrationTest {
             try {
                 val selfPid = ProcessHandle.current().pid()
                 PortalPreExecLauncher.verifyDirectWorkerPeerCredentials(serverPeer, selfPid)
-                assertThrows(IllegalArgumentException::class.java) {
+                assertThrows(IllegalStateException::class.java) {
                     PortalPreExecLauncher.verifyDirectWorkerPeerCredentials(serverPeer, selfPid + 1)
                 }
             } finally {
