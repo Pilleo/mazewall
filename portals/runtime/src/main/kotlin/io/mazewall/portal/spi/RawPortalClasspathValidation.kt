@@ -48,7 +48,13 @@ public object RawPortalClasspathValidation {
         validateHandlerClasspathInternal(
             entries = entries,
             policy = policy,
-            checkParentDirectoryTrust = policy is PortalContainmentPolicy.LinuxKernelStrict,
+            checkParentDirectoryTrust =
+                when (policy) {
+                    PortalContainmentPolicy.LinuxKernelStrict,
+                    PortalContainmentPolicy.LinuxContainerSeccompOnly,
+                    -> true
+                    PortalContainmentPolicy.CrossPlatformDevOnly -> false
+                },
         )
 
     /**
