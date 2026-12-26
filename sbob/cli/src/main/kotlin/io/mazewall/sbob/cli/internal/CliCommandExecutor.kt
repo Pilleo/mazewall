@@ -45,6 +45,7 @@ internal object CliCommandExecutor {
             "diff" to ::executeDiff,
             "reconcile" to ::executeReconcile,
             "xray" to CliXrayCommand::execute,
+            "xray-diff" to CliXrayDiffCommand::execute,
             "seal-jar" to ::executeSealJar,
             "seal-classpath-dir" to { parsed, out ->
                 CliLibraryCommands.executeSealClasspathDir(
