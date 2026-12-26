@@ -1,0 +1,277 @@
+package io.mazewall.profiler.jvmtiebpf.tools
+
+import io.mazewall.enforcer.api.execution.LiveCorridorPlan
+import io.mazewall.ffi.enforcer.internal.LiveCorridorPlanResolver
+import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
+import io.mazewall.profiler.api.BillOfBehavior
+import io.mazewall.profiler.api.EbpfLoad
+import io.mazewall.profiler.api.IncompleteProfileException
+import io.mazewall.profiler.api.IoUringVisibility
+import io.mazewall.profiler.api.PathResolutionQuality
+import io.mazewall.profiler.api.ProfileEnvironment
+import io.mazewall.profiler.api.ProfileIntegrity
+import io.mazewall.profiler.api.ProfileStrategy
+import io.mazewall.profiler.api.ProfilingCoverage
+import io.mazewall.profiler.api.ProfilingResult
+import io.mazewall.profiler.api.StackAttribution
+import io.mazewall.profiler.api.TraceEvent
+import io.mazewall.profiler.jvmtiebpf.agent.AgentCollection
+import io.mazewall.profiler.jvmtiebpf.agent.AgentEvent
+import io.mazewall.profiler.jvmtiebpf.agent.AgentFrame
+import io.mazewall.profiler.jvmtiebpf.agent.AgentRunOutcome
+import io.mazewall.profiler.jvmtiebpf.api.AgentOptions
+import io.mazewall.profiler.jvmtiebpf.api.JvmtiEbpfProfiler
+import io.mazewall.profiler.jvmtiebpf.attribution.ManagedFrameKind
+import io.mazewall.profiler.jvmtiebpf.ringbuf.CapturedOperand
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
+import java.net.URLClassLoader
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import javax.tools.ToolProvider
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class CorridorPlanCommandTest {
+    @TempDir
+    lateinit var tempDir: Path
+
+    @Test
+    fun `both MazewallProfiler USER_NOTIF and JvmtiEbpfProfiler export plans accepted by LiveCorridorPlanResolver`() {
+        val appJar = compileFixtureJar()
+        val entrySpec = "com.example.e2e.CorridorFixture#readSecret(Ljava/nio/file/Path;)[B"
+
+        // 1. MazewallProfiler USER_NOTIF profile document (descriptor == null)
+        val userNotifDoc = writeUserNotifProfileDocument()
+        val userNotifOut = tempDir.resolve("live-corridors-usernotif.json")
+        val userNotifStdout = ByteArrayOutputStream()
+        val userNotifExit =
+            CorridorPlanCommand.execute(
+                listOf(
+                    "--profile",
+                    userNotifDoc.toString(),
+                    "--entry",
+                    entrySpec,
+                    "--pin-jar",
+                    "fixture=$appJar",
+                    "--read-root",
+                    "/srv/secret",
+                    "--out",
+                    userNotifOut.toString(),
+                ),
+                stdout = PrintStream(userNotifStdout, true, StandardCharsets.UTF_8),
+            )
+        assertEquals(0, userNotifExit)
+        val userNotifReport = userNotifStdout.toString(StandardCharsets.UTF_8)
+        assertTrue(userNotifReport.contains("OBSERVATIONAL SEED"))
+
+        // 2. JvmtiEbpfProfiler profile document (descriptor != null, toPolicy() still fails closed!)
+        val ebpfDoc = writeJvmtiEbpfProfileDocument(appJar)
+        val ebpfOut = tempDir.resolve("live-corridors-ebpf.json")
+        val ebpfStdout = ByteArrayOutputStream()
+        val ebpfExit =
+            CorridorPlanCommand.execute(
+                listOf(
+                    "--profile",
+                    ebpfDoc.toString(),
+                    "--entry",
+                    entrySpec,
+                    "--pin-jar",
+                    "fixture=$appJar",
+                    "--read-root",
+                    "/srv/secret",
+                    "--out",
+                    ebpfOut.toString(),
+                ),
+                stdout = PrintStream(ebpfStdout, true, StandardCharsets.UTF_8),
+            )
+        assertEquals(0, ebpfExit)
+        val ebpfReport = ebpfStdout.toString(StandardCharsets.UTF_8)
+        assertTrue(ebpfReport.contains("UNTRUSTED OBSERVATIONAL SEED"))
+
+        // 3. Verify BOTH exported plans match exact file SHA-256 and resolve cleanly in :enforcer's LiveCorridorPlanResolver!
+        URLClassLoader(arrayOf(appJar.toUri().toURL()), ClassLoader.getSystemClassLoader()).use { loader ->
+            val fixtureClass = Class.forName("com.example.e2e.CorridorFixture", false, loader)
+            for ((outPath, report) in listOf(userNotifOut to userNotifReport, ebpfOut to ebpfReport)) {
+                val rawBytes = Files.readAllBytes(outPath)
+                val fileSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(rawBytes))
+                assertTrue(report.contains("plan_sha256: $fileSha"), "Report SHA mismatch for $outPath: $report")
+                val reviewed = LiveCorridorPlan.loadReviewed(String(rawBytes, StandardCharsets.UTF_8), fileSha)
+                val resolved = LiveCorridorPlanResolver.resolve(reviewed, fixtureClass, loader)
+                assertTrue(resolved.corridors.isNotEmpty(), "Expected resolved corridors for $outPath")
+            }
+        }
+    }
+
+    @Test
+    fun `rejects invalid CLI flags and returns exit code 2 without writing file when no corridors match`() {
+        val appJar = compileFixtureJar()
+        val doc = writeUserNotifProfileDocument()
+        assertFailsWith<IllegalArgumentException> { CorridorPlanCommand.parseArgs(emptyList()) }
+        assertFailsWith<IllegalArgumentException> {
+            CorridorPlanCommand.parseArgs(listOf("--profile", doc.toString(), "--entry", "a#b()V", "--pin-jar", "relative.jar", "--out", tempDir.resolve("p.json").toString()))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            CorridorPlanCommand.parseArgs(listOf("--profile", doc.toString(), "--profile", doc.toString(), "--entry", "a#b()V", "--pin-jar", "$appJar", "--out", tempDir.resolve("p.json").toString()))
+        }
+        val missingOut = tempDir.resolve("empty-plan.json")
+        val stderr = ByteArrayOutputStream()
+        val exitCode =
+            CorridorPlanCommand.execute(
+                listOf(
+                    "--profile",
+                    doc.toString(),
+                    "--entry",
+                    "com.example.e2e.CorridorFixture#readSecret(Ljava/nio/file/Path;)[B",
+                    "--pin-jar",
+                    "$appJar",
+                    "--read-root",
+                    "/nonexistent/root",
+                    "--out",
+                    missingOut.toString(),
+                ),
+                stderr = PrintStream(stderr, true, StandardCharsets.UTF_8),
+            )
+        assertEquals(2, exitCode)
+        assertFalse(Files.exists(missingOut))
+        assertTrue(stderr.toString(StandardCharsets.UTF_8).contains("skipped_candidates"))
+    }
+
+    private fun writeUserNotifProfileDocument(): Path {
+        val open0Trace =
+            arrayOf(
+                StackTraceElement("sun.nio.fs.UnixNativeDispatcher", "open0", "UnixNativeDispatcher.java", -2),
+                StackTraceElement("sun.nio.fs.UnixNativeDispatcher", "open", "UnixNativeDispatcher.java", 101),
+                StackTraceElement("sun.nio.fs.UnixChannelFactory", "open", "UnixChannelFactory.java", 258),
+                StackTraceElement("sun.nio.fs.UnixChannelFactory", "newFileChannel", "UnixChannelFactory.java", 162),
+                StackTraceElement("sun.nio.fs.UnixFileSystemProvider", "newByteChannel", "UnixFileSystemProvider.java", 214),
+                StackTraceElement("java.nio.file.Files", "newByteChannel", "Files.java", 357),
+                StackTraceElement("java.nio.file.Files", "readAllBytes", "Files.java", 3288),
+                StackTraceElement("com.example.e2e.CorridorFixture", "readSecret", "CorridorFixture.java", 7),
+                StackTraceElement("java.lang.Thread", "run", "Thread.java", 1500),
+            )
+        val openEvent = TraceEvent.Open(Tid(1), "OPENAT", "/srv/secret/config.properties", 0L, 0)
+        val behavior =
+            BillOfBehavior(
+                opens = setOf("/srv/secret/config.properties"),
+                syscalls = setOf(Syscall.OPENAT),
+                stackProfile = mapOf(openEvent to listOf(open0Trace)),
+            )
+        val coverage =
+            ProfilingCoverage(
+                strategy = ProfileStrategy.USER_NOTIF,
+                strategyReason = "test user_notif profile",
+                processWide = true,
+                ioUring = IoUringVisibility.UNSEEN,
+                pathResolution = PathResolutionQuality.RESOLVED,
+                stacks = StackAttribution.CAPTURED,
+                droppedEvents = 0,
+                drainComplete = false,
+                environment = ProfileEnvironment("test", EbpfLoad.Denied("test")),
+                integrity = ProfileIntegrity(complete = false, warnings = listOf("observational")),
+            )
+        val path = tempDir.resolve("usernotif-profile.json")
+        Files.writeString(path, ProfilingResult(Unit, behavior, behavior.stackProfile, coverage).toProfileDocumentJson())
+        return path
+    }
+
+    private fun writeJvmtiEbpfProfileDocument(appJar: Path): Path {
+        val openatNr = checkNotNull(Syscall.OPENAT.numberFor(Arch.current()))
+        val frames =
+            listOf(
+                AgentFrame("sun.nio.fs.UnixNativeDispatcher", "open0", "(JII)I", -1L, ManagedFrameKind.NATIVE_METHOD),
+                AgentFrame("sun.nio.fs.UnixNativeDispatcher", "open", "(Lsun/nio/fs/UnixPath;II)I", 12L, ManagedFrameKind.JAVA),
+                AgentFrame("sun.nio.fs.UnixChannelFactory", "open", "(ILsun/nio/fs/UnixPath;Lsun/nio/fs/UnixChannelFactory\$Flags;I)Ljava/io/FileDescriptor;", 8L, ManagedFrameKind.JAVA),
+                AgentFrame("sun.nio.fs.UnixChannelFactory", "newFileChannel", "(Lsun/nio/fs/UnixPath;Ljava/util/Set;I)Ljava/nio/channels/FileChannel;", 4L, ManagedFrameKind.JAVA),
+                AgentFrame(
+                    "sun.nio.fs.UnixFileSystemProvider",
+                    "newByteChannel",
+                    "(Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/SeekableByteChannel;",
+                    4L,
+                    ManagedFrameKind.JAVA,
+                ),
+                AgentFrame(
+                    "java.nio.file.Files",
+                    "newByteChannel",
+                    "(Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/SeekableByteChannel;",
+                    4L,
+                    ManagedFrameKind.JAVA,
+                ),
+                AgentFrame("java.nio.file.Files", "readAllBytes", "(Ljava/nio/file/Path;)[B", 4L, ManagedFrameKind.JAVA),
+                AgentFrame("com.example.e2e.CorridorFixture", "readSecret", "(Ljava/nio/file/Path;)[B", 1L, ManagedFrameKind.JAVA),
+            )
+        val collection =
+            AgentCollection(
+                events =
+                    listOf(
+                        AgentEvent(
+                            tid = 42,
+                            syscallNumber = openatNr,
+                            args = listOf(-100L, 0L, 0L, 0L, 0L, 0L),
+                            operand = CapturedOperand.Path("/srv/secret/config.properties", truncated = false, readFailed = false),
+                            frames = frames,
+                        ),
+                    ),
+                agentLosses = 0L,
+                kernelLosses = 0L,
+                resolvedSyscalls = 1,
+            )
+        val agentSo = Files.writeString(tempDir.resolve("fake-agent.so"), "stub")
+        val defsFile = Files.writeString(tempDir.resolve("fake.mzse"), "stub")
+        val result =
+            JvmtiEbpfProfiler
+                .open(
+                    AgentOptions(agentSo, defsFile, classpathEntries = listOf(appJar)),
+                    runner = { _, _, _ -> AgentRunOutcome(0, collection) },
+                ).use { it.profileCommand(listOf("java", "-cp", appJar.toString(), "com.example.e2e.CorridorFixture")) }
+        assertFailsWith<IncompleteProfileException> { result.toPolicy() }
+        val path = tempDir.resolve("ebpf-profile.json")
+        Files.writeString(path, result.toProfileDocumentJson())
+        return path
+    }
+
+    private fun compileFixtureJar(): Path {
+        val srcRoot = tempDir.resolve("src")
+        val classesRoot = tempDir.resolve("classes")
+        val pkgDir = srcRoot.resolve("com/example/e2e")
+        Files.createDirectories(pkgDir)
+        Files.createDirectories(classesRoot)
+        val sourceFile = pkgDir.resolve("CorridorFixture.java")
+        Files.writeString(
+            sourceFile,
+            """
+            package com.example.e2e;
+            import java.io.IOException;
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+            public final class CorridorFixture {
+                public byte[] readSecret(Path p) throws IOException {
+                    return Files.readAllBytes(p);
+                }
+            }
+            """.trimIndent(),
+        )
+        val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler()) { "JDK compiler required" }
+        val exitCode = compiler.run(null, null, null, "-g", "-d", classesRoot.toString(), sourceFile.toString())
+        assertEquals(0, exitCode, "Fixture compilation failed")
+        val jarPath = tempDir.resolve("corridor-fixture.jar")
+        JarOutputStream(Files.newOutputStream(jarPath)).use { jar ->
+            val classRel = "com/example/e2e/CorridorFixture.class"
+            jar.putNextEntry(JarEntry(classRel))
+            jar.write(Files.readAllBytes(classesRoot.resolve(classRel)))
+            jar.closeEntry()
+        }
+        return jarPath
+    }
+}
