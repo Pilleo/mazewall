@@ -1,7 +1,7 @@
 ---
 status: active
 owner_packages: ["io.mazewall.enforcer.internal.seccomp", "io.mazewall.seccomp", "io.mazewall.ffi"]
-last_verified: 2026-12-24
+last_verified: 2026-12-26
 ---
 
 # Enforcer BPF Compilation & Filter Installation
@@ -59,3 +59,4 @@ All UAPI structs live exclusively in `io.mazewall.ffi.Layouts` using explicit `M
 - `BpfFilter.build(..., profilingMode = true)` bypasses implicit `allowNonThreadClone = false` on default-ALLOW policies to avoid glibc `fork()` malloc-arena deadlock under synchronous `USER_NOTIF` ACK while still trapping `execve`/`execveat`.
 - `Syscall` / `SyscallGroups` (`METADATA_MUTATION`, `SYSV_IPC`, `POSIX_MQ`, `KERNEL_SURFACE_AND_MOUNT`) unify Linux 5.x–7.x metadata-mutation, SysV IPC, POSIX MQ, and mount/kernel-surface syscalls (`fsconfig`, `fsmount`, `fspick`, `mount_setattr`, `open_tree_attr`, `open_by_handle_at`, `lsm_set_self_attr`, `delete_module`, `kexec_load`, `kexec_file_load`, `quotactl_fd`, `fchroot`, `setxattrat`, `removexattrat`, `file_setattr`, `mq_timedsend`, `mq_timedreceive`, `mq_notify`, `mq_getsetattr`), cross-checked against host `<sys/syscall.h>` in `CAbiLayoutOracleTest`. `Arch` is a closed `sealed class` (`AMD64` | `AARCH64`).
 - `UnifiedBpfComposerMatrixTest` verifies all 5 Seccomp composers (`BpfFilter`, `PortalWorkerSeccompComposer`, `SealedSpawnerSeccompComposer`, `SubprocessSeccompComposer`, `UserNotifDaemonSeccompComposer`) on both `AMD64` and `AARCH64` against one formal invariant matrix plus Kotest monotonicity and `Policy.combine` semilattice laws.
+- **Strict W^X (`allowMmapExec = false`) & `personality(READ_IMPLIES_EXEC)` denial**: `SeccompComposerPrimitives.emitWxMemoryProtectionRules` denies `PROT_EXEC` mappings on `mmap`, `mprotect`, and `pkey_mprotect` (and verifies `argHi(3) == 0` when `allowDynamicSharedLibs == true`), used by `PortalWorkerSeccompComposer.compile(..., allowMmapExec = false)` for GraalVM Native Image workers and shared with `SealedSpawnerSeccompComposer`. `Syscall.PERSONALITY` (AMD64 `135`, AARCH64 `92`, `KERNEL_ABUSE`) is unconditionally denied (`EPERM`) in both `PortalWorkerSeccompComposer` and `SealedSpawnerSeccompComposer` to close the unprivileged `personality(READ_IMPLIES_EXEC)` W^X bypass that promotes anonymous `PROT_READ|PROT_WRITE` mappings to `RWX` inside `do_mmap()`.
