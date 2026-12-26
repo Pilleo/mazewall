@@ -83,7 +83,13 @@ internal class RtaPassRunner(
     fun run(roots: Set<MethodSignature>): RtaPassOutput {
         if (!steadyStateNativeOnly && seeds.seedUnconditionalReflection) {
             reachability.unconditionalProxies.forEach { tuple -> tuple.forEach { allowClass(it, null) } }
-            seedReflectionTargets(reachability.unconditionalReflection, reachability.unconditionalReflectionMethods, null)
+            seedReflectionTargets(
+                targets = reachability.unconditionalReflection,
+                instantiable = reachability.instantiableReflectionTypes + reachability.serializationTypes,
+                unsafeOnly = reachability.unsafeAllocatedTypes,
+                methodsByTarget = reachability.unconditionalReflectionMethods,
+                caller = null,
+            )
             seeds.instantiated.forEach { instantiateClass(it, null) }
             seeds.rootClasses.forEach { cls -> hierarchy.methodSignaturesForClass(cls).forEach { enqueueMethod(it, null) } }
         }
@@ -255,11 +261,22 @@ internal class RtaPassRunner(
         caller: MethodSignature?,
     ) {
         reachability.conditionalReflectionByTrigger[internalName]?.let { targets ->
+            val condInstantiable =
+                reachability.conditionalInstantiableByTrigger[internalName].orEmpty() +
+                    reachability.conditionalSerializationByTrigger[internalName].orEmpty()
+            val condUnsafe = reachability.conditionalUnsafeByTrigger[internalName].orEmpty()
             seedReflectionTargets(
-                targets,
-                reachability.conditionalReflectionMethodsByTrigger[internalName].orEmpty(),
-                caller,
+                targets = targets,
+                instantiable = reachability.instantiableReflectionTypes + condInstantiable,
+                unsafeOnly = condUnsafe + (reachability.unsafeAllocatedTypes - condInstantiable),
+                methodsByTarget = reachability.conditionalReflectionMethodsByTrigger[internalName].orEmpty(),
+                caller = caller,
             )
+        }
+        reachability.conditionalJniByTrigger[internalName]?.forEach { jniTarget ->
+            if (hierarchy.modelOf(jniTarget) != null) {
+                instantiateClass(jniTarget, caller)
+            }
         }
         reachability.conditionalProxyByTrigger[internalName]?.forEach { tuple ->
             proxyTuples.add(tuple)
@@ -269,13 +286,15 @@ internal class RtaPassRunner(
 
     private fun seedReflectionTargets(
         targets: Set<String>,
+        instantiable: Set<String>,
+        unsafeOnly: Set<String>,
         methodsByTarget: Map<String, ReachabilityMetadataParser.ReflectiveMethodSpec>,
         caller: MethodSignature?,
     ) {
         for (target in targets) {
-            if (target in reachability.instantiableReflectionTypes) {
+            if (target in instantiable) {
                 instantiateClass(target, caller)
-                if (target !in reachability.unsafeAllocatedTypes) {
+                if (target !in unsafeOnly) {
                     hierarchy.methodSignaturesForClass(target).filter { it.name == "<init>" }.forEach { enqueueMethod(it, caller) }
                 }
             } else {

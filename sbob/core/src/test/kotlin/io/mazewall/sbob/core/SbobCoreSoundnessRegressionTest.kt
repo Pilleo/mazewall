@@ -956,4 +956,45 @@ class SbobCoreSoundnessRegressionTest {
             }.exitCode,
         )
     }
+
+    @Test
+    fun `triggers conditional instantiable constructors and unsafeAllocated without waking dormant triggers`(
+        @TempDir tmp: Path,
+    ) {
+        val voidDesc = MethodTypeDesc.ofDescriptor("()V")
+        val objDesc = ClassDesc.ofInternalName("java/lang/Object")
+        val accPub = java.lang.classfile.ClassFile.ACC_PUBLIC
+        val jar =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("cond-inst.jar")) {
+                listOf("Trigger", "DormantTrigger", "CtorHelper", "UnsafeHelper", "DormantImpl").forEach { appClass("com/acme/orders/$it") }
+                listOf("CondImpl" to "CtorHelper", "CondUnsafe" to "UnsafeHelper").forEach { (cls, helper) ->
+                    appClass("com/acme/orders/$cls") { cb ->
+                        SyntheticSpringJarBuilder.addVoidMethod(cb, "<init>", "()V", flags = accPub) { code ->
+                            code.aload(0).invokespecial(objDesc, "<init>", voidDesc)
+                            code.new_(ClassDesc.ofInternalName("com/acme/orders/$helper")).pop().return_()
+                        }
+                    }
+                }
+                appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                        code.ldc(ClassDesc.ofInternalName("com/acme/orders/Trigger")).pop().return_()
+                    }
+                }
+                val meta =
+                    listOf(
+                        """{"condition":{"typeReached":"com.acme.orders.Trigger"},"type":"com.acme.orders.CondImpl",""" +
+                            """"methods":[{"name":"<init>","parameterTypes":[]}]}""",
+                        """{"condition":{"typeReached":"com.acme.orders.Trigger"},"type":"com.acme.orders.CondUnsafe","unsafeAllocated":true}""",
+                        """{"condition":{"typeReached":"com.acme.orders.DormantTrigger"},""" +
+                            """"type":"com.acme.orders.DormantImpl","allPublicConstructors":true}""",
+                    ).joinToString(",", prefix = """{"reflection":[""", postfix = "]}")
+                resource("BOOT-INF/classes/META-INF/native-image/reachability-metadata.json", meta)
+            }
+        val res = SbobGenerator.analyze(FatJarUniverse.open(jar))
+        assertTrue("com/acme/orders/CondImpl" in res.callGraph.instantiatedTypes)
+        assertTrue("com/acme/orders/CtorHelper" in res.callGraph.instantiatedTypes)
+        assertTrue("com/acme/orders/CondUnsafe" in res.callGraph.instantiatedTypes)
+        assertFalse("com/acme/orders/UnsafeHelper" in res.callGraph.instantiatedTypes)
+        assertFalse("com/acme/orders/DormantImpl" in res.callGraph.reachableClasses)
+    }
 }

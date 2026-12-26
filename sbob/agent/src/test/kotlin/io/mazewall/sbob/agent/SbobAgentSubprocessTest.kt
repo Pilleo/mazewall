@@ -190,6 +190,20 @@ class SbobAgentSubprocessTest {
             sealedJar,
             io.mazewall.sbob.core.GeneratorOptions(
                 frameworkAdapters = listOf(fixtureContractAdapter()),
+                waivers =
+                    io.mazewall.sbob.schema.SbobWaivers(
+                        waivers =
+                            listOf(
+                                io.mazewall.sbob.schema.SbobWaivers.WaiverEntry(
+                                    id = "TEST-AGENT-POISON-LOADCLASS-01",
+                                    caller = "com/acme/orders/OrderApplication#main([Ljava/lang/String;)V",
+                                    escapeKind = io.mazewall.sbob.schema.EscapeKind.DYNAMIC_CLASS_FOR_NAME,
+                                    declaredEffects = emptySet(),
+                                    justification = "Test-only ClassLoader.loadClass poison probe exercising SbobClassFileTransformer",
+                                    expiresOnUtc = "2028-12-31",
+                                ),
+                            ),
+                    ),
             ),
         )
         return sealedJar
