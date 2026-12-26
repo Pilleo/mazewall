@@ -8,20 +8,13 @@ import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.MazewallInternal
-import io.mazewall.platform.lifecycle.MmapFlags
-import io.mazewall.platform.lifecycle.MmapProt
 import io.mazewall.platform.socket.RealSocketManager
-import io.mazewall.platform.syscall.Arch
-import io.mazewall.platform.syscall.NativeArg
-import io.mazewall.platform.syscall.Syscall
 import io.mazewall.portal.Capability
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalSeqpacketBridge
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -37,15 +30,9 @@ public object PortalNativeWorkerMain {
     public const val READY: String = PortalWorkerMain.READY
     public const val EXPECTED_INHERITED_FD: Int = PortalWorkerInheritedFd.EXPECTED_RAW_FD
     public const val DEFAULT_IDLE_TIMEOUT_MS: Long = 30_000L
-    public const val MMAP_WX_PROBE_METHOD_ID: Int = 9_001
 
     private const val MIN_DUP_FD: Int = 4
     private const val MAX_REJECTION_MESSAGE_CHARS: Int = 1024
-    private const val PROT_READ: Int = 0x1
-    private const val PROT_EXEC: Int = 0x4
-    private const val MAP_PRIVATE: Int = 0x02
-    private const val MAP_ANONYMOUS: Int = 0x20
-    private const val PROBE_PAGE_BYTES: Long = 4096L
 
     internal data class NativeWorkerConfig(
         val inheritedFd: Int,
@@ -58,14 +45,31 @@ public object PortalNativeWorkerMain {
         val landlockCanary: Path? = null,
     )
 
-    // SUPPRESSION-RATIONALE: [worker-boundary] Top-level native worker entrypoint catches any Throwable before halting with exit code 1 so no failure escapes to the host.
-    @Suppress("TooGenericExceptionCaught")
+    /** Hook for test-only native worker entrypoints to handle negative probe wire IDs outside production ELFs. */
+    @MazewallInternal
+    public fun interface NativeExtraBuiltinDispatch {
+        public fun dispatch(
+            method: PortalMethod.Generated,
+            payload: ByteArray,
+            capabilities: List<Capability.ReadFd>,
+        ): ByteArray
+    }
+
     @JvmStatic
     public fun main(args: Array<String>) {
+        runMain(args, extraBuiltinDispatch = null)
+    }
+
+    // SUPPRESSION-RATIONALE: [worker-boundary] Top-level native worker entrypoint catches any Throwable before halting with exit code 1 so no failure escapes to the host.
+    @Suppress("TooGenericExceptionCaught")
+    public fun runMain(
+        args: Array<String>,
+        extraBuiltinDispatch: NativeExtraBuiltinDispatch? = null,
+    ) {
         var exitCode = 0
         var activeChannel: PortalChannel? = null
         try {
-            runWorker(args) { activeChannel = it }
+            runWorker(args, extraBuiltinDispatch) { activeChannel = it }
         } catch (failure: Throwable) {
             exitCode = 1
             writeBestEffortError(failure)
@@ -76,6 +80,7 @@ public object PortalNativeWorkerMain {
 
     private fun runWorker(
         args: Array<String>,
+        extraBuiltinDispatch: NativeExtraBuiltinDispatch?,
         onChannel: (PortalChannel) -> Unit,
     ) {
         val config = parseArgs(args)
@@ -103,7 +108,7 @@ public object PortalNativeWorkerMain {
                 allowMmapExec = false,
             )
         verifyContainmentReceipt(receipt, receiptLifetime, config.allowScratchWrites)
-        val dispatcher = createDispatcher(config.maxResponseBytes, engine, isolateDispatch)
+        val dispatcher = createDispatcher(config.maxResponseBytes, engine, isolateDispatch, extraBuiltinDispatch)
         val driver = PortalWorkerDriver(ChannelWorkerTransport(channel, config.idleTimeoutMs), dispatcher, maxConcurrency = 1)
         val watchdogActive = AtomicBoolean(true)
         var watchdog: Thread? = null
@@ -188,13 +193,14 @@ public object PortalNativeWorkerMain {
         maxResponseBytes: Int,
         engine: NativeEngine = LinuxNative.snapshot(),
         isolateDispatch: PortalNativeIsolateDispatch? = null,
+        extraBuiltinDispatch: NativeExtraBuiltinDispatch? = null,
     ): PortalWorkerDispatcher =
         PortalWorkerDispatcher { method, payload, fds ->
             PortalRequestWriter.withReplyLimit(maxResponseBytes) {
                 if (isolateDispatch != null) {
                     isolateDispatch.dispatch(method, payload, fds, maxResponseBytes)
                 } else {
-                    dispatchBuiltin(method, payload, fds, engine)
+                    dispatchBuiltin(method, payload, fds, engine, extraBuiltinDispatch)
                 }
             }
         }
@@ -302,52 +308,16 @@ public object PortalNativeWorkerMain {
         payload: ByteArray,
         capabilities: List<Capability.ReadFd>,
         engine: NativeEngine = LinuxNative.snapshot(),
+        extraBuiltinDispatch: NativeExtraBuiltinDispatch? = null,
     ): ByteArray =
         when (method) {
             PortalMethod.Echo,
             PortalMethod.Checksum,
             PortalMethod.Sleep,
             -> PortalBuiltinDispatch.handle(method, payload, capabilities, engine)
-            is PortalMethod.Generated -> {
-                if (method.wire == MMAP_WX_PROBE_METHOD_ID) {
-                    probeMmapWxErrno(engine)
-                } else {
-                    throw UnknownPortalMethod(method)
-                }
-            }
+            is PortalMethod.Generated ->
+                extraBuiltinDispatch?.dispatch(method, payload, capabilities) ?: throw UnknownPortalMethod(method)
         }
-
-    public fun probeMmapWxErrno(engine: NativeEngine): ByteArray {
-        val errno =
-            when (
-                val result =
-                    engine.fileSystem.mmap(
-                        addr = 0L,
-                        length = PROBE_PAGE_BYTES,
-                        prot = MmapProt(PROT_READ or PROT_EXEC),
-                        flags = MmapFlags(MAP_PRIVATE or MAP_ANONYMOUS),
-                        fd = FileDescriptor.ANON,
-                        offset = 0L,
-                    )
-            ) {
-                is LinuxNative.SyscallResult.Success -> {
-                    val munmapNr = Syscall.MUNMAP.numberFor(Arch.current()).toLong()
-                    val _ =
-                        engine.raw.syscall(
-                            munmapNr,
-                            NativeArg.LongArg(result.value),
-                            NativeArg.LongArg(PROBE_PAGE_BYTES),
-                        )
-                    0
-                }
-                is LinuxNative.SyscallResult.Error<*> -> result.errno
-            }
-        return ByteBuffer
-            .allocate(Int.SIZE_BYTES)
-            .order(ByteOrder.BIG_ENDIAN)
-            .putInt(errno)
-            .array()
-    }
 
     private fun requireFlagValue(
         args: Array<String>,

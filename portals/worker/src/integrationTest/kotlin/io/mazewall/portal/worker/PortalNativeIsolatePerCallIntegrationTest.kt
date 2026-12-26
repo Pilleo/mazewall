@@ -12,6 +12,7 @@ import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalFrame
+import io.mazewall.portal.spi.PortalInternalMethods
 import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalSeqpacketBridge
 import io.mazewall.portal.wire.PortalMethod
@@ -39,10 +40,10 @@ class PortalNativeIsolatePerCallIntegrationTest {
         assumeTrue(System.getProperty("os.name").lowercase(Locale.ROOT).contains("linux"))
         val binaryPath =
             System
-                .getProperty("io.mazewall.portal.native.worker.binary")
+                .getProperty("io.mazewall.portal.native.worker.test.binary")
                 ?.let(Path::of)
-                ?: Path.of("build/native/portal-native-worker")
-        assumeTrue(Files.isExecutable(binaryPath), "GraalVM native worker binary not built at $binaryPath")
+                ?: Path.of("build/native/portal-native-worker-test")
+        assumeTrue(Files.isExecutable(binaryPath), "GraalVM native worker test binary not built at $binaryPath")
 
         val engine = LinuxNative.snapshot()
         val sockets = RealSocketManager
@@ -75,8 +76,8 @@ class PortalNativeIsolatePerCallIntegrationTest {
             val readyLine = outputReader.readLine()
             assertEquals(PortalNativeWorkerMain.READY, readyLine)
 
-            val sentinelMethod = PortalMethod.Generated(PortalNativeIsolateDispatch.ISOLATE_STATIC_SENTINEL_METHOD_ID)
-            val exceptionMethod = PortalMethod.Generated(PortalNativeIsolateDispatch.ISOLATE_EXCEPTION_METHOD_ID)
+            val sentinelMethod = PortalInternalMethods.NATIVE_TEST_ISOLATE_STATIC_SENTINEL
+            val exceptionMethod = PortalInternalMethods.NATIVE_TEST_ISOLATE_EXCEPTION
 
             // Call 1: mutate static sentinel inside first child Isolate
             var reply1 = ""
@@ -197,7 +198,7 @@ class PortalNativeIsolatePerCallIntegrationTest {
             PortalFrame(
                 PortalKind.Request,
                 5,
-                PortalMethod.Generated(PortalNativeWorkerMain.MMAP_WX_PROBE_METHOD_ID),
+                PortalInternalMethods.NATIVE_TEST_MMAP_WX_PROBE,
                 ByteArray(0),
                 0,
             ),

@@ -6,31 +6,64 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFileAttributeView
-import java.nio.file.attribute.PosixFilePermission
 
 @MazewallInternal
 public object RawPortalClasspathValidation {
     private val ZIP_LOCAL_FILE_MAGIC: ByteArray = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
 
-    public fun validateWorkerRuntimeClasspath(entries: List<Path>): List<Path> {
+    public fun validateWorkerRuntimeClasspath(entries: List<Path>): List<Path> = validateWorkerRuntimeClasspath(entries, PortalContainmentPolicy.LinuxKernelStrict)
+
+    public fun validateWorkerRuntimeClasspath(
+        entries: List<Path>,
+        policy: PortalContainmentPolicy,
+    ): List<Path> {
+        val strictMode = isStrictPolicy(policy)
+        val trust = if (strictMode) ClasspathTrustContext.currentProcess() else null
+        return validateWorkerRuntimeClasspath(entries, policy, trust)
+    }
+
+    internal fun validateWorkerRuntimeClasspath(
+        entries: List<Path>,
+        policy: PortalContainmentPolicy,
+        trust: ClasspathTrustContext?,
+    ): List<Path> {
         require(entries.isNotEmpty() && entries.size <= PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES) {
             "workerRuntimeClasspath must contain 1..${PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES} entries"
         }
+        val strictMode = isStrictPolicy(policy)
         val seen = LinkedHashSet<Path>(entries.size)
         val validated = ArrayList<Path>(entries.size)
         for (entry in entries) {
             val absolute = validateRawEntryChars(entry, "workerRuntimeClasspath")
-            require(!Files.isSymbolicLink(absolute)) {
-                "workerRuntimeClasspath entry must not be a symbolic link: $absolute"
-            }
+            // Check every raw component before lexical normalize() so symlink/.. cannot escape inspection.
+            requireNoSymlinkChain(absolute, "workerRuntimeClasspath")
             val normalized = absolute.normalize()
-            require(!Files.isSymbolicLink(normalized)) {
-                "workerRuntimeClasspath entry must not be a symbolic link: $normalized"
+            requireNoSymlinkChain(normalized, "workerRuntimeClasspath")
+            if (strictMode) {
+                val effectiveTrust = requireNotNull(trust) { "workerRuntimeClasspath trust context required under $policy" }
+                require(normalized.fileName?.toString()?.endsWith(".jar", ignoreCase = true) == true) {
+                    "workerRuntimeClasspath entries must be .jar files under $policy: $normalized"
+                }
+                require(Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS)) {
+                    "workerRuntimeClasspath entry must be a regular JAR file: $normalized"
+                }
+                requireNonEmptyZipMagic(normalized, "workerRuntimeClasspath")
+                requireJarTrust(normalized, policy, "workerRuntimeClasspath", effectiveTrust)
+                require(UserPrivateGroupTrust.isTrustedClasspathAncestorChain(normalized.parent, effectiveTrust)) {
+                    "workerRuntimeClasspath parent directory chain must not be writable by untrusted identities: ${normalized.parent}"
+                }
+            } else {
+                val exists =
+                    Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS) ||
+                        Files.isDirectory(normalized, LinkOption.NOFOLLOW_LINKS)
+                require(exists) { "workerRuntimeClasspath entry does not exist: $normalized" }
+                if (Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS) &&
+                    normalized.fileName?.toString()?.endsWith(".jar", ignoreCase = true) == true
+                ) {
+                    requireNonEmptyZipMagic(normalized, "workerRuntimeClasspath")
+                    requireJarTrust(normalized, policy, "workerRuntimeClasspath", trust)
+                }
             }
-            val exists =
-                Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS) ||
-                    Files.isDirectory(normalized, LinkOption.NOFOLLOW_LINKS)
-            require(exists) { "workerRuntimeClasspath entry does not exist: $normalized" }
             val real = normalized.toRealPath()
             require(seen.add(real)) { "duplicate workerRuntimeClasspath entry: $real" }
             validated.add(real)
@@ -44,17 +77,22 @@ public object RawPortalClasspathValidation {
     public fun validateHandlerClasspath(
         entries: List<Path>,
         policy: PortalContainmentPolicy,
+    ): List<Path> {
+        val strictMode = isStrictPolicy(policy)
+        val trust = if (strictMode) ClasspathTrustContext.currentProcess() else null
+        return validateHandlerClasspath(entries, policy, trust)
+    }
+
+    internal fun validateHandlerClasspath(
+        entries: List<Path>,
+        policy: PortalContainmentPolicy,
+        trust: ClasspathTrustContext?,
     ): List<Path> =
         validateHandlerClasspathInternal(
             entries = entries,
             policy = policy,
-            checkParentDirectoryTrust =
-                when (policy) {
-                    PortalContainmentPolicy.LinuxKernelStrict,
-                    PortalContainmentPolicy.LinuxContainerSeccompOnly,
-                    -> true
-                    PortalContainmentPolicy.CrossPlatformDevOnly -> false
-                },
+            checkParentDirectoryTrust = isStrictPolicy(policy),
+            trust = trust,
         )
 
     /**
@@ -67,19 +105,20 @@ public object RawPortalClasspathValidation {
             entries = entries,
             policy = PortalContainmentPolicy.LinuxKernelStrict,
             checkParentDirectoryTrust = false,
+            trust = null,
         )
 
     private fun validateHandlerClasspathInternal(
         entries: List<Path>,
         policy: PortalContainmentPolicy,
         checkParentDirectoryTrust: Boolean,
+        trust: ClasspathTrustContext?,
     ): List<Path> {
         require(entries.isNotEmpty() && entries.size <= PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES) {
             "handlerClasspath must contain 1..${PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES} JAR entries"
         }
         val seen = LinkedHashSet<Path>(entries.size)
         val validated = ArrayList<Path>(entries.size)
-        val currentUid = if (checkParentDirectoryTrust) PosixPathTrust.currentUid() else 0L
         for (entry in entries) {
             val absolute = validateRawEntryChars(entry, "handlerClasspath")
             // Check every raw component before lexical normalize() so symlink/.. cannot escape inspection.
@@ -93,10 +132,11 @@ public object RawPortalClasspathValidation {
                 "handlerClasspath entry must be a regular JAR file: $normalized"
             }
             requireNonEmptyZipMagic(normalized)
-            requireJarPermissions(normalized, policy)
+            requireJarTrust(normalized, policy, "handlerClasspath", trust)
             if (checkParentDirectoryTrust) {
-                require(VerifiedWorkerCache.isTrustedAncestorChain(normalized.parent, currentUid)) {
-                    "handlerClasspath parent directory chain must not be group- or world-writable without sticky bit: ${normalized.parent}"
+                val effectiveTrust = requireNotNull(trust) { "handlerClasspath trust context required under $policy" }
+                require(UserPrivateGroupTrust.isTrustedClasspathAncestorChain(normalized.parent, effectiveTrust)) {
+                    "handlerClasspath parent directory chain must not be writable by untrusted identities: ${normalized.parent}"
                 }
             }
             val real = normalized.toRealPath()
@@ -107,9 +147,20 @@ public object RawPortalClasspathValidation {
         return validated
     }
 
-    private fun requireNonEmptyZipMagic(path: Path) {
+    private fun isStrictPolicy(policy: PortalContainmentPolicy): Boolean =
+        when (policy) {
+            PortalContainmentPolicy.LinuxKernelStrict,
+            PortalContainmentPolicy.LinuxContainerSeccompOnly,
+            -> true
+            PortalContainmentPolicy.CrossPlatformDevOnly -> false
+        }
+
+    private fun requireNonEmptyZipMagic(
+        path: Path,
+        label: String = "handlerClasspath",
+    ) {
         require(Files.size(path) >= ZIP_LOCAL_FILE_MAGIC.size.toLong()) {
-            "handlerClasspath JAR must be non-empty: $path"
+            "$label JAR must be non-empty: $path"
         }
         val header = ByteArray(ZIP_LOCAL_FILE_MAGIC.size)
         val read =
@@ -123,26 +174,44 @@ public object RawPortalClasspathValidation {
                 total
             }
         require(read == header.size && header.contentEquals(ZIP_LOCAL_FILE_MAGIC)) {
-            "handlerClasspath JAR must start with ZIP magic header: $path"
+            "$label JAR must start with ZIP magic header: $path"
         }
     }
 
-    private fun requireJarPermissions(
+    private fun requireJarTrust(
         path: Path,
         policy: PortalContainmentPolicy,
+        label: String,
+        trust: ClasspathTrustContext?,
     ) {
         val checkPosix =
-            when (policy) {
-                PortalContainmentPolicy.LinuxKernelStrict,
-                PortalContainmentPolicy.LinuxContainerSeccompOnly,
-                -> true
-                PortalContainmentPolicy.CrossPlatformDevOnly ->
-                    Files.getFileAttributeView(path, PosixFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS) != null
-            }
+            isStrictPolicy(policy) ||
+                Files.getFileAttributeView(path, PosixFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS) != null
         if (!checkPosix) return
-        val permissions = Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS)
-        require(PosixFilePermission.GROUP_WRITE !in permissions && PosixFilePermission.OTHERS_WRITE !in permissions) {
-            "handlerClasspath JAR must not be group- or world-writable: $path"
+        val snapshot =
+            requireNotNull(PosixPathTrust.readSnapshot(path)) {
+                "$label JAR disappeared during validation: $path"
+            }
+        require(!snapshot.isSymbolicLink && !snapshot.isDirectory) {
+            "$label entry must be a regular JAR file: $path"
+        }
+        val permissions = snapshot.mode and PosixPathTrust.PERMISSION_MASK
+        require((permissions and PosixPathTrust.OTHERS_WRITE_BIT) == 0) {
+            "$label JAR must not be world-writable: $path"
+        }
+        require((snapshot.mode and PosixPathTrust.SETUID_OR_SETGID_MASK) == 0) {
+            "$label JAR must not have setuid or setgid bits set: $path"
+        }
+        val hasGroupWrite = (permissions and PosixPathTrust.GROUP_WRITE_BIT) != 0
+        if (trust != null) {
+            require(snapshot.uid == trust.currentUid || snapshot.uid == PosixPathTrust.ROOT_UID) {
+                "$label JAR is owned by unexpected uid ${snapshot.uid} (expected ${trust.currentUid} or 0): $path"
+            }
+            if (hasGroupWrite) {
+                require(UserPrivateGroupTrust.isTrustedUpgGroupWritable(path, snapshot, trust)) {
+                    "$label JAR must not be group-writable outside a single-member User Private Group without POSIX ACLs: $path"
+                }
+            }
         }
     }
 
@@ -164,11 +233,16 @@ public object RawPortalClasspathValidation {
         return entry.toAbsolutePath()
     }
 
-    public fun requireNoSymlinkChain(path: Path) {
+    public fun requireNoSymlinkChain(path: Path): Unit = requireNoSymlinkChain(path, "handlerClasspath")
+
+    public fun requireNoSymlinkChain(
+        path: Path,
+        label: String,
+    ) {
         var component: Path? = path
         while (component != null) {
             require(!Files.isSymbolicLink(component)) {
-                "handlerClasspath path must not traverse symbolic links: $component"
+                "$label path must not traverse symbolic links: $component"
             }
             component = component.parent
         }

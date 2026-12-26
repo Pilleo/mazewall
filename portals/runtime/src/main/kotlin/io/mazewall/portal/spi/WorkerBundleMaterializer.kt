@@ -97,7 +97,7 @@ public object WorkerBundleMaterializer {
         val cache = verifiedCacheDirectory(cacheDirectory)
         val destination = cache.resolve(cacheDirectoryName(artifact, cacheKey)).normalize()
         if (Files.exists(destination, NOFOLLOW_LINKS)) return verifiedMaterialization(verifiedSource, destination, artifact.sha256)
-        val staging = Files.createTempDirectory(cache, ".worker-")
+        val staging = Files.createTempDirectory(cache, ".worker-", PosixPathTrust.privateDirectoryAttributes())
         val result =
             io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
                 action = {
@@ -108,7 +108,14 @@ public object WorkerBundleMaterializer {
                     require(FileIdentity.read(verifiedSource.path) == verifiedSource.identity) {
                         "worker bundle source identity changed during extraction: ${verifiedSource.path}"
                     }
-                    Files.writeString(staging.resolve(completionMarker), artifact.sha256.lowercase(Locale.ROOT))
+                    val marker = staging.resolve(completionMarker)
+                    Files.writeString(
+                        marker,
+                        artifact.sha256.lowercase(Locale.ROOT),
+                        StandardOpenOption.CREATE_NEW,
+                        StandardOpenOption.WRITE,
+                    )
+                    Files.setPosixFilePermissions(marker, PosixPathTrust.PRIVATE_FILE_PERMISSIONS)
                     val _ = verifiedMaterialization(verifiedSource, staging, artifact.sha256)
                     if (publish(staging, destination, move)) {
                         materializedBundle(destination, artifact.sha256)
@@ -284,7 +291,12 @@ public object WorkerBundleMaterializer {
         if (output.parent == staging.resolve("lib") && output.fileName.toString().endsWith(".jar")) {
             PortalWorkerBundleFormat.requireLibraryName(output.fileName.toString())
         }
-        Files.createDirectories(output.parent)
+        Files.createDirectories(output.parent, PosixPathTrust.privateDirectoryAttributes())
+        var dir: Path? = output.parent
+        while (dir != null && dir != staging && dir.startsWith(staging)) {
+            Files.setPosixFilePermissions(dir, PosixPathTrust.PRIVATE_DIR_PERMISSIONS)
+            dir = dir.parent
+        }
         return output
     }
 
@@ -295,17 +307,32 @@ public object WorkerBundleMaterializer {
     ): Long {
         var written = 0L
         zip.getInputStream(entry).use { input ->
-            Files.newOutputStream(output, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, NOFOLLOW_LINKS).use { outputStream ->
+            Files
+                .newByteChannel(
+                output,
+                setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, NOFOLLOW_LINKS),
+                PosixPathTrust.privateFileAttributes(),
+            ).use { channel ->
                 val buffer = ByteArray(8_192)
                 while (true) {
                     val read = input.read(buffer)
                     if (read < 0) break
                     written += read
                     PortalWorkerBundleFormat.requireExpandedSize(written)
-                    outputStream.write(buffer, 0, read)
+                    val chunk = java.nio.ByteBuffer.wrap(buffer, 0, read)
+                    while (chunk.hasRemaining()) {
+                        channel.write(chunk)
+                    }
                 }
             }
         }
+        val targetPermissions =
+            if (output.fileName.toString().endsWith(".jar", ignoreCase = true)) {
+                PosixPathTrust.READ_ONLY_OWNER_FILE_PERMISSIONS
+            } else {
+                PosixPathTrust.PRIVATE_FILE_PERMISSIONS
+            }
+        Files.setPosixFilePermissions(output, targetPermissions)
         return written
     }
 

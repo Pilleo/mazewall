@@ -3,6 +3,7 @@
 package io.mazewall.portal.spi.schema
 
 import io.mazewall.platform.lifecycle.MazewallInternal
+import java.lang.reflect.AnnotatedType
 import java.lang.reflect.Constructor
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -11,6 +12,7 @@ import java.lang.reflect.ParameterizedType
 import java.lang.reflect.RecordComponent
 import java.lang.reflect.Type
 import java.lang.reflect.TypeVariable
+import java.util.Locale
 
 /**
  * Shared pure-JDK boundary type validator and schema classifier.
@@ -78,9 +80,7 @@ public object BoundaryTypes {
             name: String,
         ): Boolean {
             val field = owner.declaredFields.firstOrNull { it.name == name }
-            val suffix = capitalizeAscii(name)
-            val candidateNames = listOf(name, "get$suffix", "is$suffix")
-            val getter = owner.methods.firstOrNull { it.name in candidateNames && it.parameterCount == 0 }
+            val getter = ClassfileNullability.findPojoGetter(owner, name)
             val cf = ClassfileNullability.forClass(owner)
             val ctor = parameter.declaringExecutable as? Constructor<*>
             return hasNullableAnnotation(parameter.annotations) ||
@@ -91,9 +91,25 @@ public object BoundaryTypes {
                 (getter != null && cf.isMethodReturnNullable(getter.name, getter.descriptorString())) ||
                 (ctor != null && cf.isMethodParamNullable("<init>", ctor.descriptorString(), index, ctor.parameterCount))
         }
+
+        override fun hasUnsupportedNullableTypeArgument(
+            owner: Class<*>,
+            index: Int,
+            component: RecordComponent?,
+            parameter: Parameter?,
+        ): Boolean = ClassfileNullability.hasUnsupportedNullableTypeArgument(owner, index, component, parameter)
     }
 
     public fun hasNullableAnnotation(annotations: Array<Annotation>): Boolean = annotations.any { ann -> ann.annotationClass.java.name in ClassfileNullability.NULLABLE_ANNOTATION_NAMES }
+
+    public fun hasNullableTypeArgument(annotatedType: AnnotatedType?): Boolean = ClassfileNullability.hasNullableTypeArgument(annotatedType)
+
+    public fun hasMethodParameterNullableTypeArgument(
+        method: Method,
+        index: Int,
+    ): Boolean = ClassfileNullability.hasMethodParameterNullableTypeArgument(method, index)
+
+    public fun hasMethodReturnNullableTypeArgument(method: Method): Boolean = ClassfileNullability.hasMethodReturnNullableTypeArgument(method)
 
     public fun isMethodParameterNullable(
         method: Method,
@@ -701,7 +717,11 @@ public object BoundaryTypes {
 
     public fun boxed(type: Class<*>): Class<*> = if (type.isPrimitive) BoundaryTypeTables.BOXED_PRIMITIVES[type] ?: type else type
 
-    internal fun capitalizeAscii(name: String): String = name.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+    public fun startsWithIsPrefix(name: String): Boolean = name.startsWith("is") && name.length > 2 && name[2] !in 'a'..'z'
+
+    public fun kotlinGetterName(propertyName: String): String = if (startsWithIsPrefix(propertyName)) propertyName else "get${capitalizeAscii(propertyName)}"
+
+    public fun capitalizeAscii(name: String): String = name.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() }
 
     public fun containsRecord(kind: Kind): Boolean =
         when (kind) {

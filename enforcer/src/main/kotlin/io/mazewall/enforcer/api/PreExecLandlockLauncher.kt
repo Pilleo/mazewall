@@ -11,6 +11,28 @@ import java.lang.ProcessBuilder.Redirect
 import java.nio.file.Path
 
 /**
+ * Explicit pinning contract for a Landlock `O_PATH` descriptor rule.
+ * Every rule must declare either an exact `(device, inode)` pin verified via `fstat(2)`
+ * before `landlock_add_rule` or an explicit [UnpinnedDirectory].
+ */
+@MazewallInternal
+public sealed interface PathPin {
+    @MazewallInternal
+    public data class Pinned(
+        public val device: Long,
+        public val inode: Long,
+    ) : PathPin {
+        init {
+            require(device >= 0L) { "PathPin device must be non-negative: $device" }
+            require(inode > 0L) { "PathPin inode must be positive: $inode" }
+        }
+    }
+
+    @MazewallInternal
+    public data object UnpinnedDirectory : PathPin
+}
+
+/**
  * Validated request to spawn a worker process with pre-exec Landlock inheritance only.
  *
  * Unlike `MazewallProcess`, this preserves the exact caller-prepared environment map so
@@ -32,11 +54,13 @@ public class PreExecLandlockLaunchRequest(
     readWritePaths: Set<Path> = emptySet(),
     public val inheritedFd3: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null,
     extraExecutables: Set<Path> = emptySet(),
+    pinnedReadOnlyPaths: Map<Path, PathPin> = emptyMap(),
 ) {
     public val command: List<String> = java.util.List.copyOf(command)
     public val readOnlyPaths: Set<Path> = java.util.Set.copyOf(readOnlyPaths)
     public val readWritePaths: Set<Path> = java.util.Set.copyOf(readWritePaths)
     public val extraExecutables: Set<Path> = java.util.Set.copyOf(extraExecutables)
+    public val pinnedReadOnlyPaths: Map<Path, PathPin> = java.util.Map.copyOf(pinnedReadOnlyPaths)
     public val environment: Map<String, String> = java.util.Map.copyOf(environment)
 
     init {
@@ -60,6 +84,7 @@ public class PreExecLandlockLaunchResult internal constructor(
 @OptIn(MazewallExperimental::class)
 public object PreExecLandlockLauncher {
     public fun start(request: PreExecLandlockLaunchRequest): PreExecLandlockLaunchResult {
+        var canonicalPins: Map<Path, PathPin> = emptyMap()
         val spec =
             io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
                 action = {
@@ -67,6 +92,7 @@ public object PreExecLandlockLauncher {
                         val real = path.toRealPath()
                         require(real != real.root) { "Pre-exec Landlock refuses readWritePath at filesystem root: $path" }
                     }
+                    canonicalPins = canonicalizePins(request.pinnedReadOnlyPaths, request.readOnlyPaths)
                     ProcessSandboxSpec(
                         command = request.command,
                         workingDir = request.workingDir,
@@ -106,6 +132,7 @@ public object PreExecLandlockLauncher {
                 spec = spec,
                 logNewExec = request.logNewExec,
                 inheritedFd3 = request.inheritedFd3,
+                pinnedPaths = canonicalPins,
             )
         return PreExecLandlockLaunchResult(
             process = outcome.process,
@@ -113,4 +140,44 @@ public object PreExecLandlockLauncher {
             signalScopedByLandlock = outcome.signalScopedByLandlock,
         )
     }
+
+    private fun canonicalizePins(
+        rawPins: Map<Path, PathPin>,
+        readOnlyPaths: Set<Path>,
+    ): Map<Path, PathPin> {
+        if (rawPins.isEmpty()) return emptyMap()
+        val canonicalReadOnly = readOnlyPaths.mapTo(LinkedHashSet()) { it.toRealPath() }
+        val resolved = LinkedHashMap<Path, PathPin>()
+        rawPins.forEach { (path, pin) ->
+            val real = path.toRealPath()
+            require(real in canonicalReadOnly) {
+                "Pinned path must be included in readOnlyPaths: $path"
+            }
+            val existing = resolved[real]
+            resolved[real] =
+                if (existing == null) {
+                    pin
+                } else {
+                    mergePathPin(real, existing, pin)
+                }
+        }
+        return resolved
+    }
+
+    private fun mergePathPin(
+        path: Path,
+        first: PathPin,
+        second: PathPin,
+    ): PathPin =
+        when (first) {
+            PathPin.UnpinnedDirectory -> second
+            is PathPin.Pinned ->
+                when (second) {
+                    PathPin.UnpinnedDirectory -> first
+                    is PathPin.Pinned -> {
+                        require(first == second) { "Conflicting Landlock PathPin for $path: $first vs $second" }
+                        first
+                    }
+                }
+        }
 }

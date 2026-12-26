@@ -3,6 +3,7 @@
 package io.mazewall.landlock
 
 import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.enforcer.api.PathPin
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.ProcAccess
 import io.mazewall.enforcer.api.ProcessDegradedPolicy
@@ -152,6 +153,7 @@ public object SubprocessLandlockComposer {
         executableLinkages: Map<Path, ElfLinkage>,
         abi: Int,
         native: NativeEngine,
+        pinnedPaths: Map<Path, PathPin> = emptyMap(),
     ): SubprocessLandlockRuleset {
         if (abi < ABI_MIN_LANDLOCK) {
             return handleMissingLandlock(spec.degradedPolicy)
@@ -160,7 +162,7 @@ public object SubprocessLandlockComposer {
         val accessFs = Landlock.getFullAccessMask(abi)
         val accessNet = netAccessMask(netPorts)
         val ipcScope = if (abi >= ABI_IPC_SCOPING) LandlockIpcScope.SIGNALS_AND_ABSTRACT_UNIX else LandlockIpcScope.NONE
-        val pathGrants = collectPathGrants(spec, executableLinkages, abi)
+        val pathGrants = collectPathGrants(spec, executableLinkages, abi, pinnedPaths)
 
         return NativeArena.ofConfined().use { arena ->
             with(arena) {
@@ -261,9 +263,9 @@ public object SubprocessLandlockComposer {
     ) {
         val execAccess = Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_EXECUTE
         config.executableLinkages.forEach { (resolvedExec, linkage) ->
-            mergeGrant(grants, resolvedExec, execAccess)
+            mergeGrant(grants, resolvedExec, execAccess, PathPin.UnpinnedDirectory)
             if (linkage is ElfLinkage.Dynamic) {
-                mergeGrant(grants, linkage.resolvedInterpreter, execAccess)
+                mergeGrant(grants, linkage.resolvedInterpreter, execAccess, PathPin.UnpinnedDirectory)
             }
         }
     }
@@ -332,6 +334,7 @@ public object SubprocessLandlockComposer {
         spec: ProcessSandboxSpec,
         executableLinkages: Map<Path, ElfLinkage>,
         abi: Int,
+        pinnedPaths: Map<Path, PathPin> = emptyMap(),
     ): Map<Path, PathGrantMasks> {
         val grants = LinkedHashMap<Path, PathGrantMasks>()
         addExecutableGrants(spec, executableLinkages, grants)
@@ -340,8 +343,15 @@ public object SubprocessLandlockComposer {
         }
         addCharDeviceGrants(abi, grants)
         addProcGrants(spec.procAccess, grants)
-        addReadOnlyGrants(spec.readOnlyPaths, grants)
+        addReadOnlyGrants(spec.readOnlyPaths, grants, pinnedPaths)
         addReadWriteGrants(spec.readWritePaths, abi, grants)
+        pinnedPaths.forEach { (path, pin) ->
+            if (pin is PathPin.Pinned) {
+                require(grants.containsKey(path)) {
+                    "Pinned Landlock path was not included in rule grants: $path"
+                }
+            }
+        }
         return grants
     }
 
@@ -352,9 +362,9 @@ public object SubprocessLandlockComposer {
     ) {
         val execAccess = Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_EXECUTE
         executableLinkages.forEach { (resolvedExec, linkage) ->
-            mergeGrant(grants, resolvedExec, execAccess)
+            mergeGrant(grants, resolvedExec, execAccess, PathPin.UnpinnedDirectory)
             if (spec.includeSystemLibraries && linkage is ElfLinkage.Dynamic) {
-                mergeGrant(grants, linkage.resolvedInterpreter, execAccess)
+                mergeGrant(grants, linkage.resolvedInterpreter, execAccess, PathPin.UnpinnedDirectory)
             }
         }
     }
@@ -363,11 +373,11 @@ public object SubprocessLandlockComposer {
         val libDirAccess = Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_READ_DIR
         SYSTEM_LIB_DIRS.forEach { dir ->
             if (Files.exists(dir)) {
-                mergeGrant(grants, dir.toRealPath(), libDirAccess)
+                mergeGrant(grants, dir.toRealPath(), libDirAccess, PathPin.UnpinnedDirectory)
             }
         }
         if (Files.exists(LD_SO_CACHE)) {
-            mergeGrant(grants, LD_SO_CACHE.toRealPath(), Landlock.LANDLOCK_ACCESS_FS_READ_FILE)
+            mergeGrant(grants, LD_SO_CACHE.toRealPath(), Landlock.LANDLOCK_ACCESS_FS_READ_FILE, PathPin.UnpinnedDirectory)
         }
     }
 
@@ -381,12 +391,12 @@ public object SubprocessLandlockComposer {
                 if (abi >= ABI_TRUNCATE) Landlock.LANDLOCK_ACCESS_FS_TRUNCATE else 0L
         READ_WRITE_CHAR_DEVICES.forEach { dev ->
             if (Files.exists(dev)) {
-                mergeGrant(grants, dev.toRealPath(), rwAccess)
+                mergeGrant(grants, dev.toRealPath(), rwAccess, PathPin.UnpinnedDirectory)
             }
         }
         READ_ONLY_CHAR_DEVICES.forEach { dev ->
             if (Files.exists(dev)) {
-                mergeGrant(grants, dev.toRealPath(), Landlock.LANDLOCK_ACCESS_FS_READ_FILE)
+                mergeGrant(grants, dev.toRealPath(), Landlock.LANDLOCK_ACCESS_FS_READ_FILE, PathPin.UnpinnedDirectory)
             }
         }
     }
@@ -400,7 +410,7 @@ public object SubprocessLandlockComposer {
             ProcAccess.BASIC_SYSINFO ->
                 PROC_SYSINFO_FILES.forEach { file ->
                     if (Files.exists(file)) {
-                        mergeGrant(grants, file, Landlock.LANDLOCK_ACCESS_FS_READ_FILE)
+                        mergeGrant(grants, file, Landlock.LANDLOCK_ACCESS_FS_READ_FILE, PathPin.UnpinnedDirectory)
                     }
                 }
         }
@@ -409,6 +419,7 @@ public object SubprocessLandlockComposer {
     private data class PathGrantMasks(
         val fileAccess: Long,
         val dirAccess: Long,
+        val pin: PathPin,
     ) {
         fun resolve(isDir: Boolean): Long = if (isDir) dirAccess else fileAccess
     }
@@ -416,12 +427,14 @@ public object SubprocessLandlockComposer {
     private fun addReadOnlyGrants(
         paths: Set<Path>,
         grants: MutableMap<Path, PathGrantMasks>,
+        pinnedPaths: Map<Path, PathPin> = emptyMap(),
     ) {
         val fileAccess = Landlock.LANDLOCK_ACCESS_FS_READ_FILE
         val dirAccess = Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_READ_DIR
         paths.forEach { raw ->
             val resolved = raw.toRealPath()
-            mergeGrant(grants, resolved, fileAccess = fileAccess, dirAccess = dirAccess)
+            val pin = pinnedPaths[resolved] ?: PathPin.UnpinnedDirectory
+            mergeGrant(grants, resolved, fileAccess = fileAccess, dirAccess = dirAccess, pin = pin)
         }
     }
 
@@ -448,14 +461,14 @@ public object SubprocessLandlockComposer {
         paths.forEach { raw ->
             if (Files.exists(raw)) {
                 val resolved = raw.toRealPath()
-                mergeGrant(grants, resolved, fileAccess = fileRw, dirAccess = dirRw)
+                mergeGrant(grants, resolved, fileAccess = fileRw, dirAccess = dirRw, pin = PathPin.UnpinnedDirectory)
             } else {
                 val parent = raw.parent?.takeIf { Files.exists(it) }?.toRealPath()
                     ?: error("Read-write path and parent directory do not exist: $raw")
                 require(parent != parent.root) {
                     "Refusing to grant write access to filesystem root '/' for non-existent path: $raw"
                 }
-                mergeGrant(grants, parent, fileAccess = dirRw, dirAccess = dirRw)
+                mergeGrant(grants, parent, fileAccess = dirRw, dirAccess = dirRw, pin = PathPin.UnpinnedDirectory)
             }
         }
     }
@@ -464,22 +477,45 @@ public object SubprocessLandlockComposer {
         grants: MutableMap<Path, PathGrantMasks>,
         path: Path,
         access: Long,
-    ) = mergeGrant(grants, path, fileAccess = access, dirAccess = access)
+        pin: PathPin,
+    ) = mergeGrant(grants, path, fileAccess = access, dirAccess = access, pin = pin)
 
     private fun mergeGrant(
         grants: MutableMap<Path, PathGrantMasks>,
         path: Path,
         fileAccess: Long,
         dirAccess: Long,
+        pin: PathPin,
     ) {
         val existing = grants[path]
         grants[path] =
             if (existing == null) {
-                PathGrantMasks(fileAccess, dirAccess)
+                PathGrantMasks(fileAccess, dirAccess, pin)
             } else {
-                PathGrantMasks(existing.fileAccess or fileAccess, existing.dirAccess or dirAccess)
+                PathGrantMasks(
+                    existing.fileAccess or fileAccess,
+                    existing.dirAccess or dirAccess,
+                    mergePathPin(path, existing.pin, pin),
+                )
             }
     }
+
+    private fun mergePathPin(
+        path: Path,
+        first: PathPin,
+        second: PathPin,
+    ): PathPin =
+        when (first) {
+            PathPin.UnpinnedDirectory -> second
+            is PathPin.Pinned ->
+                when (second) {
+                    PathPin.UnpinnedDirectory -> first
+                    is PathPin.Pinned -> {
+                        require(first == second) { "Conflicting Landlock PathPin for $path: $first vs $second" }
+                        first
+                    }
+                }
+        }
 
     context(arena: NativeArena)
     private fun addPathGrants(
@@ -491,12 +527,37 @@ public object SubprocessLandlockComposer {
             val opened = openPath(path.toString(), openFlags, ruleset.native)
             val pathFd = opened.getFdOrThrow("open Landlock path $path", FileDescriptorRole.OPath)
             pathFd.use(ruleset.native.fileSystem) { fd ->
-                val isDir = Landlock.classifyOpenedPathOrThrow(fd, path.toString(), ruleset.native)
-                val access = grantMasks.resolve(isDir)
+                val stat = Landlock.statOpenedPathOrThrow(fd, path.toString(), ruleset.native)
+                verifyPathPin(path, stat, grantMasks.pin)
+                val access = grantMasks.resolve(stat.isDirectory)
                 when (val added = Landlock.addRuleToRuleset(ruleset, fd, access)) {
                     is Landlock.AddRuleResult.Success -> Unit
                     is Landlock.AddRuleResult.Error ->
                         error("landlock_add_rule failed for $path (access=$access) with errno=${added.errno}")
+                }
+            }
+        }
+    }
+
+    private fun verifyPathPin(
+        path: Path,
+        stat: Landlock.OpenedPathStat,
+        pin: PathPin,
+    ) {
+        when (pin) {
+            PathPin.UnpinnedDirectory -> Unit
+            is PathPin.Pinned -> {
+                require(!stat.isDirectory) {
+                    "Pinned Landlock path must be a regular file, not a directory: $path"
+                }
+                val device = checkNotNull(stat.device) {
+                    "fstat(2) device identity unavailable while verifying pinned Landlock path: $path"
+                }
+                val inode = checkNotNull(stat.inode) {
+                    "fstat(2) inode identity unavailable while verifying pinned Landlock path: $path"
+                }
+                require(device == pin.device && inode == pin.inode) {
+                    "Pinned Landlock path identity mismatch for $path: expected (${pin.device}, ${pin.inode}), got ($device, $inode)"
                 }
             }
         }

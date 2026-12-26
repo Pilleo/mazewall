@@ -46,62 +46,96 @@ internal data class PortalServiceSchema(
                     }.sortedBy(::signature)
 
             val seenIds = linkedMapOf<Int, java.lang.reflect.Method>()
-            val methods =
-                effective.map { method ->
-                    val nullability = kotlinNullability(service, method)
-                    val resolvedTypes = PortalGenericTypeResolver.resolveMethodTypes(service, method)
-                    val id = PortalStubGenerator.methodId(service, method)
-                    val previous = seenIds.putIfAbsent(id, method)
-                    require(previous == null) {
-                        "portal method id collision on ${service.name}: ${displaySignature(checkNotNull(previous))} and " +
-                            "${displaySignature(method)} both map to $id"
-                    }
-                    val returnContext = PathContext.returnType(service.name, method.name)
-                    val returnKind = BoundaryTypes.kindOfResult(resolvedTypes.returnType, returnContext)
-                    val parameters = method.parameters.mapIndexed { index, parameter ->
-                        val context = PathContext.parameter(service.name, method.name, parameter.name)
-                        val snapshot = parameter.getAnnotation(io.mazewall.portal.PortalInputSnapshotAdapter::class.java)
-                        val kind = BoundaryTypes.kindOfParameter(resolvedTypes.parameters[index], context, snapshot)
-                        val nullable = nullability?.parameters?.get(index) ?: false
-                        if (kind is Kind.ReadFd) {
-                            require(!nullable) {
-                                "portal ReadFd parameter must be non-null: ${service.name}.${method.name}.${parameter.name}"
-                            }
-                        }
-                        if (kind is Kind.Blob) {
-                            require(!nullable) {
-                                "portal PortalBlob parameter must be non-null: ${service.name}.${method.name}.${parameter.name}"
-                            }
-                        }
-                        val root = parameter.getAnnotation(PortalGrantFrom::class.java)?.root
-                        if (root != null) {
-                            val _ = PortalGrantRootId(root)
-                            require(kind is Kind.ReadFd && parameter.type == Capability.ReadFd::class.java && !nullable) {
-                                "portal grant root requires a direct non-null Capability.ReadFd: ${service.name}.${method.name}.${parameter.name}"
-                            }
-                        }
-                        PortalParameterSchema(parameter.name, resolvedTypes.parameters[index], kind, nullable, root)
-                    }
-                    if (parameters.any { it.grantRoot != null }) {
-                        require(
-                            parameters.withIndex().all { (index, parameter) ->
-                            parameter.kind !is Kind.ReadFd || method.parameterTypes[index] == Capability.ReadFd::class.java
-                        },
-                        ) { "scoped Portal methods require directly declared ReadFd slots: ${service.name}.${method.name}" }
-                    }
-                    val request = PortalRequestSchema(java.util.List.copyOf(parameters))
-                    require(request.capabilityCount + request.blobCount <= io.mazewall.portal.spi.PortalFrame.MAX_FDS) {
-                        "portal method ${service.name}.${method.name} declares ${request.capabilityCount + request.blobCount} FD parameters " +
-                            "(${request.capabilityCount} ReadFd, ${request.blobCount} PortalBlob), exceeding limit ${io.mazewall.portal.spi.PortalFrame.MAX_FDS}"
-                    }
-                    PortalMethodSchema(
-                        method = method,
-                        id = id,
-                        request = request,
-                        reply = PortalReplySchema(resolvedTypes.returnType, returnKind, nullability?.returnNullable ?: false),
-                    )
-                }
+            val methods = effective.map { method -> compileMethod(service, method, seenIds) }
             return PortalServiceSchema(service, java.util.List.copyOf(methods))
+        }
+
+        private fun compileMethod(
+            service: Class<*>,
+            method: java.lang.reflect.Method,
+            seenIds: MutableMap<Int, java.lang.reflect.Method>,
+        ): PortalMethodSchema {
+            val nullability = kotlinNullability(service, method)
+            val resolvedTypes = PortalGenericTypeResolver.resolveMethodTypes(service, method)
+            val id = PortalStubGenerator.methodId(service, method)
+            val previous = seenIds.putIfAbsent(id, method)
+            require(previous == null) {
+                "portal method id collision on ${service.name}: ${displaySignature(checkNotNull(previous))} and " +
+                    "${displaySignature(method)} both map to $id"
+            }
+            val returnContext = PathContext.returnType(service.name, method.name)
+            require(
+                nullability?.returnHasNullableTypeArg != true &&
+                    !io.mazewall.portal.spi.schema.BoundaryTypes
+                        .hasMethodReturnNullableTypeArgument(method),
+            ) {
+                "portal boundary ${returnContext.path}: nullable generic type arguments are not supported"
+            }
+            val returnKind = BoundaryTypes.kindOfResult(resolvedTypes.returnType, returnContext)
+            val parameters =
+                method.parameters.mapIndexed { index, parameter ->
+                    compileParameter(service, method, index, parameter, resolvedTypes.parameters[index], nullability)
+                }
+            if (parameters.any { it.grantRoot != null }) {
+                require(
+                    parameters.withIndex().all { (index, parameter) ->
+                        parameter.kind !is Kind.ReadFd || method.parameterTypes[index] == Capability.ReadFd::class.java
+                    },
+                ) { "scoped Portal methods require directly declared ReadFd slots: ${service.name}.${method.name}" }
+            }
+            val request = PortalRequestSchema(java.util.List.copyOf(parameters))
+            require(request.capabilityCount + request.blobCount <= io.mazewall.portal.spi.PortalFrame.MAX_FDS) {
+                "portal method ${service.name}.${method.name} declares ${request.capabilityCount + request.blobCount} FD parameters " +
+                    "(${request.capabilityCount} ReadFd, ${request.blobCount} PortalBlob), exceeding limit ${io.mazewall.portal.spi.PortalFrame.MAX_FDS}"
+            }
+            val returnNullable =
+                (nullability?.returnNullable ?: false) ||
+                    io.mazewall.portal.spi.schema.BoundaryTypes
+                        .isMethodReturnNullable(method)
+            return PortalMethodSchema(
+                method = method,
+                id = id,
+                request = request,
+                reply = PortalReplySchema(resolvedTypes.returnType, returnKind, returnNullable),
+            )
+        }
+
+        private fun compileParameter(
+            service: Class<*>,
+            method: java.lang.reflect.Method,
+            index: Int,
+            parameter: java.lang.reflect.Parameter,
+            resolvedType: Type,
+            nullability: MethodNullability?,
+        ): PortalParameterSchema {
+            val context = PathContext.parameter(service.name, method.name, parameter.name)
+            require(
+                nullability?.parameterHasNullableTypeArg?.get(index) != true &&
+                    !io.mazewall.portal.spi.schema.BoundaryTypes
+                        .hasMethodParameterNullableTypeArgument(method, index),
+            ) {
+                "portal boundary ${context.path}: nullable generic type arguments are not supported"
+            }
+            val snapshot = parameter.getAnnotation(io.mazewall.portal.PortalInputSnapshotAdapter::class.java)
+            val kind = BoundaryTypes.kindOfParameter(resolvedType, context, snapshot)
+            val nullable =
+                (nullability?.parameters?.get(index) ?: false) ||
+                    io.mazewall.portal.spi.schema.BoundaryTypes
+                        .isMethodParameterNullable(method, index)
+            require(kind !is Kind.ReadFd || !nullable) {
+                "portal ReadFd parameter must be non-null: ${service.name}.${method.name}.${parameter.name}"
+            }
+            require(kind !is Kind.Blob || !nullable) {
+                "portal PortalBlob parameter must be non-null: ${service.name}.${method.name}.${parameter.name}"
+            }
+            val root = parameter.getAnnotation(PortalGrantFrom::class.java)?.root
+            if (root != null) {
+                val _ = PortalGrantRootId(root)
+                require(kind is Kind.ReadFd && parameter.type == Capability.ReadFd::class.java && !nullable) {
+                    "portal grant root requires a direct non-null Capability.ReadFd: ${service.name}.${method.name}.${parameter.name}"
+                }
+            }
+            return PortalParameterSchema(parameter.name, resolvedType, kind, nullable, root)
         }
 
         private fun kotlinNullability(
@@ -120,10 +154,17 @@ internal data class PortalServiceSchema(
                 "portal service ${service.name} method ${displaySignature(method)} has inconsistent Kotlin parameter metadata"
             }
             return MethodNullability(
-                java.util.List.copyOf(parameters.map { it.type.isMarkedNullable }),
-                function.returnType.isMarkedNullable,
+                parameters = java.util.List.copyOf(parameters.map { it.type.isMarkedNullable }),
+                returnNullable = function.returnType.isMarkedNullable,
+                parameterHasNullableTypeArg = java.util.List.copyOf(parameters.map { hasNullableTypeArg(it.type) }),
+                returnHasNullableTypeArg = hasNullableTypeArg(function.returnType),
             )
         }
+
+        private fun hasNullableTypeArg(type: kotlin.reflect.KType): Boolean =
+            type.arguments.any { arg ->
+                arg.type?.let { it.isMarkedNullable || hasNullableTypeArg(it) } == true
+            }
 
         private fun resolveOverride(
             service: Class<*>,
@@ -207,4 +248,6 @@ internal data class PortalParameterSchema(
 private data class MethodNullability(
     val parameters: List<Boolean>,
     val returnNullable: Boolean,
+    val parameterHasNullableTypeArg: List<Boolean> = emptyList(),
+    val returnHasNullableTypeArg: Boolean = false,
 )

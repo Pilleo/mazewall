@@ -146,11 +146,11 @@ This versioned playbook captures the complete output of **two consecutive 5-agen
 
 | Phase | Issue File | Severity | Summary |
 |---|---|---|---|
-| A | [issue-20261225-021605-529](../internals/backlog/issue-20261225-021605-529-portalisolatedlauncherservice-workers-bypass-portalworke.md) | `HIGH` | `PortalIsolatedLauncherService` `PortalWorkerSeccompComposer`, `unshare --ipc`, `CapPrm`/`CapInh`, 4-column UID/GID/Groups & `ESRCH` |
+| A | `issue-20261225-021605-529` *(closed in Phase 1)* | `HIGH` | `PortalIsolatedLauncherService` `PortalWorkerSeccompComposer`, `unshare --ipc`, `CapPrm`/`CapInh`, 4-column UID/GID/Groups & `ESRCH` |
 | A | [issue-20261225-021605-178](../internals/backlog/issue-20261225-021605-178-13-byte-bigdecimal-1e-2147483647-worker-reply-bypasses-p.md) | `HIGH` | Bound `PortalCodec.Reader.bigDecimal()` precision and scale (blocks 13-byte `"1E+2147483647"` Host OOM) |
-| A | [issue-20261225-021605-994](../internals/backlog/issue-20261225-021605-994-verifiedworkercache-workerbundlematerializer-and-rawport.md) | `HIGH` | Full ancestor `PosixPathTrust` ownership/mode checks, `0700` cache dirs, `NOFOLLOW_LINKS` rollback unlink |
+| A | `issue-20261225-021605-994` *(closed in Phase 1)* | `HIGH` | Full ancestor `PosixPathTrust` ownership/mode checks, `0700` cache dirs, `NOFOLLOW_LINKS` rollback unlink |
 | A | [issue-20261225-021606-204](../internals/backlog/issue-20261225-021606-204-capability-readfd-re-opens-unpinned-rootdir-without-o-no.md) | `HIGH` | Pin `PortalGrantRoot` FDs with `O_NOFOLLOW` + `fstat`, fresh `struct file` per transfer, block worker `FLOCK`/`F_SETLK*`/`F_SETFL` |
-| A | [issue-20261225-021606-389](../internals/backlog/issue-20261225-021606-389-portals-codegen-emits-uncompilable-kotlin-for-non-boolea.md) | `HIGH` | Fix non-Boolean `is*` getters, `Locale.ROOT`, `ElementType.TYPE_USE` `@Nullable`, and side-effecting `.services.get()` |
+| A | `issue-20261225-021606-389` *(closed in Phase 1)* | `HIGH` | Fix non-Boolean `is*` getters, `Locale.ROOT`, `ElementType.TYPE_USE` `@Nullable`, and side-effecting `.services.get()` |
 | B2 | [issue-20261225-021606-468](../internals/backlog/issue-20261225-021606-468-portalruntime-open-2-arg-overloads-are-mutually-exclusiv.md) | `HIGH` | `PortalRuntime.builder`, `Duration`-based `PortalRuntimeLimits`, `PortalRuntimeConfig.builder`, `PreparedPortalOperation.call`, prune dead ABI |
 | B2 | [issue-20261225-021607-200](../internals/backlog/issue-20261225-021607-200-collapse-portals-proxy-wrapper-duplicate-codegen-stub-co.md) | `MEDIUM` | Single `PortalOperation` kernel (zero reflection `Proxy`, 1x codec), single-pass `VerifiedWorkerClasspath`, `WorkerResourceBundle` (`-2,100+ LOC`) |
 

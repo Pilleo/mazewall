@@ -150,6 +150,141 @@ public object PortalWorkerContainment {
         )
     }
 
+    /**
+     * Installs post-exec Landlock ABI 8+ (`LANDLOCK_RESTRICT_SELF_TSYNC` with [LandlockIpcScope.SIGNALS])
+     * strictly before compiling/installing [PortalWorkerSeccompComposer] via `SECCOMP_FILTER_FLAG_TSYNC`.
+     */
+    public fun installOnPostExecSignalIsolatedDedicatedProcess(): InstallationReceipt {
+        requirePlatformThread()
+        check(Platform.isLinux) { "Mazewall requires Linux for kernel-level containment." }
+        check(Platform.configuredFallback() == Platform.FallbackBehavior.FAIL) {
+            "Dedicated process containment forbids fallback"
+        }
+        val currentState = ContainerState.resolveCurrentState()
+        currentState.installationFailure?.let { throw it }
+        check(currentState.filterDepth == 0) {
+            "Post-exec worker containment requires a fresh uncontained Seccomp state"
+        }
+        val capabilities = Platform.featureSnapshot
+        check(capabilities.matrix.landlockTsyncSupported) {
+            "Dedicated process filesystem containment requires Landlock TSYNC (ABI 8+)"
+        }
+        return installPostExecVerified(
+            native = LinuxNative.snapshot(),
+            capabilities = capabilities,
+            selfPid = ProcessHandle.current().pid().toInt(),
+            arch = Arch.current(),
+        )
+    }
+
+    internal fun installPostExecVerified(
+        native: NativeEngine,
+        capabilities: KernelFeatureSnapshot,
+        selfPid: Int,
+        arch: Arch = Arch.current(),
+        allowScratchFsWrites: Boolean = false,
+        allowMmapExec: Boolean = true,
+    ): InstallationReceipt {
+        check(capabilities.matrix.landlockTsyncSupported) {
+            "Dedicated process filesystem containment requires Landlock TSYNC (ABI 8+)"
+        }
+        lockNonDumpable(native)
+        val landlockPolicy = ProcessPolicies.workerFilesystem(RuntimeProfile.HOTSPOT_JIT).definition
+        val seccompDefinition =
+            workerPolicyDefinition(
+                allowScratchFsWrites = allowScratchFsWrites,
+                allowMmapExec = allowMmapExec,
+            )
+        val program =
+            PortalWorkerSeccompComposer.compile(
+                arch = arch,
+                selfPid = selfPid,
+                allowScratchFsWrites = allowScratchFsWrites,
+                allowMmapExec = allowMmapExec,
+            )
+        val compiled = CompiledSandbox(seccompDefinition, program)
+        return ContainmentStateRegistry.withProcessWriteLock {
+            check(ContainmentStateRegistry.processState.landlockPolicy == null) {
+                "Dedicated process signal scoping requires a fresh Landlock installation"
+            }
+            InstallationReceipt.preloadForSeccompInstall()
+            PureJavaBpfEngine.preloadInstallClasses()
+            val tsyncSupported = SeccompPlatformProbe.isSeccompTsyncSupported(native)
+            check(tsyncSupported) { "Process-wide Seccomp synchronization (TSYNC) requires Linux 3.17+." }
+            val publishLandlock =
+                ContainmentRegistryEffectInterpreter.prepare(
+                    ContainmentRegistryEffect.LandlockApplied(
+                        processWide = true,
+                        policy = landlockPolicy,
+                    ),
+                )
+            Landlock
+                .tryApplyRuleset(
+                    policy = landlockPolicy,
+                    processWide = true,
+                    fallback = Platform.FallbackBehavior.FAIL,
+                    native = native,
+                    capabilities = capabilities,
+                    ipcScope = LandlockIpcScope.SIGNALS,
+                    onRestrictionApplied = publishLandlock,
+                ).orThrow()
+            val publishSeccomp =
+                ContainmentRegistryEffectInterpreter.prepare(
+                    ContainmentRegistryEffect.SeccompInstalled(
+                        processWide = true,
+                        policy = seccompDefinition,
+                    ),
+                )
+            installPostExecSeccompAfterLandlock(
+                compiled = compiled,
+                native = native,
+                arch = arch,
+                publishSeccomp = publishSeccomp,
+            )
+            InstallationReceipt
+                .installed(
+                    processWide = true,
+                    requestedPolicy = seccompDefinition,
+                    fallback = Platform.FallbackBehavior.FAIL,
+                    landlockApplied = true,
+                    progress = InstallationProgress(processWide = true, seccompApplied = true, landlockApplied = true),
+                    landlockScope = LandlockIpcScope.SIGNALS,
+                ).requireProcessWideSignalIsolation()
+        }
+    }
+
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Record irreversible Landlock-applied progress on any failure during subsequent Seccomp TSYNC install.
+    @Suppress("TooGenericExceptionCaught")
+    private fun installPostExecSeccompAfterLandlock(
+        compiled: CompiledSandbox<*>,
+        native: NativeEngine,
+        arch: Arch,
+        publishSeccomp: () -> Unit,
+    ) {
+        try {
+            PureJavaBpfEngine.installWithPublication(
+                policy = compiled,
+                processWide = true,
+                native = native,
+                isLinux = true,
+                tsyncSupported = true,
+                arch = arch,
+            ) {
+                publishSeccomp()
+            }
+        } catch (failure: Throwable) {
+            val partial =
+                PartialInstallationException(
+                    InstallationProgress(processWide = true, seccompApplied = false, landlockApplied = true),
+                    failure,
+                )
+            ContainmentRegistryEffectInterpreter.apply(
+                ContainmentRegistryEffect.InstallationFailed(processWide = true, failure = partial),
+            )
+            throw partial
+        }
+    }
+
     /** Locks `PR_SET_DUMPABLE = 0` and verifies readback before Seccomp installation. */
     public fun lockNonDumpable(native: NativeEngine = LinuxNative.snapshot()) {
         native.process.prctl(PrctlCommand.SetDumpable(false)).getOrThrow("prctl(PR_SET_DUMPABLE, 0)")

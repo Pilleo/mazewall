@@ -420,6 +420,18 @@
         }
       },
       {
+        "returnType": "jlong",
+        "parameterTypes": [
+          "void*",
+          "void*",
+          "void*",
+          "jlong"
+        ],
+        "options": {
+          "captureCallState": true
+        }
+      },
+      {
         "returnType": "void*",
         "parameterTypes": [
           "jint"

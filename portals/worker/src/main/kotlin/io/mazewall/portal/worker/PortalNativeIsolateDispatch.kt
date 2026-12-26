@@ -53,9 +53,6 @@ public class PortalNativeIsolateDispatch internal constructor(
 
     @MazewallInternal
     public companion object {
-        public const val ISOLATE_STATIC_SENTINEL_METHOD_ID: Int = 9_002
-        public const val ISOLATE_EXCEPTION_METHOD_ID: Int = 9_003
-
         internal fun loadServiceProviders(): List<NativeIsolateExecutor> = ServiceLoader.load(NativeIsolateExecutor::class.java).toList()
 
         internal fun loadAvailable(loader: () -> List<NativeIsolateExecutor> = ::loadServiceProviders): NativeIsolateExecutor? = loader().firstOrNull { it.isAvailable() }

@@ -4,6 +4,7 @@ import io.mazewall.portal.internal.PortalIsolatedLaunchCommand
 import io.mazewall.portal.internal.PortalIsolatedLaunchRequest
 import io.mazewall.portal.internal.PortalIsolatedLauncherEntry
 import io.mazewall.portal.internal.PortalIsolatedWorkerCredentials
+import io.mazewall.portal.internal.PortalIsolatedWorkerObservation
 import io.mazewall.portal.internal.isolatedLaunchContract
 import io.mazewall.portal.spi.PortalOpenFileLimit
 import io.mazewall.portal.spi.PortalWorkerGeneration
@@ -12,7 +13,9 @@ import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class PortalIsolatedLaunchCommandTest {
     @Test
@@ -61,7 +64,11 @@ class PortalIsolatedLaunchCommandTest {
             )
 
         assertEquals("/usr/bin/setpriv", command.first())
-        assertEquals(listOf("--pdeathsig", "KILL", "--", "/usr/bin/unshare", "--fork", "--pid", "--mount-proc", "--propagation", "private", "--kill-child", "--"), command.drop(1).take(11))
+        assertEquals(
+            listOf("--pdeathsig", "KILL", "--", "/usr/bin/unshare", "--fork", "--pid", "--ipc", "--net", "--mount-proc", "--propagation", "private", "--kill-child", "--"),
+            command.drop(1).take(13),
+        )
+        assertTrue(PortalIsolatedLaunchCommand.DISABLE_DYNAMIC_AGENT_LOADING_FLAG in command)
         assertEquals("/opt/jdk-25/bin/java", command.single { it == "/opt/jdk-25/bin/java" })
         assertEquals("-Xmx67108864", command.single { it.startsWith("-Xmx") })
         assertEquals("61_297".replace("_", ""), command[command.indexOf("--reuid") + 1])
@@ -71,5 +78,52 @@ class PortalIsolatedLaunchCommandTest {
         assertEquals("12345", command[command.indexOf("--parent-timeout-ms") + 1])
         assertEquals(2, command.windowed(2).count { it == listOf("--pdeathsig", "KILL") })
         assertFalse(command.any { it == "/bin/sh" || it == "-c" })
+    }
+
+    @Test
+    fun `verifyStatusLines rejects retained capabilities groups bad uid gid and missing nnp`() {
+        val creds = PortalIsolatedWorkerCredentials(61_297, 71_297)
+
+        fun statusWith(
+            uid: String = "61297\t61297\t61297\t61297",
+            gid: String = "71297\t71297\t71297\t71297",
+            groups: String = "",
+            capInh: String = "0000000000000000",
+            capPrm: String = "0000000000000000",
+            capEff: String = "0000000000000000",
+            capBnd: String = "0000000000000000",
+            capAmb: String = "0000000000000000",
+            nnp: String = "1",
+        ): List<String> =
+            listOf(
+                "NSpid:\t4242\t1",
+                "Uid:\t$uid",
+                "Gid:\t$gid",
+                "Groups:\t$groups",
+                "CapInh:\t$capInh",
+                "CapPrm:\t$capPrm",
+                "CapEff:\t$capEff",
+                "CapBnd:\t$capBnd",
+                "CapAmb:\t$capAmb",
+                "NoNewPrivs:\t$nnp",
+            )
+
+        PortalIsolatedWorkerObservation.verifyStatusLines(statusWith(), 4242L, creds)
+        for (bad in listOf(
+            statusWith(capInh = "0000000000000001"),
+            statusWith(capPrm = "0000000000000001"),
+            statusWith(capEff = "0000000000000001"),
+            statusWith(capBnd = "0000000000000001"),
+            statusWith(capAmb = "0000000000000001"),
+            statusWith(nnp = "0"),
+            statusWith(groups = "100"),
+            statusWith(uid = "61297\t0\t61297\t61297"),
+            statusWith(uid = "61297\t61297\t61297"),
+            statusWith(gid = "71297\t71297\t0\t71297"),
+        )) {
+            assertFailsWith<IllegalArgumentException> {
+                PortalIsolatedWorkerObservation.verifyStatusLines(bad, 4242L, creds)
+            }
+        }
     }
 }

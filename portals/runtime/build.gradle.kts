@@ -216,6 +216,7 @@ pitest {
             "io.mazewall.portal.PortalRuntimeLimitsTest",
             "io.mazewall.portal.PortalIsolatedLauncherAndCgroupUnitTest",
             "io.mazewall.portal.PortalDeclaredExceptionMapperTest",
+            "io.mazewall.portal.spi.UserPrivateGroupTrustTest",
         ),
     )
     timeoutConstInMillis.set(2000)

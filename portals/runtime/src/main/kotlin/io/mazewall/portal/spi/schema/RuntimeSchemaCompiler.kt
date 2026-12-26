@@ -139,6 +139,9 @@ internal object RuntimeSchemaCompiler {
             }
         val replyType = resolvedTypes.returnType
         val returnContext = BoundaryTypes.PathContext.returnType(service.name, method.name)
+        require(!BoundaryTypes.hasMethodReturnNullableTypeArgument(method)) {
+            "portal boundary ${returnContext.path}: nullable generic type arguments are not supported"
+        }
         val returnKind =
             if (isSuspend && (replyType == Unit::class.java || replyType == Void.TYPE || replyType == Void::class.java)) {
                 BoundaryTypes.Kind.UnitT
@@ -180,6 +183,9 @@ internal object RuntimeSchemaCompiler {
         adapterSpecs: Map<Class<*>, BoundaryTypes.AdapterSpec>,
     ): RuntimeParameterSchema {
         val context = BoundaryTypes.PathContext.parameter(service.name, method.name, parameter.name)
+        require(!BoundaryTypes.hasMethodParameterNullableTypeArgument(method, index)) {
+            "portal boundary ${context.path}: nullable generic type arguments are not supported"
+        }
         val snapshot = parameter.getAnnotation(PortalInputSnapshotAdapter::class.java)
         val kind = BoundaryTypes.kindOfParameter(resolvedType, context, snapshot, adapters = adapterSpecs)
         val nullable = BoundaryTypes.isMethodParameterNullable(method, index)

@@ -153,4 +153,28 @@ class VerifiedWorkerCacheTrustTest {
 
         assertNull(PosixPathTrust.readSnapshot(tempDir.resolve("absent")))
     }
+
+    @Test
+    fun rejectsPreExistingCacheDirectoryWithoutExact0700Mode(
+        @TempDir tempDir: Path,
+    ) {
+        for (badMode in listOf("rwxr-xr-x", "rwxr-x---", "rwx---r-x")) {
+            val cache = Files.createDirectory(tempDir.resolve("cache-$badMode"))
+            Files.setPosixFilePermissions(cache, PosixFilePermissions.fromString(badMode))
+            assertFailsWith<IllegalArgumentException>(badMode) {
+                VerifiedWorkerCache.directory(cache)
+            }
+        }
+        val stickyCache = Files.createDirectory(tempDir.resolve("cache-sticky"))
+        Files.setAttribute(stickyCache, "unix:mode", 0b1_111_000_000)
+        assertFailsWith<IllegalArgumentException>("sticky 1700") {
+            VerifiedWorkerCache.directory(stickyCache)
+        }
+
+        val ancestor0755 = Files.createDirectory(tempDir.resolve("ancestor-0755"))
+        Files.setPosixFilePermissions(ancestor0755, PosixFilePermissions.fromString("rwxr-xr-x"))
+        val exact0700 = Files.createDirectory(ancestor0755.resolve("cache-0700"))
+        Files.setPosixFilePermissions(exact0700, PosixFilePermissions.fromString("rwx------"))
+        assertEquals(exact0700.toRealPath(), VerifiedWorkerCache.directory(exact0700))
+    }
 }

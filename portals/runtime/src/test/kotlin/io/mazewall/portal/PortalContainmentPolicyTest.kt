@@ -149,12 +149,25 @@ internal class PortalContainmentPolicyTest {
         val groupWritableDir = Files.createDirectory(safeDir.resolve("gw"))
         Files.setPosixFilePermissions(groupWritableDir, PosixFilePermissions.fromString("rwxrwxr-x"))
         val jarInGroupWritable = writeValidJar(groupWritableDir.resolve("handler.jar"))
-        assertThrows(IllegalArgumentException::class.java) {
-            RawPortalClasspathValidation.validateHandlerClasspath(listOf(jarInGroupWritable))
+        if (io.mazewall.portal.spi.ClasspathTrustContext
+            .currentProcess()
+            .isSingleMemberUpg
+        ) {
+            assertEquals(
+                listOf(jarInGroupWritable.toRealPath()),
+                RawPortalClasspathValidation.validateHandlerClasspath(listOf(jarInGroupWritable)),
+            )
+        } else {
+            assertThrows(IllegalArgumentException::class.java) {
+                RawPortalClasspathValidation.validateHandlerClasspath(listOf(jarInGroupWritable))
+            }
         }
+        val setgidGroupWritableDir = Files.createDirectory(safeDir.resolve("sgid-gw"))
+        Files.setAttribute(setgidGroupWritableDir, "unix:mode", 0b010_111_111_101)
+        val jarInSetgidGroupWritable = writeValidJar(setgidGroupWritableDir.resolve("handler.jar"))
         assertThrows(IllegalArgumentException::class.java) {
             RawPortalClasspathValidation.validateHandlerClasspath(
-                listOf(jarInGroupWritable),
+                listOf(jarInSetgidGroupWritable),
                 PortalContainmentPolicy.LinuxKernelStrict,
             )
         }
@@ -183,6 +196,69 @@ internal class PortalContainmentPolicyTest {
         assertThrows(IllegalArgumentException::class.java) {
             RawPortalClasspathValidation.validateHandlerClasspath(
                 listOf(traversalPath),
+                PortalContainmentPolicy.CrossPlatformDevOnly,
+            )
+        }
+    }
+
+    @Test
+    fun `validateWorkerRuntimeClasspath rejects exploded dirs symlinks and writable parents under strict policies`(
+        @TempDir tempDir: Path,
+    ) {
+        val safeDir = Files.createDirectory(tempDir.resolve("rt-safe"))
+        Files.setPosixFilePermissions(safeDir, PosixFilePermissions.fromString("rwx------"))
+        val validJar = writeValidJar(safeDir.resolve("runtime.jar"))
+        val explodedDir = Files.createDirectory(safeDir.resolve("classes"))
+        Files.setPosixFilePermissions(explodedDir, PosixFilePermissions.fromString("rwx------"))
+        val nonJar = Files.writeString(safeDir.resolve("runtime.zip"), "PK\u0003\u0004")
+        Files.setPosixFilePermissions(nonJar, PosixFilePermissions.fromString("rw-r--r--"))
+        val badMagic = Files.write(safeDir.resolve("bad.jar"), byteArrayOf(0x01, 0x02, 0x03, 0x04))
+        Files.setPosixFilePermissions(badMagic, PosixFilePermissions.fromString("rw-r--r--"))
+        val symlinkDir = Files.createSymbolicLink(safeDir.resolve("link-dir"), explodedDir)
+        val traversal = symlinkDir.resolve("..").resolve(validJar.fileName)
+        val writableParent = Files.createDirectory(safeDir.resolve("ww-parent"))
+        Files.setPosixFilePermissions(writableParent, PosixFilePermissions.fromString("rwxr-xrwx"))
+        val jarInWritableParent = writeValidJar(writableParent.resolve("runtime.jar"))
+        val setgidParent = Files.createDirectory(safeDir.resolve("sgid-parent"))
+        Files.setAttribute(setgidParent, "unix:mode", 0b010_111_111_101)
+        val jarInSetgidParent = writeValidJar(setgidParent.resolve("runtime.jar"))
+        val upgParent = Files.createDirectory(safeDir.resolve("gw-parent"))
+        Files.setPosixFilePermissions(upgParent, PosixFilePermissions.fromString("rwxrwxr-x"))
+        val jarInUpgParent = writeValidJar(upgParent.resolve("runtime.jar"))
+        val isSingleMemberUpg = io.mazewall.portal.spi.ClasspathTrustContext
+            .currentProcess()
+            .isSingleMemberUpg
+
+        for (policy in listOf(PortalContainmentPolicy.LinuxKernelStrict, PortalContainmentPolicy.LinuxContainerSeccompOnly)) {
+            assertEquals(listOf(validJar.toRealPath()), RawPortalClasspathValidation.validateWorkerRuntimeClasspath(listOf(validJar), policy))
+            if (isSingleMemberUpg) {
+                assertEquals(
+                    listOf(jarInUpgParent.toRealPath()),
+                    RawPortalClasspathValidation.validateWorkerRuntimeClasspath(listOf(jarInUpgParent), policy),
+                )
+            } else {
+                assertThrows(IllegalArgumentException::class.java, {
+                    RawPortalClasspathValidation.validateWorkerRuntimeClasspath(listOf(jarInUpgParent), policy)
+                }, "$policy should reject group-writable parent outside UPG: $jarInUpgParent")
+            }
+            for (bad in listOf(explodedDir, nonJar, badMagic, traversal, jarInWritableParent, jarInSetgidParent)) {
+                assertThrows(IllegalArgumentException::class.java, {
+                    RawPortalClasspathValidation.validateWorkerRuntimeClasspath(listOf(bad), policy)
+                }, "$policy should reject $bad")
+            }
+        }
+
+        // CrossPlatformDevOnly permits exploded directories while still blocking symlink traversal.
+        assertEquals(
+            listOf(explodedDir.toRealPath()),
+            RawPortalClasspathValidation.validateWorkerRuntimeClasspath(
+                listOf(explodedDir),
+                PortalContainmentPolicy.CrossPlatformDevOnly,
+            ),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            RawPortalClasspathValidation.validateWorkerRuntimeClasspath(
+                listOf(traversal),
                 PortalContainmentPolicy.CrossPlatformDevOnly,
             )
         }

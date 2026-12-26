@@ -159,8 +159,20 @@ internal class RawPortalTest {
 
         val groupWritableJar = writeEmptyJar(tempDir.resolve("group-writable.jar"))
         Files.setPosixFilePermissions(groupWritableJar, PosixFilePermissions.fromString("rw-rw-r--"))
-        assertThrows(IllegalArgumentException::class.java) {
+        if (io.mazewall.portal.spi.ClasspathTrustContext
+            .currentProcess()
+            .isSingleMemberUpg
+        ) {
             RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(groupWritableJar))
+        } else {
+            assertThrows(IllegalArgumentException::class.java) {
+                RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(groupWritableJar))
+            }
+        }
+        val setgidGroupWritableJar = writeEmptyJar(tempDir.resolve("setgid-group-writable.jar"))
+        Files.setAttribute(setgidGroupWritableJar, "unix:mode", 0b010_110_110_100)
+        assertThrows(IllegalArgumentException::class.java) {
+            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(setgidGroupWritableJar))
         }
         val worldWritableJar = writeEmptyJar(tempDir.resolve("world-writable.jar"))
         Files.setPosixFilePermissions(worldWritableJar, PosixFilePermissions.fromString("rw-r--rw-"))

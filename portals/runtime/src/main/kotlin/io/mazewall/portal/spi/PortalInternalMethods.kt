@@ -11,4 +11,7 @@ public object PortalInternalMethods {
     public val ISOLATED_LAUNCH_RECEIPT: PortalMethod.Generated = PortalMethod.Generated(Int.MIN_VALUE + 3)
     public val RAW_INVOKE: PortalMethod.Generated = PortalMethod.Generated(Int.MIN_VALUE + 4)
     public val INHERITED_FD_BOOT_READY: PortalMethod.Generated = PortalMethod.Generated(Int.MIN_VALUE + 5)
+    public val NATIVE_TEST_MMAP_WX_PROBE: PortalMethod.Generated = PortalMethod.Generated(Int.MIN_VALUE + 6)
+    public val NATIVE_TEST_ISOLATE_STATIC_SENTINEL: PortalMethod.Generated = PortalMethod.Generated(Int.MIN_VALUE + 7)
+    public val NATIVE_TEST_ISOLATE_EXCEPTION: PortalMethod.Generated = PortalMethod.Generated(Int.MIN_VALUE + 8)
 }

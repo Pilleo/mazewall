@@ -170,6 +170,7 @@ internal object BoundaryStructuredDescriptor {
         component: String,
         expectedType: Type,
     ): Kind.Reader {
+        findKotlinPropertyAccessor(type, component, expectedType)?.let { return it }
         val candidateNames = candidateMethodNames(component, expectedType)
         val methods =
             type.methods.filter {
@@ -200,6 +201,28 @@ internal object BoundaryStructuredDescriptor {
         )
     }
 
+    private fun findKotlinPropertyAccessor(
+        type: Class<*>,
+        component: String,
+        expectedType: Type,
+    ): Kind.Reader? {
+        if (type.getAnnotation(Metadata::class.java) == null) return null
+        val expectedGetter = BoundaryTypes.kotlinGetterName(component)
+        val kotlinGetter =
+            type.methods.firstOrNull {
+                it.name == expectedGetter &&
+                    it.parameterCount == 0 &&
+                    Modifier.isPublic(it.modifiers) &&
+                    !Modifier.isStatic(it.modifiers) &&
+                    BoundaryTypes.sameGenericBoundaryType(it.genericReturnType, expectedType)
+            }
+        return if (kotlinGetter != null && isKotlinPropertyAccessor(type, component, expectedType, kotlinGetter)) {
+            Kind.Reader.KotlinProperty(component)
+        } else {
+            null
+        }
+    }
+
     private fun isKotlinPropertyAccessor(
         type: Class<*>,
         component: String,
@@ -212,8 +235,6 @@ internal object BoundaryStructuredDescriptor {
                 it.name == component && !Modifier.isStatic(it.modifiers) && BoundaryTypes.sameGenericBoundaryType(it.genericType, expectedType)
             }
         if (!hasCompatibleBackingField) return false
-        val suffix = BoundaryTypes.capitalizeAscii(component)
-        val booleanIsProperty = isBooleanType(expectedType) && component.startsWith("is") && accessor.name == component
-        return accessor.name == "get$suffix" || booleanIsProperty
+        return accessor.name == BoundaryTypes.kotlinGetterName(component)
     }
 }

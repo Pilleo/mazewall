@@ -111,6 +111,13 @@ public interface NativeFileSystem {    /** Optional capability; unsupported engi
     ): SyscallResult<Long, SyscallHandledState.Unhandled> =
         SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
 
+    /** Queries the byte size of an extended attribute without following symlinks (`lgetxattr(path, name, NULL, 0)`). */
+    public fun getExtendedAttributeSize(
+        path: ManagedSegment,
+        name: ManagedSegment,
+    ): SyscallResult<Long, SyscallHandledState.Unhandled> =
+        SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOSYS, -1L)
+
     public fun open(
         path: ManagedSegment,
         flags: io.mazewall.platform.lifecycle.OpenFlags,

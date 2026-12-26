@@ -6,11 +6,7 @@ import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.PortalWorkerContainment
 import io.mazewall.enforcer.api.PreExecWorkerContainmentReceipt
-import io.mazewall.enforcer.api.ProcessPolicies
-import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
-import io.mazewall.enforcer.api.installOnSignalIsolatedDedicatedProcess
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalFrame
@@ -708,49 +704,9 @@ public object PortalWorkerMain {
 
     internal fun publishDispatcherTable(raw: String?): PortalDispatcherPublication = PortalDispatcherRegistry.publishStrict(raw)
 
-    private class StaticWorkerPolicies(
-        val filesystem: Policy<*, Uncompiled>,
-        val denyProcessCreation: Policy<*, Uncompiled>,
-        val denyNetwork: Policy<*, Uncompiled>,
-        val denyCrossProcessInspection: Policy<*, Uncompiled>,
-    )
+    internal fun installWorkerContainment(): InstallationReceipt = PortalWorkerContainment.installOnPostExecSignalIsolatedDedicatedProcess()
 
-    internal fun installWorkerContainment(): InstallationReceipt {
-        PortalWorkerContainment.lockNonDumpable()
-        val policies = staticWorkerPolicies()
-        return installOnSignalIsolatedDedicatedProcess(
-            policies.filesystem,
-            policies.denyProcessCreation,
-            policies.denyNetwork,
-            policies.denyCrossProcessInspection,
-        )
-    }
-
-    internal fun staticWorkerPolicy(): PolicyDefinition<*> {
-        val policies = staticWorkerPolicies()
-        return PolicyDefinition.combine(
-            policies.filesystem.definition,
-            policies.denyProcessCreation.definition,
-            policies.denyNetwork.definition,
-            policies.denyCrossProcessInspection.definition,
-        )
-    }
-
-    private fun staticWorkerPolicies(): StaticWorkerPolicies =
-        StaticWorkerPolicies(
-            filesystem = ProcessPolicies.workerFilesystem(RuntimeProfile.HOTSPOT_JIT),
-            denyProcessCreation = ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT),
-            denyNetwork = ProcessPolicies.denyNetwork(RuntimeProfile.HOTSPOT_JIT),
-            denyCrossProcessInspection =
-                ProcessPolicyBuilder
-                    .denyList(RuntimeProfile.HOTSPOT_JIT)
-                    .block(
-                        io.mazewall.platform.syscall.Syscall.PTRACE,
-                        io.mazewall.platform.syscall.Syscall.PROCESS_VM_READV,
-                        io.mazewall.platform.syscall.Syscall.PROCESS_VM_WRITEV,
-                        io.mazewall.platform.syscall.Syscall.PIDFD_GETFD,
-                    ).build(),
-        )
+    internal fun staticWorkerPolicy(): PolicyDefinition<*> = PortalWorkerContainment.expectedWorkerPolicy()
 
     internal fun captureRequiredGeneration(
         args: Array<String>,

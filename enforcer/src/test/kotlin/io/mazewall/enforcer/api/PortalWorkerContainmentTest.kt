@@ -197,4 +197,104 @@ internal class PortalWorkerContainmentTest {
             )
         }
     }
+
+    @Test
+    fun `installPostExecVerified enforces Landlock TSYNC before Seccomp TSYNC and records partial progress on failure`() {
+        val order = mutableListOf<String>()
+        val abi8Caps =
+            KernelFeatureSnapshot(
+                matrix =
+                    KernelFeatureMatrix(
+                        seccompSupported = true,
+                        seccompTsyncSupported = true,
+                        seccompUserNotifSupported = true,
+                        landlockAbiVersion = 8,
+                    ),
+                landlockCapability = KernelCapability.Available(8),
+            )
+        val engine = preExecEngine()
+        engine.fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Success(50L) }
+        engine.fileSystem.onClose = { LinuxNative.SyscallResult.Success(0L) }
+        engine.onSyscall = { nr, a1, a2, a3, _, _, _ ->
+            when {
+                nr == NativeConstants.LANDLOCK_CREATE_RULESET_NR -> LinuxNative.SyscallResult.Success(51L)
+                nr == NativeConstants.LANDLOCK_ADD_RULE_NR -> LinuxNative.SyscallResult.Success(0L)
+                nr == NativeConstants.LANDLOCK_RESTRICT_SELF_NR -> {
+                    val flags = (a2 as NativeArg.LongArg).value
+                    assertTrue((flags and (1L shl 3)) != 0L, "expected LANDLOCK_RESTRICT_SELF_TSYNC flag")
+                    order += "landlock_tsync"
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+                nr == Arch.AMD64.seccompSyscallNumber.toLong() &&
+                    (a1 as NativeArg.LongArg).value == NativeConstants.SECCOMP_SET_MODE_FILTER.toLong() &&
+                    ((a2 as NativeArg.LongArg).value and NativeConstants.SECCOMP_FILTER_FLAG_TSYNC.toLong()) != 0L -> {
+                    if (a3 is NativeArg.NullArg) {
+                        LinuxNative.SyscallResult.Error(NativeConstants.EFAULT, -1L)
+                    } else {
+                        order += "seccomp_tsync"
+                        LinuxNative.SyscallResult.Success(0L)
+                    }
+                }
+                else -> LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+        val receipt = PortalWorkerContainment.installPostExecVerified(engine, abi8Caps, selfPid = 500, arch = Arch.AMD64)
+        assertTrue(receipt.installed)
+        assertTrue(receipt.processWide)
+        assertTrue(receipt.landlockApplied)
+        receipt.requireProcessWideSignalIsolation()
+        assertEquals(listOf("landlock_tsync", "seccomp_tsync"), order)
+
+        resetState()
+        val abi7Caps =
+            KernelFeatureSnapshot(
+                matrix =
+                    KernelFeatureMatrix(
+                        seccompSupported = true,
+                        seccompTsyncSupported = true,
+                        seccompUserNotifSupported = true,
+                        landlockAbiVersion = 7,
+                    ),
+                landlockCapability = KernelCapability.Available(7),
+            )
+        assertThrows(IllegalStateException::class.java) {
+            PortalWorkerContainment.installPostExecVerified(engine, abi7Caps, selfPid = 500, arch = Arch.AMD64)
+        }
+
+        resetState()
+        ContainmentStateRegistry.processState =
+            ContainerState(landlockPolicy = ProcessPolicies.workerFilesystem(RuntimeProfile.HOTSPOT_JIT).definition)
+        assertThrows(IllegalStateException::class.java) {
+            PortalWorkerContainment.installPostExecVerified(engine, abi8Caps, selfPid = 500, arch = Arch.AMD64)
+        }
+
+        resetState()
+        val failingSeccomp = preExecEngine(tsyncResult = LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L))
+        failingSeccomp.fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Success(50L) }
+        failingSeccomp.fileSystem.onClose = { LinuxNative.SyscallResult.Success(0L) }
+        failingSeccomp.onSyscall = { nr, a1, a2, a3, _, _, _ ->
+            when {
+                nr == NativeConstants.LANDLOCK_CREATE_RULESET_NR -> LinuxNative.SyscallResult.Success(51L)
+                nr == NativeConstants.LANDLOCK_ADD_RULE_NR -> LinuxNative.SyscallResult.Success(0L)
+                nr == NativeConstants.LANDLOCK_RESTRICT_SELF_NR -> LinuxNative.SyscallResult.Success(0L)
+                nr == Arch.AMD64.seccompSyscallNumber.toLong() &&
+                    (a1 as NativeArg.LongArg).value == NativeConstants.SECCOMP_SET_MODE_FILTER.toLong() &&
+                    ((a2 as NativeArg.LongArg).value and NativeConstants.SECCOMP_FILTER_FLAG_TSYNC.toLong()) != 0L -> {
+                    if (a3 is NativeArg.NullArg) {
+                        LinuxNative.SyscallResult.Error(NativeConstants.EFAULT, -1L)
+                    } else {
+                        LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)
+                    }
+                }
+                else -> LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+        val partial =
+            assertThrows(PartialInstallationException::class.java) {
+                PortalWorkerContainment.installPostExecVerified(failingSeccomp, abi8Caps, selfPid = 500, arch = Arch.AMD64)
+            }
+        assertTrue(partial.progress.landlockApplied)
+        assertFalse(partial.progress.seccompApplied)
+        assertTrue(partial.progress.processWide)
+    }
 }

@@ -356,17 +356,15 @@ internal class PortalIsolatedWorkerObservation private constructor(
             val start = handle.info().startInstant().orElseThrow { IllegalArgumentException("isolated worker has no start identity") }
             require(isDescendant(handle, launcherPid)) { "isolated worker peer is outside the owned launcher tree" }
             val status = Files.readAllLines(Path.of("/proc/$pid/status"))
-            val nestedPids = values(status, "NSpid:")
-            require(nestedPids.first() == pid && nestedPids.last() == 1L) { "isolated worker is not PID 1 in its private namespace" }
-            require(values(status, "Uid:").all { it == credentials.uid }) { "isolated worker UID transition is incomplete" }
-            require(values(status, "Gid:").all { it == credentials.gid }) { "isolated worker GID transition is incomplete" }
-            require(values(status, "Groups:").isEmpty()) { "isolated worker retains supplementary groups" }
-            require(hex(status, "CapEff:") == 0L && hex(status, "CapBnd:") == 0L && hex(status, "CapAmb:") == 0L) {
-                "isolated worker retains capabilities"
-            }
-            require(values(status, "NoNewPrivs:") == listOf(1L)) { "isolated worker lacks no-new-privileges" }
+            verifyStatusLines(status, pid, credentials)
             require(Files.readSymbolicLink(Path.of("/proc/$pid/ns/pid")) != Files.readSymbolicLink(Path.of("/proc/self/ns/pid"))) {
                 "isolated worker shares the launcher PID namespace"
+            }
+            require(Files.readSymbolicLink(Path.of("/proc/$pid/ns/ipc")) != Files.readSymbolicLink(Path.of("/proc/self/ns/ipc"))) {
+                "isolated worker shares the launcher IPC namespace"
+            }
+            require(Files.readSymbolicLink(Path.of("/proc/$pid/ns/net")) != Files.readSymbolicLink(Path.of("/proc/self/ns/net"))) {
+                "isolated worker shares the launcher NET namespace"
             }
             require(Files.readSymbolicLink(Path.of("/proc/$pid/ns/mnt")) != Files.readSymbolicLink(Path.of("/proc/self/ns/mnt"))) {
                 "isolated worker shares the launcher mount namespace"
@@ -374,6 +372,30 @@ internal class PortalIsolatedWorkerObservation private constructor(
             val innerStatus = Files.readAllLines(Path.of("/proc/$pid/root/proc/1/status"))
             require(values(innerStatus, "NSpid:").last() == 1L) { "isolated worker procfs is not mounted for its PID namespace" }
             return PortalIsolatedWorkerObservation(pid, 1, start)
+        }
+
+        internal fun verifyStatusLines(
+            status: List<String>,
+            pid: Long,
+            credentials: PortalIsolatedWorkerCredentials,
+        ) {
+            val nestedPids = values(status, "NSpid:")
+            require(nestedPids.first() == pid && nestedPids.last() == 1L) { "isolated worker is not PID 1 in its private namespace" }
+            val uids = values(status, "Uid:")
+            require(uids.size == CREDENTIAL_COLUMN_COUNT && uids.all { it == credentials.uid }) { "isolated worker UID transition is incomplete" }
+            val gids = values(status, "Gid:")
+            require(gids.size == CREDENTIAL_COLUMN_COUNT && gids.all { it == credentials.gid }) { "isolated worker GID transition is incomplete" }
+            require(values(status, "Groups:").isEmpty()) { "isolated worker retains supplementary groups" }
+            require(
+                hex(status, "CapInh:") == 0L &&
+                    hex(status, "CapPrm:") == 0L &&
+                    hex(status, "CapEff:") == 0L &&
+                    hex(status, "CapBnd:") == 0L &&
+                    hex(status, "CapAmb:") == 0L,
+            ) {
+                "isolated worker retains capabilities"
+            }
+            require(values(status, "NoNewPrivs:") == listOf(1L)) { "isolated worker lacks no-new-privileges" }
         }
 
         private fun isDescendant(
@@ -411,6 +433,7 @@ internal class PortalIsolatedWorkerObservation private constructor(
             .trim()
             .toLong(HEX_RADIX)
 
+        private const val CREDENTIAL_COLUMN_COUNT = 4
         private const val HEX_RADIX = 16
     }
 }

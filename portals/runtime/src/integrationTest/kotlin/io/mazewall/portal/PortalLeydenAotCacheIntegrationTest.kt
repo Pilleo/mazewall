@@ -348,6 +348,43 @@ class PortalLeydenAotCacheIntegrationTest {
     }
 
     @Test
+    fun `pre-exec launcher pins verified aot cache via fstat even with inherited environment`() {
+        val privateDir = Files.createDirectory(tempDir.resolve("aot-pin"), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
+        val aotFile = Files.writeString(privateDir.resolve("worker.aot"), "not-a-real-aot-archive")
+        Files.setPosixFilePermissions(aotFile, PosixFilePermissions.fromString("r--------"))
+        val realAot = aotFile.toRealPath()
+        val id = requireNotNull(FileIdentity.read(realAot))
+        val mismatched =
+            io.mazewall.portal.internal.VerifiedAotCache(
+                path = realAot,
+                dev = id.dev,
+                ino = id.ino + 1L,
+                sha256 = sha256(Files.readAllBytes(realAot)),
+            )
+        val javaBin = Path.of(System.getProperty("java.home"), "bin", "java")
+        val spec =
+            io.mazewall.platform.process.JvmChildSpec(
+                mainClass = "nonexistent.Main",
+                mainArgs = emptyList(),
+                maxHeap = "32m",
+                modulePath = listOf(realAot),
+                nativeAccessModules = listOf("io.mazewall.platform"),
+                mainModule = "io.mazewall.portal.worker",
+            )
+        val preparation = PortalLaunchProfile.inheritedEnvironment().preparation
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalPreExecLauncher.startPreExecDirectWorker(
+                spec = spec,
+                preparation = preparation,
+                workerBundle = null,
+                logNewExec = false,
+                verifiedAotCache = mismatched,
+            )
+        }
+        assertTrue(javaBin.toFile().exists())
+    }
+
+    @Test
     fun `verified bundle receipt rejects missing entry identities and source identity mismatch`() {
         val bundle = tempDir.resolve("receipt-check.zip")
         ZipOutputStream(Files.newOutputStream(bundle)).use { zip ->
