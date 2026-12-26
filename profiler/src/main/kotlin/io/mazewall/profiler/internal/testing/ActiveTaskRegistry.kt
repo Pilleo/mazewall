@@ -17,6 +17,7 @@ internal class TaskCorrelation(
     val isTaskActive: Boolean,
     val stackTrace: List<StackTraceElement>,
     val osThreadName: String?,
+    val carrierThreadName: String? = null,
 )
 
 internal class ScopeRegistration(
@@ -33,7 +34,8 @@ internal class ScopeRegistration(
  * Loom-safe registry mapping active scopes and tasks to platform OS `tid`s and mounted `VirtualThread`s.
  *
  * Platform threads cache `gettid()` in a thread-local; Virtual Threads never cache `gettid()` and are
- * attributed while frozen in `seccomp_unotify` using `Thread.State.RUNNABLE` plus carrier name matching.
+ * attributed while frozen in `seccomp_unotify` using exact `(tid <-> carrierThreadName)` pairing so
+ * Linux's 15-char `/proc/<tid>/comm` truncation cannot confuse sibling `ForkJoinPool` carriers.
  */
 internal object ActiveTaskRegistry {
     private const val NO_SCOPE_ID = 0L
@@ -42,6 +44,7 @@ internal object ActiveTaskRegistry {
     private val scopes = ConcurrentHashMap<Long, ScopeState>()
     private val platformBindings = ConcurrentHashMap<Int, ThreadEntry>()
     private val virtualBindings = ConcurrentHashMap<Long, ThreadEntry>()
+    private val carriers = CarrierDirectory()
     private val platformTidCache: ThreadLocal<Int?> = ThreadLocal()
     private val localStack: ThreadLocal<ArrayDeque<ActiveTaskBinding>> = ThreadLocal.withInitial { ArrayDeque() }
 
@@ -68,7 +71,11 @@ internal object ActiveTaskRegistry {
     fun isScopeAffiliated(
         scopeId: Long,
         logicalThreadId: Long,
-    ): Boolean = scopes[scopeId]?.affiliatedThreads?.contains(logicalThreadId) == true
+        tid: Int = -1,
+    ): Boolean {
+        val state = scopes[scopeId] ?: return false
+        return logicalThreadId in state.affiliatedThreads || (tid > 0 && tid in state.affiliatedPlatformTids)
+    }
 
     fun removeScope(scopeId: Long) {
         scopes.remove(scopeId)
@@ -80,8 +87,18 @@ internal object ActiveTaskRegistry {
         val stack = localStack.get()
         val binding = ActiveTaskBinding(scopeId, logicalId, thread.name, thread.isVirtual)
         stack.addFirst(binding)
-        scopes[scopeId]?.affiliatedThreads?.add(logicalId)
+        val scopeState = scopes[scopeId]
+        scopeState?.affiliatedThreads?.add(logicalId)
         val platformTid = if (thread.isVirtual) null else resolvePlatformTid()
+        if (platformTid != null) {
+            scopeState?.affiliatedPlatformTids?.add(platformTid)
+            carriers.record(platformTid, thread.name)
+        } else {
+            val carrierName = LiveStackCorrelator.parseCarrierName(thread.toString())
+            if (carrierName != null) {
+                carriers.record(currentOsTid(), carrierName)
+            }
+        }
         registerEntry(thread, platformTid, binding)
         return AutoCloseable { exitTask(stack, thread, platformTid, binding) }
     }
@@ -93,10 +110,11 @@ internal object ActiveTaskRegistry {
     ): TaskCorrelation {
         val osName = osThreadNameOverride ?: LiveStackCorrelator.readOsThreadComm(tid)
         val platformMatch = platformBindings[tid]
-        val chosen = platformMatch ?: matchRunnableVirtualThread(osName)
+        val chosen = platformMatch ?: matchRunnableVirtualThread(tid, osName)
         return if (chosen != null) {
             val thread = chosen.threadRef.get()
             val stack = if (captureStack) LiveStackCorrelator.captureStackTrace(thread) else emptyList()
+            val carrierName = resolveCarrierThreadName(tid, chosen, thread)
             TaskCorrelation(
                 scopeId = chosen.binding.scopeId,
                 logicalThreadId = chosen.binding.logicalThreadId,
@@ -105,16 +123,19 @@ internal object ActiveTaskRegistry {
                 isTaskActive = true,
                 stackTrace = stack,
                 osThreadName = osName,
+                carrierThreadName = carrierName,
             )
         } else {
+            val knownCarrier = carriers.nameFor(tid)
             TaskCorrelation(
                 scopeId = latestActiveScopeId,
                 logicalThreadId = -1L,
-                threadName = osName ?: "tid-$tid",
+                threadName = knownCarrier ?: osName ?: "tid-$tid",
                 isVirtual = false,
                 isTaskActive = false,
                 stackTrace = emptyList(),
                 osThreadName = osName,
+                carrierThreadName = knownCarrier,
             )
         }
     }
@@ -123,10 +144,22 @@ internal object ActiveTaskRegistry {
         scopes.clear()
         platformBindings.clear()
         virtualBindings.clear()
+        carriers.clear()
         activeVirtualCount.set(0)
         latestActiveScopeId = NO_SCOPE_ID
         localStack.get().clear()
     }
+
+    private fun resolveCarrierThreadName(
+        tid: Int,
+        entry: ThreadEntry,
+        thread: Thread?,
+    ): String? =
+        if (!entry.binding.isVirtual) {
+            entry.binding.threadName
+        } else {
+            thread?.let { LiveStackCorrelator.parseCarrierName(it.toString()) } ?: carriers.nameFor(tid)
+        }
 
     private fun registerEntry(
         thread: Thread,
@@ -173,9 +206,22 @@ internal object ActiveTaskRegistry {
         }
     }
 
-    private fun matchRunnableVirtualThread(osName: String?): ThreadEntry? {
+    private fun matchRunnableVirtualThread(
+        tid: Int,
+        osName: String?,
+    ): ThreadEntry? {
         if (activeVirtualCount.get() <= 0) return null
-        val runnableCandidates = ArrayList<Pair<Thread, ThreadEntry>>()
+        val runnableCandidates = collectRunnableVirtualCandidates()
+        val knownName = carriers.nameFor(tid)
+        return if (knownName != null) {
+            runnableCandidates.firstOrNull { it.carrierName == knownName }?.entry
+        } else {
+            claimUnmappedCarrierMatch(tid, osName, runnableCandidates)
+        }
+    }
+
+    private fun collectRunnableVirtualCandidates(): List<VirtualCandidate> {
+        val candidates = ArrayList<VirtualCandidate>()
         val iter = virtualBindings.entries.iterator()
         while (iter.hasNext()) {
             val mapEntry = iter.next()
@@ -184,39 +230,66 @@ internal object ActiveTaskRegistry {
                 iter.remove()
                 activeVirtualCount.decrementAndGet()
             } else if (thread.state == Thread.State.RUNNABLE) {
-                runnableCandidates += thread to mapEntry.value
+                candidates += VirtualCandidate(LiveStackCorrelator.parseCarrierName(thread.toString()), mapEntry.value)
             }
         }
-        return pickBestCarrierMatch(runnableCandidates, osName)
+        return candidates
     }
 
-    private fun pickBestCarrierMatch(
-        candidates: List<Pair<Thread, ThreadEntry>>,
+    private fun claimUnmappedCarrierMatch(
+        tid: Int,
         osName: String?,
+        candidates: List<VirtualCandidate>,
     ): ThreadEntry? {
-        if (candidates.isEmpty()) return null
-        if (osName != null) {
-            val exact =
-                candidates.firstOrNull { (thread, _) ->
-                    val carrier = LiveStackCorrelator.parseCarrierName(thread.toString())
-                    carrier != null && (carrier.startsWith(osName) || osName.startsWith(carrier))
-                }
-            if (exact != null) return exact.second
+        val match =
+            candidates.firstOrNull { candidate ->
+                val carrier = candidate.carrierName
+                val prefixOk = osName == null || (carrier != null && (carrier.startsWith(osName) || osName.startsWith(carrier)))
+                val mappedTid = carrier?.let { carriers.tidFor(it) }
+                carrier != null && prefixOk && (mappedTid == null || mappedTid == tid)
+            }
+        val matchedCarrier = match?.carrierName
+        if (matchedCarrier != null) {
+            carriers.record(tid, matchedCarrier)
         }
-        return candidates.first().second
+        return match?.entry
     }
 
     private fun resolvePlatformTid(): Int {
         val cached = platformTidCache.get()
         if (cached != null) return cached
-        val tid =
-            LinuxNative
-                .snapshot()
-                .process
-                .gettid()
-                .value
+        val tid = currentOsTid()
         platformTidCache.set(tid)
         return tid
+    }
+
+    private fun currentOsTid(): Int =
+        LinuxNative
+            .snapshot()
+            .process
+            .gettid()
+            .value
+
+    private class CarrierDirectory {
+        private val nameByTid = ConcurrentHashMap<Int, String>()
+        private val tidByName = ConcurrentHashMap<String, Int>()
+
+        fun record(
+            tid: Int,
+            carrierName: String,
+        ) {
+            nameByTid[tid] = carrierName
+            tidByName[carrierName] = tid
+        }
+
+        fun nameFor(tid: Int): String? = nameByTid[tid]
+
+        fun tidFor(carrierName: String): Int? = tidByName[carrierName]
+
+        fun clear() {
+            nameByTid.clear()
+            tidByName.clear()
+        }
     }
 
     private class ActiveTaskBinding(
@@ -231,11 +304,17 @@ internal object ActiveTaskRegistry {
         val binding: ActiveTaskBinding,
     )
 
+    private class VirtualCandidate(
+        val carrierName: String?,
+        val entry: ThreadEntry,
+    )
+
     private class ScopeState(
         val scopeId: Long,
         val captureChildTasks: Boolean,
     ) {
         val affiliatedThreads: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+        val affiliatedPlatformTids: MutableSet<Int> = ConcurrentHashMap.newKeySet()
 
         @Volatile
         var active: Boolean = true

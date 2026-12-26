@@ -28,7 +28,6 @@ import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
 import io.mazewall.platform.process.RealProcessLauncher
-import io.mazewall.platform.seccomp.UserNotifValidation
 import io.mazewall.platform.socket.SocketIo
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
@@ -43,6 +42,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -67,8 +67,13 @@ internal class InspectedNotifContext(
     val payloadReader: PayloadMemoryReader,
 )
 
-internal fun interface InspectedNotifHandler {
+internal interface InspectedNotifHandler {
     fun handle(ctx: InspectedNotifContext): NotifDecision
+
+    fun onCommit(
+        notifId: Long,
+        valid: Boolean,
+    ) {}
 }
 
 /**
@@ -154,10 +159,13 @@ internal object TestProfilerRuntime {
         return try {
             block()
         } finally {
-            session.activeHandler.set(previous)
             if (previous == null) {
                 session.setModeAndSync(ruleMask = 0, forwardFutex = false, resetFutexCounts = false)
+            } else {
+                val _ = session.queryFutexCounts(emptyList())
             }
+            val _ = session.queryFutexCounts(emptyList())
+            session.activeHandler.set(previous)
         }
     }
 
@@ -215,11 +223,32 @@ internal object TestProfilerRuntime {
         val startup = ChildStartupTransaction(RealProcessLauncher, "mazewall-test-prof-", "test-prof.sock")
         val resources = launchDaemon(startup)
         val inspector = InspectorBridge(native, arch)
-        val inspectorTid = inspector.startAndCaptureTid()
-        val clientFd = installFilterAndHandshake(native, arch, resources.endpoint.path, inspectorTid, samplerTid)
+        var tsyncInstalled = false
+        val clientFd =
+            try {
+                val inspectorTid = inspector.startAndCaptureTid()
+                val fd = installFilterAndHandshake(native, arch, resources.endpoint.path, inspectorTid, samplerTid)
+                tsyncInstalled = true
+                fd
+            } finally {
+                if (!tsyncInstalled) {
+                    inspector.stopAndJoin()
+                    resources.retire()
+                }
+            }
+        detachShutdownHookAndEndpoint(resources)
         val session = RuntimeSession(resources, inspector, clientFd)
         inspector.beginLoop(clientFd)
         return session
+    }
+
+    private fun detachShutdownHookAndEndpoint(resources: ChildProcessResources) {
+        try {
+            Runtime.getRuntime().removeShutdownHook(resources.shutdownHook)
+        } catch (_: IllegalStateException) {
+            // JVM shutdown already in progress.
+        }
+        resources.endpoint.retire()
     }
 
     private fun launchDaemon(startup: ChildStartupTransaction): ChildProcessResources =
@@ -256,19 +285,17 @@ internal object TestProfilerRuntime {
                 .start { runTwoStepTsyncInstaller(native, arch, handshake) }
 
         awaitStep1(handshake)
-        val listenerFd =
-            when (val phase = handshake.phase.get()) {
-                is InstallPhase.Step1Installed -> phase.listenerFd
-                is InstallPhase.Failed -> throw IllegalStateException("Step 1 NEW_LISTENER failed", phase.cause)
-                InstallPhase.Pending, InstallPhase.Proceed, InstallPhase.Aborted, InstallPhase.Completed ->
-                    error("Missing listenerFd after Step 1 seccomp install (phase=$phase)")
-            }
+        val rawListenerFd = handshake.rawListenerFd.get()
+        val step1Failure = handshake.failure.get()
+        if (step1Failure != null) throw IllegalStateException("Step 1 NEW_LISTENER failed", step1Failure)
+        check(rawListenerFd >= 0) { "Missing listenerFd after Step 1 seccomp install" }
+        val listenerFd = adoptAndNormalizeListener(native, rawListenerFd, handshake)
         val clientFd = connectAndSendHello(native, socketPath, listenerFd, inspectorTid, samplerTid, handshake)
-        handshake.phase.set(InstallPhase.Proceed)
+        handshake.command.set(TSYNC_CMD_PROCEED)
         installer.join(HANDSHAKE_TIMEOUT_MS)
-        val finalPhase = handshake.phase.get()
-        if (finalPhase is InstallPhase.Failed) throw IllegalStateException("Step 2 TSYNC failed", finalPhase.cause)
-        check(finalPhase === InstallPhase.Completed) { "Two-step TSYNC installer did not complete within timeout (phase=$finalPhase)" }
+        handshake.failure.get()?.let { throw IllegalStateException("Step 2 TSYNC failed", it) }
+        val tsyncRes = handshake.tsyncOutcome.get()
+        check(tsyncRes == TSYNC_OUTCOME_OK) { "Two-step TSYNC installer did not complete cleanly (outcome=$tsyncRes)" }
         return clientFd
     }
 
@@ -285,55 +312,114 @@ internal object TestProfilerRuntime {
                 val dummyAllow = TestProfilerBpfFilter.compileDummyAllow(arch)
                 val packedTest = with(arena) { native.memory.newSockFProg(testFilter.instructions) }
                 val packedDummy = with(arena) { native.memory.newSockFProg(dummyAllow.instructions) }
+                val seccompNr = arch.seccompSyscallNumber.toLong()
+                val modeArg = NativeArg.LongArg(NativeConstants.SECCOMP_SET_MODE_FILTER.toLong())
+                val newListenerArg = NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_NEW_LISTENER)
+                val tsyncArg = NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_TSYNC.toLong())
+                val testProgArg = NativeArg.MemoryArg(packedTest)
+                val dummyProgArg = NativeArg.MemoryArg(packedDummy)
+                // Pre-touch atomics and wait primitive before installing seccomp filter.
+                val _ = handshake.rawListenerFd.get()
+                val _ = handshake.command.get()
+                val _ = handshake.tsyncOutcome.get()
+                Thread.onSpinWait()
                 native.process
                     .prctl(PrctlCommand.SetNoNewPrivs(enabled = true))
                     .getOrThrow("prctl(PR_SET_NO_NEW_PRIVS)")
-                val listener = UserNotifValidation.installUserNotifFilter(native, arch, packedTest)
-                handshake.phase.set(InstallPhase.Step1Installed(listener))
-                // Pure user-space spin: zero syscalls/futex while waiting for READY_ACK.
-                while (handshake.phase.get() is InstallPhase.Step1Installed) {
+                val listenerRaw = installRawListener(native, seccompNr, modeArg, newListenerArg, testProgArg)
+                if (listenerRaw < 0) {
+                    handshake.tsyncOutcome.set(listenerRaw.toLong())
+                    handshake.command.set(TSYNC_CMD_ABORT)
+                    handshake.rawListenerFd.set(TSYNC_FAILED_FD)
+                    return
+                }
+                handshake.rawListenerFd.set(listenerRaw)
+                // Pure user-space spin: zero classloading, allocations, or syscalls until READY_ACK.
+                while (handshake.command.get() == TSYNC_CMD_WAIT) {
                     Thread.onSpinWait()
                 }
-                if (handshake.phase.get() === InstallPhase.Proceed) {
-                    runTsync(native, arch, packedDummy)
-                    handshake.phase.set(InstallPhase.Completed)
+                if (handshake.command.get() == TSYNC_CMD_PROCEED) {
+                    handshake.tsyncOutcome.set(runRawTsync(native, seccompNr, modeArg, tsyncArg, dummyProgArg))
                 }
             }
         } catch (t: Throwable) {
-            handshake.phase.set(InstallPhase.Failed(t))
+            handshake.failure.set(t)
+            if (handshake.rawListenerFd.get() == TSYNC_PENDING_FD) {
+                handshake.rawListenerFd.set(TSYNC_FAILED_FD)
+            }
         }
     }
 
-    private fun runTsync(
+    private fun installRawListener(
         native: NativeEngine,
-        arch: Arch,
-        packedDummy: ManagedSegment,
-    ) {
+        seccompNr: Long,
+        modeArg: NativeArg.LongArg,
+        newListenerArg: NativeArg.LongArg,
+        testProgArg: NativeArg.MemoryArg,
+    ): Int {
         while (true) {
-            val res =
-                native.raw.syscall(
-                    arch.seccompSyscallNumber.toLong(),
-                    NativeArg.LongArg(NativeConstants.SECCOMP_SET_MODE_FILTER.toLong()),
-                    NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_TSYNC.toLong()),
-                    NativeArg.MemoryArg(packedDummy),
-                )
-            if (res is LinuxNative.SyscallResult.Error && res.errno == NativeConstants.EINTR) continue
-            when (res) {
-                is LinuxNative.SyscallResult.Error -> error("TestProfiler TSYNC failed with errno=${res.errno}")
-                is LinuxNative.SyscallResult.Success -> check(res.value <= 0L) { "TestProfiler TSYNC failed at tid=${res.value}" }
+            val res = native.raw.syscall(seccompNr, modeArg, newListenerArg, testProgArg)
+            if (res is LinuxNative.SyscallResult.Error) {
+                if (res.errno == NativeConstants.EINTR) continue
+                return -res.errno
             }
-            return
+            if (res is LinuxNative.SyscallResult.Success) {
+                return res.value.toInt()
+            }
+        }
+    }
+
+    private fun runRawTsync(
+        native: NativeEngine,
+        seccompNr: Long,
+        modeArg: NativeArg.LongArg,
+        tsyncArg: NativeArg.LongArg,
+        dummyProgArg: NativeArg.MemoryArg,
+    ): Long {
+        while (true) {
+            val res = native.raw.syscall(seccompNr, modeArg, tsyncArg, dummyProgArg)
+            if (res is LinuxNative.SyscallResult.Error) {
+                if (res.errno == NativeConstants.EINTR) continue
+                return -res.errno.toLong()
+            }
+            if (res is LinuxNative.SyscallResult.Success) {
+                return if (res.value <= 0L) TSYNC_OUTCOME_OK else res.value
+            }
+        }
+    }
+
+    private fun adoptAndNormalizeListener(
+        native: NativeEngine,
+        rawFd: Int,
+        handshake: TsyncHandshakeState,
+    ): FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned> {
+        val listener = FileDescriptor.acquired(rawFd, FileDescriptorRole.SeccompNotif)
+        var ok = false
+        try {
+            native.raw.fcntl(listener, NativeConstants.F_SETFD, NativeConstants.FD_CLOEXEC.toLong()).getOrThrow("fcntl(listener, FD_CLOEXEC)")
+            val flags = native.raw.fcntl(listener, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(listener, F_GETFL)")
+            native.raw.fcntl(listener, NativeConstants.F_SETFL, flags or NativeConstants.O_NONBLOCK).getOrThrow("fcntl(listener, O_NONBLOCK)")
+            ok = true
+            return listener
+        } finally {
+            if (!ok) {
+                handshake.command.set(TSYNC_CMD_ABORT)
+                if (listener.isLiveForIo()) listener.close(native.fileSystem)
+            }
         }
     }
 
     private fun awaitStep1(handshake: TsyncHandshakeState) {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HANDSHAKE_TIMEOUT_MS)
-        while (handshake.phase.get() === InstallPhase.Pending && System.nanoTime() < deadline) {
+        while (handshake.rawListenerFd.get() == TSYNC_PENDING_FD && System.nanoTime() < deadline) {
             Thread.sleep(1L)
         }
-        val phase = handshake.phase.get()
-        if (phase is InstallPhase.Failed) throw IllegalStateException("Step 1 NEW_LISTENER failed", phase.cause)
-        check(phase is InstallPhase.Step1Installed) { "Timed out waiting for Step 1 NEW_LISTENER install (phase=$phase)" }
+        handshake.failure.get()?.let { throw IllegalStateException("Step 1 NEW_LISTENER failed", it) }
+        val fd = handshake.rawListenerFd.get()
+        if (fd == TSYNC_FAILED_FD) {
+            error("Step 1 NEW_LISTENER failed with outcome=${handshake.tsyncOutcome.get()}")
+        }
+        check(fd >= 0) { "Timed out waiting for Step 1 NEW_LISTENER install (fd=$fd)" }
     }
 
     private fun connectAndSendHello(
@@ -364,7 +450,7 @@ internal object TestProfilerRuntime {
             return clientFd
         } finally {
             if (!committed) {
-                handshake.phase.set(InstallPhase.Aborted)
+                handshake.command.set(TSYNC_CMD_ABORT)
                 if (listenerFd.isLiveForIo()) listenerFd.close(native.fileSystem)
                 if (clientFd.isLiveForIo()) clientFd.close(native.fileSystem)
             }
@@ -417,26 +503,18 @@ internal object TestProfilerRuntime {
         return false
     }
 
-    private sealed interface InstallPhase {
-        data object Pending : InstallPhase
-
-        class Step1Installed(
-            val listenerFd: FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>,
-        ) : InstallPhase
-
-        data object Proceed : InstallPhase
-
-        data object Aborted : InstallPhase
-
-        data object Completed : InstallPhase
-
-        class Failed(
-            val cause: Throwable,
-        ) : InstallPhase
-    }
+    private const val TSYNC_PENDING_FD = -1
+    private const val TSYNC_FAILED_FD = -2
+    private const val TSYNC_CMD_WAIT = 0
+    private const val TSYNC_CMD_PROCEED = 1
+    private const val TSYNC_CMD_ABORT = 2
+    private const val TSYNC_OUTCOME_OK = 0L
 
     private class TsyncHandshakeState {
-        val phase: AtomicReference<InstallPhase> = AtomicReference(InstallPhase.Pending)
+        val rawListenerFd: AtomicInteger = AtomicInteger(TSYNC_PENDING_FD)
+        val command: AtomicInteger = AtomicInteger(TSYNC_CMD_WAIT)
+        val tsyncOutcome: AtomicLong = AtomicLong(Long.MIN_VALUE)
+        val failure: AtomicReference<Throwable?> = AtomicReference(null)
     }
 
     private class RuntimeSession(
@@ -611,7 +689,8 @@ internal object TestProfilerRuntime {
                 when (val event = TestSupervisorProtocol.decodeEvent(frame.type, frame.payload)) {
                     is SupervisorEvent.Notification -> handleNotificationEvent(event)
                     is SupervisorEvent.FutexCounts -> pendingQueries.remove(event.requestId)?.complete(event.counts)
-                    is SupervisorEvent.CommitOk, is SupervisorEvent.CommitStale -> Unit
+                    is SupervisorEvent.CommitOk -> activeHandler.get()?.onCommit(event.notifId, valid = true)
+                    is SupervisorEvent.CommitStale -> activeHandler.get()?.onCommit(event.notifId, valid = false)
                 }
             }
         }

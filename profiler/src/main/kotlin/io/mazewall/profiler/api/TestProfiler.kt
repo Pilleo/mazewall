@@ -1,0 +1,69 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.profiler.api
+
+import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.profiler.internal.testing.ActiveTaskRegistry
+import io.mazewall.profiler.internal.testing.IoBoundaryEvaluator
+import io.mazewall.profiler.internal.testing.TestProfilerRuntime
+import org.jetbrains.annotations.ApiStatus
+
+// @ref: docs/architecture/proposal-testing-profiler.md
+
+/**
+ * Experimental kernel-level testing & concurrency profiler backed by `seccomp_unotify`,
+ * JDK 25 FFM, and Layer 1 [ScopedProfiler].
+ *
+ * All methods respect [OnUnsupportedPlatform] so tests compile and run cleanly on macOS/Windows
+ * and older kernels without conditional test annotations.
+ */
+@MazewallExperimental
+@ApiStatus.Experimental
+public object TestProfiler {
+    /** Probes Linux `SECCOMP_RET_USER_NOTIF` support without throwing. */
+    @JvmStatic
+    public fun isUserNotifSupported(): Boolean = TestProfilerRuntime.isSupported()
+
+    /** Returns the active scope identifier bound to the current thread, or `0` if none is open. */
+    @JvmStatic
+    public fun currentScopeId(): Long = ActiveTaskRegistry.currentScopeId()
+
+    /**
+     * Binds the current platform thread or Virtual Thread to [scopeId] until the returned handle closes.
+     * Call inside async/coroutine worker hops to attribute I/O and stack traces cleanly.
+     */
+    @JvmStatic
+    @JvmOverloads
+    public fun enterTask(scopeId: Long = ActiveTaskRegistry.currentScopeId()): AutoCloseable = ActiveTaskRegistry.enterTask(scopeId)
+
+    /** Asserts transaction & I/O boundary invariants (Features 1 & 2) around [block]. */
+    @JvmStatic
+    public fun assertIoBoundary(
+        spec: IoBoundarySpec,
+        block: ThrowingRunnable,
+    ) {
+        if (!TestProfilerRuntime.checkPlatformGate(spec.onUnsupportedPlatform)) return
+        IoBoundaryEvaluator.execute(spec) { block.run() }
+    }
+
+    /** Value-returning counterpart to [assertIoBoundary]; returns `null` only if skipped via [OnUnsupportedPlatform]. */
+    @JvmStatic
+    public fun <T> assertIoBoundaryValue(
+        spec: IoBoundarySpec,
+        block: ThrowingCallable<T>,
+    ): T? =
+        if (!TestProfilerRuntime.checkPlatformGate(spec.onUnsupportedPlatform)) {
+            null
+        } else {
+            IoBoundaryEvaluator.execute(spec) { block.call() }
+        }
+
+    /**
+     * Transitions the shared `--test-supervisor` daemon to pass-through mode and stops helper threads.
+     * The daemon stays alive via `ParentPidfd` until JVM exit so any installed `TSYNC` filter remains valid.
+     */
+    @JvmStatic
+    public fun shutdown() {
+        TestProfilerRuntime.shutdown()
+    }
+}

@@ -1,0 +1,216 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.profiler.testing
+
+import io.mazewall.enforcer.api.BaseIntegrationTest
+import io.mazewall.enforcer.api.IsolatedProcessTester
+import io.mazewall.enforcer.api.NeedsFreshJvm
+import io.mazewall.profiler.api.IoBoundarySpec
+import io.mazewall.profiler.api.MazewallAssertionError
+import io.mazewall.profiler.api.TestProfiler
+import io.mazewall.profiler.api.ViolationRule
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+
+@NeedsFreshJvm
+class TestProfilerIoBoundaryKernelTest : BaseIntegrationTest() {
+    @Test
+    fun `showcase A - catches mid-tx external connect, post-return orphaned disk write, and shared DB socket while allowing clean single VT`() {
+        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "showcaseABody")
+    }
+
+    fun showcaseABody() {
+        val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        val mockDb = startEchoServer(loopback)
+        val externalSvc = startEchoServer(loopback)
+        val tempFile = Files.createTempFile("mazewall-orphan-", ".tmp")
+        try {
+            // 1. Clean single virtual-thread DB call passes maxDbRoundtrips(2) & forbidConcurrentFdSharing()
+            val cleanSpec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("clean-tx")
+                    .dbPorts(setOf(mockDb.port))
+                    .forbidExternalNetwork(true)
+                    .forbidConcurrentFdSharing(true)
+                    .maxDbRoundtrips(2)
+                    .maxDbBytesTransferred(4096L)
+                    .orphanWindow(Duration.ofMillis(40L))
+                    .build()
+            TestProfiler.assertIoBoundary(cleanSpec) {
+                val vt =
+                    Thread.ofVirtual().name("clean-db-vt").start {
+                        TestProfiler.enterTask().use {
+                            Socket(java.net.Proxy.NO_PROXY).use { s ->
+                                s.connect(InetSocketAddress(loopback, mockDb.port), 5_000)
+                                roundtrip(s.getOutputStream(), s.getInputStream(), "SELECT 1\n")
+                                roundtrip(s.getOutputStream(), s.getInputStream(), "COMMIT\n")
+                            }
+                        }
+                    }
+                vt.join(5_000L)
+                assertTrue(!vt.isAlive)
+            }
+
+            // 2. Leaky tx makes external connect AND spawns fire-and-forget async disk write 20ms after return
+            val leakySpec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("leaky-tx")
+                    .dbPorts(setOf(mockDb.port))
+                    .forbidExternalNetwork(true)
+                    .forbidOrphanedAsyncIo(true)
+                    .orphanWindow(Duration.ofMillis(120L))
+                    .build()
+            lateinit var asyncWrite: CompletableFuture<Void>
+            val err =
+                assertThrows<MazewallAssertionError> {
+                    TestProfiler.assertIoBoundary(leakySpec) {
+                        Socket(java.net.Proxy.NO_PROXY).use { s ->
+                            s.connect(InetSocketAddress(loopback, externalSvc.port), 5_000)
+                            s.getOutputStream().write("POST /leak\n".toByteArray(StandardCharsets.UTF_8))
+                            s.getOutputStream().flush()
+                        }
+                        val scopeId = TestProfiler.currentScopeId()
+                        val future = CompletableFuture<Void>()
+                        asyncWrite = future
+                        Thread.ofVirtual().name("orphan-writer-vt").start {
+                            try {
+                                Thread.sleep(20L)
+                                TestProfiler.enterTask(scopeId).use {
+                                    Files.writeString(tempFile, "late-write")
+                                }
+                                future.complete(null)
+                            } catch (ex: Throwable) {
+                                future.completeExceptionally(ex)
+                            }
+                        }
+                    }
+                }
+            asyncWrite.get(5L, TimeUnit.SECONDS)
+            val leakyRules = err.violations.map { it.rule }.toSet()
+            assertTrue(ViolationRule.FORBID_EXTERNAL_NETWORK in leakyRules, "Expected FORBID_EXTERNAL_NETWORK in $leakyRules (${err.message})")
+            assertTrue(ViolationRule.ORPHANED_ASYNC_IO in leakyRules, "Expected ORPHANED_ASYNC_IO in $leakyRules (${err.message})")
+            assertTrue(
+                err.violations.any { v -> v.stackTrace.any { it.className.contains("TestProfilerIoBoundaryKernelTest") } },
+                "Expected live Java stack frame from TestProfilerIoBoundaryKernelTest in ${err.message}",
+            )
+
+            // 3. Two distinct virtual threads sharing one DB socket fail with CONCURRENT_FD_SHARING
+            val shareSpec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("shared-fd-tx")
+                    .dbPorts(setOf(mockDb.port))
+                    .forbidConcurrentFdSharing(true)
+                    .orphanWindow(Duration.ofMillis(20L))
+                    .build()
+            val shareErr =
+                assertThrows<MazewallAssertionError> {
+                    TestProfiler.assertIoBoundary(shareSpec) {
+                        Socket(java.net.Proxy.NO_PROXY).use { shared ->
+                            shared.connect(InetSocketAddress(loopback, mockDb.port), 5_000)
+                            val vt1 =
+                                Thread.ofVirtual().name("share-vt-1").start {
+                                    TestProfiler.enterTask().use {
+                                        roundtrip(shared.getOutputStream(), shared.getInputStream(), "Q1\n")
+                                    }
+                                }
+                            vt1.join(5_000L)
+                            val vt2 =
+                                Thread.ofVirtual().name("share-vt-2").start {
+                                    TestProfiler.enterTask().use {
+                                        roundtrip(shared.getOutputStream(), shared.getInputStream(), "Q2\n")
+                                    }
+                                }
+                            vt2.join(5_000L)
+                        }
+                    }
+                }
+            assertTrue(
+                shareErr.violations.any { it.rule == ViolationRule.CONCURRENT_FD_SHARING },
+                "Expected CONCURRENT_FD_SHARING in ${shareErr.message}",
+            )
+            assertEquals("shared-fd-tx", shareErr.scopeName)
+        } finally {
+            TestProfiler.shutdown()
+            mockDb.close()
+            externalSvc.close()
+            Files.deleteIfExists(tempFile)
+        }
+    }
+
+    private fun roundtrip(
+        out: OutputStream,
+        inp: InputStream,
+        line: String,
+    ) {
+        val bytes = line.toByteArray(StandardCharsets.UTF_8)
+        out.write(bytes)
+        out.flush()
+        val buf = ByteArray(bytes.size)
+        var read = 0
+        while (read < buf.size) {
+            val n = inp.read(buf, read, buf.size - read)
+            if (n <= 0) break
+            read += n
+        }
+    }
+
+    private fun startEchoServer(addr: InetAddress): EchoServer {
+        val server = ServerSocket(0, 16, addr)
+        val worker =
+            Thread
+                .ofPlatform()
+                .daemon(true)
+                .start {
+                    while (!server.isClosed) {
+                        val client =
+                            try {
+                                server.accept()
+                            } catch (_: java.io.IOException) {
+                                break
+                            }
+                        Thread.ofVirtual().start {
+                            client.use { sock ->
+                                val buf = ByteArray(1024)
+                                val inp = sock.getInputStream()
+                                val out = sock.getOutputStream()
+                                while (true) {
+                                    val n = inp.read(buf)
+                                    if (n <= 0) break
+                                    out.write(buf, 0, n)
+                                    out.flush()
+                                }
+                            }
+                        }
+                    }
+                }
+        return EchoServer(server, worker)
+    }
+
+    private class EchoServer(
+        private val server: ServerSocket,
+        private val worker: Thread,
+    ) : AutoCloseable {
+        val port: Int get() = server.localPort
+
+        override fun close() {
+            server.close()
+            worker.join(2_000L)
+        }
+    }
+}

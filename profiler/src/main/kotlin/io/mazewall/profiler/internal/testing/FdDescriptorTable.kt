@@ -128,7 +128,13 @@ internal class FdDescriptorTable(
                     existing.ino == inoBefore &&
                     existing.fileType == fileType &&
                     !(fileType == NativeConstants.S_IFSOCK && existing.peer == null && forcePeerRefresh)
-            if (canReuse) return existing
+            if (canReuse) {
+                return if (fileType == NativeConstants.S_IFSOCK) {
+                    refreshSocketNonBlocking(fd, token, existing)
+                } else {
+                    existing
+                }
+            }
 
             val fresh = readFreshFacts(fd, token, devBefore, inoBefore, fileType, buf)
             if (fresh != null) {
@@ -138,6 +144,20 @@ internal class FdDescriptorTable(
             }
             fresh
         }
+
+    private fun refreshSocketNonBlocking(
+        fd: Int,
+        token: FileDescriptor<*, FdState.Open, FdOwnership>,
+        existing: RawFdFacts,
+    ): RawFdFacts {
+        val flRes = native.raw.fcntl(token, NativeConstants.F_GETFL, 0L)
+        if (flRes !is LinuxNative.SyscallResult.Success) return existing
+        val nonBlocking = (flRes.value and NativeConstants.O_NONBLOCK) != 0L
+        if (nonBlocking == existing.nonBlocking) return existing
+        val updated = existing.withNonBlocking(nonBlocking)
+        cache[fd] = updated
+        return updated
+    }
 
     private fun readFreshFacts(
         fd: Int,
@@ -298,7 +318,20 @@ internal class FdDescriptorTable(
         val domain: Int,
         val sockType: Int,
         val peer: NetworkEndpoint?,
-    )
+    ) {
+        fun withNonBlocking(value: Boolean): RawFdFacts =
+            RawFdFacts(
+                dev = dev,
+                ino = ino,
+                fileType = fileType,
+                nonBlocking = value,
+                linkTarget = linkTarget,
+                soCookie = soCookie,
+                domain = domain,
+                sockType = sockType,
+                peer = peer,
+            )
+    }
 
     private class InspectBuffers(
         val arena: NativeArena,

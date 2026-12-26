@@ -3,6 +3,8 @@
 package io.mazewall.profiler.testing
 
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
+import io.mazewall.enforcer.api.UnsupportedPlatformException
+import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.profiler.api.OnUnsupportedPlatform
 import io.mazewall.profiler.internal.testing.ActiveTaskRegistry
 import io.mazewall.profiler.internal.testing.LiveStackCorrelator
@@ -16,11 +18,12 @@ import org.opentest4j.TestAbortedException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 class LiveStackCorrelatorTest {
     @Test
-    fun `correlates active VirtualThread in RUNNABLE state while ignoring parked sibling VirtualThreads`() {
+    fun `correlates active VirtualThread in RUNNABLE state while ignoring parked sibling and distinct unmapped tid`() {
         ActiveTaskRegistry.clearForTest()
         val parkedEntered = CountDownLatch(1)
         val releaseParked = CountDownLatch(1)
@@ -28,6 +31,7 @@ class LiveStackCorrelatorTest {
         val stopActive = AtomicBoolean(false)
         val parkedId = AtomicLong(-1L)
         val activeId = AtomicLong(-1L)
+        val activeCarrierTid = AtomicInteger(-1)
 
         val scope = ActiveTaskRegistry.openScope(captureChildTasks = true)
         val parked =
@@ -42,6 +46,13 @@ class LiveStackCorrelatorTest {
             Thread.ofVirtual().name("active-vt").start {
                 activeId.set(Thread.currentThread().threadId())
                 ActiveTaskRegistry.enterTask(scope.scopeId).use {
+                    activeCarrierTid.set(
+                        LinuxNative
+                            .snapshot()
+                            .process
+                            .gettid()
+                            .value,
+                    )
                     activeReady.countDown()
                     while (!stopActive.get()) {
                         Thread.onSpinWait()
@@ -54,13 +65,17 @@ class LiveStackCorrelatorTest {
             assertTrue(activeReady.await(5L, TimeUnit.SECONDS))
             Thread.sleep(20L)
 
-            val correlation = ActiveTaskRegistry.resolveAtFreeze(tid = 999_999, osThreadNameOverride = "ForkJoinPool-1-")
+            val correlation = ActiveTaskRegistry.resolveAtFreeze(tid = activeCarrierTid.get(), osThreadNameOverride = "ForkJoinPool-1-")
             assertTrue(correlation.isTaskActive)
             assertTrue(correlation.isVirtual)
             assertEquals(activeId.get(), correlation.logicalThreadId)
             assertEquals("active-vt", correlation.threadName)
             assertEquals(scope.scopeId, correlation.scopeId)
             assertTrue(correlation.stackTrace.isNotEmpty())
+
+            // Unregistered sibling carrier sharing the truncated 15-char comm MUST NOT steal active-vt's correlation.
+            val stolen = ActiveTaskRegistry.resolveAtFreeze(tid = 999_999, osThreadNameOverride = "ForkJoinPool-1-")
+            assertFalse(stolen.isTaskActive)
         } finally {
             stopActive.set(true)
             releaseParked.countDown()
@@ -71,7 +86,7 @@ class LiveStackCorrelatorTest {
             ActiveTaskRegistry.clearForTest()
         }
 
-        val afterClose = ActiveTaskRegistry.resolveAtFreeze(tid = 999_999, osThreadNameOverride = "ForkJoinPool-1-")
+        val afterClose = ActiveTaskRegistry.resolveAtFreeze(tid = activeCarrierTid.get(), osThreadNameOverride = "ForkJoinPool-1-")
         assertFalse(afterClose.isTaskActive)
     }
 
@@ -98,7 +113,7 @@ class LiveStackCorrelatorTest {
                 userNotifSupported = false,
             )
         }
-        assertThrows(io.mazewall.enforcer.api.UnsupportedPlatformException::class.java) {
+        assertThrows(UnsupportedPlatformException::class.java) {
             TestProfilerRuntime.evaluatePlatformGate(
                 policy = OnUnsupportedPlatform.FAIL_ALWAYS,
                 isLinux = false,

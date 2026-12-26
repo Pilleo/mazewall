@@ -1,0 +1,573 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.profiler.internal.testing
+
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.profiler.api.FdKind
+import io.mazewall.profiler.api.IoBoundarySpec
+import io.mazewall.profiler.api.KernelViolation
+import io.mazewall.profiler.api.MazewallAssertionError
+import io.mazewall.profiler.api.ObservedFdMetadata
+import io.mazewall.profiler.api.SbobEffect
+import io.mazewall.profiler.api.ScopeOptions
+import io.mazewall.profiler.api.ScopedProfiler
+import io.mazewall.profiler.api.ViolationRule
+import io.mazewall.profiler.api.ViolationThread
+import io.mazewall.profiler.api.ViolationTiming
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+// @ref: docs/architecture/proposal-testing-profiler.md
+
+internal class IoEventMeta(
+    val tid: Int = 0,
+    val notifId: Long = 0L,
+)
+
+internal class IoSyscallObservation(
+    val syscall: ObservedTestSyscall,
+    val syscallNumber: Int,
+    val fdMeta: ObservedFdMetadata?,
+    val pathOperand: String?,
+    val correlation: TaskCorrelation,
+    val offsetMillis: Double,
+    val afterScopeClose: Boolean,
+    val concurrentInFlight: Int = 1,
+    val isScopeAffiliated: Boolean = true,
+    val eventMeta: IoEventMeta = IoEventMeta(),
+)
+
+/**
+ * Pure decision engine for Features 1 & 2 (`assertIoBoundary`): DB `WRITE -> READ` roundtrips,
+ * external network/DNS/disk boundaries, Loom-safe concurrent FD sharing, orphan async I/O, and FD leaks.
+ */
+internal class IoBoundaryEvaluator(
+    private val spec: IoBoundarySpec,
+) {
+    private val socketStates = ConcurrentHashMap<Long, SocketState>()
+    private val touchedFds = ConcurrentHashMap.newKeySet<Long>()
+    private val pendingByNotif = ConcurrentHashMap<Long, MutableList<KernelViolation>>()
+    private val notifSocketKey = ConcurrentHashMap<Long, Long>()
+    private val violations = CopyOnWriteArrayList<KernelViolation>()
+
+    fun evaluateSyscall(obs: IoSyscallObservation) {
+        val fdKey = obs.fdMeta?.let(::socketIdentityKey)
+        if (obs.afterScopeClose) {
+            evaluateOrphan(obs, fdKey)
+            return
+        }
+        if (!obs.isScopeAffiliated) return
+        if (fdKey != null) touchedFds.add(fdKey)
+        evaluateDns(obs)
+        evaluateExternalNetwork(obs)
+        evaluateDiskIo(obs)
+        if (obs.fdMeta?.kind == FdKind.DB_SOCKET && fdKey != null) {
+            evaluateDbSocket(obs, fdKey)
+        }
+    }
+
+    fun onCommit(
+        notifId: Long,
+        valid: Boolean,
+    ) {
+        notifSocketKey.remove(notifId)?.let { fdKey ->
+            socketStates[fdKey]?.decrementInFlight()
+        }
+        val staged = pendingByNotif.remove(notifId) ?: return
+        if (valid) {
+            violations.addAll(staged)
+        }
+    }
+
+    fun isTouchedFd(fdMeta: ObservedFdMetadata?): Boolean = fdMeta != null && socketIdentityKey(fdMeta) in touchedFds
+
+    fun totalDbRoundtrips(): Int = socketStates.values.sumOf { it.snapshotRoundtrips() }
+
+    fun violations(): List<KernelViolation> = violations.toList()
+
+    fun finalizeScope(
+        tcpBytesDelta: Long,
+        beforeDescriptors: Set<DescriptorKey>,
+        afterDescriptors: Set<DescriptorKey>,
+    ) {
+        val totalRt = totalDbRoundtrips()
+        val rtLimit = spec.maxDbRoundtrips
+        if (rtLimit != null && totalRt > rtLimit) {
+            addSyntheticViolation(
+                ViolationRule.MAX_DB_ROUNDTRIPS_EXCEEDED,
+                "Observed $totalRt DB roundtrip(s), exceeding limit $rtLimit",
+            )
+        }
+        val bytesLimit = spec.maxDbBytesTransferred
+        if (bytesLimit != null && tcpBytesDelta > bytesLimit) {
+            addSyntheticViolation(
+                ViolationRule.MAX_DB_BYTES_EXCEEDED,
+                "Observed $tcpBytesDelta DB TCP byte(s) transferred, exceeding limit $bytesLimit",
+            )
+        }
+        if (spec.forbidFdLeaks) {
+            reportLeakedDescriptors(beforeDescriptors, afterDescriptors)
+        }
+    }
+
+    private fun evaluateOrphan(
+        obs: IoSyscallObservation,
+        fdKey: Long?,
+    ) {
+        if (!spec.forbidOrphanedAsyncIo) return
+        val related = obs.isScopeAffiliated || (fdKey != null && fdKey in touchedFds)
+        if (!related) return
+        if (isNetworkOrAppDisk(obs)) {
+            recordViolation(obs, ViolationRule.ORPHANED_ASYNC_IO, "I/O issued after scope '${spec.scopeName}' closed")
+        }
+    }
+
+    private fun isNetworkOrAppDisk(obs: IoSyscallObservation): Boolean {
+        val kind = obs.fdMeta?.kind ?: if (obs.pathOperand != null) FdDescriptorTable.classifyFilePath(obs.pathOperand) else null
+        return when (kind) {
+            FdKind.DB_SOCKET,
+            FdKind.DNS_SOCKET,
+            FdKind.EXTERNAL_NETWORK_SOCKET,
+            FdKind.REGULAR_FILE_TEMP,
+            FdKind.REGULAR_FILE_APP,
+            FdKind.REGULAR_FILE_ETC_RESOLVER,
+            -> true
+            FdKind.REGULAR_FILE_CLASSPATH -> !spec.ignoreClasspathJars
+            FdKind.EVENT_LOOP_SELECTOR, FdKind.OTHER, null -> false
+        }
+    }
+
+    private fun evaluateDns(obs: IoSyscallObservation) {
+        if (!spec.forbidDnsLookups) return
+        val metaKind = obs.fdMeta?.kind
+        val pathKind = if (obs.pathOperand != null) FdDescriptorTable.classifyFilePath(obs.pathOperand) else null
+        val isDns =
+            metaKind == FdKind.DNS_SOCKET ||
+                metaKind == FdKind.REGULAR_FILE_ETC_RESOLVER ||
+                pathKind == FdKind.REGULAR_FILE_ETC_RESOLVER
+        if (isDns) {
+            val target = obs.pathOperand ?: obs.fdMeta?.peer?.toString() ?: obs.fdMeta?.path.orEmpty()
+            recordViolation(obs, ViolationRule.FORBID_DNS_LOOKUP, "DNS lookup via $target")
+        }
+    }
+
+    private fun evaluateExternalNetwork(obs: IoSyscallObservation) {
+        if (!spec.forbidExternalNetwork) return
+        if (obs.fdMeta?.kind == FdKind.EXTERNAL_NETWORK_SOCKET && obs.syscall in NETWORK_IO_SYSCALLS) {
+            val peer = obs.fdMeta.peer?.toString() ?: "unconnected"
+            recordViolation(obs, ViolationRule.FORBID_EXTERNAL_NETWORK, "External network access to $peer")
+        }
+    }
+
+    private fun evaluateDiskIo(obs: IoSyscallObservation) {
+        if (!spec.forbidDiskIo) return
+        val kind =
+            when {
+                obs.syscall in PATH_DISK_SYSCALLS && obs.pathOperand != null -> FdDescriptorTable.classifyFilePath(obs.pathOperand)
+                obs.syscall in FD_DISK_SYSCALLS -> obs.fdMeta?.kind
+                else -> null
+            }
+        val forbidden =
+            when (kind) {
+                FdKind.REGULAR_FILE_APP, FdKind.REGULAR_FILE_TEMP -> true
+                FdKind.REGULAR_FILE_CLASSPATH -> !spec.ignoreClasspathJars
+                FdKind.DB_SOCKET,
+                FdKind.DNS_SOCKET,
+                FdKind.EXTERNAL_NETWORK_SOCKET,
+                FdKind.REGULAR_FILE_ETC_RESOLVER,
+                FdKind.EVENT_LOOP_SELECTOR,
+                FdKind.OTHER,
+                null,
+                -> false
+            }
+        if (forbidden) {
+            val path = obs.pathOperand ?: obs.fdMeta?.path.orEmpty()
+            recordViolation(obs, ViolationRule.FORBID_DISK_IO, "Disk I/O on $path")
+        }
+    }
+
+    private fun evaluateDbSocket(
+        obs: IoSyscallObservation,
+        fdKey: Long,
+    ) {
+        val state = socketStates.computeIfAbsent(fdKey) { SocketState() }
+        val trackInFlight = obs.eventMeta.notifId > 0L && notifSocketKey.putIfAbsent(obs.eventMeta.notifId, fdKey) == null
+        val sharingViolation =
+            state.recordAccess(
+                logicalThreadId = obs.correlation.logicalThreadId,
+                isWriteLike = obs.syscall.isWriteLike(),
+                isReadLike = obs.syscall.isReadLike(),
+                concurrentInFlight = obs.concurrentInFlight,
+                checkSharing = spec.forbidConcurrentFdSharing,
+                trackInFlight = trackInFlight,
+            )
+        if (sharingViolation != null) {
+            recordViolation(obs, ViolationRule.CONCURRENT_FD_SHARING, sharingViolation)
+        }
+    }
+
+    private fun reportLeakedDescriptors(
+        before: Set<DescriptorKey>,
+        after: Set<DescriptorKey>,
+    ) {
+        val leaked = after - before
+        for (key in leaked) {
+            val desc = key.linkTarget ?: "ino=${key.ino}"
+            addSyntheticViolation(ViolationRule.FD_LEAK_DETECTED, "Descriptor fd=${key.fd} ($desc) remained open after scope closed")
+        }
+    }
+
+    private fun recordViolation(
+        obs: IoSyscallObservation,
+        rule: ViolationRule,
+        detail: String,
+    ) {
+        val violation =
+            KernelViolation(
+                rule = rule,
+                syscallName = obs.syscall.linuxName,
+                syscallNumber = obs.syscallNumber,
+                thread =
+                    ViolationThread(
+                        tid = obs.eventMeta.tid,
+                        logicalThreadId = obs.correlation.logicalThreadId,
+                        threadName = obs.correlation.threadName,
+                        isVirtualThread = obs.correlation.isVirtual,
+                    ),
+                timing = ViolationTiming(obs.offsetMillis, obs.afterScopeClose),
+                fdMetadata = obs.fdMeta,
+                detail = detail,
+                stackTrace = obs.correlation.stackTrace,
+            )
+        if (obs.eventMeta.notifId > 0L) {
+            pendingByNotif.computeIfAbsent(obs.eventMeta.notifId) { CopyOnWriteArrayList() }.add(violation)
+        } else {
+            violations.add(violation)
+        }
+    }
+
+    private fun addSyntheticViolation(
+        rule: ViolationRule,
+        detail: String,
+    ) {
+        val current = Thread.currentThread()
+        violations.add(
+            KernelViolation(
+                rule = rule,
+                syscallName = "scope-close",
+                syscallNumber = -1,
+                thread = ViolationThread(tid = 0, logicalThreadId = current.threadId(), threadName = current.name, isVirtualThread = current.isVirtual),
+                timing = ViolationTiming(offsetMillis = 0.0, afterScopeClose = true),
+                fdMetadata = null,
+                detail = detail,
+                stackTrace = emptyList(),
+            ),
+        )
+    }
+
+    private fun socketIdentityKey(meta: ObservedFdMetadata): Long =
+        when {
+            meta.soCookie != 0L -> meta.soCookie
+            meta.inode != 0L -> meta.inode
+            else -> meta.fd.toLong()
+        }
+
+    private enum class IoPhase {
+        IDLE,
+        WRITE_PHASE,
+        READ_PHASE,
+    }
+
+    private class SocketState {
+        private val lock = Any()
+        private var phase: IoPhase = IoPhase.IDLE
+        private var roundtrips: Int = 0
+        private var ownerLogicalThreadId: Long = -1L
+        private var inFlightCount: Int = 0
+
+        fun recordAccess(
+            logicalThreadId: Long,
+            isWriteLike: Boolean,
+            isReadLike: Boolean,
+            concurrentInFlight: Int,
+            checkSharing: Boolean,
+            trackInFlight: Boolean,
+        ): String? =
+            synchronized(lock) {
+                if (trackInFlight) inFlightCount++
+                val observedInFlight = maxOf(concurrentInFlight, inFlightCount)
+                val sharingDetail =
+                    when {
+                        !checkSharing -> null
+                        observedInFlight > 1 -> "Concurrent in-flight syscalls ($observedInFlight) detected on shared DB socket"
+                        ownerLogicalThreadId != -1L && logicalThreadId != -1L && ownerLogicalThreadId != logicalThreadId ->
+                            "DB socket shared across logical threads $ownerLogicalThreadId and $logicalThreadId"
+                        else -> null
+                    }
+                if (logicalThreadId != -1L && ownerLogicalThreadId == -1L) {
+                    ownerLogicalThreadId = logicalThreadId
+                }
+                if (isWriteLike) {
+                    phase = IoPhase.WRITE_PHASE
+                } else if (isReadLike) {
+                    if (phase == IoPhase.WRITE_PHASE) roundtrips++
+                    phase = IoPhase.READ_PHASE
+                }
+                sharingDetail
+            }
+
+        fun decrementInFlight() {
+            synchronized(lock) {
+                if (inFlightCount > 0) inFlightCount--
+            }
+        }
+
+        fun snapshotRoundtrips(): Int = synchronized(lock) { roundtrips }
+    }
+
+    internal companion object {
+        private val NETWORK_IO_SYSCALLS =
+            setOf(
+                ObservedTestSyscall.CONNECT,
+                ObservedTestSyscall.ACCEPT,
+                ObservedTestSyscall.ACCEPT4,
+                ObservedTestSyscall.SENDTO,
+                ObservedTestSyscall.RECVFROM,
+                ObservedTestSyscall.SENDMSG,
+                ObservedTestSyscall.RECVMSG,
+                ObservedTestSyscall.READ,
+                ObservedTestSyscall.WRITE,
+                ObservedTestSyscall.READV,
+                ObservedTestSyscall.WRITEV,
+            )
+
+        private val PATH_DISK_SYSCALLS =
+            setOf(
+                ObservedTestSyscall.OPEN,
+                ObservedTestSyscall.OPENAT,
+                ObservedTestSyscall.OPENAT2,
+                ObservedTestSyscall.CREAT,
+                ObservedTestSyscall.STATX,
+                ObservedTestSyscall.NEWFSTATAT,
+                ObservedTestSyscall.UNLINK,
+                ObservedTestSyscall.UNLINKAT,
+            )
+
+        private val FD_DISK_SYSCALLS =
+            setOf(
+                ObservedTestSyscall.READ,
+                ObservedTestSyscall.WRITE,
+                ObservedTestSyscall.READV,
+                ObservedTestSyscall.WRITEV,
+                ObservedTestSyscall.PREAD64,
+                ObservedTestSyscall.PWRITE64,
+                ObservedTestSyscall.PREADV,
+                ObservedTestSyscall.PWRITEV,
+                ObservedTestSyscall.PREADV2,
+                ObservedTestSyscall.PWRITEV2,
+                ObservedTestSyscall.FSYNC,
+                ObservedTestSyscall.FDATASYNC,
+            )
+
+        private val FD_ARG_SYSCALLS =
+            setOf(
+                ObservedTestSyscall.CONNECT,
+                ObservedTestSyscall.ACCEPT,
+                ObservedTestSyscall.ACCEPT4,
+                ObservedTestSyscall.SENDTO,
+                ObservedTestSyscall.RECVFROM,
+                ObservedTestSyscall.SENDMSG,
+                ObservedTestSyscall.RECVMSG,
+                ObservedTestSyscall.READ,
+                ObservedTestSyscall.WRITE,
+                ObservedTestSyscall.READV,
+                ObservedTestSyscall.WRITEV,
+                ObservedTestSyscall.PREAD64,
+                ObservedTestSyscall.PWRITE64,
+                ObservedTestSyscall.PREADV,
+                ObservedTestSyscall.PWRITEV,
+                ObservedTestSyscall.PREADV2,
+                ObservedTestSyscall.PWRITEV2,
+                ObservedTestSyscall.FSYNC,
+                ObservedTestSyscall.FDATASYNC,
+            )
+
+        fun <T> execute(
+            spec: IoBoundarySpec,
+            block: () -> T,
+        ): T {
+            val evaluator = IoBoundaryEvaluator(spec)
+            val classifierConfig = FdClassifierConfig(spec.dbPorts, spec.dbUnixPrefixes)
+            val afterClose = AtomicBoolean(false)
+            val startNanos = System.nanoTime()
+            ActiveTaskRegistry.openScope(captureChildTasks = spec.forbidOrphanedAsyncIo).use { scopeHandle ->
+                val layer1Handle = openLayer1HandleIfNeeded(spec)
+                val handler = createHandler(scopeHandle.scopeId, classifierConfig, evaluator, spec, startNanos, afterClose)
+                try {
+                    val outcome = runWithSnapshots(spec, handler, afterClose, block)
+                    val tcpBytesDelta = finishTcpScope(layer1Handle, spec.dbPorts)
+                    evaluator.finalizeScope(tcpBytesDelta, outcome.beforeFds, outcome.afterFds)
+                    val recorded = evaluator.violations()
+                    if (recorded.isNotEmpty()) {
+                        throw MazewallAssertionError(spec.scopeName, recorded)
+                    }
+                    return outcome.value
+                } finally {
+                    layer1Handle?.abort()
+                    ActiveTaskRegistry.removeScope(scopeHandle.scopeId)
+                }
+            }
+        }
+
+        private class ScopeRunOutcome<T>(
+            val value: T,
+            val beforeFds: Set<DescriptorKey>,
+            val afterFds: Set<DescriptorKey>,
+        )
+
+        private fun openLayer1HandleIfNeeded(spec: IoBoundarySpec): io.mazewall.profiler.api.ScopeHandle? =
+            if (spec.maxDbBytesTransferred != null && ScopedProfiler.isSupported()) {
+                ScopedProfiler.beginScope(
+                    spec.scopeName,
+                    ScopeOptions.builder().excludeInJvmListeningSockets(false).build(),
+                )
+            } else {
+                null
+            }
+
+        private fun createHandler(
+            scopeId: Long,
+            classifierConfig: FdClassifierConfig,
+            evaluator: IoBoundaryEvaluator,
+            spec: IoBoundarySpec,
+            startNanos: Long,
+            afterClose: AtomicBoolean,
+        ): InspectedNotifHandler =
+            object : InspectedNotifHandler {
+                override fun handle(ctx: InspectedNotifContext): NotifDecision {
+                    inspectAndEvaluate(ctx, scopeId, classifierConfig, evaluator, spec, startNanos, afterClose.get())
+                    return NotifDecision.Continue
+                }
+
+                override fun onCommit(
+                    notifId: Long,
+                    valid: Boolean,
+                ) {
+                    evaluator.onCommit(notifId, valid)
+                }
+            }
+
+        private fun <T> runWithSnapshots(
+            spec: IoBoundarySpec,
+            handler: InspectedNotifHandler,
+            afterClose: AtomicBoolean,
+            block: () -> T,
+        ): ScopeRunOutcome<T> {
+            var beforeFds: Set<DescriptorKey> = emptySet()
+            var afterFds: Set<DescriptorKey> = emptySet()
+            val value =
+                TestProfilerRuntime.withActiveHandler(
+                    ruleMask = TestProfilerRuntime.RULE_IO_BOUNDARY,
+                    forwardFutex = false,
+                    handler = handler,
+                ) {
+                    if (spec.forbidFdLeaks) {
+                        beforeFds = TestProfilerRuntime.snapshotLiveDescriptors()
+                    }
+                    try {
+                        block()
+                    } finally {
+                        if (spec.forbidFdLeaks) {
+                            afterFds = TestProfilerRuntime.snapshotLiveDescriptors()
+                        }
+                        afterClose.set(true)
+                        if (spec.forbidOrphanedAsyncIo && !spec.orphanWindow.isZero) {
+                            awaitOrphanWindow(spec.orphanWindow.toMillis())
+                        }
+                    }
+                }
+            return ScopeRunOutcome(value, beforeFds, afterFds)
+        }
+
+        private fun finishTcpScope(
+            handle: io.mazewall.profiler.api.ScopeHandle?,
+            dbPorts: Set<Int>,
+        ): Long {
+            if (handle == null) return 0L
+            val bill = handle.end()
+            return bill.effects
+                .filterIsInstance<SbobEffect.TcpTransfer>()
+                .filter { dbPorts.isEmpty() || it.remotePort in dbPorts }
+                .sumOf { it.bytesDelta }
+        }
+
+        private fun awaitOrphanWindow(millis: Long) {
+            try {
+                TimeUnit.MILLISECONDS.sleep(millis.coerceAtLeast(1L))
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+
+        private fun inspectAndEvaluate(
+            ctx: InspectedNotifContext,
+            scopeId: Long,
+            classifierConfig: FdClassifierConfig,
+            evaluator: IoBoundaryEvaluator,
+            spec: IoBoundarySpec,
+            startNanos: Long,
+            afterClose: Boolean,
+        ) {
+            val corr = ActiveTaskRegistry.resolveAtFreeze(ctx.tid, captureStack = spec.captureStackTraces)
+            val isAffiliated =
+                if (afterClose) {
+                    ActiveTaskRegistry.isScopeAffiliated(scopeId, corr.logicalThreadId, ctx.tid)
+                } else {
+                    corr.isTaskActive && corr.scopeId == scopeId
+                }
+            val fdMeta =
+                if (ctx.syscall in FD_ARG_SYSCALLS) {
+                    val fd = ctx.args.getOrElse(0) { -1L }.toInt()
+                    val connectTarget =
+                        if (ctx.syscall == ObservedTestSyscall.CONNECT || ctx.syscall == ObservedTestSyscall.SENDTO) {
+                            NativeArena.ofConfined().use { arena ->
+                                with(arena) { ctx.payloadReader.readSocketTarget(Tid(ctx.tid), ctx.syscall, ctx.args) }
+                            }
+                        } else {
+                            null
+                        }
+                    ctx.fdTable.inspectMetadata(fd, classifierConfig, connectTarget)
+                } else {
+                    null
+                }
+            if (!isAffiliated && !(afterClose && evaluator.isTouchedFd(fdMeta))) return
+            val path =
+                if (ctx.syscall in PATH_DISK_SYSCALLS) {
+                    NativeArena.ofConfined().use { arena ->
+                        with(arena) { ctx.payloadReader.readPathOperand(Tid(ctx.tid), ctx.syscall, ctx.args) }
+                    }
+                } else {
+                    null
+                }
+            val offsetMs = (System.nanoTime() - startNanos) / NANOS_PER_MILLI
+            evaluator.evaluateSyscall(
+                IoSyscallObservation(
+                    syscall = ctx.syscall,
+                    syscallNumber = ctx.syscallNumber,
+                    fdMeta = fdMeta,
+                    pathOperand = path,
+                    correlation = corr,
+                    offsetMillis = offsetMs,
+                    afterScopeClose = afterClose,
+                    isScopeAffiliated = isAffiliated,
+                    eventMeta = IoEventMeta(tid = ctx.tid, notifId = ctx.notifId),
+                ),
+            )
+        }
+
+        private const val NANOS_PER_MILLI = 1_000_000.0
+    }
+}

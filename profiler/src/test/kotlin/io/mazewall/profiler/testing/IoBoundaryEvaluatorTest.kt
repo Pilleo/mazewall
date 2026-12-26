@@ -1,0 +1,145 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.profiler.testing
+
+import io.mazewall.profiler.api.FdKind
+import io.mazewall.profiler.api.IoBoundarySpec
+import io.mazewall.profiler.api.NetworkEndpoint
+import io.mazewall.profiler.api.ObservedFdMetadata
+import io.mazewall.profiler.api.ViolationRule
+import io.mazewall.profiler.internal.testing.DescriptorKey
+import io.mazewall.profiler.internal.testing.IoBoundaryEvaluator
+import io.mazewall.profiler.internal.testing.IoSyscallObservation
+import io.mazewall.profiler.internal.testing.ObservedTestSyscall
+import io.mazewall.profiler.internal.testing.TaskCorrelation
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class IoBoundaryEvaluatorTest {
+    @Test
+    fun `counts WRITE_TO_READ DB roundtrips and distinguishes VirtualThread carrier migration from concurrent FD sharing`() {
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .dbPorts(setOf(5432))
+                .forbidConcurrentFdSharing(true)
+                .maxDbRoundtrips(2)
+                .build()
+        val evaluator = IoBoundaryEvaluator(spec)
+        val dbMeta =
+            ObservedFdMetadata(
+                fd = 15,
+                kind = FdKind.DB_SOCKET,
+                nonBlocking = true,
+                path = null,
+                peer = NetworkEndpoint("127.0.0.1", 5432),
+                soCookie = 0x101L,
+                device = 1L,
+                inode = 10L,
+            )
+
+        val vt55Carrier1 = correlation(logicalId = 55L, isVirtual = true, osName = "ForkJoinPool-1-")
+        val vt55Carrier2 = correlation(logicalId = 55L, isVirtual = true, osName = "ForkJoinPool-2-")
+        // WRITE -> WRITE -> READ -> WRITE -> READ = 2 roundtrips across carrier migration (0 sharing violations!)
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, vt55Carrier1))
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITEV, dbMeta, vt55Carrier1))
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.READ, dbMeta, vt55Carrier2))
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.SENDTO, dbMeta, vt55Carrier2))
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.RECVFROM, dbMeta, vt55Carrier1))
+        assertEquals(2, evaluator.totalDbRoundtrips())
+        assertTrue(evaluator.violations().isEmpty())
+
+        // Distinct logical thread 56 touching same DB_SOCKET cookie => CONCURRENT_FD_SHARING
+        val vt56 = correlation(logicalId = 56L, isVirtual = true, osName = "ForkJoinPool-3-")
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, vt56))
+        assertTrue(evaluator.violations().any { it.rule == ViolationRule.CONCURRENT_FD_SHARING })
+
+        // Overlapping inFlight == 2 on same DB_SOCKET cookie => CONCURRENT_FD_SHARING
+        val overlapEval = IoBoundaryEvaluator(spec)
+        overlapEval.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, vt55Carrier1, concurrentInFlight = 2))
+        assertTrue(overlapEval.violations().any { it.rule == ViolationRule.CONCURRENT_FD_SHARING })
+    }
+
+    @Test
+    fun `detects external network, DNS, disk IO respecting classpath ignore, orphans, byte budget, and FD leaks`() {
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .dbPorts(setOf(5432))
+                .forbidExternalNetwork(true)
+                .forbidDnsLookups(true)
+                .forbidDiskIo(ignoreClasspathJars = true)
+                .forbidOrphanedAsyncIo(true)
+                .forbidFdLeaks(true)
+                .maxDbBytesTransferred(100L)
+                .build()
+        val evaluator = IoBoundaryEvaluator(spec)
+        val main = correlation(logicalId = 10L, isVirtual = false, osName = "worker-1", scopeId = 7L)
+
+        // Classpath JAR read is ignored
+        val jarMeta = ObservedFdMetadata(20, FdKind.REGULAR_FILE_CLASSPATH, false, "/opt/app.jar", null, 0L, 1L, 20L)
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.READ, jarMeta, main))
+        assertTrue(evaluator.violations().isEmpty())
+
+        // External connect
+        val extMeta = ObservedFdMetadata(21, FdKind.EXTERNAL_NETWORK_SOCKET, false, null, NetworkEndpoint("93.184.216.34", 443), 21L, 1L, 21L)
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.CONNECT, extMeta, main))
+
+        // DNS socket + /etc/resolv.conf
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.OPENAT, null, main, pathOperand = "/etc/resolv.conf"))
+
+        // Disk write to temp file after scope close (orphan!)
+        val tempMeta = ObservedFdMetadata(22, FdKind.REGULAR_FILE_TEMP, false, "/tmp/leak.bin", null, 0L, 1L, 22L)
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, tempMeta, main, afterScopeClose = true, isAffiliated = true))
+
+        // Byte budget + FD leak
+        val beforeFds = setOf(DescriptorKey(3, 1L, 3L, "/dev/null"))
+        val afterFds = beforeFds + DescriptorKey(22, 1L, 22L, "/tmp/leak.bin")
+        evaluator.finalizeScope(tcpBytesDelta = 256L, beforeDescriptors = beforeFds, afterDescriptors = afterFds)
+
+        val rules = evaluator.violations().map { it.rule }.toSet()
+        assertTrue(ViolationRule.FORBID_EXTERNAL_NETWORK in rules)
+        assertTrue(ViolationRule.FORBID_DNS_LOOKUP in rules)
+        assertTrue(ViolationRule.ORPHANED_ASYNC_IO in rules)
+        assertTrue(ViolationRule.MAX_DB_BYTES_EXCEEDED in rules)
+        assertTrue(ViolationRule.FD_LEAK_DETECTED in rules)
+    }
+
+    private fun correlation(
+        logicalId: Long,
+        isVirtual: Boolean,
+        osName: String,
+        scopeId: Long = 1L,
+    ): TaskCorrelation =
+        TaskCorrelation(
+            scopeId = scopeId,
+            logicalThreadId = logicalId,
+            threadName = "t-$logicalId",
+            isVirtual = isVirtual,
+            isTaskActive = true,
+            stackTrace = listOf(StackTraceElement("com.example.Svc", "run", "Svc.kt", 42)),
+            osThreadName = osName,
+        )
+
+    private fun obs(
+        syscall: ObservedTestSyscall,
+        fdMeta: ObservedFdMetadata?,
+        corr: TaskCorrelation,
+        pathOperand: String? = null,
+        afterScopeClose: Boolean = false,
+        concurrentInFlight: Int = 1,
+        isAffiliated: Boolean = true,
+    ): IoSyscallObservation =
+        IoSyscallObservation(
+            syscall = syscall,
+            syscallNumber = 1,
+            fdMeta = fdMeta,
+            pathOperand = pathOperand,
+            correlation = corr,
+            offsetMillis = 12.5,
+            afterScopeClose = afterScopeClose,
+            concurrentInFlight = concurrentInFlight,
+            isScopeAffiliated = isAffiliated,
+        )
+}

@@ -4,6 +4,7 @@ import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.fill
 import io.mazewall.ffi.memory.readInt
 import io.mazewall.ffi.memory.readLong
 import io.mazewall.ffi.memory.readShort
@@ -99,11 +100,11 @@ internal class TestSupervisorDaemonMode(
         val parentSlot = nfds - 1
         if (hasReadOrHangup(ctx.buffers.pollFds, parentSlot)) return false
 
-        if (hasAnyEvent(ctx.buffers.pollFds, LISTENER_SLOT)) {
-            if (!drainListener(ctx)) return false
-        }
         if (nfds == FULL_POLL_NFDS) {
             dispatchSocketEvents(ctx)
+        }
+        if (hasAnyEvent(ctx.buffers.pollFds, LISTENER_SLOT)) {
+            if (!drainListener(ctx)) return false
         }
         return true
     }
@@ -132,12 +133,20 @@ internal class TestSupervisorDaemonMode(
 
     private fun drainListener(ctx: LoopContext): Boolean {
         var keepRunning = true
-        while (keepRunning) {
-            when (UserNotifReceive.receiveOne(native.raw, ctx.listenerFd, ctx.buffers.notifBuf)) {
-                ReceiveOutcome.Received -> handleNotification(ctx)
+        var drained = 0
+        while (keepRunning && drained < MAX_NOTIFS_PER_POLL) {
+            ctx.buffers.notifBuf.fill(0)
+            when (val outcome = UserNotifReceive.receiveOne(native.raw, ctx.listenerFd, ctx.buffers.notifBuf)) {
+                ReceiveOutcome.Received -> {
+                    handleNotification(ctx)
+                    drained++
+                }
                 ReceiveOutcome.NotReady, ReceiveOutcome.RetryAfterPoll -> break
                 ReceiveOutcome.Closed -> keepRunning = false
-                is ReceiveOutcome.Failed -> keepRunning = false
+                is ReceiveOutcome.Failed -> {
+                    System.err.println("[TEST-SUPERVISOR] listener receive failed errno=${outcome.errno}")
+                    keepRunning = false
+                }
             }
         }
         return keepRunning
@@ -576,6 +585,7 @@ internal class TestSupervisorDaemonMode(
         private const val PARENT_SLOT_WITH_SOCKET = 2
         private const val PASS_THROUGH_POLL_NFDS = 2
         private const val FULL_POLL_NFDS = 3
+        private const val MAX_NOTIFS_PER_POLL = 16
         private const val MAX_POLL_TIMEOUT_MS = 25
         private const val MIN_BARRIER_MS = 1
         private const val MAX_BARRIER_MS = 60_000
