@@ -293,6 +293,36 @@ internal class SocketHelperProcess internal constructor(
             native: NativeEngine = LinuxNative.snapshot(),
         ): HelperChildProcess = NativeHelperChild(InheritedFdChildProcess.spawnStream(native, SubprocessEpollPoller.shared(), spec))
 
+        private fun helperLaunchCommand(
+            mainArgs: List<String>,
+            confinedClasspath: String?,
+            confinedModulePath: String?,
+            confinedMainModule: String?,
+        ): List<String> {
+            val rawModulePath =
+                if (confinedMainModule != null) {
+                    confinedModulePath ?: System.getProperty("jdk.module.path")
+                } else {
+                    confinedModulePath
+                }
+            return JvmChildProcess.commandLine(
+                JvmChildSpec(
+                    SocketHelperMain::class.java.name,
+                    mainArgs,
+                    javaAgents = JavaAgentSelection.None,
+                    classpath = if (confinedMainModule != null) null else confinedClasspath,
+                    modulePath = rawModulePath
+                        ?.split(java.io.File.pathSeparator)
+                        ?.filter(String::isNotBlank)
+                        ?.map(java.nio.file.Path::of)
+                        .orEmpty(),
+                    nativeAccessModules = if (confinedMainModule != null) listOf("io.mazewall.platform") else emptyList(),
+                    mainModule = confinedMainModule,
+                    extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS,
+                ),
+            )
+        }
+
         @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Rolls back startup owners and reports incomplete reap via typed callback.
         private fun start(
             confinedClasspath: String?,
@@ -312,17 +342,11 @@ internal class SocketHelperProcess internal constructor(
                     listOf(SocketHelperMain.FD3_ARG, parentPid.toString()) +
                         if (!isConfined) emptyList() else listOf(SocketHelperMain.CONFINED_ARG)
                 val command =
-                    JvmChildProcess.commandLine(
-                        JvmChildSpec(
-                            SocketHelperMain::class.java.name,
-                            mainArgs,
-                            javaAgents = JavaAgentSelection.None,
-                            classpath = if (confinedMainModule != null) null else confinedClasspath,
-                            modulePath = confinedModulePath?.split(java.io.File.pathSeparator)?.filter(String::isNotBlank)?.map(java.nio.file.Path::of).orEmpty(),
-                            nativeAccessModules = if (confinedMainModule != null) listOf("io.mazewall.platform") else emptyList(),
-                            mainModule = confinedMainModule,
-                            extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS,
-                        ),
+                    helperLaunchCommand(
+                        mainArgs = mainArgs,
+                        confinedClasspath = confinedClasspath,
+                        confinedModulePath = confinedModulePath,
+                        confinedMainModule = confinedMainModule,
                     )
                 val spec =
                     InheritedChildLaunchSpec(

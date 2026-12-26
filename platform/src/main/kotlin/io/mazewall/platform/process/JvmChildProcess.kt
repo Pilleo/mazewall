@@ -91,19 +91,7 @@ public object JvmChildProcess {
         val javaBin = System.getProperty("java.home") + "/bin/java"
         val args = mutableListOf<String>()
         args.add(javaBin)
-        if (spec.enableNativeAccess) {
-            if (spec.nativeAccessModules.isNotEmpty()) {
-                args.add("--enable-native-access=" + spec.nativeAccessModules.joinToString(","))
-                args.add("--illegal-native-access=deny")
-                if (spec.mainModule == "io.mazewall.enforcer") {
-                    args.add("--sun-misc-unsafe-memory-access=deny")
-                }
-            } else if (spec.modulePath.isEmpty()) {
-                args.add("--enable-native-access=ALL-UNNAMED")
-            } else {
-                args.add("--illegal-native-access=deny")
-            }
-        }
+        appendNativeAccessFlags(args, spec)
         args.add("-Xmx" + spec.maxHeap.removePrefix("-Xmx"))
         if (spec.disableJvmci) {
             // UnlockExperimentalVMOptions must precede the flags it unlocks. On
@@ -116,6 +104,33 @@ public object JvmChildProcess {
         }
         args.addAll(selectedJavaAgents(spec.javaAgents))
         args.addAll(spec.extraJvmArgs)
+        appendEntryPoint(args, spec)
+        args.addAll(spec.mainArgs)
+        return args
+    }
+
+    private fun appendNativeAccessFlags(
+        args: MutableList<String>,
+        spec: JvmChildSpec,
+    ) {
+        if (!spec.enableNativeAccess) return
+        when {
+            spec.nativeAccessModules.isNotEmpty() -> {
+                args.add("--enable-native-access=" + spec.nativeAccessModules.joinToString(","))
+                args.add("--illegal-native-access=deny")
+                if (spec.mainModule == "io.mazewall.enforcer") {
+                    args.add("--sun-misc-unsafe-memory-access=deny")
+                }
+            }
+            spec.modulePath.isEmpty() -> args.add("--enable-native-access=ALL-UNNAMED")
+            else -> args.add("--illegal-native-access=deny")
+        }
+    }
+
+    private fun appendEntryPoint(
+        args: MutableList<String>,
+        spec: JvmChildSpec,
+    ) {
         if (spec.modulePath.isNotEmpty()) {
             val mp = spec.modulePath.joinToString(File.pathSeparator) { it.toString() }
             if (spec.mainModule == "io.mazewall.enforcer") {
@@ -132,8 +147,6 @@ public object JvmChildProcess {
             args.add(classpath)
             args.add(spec.mainClass)
         }
-        args.addAll(spec.mainArgs)
-        return args
     }
 
     private fun resolveModuleEntry(spec: JvmChildSpec): String =
