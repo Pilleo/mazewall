@@ -264,6 +264,7 @@ class CAbiLayoutOracleTest {
         assertEquals(NativeConstants.F_SETLEASE.toLong(), actual.getValue("const.F_SETLEASE"))
         assertEquals(NativeConstants.F_NOTIFY.toLong(), actual.getValue("const.F_NOTIFY"))
         assertEquals(NativeConstants.O_ASYNC.toLong(), actual.getValue("const.O_ASYNC"))
+        assertEquals(NativeConstants.RLIMIT_CORE.toLong(), actual.getValue("const.RLIMIT_CORE"))
         assertEquals(NativeConstants.RLIMIT_NOFILE.toLong(), actual.getValue("const.RLIMIT_NOFILE"))
         assertEquals(NativeConstants.TCGETS.toLong(), actual.getValue("const.TCGETS"))
         assertEquals(NativeConstants.FIONREAD.toLong(), actual.getValue("const.FIONREAD"))

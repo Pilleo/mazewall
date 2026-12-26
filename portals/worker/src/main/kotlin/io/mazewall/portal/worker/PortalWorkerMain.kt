@@ -300,6 +300,7 @@ public object PortalWorkerMain {
             // The deadline is injectable so tests can prove
             // idle-tick survival in milliseconds instead of minutes
             // (issue-20260824-011654).
+            PortalWorkerOpenFiles.disableCoreDumps()
             val maxOpenFiles = PortalWorkerOpenFiles.apply(args)
             val receiptLifetime = PortalWorkerProcessReceiptLifetime()
             val sockets = RealSocketManager

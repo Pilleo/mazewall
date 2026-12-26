@@ -209,6 +209,7 @@ public object NativeConstants { // Poll events
     public const val SIOCSPGRP: Int = 0x8902
 
     // Resource limits
+    public const val RLIMIT_CORE: Int = 4
     public const val RLIMIT_NOFILE: Int = 7
 
     // ptrace(2) on x86_64 (fail closed on other arches)

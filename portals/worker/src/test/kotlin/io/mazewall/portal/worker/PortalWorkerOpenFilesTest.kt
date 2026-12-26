@@ -36,6 +36,35 @@ class PortalWorkerOpenFilesTest {
     }
 
     @Test
+    fun `disableCoreDumps delegates to native engine and propagates errors`() {
+        val snapshot = LinuxNative.snapshot()
+        var called = 0
+        var fail = false
+        val engine =
+            object : NativeEngine by snapshot {
+                override val process =
+                    object : NativeProcess by snapshot.process {
+                        override fun disableCoreDumps(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                            called++
+                            return if (fail) {
+                                LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1L)
+                            } else {
+                                LinuxNative.SyscallResult.Success(0L)
+                            }
+                        }
+                    }
+            }
+        PortalWorkerOpenFiles.disableCoreDumps(engine)
+        assertEquals(1, called)
+
+        fail = true
+        assertFailsWith<RuntimeException> {
+            PortalWorkerOpenFiles.disableCoreDumps(engine)
+        }
+        assertEquals(2, called)
+    }
+
+    @Test
     fun `apply returns null when no cap flag is present`() {
         assertNull(PortalWorkerOpenFiles.apply(arrayOf("/socket")))
     }
