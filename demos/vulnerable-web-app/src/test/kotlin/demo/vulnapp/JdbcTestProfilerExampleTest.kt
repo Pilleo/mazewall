@@ -160,6 +160,7 @@ class JdbcTestProfilerExampleTest {
                 jdbc.update("INSERT INTO orders(id, item) VALUES (?, ?)", 1, "clean-order")
             }
         }
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM orders WHERE id = 1", Int::class.java))
     }
 
     private fun verifyDirtySpringTx(
@@ -353,7 +354,7 @@ class JdbcTestProfilerExampleTest {
                 password = ""
                 maximumPoolSize = maxPoolSize
                 minimumIdle = minIdle
-                connectionTimeout = 2_000L
+                connectionTimeout = 5_000L
             },
         )
 
