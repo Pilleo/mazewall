@@ -27,6 +27,7 @@ import io.mazewall.profiler.internal.SockaddrDecoder
 import io.mazewall.profiler.jvmtiebpf.agent.AgentProfiler
 import io.mazewall.profiler.jvmtiebpf.agent.AgentRunOutcome
 import io.mazewall.profiler.jvmtiebpf.agent.ClassFileLineResolver
+import io.mazewall.profiler.jvmtiebpf.agent.JvmtiOnlyProfiler
 import io.mazewall.profiler.jvmtiebpf.attribution.TierECaptureProfile
 import io.mazewall.profiler.jvmtiebpf.ringbuf.CapturedOperand
 import java.nio.file.Files
@@ -150,11 +151,24 @@ public class JvmtiEbpfProfiler private constructor(
                 .compileObservations(observations, allowIncompleteOpenFlags = true)
                 .withStackProfile(stackProfile)
         val totalLosses = outcome.collection.agentLosses + outcome.collection.kernelLosses
+        val isJvmtiOnly = agentOptions.collectionMode == AgentCollectionMode.JVMTI_ONLY
+        val strategyReason =
+            if (isJvmtiOnly) {
+                "explicit unprivileged JVMTI-only collector (MZOB+MZSE joined by invocation_id; no eBPF; unhooked native/FFM syscalls unverified)"
+            } else {
+                "explicit JVMTI-eBPF agent child-JVM collector"
+            }
+        val completenessWarning =
+            if (isJvmtiOnly) {
+                "JVMTI-only evidence has no eBPF visibility into unhooked native/FFM syscalls and cannot authorize a policy"
+            } else {
+                "JVMTI-eBPF agent evidence is observational and cannot authorize a policy"
+            }
         val inferred =
             ProfilingCoverage.infer(
                 strategy = ProfileStrategy.EBPF,
-                strategyReason = "explicit JVMTI-eBPF agent child-JVM collector",
-                processWide = true,
+                strategyReason = strategyReason,
+                processWide = !isJvmtiOnly,
                 observations = observations,
                 stacks = if (stackProfile.isEmpty()) StackAttribution.SKIPPED else StackAttribution.CAPTURED,
                 droppedEvents = totalLosses.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
@@ -175,7 +189,7 @@ public class JvmtiEbpfProfiler private constructor(
                 integrity =
                     ProfileIntegrity(
                         complete = false,
-                        warnings = inferred.warnings + "JVMTI-eBPF agent evidence is observational and cannot authorize a policy",
+                        warnings = inferred.warnings + completenessWarning,
                     ),
             )
         return ProfilingResult(outcome.exitCode, billOfBehavior, stackProfile, coverage)
@@ -331,7 +345,14 @@ public class JvmtiEbpfProfiler private constructor(
             )
 
         @JvmStatic
-        public fun open(agentOptions: AgentOptions): JvmtiEbpfProfiler = open(agentOptions, LiveAgentCommandRunner)
+        public fun open(agentOptions: AgentOptions): JvmtiEbpfProfiler {
+            val runner =
+                when (agentOptions.collectionMode) {
+                    AgentCollectionMode.JVMTI_EBPF -> LiveAgentCommandRunner
+                    AgentCollectionMode.JVMTI_ONLY -> LiveJvmtiOnlyCommandRunner
+                }
+            return open(agentOptions, runner)
+        }
 
         internal fun open(
             agentOptions: AgentOptions,
@@ -378,4 +399,19 @@ internal object LiveAgentCommandRunner : AgentCommandRunner {
         command: List<String>,
         captureProfile: TierECaptureProfile,
     ): AgentRunOutcome = AgentProfiler.runLive(agentLibrary, definitions, command, captureProfile)
+}
+
+internal object LiveJvmtiOnlyCommandRunner : AgentCommandRunner {
+    override fun run(
+        agentLibrary: Path,
+        definitions: Path,
+        command: List<String>,
+    ): AgentRunOutcome = JvmtiOnlyProfiler.runLive(agentLibrary, definitions, command)
+
+    override fun run(
+        agentLibrary: Path,
+        definitions: Path,
+        command: List<String>,
+        captureProfile: TierECaptureProfile,
+    ): AgentRunOutcome = JvmtiOnlyProfiler.runLive(agentLibrary, definitions, command, captureProfile)
 }

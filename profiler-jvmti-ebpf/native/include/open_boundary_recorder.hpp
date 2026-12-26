@@ -17,11 +17,18 @@
 #pragma GCC visibility push(hidden)
 namespace mazewall::profiler {
 
+// Distinguishes the JDK native entry that produced a record. Zero is reserved for records that
+// predate the field, which were always unix_open0.
+enum class OpenBoundaryBinding : std::uint32_t { unspecified = 0, unix_open0 = 1, unix_openat0 = 2 };
+
 struct OpenBoundaryInput {
     std::array<char, 256> path{};
     std::uint32_t namespace_pid = 0, namespace_tid = 0, failures = 0, path_length = 0;
     std::uint64_t bridge_start = 0, bridge_end = 0, path_pointer = 0, ordinal = 0;
     std::int32_t flags = 0, mode = 0;
+    // Serialized at record offsets 360 (binding) and 364 (dirfd); dirfd is meaningful only for openat0.
+    OpenBoundaryBinding binding = OpenBoundaryBinding::unix_open0;
+    std::int32_t dirfd = -1;
 };
 
 struct OpenBoundaryToken {
@@ -43,7 +50,7 @@ public:
     using Clock = bool (*)(std::uint64_t&) noexcept;
     using Tid = std::int64_t (*)() noexcept;
     using PathReader = bool (*)(std::uint64_t, char*, std::uint32_t&) noexcept;
-    static constexpr std::uint32_t production_capacity = 1024;
+    static constexpr std::uint32_t production_capacity = 16384;
     static constexpr std::uint32_t bridge_capacity = 256;
     OpenBoundaryRecorder(std::uint32_t capacity, Clock clock, Tid tid, PathReader reader)
         : capacity_(capacity), clock_(clock), tid_(tid), reader_(reader), pid_(::getpid()) {
@@ -62,7 +69,9 @@ public:
     }
 
     OpenBoundaryInput prepare(OpenBoundaryBridge& bridge, std::uint64_t pointer,
-                              std::int32_t flags, std::int32_t mode) noexcept {
+                              std::int32_t flags, std::int32_t mode,
+                              OpenBoundaryBinding binding = OpenBoundaryBinding::unix_open0,
+                              std::int32_t dirfd = -1) noexcept {
         const int saved_errno = errno;
         if (!bridge.initialized) {
             bridge.initialized = true;
@@ -85,6 +94,8 @@ public:
         input.path_pointer = pointer;
         input.flags = flags;
         input.mode = mode;
+        input.binding = binding;
+        input.dirfd = dirfd;
         if (!reader_(pointer, input.path.data(), input.path_length) || input.path_length == 0 ||
             input.path_length > input.path.size() || input.path[input.path_length - 1] != '\0') {
             input.failures |= input_failure;
@@ -125,6 +136,8 @@ public:
         slot.put(88, original_present ? 1 : 0, 4);
         std::memcpy(slot.fields.data() + 92, input.path.data(), input.path.size());
         slot.put(352, execution_id);
+        slot.put(360, static_cast<std::uint32_t>(input.binding), 4);
+        slot.put(364, static_cast<std::uint32_t>(input.dirfd), 4);
         if (failures & clock_failure) clock_failures_.fetch_add(1, std::memory_order_relaxed);
         if (failures & input_failure) input_failures_.fetch_add(1, std::memory_order_relaxed);
         if (failures & identity_failure) identity_failures_.fetch_add(1, std::memory_order_relaxed);
