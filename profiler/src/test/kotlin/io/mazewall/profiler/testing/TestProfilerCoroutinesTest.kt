@@ -220,7 +220,7 @@ class TestProfilerCoroutinesTest {
             val coroutinesKt = loader.loadClass("io.mazewall.profiler.api.TestProfilerCoroutinesKt")
             val method = coroutinesKt.getMethod("coroutineContext", profilerClass, Long::class.javaPrimitiveType)
             val thrown =
-                org.junit.jupiter.api.Assertions.assertThrows(java.lang.reflect.InvocationTargetException::class.java) {
+                org.junit.jupiter.api.Assertions.assertThrows(ReflectiveOperationException::class.java) {
                     method.invoke(null, profilerInstance, 1L)
                 }
             val cause = thrown.cause
