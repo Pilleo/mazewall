@@ -89,6 +89,6 @@ flowchart LR
 - [Profiler (`USER_NOTIF` / `BillOfBehavior`)](profiler-usernotif.md)
 - [Scoped SBoB Profiling & Transaction I/O Verification](scoped-sbob-profiling.md)
 - [Process Portals (`:portals:*`)](portals.md)
-- [Tier E (Frozen Reference)](profiler-tier-e.md)
+- [JVMTI-eBPF Stack Profiler & Live Corridor](jvmti-ebpf-and-live-corridor.md) ([Profiler Reference](profiler-jvmti-ebpf.md), [Live Corridor Spec](live-corridor.md))
 - [Testing & Verification Strategy](testing-strategy.md)
 - [Documentation Standards](documentation-standards.md)

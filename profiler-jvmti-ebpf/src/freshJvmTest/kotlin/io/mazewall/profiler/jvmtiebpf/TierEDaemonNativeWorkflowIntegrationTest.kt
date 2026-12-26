@@ -28,7 +28,7 @@ class TierEDaemonNativeWorkflowIntegrationTest {
             java,
             "-cp",
             System.getProperty("java.class.path"),
-            "io.mazewall.profiler.jvmtiebpf.daemon.TierEKotlinDaemonMain",
+            "io.mazewall.profiler.jvmtiebpf.daemon.JvmtiEbpfDaemonMain",
         ).redirectErrorStream(true)
             .also { process ->
             process.environment()["TIER_E_DEFINITION_ROOT"] = definitionRoot.toString()

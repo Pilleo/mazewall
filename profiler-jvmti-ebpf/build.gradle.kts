@@ -15,7 +15,7 @@ kotlin {
 }
 
 application {
-    mainClass.set("io.mazewall.profiler.jvmtiebpf.daemon.TierEKotlinDaemonMain")
+    mainClass.set("io.mazewall.profiler.jvmtiebpf.daemon.JvmtiEbpfDaemonMain")
     applicationName = "jvmti-ebpf-daemon"
     applicationDefaultJvmArgs =
         listOf(
@@ -150,7 +150,7 @@ val tierEToolingJar =
 val tierEToolsStartScripts =
     tasks.register<org.gradle.jvm.application.tasks.CreateStartScripts>("tierEToolsStartScripts") {
         applicationName = "jvmti-ebpf-tools"
-        mainClass.set("io.mazewall.profiler.jvmtiebpf.tools.TierEToolsMainKt")
+        mainClass.set("io.mazewall.profiler.jvmtiebpf.tools.JvmtiEbpfToolsMainKt")
         classpath = files(tierEToolingJar, triageJars, tasks.named("jar"), configurations.runtimeClasspath)
         defaultJvmOpts = application.applicationDefaultJvmArgs
         outputDir =
@@ -163,7 +163,7 @@ val tierEToolsStartScripts =
 val tierETargetHelperStartScripts =
     tasks.register<org.gradle.jvm.application.tasks.CreateStartScripts>("tierETargetHelperStartScripts") {
         applicationName = "jvmti-ebpf-target-helper"
-        mainClass.set("io.mazewall.profiler.jvmtiebpf.daemon.TierETargetHelperKt")
+        mainClass.set("io.mazewall.profiler.jvmtiebpf.daemon.JvmtiEbpfTargetHelperKt")
         classpath = files(tasks.named("jar"), configurations.runtimeClasspath)
         defaultJvmOpts = application.applicationDefaultJvmArgs
         outputDir =
@@ -230,7 +230,7 @@ kotlinCompilations.named("tooling") {
     associateWith(kotlinCompilations.getByName("main"))
 }
 
-fun Test.configureTierESuite(suiteName: String) {
+fun Test.configureJvmtiEbpfSuite(suiteName: String) {
     val suite = sourceSets[suiteName]
     group = "verification"
     testClassesDirs = suite.output.classesDirs
@@ -241,8 +241,8 @@ fun Test.configureTierESuite(suiteName: String) {
 
 val integrationTest =
     tasks.register<Test>("integrationTest") {
-        configureTierESuite("integrationTest")
-        description = "Tier E integration tests that do not install on the JUnit worker JVM"
+        configureJvmtiEbpfSuite("integrationTest")
+        description = "JVMTI-eBPF Stack Profiler integration tests that do not install on the JUnit worker JVM"
         outputs.cacheIf { false }
         forkEvery = 0
         maxParallelForks = 1
@@ -251,8 +251,8 @@ val integrationTest =
 
 val rootfulContainerTest =
     tasks.register<Test>("rootfulContainerTest") {
-        configureTierESuite("rootfulContainerTest")
-        description = "Short endpoint-gated Docker/Podman rootful Tier E tests"
+        configureJvmtiEbpfSuite("rootfulContainerTest")
+        description = "Short endpoint-gated Docker/Podman rootful JVMTI-eBPF Stack Profiler tests"
         dependsOn("installDist")
         useJUnitPlatform { includeTags("rootful-container") }
         for (name in listOf("TIER_E_CONTAINER_ENGINE", "MAZEWALL_DOCKER_HOST", "DOCKER_HOST", "CONTAINER_HOST", "TIER_E_DOCKER_IMAGE")) {
@@ -270,7 +270,7 @@ val rootfulContainerTest =
                 .environmentVariable("TIER_E_QUALIFICATION_ARTIFACTS")
                 .orElse(
                     layout.buildDirectory
-                        .dir("tier-e-installed-qualification")
+                        .dir("jvmti-ebpf-installed-qualification")
                         .get()
                         .asFile.absolutePath,
                 ).get(),
@@ -280,26 +280,26 @@ val rootfulContainerTest =
         maxParallelForks = 1
     }
 
-fun Test.configureTierEFreshJvmLane() {
-    configureTierESuite("freshJvmTest")
-    description = "Tier E kernel tests that install seccomp/USER_NOTIF on the worker JVM"
+fun Test.configureJvmtiEbpfFreshJvmLane() {
+    configureJvmtiEbpfSuite("freshJvmTest")
+    description = "JVMTI-eBPF Stack Profiler kernel tests that install seccomp/USER_NOTIF on the worker JVM"
     forkEvery = 1
     outputs.cacheIf { false }
 }
 
 val freshJvmTest =
     tasks.register<Test>("freshJvmTest") {
-        configureTierEFreshJvmLane()
+        configureJvmtiEbpfFreshJvmLane()
         mustRunAfter(integrationTest)
     }
 
 if (FocusedTestTasks.requested(gradle.startParameter)) {
     val integrationTestFocused =
         tasks.register<Test>("integrationTestFocused") {
-            configureTierESuite("integrationTest")
+            configureJvmtiEbpfSuite("integrationTest")
         }
     tasks.register<Test>("freshJvmTestFocused") {
-        configureTierEFreshJvmLane()
+        configureJvmtiEbpfFreshJvmLane()
         mustRunAfter(integrationTestFocused)
     }
 }
@@ -316,7 +316,7 @@ tasks.check {
 val installedDistributionTestClasses =
     listOf(
         "io.mazewall.profiler.jvmtiebpf.tools.TierEInstalledLauncherTest",
-        "io.mazewall.profiler.jvmtiebpf.daemon.TierETargetHelperTest",
+        "io.mazewall.profiler.jvmtiebpf.daemon.JvmtiEbpfTargetHelperTest",
     )
 
 tasks.test {
@@ -327,14 +327,14 @@ tasks.test {
 
 val installedDistributionTest =
     tasks.register<Test>("installedDistributionTest") {
-        description = "Runs Tier E tests that exercise the installed jvmti-ebpf-daemon distribution."
+        description = "Runs JVMTI-eBPF Stack Profiler tests that exercise the installed jvmti-ebpf-daemon distribution."
         group = "verification"
         testClassesDirs = sourceSets["test"].output.classesDirs
         classpath = sourceSets["test"].runtimeClasspath
         dependsOn("installDist")
         inputs
             .dir(layout.buildDirectory.dir("install/jvmti-ebpf-daemon"))
-            .withPropertyName("installedTierEDistribution")
+            .withPropertyName("installedJvmtiEbpfDistribution")
             .withPathSensitivity(PathSensitivity.RELATIVE)
         useJUnitPlatform()
         filter {

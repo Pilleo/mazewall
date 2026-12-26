@@ -86,6 +86,11 @@ The violation detector in `ContainedExecutors.isDirectContainmentViolation()` us
 4. **Prohibited:** broad fragments like `"denied"` without class restrictions (avoid false positives on standard business logic exceptions).
 - **Traversing:** Always call `isContainmentViolation(t)` (performs cause-chain traversal) rather than calling `isDirectContainmentViolation(t)` directly.
 
+### 9. Live Corridor Enforcement Invariants
+- **Single-use `(invocation, publication)` consumption:** `LiveStackContext` snapshots stay read-only; the supervisor commits consumption only after atomic `SECCOMP_IOCTL_NOTIF_ADDFD | SECCOMP_ADDFD_FLAG_SEND` returns `Sent`, leaving it unadvanced on `-ENOENT` (`NotificationGone`) or pre-`ADDFD` invalidation so `ERESTARTSYS`/`EINTR` retries succeed cleanly while replays fail closed with `-EPERM`.
+- **No `CONTINUE` on path opens:** `open0`/`openat0` traps are mediated exclusively via `ConfinedHelperRelay` + `ADDFD`. Any `retransformClasses`/`redefineClasses` event invalidates the enrolled generation.
+- **Minimal native agent:** `libmazewall_live_stack.so` (`enforcer/native/`, `live-stack=only`) is the sole enforcement agent pinned in `MAZEWALL-MANIFEST 2` and shares zero C++ sources with `profiler-jvmti-ebpf/native/`. See [docs/architecture/live-corridor.md](../docs/architecture/live-corridor.md).
+
 ---
 
 ## 🔄 Verification & Testing

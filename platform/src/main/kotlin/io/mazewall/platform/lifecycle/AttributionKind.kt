@@ -4,7 +4,7 @@ package io.mazewall.platform.lifecycle
  * Provenance of a [ContextId] attached to a syscall observation.
  *
  * This records **how** a context label came to exist on an event, never whether it is
- * trustworthy. Tier E attribution is tracee-controlled and forgeable by design; consumers
+ * trustworthy. JVMTI-eBPF attribution is tracee-controlled and forgeable by design; consumers
  * must treat every kind as advisory detection data (see the `UNTRUSTED ATTRIBUTION METADATA`
  * contract on [ContextId]).
  */

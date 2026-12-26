@@ -19,13 +19,13 @@ internal object HostPidGate {
 
     fun requireInitialNamespace(pidNamespaceLink: String) {
         require(pidNamespaceLink.trim() == INITIAL_PID_NAMESPACE_LINK) {
-            "TIER_E_AGENT requires the initial PID namespace. Docker needs --privileged --pid=host."
+            "jvmti-ebpf-agent requires the initial PID namespace. Docker needs --privileged --pid=host."
         }
     }
 
     fun requireInitialNamespaceFromProc() {
         val nsPid = Path.of("/proc/self/ns/pid")
-        require(Files.isSymbolicLink(nsPid)) { "TIER_E_AGENT cannot read /proc/self/ns/pid" }
+        require(Files.isSymbolicLink(nsPid)) { "jvmti-ebpf-agent cannot read /proc/self/ns/pid" }
         requireInitialNamespace(Files.readSymbolicLink(nsPid).toString())
     }
 
@@ -65,7 +65,7 @@ internal object HostPidGate {
     }
 
     fun resolveNamespaceFromProc(nsPidPath: Path = Path.of("/proc/self/ns/pid")): PidNamespaceResolution {
-        require(Files.isSymbolicLink(nsPidPath)) { "TIER_E_AGENT cannot read $nsPidPath" }
+        require(Files.isSymbolicLink(nsPidPath)) { "jvmti-ebpf-agent cannot read $nsPidPath" }
         val link = Files.readSymbolicLink(nsPidPath).toString()
         // Follow the magic nsfs symlink (NO LinkOption.NOFOLLOW_LINKS) so stat returns nsfs (dev, ino), not procfs.
         val attrs = Files.readAttributes(nsPidPath, "unix:dev,ino")

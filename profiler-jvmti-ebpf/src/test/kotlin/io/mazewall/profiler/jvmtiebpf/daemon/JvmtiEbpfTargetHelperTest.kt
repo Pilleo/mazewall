@@ -24,7 +24,7 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 @EnabledIfLinuxAndSupported
-class TierETargetHelperTest {
+class JvmtiEbpfTargetHelperTest {
     @TempDir
     lateinit var root: Path
 

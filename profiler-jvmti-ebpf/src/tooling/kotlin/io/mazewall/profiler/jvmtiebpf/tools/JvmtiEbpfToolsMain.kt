@@ -96,7 +96,7 @@ private fun runFixture(args: Array<String>) {
         discoverEndpoint(
             ContainerEngine.valueOf(configuration.container.engine.uppercase()),
             configuration.container.uri,
-            "Tier E fixture requires a rootful endpoint",
+            "JVMTI-eBPF Stack Profiler fixture requires a rootful endpoint",
         )
     val output = Path.of(args[3])
     Files.createDirectories(output)
@@ -108,7 +108,7 @@ private fun runFixture(args: Array<String>) {
         configuration.build.nativeBuildDir,
         configuration.measurement.seedStart,
     )
-    println("Tier E Kotlin fixture artifacts: $output")
+    println("JVMTI-eBPF Stack Profiler Kotlin fixture artifacts: $output")
 }
 
 private fun runFixtureEnv(args: Array<String>) {
@@ -121,7 +121,7 @@ private fun runFixtureEnv(args: Array<String>) {
                     .uppercase(),
             ),
             launch.configuration.container.uri,
-            "Tier E fixture requires a rootful endpoint",
+            "JVMTI-eBPF Stack Profiler fixture requires a rootful endpoint",
         )
     val output = Path.of(args[2])
     Files.createDirectories(output)
@@ -141,7 +141,7 @@ private fun runFixtureEnv(args: Array<String>) {
         creationLock = System.getenv("TIER_E_SPLIT_CREATE_LOCK")?.let(Path::of),
         creationState = System.getenv("TIER_E_SPLIT_CREATE_STATE")?.let(Path::of),
     )
-    println("Tier E Kotlin fixture artifacts: $output")
+    println("JVMTI-eBPF Stack Profiler Kotlin fixture artifacts: $output")
 }
 
 private fun runRootfulGate(args: Array<String>) {

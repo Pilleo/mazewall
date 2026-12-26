@@ -22,8 +22,8 @@ import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** Target child process for real-kernel Mode B Manifest v2 + JPMS module-path + LiveCorridorPlan v1 verification. */
-object LiveStackModeBChild {
+/** Target child process for real-kernel Live Corridor Manifest v2 + JPMS module-path + LiveCorridorPlan v1 verification. */
+object LiveCorridorConfinedChild {
     @JvmStatic
     fun main(args: Array<String>) {
         check(args.size == 5) { "expected <agentPath> <appDir> <outsideFile> <planPath> <planSha256>" }
@@ -35,12 +35,12 @@ object LiveStackModeBChild {
         val allowedFile = appDir.resolve("allowed.txt").toRealPath()
 
         // Confirm untrusted -cp code runs in unnamed module with zero FFM/internal access.
-        check(!LiveStackModeBChild::class.java.module.isNamed) { "app child must run in unnamed module" }
+        check(!LiveCorridorConfinedChild::class.java.module.isNamed) { "app child must run in unnamed module" }
         check(RuntimeProfile::class.java.module.name == "io.mazewall.enforcer") { "enforcer must run in io.mazewall.enforcer module" }
         check(
             io.mazewall.platform.syscall.Arch::class.java.module.name == "io.mazewall.platform",
         ) { "platform must run in io.mazewall.platform module" }
-        LiveStackModeBProbeDriver.assertUntrustedBoundariesBlocked()
+        LiveCorridorProbeDriver.assertUntrustedBoundariesBlocked()
         println("MODE_B_JPMS_FFM_BOUNDARY_OK")
 
         // Warm both open0 and openat0 routes before checking the bound native deployment.
@@ -57,7 +57,7 @@ object LiveStackModeBChild {
         val runtime = owner.start(timeout, timeout)
         var retiredCleanly = false
         try {
-            val opClass = LiveStackModeBProbeDriver.EnrolledOperation::class.java
+            val opClass = LiveCorridorProbeDriver.EnrolledOperation::class.java
             val opJar = Path
                 .of(
                     opClass.protectionDomain.codeSource.location
@@ -89,8 +89,8 @@ object LiveStackModeBChild {
                 (0 until 4).map {
                     runtime.submit(
                         domain,
-                        LiveStackModeBProbeDriver.EnrolledOperation(
-                            LiveStackModeBProbeDriver.Request(LiveStackModeBProbeDriver.Mode.OPEN0_ALLOWED, appDir, outsideFile),
+                        LiveCorridorProbeDriver.EnrolledOperation(
+                            LiveCorridorProbeDriver.Request(LiveCorridorProbeDriver.Mode.OPEN0_ALLOWED, appDir, outsideFile),
                             barrier,
                         ),
                     )
@@ -115,8 +115,8 @@ object LiveStackModeBChild {
             val nofollowFuture =
                 runtime.submit(
                     domain,
-                    LiveStackModeBProbeDriver.EnrolledOperation(
-                        LiveStackModeBProbeDriver.Request(LiveStackModeBProbeDriver.Mode.OPEN0_NOFOLLOW_ALLOWED, appDir, outsideFile),
+                    LiveCorridorProbeDriver.EnrolledOperation(
+                        LiveCorridorProbeDriver.Request(LiveCorridorProbeDriver.Mode.OPEN0_NOFOLLOW_ALLOWED, appDir, outsideFile),
                         null,
                     ),
                 )
@@ -126,29 +126,29 @@ object LiveStackModeBChild {
             println("MODE_B_NOFOLLOW_OK")
 
             for (deniedMode in listOf(
-                LiveStackModeBProbeDriver.Mode.OPENAT0_DFD_DENIED,
-                LiveStackModeBProbeDriver.Mode.UNENROLLED_DENIED,
-                LiveStackModeBProbeDriver.Mode.OUTSIDE_DENIED,
-                LiveStackModeBProbeDriver.Mode.SYMLINK_DENIED,
-                LiveStackModeBProbeDriver.Mode.SYMLINK_NOFOLLOW_DENIED,
+                LiveCorridorProbeDriver.Mode.OPENAT0_DFD_DENIED,
+                LiveCorridorProbeDriver.Mode.UNENROLLED_DENIED,
+                LiveCorridorProbeDriver.Mode.OUTSIDE_DENIED,
+                LiveCorridorProbeDriver.Mode.SYMLINK_DENIED,
+                LiveCorridorProbeDriver.Mode.SYMLINK_NOFOLLOW_DENIED,
             )) {
                 val f =
                     runtime.submit(
                         domain,
-                        LiveStackModeBProbeDriver.EnrolledOperation(
-                            LiveStackModeBProbeDriver.Request(deniedMode, appDir, outsideFile),
+                        LiveCorridorProbeDriver.EnrolledOperation(
+                            LiveCorridorProbeDriver.Request(deniedMode, appDir, outsideFile),
                             null,
                         ),
                     )
                 val outcome = f.result().toCompletableFuture().get(10, TimeUnit.SECONDS)
-                check(outcome == "DENIED_IO") { "Mode B failed to deny $deniedMode: $outcome" }
+                check(outcome == "DENIED_IO") { "Live Corridor failed to deny $deniedMode: $outcome" }
                 f.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
             }
 
             val drain = runtime.drain(timeout)
-            check(drain is DrainReport.Complete) { "Mode B drain incomplete: $drain" }
+            check(drain is DrainReport.Complete) { "Live Corridor drain incomplete: $drain" }
             val retired = owner.retire(timeout)
-            check(retired is ManagedRuntimeAcquisitionStatus.Complete) { "Mode B owner.retire incomplete: $retired" }
+            check(retired is ManagedRuntimeAcquisitionStatus.Complete) { "Live Corridor owner.retire incomplete: $retired" }
             retiredCleanly = true
         } finally {
             if (!retiredCleanly) {

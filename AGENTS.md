@@ -29,7 +29,7 @@ Follow **Consult → Build → Update** on every non-trivial change: read the ma
 | `SeccompNotifLoop`, `ADDFD`, `ID_VALID` TOCTOU, supervisor `connect()` | [docs/architecture/usernotif-liveness.md](docs/architecture/usernotif-liveness.md) |
 | Tier S `Profiler`, `BillOfBehavior`, Yama/ptrace, agentless overlays | [docs/architecture/profiler-usernotif.md](docs/architecture/profiler-usernotif.md) |
 | `:portals:*` broker/worker IPC, `Capability.ReadFd`, cgroups, reply caps | [docs/architecture/portals.md](docs/architecture/portals.md) |
-| Tier E eBPF (`MazewallContext`, `ContextId`, `--pid=host`, frozen) | [docs/architecture/profiler-tier-e.md](docs/architecture/profiler-tier-e.md) & [ADR-003](docs/decisions/ADR-003-loom-virtual-thread-prohibition.md) |
+| JVMTI-eBPF Stack Profiler & Live Corridor (`:profiler-jvmti-ebpf`, `LiveCorridorPlan`) | [docs/architecture/jvmti-ebpf-and-live-corridor.md](docs/architecture/jvmti-ebpf-and-live-corridor.md), [docs/architecture/profiler-jvmti-ebpf.md](docs/architecture/profiler-jvmti-ebpf.md), [docs/architecture/live-corridor.md](docs/architecture/live-corridor.md), & [ADR-003](docs/decisions/ADR-003-loom-virtual-thread-prohibition.md) |
 | Build gates, 7-lane CI, `KernelEnvironmentFingerprint`, C ABI oracle | [docs/architecture/testing-strategy.md](docs/architecture/testing-strategy.md) |
 | Docs budgets, `// @ref:` contract, hot backlog rules | [docs/architecture/documentation-standards.md](docs/architecture/documentation-standards.md) & [ADR-005](docs/decisions/ADR-005-living-docs-hot-backlog-and-retired-tooling.md) |
 

@@ -1,0 +1,72 @@
+# JVMTI-eBPF Stack Profiler agent
+
+This uses `JvmtiEbpfProfiler` in opt-in module `:profiler-jvmti-ebpf` (`-PincludeJvmtiEbpfProfiler=true`). It is not `HOTSPOT_AGENTLESS`. `AUTO` on core `MazewallProfiler` stays `USER_NOTIF`.
+
+```kotlin
+JvmtiEbpfProfiler.open(
+    AgentOptions(
+        agentLibrary = Path.of("/absolute/libmazewall_jvmti_ebpf_profiler.so"),
+        captureProfile = "jdk25-unix-openat0",
+        classpathEntries = listOf(Path.of("/absolute/app.jar")),
+    ),
+).use { profiler ->
+    val result = profiler.profileCommand(listOf("java", "-cp", "/absolute/app.jar", "com.example.Main"))
+    check(!result.coverage.complete)
+    println(result.toProfileDocumentJson())
+}
+```
+
+`profile { }` refuses. `toPolicy()` throws `IncompleteProfileException`. The result value is the child exit code.
+
+## Build
+
+```text
+cmake -S profiler-jvmti-ebpf/native -B profiler-jvmti-ebpf/native/build
+cmake --build profiler-jvmti-ebpf/native/build --target mazewall_jvmti_ebpf_profiler
+./gradlew -PincludeJvmtiEbpfProfiler=true :profiler-jvmti-ebpf:installDist
+```
+
+## Run & PID namespace behavior
+
+Run in the initial user namespace with `CAP_BPF`, `CAP_PERFMON`, or `CAP_SYS_ADMIN`. Rootful Docker with `--privileged --pid=host` satisfies this. `uid 0` inside a user namespace does not.
+
+- In the initial PID namespace, `TierEBpfProgramBuilder` emits `bpf_get_current_pid_tgid()` (helper `14`).
+- In a non-initial container PID namespace, `HostPidGate.resolveNamespaceFromProc()` reads `nsfs` `(st_dev, st_ino)` from `/proc/self/ns/pid` and `TierEBpfProgramBuilder` emits `bpf_get_ns_current_pid_tgid()` (helper `120`) for `AgentProfiler.runLive` / `JvmtiEbpfProfiler`, while `UprobeBinaryVerifier` validates mapped agent `(st_dev, st_ino)` via `/proc/<pid>/map_files`. Split-privilege registration files and privileged Docker fixture gates still default to `--pid=host`.
+
+```text
+env -u DOCKER_HOST -u DOCKER_CONTEXT docker --host unix:///var/run/docker.sock run --rm \
+  --privileged --pid=host --entrypoint bash \
+  -v "$PWD/profiler-jvmti-ebpf/native/build/libmazewall_jvmti_ebpf_profiler.so:/agent/libmazewall_jvmti_ebpf_profiler.so:ro" \
+  -v "$PWD/profiler-jvmti-ebpf/build/install/jvmti-ebpf-daemon:/opt/jvmti-ebpf:ro" \
+  mazewall-tier-e-rootful:latest -lc \
+  '/opt/jvmti-ebpf/bin/jvmti-ebpf-tools agent-run \
+    --agent /agent/libmazewall_jvmti_ebpf_profiler.so \
+    --capture-profile jdk25-unix-openat0 \
+    --classpath /absolute/app.jar \
+    --out /tmp/report.json \
+    -- java -cp /absolute/app.jar com.example.Main'
+```
+
+The command must be a JVM invocation. The tool inserts `-agentpath:/absolute/libmazewall_jvmti_ebpf_profiler.so=session=4d5a,session-bound-definitions,definitions=/absolute/definitions.mzse,mode=full-stream,ready-gate=/absolute/ready` as the first JVM argument.
+
+A missing agent, refused attach, unmapped agent binary, or target exiting before attach fails the command without leaving a report. The workload is destroyed if still alive after a collection failure. All `live-stack=` options are unconditionally rejected by `libmazewall_jvmti_ebpf_profiler.so`.
+
+## Seeding an operator-reviewed Live Corridor plan (`ADR-008`)
+
+Raw `JvmtiEbpfProfiler` output stays permanently `policy_eligibility = false` and `coverage.complete = false`. To seed and pre-flight verify a canonical `LiveCorridorPlan` v1 JSON artifact:
+
+```text
+/opt/jvmti-ebpf/bin/jvmti-ebpf-tools corridor-plan \
+  --profile /tmp/report.json \
+  --entry com.example.Main#run()V \
+  --pin-jar app=/absolute/app.jar \
+  --read-root /absolute/data \
+  --out /tmp/live-corridors.json
+
+/opt/jvmti-ebpf/bin/jvmti-ebpf-tools corridor-plan \
+  --verify /tmp/live-corridors.json \
+  --sha256 <hex-sha256-of-plan> \
+  --pin-jar app=/absolute/app.jar
+```
+
+`corridor-plan --verify` exits `0` on a valid SHA-256-pinned plan and `2` on any mismatch or forbidden frame. At runtime, `:enforcer` loads the reviewed plan via `LiveCorridorPlan.loadReviewed(...)` and enforces it with `LiveCorridorBootstrap` and `libmazewall_live_stack.so`.
