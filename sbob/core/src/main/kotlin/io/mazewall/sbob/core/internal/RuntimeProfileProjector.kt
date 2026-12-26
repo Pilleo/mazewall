@@ -4,6 +4,7 @@ import io.mazewall.sbob.core.ClasspathUniverse
 import io.mazewall.sbob.core.FrameworkContribution
 import io.mazewall.sbob.core.GeneratorOptions
 import io.mazewall.sbob.core.GeneratorResult
+import io.mazewall.sbob.core.SnapshotUniverse
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.RuntimeKind
 import io.mazewall.sbob.schema.RuntimeProfileCodec
@@ -128,13 +129,7 @@ internal object RuntimeProfileProjector {
         val absent = JvmEffect.entries.filter { it !in outcome.phaseAEffects }
         val drops = outcome.phaseAEffects.filter { it !in outcome.phaseBEffects }.sortedBy { it.ordinal }
 
-        val bundledLibs = universe.nativeLibraryEntries.map { entry ->
-            SbobJvmProfile.BundledLibrary(
-                entryPath = entry.entryPath,
-                sha256 = entry.sha256,
-                jniSummaryCatalogId = JniLibraryCatalog.findMatchingCatalogId(entry.entryPath),
-            )
-        }
+        val bundledLibs = selectBundledLibraries(universe, outcome.callGraph.reachableClasses)
 
         return SbobJvmProfile(
             runtimeKind = universe.runtimeKind,
@@ -240,11 +235,50 @@ internal object RuntimeProfileProjector {
         )
     }
 
+    private fun selectBundledLibraries(
+        universe: ClasspathUniverse,
+        reachableClasses: Set<String>,
+    ): List<SbobJvmProfile.BundledLibrary> {
+        val snapshot = universe as? SnapshotUniverse
+        val jarsWithClasses =
+            snapshot
+                ?.classToLibraryJar
+                ?.values
+                ?.toSet()
+                .orEmpty()
+        val reachableJars =
+            snapshot
+                ?.classToLibraryJar
+                ?.entries
+                ?.filter { (cls, _) -> cls in reachableClasses }
+                ?.map { (_, jar) -> jar }
+                ?.toSet()
+                .orEmpty()
+        return universe.nativeLibraryEntries
+            .filter { entry ->
+                val jarPrefix = entry.entryPath.substringBefore("!/", missingDelimiterValue = "").substringAfterLast('/')
+                jarPrefix.isEmpty() || jarPrefix !in jarsWithClasses || jarPrefix in reachableJars
+            }.distinctBy { it.entryPath to it.sha256 }
+            .sortedWith(compareBy({ it.entryPath }, { it.sha256 }))
+            .map { entry ->
+                SbobJvmProfile.BundledLibrary(
+                    entryPath = entry.entryPath,
+                    sha256 = entry.sha256,
+                    jniSummaryCatalogId = JniLibraryCatalog.findMatchingCatalogId(entry.entryPath),
+                )
+            }
+    }
+
     private fun formatLoaderDigests(universe: ClasspathUniverse): String {
-        val lines = universe.loaderClassNames.sorted().mapNotNull { internal ->
-            val bytes = universe.findClassBytes(internal) ?: return@mapNotNull null
-            "${Sha256.hex(bytes)}  $internal.class"
-        }
+        val lines =
+            universe.loaderClassNames
+                .map { validateInternalClassName(it, "loader class name") }
+                .distinct()
+                .sorted()
+                .mapNotNull { internal ->
+                    val bytes = universe.findClassBytes(internal) ?: return@mapNotNull null
+                    "${Sha256.hex(bytes)}  $internal.class"
+                }
         return if (lines.isEmpty()) "" else lines.joinToString("\n", postfix = "\n")
     }
 }

@@ -87,12 +87,14 @@ class JvmEnricherReconcileParityTest {
         val report = SinkSiteReconciler.reconcileTraceJson(manifest, singleShotJson)
         assertFalse(report.policyEligibility)
         assertFalse(report.governing)
-        assertTrue(report.outOfModelEscapes.isEmpty(), "Unexpected escapes: ${report.outOfModelEscapes}")
-        assertEquals(2, report.observations.count { it is ReconciledObservation.JdkImplicitPlumbing })
+        // Native-only /etc/ld.so.cache has no Java frame and now fails closed per C20/C21.
+        assertEquals(1, report.outOfModelEscapes.size)
+        assertEquals(listOf("/etc/ld.so.cache"), report.outOfModelEscapes.single().resources)
+        assertEquals(0, report.observations.count { it is ReconciledObservation.JdkImplicitPlumbing })
 
         val bindings = report.siteBindings.associateBy { it.siteId }
         val readObs = checkNotNull(bindings["s-read"]).valueState as ObservedValueState.Observed
-        assertEquals(listOf("/app/config/service.conf"), readObs.values)
+        assertEquals(listOf("/app/config/service.conf", "/proc/<num>/status"), readObs.values)
         val writeObs = checkNotNull(bindings["s-write"]).valueState as ObservedValueState.Observed
         assertEquals(listOf("/tmp/work/out.tmp"), writeObs.values)
         val renameObs = checkNotNull(bindings["s-move"]).valueState as ObservedValueState.Observed
@@ -181,6 +183,91 @@ class JvmEnricherReconcileParityTest {
             )
         assertEquals(2, sensitiveProcReport.outOfModelEscapes.size)
         assertEquals(0, sensitiveProcReport.observations.count { it is ReconciledObservation.JdkImplicitPlumbing })
+    }
+
+    @Test
+    fun `accepts normalized lambda and proxy frames falls back on blank net_proto and empty frames and preserves unix and ported addresses`() {
+        val json =
+            """
+            {
+              "observations": [
+                {
+                  "syscall": "connect",
+                  "net_proto": "  ",
+                  "proto": "udp",
+                  "net_addr": "127.0.0.1:8080",
+                  "net_port": 8080,
+                  "frames": [],
+                  "ustack": [
+                    "com.acme.App${'$'}${'$'}Lambda/<hex>.apply",
+                    "jdk.proxy.<Proxy>.invoke"
+                  ]
+                },
+                {
+                  "syscall": "connect",
+                  "net_proto": "unix",
+                  "net_addr": "unix:/tmp/app.sock",
+                  "net_port": 0,
+                  "frames": []
+                },
+                {
+                  "syscall": "execve",
+                  "exec_args": ["/usr/bin/env", "FOO=bar", "id"],
+                  "frames": []
+                }
+              ]
+            }
+            """.trimIndent()
+        val obs = SinkSiteReconciler.parseJvmEnricherJson(json)
+        assertEquals(3, obs.size)
+        assertEquals(setOf(JvmEffect.JVM_EFFECT_NET_DATAGRAM), obs[0].effects)
+        assertEquals(listOf("127.0.0.1:8080"), obs[0].resources)
+        assertEquals(2, obs[0].stackTrace.size)
+        assertEquals("com.acme.App\$\$Lambda/<hex>", obs[0].stackTrace[0].className)
+        assertEquals("jdk.proxy.<Proxy>", obs[0].stackTrace[1].className)
+        assertEquals(listOf("unix:/tmp/app.sock"), obs[1].resources)
+        assertEquals(listOf("/usr/bin/env"), obs[2].resources)
+    }
+
+    @Test
+    fun `rejects multi-container pod_uid collision and multi-workload container_name collision`() {
+        val samePodDelta =
+            """
+            {
+              "schema_version": 1,
+              "containers": [
+                { "pod_uid": "pod-shared", "cgroup_id": 11, "observations": [] },
+                { "pod_uid": "pod-shared", "cgroup_id": 22, "observations": [] }
+              ]
+            }
+            """.trimIndent()
+        val podCollision =
+            org.junit.jupiter.api.Assertions.assertThrows(io.mazewall.sbob.schema.SbobFailureException::class.java) {
+                SinkSiteReconciler.parseJvmEnricherJson(samePodDelta)
+            }
+        assertEquals(io.mazewall.sbob.schema.ExitCode.ERR_INVALID_CONFIGURATION, podCollision.exitCode)
+        assertTrue(SinkSiteReconciler.parseJvmEnricherJson(samePodDelta, containerName = "11").isEmpty())
+
+        val sameNameWorkloads =
+            """
+            {
+              "workloads": [
+                { "partition_key": "ns1/api/app", "identity": { "container_name": "app" }, "matched_observations": [], "unmatched_observations": [] },
+                { "partition_key": "ns2/worker/app", "identity": { "container_name": "app" }, "matched_observations": [], "unmatched_observations": [] }
+              ]
+            }
+            """.trimIndent()
+        val workloadCollision =
+            org.junit.jupiter.api.Assertions.assertThrows(io.mazewall.sbob.schema.SbobFailureException::class.java) {
+                SinkSiteReconciler.parseKubescapeEnrichmentJson(sameNameWorkloads)
+            }
+        assertEquals(io.mazewall.sbob.schema.ExitCode.ERR_INVALID_CONFIGURATION, workloadCollision.exitCode)
+        val namedCollision =
+            org.junit.jupiter.api.Assertions.assertThrows(io.mazewall.sbob.schema.SbobFailureException::class.java) {
+                SinkSiteReconciler.parseKubescapeEnrichmentJson(sameNameWorkloads, containerName = "app")
+            }
+        assertEquals(io.mazewall.sbob.schema.ExitCode.ERR_INVALID_CONFIGURATION, namedCollision.exitCode)
+        assertTrue(SinkSiteReconciler.parseKubescapeEnrichmentJson(sameNameWorkloads, containerName = "ns1/api/app").isEmpty())
     }
 
     private fun testManifest(): SinkSiteManifest =

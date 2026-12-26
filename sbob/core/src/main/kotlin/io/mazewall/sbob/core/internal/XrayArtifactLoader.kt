@@ -155,8 +155,8 @@ internal object XrayArtifactLoader {
         looseClasses: MutableList<Pair<String, Path>>,
         ctx: LoadContext,
     ) {
-        val isArchive = rel.endsWith(".jar") || rel.endsWith(".war")
-        val isClass = rel.endsWith(".class")
+        val isArchive = rel.endsWith(".jar", ignoreCase = true) || rel.endsWith(".war", ignoreCase = true)
+        val isClass = rel.endsWith(".class", ignoreCase = true)
         if (!isArchive && !isClass) return
         when {
             attrs.isRegularFile -> {
@@ -182,13 +182,15 @@ internal object XrayArtifactLoader {
         ctx.globalGaps.addAll(staged.guaranteeGaps)
         val looseClasses = mutableListOf<Pair<String, Path>>()
         for (item in staged.jvmArtifacts.sortedBy { it.virtualPath }) {
+            val isArchive = item.virtualPath.endsWith(".jar", ignoreCase = true) || item.virtualPath.endsWith(".war", ignoreCase = true)
+            val isClass = item.virtualPath.endsWith(".class", ignoreCase = true)
             when {
-                item.virtualPath.endsWith(".jar") || item.virtualPath.endsWith(".war") -> {
+                isArchive || (item.forceIncluded && !isClass) -> {
                     val bytes = readRegularFileBounded(item.hostFile, item.virtualPath, ctx) ?: continue
                     val isLaunch = staged.launchJarLocation != null && item.virtualPath == staged.launchJarLocation
                     loadArchiveBytes(bytes, item.virtualPath, isLaunchJar = isLaunch, ctx = ctx, depth = 0)
                 }
-                item.virtualPath.endsWith(".class") -> looseClasses.add(item.virtualPath to item.hostFile)
+                isClass -> looseClasses.add(item.virtualPath to item.hostFile)
             }
         }
         loadLooseClassTrees(looseClasses, ctx)
@@ -260,20 +262,42 @@ internal object XrayArtifactLoader {
         location: String,
         ctx: LoadContext,
     ): UnpackedEntries? {
-        val strictErr: String
-        val strictEntries =
+        val remainingBudget = (ctx.budgets.maxTotalUnpackedBytes - ctx.totalUnpackedBytes).coerceAtLeast(0L)
+        var strictErr = ""
+        val strict =
             try {
-                return UnpackedEntries(ZipHygieneScanner.readVerifiedEntries(rawBytes, location).second, fallbackWarning = null)
+                ZipHygieneScanner
+                    .readVerifiedEntries(
+                        bytes = rawBytes,
+                        sourceLabel = location,
+                        maxTotalUncompressedBytes = remainingBudget,
+                    ).second
             } catch (ex: SbobFailureException) {
                 strictErr = ex.message.orEmpty()
                 null
             }
-        val fallback = strictEntries ?: XrayZipFallbackReader.readBoundedZipFallback(rawBytes, location, ctx.budgets)
-        if (fallback == null) {
-            ctx.globalGaps.add(unanalyzedArtifactGap(location, "Archive failed strict ZIP hygiene ($strictErr) and bounded fallback parsing failed"))
-            return null
+        val isBudgetErr =
+            strictErr.contains("aggregate", ignoreCase = true) ||
+                strictErr.contains("total uncompressed", ignoreCase = true) ||
+                strictErr.contains("uncompressed byte", ignoreCase = true)
+        return when {
+            strict != null -> UnpackedEntries(strict, fallbackWarning = null)
+            isBudgetErr -> {
+                ctx.globalGaps.add(
+                    unanalyzedArtifactGap(location, "Aggregate unpacked bytecode budget exceeded (${ctx.budgets.maxTotalUnpackedBytes} bytes): $strictErr"),
+                )
+                null
+            }
+            else -> {
+                val fallback = XrayZipFallbackReader.readBoundedZipFallback(rawBytes, location, ctx.budgets, remainingBudget)
+                if (fallback == null) {
+                    ctx.globalGaps.add(unanalyzedArtifactGap(location, "Archive failed strict ZIP hygiene ($strictErr) and bounded fallback parsing failed"))
+                    null
+                } else {
+                    UnpackedEntries(fallback, fallbackWarning = strictErr)
+                }
+            }
         }
-        return UnpackedEntries(fallback, fallbackWarning = strictErr)
     }
 
     private fun decomposeNestedArchive(
@@ -290,27 +314,61 @@ internal object XrayArtifactLoader {
         nestedJars.forEach { (nestedName, nestedBytes) ->
             loadArchiveBytes(nestedBytes, "$location!/$nestedName", isLaunchJar = false, ctx = ctx, depth = depth + 1)
         }
-        val outerClassPrefix = outerClassPrefixes.firstOrNull { p -> outerEntries.keys.any { it.startsWith(p) && it.endsWith(".class") } }
-        val mainClass =
-            if (outerClassPrefix != null) {
-                XrayClassfileValidator.parseManifestAttrs(outerEntries["META-INF/MANIFEST.MF"])["Main-Class"]
-            } else {
-                null
-            }
-        val filteredOuter =
-            if (outerClassPrefix != null && mainClass != null) {
-                outerEntries.filterKeys { !UniverseScanner.isNestedLoaderClassPath(it, mainClass) }
-            } else {
-                outerEntries
-            }
-        val hasOuterClasses =
-            outerClassPrefix != null ||
-                filteredOuter.keys.any { it.endsWith(".class") && !it.startsWith("META-INF/") && it != "module-info.class" }
-        if (hasOuterClasses) {
+        val outerClassPrefix = outerClassPrefixes.firstOrNull { p -> outerEntries.keys.any { it.startsWith(p) && it.endsWith(".class", ignoreCase = true) } }
+        val mainAttrs = XrayClassfileValidator.parseManifestAttrs(outerEntries["META-INF/MANIFEST.MF"])
+        val isMultiRelease = mainAttrs["Multi-Release"]?.equals("true", ignoreCase = true) == true
+        val mainClass = if (outerClassPrefix != null) mainAttrs["Main-Class"] else null
+        val (filteredOuter, skippedLoaderCount) = filterKnownSpringLoaderClasses(outerEntries, outerClassPrefix, mainClass)
+        if (skippedLoaderCount > 0) {
+            ctx.globalGaps.add(
+                XrayGuaranteeGap(
+                    XrayGuaranteeGapCode.NON_JVM_IMAGE_CONTENT_UNSCANNED,
+                    XrayGuaranteeGapSeverity.LIMITATION,
+                    location,
+                    "Excluded $skippedLoaderCount Spring Boot loader classfile(s) for '${mainClass.orEmpty()}' from nested app unit.",
+                    "Spring Boot launcher bootstrap bytecode was not included in the nested application unit.",
+                ),
+            )
+        }
+        val hasOuterContent = hasEmittableOuterContent(outerClassPrefix, filteredOuter.keys, isMultiRelease)
+        if (hasOuterContent) {
             val outerLoc = if (outerClassPrefix != null) "$location!/${outerClassPrefix.removeSuffix("/")}" else "$location!/classes"
             buildUnitFromEntries(filteredOuter, outerLoc, sha256, isAppOverride = true, unpacked.fallbackWarning, ctx)
+        } else if (unpacked.fallbackWarning != null) {
+            ctx.globalGaps.add(zipHygieneFallbackGap(location, unpacked.fallbackWarning))
         }
     }
+
+    private fun filterKnownSpringLoaderClasses(
+        outerEntries: Map<String, ByteArray>,
+        outerClassPrefix: String?,
+        mainClass: String?,
+    ): Pair<Map<String, ByteArray>, Int> {
+        if (outerClassPrefix == null || mainClass == null || !mainClass.trim().startsWith("org.springframework.boot.loader.")) {
+            return outerEntries to 0
+        }
+        var skipped = 0
+        val kept =
+            outerEntries.filterKeys { path ->
+                val drop = UniverseScanner.isNestedLoaderClassPath(path, mainClass)
+                if (drop) skipped++
+                !drop
+            }
+        return kept to skipped
+    }
+
+    private fun hasEmittableOuterContent(
+        outerClassPrefix: String?,
+        keys: Set<String>,
+        isMultiRelease: Boolean,
+    ): Boolean =
+        outerClassPrefix != null ||
+            keys.any { name ->
+                val isClass = name.endsWith(".class", ignoreCase = true)
+                (isClass && !name.startsWith("META-INF/") && name != "module-info.class") ||
+                    (isMultiRelease && name.startsWith("META-INF/versions/") && isClass) ||
+                    nativeLibRegex.matches(name)
+            }
 
     private fun buildUnitFromEntries(
         entries: Map<String, ByteArray>,
@@ -350,13 +408,15 @@ internal object XrayArtifactLoader {
         ctx: LoadContext,
         partition: EntryPartition,
     ) {
+        val isRootMod = rawName == "module-info.class" || outerClassPrefixes.any { rawName.equals("${it}module-info.class", ignoreCase = true) }
+        val isClass = rawName.endsWith(".class", ignoreCase = true)
         when {
-            rawName == "module-info.class" || (rawName.endsWith("/module-info.class") && isRootModuleInfo(rawName)) ->
-                partition.moduleNameFromInfo = partition.moduleNameFromInfo ?: XrayClassfileValidator.parseModuleInfoName(bytes)
-            isMultiRelease && rawName.startsWith("META-INF/versions/") && rawName.endsWith(".class") ->
+            isRootMod -> partition.moduleNameFromInfo = partition.moduleNameFromInfo ?: XrayClassfileValidator.parseModuleInfoName(bytes)
+            isMultiRelease && rawName.startsWith("META-INF/versions/") && isClass ->
                 handleVersionedClass(rawName, bytes, ctx, partition)
-            rawName.endsWith(".class") && !rawName.startsWith("META-INF/") -> {
-                val internal = stripClassPrefix(rawName).removeSuffix(".class")
+            isClass && !rawName.startsWith("META-INF/") -> {
+                val stripped = outerClassPrefixes.firstOrNull { rawName.startsWith(it) }?.let { rawName.removePrefix(it) } ?: rawName
+                val internal = stripped.dropLast(".class".length)
                 if (XrayClassfileValidator.validateClassfile(bytes, internal, ctx.hostJdkFeature, partition.badClassWitnesses, rawName)) {
                     partition.classBytes[internal] = bytes
                 }
@@ -373,16 +433,7 @@ internal object XrayArtifactLoader {
         unitGaps: MutableList<XrayGuaranteeGap>,
     ) {
         if (fallbackWarning != null) {
-            unitGaps
-                .add(
-                    XrayGuaranteeGap(
-                        XrayGuaranteeGapCode.ZIP_HYGIENE_FALLBACK,
-                        XrayGuaranteeGapSeverity.WARNING,
-                        id,
-                        "Strict ZIP Central Directory hygiene rejected archive ($fallbackWarning); bounded ZipInputStream fallback succeeded.",
-                        "Parser-differential duplicate or hidden archive entries cannot be ruled out.",
-                    ),
-                )
+            unitGaps.add(zipHygieneFallbackGap(id, fallbackWarning))
         }
         if (badClassWitnesses.isNotEmpty()) {
             unitGaps
@@ -419,7 +470,8 @@ internal object XrayArtifactLoader {
             }
             ver > ctx.hostJdkFeature -> partition.badClassWitnesses.add("$rawName (MR v$ver > host JDK ${ctx.hostJdkFeature})")
             else -> {
-                val internal = stripClassPrefix(relPath).removeSuffix(".class")
+                val stripped = outerClassPrefixes.firstOrNull { relPath.startsWith(it) }?.let { relPath.removePrefix(it) } ?: relPath
+                val internal = if (stripped.endsWith(".class", ignoreCase = true)) stripped.dropLast(".class".length) else stripped
                 if (XrayClassfileValidator.validateClassfile(bytes, internal, ctx.hostJdkFeature, partition.badClassWitnesses, rawName)) {
                     partition.versionedClasses.computeIfAbsent(internal) { TreeMap() }[ver] = bytes
                     partition.mrVersions.add(ver)
@@ -450,17 +502,7 @@ internal object XrayArtifactLoader {
         badByRoot: MutableMap<String, MutableList<String>>,
     ) {
         val fallbackRoot = loc.substringBeforeLast('/', "")
-        val bytes =
-            try {
-                if (Files.size(file) > ctx.budgets.maxLooseClassBytes) {
-                    badByRoot.computeIfAbsent(fallbackRoot) { mutableListOf() }.add("$loc (exceeds ${ctx.budgets.maxLooseClassBytes} bytes)")
-                    return
-                }
-                Files.readAllBytes(file)
-            } catch (_: IOException) {
-                badByRoot.computeIfAbsent(fallbackRoot) { mutableListOf() }.add("$loc (unreadable)")
-                return
-            }
+        val bytes = readLooseClassBytesBounded(loc, file, fallbackRoot, ctx, badByRoot) ?: return
         val localErrors = mutableListOf<String>()
         val parsed = XrayClassfileValidator.parseClassBytesOrNull(bytes, cf, ctx.hostJdkFeature, loc, localErrors)
         if (localErrors.isNotEmpty()) {
@@ -471,12 +513,51 @@ internal object XrayArtifactLoader {
         val suffix = "/$internal.class"
         val root =
             when {
-                loc.endsWith(suffix) -> loc.removeSuffix(suffix).ifEmpty { "/" }
-                loc == "$internal.class" -> "."
+                loc.endsWith(suffix, ignoreCase = true) -> loc.dropLast(suffix.length).ifEmpty { "/" }
+                loc.equals("$internal.class", ignoreCase = true) -> "."
                 else -> fallbackRoot.ifEmpty { "." }
             }
         groups.computeIfAbsent(root) { TreeMap() }[internal] = bytes
     }
+
+    private fun readLooseClassBytesBounded(
+        loc: String,
+        file: Path,
+        fallbackRoot: String,
+        ctx: LoadContext,
+        badByRoot: MutableMap<String, MutableList<String>>,
+    ): ByteArray? =
+        try {
+            val size = Files.size(file)
+            when {
+                size > ctx.budgets.maxLooseClassBytes -> {
+                    badByRoot.computeIfAbsent(fallbackRoot) { mutableListOf() }.add("$loc (exceeds ${ctx.budgets.maxLooseClassBytes} bytes)")
+                    null
+                }
+                size > ctx.budgets.maxTotalUnpackedBytes - ctx.totalUnpackedBytes -> {
+                    badByRoot
+                        .computeIfAbsent(fallbackRoot) { mutableListOf() }
+                        .add("$loc (Aggregate unpacked bytecode budget exceeded: ${ctx.budgets.maxTotalUnpackedBytes} bytes)")
+                    null
+                }
+                else -> {
+                    val bytes = Files.readAllBytes(file)
+                    val actualSize = bytes.size.toLong()
+                    if (actualSize > ctx.budgets.maxTotalUnpackedBytes - ctx.totalUnpackedBytes) {
+                        badByRoot
+                            .computeIfAbsent(fallbackRoot) { mutableListOf() }
+                            .add("$loc (Aggregate unpacked bytecode budget exceeded: ${ctx.budgets.maxTotalUnpackedBytes} bytes)")
+                        null
+                    } else {
+                        ctx.totalUnpackedBytes += actualSize
+                        bytes
+                    }
+                }
+            }
+        } catch (_: IOException) {
+            badByRoot.computeIfAbsent(fallbackRoot) { mutableListOf() }.add("$loc (unreadable)")
+            null
+        }
 
     private fun emitLooseClassUnit(
         root: String,
@@ -609,38 +690,71 @@ internal object XrayArtifactLoader {
     }
 
     private fun finalizeUnits(ctx: LoadContext): LoadResult {
-        val resolved = mutableListOf<LoadedArtifactUnit>()
+        val candidates = mutableListOf<Triple<String, LoadedArtifactUnit, Int>>()
         ctx.units.groupBy { it.id }.toSortedMap().forEach { (_, group) ->
             if (group.size == 1) {
-                resolved.add(group.first())
+                val unit = group.first()
+                candidates.add(Triple(unit.id, unit, 1))
             } else {
                 group.sortedBy { it.location }.forEach { unit ->
-                    val disambiguated = "${unit.id}@${unit.location}"
-                    val dupGap =
+                    candidates.add(Triple("${unit.id}@${unit.location}", unit, group.size))
+                }
+            }
+        }
+        val usedIds = HashSet<String>()
+        val resolved = mutableListOf<LoadedArtifactUnit>()
+        candidates.sortedWith(compareBy({ it.first }, { it.second.location })).forEach { (desiredId, unit, groupSize) ->
+            var finalId = desiredId
+            var counter = 2
+            while (!usedIds.add(finalId)) {
+                finalId = "$desiredId#$counter"
+                counter++
+            }
+            val collided = groupSize > 1 || finalId != unit.id
+            val extraGaps =
+                if (collided) {
+                    listOf(
                         XrayGuaranteeGap(
                             XrayGuaranteeGapCode.DUPLICATE_COORDINATE_IN_SCAN,
                             XrayGuaranteeGapSeverity.WARNING,
-                            disambiguated,
-                            "Multiple artifacts (${group.size}) resolved to coordinate '${unit.id}'; disambiguated by location.",
+                            finalId,
+                            "Multiple artifacts resolved to coordinate '${unit.id}'; disambiguated to '$finalId'.",
                             "Classpath shadowing order determines which version executes at runtime.",
-                        )
-                    resolved.add(unit.copy(id = disambiguated, initialGaps = unit.initialGaps.map { it.copy(subject = disambiguated) } + dupGap))
+                        ),
+                    )
+                } else {
+                    emptyList()
                 }
-            }
+            resolved.add(unit.copy(id = finalId, initialGaps = unit.initialGaps.map { it.copy(subject = finalId) } + extraGaps))
         }
         return LoadResult(units = resolved.sortedBy { it.id }, globalGaps = ctx.globalGaps)
     }
 
-    private fun isDirectNestedJar(name: String): Boolean = name.endsWith(".jar") && nestedLibPrefixes.any { prefix -> name.startsWith(prefix) && !name.removePrefix(prefix).contains('/') }
-
-    private fun isRootModuleInfo(path: String): Boolean = outerClassPrefixes.any { path == "${it}module-info.class" }
-
-    private fun stripClassPrefix(rawName: String): String = outerClassPrefixes.firstOrNull { rawName.startsWith(it) }?.let { rawName.removePrefix(it) } ?: rawName
+    private fun isDirectNestedJar(name: String): Boolean =
+        name.endsWith(".jar", ignoreCase = true) && nestedLibPrefixes.any { prefix -> name.startsWith(prefix) && !name.removePrefix(prefix).contains('/') }
 
     private fun jarStem(location: String): String {
-        val file = location.substringAfterLast('/').removeSuffix(".jar").removeSuffix(".war")
-        return file.replace(trailingVersionRegex, "").ifEmpty { file }
+        val file = location.substringAfterLast('/')
+        val base =
+            when {
+                file.endsWith(".jar", ignoreCase = true) -> file.dropLast(".jar".length)
+                file.endsWith(".war", ignoreCase = true) -> file.dropLast(".war".length)
+                else -> file
+            }
+        return base.replace(trailingVersionRegex, "").ifEmpty { base }
     }
+
+    private fun zipHygieneFallbackGap(
+        subject: String,
+        fallbackWarning: String,
+    ): XrayGuaranteeGap =
+        XrayGuaranteeGap(
+            XrayGuaranteeGapCode.ZIP_HYGIENE_FALLBACK,
+            XrayGuaranteeGapSeverity.WARNING,
+            subject,
+            "Strict ZIP Central Directory hygiene rejected archive ($fallbackWarning); bounded ZipInputStream fallback succeeded.",
+            "Parser-differential duplicate or hidden archive entries cannot be ruled out.",
+        )
 
     private fun unanalyzedArtifactGap(
         subject: String,

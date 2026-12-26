@@ -555,67 +555,12 @@ internal object XrayDiffRenderer {
             else -> ""
         }
 
-    private fun sanitizeInlineText(raw: String): String = raw.replace('\r', ' ').replace('\n', ' ')
-
-    private fun sanitizeMd(raw: String): String =
-        buildString(raw.length) {
-            for (ch in raw) {
-                when (ch) {
-                    '\r', '\n' -> append(' ')
-                    '&' -> append("&amp;")
-                    '<' -> append("&lt;")
-                    '>' -> append("&gt;")
-                    '\\', '`', '*', '_', '[', ']', '(', ')', '!', '~', '|' -> {
-                        append('\\')
-                        append(ch)
-                    }
-                    else -> append(ch)
-                }
-            }
-        }
+    private fun sanitizeMd(raw: String): String = MarkdownSanitizer.sanitizeMd(raw)
 
     private fun mdCode(
         raw: String,
         inTable: Boolean = false,
-    ): String {
-        val baseText = sanitizeInlineText(raw)
-        if (baseText.isEmpty()) return "(empty)"
-        val cleaned = if (inTable) escapeTablePipes(baseText) else baseText
-        var longest = 0
-        var current = 0
-        for (ch in cleaned) {
-            if (ch == '`') {
-                current++
-                if (current > longest) longest = current
-            } else {
-                current = 0
-            }
-        }
-        val fence = "`".repeat(longest + 1)
-        val padded = if (cleaned.startsWith('`') || cleaned.endsWith('`')) " $cleaned " else cleaned
-        return "$fence$padded$fence"
-    }
-
-    private fun escapeTablePipes(text: String): String =
-        buildString(text.length) {
-            var pendingBackslashes = 0
-            for (ch in text) {
-                when (ch) {
-                    '\\' -> pendingBackslashes++
-                    '|' -> {
-                        repeat(pendingBackslashes * 2 + 1) { append('\\') }
-                        append('|')
-                        pendingBackslashes = 0
-                    }
-                    else -> {
-                        repeat(pendingBackslashes) { append('\\') }
-                        pendingBackslashes = 0
-                        append(ch)
-                    }
-                }
-            }
-            repeat(pendingBackslashes) { append('\\') }
-        }
+    ): String = MarkdownSanitizer.mdCode(raw, inTable)
 
     private fun toSarifUri(subject: String): String {
         val raw =

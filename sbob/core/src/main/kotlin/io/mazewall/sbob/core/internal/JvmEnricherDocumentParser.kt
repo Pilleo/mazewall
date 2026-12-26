@@ -9,6 +9,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -27,14 +28,22 @@ import java.util.Locale
  * [KubescapeEnrichmentDocumentParser] and [IgStackEventParser].
  */
 internal object JvmEnricherDocumentParser {
+    internal const val MAX_TRACE_BYTES = 16 * 1024 * 1024
+    internal const val MAX_TRACE_EVENTS = 100_000
+    private const val PROXY_PLACEHOLDER_SEGMENTS = 3
+
     internal val json: Json = Json { ignoreUnknownKeys = true }
     private val jvmFrameTypes = setOf("jvm", "hotspot")
 
     fun parse(
         rawJson: String,
         containerName: String? = null,
+    ): List<RuntimeObservation> = parse(parseJsonObjectOrThrow(rawJson, "mw-jvm-enricher"), containerName)
+
+    internal fun parse(
+        root: JsonObject,
+        containerName: String? = null,
     ): List<RuntimeObservation> {
-        val root = parseJsonObjectOrThrow(rawJson, "mw-jvm-enricher")
         val normalizedTarget = containerName?.trim()?.takeIf(String::isNotEmpty)
         return when {
             root.containsKey("containers") -> parseDeltaContainers(root, normalizedTarget)
@@ -55,27 +64,46 @@ internal object JvmEnricherDocumentParser {
         root: JsonObject,
         normalizedTarget: String?,
     ): List<RuntimeObservation> {
-        val containers =
-            (root["containers"] as? JsonArray)
-                ?.mapNotNull { it as? JsonObject }
+        val rawContainers =
+            root["containers"] as? JsonArray
                 ?: invalidConfig("mw-jvm-enricher 'containers' field must be a JSON array")
+        val containers =
+            rawContainers.mapIndexed { idx, elem ->
+                elem as? JsonObject
+                    ?: invalidConfig("mw-jvm-enricher containers[$idx] must be a JSON object")
+            }
         val selected =
             selectContainers(
                 items = containers,
                 requestedName = normalizedTarget,
                 formatLabel = "mw-jvm-enricher DeltaDocument",
-                primaryNameOf = { it.str("container_id") ?: it.str("pod_uid") ?: it.str("host_pid_fallback") ?: it.str("cgroup_id") },
+                primaryNameOf = ::deltaContainerKey,
                 matchesName = { obj, target ->
                     obj.str("container_id") == target ||
-                        obj.str("pod_uid") == target ||
+                        obj.str("cgroup_id")?.takeIf { it != "0" } == target ||
                         obj.str("host_pid_fallback") == target ||
-                        obj.str("cgroup_id") == target
+                        obj.str("pod_uid") == target
                 },
             )
-        return selected.flatMap { container ->
-            decodeObservationArray(container["observations"])
+        val distinctSelected = selected.mapNotNull(::deltaContainerKey).distinct()
+        if (normalizedTarget != null && distinctSelected.size > 1) {
+            invalidConfig(
+                "Multiple containers matched --container '$normalizedTarget' (${distinctSelected.sorted()}); " +
+                    "specify container_id or cgroup_id",
+            )
         }
+        val observations = selected.flatMap { container -> decodeObservationArray(container["observations"]) }
+        if (observations.size > MAX_TRACE_EVENTS) {
+            invalidConfig("mw-jvm-enricher DeltaDocument exceeds max limit of $MAX_TRACE_EVENTS observations")
+        }
+        return observations
     }
+
+    private fun deltaContainerKey(obj: JsonObject): String? =
+        obj.str("container_id")?.takeIf(String::isNotBlank)
+            ?: obj.str("cgroup_id")?.takeIf { it.isNotBlank() && it != "0" }
+            ?: obj.str("host_pid_fallback")?.takeIf(String::isNotBlank)
+            ?: obj.str("pod_uid")?.takeIf(String::isNotBlank)
 
     internal fun invalidConfig(
         message: String,
@@ -86,6 +114,9 @@ internal object JvmEnricherDocumentParser {
         rawJson: String,
         formatLabel: String,
     ): JsonObject {
+        if (rawJson.length > MAX_TRACE_BYTES) {
+            invalidConfig("$formatLabel payload exceeds maximum size of $MAX_TRACE_BYTES characters")
+        }
         val trimmed = rawJson.trim()
         if (trimmed.isEmpty()) {
             invalidConfig("$formatLabel payload is blank")
@@ -104,14 +135,17 @@ internal object JvmEnricherDocumentParser {
         obj: JsonObject,
         extraPathKeys: List<String> = emptyList(),
         extraFlagKeys: List<String> = emptyList(),
-        extraFrameKeys: List<String> = emptyList(),
+        extraFrameKeys: List<String> = listOf("ustack", "user_stack"),
     ): RuntimeObservation {
         val syscall = obj.str("syscall").orEmpty().lowercase(Locale.ROOT)
         val openFlagsRaw =
             obj["open_flags"]
                 ?: extraFlagKeys.firstNotNullOfOrNull { key -> obj[key] }
         val openEffects = parseOpenEffects(openFlagsRaw)
-        val netProto = (obj.str("net_proto") ?: obj.str("proto"))?.lowercase(Locale.ROOT)
+        val netProto =
+            (obj.str("net_proto")?.takeIf(String::isNotBlank) ?: obj.str("proto")?.takeIf(String::isNotBlank))
+                ?.trim()
+                ?.lowercase(Locale.ROOT)
         val resources = extractResources(obj, extraPathKeys)
         val frames = extractJavaFrames(obj, extraFrameKeys)
         val effects = SyscallEffectMapper.deriveEffects(syscall, openEffects, netProto)
@@ -126,11 +160,16 @@ internal object JvmEnricherDocumentParser {
     internal fun parseOpenEffects(raw: JsonElement?): Set<JvmEffect>? =
         when (raw) {
             is JsonArray -> {
-                val names = raw.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                val names =
+                    raw.map { elem ->
+                        val prim = elem as? JsonPrimitive ?: invalidConfig("open_flags entries must be strings")
+                        prim.contentOrNull ?: invalidConfig("open_flags entries must be strings")
+                    }
                 if (names.isEmpty()) null else SyscallEffectMapper.openEffectsFromFlagNames(names)
             }
             is JsonPrimitive -> raw.longOrNull?.let(SyscallEffectMapper::openEffectsFromBitmask)
-            is JsonObject, null -> null
+            is JsonNull, null -> null
+            is JsonObject -> invalidConfig("open_flags must be an array or integer bitmask")
         }
 
     internal fun extractResources(
@@ -143,25 +182,29 @@ internal object JvmEnricherDocumentParser {
                 ?: extraPathKeys.firstNotNullOfOrNull { key -> obj.str(key)?.takeIf(String::isNotEmpty) }
         primaryPath?.let(out::add)
         (obj.str("new_path") ?: obj.str("newname"))?.takeIf(String::isNotEmpty)?.let(out::add)
-        val addr = (obj.str("net_addr") ?: obj.str("addr"))?.takeIf(String::isNotEmpty)
-        val port = (obj["net_port"] as? JsonPrimitive)?.intOrNull ?: (obj["port"] as? JsonPrimitive)?.intOrNull
-        if (addr != null) {
-            val formatted =
-                when {
-                    port == null -> addr
-                    ':' in addr && !addr.startsWith('[') -> "[$addr]:$port"
-                    else -> "$addr:$port"
-                }
-            out.add(formatted)
+        formatEndpoint(obj)?.let(out::add)
+        val execArgs = obj["exec_args"] ?: obj["args"]
+        if (execArgs is JsonArray && out.isEmpty()) {
+            execArgs
+                .firstNotNullOfOrNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) }
+                ?.let(out::add)
+        } else if (execArgs != null && execArgs !is JsonNull && execArgs !is JsonArray) {
+            invalidConfig("exec_args/args must be a JSON array")
         }
-        val execArgs = (obj["exec_args"] ?: obj["args"]) as? JsonArray
-        execArgs
-            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-            ?.takeIf { it.isNotEmpty() }
-            ?.let { args ->
-                if (out.isEmpty()) out.add(args.joinToString(" "))
-            }
         return out
+    }
+
+    private fun formatEndpoint(obj: JsonObject): String? {
+        val addr = (obj.str("net_addr") ?: obj.str("addr"))?.takeIf(String::isNotEmpty) ?: return null
+        val port = (obj["net_port"] as? JsonPrimitive)?.intOrNull ?: (obj["port"] as? JsonPrimitive)?.intOrNull
+        return when {
+            port == null || port <= 0 -> addr
+            addr.startsWith("unix:") || addr.startsWith("unix-abstract:") -> addr
+            addr.startsWith('[') && "]:" in addr -> addr
+            addr.count { it == ':' } == 1 -> addr
+            ':' in addr && !addr.startsWith('[') -> "[$addr]:$port"
+            else -> "$addr:$port"
+        }
     }
 
     internal fun extractJavaFrames(
@@ -169,8 +212,14 @@ internal object JvmEnricherDocumentParser {
         extraFrameKeys: List<String> = emptyList(),
     ): List<RuntimeStackFrame> {
         val primary = obj["frames"]
-        if (primary is JsonArray) {
-            return primary.mapNotNull(::decodeFrameElement)
+        val primaryFrames =
+            when (primary) {
+                is JsonArray -> primary.mapNotNull(::decodeFrameElement)
+                is JsonNull, null -> emptyList()
+                is JsonObject, is JsonPrimitive -> invalidConfig("Expected JSON array for 'frames' field")
+            }
+        if (primaryFrames.isNotEmpty()) {
+            return primaryFrames
         }
         for (key in extraFrameKeys) {
             val raw = obj[key] ?: continue
@@ -178,7 +227,8 @@ internal object JvmEnricherDocumentParser {
                 when (raw) {
                     is JsonArray -> raw.mapNotNull(::decodeFrameElement)
                     is JsonPrimitive -> raw.contentOrNull?.let(::decodeUstackString).orEmpty()
-                    is JsonObject -> emptyList()
+                    is JsonNull -> emptyList()
+                    is JsonObject -> invalidConfig("Expected JSON array or string for '$key' field")
                 }
             if (decoded.isNotEmpty()) return decoded
         }
@@ -190,6 +240,7 @@ internal object JvmEnricherDocumentParser {
             is JsonObject -> decodeJavaFrame(elem)
             is JsonPrimitive -> elem.contentOrNull?.let(::decodeJavaSymbol)
             is JsonArray -> null
+            is JsonNull -> null
         }
 
     internal fun decodeJavaFrame(f: JsonObject): RuntimeStackFrame? {
@@ -284,12 +335,21 @@ internal object JvmEnricherDocumentParser {
     internal fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
     private fun decodeObservationArray(raw: JsonElement?): List<RuntimeObservation> {
-        val arr = raw as? JsonArray ?: return emptyList()
-        return arr.mapNotNull { elem -> (elem as? JsonObject)?.let(::decodeObservation) }
+        if (raw == null || raw is JsonNull) {
+            return emptyList()
+        }
+        val arr = raw as? JsonArray ?: invalidConfig("Expected JSON array for 'observations' field")
+        if (arr.size > MAX_TRACE_EVENTS) {
+            invalidConfig("observations array exceeds max limit of $MAX_TRACE_EVENTS entries")
+        }
+        return arr.mapIndexed { idx, elem ->
+            val obj = elem as? JsonObject ?: invalidConfig("observations[$idx] must be a JSON object")
+            decodeObservation(obj)
+        }
     }
 
     private val gccCloneSuffixRegex = Regex("""\.(?:cold|part\.\d+|isra\.\d+|constprop\.\d+|lto_priv\.\d+)$""")
-    private val hiddenClassHexSuffixRegex = Regex("""^0[xX][0-9a-fA-F]+$""")
+    private val hiddenClassHexSuffixRegex = Regex("""^(?:0[xX][0-9a-fA-F]+|<hex>)$""")
 
     private fun hasNativePrefixOrToken(trimmed: String): Boolean =
         "+0x" in trimmed ||
@@ -315,6 +375,14 @@ internal object JvmEnricherDocumentParser {
 
     private fun isValidJavaOwner(owner: String): Boolean {
         val segments = owner.split('.', '/')
+        val isNormalizedProxy =
+            segments.size == PROXY_PLACEHOLDER_SEGMENTS &&
+                segments[0] == "jdk" &&
+                segments[1] == "proxy" &&
+                segments[2] == "<Proxy>"
+        if (isNormalizedProxy) {
+            return true
+        }
         val coreSegments =
             if (
                 segments.size >= 2 &&

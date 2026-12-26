@@ -263,6 +263,60 @@ class NativeBinarySealTest {
         assertFalse(Files.exists(tmp.resolve("does-not-exist")))
     }
 
+    @Test
+    fun `NativeBinarySealer enforces linkage without seal yaml, sets 0644 sidecar perms, and rejects unsafe objcopy or root paths`(
+        @TempDir tmp: Path,
+    ) {
+        val rawBin = copySystemElf(tmp.resolve("svc-hardened"))
+        val genResult = analyzePreNativeApp(tmp.resolve("classes-hardened"))
+
+        // Remove both sbob-seal.yaml and ANNOTATION_JVM_PROFILE_SHA256 -> must fail closed with 21
+        val unlinkedDir = tmp.resolve("unlinked-artifacts")
+        val strippedAnnotations = LinkedHashMap(genResult.baseProfile.metadata.annotations)
+        strippedAnnotations.remove(RuntimeProfileDocument.ANNOTATION_JVM_PROFILE_SHA256)
+        val unlinkedResult =
+            genResult.copy(
+                baseProfile =
+                    genResult.baseProfile.copy(
+                        metadata = genResult.baseProfile.metadata.copy(annotations = strippedAnnotations),
+                    ),
+            )
+        writeArtifactsDir(unlinkedResult, unlinkedDir)
+        Files.deleteIfExists(unlinkedDir.resolve(SbobSealManifest.PATH_SEAL_YAML))
+        assertIntegrityFailure {
+            NativeBinarySealer.sealFromArtifactsDir(
+                rawBin,
+                unlinkedDir,
+                tmp.resolve("never-unlinked.sbob-seal"),
+                NativeSealMode.DETACHED_SIDECAR,
+            )
+        }
+
+        // Detached sidecar must have 0644 POSIX permissions
+        val sidecar = tmp.resolve("perms.sbob-seal")
+        NativeBinarySealer.sealFromGeneratorResult(rawBin, genResult, sidecar, mode = NativeSealMode.DETACHED_SIDECAR)
+        val posixView = Files.getFileAttributeView(sidecar, java.nio.file.attribute.PosixFileAttributeView::class.java)
+        if (posixView != null) {
+            assertEquals(
+                java.nio.file.attribute.PosixFilePermissions
+                    .fromString("rw-r--r--"),
+                posixView.readAttributes().permissions(),
+            )
+        }
+
+        // Reject root output path without parent NPE in both detached and embedded modes
+        val rootErr =
+            assertThrows(SbobFailureException::class.java) {
+                NativeBinarySealer.sealFromGeneratorResult(rawBin, genResult, Path.of("/"), mode = NativeSealMode.DETACHED_SIDECAR)
+            }
+        assertEquals(ExitCode.ERR_INVALID_INPUT, rootErr.exitCode)
+        val rootEmbedErr =
+            assertThrows(SbobFailureException::class.java) {
+                NativeBinarySealer.sealFromGeneratorResult(rawBin, genResult, Path.of("/"), mode = NativeSealMode.EMBEDDED_ELF_SECTION)
+            }
+        assertEquals(ExitCode.ERR_INVALID_INPUT, rootEmbedErr.exitCode)
+    }
+
     private fun sealAndVerifyWrongDigest(
         tmp: Path,
         name: String,

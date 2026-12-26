@@ -86,6 +86,78 @@ class SbobTamperRejectionTest {
         }
     }
 
+    @Test
+    fun `JarSealer rejects unsupported layouts, applies adapter deletions, rejects forbidden keys, and strips ZIP comments`(
+        @TempDir tmp: Path,
+    ) {
+        val inputJar = SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("sealer-base.jar")) {
+            resource("BOOT-INF/classes/drop-me.txt", "stale")
+        }
+
+        val nativeEx =
+            assertThrows(SbobFailureException::class.java) {
+                JarSealer.sealFatJar(
+                    inputJar,
+                    tmp.resolve("never-native.jar"),
+                    GeneratorOptions(packagingLayout = io.mazewall.sbob.schema.PackagingLayout.NATIVE_BINARY),
+                )
+            }
+        assertEquals(ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT, nativeEx.exitCode)
+
+        val cpEx =
+            assertThrows(SbobFailureException::class.java) {
+                JarSealer.sealFatJar(
+                    inputJar,
+                    tmp.resolve("never-cp.jar"),
+                    GeneratorOptions(packagingLayout = io.mazewall.sbob.schema.PackagingLayout.CLASSPATH_DIR),
+                )
+            }
+        assertEquals(ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT, cpEx.exitCode)
+
+        // Append an archive comment and verify JarSealer strips it and honors adapter deletions
+        val commentedInput = tmp.resolve("commented-input.jar")
+        val raw = Files.readAllBytes(inputJar)
+        val comment = "legacy-comment".toByteArray(StandardCharsets.UTF_8)
+        val withComment = raw.copyOf(raw.size + comment.size)
+        comment.copyInto(withComment, raw.size)
+        java.nio.ByteBuffer
+            .wrap(withComment)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .putShort(raw.size - 22 + 20, comment.size.toShort())
+        Files.write(commentedInput, withComment)
+
+        val deletingAdapter =
+            SyntheticSpringJarBuilder.testAdapter(
+                id = "delete-stale",
+                preSealFn = { entries, _ ->
+                    entries.remove("BOOT-INF/classes/drop-me.txt")
+                    entries["BOOT-INF/classes/added.txt"] = "fresh".toByteArray(StandardCharsets.UTF_8)
+                },
+            )
+        val sealedOut = tmp.resolve("cleaned-sealed.jar")
+        JarSealer.sealFatJar(commentedInput, sealedOut, GeneratorOptions(frameworkAdapters = listOf(deletingAdapter)))
+        ZipFile(sealedOut.toFile()).use { zf ->
+            assertEquals(null, zf.getEntry("BOOT-INF/classes/drop-me.txt"))
+            assertEquals(
+                "fresh",
+                zf
+                    .getInputStream(zf.getEntry("BOOT-INF/classes/added.txt"))
+                    .readAllBytes()
+                    .toString(StandardCharsets.UTF_8),
+            )
+        }
+        assertEquals(io.mazewall.sbob.schema.PackagingLayout.FAT_JAR, SealVerifier.loadVerifiedFatJar(sealedOut).layout)
+
+        val badKeyAdapter =
+            SyntheticSpringJarBuilder.testAdapter(
+                id = "bad-key",
+                preSealFn = { entries, _ -> entries["META-INF/sbob/evil.txt"] = "x".toByteArray(StandardCharsets.UTF_8) },
+            )
+        assertTamperFails21 {
+            JarSealer.sealFatJar(inputJar, tmp.resolve("never-bad-key.jar"), GeneratorOptions(frameworkAdapters = listOf(badKeyAdapter)))
+        }
+    }
+
     private fun assertTamperFails21(block: () -> Unit) {
         val ex = assertThrows(SbobFailureException::class.java, block)
         assertEquals(ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED, ex.exitCode)

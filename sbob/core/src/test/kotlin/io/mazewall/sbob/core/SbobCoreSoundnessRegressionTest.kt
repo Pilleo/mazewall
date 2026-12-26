@@ -331,11 +331,18 @@ class SbobCoreSoundnessRegressionTest {
                 listOf(RuntimeStackFrame("java.lang.ClassLoader", "loadClass")),
             ),
         )
-        assertNotNull(
+        assertNull(
             JdkImplicitPlumbingCatalog.matchRuleId(
                 setOf(JvmEffect.JVM_EFFECT_FS_READ),
                 listOf("/proc/self/status"),
                 listOf(RuntimeStackFrame("com.acme.App", "run")),
+            ),
+        )
+        assertNotNull(
+            JdkImplicitPlumbingCatalog.matchRuleId(
+                setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                listOf("/proc/self/status"),
+                listOf(RuntimeStackFrame("jdk.internal.misc.VM", "read")),
             ),
         )
         val netPropsStack =

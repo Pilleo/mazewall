@@ -2,6 +2,7 @@ package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
+import io.mazewall.sbob.schema.Sha256
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -10,7 +11,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.util.Locale
 
 // @ref: docs/architecture/proposal-sbob-dependency-xray.md
 
@@ -18,6 +23,7 @@ import java.io.InputStream
 internal object OciManifestSelector {
     private const val DEFAULT_PLATFORM = "linux/amd64"
     private const val MAX_INDEX_DEPTH = 4
+    private const val STREAM_BUFFER_BYTES = 8192
     private val ociDigestRegex = Regex("""^[a-z0-9]+(?:[+._-][a-z0-9]+)*:[a-fA-F0-9]+$""")
     private val ociIndexMediaTypes =
         setOf(
@@ -44,6 +50,7 @@ internal object OciManifestSelector {
         val digest: String?,
         val configJson: String,
         val layerPaths: List<String>,
+        val layerDigests: List<String?> = emptyList(),
     )
 
     fun selectManifest(
@@ -95,8 +102,11 @@ internal object OciManifestSelector {
                 throw failPackaging("Requested --image-tag '${imageTag.orEmpty()}' not found in OCI index.json (available: $tags)")
             }
         }
-        if (tagMatches.size == 1 && (requestedPlatform == null || strField(tagMatches.first(), "mediaType") in ociIndexMediaTypes)) {
-            return tagMatches.first()
+        if (tagMatches.size == 1) {
+            val single = tagMatches.first()
+            if (requestedPlatform == null || strField(single, "mediaType") in ociIndexMediaTypes || descriptorPlatform(single) == null) {
+                return single
+            }
         }
         val targetPlat = requestedPlatform ?: DEFAULT_PLATFORM
         val platMatches = tagMatches.filter { descriptorPlatform(it) == targetPlat }
@@ -130,14 +140,14 @@ internal object OciManifestSelector {
             abortPackaging("Cyclic or overly nested OCI index detected at '$digest'")
         }
         val blobPath = digestToBlobPath(digest)
-        val raw = source.readText(blobPath, maxMetadataBytes) ?: abortPackaging("Missing OCI blob '$blobPath'")
+        val raw = readVerifiedBlobText(source, blobPath, digest, maxMetadataBytes)
         val mediaType = strField(descriptor, "mediaType").orEmpty()
         return if (mediaType in ociIndexMediaTypes) {
             val nested = parseJsonObject(raw)["manifests"] as? JsonArray ?: abortPackaging("Nested OCI index missing 'manifests'")
             val picked = pickOciDescriptor(nested.mapNotNull { it as? JsonObject }, requestedPlatform, imageTag = null, allowMissingTag = false)
             resolveOciDescriptor(source, requireNotNull(picked), requestedPlatform, maxMetadataBytes, visitedDigests + digest, depth + 1)
         } else {
-            buildOciSelectedManifest(source, descriptor, digest, raw, maxMetadataBytes)
+            buildOciSelectedManifest(source, descriptor, digest, raw, requestedPlatform, maxMetadataBytes)
         }
     }
 
@@ -146,24 +156,107 @@ internal object OciManifestSelector {
         descriptor: JsonObject,
         digest: String,
         rawManifest: String,
+        requestedPlatform: String?,
         maxMetadataBytes: Long,
     ): SelectedManifest {
         val manifestObj = parseJsonObject(rawManifest)
         val configDigest = strField(manifestObj["config"] as? JsonObject, "digest") ?: abortPackaging("OCI manifest missing config.digest")
-        val configJson = source.readText(digestToBlobPath(configDigest), maxMetadataBytes) ?: abortPackaging("Missing OCI config blob '$configDigest'")
+        val configJson = readVerifiedBlobText(source, digestToBlobPath(configDigest), configDigest, maxMetadataBytes)
+        // Always parse config.json so corrupt config blobs fail closed even when descriptor specifies platform.
+        val configPlatform = extractConfigPlatform(configJson)
+        val descPlatform = descriptorPlatform(descriptor)
+        if (requestedPlatform != null && descPlatform == null && configPlatform != requestedPlatform) {
+            abortPackaging("Requested --platform '$requestedPlatform' does not match OCI config platform '${configPlatform ?: "<unspecified>"}'")
+        }
         val layersArr = manifestObj["layers"] as? JsonArray ?: abortPackaging("OCI manifest missing 'layers'")
-        val layerPaths =
+        val layerDigests =
             layersArr.map { layer ->
-                strField(layer as? JsonObject, "digest")?.let(::digestToBlobPath)
+                strField(layer as? JsonObject, "digest")
                     ?: abortPackaging("Invalid OCI manifest layer entry missing digest")
             }
+        val layerPaths = layerDigests.map(::digestToBlobPath)
         return SelectedManifest(
             imageFormat = "oci-layout",
-            platform = descriptorPlatform(descriptor) ?: extractConfigPlatform(configJson),
+            platform = descPlatform ?: configPlatform,
             digest = digest,
             configJson = configJson,
             layerPaths = layerPaths,
+            layerDigests = layerDigests,
         )
+    }
+
+    private fun readVerifiedBlobText(
+        source: ArchiveBlobSource,
+        blobPath: String,
+        expectedDigest: String,
+        maxMetadataBytes: Long,
+    ): String {
+        if (!source.exists(blobPath)) abortPackaging("Missing OCI blob '$blobPath'")
+        val bytes = source.openStream(blobPath).use { readBoundedBytes(it, maxMetadataBytes, blobPath) }
+        verifySha256IfApplicable(bytes, expectedDigest, blobPath)
+        return String(bytes, StandardCharsets.UTF_8)
+    }
+
+    private fun readBoundedBytes(
+        input: InputStream,
+        maxBytes: Long,
+        label: String,
+    ): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(STREAM_BUFFER_BYTES)
+        var total = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > maxBytes) {
+                abortPackaging("Image metadata entry '$label' exceeds $maxBytes bytes")
+            }
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    private fun verifySha256IfApplicable(
+        bytes: ByteArray,
+        expectedDigest: String,
+        label: String,
+    ) {
+        if (!expectedDigest.startsWith("sha256:")) return
+        val expectedHex = expectedDigest.removePrefix("sha256:").lowercase(Locale.ROOT)
+        val actualHex = Sha256.hex(bytes)
+        if (actualHex != expectedHex) {
+            abortPackaging("OCI blob digest mismatch for '$label': expected sha256:$expectedHex, got sha256:$actualHex")
+        }
+    }
+
+    internal fun verifyStreamBlobDigest(
+        source: ArchiveBlobSource,
+        blobPath: String,
+        expectedDigest: String,
+        maxBytes: Long,
+        imageLabel: String,
+    ) {
+        if (!expectedDigest.startsWith("sha256:")) return
+        val expectedHex = expectedDigest.removePrefix("sha256:").lowercase(Locale.ROOT)
+        val md = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(STREAM_BUFFER_BYTES)
+        var total = 0L
+        source.openStream(blobPath).use { stream ->
+            while (true) {
+                val n = stream.read(buf)
+                if (n < 0) break
+                if (n.toLong() > maxBytes - total) {
+                    abortPackaging("Layer blob '$blobPath' exceeds limit ($maxBytes bytes) in $imageLabel")
+                }
+                total += n
+                md.update(buf, 0, n)
+            }
+        }
+        val actualHex = md.digest().joinToString("") { "%02x".format(it) }
+        if (actualHex != expectedHex) {
+            abortPackaging("OCI layer digest mismatch for '$blobPath' in $imageLabel: expected sha256:$expectedHex, got sha256:$actualHex")
+        }
     }
 
     private fun selectDockerManifest(
@@ -198,6 +291,7 @@ internal object OciManifestSelector {
             digest = null,
             configJson = configJson,
             layerPaths = layers,
+            layerDigests = List(layers.size) { null },
         )
     }
 
@@ -226,18 +320,15 @@ internal object OciManifestSelector {
         return "blobs/${digest.substring(0, colon)}/${digest.substring(colon + 1)}"
     }
 
-    private fun descriptorPlatform(desc: JsonObject): String? {
-        val plat = desc["platform"] as? JsonObject
-        val os = strField(plat, "os")
-        val arch = strField(plat, "architecture")
-        return if (os != null && arch != null) "$os/$arch" else null
-    }
+    private fun descriptorPlatform(desc: JsonObject): String? = formatPlatform(desc["platform"] as? JsonObject)
 
-    private fun extractConfigPlatform(configJson: String): String? {
-        val obj = parseJsonObject(configJson)
-        val os = strField(obj, "os")
-        val arch = strField(obj, "architecture")
-        return if (os != null && arch != null) "$os/$arch" else null
+    private fun extractConfigPlatform(configJson: String): String? = formatPlatform(parseJsonObject(configJson))
+
+    private fun formatPlatform(obj: JsonObject?): String? {
+        val os = strField(obj, "os") ?: return null
+        val arch = strField(obj, "architecture") ?: return null
+        val variant = strField(obj, "variant")
+        return if (variant != null) "$os/$arch/$variant" else "$os/$arch"
     }
 
     private fun parseJsonObject(text: String): JsonObject =

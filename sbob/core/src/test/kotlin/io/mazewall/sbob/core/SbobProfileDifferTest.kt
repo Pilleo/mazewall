@@ -155,7 +155,123 @@ class SbobProfileDifferTest {
         assertTrue("SBOB-DIFF-STEADY-EFFECT" in ruleIds)
         assertTrue("SBOB-DIFF-NATIVE-ACCESS" in ruleIds)
         assertTrue("SBOB-DIFF-SCOPED-ENTRYPOINT" in ruleIds)
-        assertTrue(run["results"]!!.jsonArray.isNotEmpty())
+        val results = run["results"]!!.jsonArray
+        assertTrue(results.isNotEmpty())
+        assertTrue(results.all { it.jsonObject["locations"]!!.jsonArray.isNotEmpty() })
+    }
+
+    @Test
+    fun `detects widened waivers swapped native sha256 wildcard flags bounded escapes invariant weakenings removed scopes markdown escaping and bad jar`(
+        @TempDir tmp: Path,
+    ) {
+        val base =
+            baseProfile().copy(
+                subject = baseProfile().subject.copy(frameworkMetadata = mapOf("profileName" to "app`v1|<!--\nline")),
+                runtimeInvariants =
+                    SbobJvmProfile.RuntimeInvariants(
+                        forbidJvmAotAndAppCdsCache = true,
+                        requireReadOnlyAppRootMount = true,
+                        landlockTsyncPolicy = io.mazewall.sbob.schema.LandlockTsyncPolicy.ALWAYS_REQUIRE_ABI_V8_TSYNC,
+                        profilePolicy = io.mazewall.sbob.schema.ProfilePolicy.STRICT,
+                        minClassfileMajor = 65,
+                        maxClassfileMajor = 69,
+                        requiredRuntimeProperties = mapOf("p" to "1"),
+                        runtimePropertiesResourcePaths = listOf("app.properties"),
+                        compiledActiveProfiles = listOf("prod"),
+                    ),
+                nativeLibraries =
+                    SbobJvmProfile.NativeLibraries(
+                        bundledLoadAllowed =
+                            listOf(
+                                SbobJvmProfile.BundledLibrary("lib/liba.so", Sha256.hexUtf8("v1"), "cat"),
+                            ),
+                    ),
+                audit =
+                    SbobJvmProfile.Audit(
+                        appliedWaivers =
+                            listOf(
+                                SbobJvmProfile.AppliedWaiver("W1", Sha256.hexUtf8("h1"), coveredMethods = listOf("A#m")),
+                            ),
+                    ),
+            )
+        val cand =
+            base.copy(
+                runtimeInvariants =
+                    base.runtimeInvariants.copy(
+                        forbidExternalLoaderPath = false,
+                        landlockTsyncPolicy = io.mazewall.sbob.schema.LandlockTsyncPolicy.ALLOW_SECCOMP_FALLBACK_PRE_V8,
+                        profilePolicy = io.mazewall.sbob.schema.ProfilePolicy.CONFIG_ONLY,
+                        allowedPackagingLayouts = listOf(io.mazewall.sbob.schema.PackagingLayout.FAT_JAR, io.mazewall.sbob.schema.PackagingLayout.CLASSPATH_DIR),
+                        minClassfileMajor = 61,
+                        maxClassfileMajor = null,
+                        requiredRuntimeProperties = emptyMap(),
+                        runtimePropertiesResourcePaths = emptyList(),
+                        compiledActiveProfiles = listOf("dev"),
+                        requiresPreviewFeatures = true,
+                    ),
+                environmentContract =
+                    SbobJvmProfile.EnvironmentContract(
+                        hasUnresolvedEnvLookup = true,
+                        readsFullEnvironmentMap = true,
+                        hasUnresolvedSystemPropertyLookup = true,
+                        readsFullSystemProperties = true,
+                    ),
+                nativeLibraries =
+                    SbobJvmProfile.NativeLibraries(
+                        bundledLoadAllowed =
+                            listOf(
+                                SbobJvmProfile.BundledLibrary("lib/liba.so", Sha256.hexUtf8("v2"), "cat"),
+                            ),
+                    ),
+                scopedEntrypoints = emptyList(),
+                audit =
+                    SbobJvmProfile.Audit(
+                        appliedWaivers =
+                            listOf(
+                                SbobJvmProfile.AppliedWaiver("W1", Sha256.hexUtf8("h2"), coveredMethods = listOf("A#m", "A#evil")),
+                            ),
+                        boundedLibraryEscapes = listOf("lib/esc"),
+                    ),
+            )
+        val diff = SbobProfileDiffer.diff(base, cand)
+        assertTrue(diff.hasEscalation)
+        assertTrue(diff.addedBundledNativeLibraries.any { it.startsWith("lib/liba.so (sha256:") })
+        assertTrue(diff.removedBundledNativeLibraries.any { it.startsWith("lib/liba.so (sha256:") })
+        assertTrue("<unresolved-env>" in diff.addedEnvVars)
+        assertTrue("<full-env-map>" in diff.addedEnvVars)
+        assertTrue("<unresolved-sysprop>" in diff.addedSystemProperties)
+        assertTrue("<full-sysprops-map>" in diff.addedSystemProperties)
+        assertTrue(diff.addedWaiverIds.any { it.startsWith("W1 (widened:") })
+        assertTrue("boundedLibraryEscape:lib/esc" in diff.addedWaiverIds)
+        assertTrue(diff.addedWaiverIds.any { it.contains("forbidExternalLoaderPath=false") })
+        assertTrue(diff.addedWaiverIds.any { it.contains("profilePolicy=CONFIG_ONLY") })
+        assertTrue(diff.addedWaiverIds.any { it.contains("maxClassfileMajor=unbounded") })
+        assertTrue(diff.addedWaiverIds.any { it.contains("minClassfileMajor=61") })
+        assertEquals(listOf("read-orders (removed)"), diff.scopedEntrypointEscalations.map { it.id })
+
+        val md = diff.render(SbobDiffFormat.MARKDOWN)
+        assertFalse(md.contains("app`v1|<!--\nline"))
+        assertTrue(md.contains("removed"))
+
+        val sarif = Json.parseToJsonElement(diff.render(SbobDiffFormat.SARIF)).jsonObject
+        val results =
+            sarif["runs"]!!
+                .jsonArray
+                .single()
+                .jsonObject["results"]!!
+                .jsonArray
+        assertTrue(results.all { it.jsonObject["locations"]!!.jsonArray.isNotEmpty() })
+
+        // Reject JAR failing ZipHygieneScanner (trailing bytes).
+        val goodJar = tmp.resolve("good.jar")
+        JarOutputStream(Files.newOutputStream(goodJar)).use { jos ->
+            jos.putNextEntry(JarEntry(SbobSealManifest.PATH_JVM_YAML))
+            jos.write(base.toYaml().toByteArray(StandardCharsets.UTF_8))
+            jos.closeEntry()
+        }
+        val badJar = tmp.resolve("bad.jar")
+        Files.write(badJar, Files.readAllBytes(goodJar) + "TRAIL".toByteArray(StandardCharsets.UTF_8))
+        assertThrows<SbobFailureException> { SbobProfileDiffer.loadProfile(badJar) }
     }
 
     private fun baseProfile(): SbobJvmProfile =

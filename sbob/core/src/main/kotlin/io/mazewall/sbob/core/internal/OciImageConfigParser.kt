@@ -1,6 +1,8 @@
 package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.core.XrayImageContext
+import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.SbobFailureException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -20,7 +22,30 @@ internal object OciImageConfigParser {
     private val jvmOptionsEnvVars =
         setOf("JAVA_TOOL_OPTIONS", "JAVA_OPTS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "CATALINA_OPTS")
     private val shellExecutables =
-        setOf("sh", "bash", "ash", "dash", "/bin/sh", "/bin/bash", "/bin/ash", "/bin/dash", "/usr/bin/sh", "/usr/bin/bash")
+        setOf(
+            "sh",
+            "bash",
+            "ash",
+            "dash",
+            "zsh",
+            "/bin/sh",
+            "/bin/bash",
+            "/bin/ash",
+            "/bin/dash",
+            "/bin/zsh",
+            "/usr/bin/sh",
+            "/usr/bin/bash",
+            "/usr/bin/ash",
+            "/usr/bin/dash",
+            "/usr/bin/zsh",
+        )
+    private val envWrappers = setOf("env", "/bin/env", "/usr/bin/env")
+    private val envValueFlags = setOf("-u", "--unset", "-C", "--chdir", "-S", "--split-string")
+    private val tiniWrappers = setOf("tini", "/sbin/tini", "/bin/tini", "/usr/bin/tini")
+    private val tiniValueFlags = setOf("-e", "-p")
+    private val dumbInitWrappers = setOf("dumb-init", "/sbin/dumb-init", "/bin/dumb-init", "/usr/bin/dumb-init")
+    private val dumbInitValueFlags = setOf("-r", "--rewrite")
+    private val busyboxWrappers = setOf("busybox", "/bin/busybox", "/usr/bin/busybox")
     private val shellCFlagRegex = Regex("""^-[a-zA-Z]*c$""")
     private val jarArgRegex = Regex("""-jar\s+(?:"([^"]+)"|'([^']+)'|(\S+))""")
     private val agentArgRegex = Regex("""-javaagent:([^\s=,"']+)""")
@@ -28,12 +53,10 @@ internal object OciImageConfigParser {
     private val agentPathArgRegex = Regex("""-agentpath:([^\s=,"']+)""")
     private val bootCpArgRegex = Regex("""(-Xbootclasspath(?:/[ap])?):([^\s,"']+)""")
     private val nativeAccessArgRegex = Regex("""--enable-native-access=([^\s,"']+)""")
-    private val quotedWholeFlagRegex =
-        Regex("""(["'])(-(?:D[^\s="']+|(?:javaagent|agentlib|agentpath):[^\s="']+))=([^"']*)\1""")
-    private val inlineSensitiveFlagRegex =
-        Regex("""(-(D[^\s="']+|(?:javaagent|agentlib|agentpath):[^\s="']+))=("[^"]*"|'[^']*'|[^\s"']+)""")
     private val directSensitivePrefixes = listOf("-D", "-javaagent:", "-agentlib:", "-agentpath:")
     private val shellSeparatorTokens = listOf(" -", ";", "&&", "||", "\n")
+    private val snippetFlagHints =
+        listOf("-javaagent:", "-agentlib:", "-agentpath:", "-Xbootclasspath", "--enable-native-access", "-XX:+EnableDynamicAgentLoading", "-jar ")
 
     internal data class ParsedImageConfig(
         val context: XrayImageContext,
@@ -138,10 +161,10 @@ internal object OciImageConfigParser {
         val root =
             try {
                 Json.parseToJsonElement(jsonText).jsonObject
-            } catch (_: SerializationException) {
-                JsonObject(emptyMap())
-            } catch (_: IllegalArgumentException) {
-                JsonObject(emptyMap())
+            } catch (ex: SerializationException) {
+                throw SbobFailureException(ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT, "Invalid container image config.json", cause = ex)
+            } catch (ex: IllegalArgumentException) {
+                throw SbobFailureException(ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT, "Invalid container image config.json", cause = ex)
             }
         val configObj = root["config"] as? JsonObject ?: JsonObject(emptyMap())
         val rawEntrypoint = stringArray(configObj, "Entrypoint")
@@ -167,8 +190,10 @@ internal object OciImageConfigParser {
         val combinedCmd = rawEntrypoint + rawCmd
         val shellWrapped = isShellWrapped(rawEntrypoint, rawCmd)
         collector.inspectTokens(combinedCmd)
-        if (shellWrapped) {
-            combinedCmd.forEach { collector.inspectShellSnippet(it) }
+        combinedCmd.forEach { tok ->
+            if (shellWrapped || (tok.any(Char::isWhitespace) && snippetFlagHints.any(tok::contains))) {
+                collector.inspectShellSnippet(tok)
+            }
         }
 
         val context =
@@ -178,8 +203,8 @@ internal object OciImageConfigParser {
                 imageDigest = imageDigest,
                 user = user,
                 runsAsRoot = runsAsRoot,
-                entrypoint = rawEntrypoint.map(::redactJvmPropertyValue),
-                cmd = rawCmd.map(::redactJvmPropertyValue),
+                entrypoint = rawEntrypoint.map { redactJvmPropertyValue(it, isExecToken = !shellWrapped) },
+                cmd = rawCmd.map { redactJvmPropertyValue(it, isExecToken = !shellWrapped) },
                 shellWrappedEntrypoint = shellWrapped,
                 envVarNames = envNames.toList(),
                 detectedJvmFlags = collector.sanitizedFlags.toList(),
@@ -195,21 +220,77 @@ internal object OciImageConfigParser {
         )
     }
 
-    internal fun redactJvmPropertyValue(token: String): String {
+    internal fun redactJvmPropertyValue(
+        token: String,
+        isExecToken: Boolean = false,
+    ): String {
         val directPrefix = directSensitivePrefixes.firstOrNull { token.startsWith(it) }
-        if (directPrefix != null && shellSeparatorTokens.none { token.contains(it) }) {
+        if (directPrefix != null && (isExecToken || shellSeparatorTokens.none { token.contains(it) })) {
             val eqIdx = token.indexOf('=')
             if (eqIdx > directPrefix.length) {
                 return "${token.substring(0, eqIdx)}=<redacted>"
             }
         }
-        val step1 =
-            quotedWholeFlagRegex.replace(token) { match ->
-                "${match.groupValues[1]}${match.groupValues[2]}=<redacted>${match.groupValues[1]}"
+        return redactShellSensitiveFlags(token)
+    }
+
+    private fun redactShellSensitiveFlags(token: String): String {
+        val out = StringBuilder(token.length)
+        var idx = 0
+        while (idx < token.length) {
+            val flagEnd = matchSensitiveFlagKeyEnd(token, idx)
+            if (flagEnd != null) {
+                val initialQuote = if (idx > 0 && (token[idx - 1] == '"' || token[idx - 1] == '\'')) token[idx - 1] else null
+                out.append(token, idx, flagEnd).append("=<redacted>")
+                idx = consumeShellValue(token, flagEnd + 1, initialQuote)
+            } else {
+                out.append(token[idx])
+                idx++
             }
-        return inlineSensitiveFlagRegex.replace(step1) { match ->
-            "${match.groupValues[1]}=<redacted>"
         }
+        return out.toString()
+    }
+
+    private fun matchSensitiveFlagKeyEnd(
+        token: String,
+        start: Int,
+    ): Int? {
+        val prevOk = start == 0 || token[start - 1].isWhitespace() || token[start - 1] in "\"';"
+        val prefix = if (token[start] == '-' && prevOk) directSensitivePrefixes.firstOrNull { token.startsWith(it, start) } else null
+        val keyStart = if (prefix != null) start + prefix.length else -1
+        val eqIdx = if (keyStart >= 0) token.indexOf('=', startIndex = keyStart) else -1
+        return eqIdx.takeIf { eqIdx > keyStart && keyStart >= 0 && isCleanFlagKey(token.substring(keyStart, eqIdx)) }
+    }
+
+    private fun isCleanFlagKey(key: String): Boolean = key.none { it.isWhitespace() || it == '"' || it == '\'' }
+
+    private fun consumeShellValue(
+        token: String,
+        start: Int,
+        initialQuote: Char?,
+    ): Int {
+        var idx = start
+        var quote: Char? = initialQuote
+        while (idx < token.length) {
+            val ch = token[idx]
+            when {
+                quote == '"' && ch == '\\' && idx + 1 < token.length -> idx += 2
+                quote != null -> {
+                    if (ch == quote) {
+                        if (quote == initialQuote) return idx
+                        quote = null
+                    }
+                    idx++
+                }
+                ch == '"' || ch == '\'' -> {
+                    quote = ch
+                    idx++
+                }
+                ch.isWhitespace() || ch == ';' || ch == '&' || ch == '|' -> return idx
+                else -> idx++
+            }
+        }
+        return idx
     }
 
     internal fun tokenizeShellLike(raw: String): List<String> {
@@ -220,9 +301,12 @@ internal object OciImageConfigParser {
         while (idx < raw.length) {
             val ch = raw[idx]
             when {
-                quote != null -> {
-                    if (ch == quote) quote = null else cur.append(ch)
+                quote == '"' && ch == '\\' && idx + 1 < raw.length -> {
+                    cur.append(raw[idx + 1])
+                    idx += 2
+                    continue
                 }
+                quote != null -> if (ch == quote) quote = null else cur.append(ch)
                 ch == '\'' || ch == '"' -> quote = ch
                 ch.isWhitespace() -> {
                     if (cur.isNotEmpty()) {
@@ -242,15 +326,60 @@ internal object OciImageConfigParser {
         entrypoint: List<String>,
         cmd: List<String>,
     ): Boolean {
-        val firstEntry = entrypoint.firstOrNull()
-        val firstCmd = cmd.firstOrNull()
+        val unwrappedEntry = unwrapLaunchPrefixes(entrypoint)
+        val unwrappedCmd = if (entrypoint.isEmpty()) unwrapLaunchPrefixes(cmd) else cmd
+        val firstEntry = unwrappedEntry.firstOrNull()
+        val firstCmd = unwrappedCmd.firstOrNull()
         val entryIsShell = firstEntry != null && firstEntry in shellExecutables
         val cmdIsShell = entrypoint.isEmpty() && firstCmd != null && firstCmd in shellExecutables
         if (!entryIsShell && !cmdIsShell) return false
-        val activeArgs = if (entryIsShell) entrypoint.drop(1) + cmd else cmd.drop(1)
+        val activeArgs = if (entryIsShell) unwrappedEntry.drop(1) + cmd else unwrappedCmd.drop(1)
         val hasShellCFlag = activeArgs.any { shellCFlagRegex.matches(it) }
         val runsScriptFile = activeArgs.firstOrNull()?.let { !it.startsWith('-') } == true
-        return hasShellCFlag || runsScriptFile || (entryIsShell && entrypoint.size == 1)
+        return hasShellCFlag || runsScriptFile || (entryIsShell && unwrappedEntry.size == 1)
+    }
+
+    private fun unwrapLaunchPrefixes(tokens: List<String>): List<String> {
+        var idx = 0
+        while (idx < tokens.size) {
+            val head = tokens[idx]
+            val next =
+                when (head) {
+                    in envWrappers -> skipWrapperArgs(tokens, idx + 1, envValueFlags, skipEnvAssignments = true)
+                    in tiniWrappers -> skipWrapperArgs(tokens, idx + 1, tiniValueFlags, skipEnvAssignments = false)
+                    in dumbInitWrappers -> skipWrapperArgs(tokens, idx + 1, dumbInitValueFlags, skipEnvAssignments = false)
+                    in busyboxWrappers -> idx + 1
+                    else -> return tokens.subList(idx, tokens.size)
+                }
+            if (next <= idx) return tokens.subList(idx, tokens.size)
+            idx = next
+        }
+        return emptyList()
+    }
+
+    private fun skipWrapperArgs(
+        tokens: List<String>,
+        start: Int,
+        valueFlags: Set<String>,
+        skipEnvAssignments: Boolean,
+    ): Int {
+        var idx = start
+        while (idx < tokens.size) {
+            val tok = tokens[idx]
+            when {
+                tok == "--" -> return idx + 1
+                tok in valueFlags -> idx += 2
+                tok.startsWith('-') && tok.length > 1 -> idx++
+                skipEnvAssignments && isEnvAssignmentToken(tok) -> idx++
+                else -> return idx
+            }
+        }
+        return idx
+    }
+
+    private fun isEnvAssignmentToken(token: String): Boolean {
+        val eq = token.indexOf('=')
+        return eq > 0 && (token[0].isLetter() || token[0] == '_')
     }
 
     private fun isRootUser(user: String?): Boolean {
@@ -266,4 +395,148 @@ internal object OciImageConfigParser {
         val arr = obj[key] as? JsonArray ?: return emptyList()
         return arr.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
     }
+
+    internal fun isJvmArtifactPath(path: String): Boolean =
+        path.endsWith(".jar", ignoreCase = true) ||
+            path.endsWith(".war", ignoreCase = true) ||
+            path.endsWith(".class", ignoreCase = true)
+
+    internal fun resolveConfigPaths(
+        rootfs: OciImageReader.VirtualRootfs,
+        parsedConfig: ParsedImageConfig,
+        forceIncluded: MutableSet<String>,
+        reportedSymlinkPaths: MutableSet<String>,
+        gaps: MutableList<io.mazewall.sbob.core.XrayGuaranteeGap>,
+    ): String? {
+        val baseDir = parsedConfig.workingDir?.let { OciPathResolver.normalizeBaseDir(it) }.orEmpty()
+        parsedConfig.javaAgentPaths.forEach {
+            resolveExplicitConfigPath(rootfs, "-javaagent:$it", it, baseDir, forceIncluded, reportedSymlinkPaths, gaps)
+        }
+        parsedConfig.bootClasspathPaths.forEach {
+            resolveExplicitConfigPath(rootfs, "-Xbootclasspath:$it", it, baseDir, forceIncluded, reportedSymlinkPaths, gaps)
+        }
+        parsedConfig.agentLibNames.forEach { agentLib -> gaps.add(nativeAgentGap("-agentlib:$agentLib", agentLib)) }
+        parsedConfig.agentPaths.forEach { agentPath -> gaps.add(nativeAgentGap("-agentpath:$agentPath", agentPath)) }
+        val launchJar = parsedConfig.launchJarPath ?: return null
+        return resolveLaunchJarPath(rootfs, launchJar, baseDir, forceIncluded, reportedSymlinkPaths, gaps)
+    }
+
+    internal fun checkJvmSymlinks(
+        rootfs: OciImageReader.VirtualRootfs,
+        excludedRuntimeFiles: Set<String>,
+        forceIncluded: Set<String>,
+        reportedSymlinkPaths: Set<String>,
+        gaps: MutableList<io.mazewall.sbob.core.XrayGuaranteeGap>,
+    ) {
+        for ((linkPath, _) in rootfs.virtualSymlinks) {
+            if (!isJvmArtifactPath(linkPath) || linkPath in reportedSymlinkPaths) continue
+            when (val res = OciPathResolver.resolveVirtualPath(rootfs, "/$linkPath")) {
+                is OciImageReader.SymlinkResult.Resolved -> {
+                    val target = res.virtualPath
+                    if (target !in rootfs.virtualFiles && target !in excludedRuntimeFiles && target !in forceIncluded) {
+                        gaps.add(brokenJvmSymlinkGap("/$linkPath", "Target '/$target' does not exist inside the image"))
+                    }
+                }
+                is OciImageReader.SymlinkResult.Broken -> gaps.add(brokenJvmSymlinkGap("/$linkPath", res.reason))
+                is OciImageReader.SymlinkResult.Escaped -> gaps.add(brokenJvmSymlinkGap("/$linkPath", "Symlink escapes image root to '${res.target}'"))
+            }
+        }
+    }
+
+    private fun resolveLaunchJarPath(
+        rootfs: OciImageReader.VirtualRootfs,
+        launchJar: String,
+        baseDir: String,
+        forceIncluded: MutableSet<String>,
+        reportedSymlinkPaths: MutableSet<String>,
+        gaps: MutableList<io.mazewall.sbob.core.XrayGuaranteeGap>,
+    ): String? {
+        val flagLabel = "-jar:$launchJar"
+        val dedupKey = OciPathResolver.normalizeInitialPath(launchJar, baseDir) ?: launchJar
+        return when (val res = OciPathResolver.resolveVirtualPath(rootfs, launchJar, baseDir)) {
+            is OciImageReader.SymlinkResult.Resolved ->
+                if (res.virtualPath in rootfs.virtualFiles) {
+                    forceIncluded.add(res.virtualPath)
+                    res.virtualPath
+                } else {
+                    gaps.add(unresolvedImagePathGap(flagLabel, "Launch JAR '$launchJar' did not resolve to a staged JVM artifact inside the image."))
+                    null
+                }
+            is OciImageReader.SymlinkResult.Broken -> {
+                if (reportedSymlinkPaths.add(dedupKey)) gaps.add(brokenJvmSymlinkGap(flagLabel, res.reason))
+                gaps.add(unresolvedImagePathGap(flagLabel, "Launch JAR '$launchJar' could not be resolved: ${res.reason}"))
+                null
+            }
+            is OciImageReader.SymlinkResult.Escaped -> {
+                if (reportedSymlinkPaths.add(dedupKey)) gaps.add(brokenJvmSymlinkGap(flagLabel, "Symlink escapes image root to '${res.target}'"))
+                gaps.add(unresolvedImagePathGap(flagLabel, "Launch JAR '$launchJar' escapes the image rootfs."))
+                null
+            }
+        }
+    }
+
+    private fun resolveExplicitConfigPath(
+        rootfs: OciImageReader.VirtualRootfs,
+        flagLabel: String,
+        rawPath: String,
+        baseDir: String,
+        forceIncluded: MutableSet<String>,
+        reportedSymlinkPaths: MutableSet<String>,
+        gaps: MutableList<io.mazewall.sbob.core.XrayGuaranteeGap>,
+    ) {
+        val dedupKey = OciPathResolver.normalizeInitialPath(rawPath, baseDir) ?: rawPath
+        when (val res = OciPathResolver.resolveVirtualPath(rootfs, rawPath, baseDir)) {
+            is OciImageReader.SymlinkResult.Resolved -> {
+                if (res.virtualPath in rootfs.virtualFiles && isJvmArtifactPath(res.virtualPath)) {
+                    forceIncluded.add(res.virtualPath)
+                } else {
+                    gaps.add(unresolvedImagePathGap(flagLabel, "Path '$rawPath' did not resolve to a JAR/class artifact inside the image."))
+                }
+            }
+            is OciImageReader.SymlinkResult.Broken -> {
+                if (reportedSymlinkPaths.add(dedupKey)) gaps.add(brokenJvmSymlinkGap(flagLabel, res.reason))
+                gaps.add(unresolvedImagePathGap(flagLabel, "Path '$rawPath' could not be resolved: ${res.reason}"))
+            }
+            is OciImageReader.SymlinkResult.Escaped -> {
+                if (reportedSymlinkPaths.add(dedupKey)) gaps.add(brokenJvmSymlinkGap(flagLabel, "Symlink escapes image root to '${res.target}'"))
+                gaps.add(unresolvedImagePathGap(flagLabel, "Path '$rawPath' escapes the image rootfs."))
+            }
+        }
+    }
+
+    private fun nativeAgentGap(
+        subject: String,
+        label: String,
+    ): io.mazewall.sbob.core.XrayGuaranteeGap =
+        io.mazewall.sbob.core.XrayGuaranteeGap(
+            code = io.mazewall.sbob.core.XrayGuaranteeGapCode.UNRESOLVED_IMAGE_JVM_PATH,
+            severity = io.mazewall.sbob.core.XrayGuaranteeGapSeverity.WARNING,
+            subject = subject,
+            why = "Container JVM options attach native agent '$label'.",
+            whatCannotBeGuaranteed = "Native agent libraries run machine code outside JVM bytecode visibility.",
+        )
+
+    private fun unresolvedImagePathGap(
+        subject: String,
+        why: String,
+    ): io.mazewall.sbob.core.XrayGuaranteeGap =
+        io.mazewall.sbob.core.XrayGuaranteeGap(
+            code = io.mazewall.sbob.core.XrayGuaranteeGapCode.UNRESOLVED_IMAGE_JVM_PATH,
+            severity = io.mazewall.sbob.core.XrayGuaranteeGapSeverity.WARNING,
+            subject = subject,
+            why = why,
+            whatCannotBeGuaranteed = "Code loaded via this JVM flag was not analyzed statically.",
+        )
+
+    internal fun brokenJvmSymlinkGap(
+        subject: String,
+        reason: String,
+    ): io.mazewall.sbob.core.XrayGuaranteeGap =
+        io.mazewall.sbob.core.XrayGuaranteeGap(
+            code = io.mazewall.sbob.core.XrayGuaranteeGapCode.UNANALYZED_ARTIFACT,
+            severity = io.mazewall.sbob.core.XrayGuaranteeGapSeverity.INCOMPLETE,
+            subject = subject,
+            why = "JVM symlink or referenced artifact could not be resolved: $reason",
+            whatCannotBeGuaranteed = "Target artifact bytecode was not scanned.",
+        )
 }

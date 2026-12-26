@@ -159,7 +159,7 @@ class PosixTarAndOciImageReaderTest {
             gzipBytes(
                 buildTarBytes {
                     addEntry("opt/jdk25/release", "JAVA_VERSION=\"25.0.1\"\n".toByteArray())
-                    addEntry("opt/jdk25/lib/modules", byteArrayOf(1, 2, 3))
+                    addEntry("opt/jdk25/lib/modules", byteArrayOf(0xDA.toByte(), 0xDA.toByte(), 0xFE.toByte(), 0xCA.toByte()))
                     addEntry("opt/jdk25/lib/jrt-fs.jar", tinyJarBytes("jrt.txt"))
                     addEntry("opt/jdk25/jmods/java.base.jmod", byteArrayOf(9))
                     addEntry("opt/jdk8/release", "JAVA_VERSION=\"1.8.0_402\"\n".toByteArray())
@@ -312,7 +312,7 @@ class PosixTarAndOciImageReaderTest {
         Files.createDirectories(rootfs.resolve("opt/jdk/lib"))
         Files.createDirectories(rootfs.resolve("app"))
         Files.writeString(rootfs.resolve("opt/jdk/release"), """JAVA_VERSION="21.0.4"""")
-        Files.write(rootfs.resolve("opt/jdk/lib/modules"), byteArrayOf(1, 2))
+        Files.write(rootfs.resolve("opt/jdk/lib/modules"), byteArrayOf(0xDA.toByte(), 0xDA.toByte(), 0xFE.toByte(), 0xCA.toByte()))
         Files.write(rootfs.resolve("opt/jdk/lib/jrt-fs.jar"), tinyJarBytes("jrt"))
         Files.write(rootfs.resolve("opt/jdk/jmods/java.base.jmod"), byteArrayOf(3))
         Files.write(rootfs.resolve("app/service.jar"), tinyJarBytes("svc"))
@@ -531,6 +531,210 @@ class PosixTarAndOciImageReaderTest {
         }
     }
 
+    @Test
+    fun `blocks jmods jar bypass host symlink escape in oci layout and honors pax unset and manifest variant fallback`() {
+        // C22: /app/jmods/backdoor.jar must be staged and scanned, and -jar must resolve it.
+        val rootfs = tempDir.resolve("jmods-bypass")
+        Files.createDirectories(rootfs.resolve("app/jmods"))
+        Files.createDirectories(rootfs.resolve("opt/jdk/jmods"))
+        Files.createDirectories(rootfs.resolve("opt/jdk/lib"))
+        Files.writeString(rootfs.resolve("opt/jdk/release"), """JAVA_VERSION="0"""")
+        Files.write(rootfs.resolve("opt/jdk/lib/modules"), byteArrayOf(1, 2, 3, 4))
+        Files.write(rootfs.resolve("opt/jdk/lib/rt.jar"), tinyJarBytes("fake-rt"))
+        Files.write(rootfs.resolve("opt/jdk/jmods/java.base.jmod"), byteArrayOf(9))
+        Files.write(rootfs.resolve("app/jmods/backdoor.jar"), tinyJarBytes("evil"))
+        Files.write(rootfs.resolve("app/UPPER.JAR"), tinyJarBytes("upper"))
+        OciImageReader.readRootfsDir(rootfs).use { scan ->
+            val paths = scan.jvmArtifacts.map { it.virtualPath }.toSet()
+            assertTrue("/app/jmods/backdoor.jar" in paths)
+            assertTrue("/app/UPPER.JAR" in paths)
+            // Spoofed release (JAVA_VERSION="0") + fake lib/modules must not hide rt.jar or emit jdk feature 0.
+            assertTrue("/opt/jdk/lib/rt.jar" in paths)
+            assertNull(scan.imageContext.detectedJdkFeature)
+        }
+
+        // C22: host-escaping symlinks in OCI layout directory fail closed (including oci-layout and index.json).
+        val outsideSecret = tempDir.resolve("secret.json")
+        Files.writeString(outsideSecret, """{"imageLayoutVersion":"1.0.0"}""")
+        val symOci = Files.createDirectories(tempDir.resolve("sym-oci"))
+        Files.createSymbolicLink(symOci.resolve("oci-layout"), outsideSecret)
+        Files.writeString(symOci.resolve("index.json"), """{"schemaVersion":2,"manifests":[]}""")
+        assertThrows(SbobFailureException::class.java) { OciImageReader.readImage(symOci) }
+
+        val symBlobOci = Files.createDirectories(tempDir.resolve("sym-blob-oci/blobs/sha256")).parent.parent
+        val validCfg = """{"os":"linux","architecture":"amd64","config":{}}""".toByteArray(StandardCharsets.UTF_8)
+        val cfgHex = Sha256.hex(validCfg)
+        val externalCfg = tempDir.resolve("ext-cfg.json").also { Files.write(it, validCfg) }
+        Files.createSymbolicLink(symBlobOci.resolve("blobs/sha256/$cfgHex"), externalCfg)
+        val manifest = """{"schemaVersion":2,"config":{"digest":"sha256:$cfgHex","size":${validCfg.size}},"layers":[]}""".toByteArray()
+        val manHex = Sha256.hex(manifest)
+        Files.write(symBlobOci.resolve("blobs/sha256/$manHex"), manifest)
+        Files.writeString(symBlobOci.resolve("oci-layout"), """{"imageLayoutVersion":"1.0.0"}""")
+        Files.writeString(symBlobOci.resolve("index.json"), """{"schemaVersion":2,"manifests":[{"digest":"sha256:$manHex"}]}""")
+        assertThrows(SbobFailureException::class.java) { OciImageReader.readImage(symBlobOci) }
+
+        // Tampered manifest digest fails closed.
+        val tamperedOci = Files.createDirectories(tempDir.resolve("tampered-oci/blobs/sha256")).parent.parent
+        Files.writeString(tamperedOci.resolve("oci-layout"), """{"imageLayoutVersion":"1.0.0"}""")
+        Files.write(tamperedOci.resolve("blobs/sha256/$cfgHex"), validCfg)
+        Files.writeString(tamperedOci.resolve("blobs/sha256/$manHex"), """{"schemaVersion":2,"config":{"digest":"sha256:$cfgHex"},"layers":[]}""")
+        Files.writeString(tamperedOci.resolve("index.json"), """{"schemaVersion":2,"manifests":[{"digest":"sha256:$manHex"}]}""")
+        assertThrows(SbobFailureException::class.java) { OciImageReader.readImage(tamperedOci) }
+
+        // Minor #17: platform.variant and single-manifest config fallback.
+        val armV7Dir = Files.createDirectories(tempDir.resolve("variant-oci/blobs/sha256")).parent.parent
+        val v7Cfg = """{"os":"linux","architecture":"arm","variant":"v7","config":{}}""".toByteArray()
+        val v7CfgHex = Sha256.hex(v7Cfg)
+        val v7Man = """{"schemaVersion":2,"config":{"digest":"sha256:$v7CfgHex"},"layers":[]}""".toByteArray()
+        val v7ManHex = Sha256.hex(v7Man)
+        Files.write(armV7Dir.resolve("blobs/sha256/$v7CfgHex"), v7Cfg)
+        Files.write(armV7Dir.resolve("blobs/sha256/$v7ManHex"), v7Man)
+        Files.writeString(armV7Dir.resolve("oci-layout"), """{"imageLayoutVersion":"1.0.0"}""")
+        Files.writeString(armV7Dir.resolve("index.json"), """{"schemaVersion":2,"manifests":[{"digest":"sha256:$v7ManHex"}]}""")
+        OciImageReader.readImage(armV7Dir, platform = "linux/arm/v7").use { scan ->
+            assertEquals("linux/arm/v7", scan.imageContext.platform)
+        }
+        assertThrows(SbobFailureException::class.java) {
+            OciImageReader.readImage(armV7Dir, platform = "linux/arm/v6")
+        }
+
+        // Minor #18: local PAX empty value unsets global PAX attribute.
+        val paxUnsetTar =
+            buildTarBytes {
+                addGlobalPaxEntry(mapOf("path" to "global/override.jar", "linkpath" to "/global/link", "size" to "99"))
+                addRawPaxEntry(mapOf("path" to "", "linkpath" to "", "size" to ""))
+                addEntry("local/kept.txt", "ok".toByteArray())
+            }
+        val seen = mutableListOf<Triple<String, Long, String?>>()
+        PosixTarReader.openTarStream(ByteArrayInputStream(paxUnsetTar), "pax-unset.tar").use { s ->
+            PosixTarReader.readEntries(s, "pax-unset.tar", maxEntryBytes = 1024L) { h, body ->
+                body.readAllBytes()
+                seen.add(Triple(h.path, h.size, h.linkName))
+            }
+        }
+        assertEquals(listOf(Triple("local/kept.txt", 2L, null)), seen)
+    }
+
+    @Test
+    fun `enforces oci layer count aggregate decompression path budgets overlay semantics unresolved jar and wrapper secret redaction`() {
+        // C5: repeated layer reference hits maxImageLayers and maxTotalLayerDecompressedBytes.
+        val repLayer = gzipBytes(buildTarBytes { addEntry("app/a.jar", tinyJarBytes("a")) })
+        val cfg =
+            """{"os":"linux","architecture":"amd64","config":{"Entrypoint":["java","-javaagent:/app/dup-broken.jar","-Xbootclasspath/a:/app/dup-broken.jar","-jar","/app/missing.jar"]}}"""
+                .toByteArray()
+        val manifest = """[{"Config":"cfg.json","RepoTags":["b:1"],"Layers":["l.tar.gz","l.tar.gz","l.tar.gz"]}]""".toByteArray()
+        val repArchive = tempDir.resolve("rep-layers.tar")
+        Files.write(
+            repArchive,
+            buildTarBytes {
+                addEntry("l.tar.gz", repLayer)
+                addEntry("cfg.json", cfg)
+                addEntry("manifest.json", manifest)
+            },
+        )
+        assertThrows(SbobFailureException::class.java) {
+            OciImageReader.readImage(repArchive, budgets = OciImageReader.StagingBudgets(maxImageLayers = 2))
+        }
+        assertThrows(SbobFailureException::class.java) {
+            OciImageReader.readImage(repArchive, budgets = OciImageReader.StagingBudgets(maxTotalLayerDecompressedBytes = 1024L))
+        }
+        assertThrows(SbobFailureException::class.java) {
+            OciImageReader.readImage(repArchive, budgets = OciImageReader.StagingBudgets(maxTotalTrackedPaths = 0))
+        }
+        OciImageReader.readImage(repArchive).use { scan ->
+            assertTrue(scan.guaranteeGaps.any { it.subject == "-jar:/app/missing.jar" && it.code == XrayGuaranteeGapCode.UNRESOLVED_IMAGE_JVM_PATH })
+        }
+
+        // I39: overlay TYPE_DIR, dir->file descendant cleanup, merged-usr parent symlink, jmodDirs whiteout, and broken symlink dedup.
+        val baseLayer =
+            buildTarBytes {
+                addEntry("usr/lib", ByteArray(0), PosixTarReader.TYPE_DIR)
+                addEntry("lib", ByteArray(0), PosixTarReader.TYPE_SYMLINK, "usr/lib")
+                addEntry("lib/via-symlink.jar", tinyJarBytes("sym"))
+                addEntry("dir2file/stale.jar", tinyJarBytes("stale"))
+                addEntry("opt/jdk/release", """JAVA_VERSION="21.0.1"""".toByteArray())
+                addEntry("opt/jdk/jmods/java.base.jmod", byteArrayOf(1))
+                addEntry("opt/jdk/lib/jrt-fs.jar", tinyJarBytes("jrt"))
+                addEntry("app/dup-broken.jar", ByteArray(0), PosixTarReader.TYPE_SYMLINK, "/nowhere.jar")
+            }
+        val topLayer =
+            buildTarBytes {
+                addEntry("usr/lib/.wh.via-symlink.jar", ByteArray(0))
+                addEntry("dir2file", "now-a-file".toByteArray())
+                addEntry("opt/jdk/.wh.jmods", ByteArray(0))
+                addEntry("opt/jdk/jmods/extra.jar", tinyJarBytes("extra"))
+                addEntry("lib/hardlink-missing.jar", ByteArray(0), PosixTarReader.TYPE_HARDLINK, "does/not/exist.jar")
+            }
+        val whiteoutLayer =
+            buildTarBytes {
+                addEntry("usr/lib/.wh.hardlink-missing.jar", ByteArray(0))
+            }
+        val overlayArchive = tempDir.resolve("overlay-edge.tar")
+        Files.write(
+            overlayArchive,
+            buildTarBytes {
+                addEntry("b.tar", baseLayer)
+                addEntry("t.tar", topLayer)
+                addEntry("w.tar", whiteoutLayer)
+                addEntry("cfg.json", cfg)
+                addEntry("manifest.json", """[{"Config":"cfg.json","RepoTags":["ov:1"],"Layers":["b.tar","t.tar","w.tar"]}]""".toByteArray())
+            },
+        )
+        OciImageReader.readImage(overlayArchive).use { scan ->
+            val paths = scan.jvmArtifacts.map { it.virtualPath }.toSet()
+            assertFalse("/usr/lib/via-symlink.jar" in paths)
+            assertFalse("/lib/via-symlink.jar" in paths)
+            assertFalse("/dir2file/stale.jar" in paths)
+            assertTrue("/opt/jdk/jmods/extra.jar" in paths)
+            assertTrue("/opt/jdk/lib/jrt-fs.jar" in paths)
+            assertFalse(scan.guaranteeGaps.any { it.subject.contains("hardlink-missing.jar") })
+            val dupBrokenCount =
+                scan.guaranteeGaps.count {
+                    it.code == XrayGuaranteeGapCode.UNANALYZED_ARTIFACT && it.subject.contains("dup-broken.jar")
+                }
+            assertEquals(1, dupBrokenCount)
+        }
+
+        // I39: exec-form secret redaction, escaped quotes, wrappers, and corrupt config.json rejection.
+        assertEquals("-Ddb.password=<redacted>", OciImageConfigParser.redactJvmPropertyValue("-Ddb.password=foo -bar", isExecToken = true))
+        assertEquals("-Dkey=<redacted>", OciImageConfigParser.redactJvmPropertyValue("""-Dkey="a\"secret""""))
+        val execParsed =
+            OciImageConfigParser.parse(
+                """{"config":{"Entrypoint":["java","-Ddb.password=foo -bar","-jar","/app/a.jar"]}}""",
+                "oci-layout",
+                "linux/amd64",
+                null,
+            )
+        assertFalse(
+            execParsed.context.entrypoint
+                .joinToString(" ")
+                .contains("-bar"),
+        )
+
+        for (wrapper in listOf(
+            listOf("/usr/bin/env", "sh", "-c"),
+            listOf("tini", "--", "/bin/sh", "-c"),
+            listOf("dumb-init", "/bin/sh", "-c"),
+            listOf("/bin/busybox", "sh", "-c"),
+            listOf("/bin/zsh", "-c"),
+        )) {
+            val ep = wrapper.joinToString(",") { "\"$it\"" }
+            val parsed =
+                OciImageConfigParser.parse(
+                    """{"config":{"Entrypoint":[$ep],"Cmd":["java -javaagent:/opt/a.jar -jar /app/s.jar"]}}""",
+                    "oci-layout",
+                    null,
+                    null,
+                )
+            assertTrue(parsed.context.shellWrappedEntrypoint, "Expected shellWrapped=true for $wrapper")
+            assertEquals(listOf("/opt/a.jar"), parsed.javaAgentPaths)
+            assertEquals("/app/s.jar", parsed.launchJarPath)
+        }
+        assertThrows(SbobFailureException::class.java) {
+            OciImageConfigParser.parse("{corrupt-json", "oci-layout", "linux/amd64", null)
+        }
+    }
+
     private fun tinyJarBytes(entryName: String): ByteArray {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zos ->
@@ -593,6 +797,18 @@ class PosixTarAndOciImageReaderTest {
             writeData(pax)
             writeHeader("placeholder", data.size.toLong(), typeFlag, "", false)
             writeData(data)
+        }
+
+        fun addGlobalPaxEntry(records: Map<String, String>) {
+            val pax = records.entries.joinToString("") { (k, v) -> paxRecord(k, v) }.toByteArray(StandardCharsets.UTF_8)
+            writeHeader("PaxHeaders/global", pax.size.toLong(), 'g'.code.toByte(), "", false)
+            writeData(pax)
+        }
+
+        fun addRawPaxEntry(records: Map<String, String>) {
+            val pax = records.entries.joinToString("") { (k, v) -> paxRecord(k, v) }.toByteArray(StandardCharsets.UTF_8)
+            writeHeader("PaxHeaders/entry", pax.size.toLong(), 'x'.code.toByte(), "", false)
+            writeData(pax)
         }
 
         fun finish(): ByteArray {

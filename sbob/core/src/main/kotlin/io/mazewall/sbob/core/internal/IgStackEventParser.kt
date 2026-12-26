@@ -19,7 +19,7 @@ internal object IgStackEventParser {
     private const val MW_IG_EVENT_SCHEMA = "mw-ig-event.v1"
     private val extraPathKeys = listOf("fname", "filename", "fpath")
     private val extraFlagKeys = listOf("flags", "flagsRaw")
-    private val extraFrameKeys = listOf("ustack")
+    private val extraFrameKeys = listOf("ustack", "user_stack")
 
     fun looksLikeIgEvent(obj: JsonObject): Boolean =
         obj.str("schema") == MW_IG_EVENT_SCHEMA ||
@@ -39,8 +39,12 @@ internal object IgStackEventParser {
     fun parse(
         rawJson: String,
         containerName: String? = null,
+    ): List<RuntimeObservation> = parse(parseEventsOrThrow(rawJson), containerName)
+
+    internal fun parse(
+        events: List<JsonObject>,
+        containerName: String? = null,
     ): List<RuntimeObservation> {
-        val events = parseEventsOrThrow(rawJson)
         if (events.isEmpty()) {
             throw SbobFailureException(
                 ExitCode.ERR_INVALID_CONFIGURATION,
@@ -60,14 +64,48 @@ internal object IgStackEventParser {
     }
 
     internal fun parseEventsOrThrow(rawJson: String): List<JsonObject> {
+        if (rawJson.length > JvmEnricherDocumentParser.MAX_TRACE_BYTES) {
+            invalidConfig("IG stack event payload exceeds maximum size of ${JvmEnricherDocumentParser.MAX_TRACE_BYTES} characters")
+        }
         val trimmed = rawJson.trim()
         if (trimmed.isEmpty()) {
             throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "IG stack event payload is blank")
         }
-        return if (trimmed.startsWith("[")) {
-            parseJsonArray(trimmed)
+        return when {
+            trimmed.startsWith("[") -> parseJsonArray(trimmed)
+            trimmed.startsWith("{") -> parseSingleObjectOrNdjson(trimmed)
+            else -> parseNdjsonLines(trimmed)
+        }
+    }
+
+    private fun parseSingleObjectOrNdjson(trimmed: String): List<JsonObject> {
+        val single =
+            try {
+                JvmEnricherDocumentParser.json.parseToJsonElement(trimmed)
+            } catch (ex: SerializationException) {
+                if (looksLikeMultiLineNdjson(trimmed)) {
+                    return parseNdjsonLines(trimmed)
+                }
+                invalidConfig("Malformed IG JSON object: ${ex.message ?: "parse error"}", cause = ex)
+            }
+        val obj = single as? JsonObject ?: invalidConfig("Expected JSON object for IG event payload")
+        if (!looksLikeIgEvent(obj)) {
+            invalidConfig("Unrecognized IG JSON event shape (keys: ${obj.keys.sorted()})")
+        }
+        return listOf(obj)
+    }
+
+    internal fun looksLikeMultiLineNdjson(trimmed: String): Boolean {
+        val hasNewline = '\n' in trimmed || '\r' in trimmed
+        val firstLine = if (hasNewline) trimmed.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty) else null
+        return if (firstLine != null && firstLine.startsWith('{') && firstLine.endsWith('}')) {
+            try {
+                JvmEnricherDocumentParser.json.parseToJsonElement(firstLine) is JsonObject
+            } catch (_: SerializationException) {
+                false
+            }
         } else {
-            parseNdjsonLines(trimmed)
+            false
         }
     }
 
@@ -82,6 +120,9 @@ internal object IgStackEventParser {
         if (array.isEmpty()) {
             invalidConfig("Empty JSON array is not a recognized runtime trace format")
         }
+        if (array.size > JvmEnricherDocumentParser.MAX_TRACE_EVENTS) {
+            invalidConfig("IG JSON array exceeds max limit of ${JvmEnricherDocumentParser.MAX_TRACE_EVENTS} events")
+        }
         return array.mapIndexed { index, elem ->
             val obj = elem as? JsonObject ?: invalidConfig("IG JSON array element at index $index must be a JSON object")
             if (!looksLikeIgEvent(obj)) {
@@ -91,48 +132,82 @@ internal object IgStackEventParser {
         }
     }
 
-    private fun parseNdjsonLines(trimmed: String): List<JsonObject> =
-        trimmed
-            .lineSequence()
-            .map(String::trim)
-            .filter(String::isNotEmpty)
-            .mapIndexed { lineIdx, line ->
-                val elem =
-                    try {
-                        JvmEnricherDocumentParser.json.parseToJsonElement(line)
-                    } catch (ex: SerializationException) {
-                        invalidConfig("Malformed IG NDJSON line ${lineIdx + 1}: ${ex.message ?: "parse error"}", cause = ex)
-                    }
-                val obj = elem as? JsonObject ?: invalidConfig("IG NDJSON line ${lineIdx + 1} must be a JSON object")
-                if (!looksLikeIgEvent(obj)) {
-                    invalidConfig("Unrecognized IG NDJSON event shape at line ${lineIdx + 1} (keys: ${obj.keys.sorted()})")
+    private fun parseNdjsonLines(trimmed: String): List<JsonObject> {
+        val out = mutableListOf<JsonObject>()
+        val lines =
+            trimmed
+                .lineSequence()
+                .map(String::trim)
+                .filter(String::isNotEmpty)
+                .withIndex()
+        for ((lineIdx, line) in lines) {
+            if (out.size >= JvmEnricherDocumentParser.MAX_TRACE_EVENTS) {
+                invalidConfig("IG NDJSON stream exceeds max limit of ${JvmEnricherDocumentParser.MAX_TRACE_EVENTS} events")
+            }
+            val elem =
+                try {
+                    JvmEnricherDocumentParser.json.parseToJsonElement(line)
+                } catch (ex: SerializationException) {
+                    invalidConfig("Malformed IG NDJSON line ${lineIdx + 1}: ${ex.message ?: "parse error"}", cause = ex)
                 }
-                obj
-            }.toList()
+            val obj = elem as? JsonObject ?: invalidConfig("IG NDJSON line ${lineIdx + 1} must be a JSON object")
+            if (!looksLikeIgEvent(obj)) {
+                invalidConfig("Unrecognized IG NDJSON event shape at line ${lineIdx + 1} (keys: ${obj.keys.sorted()})")
+            }
+            out.add(obj)
+        }
+        return out
+    }
 
     private fun selectEventContainers(
         events: List<JsonObject>,
         requestedName: String?,
-    ): List<JsonObject> {
+    ): List<JsonObject> =
         if (requestedName != null) {
-            val matched = events.filter { extractContainerName(it) == requestedName }
-            if (matched.isEmpty()) {
-                val available = events.mapNotNull(::extractContainerName).distinct().sorted()
-                throw SbobFailureException(
-                    ExitCode.ERR_INVALID_CONFIGURATION,
-                    "No IG stack event matched --container '$requestedName' (available: $available)",
-                )
+            selectNamedContainerEvents(events, requestedName)
+        } else {
+            val distinctContainers = events.map { extractContainerGroupKey(it) ?: "<unattributed>" }.distinct()
+            if (distinctContainers.size > 1) {
+                invalidConfig("Multiple containers found in IG stack events (${distinctContainers.sorted()}); specify --container <name>")
             }
-            return matched
+            events
         }
-        val distinctContainers = events.map { extractContainerName(it) ?: "<unattributed>" }.distinct()
-        if (distinctContainers.size > 1) {
-            throw SbobFailureException(
-                ExitCode.ERR_INVALID_CONFIGURATION,
-                "Multiple containers found in IG stack events (${distinctContainers.sorted()}); specify --container <name>",
+
+    private fun selectNamedContainerEvents(
+        events: List<JsonObject>,
+        requestedName: String,
+    ): List<JsonObject> {
+        val matched =
+            events.filter { event ->
+                extractContainerGroupKey(event) == requestedName || extractContainerName(event) == requestedName
+            }
+        if (matched.isEmpty()) {
+            val available = events.mapNotNull(::extractContainerGroupKey).distinct().sorted()
+            invalidConfig("No IG stack event matched --container '$requestedName' (available: $available)")
+        }
+        val distinctMatched = matched.map { extractContainerGroupKey(it) ?: "<unattributed>" }.distinct()
+        if (distinctMatched.size > 1) {
+            invalidConfig(
+                "Multiple pods/namespaces matched --container '$requestedName' (${distinctMatched.sorted()}); " +
+                    "specify namespace/pod/container",
             )
         }
-        return events
+        return matched
+    }
+
+    private fun extractContainerGroupKey(event: JsonObject): String? {
+        val name = extractContainerName(event) ?: return null
+        val k8s = event["k8s"] as? JsonObject
+        val ns =
+            event.str("namespace")?.takeIf(String::isNotBlank)
+                ?: k8s?.str("namespace")?.takeIf(String::isNotBlank)
+                ?: event.str("k8s.namespace")?.takeIf(String::isNotBlank)
+        val pod =
+            event.str("pod_name")?.takeIf(String::isNotBlank)
+                ?: event.str("podName")?.takeIf(String::isNotBlank)
+                ?: k8s?.str("podName")?.takeIf(String::isNotBlank)
+                ?: event.str("k8s.podName")?.takeIf(String::isNotBlank)
+        return listOfNotNull(ns, pod, name).joinToString("/")
     }
 
     private fun extractContainerName(event: JsonObject): String? =

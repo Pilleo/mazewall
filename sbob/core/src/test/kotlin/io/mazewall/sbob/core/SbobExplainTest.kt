@@ -202,6 +202,55 @@ class SbobExplainTest {
         assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, ex.exitCode)
     }
 
+    @Test
+    fun `includes JMX attach in outputChannels and sorts sampleCallers before truncating`(
+        @TempDir tmp: Path,
+    ) {
+        val cf = ClassFile.of()
+        val extraApp =
+            ('a'..'g').associate { letter ->
+                val cls = "com/acme/caller/Caller$letter"
+                cls to
+                    buildClass(cf, cls) { cb ->
+                        cb.withMethodBody("go", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                            code.aconst_null()
+                            code.invokestatic(
+                                ClassDesc.ofInternalName("java/nio/file/Files"),
+                                "readString",
+                                MethodTypeDesc.ofDescriptor("(Ljava/nio/file/Path;)Ljava/lang/String;"),
+                            )
+                            code.pop()
+                            code.return_()
+                        }
+                    }
+            }
+        val jar =
+            buildFatJar(
+                dest = tmp.resolve("jmx-explain.jar"),
+                mainBody = { code ->
+                    // Call in reverse alphabetical order so pre-sort truncation would drop Callera/Callerb.
+                    for (letter in 'g' downTo 'a') {
+                        code.invokestatic(ClassDesc.ofInternalName("com/acme/caller/Caller$letter"), "go", ConstantDescs.MTD_void)
+                    }
+                    code.invokestatic(
+                        ClassDesc.ofInternalName("java/lang/management/ManagementFactory"),
+                        "getPlatformMBeanServer",
+                        MethodTypeDesc.ofDescriptor("()Ljavax/management/MBeanServer;"),
+                    )
+                    code.pop()
+                    code.return_()
+                },
+                extraAppClasses = extraApp,
+            )
+        val report = SbobGenerator.explain(FatJarUniverse.open(jar))
+        assertTrue(report.ioSurface.outputChannels.any { it.effect == JvmEffect.JVM_EFFECT_JVM_ATTACH_JMX })
+        val readChannel = report.ioSurface.inputChannels.single { it.effect == JvmEffect.JVM_EFFECT_FS_READ }
+        assertEquals(
+            ('a'..'e').map { "com/acme/caller/Caller$it#go()V" },
+            readChannel.sampleCallers,
+        )
+    }
+
     private fun emitProcessStart(code: CodeBuilder) {
         code.aconst_null()
         code.invokevirtual(

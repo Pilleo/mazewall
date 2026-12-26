@@ -203,7 +203,7 @@ class SealVerifierEdgeCasesTest {
         val sealed = sealSampleFatJar(tmp)
         val entries = readZipMap(sealed)
         entries[SbobSealManifest.PATH_PROXIES_ALLOW] =
-            "com/acme/Zeta, com/acme/Alpha\n\n".toByteArray(StandardCharsets.UTF_8)
+            "com/acme/Zeta,com/acme/Alpha\n".toByteArray(StandardCharsets.UTF_8)
         rebindHashes(entries)
 
         val withProxiesJar = tmp.resolve("with-proxies.jar")
@@ -389,6 +389,180 @@ class SealVerifierEdgeCasesTest {
         val nonBlankSeal = tmp.resolve("non-blank.sbob-seal")
         writeZip(nonBlankSeal, nonBlankLoaderEntries)
         assertIntegrityFailure { SealVerifier.verifyNativeBinary(elf, nonBlankSeal) }
+    }
+
+    @Test
+    fun `verifyFatJar rejects non-empty EOCD comment and smuggled META-INF sbob directory`(
+        @TempDir tmp: Path,
+    ) {
+        val sealed = sealSampleFatJar(tmp)
+        val raw = Files.readAllBytes(sealed)
+        val comment = "comment".toByteArray(StandardCharsets.UTF_8)
+        val withComment = raw.copyOf(raw.size + comment.size)
+        comment.copyInto(withComment, raw.size)
+        val eocdOffset = raw.size - 22
+        ByteBuffer
+            .wrap(withComment)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putShort(eocdOffset + 20, comment.size.toShort())
+        val commentedJar = tmp.resolve("commented-sealed.jar")
+        Files.write(commentedJar, withComment)
+        assertIntegrityFailure { SealVerifier.verifyFatJar(commentedJar) }
+
+        val entries = readZipMap(sealed)
+        val smuggledDirJar = tmp.resolve("smuggled-sbob-dir.jar")
+        ZipOutputStream(Files.newOutputStream(smuggledDirJar)).use { zos ->
+            val dirEntry = ZipEntry("META-INF/sbob/evil/").apply {
+                method = ZipEntry.STORED
+                size = 0L
+                compressedSize = 0L
+                crc = 0L
+            }
+            zos.putNextEntry(dirEntry)
+            zos.closeEntry()
+            for ((name, bytes) in entries) {
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(bytes)
+                zos.closeEntry()
+            }
+        }
+        assertIntegrityFailure { SealVerifier.verifyFatJar(smuggledDirJar) }
+
+        val extractedDir = tmp.resolve("extracted-sbob-subdir")
+        writeExtracted(extractedDir, entries)
+        Files.createDirectories(extractedDir.resolve("META-INF/sbob/evil"))
+        assertIntegrityFailure { SealVerifier.verifyExtractedLauncher(extractedDir) }
+
+        val signedDir = tmp.resolve("extracted-signed")
+        writeExtracted(signedDir, entries)
+        Files.writeString(signedDir.resolve("META-INF/CERT.SF"), "Signature-Version: 1.0\n", StandardCharsets.UTF_8)
+        val signedEx = assertThrows(SbobFailureException::class.java) { SealVerifier.verifyExtractedLauncher(signedDir) }
+        assertEquals(ExitCode.ERR_SIGNED_JAR_UNSUPPORTED, signedEx.exitCode)
+    }
+
+    @Test
+    fun `verifyExtractedLauncher rejects allowlist injection, tampered YAML, malformed properties, and wrong runtimeKind`(
+        @TempDir tmp: Path,
+    ) {
+        val sealed = sealSampleFatJar(tmp)
+        val baseEntries = readZipMap(sealed)
+
+        val badClassPayloads =
+            listOf(
+                "com/acme/A\r\ncom/evil/B\n",
+                "com/acme/A\u0000com/evil/B\n",
+                "com/acme/A com/evil/B\n",
+                "com/acme/A,com/evil/B\n",
+                "com/acme/A\n\ncom/evil/B\n",
+                "\n",
+            )
+        for ((idx, payload) in badClassPayloads.withIndex()) {
+            val mutated = TreeMap(baseEntries)
+            mutated[SbobSealManifest.PATH_CLASSES_ALLOW] = payload.toByteArray(StandardCharsets.UTF_8)
+            rebindHashes(mutated)
+            val root = tmp.resolve("bad-classes-$idx")
+            writeExtracted(root, mutated)
+            assertIntegrityFailure { SealVerifier.verifyExtractedLauncher(root) }
+        }
+
+        val badProxyPayloads =
+            listOf(
+                "com/acme/A, com/acme/B\n",
+                "com/acme/A,,com/acme/B\n",
+                ",com/acme/A\n",
+                "com/acme/A,\n",
+                "com/acme/A\r\n",
+                "com/acme/A\u0000B\n",
+                "com/acme/A\n\ncom/acme/B\n",
+            )
+        for ((idx, payload) in badProxyPayloads.withIndex()) {
+            val mutated = TreeMap(baseEntries)
+            mutated[SbobSealManifest.PATH_PROXIES_ALLOW] = payload.toByteArray(StandardCharsets.UTF_8)
+            rebindHashes(mutated)
+            val root = tmp.resolve("bad-proxies-$idx")
+            writeExtracted(root, mutated)
+            assertIntegrityFailure { SealVerifier.verifyExtractedLauncher(root) }
+        }
+
+        val badYamlEntries = TreeMap(baseEntries)
+        badYamlEntries[SbobSealManifest.PATH_SEAL_YAML] = "schemaVersion: [unterminated\n".toByteArray(StandardCharsets.UTF_8)
+        val badYamlRoot = tmp.resolve("bad-yaml")
+        writeExtracted(badYamlRoot, badYamlEntries)
+        assertIntegrityFailure { SealVerifier.verifyExtractedLauncher(badYamlRoot) }
+
+        val badFieldYamlEntries = TreeMap(baseEntries)
+        badFieldYamlEntries[SbobSealManifest.PATH_SEAL_YAML] =
+            (
+                "schemaVersion: 1\nsbobSpecVersion: 1\n" +
+                    "subject:\n  jarName: a\n  canonicalContentSha256: nothex\n"
+            ).toByteArray(StandardCharsets.UTF_8)
+        val badFieldRoot = tmp.resolve("bad-field-yaml")
+        writeExtracted(badFieldRoot, badFieldYamlEntries)
+        assertIntegrityFailure { SealVerifier.verifyExtractedLauncher(badFieldRoot) }
+
+        val wrongKindEntries = TreeMap(baseEntries)
+        rebindHashes(
+            wrongKindEntries,
+            overrideJvm = { jvm -> jvm.copy(runtimeKind = RuntimeKind.GRAALVM_NATIVE) },
+        )
+        val wrongKindRoot = tmp.resolve("wrong-hotspot-kind")
+        writeExtracted(wrongKindRoot, wrongKindEntries)
+        assertIntegrityFailure { SealVerifier.verifyExtractedLauncher(wrongKindRoot) }
+
+        val wrongLayoutEntries = TreeMap(baseEntries)
+        rebindHashes(
+            wrongLayoutEntries,
+            overrideJvm = { jvm ->
+                jvm.copy(runtimeInvariants = jvm.runtimeInvariants.copy(allowedPackagingLayouts = listOf(PackagingLayout.CLASSPATH_DIR)))
+            },
+        )
+        val wrongLayoutRoot = tmp.resolve("wrong-layout")
+        writeExtracted(wrongLayoutRoot, wrongLayoutEntries)
+        assertIntegrityFailure { SealVerifier.verifyExtractedLauncher(wrongLayoutRoot) }
+
+        val malformedPropsEntries = TreeMap(baseEntries)
+        malformedPropsEntries["BOOT-INF/classes/bad.properties"] = "k=\\uZZZZ\n".toByteArray(StandardCharsets.UTF_8)
+        rebindHashes(
+            malformedPropsEntries,
+            overrideJvm = { jvm ->
+                jvm.copy(
+                    runtimeInvariants =
+                        jvm.runtimeInvariants.copy(runtimePropertiesResourcePaths = listOf("BOOT-INF/classes/bad.properties")),
+                )
+            },
+        )
+        val malformedPropsRoot = tmp.resolve("bad-props")
+        writeExtracted(malformedPropsRoot, malformedPropsEntries)
+        assertIntegrityFailure { SealVerifier.verifyExtractedLauncher(malformedPropsRoot) }
+
+        val utf8PropsEntries = TreeMap(baseEntries)
+        utf8PropsEntries[SbobSealManifest.PATH_LOADER_SHA256] = ByteArray(0)
+        utf8PropsEntries["classes/app.properties"] = "greeting=café\n".toByteArray(StandardCharsets.UTF_8)
+        utf8PropsEntries["resources/res.properties"] = "note=ok\n".toByteArray(StandardCharsets.UTF_8)
+        rebindHashes(
+            utf8PropsEntries,
+            overrideJvm = { jvm ->
+                jvm.copy(
+                    runtimeInvariants =
+                        jvm.runtimeInvariants.copy(
+                            allowedPackagingLayouts = listOf(PackagingLayout.CLASSPATH_DIR),
+                            runtimePropertiesResourcePaths = listOf("app.properties", "res.properties"),
+                        ),
+                )
+            },
+        )
+        val cpRoot = tmp.resolve("cp-props")
+        writeExtracted(cpRoot, utf8PropsEntries)
+        val cpBundle = SealVerifier.loadVerifiedClasspathDir(cpRoot)
+        assertEquals("café", cpBundle.archiveRuntimeProperties["greeting"])
+        assertEquals("ok", cpBundle.archiveRuntimeProperties["note"])
+
+        val badManifestEntries = TreeMap(baseEntries)
+        badManifestEntries["META-INF/MANIFEST.MF"] = "Broken Line Without Colon\n".toByteArray(StandardCharsets.UTF_8)
+        rebindHashes(badManifestEntries)
+        val badManifestRoot = tmp.resolve("bad-manifest")
+        writeExtracted(badManifestRoot, badManifestEntries)
+        assertIntegrityFailure { SealVerifier.verifyExtractedLauncher(badManifestRoot) }
     }
 
     private fun findSubsequence(

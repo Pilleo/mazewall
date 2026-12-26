@@ -2,8 +2,10 @@ package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.core.RuntimeObservation
 import io.mazewall.sbob.core.RuntimeStackFrame
-import io.mazewall.sbob.schema.JvmEffect
+import io.mazewall.sbob.core.internal.JvmEnricherDocumentParser.invalidConfig
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -17,29 +19,79 @@ import java.util.Locale
  * Dependency-free parser for `:profiler`'s `ProfileDocument` v1 JSON (`behavior.stackProfile[]`).
  */
 internal object ProfileDocumentParser {
-    fun parse(rawJson: String): List<RuntimeObservation> {
-        val root = JvmEnricherDocumentParser.parseJsonObjectOrThrow(rawJson, "ProfileDocument v1")
-        val behavior = root["behavior"] as? JsonObject
-        val stackEntries = behavior?.get("stackProfile") as? JsonArray ?: return emptyList()
-        val fsWritePaths =
-            (behavior["fsWritePaths"] as? JsonArray)
-                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-                ?.toSet()
-                .orEmpty()
-        val connectProtocols = decodeConnectProtocols(behavior["sbobEvidence"] as? JsonObject)
-        return stackEntries.mapNotNull { elem ->
-            (elem as? JsonObject)?.let { decodeStackEntry(it, fsWritePaths, connectProtocols) }
+    private val benignFloorSyscalls: Set<String> =
+        setOf(
+            "read",
+            "write",
+            "pread64",
+            "pwrite64",
+            "readv",
+            "writev",
+            "close",
+            "lseek",
+            "fstat",
+            "futex",
+            "rt_sigaction",
+            "rt_sigprocmask",
+            "rt_sigreturn",
+            "sigaltstack",
+            "epoll_wait",
+            "epoll_pwait",
+            "epoll_ctl",
+            "epoll_create",
+            "epoll_create1",
+            "poll",
+            "ppoll",
+            "clock_gettime",
+            "clock_getres",
+            "gettimeofday",
+            "nanosleep",
+            "clock_nanosleep",
+            "getpid",
+            "gettid",
+            "getppid",
+            "getuid",
+            "geteuid",
+            "getgid",
+            "getegid",
+            "sched_yield",
+            "sched_getaffinity",
+            "getrandom",
+            "prctl",
+            "exit",
+            "exit_group",
+        )
+
+    fun parse(rawJson: String): List<RuntimeObservation> = parse(JvmEnricherDocumentParser.parseJsonObjectOrThrow(rawJson, "ProfileDocument v1"))
+
+    internal fun parse(root: JsonObject): List<RuntimeObservation> {
+        val behavior = root.optObject("behavior", "ProfileDocument v1") ?: return emptyList()
+        val stackEntries = behavior.optArray("stackProfile", "ProfileDocument v1") ?: return emptyList()
+        if (stackEntries.size > JvmEnricherDocumentParser.MAX_TRACE_EVENTS) {
+            invalidConfig(
+                "ProfileDocument v1 stackProfile exceeds max limit of ${JvmEnricherDocumentParser.MAX_TRACE_EVENTS} entries",
+            )
+        }
+        val fsWritePaths = behavior.optStringList("fsWritePaths", "ProfileDocument v1").toSet()
+        val connectProtocols = decodeConnectProtocols(behavior.optObject("sbobEvidence", "ProfileDocument v1"))
+        return stackEntries.mapIndexedNotNull { idx, elem ->
+            val obj =
+                elem as? JsonObject
+                    ?: invalidConfig("ProfileDocument v1 stackProfile[$idx] must be a JSON object")
+            decodeStackEntry(obj, fsWritePaths, connectProtocols)
         }
     }
 
     private fun decodeConnectProtocols(sbobEvidence: JsonObject?): Map<String, Set<String>> {
-        val raw = sbobEvidence?.get("connectProtocols") as? JsonObject ?: return emptyMap()
+        val raw = sbobEvidence?.optObject("connectProtocols", "ProfileDocument v1") ?: return emptyMap()
         return raw.entries.associate { (endpoint, values) ->
+            val arr =
+                values as? JsonArray
+                    ?: invalidConfig("ProfileDocument v1 connectProtocols['$endpoint'] must be a JSON array")
             val protos =
-                (values as? JsonArray)
-                    ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.lowercase(Locale.ROOT) }
-                    ?.toSet()
-                    .orEmpty()
+                arr
+                    .map { elem -> requireString(elem, "ProfileDocument v1 connectProtocols['$endpoint']").lowercase(Locale.ROOT) }
+                    .toSet()
             endpoint to protos
         }
     }
@@ -49,37 +101,25 @@ internal object ProfileDocumentParser {
         fsWritePaths: Set<String>,
         connectProtocols: Map<String, Set<String>>,
     ): RuntimeObservation? {
-        val rawSyscall = (obj["syscall"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-        val syscall = rawSyscall.lowercase(Locale.ROOT)
-        val paths =
-            (obj["paths"] as? JsonArray)
-                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-                .orEmpty()
-        val connectEndpoint =
-            (obj["connectEndpoint"] as? JsonPrimitive)
-                ?.contentOrNull
-                ?.takeIf { it.isNotBlank() }
-        val bindEndpoint =
-            (obj["bindEndpoint"] as? JsonPrimitive)
-                ?.contentOrNull
-                ?.takeIf { it.isNotBlank() }
-        val explicitProto =
-            (obj["transportProtocol"] as? JsonPrimitive)
-                ?.contentOrNull
-                ?.lowercase(Locale.ROOT)
-                ?.takeIf { it.isNotBlank() }
+        val syscall = obj.optString("syscall", "ProfileDocument v1").orEmpty().lowercase(Locale.ROOT)
+        val paths = obj.optStringList("paths", "ProfileDocument v1")
+        val connectEndpoint = obj.optString("connectEndpoint", "ProfileDocument v1")?.takeIf(String::isNotBlank)
+        val bindEndpoint = obj.optString("bindEndpoint", "ProfileDocument v1")?.takeIf(String::isNotBlank)
+        val explicitProto = obj.optString("transportProtocol", "ProfileDocument v1")?.lowercase(Locale.ROOT)?.takeIf(String::isNotBlank)
         val resources = (paths + listOfNotNull(connectEndpoint, bindEndpoint)).distinct()
-        val openFlags = (obj["openFlagsEvidenceValue"] as? JsonPrimitive)?.longOrNull
-        val frames = decodeFrames(obj["stackTrace"] as? JsonArray)
+        val openFlags = obj.optLong("openFlagsEvidenceValue", "ProfileDocument v1")
+        val unknownOpenFlags = obj.optStringList("openFlagsUnknownSymbols", "ProfileDocument v1")
+        val frames = decodeFrames(obj.optArray("stackTrace", "ProfileDocument v1"))
         val openEffects =
             when {
+                unknownOpenFlags.isNotEmpty() -> SyscallEffectMapper.conservativeOpenEffects
                 openFlags != null -> SyscallEffectMapper.openEffectsFromBitmask(openFlags)
-                paths.any { it in fsWritePaths } -> setOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
+                paths.any { it in fsWritePaths } -> SyscallEffectMapper.conservativeOpenEffects
                 else -> null
             }
         val netProto = resolveNetProto(explicitProto, connectEndpoint, bindEndpoint, connectProtocols)
         val effects = SyscallEffectMapper.deriveEffects(syscall, openEffects, netProto)
-        return if (effects.isEmpty() && syscall != "socket" && syscall != "socketpair") {
+        return if (effects.isEmpty() && syscall in benignFloorSyscalls) {
             null
         } else {
             RuntimeObservation(
@@ -108,13 +148,98 @@ internal object ProfileDocumentParser {
 
     private fun decodeFrames(rawFrames: JsonArray?): List<RuntimeStackFrame> =
         rawFrames
-            ?.mapNotNull { frameElem ->
-                val f = frameElem as? JsonObject ?: return@mapNotNull null
+            ?.mapIndexed { idx, frameElem ->
+                val f =
+                    frameElem as? JsonObject
+                        ?: invalidConfig("ProfileDocument v1 stackTrace[$idx] must be a JSON object")
+                val bciLong = f.optLong("bci", "ProfileDocument v1")
+                val bci = bciLong?.takeIf { it in 0L..Int.MAX_VALUE.toLong() }?.toInt() ?: -1
                 RuntimeStackFrame(
-                    className = (f["className"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
-                    methodName = (f["methodName"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
-                    fileName = (f["fileName"] as? JsonPrimitive)?.contentOrNull,
-                    lineNumber = (f["lineNumber"] as? JsonPrimitive)?.intOrNull ?: -1,
+                    className = f.optString("className", "ProfileDocument v1").orEmpty(),
+                    methodName = f.optString("methodName", "ProfileDocument v1").orEmpty(),
+                    fileName = f.optString("fileName", "ProfileDocument v1"),
+                    lineNumber = f.optInt("lineNumber", "ProfileDocument v1") ?: -1,
+                    bytecodeIndex = bci,
                 )
             }.orEmpty()
+
+    private fun JsonObject.optObject(
+        key: String,
+        label: String,
+    ): JsonObject? {
+        val raw = this[key] ?: return null
+        return when (raw) {
+            is JsonNull -> null
+            is JsonObject -> raw
+            is JsonArray, is JsonPrimitive -> invalidConfig("$label '$key' must be a JSON object")
+        }
+    }
+
+    private fun JsonObject.optArray(
+        key: String,
+        label: String,
+    ): JsonArray? {
+        val raw = this[key] ?: return null
+        return when (raw) {
+            is JsonNull -> null
+            is JsonArray -> raw
+            is JsonObject, is JsonPrimitive -> invalidConfig("$label '$key' must be a JSON array")
+        }
+    }
+
+    private fun JsonObject.optString(
+        key: String,
+        label: String,
+    ): String? {
+        val raw = this[key] ?: return null
+        return if (raw is JsonNull) null else requireString(raw, "$label '$key'")
+    }
+
+    private fun JsonObject.optStringList(
+        key: String,
+        label: String,
+    ): List<String> = optArray(key, label)?.map { requireString(it, "$label '$key'") }.orEmpty()
+
+    private fun JsonObject.optLong(
+        key: String,
+        label: String,
+    ): Long? {
+        val raw = this[key] ?: return null
+        return if (raw is JsonNull) {
+            null
+        } else {
+            val prim = raw as? JsonPrimitive ?: invalidConfig("$label '$key' must be an integer")
+            if (prim.isString) {
+                invalidConfig("$label '$key' must be an integer")
+            }
+            prim.longOrNull ?: invalidConfig("$label '$key' must be an integer")
+        }
+    }
+
+    private fun JsonObject.optInt(
+        key: String,
+        label: String,
+    ): Int? {
+        val raw = this[key] ?: return null
+        return if (raw is JsonNull) {
+            null
+        } else {
+            val prim = raw as? JsonPrimitive ?: invalidConfig("$label '$key' must be an integer")
+            if (prim.isString) {
+                invalidConfig("$label '$key' must be an integer")
+            }
+            prim.intOrNull ?: invalidConfig("$label '$key' must be an integer")
+        }
+    }
+
+    private fun requireString(
+        elem: JsonElement,
+        label: String,
+    ): String {
+        val prim = elem as? JsonPrimitive ?: invalidConfig("$label must contain strings")
+        if (!prim.isString) {
+            invalidConfig("$label must contain strings")
+        }
+        return prim.contentOrNull ?: invalidConfig("$label must contain strings")
+    }
 }

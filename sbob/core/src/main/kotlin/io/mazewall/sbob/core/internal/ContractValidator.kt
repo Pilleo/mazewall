@@ -29,6 +29,8 @@ internal object ContractValidator {
     private const val CLASS_MAGIC_2 = 0xBA.toByte()
     private const val CLASS_MAGIC_3 = 0xBE.toByte()
 
+    private const val CLASSFILE_MAJOR_OFFSET = 44
+
     fun validateAndExtract(
         universe: ClasspathUniverse,
         options: GeneratorOptions,
@@ -39,7 +41,8 @@ internal object ContractValidator {
         val contribution =
             adapter?.extract(universe, options)
                 ?: extractUniversalContribution(universe, options)
-        verifySplitClassfileVersions(universe, options.maxClassfileMajor, adapter)
+        val effectiveMaxMajor = minOf(options.maxClassfileMajor, CLASSFILE_MAJOR_OFFSET + jdkIndex.featureVersion)
+        verifySplitClassfileVersions(universe, effectiveMaxMajor, adapter)
         if (!jdkIndex.classExists("java/lang/Object")) {
             throw SbobFailureException(ExitCode.ERR_INVALID_JDK_IMAGE, "Target JDK missing java/lang/Object")
         }
@@ -51,9 +54,9 @@ internal object ContractValidator {
         options: GeneratorOptions,
     ): FrameworkContribution {
         val rawEntry =
-            options.entryClass?.takeIf(String::isNotBlank)
-                ?: universe.mainAttributes["Start-Class"]?.takeIf(String::isNotBlank)
-                ?: universe.mainAttributes["Main-Class"]?.takeIf(String::isNotBlank)
+            options.entryClass?.trim()?.takeIf(String::isNotEmpty)
+                ?: universe.mainAttributes["Start-Class"]?.trim()?.takeIf(String::isNotEmpty)
+                ?: universe.mainAttributes["Main-Class"]?.trim()?.takeIf(String::isNotEmpty)
                 ?: throw SbobFailureException(
                     ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT,
                     "Missing Main-Class in META-INF/MANIFEST.MF (and no --entry-class provided)",
@@ -65,7 +68,7 @@ internal object ContractValidator {
                 "Entrypoint class bytecode not found in archive: $entryInternal",
             )
         }
-        val launcherMain = universe.mainAttributes["Main-Class"]?.takeIf(String::isNotBlank) ?: rawEntry
+        val launcherMain = universe.mainAttributes["Main-Class"]?.trim()?.takeIf(String::isNotEmpty) ?: rawEntry
         return FrameworkContribution(
             entryClassInternal = entryInternal,
             launcherMainClass = launcherMain,
@@ -79,28 +82,48 @@ internal object ContractValidator {
         adapter: SbobFrameworkAdapter?,
     ) {
         for (appClass in universe.appClassNames) {
-            val bytes = universe.findClassBytes(appClass) ?: continue
+            val bytes = requireClassBytes(universe, appClass, "Application")
             val major = readClassMajor(appClass, bytes)
             val isGenerated = adapter?.isFrameworkGeneratedAppClass(appClass, major, bytes) == true
             val minMajor = if (isGenerated) MIN_FRAMEWORK_GENERATED_MAJOR else MIN_APP_CLASSFILE_MAJOR
-            if (major < minMajor || major > maxMajor) {
-                throw SbobFailureException(
-                    ExitCode.ERR_UNSUPPORTED_CLASSFILE_VERSION,
-                    "Application class '$appClass' has unsupported classfile major $major " +
-                        "(expected $minMajor..$maxMajor)",
-                )
-            }
+            validateMajorRange(appClass, "Application", major, minMajor, maxMajor)
         }
         for (libClass in universe.libraryClassNames) {
-            val bytes = universe.findClassBytes(libClass) ?: continue
+            val bytes = requireClassBytes(universe, libClass, "Library")
             val major = readClassMajor(libClass, bytes)
-            if (major < MIN_LIB_CLASSFILE_MAJOR || major > maxMajor) {
-                throw SbobFailureException(
-                    ExitCode.ERR_UNSUPPORTED_CLASSFILE_VERSION,
-                    "Library class '$libClass' has unsupported classfile major $major " +
-                        "(expected $MIN_LIB_CLASSFILE_MAJOR..$maxMajor)",
-                )
-            }
+            validateMajorRange(libClass, "Library", major, MIN_LIB_CLASSFILE_MAJOR, maxMajor)
+        }
+        for (loaderClass in universe.loaderClassNames) {
+            val bytes = requireClassBytes(universe, loaderClass, "Loader")
+            val major = readClassMajor(loaderClass, bytes)
+            validateMajorRange(loaderClass, "Loader", major, MIN_LIB_CLASSFILE_MAJOR, maxMajor)
+        }
+    }
+
+    private fun requireClassBytes(
+        universe: ClasspathUniverse,
+        className: String,
+        role: String,
+    ): ByteArray =
+        universe.findClassBytes(className)
+            ?: throw SbobFailureException(
+                ExitCode.ERR_UNSUPPORTED_CLASSFILE_VERSION,
+                "$role class '$className' is missing bytecode in archive",
+            )
+
+    private fun validateMajorRange(
+        className: String,
+        role: String,
+        major: Int,
+        minMajor: Int,
+        maxMajor: Int,
+    ) {
+        if (major < minMajor || major > maxMajor) {
+            throw SbobFailureException(
+                ExitCode.ERR_UNSUPPORTED_CLASSFILE_VERSION,
+                "$role class '$className' has unsupported classfile major $major " +
+                    "(expected $minMajor..$maxMajor)",
+            )
         }
     }
 
