@@ -141,6 +141,45 @@ class StraceLogParserTest {
         }
     }
 
+    @Test
+    fun `bind parses sa_family prefix instead of matching substring inside sun_path`() {
+        val unixWithNetlinkPath =
+            StraceLogParser.parseLine(
+                """123 bind(3, {sa_family=AF_UNIX, sun_path="/tmp/AF_NETLINK.sock"}, 24) = 0""",
+            ) as ProfileObservation.Syscall
+        assertEquals(ObservedBindKind.UNIX, unixWithNetlinkPath.bindKind)
+
+        val local =
+            StraceLogParser.parseLine(
+                """123 bind(3, {sa_family=AF_LOCAL, sun_path="/tmp/local.sock"}, 18) = 0""",
+            ) as ProfileObservation.Syscall
+        assertEquals(ObservedBindKind.UNIX, local.bindKind)
+
+        val netlink =
+            StraceLogParser.parseLine(
+                """123 bind(3, {sa_family=AF_NETLINK, nl_pid=0, nl_groups=00000000}, 12) = 0""",
+            ) as ProfileObservation.Syscall
+        assertEquals(ObservedBindKind.NETLINK, netlink.bindKind)
+
+        val inet =
+            StraceLogParser.parseLine(
+                """123 bind(3, {sa_family=AF_INET, sin_port=htons(80), sin_addr=inet_addr("127.0.0.1")}, 16) = 0""",
+            ) as ProfileObservation.Syscall
+        assertEquals(ObservedBindKind.INET_OTHER, inet.bindKind)
+
+        val inet6 =
+            StraceLogParser.parseLine(
+                """123 bind(3, {sa_family=AF_INET6, sin6_port=htons(80)}, 28) = 0""",
+            ) as ProfileObservation.Syscall
+        assertEquals(ObservedBindKind.INET_OTHER, inet6.bindKind)
+
+        val unresolved =
+            StraceLogParser.parseLine(
+                """123 bind(3, 0x7fff1234, 16) = -1 EFAULT""",
+            ) as ProfileObservation.Syscall
+        assertEquals(ObservedBindKind.UNRESOLVED, unresolved.bindKind)
+    }
+
     data class PathExtractionCase(
         val label: String,
         val line: String,

@@ -141,6 +141,7 @@ internal object ProfilerAckPreload {
             io.mazewall.profiler.compiler.ObservedOpenDetail::class.java.name,
             io.mazewall.profiler.compiler.ObservedExecDetail::class.java.name,
             io.mazewall.profiler.compiler.ObservedTransportProtocol::class.java.name,
+            io.mazewall.profiler.compiler.ObservedBindKind::class.java.name,
             LinuxOpenFlags::class.java.name,
             LinuxOpenFlags.ArchFlagBits::class.java.name,
             io.mazewall.ffi.NativeConstants::class.java.name,

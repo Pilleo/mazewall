@@ -356,6 +356,14 @@ class SyscallPathResolverTest {
                 nextTarget = TraceeMemoryReader.LinkTarget.Unreadable
                 val unreadable = assertIs<PathResolution.Failed>(resolver.resolve(makeRawEvent("FTRUNCATE", listOf(5L, 0L))).pathResolution)
                 assertEquals(PathResolutionFailure.Reason.DirFdUnresolved, unreadable.failures.single().reason)
+
+                nextTarget = TraceeMemoryReader.LinkTarget.PathTarget("/tmp/unlinked-dir", deleted = true)
+                val deletedRel = assertIs<PathResolution.Failed>(resolver.resolve(makeRawEvent("OPENAT", listOf(5L, 99L))).pathResolution)
+                assertEquals(PathResolutionFailure.Reason.DirFdUnresolved, deletedRel.failures.single().reason)
+                val deletedCwd = assertIs<PathResolution.Failed>(resolver.resolve(makeRawEvent("OPENAT", listOf(NativeConstants.AT_FDCWD.toLong(), 99L))).pathResolution)
+                assertEquals(PathResolutionFailure.Reason.DirFdUnresolved, deletedCwd.failures.single().reason)
+                val deletedFd = assertIs<PathResolution.Failed>(resolver.resolve(makeRawEvent("FTRUNCATE", listOf(5L, 0L))).pathResolution)
+                assertEquals(PathResolutionFailure.Reason.DirFdUnresolved, deletedFd.failures.single().reason)
             }
         }
     }

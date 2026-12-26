@@ -11,6 +11,15 @@ internal enum class ObservedTransportProtocol {
     SCTP,
 }
 
+internal enum class ObservedBindKind {
+    INET_TCP,
+    INET_UDP,
+    INET_OTHER,
+    UNIX,
+    NETLINK,
+    UNRESOLVED,
+}
+
 internal data class ObservedOpenDetail(
     val flagMasks: Set<Long> = emptySet(),
     val hasIncompleteFlags: Boolean = false,
@@ -39,12 +48,14 @@ internal data class SbobObservationEvidence(
     val openDetails: Map<String, ObservedOpenDetail> = emptyMap(),
     val execDetails: Map<String, ObservedExecDetail> = emptyMap(),
     val connectProtocols: Map<NetworkEndpoint, Set<ObservedTransportProtocol>> = emptyMap(),
+    val bindKinds: Set<ObservedBindKind> = emptySet(),
 ) {
     operator fun plus(other: SbobObservationEvidence): SbobObservationEvidence =
         SbobObservationEvidence(
             openDetails = mergeMaps(openDetails, other.openDetails) { a, b -> a.merge(b) },
             execDetails = mergeMaps(execDetails, other.execDetails) { a, b -> a.merge(b) },
             connectProtocols = mergeMaps(connectProtocols, other.connectProtocols) { a, b -> a + b },
+            bindKinds = bindKinds + other.bindKinds,
         )
 
     fun filterPaths(profile: BaselinePathProfile): SbobObservationEvidence =
@@ -52,6 +63,7 @@ internal data class SbobObservationEvidence(
             openDetails = openDetails.filterKeys { !profile.matches(it) },
             execDetails = execDetails.filterKeys { !profile.matches(it) },
             connectProtocols = connectProtocols,
+            bindKinds = bindKinds,
         )
 
     fun pruneTo(
@@ -65,6 +77,7 @@ internal data class SbobObservationEvidence(
             openDetails = openDetails.filterKeys { it in allOpens },
             execDetails = execDetails.filterKeys { it in execs },
             connectProtocols = connectProtocols.filterKeys { it in connects },
+            bindKinds = bindKinds,
         )
     }
 

@@ -5,6 +5,9 @@ import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.SyscallEventState
 import io.mazewall.profiler.api.TraceEvent
+import io.mazewall.profiler.compiler.ClassifiedEndpoint
+import io.mazewall.profiler.compiler.EndpointClassifier
+import io.mazewall.profiler.compiler.ObservedBindKind
 import io.mazewall.profiler.compiler.ObservedTransportProtocol
 
 /** Which collector produced an observation. Strategies are not interchangeable. */
@@ -86,6 +89,8 @@ internal sealed interface ProfileObservation {
             (paths as? ObservationPaths)?.takeIf { it.operation == "syscall:$name" }?.execArgv ?: legacyExecArgvResolution(name)
         internal val openerExecutable: String? =
             (paths as? ObservationPaths)?.takeIf { it.operation == "syscall:$name" }?.openerExecutable
+        internal val bindKind: ObservedBindKind? =
+            (paths as? ObservationPaths)?.takeIf { it.operation == "syscall:$name" }?.bindKind
         override val paths: List<String> = java.util.List.copyOf(pathResolution.paths)
 
         init {
@@ -100,7 +105,7 @@ internal sealed interface ProfileObservation {
                 source,
                 name,
                 args,
-                ObservationPaths("syscall:$name", resolution, execArgvResolution, openerExecutable),
+                ObservationPaths("syscall:$name", resolution, execArgvResolution, openerExecutable, bindKind = bindKind),
                 openFlags,
                 contextId,
                 openFlagsEvidence,
@@ -115,7 +120,19 @@ internal sealed interface ProfileObservation {
                 source,
                 name,
                 args,
-                ObservationPaths("syscall:$name", pathResolution, execArgv, openerExecutable),
+                ObservationPaths("syscall:$name", pathResolution, execArgv, openerExecutable, bindKind = bindKind),
+                openFlags,
+                contextId,
+                openFlagsEvidence,
+            )
+
+        internal fun withBindKind(kind: ObservedBindKind?): Syscall =
+            Syscall(
+                correlation,
+                source,
+                name,
+                args,
+                ObservationPaths("syscall:$name", pathResolution, execArgvResolution, openerExecutable, bindKind = kind),
                 openFlags,
                 contextId,
                 openFlagsEvidence,
@@ -139,7 +156,7 @@ internal sealed interface ProfileObservation {
                 }
             val copied = Syscall(correlation, source, name, args, paths, effectiveOpenFlags, contextId, openFlagsEvidence)
             return if (name == this.name && paths === this.paths) {
-                copied.withPathResolution(pathResolution).withProcessContext(execArgvResolution, openerExecutable)
+                copied.withPathResolution(pathResolution).withProcessContext(execArgvResolution, openerExecutable).withBindKind(bindKind)
             } else {
                 copied
             }
@@ -168,6 +185,7 @@ internal sealed interface ProfileObservation {
                 pathResolution == other.pathResolution &&
                 execArgvResolution == other.execArgvResolution &&
                 openerExecutable == other.openerExecutable &&
+                bindKind == other.bindKind &&
                 openFlags == other.openFlags &&
                 contextId == other.contextId &&
                 openFlagsEvidence == other.openFlagsEvidence
@@ -180,6 +198,7 @@ internal sealed interface ProfileObservation {
             result = 31 * result + pathResolution.hashCode()
             result = 31 * result + execArgvResolution.hashCode()
             result = 31 * result + (openerExecutable?.hashCode() ?: 0)
+            result = 31 * result + (bindKind?.hashCode() ?: 0)
             result = 31 * result + (openFlags?.hashCode() ?: 0)
             result = 31 * result + (contextId?.hashCode() ?: 0)
             result = 31 * result + (openFlagsEvidence?.hashCode() ?: 0)
@@ -315,16 +334,7 @@ internal sealed interface ProfileObservation {
                     Syscall(corr, source, "SOCKET", listOf(event.domain.toLong(), event.type.toLong(), event.protocol.toLong()))
                 is TraceEvent.Mmap ->
                     Syscall(corr, source, "MMAP", emptyList())
-                is TraceEvent.Generic ->
-                    when (val connection = event.connectResolution) {
-                        is ConnectResolution.Resolved ->
-                            if (name.equals("CONNECT", ignoreCase = true)) {
-                                Connect(corr, source, connection.endpoint).withTransportProtocol(event.transportProtocol)
-                            } else {
-                                Syscall(corr, source, name, event.args, event.paths, openFlagsFrom(name, event.args))
-                            }
-                        ConnectResolution.NotApplicable, is ConnectResolution.Failed -> Syscall(corr, source, name, event.args, event.paths, openFlagsFrom(name, event.args))
-                    }
+                is TraceEvent.Generic -> genericToObservation(corr, source, name, event)
             }
             return when (observation) {
                 is Syscall ->
@@ -335,6 +345,46 @@ internal sealed interface ProfileObservation {
                 is IoUring -> observation.withPathResolution(event.pathResolution)
             }
         }
+
+        private fun genericToObservation(
+            corr: ObservationCorrelation,
+            source: ObservationSource,
+            name: String,
+            event: TraceEvent.Generic,
+        ): ProfileObservation =
+            when (val connection = event.connectResolution) {
+                is ConnectResolution.Resolved ->
+                    when {
+                        name.equals("CONNECT", ignoreCase = true) ->
+                            Connect(corr, source, connection.endpoint).withTransportProtocol(event.transportProtocol)
+                        name.equals("BIND", ignoreCase = true) ->
+                            Syscall(corr, source, name, event.args, event.paths, openFlagsFrom(name, event.args))
+                                .withBindKind(classifyBindEndpoint(connection.endpoint, event.transportProtocol))
+                        else ->
+                            Syscall(corr, source, name, event.args, event.paths, openFlagsFrom(name, event.args))
+                    }
+                is ConnectResolution.Failed -> {
+                    val base = Syscall(corr, source, name, event.args, event.paths, openFlagsFrom(name, event.args))
+                    if (name.equals("BIND", ignoreCase = true)) base.withBindKind(ObservedBindKind.UNRESOLVED) else base
+                }
+                ConnectResolution.NotApplicable ->
+                    Syscall(corr, source, name, event.args, event.paths, openFlagsFrom(name, event.args))
+            }
+
+        private fun classifyBindEndpoint(
+            endpoint: NetworkEndpoint,
+            protocol: ObservedTransportProtocol?,
+        ): ObservedBindKind =
+            when (EndpointClassifier.classify(endpoint)) {
+                is ClassifiedEndpoint.Netlink -> ObservedBindKind.NETLINK
+                is ClassifiedEndpoint.UnixPath, is ClassifiedEndpoint.UnixAbstract -> ObservedBindKind.UNIX
+                is ClassifiedEndpoint.Inet ->
+                    when (protocol) {
+                        ObservedTransportProtocol.TCP -> ObservedBindKind.INET_TCP
+                        ObservedTransportProtocol.UDP -> ObservedBindKind.INET_UDP
+                        ObservedTransportProtocol.SCTP, null -> ObservedBindKind.INET_OTHER
+                    }
+            }
 
         private fun openFlagsFrom(
             name: String,
@@ -360,6 +410,7 @@ private class ObservationPaths(
     val execArgv: ExecArgvResolution = ExecArgvResolution.NotApplicable,
     val openerExecutable: String? = null,
     val transportProtocol: ObservedTransportProtocol? = null,
+    val bindKind: ObservedBindKind? = null,
 ) : List<String> by java.util.List.copyOf(resolution.paths)
 
 private fun List<String>.resolutionFor(operation: String): PathResolution? = (this as? ObservationPaths)?.takeIf { it.operation == operation }?.resolution

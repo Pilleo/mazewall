@@ -32,6 +32,7 @@ internal class SbobObservationEvidenceDto(
     val openDetails: Map<String, ObservedOpenDetailDto> = emptyMap(),
     val execDetails: Map<String, ObservedExecDetailDto> = emptyMap(),
     val connectProtocols: Map<String, Set<String>> = emptyMap(),
+    val bindKinds: Set<String> = emptySet(),
 )
 
 @Serializable

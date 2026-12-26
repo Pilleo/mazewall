@@ -12,12 +12,14 @@ import io.mazewall.platform.subprocess.ElfInterpreterParser
 import io.mazewall.platform.subprocess.ElfLinkage
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.BillOfBehavior
+import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.IncompleteProfileException
 import io.mazewall.profiler.api.IoUringVisibility
 import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.api.ProcessSandboxCompilation
 import io.mazewall.profiler.api.ProfileEvidence
 import io.mazewall.profiler.api.ProfilingCoverage
+import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.api.invalidateForBehaviorMismatch
 import io.mazewall.profiler.api.kotlinStringLiteral
 import io.mazewall.profiler.api.matchesBehavior
@@ -72,6 +74,17 @@ internal sealed interface CompiledNetworkDecision {
     ) : CompiledNetworkDecision
 }
 
+private sealed interface ResolvedWriteTarget {
+    data class Direct(
+        val path: Path,
+    ) : ResolvedWriteTarget
+
+    data class PromotedToAncestor(
+        val path: Path,
+        val reason: String,
+    ) : ResolvedWriteTarget
+}
+
 /**
  * Pure compiler transforming a certified [BillOfBehavior] + [ProfilingCoverage] into a
  * narrowed [ProcessSandboxSpec] with non-fatal diagnostic warnings and Kotlin DSL rendering.
@@ -81,7 +94,18 @@ internal object SubprocessSpecCompiler {
     private val STDIO_DEVICE_PATHS = setOf("/dev/stdin", "/dev/stdout", "/dev/stderr", "/dev/fd")
     private val IMDS_ADDRESSES = setOf("169.254.169.254", "169.254.170.2", "fd00:ec2::254")
     private val FORBIDDEN_DEPTH2_PATHS =
-        setOf("/var/tmp", "/dev/shm", "/var/lock", "/run/lock", "/usr/local").map(Path::of).toSet()
+        setOf(
+            "/var/tmp",
+            "/dev/shm",
+            "/var/lock",
+            "/run/lock",
+            "/usr/local",
+            "/var/lib",
+            "/var/log",
+            "/var/spool",
+        ).map(Path::of).toSet()
+    private val FORBIDDEN_PREFIX_PATHS =
+        listOf("/run/user", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64").map(Path::of)
 
     fun compile(
         behavior: BillOfBehavior,
@@ -116,13 +140,9 @@ internal object SubprocessSpecCompiler {
         val baseline =
             BaselineStripSet(
                 includeSystemLibraries = base.includeSystemLibraries,
-                safeCharDevices =
-                    SubprocessLandlockComposer.SAFE_CHAR_DEVICES
-                        .filter { Files.exists(it) }
-                        .map { it.toRealPath() }
-                        .toSet(),
-                systemLibDirs = SubprocessLandlockComposer.SYSTEM_LIB_DIRS.filter { Files.exists(it) }.map { it.toRealPath() },
-                ldSoCache = SubprocessLandlockComposer.LD_SO_CACHE.takeIf { Files.exists(it) }?.toRealPath(),
+                safeCharDevices = SubprocessLandlockComposer.SAFE_CHAR_DEVICES.mapNotNull(::toRealPathOrNull).toSet(),
+                systemLibDirs = SubprocessLandlockComposer.SYSTEM_LIB_DIRS.mapNotNull(::toRealPathOrNull),
+                ldSoCache = toRealPathOrNull(SubprocessLandlockComposer.LD_SO_CACHE),
                 mainExecutable = mainExecutableReal,
                 interpreters = compiledInterps,
             )
@@ -186,7 +206,7 @@ internal object SubprocessSpecCompiler {
             warnings.add("dropping nonexistent exec probe: $candidate")
             return
         }
-        val real = resolveExecutableRealPath(candidate, mainExecutableReal) ?: return
+        val real = resolveExecutableRealPath(candidate, mainExecutableReal, warnings) ?: return
         val linkage = parseElfLinkage(real, warnings) ?: return
         if (linkage is ElfLinkage.Dynamic) {
             interpreters.add(linkage.resolvedInterpreter)
@@ -197,8 +217,13 @@ internal object SubprocessSpecCompiler {
     private fun resolveExecutableRealPath(
         candidate: Path,
         mainExecutableReal: Path,
+        warnings: MutableSet<String>,
     ): Path? {
-        val real = candidate.toRealPath()
+        val real = toRealPathOrNull(candidate)
+        if (real == null) {
+            warnings.add("dropping unresolvable exec probe (ENOENT): $candidate")
+            return null
+        }
         return when (classifySpecialPath(real.toString(), AccessIntent.EXEC)) {
             ProcClassification.RefuseUnsafeProc ->
                 error("Refusing to compile executable /proc path: $candidate (resolved to $real)")
@@ -242,7 +267,7 @@ internal object SubprocessSpecCompiler {
                 ProcClassification.BasicSysinfo,
                 ProcClassification.WarnAndOmitRead,
                 -> {
-                    val compiled = resolveWriteGrant(Path.of(raw), baseline, baseRwReal, userHomeReal)
+                    val compiled = resolveWriteGrant(Path.of(raw), baseline, baseRwReal, userHomeReal, warnings)
                     compiled?.let(readWritePaths::add)
                 }
             }
@@ -254,19 +279,15 @@ internal object SubprocessSpecCompiler {
         baseline: BaselineStripSet,
         baseRwReal: Set<Path>,
         userHomeReal: Path?,
+        warnings: MutableSet<String>,
     ): Path? {
         val normalizedCandidate = candidate.toAbsolutePath().normalize()
-        if (Files.isSymbolicLink(normalizedCandidate)) {
-            try {
-                val resolved = normalizedCandidate.toRealPath()
-                if (classifySpecialPath(resolved.toString(), AccessIntent.WRITE) == ProcClassification.RefuseUnsafeProc) {
-                    error("Refusing to compile writable /proc path: $candidate (resolved to $resolved)")
-                }
-            } catch (_: IOException) {
-                // Dangling symlink; proceed to resolveLeafWithoutFollowingSymlink below.
+        val resolved = resolveWriteTarget(normalizedCandidate)
+        val target =
+            when (resolved) {
+                is ResolvedWriteTarget.Direct -> resolved.path
+                is ResolvedWriteTarget.PromotedToAncestor -> resolved.path
             }
-        }
-        val target = resolveLeafWithoutFollowingSymlink(candidate)
         when (classifySpecialPath(target.toString(), AccessIntent.WRITE)) {
             ProcClassification.RefuseUnsafeProc ->
                 error("Refusing to compile writable /proc path: $candidate (resolved to $target)")
@@ -277,27 +298,54 @@ internal object SubprocessSpecCompiler {
             -> Unit
         }
         if (baseline.shouldStripWrite(target)) return null
-        if (Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS) &&
-            isForbiddenPromotionTarget(target, baseRwReal, userHomeReal)
+        val candidateParent =
+            normalizedCandidate.parent?.takeIf { isAnyHomeOrHomeDotPath(it, userHomeReal) && it !in baseRwReal }
+        val forbiddenPromoted =
+            resolved is ResolvedWriteTarget.PromotedToAncestor && target !in baseRwReal && candidateParent != null
+        if (forbiddenPromoted ||
+            (Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS) && isForbiddenPromotionTarget(target, baseRwReal, userHomeReal))
         ) {
             error(
                 "Refusing to compile overly broad write promotion '$target' for observed write '$candidate'; " +
                     "explicitly allow a dedicated subdirectory or add it to base.readWritePaths",
             )
         }
+        if (resolved is ResolvedWriteTarget.PromotedToAncestor) {
+            warnings.add(
+                "promoted write for '$candidate' (${resolved.reason}) to ancestor directory '$target'; " +
+                    "review or add a dedicated path to base.readWritePaths",
+            )
+        }
         return target
     }
 
-    private fun resolveLeafWithoutFollowingSymlink(candidate: Path): Path {
-        val normalized = candidate.toAbsolutePath().normalize()
-        if (Files.isSymbolicLink(normalized) || !Files.exists(normalized, LinkOption.NOFOLLOW_LINKS)) {
-            return nearestExistingAncestor(normalized.parent ?: normalized)
+    private fun resolveWriteTarget(normalized: Path): ResolvedWriteTarget =
+        when {
+            Files.isSymbolicLink(normalized) -> resolveSymlinkWriteTarget(normalized)
+            !Files.exists(normalized, LinkOption.NOFOLLOW_LINKS) ->
+                ResolvedWriteTarget.PromotedToAncestor(nearestExistingAncestor(normalized.parent ?: normalized), "nonexistent path")
+            else ->
+                toRealPathOrNull(normalized)?.let(ResolvedWriteTarget::Direct)
+                    ?: ResolvedWriteTarget.PromotedToAncestor(nearestExistingAncestor(normalized.parent ?: normalized), "unresolvable path")
         }
-        if (Files.isDirectory(normalized, LinkOption.NOFOLLOW_LINKS)) {
-            return normalized.toRealPath()
+
+    private fun resolveSymlinkWriteTarget(normalized: Path): ResolvedWriteTarget {
+        val real = toRealPathOrNull(normalized)
+        if (real != null) return ResolvedWriteTarget.Direct(real)
+        val rawLink =
+            try {
+                Files.readSymbolicLink(normalized)
+            } catch (_: IOException) {
+                null
+            }
+        if (rawLink != null) {
+            val linkParent = normalized.parent?.let { toRealPathOrNull(it) ?: it } ?: normalized
+            val rawTarget = linkParent.resolve(rawLink).normalize()
+            if (classifySpecialPath(rawTarget.toString(), AccessIntent.WRITE) == ProcClassification.RefuseUnsafeProc) {
+                error("Refusing to compile writable dangling symlink targeting /proc: $normalized -> $rawTarget")
+            }
         }
-        val parentReal = nearestExistingAncestor(normalized.parent ?: normalized)
-        return parentReal.resolve(normalized.fileName)
+        return ResolvedWriteTarget.PromotedToAncestor(nearestExistingAncestor(normalized.parent ?: normalized), "dangling symlink")
     }
 
     private fun processReadObservations(
@@ -329,10 +377,15 @@ internal object SubprocessSpecCompiler {
     ): ProcAccess {
         val path = Path.of(raw)
         if (!Files.exists(path)) {
+            val detail = if (Files.isSymbolicLink(path)) "dangling symlink, ENOENT" else "ENOENT"
+            warnings.add("dropping nonexistent read probe ($detail): $raw")
+            return currentProcAccess
+        }
+        val real = toRealPathOrNull(path)
+        if (real == null) {
             warnings.add("dropping nonexistent read probe (ENOENT): $raw")
             return currentProcAccess
         }
-        val real = path.toRealPath()
         return when (classifySpecialPath(real.toString(), AccessIntent.READ)) {
             ProcClassification.IgnoredStdio, ProcClassification.RefuseUnsafeProc -> currentProcAccess
             ProcClassification.BasicSysinfo -> ProcAccess.BASIC_SYSINFO
@@ -382,7 +435,26 @@ internal object SubprocessSpecCompiler {
         if (normalized in baseRwReal) return false
         return normalized.nameCount <= 1 ||
             normalized in FORBIDDEN_DEPTH2_PATHS ||
-            (userHomeReal != null && normalized == userHomeReal)
+            FORBIDDEN_PREFIX_PATHS.any { normalized.startsWith(it) } ||
+            isAnyHomeOrHomeDotPath(normalized, userHomeReal)
+    }
+
+    private fun isAnyHomeOrHomeDotPath(
+        normalized: Path,
+        userHomeReal: Path?,
+    ): Boolean = isHomeOrHomeDotPath(normalized, userHomeReal) || isHomeOrHomeDotPath(normalized, Path.of("/root"))
+
+    private fun isHomeOrHomeDotPath(
+        normalized: Path,
+        home: Path?,
+    ): Boolean {
+        if (home == null || !normalized.startsWith(home)) return false
+        if (normalized == home) return true
+        return home
+            .relativize(normalized)
+            .getName(0)
+            .toString()
+            .startsWith('.')
     }
 
     internal fun compileNetworkPolicy(
@@ -397,9 +469,7 @@ internal object SubprocessSpecCompiler {
         if (basePolicy is ProcessNetworkPolicy.AllowTcpConnect) {
             tcpPorts.addAll(basePolicy.ports)
         }
-        if (Syscall.BIND in behavior.syscalls) {
-            nonTcpFailures.add("AF_INET/AF_INET6 bind() was observed")
-        }
+        evaluateBindEvidence(behavior, nonTcpFailures, warnings)
         if (Syscall.CONNECT in behavior.syscalls && behavior.connects.isEmpty()) {
             nonTcpFailures.add("CONNECT was observed without a parsed destination")
         }
@@ -550,26 +620,67 @@ internal object SubprocessSpecCompiler {
         }
     }
 
-    private fun nearestExistingAncestor(start: Path): Path {
-        var current: Path? = start.toAbsolutePath().normalize()
-        while (current != null && !Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
-            current = current.parent
+    private fun evaluateBindEvidence(
+        behavior: BillOfBehavior,
+        nonTcpFailures: MutableSet<String>,
+        warnings: MutableSet<String>,
+    ) {
+        val bindKinds = LinkedHashSet(behavior.sbobEvidence.bindKinds)
+        behavior.stackProfile.keys
+            .mapNotNullTo(bindKinds, ::classifyStackBindKind)
+        if (ObservedBindKind.NETLINK in bindKinds) {
+            warnings.add("netlink socket activity observed; AllowTcpConnect blocks AF_NETLINK")
         }
-        val existing = current ?: Path.of("/")
-        return if (Files.isSymbolicLink(existing)) {
-            existing.toRealPath()
-        } else if (Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
-            existing.toRealPath()
-        } else {
-            existing
+        val hasInet =
+            ObservedBindKind.INET_TCP in bindKinds ||
+                ObservedBindKind.INET_UDP in bindKinds ||
+                ObservedBindKind.INET_OTHER in bindKinds
+        when {
+            hasInet -> nonTcpFailures.add("AF_INET/AF_INET6 bind() was observed")
+            ObservedBindKind.UNRESOLVED in bindKinds -> nonTcpFailures.add("unverified bind() was observed")
+            Syscall.BIND in behavior.syscalls && bindKinds.isEmpty() ->
+                nonTcpFailures.add("bind() was observed without address-family evidence")
         }
     }
 
+    private fun classifyStackBindKind(event: TraceEvent): ObservedBindKind? {
+        if (event !is TraceEvent.Generic || !event.syscallName.equals("BIND", ignoreCase = true)) return null
+        return when (val resolution = event.connectResolution) {
+            is ConnectResolution.Resolved ->
+                when (EndpointClassifier.classify(resolution.endpoint)) {
+                    is ClassifiedEndpoint.Netlink -> ObservedBindKind.NETLINK
+                    is ClassifiedEndpoint.UnixPath, is ClassifiedEndpoint.UnixAbstract -> ObservedBindKind.UNIX
+                    is ClassifiedEndpoint.Inet -> ObservedBindKind.INET_OTHER
+                }
+            is ConnectResolution.Failed,
+            ConnectResolution.NotApplicable,
+            -> ObservedBindKind.UNRESOLVED
+        }
+    }
+
+    private fun nearestExistingAncestor(start: Path): Path {
+        var current: Path? = start.toAbsolutePath().normalize()
+        while (current != null) {
+            if (Files.isDirectory(current)) {
+                toRealPathOrNull(current)?.let { return it }
+            }
+            current = current.parent
+        }
+        return Path.of("/")
+    }
+
     private fun resolveExistingRealOrNormalized(path: Path): Path =
-        if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
-            path.toRealPath()
+        if (Files.exists(path)) {
+            toRealPathOrNull(path) ?: path.toAbsolutePath().normalize()
         } else {
             path.toAbsolutePath().normalize()
+        }
+
+    private fun toRealPathOrNull(path: Path): Path? =
+        try {
+            path.toRealPath()
+        } catch (_: IOException) {
+            null
         }
 
     private fun resolveUserHome(override: Path?): Path? =
