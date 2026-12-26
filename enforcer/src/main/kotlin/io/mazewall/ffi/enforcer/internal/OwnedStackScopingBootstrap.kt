@@ -40,12 +40,29 @@ internal fun requireSupportedLiveArchitecture(
     }
 }
 
-private val CHECKED_OPEN_ROUTE: Int =
-    io.mazewall.platform.syscall.Syscall.OPEN
-        .numberFor(io.mazewall.platform.syscall.Arch.AMD64)
-private val CHECKED_OPENAT_ROUTE: Int =
+internal fun openRouteFor(arch: io.mazewall.platform.syscall.Arch): Int? =
+    when (arch) {
+        io.mazewall.platform.syscall.Arch.AMD64 ->
+            io.mazewall.platform.syscall.Syscall.OPEN
+                .numberFor(arch)
+        io.mazewall.platform.syscall.Arch.AARCH64 -> null
+    }
+
+internal fun openatRouteFor(arch: io.mazewall.platform.syscall.Arch): Int =
     io.mazewall.platform.syscall.Syscall.OPENAT
-        .numberFor(io.mazewall.platform.syscall.Arch.AMD64)
+        .numberFor(arch)
+
+internal fun expectedRouteSubsetFor(arch: io.mazewall.platform.syscall.Arch): List<Int> = listOfNotNull(openRouteFor(arch), openatRouteFor(arch))
+
+internal fun resolveCheckedRoute(
+    route: Int,
+    arch: io.mazewall.platform.syscall.Arch,
+): io.mazewall.platform.syscall.Syscall =
+    when (route) {
+        openRouteFor(arch) -> io.mazewall.platform.syscall.Syscall.OPEN
+        openatRouteFor(arch) -> io.mazewall.platform.syscall.Syscall.OPENAT
+        else -> error("Unsupported route $route for ${arch.name}")
+    }
 
 internal class CheckedObservations(
     val beforeClaim: () -> Unit,
@@ -82,7 +99,13 @@ internal class CheckedBootstrapRequest(
     init {
         requireSupportedLiveArchitecture()
         require(identity.isClosedOnlyNoRetransform)
-        require(identity.routeSubset == listOf(CHECKED_OPEN_ROUTE, CHECKED_OPENAT_ROUTE))
+        require(
+            identity.routeSubset ==
+                expectedRouteSubsetFor(
+                    io.mazewall.platform.syscall.Arch
+                        .current(),
+                ),
+        )
         val agents = identity.artifacts.filter { it.role == "agent" }
         require(agents.size == 1 && identity.artifacts.count { it.role == "enforcer" } == 1)
         val agent = agents.single()
@@ -235,12 +258,12 @@ internal class CaptureInputs(
     val routes: Set<io.mazewall.platform.syscall.Syscall> = identity
         .routeSubset
         .map { route ->
-        when (route) {
-            CHECKED_OPEN_ROUTE -> io.mazewall.platform.syscall.Syscall.OPEN
-            CHECKED_OPENAT_ROUTE -> io.mazewall.platform.syscall.Syscall.OPENAT
-            else -> error("Unsupported route")
-        }
-    }.toSet()
+            resolveCheckedRoute(
+                route,
+                io.mazewall.platform.syscall.Arch
+                    .current(),
+            )
+        }.toSet()
 }
 
 internal class OwnedStackScopingBootstrap private constructor(

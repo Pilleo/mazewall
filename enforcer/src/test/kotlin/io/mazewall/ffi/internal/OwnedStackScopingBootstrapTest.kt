@@ -10,12 +10,22 @@ import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
 import io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap
 import io.mazewall.ffi.enforcer.internal.TrustedHelperAdmission
 import io.mazewall.ffi.enforcer.internal.TrustedHelperSupport
+import io.mazewall.ffi.enforcer.internal.expectedRouteSubsetFor
 import io.mazewall.ffi.enforcer.internal.newCheckedRuntimeOwner
+import io.mazewall.ffi.enforcer.internal.openRouteFor
+import io.mazewall.ffi.enforcer.internal.openatRouteFor
+import io.mazewall.ffi.enforcer.internal.requireSupportedLiveArchitecture
+import io.mazewall.ffi.enforcer.internal.resolveCheckedRoute
 import io.mazewall.platform.engine.RuntimeSnapshot
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 
 class OwnedStackScopingBootstrapTest {
     private fun requestIdentity(path: Path): LiveStackBootstrap.LiveDeploymentIdentity {
@@ -174,4 +184,32 @@ internal fun captureSynthetic257(
         invokeCaptureAdmittedForTest(runtime, preparation, inputs, recording.contexts, { }, { }),
     )
     return preparation to kotlin.test.assertIs<io.mazewall.enforcer.api.execution.PreparedStackScoping>(ready.value)
+}
+
+class LiveRouteArchitectureTest {
+    @Test
+    fun `route helpers parameterize open and openat by architecture`() {
+        val amd64 = Arch.AMD64
+        val aarch64 = Arch.AARCH64
+        val amd64Open = Syscall.OPEN.numberFor(amd64)
+        val amd64Openat = Syscall.OPENAT.numberFor(amd64)
+        val aarch64Openat = Syscall.OPENAT.numberFor(aarch64)
+
+        assertEquals(amd64Open, openRouteFor(amd64))
+        assertEquals(amd64Openat, openatRouteFor(amd64))
+        assertEquals(listOf(amd64Open, amd64Openat), expectedRouteSubsetFor(amd64))
+        assertEquals(Syscall.OPEN, resolveCheckedRoute(amd64Open, amd64))
+        assertEquals(Syscall.OPENAT, resolveCheckedRoute(amd64Openat, amd64))
+
+        assertNull(openRouteFor(aarch64))
+        assertEquals(aarch64Openat, openatRouteFor(aarch64))
+        assertEquals(listOf(aarch64Openat), expectedRouteSubsetFor(aarch64))
+        assertEquals(Syscall.OPENAT, resolveCheckedRoute(aarch64Openat, aarch64))
+        assertFailsWith<IllegalStateException> {
+            resolveCheckedRoute(amd64Open, aarch64)
+        }
+        assertFailsWith<UnsupportedOperationException> {
+            requireSupportedLiveArchitecture(aarch64)
+        }
+    }
 }

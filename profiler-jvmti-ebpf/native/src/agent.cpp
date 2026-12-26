@@ -3,7 +3,6 @@
 
 #include <array>
 #include <atomic>
-#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -1489,40 +1488,140 @@ jint JNICALL proxy_unix_openat0(JNIEnv* env, jclass owner, jint dirfd, jlong pat
 }
 
 void JNICALL proxy_unix_close0(JNIEnv* env, jclass owner, jint fd) {
-    InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_close0);
-    const auto original = original_unix_close0.load(std::memory_order_acquire);
-    if (original != nullptr) original(env, owner, fd);
+    const int entry_errno = errno;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_close0);
+        const auto original = original_unix_close0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, fd);
+        original_errno = errno;
+    }
+    errno = original_errno;
 }
 
 void JNICALL proxy_unix_unlink0(JNIEnv* env, jclass owner, jlong path) {
-    InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_unlink0);
-    const auto original = original_unix_unlink0.load(std::memory_order_acquire);
-    if (original != nullptr) original(env, owner, path);
+    const int entry_errno = errno;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_unlink0);
+        const auto original = original_unix_unlink0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, path);
+        original_errno = errno;
+    }
+    errno = original_errno;
 }
 
 jint JNICALL proxy_file_read0(JNIEnv* env, jclass owner, jobject fd, jlong address, jint length) {
-    InvocationScope invocation(env, mazewall::profiler::BindingKind::file_read0); return original_file_read0.load()(env, owner, fd, address, length);
+    const int entry_errno = errno;
+    jint result = -1;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::file_read0);
+        const auto original = original_file_read0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) result = original(env, owner, fd, address, length);
+        original_errno = errno;
+    }
+    errno = original_errno;
+    return result;
 }
 jint JNICALL proxy_file_write0(JNIEnv* env, jclass owner, jobject fd, jlong address, jint length) {
-    InvocationScope invocation(env, mazewall::profiler::BindingKind::file_write0); return original_file_write0.load()(env, owner, fd, address, length);
+    const int entry_errno = errno;
+    jint result = -1;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::file_write0);
+        const auto original = original_file_write0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) result = original(env, owner, fd, address, length);
+        original_errno = errno;
+    }
+    errno = original_errno;
+    return result;
 }
 void JNICALL proxy_file_close_int_fd(JNIEnv* env, jclass owner, jint fd) {
-    InvocationScope invocation(env, mazewall::profiler::BindingKind::file_close_int_fd); original_file_close_int_fd.load()(env, owner, fd);
+    const int entry_errno = errno;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::file_close_int_fd);
+        const auto original = original_file_close_int_fd.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, fd);
+        original_errno = errno;
+    }
+    errno = original_errno;
 }
 jint JNICALL proxy_socket_read0(JNIEnv* env, jclass owner, jobject fd, jlong address, jint length) {
-    InvocationScope invocation(env, mazewall::profiler::BindingKind::socket_read0); return original_socket_read0.load()(env, owner, fd, address, length);
+    const int entry_errno = errno;
+    jint result = -1;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::socket_read0);
+        const auto original = original_socket_read0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) result = original(env, owner, fd, address, length);
+        original_errno = errno;
+    }
+    errno = original_errno;
+    return result;
 }
 jint JNICALL proxy_socket_write0(JNIEnv* env, jclass owner, jobject fd, jlong address, jint length) {
-    InvocationScope invocation(env, mazewall::profiler::BindingKind::socket_write0); return original_socket_write0.load()(env, owner, fd, address, length);
+    const int entry_errno = errno;
+    jint result = -1;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::socket_write0);
+        const auto original = original_socket_write0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) result = original(env, owner, fd, address, length);
+        original_errno = errno;
+    }
+    errno = original_errno;
+    return result;
 }
 jint JNICALL proxy_net_socket0(JNIEnv* env, jclass owner, jboolean ipv6, jboolean stream, jboolean reuse, jboolean loopback) {
-    InvocationScope invocation(env, mazewall::profiler::BindingKind::net_socket0); return original_net_socket0.load()(env, owner, ipv6, stream, reuse, loopback);
+    const int entry_errno = errno;
+    jint result = -1;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::net_socket0);
+        const auto original = original_net_socket0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) result = original(env, owner, ipv6, stream, reuse, loopback);
+        original_errno = errno;
+    }
+    errno = original_errno;
+    return result;
 }
 jint JNICALL proxy_net_connect0(JNIEnv* env, jclass owner, jboolean ipv6, jobject fd, jobject address, jint port) {
-    InvocationScope invocation(env, mazewall::profiler::BindingKind::net_connect0); return original_net_connect0.load()(env, owner, ipv6, fd, address, port);
+    const int entry_errno = errno;
+    jint result = -1;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::net_connect0);
+        const auto original = original_net_connect0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) result = original(env, owner, ipv6, fd, address, port);
+        original_errno = errno;
+    }
+    errno = original_errno;
+    return result;
 }
 jint JNICALL proxy_net_accept(JNIEnv* env, jclass owner, jobject fd, jobject accepted, jobjectArray addresses) {
-    InvocationScope invocation(env, mazewall::profiler::BindingKind::net_accept); return original_net_accept.load()(env, owner, fd, accepted, addresses);
+    const int entry_errno = errno;
+    jint result = -1;
+    int original_errno = entry_errno;
+    {
+        InvocationScope invocation(env, mazewall::profiler::BindingKind::net_accept);
+        const auto original = original_net_accept.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) result = original(env, owner, fd, accepted, addresses);
+        original_errno = errno;
+    }
+    errno = original_errno;
+    return result;
 }
 void JNICALL proxy_unix_unlinkat0(JNIEnv* env, jclass owner, jint dirfd, jlong path, jint flags) {
     const int entry_errno = errno;
@@ -1738,21 +1837,21 @@ bool replace_binding(
             *new_address = reinterpret_cast<void*>(proxy_unix_unlink0);
             break;
         case BindingKind::file_read0:
-            original_file_read0.store(reinterpret_cast<DispatcherIo0>(address)); *new_address = reinterpret_cast<void*>(proxy_file_read0); break;
+            original_file_read0.store(reinterpret_cast<DispatcherIo0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_file_read0); break;
         case BindingKind::file_write0:
-            original_file_write0.store(reinterpret_cast<DispatcherIo0>(address)); *new_address = reinterpret_cast<void*>(proxy_file_write0); break;
+            original_file_write0.store(reinterpret_cast<DispatcherIo0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_file_write0); break;
         case BindingKind::file_close_int_fd:
-            original_file_close_int_fd.store(reinterpret_cast<CloseIntFd>(address)); *new_address = reinterpret_cast<void*>(proxy_file_close_int_fd); break;
+            original_file_close_int_fd.store(reinterpret_cast<CloseIntFd>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_file_close_int_fd); break;
         case BindingKind::socket_read0:
-            original_socket_read0.store(reinterpret_cast<DispatcherIo0>(address)); *new_address = reinterpret_cast<void*>(proxy_socket_read0); break;
+            original_socket_read0.store(reinterpret_cast<DispatcherIo0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_socket_read0); break;
         case BindingKind::socket_write0:
-            original_socket_write0.store(reinterpret_cast<DispatcherIo0>(address)); *new_address = reinterpret_cast<void*>(proxy_socket_write0); break;
+            original_socket_write0.store(reinterpret_cast<DispatcherIo0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_socket_write0); break;
         case BindingKind::net_socket0:
-            original_net_socket0.store(reinterpret_cast<NetSocket0>(address)); *new_address = reinterpret_cast<void*>(proxy_net_socket0); break;
+            original_net_socket0.store(reinterpret_cast<NetSocket0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_net_socket0); break;
         case BindingKind::net_connect0:
-            original_net_connect0.store(reinterpret_cast<NetConnect0>(address)); *new_address = reinterpret_cast<void*>(proxy_net_connect0); break;
+            original_net_connect0.store(reinterpret_cast<NetConnect0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_net_connect0); break;
         case BindingKind::net_accept:
-            original_net_accept.store(reinterpret_cast<NetAccept>(address)); *new_address = reinterpret_cast<void*>(proxy_net_accept); break;
+            original_net_accept.store(reinterpret_cast<NetAccept>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_net_accept); break;
         case BindingKind::unix_unlinkat0:
             original_unix_unlinkat0.store(reinterpret_cast<UnixUnlinkAt0>(address), std::memory_order_release); *new_address = reinterpret_cast<void*>(proxy_unix_unlinkat0); break;
         case BindingKind::unix_mkdir0:

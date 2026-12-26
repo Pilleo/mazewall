@@ -234,7 +234,7 @@ internal fun finishCollection(
 ): AgentCollection {
     val result = session.finish(definitions, producerClosed)
     val agentLosses = AgentDefinitionFile.read(definitions).agentLosses
-    val kernelLosses = result.integrity.observedLosses
+    val kernelLosses = (result.integrity.observedLosses - agentLosses).coerceAtLeast(0L)
     val resolved = result.syscalls.filter { it.resolutionStatus == ResolutionStatus.RESOLVED }
     val events =
         resolved.mapNotNull { syscall ->
