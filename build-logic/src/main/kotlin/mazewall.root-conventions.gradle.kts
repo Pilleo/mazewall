@@ -442,7 +442,7 @@ val verifyArchitectureAtlas =
     tasks.register<VerifyArchitectureAtlas>("verifyArchitectureAtlas") {
         group = "verification"
         description = "Verifies that docs/architecture/atlas.md matches module mass, JPMS exports, entrypoints, and kernel sprawl"
-        val moduleRoots = ArchitectureAtlasPolicy.PUBLISHED_MODULES
+        val moduleRoots = ArchitectureAtlasPolicy.discoverPublishedModules(layout.projectDirectory.asFile.toPath())
         productionSources.from(
             moduleRoots.flatMap { mod ->
                 (PackageTopologyPolicy.PUBLISHED_MODULE_ROOTS[mod.modulePath] ?: listOf("${mod.directory}/src/main/kotlin"))

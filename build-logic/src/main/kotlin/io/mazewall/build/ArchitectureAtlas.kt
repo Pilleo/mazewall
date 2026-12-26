@@ -66,27 +66,40 @@ object ArchitectureAtlasPolicy {
     const val DEFAULT_LAST_VERIFIED = "2026-12-24"
     const val TOP_PACKAGE_LIMIT = 6
 
-    val PUBLISHED_MODULES: List<AtlasModuleMetadata> =
-        listOf(
-            AtlasModuleMetadata(":platform", "platform", "platform/api/platform.api"),
-            AtlasModuleMetadata(":enforcer", "enforcer", "enforcer/api/enforcer.api"),
-            AtlasModuleMetadata(":profiler", "profiler", "profiler/api/profiler.api"),
-            AtlasModuleMetadata(":portals:runtime", "portals/runtime", "portals/runtime/api/runtime.api"),
-            AtlasModuleMetadata(":portals:codegen", "portals/codegen", "portals/codegen/api/codegen.api"),
-            AtlasModuleMetadata(":portals:worker", "portals/worker", "portals/worker/api/worker.api"),
-            AtlasModuleMetadata(":portals:processor", "portals/processor", null),
-            AtlasModuleMetadata(":sbob:annotations", "sbob/annotations", null),
-            AtlasModuleMetadata(":sbob:schema", "sbob/schema", "sbob/schema/api/schema.api"),
-            AtlasModuleMetadata(":sbob:core", "sbob/core", "sbob/core/api/core.api"),
-            AtlasModuleMetadata(":sbob:graalvm-feature", "sbob/graalvm-feature", "sbob/graalvm-feature/api/graalvm-feature.api"),
-            AtlasModuleMetadata(":sbob:cli", "sbob/cli", "sbob/cli/api/cli.api"),
-            AtlasModuleMetadata(":sbob:gradle-plugin", "sbob/gradle-plugin", "sbob/gradle-plugin/api/gradle-plugin.api"),
-            AtlasModuleMetadata(":sbob:runtime", "sbob/runtime", "sbob/runtime/api/runtime.api"),
-            AtlasModuleMetadata(":sbob:agent", "sbob/agent", "sbob/agent/api/agent.api"),
-            AtlasModuleMetadata(":sbob:spring-boot", "sbob/spring-boot", "sbob/spring-boot/api/spring-boot.api"),
-            AtlasModuleMetadata(":sbob:adapters", "sbob/adapters", "sbob/adapters/api/adapters.api"),
-            AtlasModuleMetadata(":sbob:micronaut", "sbob/micronaut", null),
-        )
+    private val TOP_LEVEL_INCLUDE_PATTERN = Regex("""^include\("(:[^"]+)"\)""")
+    private const val PUBLISHING_CONVENTION_ID = """id("mazewall.publishing-conventions")"""
+
+    fun discoverPublishedModules(repositoryRoot: Path): List<AtlasModuleMetadata> {
+        val root = repositoryRoot.toAbsolutePath().normalize()
+        val settingsFile = root.resolve("settings.gradle.kts")
+        check(Files.isRegularFile(settingsFile)) {
+            "Missing settings.gradle.kts under $root"
+        }
+        return Files
+            .readAllLines(settingsFile)
+            .mapNotNull { line -> TOP_LEVEL_INCLUDE_PATTERN.find(line)?.groupValues?.get(1) }
+            .distinct()
+            .mapNotNull { modulePath ->
+                val dirRel = modulePath.removePrefix(":").replace(':', '/')
+                val moduleDir = root.resolve(dirRel)
+                val buildScript =
+                    listOf("build.gradle.kts", "build.gradle")
+                        .map(moduleDir::resolve)
+                        .firstOrNull { Files.isRegularFile(it) }
+                        ?: return@mapNotNull null
+                if (!Files.readString(buildScript).contains(PUBLISHING_CONVENTION_ID)) {
+                    return@mapNotNull null
+                }
+                val lastSegment = modulePath.substringAfterLast(':')
+                val apiRel = "$dirRel/api/$lastSegment.api"
+                val apiSnapshotPath = if (Files.isRegularFile(root.resolve(apiRel))) apiRel else null
+                AtlasModuleMetadata(
+                    modulePath = modulePath,
+                    directory = dirRel,
+                    apiSnapshotPath = apiSnapshotPath,
+                )
+            }
+    }
 
     private val PACKAGE_PATTERN = Regex("(?m)^package\\s+([A-Za-z0-9_.]+)\\s*;?\\s*$")
     private val DEP_PATTERN = Regex("""^\s*(?:api|implementation)\(project\("(:[^"]+)"\)\)""")
@@ -121,7 +134,7 @@ object ArchitectureAtlasPolicy {
 
     fun scanRepository(
         repositoryRoot: Path,
-        modules: List<AtlasModuleMetadata> = PUBLISHED_MODULES,
+        modules: List<AtlasModuleMetadata> = discoverPublishedModules(repositoryRoot),
         lastVerified: String = DEFAULT_LAST_VERIFIED,
     ): AtlasSnapshot {
         val root = repositoryRoot.toAbsolutePath().normalize()
@@ -326,7 +339,7 @@ object ArchitectureAtlasPolicy {
     fun verify(
         repositoryRoot: Path,
         atlasPath: Path,
-        modules: List<AtlasModuleMetadata> = PUBLISHED_MODULES,
+        modules: List<AtlasModuleMetadata> = discoverPublishedModules(repositoryRoot),
     ) {
         check(Files.isRegularFile(atlasPath)) {
             "Missing architecture atlas file: $atlasPath. Run ./gradlew updateArchitectureAtlas"
@@ -350,7 +363,7 @@ object ArchitectureAtlasPolicy {
     fun update(
         repositoryRoot: Path,
         atlasPath: Path,
-        modules: List<AtlasModuleMetadata> = PUBLISHED_MODULES,
+        modules: List<AtlasModuleMetadata> = discoverPublishedModules(repositoryRoot),
     ): AtlasSnapshot {
         val lastVerified = extractLastVerified(atlasPath)
         val snapshot = scanRepository(repositoryRoot, modules, lastVerified)

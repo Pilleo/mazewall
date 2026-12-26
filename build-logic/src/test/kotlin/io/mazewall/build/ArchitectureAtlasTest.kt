@@ -149,6 +149,68 @@ class ArchitectureAtlasTest {
         assertTrue(budgetError.message!!.contains("exceeds 180-line budget"))
     }
 
+    @Test
+    fun `discoverPublishedModules ignores indented includes and non-published modules`() {
+        writeFile(
+            "settings.gradle.kts",
+            """
+            include(":alpha")
+            include(":alpha:sub")
+            include(":nonpub")
+            if (true) {
+                include(":optin")
+            }
+            """.trimIndent() + "\n",
+        )
+        writeFile("alpha/build.gradle.kts", "plugins { id(\"mazewall.publishing-conventions\") }\n")
+        writeFile("alpha/api/alpha.api", "public final class Alpha\n")
+        writeFile("alpha/sub/build.gradle.kts", "plugins { id(\"mazewall.publishing-conventions\") }\n")
+        writeFile("nonpub/build.gradle.kts", "plugins { id(\"mazewall.quality-conventions\") }\n")
+        writeFile("optin/build.gradle.kts", "plugins { id(\"mazewall.publishing-conventions\") }\n")
+
+        val discovered = ArchitectureAtlasPolicy.discoverPublishedModules(repoRoot)
+
+        assertEquals(
+            listOf(
+                AtlasModuleMetadata(":alpha", "alpha", "alpha/api/alpha.api"),
+                AtlasModuleMetadata(":alpha:sub", "alpha/sub", null),
+            ),
+            discovered,
+        )
+    }
+
+    @Test
+    fun `discoverPublishedModules matches the real repository published module list and order`() {
+        val realRoot = Path.of("..").toAbsolutePath().normalize()
+        val discovered = ArchitectureAtlasPolicy.discoverPublishedModules(realRoot)
+
+        assertEquals(
+            listOf(
+                ":platform",
+                ":enforcer",
+                ":profiler",
+                ":portals:runtime",
+                ":portals:codegen",
+                ":portals:worker",
+                ":portals:processor",
+                ":sbob:annotations",
+                ":sbob:schema",
+                ":sbob:core",
+                ":sbob:graalvm-feature",
+                ":sbob:cli",
+                ":sbob:gradle-plugin",
+                ":sbob:runtime",
+                ":sbob:agent",
+                ":sbob:spring-boot",
+                ":sbob:adapters",
+                ":sbob:micronaut",
+            ),
+            discovered.map { it.modulePath },
+        )
+        val withoutApi = discovered.filter { it.apiSnapshotPath == null }.map { it.modulePath }
+        assertEquals(listOf(":portals:processor", ":sbob:annotations", ":sbob:micronaut"), withoutApi)
+    }
+
     private fun writeFixtureRepository() {
         // :platform
         writeFile(
