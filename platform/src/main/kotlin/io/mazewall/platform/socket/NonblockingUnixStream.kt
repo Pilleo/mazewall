@@ -331,7 +331,8 @@ public class NonblockingUnixStream(
             message.setMsgIov(iov.managed.unwrap)
             message.setMsgIovlen(1L)
             message.setMsgControl(control.unwrap)
-            while (true) {
+            var received: FileDescriptor<R, FdState.Open, FdOwnership.Owned>? = null
+            while (received == null) {
                 checkAbort()
                 if (deadline != null && deadline.isExpired()) onTimeout()
                 ManagedSegment.copy(zeroControl, 0, control, 0L, zeroControl.size)
@@ -350,11 +351,11 @@ public class NonblockingUnixStream(
                             fd.closeOwnedResource(fd, fileSystem)
                             throw IOException("Invalid SCM_RIGHTS marker byte")
                         }
-                        return@use fd
+                        received = fd
                     }
                 }
             }
-            error("unreachable")
+            received
         }
     }
 

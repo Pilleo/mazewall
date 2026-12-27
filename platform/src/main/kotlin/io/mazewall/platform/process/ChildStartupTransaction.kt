@@ -250,8 +250,11 @@ public class ChildStartupTransaction private constructor(
                             CleanupFailures.merge(s.cleanupFailure, s.removalFailure)
                         } catch (fatal: Error) {
                             fatal
-                        } catch (_: Exception) {
-                            s.cleanupFailure
+                        } catch (mergeFailure: Exception) {
+                            s.cleanupFailure.also {
+                                if (it !== s.removalFailure) it.addSuppressed(s.removalFailure)
+                                it.addSuppressed(mergeFailure)
+                            }
                         }
                     s.cleanupFailure != null -> s.cleanupFailure
                     s.removalFailure != null -> s.removalFailure
