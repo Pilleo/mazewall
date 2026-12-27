@@ -171,7 +171,6 @@ private class ConventionsSelectingContainer<T : Any>(
     override fun <E> toArray(generator: java.util.function.IntFunction<Array<E>>): Array<E> = super.toArray(generator)
 }
 
-@MazewallInternal
 @CacheableTask
 public abstract class GeneratePortalStubsTask : DefaultTask() {
     @get:Input

@@ -293,9 +293,20 @@ internal class ProfilerSession(
         firstFailure: AtomicReference<Throwable?>,
         failure: Throwable,
     ) {
-        if (!firstFailure.compareAndSet(null, failure)) {
-            val primary = firstFailure.get()
-            if (primary != null && primary !== failure) primary.addSuppressed(failure)
+        while (true) {
+            val current = firstFailure.get()
+            if (current == null) {
+                if (firstFailure.compareAndSet(null, failure)) return
+            } else if (failure is Error && current !is Error) {
+                // Promote a fatal Error above an earlier non-fatal Exception while preserving it as suppressed.
+                if (firstFailure.compareAndSet(current, failure)) {
+                    failure.addSuppressed(current)
+                    return
+                }
+            } else {
+                if (current !== failure) current.addSuppressed(failure)
+                return
+            }
         }
     }
 
