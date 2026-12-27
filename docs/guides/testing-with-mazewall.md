@@ -31,7 +31,13 @@ Mazewall inspects Linux syscalls and kernel socket state, complementing pure-JVM
 
 ## Setup, JVM Flags & Lifecycle
 
-Publish local `0.1.0-SNAPSHOT` artifacts via [GETTING_STARTED.md#installation](../../GETTING_STARTED.md#installation) first (Maven Central is not yet published). Pass `--enable-native-access=ALL-UNNAMED` on the classpath or `--enable-native-access=io.mazewall.platform` on `--module-path`.
+Publish local `0.1.0-SNAPSHOT` artifacts to `~/.m2/repository` from a Mazewall checkout first (Maven Central is not yet published; `:profiler` exposes `:sbob:schema` transitively):
+
+```bash
+./gradlew :platform:publishToMavenLocal :enforcer:publishToMavenLocal :sbob:schema:publishToMavenLocal :profiler:publishToMavenLocal
+```
+
+Pass `--enable-native-access=ALL-UNNAMED` on the classpath or `--enable-native-access=io.mazewall.platform` on `--module-path` (see [GETTING_STARTED.md#installation](../../GETTING_STARTED.md#installation) for Linux/JDK prerequisites).
 
 ### Gradle (Kotlin DSL)
 
@@ -40,12 +46,21 @@ dependencies {
     testImplementation("io.mazewall:profiler:0.1.0-SNAPSHOT")
 }
 
+tasks.named<Test>("test") {
+    useJUnitPlatform { excludeTags("mazewall-kernel") }
+}
+
+val testSourceSet = sourceSets.named("test")
 tasks.register<Test>("kernelVerifyTest") {
+    testClassesDirs = testSourceSet.map { it.output.classesDirs }.get()
+    classpath = testSourceSet.map { it.runtimeClasspath }.get()
     useJUnitPlatform { includeTags("mazewall-kernel") }
     jvmArgs("--enable-native-access=ALL-UNNAMED") // or io.mazewall.platform on --module-path
     forkEvery = 1
 }
 ```
+
+Kotlin test projects can opt in globally via `tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile> { compilerOptions.freeCompilerArgs.add("-opt-in=io.mazewall.enforcer.api.MazewallExperimental") }` (or annotate individual tests with `@OptIn(MazewallExperimental::class)`).
 
 ### Maven Surefire
 
@@ -158,7 +173,7 @@ TestProfiler.assertIoBoundary(spec, () ->
         txTemplate.executeWithoutResult(st -> jdbc.update("INSERT INTO orders(id, item) VALUES (?, ?)", 1, "book")));
 ```
 
-With `ignoreClasspathJars = true` (default), read-only and `stat` syscalls on `.jar`/`.class` files, exploded `java.class.path` directory roots (`target/classes`, `target/test-classes`), and `/dev/{null,urandom,random}` are exempted; file writes, `fsync`, `unlink`, and write-intent opens stay flagged.
+With `ignoreClasspathJars = true` (default), read-only and `stat` syscalls on `.jar`/`.jmod`/`.class` files, `/lib/modules`, and exploded read-only `java.class.path` directory roots (`target/classes`, `target/test-classes`, excluding `user.dir` such as `-cp .`) are exempted; `/dev/{null,urandom,random}` are always classified as `FdKind.OTHER` and excluded regardless of `ignoreClasspathJars`. File writes, `fsync`, `unlink`, and write-intent opens stay flagged.
 
 ### Capability 2 — Cross-Thread FD Sharing, Orphaned Async I/O & Async Attribution
 
@@ -166,22 +181,29 @@ Enable `.forbidConcurrentFdSharing()` to flag simultaneous or multi-thread shari
 
 Propagate scope attribution across async hops with three built-in JDK 25 adapters:
 
-1. **Dynamic once-per-suite executor wrapping (`Executor` / `ExecutorService`):** `TestProfiler.wrap(executor)` resolves the caller's active `ScopedValue` per submission (falling back to wrap-time scope) — wrap a Spring `TaskExecutor` or test pool once in `@BeforeAll` (or pin via `wrap(pool, scopeId)`).
-2. **Virtual threads & JDK 25 `StructuredTaskScope` (`ThreadFactory`):** `TestProfiler.wrap(Thread.ofVirtual().factory())` inherits JDK 25 `ScopedValue` bindings inside `StructuredTaskScope` (preview in JDK 25; Mazewall itself requires zero `--enable-preview`):
+1. **Dynamic once-per-suite executor wrapping (`Executor` / `ExecutorService`):** `TestProfiler.wrap(executor)` resolves the caller's active `ScopedValue` per submission (falling back to wrap-time scope only while that scope remains open) — wrap a Spring `TaskExecutor` or test pool once in `@BeforeAll` (or pin via `wrap(pool, scopeId)` with `scopeId > 0L`).
+2. **Virtual threads & JDK 25 `StructuredTaskScope` (`ThreadFactory`):** `TestProfiler.wrapThreadFactory(Thread.ofVirtual().factory())` inherits JDK 25 `ScopedValue` bindings inside `StructuredTaskScope` (preview in JDK 25 — pass `--enable-preview` to your test compiler and JVM args when using `StructuredTaskScope`; Mazewall itself requires zero `--enable-preview`):
    ```java
    try (var scope = StructuredTaskScope.open(
            StructuredTaskScope.Joiner.awaitAllSuccessfulOrThrow(),
-           cfg -> cfg.withThreadFactory(TestProfiler.wrap(Thread.ofVirtual().factory())))) {
+           cfg -> cfg.withThreadFactory(TestProfiler.wrapThreadFactory(Thread.ofVirtual().factory())))) {
        scope.fork(() -> runAsyncStep());
        scope.join();
    }
    ```
-   Use `wrap(ThreadFactory)` for thread-per-task factories (`Thread.ofVirtual().factory()`, `StructuredTaskScope`); use `wrap(ExecutorService)` for pooled executors whose threads are reused across tasks.
-3. **Kotlin Coroutines (`TestProfiler.coroutineContext()`):** `io.mazewall.profiler.api.coroutineContext` uses a soft `compileOnly` (`requires static kotlinx.coroutines.core`) adapter adding zero runtime dependency to `:profiler`, cleanly attaching and restoring `ActiveTaskRegistry` across `Dispatchers.Default` and `Dispatchers.IO` hops:
+   Use `wrapThreadFactory(ThreadFactory)` for thread-per-task factories (`Thread.ofVirtual().factory()`, `StructuredTaskScope`), `wrap(ExecutorService)` / `wrap(Executor)` for pooled executors whose threads are reused across tasks, and `wrapRunnable(Runnable)` / `wrapCallable(Callable)` for individual tasks (all 2-arg pinned overloads require `scopeId > 0L`).
+3. **Kotlin Coroutines (`TestProfiler.coroutineContext()`):** `io.mazewall.profiler.api.coroutineContext` uses a soft `compileOnly` (`requires static kotlinx.coroutines.core`) `CopyableThreadContextElement` adapter adding zero runtime dependency to `:profiler`. It captures the launching scope for child coroutines across suspension boundaries and cleanly attaches/restores `ActiveTaskRegistry` across `Dispatchers.Default` and `Dispatchers.IO` hops:
    ```kotlin
-   TestProfiler.assertIoBoundary(spec) {
-       runBlocking(TestProfiler.coroutineContext()) {
-           withContext(Dispatchers.IO) { repository.save(entity) }
+   import io.mazewall.enforcer.api.MazewallExperimental
+   import io.mazewall.profiler.api.TestProfiler
+   import io.mazewall.profiler.api.coroutineContext
+
+   @OptIn(MazewallExperimental::class)
+   fun verifiesCoroutineIo() {
+       TestProfiler.assertIoBoundary(spec) {
+           runBlocking(TestProfiler.coroutineContext()) {
+               withContext(Dispatchers.IO) { repository.save(entity) }
+           }
        }
    }
    ```
@@ -194,18 +216,18 @@ Catch blocking regular-file I/O (`pread64`/`write`/`fdatasync`), non-`O_NONBLOCK
 NonBlockingSpec spec = NonBlockingSpec.builder()
         .scopeName("vt-and-netty-purity")
         .includeUnboundMatchingThreads() // inspects Reactor Netty / Vert.x / FJP OS threads without enterTask()
-        .forbidContendedFutex()          // applies to wrap()/enterTask()-bound threads
+        .forbidContendedFutex()          // applies to wrap*()/enterTask()-bound threads
         .build();
 
 TestProfiler.assertNonBlockingThreads(spec, () -> {
-    Thread vt = TestProfiler.wrap(Thread.ofVirtual().factory()).newThread(() -> callNativeJniOrFfm());
+    Thread vt = TestProfiler.wrapThreadFactory(Thread.ofVirtual().factory()).newThread(() -> callNativeJniOrFfm());
     vt.start();
     vt.join(); // catches JNI pread64/fdatasync or FFM usleep on VT carrier
     httpClient.send(reactorNettyReq, HttpResponse.BodyHandlers.ofString()); // catches unbound Netty loop blocking
 });
 ```
 
-`NonBlockingSpec.DEFAULT_THREAD_NAME_REGEX` matches `reactor-http-.*`, `epollEventLoopGroup-.*`/`epollEventLoopG`, `nioEventLoopGroup-.*`/`nioEventLoopGro`, `vert.x-eventloop.*`/`vert.x-eventloo`, `ForkJoinPool-.*`, and `DefaultDispatcher-worker-\d+`/`DefaultDispatch` while excluding JDK `Poller`, GC, and JIT threads. On unbound event-loop threads whose Linux `comm` truncates to 15 chars (`reactor-http-ep`), Mazewall recovers the full thread name and live JNI/Java stack automatically.
+`NonBlockingSpec.DEFAULT_THREAD_NAME_REGEX` matches `reactor-http-.*`, `epollEventLoopGroup-.*`/`epollEventLoopG`, `nioEventLoopGroup-.*`/`nioEventLoopGro`, `vert.x-eventloop.*`/`vert.x-eventloo`, `ForkJoinPool-\d+-worker-\d+`/`ForkJoinPool-\d+-`, and `DefaultDispatcher-worker-\d+`/`DefaultDispatch` while excluding JDK `Poller`, GC, and JIT threads. On unbound event-loop threads whose Linux `comm` truncates to 15 chars (`reactor-http-ep`), Mazewall recovers the full thread name and live JNI/Java stack automatically.
 
 ### Capability 4 — Deterministic I/O Race-Window Stretching (`withBarrier` / `SyscallBarrier`)
 
@@ -222,12 +244,14 @@ SyscallBarrier barrier = SyscallBarrier.builder()
         .releaseOrder(BarrierReleaseOrder.SIMULTANEOUS) // or FIFO_STAGGERED + .staggerDelay(Duration.ofMillis(10))
         .build();
 
-ExecutorService pool = TestProfiler.wrap(Executors.newFixedThreadPool(2));
-TestProfiler.withBarrier(barrier, () -> {
-    Future<?> f1 = pool.submit(() -> updateOwner(1L, "555-0100"));
-    Future<?> f2 = pool.submit(() -> updateOwner(1L, "555-0199"));
-    return List.of(f1.get(5, TimeUnit.SECONDS), f2.get(5, TimeUnit.SECONDS));
-});
+try (ExecutorService pool = TestProfiler.wrap(Executors.newFixedThreadPool(2))) {
+    TestProfiler.withBarrierVoid(barrier, () -> {
+        Future<?> f1 = pool.submit(() -> updateOwner(1L, "555-0100"));
+        Future<?> f2 = pool.submit(() -> updateOwner(1L, "555-0199"));
+        f1.get(5, TimeUnit.SECONDS);
+        f2.get(5, TimeUnit.SECONDS);
+    });
+}
 ```
 
 Use `BarrierReleaseOrder.SIMULTANEOUS` to collide check-then-act writes, or `FIFO_STAGGERED` with `.staggerDelay(...)` to force deterministic arrival order. When fewer than `parties` arrive, `BarrierTimeoutException` renders an ASCII timeline, near-miss hex/ASCII preview, user origin frame, and diagnosis (real output from unmodified Spring PetClinic):
@@ -264,14 +288,16 @@ ContentionBudgetResult result = TestProfiler.assertContentionBudget(spec, worker
 // Inspect result.getFutexWaitCount(), result.getEstimatedOffCpuNanos(), result.getPerWorkerFutexWaits()
 ```
 
+If skipped on an unsupported platform without `org.opentest4j` on the classpath (e.g., a non-JUnit runner), `assertContentionBudget` (as well as `withBarrier` and `*Value` helpers) returns `null`.
+
 ## Real-World OSS Verification Highlights
 
 Verified on Linux `6.18.65 x86_64` with OpenJDK `25.0.5.1` against unmodified upstream targets (`src/main/**` untouched):
 
 | Upstream Target | Control / Baseline | Mazewall Verified Finding |
 | --- | --- | --- |
-| **Meta RocksDB JNI `11.14.0`** + **Reactor Netty `1.4.1`** (VT & unbound `reactor-http-epoll-2`) | JFR `jdk.VirtualThreadPinned = 0` | Caught `pread64` (`000009.sst`) and `write` + `fdatasync` (`000012.log`) with live `RocksDB.get`/`put(Native Method)` frames and full untruncated Reactor Netty thread name recovery |
-| **Xerial SQLite JDBC `3.55.0.0`** (`PRAGMA busy_timeout=200` on VT) | JFR `jdk.VirtualThreadPinned = 0` | Caught 11x `clock_nanosleep` (`BLOCKING_SLEEP_ON_NONBLOCKING_THREAD`) + 13x `pread64` with live `org.sqlite.core.NativeDB._exec_utf8(Native Method)` frames |
+| **Meta RocksDB JNI `11.14.0`** + **Reactor Netty `1.4.1`** (VT & unbound `reactor-http-epoll-2`) | JFR `jdk.VirtualThreadPinned = 0` (VT) | Caught `pread64` (`000009.sst`) and `write` + `fdatasync` (`000012.log`) with live `RocksDB.get`/`put(Native Method)` frames and full untruncated Reactor Netty thread name recovery |
+| **Xerial SQLite JDBC `3.55.0.0`** (`PRAGMA busy_timeout=200` on VT) | JFR `jdk.VirtualThreadPinned = 0` | Caught 11x `clock_nanosleep` (`BLOCKING_SLEEP_ON_NONBLOCKING_THREAD`) + 13x `BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD` (e.g., `pread64`) with live `org.sqlite.core.NativeDB._exec_utf8(Native Method)` frames |
 | **Meta RocksDB JNI `11.14.0`** (8 workers x 15,000 hot SST reads) | JFR `jdk.JavaMonitorEnter` in `org.rocksdb.*` = `0` for both caches | `LRUCache`: **5,885** `FUTEX_WAIT`s (`estOffCpu=2,179ms`, `wall=2,769ms`) vs lock-free `HyperClockCache`: **9** `FUTEX_WAIT`s (**654x reduction**, `wall=764ms` = **3.6x faster**) |
 | **Spring PetClinic `3be767b4`** (Spring Boot `4.2.0`, Hibernate `7.4.15.Final`, H2 `2.5.252`, Caffeine) | Unmodified `src/main/**`, zero mocks | **5/5** silent lost updates on concurrent `POST /owners/1/edit`; **5/5** live H2 `SQLState 23505` (`UNIQUE_OWNER_PET_NAME`) races; **17** DB TCP roundtrips on `GET /owners/6`; OS-level Caffeine proof (`698B` cold -> `0` effects / `assertNoTcp()` warm) |
 
@@ -284,7 +310,7 @@ Verified on Linux `6.18.65 x86_64` with OpenJDK `25.0.5.1` against unmodified up
 | **Linux `x86_64` host / GHA `ubuntu-latest` (+ Testcontainers)** | Supported | Supported | Works with zero `--privileged` |
 | **Docker / K8s `RuntimeDefault` seccomp container** | Supported | Blocked | `RuntimeDefault` denies `seccomp(2)`; use Layer 1 or custom seccomp |
 | **Custom seccomp / privileged Linux `x86_64` container** | Supported | Supported | Requires `SECCOMP_RET_USER_NOTIF` (Linux 5.15+ recommended) |
-| **macOS / Windows developer machines** | Auto-skip via `assumeTrue(isSupported())` | Auto-skip (default) | Default `OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX` throws `TestAbortedException` |
+| **macOS / Windows developer machines** | Auto-skip via `assumeTrue(isSupported())` | Auto-skip (default) | Default `OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX` throws `TestAbortedException` (or returns `null` from `assertContentionBudget` / `withBarrier` / `*Value` if `org.opentest4j` is absent) |
 | **Linux `aarch64`** | Not yet CI-qualified | Not yet CI-qualified | Qualified envelope is currently Linux `x86_64` + JDK 25+ |
 
 ### Troubleshooting
