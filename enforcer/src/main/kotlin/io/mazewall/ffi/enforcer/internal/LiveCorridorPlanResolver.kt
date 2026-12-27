@@ -61,6 +61,9 @@ internal object LiveCorridorPlanResolver {
         )
 
     private val JAVA_BASE_MODULE: Module = Any::class.java.module
+    private val ENFORCER_MODULE: Module = LiveCorridorPlanResolver::class.java.module
+    private val RESOLVER_CLASS_LOADER: ClassLoader =
+        LiveCorridorPlanResolver::class.java.classLoader ?: ClassLoader.getSystemClassLoader()
 
     internal fun workerTailClassNames(): List<String> = PINNED_WORKER_TAIL_CLASSES
 
@@ -103,7 +106,7 @@ internal object LiveCorridorPlanResolver {
         }
 
         ownerSet.add(implementationClass)
-        enrollPinnedWorkerTail(classLoader, ownerSet, methodSet)
+        enrollPinnedWorkerTail(ownerSet, methodSet)
         return ResolvedLiveCorridorEnrollment(
             owners = java.util.List.copyOf(ownerSet),
             methods = java.util.List.copyOf(methodSet),
@@ -112,12 +115,14 @@ internal object LiveCorridorPlanResolver {
     }
 
     private fun enrollPinnedWorkerTail(
-        classLoader: ClassLoader,
         ownerSet: LinkedHashSet<Class<*>>,
         methodSet: LinkedHashSet<java.lang.reflect.Executable>,
     ) {
         for (className in PINNED_WORKER_TAIL_CLASSES) {
-            val cls = Class.forName(className, false, classLoader)
+            val cls = Class.forName(className, false, RESOLVER_CLASS_LOADER)
+            require(cls.module === JAVA_BASE_MODULE || cls.module === ENFORCER_MODULE) {
+                "Pinned worker tail class $className loaded from unexpected module ${cls.module.name}"
+            }
             ownerSet.add(cls)
             cls.declaredMethods.forEach(methodSet::add)
             cls.declaredConstructors.forEach(methodSet::add)
@@ -254,12 +259,35 @@ internal object LiveCorridorPlanResolver {
         classLoader: ClassLoader,
     ) {
         val resourcePath = cls.name.replace('.', '/') + ".class"
-        val loader = cls.classLoader
-        val stream =
-            requireNotNull(
-                if (loader == null) ClassLoader.getSystemResourceAsStream(resourcePath) else loader.getResourceAsStream(resourcePath),
-            ) { "Cannot read classfile bytes for bridge verification: ${cls.name}" }
-        val bytes = stream.use { it.readAllBytes() }
+        val bytes =
+            if (cls.classLoader == null) {
+                val stream =
+                    requireNotNull(ClassLoader.getSystemResourceAsStream(resourcePath)) {
+                        "Cannot read classfile bytes for bridge verification: ${cls.name}"
+                    }
+                stream.use { it.readAllBytes() }
+            } else {
+                val protectionDomain =
+                    requireNotNull(cls.protectionDomain) {
+                        "Missing ProtectionDomain for bridge verification: ${cls.name}"
+                    }
+                val codeSource =
+                    requireNotNull(protectionDomain.codeSource) {
+                        "Missing CodeSource for bridge verification: ${cls.name}"
+                    }
+                val location =
+                    requireNotNull(codeSource.location) {
+                        "Missing CodeSource location for bridge verification: ${cls.name}"
+                    }
+                val jarPath = Path.of(location.toURI()).toRealPath()
+                java.util.jar.JarFile(jarPath.toFile()).use { jar ->
+                    val entry =
+                        requireNotNull(jar.getJarEntry(resourcePath)) {
+                            "Bridge classfile entry missing from pinned JAR $jarPath: $resourcePath"
+                        }
+                    jar.getInputStream(entry).use { it.readAllBytes() }
+                }
+            }
         val classModel = ClassFile.of().parse(bytes)
         val methodModel =
             requireNotNull(

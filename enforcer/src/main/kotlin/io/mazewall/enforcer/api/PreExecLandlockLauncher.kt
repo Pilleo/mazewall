@@ -158,26 +158,9 @@ public object PreExecLandlockLauncher {
                 if (existing == null) {
                     pin
                 } else {
-                    mergePathPin(real, existing, pin)
+                    io.mazewall.landlock.mergeLandlockPathPin(real, existing, pin)
                 }
         }
         return resolved
     }
-
-    private fun mergePathPin(
-        path: Path,
-        first: PathPin,
-        second: PathPin,
-    ): PathPin =
-        when (first) {
-            PathPin.UnpinnedDirectory -> second
-            is PathPin.Pinned ->
-                when (second) {
-                    PathPin.UnpinnedDirectory -> first
-                    is PathPin.Pinned -> {
-                        require(first == second) { "Conflicting Landlock PathPin for $path: $first vs $second" }
-                        first
-                    }
-                }
-        }
 }

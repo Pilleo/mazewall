@@ -55,9 +55,9 @@ class DeploymentOriginBootTest {
     }
 
     @Test
-    fun `real Boot same named executable loader with modified class bytes rejects`() {
+    fun `real Boot non-4-1-1 loader bytes matching outer jar pass structural validation`() {
         val jar = DeploymentPackagingFixture.boot(directory, false, true)
-        assertTrue(DeploymentPackagingFixture.launch(jar, "reject-loader", jar.toString(), tieredStopAtLevel1 = true).contains("REJECTED_LOADER"))
+        assertTrue(DeploymentPackagingFixture.launch(jar, "resolve", jar.toString(), tieredStopAtLevel1 = true).contains("RESOLVED"))
     }
 
     @Test

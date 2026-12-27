@@ -484,27 +484,10 @@ public object SubprocessLandlockComposer {
                 PathGrantMasks(
                     existing.fileAccess or fileAccess,
                     existing.dirAccess or dirAccess,
-                    mergePathPin(path, existing.pin, pin),
+                    mergeLandlockPathPin(path, existing.pin, pin),
                 )
             }
     }
-
-    private fun mergePathPin(
-        path: Path,
-        first: PathPin,
-        second: PathPin,
-    ): PathPin =
-        when (first) {
-            PathPin.UnpinnedDirectory -> second
-            is PathPin.Pinned ->
-                when (second) {
-                    PathPin.UnpinnedDirectory -> first
-                    is PathPin.Pinned -> {
-                        require(first == second) { "Conflicting Landlock PathPin for $path: $first vs $second" }
-                        first
-                    }
-                }
-        }
 
     context(arena: NativeArena)
     private fun addPathGrants(
@@ -567,3 +550,20 @@ public object SubprocessLandlockComposer {
         }
     }
 }
+
+internal fun mergeLandlockPathPin(
+    path: Path,
+    first: PathPin,
+    second: PathPin,
+): PathPin =
+    when (first) {
+        PathPin.UnpinnedDirectory -> second
+        is PathPin.Pinned ->
+            when (second) {
+                PathPin.UnpinnedDirectory -> first
+                is PathPin.Pinned -> {
+                    require(first == second) { "Conflicting Landlock PathPin for $path: $first vs $second" }
+                    first
+                }
+            }
+    }

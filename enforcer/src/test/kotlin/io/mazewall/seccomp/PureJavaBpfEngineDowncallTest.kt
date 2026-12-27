@@ -182,6 +182,41 @@ class PureJavaBpfEngineDowncallTest(
         assertTrue(setNoNewPrivs.enabled)
     }
 
+    @Test
+    fun `installWithPublication rejects virtual thread before touching native engine`() {
+        var nativeCalled = false
+        val mockEngine = MockNativeEngine(memory = MockNativeMemory()).apply {
+            onSyscall = { _, _, _, _, _, _, _ ->
+                nativeCalled = true
+                LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+        val compiled = ProcessPolicyBuilder
+            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .build()
+            .definition
+            .compile(target.arch)
+
+        var caught: Throwable? = null
+        val vt = Thread.ofVirtual().start {
+            try {
+                PureJavaBpfEngine.installWithPublication(
+                    policy = compiled,
+                    processWide = false,
+                    native = mockEngine,
+                    isLinux = true,
+                    arch = target.arch,
+                ) {}
+            } catch (t: Throwable) {
+                caught = t
+            }
+        }
+        vt.join()
+
+        assertTrue(caught is IllegalStateException, "Expected IllegalStateException on virtual thread, got $caught")
+        assertTrue(!nativeCalled, "Native syscall must not be invoked from a virtual thread")
+    }
+
     private fun assertTrueAndReturnSetNoNewPrivs(cmd: PrctlCommand?): PrctlCommand.SetNoNewPrivs {
         assertTrue(cmd is PrctlCommand.SetNoNewPrivs, "Expected SetNoNewPrivs command, got $cmd")
         return cmd

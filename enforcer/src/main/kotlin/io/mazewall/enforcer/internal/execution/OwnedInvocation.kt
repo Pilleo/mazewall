@@ -12,6 +12,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /** One admission lease; cancellation cannot release a running body's physical lifetime. */
@@ -64,6 +65,8 @@ internal class OwnedInvocation<T>(
     private var phase: Phase = Phase.Queued
     private val delivered = CompletableFuture<T>()
     private val ended = CompletableFuture<ExecutionEnd>()
+    private val deliveryClaimed = AtomicBoolean(false)
+    private val endClaimed = AtomicBoolean(false)
     private val resultView = delivered.minimalCompletionStage()
     private val endView = ended.minimalCompletionStage()
     private val observedFailure = AtomicReference<Throwable?>()
@@ -241,17 +244,34 @@ internal class OwnedInvocation<T>(
         if (neverStarted) finishNotStarted(failure) else deliverFailure(failure)
     }
 
+    private fun completeDelivery(value: T) {
+        if (deliveryClaimed.compareAndSet(false, true)) {
+            owner.invocationMetrics.recordDelivery()
+            delivered.complete(value)
+        }
+    }
+
+    private fun completeEnd(end: ExecutionEnd) {
+        if (endClaimed.compareAndSet(false, true)) {
+            owner.invocationMetrics.recordEnd()
+            ended.complete(end)
+        }
+    }
+
     private fun finishNotStarted(failure: Throwable) {
         owner.finished(this, removeQueued = true)
         try {
             deliverFailure(failure)
         } finally {
-            if (ended.complete(ExecutionEnd.NotStarted(failure))) owner.invocationMetrics.recordEnd()
+            completeEnd(ExecutionEnd.NotStarted(failure))
         }
     }
 
     private fun deliverFailure(failure: Throwable) {
-        if (delivered.completeExceptionally(failure)) owner.invocationMetrics.recordDelivery()
+        if (deliveryClaimed.compareAndSet(false, true)) {
+            owner.invocationMetrics.recordDelivery()
+            delivered.completeExceptionally(failure)
+        }
     }
 
     @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [host-boundary] Classify body Throwables, quarantine/rethrow only Errors, and always complete executionEnd.
@@ -270,7 +290,7 @@ internal class OwnedInvocation<T>(
             refuseUnhealthyInstallation()
             val value = RuntimeWorkerContext.withInvocation(this) { action.call() }
             observedFailure.get()?.let { throw it }
-            if (delivered.complete(value)) owner.invocationMetrics.recordDelivery()
+            completeDelivery(value)
         } catch (bodyFailure: Throwable) {
             failure = containmentFailureForCaller(
                 CleanupFailures.merge(observedFailure.get(), bodyFailure),
@@ -283,7 +303,7 @@ internal class OwnedInvocation<T>(
             }
             Thread.interrupted()
             owner.finished(this)
-            if (ended.complete(ExecutionEnd.Finished(failure))) owner.invocationMetrics.recordEnd()
+            completeEnd(ExecutionEnd.Finished(failure))
         }
         if (failure is Error) throw failure
     }
@@ -367,7 +387,7 @@ internal class OwnedInvocation<T>(
         try {
             val value = action.call()
             observedFailure.get()?.let { throw it }
-            if (delivered.complete(value)) owner.invocationMetrics.recordDelivery()
+            completeDelivery(value)
         } catch (bodyFailure: Throwable) {
             if (wasInterrupted(bodyFailure)) state.interrupted = true
             state.failure = containmentFailureForCaller(CleanupFailures.merge(observedFailure.get(), bodyFailure))
@@ -420,7 +440,7 @@ internal class OwnedInvocation<T>(
         state.interrupted = Thread.interrupted() || state.interrupted
         try {
             owner.finished(this)
-            if (ended.complete(ExecutionEnd.Finished(state.failure))) owner.invocationMetrics.recordEnd()
+            completeEnd(ExecutionEnd.Finished(state.failure))
         } finally {
             if (state.interrupted) Thread.currentThread().interrupt()
         }

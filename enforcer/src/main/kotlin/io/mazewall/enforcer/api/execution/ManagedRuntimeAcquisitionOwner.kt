@@ -69,6 +69,8 @@ public class ManagedRuntimeAcquisitionOwner private constructor(
         val primaryFailure: Throwable? = null,
         val physicalComplete: Boolean = false,
         val installOutcomeUnknown: Boolean = false,
+        val enteredInstallBoundary: Boolean = false,
+        val retiring: Boolean = false,
         val deliveredFatal: Boolean = false,
     )
 
@@ -112,6 +114,12 @@ public class ManagedRuntimeAcquisitionOwner private constructor(
     ): ManagedRuntime {
         val environment = InstallationEnvironment.capture(Platform.FallbackBehavior.FAIL)
         val association = checkedRequest?.check(environment.native)
+        synchronized(gate) {
+            check(!snapshot.retiring && snapshot.state is ManagedRuntimeAcquisitionStatus.Starting) {
+                "Runtime acquisition retired before installation began"
+            }
+            snapshot = snapshot.copy(enteredInstallBoundary = true)
+        }
         startHelperIfRequested(environment, association)
         val runtime = ManagedRuntime.openForOwner(
             runtime = RuntimeProfile.HOTSPOT_JIT,
@@ -125,8 +133,22 @@ public class ManagedRuntimeAcquisitionOwner private constructor(
             },
             onCreated = { created -> attachCreatedRuntime(created) },
         )
-        synchronized(gate) {
-            snapshot = snapshot.copy(runtime = runtime, state = ManagedRuntimeAcquisitionStatus.Active)
+        val retiredMidStart = synchronized(gate) {
+            if (snapshot.retiring || snapshot.state !is ManagedRuntimeAcquisitionStatus.Starting) {
+                snapshot = snapshot.copy(runtime = runtime)
+                true
+            } else {
+                snapshot = snapshot.copy(runtime = runtime, state = ManagedRuntimeAcquisitionStatus.Active)
+                false
+            }
+        }
+        if (retiredMidStart) {
+            val drainFailure = FailureBoundary.captureThrowable { val _ = runtime.drain(closeTimeout) }
+            val retiredErr = IllegalStateException("Runtime acquisition retired during startup")
+            if (drainFailure != null) {
+                retiredErr.addSuppressed(drainFailure)
+            }
+            throw retiredErr
         }
         return runtime
     }
@@ -165,7 +187,7 @@ public class ManagedRuntimeAcquisitionOwner private constructor(
     private fun handleStartFailure(failure: Throwable): Nothing {
         val budget = synchronized(gate) {
             val merged = CleanupFailures.merge(snapshot.primaryFailure, failure)
-            val unknown = snapshot.installOutcomeUnknown || failure !is TimeoutException
+            val unknown = snapshot.installOutcomeUnknown || (snapshot.enteredInstallBoundary && failure !is TimeoutException)
             val nextState = if (unknown) ManagedRuntimeAcquisitionStatus.Unknown(merged) else ManagedRuntimeAcquisitionStatus.Pending(merged)
             snapshot = snapshot.copy(
                 primaryFailure = merged,
@@ -218,6 +240,7 @@ public class ManagedRuntimeAcquisitionOwner private constructor(
     private fun claimRetirementTargets(): Triple<ManagedRuntime?, SupervisorDaemonManager?, Throwable?>? =
         synchronized(gate) {
             val current = snapshot
+            if (current.retiring) return null
             when (current.state) {
                 ManagedRuntimeAcquisitionStatus.NotStarted -> {
                     snapshot = current.copy(physicalComplete = true, state = ManagedRuntimeAcquisitionStatus.Complete(null))
@@ -225,12 +248,17 @@ public class ManagedRuntimeAcquisitionOwner private constructor(
                 }
                 is ManagedRuntimeAcquisitionStatus.Complete -> null
                 is ManagedRuntimeAcquisitionStatus.Unknown ->
-                    if (current.physicalComplete) null else Triple(current.runtime, current.helperManager, current.primaryFailure)
+                    if (current.physicalComplete) {
+                        null
+                    } else {
+                        snapshot = current.copy(retiring = true)
+                        Triple(current.runtime, current.helperManager, current.primaryFailure)
+                    }
                 ManagedRuntimeAcquisitionStatus.Starting,
                 ManagedRuntimeAcquisitionStatus.Active,
                 is ManagedRuntimeAcquisitionStatus.Pending,
                 -> {
-                    snapshot = current.copy(state = ManagedRuntimeAcquisitionStatus.Pending(current.primaryFailure))
+                    snapshot = current.copy(retiring = true, state = ManagedRuntimeAcquisitionStatus.Pending(current.primaryFailure))
                     Triple(current.runtime, current.helperManager, current.primaryFailure)
                 }
             }
@@ -309,6 +337,7 @@ public class ManagedRuntimeAcquisitionOwner private constructor(
                 primaryFailure = merged,
                 physicalComplete = terminal,
                 installOutcomeUnknown = nextUnknown,
+                retiring = false,
                 state = nextState,
             )
             nextState

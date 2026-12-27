@@ -43,15 +43,33 @@ public class PreparedOperationResources private constructor(
     private val strictRecipe: Boolean,
     private val policyJson: String,
 ) : AutoCloseable {
-    private enum class Phase { AVAILABLE, TRANSFERRED, CLOSED }
+    private sealed interface Phase {
+        data object Available : Phase
+
+        data object Transferred : Phase
+
+        data object Closed : Phase
+
+        data class CloseFailed(
+            val failure: Throwable,
+        ) : Phase
+    }
 
     private val lock = ReentrantReadWriteLock()
-    private var phase: Phase = Phase.AVAILABLE
+    private var phase: Phase = Phase.Available
     private var retirementStarted: Boolean = false
 
     internal fun legacyArtifactForTest(): ImplementationArtifact = artifact
 
-    internal fun phaseNameForTest(): String = lock.read { phase.name }
+    internal fun phaseNameForTest(): String =
+        lock.read {
+            when (phase) {
+                Phase.Available -> "AVAILABLE"
+                Phase.Transferred -> "TRANSFERRED"
+                Phase.Closed -> "CLOSED"
+                is Phase.CloseFailed -> "CLOSE_FAILED"
+            }
+        }
 
     internal fun readLockForTest(): ReentrantReadWriteLock.ReadLock = lock.readLock()
 
@@ -78,14 +96,14 @@ public class PreparedOperationResources private constructor(
         abi: Int,
     ) {
         lock.write {
-            check(phase == Phase.AVAILABLE && !retirementStarted) { "Prepared operation resources have already been consumed or closed" }
+            check(phase == Phase.Available && !retirementStarted) { "Prepared operation resources have already been consumed or closed" }
             check(native.engineIdentity === engine.engineIdentity) { "Prepared resources belong to a different native engine" }
             validateClaim(binding, policy, abi)
             validateMember(binding)
             check(!retirementStarted) { "Prepared operation resource owner is closed" }
             resources.validate()
             artifact.validate()
-            phase = Phase.TRANSFERRED
+            phase = Phase.Transferred
         }
     }
 
@@ -114,7 +132,7 @@ public class PreparedOperationResources private constructor(
 
     override fun close() {
         lock.write {
-            if (phase == Phase.AVAILABLE) retireLocked()
+            if (phase == Phase.Available) retireLocked()
         }
     }
 
@@ -123,7 +141,11 @@ public class PreparedOperationResources private constructor(
     }
 
     private fun retireLocked() {
-        if (phase == Phase.CLOSED) return
+        when (val current = phase) {
+            Phase.Closed -> return
+            is Phase.CloseFailed -> throw current.failure
+            Phase.Available, Phase.Transferred -> Unit
+        }
         retirementStarted = true
         var failure: Throwable? = null
         synchronized(resources) {
@@ -139,8 +161,11 @@ public class PreparedOperationResources private constructor(
         io.mazewall.platform.fd.FailureBoundary.captureThrowable { artifactCleanup.finish() }?.let { problem ->
             failure = CleanupFailures.merge(failure, problem)
         }
-        phase = Phase.CLOSED
-        failure?.let { throw it }
+        if (failure != null) {
+            phase = Phase.CloseFailed(failure)
+            throw failure
+        }
+        phase = Phase.Closed
     }
 
     public companion object {
