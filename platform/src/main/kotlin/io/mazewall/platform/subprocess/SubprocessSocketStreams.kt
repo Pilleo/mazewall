@@ -160,7 +160,7 @@ public class SocketReadinessCoordinator(
             }
             LockSupport.park(this)
             if (Thread.currentThread().isInterrupted) {
-                clearWaiter(direction)
+                clearWaiterAndRearm(direction)
                 throw interruptedException(operation)
             }
         }
@@ -269,10 +269,19 @@ public class SocketReadinessCoordinator(
             }
         }
 
-    private fun clearWaiter(direction: SocketDirection) {
+    private fun clearWaiterAndRearm(direction: SocketDirection) {
+        var otherWaiter: Thread? = null
         withEpollStateLock {
             state = clearWaiterState(state, direction)
+            if (!state.closing && state.registered) {
+                val remainingMask = state.combinedEpollMask()
+                if (remainingMask != 0 && !poller.tryRearm(token, fd, remainingMask)) {
+                    otherWaiter = state.readWaiter ?: state.writeWaiter
+                    state = state.copy(readWaiter = null, writeWaiter = null, readReady = true, writeReady = true)
+                }
+            }
         }
+        otherWaiter?.let(LockSupport::unpark)
     }
 
     private fun onEpollEvents(revents: Int) {
@@ -393,7 +402,9 @@ public class SocketReadinessCoordinator(
                     wasInterrupted = true
                 }
             }
-            check(acquired) { "Timed out acquiring socket epoll state lock" }
+            if (!acquired) {
+                throw IOException("Timed out acquiring socket epoll state lock")
+            }
             return block()
         } finally {
             if (acquired) {

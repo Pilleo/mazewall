@@ -5,10 +5,11 @@ import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.MockNativeMemory
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.enforcer.SupervisorResponseLayout
+import io.mazewall.ffi.enforcer.SupervisorResponseSegment
 import io.mazewall.ffi.enforcer.networking.SupervisorInstallTimeout
 import io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel
 import io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel.ValidationPollOutcome
-import io.mazewall.ffi.memory.SupervisorResponseSegment
 import io.mazewall.ffi.memory.readByte
 import io.mazewall.ffi.memory.writeByte
 import io.mazewall.platform.engine.*
@@ -238,7 +239,7 @@ class SupervisorValidationChannelTest {
         channel.sendResponse(1001L, 2.toByte(), 13, "/usr/bin/true")
 
         assertEquals(socketFd, writtenFd)
-        assertEquals(Layouts.SUPERVISOR_RESPONSE_SIZE, writtenCount)
+        assertEquals(SupervisorResponseLayout.SIZE, writtenCount)
         assertEquals(1001L, capturedId)
         assertEquals(2.toByte(), capturedDecision)
         assertEquals(0, capturedErrorNr)

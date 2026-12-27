@@ -9,6 +9,7 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.ffi.enforcer.networking.ConfinedHelperChannel
 import io.mazewall.ffi.memory.CmsghdrSegment
+import io.mazewall.ffi.memory.ConfinedSegment
 import io.mazewall.ffi.memory.IovecSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.MsghdrSegment
@@ -77,8 +78,8 @@ class ConfinedHelperChannelTest {
                     afterError()
                     return LinuxNative.SyscallResult.Error(nextError, -1L)
                 }
-                val header = MsghdrSegment(msg.native)
-                val iov = IovecSegment(header.getMsgIov().reinterpret(Layouts.IOVEC.byteSize()))
+                val header = MsghdrSegment.of(msg)
+                val iov = IovecSegment.of(ConfinedSegment(header.getMsgIov().reinterpret(Layouts.IOVEC.byteSize())))
                 val count = minOf(iov.getIovLen().toInt(), sendLimit)
                 outgoing.write(iov.getIovBase().reinterpret(count.toLong()).toArray(ValueLayout.JAVA_BYTE))
                 now += 1_000_000L
@@ -95,15 +96,15 @@ class ConfinedHelperChannelTest {
                     afterError()
                     return LinuxNative.SyscallResult.Error(nextError, -1L)
                 }
-                val header = MsghdrSegment(msg.native)
+                val header = MsghdrSegment.of(msg)
                 assertEquals(24L, header.getMsgControllen())
-                val iov = IovecSegment(header.getMsgIov().reinterpret(Layouts.IOVEC.byteSize()))
+                val iov = IovecSegment.of(ConfinedSegment(header.getMsgIov().reinterpret(Layouts.IOVEC.byteSize())))
                 requested += iov.getIovLen().toInt()
                 val count = minOf(incoming.size, receiveLimit, iov.getIovLen().toInt())
                 val data = iov.getIovBase().reinterpret(count.toLong())
                 repeat(count) { data.set(ValueLayout.JAVA_BYTE, it.toLong(), incoming.removeFirst()) }
                 if (unsolicited || receiveRightsAt == receivedBytes) {
-                    val control = CmsghdrSegment(header.getMsgControl().reinterpret(24))
+                    val control = CmsghdrSegment.of(ConfinedSegment(header.getMsgControl().reinterpret(24)))
                     control.setCmsgLen(20)
                     control.setCmsgLevel(1)
                     control.setCmsgType(1)

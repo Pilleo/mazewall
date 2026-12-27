@@ -105,23 +105,11 @@ class SubprocessFdPlanTest {
                 listOf("chdir:/work", "dup2:10->0", "dup2:11->1", "dup2:12->2", "closefrom:3"),
                 trace,
             )
-
-            trace.clear()
-            SubprocessFileActionsPlan(
-                workingDir = "/alt",
-                dup2Bindings = listOf(Dup2Binding(5, 1)),
-                closeStrategy = ChildCloseStrategy.ExplicitCloses(listOf(4, 7)),
-            ).applyTo(engine, arena, actions)
-            assertEquals(
-                listOf("chdir:/alt", "dup2:5->1", "close:4", "close:7"),
-                trace,
-            )
         }
 
         assertThrows<IllegalArgumentException> { Dup2Binding(2, 0) }
         assertThrows<IllegalArgumentException> { Dup2Binding(3, 3) }
         assertThrows<IllegalArgumentException> { ChildCloseStrategy.CloseFrom(2) }
-        assertThrows<IllegalArgumentException> { ChildCloseStrategy.ExplicitCloses(listOf(2)) }
         assertThrows<IllegalArgumentException> {
             SubprocessFileActionsPlan(
                 workingDir = "/work",
@@ -135,14 +123,6 @@ class SubprocessFdPlanTest {
                 workingDir = "/work",
                 dup2Bindings = listOf(Dup2Binding(3, 0)),
                 closeStrategy = ChildCloseStrategy.CloseFrom(4),
-                minUnreservedFd = 4,
-            )
-        }
-        assertThrows<IllegalArgumentException> {
-            SubprocessFileActionsPlan(
-                workingDir = "/work",
-                dup2Bindings = listOf(Dup2Binding(4, 3)),
-                closeStrategy = ChildCloseStrategy.ExplicitCloses(listOf(3, 5)),
                 minUnreservedFd = 4,
             )
         }
@@ -264,7 +244,45 @@ class SubprocessFdPlanTest {
     }
 
     @Test
-    fun `spawnWithCloseSink registers extra closes only under ExplicitCloses`() {
+    fun `spawnWithCloseSink runs CloseRangeUnshare before beforeSpawn`() {
+        val engine = MockNativeEngine()
+        val events = mutableListOf<String>()
+        engine.subprocess.spawnedPid = 4321
+        engine.subprocess.onCloseRange = { first, last, flags ->
+            events += "close_range:$first:$last:$flags"
+            LinuxNative.SyscallResult.Success(0L)
+        }
+        engine.subprocess.onPosixSpawn = { pidOut, _, _, _, _, _ ->
+            events += "posix_spawn"
+            pidOut.writeInt(0L, 4321)
+            LinuxNative.SyscallResult.Success(0L)
+        }
+
+        val req =
+            SubprocessSpawnRequest(
+                engine = engine,
+                executablePath = "/bin/true",
+                argvStrings = listOf("/bin/true"),
+                envpStrings = emptyList(),
+                fileActionsPlan = SubprocessFileActionsPlan("/tmp", emptyList(), ChildCloseStrategy.CloseRangeUnshare(4), minUnreservedFd = 4),
+            )
+        val pid =
+            SubprocessSpawnHelper.spawnWithCloseSink(req) { _ ->
+                events += "beforeSpawn"
+            }
+        assertEquals(4321, pid)
+        assertEquals(
+            listOf(
+                "close_range:4:-1:${NativeConstants.CLOSE_RANGE_UNSHARE or NativeConstants.CLOSE_RANGE_CLOEXEC}",
+                "beforeSpawn",
+                "posix_spawn",
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun `spawnWithCloseSink ignores extra closes under CloseFrom`() {
         val engine = MockNativeEngine()
         val extraClosed = mutableListOf<Int>()
         engine.subprocess.spawnedPid = 4321
@@ -273,46 +291,12 @@ class SubprocessFdPlanTest {
             LinuxNative.SyscallResult.Success(0L)
         }
 
-        val explicitReq =
-            SubprocessSpawnRequest(
-                engine = engine,
-                executablePath = "/bin/true",
-                argvStrings = listOf("/bin/true"),
-                envpStrings = emptyList(),
-                fileActionsPlan = SubprocessFileActionsPlan("/tmp", emptyList(), ChildCloseStrategy.ExplicitCloses(listOf(5))),
-            )
-        val pidExplicit =
-            SubprocessSpawnHelper.spawnWithCloseSink(explicitReq) { sink ->
-                sink.addExtraClose(9)
-            }
-        assertEquals(4321, pidExplicit)
-        assertEquals(listOf(5, 9), extraClosed)
-
-        extraClosed.clear()
-        val proxyExplicitReq =
-            SubprocessSpawnRequest(
-                engine = engine,
-                executablePath = "/bin/true",
-                argvStrings = listOf("/bin/true"),
-                envpStrings = emptyList(),
-                fileActionsPlan =
-                    SubprocessFileActionsPlan(
-                        workingDir = "/tmp",
-                        dup2Bindings = listOf(Dup2Binding(10, 3)),
-                        closeStrategy = ChildCloseStrategy.ExplicitCloses(listOf(5)),
-                        minUnreservedFd = 4,
-                    ),
-            )
-        SubprocessSpawnHelper.spawnWithCloseSink(proxyExplicitReq) { sink ->
-            // Slot 3 is the reserved inherited proxy FD; must NOT be emitted as an extra close.
-            sink.addExtraClose(3)
-            sink.addExtraClose(9)
-        }
-        assertEquals(listOf(5, 9), extraClosed)
-
-        extraClosed.clear()
         val closeFromReq =
-            explicitReq.copy(
+            SubprocessSpawnRequest(
+                engine = engine,
+                executablePath = "/bin/true",
+                argvStrings = listOf("/bin/true"),
+                envpStrings = emptyList(),
                 fileActionsPlan = SubprocessFileActionsPlan("/tmp", emptyList(), ChildCloseStrategy.CloseFrom()),
             )
         SubprocessSpawnHelper.spawnWithCloseSink(closeFromReq) { sink ->

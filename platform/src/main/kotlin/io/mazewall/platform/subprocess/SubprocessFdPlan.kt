@@ -55,14 +55,6 @@ public sealed interface ChildCloseStrategy {
         }
     }
 
-    public data class ExplicitCloses(
-        val fds: List<Int>,
-    ) : ChildCloseStrategy {
-        init {
-            require(fds.all { it >= MIN_SAFE_CHILD_FD }) { "Explicit close FDs must be >= $MIN_SAFE_CHILD_FD" }
-        }
-    }
-
     public data class CloseRangeUnshare(
         val lowFd: Int = MIN_SAFE_CHILD_FD,
     ) : ChildCloseStrategy {
@@ -107,10 +99,6 @@ public data class SubprocessFileActionsPlan(
                 require(closeStrategy.lowFd >= minUnreservedFd) {
                     "CloseFrom lowFd (${closeStrategy.lowFd}) must be >= minUnreservedFd ($minUnreservedFd)"
                 }
-            is ChildCloseStrategy.ExplicitCloses ->
-                require(closeStrategy.fds.all { it >= minUnreservedFd }) {
-                    "Explicit close FDs must be >= minUnreservedFd ($minUnreservedFd)"
-                }
             is ChildCloseStrategy.CloseRangeUnshare ->
                 require(closeStrategy.lowFd >= minUnreservedFd) {
                     "CloseRangeUnshare lowFd (${closeStrategy.lowFd}) must be >= minUnreservedFd ($minUnreservedFd)"
@@ -138,12 +126,6 @@ public data class SubprocessFileActionsPlan(
                 subprocess
                     .posixSpawnFileActionsAddCloseFromNp(actions, closeStrategy.lowFd)
                     .getOrThrow("posix_spawn_file_actions_addclosefrom_np")
-            is ChildCloseStrategy.ExplicitCloses ->
-                for (fd in closeStrategy.fds) {
-                    subprocess
-                        .posixSpawnFileActionsAddClose(actions, fd)
-                        .getOrThrow("posix_spawn_file_actions_addclose")
-                }
             is ChildCloseStrategy.CloseRangeUnshare -> Unit
         }
     }
@@ -386,7 +368,7 @@ public data class SubprocessSpawnRequest(
     val fileActionsPlan: SubprocessFileActionsPlan,
 )
 
-/** Allows `beforeSpawn` callbacks to append extra child-close FDs under [ChildCloseStrategy.ExplicitCloses]. */
+/** Retained callback sink for spawn pre-exec hooks (all close strategies now use `CloseFrom` or `CloseRangeUnshare`). */
 @MazewallInternal
 public fun interface ExtraChildCloseSink {
     public fun addExtraClose(fd: Int)
@@ -441,18 +423,8 @@ public object SubprocessSpawnHelper {
                 val argvPtrs = arena.allocatePointerArray(argvSegs)
                 val envpPtrs = arena.allocatePointerArray(envpSegs)
 
-                beforeSpawn(
-                    ExtraChildCloseSink { fd ->
-                        if (request.fileActionsPlan.closeStrategy is ChildCloseStrategy.ExplicitCloses &&
-                            fd >= request.fileActionsPlan.minUnreservedFd
-                        ) {
-                            subprocess
-                                .posixSpawnFileActionsAddClose(actions, fd)
-                                .getOrThrow("posix_spawn_file_actions_addclose")
-                        }
-                    },
-                )
-
+                // Run close_range(CLOSE_RANGE_UNSHARE | CLOSE_RANGE_CLOEXEC) BEFORE beforeSpawn()
+                // so a restrictive child Seccomp filter installed by beforeSpawn() cannot block close_range.
                 if (request.fileActionsPlan.closeStrategy is ChildCloseStrategy.CloseRangeUnshare) {
                     subprocess
                         .closeRange(
@@ -461,6 +433,8 @@ public object SubprocessSpawnHelper {
                             NativeConstants.CLOSE_RANGE_UNSHARE or NativeConstants.CLOSE_RANGE_CLOEXEC,
                         ).getOrThrow("close_range(CLOSE_RANGE_UNSHARE | CLOSE_RANGE_CLOEXEC)")
                 }
+
+                beforeSpawn(ExtraChildCloseSink { _ -> })
 
                 when (val result = subprocess.posixSpawn(pidOut, pathSeg, actions, attr, argvPtrs, envpPtrs)) {
                     is io.mazewall.platform.engine.LinuxNative.SyscallResult.Success -> return pidOut.readInt(0L)

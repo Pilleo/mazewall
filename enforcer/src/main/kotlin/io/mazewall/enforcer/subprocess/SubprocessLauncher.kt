@@ -158,7 +158,6 @@ internal object SubprocessLauncher {
                 PrctlCommand.SetSeccomp::class.java.name,
                 ChildCloseStrategy.CloseRangeUnshare::class.java.name,
                 ChildCloseStrategy.CloseFrom::class.java.name,
-                ChildCloseStrategy.ExplicitCloses::class.java.name,
                 EphemeralSpawnHandoff::class.java.name,
                 io.mazewall.platform.fd.RollbackScope::class.java.name,
                 io.mazewall.platform.fd.CleanupFailures::class.java.name,
@@ -186,7 +185,7 @@ internal object SubprocessLauncher {
         }
         ContainmentChildLaunch.requireUnfiltered("MazewallProcess")
 
-        val useExplicitCloseFallback = verifySpawnCapabilities(engine, spec.degradedPolicy)
+        val useCloseRangeUnshare = verifySpawnCapabilities(engine, spec.degradedPolicy)
         val resolvedWorkingDir = resolveWorkingDirectory(spec.workingDir)
         val linkages = parseExecutableLinkages(spec)
         val resolvedExecutable = linkages.keys.first()
@@ -212,7 +211,7 @@ internal object SubprocessLauncher {
                 val minUnreservedFd = minUnreservedFdFor(spec.networkPolicy)
                 val preparedStdio = prepareStdio(spec, engine, minUnreservedFd)
                 stdio = preparedStdio
-                val closeStrategy = buildCloseStrategy(engine, useExplicitCloseFallback, preparedStdio, procFdDir, minUnreservedFd)
+                val closeStrategy = buildCloseStrategy(engine, useCloseRangeUnshare, preparedStdio, procFdDir, minUnreservedFd)
                 val inputs =
                     SpawnExecutionInputs(
                         engine = engine,
@@ -376,25 +375,14 @@ internal object SubprocessLauncher {
         engine: NativeEngine,
         degradedPolicy: ProcessDegradedPolicy,
     ): Boolean {
+        val _ = degradedPolicy
         val caps = engine.subprocess.spawnCapabilities()
         if (!caps.hasAddChdirNp) {
             throw UnsupportedKernelFeatureException(
                 "posix_spawn_file_actions_addchdir_np is required for MazewallProcess (glibc >= 2.29 or musl >= 1.2.4)",
             )
         }
-        if (caps.hasAddCloseFromNp) return false
-        return when (degradedPolicy) {
-            ProcessDegradedPolicy.STRICT ->
-                throw UnsupportedKernelFeatureException(
-                    "posix_spawn_file_actions_addclosefrom_np is required under ProcessDegradedPolicy.STRICT (glibc >= 2.34)",
-                )
-            ProcessDegradedPolicy.BEST_EFFORT_LINUX -> {
-                logger.warning(
-                    "posix_spawn_file_actions_addclosefrom_np unavailable; falling back to /proc/self/fd explicit closes under BEST_EFFORT_LINUX",
-                )
-                true
-            }
-        }
+        return !caps.hasAddCloseFromNp
     }
 
     internal fun resolveWorkingDirectory(workingDir: Path): Path {
@@ -418,45 +406,19 @@ internal object SubprocessLauncher {
 
     internal fun buildCloseStrategy(
         engine: NativeEngine,
-        useExplicitFallback: Boolean,
+        useCloseRangeUnshare: Boolean,
         stdio: PreparedStdio,
         procFdDir: Path,
         minUnreservedFd: Int = MIN_SAFE_CHILD_FD,
     ): ChildCloseStrategy {
-        if (!useExplicitFallback) {
-            return ChildCloseStrategy.CloseFrom(minUnreservedFd)
+        val _ = engine
+        val _ = stdio
+        val _ = procFdDir
+        return if (!useCloseRangeUnshare) {
+            ChildCloseStrategy.CloseFrom(minUnreservedFd)
+        } else {
+            ChildCloseStrategy.CloseRangeUnshare(minUnreservedFd)
         }
-        val childSourceFds = stdio.bindings.map { it.sourceFd }.toSet()
-        return ChildCloseStrategy.ExplicitCloses(scanOpenNonCloexecFds(engine, childSourceFds, procFdDir, minUnreservedFd))
-    }
-
-    internal fun scanOpenNonCloexecFds(
-        engine: NativeEngine,
-        excludedChildFds: Set<Int>,
-        procFdDir: Path = PROC_SELF_FD,
-        minUnreservedFd: Int = MIN_SAFE_CHILD_FD,
-    ): List<Int> {
-        if (!Files.isDirectory(procFdDir)) return emptyList()
-        val candidateFds =
-            Files.list(procFdDir).use { stream ->
-                val result = mutableListOf<Int>()
-                val iterator = stream.iterator()
-                while (iterator.hasNext()) {
-                    val fdNum =
-                        iterator
-                            .next()
-                            .fileName
-                            .toString()
-                            .toIntOrNull()
-                    if (fdNum != null && fdNum >= minUnreservedFd && fdNum !in excludedChildFds) {
-                        result.add(fdNum)
-                    }
-                }
-                result
-            }
-        return candidateFds
-            .filter { fdNum -> isFdMissingCloseOnExec(engine, fdNum) }
-            .sorted()
     }
 
     internal fun prepareStdio(

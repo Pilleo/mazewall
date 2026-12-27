@@ -240,14 +240,6 @@ public object Layouts {
     // LP64 CMSG_ALIGN(sizeof(struct cmsghdr)); data starts after 8+4+4 header.
     public const val CMSGHDR_DATA_OFFSET: Long = 16L
 
-    public const val SUPERVISOR_RESPONSE_ID_OFFSET: Long = 0L
-    public const val SUPERVISOR_RESPONSE_DECISION_OFFSET: Long = 8L
-    public const val SUPERVISOR_RESPONSE_ERROR_OFFSET: Long = 12L
-    public const val SUPERVISOR_RESPONSE_PATH_LEN_OFFSET: Long = 16L
-    public const val SUPERVISOR_RESPONSE_PATH_OFFSET: Long = 20L
-    public const val SUPERVISOR_RESPONSE_PATH_CAP: Long = 4096L
-    public const val SUPERVISOR_RESPONSE_SIZE: Long = SUPERVISOR_RESPONSE_PATH_OFFSET + SUPERVISOR_RESPONSE_PATH_CAP
-
     /**
      * Corresponds to `struct open_how` in `<linux/openat2.h>`.
      */

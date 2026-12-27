@@ -14,6 +14,7 @@ import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.ffi.memory.readByte
 import io.mazewall.ffi.memory.readLong
+import io.mazewall.ffi.memory.unwrap
 import io.mazewall.ffi.networking.SupervisorSocketUtils
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
@@ -100,12 +101,12 @@ internal class ConfinedHelperChannel(
                 var connected = false
                 while (!connected) {
                     guard(deadline)
-                    val result = native.networking.connect(socket, ConfinedSegment(address.segment), SupervisorSocketUtils.SOCKADDR_UN_SIZE)
+                    val result = native.networking.connect(socket, address.managed, SupervisorSocketUtils.SOCKADDR_UN_SIZE)
                     val value = progress(result, "connect helper control")
                     val now = guard(deadline)
                     if (value == null) {
                         // A backlog-full UNIX socket is not connecting; POLLOUT/HUP is not success.
-                        val wait = native.raw.poll(ConfinedSegment(address.segment), 0, deadline.pollMillis(now))
+                        val wait = native.raw.poll(address.managed, 0, deadline.pollMillis(now))
                         val _ = progress(wait, "wait for helper control backlog")
                         guard(deadline)
                     } else {
@@ -184,11 +185,11 @@ internal class ConfinedHelperChannel(
             val arena = scope.arena
             val data = arena.allocate(1)
             val control = arena.allocate(SupervisorSocketUtils.MSG_CONTROL_BUF_SIZE)
-            val iov = IovecSegment(arena.allocate(Layouts.IOVEC))
+            val iov = with(arena) { IovecSegment.allocate() }
             iov.setIovBase(data)
             iov.setIovLen(1)
-            val message = MsghdrSegment(arena.allocate(Layouts.MSGHDR))
-            message.setMsgIov(iov.segment)
+            val message = with(arena) { MsghdrSegment.allocate() }
+            message.setMsgIov(iov.managed.unwrap)
             message.setMsgIovlen(1)
             message.setMsgControl(control)
             var received: SupervisorOwnedFd? = null
@@ -198,7 +199,7 @@ internal class ConfinedHelperChannel(
                 message.setMsgControllen(control.byteSize())
                 message.setMsgFlags(0)
                 guard(deadline)
-                val result = native.networking.recvmsg(socket, ConfinedSegment(message.segment), NativeConstants.MSG_DONTWAIT or NativeConstants.MSG_CMSG_CLOEXEC)
+                val result = native.networking.recvmsg(socket, message.managed, NativeConstants.MSG_DONTWAIT or NativeConstants.MSG_CMSG_CLOEXEC)
                 val count = progress(result, "receive helper descriptor")
                 if (count != null) {
                     val descriptor = SupervisorSocketUtils.validateReceivedDescriptor(count, message, control, FileDescriptorRole.Generic, native.fileSystem)
@@ -227,9 +228,9 @@ internal class ConfinedHelperChannel(
             val arena = scope.arena
             val data = arena.allocate(bytes.size.toLong())
             MemorySegment.copy(bytes, 0, data, ValueLayout.JAVA_BYTE, 0, bytes.size)
-            val iov = IovecSegment(arena.allocate(Layouts.IOVEC))
-            val message = MsghdrSegment(arena.allocate(Layouts.MSGHDR))
-            message.setMsgIov(iov.segment)
+            val iov = with(arena) { IovecSegment.allocate() }
+            val message = with(arena) { MsghdrSegment.allocate() }
+            message.setMsgIov(iov.managed.unwrap)
             message.setMsgIovlen(1)
             var sent = 0
             while (sent < bytes.size) {
@@ -237,7 +238,7 @@ internal class ConfinedHelperChannel(
                 iov.setIovBase(data.asSlice(sent.toLong()))
                 iov.setIovLen((bytes.size - sent).toLong())
                 guard(deadline)
-                val result = native.networking.sendmsg(socket, ConfinedSegment(message.segment), NativeConstants.MSG_DONTWAIT or NativeConstants.MSG_NOSIGNAL)
+                val result = native.networking.sendmsg(socket, message.managed, NativeConstants.MSG_DONTWAIT or NativeConstants.MSG_NOSIGNAL)
                 val count = progress(result, "send helper frame")
                 guard(deadline)
                 if (count == null) continue
@@ -266,11 +267,11 @@ internal class ConfinedHelperChannel(
                 val buffer = ReceiveBuffer(
                     data = arena.allocate(size.toLong()),
                     control = arena.allocate(SupervisorSocketUtils.MSG_CONTROL_BUF_SIZE),
-                    iov = IovecSegment(arena.allocate(Layouts.IOVEC)),
-                    message = MsghdrSegment(arena.allocate(Layouts.MSGHDR)),
+                    iov = with(arena) { IovecSegment.allocate() },
+                    message = with(arena) { MsghdrSegment.allocate() },
                     size = size,
                 )
-                buffer.message.setMsgIov(buffer.iov.segment)
+                buffer.message.setMsgIov(buffer.iov.managed.unwrap)
                 buffer.message.setMsgIovlen(1)
                 buffer.message.setMsgControl(buffer.control)
                 var received = 0
@@ -293,7 +294,7 @@ internal class ConfinedHelperChannel(
         buffer.message.setMsgControllen(buffer.control.byteSize())
         buffer.message.setMsgFlags(0)
         guard(deadline)
-        val result = native.networking.recvmsg(socket, ConfinedSegment(buffer.message.segment), NativeConstants.MSG_DONTWAIT or NativeConstants.MSG_CMSG_CLOEXEC)
+        val result = native.networking.recvmsg(socket, buffer.message.managed, NativeConstants.MSG_DONTWAIT or NativeConstants.MSG_CMSG_CLOEXEC)
         // Successful recvmsg already owns received rights, even if cancellation won meanwhile.
         if (result is LinuxNative.SyscallResult.Success) SupervisorSocketUtils.rejectUnexpectedAncillary(buffer.message, buffer.control, native.fileSystem)
         val count = progress(result, "receive helper frame")

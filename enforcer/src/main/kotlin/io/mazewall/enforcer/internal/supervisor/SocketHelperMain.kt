@@ -98,7 +98,7 @@ internal object SocketHelperMain {
             token = token,
             fd = parent.pidfd,
             events = io.mazewall.ffi.NativeConstants.EPOLLIN,
-            registration = PollerRegistration.PidFd { Runtime.getRuntime().halt(ParentPidfd.OWNER_EXIT_CODE) },
+            registration = PollerRegistration.PidFd(onReadable = { Runtime.getRuntime().halt(ParentPidfd.OWNER_EXIT_CODE) }),
         )
         try {
             // Lock PR_SET_DUMPABLE=0 so same-UID peers cannot inspect /proc/<helperPid>/fd, /mem, or kernel wchan.

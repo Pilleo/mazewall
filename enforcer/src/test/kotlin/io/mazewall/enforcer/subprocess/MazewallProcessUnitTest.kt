@@ -192,9 +192,7 @@ internal class MazewallProcessUnitTest {
 
                 engine.subprocess.capabilities = SpawnCapabilities(hasAddChdirNp = true, hasAddCloseFromNp = false)
                 val strictSpec = MazewallProcess.builder(exec).degradedPolicy(ProcessDegradedPolicy.STRICT).buildSpecWithHostEnv(emptyMap(), tempDir)
-                assertThrows<UnsupportedKernelFeatureException> {
-                    SubprocessLauncher.start(strictSpec, engine, { poller }, isLinux = true, { 6 }, Arch.current(), 1000)
-                }
+                assertTrue(SubprocessLauncher.verifySpawnCapabilities(engine, strictSpec.degradedPolicy), "STRICT must fall back to CloseRangeUnshare when addclosefrom_np is absent")
 
                 engine.subprocess.capabilities = SpawnCapabilities(hasAddChdirNp = true, hasAddCloseFromNp = true)
                 val shebang = tempDir.resolve("script.sh")
@@ -269,7 +267,7 @@ internal class MazewallProcessUnitTest {
                     assertTrue(proc.supportsNormalTermination())
                     assertTrue(proc.isAlive)
                     recordedCloses = closedAddFds.toIntArray()
-                    assertEquals(listOf(55, 77), recordedCloses.toList())
+                    assertEquals(emptyList<Int>(), recordedCloses.toList(), "CloseRangeUnshare replaces /proc/self/fd explicit closes")
 
                     var killedSignal = -1
                     engine.subprocess.onPidfdSendSignal = { _, sig, _, _ ->
@@ -409,7 +407,7 @@ internal class MazewallProcessUnitTest {
                     )
                 try {
                     assertTrue((112 to ProcessNetworkPolicy.PreConnectedProxy.CHILD_FD) in dup2Bindings)
-                    assertEquals(listOf(55), explicitCloses)
+                    assertEquals(emptyList<Int>(), explicitCloses, "CloseRangeUnshare replaces /proc/self/fd explicit closes")
                     assertTrue(112 in closedFds)
                     assertFalse(113 in closedFds)
                     proc.proxyChannel?.close()

@@ -724,7 +724,7 @@ class PreparedHelperReadPlanTest {
                     a6: NativeArg,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
                     if (nr == NativeConstants.LANDLOCK_ADD_RULE_NR) {
-                        val attr = LandlockPathBeneathAttrSegment((a3 as NativeArg.MemoryArg).value.unwrap)
+                        val attr = LandlockPathBeneathAttrSegment.of((a3 as NativeArg.MemoryArg).value)
                         recordedParentFds += attr.getParentFd()
                         LinuxNative.SyscallResult.Success(0L)
                     } else {
