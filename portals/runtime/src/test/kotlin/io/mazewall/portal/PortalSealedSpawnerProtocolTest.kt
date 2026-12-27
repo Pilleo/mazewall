@@ -2,7 +2,8 @@
 
 package io.mazewall.portal
 
-import io.mazewall.portal.spi.PortalFilePin
+import io.mazewall.enforcer.api.PathPin
+import io.mazewall.portal.spi.PortalFilePins
 import io.mazewall.portal.spi.PortalSealedGroupEntry
 import io.mazewall.portal.spi.PortalSealedSpawnerProtocol
 import io.mazewall.portal.spi.PortalSealedSpawnerRequest
@@ -20,7 +21,7 @@ import kotlin.test.assertTrue
 class PortalSealedSpawnerProtocolTest {
     @Test
     fun `request and response codecs round-trip all sealed variants and reject corruption`() {
-        val pin = PortalFilePin(device = 42L, inode = 99L)
+        val pin = PathPin.Pinned(device = 42L, inode = 99L)
         val group =
             PortalSealedGroupEntry(
                 groupId = "digest-1",
@@ -81,20 +82,20 @@ class PortalSealedSpawnerProtocolTest {
     }
 
     @Test
-    fun `PortalFilePin captures regular files verifies match and rejects symlinks or replacement`(
+    fun `PortalFilePins captures regular files verifies match and rejects symlinks or replacement`(
         @TempDir dir: Path,
     ) {
         val file = Files.writeString(dir.resolve("artifact.jar"), "abc")
-        val pin = PortalFilePin.capture(file)
-        PortalFilePin.verifyUnchanged(file, pin)
+        val pin = PortalFilePins.capture(file)
+        PortalFilePins.verifyUnchanged(file, pin)
 
         val symlink = Files.createSymbolicLink(dir.resolve("link.jar"), file)
-        assertFailsWith<IllegalArgumentException> { PortalFilePin.capture(symlink) }
+        assertFailsWith<IllegalArgumentException> { PortalFilePins.capture(symlink) }
 
         val replacement = Files.writeString(dir.resolve("replacement.jar"), "xyz")
         Files.move(replacement, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-        assertFailsWith<IllegalStateException> { PortalFilePin.verifyUnchanged(file, pin) }
-        assertTrue(pin.inode != PortalFilePin.capture(file).inode || pin.device != PortalFilePin.capture(file).device)
+        assertFailsWith<IllegalStateException> { PortalFilePins.verifyUnchanged(file, pin) }
+        assertTrue(pin.inode != PortalFilePins.capture(file).inode || pin.device != PortalFilePins.capture(file).device)
     }
 
     @Test

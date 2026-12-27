@@ -29,8 +29,6 @@ import kotlin.system.exitProcess
  */
 public object PortalWorkerMain {
     public const val READY: String = "MAZEWALL_PORTAL_WORKER_READY"
-    private const val MAX_REJECTION_MESSAGE_CHARS = 1024
-    private const val MAX_CAUSE_CHAIN_DEPTH = 4
 
     @JvmStatic
     public fun main(args: Array<String>) {
@@ -279,8 +277,6 @@ public object PortalWorkerMain {
             Path.of(raw)
         }
 
-    // SUPPRESSION-RATIONALE: [process-exit-boundary] Any uncaught worker Throwable must map to halt(1) so non-daemon guest threads or hung shutdown hooks cannot keep the worker alive.
-    @Suppress("TooGenericExceptionCaught")
     private fun start(
         plan: WorkerLaunchPlan,
         preExecLandlock: Boolean = false,
@@ -289,9 +285,7 @@ public object PortalWorkerMain {
         policyBaselineProvider: () -> String = { PortalWorkerReady.BASELINE },
         installContainment: () -> InstallationReceipt,
     ) {
-        var exitCode = 0
-        var activeChannel: PortalChannel? = null
-        try {
+        PortalWorkerBootstrapShell.runWithHalt("portal worker failed") { onChannel ->
             // Idle workers survive quiet ticks; clean peer EOF stops the loop and I/O failures terminate.
             // Deadline is injectable for fast idle-tick tests (issue-20260824-011654).
             PortalWorkerOpenFiles.disableCoreDumps()
@@ -299,12 +293,7 @@ public object PortalWorkerMain {
             val receiptLifetime = PortalWorkerProcessReceiptLifetime()
             val sockets = RealSocketManager
             val connected = PortalWorkerInheritedFd.openSocket(plan, sockets)
-            val channel =
-                io.mazewall.platform.fd.ResourceRetirement
-                    .runWithRollback(
-                        action = { PortalChannel(connected, sockets, useEpollWait = false) },
-                        rollback = { sockets.close(connected) },
-                    ).also { activeChannel = it }
+            val channel = PortalWorkerBootstrapShell.openChannel(connected, sockets, onChannel)
             val startupChannel = PortalWorkerStartupChannel(channel)
             val transport = ChannelWorkerTransport(channel, plan.idleTimeoutMs)
             val watchdogActive = AtomicBoolean(true)
@@ -345,9 +334,7 @@ public object PortalWorkerMain {
                                 val checked = requireNotNull(startup)
                                 channel.sendControl(checked.toReady(policyBaselineProvider()).frame(), checked.deadline)
                             } else {
-                                println(READY)
-                                System.out.flush()
-                                check(!System.out.checkError()) { "portal worker readiness publication failed" }
+                                PortalWorkerBootstrapShell.publishStdoutReady(READY, "portal worker")
                             }
                         },
                     )
@@ -359,35 +346,7 @@ public object PortalWorkerMain {
                     attempt { guestLoader?.close() }
                 },
             )
-        } catch (failure: Throwable) {
-            exitCode = 1
-            try {
-                System.err.println("portal worker failed: ${formatFailureMessage(failure)}")
-                System.err.flush()
-            } catch (_: Throwable) {
-                // Best-effort diagnostic only before halting the worker process.
-            }
-        } finally {
-            try {
-                activeChannel?.stopPollerForHalt()
-            } catch (_: Throwable) {
-                // Proceed directly to halt regardless of poller cleanup state.
-            } finally {
-                Runtime.getRuntime().halt(exitCode)
-            }
         }
-    }
-
-    private fun formatFailureMessage(failure: Throwable): String {
-        val parts = mutableListOf<String>()
-        val visited = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
-        var current: Throwable? = failure
-        while (current != null && parts.size < MAX_CAUSE_CHAIN_DEPTH && visited.add(current)) {
-            val detail = current.message?.takeIf(String::isNotBlank)
-            parts += if (detail == null) current.javaClass.name else "${current.javaClass.name}: $detail"
-            current = current.cause
-        }
-        return parts.joinToString(" -> ").take(MAX_REJECTION_MESSAGE_CHARS)
     }
 
     internal fun createWorkerDispatcher(
@@ -620,25 +579,12 @@ public object PortalWorkerMain {
                     val current = installContainment()
                     receipt = current
                     receiptLifetime.retain(current)
-                    val _ = current.requireInstalled()
-                    current.failure?.let { throw it }
-                    check(current.fallback == io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL) { "worker receipt forbids fallback" }
-                    check(
-                        current.processWide &&
-                            current.landlockApplied &&
-                            current.progress?.processWide == true &&
-                            current.progress?.seccompApplied == true &&
-                            current.progress?.landlockApplied == true,
-                    ) {
-                        "worker requires newly installed process-wide Seccomp and filesystem containment"
-                    }
-                    val expectedPolicy = requiredPolicy()
-                    if (expectedPolicy != null) {
-                        check(current.requestedPolicy == expectedPolicy) { "installed worker policy does not match static baseline" }
-                        if (requireLandlockSignalScope) {
-                            val _ = current.requireProcessWideSignalIsolation()
-                        }
-                    }
+                    PortalWorkerBootstrapShell.verifyInstallationReceipt(
+                        receipt = current,
+                        roleLabel = "worker",
+                        expectedPolicy = requiredPolicy(),
+                        requireLandlockSignalScope = requireLandlockSignalScope,
+                    )
                     val initialized = PortalWorkerDriver(transport, createDispatcher(), maxConcurrency = maxConcurrency)
                     publishReady(current)
                     initialized to current
@@ -646,8 +592,7 @@ public object PortalWorkerMain {
                 rollback = { failure ->
                     // Closing RPC permits parent rollback before the JVM can print an uncaught failure.
                     attempt {
-                        System.err.println("portal worker startup rejected: ${formatFailureMessage(failure)}")
-                        System.err.flush()
+                        PortalWorkerBootstrapShell.writeBestEffortError("portal worker startup rejected", failure)
                     }
                     attempt { transport.retire() }
                     attempt { receipt?.let(receiptLifetime::executionEnded) }

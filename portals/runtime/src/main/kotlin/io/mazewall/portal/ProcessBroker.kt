@@ -7,6 +7,7 @@ import io.mazewall.enforcer.api.execution.ExecutionDiagnosticState
 import io.mazewall.enforcer.api.execution.ExecutionDiagnostics
 import io.mazewall.platform.MazewallException
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
@@ -46,6 +47,7 @@ import io.mazewall.portal.internal.StartupRetirement
 import io.mazewall.portal.internal.WorkerLaunchPreparer
 import io.mazewall.portal.internal.WorkerOwnership
 import io.mazewall.portal.internal.WorkerSlot
+import io.mazewall.portal.internal.attemptStep
 import io.mazewall.portal.internal.awaitBrokerCloseOperation
 import io.mazewall.portal.internal.awaitBrokerStartup
 import io.mazewall.portal.internal.awaitMaintenance
@@ -56,7 +58,6 @@ import io.mazewall.portal.internal.raiseBrokerFailure
 import io.mazewall.portal.internal.resolveBrokerIsolationGroup
 import io.mazewall.portal.internal.spawnWorkerFlow
 import io.mazewall.portal.internal.spawnWorkerWithJfr
-import io.mazewall.portal.spi.CleanupCollector
 import io.mazewall.portal.spi.PortalGenerationCaptures
 import io.mazewall.portal.spi.PortalGrantProvenance
 import io.mazewall.portal.spi.PortalInternalMethods
@@ -689,21 +690,21 @@ public class ProcessBroker internal constructor(
             is ClosePreparation.Execute -> outcome
         }
         val operation = preparation.operation
-        val cleanup = CleanupCollector()
+        val cleanup = ResourceRetirement()
+        val failures = mutableListOf<BrokerCleanupFailure>()
         var allRetired = false
         var failure: Throwable? = null
         try {
-            allRetired = retireOwnedResources(cleanup, preparation.startupToJoin, operation.deadline)
-            val outcome = cleanup.outcome()
-            failure = outcome.failureOrNull()
+            allRetired = retireOwnedResources(cleanup, failures, preparation.startupToJoin, operation.deadline)
+            failure = cleanup.finishFailure()
             if (failure == null && !allRetired) {
                 failure = IncompleteBrokerCleanupException(
                     "ProcessBroker close did not retire every owned resource",
-                    outcome.failures.map { BrokerCleanupFailure(it.resource, it.cause) },
+                    failures,
                 )
             }
         } catch (unexpected: Throwable) {
-            failure = cleanup.outcome().failureOrNull()?.let { CleanupFailures.merge(it, unexpected) } ?: unexpected
+            failure = cleanup.finishFailure()?.let { CleanupFailures.merge(it, unexpected) } ?: unexpected
         } finally {
             synchronized(registries.lifecycleGate) {
                 val current = runtimeState
@@ -722,30 +723,31 @@ public class ProcessBroker internal constructor(
 
     /** Retires every ownership registry after admission has been closed. */
     private fun retireOwnedResources(
-        cleanup: CleanupCollector,
+        cleanup: ResourceRetirement,
+        failures: MutableList<BrokerCleanupFailure>,
         startupToJoin: CountDownLatch?,
         deadline: Deadline,
     ): Boolean {
-        cleanup.attempt("operation dispatch shutdown") { operations.stop() }
-        cleanup.attempt("elastic scaler shutdown") { elasticScaler.stop() }
-        cleanup.attempt("maintenance shutdown") { workerOwnership.maintenance.shutdownNow() }
+        cleanup.attemptStep("operation dispatch shutdown", failures) { operations.stop() }
+        cleanup.attemptStep("elastic scaler shutdown", failures) { elasticScaler.stop() }
+        cleanup.attemptStep("maintenance shutdown", failures) { workerOwnership.maintenance.shutdownNow() }
         generationCaptures.cancel()
         val maintenanceStopped = awaitMaintenance(workerOwnership.maintenance, logger, deadline)
         multiplexedPool?.stopAll()
-        workerOwnership.retireHandoffs(cleanup)
+        workerOwnership.retireHandoffs(cleanup, failures)
         if (startupToJoin?.count == 1L) {
-            registries.provisionalSlots.toList().forEach { slot -> cleanup.attempt("provisional worker") { slotDestroyer.destroySlot(slot, deadline) } }
+            registries.provisionalSlots.toList().forEach { slot -> cleanup.attemptStep("provisional worker", failures) { slotDestroyer.destroySlot(slot, deadline) } }
         }
         val startupStopped = awaitBrokerStartup(startupToJoin, deadline)
         recycleCoordinator.drainStandby()
-        workerOwnership.retireAllSlots(cleanup, deadline)
+        workerOwnership.retireAllSlots(cleanup, deadline, failures)
         registries.provisionalAttempts.toList().forEach { attempt ->
-            cleanup.attempt("startup acquisition") { startupRetirement.retireStartupAttempt(attempt, registries.provisionalAttempts, deadline) }
+            cleanup.attemptStep("startup acquisition", failures) { startupRetirement.retireStartupAttempt(attempt, registries.provisionalAttempts, deadline) }
         }
-        workerOwnership.retireHandoffs(cleanup)
+        workerOwnership.retireHandoffs(cleanup, failures)
         val operationsStopped = operations.await(deadline)
         var capturesStopped = false
-        cleanup.attempt("generation capture ownership") { capturesStopped = generationCaptures.retire(deadline) }
+        cleanup.attemptStep("generation capture ownership", failures) { capturesStopped = generationCaptures.retire(deadline) }
         return capturesStopped && operationsStopped && maintenanceStopped && startupStopped && workerOwnership.allOwnedResourcesRetired(cleanup)
     }
 

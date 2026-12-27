@@ -3,13 +3,13 @@ package io.mazewall.portal.worker
 import io.mazewall.enforcer.api.PreExecLandlockLaunchRequest
 import io.mazewall.enforcer.api.PreExecLandlockLauncher
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.networking.SeqpacketSocket
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalInternalMethods
 import io.mazewall.portal.spi.PortalKind
-import io.mazewall.portal.spi.PortalSeqpacketBridge
 import io.mazewall.portal.wire.PortalMethod
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -42,7 +42,7 @@ class PortalNativeWorkerWxIntegrationTest {
 
         val engine = LinuxNative.snapshot()
         val sockets = RealSocketManager
-        val pair = PortalSeqpacketBridge.createStreamPair(engine)
+        val pair = SeqpacketSocket.createStreamPair(engine)
         val brokerFd = pair.first
         val workerFd = pair.second
         val channel = PortalChannel(brokerFd, sockets, useEpollWait = false)
@@ -137,7 +137,7 @@ class PortalNativeWorkerWxIntegrationTest {
 
         val engine = LinuxNative.snapshot()
         val sockets = RealSocketManager
-        val pair = PortalSeqpacketBridge.createStreamPair(engine)
+        val pair = SeqpacketSocket.createStreamPair(engine)
         val channel = PortalChannel(pair.first, sockets, useEpollWait = false)
         var process: Process? = null
         var outputReader: BufferedReader? = null

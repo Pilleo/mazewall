@@ -94,7 +94,7 @@ class PortalCgroupControllerTest {
             simulatedCgroupController().createAndAttach(root, 4242L, blockIoProfile())
         }
 
-        assertTrue(failure.message.orEmpty().contains("io controller"))
+        assertTrue(failure.message.orEmpty().contains("controller 'io'"))
         assertTrue(Files.list(root).use { paths -> paths.noneMatch { Files.isDirectory(it) } })
     }
 

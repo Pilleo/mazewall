@@ -1,9 +1,9 @@
 @file:OptIn(MazewallInternal::class)
 
 package io.mazewall.portal.internal
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.MazewallInternal
-import io.mazewall.portal.spi.CleanupCollector
 import io.mazewall.portal.spi.PosixPathTrust
 import java.net.ConnectException
 import java.net.UnixDomainSocketAddress
@@ -23,10 +23,7 @@ internal class PortalIsolatedLauncherLock private constructor(
     private val lock: FileLock,
 ) : Retireable {
     override fun retire() {
-        val cleanup = CleanupCollector()
-        cleanup.attempt("isolated launcher lock") { lock.close() }
-        cleanup.attempt("isolated launcher lock channel") { channel.close() }
-        cleanup.outcome().failureOrNull()?.let { throw it }
+        ResourceRetirement.closeAll(lock, channel)
     }
 
     companion object {

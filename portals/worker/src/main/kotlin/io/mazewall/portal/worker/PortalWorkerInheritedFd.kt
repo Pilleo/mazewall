@@ -1,5 +1,6 @@
 package io.mazewall.portal.worker
 
+import io.mazewall.ffi.networking.SeqpacketSocket
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.FdOwnership
@@ -7,7 +8,6 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.socket.SocketManager
-import io.mazewall.portal.spi.PortalSeqpacketBridge
 import io.mazewall.portal.spi.PortalWorkerArgs
 
 /** Parses and adopts `--inherited-fd 3` (`AF_UNIX` `SOCK_STREAM`) onto a `>= 4` `FD_CLOEXEC` slot. */
@@ -36,7 +36,7 @@ internal object PortalWorkerInheritedFd {
         engine: NativeEngine = LinuxNative.snapshot(),
     ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
         val inheritedFd = plan.inheritedFd ?: return sockets.connect(plan.socketPath)
-        return PortalSeqpacketBridge.adoptInheritedStream(engine, inheritedFd, MIN_DUP_FD)
+        return SeqpacketSocket.adoptInheritedStream(engine, inheritedFd, MIN_DUP_FD)
     }
 
     fun publishBootReadyIfInherited(

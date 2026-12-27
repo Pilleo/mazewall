@@ -1,13 +1,12 @@
 package io.mazewall.portal.worker
 
+import io.mazewall.enforcer.api.PathPin
+import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.PreExecLandlockLaunchRequest
 import io.mazewall.enforcer.api.PreExecLandlockLauncher
-import io.mazewall.ffi.NativeConstants
-import io.mazewall.ffi.memory.EpollEventSegment
-import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.networking.SeqpacketSocket
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
-import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
@@ -16,16 +15,17 @@ import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.fd.use
 import io.mazewall.platform.lifecycle.MazewallInternal
-import io.mazewall.platform.lifecycle.Pid
-import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.subprocess.ParentPidfd
+import io.mazewall.platform.subprocess.ProcessHardening
+import io.mazewall.platform.subprocess.SeqpacketSidecarLoop
 import io.mazewall.platform.syscall.PrctlCommand
-import io.mazewall.portal.spi.PortalFilePin
+import io.mazewall.portal.spi.PortalFilePins
 import io.mazewall.portal.spi.PortalSealedGroupEntry
 import io.mazewall.portal.spi.PortalSealedSpawnerProtocol
 import io.mazewall.portal.spi.PortalSealedSpawnerRequest
 import io.mazewall.portal.spi.PortalSealedSpawnerResponse
-import io.mazewall.portal.spi.PortalSeqpacketBridge
 import io.mazewall.portal.spi.PortalSpawnerErrorCode
+import io.mazewall.portal.spi.verifyPortalPeerCredentials
 import java.io.IOException
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -44,9 +44,6 @@ import java.util.concurrent.atomic.AtomicLong
 public object PortalSealedSpawnerMain {
     private const val CONTROL_SOCKET_RAW_FD = 3
     private const val DUPED_CONTROL_MIN_FD = 4
-    private const val CONTROL_EVENT_TOKEN = 1L
-    private const val HOST_PIDFD_TOKEN = 2L
-    private const val EPOLL_EVENT_CAPACITY = 4
     private const val DEFAULT_POLL_TIMEOUT_MS = 1_000
     private const val MIN_LANDLOCK_ABI = 1
     private const val MAX_CONCURRENT_CAP = 256
@@ -61,8 +58,8 @@ public object PortalSealedSpawnerMain {
         try {
             require(args.isEmpty()) { "PortalSealedSpawnerMain does not accept arguments" }
             val engine = LinuxNative.snapshot()
-            lockNonDumpable(engine)
-            val controlSocket = PortalSeqpacketBridge.adoptInheritedSeqpacket(engine, CONTROL_SOCKET_RAW_FD, DUPED_CONTROL_MIN_FD)
+            ProcessHardening.lockNonDumpable(engine, roleLabel = "PortalSealedSpawnerMain")
+            val controlSocket = SeqpacketSocket.adoptInherited(engine, CONTROL_SOCKET_RAW_FD, DUPED_CONTROL_MIN_FD)
             controlSocket.use(engine.fileSystem) { socket ->
                 runWithControlSocket(engine, socket)
             }
@@ -80,7 +77,7 @@ public object PortalSealedSpawnerMain {
         controlSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     ) {
         val sealPacket =
-            PortalSeqpacketBridge.recvPacket(
+            SeqpacketSocket.recvPacket(
                 engine = engine,
                 socket = controlSocket,
                 maxPayloadBytes = PortalSealedSpawnerProtocol.MAX_PACKET_BYTES,
@@ -101,7 +98,7 @@ public object PortalSealedSpawnerMain {
                         .toInt(),
                     landlockAbi = state.landlockAbi,
                 )
-            PortalSeqpacketBridge.sendPacket(engine, controlSocket, PortalSealedSpawnerProtocol.encodeResponse(ready))
+            SeqpacketSocket.sendPacket(engine, controlSocket, PortalSealedSpawnerProtocol.encodeResponse(ready))
             runEventLoop(engine, controlSocket, state)
         } finally {
             state.shutdownAll()
@@ -115,11 +112,14 @@ public object PortalSealedSpawnerMain {
     ): SpawnerState {
         validateSealMetadata(seal)
         verifyPeerCredentials(engine, controlSocket, seal.hostPid)
-        val hostPidfd = pinHostPidfd(engine, seal.hostPid)
+        val hostPidfd =
+            checkNotNull(ParentPidfd.pinExpectedParent(engine, seal.hostPid)) {
+                "Unexpected parent PID while pinning host pidfd: expected=${seal.hostPid}"
+            }.pidfd
         return ResourceRetirement.runWithRollback(
             action = {
                 lockNoNewPrivs(engine)
-                val landlockAbi = probeLandlockAbi(engine)
+                val landlockAbi = probeLandlockAbi()
                 check(landlockAbi >= MIN_LANDLOCK_ABI) {
                     "PortalSealedSpawnerMain requires Landlock ABI v$MIN_LANDLOCK_ABI+ (got v$landlockAbi)"
                 }
@@ -150,43 +150,7 @@ public object PortalSealedSpawnerMain {
         controlSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         expectedHostPid: Int,
     ) {
-        PortalSeqpacketBridge.verifyPeerCredentials(engine, controlSocket, expectedHostPid.toLong())
-    }
-
-    private fun pinHostPidfd(
-        engine: NativeEngine,
-        hostPid: Int,
-    ): FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership.Owned> {
-        val ppidBefore = engine.process
-            .getppid()
-            .getOrThrow("getppid(before pidfd)")
-            .toInt()
-        check(ppidBefore == hostPid) { "Unexpected parent PID before pinning: expected=$hostPid actual=$ppidBefore" }
-        val hostPidfd =
-            engine.process
-                .pidfdOpen(Pid(hostPid), 0)
-                .getFdOrThrow("pidfd_open(hostPid=$hostPid)", FileDescriptorRole.Pid)
-        return ResourceRetirement.runWithRollback(
-            action = {
-                val ppidAfter = engine.process
-                    .getppid()
-                    .getOrThrow("getppid(after pidfd)")
-                    .toInt()
-                check(ppidAfter == hostPid) {
-                    "Parent PID changed while pinning host pidfd: expected=$hostPid actual=$ppidAfter"
-                }
-                hostPidfd
-            },
-            rollback = {
-                if (hostPidfd.isLiveForIo()) hostPidfd.close(engine.fileSystem)
-            },
-        )
-    }
-
-    private fun lockNonDumpable(engine: NativeEngine) {
-        engine.process.prctl(PrctlCommand.SetDumpable(false)).getOrThrow("prctl(PR_SET_DUMPABLE, 0)")
-        val dumpable = engine.process.prctl(PrctlCommand.GetDumpable).getOrThrow("prctl(PR_GET_DUMPABLE)")
-        check(dumpable == 0L) { "PortalSealedSpawnerMain PR_GET_DUMPABLE remained $dumpable" }
+        verifyPortalPeerCredentials(engine, controlSocket, expectedHostPid.toLong())
     }
 
     private fun lockNoNewPrivs(engine: NativeEngine) {
@@ -195,36 +159,24 @@ public object PortalSealedSpawnerMain {
         check(nnp == 1L) { "PortalSealedSpawnerMain PR_GET_NO_NEW_PRIVS remained $nnp" }
     }
 
-    internal fun probeLandlockAbi(engine: NativeEngine): Int =
-        when (
-            val result =
-                engine.raw.syscall(
-                    NativeConstants.LANDLOCK_CREATE_RULESET_NR,
-                    NativeArg.LongArg(0L),
-                    NativeArg.LongArg(0L),
-                    NativeArg.LongArg(NativeConstants.LANDLOCK_CREATE_RULESET_VERSION),
-                )
-        ) {
-            is LinuxNative.SyscallResult.Success -> result.value.toInt()
-            is LinuxNative.SyscallResult.Error -> -1
-        }
+    internal fun probeLandlockAbi(): Int = Platform.featureSnapshot.matrix.landlockAbiVersion
 
     internal fun verifyPins(seal: PortalSealedSpawnerRequest.Seal) {
-        PortalFilePin.verifyUnchanged(Path.of(seal.javaExecutable), seal.javaExecutablePin)
+        PortalFilePins.verifyUnchanged(Path.of(seal.javaExecutable), seal.javaExecutablePin)
         seal.groups.forEach(::verifyGroupPins)
     }
 
     internal fun verifyGroupPins(group: PortalSealedGroupEntry) {
         group.modulePath.zip(group.modulePathPins).forEach { (path, pin) ->
-            PortalFilePin.verifyUnchanged(Path.of(path), pin)
+            PortalFilePins.verifyUnchanged(Path.of(path), pin)
         }
         group.guestClasspath.zip(group.guestClasspathPins).forEach { (path, pin) ->
-            PortalFilePin.verifyUnchanged(Path.of(path), pin)
+            PortalFilePins.verifyUnchanged(Path.of(path), pin)
         }
         val bundle = group.workerBundle
         val bundlePin = group.workerBundlePin
         if (bundle != null && bundlePin != null) {
-            PortalFilePin.verifyUnchanged(Path.of(bundle), bundlePin)
+            PortalFilePins.verifyUnchanged(Path.of(bundle), bundlePin)
         }
     }
 
@@ -233,92 +185,27 @@ public object PortalSealedSpawnerMain {
         controlSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         state: SpawnerState,
     ) {
-        val epfd =
-            engine.subprocess
-                .epollCreate1(NativeConstants.EPOLL_CLOEXEC)
-                .getFdOrThrow("epoll_create1(portal-spawner)", FileDescriptorRole.Epoll)
-        epfd.use(engine.fileSystem) { loopEpoll ->
-            addEpollInterest(
-                engine,
-                loopEpoll,
-                controlSocket.value,
-                CONTROL_EVENT_TOKEN,
-                NativeConstants.EPOLLIN or NativeConstants.EPOLLHUP or NativeConstants.EPOLLERR,
-            )
-            addEpollInterest(engine, loopEpoll, state.hostPidfd.value, HOST_PIDFD_TOKEN, NativeConstants.EPOLLIN)
-            NativeArena.ofConfined().use { arena ->
-                val events = EpollEventSegment.allocateArray(arena, EPOLL_EVENT_CAPACITY)
-                loopUntilExit(engine, loopEpoll, events, controlSocket, state)
-            }
-        }
+        SeqpacketSidecarLoop.run(
+            engine = engine,
+            controlFd = controlSocket.value,
+            hostPidfd = state.hostPidfd,
+            defaultTimeoutMs = DEFAULT_POLL_TIMEOUT_MS,
+            enforceDeadlinesAndNextTimeoutMs = { defaultMs ->
+                state.reapExitedWorkers()
+                defaultMs
+            },
+            onControlReadable = { handleControlReadable(engine, controlSocket, state) },
+            label = "portal-spawner",
+        )
     }
 
-    private fun addEpollInterest(
-        engine: NativeEngine,
-        epfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership>,
-        fd: Int,
-        token: Long,
-        mask: Int,
-    ) {
-        NativeArena.ofConfined().use { arena ->
-            val ev = EpollEventSegment.allocate(arena)
-            ev.setEvents(mask)
-            ev.setData(token)
-            engine.subprocess.epollCtl(epfd, NativeConstants.EPOLL_CTL_ADD, fd, ev.managed).getOrThrow("epoll_ctl(ADD)")
-        }
-    }
-
-    private fun loopUntilExit(
-        engine: NativeEngine,
-        epfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership>,
-        events: EpollEventSegment,
-        controlSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-        state: SpawnerState,
-    ) {
-        var keepRunning = true
-        while (keepRunning) {
-            state.reapExitedWorkers()
-            val ready = pollOnce(engine, epfd, events)
-            for (i in 0 until ready) {
-                val token = events.getData(i)
-                val revents = events.getEvents(i)
-                if (token == HOST_PIDFD_TOKEN) {
-                    keepRunning = false
-                } else if (token == CONTROL_EVENT_TOKEN) {
-                    keepRunning = handleControlEvent(engine, controlSocket, state, revents)
-                }
-                if (!keepRunning) break
-            }
-        }
-    }
-
-    private fun pollOnce(
-        engine: NativeEngine,
-        epfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership>,
-        events: EpollEventSegment,
-    ): Int {
-        while (true) {
-            when (val res = engine.subprocess.epollWait(epfd, events.managed, EPOLL_EVENT_CAPACITY, DEFAULT_POLL_TIMEOUT_MS)) {
-                is LinuxNative.SyscallResult.Success -> return res.value.toInt()
-                is LinuxNative.SyscallResult.Error -> {
-                    if (res.errno == NativeConstants.EINTR) continue
-                    res.throwErrno("epoll_wait(portal-spawner)")
-                }
-            }
-        }
-    }
-
-    internal fun handleControlEvent(
+    private fun handleControlReadable(
         engine: NativeEngine,
         controlSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         state: SpawnerState,
-        revents: Int,
     ): Boolean {
-        if ((revents and NativeConstants.EPOLLIN) == 0) {
-            return (revents and (NativeConstants.EPOLLHUP or NativeConstants.EPOLLERR)) == 0
-        }
         val packet =
-            PortalSeqpacketBridge.recvPacket(
+            SeqpacketSocket.recvPacket(
                 engine = engine,
                 socket = controlSocket,
                 maxPayloadBytes = PortalSealedSpawnerProtocol.MAX_PACKET_BYTES,
@@ -392,9 +279,9 @@ public object PortalSealedSpawnerMain {
         var worker: ActiveWorker? = null
         var controlSendFailed = false
         try {
-            PortalFilePin.verifyUnchanged(Path.of(state.seal.javaExecutable), state.seal.javaExecutablePin)
+            PortalFilePins.verifyUnchanged(Path.of(state.seal.javaExecutable), state.seal.javaExecutablePin)
             verifyGroupPins(group)
-            val pair = PortalSeqpacketBridge.createStreamPair(engine)
+            val pair = SeqpacketSocket.createStreamPair(engine)
             brokerSock = pair.first
             workerSock = pair.second
             val handleId = state.nextHandleId.incrementAndGet()
@@ -404,7 +291,7 @@ public object PortalSealedSpawnerMain {
             state.activeWorkers[handleId] = launched
             val response = PortalSealedSpawnerResponse.Spawned(handleId, launched.process.pid().toInt(), launched.landlockAbi)
             try {
-                PortalSeqpacketBridge.sendPacket(engine, controlSocket, PortalSealedSpawnerProtocol.encodeResponse(response), listOf(brokerSock))
+                SeqpacketSocket.sendPacket(engine, controlSocket, PortalSealedSpawnerProtocol.encodeResponse(response), listOf(brokerSock))
             } catch (sendFailure: IOException) {
                 controlSendFailed = true
                 throw sendFailure
@@ -447,6 +334,7 @@ public object PortalSealedSpawnerMain {
                 cgroupDir = cgroupPrepared
                 val command = PortalSealedSpawnerSupport.buildWorkerCommand(seal.javaExecutable, group, request, scratchDir)
                 val readOnlyPaths = PortalSealedSpawnerSupport.buildReadOnlyPaths(seal.javaHome, group)
+                val pinnedReadOnlyPaths = buildPinnedReadOnlyPaths(group)
                 val result =
                     PreExecLandlockLauncher.start(
                         PreExecLandlockLaunchRequest(
@@ -458,6 +346,7 @@ public object PortalSealedSpawnerMain {
                             redirectErrorStream = true,
                             readWritePaths = scratchDir?.let(::setOf).orEmpty(),
                             inheritedFd3 = workerSock,
+                            pinnedReadOnlyPaths = pinnedReadOnlyPaths,
                         ),
                     )
                 process = result.process
@@ -516,7 +405,7 @@ public object PortalSealedSpawnerMain {
         controlSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         response: PortalSealedSpawnerResponse,
     ) {
-        PortalSeqpacketBridge.sendPacket(engine, controlSocket, PortalSealedSpawnerProtocol.encodeResponse(response))
+        SeqpacketSocket.sendPacket(engine, controlSocket, PortalSealedSpawnerProtocol.encodeResponse(response))
     }
 
     private fun sendError(
@@ -527,6 +416,21 @@ public object PortalSealedSpawnerMain {
     ) {
         sendResponse(engine, controlSocket, PortalSealedSpawnerResponse.Error(code, message.take(MAX_ERROR_MESSAGE_CHARS)))
     }
+
+    internal fun buildPinnedReadOnlyPaths(group: PortalSealedGroupEntry): Map<Path, PathPin> =
+        buildMap {
+            group.modulePath.zip(group.modulePathPins).forEach { (path, pin) ->
+                put(Path.of(path), pin)
+            }
+            group.guestClasspath.zip(group.guestClasspathPins).forEach { (path, pin) ->
+                put(Path.of(path), pin)
+            }
+            val bundle = group.workerBundle
+            val bundlePin = group.workerBundlePin
+            if (bundle != null && bundlePin != null) {
+                put(Path.of(bundle), bundlePin)
+            }
+        }
 
     internal class ActiveWorker(
         val handleId: Long,
@@ -560,6 +464,8 @@ public object PortalSealedSpawnerMain {
                 try {
                     PortalSealedSpawnerSupport.removeCgroupDir(dir)
                 } catch (_: IOException) {
+                    // Best-effort cgroup cleanup on worker teardown.
+                } catch (_: io.mazewall.platform.cgroup.CgroupV2UnavailableException) {
                     // Best-effort cgroup cleanup on worker teardown.
                 }
             }
