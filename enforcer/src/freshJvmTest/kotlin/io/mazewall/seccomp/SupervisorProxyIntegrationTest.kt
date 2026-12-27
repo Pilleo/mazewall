@@ -457,6 +457,7 @@ class SupervisorProxyIntegrationTest : BaseIntegrationTest() {
         val policy = ProcessPolicyBuilder
             .denyList(RuntimeProfile.NATIVE_IMAGE)
             .base(Policy.PURE_COMPUTE_UNSAFE)
+            .allowMmapExec()
             .allow(Syscall.OPEN, Syscall.OPENAT)
             .build()
 
@@ -533,6 +534,7 @@ class SupervisorProxyIntegrationTest : BaseIntegrationTest() {
         val policy = ProcessPolicyBuilder
             .denyList(RuntimeProfile.NATIVE_IMAGE)
             .base(Policy.PURE_COMPUTE_UNSAFE)
+            .allowMmapExec()
             .allow(Syscall.OPEN, Syscall.OPENAT)
             .build()
 

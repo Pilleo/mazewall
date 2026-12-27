@@ -42,8 +42,15 @@ class SupervisorDoSIntegrationTest {
                 connections.add(fd)
             }
 
-            awaitCondition(description = "supervisor accepted its 200-connection capacity") {
-                getDescriptorCount(pid) >= baselineDescriptors + 200
+            if (baselineDescriptors >= 0) {
+                awaitCondition(description = "supervisor accepted its 200-connection capacity") {
+                    getDescriptorCount(pid) >= baselineDescriptors + 200
+                }
+            } else {
+                // Hardened SupervisorDaemon sets PR_SET_DUMPABLE=0, restricting /proc/<pid>/fd from same-UID readers.
+                awaitCondition(description = "supervisor spawned connection threads under PR_SET_DUMPABLE=0") {
+                    getThreadCount(pid) > baselineThreads
+                }
             }
 
             val currentThreads = getThreadCount(pid)
