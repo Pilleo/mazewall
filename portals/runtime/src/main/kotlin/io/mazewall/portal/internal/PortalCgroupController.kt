@@ -1,17 +1,14 @@
 package io.mazewall.portal.internal
+import io.mazewall.platform.cgroup.CgroupV2Controller
+import io.mazewall.platform.cgroup.CgroupV2UnavailableException
 import io.mazewall.portal.PortalBlockIoLimit
 import io.mazewall.portal.PortalCgroupUnavailableException
 import io.mazewall.portal.PortalCgroupUsage
 import io.mazewall.portal.PortalWorkerProfile
 import java.io.IOException
 import java.nio.charset.StandardCharsets
-import java.nio.file.FileSystemException
 import java.nio.file.Files
-import java.nio.file.LinkOption.NOFOLLOW_LINKS
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
-import java.nio.file.StandardOpenOption
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /** Local ownership boundary for one worker cgroup. */
@@ -61,10 +58,17 @@ internal fun PortalCgroupController.attachRequired(
 
 internal class LocalPortalCgroupController(
     private val createGroupDirectory: (Path) -> Path = Files::createDirectory,
-    private val readProcs: (Path) -> String? = ::readCgroupProcs,
-    private val sleepMillis: (Long) -> Unit = Thread::sleep,
+    readProcs: (Path) -> String? = ::readCgroupProcs,
+    sleepMillis: (Long) -> Unit = Thread::sleep,
 ) : PortalCgroupController {
     private val sequence = AtomicLong()
+    private val sharedController =
+        CgroupV2Controller(
+            readProcs = readProcs,
+            sleepMillis = sleepMillis,
+            releaseTimeoutMs = RELEASE_TIMEOUT_MS,
+            releasePollIntervalMs = RELEASE_POLL_INTERVAL_MS,
+        )
 
     override fun createAndAttach(
         root: Path,
@@ -150,59 +154,13 @@ internal class LocalPortalCgroupController(
     }
 
     override fun release(handle: PortalCgroupHandle) {
-        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(RELEASE_TIMEOUT_MS)
-        val procs = handle.directory.resolve("cgroup.procs")
-        while (true) {
-            val activeProcs = try {
-                readProcs(procs)?.trim()
-            } catch (failure: IOException) {
-                val unavailable = PortalCgroupUnavailableException(
-                    "could not read worker cgroup ${handle.directory.fileName}/cgroup.procs: ${failure.message ?: failure.javaClass.simpleName}",
-                )
-                unavailable.addSuppressed(failure)
-                throw unavailable
-            }
-            if (activeProcs.isNullOrEmpty()) break
-            sleepBeforeRetry(handle, deadlineNanos, "still has active processes after $RELEASE_TIMEOUT_MS ms")
-        }
-        while (true) {
-            try {
-                Files.deleteIfExists(handle.directory)
-                return
-            } catch (failure: IOException) {
-                if (isEbusy(failure) && deadlineNanos - System.nanoTime() > 0L) {
-                    sleepBeforeRetry(handle, deadlineNanos, "remained busy after $RELEASE_TIMEOUT_MS ms", failure)
-                    continue
-                }
-                val unavailable = PortalCgroupUnavailableException(
-                    "could not remove worker cgroup ${handle.directory.fileName}: ${failure.message ?: failure.javaClass.simpleName}",
-                )
-                unavailable.addSuppressed(failure)
-                throw unavailable
-            }
-        }
-    }
-
-    private fun sleepBeforeRetry(
-        handle: PortalCgroupHandle,
-        deadlineNanos: Long,
-        timeoutDetail: String,
-        cause: IOException? = null,
-    ) {
-        val remainingNanos = deadlineNanos - System.nanoTime()
-        if (remainingNanos <= 0L) {
-            val unavailable = PortalCgroupUnavailableException("worker cgroup ${handle.directory.fileName} $timeoutDetail")
-            if (cause != null) unavailable.addSuppressed(cause)
-            throw unavailable
-        }
-        val delayMs = TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceIn(1L, RELEASE_POLL_INTERVAL_MS)
         try {
-            sleepMillis(delayMs)
-        } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
-            val unavailable = PortalCgroupUnavailableException("interrupted while waiting for worker cgroup ${handle.directory.fileName} to drain")
-            unavailable.addSuppressed(interrupted)
-            if (cause != null) unavailable.addSuppressed(cause)
+            sharedController.releaseDirectory(handle.directory)
+        } catch (failure: CgroupV2UnavailableException) {
+            val unavailable = PortalCgroupUnavailableException(failure.message ?: "could not release worker cgroup")
+            failure.cause?.let(unavailable::addSuppressed)
+            unavailable.suppressed.forEach { _ -> }
+            failure.suppressed.forEach(unavailable::addSuppressed)
             throw unavailable
         }
     }
@@ -246,29 +204,17 @@ internal class LocalPortalCgroupController(
         root: Path,
         profile: PortalWorkerProfile,
     ) {
-        if (Files.isSymbolicLink(root) || !Files.isDirectory(root, NOFOLLOW_LINKS)) {
-            unavailable("delegated root must be a real directory")
-        }
-        val enabledControllers =
-            try {
-                Files
-                    .readString(root.resolve("cgroup.subtree_control"), StandardCharsets.UTF_8)
-                    .trim()
-                    .split(Regex("\\s+"))
-            } catch (_: IOException) {
-                unavailable("delegated root has no readable cgroup.subtree_control")
-            }.toSet()
-        if (profile.memoryMaxBytes != null && "memory" !in enabledControllers) {
-            unavailable("delegated root does not enable the memory controller for child groups")
-        }
-        if (profile.cpuLimit != null && "cpu" !in enabledControllers) {
-            unavailable("delegated root does not enable the cpu controller for child groups")
-        }
-        if (profile.maxTasks != null && "pids" !in enabledControllers) {
-            unavailable("delegated root does not enable the pids controller for child groups")
-        }
-        if (profile.resources.blockIo.isNotEmpty() && "io" !in enabledControllers) {
-            unavailable("delegated root does not enable the io controller for child groups")
+        val required =
+            buildSet {
+                if (profile.memoryMaxBytes != null) add("memory")
+                if (profile.cpuLimit != null) add("cpu")
+                if (profile.maxTasks != null) add("pids")
+                if (profile.resources.blockIo.isNotEmpty()) add("io")
+            }
+        try {
+            val _ = sharedController.validateDelegatedRoot(root, required)
+        } catch (failure: CgroupV2UnavailableException) {
+            unavailable(failure.message ?: "delegated cgroup root unavailable")
         }
     }
 
@@ -278,7 +224,7 @@ internal class LocalPortalCgroupController(
         path: Path,
         value: String,
     ) {
-        Files.writeString(path, "$value\n", StandardCharsets.UTF_8, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
+        sharedController.writeControl(path, value)
     }
 
     private companion object {
@@ -290,11 +236,9 @@ internal class LocalPortalCgroupController(
 private fun readCgroupProcs(path: Path): String? =
     try {
         Files.readString(path, StandardCharsets.UTF_8)
-    } catch (_: NoSuchFileException) {
+    } catch (_: java.nio.file.NoSuchFileException) {
         null
     }
-
-private fun isEbusy(failure: IOException): Boolean = failure is FileSystemException && failure.reason?.contains("Device or resource busy", ignoreCase = true) == true
 
 internal object RealPortalCgroupController : PortalCgroupController {
     private val delegate = LocalPortalCgroupController()

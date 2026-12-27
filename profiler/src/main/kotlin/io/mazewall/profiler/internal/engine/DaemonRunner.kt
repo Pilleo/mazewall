@@ -21,6 +21,8 @@ import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.seccomp.daemon.DaemonLivenessConfig
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
+import io.mazewall.platform.seccomp.daemon.SeccompDaemonMainShell
+import io.mazewall.platform.socket.NonblockingUnixStream
 import io.mazewall.platform.socket.SocketIo
 import io.mazewall.platform.subprocess.ParentPidfd
 import io.mazewall.profiler.internal.testing.TestSupervisorDaemonMode
@@ -48,7 +50,11 @@ internal class RealDaemonRunner(
             return
         }
         if (args[0] == TEST_SUPERVISOR_FLAG && args.size >= 2) {
-            runTestSupervisor(args[1])
+            SeccompDaemonMainShell.run(
+                args = args,
+                onExit = exitFn,
+                execute = { cliArgs, _ -> runTestSupervisor(cliArgs[1]) },
+            )
             return
         }
         val socketPath = args[0]
@@ -57,13 +63,19 @@ internal class RealDaemonRunner(
             runConfiguredEngine(customFactory(socketPath))
             return
         }
-        val native = LinuxNative.snapshot()
-        val pinnedParent = ParentPidfd.pinCurrentParent(native)
-        try {
-            runConfiguredEngine(createProductionEngine(socketPath, native, pinnedParent))
-        } finally {
-            pinnedParent.close(native)
-        }
+        SeccompDaemonMainShell.run(
+            args = args,
+            onExit = exitFn,
+            execute = { _, _ ->
+                val native = LinuxNative.snapshot()
+                val pinnedParent = ParentPidfd.pinCurrentParent(native)
+                try {
+                    runConfiguredEngine(createProductionEngine(socketPath, native, pinnedParent))
+                } finally {
+                    pinnedParent.close(native)
+                }
+            },
+        )
     }
 
     private fun runTestSupervisor(socketPath: String) {
@@ -212,8 +224,7 @@ internal class RealDaemonRunner(
         native: NativeEngine,
         fd: FileDescriptor<*, FdState.Open, FdOwnership>,
     ) {
-        val flags = native.raw.fcntl(fd, NativeConstants.F_GETFL, 0L).getOrThrow("fcntl(F_GETFL)")
-        native.raw.fcntl(fd, NativeConstants.F_SETFL, flags or NativeConstants.O_NONBLOCK).getOrThrow("fcntl(F_SETFL, O_NONBLOCK)")
+        val _ = NonblockingUnixStream.setNonblocking(native.raw, fd).getOrThrow("fcntl(F_SETFL, O_NONBLOCK)")
     }
 
     private companion object {

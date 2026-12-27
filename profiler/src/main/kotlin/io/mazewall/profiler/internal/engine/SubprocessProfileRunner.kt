@@ -8,6 +8,7 @@ import io.mazewall.enforcer.subprocess.ListenerFdSlot
 import io.mazewall.enforcer.subprocess.SubprocessObservedLauncher
 import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.subprocess.UninterruptibleWait
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.profiler.api.EbpfCapability
 import io.mazewall.profiler.api.ProfileEnvironment
@@ -202,42 +203,23 @@ internal object SubprocessProfileRunner {
         thread: Thread,
         timeoutMs: Long,
     ) {
-        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        var interrupted = Thread.interrupted()
-        try {
-            while (thread.isAlive) {
-                val remainingMs = ((deadlineNanos - System.nanoTime()) / 1_000_000L).coerceAtLeast(0L)
-                if (remainingMs <= 0L) break
-                try {
-                    thread.join(remainingMs)
-                } catch (_: InterruptedException) {
-                    interrupted = true
-                }
+        val _ =
+            UninterruptibleWait.awaitBounded(timeoutMs) { remainingNanos ->
+                val remainingMs = (remainingNanos / 1_000_000L).coerceAtLeast(1L)
+                thread.join(remainingMs)
+                !thread.isAlive
             }
-        } finally {
-            if (interrupted) Thread.currentThread().interrupt()
-        }
     }
 
     private fun waitUninterruptibly(
         process: Process,
         timeoutMs: Long,
     ) {
-        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        var interrupted = Thread.interrupted()
-        try {
-            while (process.isAlive) {
-                val remainingMs = ((deadlineNanos - System.nanoTime()) / 1_000_000L).coerceAtLeast(0L)
-                if (remainingMs <= 0L) break
-                try {
-                    process.waitFor(remainingMs, TimeUnit.MILLISECONDS)
-                } catch (_: InterruptedException) {
-                    interrupted = true
-                }
+        val _ =
+            UninterruptibleWait.awaitBounded(timeoutMs) { remainingNanos ->
+                val remainingMs = (remainingNanos / 1_000_000L).coerceAtLeast(1L)
+                process.waitFor(remainingMs, TimeUnit.MILLISECONDS)
             }
-        } finally {
-            if (interrupted) Thread.currentThread().interrupt()
-        }
     }
 
     private fun startStdinWriter(

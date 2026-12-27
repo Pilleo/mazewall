@@ -10,6 +10,7 @@ import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.CallAttribution
 import io.mazewall.profiler.api.FdKind
 import io.mazewall.profiler.api.IoBoundarySpec
@@ -30,7 +31,6 @@ import io.mazewall.profiler.internal.testing.InternalSnapshotGuard
 import io.mazewall.profiler.internal.testing.IoBoundaryEvaluator
 import io.mazewall.profiler.internal.testing.IoEventMeta
 import io.mazewall.profiler.internal.testing.IoSyscallObservation
-import io.mazewall.profiler.internal.testing.ObservedTestSyscall
 import io.mazewall.profiler.internal.testing.PayloadMemoryReader
 import io.mazewall.profiler.internal.testing.TaskCorrelation
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -68,22 +68,22 @@ class IoBoundaryEvaluatorTest {
         val vt55Carrier1 = correlation(logicalId = 55L, isVirtual = true, osName = "ForkJoinPool-1-")
         val vt55Carrier2 = correlation(logicalId = 55L, isVirtual = true, osName = "ForkJoinPool-2-")
         // WRITE -> WRITE -> READ -> WRITE -> READ = 2 roundtrips across carrier migration (0 sharing violations!)
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, vt55Carrier1))
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITEV, dbMeta, vt55Carrier1))
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.READ, dbMeta, vt55Carrier2))
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.SENDTO, dbMeta, vt55Carrier2))
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.RECVFROM, dbMeta, vt55Carrier1))
+        evaluator.evaluateSyscall(obs(Syscall.WRITE, dbMeta, vt55Carrier1))
+        evaluator.evaluateSyscall(obs(Syscall.WRITEV, dbMeta, vt55Carrier1))
+        evaluator.evaluateSyscall(obs(Syscall.READ, dbMeta, vt55Carrier2))
+        evaluator.evaluateSyscall(obs(Syscall.SENDTO, dbMeta, vt55Carrier2))
+        evaluator.evaluateSyscall(obs(Syscall.RECVFROM, dbMeta, vt55Carrier1))
         assertEquals(2, evaluator.totalDbRoundtrips())
         assertTrue(evaluator.violations().isEmpty())
 
         // Distinct logical thread 56 touching same DB_SOCKET cookie => CONCURRENT_FD_SHARING
         val vt56 = correlation(logicalId = 56L, isVirtual = true, osName = "ForkJoinPool-3-")
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, vt56))
+        evaluator.evaluateSyscall(obs(Syscall.WRITE, dbMeta, vt56))
         assertTrue(evaluator.violations().any { it.rule == ViolationRule.CONCURRENT_FD_SHARING })
 
         // Overlapping inFlight == 2 on same DB_SOCKET cookie => CONCURRENT_FD_SHARING
         val overlapEval = IoBoundaryEvaluator(spec)
-        overlapEval.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, vt55Carrier1, concurrentInFlight = 2))
+        overlapEval.evaluateSyscall(obs(Syscall.WRITE, dbMeta, vt55Carrier1, concurrentInFlight = 2))
         assertTrue(overlapEval.violations().any { it.rule == ViolationRule.CONCURRENT_FD_SHARING })
     }
 
@@ -105,19 +105,19 @@ class IoBoundaryEvaluatorTest {
 
         // Classpath JAR read is ignored
         val jarMeta = ObservedFdMetadata(20, FdKind.REGULAR_FILE_CLASSPATH, false, "/opt/app.jar", null, 0L, 1L, 20L)
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.READ, jarMeta, main))
+        evaluator.evaluateSyscall(obs(Syscall.READ, jarMeta, main))
         assertTrue(evaluator.violations().isEmpty())
 
         // External connect
         val extMeta = ObservedFdMetadata(21, FdKind.EXTERNAL_NETWORK_SOCKET, false, null, NetworkEndpoint("93.184.216.34", 443), 21L, 1L, 21L)
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.CONNECT, extMeta, main))
+        evaluator.evaluateSyscall(obs(Syscall.CONNECT, extMeta, main))
 
         // DNS socket + /etc/resolv.conf
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.OPENAT, null, main, pathOperand = "/etc/resolv.conf"))
+        evaluator.evaluateSyscall(obs(Syscall.OPENAT, null, main, pathOperand = "/etc/resolv.conf"))
 
         // Disk write to temp file after scope close (orphan!)
         val tempMeta = ObservedFdMetadata(22, FdKind.REGULAR_FILE_TEMP, false, "/tmp/leak.bin", null, 0L, 1L, 22L)
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, tempMeta, main, afterScopeClose = true, isAffiliated = true))
+        evaluator.evaluateSyscall(obs(Syscall.WRITE, tempMeta, main, afterScopeClose = true, isAffiliated = true))
 
         // Byte budget + FD leak
         val beforeFds = setOf(DescriptorKey(3, 1L, 3L, "/dev/null"))
@@ -159,17 +159,17 @@ class IoBoundaryEvaluatorTest {
         val unrelated = correlation(logicalId = 999L, isVirtual = false, osName = "other", scopeId = 99L)
 
         // Interrupted WRITE and READ on vt1 must roll back completely on onCommit(valid = false).
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, vt1, notifId = 1L))
+        evaluator.evaluateSyscall(obs(Syscall.WRITE, dbMeta, vt1, notifId = 1L))
         evaluator.onCommit(1L, valid = false)
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.READ, dbMeta, vt1, notifId = 2L))
+        evaluator.evaluateSyscall(obs(Syscall.READ, dbMeta, vt1, notifId = 2L))
         evaluator.onCommit(2L, valid = false)
         assertEquals(0, evaluator.totalDbRoundtrips())
         assertTrue(!evaluator.isTouchedFd(dbMeta))
 
         // Because vt1 was rolled back, vt2 becomes the valid owner with zero CONCURRENT_FD_SHARING.
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, vt2, notifId = 3L))
+        evaluator.evaluateSyscall(obs(Syscall.WRITE, dbMeta, vt2, notifId = 3L))
         evaluator.onCommit(3L, valid = true)
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.READ, dbMeta, vt2, notifId = 4L))
+        evaluator.evaluateSyscall(obs(Syscall.READ, dbMeta, vt2, notifId = 4L))
         evaluator.onCommit(4L, valid = true)
         assertEquals(1, evaluator.totalDbRoundtrips())
         assertTrue(evaluator.isTouchedFd(dbMeta))
@@ -177,19 +177,19 @@ class IoBoundaryEvaluatorTest {
 
         // Stale post-close event from unrelated thread before vt2 commit must not trigger orphan on stale fd.
         val freshEval = IoBoundaryEvaluator(spec)
-        freshEval.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, vt1, notifId = 5L))
+        freshEval.evaluateSyscall(obs(Syscall.WRITE, dbMeta, vt1, notifId = 5L))
         freshEval.onCommit(5L, valid = false)
-        freshEval.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, unrelated, afterScopeClose = true, isAffiliated = false, notifId = 6L))
+        freshEval.evaluateSyscall(obs(Syscall.WRITE, dbMeta, unrelated, afterScopeClose = true, isAffiliated = false, notifId = 6L))
         freshEval.onCommit(6L, valid = true)
         assertTrue(freshEval.violations().isEmpty())
     }
 
     @Test
     fun `shouldReadConnectTarget includes CONNECT, SENDTO, and SENDMSG`() {
-        assertTrue(IoBoundaryEvaluator.shouldReadConnectTarget(ObservedTestSyscall.CONNECT))
-        assertTrue(IoBoundaryEvaluator.shouldReadConnectTarget(ObservedTestSyscall.SENDTO))
-        assertTrue(IoBoundaryEvaluator.shouldReadConnectTarget(ObservedTestSyscall.SENDMSG))
-        assertTrue(!IoBoundaryEvaluator.shouldReadConnectTarget(ObservedTestSyscall.READ))
+        assertTrue(IoBoundaryEvaluator.shouldReadConnectTarget(Syscall.CONNECT))
+        assertTrue(IoBoundaryEvaluator.shouldReadConnectTarget(Syscall.SENDTO))
+        assertTrue(IoBoundaryEvaluator.shouldReadConnectTarget(Syscall.SENDMSG))
+        assertTrue(!IoBoundaryEvaluator.shouldReadConnectTarget(Syscall.READ))
     }
 
     @Test
@@ -425,9 +425,9 @@ class IoBoundaryEvaluatorTest {
                 osThreadName = "ForkJoinPool-2-",
             )
 
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, owner, notifId = 10L))
+        evaluator.evaluateSyscall(obs(Syscall.WRITE, dbMeta, owner, notifId = 10L))
         evaluator.onCommit(10L, valid = true)
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, intruder, notifId = 11L))
+        evaluator.evaluateSyscall(obs(Syscall.WRITE, dbMeta, intruder, notifId = 11L))
         evaluator.onCommit(11L, valid = true)
 
         val sharing = evaluator.violations().first { it.rule == ViolationRule.CONCURRENT_FD_SHARING }
@@ -435,8 +435,8 @@ class IoBoundaryEvaluatorTest {
         assertTrue(sharing.detail.contains("'audit-vt-2' (id=202)"), sharing.detail)
 
         // Post-close orphan I/O on socket reports peer=... and on file reports path=...
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, owner, afterScopeClose = true, isAffiliated = true))
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, fileMeta, owner, afterScopeClose = true, isAffiliated = true))
+        evaluator.evaluateSyscall(obs(Syscall.WRITE, dbMeta, owner, afterScopeClose = true, isAffiliated = true))
+        evaluator.evaluateSyscall(obs(Syscall.WRITE, fileMeta, owner, afterScopeClose = true, isAffiliated = true))
         val orphans = evaluator.violations().filter { it.rule == ViolationRule.ORPHANED_ASYNC_IO }
         assertEquals(2, orphans.size)
         assertTrue(orphans[0].detail.contains("peer=127.0.0.1:5432"), orphans[0].detail)
@@ -542,7 +542,7 @@ class IoBoundaryEvaluatorTest {
         // Read-only / stat syscalls on REGULAR_FILE_CLASSPATH are ignored when ignoreClasspathJars = true.
         evaluator.evaluateSyscall(
             IoSyscallObservation(
-                syscall = ObservedTestSyscall.NEWFSTATAT,
+                syscall = Syscall.FSTATAT,
                 syscallNumber = 262,
                 fdMeta = null,
                 pathOperand = "/app/lib/demo.jar",
@@ -554,7 +554,7 @@ class IoBoundaryEvaluatorTest {
         )
         evaluator.evaluateSyscall(
             IoSyscallObservation(
-                syscall = ObservedTestSyscall.OPENAT,
+                syscall = Syscall.OPENAT,
                 syscallNumber = 257,
                 fdMeta = null,
                 pathOperand = "/app/lib/demo.jar",
@@ -564,13 +564,13 @@ class IoBoundaryEvaluatorTest {
                 eventMeta = IoEventMeta(hasPathWriteIntent = false),
             ),
         )
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.READ, cpMeta, corr))
+        evaluator.evaluateSyscall(obs(Syscall.READ, cpMeta, corr))
         assertTrue(evaluator.violations().isEmpty(), "Expected read-only classpath access to pass: ${evaluator.violations()}")
 
         // Write-like syscalls (open-for-write, write, fsync, unlink) on REGULAR_FILE_CLASSPATH MUST still fail!
         evaluator.evaluateSyscall(
             IoSyscallObservation(
-                syscall = ObservedTestSyscall.OPENAT,
+                syscall = Syscall.OPENAT,
                 syscallNumber = 257,
                 fdMeta = null,
                 pathOperand = "/app/lib/demo.jar",
@@ -580,11 +580,11 @@ class IoBoundaryEvaluatorTest {
                 eventMeta = IoEventMeta(hasPathWriteIntent = true),
             ),
         )
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, cpMeta, corr))
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.FSYNC, cpMeta, corr))
+        evaluator.evaluateSyscall(obs(Syscall.WRITE, cpMeta, corr))
+        evaluator.evaluateSyscall(obs(Syscall.FSYNC, cpMeta, corr))
         evaluator.evaluateSyscall(
             IoSyscallObservation(
-                syscall = ObservedTestSyscall.UNLINKAT,
+                syscall = Syscall.UNLINKAT,
                 syscallNumber = 263,
                 fdMeta = null,
                 pathOperand = "/app/lib/demo.jar",
@@ -624,13 +624,13 @@ class IoBoundaryEvaluatorTest {
         val evaluator = IoBoundaryEvaluator(spec)
         val corr = correlation(logicalId = 401L, isVirtual = false, osName = "worker-null")
 
-        for (sc in listOf(ObservedTestSyscall.OPENAT, ObservedTestSyscall.OPENAT2, ObservedTestSyscall.STATX)) {
+        for (sc in listOf(Syscall.OPENAT, Syscall.OPENAT2, Syscall.STATX)) {
             evaluator.evaluateSyscall(obs(sc, null, corr, pathOperand = null))
         }
         val diskViolations = evaluator.violations().filter { it.rule == ViolationRule.FORBID_DISK_IO }
         assertEquals(3, diskViolations.size, "Expected all null-path disk syscalls to fail closed: $diskViolations")
 
-        evaluator.evaluateSyscall(obs(ObservedTestSyscall.OPENAT, null, corr, pathOperand = null, afterScopeClose = true))
+        evaluator.evaluateSyscall(obs(Syscall.OPENAT, null, corr, pathOperand = null, afterScopeClose = true))
         val orphanViolations = evaluator.violations().filter { it.rule == ViolationRule.ORPHANED_ASYNC_IO }
         assertEquals(1, orphanViolations.size, "Expected post-close null-path OPENAT to fail closed as orphan")
     }
@@ -670,18 +670,18 @@ class IoBoundaryEvaluatorTest {
                     val unknownBitArgs = longArrayOf(-100L, 0L, openHowUnknownBit.address(), Layouts.OPEN_HOW_SIZE)
                     val readOnlyArgs = longArrayOf(-100L, 0L, openHowReadOnly.address(), Layouts.OPEN_HOW_SIZE)
                     // Strict positive hasPathWriteIntent remains false for unreadable openat2 (barrier safety).
-                    assertFalse(reader.hasPathWriteIntent(tid, ObservedTestSyscall.OPENAT2, unreadableArgs, arch))
+                    assertFalse(reader.hasPathWriteIntent(tid, Syscall.OPENAT2, unreadableArgs, arch))
                     // Fail-closed hasFailClosedPathWriteIntent flags unreadable openat2, unknown bit, and O_ACCMODE=3.
-                    assertTrue(reader.hasFailClosedPathWriteIntent(tid, ObservedTestSyscall.OPENAT2, unreadableArgs, arch))
-                    assertTrue(reader.hasFailClosedPathWriteIntent(tid, ObservedTestSyscall.OPENAT2, unknownBitArgs, arch))
-                    assertFalse(reader.hasFailClosedPathWriteIntent(tid, ObservedTestSyscall.OPENAT2, readOnlyArgs, arch))
-                    assertTrue(reader.hasFailClosedPathWriteIntent(tid, ObservedTestSyscall.OPENAT, longArrayOf(-100L, 0L, 3L), arch))
+                    assertTrue(reader.hasFailClosedPathWriteIntent(tid, Syscall.OPENAT2, unreadableArgs, arch))
+                    assertTrue(reader.hasFailClosedPathWriteIntent(tid, Syscall.OPENAT2, unknownBitArgs, arch))
+                    assertFalse(reader.hasFailClosedPathWriteIntent(tid, Syscall.OPENAT2, readOnlyArgs, arch))
+                    assertTrue(reader.hasFailClosedPathWriteIntent(tid, Syscall.OPENAT, longArrayOf(-100L, 0L, 3L), arch))
                     val openUnknownArgs = longArrayOf(-100L, 0L, 1L shl 30)
-                    assertTrue(reader.hasFailClosedPathWriteIntent(tid, ObservedTestSyscall.OPENAT, openUnknownArgs, arch))
+                    assertTrue(reader.hasFailClosedPathWriteIntent(tid, Syscall.OPENAT, openUnknownArgs, arch))
                 }
 
                 ActiveTaskRegistry.openScope().use { scope ->
-                    val runInspect: (Long, ObservedTestSyscall, LongArray) -> Unit = { id, sc, args ->
+                    val runInspect: (Long, Syscall, LongArray) -> Unit = { id, sc, args ->
                         val ctx = InspectedNotifContext(id, selfTid, sc, sc.numberFor(arch), args, native, fdTable, reader)
                         IoBoundaryEvaluator.inspectAndEvaluate(ctx, scope.scopeId, config, evaluator, spec, startNanos, afterClose = false)
                         evaluator.onCommit(id, valid = true)
@@ -689,19 +689,19 @@ class IoBoundaryEvaluatorTest {
                     // Valid read-only OPENAT2 on classpath JAR passes.
                     runInspect(
                         1L,
-                        ObservedTestSyscall.OPENAT2,
+                        Syscall.OPENAT2,
                         longArrayOf(-100L, jarPathSeg.address(), openHowReadOnly.address(), Layouts.OPEN_HOW_SIZE),
                     )
                     assertTrue(evaluator.violations().isEmpty())
 
                     // Unreadable OPENAT2, unknown flag bit on OPENAT2, and O_ACCMODE=3 on OPENAT all fail closed.
-                    runInspect(2L, ObservedTestSyscall.OPENAT2, longArrayOf(-100L, jarPathSeg.address(), 0L, Layouts.OPEN_HOW_SIZE))
+                    runInspect(2L, Syscall.OPENAT2, longArrayOf(-100L, jarPathSeg.address(), 0L, Layouts.OPEN_HOW_SIZE))
                     runInspect(
                         3L,
-                        ObservedTestSyscall.OPENAT2,
+                        Syscall.OPENAT2,
                         longArrayOf(-100L, jarPathSeg.address(), openHowUnknownBit.address(), Layouts.OPEN_HOW_SIZE),
                     )
-                    runInspect(4L, ObservedTestSyscall.OPENAT, longArrayOf(-100L, jarPathSeg.address(), 3L))
+                    runInspect(4L, Syscall.OPENAT, longArrayOf(-100L, jarPathSeg.address(), 3L))
                     assertEquals(3, evaluator.violations().count { it.rule == ViolationRule.FORBID_DISK_IO })
                 }
             }
@@ -727,7 +727,7 @@ class IoBoundaryEvaluatorTest {
         )
 
     private fun obs(
-        syscall: ObservedTestSyscall,
+        syscall: Syscall,
         fdMeta: ObservedFdMetadata?,
         corr: TaskCorrelation,
         pathOperand: String? = null,

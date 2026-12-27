@@ -19,7 +19,7 @@ import io.mazewall.portal.Portals
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalKind
-import io.mazewall.portal.spi.PortalSeqpacketBridge
+import io.mazewall.ffi.networking.SeqpacketSocket
 import io.mazewall.portal.wire.PortalMethod
 import java.io.BufferedReader
 import java.io.File
@@ -553,7 +553,7 @@ private fun launchNativeWorker(
     extraArgs: List<String>,
 ): Triple<Process, BufferedReader, PortalChannel> {
     val engine = LinuxNative.snapshot()
-    val pair = PortalSeqpacketBridge.createStreamPair(engine)
+    val pair = SeqpacketSocket.createStreamPair(engine)
     val channel = PortalChannel(pair.first, RealSocketManager, useEpollWait = false)
     val launch =
         PreExecLandlockLauncher.start(

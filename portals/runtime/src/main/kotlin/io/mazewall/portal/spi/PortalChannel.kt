@@ -417,8 +417,8 @@ public class PortalChannel(
         val completed =
             sendLock.withRetirementDeadline(deadline) {
                 receiveLock.withRetirementDeadline(deadline) {
-                    val cleanup = CleanupCollector()
-                    cleanup.attempt("portal channel received capabilities") {
+                    val cleanup = ResourceRetirement()
+                    cleanup.attempt {
                         try {
                             Capability.closeAll(received)
                         } finally {
@@ -426,9 +426,9 @@ public class PortalChannel(
                         }
                     }
                     if (!socketRetired) {
-                        cleanup.attempt("portal channel socket") { retireSocket() }
+                        cleanup.attempt { retireSocket() }
                     }
-                    cleanup.outcome().failureOrNull()?.let { throw it }
+                    cleanup.finish()
                     true
                 } ?: false
             }
@@ -439,9 +439,9 @@ public class PortalChannel(
 
     private fun retireSocket() {
         synchronized(socketPollLock) {
-            val cleanup = CleanupCollector()
-            cleanup.attempt("portal channel epoll registration") { io.unregister() }
-            cleanup.attempt("portal channel socket") {
+            val cleanup = ResourceRetirement()
+            cleanup.attempt { io.unregister() }
+            cleanup.attempt {
                 try {
                     sockets.close(socket)
                     socketRetired = true
@@ -450,7 +450,7 @@ public class PortalChannel(
                     throw nativeFailure
                 }
             }
-            cleanup.outcome().failureOrNull()?.let { throw it }
+            cleanup.finish()
         }
     }
 

@@ -8,6 +8,7 @@ import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.ffi.ProfilerFfiLayouts
@@ -33,7 +34,7 @@ internal class PayloadMemoryReader(
     context(arena: NativeArena)
     fun readPathOperand(
         tid: Tid,
-        syscall: ObservedTestSyscall,
+        syscall: Syscall,
         args: LongArray,
     ): String? {
         val ptr = pathOperandPointer(syscall, args)
@@ -48,7 +49,7 @@ internal class PayloadMemoryReader(
     context(arena: NativeArena)
     fun readSocketTarget(
         tid: Tid,
-        syscall: ObservedTestSyscall,
+        syscall: Syscall,
         args: LongArray,
     ): NetworkEndpoint? {
         val target = socketTargetPointer(tid, syscall, args) ?: return null
@@ -66,55 +67,23 @@ internal class PayloadMemoryReader(
     context(arena: NativeArena)
     fun readWritePayload(
         tid: Tid,
-        syscall: ObservedTestSyscall,
+        syscall: Syscall,
         args: LongArray,
         maxBytes: Int = DEFAULT_MAX_PAYLOAD_BYTES,
     ): PayloadSample? {
         val limit = maxBytes.coerceIn(1, HARD_MAX_PAYLOAD_BYTES)
         val raw =
             when (syscall) {
-                ObservedTestSyscall.WRITE,
-                ObservedTestSyscall.SENDTO,
-                ObservedTestSyscall.PWRITE64,
+                Syscall.WRITE,
+                Syscall.SENDTO,
+                Syscall.PWRITE64,
                 -> readFlatBuffer(tid, args.getOrElse(1) { 0L }, args.getOrElse(2) { 0L }, limit)
-                ObservedTestSyscall.WRITEV,
-                ObservedTestSyscall.PWRITEV,
-                ObservedTestSyscall.PWRITEV2,
+                Syscall.WRITEV,
+                Syscall.PWRITEV,
+                Syscall.PWRITEV2,
                 -> readIovecArray(tid, args.getOrElse(1) { 0L }, args.getOrElse(2) { 0L }, limit)
-                ObservedTestSyscall.SENDMSG -> readSendmsgPayload(tid, args.getOrElse(1) { 0L }, limit)
-                ObservedTestSyscall.SOCKET,
-                ObservedTestSyscall.CONNECT,
-                ObservedTestSyscall.ACCEPT,
-                ObservedTestSyscall.ACCEPT4,
-                ObservedTestSyscall.RECVFROM,
-                ObservedTestSyscall.RECVMSG,
-                ObservedTestSyscall.READ,
-                ObservedTestSyscall.READV,
-                ObservedTestSyscall.OPEN,
-                ObservedTestSyscall.OPENAT,
-                ObservedTestSyscall.OPENAT2,
-                ObservedTestSyscall.CREAT,
-                ObservedTestSyscall.PREAD64,
-                ObservedTestSyscall.PREADV,
-                ObservedTestSyscall.PREADV2,
-                ObservedTestSyscall.FSYNC,
-                ObservedTestSyscall.FDATASYNC,
-                ObservedTestSyscall.STATX,
-                ObservedTestSyscall.NEWFSTATAT,
-                ObservedTestSyscall.UNLINK,
-                ObservedTestSyscall.UNLINKAT,
-                ObservedTestSyscall.FUTEX,
-                ObservedTestSyscall.FUTEX_WAITV,
-                ObservedTestSyscall.NANOSLEEP,
-                ObservedTestSyscall.CLOCK_NANOSLEEP,
-                ObservedTestSyscall.POLL,
-                ObservedTestSyscall.PPOLL,
-                ObservedTestSyscall.SELECT,
-                ObservedTestSyscall.PSELECT6,
-                ObservedTestSyscall.EPOLL_WAIT,
-                ObservedTestSyscall.EPOLL_PWAIT,
-                ObservedTestSyscall.EPOLL_PWAIT2,
-                -> null
+                Syscall.SENDMSG -> readSendmsgPayload(tid, args.getOrElse(1) { 0L }, limit)
+                else -> null
             } ?: return null
         return PayloadSample(raw, looksLikeTlsAppData(raw))
     }
@@ -139,102 +108,35 @@ internal class PayloadMemoryReader(
     }
 
     private fun pathOperandPointer(
-        syscall: ObservedTestSyscall,
+        syscall: Syscall,
         args: LongArray,
     ): Long =
         when (syscall) {
-            ObservedTestSyscall.OPEN,
-            ObservedTestSyscall.CREAT,
-            ObservedTestSyscall.UNLINK,
+            Syscall.OPEN,
+            Syscall.CREAT,
+            Syscall.UNLINK,
             -> args.getOrElse(0) { 0L }
-            ObservedTestSyscall.OPENAT,
-            ObservedTestSyscall.OPENAT2,
-            ObservedTestSyscall.STATX,
-            ObservedTestSyscall.NEWFSTATAT,
-            ObservedTestSyscall.UNLINKAT,
+            Syscall.OPENAT,
+            Syscall.OPENAT2,
+            Syscall.STATX,
+            Syscall.FSTATAT,
+            Syscall.UNLINKAT,
             -> args.getOrElse(1) { 0L }
-            ObservedTestSyscall.SOCKET,
-            ObservedTestSyscall.CONNECT,
-            ObservedTestSyscall.ACCEPT,
-            ObservedTestSyscall.ACCEPT4,
-            ObservedTestSyscall.SENDTO,
-            ObservedTestSyscall.RECVFROM,
-            ObservedTestSyscall.SENDMSG,
-            ObservedTestSyscall.RECVMSG,
-            ObservedTestSyscall.READ,
-            ObservedTestSyscall.WRITE,
-            ObservedTestSyscall.READV,
-            ObservedTestSyscall.WRITEV,
-            ObservedTestSyscall.PREAD64,
-            ObservedTestSyscall.PWRITE64,
-            ObservedTestSyscall.PREADV,
-            ObservedTestSyscall.PWRITEV,
-            ObservedTestSyscall.PREADV2,
-            ObservedTestSyscall.PWRITEV2,
-            ObservedTestSyscall.FSYNC,
-            ObservedTestSyscall.FDATASYNC,
-            ObservedTestSyscall.FUTEX,
-            ObservedTestSyscall.FUTEX_WAITV,
-            ObservedTestSyscall.NANOSLEEP,
-            ObservedTestSyscall.CLOCK_NANOSLEEP,
-            ObservedTestSyscall.POLL,
-            ObservedTestSyscall.PPOLL,
-            ObservedTestSyscall.SELECT,
-            ObservedTestSyscall.PSELECT6,
-            ObservedTestSyscall.EPOLL_WAIT,
-            ObservedTestSyscall.EPOLL_PWAIT,
-            ObservedTestSyscall.EPOLL_PWAIT2,
-            -> 0L
+            else -> 0L
         }
 
     context(arena: NativeArena)
     private fun socketTargetPointer(
         tid: Tid,
-        syscall: ObservedTestSyscall,
+        syscall: Syscall,
         args: LongArray,
     ): Pair<Long, Int>? =
         when (syscall) {
-            ObservedTestSyscall.CONNECT -> args.getOrElse(1) { 0L } to args.getOrElse(2) { 0L }.toInt()
-            ObservedTestSyscall.SENDTO ->
+            Syscall.CONNECT -> args.getOrElse(1) { 0L } to args.getOrElse(2) { 0L }.toInt()
+            Syscall.SENDTO ->
                 args.getOrElse(SENDTO_ADDR_ARG_INDEX) { 0L } to args.getOrElse(SENDTO_ADDRLEN_ARG_INDEX) { 0L }.toInt()
-            ObservedTestSyscall.SENDMSG -> readSendmsgTargetPointer(tid, args.getOrElse(1) { 0L })
-            ObservedTestSyscall.SOCKET,
-            ObservedTestSyscall.ACCEPT,
-            ObservedTestSyscall.ACCEPT4,
-            ObservedTestSyscall.RECVFROM,
-            ObservedTestSyscall.RECVMSG,
-            ObservedTestSyscall.READ,
-            ObservedTestSyscall.WRITE,
-            ObservedTestSyscall.READV,
-            ObservedTestSyscall.WRITEV,
-            ObservedTestSyscall.OPEN,
-            ObservedTestSyscall.OPENAT,
-            ObservedTestSyscall.OPENAT2,
-            ObservedTestSyscall.CREAT,
-            ObservedTestSyscall.PREAD64,
-            ObservedTestSyscall.PWRITE64,
-            ObservedTestSyscall.PREADV,
-            ObservedTestSyscall.PWRITEV,
-            ObservedTestSyscall.PREADV2,
-            ObservedTestSyscall.PWRITEV2,
-            ObservedTestSyscall.FSYNC,
-            ObservedTestSyscall.FDATASYNC,
-            ObservedTestSyscall.STATX,
-            ObservedTestSyscall.NEWFSTATAT,
-            ObservedTestSyscall.UNLINK,
-            ObservedTestSyscall.UNLINKAT,
-            ObservedTestSyscall.FUTEX,
-            ObservedTestSyscall.FUTEX_WAITV,
-            ObservedTestSyscall.NANOSLEEP,
-            ObservedTestSyscall.CLOCK_NANOSLEEP,
-            ObservedTestSyscall.POLL,
-            ObservedTestSyscall.PPOLL,
-            ObservedTestSyscall.SELECT,
-            ObservedTestSyscall.PSELECT6,
-            ObservedTestSyscall.EPOLL_WAIT,
-            ObservedTestSyscall.EPOLL_PWAIT,
-            ObservedTestSyscall.EPOLL_PWAIT2,
-            -> null
+            Syscall.SENDMSG -> readSendmsgTargetPointer(tid, args.getOrElse(1) { 0L })
+            else -> null
         }
 
     context(arena: NativeArena)
@@ -387,7 +289,7 @@ internal class PayloadMemoryReader(
     context(arena: NativeArena)
     fun hasPathWriteIntent(
         tid: Tid,
-        syscall: ObservedTestSyscall,
+        syscall: Syscall,
         args: LongArray,
         arch: Arch = Arch.current(),
     ): Boolean = evaluatePathWriteIntent(tid, syscall, args, arch, failClosed = false)
@@ -399,7 +301,7 @@ internal class PayloadMemoryReader(
     context(arena: NativeArena)
     internal fun hasFailClosedPathWriteIntent(
         tid: Tid,
-        syscall: ObservedTestSyscall,
+        syscall: Syscall,
         args: LongArray,
         arch: Arch = Arch.current(),
     ): Boolean = evaluatePathWriteIntent(tid, syscall, args, arch, failClosed = true)
@@ -407,56 +309,23 @@ internal class PayloadMemoryReader(
     context(arena: NativeArena)
     private fun evaluatePathWriteIntent(
         tid: Tid,
-        syscall: ObservedTestSyscall,
+        syscall: Syscall,
         args: LongArray,
         arch: Arch,
         failClosed: Boolean,
     ): Boolean =
         when (syscall) {
-            ObservedTestSyscall.CREAT,
-            ObservedTestSyscall.UNLINK,
-            ObservedTestSyscall.UNLINKAT,
+            Syscall.CREAT,
+            Syscall.UNLINK,
+            Syscall.UNLINKAT,
             -> true
-            ObservedTestSyscall.OPEN -> isWriteFlags(args.getOrElse(1) { 0L }, arch, failClosed)
-            ObservedTestSyscall.OPENAT -> isWriteFlags(args.getOrElse(2) { 0L }, arch, failClosed)
-            ObservedTestSyscall.OPENAT2 -> {
+            Syscall.OPEN -> isWriteFlags(args.getOrElse(1) { 0L }, arch, failClosed)
+            Syscall.OPENAT -> isWriteFlags(args.getOrElse(2) { 0L }, arch, failClosed)
+            Syscall.OPENAT2 -> {
                 val flags = readOpenAt2Flags(tid, args)
                 if (flags == null) failClosed else isWriteFlags(flags, arch, failClosed)
             }
-            ObservedTestSyscall.STATX,
-            ObservedTestSyscall.NEWFSTATAT,
-            ObservedTestSyscall.SOCKET,
-            ObservedTestSyscall.CONNECT,
-            ObservedTestSyscall.ACCEPT,
-            ObservedTestSyscall.ACCEPT4,
-            ObservedTestSyscall.SENDTO,
-            ObservedTestSyscall.RECVFROM,
-            ObservedTestSyscall.SENDMSG,
-            ObservedTestSyscall.RECVMSG,
-            ObservedTestSyscall.READ,
-            ObservedTestSyscall.WRITE,
-            ObservedTestSyscall.READV,
-            ObservedTestSyscall.WRITEV,
-            ObservedTestSyscall.PREAD64,
-            ObservedTestSyscall.PWRITE64,
-            ObservedTestSyscall.PREADV,
-            ObservedTestSyscall.PWRITEV,
-            ObservedTestSyscall.PREADV2,
-            ObservedTestSyscall.PWRITEV2,
-            ObservedTestSyscall.FSYNC,
-            ObservedTestSyscall.FDATASYNC,
-            ObservedTestSyscall.FUTEX,
-            ObservedTestSyscall.FUTEX_WAITV,
-            ObservedTestSyscall.NANOSLEEP,
-            ObservedTestSyscall.CLOCK_NANOSLEEP,
-            ObservedTestSyscall.POLL,
-            ObservedTestSyscall.PPOLL,
-            ObservedTestSyscall.SELECT,
-            ObservedTestSyscall.PSELECT6,
-            ObservedTestSyscall.EPOLL_WAIT,
-            ObservedTestSyscall.EPOLL_PWAIT,
-            ObservedTestSyscall.EPOLL_PWAIT2,
-            -> false
+            else -> false
         }
 
     private fun isWriteFlags(

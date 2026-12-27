@@ -3,20 +3,17 @@ package io.mazewall.portal.worker
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.PortalWorkerContainment
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.networking.SeqpacketSocket
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
-import io.mazewall.platform.fd.FileDescriptor
-import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.portal.Capability
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalFrame
-import io.mazewall.portal.spi.PortalSeqpacketBridge
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
 import java.nio.file.Path
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Dedicated GraalVM Native Image worker entrypoint enforcing inherited pre-exec Landlock
@@ -32,7 +29,6 @@ public object PortalNativeWorkerMain {
     public const val DEFAULT_IDLE_TIMEOUT_MS: Long = 30_000L
 
     private const val MIN_DUP_FD: Int = 4
-    private const val MAX_REJECTION_MESSAGE_CHARS: Int = 1024
 
     internal data class NativeWorkerConfig(
         val inheritedFd: Int,
@@ -60,21 +56,12 @@ public object PortalNativeWorkerMain {
         runMain(args, extraBuiltinDispatch = null)
     }
 
-    // SUPPRESSION-RATIONALE: [worker-boundary] Top-level native worker entrypoint catches any Throwable before halting with exit code 1 so no failure escapes to the host.
-    @Suppress("TooGenericExceptionCaught")
     public fun runMain(
         args: Array<String>,
         extraBuiltinDispatch: NativeExtraBuiltinDispatch? = null,
     ) {
-        var exitCode = 0
-        var activeChannel: PortalChannel? = null
-        try {
-            runWorker(args, extraBuiltinDispatch) { activeChannel = it }
-        } catch (failure: Throwable) {
-            exitCode = 1
-            writeBestEffortError(failure)
-        } finally {
-            haltAfterCleanup(activeChannel, exitCode)
+        PortalWorkerBootstrapShell.runWithHalt("native portal worker failed") { onChannel ->
+            runWorker(args, extraBuiltinDispatch, onChannel)
         }
     }
 
@@ -93,13 +80,8 @@ public object PortalNativeWorkerMain {
         hardenProcessStartup(engine)
         val sockets = RealSocketManager
         // Adopt FD 3 and configure O_NONBLOCK before installing TSYNC Seccomp (which denies fcntl(F_SETFL)).
-        val connected = PortalSeqpacketBridge.adoptInheritedStream(engine, config.inheritedFd, MIN_DUP_FD)
-        val channel =
-            ResourceRetirement
-                .runWithRollback(
-                    action = { PortalChannel(connected, sockets, useEpollWait = false) },
-                    rollback = { sockets.close(connected) },
-                ).also(onChannel)
+        val connected = SeqpacketSocket.adoptInheritedStream(engine, config.inheritedFd, MIN_DUP_FD)
+        val channel = PortalWorkerBootstrapShell.openChannel(connected, sockets, onChannel)
         channel.configureTransportBounds(
             sendPayloadLimit = config.maxResponseBytes,
             receivePayloadLimit = config.maxRequestBytes,
@@ -115,17 +97,9 @@ public object PortalNativeWorkerMain {
         verifyContainmentReceipt(receipt, receiptLifetime, config.allowScratchWrites)
         val dispatcher = createDispatcher(config.maxResponseBytes, engine, isolateDispatch, extraBuiltinDispatch)
         val driver = PortalWorkerDriver(ChannelWorkerTransport(channel, config.idleTimeoutMs), dispatcher, maxConcurrency = 1)
-        val watchdogActive = AtomicBoolean(true)
-        var watchdog: Thread? = null
-        try {
-            watchdog = PortalBrokerWatchdog.start(channel, watchdogActive)
-            println(READY)
-            System.out.flush()
-            check(!System.out.checkError()) { "native portal worker readiness publication failed" }
+        PortalWorkerBootstrapShell.withWatchdog(channel) {
+            PortalWorkerBootstrapShell.publishStdoutReady(READY, "native portal worker")
             driver.run()
-        } finally {
-            watchdogActive.set(false)
-            watchdog?.interrupt()
         }
     }
 
@@ -210,32 +184,8 @@ public object PortalNativeWorkerMain {
             }
         }
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Best-effort stderr diagnostic before halting must not mask the primary failure exit code.
-    @Suppress("TooGenericExceptionCaught")
     internal fun writeBestEffortError(failure: Throwable) {
-        try {
-            System.err.println(
-                "native portal worker failed: ${failure.message?.take(MAX_REJECTION_MESSAGE_CHARS) ?: failure.javaClass.name}",
-            )
-            System.err.flush()
-        } catch (_: Throwable) {
-            // Best-effort diagnostic only before halting the worker process.
-        }
-    }
-
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Proceed directly to halt regardless of poller cleanup state.
-    @Suppress("TooGenericExceptionCaught")
-    private fun haltAfterCleanup(
-        activeChannel: PortalChannel?,
-        exitCode: Int,
-    ) {
-        try {
-            activeChannel?.stopPollerForHalt()
-        } catch (_: Throwable) {
-            // Proceed directly to halt regardless of poller cleanup state.
-        } finally {
-            Runtime.getRuntime().halt(exitCode)
-        }
+        PortalWorkerBootstrapShell.writeBestEffortError("native portal worker failed", failure)
     }
 
     internal fun parseArgs(args: Array<String>): NativeWorkerConfig {

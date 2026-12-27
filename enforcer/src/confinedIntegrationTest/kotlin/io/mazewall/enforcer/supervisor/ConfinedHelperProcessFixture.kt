@@ -32,6 +32,7 @@ import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.lifecycle.Pid
@@ -184,7 +185,7 @@ internal object ConfinedHelperProcessFixture {
             )
         val owner = ProcessBuilder(ownerCommand).redirectError(ProcessBuilder.Redirect.INHERIT).start()
         var helper: ProcessHandle? = null
-        val cleanup = SocketCleanup()
+        val cleanup = ResourceRetirement()
         cleanup.attempt {
             val marker = java.util.concurrent.CompletableFuture
                 .supplyAsync {
@@ -220,7 +221,7 @@ internal object ConfinedHelperProcessFixture {
                 acquired.onExit().get(5, TimeUnit.SECONDS)
             }
         }
-        cleanup.rethrow()
+        cleanup.finish()
     }
 
     private data class FixtureWorkspace(

@@ -9,6 +9,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.daemon.LiveListenerAdmission
@@ -249,7 +250,7 @@ internal class ConfinedHelperControl(
         when (outcome) {
             SeccompCleanupOutcome.Complete -> owner.closed.countDown()
             is SeccompCleanupOutcome.Incomplete -> {
-                val cleanup = SocketCleanup()
+                val cleanup = ResourceRetirement()
                 outcome.failures.forEach { failure -> cleanup.attempt { throw failure } }
                 owner.closeFailure.compareAndSet(null, requireNotNull(cleanup.failure))
                 if (outcome.retryableOwnership.isEmpty()) owner.closed.countDown()
@@ -356,7 +357,7 @@ internal class ConfinedHelperControl(
     ) {
         var relay: ConfinedHelperRelay? = null
         var retirementFrame: ConfinedHelperChannel.ReceivedFrame? = null
-        val cleanup = SocketCleanup()
+        val cleanup = ResourceRetirement()
         try {
             cleanup.attempt {
                 channel.checkDeadline(received.localDeadline)
@@ -389,7 +390,7 @@ internal class ConfinedHelperControl(
             synchronized(gate) { if (controlSession.conversationOrNull === owner) revokeLiveAdmissions() }
             owner.ended.countDown()
         }
-        cleanup.rethrow()
+        cleanup.finish()
         retirementFrame?.let { retire(channel, it, owner) }
     }
 

@@ -57,10 +57,7 @@ internal object LinuxOpenFlags {
     fun isWrite(
         flags: Long,
         arch: Arch = Arch.current(),
-    ): Boolean {
-        val decoded = PlatformDecodedOpenFlags.decode(flags, arch)
-        return decoded.isWrite || OpenFlagBit.APPEND in decoded.flags
-    }
+    ): Boolean = PlatformDecodedOpenFlags.decode(flags, arch).isWrite
 
     fun classifyMode(
         flags: Long,

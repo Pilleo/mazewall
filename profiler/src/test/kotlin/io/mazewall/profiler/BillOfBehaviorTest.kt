@@ -619,7 +619,7 @@ class BillOfBehaviorTest {
             ProfileObservation.Syscall(
                 ObservationCorrelation(1, Tid(1)),
                 ObservationSource.STRACE,
-                "RECVMSG",
+                "UNMAPPED_TEST_SYSCALL",
                 paths = emptyList(),
             ),
         )
@@ -639,7 +639,7 @@ class BillOfBehaviorTest {
             environment = ProfileEnvironment("t", EbpfLoad.Denied("x")),
         )
         assertFalse(coverage.complete)
-        assertTrue(coverage.warnings.any { it.contains("unmapped syscall") && it.contains("RECVMSG") })
+        assertTrue(coverage.warnings.any { it.contains("unmapped syscall") && it.contains("UNMAPPED_TEST_SYSCALL") })
 
         assertFailsWith<IncompleteProfileException> {
             bob.toPolicy(coverage = coverage)

@@ -1,0 +1,109 @@
+package io.mazewall.profiler.internal.testing
+
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
+
+// @ref: docs/architecture/proposal-testing-profiler.md
+
+internal enum class TestSyscallCategory {
+    NETWORK_SOCKET,
+    FILESYSTEM,
+    BLOCKING_SYNC,
+    SLEEP,
+}
+
+/**
+ * `TestProfiler`-specific subset and classification over `:platform`'s canonical [Syscall] enum.
+ *
+ * Syscall numbers and Linux names live solely in [Syscall] and are cross-checked against
+ * `<sys/syscall.h>` by `CAbiLayoutOracleTest`.
+ */
+internal object TestSyscallCatalog {
+    private val categories: Map<Syscall, TestSyscallCategory> =
+        mapOf(
+            // Network & generic FD I/O
+            Syscall.SOCKET to TestSyscallCategory.NETWORK_SOCKET,
+            Syscall.CONNECT to TestSyscallCategory.NETWORK_SOCKET,
+            Syscall.ACCEPT to TestSyscallCategory.NETWORK_SOCKET,
+            Syscall.ACCEPT4 to TestSyscallCategory.NETWORK_SOCKET,
+            Syscall.SENDTO to TestSyscallCategory.NETWORK_SOCKET,
+            Syscall.RECVFROM to TestSyscallCategory.NETWORK_SOCKET,
+            Syscall.SENDMSG to TestSyscallCategory.NETWORK_SOCKET,
+            Syscall.RECVMSG to TestSyscallCategory.NETWORK_SOCKET,
+            Syscall.READ to TestSyscallCategory.FILESYSTEM,
+            Syscall.WRITE to TestSyscallCategory.FILESYSTEM,
+            Syscall.READV to TestSyscallCategory.FILESYSTEM,
+            Syscall.WRITEV to TestSyscallCategory.FILESYSTEM,
+            // Filesystem opens, positional I/O, metadata, durability, and mutation
+            Syscall.OPEN to TestSyscallCategory.FILESYSTEM,
+            Syscall.OPENAT to TestSyscallCategory.FILESYSTEM,
+            Syscall.OPENAT2 to TestSyscallCategory.FILESYSTEM,
+            Syscall.CREAT to TestSyscallCategory.FILESYSTEM,
+            Syscall.PREAD64 to TestSyscallCategory.FILESYSTEM,
+            Syscall.PWRITE64 to TestSyscallCategory.FILESYSTEM,
+            Syscall.PREADV to TestSyscallCategory.FILESYSTEM,
+            Syscall.PWRITEV to TestSyscallCategory.FILESYSTEM,
+            Syscall.PREADV2 to TestSyscallCategory.FILESYSTEM,
+            Syscall.PWRITEV2 to TestSyscallCategory.FILESYSTEM,
+            Syscall.FSYNC to TestSyscallCategory.FILESYSTEM,
+            Syscall.FDATASYNC to TestSyscallCategory.FILESYSTEM,
+            Syscall.STATX to TestSyscallCategory.FILESYSTEM,
+            Syscall.FSTATAT to TestSyscallCategory.FILESYSTEM,
+            Syscall.UNLINK to TestSyscallCategory.FILESYSTEM,
+            Syscall.UNLINKAT to TestSyscallCategory.FILESYSTEM,
+            // Blocking sync, sleep, and wait/poll syscalls
+            Syscall.FUTEX to TestSyscallCategory.BLOCKING_SYNC,
+            Syscall.FUTEX_WAITV to TestSyscallCategory.BLOCKING_SYNC,
+            Syscall.NANOSLEEP to TestSyscallCategory.SLEEP,
+            Syscall.CLOCK_NANOSLEEP to TestSyscallCategory.SLEEP,
+            Syscall.POLL to TestSyscallCategory.BLOCKING_SYNC,
+            Syscall.PPOLL to TestSyscallCategory.BLOCKING_SYNC,
+            Syscall.SELECT to TestSyscallCategory.BLOCKING_SYNC,
+            Syscall.PSELECT6 to TestSyscallCategory.BLOCKING_SYNC,
+            Syscall.EPOLL_WAIT to TestSyscallCategory.BLOCKING_SYNC,
+            Syscall.EPOLL_PWAIT to TestSyscallCategory.BLOCKING_SYNC,
+            Syscall.EPOLL_PWAIT2 to TestSyscallCategory.BLOCKING_SYNC,
+        )
+
+    private val WRITE_LIKE: Set<Syscall> =
+        setOf(
+            Syscall.WRITE,
+            Syscall.WRITEV,
+            Syscall.PWRITE64,
+            Syscall.PWRITEV,
+            Syscall.PWRITEV2,
+            Syscall.SENDTO,
+            Syscall.SENDMSG,
+        )
+
+    private val READ_LIKE: Set<Syscall> =
+        setOf(
+            Syscall.READ,
+            Syscall.READV,
+            Syscall.PREAD64,
+            Syscall.PREADV,
+            Syscall.PREADV2,
+            Syscall.RECVFROM,
+            Syscall.RECVMSG,
+        )
+
+    val monitored: Set<Syscall> = categories.keys
+
+    private val amd64ByNr: Map<Int, Syscall> =
+        monitored.filter { it.numberFor(Arch.AMD64) >= 0 }.associateBy { it.numberFor(Arch.AMD64) }
+
+    private val aarch64ByNr: Map<Int, Syscall> =
+        monitored.filter { it.numberFor(Arch.AARCH64) >= 0 }.associateBy { it.numberFor(Arch.AARCH64) }
+
+    fun categoryOf(syscall: Syscall): TestSyscallCategory = requireNotNull(categories[syscall]) { "Syscall $syscall is not in TestSyscallCatalog" }
+
+    fun isWriteLike(syscall: Syscall): Boolean = syscall in WRITE_LIKE
+
+    fun isReadLike(syscall: Syscall): Boolean = syscall in READ_LIKE
+
+    fun byNumber(arch: Arch): Map<Int, Syscall> =
+        when (arch) {
+            Arch.AMD64 -> amd64ByNr
+            Arch.AARCH64 -> aarch64ByNr
+        }
+}

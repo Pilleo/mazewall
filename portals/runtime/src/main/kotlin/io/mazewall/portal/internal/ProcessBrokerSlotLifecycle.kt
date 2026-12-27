@@ -6,6 +6,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.NativeCloseFailure
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.socket.PrivateUnixEndpoint
@@ -15,7 +16,6 @@ import io.mazewall.portal.PortalInstanceMode
 import io.mazewall.portal.PortalWorkerCrashReport
 import io.mazewall.portal.PortalWorkerLifecycle
 import io.mazewall.portal.PortalWorkerLifecycleState
-import io.mazewall.portal.spi.CleanupCollector
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.ProcessBrokerLifecycle
 import io.mazewall.portal.spi.ProcessBrokerLifecycleEvent
@@ -138,11 +138,12 @@ internal class WorkerRetirementTracker(
         get() = channel.isRetired && server.isRetired && process.isReaped && cgroup.isRetired && pump.isRetired && endpointRetired
 
     fun retireChannel(
-        cleanup: CleanupCollector,
+        cleanup: ResourceRetirement,
         resource: String,
         sockets: SocketManager,
         deadline: Deadline?,
         finalizeAbsent: Boolean,
+        failures: MutableList<BrokerCleanupFailure>? = null,
     ) {
         when (val current = channel) {
             ResourceSlot.Retired -> Unit
@@ -152,7 +153,7 @@ internal class WorkerRetirementTracker(
                     is ChannelTarget.Bound -> ({ target.channel.retire(deadline) })
                     is ChannelTarget.Peer -> ({ sockets.close(target.socket) })
                 }
-                WorkerResourceRetirement.retireChannel(cleanup, resource, action) {
+                WorkerResourceRetirement.retireChannel(cleanup, resource, action, failures) {
                     state = state.copy(channel = ResourceSlot.Retired)
                 }
             }
@@ -160,27 +161,29 @@ internal class WorkerRetirementTracker(
     }
 
     fun retireServer(
-        cleanup: CleanupCollector,
+        cleanup: ResourceRetirement,
         resource: String,
         sockets: SocketManager,
         finalizeAbsent: Boolean,
+        failures: MutableList<BrokerCleanupFailure>? = null,
     ) {
         when (val current = server) {
             ResourceSlot.Retired -> Unit
             ResourceSlot.Pending -> if (finalizeAbsent) state = state.copy(server = ResourceSlot.Retired)
             is ResourceSlot.Live ->
-                WorkerResourceRetirement.retireServer(cleanup, resource, sockets, current.value) {
+                WorkerResourceRetirement.retireServer(cleanup, resource, sockets, current.value, failures) {
                     state = state.copy(server = ResourceSlot.Retired)
                 }
         }
     }
 
     fun retireProcess(
-        cleanup: CleanupCollector,
+        cleanup: ResourceRetirement,
         label: String,
         deadline: Deadline?,
         unreapedMessage: () -> String,
         finalizeAbsent: Boolean,
+        failures: MutableList<BrokerCleanupFailure>? = null,
     ) {
         when (val current = process) {
             ProcessLifecycle.Reaped -> return
@@ -189,51 +192,53 @@ internal class WorkerRetirementTracker(
                 return
             }
             is ProcessLifecycle.Running ->
-                attemptInterruptibleRetirement(cleanup, label) {
+                attemptInterruptibleRetirement(cleanup, label, failures) {
                     current.handle.terminate(deadline)
                     state = state.copy(process = ProcessLifecycle.Destroyed(current.handle))
                 }
             is ProcessLifecycle.Destroyed -> Unit
         }
         val destroyed = process as? ProcessLifecycle.Destroyed ?: return
-        attemptInterruptibleRetirement(cleanup, "$label reap") {
+        attemptInterruptibleRetirement(cleanup, "$label reap", failures) {
             val exited = destroyed.handle.awaitExit(deadline.retirementWaitMillis(WORKER_REAP_TIMEOUT_MS), TimeUnit.MILLISECONDS)
             if (checkRetiredOrInterrupted(exited, unreapedMessage)) {
-                cleanup.attempt("$label launch streams") { destroyed.handle.closeStreams() }
+                cleanup.attemptStep("$label launch streams", failures) { destroyed.handle.closeStreams() }
                 state = state.copy(process = ProcessLifecycle.Reaped)
             }
         }
     }
 
     fun retireCgroup(
-        cleanup: CleanupCollector,
+        cleanup: ResourceRetirement,
         resource: String,
         controller: PortalCgroupController,
         finalizeAbsent: Boolean,
+        failures: MutableList<BrokerCleanupFailure>? = null,
     ) {
         when (val current = cgroup) {
             ResourceSlot.Retired -> Unit
             ResourceSlot.Pending -> if (finalizeAbsent) state = state.copy(cgroup = ResourceSlot.Retired)
             is ResourceSlot.Live ->
-                WorkerResourceRetirement.retireCgroup(cleanup, resource, controller, current.value) {
+                WorkerResourceRetirement.retireCgroup(cleanup, resource, controller, current.value, failures) {
                     state = state.copy(cgroup = ResourceSlot.Retired)
                 }
         }
     }
 
     fun retirePump(
-        cleanup: CleanupCollector,
+        cleanup: ResourceRetirement,
         label: String,
         output: InputStream?,
         deadline: Deadline?,
         unstoppedMessage: () -> String,
         finalizeAbsent: Boolean,
+        failures: MutableList<BrokerCleanupFailure>? = null,
     ) {
         when (val current = pump) {
             ResourceSlot.Retired -> Unit
             ResourceSlot.Pending -> {
                 if (finalizeAbsent) {
-                    output?.let { stream -> cleanup.attempt("$label stream") { stream.close() } }
+                    output?.let { stream -> cleanup.attemptStep("$label stream", failures) { stream.close() } }
                     state = state.copy(pump = ResourceSlot.Retired)
                 }
             }
@@ -245,6 +250,7 @@ internal class WorkerRetirementTracker(
                     pump = current.value,
                     deadline = deadline,
                     unstoppedMessage = unstoppedMessage,
+                    failures = failures,
                 ) { stopped ->
                     if (stopped) state = state.copy(pump = ResourceSlot.Retired)
                 }
@@ -252,7 +258,7 @@ internal class WorkerRetirementTracker(
     }
 
     fun retireEndpoint(
-        cleanup: CleanupCollector,
+        cleanup: ResourceRetirement,
         label: String,
         audit: Retireable?,
         auditCanary: Path?,
@@ -260,10 +266,11 @@ internal class WorkerRetirementTracker(
         endpoint: PrivateUnixEndpoint?,
         finalizeAbsent: Boolean,
         scratchDir: Path? = null,
+        failures: MutableList<BrokerCleanupFailure>? = null,
     ) {
         if (endpointRetired) return
         if (!finalizeAbsent) {
-            audit?.let { session -> cleanup.attempt("$label audit session") { session.retire() } }
+            audit?.let { session -> cleanup.attemptStep("$label audit session", failures) { session.retire() } }
             return
         }
         if (
@@ -275,6 +282,7 @@ internal class WorkerRetirementTracker(
                 landlockCanary = landlockCanary,
                 endpoint = endpoint,
                 scratchDir = scratchDir,
+                failures = failures,
             )
         ) {
             state = state.copy(endpointRetired = true)
@@ -324,21 +332,23 @@ internal class SlotDestroyer(
     ): Boolean =
         slot.retirementLock.withRetirementDeadlineOrInterrupted(deadline) {
             if (slot.fullyRetired) return@withRetirementDeadlineOrInterrupted true
-            val cleanup = CleanupCollector()
+            val cleanup = ResourceRetirement()
+            val failures = mutableListOf<BrokerCleanupFailure>()
             // Sample cgroup, exit status, and buffered output strictly before tearing down cgroup or pump.
-            cleanup.attempt("worker crash diagnostics") {
+            cleanup.attemptStep("worker crash diagnostics", failures) {
                 PortalSlotCrashReporter.captureBeforeRetirement(slot, cgroupController, logger, deadline, onCrashObserved)
             }
-            slot.retirement.retireChannel(cleanup, "worker RPC channel", sockets, deadline, finalizeAbsent = true)
-            slot.retirement.retireServer(cleanup, "worker listener socket", sockets, finalizeAbsent = true)
+            slot.retirement.retireChannel(cleanup, "worker RPC channel", sockets, deadline, finalizeAbsent = true, failures = failures)
+            slot.retirement.retireServer(cleanup, "worker listener socket", sockets, finalizeAbsent = true, failures = failures)
             slot.retirement.retireProcess(
                 cleanup = cleanup,
                 label = "worker process",
                 deadline = deadline,
                 unreapedMessage = { "portal worker did not exit after forced termination" },
                 finalizeAbsent = true,
+                failures = failures,
             )
-            slot.retirement.retireCgroup(cleanup, "worker cgroup", cgroupController, finalizeAbsent = true)
+            slot.retirement.retireCgroup(cleanup, "worker cgroup", cgroupController, finalizeAbsent = true, failures = failures)
             slot.retirement.retirePump(
                 cleanup = cleanup,
                 label = "worker output",
@@ -346,6 +356,7 @@ internal class SlotDestroyer(
                 deadline = deadline,
                 unstoppedMessage = { "portal worker output pump did not exit" },
                 finalizeAbsent = true,
+                failures = failures,
             )
             slot.retirement.retireEndpoint(
                 cleanup = cleanup,
@@ -356,8 +367,9 @@ internal class SlotDestroyer(
                 endpoint = slot.direct?.endpoint,
                 finalizeAbsent = true,
                 scratchDir = slot.direct?.scratchDir,
+                failures = failures,
             )
-            val attemptFailure = recordCleanupOutcome(slot, cleanup)
+            val attemptFailure = recordCleanupOutcome(slot, cleanup, failures)
             if (slot.fullyRetired) finalizeRetiredSlot(slot)
             attemptFailure?.let(::raiseBrokerFailure)
             slot.fullyRetired
@@ -365,12 +377,12 @@ internal class SlotDestroyer(
 
     private fun recordCleanupOutcome(
         slot: WorkerSlot,
-        cleanup: CleanupCollector,
+        cleanup: ResourceRetirement,
+        failures: List<BrokerCleanupFailure>,
     ): Throwable? {
-        val outcome = cleanup.outcome()
-        val attemptFailure = outcome.failureOrNull()
+        val attemptFailure = cleanup.finishFailure()
         if (attemptFailure != null) slot.retirementFailure = CleanupFailures.merge(slot.retirementFailure, attemptFailure)
-        outcome.failures.forEach { failure -> logger.log(Level.WARNING, "failed to release ${failure.resource}", failure.cause) }
+        failures.forEach { failure -> logger.log(Level.WARNING, "failed to release ${failure.resource}", failure.cause) }
         return attemptFailure
     }
 
@@ -746,13 +758,19 @@ internal class WorkerOwnership(
         }
     }
 
-    fun retireHandoffs(cleanup: CleanupCollector) {
-        registries.acceptedHandoffs.toList().forEach { handoff -> cleanup.attempt("accepted socket handoff") { retireHandoff(handoff) } }
+    fun retireHandoffs(
+        cleanup: ResourceRetirement,
+        failures: MutableList<BrokerCleanupFailure>? = null,
+    ) {
+        registries.acceptedHandoffs.toList().forEach { handoff ->
+            cleanup.attemptStep("accepted socket handoff", failures) { retireHandoff(handoff) }
+        }
     }
 
     fun retireAllSlots(
-        cleanup: CleanupCollector,
+        cleanup: ResourceRetirement,
         deadline: Deadline,
+        failures: MutableList<BrokerCleanupFailure>? = null,
     ) {
         val leftover = mutableListOf<WorkerSlot>()
         registries.idle.drainTo(leftover)
@@ -762,15 +780,15 @@ internal class WorkerOwnership(
             leftover.addAll(registries.retiringSlots)
             leftover.addAll(registries.provisionalSlots)
         }
-        leftover.distinct().forEach { slot -> cleanup.attempt("worker") { destroyer.destroySlot(slot, deadline) } }
+        leftover.distinct().forEach { slot -> cleanup.attemptStep("worker", failures) { destroyer.destroySlot(slot, deadline) } }
     }
 
-    fun allOwnedResourcesRetired(cleanup: CleanupCollector): Boolean =
+    fun allOwnedResourcesRetired(cleanup: ResourceRetirement): Boolean =
         registries.trackedSlots.isEmpty() &&
             registries.retiringSlots.isEmpty() &&
             registries.idle.isEmpty() &&
             registries.provisionalSlots.isEmpty() &&
             registries.provisionalAttempts.isEmpty() &&
             registries.acceptedHandoffs.isEmpty() &&
-            cleanup.outcome().complete
+            cleanup.failure == null
 }

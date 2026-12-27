@@ -267,7 +267,7 @@ public object TestProfiler {
     @MazewallExperimental
     @ApiStatus.Experimental
     @Throws(Exception::class)
-    public fun <T> callInTask(block: ThrowingCallable<T>): T = ActiveTaskRegistry.runInTask(currentScopeId()) { block.call() }
+    public fun <T> callInTask(block: Callable<T>): T = ActiveTaskRegistry.runInTask(currentScopeId()) { block.call() }
 
     /**
      * Calls [block] inside both `ScopedValue` and [enterTask] attribution pinned to [scopeId].
@@ -279,7 +279,7 @@ public object TestProfiler {
     @Throws(Exception::class)
     public fun <T> callInTask(
         scopeId: Long,
-        block: ThrowingCallable<T>,
+        block: Callable<T>,
     ): T {
         requirePositiveScopeId(scopeId)
         return ActiveTaskRegistry.runInTask(scopeId) { block.call() }
@@ -307,7 +307,7 @@ public object TestProfiler {
     @Throws(Exception::class)
     public fun <T> assertIoBoundaryValue(
         spec: IoBoundarySpec,
-        block: ThrowingCallable<T>,
+        block: Callable<T>,
     ): T? =
         if (!TestProfilerRuntime.checkPlatformGate(spec.onUnsupportedPlatform)) {
             null
@@ -339,7 +339,7 @@ public object TestProfiler {
     @Throws(Exception::class)
     public fun <T> assertNonBlockingThreadsValue(
         spec: NonBlockingSpec,
-        block: ThrowingCallable<T>,
+        block: Callable<T>,
     ): T? =
         if (!TestProfilerRuntime.checkPlatformGate(spec.onUnsupportedPlatform)) {
             null
@@ -352,7 +352,7 @@ public object TestProfiler {
     @Throws(Exception::class)
     public fun <T> withBarrier(
         barrier: SyscallBarrier,
-        block: ThrowingCallable<T>,
+        block: Callable<T>,
     ): T? =
         if (!TestProfilerRuntime.checkPlatformGate(barrier.onUnsupportedPlatform)) {
             null

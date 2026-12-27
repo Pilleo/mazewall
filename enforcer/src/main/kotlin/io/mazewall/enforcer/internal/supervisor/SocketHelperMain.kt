@@ -60,7 +60,7 @@ internal object SocketHelperMain {
         val parent =
             ParentPidfd.pinExpectedParent(native, expectedParentPid)
                 ?: Runtime.getRuntime().halt(ParentPidfd.OWNER_EXIT_CODE).let { error("unreachable") }
-        val cleanup = SocketCleanup()
+        val cleanup = ResourceRetirement()
         var channel: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
         cleanup.attempt {
             val adopted =
@@ -79,7 +79,7 @@ internal object SocketHelperMain {
         }
         cleanup.attempt { channel?.close(native.fileSystem) }
         cleanup.attempt { parent.close(native) }
-        cleanup.rethrow()
+        cleanup.finish()
     }
 
     private fun serveLegacy(
@@ -275,7 +275,7 @@ internal object SocketHelperMain {
         }
 
         fun serve() {
-            val cleanup = SocketCleanup()
+            val cleanup = ResourceRetirement()
             cleanup.attempt {
                 while (state !is ConfinedHelperState.Terminal) {
                     val received = transport.pollFrame(localDeadline) ?: continue
@@ -300,7 +300,7 @@ internal object SocketHelperMain {
                 }
             }
             cleanup.attempt { result?.retire() }
-            cleanup.rethrow()
+            cleanup.finish()
         }
     }
 

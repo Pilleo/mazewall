@@ -250,7 +250,7 @@ internal class LiveInstallationLifetime(
     fun closeAndAwait() {
         retire()
         check(Thread.currentThread() !== reactor) { "Live listener cannot await its own retirement" }
-        SocketCleanup.await(TimeUnit.SECONDS.toNanos(RETIRE_TIMEOUT_SECONDS)) { completed.await(it, TimeUnit.NANOSECONDS) }
+        awaitCleanupDeadline(TimeUnit.SECONDS.toNanos(RETIRE_TIMEOUT_SECONDS)) { completed.await(it, TimeUnit.NANOSECONDS) }
         synchronized(this) { phase.failureOrNull }?.let { throw it }
     }
 

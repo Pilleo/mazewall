@@ -14,6 +14,7 @@ import io.mazewall.ffi.memory.writeLong
 import io.mazewall.ffi.memory.writeShort
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.ContentionBudgetSpec
 import io.mazewall.profiler.api.IntThrowingConsumer
 import io.mazewall.profiler.api.IoBoundarySpec
@@ -30,7 +31,6 @@ import io.mazewall.profiler.internal.testing.InspectedNotifContext
 import io.mazewall.profiler.internal.testing.IoBoundaryEvaluator
 import io.mazewall.profiler.internal.testing.NonBlockingPurityEvaluator
 import io.mazewall.profiler.internal.testing.NotifDecision
-import io.mazewall.profiler.internal.testing.ObservedTestSyscall
 import io.mazewall.profiler.internal.testing.PayloadMemoryReader
 import io.mazewall.profiler.internal.testing.SyscallBarrierCoordinator
 import io.mazewall.profiler.internal.testing.TestProfilerRuntime
@@ -76,30 +76,30 @@ class TestProfilerInspectionPipelineTest {
                 // External CONNECT target (93.184.216.34:443)
                 val extAddr = ipv4Sockaddr(arena, byteArrayOf(93.toByte(), 184.toByte(), 216.toByte(), 34), 443)
                 fds.setSocket(fd = 20, ino = 200L, cookie = 2000L, nonBlocking = true, ip = null, port = 0)
-                handler.handle(notifCtx(1L, selfTid, ObservedTestSyscall.CONNECT, longArrayOf(20L, extAddr.address(), 16L), fds.table, payloadReader))
+                handler.handle(notifCtx(1L, selfTid, Syscall.CONNECT, longArrayOf(20L, extAddr.address(), 16L), fds.table, payloadReader))
                 assertTrue(evaluator.violations().isEmpty())
                 handler.onCommit(1L, valid = false)
                 assertTrue(evaluator.violations().isEmpty())
 
-                handler.handle(notifCtx(2L, selfTid, ObservedTestSyscall.CONNECT, longArrayOf(20L, extAddr.address(), 16L), fds.table, payloadReader))
+                handler.handle(notifCtx(2L, selfTid, Syscall.CONNECT, longArrayOf(20L, extAddr.address(), 16L), fds.table, payloadReader))
                 handler.onCommit(2L, valid = true)
 
                 // OPENAT on classpath jar (ignored) vs app disk file (flagged)
                 val jarPath = cString(arena, "/opt/app/lib/driver.jar")
                 val appPath = cString(arena, "/data/orders/export.csv")
-                handler.handle(notifCtx(3L, selfTid, ObservedTestSyscall.OPENAT, longArrayOf(-100L, jarPath.address(), 0L), fds.table, payloadReader))
+                handler.handle(notifCtx(3L, selfTid, Syscall.OPENAT, longArrayOf(-100L, jarPath.address(), 0L), fds.table, payloadReader))
                 handler.onCommit(3L, valid = true)
-                handler.handle(notifCtx(4L, selfTid, ObservedTestSyscall.OPENAT, longArrayOf(-100L, appPath.address(), 0L), fds.table, payloadReader))
+                handler.handle(notifCtx(4L, selfTid, Syscall.OPENAT, longArrayOf(-100L, appPath.address(), 0L), fds.table, payloadReader))
                 handler.onCommit(4L, valid = true)
 
                 // Post-close orphan write on affiliated thread
                 afterClose.set(true)
                 fds.setFile(fd = 21, ino = 210L, path = "/tmp/orphan.bin")
-                handler.handle(notifCtx(5L, selfTid, ObservedTestSyscall.WRITE, longArrayOf(21L, appPath.address(), 8L), fds.table, payloadReader))
+                handler.handle(notifCtx(5L, selfTid, Syscall.WRITE, longArrayOf(21L, appPath.address(), 8L), fds.table, payloadReader))
                 handler.onCommit(5L, valid = true)
 
                 // Unaffiliated tid touching untouched FD after close is ignored
-                handler.handle(notifCtx(6L, 999_991, ObservedTestSyscall.WRITE, longArrayOf(21L, appPath.address(), 8L), fds.table, payloadReader))
+                handler.handle(notifCtx(6L, 999_991, Syscall.WRITE, longArrayOf(21L, appPath.address(), 8L), fds.table, payloadReader))
                 handler.onCommit(6L, valid = true)
             }
         }
@@ -155,7 +155,7 @@ class TestProfilerInspectionPipelineTest {
             val openPath = cString(arena, "/data/blocking.txt")
 
             ActiveTaskRegistry.openScope().use {
-                val inspect: (Long, ObservedTestSyscall, LongArray) -> Unit = { id, sc, args ->
+                val inspect: (Long, Syscall, LongArray) -> Unit = { id, sc, args ->
                     NonBlockingPurityEvaluator.inspectAndEvaluate(
                         notifCtx(id, selfTid, sc, args, fds.table, payloadReader),
                         config,
@@ -165,21 +165,21 @@ class TestProfilerInspectionPipelineTest {
                     )
                 }
                 // Zero timeout poll & selector ppoll pass
-                inspect(1L, ObservedTestSyscall.POLL, longArrayOf(pollFile.address(), 1L, 0L))
-                inspect(2L, ObservedTestSyscall.PPOLL, longArrayOf(pollSelector.address(), 1L, tsNonZero.address()))
-                inspect(3L, ObservedTestSyscall.SELECT, longArrayOf(32L, selectRead.address(), 0L, 0L, tsZero.address()))
+                inspect(1L, Syscall.POLL, longArrayOf(pollFile.address(), 1L, 0L))
+                inspect(2L, Syscall.PPOLL, longArrayOf(pollSelector.address(), 1L, tsNonZero.address()))
+                inspect(3L, Syscall.SELECT, longArrayOf(32L, selectRead.address(), 0L, 0L, tsZero.address()))
                 // Non-zero poll/pselect on regular file flagged
-                inspect(4L, ObservedTestSyscall.POLL, longArrayOf(pollFile.address(), 1L, 50L))
-                inspect(5L, ObservedTestSyscall.PSELECT6, longArrayOf(32L, selectRead.address(), 0L, 0L, tsNonZero.address()))
+                inspect(4L, Syscall.POLL, longArrayOf(pollFile.address(), 1L, 50L))
+                inspect(5L, Syscall.PSELECT6, longArrayOf(32L, selectRead.address(), 0L, 0L, tsNonZero.address()))
                 // OPENAT + blocking socket + active futex (empty stack trace, no safepoint walk)
-                inspect(6L, ObservedTestSyscall.OPENAT, longArrayOf(-100L, openPath.address(), 0L))
-                inspect(7L, ObservedTestSyscall.READ, longArrayOf(32L, 0L, 16L))
-                inspect(8L, ObservedTestSyscall.FUTEX, longArrayOf(0L, 0L, 0L))
+                inspect(6L, Syscall.OPENAT, longArrayOf(-100L, openPath.address(), 0L))
+                inspect(7L, Syscall.READ, longArrayOf(32L, 0L, 16L))
+                inspect(8L, Syscall.FUTEX, longArrayOf(0L, 0L, 0L))
                 for (id in 1L..8L) evaluator.onCommit(id, valid = true)
             }
             // Unbound futex is ignored even with includeUnboundMatchingThreads = true
             NonBlockingPurityEvaluator.inspectAndEvaluate(
-                notifCtx(9L, selfTid, ObservedTestSyscall.FUTEX, longArrayOf(0L, 0L, 0L), fds.table, payloadReader),
+                notifCtx(9L, selfTid, Syscall.FUTEX, longArrayOf(0L, 0L, 0L), fds.table, payloadReader),
                 config,
                 evaluator,
                 spec,
@@ -232,18 +232,18 @@ class TestProfilerInspectionPipelineTest {
 
             assertInstanceOf(
                 NotifDecision.Continue::class.java,
-                writeHandler.handle(notifCtx(1L, selfTid, ObservedTestSyscall.READ, longArrayOf(40L, 0L, 8L), fds.table, payloadReader)),
+                writeHandler.handle(notifCtx(1L, selfTid, Syscall.READ, longArrayOf(40L, 0L, 8L), fds.table, payloadReader)),
             )
             assertInstanceOf(
                 NotifDecision.Continue::class.java,
                 writeHandler.handle(
-                    notifCtx(2L, selfTid, ObservedTestSyscall.WRITE, longArrayOf(40L, tlsSeg.address(), tls.size.toLong()), fds.table, payloadReader),
+                    notifCtx(2L, selfTid, Syscall.WRITE, longArrayOf(40L, tlsSeg.address(), tls.size.toLong()), fds.table, payloadReader),
                 ),
             )
             assertInstanceOf(
                 NotifDecision.HoldBarrier::class.java,
                 writeHandler.handle(
-                    notifCtx(3L, selfTid, ObservedTestSyscall.WRITE, longArrayOf(40L, sql.address(), 24L), fds.table, payloadReader),
+                    notifCtx(3L, selfTid, Syscall.WRITE, longArrayOf(40L, sql.address(), 24L), fds.table, payloadReader),
                 ),
             )
             writeHandler.onCommit(3L, valid = true)
@@ -263,7 +263,7 @@ class TestProfilerInspectionPipelineTest {
             val pathSeg = cString(arena, "/tmp/audit.log")
             assertInstanceOf(
                 NotifDecision.Continue::class.java,
-                pathHandler.handle(notifCtx(4L, selfTid, ObservedTestSyscall.OPENAT, longArrayOf(-100L, pathSeg.address(), 0L), fds.table, payloadReader)),
+                pathHandler.handle(notifCtx(4L, selfTid, Syscall.OPENAT, longArrayOf(-100L, pathSeg.address(), 0L), fds.table, payloadReader)),
             )
             assertInstanceOf(
                 NotifDecision.HoldBarrier::class.java,
@@ -271,7 +271,7 @@ class TestProfilerInspectionPipelineTest {
                     notifCtx(
                         5L,
                         selfTid,
-                        ObservedTestSyscall.OPENAT,
+                        Syscall.OPENAT,
                         longArrayOf(-100L, pathSeg.address(), NativeConstants.O_WRONLY.toLong()),
                         fds.table,
                         payloadReader,
@@ -362,7 +362,7 @@ class TestProfilerInspectionPipelineTest {
     private fun notifCtx(
         notifId: Long,
         tid: Int,
-        syscall: ObservedTestSyscall,
+        syscall: Syscall,
         args: LongArray,
         fdTable: FdDescriptorTable,
         payloadReader: PayloadMemoryReader,

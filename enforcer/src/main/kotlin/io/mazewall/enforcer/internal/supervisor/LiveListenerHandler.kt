@@ -172,7 +172,7 @@ private class LiveNotificationWork(
     context(arena: NativeArena)
     override fun poll(): NotificationProgress {
         check(phase !is WorkPhase.Finished && phase !is WorkPhase.ReadyAddFd)
-        val cleanup = SocketCleanup()
+        val cleanup = ResourceRetirement()
         var progress: NotificationProgress? = null
         cleanup.attempt { progress = if (authorizeEffects) advanceAuthorize() else advanceObserve() }
         val problem = cleanup.failure
@@ -359,7 +359,7 @@ private class LiveNotificationWork(
 
     private fun cancelAndDisposeHelperRead(
         state: WorkPhase.AwaitHelperRead,
-        cleanup: SocketCleanup? = null,
+        cleanup: ResourceRetirement? = null,
     ) {
         if (!state.handedOff.compareAndSet(false, true)) return
         val future = state.exchange.result
@@ -454,7 +454,7 @@ private class LiveNotificationWork(
     override fun retire() {
         val current = phase
         val failure = (current as? WorkPhase.Finished)?.failure
-        val cleanup = SocketCleanup(failure)
+        val cleanup = ResourceRetirement().apply { failure?.let(::record) }
         if (current is WorkPhase.ReadyAddFd) {
             current.descriptor.getAndSet(null)?.let { cleanup.attempt(it::retire) }
         }
@@ -465,6 +465,6 @@ private class LiveNotificationWork(
             cleanup.attempt { admission.finish(serial, false) }
             phase = WorkPhase.Finished()
         }
-        cleanup.rethrow()
+        cleanup.finish()
     }
 }

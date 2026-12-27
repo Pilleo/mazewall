@@ -3,6 +3,7 @@ package io.mazewall.profiler.internal.testing
 import io.mazewall.ffi.Layouts
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
+import io.mazewall.platform.syscall.Syscall
 import io.mazewall.seccomp.BpfActionGroup
 import io.mazewall.seccomp.BpfCustomRule
 import io.mazewall.seccomp.BpfProgram
@@ -15,7 +16,7 @@ import io.mazewall.seccomp.BpfStatus
 /**
  * Compiles the install-once cBPF filter for `TestProfiler`.
  *
- * Traps [ObservedTestSyscall] entries with `SECCOMP_RET_USER_NOTIF` while pre-filtering `futex(2)`
+ * Traps [TestSyscallCatalog] entries with `SECCOMP_RET_USER_NOTIF` while pre-filtering `futex(2)`
  * in kernel space so only `FUTEX_WAIT` and `FUTEX_WAIT_BITSET` (ignoring `PRIVATE` / `CLOCK_REALTIME`
  * modifier bits) notify the daemon. Control/inspection syscalls (`close`, `ioctl`, `fcntl`, `fstat`,
  * `getsockopt`, `getpeername`, `readlinkat`, `process_vm_readv`, `gettid`, `seccomp`) stay allowed.
@@ -35,7 +36,7 @@ internal object TestProfilerBpfFilter {
     private const val FUTEX_WAIT_BITSET = 9
 
     fun compile(arch: Arch): BpfProgram<BpfStatus.Verified> {
-        val futexNr = ObservedTestSyscall.FUTEX.numberFor(arch)
+        val futexNr = Syscall.FUTEX.numberFor(arch)
         val customRules =
             if (futexNr >= 0) {
                 val opOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + FUTEX_OP_ARG_INDEX * ARG_STRIDE_BYTES
@@ -68,9 +69,9 @@ internal object TestProfilerBpfFilter {
                 emptyList()
             }
         val notifyNumbers =
-            ObservedTestSyscall.entries
+            TestSyscallCatalog.monitored
                 .asSequence()
-                .filter { it != ObservedTestSyscall.FUTEX }
+                .filter { it != Syscall.FUTEX }
                 .map { it.numberFor(arch) }
                 .filter { it >= 0 }
                 .distinct()

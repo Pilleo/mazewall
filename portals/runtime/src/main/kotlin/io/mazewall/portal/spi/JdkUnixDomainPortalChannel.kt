@@ -112,12 +112,12 @@ public class JdkUnixDomainPortalChannel(
 
         public override fun close() {
             if (closed.compareAndSet(false, true)) {
-                val cleanup = CleanupCollector()
-                cleanup.attempt("JDK Unix domain server channel") { serverChannel.close() }
-                cleanup.attempt("JDK Unix domain socket path") {
+                val cleanup = ResourceRetirement()
+                cleanup.attempt { serverChannel.close() }
+                cleanup.attempt {
                     val _ = Files.deleteIfExists(socketPath)
                 }
-                cleanup.outcome().failureOrNull()?.let { throw it }
+                cleanup.finish()
             }
         }
     }
@@ -149,12 +149,12 @@ public class JdkUnixDomainPortalChannel(
                     Server(serverChannel, socketPath)
                 },
                 rollback = {
-                    val cleanup = CleanupCollector()
-                    cleanup.attempt("JDK Unix domain server channel") { serverChannel.close() }
-                    cleanup.attempt("JDK Unix domain socket path") {
+                    val cleanup = ResourceRetirement()
+                    cleanup.attempt { serverChannel.close() }
+                    cleanup.attempt {
                         val _ = Files.deleteIfExists(socketPath)
                     }
-                    cleanup.outcome().failureOrNull()?.let { throw it }
+                    cleanup.finish()
                 },
             )
         }

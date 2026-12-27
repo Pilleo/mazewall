@@ -4,6 +4,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.PrivateUnixEndpoint
@@ -15,7 +16,6 @@ import io.mazewall.portal.PortalInstanceMode
 import io.mazewall.portal.PortalRestartBudget
 import io.mazewall.portal.PortalWorkerLifecycle
 import io.mazewall.portal.PortalWorkerProfile
-import io.mazewall.portal.spi.CleanupCollector
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalIncompleteFrameException
 import io.mazewall.portal.spi.PortalReadTimeoutException
@@ -103,7 +103,7 @@ class PortalSlotRetirementResilienceTest {
                 closeCount.incrementAndGet()
             }
         }
-        val cleanup = CleanupCollector()
+        val cleanup = ResourceRetirement()
 
         tracker.retirePump(
             cleanup = cleanup,
@@ -248,7 +248,7 @@ class PortalSlotRetirementResilienceTest {
             assertIs<ProcessBrokerLifecycle.Failed>(harness.lifecycle.get())
             assertTrue(harness.registries.trackedSlots.isEmpty())
             assertEquals(setOf(dead), harness.registries.retiringSlots.toSet())
-            assertFalse(harness.ownership.allOwnedResourcesRetired(CleanupCollector()))
+            assertFalse(harness.ownership.allOwnedResourcesRetired(ResourceRetirement()))
         } finally {
             allowRelease.set(true)
             harness.close(dead)

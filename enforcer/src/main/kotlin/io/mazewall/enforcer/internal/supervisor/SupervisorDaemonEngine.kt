@@ -27,6 +27,7 @@ internal class SupervisorDaemonEngine(
     connectionExecutor: java.util.concurrent.ExecutorService? = null,
     peerAuthenticator: ((FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) -> Unit)? = null,
     private val onConfinedSealed: (() -> Unit)? = null,
+    beforeReady: (() -> Unit)? = null,
     private val liveness: DaemonLivenessConfig = DaemonLivenessConfig.NONE,
 ) : Retireable {
     private val admission = SupervisorAdmission()
@@ -55,6 +56,7 @@ internal class SupervisorDaemonEngine(
         socketManager = socketManager,
         hooks = SeccompConnectionHooks(
             peerAuthenticator = peerAuthenticator,
+            beforeReady = beforeReady,
             beforeListener = confinedBootstrap?.let { { socket, deadline -> requireNotNull(confinedControl).handle(socket, deadline) } },
             liveListenerFactory = { live, socket, listener ->
                 val original = live as ConfinedHelperControl.LiveAdmission

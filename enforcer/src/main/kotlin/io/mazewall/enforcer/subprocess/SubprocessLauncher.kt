@@ -27,6 +27,7 @@ import io.mazewall.platform.subprocess.Dup2Binding
 import io.mazewall.platform.subprocess.ElfInterpreterParser
 import io.mazewall.platform.subprocess.ElfLinkage
 import io.mazewall.platform.subprocess.MIN_SAFE_CHILD_FD
+import io.mazewall.platform.subprocess.PosixSpawnCore
 import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import io.mazewall.platform.subprocess.SubprocessFileActionsPlan
 import io.mazewall.platform.subprocess.SubprocessPipeInputStream
@@ -261,12 +262,7 @@ internal object SubprocessLauncher {
                     ResourceRetirement.runWithRollback(
                         action = {
                             val minUnreservedFd = landlockOnlyMinUnreservedFd(spec, inheritedFd3)
-                            val closeStrategy =
-                                if (engine.subprocess.spawnCapabilities().hasAddCloseFromNp) {
-                                    ChildCloseStrategy.CloseFrom(minUnreservedFd)
-                                } else {
-                                    ChildCloseStrategy.CloseRangeUnshare(minUnreservedFd)
-                                }
+                            val closeStrategy = PosixSpawnCore.selectCloseStrategy(engine, minUnreservedFd)
                             val inputs =
                                 SpawnExecutionInputs(
                                     engine = engine,

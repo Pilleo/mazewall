@@ -1,16 +1,17 @@
 package io.mazewall.portal.spi
 
+import io.mazewall.enforcer.api.PathPin
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.ffi.networking.SeqpacketSocket
 import io.mazewall.ffi.networking.UnixPeerCredentials
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
-import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.socket.BoundedWireReader
 import io.mazewall.platform.socket.BoundedWireWriter
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -21,136 +22,51 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 
-/** Pinned Linux `(st_dev, st_ino)` identity for a regular non-symlink file. */
+/** Capture and verification helpers for pinned regular non-symlink [PathPin.Pinned] identities. */
 @MazewallInternal
-public data class PortalFilePin(
-    public val device: Long,
-    public val inode: Long,
-) {
-    @MazewallInternal
-    public companion object {
-        private const val UNIX_IDENTITY_ATTRS = "unix:mode,dev,ino"
+public object PortalFilePins {
+    private const val UNIX_IDENTITY_ATTRS = "unix:mode,dev,ino"
 
-        public fun capture(path: Path): PortalFilePin {
-            val attrs = Files.readAttributes(path, UNIX_IDENTITY_ATTRS, LinkOption.NOFOLLOW_LINKS)
-            val mode = (attrs.getValue("mode") as Number).toInt()
-            require((mode and NativeConstants.S_IFMT) == NativeConstants.S_IFREG) {
-                "Portal sealed spawner requires regular non-symlink file: $path"
-            }
-            return PortalFilePin(
-                device = (attrs.getValue("dev") as Number).toLong(),
-                inode = (attrs.getValue("ino") as Number).toLong(),
-            )
+    public fun capture(path: Path): PathPin.Pinned {
+        val attrs = Files.readAttributes(path, UNIX_IDENTITY_ATTRS, LinkOption.NOFOLLOW_LINKS)
+        val mode = (attrs.getValue("mode") as Number).toInt()
+        require((mode and NativeConstants.S_IFMT) == NativeConstants.S_IFREG) {
+            "Portal sealed spawner requires regular non-symlink file: $path"
         }
+        return PathPin.Pinned(
+            device = (attrs.getValue("dev") as Number).toLong(),
+            inode = (attrs.getValue("ino") as Number).toLong(),
+        )
+    }
 
-        public fun verifyUnchanged(
-            path: Path,
-            expected: PortalFilePin,
-        ) {
-            val actual = capture(path)
-            check(actual == expected) {
-                "Portal sealed file identity changed since seal for $path (expected=$expected, actual=$actual)"
-            }
+    public fun verifyUnchanged(
+        path: Path,
+        expected: PathPin.Pinned,
+    ) {
+        val actual = capture(path)
+        check(actual == expected) {
+            "Portal sealed file identity changed since seal for $path (expected=$expected, actual=$actual)"
         }
     }
 }
 
-/** Observed kernel `SO_PEERCRED` tuple exposed to `:portals:worker` without widening `:platform` exports. */
+/**
+ * Verifies `SO_PEERCRED` against [expectedPid] and the kernel's `geteuid(2)`/`getegid(2)`
+ * rather than `/proc/self` ownership (which becomes `0:0` after `PR_SET_DUMPABLE = 0`).
+ */
 @MazewallInternal
-public data class PortalPeerCred(
-    public val pid: Long,
-    public val uid: Long,
-    public val gid: Long,
-)
-
-/** One received `SOCK_SEQPACKET` packet and its owned `SCM_RIGHTS` descriptors. */
-@MazewallInternal
-public class PortalSeqpacketPacket(
-    public val payload: ByteArray,
-    public val descriptors: List<FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned>>,
-)
-
-/** JPMS bridge exposing `:platform`'s `SeqpacketSocket` and `UnixPeerCredentials` to `:portals:worker`. */
-@MazewallInternal
-public object PortalSeqpacketBridge {
-    public const val MAX_PACKET_FDS: Int = SeqpacketSocket.MAX_PACKET_FDS
-
-    public fun createSeqpacketPair(
-        engine: NativeEngine,
-    ): Pair<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>> =
-        SeqpacketSocket.createPair(engine)
-
-    public fun createStreamPair(
-        engine: NativeEngine,
-    ): Pair<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>, FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>> =
-        SeqpacketSocket.createStreamPair(engine)
-
-    public fun adoptInheritedSeqpacket(
-        engine: NativeEngine,
-        rawFd: Int,
-        minDupFd: Int,
-    ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> = SeqpacketSocket.adoptInherited(engine, rawFd, minDupFd)
-
-    public fun adoptInheritedStream(
-        engine: NativeEngine,
-        rawFd: Int,
-        minDupFd: Int,
-    ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> = SeqpacketSocket.adoptInheritedStream(engine, rawFd, minDupFd)
-
-    public fun writePacket(
-        engine: NativeEngine,
-        socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>,
-        payload: ByteArray,
-    ) {
-        SeqpacketSocket.writePacket(engine, socket, payload)
-    }
-
-    public fun sendPacket(
-        engine: NativeEngine,
-        socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>,
-        payload: ByteArray,
-        descriptors: List<FileDescriptor<*, FdState.Open, FdOwnership>> = emptyList(),
-    ) {
-        SeqpacketSocket.sendPacket(engine, socket, payload, descriptors)
-    }
-
-    public fun recvPacket(
-        engine: NativeEngine,
-        socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>,
-        maxPayloadBytes: Int,
-        maxFds: Int = MAX_PACKET_FDS,
-        rejectAnyAncillary: Boolean = false,
-    ): PortalSeqpacketPacket? =
-        SeqpacketSocket
-            .recvPacket(engine, socket, maxPayloadBytes, maxFds, rejectAnyAncillary)
-            ?.let { PortalSeqpacketPacket(it.payload, it.descriptors) }
-
-    public fun observePeerCredentials(
-        engine: NativeEngine,
-        socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>,
-    ): PortalPeerCred {
-        val creds = UnixPeerCredentials.observe(engine, socket)
-        return PortalPeerCred(pid = creds.pid, uid = creds.uid, gid = creds.gid)
-    }
-
-    /**
-     * Verifies `SO_PEERCRED` against [expectedPid] and the kernel's `geteuid(2)`/`getegid(2)`
-     * rather than `/proc/self` ownership (which becomes `0:0` after `PR_SET_DUMPABLE = 0`).
-     */
-    public fun verifyPeerCredentials(
-        engine: NativeEngine,
-        socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>,
-        expectedPid: Long,
-    ) {
-        val peer = UnixPeerCredentials.observe(engine, socket)
-        val arch = io.mazewall.platform.syscall.Arch
-            .current()
-        val selfUid = engine.raw.syscall(arch[io.mazewall.platform.syscall.Syscall.GETEUID].toLong()).getOrThrow("geteuid")
-        val selfGid = engine.raw.syscall(arch[io.mazewall.platform.syscall.Syscall.GETEGID].toLong()).getOrThrow("getegid")
-        check(peer.pid == expectedPid && peer.uid == selfUid && peer.gid == selfGid) {
-            "Unexpected control socket peer credentials: pid=${peer.pid} uid=${peer.uid} gid=${peer.gid} " +
-                "(expected pid=$expectedPid uid=$selfUid gid=$selfGid)"
-        }
+public fun verifyPortalPeerCredentials(
+    engine: NativeEngine,
+    socket: FileDescriptor<*, FdState.Open, FdOwnership>,
+    expectedPid: Long,
+) {
+    val peer = UnixPeerCredentials.observe(engine, socket)
+    val arch = Arch.current()
+    val selfUid = engine.raw.syscall(arch[Syscall.GETEUID].toLong()).getOrThrow("geteuid")
+    val selfGid = engine.raw.syscall(arch[Syscall.GETEGID].toLong()).getOrThrow("getegid")
+    check(peer.pid == expectedPid && peer.uid == selfUid && peer.gid == selfGid) {
+        "Unexpected control socket peer credentials: pid=${peer.pid} uid=${peer.uid} gid=${peer.gid} " +
+            "(expected pid=$expectedPid uid=$selfUid gid=$selfGid)"
     }
 }
 
@@ -178,11 +94,11 @@ public enum class PortalSpawnerErrorCode(
 public data class PortalSealedGroupEntry(
     public val groupId: String,
     public val modulePath: List<String>,
-    public val modulePathPins: List<PortalFilePin>,
+    public val modulePathPins: List<PathPin.Pinned>,
     public val guestClasspath: List<String>,
-    public val guestClasspathPins: List<PortalFilePin>,
+    public val guestClasspathPins: List<PathPin.Pinned>,
     public val workerBundle: String?,
-    public val workerBundlePin: PortalFilePin?,
+    public val workerBundlePin: PathPin.Pinned?,
     public val workingDir: String,
     public val maxHeapBytes: Long,
     public val maxOpenFiles: Int?,
@@ -227,7 +143,7 @@ public sealed interface PortalSealedSpawnerRequest {
         public val hostPid: Int,
         public val hostPgid: Int,
         public val javaExecutable: String,
-        public val javaExecutablePin: PortalFilePin,
+        public val javaExecutablePin: PathPin.Pinned,
         public val javaHome: String,
         public val maxConcurrentWorkers: Int,
         public val groups: List<PortalSealedGroupEntry>,
@@ -560,32 +476,32 @@ public object PortalSealedSpawnerProtocol {
 
     private fun writePin(
         out: DataOutputStream,
-        pin: PortalFilePin,
+        pin: PathPin.Pinned,
     ) {
         out.writeLong(pin.device)
         out.writeLong(pin.inode)
     }
 
-    private fun readPin(input: DataInputStream): PortalFilePin = PortalFilePin(input.readLong(), input.readLong())
+    private fun readPin(input: DataInputStream): PathPin.Pinned = PathPin.Pinned(input.readLong(), input.readLong())
 
     private fun writeOptionalPin(
         out: DataOutputStream,
-        pin: PortalFilePin?,
+        pin: PathPin.Pinned?,
     ) {
         out.writeBoolean(pin != null)
         pin?.let { writePin(out, it) }
     }
 
-    private fun readOptionalPin(input: DataInputStream): PortalFilePin? = if (BoundedWireReader(input).readCanonicalBoolean("optional pin")) readPin(input) else null
+    private fun readOptionalPin(input: DataInputStream): PathPin.Pinned? = if (BoundedWireReader(input).readCanonicalBoolean("optional pin")) readPin(input) else null
 
     private fun writePinList(
         out: DataOutputStream,
-        pins: List<PortalFilePin>,
+        pins: List<PathPin.Pinned>,
     ) {
         BoundedWireWriter(out).writeList(pins, MAX_LIST_ITEMS, "pins") { _, pin -> writePin(out, pin) }
     }
 
-    private fun readPinList(input: DataInputStream): List<PortalFilePin> = BoundedWireReader(input).readList(MAX_LIST_ITEMS, "pins") { readPin(input) }
+    private fun readPinList(input: DataInputStream): List<PathPin.Pinned> = BoundedWireReader(input).readList(MAX_LIST_ITEMS, "pins") { readPin(input) }
 
     private fun writeStringList(
         out: DataOutputStream,

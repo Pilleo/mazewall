@@ -170,7 +170,7 @@ internal object PortalPreExecLauncher {
         peer: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         expectedPid: Long,
     ) {
-        io.mazewall.portal.spi.PortalSeqpacketBridge
-            .verifyPeerCredentials(LinuxNative.snapshot(), peer, expectedPid)
+        io.mazewall.portal.spi
+            .verifyPortalPeerCredentials(LinuxNative.snapshot(), peer, expectedPid)
     }
 }

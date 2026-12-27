@@ -2,6 +2,7 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.Tid
@@ -56,27 +57,27 @@ internal class SupervisorNotificationSession(
                     override fun retire() {
                         if (retired) return
                         retired = true
-                        val cleanup = SocketCleanup()
+                        val cleanup = ResourceRetirement()
                         cleanup.attempt { delegate.retire() }
                         cleanup.attempt { capacity.close() }
                         active -= this
-                        cleanup.rethrow()
+                        cleanup.finish()
                     }
                 }.also { active += it }
             },
             rollback = {
-                val cleanup = SocketCleanup()
+                val cleanup = ResourceRetirement()
                 cleanup.attempt { createdDelegate?.retire() }
                 cleanup.attempt { capacity.close() }
-                cleanup.rethrow()
+                cleanup.finish()
             },
         )
     }
 
     override fun retire() {
         closed = true
-        val cleanup = SocketCleanup()
+        val cleanup = ResourceRetirement()
         active.toList().forEach { work -> cleanup.attempt { work.retire() } }
-        cleanup.rethrow()
+        cleanup.finish()
     }
 }

@@ -1,9 +1,9 @@
 package io.mazewall.portal.internal
 import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.Retireable
 import io.mazewall.portal.PortalIsolationException
 import io.mazewall.portal.PortalRuntimeClosedException
-import io.mazewall.portal.spi.CleanupCollector
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
@@ -243,9 +243,9 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
         entry: Entry<T>,
         failures: MutableList<Throwable>,
     ) {
-        val cleanup = CleanupCollector()
-        cleanup.attempt("portal broker") { entry.retire() }
-        cleanup.outcome().failureOrNull()?.let(failures::add)
+        val cleanup = ResourceRetirement()
+        cleanup.attempt { entry.retire() }
+        cleanup.finishFailure()?.let(failures::add)
     }
 
     private fun publishClose(

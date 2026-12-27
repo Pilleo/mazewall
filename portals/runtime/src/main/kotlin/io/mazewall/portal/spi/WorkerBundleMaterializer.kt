@@ -53,35 +53,8 @@ public object WorkerBundleMaterializer {
     ): MaterializedWorkerBundle = materialize(artifact, cacheDirectory, cacheKey, ::moveBundle, ::deleteStagingNoFollow)
 
     internal fun deleteStagingNoFollow(path: Path): Boolean {
-        if (Files.exists(path, NOFOLLOW_LINKS)) {
-            if (Files.isSymbolicLink(path) || !Files.isDirectory(path, NOFOLLOW_LINKS)) {
-                val _ = Files.deleteIfExists(path)
-            } else {
-                Files.walkFileTree(
-                    path,
-                    java.util.EnumSet.noneOf(java.nio.file.FileVisitOption::class.java),
-                    Int.MAX_VALUE,
-                    object : java.nio.file.SimpleFileVisitor<Path>() {
-                        override fun visitFile(
-                            file: Path,
-                            attrs: java.nio.file.attribute.BasicFileAttributes,
-                        ): java.nio.file.FileVisitResult {
-                            val _ = Files.deleteIfExists(file)
-                            return java.nio.file.FileVisitResult.CONTINUE
-                        }
-
-                        override fun postVisitDirectory(
-                            dir: Path,
-                            exc: java.io.IOException?,
-                        ): java.nio.file.FileVisitResult {
-                            if (exc != null) throw exc
-                            val _ = Files.deleteIfExists(dir)
-                            return java.nio.file.FileVisitResult.CONTINUE
-                        }
-                    },
-                )
-            }
-        }
+        io.mazewall.platform.subprocess.NoFollowTreeDelete
+            .deleteRecursively(path)
         return Files.notExists(path, NOFOLLOW_LINKS)
     }
 

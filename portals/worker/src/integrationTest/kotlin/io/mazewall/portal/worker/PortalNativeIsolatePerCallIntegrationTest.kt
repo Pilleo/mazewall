@@ -4,6 +4,7 @@ import io.mazewall.enforcer.api.PreExecLandlockLaunchRequest
 import io.mazewall.enforcer.api.PreExecLandlockLauncher
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.networking.SeqpacketSocket
 import io.mazewall.ffi.networking.SupervisorSocketUtils
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.getFdOrThrow
@@ -14,7 +15,6 @@ import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalInternalMethods
 import io.mazewall.portal.spi.PortalKind
-import io.mazewall.portal.spi.PortalSeqpacketBridge
 import io.mazewall.portal.wire.PortalMethod
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -47,7 +47,7 @@ class PortalNativeIsolatePerCallIntegrationTest {
 
         val engine = LinuxNative.snapshot()
         val sockets = RealSocketManager
-        val pair = PortalSeqpacketBridge.createStreamPair(engine)
+        val pair = SeqpacketSocket.createStreamPair(engine)
         val brokerFd = pair.first
         val workerFd = pair.second
         val dupFdForSendmsg =

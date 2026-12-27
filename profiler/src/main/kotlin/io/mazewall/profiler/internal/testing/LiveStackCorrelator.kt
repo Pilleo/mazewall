@@ -1,6 +1,7 @@
 package io.mazewall.profiler.internal.testing
 
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.syscall.Syscall
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -154,7 +155,7 @@ internal object LiveStackCorrelator {
     internal fun findUniqueUnregisteredPlatformThread(
         osThreadName: String?,
         excludedThreads: Set<Thread> = emptySet(),
-        trappedSyscall: ObservedTestSyscall? = null,
+        trappedSyscall: Syscall? = null,
         excludedThreadNames: Set<String> = emptySet(),
     ): Thread? {
         if (osThreadName.isNullOrBlank() || osThreadName.length >= LINUX_COMM_MAX_LEN) return null
@@ -169,7 +170,7 @@ internal object LiveStackCorrelator {
         fullThreadName: String,
         excludedThreads: Set<Thread> = emptySet(),
         captureStack: Boolean = true,
-        trappedSyscall: ObservedTestSyscall? = null,
+        trappedSyscall: Syscall? = null,
     ): ResolvedUnregisteredThread? {
         if (fullThreadName.isBlank()) return null
         val thread = findUniquePlatformThreadByExactName(fullThreadName, excludedThreads, emptySet(), trappedSyscall) ?: return null
@@ -189,7 +190,7 @@ internal object LiveStackCorrelator {
         osThreadName: String?,
         excludedThreads: Set<Thread> = emptySet(),
         captureStack: Boolean = true,
-        trappedSyscall: ObservedTestSyscall? = null,
+        trappedSyscall: Syscall? = null,
         excludedThreadNames: Set<String> = emptySet(),
     ): ResolvedUnregisteredThread? {
         if (osThreadName.isNullOrBlank()) return null
@@ -263,7 +264,7 @@ internal object LiveStackCorrelator {
 
     internal fun isThreadStateEligible(
         state: Thread.State,
-        trappedSyscall: ObservedTestSyscall? = null,
+        trappedSyscall: Syscall? = null,
     ): Boolean =
         when (state) {
             Thread.State.RUNNABLE -> true
@@ -278,7 +279,7 @@ internal object LiveStackCorrelator {
 
     internal fun isIdlePlatformWaitFrame(
         top: StackTraceElement,
-        trappedSyscall: ObservedTestSyscall? = null,
+        trappedSyscall: Syscall? = null,
     ): Boolean {
         val frameKey = top.className to top.methodName
         return when {
@@ -292,7 +293,7 @@ internal object LiveStackCorrelator {
 
     internal fun selectUniqueActiveCandidate(
         candidates: List<ResolvedUnregisteredThread>,
-        trappedSyscall: ObservedTestSyscall? = null,
+        trappedSyscall: Syscall? = null,
     ): ResolvedUnregisteredThread? {
         val nonIdle =
             candidates.filter { cand ->
@@ -334,7 +335,7 @@ internal object LiveStackCorrelator {
         fullName: String,
         excludedThreads: Set<Thread>,
         excludedThreadNames: Set<String>,
-        trappedSyscall: ObservedTestSyscall?,
+        trappedSyscall: Syscall?,
     ): Thread? {
         val root = rootThreadGroup() ?: return null
         val threads = snapshotPlatformThreads(root)
@@ -357,7 +358,7 @@ internal object LiveStackCorrelator {
         excludedThreads: Set<Thread>,
         excludedThreadNames: Set<String>,
         captureStack: Boolean,
-        trappedSyscall: ObservedTestSyscall?,
+        trappedSyscall: Syscall?,
     ): ResolvedUnregisteredThread? {
         val root = rootThreadGroup() ?: return null
         val threads = snapshotPlatformThreads(root)
@@ -385,7 +386,7 @@ internal object LiveStackCorrelator {
 
     private fun disambiguateActivePlatformThread(
         candidates: List<Thread>,
-        trappedSyscall: ObservedTestSyscall?,
+        trappedSyscall: Syscall?,
     ): ResolvedUnregisteredThread? {
         val eligible = ArrayList<ResolvedUnregisteredThread>()
         for (candidate in candidates) {
@@ -404,7 +405,7 @@ internal object LiveStackCorrelator {
         osThreadName: String,
         excludedThreads: Set<Thread>,
         excludedThreadNames: Set<String>,
-        trappedSyscall: ObservedTestSyscall?,
+        trappedSyscall: Syscall?,
     ): Boolean =
         candidate != null &&
             isEligibleUnregisteredPlatformThread(candidate, excludedThreads, excludedThreadNames) &&
@@ -413,7 +414,7 @@ internal object LiveStackCorrelator {
 
     private fun matchesSyscallNativeFamily(
         top: StackTraceElement,
-        trappedSyscall: ObservedTestSyscall?,
+        trappedSyscall: Syscall?,
     ): Boolean {
         if (!top.isNativeMethod || trappedSyscall == null) return false
         val frameKey = top.className to top.methodName
@@ -486,22 +487,22 @@ internal object LiveStackCorrelator {
 
     private val SLEEP_SYSCALLS =
         setOf(
-            ObservedTestSyscall.NANOSLEEP,
-            ObservedTestSyscall.CLOCK_NANOSLEEP,
+            Syscall.NANOSLEEP,
+            Syscall.CLOCK_NANOSLEEP,
         )
 
     private val POLL_SYSCALLS =
         setOf(
-            ObservedTestSyscall.POLL,
-            ObservedTestSyscall.PPOLL,
-            ObservedTestSyscall.SELECT,
-            ObservedTestSyscall.PSELECT6,
+            Syscall.POLL,
+            Syscall.PPOLL,
+            Syscall.SELECT,
+            Syscall.PSELECT6,
         )
 
     private val FUTEX_SYSCALLS =
         setOf(
-            ObservedTestSyscall.FUTEX,
-            ObservedTestSyscall.FUTEX_WAITV,
+            Syscall.FUTEX,
+            Syscall.FUTEX_WAITV,
         )
 
     private val ALWAYS_IDLE_SELECTOR_FRAMES =

@@ -9,6 +9,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.process.JvmLaunchPreparation
 import io.mazewall.platform.process.ProcessLauncher
@@ -16,7 +17,6 @@ import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.portal.internal.IncompleteBrokerCleanupException
-import io.mazewall.portal.spi.CleanupCollector
 import io.mazewall.portal.spi.PortalParentResources
 import io.mazewall.portal.spi.PortalServiceManifestCodec
 import io.mazewall.portal.spi.ProcessBrokerLifecycle
@@ -394,10 +394,10 @@ class RequiredWorkerLaunchProfileTest {
                 throw failure
             } finally {
                 release.countDown()
-                val cleanup = CleanupCollector()
-                cleanup.attempt("selected launch completion") { startup.handle { _, _ -> Unit }.get(8, TimeUnit.SECONDS) }
-                cleanup.attempt("selected launch broker retirement") { broker.close() }
-                cleanup.outcome().failureOrNull()?.let { throw CleanupFailures.merge(primary, it) }
+                val cleanup = ResourceRetirement()
+                cleanup.attempt { startup.handle { _, _ -> Unit }.get(8, TimeUnit.SECONDS) }
+                cleanup.attempt { broker.close() }
+                cleanup.finishFailure()?.let { throw CleanupFailures.merge(primary, it) }
             }
         }
     }
