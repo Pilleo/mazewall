@@ -28,7 +28,7 @@ import io.mazewall.platform.syscall.Syscall
 internal class PolicyBuilder<S : PolicyScope> internal constructor() {
     private var defaultAction: SeccompAction = SeccompAction.ACT_ALLOW
     private val syscallActions: MutableMap<Syscall, SeccompAction> = mutableMapOf()
-    private var allowMmapExec: Boolean = false
+    private var allowMmapExec: Boolean = true
     private var allowNonThreadClone: Boolean = false
 
     /**
@@ -90,7 +90,7 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
     internal fun copyBaseFrom(policy: PolicyDefinition<*>): PolicyBuilder<S> {
         this.defaultAction = policy.defaultAction
         this.syscallActions.putAll(policy.syscallActions)
-        if (policy.allowMmapExec) allowMmapExec = true
+        this.allowMmapExec = policy.allowMmapExec
         if (policy.allowNonThreadClone) allowNonThreadClone = true
         if (policy.allowUnsafePrctl) allowUnsafePrctl = true
         if (policy.lockIntelCet) lockIntelCet = true

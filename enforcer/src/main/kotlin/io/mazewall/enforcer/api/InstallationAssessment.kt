@@ -77,6 +77,7 @@ public object InstallationAssessor {
         provider: PlatformProvider,
         fallback: Platform.FallbackBehavior = Platform.configuredFallback(),
         virtualThread: Boolean = Thread.currentThread().isVirtual,
+        isSubstrateVm: () -> Boolean = io.mazewall.seccomp.WxRuntimeGuard::isSubstrateVm,
     ): InstallationAssessment {
         val linux = Platform.isLinux(provider)
         return assess(
@@ -87,6 +88,7 @@ public object InstallationAssessor {
             snapshot = if (linux) Platform.featureSnapshot(provider) else unsupportedSnapshot(),
             fallback = fallback,
             virtualThread = virtualThread,
+            isSubstrateVm = isSubstrateVm,
         )
     }
 
@@ -98,6 +100,7 @@ public object InstallationAssessor {
         snapshot: KernelFeatureSnapshot,
         fallback: Platform.FallbackBehavior,
         virtualThread: Boolean = Thread.currentThread().isVirtual,
+        isSubstrateVm: () -> Boolean = io.mazewall.seccomp.WxRuntimeGuard::isSubstrateVm,
     ): InstallationAssessment {
         val env =
             AssessmentEnvironment(
@@ -105,6 +108,7 @@ public object InstallationAssessor {
                 seccompSupported = seccompSupported,
                 virtualThread = virtualThread,
                 snapshot = snapshot,
+                isSubstrateVm = isSubstrateVm,
             )
         val scope = if (processWide) InstallationScope.PROCESS else InstallationScope.THREAD
         val matrix = snapshot.matrix
@@ -112,7 +116,7 @@ public object InstallationAssessor {
         val userNotifRequired = policy.hasSupervisedSyscalls
         val landlockRequired = policy.enforceLandlock
         val blockers = blockers(policy, processWide, env, userNotifRequired, landlockRequired)
-        val warnings = warnings(fallback, policy, processWide)
+        val warnings = warnings(fallback)
 
         return InstallationAssessment(
             scope = scope,
@@ -144,6 +148,11 @@ public object InstallationAssessor {
         return listOfNotNull(
             InstallationBlocker(InstallationStage.PLATFORM, !env.isLinux, "not Linux"),
             InstallationBlocker(InstallationStage.SECCOMP, !env.seccompSupported, "seccomp is not available or sanity check failed"),
+            InstallationBlocker(
+                InstallationStage.SECCOMP,
+                !policy.allowMmapExec && !env.isSubstrateVm(),
+                "allowMmapExec=false (strict W^X) is unsupported on HotSpot JVMs; use allowMmapExec=true or GraalVM Native Image (Substrate VM)",
+            ),
             InstallationBlocker(InstallationStage.VIRTUAL_THREAD, env.virtualThread, "current thread is virtual; seccomp would poison the carrier"),
             InstallationBlocker(InstallationStage.TSYNC, processWide && !matrix.seccompTsyncSupported, "process-wide install needs SECCOMP_FILTER_FLAG_TSYNC"),
             InstallationBlocker(InstallationStage.USER_NOTIF, userNotifRequired && !matrix.seccompUserNotifSupported, "policy uses USER_NOTIF but the kernel probe failed"),
@@ -177,14 +186,9 @@ public object InstallationAssessor {
         return InstallationBlocker(InstallationStage.LANDLOCK, true, reason)
     }
 
-    private fun warnings(
-        fallback: Platform.FallbackBehavior,
-        policy: PolicyDefinition<*>,
-        processWide: Boolean,
-    ): List<String> =
+    private fun warnings(fallback: Platform.FallbackBehavior): List<String> =
         listOfNotNull(
             "fallback=$fallback does not make an unsupported platform installable".takeIf { fallback != Platform.FallbackBehavior.FAIL },
-            "allowMmapExec=false on process-wide policy can fatal a JIT JVM".takeIf { processWide && !policy.allowMmapExec },
         )
 
     private fun featureSnapshot(): KernelFeatureSnapshot =
@@ -214,6 +218,7 @@ public object InstallationAssessor {
         val seccompSupported: Boolean,
         val virtualThread: Boolean,
         val snapshot: KernelFeatureSnapshot,
+        val isSubstrateVm: () -> Boolean,
     )
 
     private data class InstallationBlocker(

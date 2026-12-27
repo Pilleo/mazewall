@@ -35,7 +35,13 @@ internal object ContainedExecutorSeccompInstaller {
         // SUPPRESSION-RATIONALE: [type-witness] Enforces ADR-001 Landlock-before-Seccomp ordering at the call site without runtime overhead.
         @Suppress("UnusedParameter")
         landlockOrder: io.mazewall.landlock.LandlockOrderProof,
+        isSubstrateVm: () -> Boolean = io.mazewall.seccomp.WxRuntimeGuard::isSubstrateVm,
     ): SupervisorSession? {
+        io.mazewall.seccomp.WxRuntimeGuard.requireSupported(
+            combinedPolicy.allowMmapExec,
+            "ContainedExecutorSeccompInstaller.installPlannedFilter",
+            isSubstrateVm,
+        )
         val state = if (processWide) ContainmentStateRegistry.processState else ContainmentStateRegistry.threadState
         return when (val decision = FilterInstallationPlanner.plan(combinedPolicy, state)) {
             is FilterInstallationPlanner.PlanDecision.AlreadySatisfied -> {

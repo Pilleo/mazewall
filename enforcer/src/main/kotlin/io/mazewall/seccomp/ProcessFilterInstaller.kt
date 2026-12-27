@@ -114,11 +114,12 @@ internal object ProcessFilterInstaller {
         policy: PolicyDefinition<PolicyScope.ProcessWideSafe>,
         native: NativeEngine? = null,
         cmdlineTokens: List<String>? = null,
+        isSubstrateVm: () -> Boolean = WxRuntimeGuard::isSubstrateVm,
     ): InstalledProcessFilter =
         ContainmentStateRegistry.withProcessWriteLock {
-            validateInstallPreconditions(policy, cmdlineTokens)
+            validateInstallPreconditions(policy, cmdlineTokens, isSubstrateVm)
             ResourceRetirement.runWithFailureRollback(
-                action = { executeProcessInstall(policy, native) },
+                action = { executeProcessInstall(policy, native, isSubstrateVm) },
                 rollback = { failure ->
                     if (failure !is IncompatiblePolicyException) {
                         ContainmentRegistryEffectInterpreter.apply(
@@ -132,11 +133,13 @@ internal object ProcessFilterInstaller {
     private fun validateInstallPreconditions(
         policy: PolicyDefinition<PolicyScope.ProcessWideSafe>,
         cmdlineTokens: List<String>? = null,
+        isSubstrateVm: () -> Boolean = WxRuntimeGuard::isSubstrateVm,
     ) {
         check(!Thread.currentThread().isVirtual) {
             "Cannot install process-wide seccomp lockdown from a virtual thread: " +
                 "call Mazewall.installOnProcess from a platform thread (for example, main())."
         }
+        WxRuntimeGuard.requireSupported(policy.allowMmapExec, "ProcessFilterInstaller.install", isSubstrateVm)
         ContainerState.resolveCurrentState().installationFailure?.let { throw it }
         require(!policy.hasWorkerFilesystemIntent()) {
             "ProcessFilterInstaller does not support Landlock filesystem rules"
@@ -234,6 +237,7 @@ internal object ProcessFilterInstaller {
     private fun executeProcessInstall(
         policy: PolicyDefinition<PolicyScope.ProcessWideSafe>,
         native: NativeEngine?,
+        isSubstrateVm: () -> Boolean,
     ): InstalledProcessFilter {
         SeccompPlatformProbe.validateLinux()
         val arch = Arch.current()
@@ -245,7 +249,7 @@ internal object ProcessFilterInstaller {
         if (activeSelfVerify && resolvedNative is RuntimeSnapshot) {
             InstallSelfVerifier.warmup()
         }
-        return applyProcessFilter(policy, activeSelfVerify, arch, resolvedNative)
+        return applyProcessFilter(policy, activeSelfVerify, arch, resolvedNative, isSubstrateVm)
     }
 
     private fun applyProcessFilter(
@@ -253,6 +257,7 @@ internal object ProcessFilterInstaller {
         activeSelfVerify: Boolean,
         arch: Arch,
         resolvedNative: NativeEngine,
+        isSubstrateVm: () -> Boolean,
     ): InstalledProcessFilter {
         ContainerState.resolveCurrentState().installationFailure?.let { throw it }
         val processState = ContainmentStateRegistry.processState
@@ -288,6 +293,7 @@ internal object ProcessFilterInstaller {
                     native = resolvedNative,
                     isLinux = true,
                     tsyncSupported = true,
+                    isSubstrateVm = isSubstrateVm,
                 ) {
                     publish()
                 }

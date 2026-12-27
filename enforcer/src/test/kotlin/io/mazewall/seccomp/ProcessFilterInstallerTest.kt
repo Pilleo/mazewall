@@ -220,7 +220,7 @@ class ProcessFilterInstallerTest {
         assertEquals(1, repeat.filterDepth)
 
         val strict = ProcessFilterInstaller.denyProcessCreationDefinition(allowExecutableMappings = false)
-        val tightened = ProcessFilterInstaller.install(strict, mockEngine, cmdlineTokens = listOf("java", "Main"))
+        val tightened = ProcessFilterInstaller.install(strict, mockEngine, cmdlineTokens = listOf("java", "Main"), isSubstrateVm = { true })
         assertEquals(2, tightened.filterDepth)
 
         val relaxFailure =

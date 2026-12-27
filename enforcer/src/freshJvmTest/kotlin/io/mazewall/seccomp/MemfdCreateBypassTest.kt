@@ -62,7 +62,7 @@ LinuxNative.raw.syscall(
                 .submit {
                     val combined =
                         ProcessPolicyBuilder
-                            .denyList(RuntimeProfile.NATIVE_IMAGE)
+                            .denyList(RuntimeProfile.HOTSPOT_JIT)
                             .block(Syscall.MEMFD_CREATE)
                             .build()
 

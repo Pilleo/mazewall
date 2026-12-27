@@ -50,9 +50,9 @@ class InstallationReceiptMatrixTest {
     companion object {
         @JvmStatic
         fun matrixScenarios(): Stream<MatrixScenario> {
-            val seccompOnlyPolicy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(Syscall.EXECVE).build()
-            val landlockPolicy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead("/tmp").build()
-            val emptyPolicy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
+            val seccompOnlyPolicy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(Syscall.EXECVE).build()
+            val landlockPolicy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/tmp").build()
+            val emptyPolicy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
 
             return Stream.of(
                 MatrixScenario(

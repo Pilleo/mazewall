@@ -93,9 +93,11 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         isLinux: Boolean = SeccompPlatformProbe.isLinux(),
         arch: Arch = Arch.current(),
         onApplied: () -> Unit = {},
+        isSubstrateVm: () -> Boolean = WxRuntimeGuard::isSubstrateVm,
     ) {
         val useTsync = mode is SeccompInstallMode.ProcessWideTsync
         io.mazewall.enforcer.diagnostics.requirePlatformThread()
+        WxRuntimeGuard.requireSupported(policy.definition.allowMmapExec, "PureJavaBpfEngine.install", isSubstrateVm)
         // Pre-charge classloading of engine states to prevent deadlocks/failures under active filters
         val preloaded = listOf<Any>(
             EngineState.UnprivilegedImpl,
@@ -159,13 +161,14 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         isLinux: Boolean = SeccompPlatformProbe.isLinux(),
         tsyncSupported: Boolean = if (processWide) SeccompPlatformProbe.isSeccompTsyncSupported(native) else false,
         arch: Arch = Arch.current(),
+        isSubstrateVm: () -> Boolean = WxRuntimeGuard::isSubstrateVm,
         onApplied: () -> Unit,
     ) {
         if (processWide && !tsyncSupported) {
             throw UnsupportedKernelFeatureException("Process-wide Seccomp synchronization (TSYNC) requires Linux 3.17+.")
         }
         val mode = if (processWide) SeccompInstallMode.ProcessWideTsync else SeccompInstallMode.ThreadLocal
-        installInternal(policy, mode, native, isLinux, arch, onApplied)
+        installInternal(policy, mode, native, isLinux, arch, onApplied, isSubstrateVm)
     }
 
     private fun getStepName(): String {

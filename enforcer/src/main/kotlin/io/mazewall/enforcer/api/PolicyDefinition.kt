@@ -22,7 +22,7 @@ import java.util.TreeMap
 public class PolicyDefinition<out S : PolicyScope>(
     public val defaultAction: SeccompAction = SeccompAction.ACT_ALLOW,
     syscallActions: Map<Syscall, SeccompAction> = emptyMap(),
-    public val allowMmapExec: Boolean = false,
+    public val allowMmapExec: Boolean = true,
     public val allowNonThreadClone: Boolean = false,
     /**
      * Whether unsafe prctl options are allowed.

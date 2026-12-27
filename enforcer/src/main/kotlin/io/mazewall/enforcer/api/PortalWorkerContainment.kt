@@ -63,6 +63,8 @@ public object PortalWorkerContainment {
         allowMmapExec: Boolean,
     ): PreExecWorkerContainmentReceipt {
         requirePlatformThread()
+        io.mazewall.seccomp.WxRuntimeGuard
+            .requireSupported(allowMmapExec, "PortalWorkerContainment.installOnPreExecLandlockedDedicatedProcess")
         check(Platform.isLinux) { "Mazewall requires Linux for kernel-level containment." }
         check(Platform.configuredFallback() == Platform.FallbackBehavior.FAIL) {
             "Dedicated process containment forbids fallback"
@@ -95,7 +97,10 @@ public object PortalWorkerContainment {
         arch: Arch = Arch.current(),
         allowScratchFsWrites: Boolean = false,
         allowMmapExec: Boolean = true,
+        isSubstrateVm: () -> Boolean = io.mazewall.seccomp.WxRuntimeGuard::isSubstrateVm,
     ): PreExecWorkerContainmentReceipt {
+        io.mazewall.seccomp.WxRuntimeGuard
+            .requireSupported(allowMmapExec, "PortalWorkerContainment.installVerified", isSubstrateVm)
         verifyPreExecLandlockActive(native, probeCanary)
         lockNonDumpable(native)
         val program =
@@ -184,7 +189,10 @@ public object PortalWorkerContainment {
         arch: Arch = Arch.current(),
         allowScratchFsWrites: Boolean = false,
         allowMmapExec: Boolean = true,
+        isSubstrateVm: () -> Boolean = io.mazewall.seccomp.WxRuntimeGuard::isSubstrateVm,
     ): InstallationReceipt {
+        io.mazewall.seccomp.WxRuntimeGuard
+            .requireSupported(allowMmapExec, "PortalWorkerContainment.installPostExecVerified", isSubstrateVm)
         check(capabilities.matrix.landlockTsyncSupported) {
             "Dedicated process filesystem containment requires Landlock TSYNC (ABI 8+)"
         }

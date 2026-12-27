@@ -187,7 +187,7 @@ class LandlockApplyResultTest {
         assertFailsWith<UnsupportedKernelFeatureException> {
             Landlock.applyRuleset(
                 WorkerPolicyBuilder
-                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .denyList(RuntimeProfile.HOTSPOT_JIT)
                     .allowFsRead(dir.toString())
                     .build()
                     .definition,
@@ -301,7 +301,7 @@ class LandlockApplyResultTest {
         })
 
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList(RuntimeProfile.HOTSPOT_JIT)
             .allowFsRead(dir.toString())
             .build()
             .definition
@@ -395,7 +395,7 @@ class LandlockApplyResultTest {
         Platform.setProvider(MockPlatformProvider())
         LinuxNative.setEngine(enosysCreateEngine())
 
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead(dir.toString()).build()
+        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(dir.toString()).build()
         val receipt = ContainedExecutors.installOnCurrentThread(policy)
         assertTrue(!receipt.installed)
         assertFailsWith<IllegalStateException> {

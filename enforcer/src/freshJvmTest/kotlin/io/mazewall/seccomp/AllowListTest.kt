@@ -79,7 +79,7 @@ LinuxNative.raw.syscall(
 
                     val policy =
                         ProcessPolicyBuilder
-                            .denyList(RuntimeProfile.NATIVE_IMAGE)
+                            .denyList(RuntimeProfile.HOTSPOT_JIT)
                             .defaultAction(
                                 io.mazewall.platform.syscall.SeccompAction
                                 .ACT_ERRNO(),
@@ -111,31 +111,45 @@ LinuxNative.raw.syscall(
 
                     val policy =
                         ProcessPolicyBuilder
-                            .denyList(RuntimeProfile.NATIVE_IMAGE)
+                            .denyList(RuntimeProfile.HOTSPOT_JIT)
                             .defaultAction(
                                 io.mazewall.platform.syscall.SeccompAction
                                 .ACT_ERRNO(),
                             ).allow(*jvmFloor())
                             .build()
 
+                    // Strict W^X (allowMmapExec = false) must fail closed pre-install on HotSpot.
+                    val wxPolicy =
+                        ProcessPolicyBuilder
+                            .denyList(RuntimeProfile.NATIVE_IMAGE)
+                            .defaultAction(
+                                io.mazewall.platform.syscall.SeccompAction
+                                .ACT_ERRNO(),
+                            ).allow(*jvmFloor())
+                            .build()
+                    val wxFailure = runCatching { ContainedExecutors.installOnCurrentThread(wxPolicy) }.exceptionOrNull()
+                    if (wxFailure !is UnsupportedOperationException) {
+                        throw IllegalStateException("Expected UnsupportedOperationException for allowMmapExec=false on HotSpot, got $wxFailure")
+                    }
+
                     ContainedExecutors.installOnCurrentThread(policy)
 
-                    // mmap with PROT_EXEC should fail even though MMAP is allowed
+                    // Standard non-exec mmap should succeed under HOTSPOT_JIT ALLOW_LIST
                     val mmap = Arch.current()[Syscall.MMAP].toLong()
                     if (mmap >= 0) {
                         val result =
-                        LinuxNative.raw.syscall(
-                            mmap,
-                            NativeArg.NullArg,
-                            NativeArg.IntArg(4096),
-                            NativeArg.IntArg(0x04 /* PROT_EXEC */),
-                            NativeArg.IntArg(0x22),
-                            NativeArg.IntArg(-1),
-                            NativeArg.NullArg,
-                        )
+                            LinuxNative.raw.syscall(
+                                mmap,
+                                NativeArg.NullArg,
+                                NativeArg.IntArg(4096),
+                                NativeArg.IntArg(0x03 /* PROT_READ | PROT_WRITE */),
+                                NativeArg.IntArg(0x22),
+                                NativeArg.IntArg(-1),
+                                NativeArg.NullArg,
+                            )
 
-                        if (result !is LinuxNative.SyscallResult.Error || result.errno != 1) {
-                            throw IllegalStateException("Expected EPERM (1) for mmap(PROT_EXEC), got $result")
+                        if (result !is LinuxNative.SyscallResult.Success) {
+                            throw IllegalStateException("Expected Success for non-exec mmap, got $result")
                         }
                     }
                 }.get()

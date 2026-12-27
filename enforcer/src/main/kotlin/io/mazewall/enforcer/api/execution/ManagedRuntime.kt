@@ -474,15 +474,6 @@ public class ManagedRuntime internal constructor(
         ): Throwable = FailureBoundary.foldFailure(prior, observer) ?: prior
     }
 
-    /** Prepare configured review metadata. Actual implementation identity requires the resource-owner overload. */
-    public fun prepare(
-        artifact: ReviewedOperationArtifact,
-        limits: DomainLimits,
-    ): InProcessDomain {
-        operations.requireAdmission(operationsPermit)
-        return prepareArtifactDomain(this, runtime, artifact, limits, null) { def, lim, art, res -> prepareDefinition(def, lim, art, res) }
-    }
-
     /** Prepare the exact externally reviewed implementation and retained resource acquisitions. */
     public fun prepare(
         artifact: ReviewedOperationArtifact,
@@ -534,6 +525,8 @@ public class ManagedRuntime internal constructor(
         frozenScoping: FrozenStackScoping.Legacy = FrozenStackScoping.Legacy(DefaultStacktraceScopingPolicy),
         confined: ConfinedHelperConfiguration? = null,
     ): InProcessDomain {
+        io.mazewall.seccomp.WxRuntimeGuard
+            .requireSupported(definition.allowMmapExec, "ManagedRuntime.prepare")
         requireUnrestrictedBootstrapState()
         val resourceRef = AtomicReference<OwnedDomain?>()
         val task = synchronized(lock) {

@@ -116,13 +116,13 @@ class ContainedExecutorsTest : BaseIntegrationTest() {
                 java.util.concurrent.Callable {
                 ContainedExecutors.installOnCurrentThread(
                     WorkerPolicyBuilder
-                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .denyList(RuntimeProfile.HOTSPOT_JIT)
                         .allowFsRead(parent.toString())
                         .build(),
                 )
                 ContainedExecutors.installOnCurrentThread(
                     WorkerPolicyBuilder
-                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .denyList(RuntimeProfile.HOTSPOT_JIT)
                         .allowFsRead(child.toString())
                         .build(),
                 )
@@ -140,8 +140,8 @@ class ContainedExecutorsTest : BaseIntegrationTest() {
         val executor = Executors.newSingleThreadExecutor()
         try {
             val future = executor.submit {
-                ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead("/tmp").build())
-                ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead("/etc").build())
+                ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/tmp").build())
+                ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/etc").build())
             }
             try {
                 future.get()
@@ -163,7 +163,7 @@ class ContainedExecutorsTest : BaseIntegrationTest() {
             val future = executor.submit {
                 ContainedExecutors.installOnCurrentThread(
                     WorkerPolicyBuilder
-                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .denyList(RuntimeProfile.HOTSPOT_JIT)
                         .allowFsRead(
                         io.mazewall.platform.lifecycle.SandboxedPath
                     .of("/tmp", true),
@@ -171,7 +171,7 @@ class ContainedExecutorsTest : BaseIntegrationTest() {
                 )
                 ContainedExecutors.installOnCurrentThread(
                     WorkerPolicyBuilder
-                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .denyList(RuntimeProfile.HOTSPOT_JIT)
                         .allowFsRead(
                         io.mazewall.platform.lifecycle.SandboxedPath
                     .of("/tmp-foo", true),
@@ -197,7 +197,7 @@ class ContainedExecutorsTest : BaseIntegrationTest() {
         try {
             val future = executor.submit(
                 java.util.concurrent.Callable {
-                val p = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead("/tmp").build()
+                val p = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/tmp").build()
                 ContainedExecutors.installOnCurrentThread(p)
                 ContainedExecutors.installOnCurrentThread(p)
                 "success"

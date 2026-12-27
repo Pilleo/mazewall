@@ -66,9 +66,9 @@ class SecurityBaselineSpecTest {
         }
 
         @Test
-        @DisplayName("It should block executable memory allocation (mmap PROT_EXEC) by default")
-        fun blocksMmapExec() {
-            assertFalse(policy.allowMmapExec)
+        @DisplayName("It should allow executable memory allocation (mmap PROT_EXEC) by default for HotSpot")
+        fun allowsMmapExecByDefault() {
+            assertTrue(policy.allowMmapExec)
         }
     }
 }

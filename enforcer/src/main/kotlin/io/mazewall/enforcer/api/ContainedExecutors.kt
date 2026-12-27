@@ -240,6 +240,8 @@ public object ContainedExecutors {
         check(environment.platform.isLinux) { "Mazewall requires Linux for kernel-level containment." }
         check(environment.fallback == Platform.FallbackBehavior.FAIL) { "Dedicated process containment forbids fallback" }
         val combined = PolicyDefinition.combineAllClaimingScope(policies.map { it.definition })
+        io.mazewall.seccomp.WxRuntimeGuard
+            .requireSupported(combined.allowMmapExec, "ContainedExecutors.installOnDedicatedProcess")
         check(ipcScope == LandlockIpcScope.NONE || combined.enforceLandlock) {
             "Dedicated process signal scoping requires a Landlock filesystem policy"
         }
@@ -292,6 +294,8 @@ public object ContainedExecutors {
     ): io.mazewall.enforcer.api.InstallationReceipt {
         io.mazewall.enforcer.diagnostics
             .requirePlatformThread()
+        io.mazewall.seccomp.WxRuntimeGuard
+            .requireSupported(policy.allowMmapExec, "ContainedExecutors.install")
         requireNonQuarantinedScope()
         // A failed permanent listener cannot be repaired by policy planning or operator bypass.
         io.mazewall.enforcer.internal.supervisor.SupervisorInstaller

@@ -31,7 +31,7 @@ Seccomp filters bind permanently to the OS thread (LWP). Installs from virtual t
   val latch = CountDownLatch(4)
   repeat(4) {
       carriers.submit {
-          ContainedExecutors.installOnCurrentThread(Policy.NO_EXEC)
+          ContainedExecutors.installOnCurrentThread(Policy.NO_EXEC_HOTSPOT)
           latch.countDown()
       }
   }

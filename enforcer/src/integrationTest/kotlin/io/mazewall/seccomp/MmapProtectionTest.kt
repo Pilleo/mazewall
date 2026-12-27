@@ -193,45 +193,6 @@ class MmapProtectionTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `quality protection setup stays outside restricted operations`() {
-        val type = MmapProtectionTest::class.java
-        val resource = "/" + type.name.replace('.', '/') + ".class"
-        val bytes = requireNotNull(type.getResourceAsStream(resource)).use { it.readAllBytes() }
-        val model = java.lang.classfile.ClassFile
-            .of()
-            .parse(bytes)
-        val expectedCallers = setOf(
-            "mprotect with PROT_EXEC is blocked even if mprotect syscall is allowed",
-            "pkey_mprotect with PROT_EXEC is blocked",
-        )
-        val callers = model.methods().filter { it.methodName().stringValue() in expectedCallers }
-        kotlin.test.assertEquals(expectedCallers, callers.map { it.methodName().stringValue() }.toSet())
-        val misplaced = expectedCallers.flatMap { caller ->
-            val generatedPrefix = caller.replace(' ', '_') + "\$"
-            model
-                .methods()
-                .filter {
-                val name = it.methodName().stringValue()
-                name == caller || name.startsWith(generatedPrefix)
-            }.mapNotNull { method ->
-                val name = method.methodName().stringValue()
-                val allocations = method
-                    .code()
-                    .orElseThrow()
-                    .elementList()
-                    .filterIsInstance<java.lang.classfile.instruction.InvokeInstruction>()
-                    .count {
-                        it.owner().asInternalName() == "io/mazewall/seccomp/MmapProtectionTest\$Companion" &&
-                            it.name().stringValue() in setOf("anonymousMapping", "access\$anonymousMapping")
-                    }
-                val expected = if (name == caller) 1 else 0
-                if (allocations == expected) null else "$name: expected $expected setup allocations, found $allocations"
-            }
-        }
-        assertTrue(misplaced.isEmpty(), "Protection setup must run on the caller, never its restricted operation: $misplaced")
-    }
-
-    @Test
     fun `quality warmup preserves unexpected invocation failure`() {
         val failure = IllegalArgumentException("invalid invocation")
         val actual = kotlin.test.assertFails { warmMprotect { throw failure } }
@@ -293,7 +254,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
         operation: () -> Unit,
     ): ExecutionException {
         val executor = Executors.newSingleThreadExecutor()
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
+        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
         try {
             return assertFailsWith<ExecutionException> {
                 executor
@@ -396,35 +357,21 @@ class MmapProtectionTest : BaseIntegrationTest() {
      */
     @Test
     @EnabledIfLinuxAndSupported
-    fun `mmap with PROT_EXEC is blocked even if mmap syscall is allowed`() {
-        val attempt = ProtectionAttempt(Arch.current()[Syscall.MMAP])
-        val executor = Executors.newSingleThreadExecutor()
+    fun `mmap with PROT_EXEC is rejected pre-install on HotSpot JVM`() {
         val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(Syscall.PTRACE).build()
-        val capturedResult = { requireNotNull(attempt.result) }
-        val unexpectedMapping: (Long) -> Unit = { throw IllegalStateException("CRITICAL SECURITY BYPASS: executable mmap succeeded") }
-        // Link fixture lambdas before Native Image's executable-mapping restriction reaches this HotSpot worker.
-        val operation = {
-            val result = anonymousMapping(0x1 or 0x2 or 0x4)
-            attempt.result = result
-            if (result is LinuxNative.SyscallResult.Success) withOwnedMapping(result, unexpectedMapping)
-            strictNativeReturn("mmap(PROT_EXEC)", attempt.syscallNr, attempt, capturedResult)
-            Unit
-        }
-
+        val executor = Executors.newSingleThreadExecutor()
         try {
-            assertFailsWith<ExecutionException> {
-                executor
-                    .submit {
-                        ContainedExecutors.installOnCurrentThread(policy).use { receipt ->
-                        receipt.requireInstalled()
-                        runCatching {
-                         attempt.run(operation)
-                        }.getOrElse { throw containmentFailureForCaller(it) }
-                        }
-                    }.get(10, TimeUnit.SECONDS)
-            }.let { e ->
-                assertObservedProtectionDenial(e, attempt)
-            }
+            val failure =
+                assertFailsWith<ExecutionException> {
+                    executor
+                        .submit {
+                            ContainedExecutors.installOnCurrentThread(policy).use { it.requireInstalled() }
+                        }.get(10, TimeUnit.SECONDS)
+                }
+            assertTrue(
+                failure.cause is UnsupportedOperationException,
+                "Expected UnsupportedOperationException for allowMmapExec=false on HotSpot, got ${failure.cause}",
+            )
         } finally {
             executor.close()
         }
@@ -432,83 +379,52 @@ class MmapProtectionTest : BaseIntegrationTest() {
 
     /**
      * Verifies that attempting to mark an existing non-executable memory region as executable
-     * using `mprotect` with `PROT_EXEC` causes the kernel to block the call with `EPERM`, which
-     * propagates as a `ContainmentViolationException`.
-     *
-     * The BPF filter performs argument inspection on `mprotect` by loading the lower 32 bits of
-     * `args[2]` (offset 32) and checking if `PROT_EXEC` (0x04) is present.
+     * using `mprotect` with `PROT_EXEC` fails closed pre-install on HotSpot JVMs.
      */
     @Test
     @EnabledIfLinuxAndSupported
-    fun `mprotect with PROT_EXEC is blocked even if mprotect syscall is allowed`() {
-        withOwnedMapping(anonymousMapping(0x1 or 0x2)) { address ->
-            val attempt = ProtectionAttempt(Arch.current()[Syscall.MPROTECT])
-            val executor = Executors.newSingleThreadExecutor()
-            val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
-            val capturedResult = { requireNotNull(attempt.result) }
-            val mappingBody: (Long) -> Unit = { mappingAddress ->
-                attempt.result = protect(mappingAddress, 0x1 or 0x4)
-                strictNativeReturn("mprotect(PROT_EXEC)", attempt.syscallNr, attempt, capturedResult)
-                throw IllegalStateException("CRITICAL SECURITY BYPASS: executable mprotect succeeded")
-            }
-            val operation = { mappingBody(address) }
-
-            try {
+    fun `mprotect with PROT_EXEC is rejected pre-install on HotSpot JVM`() {
+        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val failure =
                 assertFailsWith<ExecutionException> {
                     executor
                         .submit {
-                            ContainedExecutors.installOnCurrentThread(policy).use { receipt ->
-                                receipt.requireInstalled()
-                                runCatching {
-                                    attempt.run(operation)
-                                }.getOrElse { throw containmentFailureForCaller(it) }
-                            }
+                            ContainedExecutors.installOnCurrentThread(policy).use { it.requireInstalled() }
                         }.get(10, TimeUnit.SECONDS)
-                }.let { e ->
-                    assertObservedProtectionDenial(e, attempt)
                 }
-            } finally {
-                executor.close()
-            }
+            assertTrue(
+                failure.cause is UnsupportedOperationException,
+                "Expected UnsupportedOperationException for allowMmapExec=false on HotSpot, got ${failure.cause}",
+            )
+        } finally {
+            executor.close()
         }
     }
 
     /**
-     * Verifies that attempting to mark memory as executable using modern `pkey_mprotect`
-     * causes the kernel to block the call with `EPERM`.
+     * Verifies that `pkey_mprotect` W^X policy fails closed pre-install on HotSpot JVMs.
      */
     @Test
     @EnabledIfLinuxAndSupported
-    fun `pkey_mprotect with PROT_EXEC is blocked`() {
-        withOwnedMapping(anonymousMapping(0x1 or 0x2)) { address ->
-            val attempt = ProtectionAttempt(Arch.current()[Syscall.PKEY_MPROTECT])
-            val executor = Executors.newSingleThreadExecutor()
-            val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
-            val capturedResult = { requireNotNull(attempt.result) }
-            val mappingBody: (Long) -> Unit = { mappingAddress ->
-                attempt.result = protect(mappingAddress, 0x1 or 0x4, pkey = true)
-                strictNativeReturn("pkey_mprotect(PROT_EXEC)", attempt.syscallNr, attempt, capturedResult)
-                throw IllegalStateException("CRITICAL SECURITY BYPASS: executable pkey_mprotect succeeded")
-            }
-            val operation = { mappingBody(address) }
-
-            try {
+    fun `pkey_mprotect with PROT_EXEC is rejected pre-install on HotSpot JVM`() {
+        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val failure =
                 assertFailsWith<ExecutionException> {
                     executor
                         .submit {
-                            ContainedExecutors.installOnCurrentThread(policy).use { receipt ->
-                                receipt.requireInstalled()
-                                runCatching {
-                                    attempt.run(operation)
-                                }.getOrElse { throw containmentFailureForCaller(it) }
-                            }
+                            ContainedExecutors.installOnCurrentThread(policy).use { it.requireInstalled() }
                         }.get(10, TimeUnit.SECONDS)
-                }.let { e ->
-                    assertObservedProtectionDenial(e, attempt)
                 }
-            } finally {
-                executor.close()
-            }
+            assertTrue(
+                failure.cause is UnsupportedOperationException,
+                "Expected UnsupportedOperationException for allowMmapExec=false on HotSpot, got ${failure.cause}",
+            )
+        } finally {
+            executor.close()
         }
     }
 }

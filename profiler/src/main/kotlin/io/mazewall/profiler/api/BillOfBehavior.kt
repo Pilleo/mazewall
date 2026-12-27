@@ -161,7 +161,7 @@ public class BillOfBehavior internal constructor(
         val evidence = coverage ?: ProfilingCoverage.absent()
         requireCoverage(evidence, allowIncomplete, target = "toPolicy()", checkCompleteFirst = false)
 
-        val builder = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).base(base)
+        val builder = WorkerPolicyBuilder.denyList(if (base.allowMmapExec) RuntimeProfile.HOTSPOT_JIT else RuntimeProfile.NATIVE_IMAGE).base(base)
         if (base.defaultAction == io.mazewall.platform.syscall.SeccompAction.ACT_ALLOW) {
             syscalls.filter { !base.isSyscallAllowed(it) }.forEach { builder.unblock(it) }
         } else {

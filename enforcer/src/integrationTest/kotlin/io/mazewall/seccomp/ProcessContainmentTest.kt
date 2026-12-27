@@ -28,7 +28,7 @@ class ProcessContainmentTest : BaseIntegrationTest() {
     fun testProcessWide() {
         val safeGlobalPolicy =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList(RuntimeProfile.HOTSPOT_JIT)
                 .block(Syscall.EXECVE, Syscall.EXECVEAT, Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER)
                 .allowMmapExec()
                 .allowNonThreadClone()
@@ -43,7 +43,7 @@ class ProcessContainmentTest : BaseIntegrationTest() {
     fun testInheritance() {
         val policy =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList(RuntimeProfile.HOTSPOT_JIT)
                 .base(Policy.NO_EXEC)
                 .allowMmapExec()
                 .build()
@@ -101,7 +101,7 @@ class ProcessContainmentTest : BaseIntegrationTest() {
         }
 
         val noNetworkAllowJit = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList(RuntimeProfile.HOTSPOT_JIT)
             .base(Policy.NO_NETWORK)
             .allowMmapExec()
             .build()
@@ -159,7 +159,7 @@ class ProcessContainmentTest : BaseIntegrationTest() {
         for (i in 0 until 32) {
             ContainedExecutors.installOnCurrentThread(
                 ProcessPolicyBuilder
-                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .denyList(RuntimeProfile.HOTSPOT_JIT)
                     .block(safeSyscalls[i])
                     .allowMmapExec()
                     .allowNonThreadClone()
@@ -170,7 +170,7 @@ class ProcessContainmentTest : BaseIntegrationTest() {
         val installation = runCatching {
             ContainedExecutors.installOnCurrentThread(
                 ProcessPolicyBuilder
-                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .denyList(RuntimeProfile.HOTSPOT_JIT)
                     .block(safeSyscalls[32])
                     .allowMmapExec()
                     .allowNonThreadClone()
@@ -228,7 +228,7 @@ class ProcessContainmentTest : BaseIntegrationTest() {
 
     fun testLandlockSupportLimits() {
         val policyWithFs = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList(RuntimeProfile.HOTSPOT_JIT)
             .allowMmapExec()
             .allowFsRead("/etc")
             .build()

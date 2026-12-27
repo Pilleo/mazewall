@@ -50,7 +50,7 @@ class PolicyFieldDifferentialWitnessTest {
         FieldWitness(
             fieldName = "allowMmapExec",
             affectsBpf = true,
-            mutate = { it.copyExtended(allowMmapExec = true) },
+            mutate = { it.copyExtended(allowMmapExec = false) },
             assertCombined = { combined, _ -> assertEquals(false, combined.allowMmapExec) },
         ),
         FieldWitness(

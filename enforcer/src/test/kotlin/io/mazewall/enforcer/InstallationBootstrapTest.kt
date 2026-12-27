@@ -61,7 +61,7 @@ class InstallationBootstrapTest {
             Recording().use { recording ->
                 recording.enable("jdk.ClassLoad")
                 recording.start()
-                ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()).use { receipt ->
+                ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()).use { receipt ->
                     receipt.requireInstalled()
                 }
                 recording.stop()

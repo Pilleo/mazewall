@@ -107,7 +107,7 @@ internal object FilterInstallationPlanner {
         for ((sys, action) in newBlocksMap) {
             builder.addAction(action, sys)
         }
-        if (policy.allowMmapExec || !state.allowsMmapExec) builder.allowMmapExec()
+        builder.setExecutableMappings(policy.allowMmapExec || !state.allowsMmapExec)
         if (policy.allowNonThreadClone || !state.allowsNonThreadClone) builder.allowNonThreadClone()
         if (policy.allowUnsafePrctl || !state.allowsUnsafePrctl) builder.allowUnsafePrctl()
         return builder.build()
@@ -136,7 +136,7 @@ internal object FilterInstallationPlanner {
 
     private fun noopDeltaPolicy(state: ContainerState): PolicyDefinition<PolicyScope.ThreadLocalOnly> {
         val builder = PolicyBuilder<PolicyScope.ThreadLocalOnly>()
-        if (!state.allowsMmapExec) builder.allowMmapExec()
+        builder.setExecutableMappings(true)
         if (!state.allowsNonThreadClone) builder.allowNonThreadClone()
         if (!state.allowsUnsafePrctl) builder.allowUnsafePrctl()
         return builder.build()

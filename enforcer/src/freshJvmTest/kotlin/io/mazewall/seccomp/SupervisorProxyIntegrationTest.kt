@@ -214,7 +214,7 @@ class SupervisorProxyIntegrationTest : BaseIntegrationTest() {
             writer.getOutputStream().write(0)
             check(input.read() == 0) // Warm the actual JDK native read before containment.
             val owned = OwnedReadExecutor()
-            val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
+            val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
             val entered = CountDownLatch(1)
             val future = owned.executor.submit<Result<Boolean>> {
                 ContainedExecutors.installOnCurrentThread(policy).use { receipt ->
@@ -455,7 +455,7 @@ class SupervisorProxyIntegrationTest : BaseIntegrationTest() {
         }
 
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList(RuntimeProfile.HOTSPOT_JIT)
             .base(Policy.PURE_COMPUTE_UNSAFE)
             .allowMmapExec()
             .allow(Syscall.OPEN, Syscall.OPENAT)
@@ -532,7 +532,7 @@ class SupervisorProxyIntegrationTest : BaseIntegrationTest() {
         }
 
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList(RuntimeProfile.HOTSPOT_JIT)
             .base(Policy.PURE_COMPUTE_UNSAFE)
             .allowMmapExec()
             .allow(Syscall.OPEN, Syscall.OPENAT)

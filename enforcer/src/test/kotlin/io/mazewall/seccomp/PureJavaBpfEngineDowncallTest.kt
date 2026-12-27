@@ -77,7 +77,7 @@ class PureJavaBpfEngineDowncallTest(
         }
 
         val compiled = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList(RuntimeProfile.HOTSPOT_JIT)
             .build()
             .definition
             .compile(target.arch)
@@ -112,7 +112,7 @@ class PureJavaBpfEngineDowncallTest(
         }
 
         val compiled = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList(RuntimeProfile.HOTSPOT_JIT)
             .build()
             .definition
             .compile(target.arch)
@@ -147,7 +147,7 @@ class PureJavaBpfEngineDowncallTest(
             onSyscall = { _, _, _, _, _, _, _ -> LinuxNative.SyscallResult.Error(errno, -1L) }
         }
         val compiled = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList(RuntimeProfile.HOTSPOT_JIT)
             .build()
             .definition
             .compile(target.arch)
@@ -192,7 +192,7 @@ class PureJavaBpfEngineDowncallTest(
             }
         }
         val compiled = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList(RuntimeProfile.HOTSPOT_JIT)
             .build()
             .definition
             .compile(target.arch)

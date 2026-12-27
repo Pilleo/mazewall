@@ -52,13 +52,13 @@ object SeccompKillProbeChild {
                 "baseline" -> null
                 "allow-control" ->
                     ProcessPolicyBuilder
-                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .denyList(RuntimeProfile.HOTSPOT_JIT)
                         .defaultAction(SeccompAction.ACT_ALLOW)
                         .allow(victimSyscall)
                         .build()
                 "guarded" ->
                     ProcessPolicyBuilder
-                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .denyList(RuntimeProfile.HOTSPOT_JIT)
                         .defaultAction(SeccompAction.ACT_ALLOW)
                         .addAction(SeccompAction.ACT_KILL_THREAD, victimSyscall)
                         .build()
