@@ -163,7 +163,7 @@ PREPUSH_MAX_WORKERS="${MAZEWALL_PREPUSH_MAX_WORKERS:-2}"
 if [[ -n "$PREPUSH_MAX_WORKERS" ]]; then
   GRADLE_ARGS+=("--max-workers=${PREPUSH_MAX_WORKERS}")
 fi
-GRADLE_ARGS+=(--build-cache --configuration-cache)
+GRADLE_ARGS+=(--build-cache --configuration-cache --no-daemon)
 
 GRADLE_CMD="./gradlew"
 if [[ -x "$ROOT_DIR/scripts/gradlew-polite" ]]; then
@@ -196,7 +196,7 @@ run_locked_pair() {
 }
 
 gradle_rc=0
-run_locked_pair "$GRADLE_LOCK" "$KERNEL_CHECK_LOCK" "$GRADLE_CMD" "${GRADLE_ARGS[@]}" > "$PREPUSH_TEST_LOG" 2>&1 || gradle_rc=$?
+run_locked_pair "$GRADLE_LOCK" "$KERNEL_CHECK_LOCK" env MAZEWALL_POLITE_NO_PRIORITY=1 "$GRADLE_CMD" "${GRADLE_ARGS[@]}" > "$PREPUSH_TEST_LOG" 2>&1 || gradle_rc=$?
 if (( gradle_rc != 0 )); then
   echo "--- Failing tests ---"
   grep -E "FAILED$|FAILED |e: " "$PREPUSH_TEST_LOG" | head -20 || true

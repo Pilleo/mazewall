@@ -3,6 +3,7 @@ package io.mazewall
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.lang.classfile.ClassFile
 import java.lang.classfile.MethodModel
 import java.lang.classfile.instruction.InvokeInstruction
@@ -13,8 +14,8 @@ import kotlin.io.path.isRegularFile
 
 /**
  * Exhaustive bytecode witness (using JDK 25 `java.lang.classfile`) ensuring every production
- * `public static void main(String[])` across all 15 modules is explicitly classified and every
- * sidecar daemon/helper invokes its self-confinement routine.
+ * `public static void main(String[])` across all discovered production modules is explicitly
+ * classified and every sidecar daemon/helper invokes its self-confinement routine.
  */
 internal class SidecarConfinementWitnessTest {
     private sealed interface EntrypointClassification {
@@ -30,26 +31,27 @@ internal class SidecarConfinementWitnessTest {
     }
 
     private companion object {
-        val PRODUCTION_MODULES =
+        private val TOP_LEVEL_INCLUDE_PATTERN = Regex("""^include\("(:[^"]+)"\)""")
+        private val EXCLUDED_PREFIXES =
             listOf(
-                "platform",
-                "enforcer",
-                "profiler",
-                "portals/runtime",
-                "portals/codegen",
-                "portals/worker",
-                "sbob/annotations",
-                "sbob/schema",
-                "sbob/core",
-                "sbob/graalvm-feature",
-                "sbob/cli",
-                "sbob/gradle-plugin",
-                "sbob/runtime",
-                "sbob/agent",
-                "sbob/spring-boot",
-                "sbob/adapters",
-                "sbob/micronaut",
+                "tests/",
+                "test-support/",
+                "demos/",
+                "integrations/",
             )
+        private val EXCLUDED_EXACT = setOf("detekt-rules")
+
+        fun discoverProductionModules(settingsFile: Path): List<String> {
+            check(Files.isRegularFile(settingsFile)) { "Missing settings.gradle.kts: $settingsFile" }
+            return Files
+                .readAllLines(settingsFile)
+                .mapNotNull { line -> TOP_LEVEL_INCLUDE_PATTERN.find(line.trim())?.groupValues?.get(1) }
+                .distinct()
+                .map { modulePath -> modulePath.removePrefix(":").replace(':', '/') }
+                .filterNot { dirRel ->
+                    dirRel in EXCLUDED_EXACT || EXCLUDED_PREFIXES.any(dirRel::startsWith)
+                }
+        }
 
         const val MAIN_DESCRIPTOR = "([Ljava/lang/String;)V"
 
@@ -111,13 +113,44 @@ internal class SidecarConfinementWitnessTest {
     }
 
     @Test
+    fun `production module discovery reads settings gradle and includes portals processor`() {
+        val repoRoot = Path.of("").toAbsolutePath().normalize()
+        val discovered = discoverProductionModules(repoRoot.resolve("settings.gradle.kts"))
+        assertTrue("portals/processor" in discovered, "Expected portals/processor in discovered production modules: $discovered")
+        assertTrue("platform" in discovered)
+        assertTrue("enforcer" in discovered)
+        assertTrue(discovered.none { it == "detekt-rules" || it.startsWith("demos/") || it.startsWith("test-support/") || it.startsWith("tests/") || it.startsWith("integrations/") })
+    }
+
+    @Test
+    fun `production module discovery picks up newly included module`(
+        @TempDir tempDir: Path,
+    ) {
+        val settings = tempDir.resolve("settings.gradle.kts")
+        Files.writeString(
+            settings,
+            """
+            include(":platform")
+            include(":new:service")
+            include(":detekt-rules")
+            include(":demos:sample")
+            include(":test-support:helpers")
+            include(":tests:repository")
+            include(":integrations:spring:starter")
+            """.trimIndent() + "\n",
+        )
+        assertEquals(listOf("platform", "new/service"), discoverProductionModules(settings))
+    }
+
+    @Test
     fun `every production main entrypoint is registered and every sidecar invokes self-confinement`() {
         val repoRoot = Path.of("").toAbsolutePath().normalize()
+        val productionModules = discoverProductionModules(repoRoot.resolve("settings.gradle.kts"))
         val classFile = ClassFile.of()
         val discoveredMains = sortedSetOf<String>()
         val classesByName = mutableMapOf<String, List<Path>>()
 
-        for (module in PRODUCTION_MODULES) {
+        for (module in productionModules) {
             for (lang in listOf("kotlin", "java")) {
                 val classesDir = repoRoot.resolve("$module/build/classes/$lang/main")
                 if (!Files.isDirectory(classesDir)) continue

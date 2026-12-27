@@ -445,7 +445,7 @@ RUNNER
   status=$?
   set -e
 
-  printf '%s\n' kernelCheck verifyGradleReproducibility -PmazewallKernelLane=BASELINE :enforcer:confinedLaneFingerprint --max-workers=2 --build-cache --configuration-cache > "$case_dir/expected-args"
+  printf '%s\n' kernelCheck verifyGradleReproducibility -PmazewallKernelLane=BASELINE :enforcer:confinedLaneFingerprint --max-workers=2 --build-cache --configuration-cache --no-daemon > "$case_dir/expected-args"
   diff -u "$case_dir/expected-args" "$case_dir/gradle-args" || fail "$label: expected BASELINE gradle args"
 
   if [[ $mode == unavailable ]]; then

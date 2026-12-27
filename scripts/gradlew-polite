@@ -145,31 +145,35 @@ fi
 
 # OS priority and shared systemd user slice (mazewall-build.slice).
 RUN_PREFIX=()
-disable_slice="${MAZEWALL_DISABLE_SYSTEMD_SLICE:-0}"
-disable_slice="${disable_slice,,}"
-ci_env="${CI:-}"
-ci_env="${ci_env,,}"
-gha_env="${GITHUB_ACTIONS:-}"
-gha_env="${gha_env,,}"
-if [[ "$disable_slice" != "1" && "$disable_slice" != "true" && "$ci_env" != "true" && "$gha_env" != "true" ]]; then
-  if command -v systemd-run >/dev/null 2>&1; then
-    if systemd-run --user --scope --quiet --slice=mazewall-build.slice -p CPUWeight=50 true 2>/dev/null; then
-      # Put CPUQuota on the shared slice so Gradle daemons surviving across runs share HEADROOM_CPUS
-      # without ever pinning a single daemon permanently to half capacity when running solo later.
-      if command -v systemctl >/dev/null 2>&1 \
-        && systemctl --user set-property --runtime mazewall-build.slice CPUWeight=50 "CPUQuota=${TOTAL_QUOTA}%" 2>/dev/null; then
-        RUN_PREFIX+=(systemd-run --user --scope --quiet --slice=mazewall-build.slice -p CPUWeight=50)
-      else
-        RUN_PREFIX+=(systemd-run --user --scope --quiet --slice=mazewall-build.slice -p CPUWeight=50 -p "CPUQuota=${TOTAL_QUOTA}%")
+no_priority="${MAZEWALL_POLITE_NO_PRIORITY:-0}"
+no_priority="${no_priority,,}"
+if [[ "$no_priority" != "1" && "$no_priority" != "true" ]]; then
+  disable_slice="${MAZEWALL_DISABLE_SYSTEMD_SLICE:-0}"
+  disable_slice="${disable_slice,,}"
+  ci_env="${CI:-}"
+  ci_env="${ci_env,,}"
+  gha_env="${GITHUB_ACTIONS:-}"
+  gha_env="${gha_env,,}"
+  if [[ "$disable_slice" != "1" && "$disable_slice" != "true" && "$ci_env" != "true" && "$gha_env" != "true" ]]; then
+    if command -v systemd-run >/dev/null 2>&1; then
+      if systemd-run --user --scope --quiet --slice=mazewall-build.slice -p CPUWeight=50 true 2>/dev/null; then
+        # Put CPUQuota on the shared slice so Gradle daemons surviving across runs share HEADROOM_CPUS
+        # without ever pinning a single daemon permanently to half capacity when running solo later.
+        if command -v systemctl >/dev/null 2>&1 \
+          && systemctl --user set-property --runtime mazewall-build.slice CPUWeight=50 "CPUQuota=${TOTAL_QUOTA}%" 2>/dev/null; then
+          RUN_PREFIX+=(systemd-run --user --scope --quiet --slice=mazewall-build.slice -p CPUWeight=50)
+        else
+          RUN_PREFIX+=(systemd-run --user --scope --quiet --slice=mazewall-build.slice -p CPUWeight=50 -p "CPUQuota=${TOTAL_QUOTA}%")
+        fi
       fi
     fi
   fi
-fi
-if command -v nice >/dev/null 2>&1; then
-  RUN_PREFIX+=(nice -n 10)
-fi
-if command -v ionice >/dev/null 2>&1; then
-  RUN_PREFIX+=(ionice -c 2 -n 7)
+  if command -v nice >/dev/null 2>&1; then
+    RUN_PREFIX+=(nice -n 10)
+  fi
+  if command -v ionice >/dev/null 2>&1; then
+    RUN_PREFIX+=(ionice -c 2 -n 7)
+  fi
 fi
 
 # Place injected Gradle options before caller args so they never collide with task options like --tests.

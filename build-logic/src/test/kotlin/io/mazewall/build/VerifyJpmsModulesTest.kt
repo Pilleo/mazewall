@@ -152,6 +152,33 @@ class VerifyJpmsModulesTest {
         assertTrue(exportErr.message.orEmpty().contains("Unqualified exports mismatch"))
     }
 
+    @Test
+    fun `discovers newly added published JPMS modules from settings and module-info`() {
+        val repo = Files.createDirectories(tempDir.resolve("jpms-discovery"))
+        Files.writeString(
+            repo.resolve("settings.gradle.kts"),
+            """
+            include(":platform")
+            include(":new:jpms")
+            include(":new:auto")
+            include(":unpublished:jpms")
+            """.trimIndent() + "\n",
+        )
+        for (dir in listOf("platform", "new/jpms", "new/auto")) {
+            Files.createDirectories(repo.resolve(dir))
+            Files.writeString(repo.resolve("$dir/build.gradle.kts"), """id("mazewall.publishing-conventions")""")
+        }
+        Files.createDirectories(repo.resolve("unpublished/jpms"))
+        Files.writeString(repo.resolve("unpublished/jpms/build.gradle.kts"), "")
+        for (dir in listOf("platform", "new/jpms", "unpublished/jpms")) {
+            Files.createDirectories(repo.resolve("$dir/src/main/java"))
+            Files.writeString(repo.resolve("$dir/src/main/java/module-info.java"), "module test {}\n")
+        }
+
+        val discovered = JpmsModuleDiscoveryPolicy.discoverJpmsModulePaths(repo)
+        assertEquals(setOf(":platform", ":new:jpms"), discovered)
+    }
+
     private fun createTask(root: Path): VerifyJpmsModules {
         Files.createDirectories(root)
         val project = ProjectBuilder.builder().withProjectDir(root.toFile()).build()
