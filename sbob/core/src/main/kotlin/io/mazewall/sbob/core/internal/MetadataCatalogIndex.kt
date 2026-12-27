@@ -32,7 +32,6 @@ internal object MetadataCatalogIndex {
     private const val MAX_DEFAULT_FOR_REGEX_LENGTH = 256
 
     private val json = Json { ignoreUnknownKeys = true }
-    private val nestedQuantifierRegex = Regex("""\([^()]*[+*][^()]*\)\s*[+*{]""")
 
     internal data class CatalogEntry(
         val directory: String,
@@ -153,14 +152,68 @@ internal object MetadataCatalogIndex {
         if (pattern.length > MAX_DEFAULT_FOR_REGEX_LENGTH) {
             failRepo("default-for regex exceeds max length ($MAX_DEFAULT_FOR_REGEX_LENGTH) in $indexFile")
         }
-        if (nestedQuantifierRegex.containsMatchIn(pattern)) {
-            failRepo("Unsafe nested quantifier in default-for regex '$pattern' in $indexFile")
+        if (isUnsafeDefaultForRegex(pattern)) {
+            failRepo("Unsafe default-for regex '$pattern' in $indexFile")
         }
         return try {
             Regex(pattern)
         } catch (ex: PatternSyntaxException) {
             failRepo("Invalid default-for regex '$pattern' in metadata repository index $indexFile", ex)
         }
+    }
+
+    private data class RegexScanState(
+        val index: Int = 0,
+        val depth: Int = 0,
+        val inCharClass: Boolean = false,
+        val wildcards: Int = 0,
+        val unsafe: Boolean = false,
+    )
+
+    private fun isUnsafeDefaultForRegex(pattern: String): Boolean {
+        var state = RegexScanState()
+        while (state.index < pattern.length && !state.unsafe) {
+            state = stepRegexChar(pattern, state)
+        }
+        return state.unsafe
+    }
+
+    private fun stepRegexChar(
+        pattern: String,
+        state: RegexScanState,
+    ): RegexScanState {
+        val i = state.index
+        val ch = pattern[i]
+        return when {
+            ch == '\\' ->
+                state.copy(index = i + 2, unsafe = i + 1 < pattern.length && pattern[i + 1] in '1'..'9')
+            ch == '[' -> state.copy(index = i + 1, inCharClass = true)
+            ch == ']' -> state.copy(index = i + 1, inCharClass = false)
+            !state.inCharClass && ch == '(' -> stepOpenGroup(pattern, state)
+            !state.inCharClass && ch == ')' -> stepCloseGroup(pattern, state)
+            !state.inCharClass && ch == '.' && i + 1 < pattern.length && pattern[i + 1] in "*+" ->
+                state.copy(index = i + 1, wildcards = state.wildcards + 1, unsafe = state.wildcards + 1 > 1)
+            else -> state.copy(index = i + 1)
+        }
+    }
+
+    private fun stepOpenGroup(
+        pattern: String,
+        state: RegexScanState,
+    ): RegexScanState {
+        val nextDepth = state.depth + 1
+        val isSpecial = state.index + 1 < pattern.length && pattern[state.index + 1] == '?'
+        return state.copy(index = state.index + 1, depth = nextDepth, unsafe = nextDepth > 1 || isSpecial)
+    }
+
+    private fun stepCloseGroup(
+        pattern: String,
+        state: RegexScanState,
+    ): RegexScanState {
+        var next = state.index + 1
+        while (next < pattern.length && pattern[next].isWhitespace()) next++
+        val quantified = next < pattern.length && pattern[next] in "*+?{"
+        return state.copy(index = state.index + 1, depth = (state.depth - 1).coerceAtLeast(0), unsafe = quantified)
     }
 
     private fun failRepo(

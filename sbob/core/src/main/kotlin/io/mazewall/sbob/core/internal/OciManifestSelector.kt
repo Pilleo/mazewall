@@ -2,7 +2,6 @@ package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
-import io.mazewall.sbob.schema.Sha256
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -193,7 +192,7 @@ internal object OciManifestSelector {
     ): String {
         if (!source.exists(blobPath)) abortPackaging("Missing OCI blob '$blobPath'")
         val bytes = source.openStream(blobPath).use { readBoundedBytes(it, maxMetadataBytes, blobPath) }
-        verifySha256IfApplicable(bytes, expectedDigest, blobPath)
+        verifyDigest(bytes, expectedDigest, blobPath)
         return String(bytes, StandardCharsets.UTF_8)
     }
 
@@ -217,16 +216,30 @@ internal object OciManifestSelector {
         return out.toByteArray()
     }
 
-    private fun verifySha256IfApplicable(
+    private fun resolveDigestSpec(
+        expectedDigest: String,
+        label: String,
+    ): Triple<String, String, String> {
+        val algorithm = expectedDigest.substringBefore(':', "").lowercase(Locale.ROOT)
+        val expectedHex = expectedDigest.substringAfter(':', "").lowercase(Locale.ROOT)
+        val jcaAlg =
+            when (algorithm) {
+                "sha256" -> "SHA-256"
+                "sha512" -> "SHA-512"
+                else -> abortPackaging("Unsupported OCI digest algorithm '$algorithm' for '$label'")
+            }
+        return Triple(algorithm, jcaAlg, expectedHex)
+    }
+
+    private fun verifyDigest(
         bytes: ByteArray,
         expectedDigest: String,
         label: String,
     ) {
-        if (!expectedDigest.startsWith("sha256:")) return
-        val expectedHex = expectedDigest.removePrefix("sha256:").lowercase(Locale.ROOT)
-        val actualHex = Sha256.hex(bytes)
+        val (algorithm, jcaAlg, expectedHex) = resolveDigestSpec(expectedDigest, label)
+        val actualHex = MessageDigest.getInstance(jcaAlg).digest(bytes).joinToString("") { "%02x".format(it) }
         if (actualHex != expectedHex) {
-            abortPackaging("OCI blob digest mismatch for '$label': expected sha256:$expectedHex, got sha256:$actualHex")
+            abortPackaging("OCI blob digest mismatch for '$label': expected $algorithm:$expectedHex, got $algorithm:$actualHex")
         }
     }
 
@@ -237,9 +250,8 @@ internal object OciManifestSelector {
         maxBytes: Long,
         imageLabel: String,
     ) {
-        if (!expectedDigest.startsWith("sha256:")) return
-        val expectedHex = expectedDigest.removePrefix("sha256:").lowercase(Locale.ROOT)
-        val md = MessageDigest.getInstance("SHA-256")
+        val (algorithm, jcaAlg, expectedHex) = resolveDigestSpec(expectedDigest, "$blobPath in $imageLabel")
+        val md = MessageDigest.getInstance(jcaAlg)
         val buf = ByteArray(STREAM_BUFFER_BYTES)
         var total = 0L
         source.openStream(blobPath).use { stream ->
@@ -255,7 +267,9 @@ internal object OciManifestSelector {
         }
         val actualHex = md.digest().joinToString("") { "%02x".format(it) }
         if (actualHex != expectedHex) {
-            abortPackaging("OCI layer digest mismatch for '$blobPath' in $imageLabel: expected sha256:$expectedHex, got sha256:$actualHex")
+            abortPackaging(
+                "OCI layer digest mismatch for '$blobPath' in $imageLabel: expected $algorithm:$expectedHex, got $algorithm:$actualHex",
+            )
         }
     }
 

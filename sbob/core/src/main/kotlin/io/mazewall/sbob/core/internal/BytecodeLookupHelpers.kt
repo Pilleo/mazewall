@@ -8,20 +8,11 @@ import io.mazewall.sbob.schema.JvmEffect
 import java.lang.classfile.CodeElement
 import java.lang.classfile.Label
 import java.lang.classfile.Opcode
-import java.lang.classfile.PseudoInstruction
-import java.lang.classfile.instruction.ArrayLoadInstruction
 import java.lang.classfile.instruction.ConstantInstruction
-import java.lang.classfile.instruction.ConvertInstruction
 import java.lang.classfile.instruction.FieldInstruction
 import java.lang.classfile.instruction.InvokeDynamicInstruction
 import java.lang.classfile.instruction.InvokeInstruction
-import java.lang.classfile.instruction.LabelTarget
-import java.lang.classfile.instruction.LoadInstruction
-import java.lang.classfile.instruction.NewMultiArrayInstruction
 import java.lang.classfile.instruction.NewObjectInstruction
-import java.lang.classfile.instruction.NewPrimitiveArrayInstruction
-import java.lang.classfile.instruction.NewReferenceArrayInstruction
-import java.lang.classfile.instruction.OperatorInstruction
 import java.lang.classfile.instruction.TypeCheckInstruction
 import java.lang.constant.ClassDesc
 import java.lang.constant.DirectMethodHandleDesc
@@ -30,7 +21,6 @@ import java.lang.constant.DynamicConstantDesc
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 internal object BytecodeLookupHelpers {
-    private const val ARG_TRACE_LIMIT = 24
     private const val CLASS_LOADER_OWNER = "java/lang/ClassLoader"
     private const val SPEL_STANDARD_CONTEXT = "org/springframework/expression/spel/support/StandardEvaluationContext"
     private const val SCRIPT_ENGINE = "javax/script/ScriptEngine"
@@ -49,6 +39,8 @@ internal object BytecodeLookupHelpers {
     private val lookupMemberEscapeMethods: Set<String> =
         lookupRefClassMethods + setOf("bind", "unreflect", "unreflectSpecial", "unreflectConstructor")
     private val classLoaderLookupMethods = setOf("loadClass", "findClass", "findSystemClass")
+    private val stage4RefClassEscapeOwners =
+        setOf(CLASS_LOADER_OWNER, "sun/misc/Unsafe", "jdk/internal/misc/Unsafe", SCRIPT_ENGINE, JNDI_CONTEXT, SPEL_STANDARD_CONTEXT)
     private val unsafeJacksonMethods =
         setOf(
             "enableDefaultTyping",
@@ -62,7 +54,6 @@ internal object BytecodeLookupHelpers {
             "ch/qos/logback/core/model/processor/InsertFromJNDIModelHandler",
             "ch/qos/logback/classic/selector/ContextJNDISelector",
         )
-    private val unaryOperators = setOf(Opcode.INEG, Opcode.LNEG, Opcode.FNEG, Opcode.DNEG, Opcode.ARRAYLENGTH)
 
     fun isIsolatedTcbOrBuildTool(
         owner: String,
@@ -113,91 +104,19 @@ internal object BytecodeLookupHelpers {
         return rawValue as? String
     }
 
-    /**
-     * Walks backward from [callIndex] tracking exact stack-value height to recover the constant
-     * loaded directly into parameter slot [paramIndex] (0-based left-to-right), failing closed on
-     * any jump target, statement boundary, stack shuffling, or non-constant producer.
-     */
     internal fun findArgProducerIndex(
         elements: List<CodeElement>,
         callIndex: Int,
         paramIndex: Int,
         jumpTargets: Set<Label> = collectJumpTargets(elements),
-    ): Int? {
-        val invoke = elements.getOrNull(callIndex) as? InvokeInstruction
-        val paramCount = invoke?.typeSymbol()?.parameterCount() ?: return null
-        if (paramIndex !in 0 until paramCount) return null
-        return traceArgProducerIndex(elements, callIndex - 1, paramCount - 1 - paramIndex, jumpTargets)
-    }
+    ): Int? = BytecodeLookupShared.findArgProducerIndex(elements, callIndex, paramIndex, jumpTargets)
 
     internal fun findArgConstantValue(
         elements: List<CodeElement>,
         callIndex: Int,
         paramIndex: Int,
         jumpTargets: Set<Label> = collectJumpTargets(elements),
-    ): Any? = (findArgProducerIndex(elements, callIndex, paramIndex, jumpTargets)?.let(elements::get) as? ConstantInstruction)?.constantValue()
-
-    private fun traceArgProducerIndex(
-        elements: List<CodeElement>,
-        startIdx: Int,
-        initialNeeded: Int,
-        jumpTargets: Set<Label>,
-    ): Int? {
-        var needed = initialNeeded
-        var inspected = 0
-        var idx = startIdx
-        var result: Int? = null
-        var stopped = false
-        while (idx >= 0 && inspected < ARG_TRACE_LIMIT && !stopped) {
-            val curIdx = idx--
-            val el = elements[curIdx]
-            val isJump = el is LabelTarget && el.label() in jumpTargets
-            val step = if (el is PseudoInstruction || isJump) null else stackEffectOf(el)
-            when {
-                el is PseudoInstruction -> Unit
-                step == null -> stopped = true
-                needed < step.pushes -> {
-                    result = curIdx.takeIf { step.pushes == 1 }
-                    stopped = true
-                }
-                else -> {
-                    inspected++
-                    needed = needed - step.pushes + step.pops
-                }
-            }
-        }
-        return result
-    }
-
-    private data class StackEffect(
-        val pops: Int,
-        val pushes: Int,
-    )
-
-    private fun stackEffectOf(el: CodeElement): StackEffect? =
-        when (el) {
-            is ConstantInstruction, is LoadInstruction, is NewObjectInstruction -> StackEffect(0, 1)
-            is FieldInstruction ->
-                when (el.opcode()) {
-                    Opcode.GETSTATIC -> StackEffect(0, 1)
-                    Opcode.GETFIELD -> StackEffect(1, 1)
-                    else -> null
-                }
-            is InvokeInstruction -> {
-                val mtd = el.typeSymbol()
-                if (mtd.returnType().descriptorString() == "V") {
-                    null
-                } else {
-                    StackEffect(mtd.parameterCount() + (if (el.opcode() == Opcode.INVOKESTATIC) 0 else 1), 1)
-                }
-            }
-            is ArrayLoadInstruction -> StackEffect(2, 1)
-            is NewReferenceArrayInstruction, is NewPrimitiveArrayInstruction, is ConvertInstruction, is TypeCheckInstruction ->
-                StackEffect(1, 1)
-            is NewMultiArrayInstruction -> StackEffect(el.dimensions(), 1)
-            is OperatorInstruction -> StackEffect(if (el.opcode() in unaryOperators) 1 else 2, 1)
-            else -> null
-        }
+    ): Any? = BytecodeLookupShared.findArgConstantValue(elements, callIndex, paramIndex, jumpTargets)
 
     fun findConstantClassNameInArgs(
         elements: List<CodeElement>,
@@ -545,8 +464,11 @@ internal object BytecodeLookupHelpers {
                 descriptorToInternal(clsDesc.descriptorString()).let { internal ->
                     jdkInternalPrefixes.none(internal::startsWith) &&
                         !isSinkOwnerOrSupertype(internal, hierarchy) &&
+                        !isJacksonDatabindOwner(internal) &&
                         !hierarchy.hasSinkSubtypeMethodReferencing(internal, constructorsOnly)
                 }
+
+        fun isJacksonDatabindOwner(internalName: String): Boolean = internalName.startsWith("com/fasterxml/jackson/databind/") || internalName.startsWith("tools/jackson/databind/")
 
         private fun isSinkOwnerOrSupertype(
             internalName: String,
@@ -653,7 +575,8 @@ internal object BytecodeLookupHelpers {
             val detail =
                 when {
                     callee.name == "eval" && SCRIPT_ENGINE in supers -> "Dynamic ScriptEngine.eval via $callee"
-                    callee.name == "lookup" && JNDI_CONTEXT in supers -> "Dynamic JNDI Context.lookup via $callee"
+                    (callee.name == "lookup" || callee.name == "lookupLink") && JNDI_CONTEXT in supers ->
+                        "Dynamic JNDI Context.${callee.name} via $callee"
                     callee.name == "doLookup" && JNDI_INITIAL_CONTEXT in supers -> "Dynamic JNDI InitialContext.doLookup via $callee"
                     SPEL_STANDARD_CONTEXT in supers -> "Unsafe SpEL StandardEvaluationContext via $callee"
                     else -> return null
@@ -706,7 +629,11 @@ internal object BytecodeLookupHelpers {
         return when {
             refc != null ->
                 refc.isPrimitive ||
-                    hierarchy.supertypesPlusSelf(descriptorToInternal(refc.descriptorString())).any { it in SinkCatalog.knownSinkOwners }
+                    hierarchy.supertypesPlusSelf(descriptorToInternal(refc.descriptorString())).any {
+                        it in SinkCatalog.knownSinkOwners ||
+                            it in stage4RefClassEscapeOwners ||
+                            EscapeCallClassifier.isJacksonDatabindOwner(it)
+                    }
             EscapeCallClassifier.hasDisjointNonJdkMethodType(methodName, elements, callIndex, hierarchy) &&
                 !EscapeCallClassifier.methodReferencesSinkClass(elements, hierarchy) ->
                 false

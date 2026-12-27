@@ -117,7 +117,7 @@ internal object OciImageReader {
         val virtualMarkers = TreeSet<String>()
         val virtualSymlinks = TreeMap<String, String>()
         val nonJvmPaths = HashSet<String>()
-        val jmodDirs = TreeSet<String>()
+        val jmodFiles = TreeSet<String>()
         val layerGapsByPath = LinkedHashMap<String, XrayGuaranteeGap>()
         var stagedJvmBytes: Long = 0L
         private var nextId = 0L
@@ -135,15 +135,14 @@ internal object OciImageReader {
             dirPrefix: String,
             targetName: String?,
             excludePaths: Set<String>,
-            excludeJmodDirs: Set<String>,
         ) {
             val predicate = buildWhiteoutPredicate(dirPrefix, targetName, excludePaths)
             removeMatching(virtualFiles.keys, predicate)
             removeMatching(virtualMarkers, predicate)
             removeMatching(virtualSymlinks.keys, predicate)
             removeMatching(nonJvmPaths, predicate)
+            removeMatching(jmodFiles, predicate)
             removeMatching(layerGapsByPath.keys, predicate)
-            removeMatching(jmodDirs) { dir -> predicate(if (dir.isEmpty()) "jmods" else "$dir/jmods") && dir !in excludeJmodDirs }
         }
 
         private fun buildWhiteoutPredicate(
@@ -165,6 +164,7 @@ internal object OciImageReader {
             virtualMarkers.remove(path)
             virtualSymlinks.remove(path)
             nonJvmPaths.remove(path)
+            jmodFiles.remove(path)
             layerGapsByPath.remove(path)
         }
 
@@ -175,11 +175,8 @@ internal object OciImageReader {
             removeMatching(virtualMarkers, predicate)
             removeMatching(virtualSymlinks.keys, predicate)
             removeMatching(nonJvmPaths, predicate)
+            removeMatching(jmodFiles, predicate)
             removeMatching(layerGapsByPath.keys, predicate)
-            removeMatching(jmodDirs) { dir ->
-                val jmodsDir = if (dir.isEmpty()) "jmods" else "$dir/jmods"
-                predicate(jmodsDir)
-            }
         }
 
         fun allocateStageFile(): Path {
@@ -400,7 +397,7 @@ internal object OciImageReader {
             rel == "lib/modules" || rel.endsWith("/lib/modules") ->
                 if (hasJimageMagic(hostFile)) rootfs.virtualMarkers.add(rel) else rootfs.nonJvmPaths.add(rel)
             (rel.contains("/jmods/") || rel.startsWith("jmods/")) && rel.endsWith(".jmod", ignoreCase = true) -> {
-                rootfs.jmodDirs.add(if (rel.contains("/jmods/")) rel.substringBefore("/jmods/") else "")
+                rootfs.jmodFiles.add(rel)
                 rootfs.nonJvmPaths.add(rel)
             }
             OciImageConfigParser.isJvmArtifactPath(rel) || fileName == "release" -> rootfs.virtualFiles[rel] = hostFile
@@ -509,7 +506,6 @@ internal object OciImageReader {
 
     private class LayerTracker {
         val paths = HashSet<String>()
-        val jmodDirs = HashSet<String>()
     }
 
     private fun applyLayer(
@@ -538,8 +534,8 @@ internal object OciImageReader {
         val dirPrefix = path.substringBeforeLast('/', "")
         val fileName = path.substringAfterLast('/')
         when {
-            fileName == OPAQUE_WHITEOUT -> rootfs.applyWhiteout(dirPrefix, targetName = null, tracker.paths, tracker.jmodDirs)
-            fileName.startsWith(WHITEOUT_PREFIX) -> rootfs.applyWhiteout(dirPrefix, fileName.removePrefix(WHITEOUT_PREFIX), tracker.paths, tracker.jmodDirs)
+            fileName == OPAQUE_WHITEOUT -> rootfs.applyWhiteout(dirPrefix, targetName = null, tracker.paths)
+            fileName.startsWith(WHITEOUT_PREFIX) -> rootfs.applyWhiteout(dirPrefix, fileName.removePrefix(WHITEOUT_PREFIX), tracker.paths)
             header.typeFlag == PosixTarReader.TYPE_DIR -> {
                 rootfs.removeAt(path)
                 tracker.paths.add(path)
@@ -623,9 +619,7 @@ internal object OciImageReader {
             path == "lib/modules" || path.endsWith("/lib/modules") ->
                 if (hasJimageMagic(entryStream)) rootfs.virtualMarkers.add(path) else rootfs.nonJvmPaths.add(path)
             (path.contains("/jmods/") || path.startsWith("jmods/")) && path.endsWith(".jmod", ignoreCase = true) -> {
-                val jmodRoot = if (path.contains("/jmods/")) path.substringBefore("/jmods/") else ""
-                rootfs.jmodDirs.add(jmodRoot)
-                tracker.jmodDirs.add(jmodRoot)
+                rootfs.jmodFiles.add(path)
                 rootfs.nonJvmPaths.add(path)
             }
             OciImageConfigParser.isJvmArtifactPath(path) || (fileName == "release" && entrySize <= MAX_RELEASE_FILE_BYTES) -> {
@@ -686,6 +680,7 @@ internal object OciImageReader {
     }
 
     private fun detectJdkRoots(rootfs: VirtualRootfs): Pair<List<String>, Int?> {
+        val jmodRoots = resolveJmodRoots(rootfs.jmodFiles)
         val roots = TreeSet<String>()
         val features = mutableListOf<Int>()
         for ((path, file) in rootfs.virtualFiles) {
@@ -693,7 +688,7 @@ internal object OciImageReader {
             val feature = parseJavaFeatureFromRelease(file) ?: continue
             val root = if (path == "release") "" else path.removeSuffix("/release")
             val prefix = if (root.isEmpty()) "" else "$root/"
-            val isModern = "${prefix}lib/modules" in rootfs.virtualMarkers || root in rootfs.jmodDirs
+            val isModern = "${prefix}lib/modules" in rootfs.virtualMarkers || root in jmodRoots
             val isLegacy8 = "${prefix}jre/lib/rt.jar" in rootfs.virtualFiles || "${prefix}lib/rt.jar" in rootfs.virtualFiles
             if (isModern || isLegacy8) {
                 roots.add(root)
@@ -702,6 +697,8 @@ internal object OciImageReader {
         }
         return roots.toList() to features.maxOrNull()
     }
+
+    private fun resolveJmodRoots(jmodFiles: Set<String>): Set<String> = jmodFiles.mapTo(HashSet()) { p -> if (p.contains("/jmods/")) p.substringBefore("/jmods/") else "" }
 
     private fun buildExcludedJdkRuntimeFiles(
         rootfs: VirtualRootfs,

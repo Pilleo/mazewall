@@ -7,7 +7,13 @@ import io.mazewall.sbob.core.internal.JvmEnricherDocumentParser.str
 import kotlinx.serialization.json.JsonObject
 import org.snakeyaml.engine.v2.api.Load
 import org.snakeyaml.engine.v2.api.LoadSettings
+import org.snakeyaml.engine.v2.events.MappingEndEvent
+import org.snakeyaml.engine.v2.events.MappingStartEvent
+import org.snakeyaml.engine.v2.events.SequenceEndEvent
+import org.snakeyaml.engine.v2.events.SequenceStartEvent
 import org.snakeyaml.engine.v2.exceptions.YamlEngineException
+import org.snakeyaml.engine.v2.parser.ParserImpl
+import org.snakeyaml.engine.v2.scanner.StreamReader
 import java.util.Locale
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -21,7 +27,7 @@ internal object KubescapeCrdDocumentParser {
     private const val API_GROUP_PREFIX = "spdx.softwarecomposition.kubescape.io/"
     private const val MAX_CODE_POINTS = 8 * 1024 * 1024
     private const val MAX_YAML_FLOW_DEPTH = 600
-    private const val MAX_YAML_BLOCK_INDENT = 1024
+    private const val DEFAULT_MAX_YAML_EVENTS = 250_000
     private const val MAX_CALL_STACK_DEPTH = 256
     private const val MAX_PATHS_PER_ENTRY = 10_000
     private const val MAX_TOTAL_OBSERVATIONS = 100_000
@@ -102,7 +108,6 @@ internal object KubescapeCrdDocumentParser {
         if (trimmed.length > MAX_CODE_POINTS) {
             invalidConfig("Kubescape CRD YAML exceeds maximum size of $MAX_CODE_POINTS characters")
         }
-        enforceYamlNestingLimit(trimmed)
         val settings =
             LoadSettings
                 .builder()
@@ -111,6 +116,9 @@ internal object KubescapeCrdDocumentParser {
                 .setAllowRecursiveKeys(false)
                 .setCodePointLimit(MAX_CODE_POINTS)
                 .build()
+        verifyYamlEventDepth(trimmed, settings, MAX_YAML_FLOW_DEPTH) { msg, cause ->
+            invalidConfig("Kubescape CRD $msg", cause = cause)
+        }
         val loaded =
             try {
                 Load(settings).loadFromString(trimmed)
@@ -121,94 +129,40 @@ internal object KubescapeCrdDocumentParser {
             ?: invalidConfig("Expected YAML/JSON object for Kubescape CRD payload")
     }
 
-    private fun enforceYamlNestingLimit(yaml: String) {
-        var state = initialYamlState(flowDepth = 0)
-        for (ch in yaml) {
-            state =
-                when {
-                    ch == '\n' || ch == '\r' -> initialYamlState(flowDepth = state.flowDepth)
-                    !state.inComment -> stepYamlChar(ch, state)
-                    else -> state
+    internal fun verifyYamlEventDepth(
+        yaml: String,
+        settings: LoadSettings,
+        maxDepth: Int,
+        maxEvents: Int = DEFAULT_MAX_YAML_EVENTS,
+        onFailure: (String, Throwable?) -> Nothing,
+    ) {
+        var depth = 0
+        var eventCount = 0
+        try {
+            val parser = ParserImpl(settings, StreamReader(settings, yaml))
+            while (parser.hasNext()) {
+                val event = parser.next()
+                eventCount++
+                if (eventCount > maxEvents) {
+                    onFailure("YAML event count exceeds maximum limit of $maxEvents", null)
                 }
-        }
-    }
-
-    private fun initialYamlState(flowDepth: Int): YamlScanState =
-        YamlScanState(
-            quote = null,
-            escaped = false,
-            lineStart = true,
-            prevWasSpace = true,
-            indent = 0,
-            inComment = false,
-            flowDepth = flowDepth,
-        )
-
-    private data class YamlScanState(
-        val quote: Char?,
-        val escaped: Boolean,
-        val lineStart: Boolean,
-        val prevWasSpace: Boolean,
-        val indent: Int,
-        val inComment: Boolean,
-        val flowDepth: Int,
-    )
-
-    private fun stepYamlChar(
-        ch: Char,
-        cur: YamlScanState,
-    ): YamlScanState =
-        if (cur.escaped || cur.quote != null) {
-            stepYamlQuoted(ch, cur)
-        } else {
-            stepYamlUnquoted(ch, cur)
-        }
-
-    private fun stepYamlQuoted(
-        ch: Char,
-        cur: YamlScanState,
-    ): YamlScanState {
-        val nextEscaped = !cur.escaped && cur.quote == '"' && ch == '\\'
-        val nextQuote = if (!cur.escaped && ch == cur.quote) null else cur.quote
-        return cur.copy(quote = nextQuote, escaped = nextEscaped, prevWasSpace = false)
-    }
-
-    private fun stepYamlUnquoted(
-        ch: Char,
-        cur: YamlScanState,
-    ): YamlScanState {
-        val prevSpace = ch == ' ' || ch == '\t'
-        return when {
-            ch == '#' && (cur.lineStart || cur.prevWasSpace) -> cur.copy(inComment = true, prevWasSpace = prevSpace)
-            ch == '"' || ch == '\'' -> cur.copy(quote = ch, lineStart = false, prevWasSpace = false)
-            else -> stepYamlFlowOrIndent(ch, cur, prevSpace)
-        }
-    }
-
-    private fun stepYamlFlowOrIndent(
-        ch: Char,
-        cur: YamlScanState,
-        prevSpace: Boolean,
-    ): YamlScanState =
-        when {
-            ch == '{' || ch == '[' -> {
-                val depth = cur.flowDepth + 1
-                if (depth > MAX_YAML_FLOW_DEPTH) {
-                    invalidConfig("Kubescape CRD YAML nesting depth exceeds maximum limit of $MAX_YAML_FLOW_DEPTH")
+                when (event) {
+                    is MappingStartEvent, is SequenceStartEvent -> {
+                        depth++
+                        if (depth > maxDepth) {
+                            onFailure("YAML nesting depth exceeds maximum limit of $maxDepth", null)
+                        }
+                    }
+                    is MappingEndEvent, is SequenceEndEvent -> depth = (depth - 1).coerceAtLeast(0)
+                    else -> Unit
                 }
-                cur.copy(flowDepth = depth, lineStart = false, prevWasSpace = false)
             }
-            ch == '}' || ch == ']' ->
-                cur.copy(flowDepth = (cur.flowDepth - 1).coerceAtLeast(0), lineStart = false, prevWasSpace = false)
-            cur.lineStart && ch == ' ' -> {
-                val nextIndent = cur.indent + 1
-                if (nextIndent > MAX_YAML_BLOCK_INDENT) {
-                    invalidConfig("Kubescape CRD YAML indentation exceeds maximum limit of $MAX_YAML_BLOCK_INDENT")
-                }
-                cur.copy(indent = nextIndent, prevWasSpace = true)
-            }
-            else -> cur.copy(lineStart = false, prevWasSpace = prevSpace)
+        } catch (ex: YamlEngineException) {
+            onFailure("Malformed YAML: ${ex.message ?: "parse error"}", ex)
+        } catch (ex: IllegalArgumentException) {
+            onFailure("Malformed YAML: ${ex.message ?: "parse error"}", ex)
         }
+    }
 
     private fun collectContainerSections(spec: Map<*, *>): List<Map<*, *>> =
         containerSectionKeys.flatMap { key ->

@@ -326,17 +326,13 @@ internal object OciImageConfigParser {
         entrypoint: List<String>,
         cmd: List<String>,
     ): Boolean {
-        val unwrappedEntry = unwrapLaunchPrefixes(entrypoint)
-        val unwrappedCmd = if (entrypoint.isEmpty()) unwrapLaunchPrefixes(cmd) else cmd
-        val firstEntry = unwrappedEntry.firstOrNull()
-        val firstCmd = unwrappedCmd.firstOrNull()
-        val entryIsShell = firstEntry != null && firstEntry in shellExecutables
-        val cmdIsShell = entrypoint.isEmpty() && firstCmd != null && firstCmd in shellExecutables
-        if (!entryIsShell && !cmdIsShell) return false
-        val activeArgs = if (entryIsShell) unwrappedEntry.drop(1) + cmd else unwrappedCmd.drop(1)
+        val unwrapped = unwrapLaunchPrefixes(entrypoint + cmd)
+        val first = unwrapped.firstOrNull() ?: return false
+        if (first !in shellExecutables) return false
+        val activeArgs = unwrapped.drop(1)
         val hasShellCFlag = activeArgs.any { shellCFlagRegex.matches(it) }
         val runsScriptFile = activeArgs.firstOrNull()?.let { !it.startsWith('-') } == true
-        return hasShellCFlag || runsScriptFile || (entryIsShell && unwrappedEntry.size == 1)
+        return hasShellCFlag || runsScriptFile || unwrapped.size == 1
     }
 
     private fun unwrapLaunchPrefixes(tokens: List<String>): List<String> {

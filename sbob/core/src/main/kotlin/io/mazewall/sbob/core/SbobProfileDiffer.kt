@@ -90,7 +90,9 @@ public data class SbobProfileDiff(
     /** Renders a concise human-readable text diff summary. */
     public fun toText(): String =
         buildString {
-            appendLine("SBoB Profile Diff: $baselineProfileName -> $candidateProfileName (hasEscalation=$hasEscalation)")
+            val base = MarkdownSanitizer.sanitizeTerminal(baselineProfileName)
+            val cand = MarkdownSanitizer.sanitizeTerminal(candidateProfileName)
+            appendLine("SBoB Profile Diff: $base -> $cand (hasEscalation=$hasEscalation)")
             appendTextList("  + startupEffects", addedStartupEffects.map(JvmEffect::name))
             appendTextList("  - startupEffects", removedStartupEffects.map(JvmEffect::name))
             appendTextList("  + steadyStateEffects", addedSteadyStateEffects.map(JvmEffect::name))
@@ -109,7 +111,8 @@ public data class SbobProfileDiff(
             }
             for (esc in scopedEntrypointEscalations) {
                 val label = scopedEscalationLabel(esc)
-                appendLine("  + scopedEntrypoint (${esc.id}, $label): ${esc.addedEffects.joinToString(", ") { it.name }}")
+                val safeId = MarkdownSanitizer.sanitizeTerminal(esc.id)
+                appendLine("  + scopedEntrypoint ($safeId, $label): ${esc.addedEffects.joinToString(", ") { it.name }}")
             }
         }
 
@@ -297,7 +300,7 @@ public data class SbobProfileDiff(
             items: List<String>,
         ) {
             if (items.isNotEmpty()) {
-                appendLine("$label: ${items.joinToString(", ")}")
+                appendLine("$label: ${items.joinToString(", ") { MarkdownSanitizer.sanitizeTerminal(it) }}")
             }
         }
 

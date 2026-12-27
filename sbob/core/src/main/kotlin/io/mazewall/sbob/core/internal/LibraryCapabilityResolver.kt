@@ -85,19 +85,7 @@ internal object LibraryCapabilityResolver {
             val summary = byClass[internalClassName] ?: return rawEffects
             touchedJars.add(summary.matchedJar)
             val allowed = if (steadyState) summary.steadyStateEffects else summary.ceilingEffects
-            if (summary.isEmbeddedSelfAttested) {
-                val contradictions =
-                    rawEffects
-                        .filter { it !in summary.ceilingEffects || (!steadyState && it !in allowed) }
-                        .sortedBy { it.ordinal }
-                if (contradictions.isNotEmpty()) {
-                    throw SbobFailureException(
-                        ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
-                        "Embedded self-attested manifest '${summary.id}' in '${summary.matchedJar}' contradicts reached bytecode effects " +
-                            "$contradictions on '$internalClassName'",
-                    )
-                }
-            }
+            verifySelfAttestedEffects(summary, internalClassName, rawEffects, allowed)
             val kept = rawEffects.filterTo(LinkedHashSet()) { it in allowed }
             val removed = rawEffects.filter { it !in allowed }
             if (removed.isNotEmpty()) {
@@ -125,7 +113,25 @@ internal object LibraryCapabilityResolver {
         ): Set<JvmEffect> {
             val summary = byClass[internalClassName] ?: return rawEffects
             val allowed = if (steadyState) summary.steadyStateEffects else summary.ceilingEffects
+            verifySelfAttestedEffects(summary, internalClassName, rawEffects, allowed)
             return rawEffects.filterTo(LinkedHashSet()) { it in allowed }
+        }
+
+        private fun verifySelfAttestedEffects(
+            summary: EffectiveLibrarySummary,
+            internalClassName: String,
+            rawEffects: Set<JvmEffect>,
+            allowed: Set<JvmEffect>,
+        ) {
+            if (!summary.isEmbeddedSelfAttested) return
+            val contradictions = rawEffects.filter { it !in allowed }.sortedBy { it.ordinal }
+            if (contradictions.isNotEmpty()) {
+                throw SbobFailureException(
+                    ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                    "Embedded self-attested manifest '${summary.id}' in '${summary.matchedJar}' contradicts reached bytecode effects " +
+                        "$contradictions on '$internalClassName'",
+                )
+            }
         }
 
         fun summaryIdForJar(jarName: String): String? = summaryByJar[jarName]?.id
@@ -435,20 +441,28 @@ internal object LibraryCapabilityResolver {
                     }
                 preferredKey?.let { it to origin.mavenCoords[it]?.sorted()?.firstOrNull() }
             } else {
-                val version =
-                    if (summary.isGroupWildcard) {
-                        extractTrailingVersion(origin.jarName)
-                    } else {
-                        extractVersionByArtifactPrefix(origin.jarName, summary.module.substringAfter(':'))
-                    }
-                val fullPrefix = groupId.replace('.', '/') + "/"
-                val corroborated =
-                    summary.packagePrefixes.any { prefix -> origin.classNames.any { it.startsWith(prefix) } } ||
-                        origin.manifestModuleNames.any { it == groupId || it.startsWith("$groupId.") } ||
-                        origin.classNames.any { it.startsWith(fullPrefix) }
-                if (version != null && corroborated) summary.module to version else null
+                matchPomlessSummary(summary, groupId, origin)
             }
         return matched?.takeIf { (_, ver) -> summary.matchesVersion(ver) }
+    }
+
+    private fun matchPomlessSummary(
+        summary: LibraryCapabilitySummary,
+        groupId: String,
+        origin: LibraryJarOrigin,
+    ): Pair<String, String>? {
+        val version =
+            if (summary.isGroupWildcard) {
+                extractTrailingVersion(origin.jarName)
+            } else {
+                extractVersionByArtifactPrefix(origin.jarName, summary.module.substringAfter(':'))
+            }
+        val fullPrefix = groupId.replace('.', '/') + "/"
+        val nonModuleClasses = origin.classNames.filterNot { it == "module-info" || it.endsWith("/module-info") }
+        val allInScope =
+            nonModuleClasses.isNotEmpty() &&
+                nonModuleClasses.all { cls -> cls.startsWith(fullPrefix) || summary.packagePrefixes.any(cls::startsWith) }
+        return if (version != null && allInScope) summary.module to version else null
     }
 
     internal fun primaryMavenCoords(origin: LibraryJarOrigin): List<String> {
@@ -497,7 +511,7 @@ internal object LibraryCapabilityResolver {
             steadyStateEffects = steady,
             sha256 = effectiveSummary.auditDigest(),
             embeddedManifest = soundEmbedded,
-            isEmbeddedSelfAttested = isEmbedded && unchanged,
+            isEmbeddedSelfAttested = isEmbedded,
         )
     }
 

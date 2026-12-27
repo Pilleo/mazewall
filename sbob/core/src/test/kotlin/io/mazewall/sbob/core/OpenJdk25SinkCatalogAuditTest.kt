@@ -16,10 +16,8 @@ class OpenJdk25SinkCatalogAuditTest {
     private val socketConstructorsWithOptionalLocalBind =
         setOf(
             "java/net/Socket#<init>(Ljava/lang/String;I)V",
-            "java/net/Socket#<init>(Ljava/lang/String;ILjava/net/InetAddress;I)V",
             "java/net/Socket#<init>(Ljava/lang/String;IZ)V",
             "java/net/Socket#<init>(Ljava/net/InetAddress;I)V",
-            "java/net/Socket#<init>(Ljava/net/InetAddress;ILjava/net/InetAddress;I)V",
             "java/net/Socket#<init>(Ljava/net/InetAddress;IZ)V",
         )
 
@@ -96,7 +94,13 @@ class OpenJdk25SinkCatalogAuditTest {
                 derived.publicSinks.keys
                     .filter { it !in catalogEffectsBySig && it !in exclusions.keys }
                     .sorted()
-            val effectViolations = findEffectContainmentViolations(derived.publicSinks, catalogEffectsBySig, exclusions.keys)
+            val effectViolations =
+                findEffectContainmentViolations(
+                    derived.publicSinks,
+                    catalogEffectsBySig,
+                    exclusions.keys,
+                    derived.writeOnlyDerivedPublicSinks,
+                )
 
             assertTrue(staleExclusions.isEmpty(), "Stale exclusions not found in OpenJDK 25: $staleExclusions")
             assertTrue(duplicateExclusions.isEmpty(), "Excluded entries already in catalog: $duplicateExclusions")
@@ -108,6 +112,14 @@ class OpenJdk25SinkCatalogAuditTest {
             assertTrue(
                 effectViolations.isEmpty(),
                 "Derived effects not contained in jdk-sink-catalog.tsv:\n${effectViolations.joinToString("\n")}",
+            )
+            assertTrue(
+                MethodSignature.parse("java/nio/file/Files#delete(Ljava/nio/file/Path;)V") in derived.writeOnlyDerivedPublicSinks,
+                "Expected Files#delete in writeOnlyDerivedPublicSinks",
+            )
+            assertTrue(
+                MethodSignature.parse("java/io/File#delete()Z") in derived.writeOnlyDerivedPublicSinks,
+                "Expected File#delete in writeOnlyDerivedPublicSinks",
             )
         }
     }
@@ -128,12 +140,16 @@ class OpenJdk25SinkCatalogAuditTest {
         derivedSinks: Map<MethodSignature, Set<JvmEffect>>,
         catalogEffects: Map<MethodSignature, Set<JvmEffect>>,
         exclusions: Set<MethodSignature>,
+        writeOnlyDerivedPublicSinks: Set<MethodSignature>,
     ): List<String> {
         val violations = mutableListOf<String>()
         for ((sig, derivedFx) in derivedSinks) {
             if (sig in exclusions) continue
             val catFx = catalogEffects[sig] ?: continue
-            val missingFx = derivedFx.filter { fx -> fx !in catFx && !isAuditedFlowInsensitiveAlias(sig, fx, catFx) }
+            val missingFx =
+                derivedFx.filter { fx ->
+                    fx !in catFx && !isAuditedFlowInsensitiveAlias(sig, fx, catFx, writeOnlyDerivedPublicSinks)
+                }
             if (missingFx.isNotEmpty()) {
                 violations.add("$sig derived=$derivedFx catalog=$catFx missing=$missingFx")
             }
@@ -145,11 +161,12 @@ class OpenJdk25SinkCatalogAuditTest {
         sig: MethodSignature,
         derivedEffect: JvmEffect,
         catalogEffects: Set<JvmEffect>,
+        writeOnlyDerivedPublicSinks: Set<MethodSignature>,
     ): Boolean =
         when (derivedEffect) {
-            // open0/openat0/RandomAccessFile#open0 are dual-mode; read-only callers alias FS_WRITE_MUTATE.
+            // Only waive dual-mode open0/openat0/RandomAccessFile#open0 aliasing on FS_READ entries, never write-only chokepoints.
             JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE ->
-                JvmEffect.JVM_EFFECT_FS_READ in catalogEffects ||
+                (JvmEffect.JVM_EFFECT_FS_READ in catalogEffects && sig !in writeOnlyDerivedPublicSinks) ||
                     JvmEffect.JVM_EFFECT_PROCESS_EXEC in catalogEffects ||
                     JvmEffect.JVM_EFFECT_JVM_ATTACH_JMX in catalogEffects
             // Write/create/exec/attach/connect APIs stat parent dirs, redirect fds, or read /etc/hosts.

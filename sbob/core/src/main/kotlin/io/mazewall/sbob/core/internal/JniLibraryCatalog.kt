@@ -49,8 +49,8 @@ internal object JniLibraryCatalog {
             "org/apache/tomcat/jni/SSLSocket",
         )
 
-    private val ioUringCatalogPattern = Regex("(?:^|[/_-])(?:libnetty_transport_native_)?io_uring(?:[._-]|$)")
-    private val epollCatalogPattern = Regex("(?:^|[/_-])(?:libnetty_transport_native_)?epoll(?:[._-]|$)")
+    private val ioUringCatalogPattern = Regex("(?:^|[/_-])libnetty_transport_native_io_uring(?:[._-]|$)")
+    private val epollCatalogPattern = Regex("(?:^|[/_-])libnetty_transport_native_epoll(?:[._-]|$)")
 
     private val commonNettyUnixUpcallTargets =
         listOf(
@@ -304,41 +304,67 @@ internal object JniLibraryCatalog {
         )
     }
 
-    val phase0ClinitPreInitClasses: Set<String> =
-        setOf(
-            "io/netty/channel/epoll/Native",
-            "io/netty/channel/uring/Native",
-            "io/netty/util/NetUtil",
+    private val phase0ClinitTokensByClass: Map<String, List<String>> =
+        mapOf(
+            "io/netty/channel/epoll/Native" to listOf("netty-transport-native-epoll", "netty-transport-classes-epoll"),
+            "io/netty/channel/uring/Native" to listOf("netty-transport-native-io_uring", "netty-transport-classes-io_uring"),
+            "io/netty/util/NetUtil" to listOf("netty-common"),
         )
 
-    private val phase0StandalonePreInitClasses: Set<String> = setOf("io/netty/util/NetUtil")
+    val phase0ClinitPreInitClasses: Set<String> = phase0ClinitTokensByClass.keys
+
+    private val phase0StandaloneTokensByClass: Map<String, List<String>> =
+        mapOf("io/netty/util/NetUtil" to listOf("netty-common"))
+
+    fun collectPhase0ClinitPreInitClasses(
+        reachableClasses: Set<String>,
+        appClasses: Set<String> = emptySet(),
+        classToLibraryJar: Map<String, String> = emptyMap(),
+    ): Set<String> =
+        phase0ClinitTokensByClass
+            .filter { (cls, tokens) -> cls in reachableClasses && hasValidJarProvenance(cls, tokens, appClasses, classToLibraryJar) }
+            .keys
+            .toSortedSet()
 
     fun collectPhase0PreInitClasses(
         reachableClasses: Set<String>,
         nativeMethods: Set<MethodSignature>,
         waivers: SbobWaivers,
         splitOnly: Boolean = false,
+        appClasses: Set<String> = emptySet(),
+        classToLibraryJar: Map<String, String> = emptyMap(),
     ): Set<String> {
         val result = sortedSetOf<String>()
-        for (model in builtinModels) {
-            val preInit = model.phase0PreInitClass ?: continue
-            if (splitOnly && model.steadyStateEffects == model.phase0Effects) {
-                continue
-            }
-            if (reachableClasses.any { it.startsWith(model.classPrefix) }) {
-                result.add(preInit)
-            }
-        }
+        builtinModels
+            .filter { !splitOnly || it.steadyStateEffects != it.phase0Effects }
+            .mapNotNullTo(result) { verifiedPreInitClass(it, reachableClasses, appClasses, classToLibraryJar) }
         if (!splitOnly) {
-            result.addAll(phase0StandalonePreInitClasses.filter { it in reachableClasses })
-        }
-        for (native in nativeMethods) {
-            val waiver = resolveWaiver(native.toString(), waivers) ?: continue
-            if (!splitOnly || waiver.steadyStateEffects != null) {
-                waiver.phase0PreInitClass?.let(result::add)
+            phase0StandaloneTokensByClass.forEach { (cls, tokens) ->
+                if (cls in reachableClasses && hasValidJarProvenance(cls, tokens, appClasses, classToLibraryJar)) {
+                    result.add(cls)
+                }
             }
         }
+        nativeMethods
+            .mapNotNull { resolveWaiver(it.toString(), waivers) }
+            .filter { !splitOnly || it.steadyStateEffects != null }
+            .mapNotNullTo(result) { it.phase0PreInitClass }
         return result
+    }
+
+    private fun verifiedPreInitClass(
+        model: JniModel,
+        reachableClasses: Set<String>,
+        appClasses: Set<String>,
+        classToLibraryJar: Map<String, String>,
+    ): String? {
+        val preInit = model.phase0PreInitClass ?: return null
+        val preInitValid = hasValidJarProvenance(preInit, model.expectedJarTokens, appClasses, classToLibraryJar)
+        val reachableValid =
+            reachableClasses.any { cls ->
+                cls.startsWith(model.classPrefix) && hasValidJarProvenance(cls, model.expectedJarTokens, appClasses, classToLibraryJar)
+            }
+        return preInit.takeIf { preInitValid && reachableValid }
     }
 
     private val nettySteadyStateHandlers: List<String> =
@@ -353,15 +379,20 @@ internal object JniLibraryCatalog {
         phaseAEffects: Set<JvmEffect>,
         hierarchy: HierarchyIndex,
         librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
+        appClasses: Set<String> = emptySet(),
+        classToLibraryJar: Map<String, String> = emptyMap(),
     ): Set<JvmEffect> {
         val out = LinkedHashSet<JvmEffect>()
         for (handler in nettySteadyStateHandlers) {
             if (handler in reachableClasses && hierarchy.modelOf(handler) != null) {
-                val model = findBuiltinForClass(handler)
+                val model = findBuiltinForClass(handler, appClasses, classToLibraryJar)
+                val isVerifiedNio =
+                    handler == "io/netty/channel/nio/NioIoHandler" &&
+                        hasValidJarProvenance(handler, listOf("netty-transport"), appClasses, classToLibraryJar)
                 val raw =
                     when {
                         model != null -> model.steadyStateEffects
-                        JvmEffect.JVM_EFFECT_NET_ACCEPT in phaseAEffects -> setOf(JvmEffect.JVM_EFFECT_NET_ACCEPT)
+                        isVerifiedNio && JvmEffect.JVM_EFFECT_NET_ACCEPT in phaseAEffects -> setOf(JvmEffect.JVM_EFFECT_NET_ACCEPT)
                         else -> emptySet()
                     }
                 val capped = librarySummaries.capEffects(handler, raw, steadyState = true)
@@ -381,8 +412,11 @@ internal object JniLibraryCatalog {
             internalClassName in appClasses -> false
             classToLibraryJar.isEmpty() || expectedJarTokens.isEmpty() -> true
             else -> {
-                val jarName = classToLibraryJar[internalClassName]?.lowercase(Locale.ROOT)
-                jarName != null && expectedJarTokens.any { token -> jarName.contains(token) }
+                val jarBase = classToLibraryJar[internalClassName]?.lowercase(Locale.ROOT)?.substringAfterLast('/')
+                jarBase != null &&
+                    expectedJarTokens.any { token ->
+                        jarBase == "$token.jar" || jarBase.startsWith("$token-") || jarBase.startsWith("$token.")
+                    }
             }
         }
 

@@ -30,6 +30,7 @@ internal object ScopeSuitabilityAnalyzer {
         isExplicitScope: Boolean,
         scopeId: String? = null,
         isReachable: Boolean = true,
+        classToLibraryJar: Map<String, String> = emptyMap(),
     ): ScopeEvaluationResult {
         val sigStr = method.toString()
         val hierarchy = outcome.classHierarchy
@@ -78,6 +79,7 @@ internal object ScopeSuitabilityAnalyzer {
                 sourceFileOf = appIndex::sourceFileOf,
                 allowedEffects = allowedSet,
                 extraSteadyEffects = extraSteadyEffects,
+                classToLibraryJar = classToLibraryJar,
             )
 
         if (blockedEffects.isEmpty()) {

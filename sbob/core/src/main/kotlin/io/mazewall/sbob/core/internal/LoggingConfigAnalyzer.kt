@@ -39,6 +39,8 @@ internal object LoggingConfigAnalyzer {
     private const val MAX_CONFIG_BYTES = 4 * 1024 * 1024
     private const val MAX_YAML_ALIASES = 50
     private const val MAX_WALK_DEPTH = 32
+    private const val MAX_INCLUDE_DEPTH = 8
+    private const val MAX_INCLUDED_FILES = 64
 
     private val HANDLER_LIST_SEPARATOR = Regex("[,\\s]+")
     private val json = Json { ignoreUnknownKeys = true }
@@ -93,6 +95,12 @@ internal object LoggingConfigAnalyzer {
             "org.jboss.logmanager.handlers.SocketHandler",
         )
 
+    private val serverNetworkAppenderClasses =
+        setOf(
+            "ch.qos.logback.classic.net.server.ServerSocketAppender",
+            "ch.qos.logback.classic.net.server.SSLServerSocketAppender",
+        )
+
     private val datagramNetworkAppenderClasses =
         setOf(
             "ch.qos.logback.classic.net.SyslogAppender",
@@ -117,20 +125,25 @@ internal object LoggingConfigAnalyzer {
     private val tcpAppenderTags =
         setOf("socket", "smtp", "http", "kafka", "socketappender", "smtpappender", "httpappender", "kafkaappender")
     private val datagramAppenderTags = setOf("syslog", "syslogappender")
-    private val forbiddenJndiTags = setOf("insertfromjndi", "jms", "jndi")
-    private val forbiddenJndiClassNames =
+    private val forbiddenJndiTags =
         setOf(
-            "InsertFromJNDIModelHandler",
-            "InsertFromJNDIAction",
-            "ContextJNDISelector",
-            "JNDIConnectionSource",
-            "JMSQueueAppender",
-            "JMSTopicAppender",
-            "JndiLookup",
-            "JmsAppender",
-            "JmsManager",
+            "insertfromjndi",
+            "jms",
+            "jndi",
+            "jmsqueue",
+            "jmstopic",
+            "jmsappender",
+            "jmsqueueappender",
+            "jmstopicappender",
+            "jmsmanager",
+            "insertfromjndiaction",
+            "insertfromjndimodelhandler",
+            "contextjndiselector",
+            "jndiconnectionsource",
+            "jndilookup",
         )
     private val jndiLookupPlaceholderRegex = Regex("\\$\\{\\s*jndi\\s*:", RegexOption.IGNORE_CASE)
+    private val nestedLookupPrefixRegex = Regex("\\$\\{[^}:]*\\$\\{")
 
     private val defaultLogbackTagClasses =
         mapOf(
@@ -166,6 +179,10 @@ internal object LoggingConfigAnalyzer {
             }
             if (cleaned in tcpNetworkAppenderClasses) {
                 effects.add(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP)
+            }
+            if (cleaned in serverNetworkAppenderClasses) {
+                effects.add(JvmEffect.JVM_EFFECT_NET_BIND_LISTEN)
+                effects.add(JvmEffect.JVM_EFFECT_NET_ACCEPT)
             }
             if (cleaned in datagramNetworkAppenderClasses) {
                 effects.add(JvmEffect.JVM_EFFECT_NET_DATAGRAM)
@@ -207,10 +224,15 @@ internal object LoggingConfigAnalyzer {
         additionalXmlPaths: List<String> = emptyList(),
     ): LoggingAnalysisResult {
         val findings = MutableFindings()
+        val visitedXmlPaths = HashSet<String>()
         for (xmlPath in (xmlPaths + additionalXmlPaths).distinct()) {
-            for (raw in universe.readAllResources(xmlPath)) {
+            val rawList = universe.readAllResources(xmlPath)
+            if (rawList.isEmpty()) continue
+            val norm = xmlPath.removePrefix("/")
+            visitedXmlPaths.add(norm)
+            for (raw in rawList) {
                 enforceMaxSize(raw, xmlPath)
-                inspectXml(String(raw, StandardCharsets.UTF_8), xmlPath, findings)
+                inspectXml(String(raw, StandardCharsets.UTF_8), xmlPath, findings, universe, visitedXmlPaths)
             }
         }
         for (jsonPath in log4j2JsonPaths) {
@@ -250,14 +272,26 @@ internal object LoggingConfigAnalyzer {
         xmlContent: String,
         path: String,
         findings: MutableFindings,
+        universe: ClasspathUniverse,
+        visitedXmlPaths: MutableSet<String>,
+        includeDepth: Int = 0,
+        forceLogbackXml: Boolean = false,
     ) {
         val doc = parseXmlDocument(xmlContent, path)
-        val isLogbackXml = path.substringAfterLast('/').lowercase(Locale.ROOT).startsWith("logback")
+        val fileName = path.substringAfterLast('/').lowercase(Locale.ROOT)
+        val rootTag = doc.documentElement
+            ?.tagName
+            .orEmpty()
+            .lowercase(Locale.ROOT)
+        val isLogbackXml =
+            forceLogbackXml ||
+                fileName.startsWith("logback") ||
+                (!fileName.startsWith("log4j") && (rootTag == "configuration" || rootTag == "included"))
         val elements = doc.getElementsByTagName("*")
         val importAliases = if (isLogbackXml) collectLogbackImports(elements, path) else emptyMap()
         for (i in 0 until elements.length) {
             val el = elements.item(i) as? Element ?: continue
-            inspectXmlElement(el, path, isLogbackXml, importAliases, findings)
+            inspectXmlElement(el, path, isLogbackXml, importAliases, findings, universe, visitedXmlPaths, includeDepth)
         }
     }
 
@@ -289,12 +323,15 @@ internal object LoggingConfigAnalyzer {
         isLogbackXml: Boolean,
         importAliases: Map<String, String>,
         findings: MutableFindings,
+        universe: ClasspathUniverse,
+        visitedXmlPaths: MutableSet<String>,
+        includeDepth: Int,
     ) {
         val tag = el.tagName
         rejectJndiTagOrType(tag, path)
         checkXmlAttrsAndText(el, path)
         if (tag.equals("include", ignoreCase = true)) {
-            validateLogbackInclude(el, path)
+            validateAndFollowLogbackInclude(el, path, findings, universe, visitedXmlPaths, includeDepth)
         }
         val protocol = el.getAttribute("protocol").trim().ifEmpty { null }
         findings.recordTagOrType(tag, protocol)
@@ -344,9 +381,13 @@ internal object LoggingConfigAnalyzer {
         }
     }
 
-    private fun validateLogbackInclude(
+    private fun validateAndFollowLogbackInclude(
         el: Element,
         path: String,
+        findings: MutableFindings,
+        universe: ClasspathUniverse,
+        visitedXmlPaths: MutableSet<String>,
+        includeDepth: Int,
     ) {
         val fileAttr = el.getAttribute("file").trim()
         val urlAttr = el.getAttribute("url").trim()
@@ -357,10 +398,35 @@ internal object LoggingConfigAnalyzer {
                 "Dynamic Logback <include file/url> is forbidden in '$path'",
             )
         }
-        if (resourceAttr.isNotEmpty()) {
-            rejectDynamicPlaceholder(resourceAttr, "Logback <include resource>", path)
+        if (resourceAttr.isEmpty()) return
+        rejectDynamicPlaceholder(resourceAttr, "Logback <include resource>", path)
+        val normalized = resourceAttr.removePrefix("/")
+        if (!isValidLogbackResourcePath(normalized)) {
+            throwConfigFailure("Invalid Logback <include resource=\"$resourceAttr\"/> path in '$path'", null)
+        }
+        if (includeDepth >= MAX_INCLUDE_DEPTH || (normalized !in visitedXmlPaths && visitedXmlPaths.size >= MAX_INCLUDED_FILES)) {
+            throwConfigFailure("Logback <include> depth/count exceeds limits in '$path'", null)
+        }
+        if (normalized in visitedXmlPaths) return
+        val rawResources = universe.readAllResources(normalized)
+        if (rawResources.isEmpty()) {
+            if (!el.getAttribute("optional").trim().equals("true", ignoreCase = true)) {
+                throwConfigFailure("Unresolved Logback <include resource=\"$resourceAttr\"/> in '$path'", null)
+            }
+            return
+        }
+        visitedXmlPaths.add(normalized)
+        rawResources.forEach { raw ->
+            enforceMaxSize(raw, normalized)
+            inspectXml(String(raw, StandardCharsets.UTF_8), normalized, findings, universe, visitedXmlPaths, includeDepth + 1, true)
         }
     }
+
+    private fun isValidLogbackResourcePath(normalized: String): Boolean =
+        normalized.isNotEmpty() &&
+            !normalized.contains('\u0000') &&
+            !normalized.contains('\\') &&
+            normalized.split('/').none { it.isEmpty() || it == ".." || it == "." }
 
     private fun inspectJson(
         content: String,
@@ -414,13 +480,13 @@ internal object LoggingConfigAnalyzer {
         findings: MutableFindings,
         depth: Int,
     ) {
-        if (key.equals("appenders", ignoreCase = true) && value is JsonObject) {
-            for ((appenderKey, appenderVal) in value) {
-                rejectJndiTagOrType(appenderKey, path)
-                findings.recordTagOrType(appenderKey, extractProtocol(appenderVal))
-                walkJsonElement(appenderVal, path, findings, depth + 1)
-            }
-        } else if ((key.equals("type", ignoreCase = true) || key.equals("class", ignoreCase = true)) && value is JsonPrimitive) {
+        rejectJndiLookup(key, "JSON key", path)
+        rejectJndiTagOrType(key, path)
+        when (value) {
+            is JsonArray -> value.forEach { item -> findings.recordTagOrType(key, extractProtocol(item)) }
+            is JsonObject, is JsonPrimitive -> findings.recordTagOrType(key, extractProtocol(value))
+        }
+        if ((key.equals("type", ignoreCase = true) || key.equals("class", ignoreCase = true)) && value is JsonPrimitive) {
             recordTypedValue(key, value.contentOrNull.orEmpty(), protocol, "JSON", path, findings)
         } else {
             walkJsonElement(value, path, findings, depth + 1)
@@ -444,6 +510,9 @@ internal object LoggingConfigAnalyzer {
                 .setCodePointLimit(MAX_CONFIG_BYTES)
                 .setMaxAliasesForCollections(MAX_YAML_ALIASES)
                 .build()
+        KubescapeCrdDocumentParser.verifyYamlEventDepth(content, settings, MAX_WALK_DEPTH) { msg, cause ->
+            throwConfigFailure("Logging YAML '$path': $msg", cause)
+        }
         val root =
             try {
                 Load(settings).loadFromString(content)
@@ -491,17 +560,16 @@ internal object LoggingConfigAnalyzer {
         findings: MutableFindings,
         depth: Int,
     ) {
-        when {
-            key.equals("appenders", ignoreCase = true) && value is Map<*, *> ->
-                for ((appenderKey, appenderVal) in value) {
-                    val keyStr = appenderKey?.toString().orEmpty()
-                    rejectJndiTagOrType(keyStr, path)
-                    findings.recordTagOrType(keyStr, yamlProtocol(appenderVal as? Map<*, *>))
-                    walkYamlValue(appenderVal, path, findings, depth + 1)
-                }
-            (key.equals("type", ignoreCase = true) || key.equals("class", ignoreCase = true)) && value is String ->
-                recordTypedValue(key, value, protocol, "YAML", path, findings)
-            else -> walkYamlValue(value, path, findings, depth + 1)
+        rejectJndiLookup(key, "YAML key", path)
+        rejectJndiTagOrType(key, path)
+        when (value) {
+            is List<*> -> value.forEach { item -> findings.recordTagOrType(key, yamlProtocol(item as? Map<*, *>)) }
+            else -> findings.recordTagOrType(key, yamlProtocol(value as? Map<*, *>))
+        }
+        if ((key.equals("type", ignoreCase = true) || key.equals("class", ignoreCase = true)) && value is String) {
+            recordTypedValue(key, value, protocol, "YAML", path, findings)
+        } else {
+            walkYamlValue(value, path, findings, depth + 1)
         }
     }
 
@@ -593,8 +661,8 @@ internal object LoggingConfigAnalyzer {
     ) {
         val cleaned = rawName.trim()
         val lower = cleaned.lowercase(Locale.ROOT)
-        val simple = cleaned.replace('/', '.').substringAfterLast('.')
-        if (lower in forbiddenJndiTags || simple in forbiddenJndiClassNames || lower.contains("jndi")) {
+        val simpleLower = cleaned.replace('/', '.').substringAfterLast('.').lowercase(Locale.ROOT)
+        if (lower in forbiddenJndiTags || simpleLower in forbiddenJndiTags || lower.contains("jndi")) {
             throw SbobFailureException(
                 ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
                 "Forbidden JNDI/JMS logging tag or class '$cleaned' in '$path'",
@@ -607,10 +675,10 @@ internal object LoggingConfigAnalyzer {
         label: String,
         path: String,
     ) {
-        if (jndiLookupPlaceholderRegex.containsMatchIn(value)) {
+        if (jndiLookupPlaceholderRegex.containsMatchIn(value) || nestedLookupPrefixRegex.containsMatchIn(value)) {
             throw SbobFailureException(
                 ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
-                "Forbidden JNDI lookup placeholder in $label ('$value') in '$path'",
+                "Forbidden JNDI or nested lookup placeholder in $label ('$value') in '$path'",
             )
         }
     }

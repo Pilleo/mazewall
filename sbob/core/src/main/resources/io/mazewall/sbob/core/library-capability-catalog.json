@@ -113,7 +113,7 @@
   {
     "id": "builtin:io.projectreactor:reactor-core",
     "module": "io.projectreactor:reactor-core",
-    "packagePrefixes": ["reactor/core/", "reactor/util/"],
+    "packagePrefixes": ["reactor/adapter/", "reactor/core/", "reactor/util/"],
     "ceilingEffects": [],
     "rationale": "Reactor Core provides reactive scheduling and operators without direct OS I/O"
   },
@@ -515,6 +515,7 @@
   {
     "id": "builtin:org.apache.tomcat.embed:tomcat-embed-core",
     "module": "org.apache.tomcat.embed:tomcat-embed-core",
+    "packagePrefixes": ["jakarta/security/auth/", "jakarta/servlet/", "org/apache/catalina/", "org/apache/coyote/", "org/apache/juli/", "org/apache/naming/", "org/apache/tomcat/"],
     "ceilingEffects": [
       "JVM_EFFECT_FS_READ",
       "JVM_EFFECT_FS_WRITE_MUTATE",
@@ -538,12 +539,14 @@
   {
     "id": "builtin:org.apache.tomcat.embed:tomcat-embed-el",
     "module": "org.apache.tomcat.embed:tomcat-embed-el",
+    "packagePrefixes": ["jakarta/el/", "org/apache/el/"],
     "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP"],
     "rationale": "Tomcat Expression Language engine performs no exec, bind, or native load"
   },
   {
     "id": "builtin:org.apache.tomcat.embed:tomcat-embed-websocket",
     "module": "org.apache.tomcat.embed:tomcat-embed-websocket",
+    "packagePrefixes": ["jakarta/websocket/", "org/apache/tomcat/"],
     "ceilingEffects": ["JVM_EFFECT_FS_READ", "JVM_EFFECT_NET_CONNECT_TCP"],
     "rationale": "Tomcat WebSocket client/server codec reuses container sockets"
   },

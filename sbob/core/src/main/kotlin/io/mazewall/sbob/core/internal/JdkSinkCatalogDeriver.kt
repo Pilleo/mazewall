@@ -138,6 +138,7 @@ internal object JdkSinkCatalogDeriver {
     private val dispatchBridgeSupertypes: Set<String> =
         setOf(
             "java/nio/file/spi/FileSystemProvider",
+            "sun/nio/fs/AbstractFileSystemProvider",
             "java/nio/file/Path",
             "java/io/FileSystem",
             "java/nio/file/attribute/FileAttributeView",
@@ -165,7 +166,23 @@ internal object JdkSinkCatalogDeriver {
         val publicSinks: Map<MethodSignature, Set<JvmEffect>>,
         val chokepointsVerified: Int,
         val missingChokepoints: List<MethodSignature>,
+        val writeOnlyDerivedPublicSinks: Set<MethodSignature> = emptySet(),
     )
+
+    private val dualModeConditionalDeleteHubs: Set<MethodSignature> =
+        setOf(
+            // Both hubs unlink/delete only when the caller explicitly passes DELETE_ON_CLOSE or OPEN_DELETE.
+            MethodSignature(
+                "sun/nio/fs/UnixChannelFactory",
+                "open",
+                "(ILsun/nio/fs/UnixPath;Lsun/nio/fs/UnixChannelFactory\$Flags;I)Ljava/io/FileDescriptor;",
+            ),
+            MethodSignature(
+                "java/util/zip/ZipFile\$Source",
+                "<init>",
+                "(Ljava/util/zip/ZipFile\$Source\$Key;ZLjava/util/zip/ZipCoder;)V",
+            ),
+        )
 
     private class GraphAccumulator {
         val reverseEdges = HashMap<MethodSignature, MutableSet<MethodSignature>>()
@@ -195,7 +212,10 @@ internal object JdkSinkCatalogDeriver {
 
     fun derive(jdk: JdkRuntimeIndex): DerivedCatalog {
         val chokepoints = loadChokepoints()
-        val missingChokepoints = chokepoints.keys.filter { !jdk.methodExists(it.owner, it.name, it.descriptor) }.sorted()
+        val missingChokepoints =
+            (chokepoints.keys + dualModeConditionalDeleteHubs)
+                .filter { !jdk.methodExists(it.owner, it.name, it.descriptor) }
+                .sorted()
         val acc = GraphAccumulator()
         val fs = jdk.jrtFs
         val cf = ClassFile.of()
@@ -206,18 +226,29 @@ internal object JdkSinkCatalogDeriver {
             }
         }
         addSupertypeDispatchEdges(acc)
-        val reached = propagateBackward(acc)
+        val reached = propagateBackward(acc.seeds, acc.reverseEdges)
+        val writeOnlySeeds =
+            acc.seeds
+                .filterValues { fx -> JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in fx && JvmEffect.JVM_EFFECT_FS_READ !in fx }
+                .mapValues { setOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE).toMutableSet() }
+        val writeOnlyReached =
+            propagateBackward(writeOnlySeeds, acc.reverseEdges, excludedCallers = dualModeConditionalDeleteHubs)
         val publicSinks = TreeMap<MethodSignature, Set<JvmEffect>>()
+        val writeOnlyPublic = TreeSet<MethodSignature>()
         for (sig in acc.publicMethods) {
             val fx = reached[sig]
             if (!fx.isNullOrEmpty()) {
                 publicSinks[sig] = fx.toSortedSet(compareBy { it.ordinal })
             }
+            if (!writeOnlyReached[sig].isNullOrEmpty()) {
+                writeOnlyPublic.add(sig)
+            }
         }
         return DerivedCatalog(
             publicSinks = publicSinks,
-            chokepointsVerified = chokepoints.size - missingChokepoints.size,
+            chokepointsVerified = (chokepoints.keys + dualModeConditionalDeleteHubs).size - missingChokepoints.size,
             missingChokepoints = missingChokepoints,
+            writeOnlyDerivedPublicSinks = writeOnlyPublic,
         )
     }
 
@@ -367,18 +398,22 @@ internal object JdkSinkCatalogDeriver {
         return seen
     }
 
-    private fun propagateBackward(acc: GraphAccumulator): Map<MethodSignature, Set<JvmEffect>> {
+    private fun propagateBackward(
+        seeds: Map<MethodSignature, MutableSet<JvmEffect>>,
+        reverseEdges: Map<MethodSignature, MutableSet<MethodSignature>>,
+        excludedCallers: Set<MethodSignature> = emptySet(),
+    ): Map<MethodSignature, Set<JvmEffect>> {
         val effectsByMethod = HashMap<MethodSignature, MutableSet<JvmEffect>>()
         val queue = ArrayDeque<MethodSignature>()
-        for ((seed, fx) in acc.seeds) {
+        for ((seed, fx) in seeds) {
             effectsByMethod[seed] = fx.toMutableSet()
             queue.addLast(seed)
         }
         while (queue.isNotEmpty()) {
             val cur = queue.removeFirst()
             val curEffects = effectsByMethod[cur].orEmpty()
-            for (caller in acc.reverseEdges[cur].orEmpty()) {
-                if (isFencedPlumbing(caller.owner)) continue
+            for (caller in reverseEdges[cur].orEmpty()) {
+                if (isFencedPlumbing(caller.owner) || caller in excludedCallers) continue
                 val target = effectsByMethod.computeIfAbsent(caller) { newEffectSet() }
                 if (target.addAll(curEffects)) {
                     queue.addLast(caller)

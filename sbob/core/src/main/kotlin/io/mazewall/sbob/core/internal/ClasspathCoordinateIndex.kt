@@ -110,27 +110,29 @@ internal object ClasspathCoordinateIndex {
     private fun extractPomXmlVersion(rawXml: String): String? {
         val withoutComments = XML_COMMENT_REGEX.replace(rawXml, "")
         val directXml = XML_NESTED_SECTIONS_REGEX.replace(withoutComments, "")
-        val directVersion =
-            XML_VERSION_REGEX
+        val rawDirectVersion =
+            XML_DIRECT_VERSION_REGEX
                 .find(directXml)
                 ?.groupValues
                 ?.getOrNull(1)
                 ?.trim()
                 ?.takeIf(String::isNotEmpty)
-        val candidate =
-            directVersion
-                ?: XML_PARENT_REGEX
-                    .find(withoutComments)
-                    ?.groupValues
-                    ?.getOrNull(1)
-                    ?.let { parentBody ->
-                        XML_VERSION_REGEX
-                            .find(parentBody)
-                            ?.groupValues
-                            ?.getOrNull(1)
-                            ?.trim()
-                    }
-        return candidate?.takeIf { it.isNotEmpty() && !it.contains("\${") }
+        if (rawDirectVersion != null) {
+            return rawDirectVersion.takeIf { !it.contains("\${") }
+        }
+        val parentVersion =
+            XML_PARENT_REGEX
+                .find(withoutComments)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.let { parentBody ->
+                    XML_VERSION_REGEX
+                        .find(parentBody)
+                        ?.groupValues
+                        ?.getOrNull(1)
+                        ?.trim()
+                }
+        return parentVersion?.takeIf { it.isNotEmpty() && !it.contains("\${") }
     }
 
     internal fun extractManifestModuleNames(
@@ -187,6 +189,7 @@ internal object ClasspathCoordinateIndex {
         )
     private val XML_PARENT_REGEX = Regex("""<parent\b[^>]*>([\s\S]*?)</parent>""")
     private val XML_VERSION_REGEX = Regex("""<version>\s*([^<$\s]+)\s*</version>""")
+    private val XML_DIRECT_VERSION_REGEX = Regex("""<version>\s*([^<\s]+)\s*</version>""")
 
     private fun findCorroboratedVersions(
         groupId: String,

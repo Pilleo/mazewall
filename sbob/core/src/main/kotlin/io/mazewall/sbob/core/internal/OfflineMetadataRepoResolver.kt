@@ -99,7 +99,7 @@ internal object OfflineMetadataRepoResolver {
         out: MutableList<MetadataDocument>,
     ) {
         val safeCatalogRoot = resolveContained(repoRoot, catalogRoot, catalogRoot.toString())
-        val safeIndex = resolveContained(safeCatalogRoot, indexFile, indexFile.toString())
+        val safeIndex = resolveNoSymlinkFile(safeCatalogRoot, indexFile, indexFile.toString())
         val entries = MetadataCatalogIndex.parseCatalogIndex(safeIndex)
         val resolvedCoords = ClasspathCoordinateIndex.enrichWithGradleJarCoords(entries.map { it.module }, artifactIndex)
         val byModule = entries.groupBy { it.module }
@@ -129,7 +129,7 @@ internal object OfflineMetadataRepoResolver {
             readMetadataFilesInDir(repoRoot, moduleDir, defaultModule, targetFilenames, out)
             return
         }
-        val safeModuleIndex = resolveContained(moduleDir, moduleIndex, moduleIndex.toString())
+        val safeModuleIndex = resolveNoSymlinkFile(moduleDir, moduleIndex, moduleIndex.toString())
         val versionEntries = MetadataCatalogIndex.parseVersionIndex(safeModuleIndex)
         if (versionEntries.isEmpty()) {
             return
@@ -153,6 +153,17 @@ internal object OfflineMetadataRepoResolver {
         }
     }
 
+    private fun resolveNoSymlinkFile(
+        root: Path,
+        candidate: Path,
+        label: String,
+    ): Path {
+        if (Files.isSymbolicLink(candidate)) {
+            throw MetadataCatalogIndex.invalidRepo("Symbolic link prohibited inside metadata repository: $label")
+        }
+        return resolveContained(root, candidate, label)
+    }
+
     private fun readMetadataFilesInDir(
         repoRoot: Path,
         dir: Path,
@@ -167,11 +178,7 @@ internal object OfflineMetadataRepoResolver {
         for (candidate in candidates) {
             val name = candidate.fileName.toString()
             if (name !in targetFilenames) continue
-            if (Files.isSymbolicLink(candidate)) {
-                val _ = resolveContained(dir, candidate, name)
-                continue
-            }
-            val safeFile = resolveContained(dir, candidate, name)
+            val safeFile = resolveNoSymlinkFile(dir, candidate, name)
             if (Files.isRegularFile(safeFile, LinkOption.NOFOLLOW_LINKS)) {
                 val label = repoRoot.relativize(safeFile).invariantSeparatorsPathString
                 out.add(MetadataDocument(label, name, MetadataCatalogIndex.readBoundedUtf8(safeFile), defaultModule))
@@ -200,8 +207,7 @@ internal object OfflineMetadataRepoResolver {
         val files = mutableListOf<Pair<String, Path>>()
         for (path in discovered) {
             if (Files.isSymbolicLink(path)) {
-                val _ = resolveContained(repoRoot, path, path.toString())
-                continue
+                throw MetadataCatalogIndex.invalidRepo("Symbolic link prohibited inside metadata repository: $path")
             }
             if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
                 val name = path.fileName.toString()

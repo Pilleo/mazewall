@@ -18,11 +18,11 @@ internal fun validateInternalClassName(
 ): String {
     val hasForbiddenChar =
         raw.isEmpty() ||
-            raw.any { ch -> ch == ',' || ch.isWhitespace() || ch.isISOControl() }
+            raw.any { ch -> ch == ',' || ch == '\\' || ch.isWhitespace() || ch.isISOControl() }
     if (hasForbiddenChar) {
         throw SbobFailureException(
             ExitCode.ERR_INVALID_CONFIGURATION,
-            "Invalid $label '$raw': must be non-blank without commas, whitespace, or control characters",
+            "Invalid $label '$raw': must be non-blank without commas, backslashes, whitespace, or control characters",
         )
     }
     return raw

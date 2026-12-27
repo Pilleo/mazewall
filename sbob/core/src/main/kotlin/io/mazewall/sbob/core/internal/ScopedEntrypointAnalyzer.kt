@@ -60,6 +60,14 @@ internal object ScopedEntrypointAnalyzer {
         val appliedWaivers = LinkedHashMap<String, SbobJvmProfile.AppliedWaiver>()
         val extraProcessEffects = linkedSetOf<JvmEffect>()
         val extraSteadyEffects = linkedSetOf<JvmEffect>()
+        val snapshot = universe as? io.mazewall.sbob.core.SnapshotUniverse
+        val provenance =
+            SliceProvenance(
+                appClasses = appClasses,
+                excludeRootDispatchOwners = appGraph.syntheticGlueClasses,
+                classToLibraryJar = snapshot?.classToLibraryJar.orEmpty(),
+                libraryOriginsByJar = snapshot?.libraryOriginsByJar.orEmpty(),
+            )
         val ctx =
             SliceContext(
                 outcome,
@@ -69,9 +77,8 @@ internal object ScopedEntrypointAnalyzer {
                 librarySummaries,
                 syntheticReflectiveEdges,
                 hooks,
-                appClasses,
                 appIndex,
-                appGraph.syntheticGlueClasses,
+                provenance,
             )
 
         for (candidate in uniqueCandidates) {
@@ -107,6 +114,13 @@ internal object ScopedEntrypointAnalyzer {
         )
     }
 
+    private class SliceProvenance(
+        val appClasses: Set<String>,
+        val excludeRootDispatchOwners: Set<String>,
+        val classToLibraryJar: Map<String, String>,
+        val libraryOriginsByJar: Map<String, io.mazewall.sbob.core.LibraryJarOrigin>,
+    )
+
     private class SliceContext(
         val outcome: RtaCallGraphEngine.AnalysisOutcome,
         val jdkIndex: JdkRuntimeIndex,
@@ -115,9 +129,8 @@ internal object ScopedEntrypointAnalyzer {
         val librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
         val syntheticEdges: Map<io.mazewall.sbob.core.MethodSignature, List<String>>,
         val hooks: FrameworkAnalyzerHooks,
-        val appClasses: Set<String>,
         val appIndex: ScopeAppIndex,
-        val excludeRootDispatchOwners: Set<String>,
+        val provenance: SliceProvenance,
     )
 
     private fun deduplicateAndValidateIds(sortedCandidates: List<ScopedEntrypointCandidate>): List<ScopedEntrypointCandidate> {
@@ -157,8 +170,10 @@ internal object ScopedEntrypointAnalyzer {
                         phase0ClinitSkipClasses = ctx.outcome.phase0ClinitSkipClasses,
                         recordLocalCallEdges = isExplicitScope,
                         dispatchRootVirtually = true,
-                        appClasses = ctx.appClasses,
-                        excludeRootDispatchOwners = ctx.excludeRootDispatchOwners,
+                        appClasses = ctx.provenance.appClasses,
+                        excludeRootDispatchOwners = ctx.provenance.excludeRootDispatchOwners,
+                        classToLibraryJar = ctx.provenance.classToLibraryJar,
+                        libraryOriginsByJar = ctx.provenance.libraryOriginsByJar,
                     ),
             )
         val handlerEffectSet = slice.effects.toMutableSet()
@@ -173,6 +188,7 @@ internal object ScopedEntrypointAnalyzer {
                         waivers = ctx.waivers,
                         isExplicitScope = true,
                         scopeId = candidate.id,
+                        classToLibraryJar = ctx.provenance.classToLibraryJar,
                         isReachable = true,
                     ).also { handlerEffectSet.addAll(it.extraSteadyStateEffects) }
             } else {

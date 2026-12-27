@@ -86,10 +86,11 @@ internal class RtaPassRunner(
             seedReflectionTargets(
                 targets = reachability.unconditionalReflection,
                 instantiable = reachability.instantiableReflectionTypes + reachability.serializationTypes,
-                unsafeOnly = reachability.unsafeAllocatedTypes,
+                unsafeOnly = reachability.unsafeAllocatedTypes - reachability.serializationTypes,
                 methodsByTarget = reachability.unconditionalReflectionMethods,
                 caller = null,
             )
+            RtaPassHelpers.enqueueSerializationHooks(reachability.serializationTypes, hierarchy) { enqueueMethod(it, null) }
             seeds.instantiated.forEach { instantiateClass(it, null) }
             seeds.rootClasses.forEach { cls -> hierarchy.methodSignaturesForClass(cls).forEach { enqueueMethod(it, null) } }
         }
@@ -203,7 +204,10 @@ internal class RtaPassRunner(
                 internalName = internalName,
                 model = model,
                 isApplicationCode = internalName in appClasses,
-                allowClass = { closure.enqueueAllow(it, caller) },
+                instantiateSubtype = { sub ->
+                    instantiateClass(sub, caller)
+                    hierarchy.methodSignaturesForClass(sub).filter { it.name == "<init>" }.forEach { enqueueMethod(it, caller) }
+                },
                 recordFinding = { escapeFindings.add(it) },
             )
         }
@@ -276,7 +280,11 @@ internal class RtaPassRunner(
         reachability.conditionalJniByTrigger[internalName]?.forEach { jniTarget ->
             if (hierarchy.modelOf(jniTarget) != null) {
                 instantiateClass(jniTarget, caller)
+                hierarchy.methodSignaturesForClass(jniTarget).forEach { enqueueMethod(it, caller) }
             }
+        }
+        reachability.conditionalSerializationByTrigger[internalName]?.let { serTargets ->
+            RtaPassHelpers.enqueueSerializationHooks(serTargets, hierarchy) { enqueueMethod(it, caller) }
         }
         reachability.conditionalProxyByTrigger[internalName]?.forEach { tuple ->
             proxyTuples.add(tuple)
@@ -523,7 +531,9 @@ internal class RtaPassRunner(
                 recordEffects(caller, it, sinkCallee = target, originKind = SinkOriginKind.JDK_METHOD_HANDLE, bci = bci, lineNumber = line)
             }
         }
-        if (SinkCatalog.isConfigurableOpenChannel(target) || SinkCatalog.isConfigurableRandomAccessFile(target)) {
+        if (RtaPassHelpers.isInheritedConfigurableOpenChannel(target, hierarchy) ||
+            RtaPassHelpers.isInheritedConfigurableRandomAccessFile(target, hierarchy)
+        ) {
             recordEffects(
                 caller,
                 setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
@@ -639,7 +649,16 @@ internal class RtaPassRunner(
                 ((resolvedModel?.flags()?.flagsMask() ?: 0) and ClassFile.ACC_INTERFACE) == 0
         if (!isConcreteClassOverride && inheritedSinkEffects(declared).isEmpty()) {
             val subtypeSig = MethodSignature(cls, declared.name, declared.descriptor)
-            val fx = inheritedSinkEffects(subtypeSig)
+            val fx =
+                inheritedSinkEffects(subtypeSig).ifEmpty {
+                    if (RtaPassHelpers.isInheritedConfigurableOpenChannel(subtypeSig, hierarchy) ||
+                        RtaPassHelpers.isInheritedConfigurableRandomAccessFile(subtypeSig, hierarchy)
+                    ) {
+                        setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
+                    } else {
+                        emptySet()
+                    }
+                }
             if (fx.isNotEmpty()) {
                 val targetCaller = waitCaller ?: subtypeSig
                 recordEffects(targetCaller, fx, sinkCallee = subtypeSig, bci = bci, lineNumber = lineNumber)
@@ -667,11 +686,11 @@ internal class RtaPassRunner(
                 recordEffects(caller, it, sinkCallee = callee, bci = bci, lineNumber = line, occurrence = occurrence, argumentHint = hint)
             }
         }
-        if (SinkCatalog.isConfigurableOpenChannel(callee)) {
+        if (RtaPassHelpers.isInheritedConfigurableOpenChannel(callee, hierarchy)) {
             val fx = BytecodeLookupHelpers.classifyChannelOpenEffects(elements, index)
             recordEffects(caller, fx, sinkCallee = callee, bci = bci, lineNumber = line, occurrence = occurrence, argumentHint = hint)
         }
-        if (SinkCatalog.isConfigurableRandomAccessFile(callee)) {
+        if (RtaPassHelpers.isInheritedConfigurableRandomAccessFile(callee, hierarchy)) {
             val fx = BytecodeLookupHelpers.classifyRandomAccessFileMode(elements, index)
             recordEffects(caller, fx, sinkCallee = callee, bci = bci, lineNumber = line, occurrence = occurrence, argumentHint = hint)
         }

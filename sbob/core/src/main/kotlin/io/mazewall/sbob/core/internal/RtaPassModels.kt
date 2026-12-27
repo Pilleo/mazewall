@@ -371,50 +371,138 @@ internal object RtaPassHelpers {
         }
         callbacks.handleMethodHandle(caller, bsm)
         val args = condy.bootstrapArgsList()
-        if (bsmOwner == "java/lang/invoke/ConstantBootstraps" && bsmName == "getStaticFinal") {
-            val firstArg = args.firstOrNull()
-            if (firstArg is ClassDesc && !firstArg.isPrimitive) {
-                callbacks.initializeClass(firstArg.descriptorString(), caller)
-            }
-        } else if (bsmOwner == "java/lang/invoke/ConstantBootstraps" && bsmName == "invoke") {
-            if (args.firstOrNull() !is DirectMethodHandleDesc) {
-                callbacks.recordDynamicEscape(caller, "Dynamic ConstantBootstraps.invoke in $caller")
-            }
-        } else if (bsmOwner !in standardBootstrapOwners) {
-            callbacks.recordDynamicEscape(caller, "Dynamic CONSTANT_Dynamic BSM $bsmOwner#$bsmName in $caller")
-        }
+        inspectCondyBootstrap(caller, bsmOwner, bsmName, condy.constantType(), args, callbacks)
         for (arg in args) {
             inspectConstantDesc(caller, arg, callbacks, depth + 1, visited)
         }
     }
 
+    private fun inspectCondyBootstrap(
+        caller: MethodSignature,
+        bsmOwner: String,
+        bsmName: String,
+        constantType: ClassDesc,
+        args: List<ConstantDesc>,
+        callbacks: ConstantDescCallbacks,
+    ) {
+        when {
+            bsmOwner == "java/lang/invoke/ConstantBootstraps" && (bsmName == "getStaticFinal" || bsmName == "enumConstant") -> {
+                val targetDesc = if (bsmName == "getStaticFinal") (args.firstOrNull() as? ClassDesc) ?: constantType else constantType
+                if (!targetDesc.isPrimitive) callbacks.initializeClass(targetDesc.descriptorString(), caller)
+            }
+            bsmOwner == "java/lang/invoke/ConstantBootstraps" && bsmName == "invoke" ->
+                if (args.firstOrNull() !is DirectMethodHandleDesc) {
+                    callbacks.recordDynamicEscape(caller, "Dynamic ConstantBootstraps.invoke in $caller")
+                }
+            bsmOwner !in standardBootstrapOwners ->
+                callbacks.recordDynamicEscape(caller, "Dynamic CONSTANT_Dynamic BSM $bsmOwner#$bsmName in $caller")
+        }
+    }
+
+    private val perClassSerializationHooks: List<Pair<String, String>> =
+        listOf(
+            "readObject" to "(Ljava/io/ObjectInputStream;)V",
+            "readObjectNoData" to "()V",
+            "writeObject" to "(Ljava/io/ObjectOutputStream;)V",
+        )
+    private val virtualSerializationHooks: List<Pair<String, String>> =
+        listOf(
+            "readResolve" to "()Ljava/lang/Object;",
+            "writeReplace" to "()Ljava/lang/Object;",
+        )
+
+    fun enqueueSerializationHooks(
+        targets: Set<String>,
+        hierarchy: HierarchyIndex,
+        enqueue: (MethodSignature) -> Unit,
+    ) {
+        for (target in targets) {
+            if (hierarchy.modelOf(target) == null) continue
+            enqueuePerClassSerializationHooks(target, hierarchy, enqueue)
+            for ((name, desc) in virtualSerializationHooks) {
+                hierarchy.resolveMethodHierarchy(target, name, desc)?.let(enqueue)
+            }
+        }
+    }
+
+    private fun enqueuePerClassSerializationHooks(
+        target: String,
+        hierarchy: HierarchyIndex,
+        enqueue: (MethodSignature) -> Unit,
+    ) {
+        var cur: String? = target
+        val seen = HashSet<String>()
+        while (cur != null && seen.add(cur)) {
+            val model = hierarchy.modelOf(cur) ?: break
+            for ((name, desc) in perClassSerializationHooks) {
+                val sig = MethodSignature(cur, name, desc)
+                if (hierarchy.findMethod(sig) != null) enqueue(sig)
+            }
+            cur = model.superclass().map { it.asInternalName() }.orElse(null)
+        }
+    }
+
+    fun isInheritedConfigurableOpenChannel(
+        callee: MethodSignature,
+        hierarchy: HierarchyIndex,
+    ): Boolean =
+        SinkCatalog.isConfigurableOpenChannel(callee) ||
+            (
+                callee.name != "<init>" &&
+                    hierarchy.supertypesPlusSelf(callee.owner).any { owner ->
+                        SinkCatalog.isConfigurableOpenChannel(MethodSignature(owner, callee.name, callee.descriptor))
+                    }
+            )
+
+    fun isInheritedConfigurableRandomAccessFile(
+        callee: MethodSignature,
+        hierarchy: HierarchyIndex,
+    ): Boolean =
+        SinkCatalog.isConfigurableRandomAccessFile(callee) ||
+            (
+                callee.name != "<init>" &&
+                    hierarchy.supertypesPlusSelf(callee.owner).any { owner ->
+                        SinkCatalog.isConfigurableRandomAccessFile(MethodSignature(owner, callee.name, callee.descriptor))
+                    }
+            )
+
     fun inspectJacksonTypeInfoAnnotations(
         internalName: String,
         model: ClassModel,
         isApplicationCode: Boolean,
-        allowClass: (String) -> Unit,
+        instantiateSubtype: (String) -> Unit,
         recordFinding: (RtaCallGraphEngine.EscapeFinding) -> Unit,
     ) {
         val classCaller = MethodSignature(internalName, "<typeinfo>", "()V")
-        checkElementTypeInfo(classCaller, model, isApplicationCode, allowClass, recordFinding)
+        checkAnnotationList(classCaller, readElementAnnotations(model), isApplicationCode, instantiateSubtype, recordFinding)
+        model.findAttribute(Attributes.record()).ifPresent { recordAttr ->
+            for (comp in recordAttr.components()) {
+                val caller = MethodSignature(internalName, comp.name().stringValue(), "()V")
+                checkAnnotationList(caller, readElementAnnotations(comp), isApplicationCode, instantiateSubtype, recordFinding)
+            }
+        }
         for (field in model.fields()) {
             val caller = MethodSignature(internalName, field.fieldName().stringValue(), "()V")
-            checkElementTypeInfo(caller, field, isApplicationCode, allowClass, recordFinding)
+            checkAnnotationList(caller, readElementAnnotations(field), isApplicationCode, instantiateSubtype, recordFinding)
         }
         for (method in model.methods()) {
             val caller = MethodSignature(internalName, method.methodName().stringValue(), method.methodTypeSymbol().descriptorString())
-            checkElementTypeInfo(caller, method, isApplicationCode, allowClass, recordFinding)
+            checkAnnotationList(caller, readElementAnnotations(method), isApplicationCode, instantiateSubtype, recordFinding)
+            readParameterAnnotationLists(method).forEach { paramAnns ->
+                checkAnnotationList(caller, paramAnns, isApplicationCode, instantiateSubtype, recordFinding)
+            }
         }
     }
 
-    private fun checkElementTypeInfo(
+    private fun checkAnnotationList(
         caller: MethodSignature,
-        element: AttributedElement,
+        anns: List<Annotation>,
         isApplicationCode: Boolean,
-        allowClass: (String) -> Unit,
+        instantiateSubtype: (String) -> Unit,
         recordFinding: (RtaCallGraphEngine.EscapeFinding) -> Unit,
     ) {
-        val anns = readElementAnnotations(element)
+        val subTypesAnn = anns.firstOrNull { it.classSymbol().descriptorString() == JACKSON_SUBTYPES_DESC }
+        extractJsonSubTypeClasses(subTypesAnn).forEach(instantiateSubtype)
         val typeInfo = anns.firstOrNull { it.classSymbol().descriptorString() == JACKSON_TYPE_INFO_DESC } ?: return
         val useEnum =
             typeInfo
@@ -424,20 +512,14 @@ internal object RtaPassHelpers {
                 ?: return
         val useName = useEnum.constantName().stringValue()
         if (useName !in unsafeTypeInfoUses) return
-        val subTypesAnn = anns.firstOrNull { it.classSymbol().descriptorString() == JACKSON_SUBTYPES_DESC }
-        val subtypeClasses = extractJsonSubTypeClasses(subTypesAnn)
-        if (subtypeClasses.isEmpty()) {
-            recordFinding(
-                RtaCallGraphEngine.EscapeFinding(
-                    type = RtaCallGraphEngine.EscapeType.UNSAFE_JACKSON_TYPING,
-                    caller = caller,
-                    detail = "Unsafe @JsonTypeInfo(use = $useName) without exhaustive @JsonSubTypes on $caller",
-                    isApplicationCode = isApplicationCode,
-                ),
-            )
-        } else {
-            subtypeClasses.forEach(allowClass)
-        }
+        recordFinding(
+            RtaCallGraphEngine.EscapeFinding(
+                type = RtaCallGraphEngine.EscapeType.UNSAFE_JACKSON_TYPING,
+                caller = caller,
+                detail = "Unsafe @JsonTypeInfo(use = $useName) on $caller; use Id.NAME with @JsonSubTypes instead",
+                isApplicationCode = isApplicationCode,
+            ),
+        )
     }
 
     private fun extractJsonSubTypeClasses(ann: Annotation?): List<String> {
@@ -462,6 +544,20 @@ internal object RtaPassHelpers {
     private fun readElementAnnotations(element: AttributedElement): List<Annotation> {
         val vis = element.findAttribute(Attributes.runtimeVisibleAnnotations()).map { it.annotations() }.orElse(emptyList())
         val invis = element.findAttribute(Attributes.runtimeInvisibleAnnotations()).map { it.annotations() }.orElse(emptyList())
+        return vis + invis
+    }
+
+    private fun readParameterAnnotationLists(element: AttributedElement): List<List<Annotation>> {
+        val vis =
+            element
+                .findAttribute(Attributes.runtimeVisibleParameterAnnotations())
+                .map { it.parameterAnnotations() }
+                .orElse(emptyList())
+        val invis =
+            element
+                .findAttribute(Attributes.runtimeInvisibleParameterAnnotations())
+                .map { it.parameterAnnotations() }
+                .orElse(emptyList())
         return vis + invis
     }
 }

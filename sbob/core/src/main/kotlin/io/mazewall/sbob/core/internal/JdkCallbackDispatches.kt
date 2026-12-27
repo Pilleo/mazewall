@@ -3,7 +3,6 @@ package io.mazewall.sbob.core.internal
 import io.mazewall.sbob.core.MethodSignature
 import java.lang.classfile.CodeElement
 import java.lang.classfile.PseudoInstruction
-import java.lang.classfile.instruction.InvokeDynamicInstruction
 import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.classfile.instruction.LabelTarget
 
@@ -16,7 +15,7 @@ import java.lang.classfile.instruction.LabelTarget
  * follows callbacks soundly without cross-polluting unrelated subtypes on inline constructions.
  */
 internal object JdkCallbackDispatches {
-    private const val LOOKBACK_LIMIT = 8
+    private const val INLINE_TRACE_LIMIT = 16
     private const val ACCESS_CONTROLLER = "java/security/AccessController"
     private const val SUBJECT = "javax/security/auth/Subject"
     private const val PRIVILEGED_ACTION = "java/security/PrivilegedAction"
@@ -101,7 +100,7 @@ internal object JdkCallbackDispatches {
         return contracts.map { contract ->
             val exact =
                 if (index >= 0 && index < elements.size) {
-                    findExactInlineTarget(contract, elements, index, hierarchy)
+                    findExactInlineTarget(callee, contract, elements, index, hierarchy)
                 } else {
                     null
                 }
@@ -224,70 +223,92 @@ internal object JdkCallbackDispatches {
         }
 
     private fun findExactInlineTarget(
+        callee: MethodSignature,
         contract: CallbackContract,
         elements: List<CodeElement>,
         index: Int,
         hierarchy: HierarchyIndex,
     ): DispatchTarget.Exact? {
-        if (contract.iface == FORK_JOIN_TASK || contract.iface == RECURSIVE_ACTION || contract.iface == RECURSIVE_TASK) {
-            return null
-        }
+        val isSupported = contract.iface != FORK_JOIN_TASK && contract.iface != RECURSIVE_ACTION && contract.iface != RECURSIVE_TASK
+        val invoke = if (isSupported) elements.getOrNull(index) as? InvokeInstruction else null
+        val initialNeeded = invoke?.let { resolveCallbackStackSlot(callee, contract, it) } ?: return null
         val jumpTargets = BytecodeLookupShared.collectJumpTargets(elements)
-        val prev = BytecodeLookupShared.prevRealInstruction(elements, index, jumpTargets)
-        val directOwner = matchingInitOwner(prev, contract.iface, hierarchy)
         val constructedOwner =
-            directOwner ?: findSingleInitOwnerInLookback(contract.iface, elements, index, jumpTargets, hierarchy)
-        return constructedOwner
-            ?.let { hierarchy.resolveMethodHierarchy(it, contract.methodName, contract.methodDesc) }
+            traceFreshInlineObjectOwner(elements, index - 1, initialNeeded, jumpTargets)
+                ?.takeIf { contract.iface in hierarchy.supertypesPlusSelf(it) }
+                ?: return null
+        return hierarchy
+            .resolveMethodHierarchy(constructedOwner, contract.methodName, contract.methodDesc)
             ?.let { DispatchTarget.Exact(it) }
     }
 
-    private fun findSingleInitOwnerInLookback(
-        callbackIface: String,
-        elements: List<CodeElement>,
-        index: Int,
-        jumpTargets: Set<java.lang.classfile.Label>,
-        hierarchy: HierarchyIndex,
-    ): String? {
-        val candidates = LinkedHashSet<String>()
-        var inspected = 0
-        var idx = index - 1
-        while (idx >= 0 && inspected < LOOKBACK_LIMIT) {
-            val el = elements[idx]
-            if (isControlOrStatementBoundary(el, jumpTargets)) {
-                break
-            }
-            if (el !is PseudoInstruction) {
-                inspected++
-                val initOwner = matchingInitOwner(el, callbackIface, hierarchy)
-                if (initOwner != null) {
-                    candidates.add(initOwner)
-                } else if (el is InvokeInstruction || el is InvokeDynamicInstruction) {
-                    return null
-                }
-            }
-            idx--
+    private fun resolveCallbackStackSlot(
+        callee: MethodSignature,
+        contract: CallbackContract,
+        invoke: InvokeInstruction,
+    ): Int? {
+        if (contract.iface == THREAD && callee.name == "start" && callee.descriptor == VOID_DESC) {
+            return 0
         }
-        return candidates.singleOrNull()
+        val params = invoke.typeSymbol().parameterList()
+        val targetDesc = "L${contract.iface};"
+        val matchIndices = params.indices.filter { params[it].descriptorString() == targetDesc }
+        return if (matchIndices.size == 1) params.size - 1 - matchIndices[0] else null
     }
 
-    private fun isControlOrStatementBoundary(
-        el: CodeElement,
-        jumpTargets: Set<java.lang.classfile.Label>,
-    ): Boolean = (el is LabelTarget && el.label() in jumpTargets) || BytecodeLookupShared.isBaseStatementBoundary(el)
+    private data class InlineTraceState(
+        val needed: Int,
+        val inspected: Int = 0,
+        val result: String? = null,
+        val stopped: Boolean = false,
+    )
 
-    private fun matchingInitOwner(
-        el: CodeElement?,
-        callbackIface: String,
-        hierarchy: HierarchyIndex,
+    private fun traceFreshInlineObjectOwner(
+        elements: List<CodeElement>,
+        startIdx: Int,
+        initialNeeded: Int,
+        jumpTargets: Set<java.lang.classfile.Label>,
     ): String? {
-        val invoke = el as? InvokeInstruction
-        val owner =
-            if (invoke != null && invoke.opcode().name == "INVOKESPECIAL" && invoke.name().stringValue() == "<init>") {
-                invoke.owner().asInternalName()
-            } else {
-                null
-            }
-        return owner?.takeIf { callbackIface in hierarchy.supertypesPlusSelf(it) }
+        var state = InlineTraceState(needed = initialNeeded)
+        var idx = startIdx
+        while (idx >= 0 && state.inspected < INLINE_TRACE_LIMIT && !state.stopped) {
+            state = stepInlineTrace(elements[idx--], state, jumpTargets)
+        }
+        return state.result
+    }
+
+    private fun stepInlineTrace(
+        el: CodeElement,
+        state: InlineTraceState,
+        jumpTargets: Set<java.lang.classfile.Label>,
+    ): InlineTraceState =
+        when {
+            el is LabelTarget && el.label() in jumpTargets -> state.copy(stopped = true)
+            el is PseudoInstruction -> state
+            el is java.lang.classfile.instruction.StackInstruction && el.opcode() == java.lang.classfile.Opcode.DUP ->
+                state.copy(needed = if (state.needed < 2) 0 else state.needed - 1, inspected = state.inspected + 1)
+            el is InvokeInstruction &&
+                el.opcode() == java.lang.classfile.Opcode.INVOKESPECIAL &&
+                el.name().stringValue() == "<init>" ->
+                state.copy(needed = state.needed + el.typeSymbol().parameterCount() + 1, inspected = state.inspected + 1)
+            else -> stepGenericInlineEffect(el, state)
+        }
+
+    private fun stepGenericInlineEffect(
+        el: CodeElement,
+        state: InlineTraceState,
+    ): InlineTraceState {
+        val step = BytecodeLookupShared.stackEffectOf(el) ?: return state.copy(stopped = true)
+        return if (state.needed < step.pushes) {
+            val owner =
+                if (step.pushes == 1) {
+                    (el as? java.lang.classfile.instruction.NewObjectInstruction)?.className()?.asInternalName()
+                } else {
+                    null
+                }
+            state.copy(result = owner, stopped = true)
+        } else {
+            state.copy(needed = state.needed - step.pushes + step.pops, inspected = state.inspected + 1)
+        }
     }
 }

@@ -128,9 +128,12 @@ internal class HierarchyIndex(
     ): Boolean {
         val needle = "L$nonJdkInternalName;"
         return sinkSubtypesCache.any { sub ->
-            val methods = methodsByClass[sub].orEmpty()
-            methods.keys.any { key ->
-                (!constructorsOnly || key.startsWith("<init>(")) && needle in key
+            if (constructorsOnly) {
+                methodsByClass[sub].orEmpty().keys.any { key -> key.startsWith("<init>(") && needle in key }
+            } else {
+                supertypesPlusSelf(sub).any { owner ->
+                    methodsByClass[owner].orEmpty().keys.any { key -> needle in key }
+                }
             }
         }
     }

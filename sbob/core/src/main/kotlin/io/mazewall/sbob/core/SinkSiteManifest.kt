@@ -1,5 +1,6 @@
 package io.mazewall.sbob.core
 
+import io.mazewall.sbob.core.internal.MarkdownSanitizer
 import io.mazewall.sbob.schema.JvmEffect
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -141,8 +142,8 @@ public data class SinkSiteManifest(
     public fun toText(): String =
         buildString {
             appendLine("SBoB Sink-Site Manifest (v$schemaVersion)")
-            appendLine("  jarName: $jarName")
-            appendLine("  profileName: $profileName")
+            appendLine("  jarName: ${term(jarName)}")
+            appendLine("  profileName: ${term(profileName)}")
             appendLine("  canonicalContentSha256: $canonicalContentSha256")
             val appSites = sinkSites.filter { it.tier == SinkSiteTier.APPLICATION }
             val boundarySites = sinkSites.filter { it.tier == SinkSiteTier.LIBRARY_BOUNDARY }
@@ -176,6 +177,8 @@ public data class SinkSiteManifest(
         return PRETTY_JSON.encodeToString(JsonObject.serializer(), root)
     }
 
+    private fun term(value: String): String = MarkdownSanitizer.sanitizeTerminal(value)
+
     private fun appendTierSites(
         sb: StringBuilder,
         title: String,
@@ -187,11 +190,11 @@ public data class SinkSiteManifest(
         } else {
             for (site in sites) {
                 val loc = site.lineNumber?.let { "bci=${site.bytecodeIndex}, line=$it" } ?: "bci=${site.bytecodeIndex}"
-                val lit = (site.argumentHint as? StaticHoleArgument.StaticLiteral)?.let { " literal=${it.value}" }.orEmpty()
-                sb.appendLine("  - [${site.id}] ${site.phase.name} ($loc)$lit ${site.effects.joinToString(",") { it.name }}")
-                sb.appendLine("    ${site.callerMethod} -> ${site.sinkCallee}")
+                val lit = (site.argumentHint as? StaticHoleArgument.StaticLiteral)?.let { " literal=${term(it.value)}" }.orEmpty()
+                sb.appendLine("  - [${term(site.id)}] ${site.phase.name} ($loc)$lit ${site.effects.joinToString(",") { it.name }}")
+                sb.appendLine("    ${term(site.callerMethod)} -> ${term(site.sinkCallee)}")
                 if (site.reachableFromRoots.isNotEmpty()) {
-                    sb.appendLine("    roots: ${site.reachableFromRoots.joinToString(", ")}")
+                    sb.appendLine("    roots: ${site.reachableFromRoots.joinToString(", ") { term(it) }}")
                 }
             }
         }
@@ -204,9 +207,9 @@ public data class SinkSiteManifest(
             sb.appendLine("  (none)")
         } else {
             for (summary in libraryInternalSummaries) {
-                val sumLabel = summary.matchedSummaryId?.let { " summary=$it" }.orEmpty()
+                val sumLabel = summary.matchedSummaryId?.let { " summary=${term(it)}" }.orEmpty()
                 sb.appendLine(
-                    "  - ${summary.jarName}$sumLabel sites=${summary.siteCount} " +
+                    "  - ${term(summary.jarName)}$sumLabel sites=${summary.siteCount} " +
                         "effects=${summary.effects.joinToString(",") { it.name }}",
                 )
             }
@@ -220,7 +223,7 @@ public data class SinkSiteManifest(
             sb.appendLine("  (none)")
         } else {
             for (root in attributionRoots) {
-                sb.appendLine("  - ${root.kind.name} ${root.id} (${root.method}) sites=${root.reachableSinkSiteIds.size}")
+                sb.appendLine("  - ${root.kind.name} ${term(root.id)} (${term(root.method)}) sites=${root.reachableSinkSiteIds.size}")
             }
         }
         sb.appendLine()
@@ -234,8 +237,8 @@ public data class SinkSiteManifest(
         }
         for (capped in cappedSites) {
             sb.appendLine(
-                "  - ${capped.callerMethod} -> ${capped.sinkCallee} (bci=${capped.bytecodeIndex}, " +
-                    "summary=${capped.librarySummaryId}, suppressed=${capped.suppressedEffects.joinToString(",") { it.name }})",
+                "  - ${term(capped.callerMethod)} -> ${term(capped.sinkCallee)} (bci=${capped.bytecodeIndex}, " +
+                    "summary=${term(capped.librarySummaryId)}, suppressed=${capped.suppressedEffects.joinToString(",") { it.name }})",
             )
         }
     }

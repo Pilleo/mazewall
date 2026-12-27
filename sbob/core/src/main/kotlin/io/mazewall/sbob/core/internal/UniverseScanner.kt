@@ -662,13 +662,14 @@ internal object UniverseScanner {
 
         fun build(): ClasspathUniverse {
             val versionedApps = LinkedHashSet<String>()
-            val mergedAppOverlays =
-                if (outerMultiRelease) listOf(outerVersionedAppClasses, appJarVersionedClasses) else listOf(appJarVersionedClasses)
+            val mergedAppOverlays = if (outerMultiRelease) listOf(outerVersionedAppClasses, appJarVersionedClasses) else listOf(appJarVersionedClasses)
+            val appOverlayVersions = HashMap<String, MutableSet<Int>>()
             for (overlayMap in mergedAppOverlays) {
                 for ((internal, byVersion) in overlayMap) {
                     versionedApps.add(internal)
                     val target = versionedClassBytes.getOrPut(internal) { TreeMap() }
-                    byVersion.forEach { (v, b) -> target.putIfAbsent(v, b) }
+                    val seen = appOverlayVersions.getOrPut(internal) { HashSet() }
+                    byVersion.forEach { (v, b) -> if (seen.add(v)) target[v] = b }
                 }
             }
             return SnapshotUniverse(

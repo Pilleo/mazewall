@@ -241,7 +241,7 @@ class XrayDiffAndCodecPitestTest {
         assertEquals(diff.render(XrayDiffFormat.TEXT), text)
         val expectedTextSnippets =
             listOf(
-                "SBoB X-Ray Diff: `base|img``1` -> cand\nimg (ESCALATION DETECTED)",
+                "SBoB X-Ray Diff: `base|img``1` -> cand img (ESCALATION DETECTED)",
                 "Completeness: COMPLETE_WITH_STATIC_LIMITATIONS -> PARTIAL_UNVERIFIED | unanalyzed: 0 -> 1 | escalated=2, unchanged=0",
                 "GUARANTEE LIMITATIONS (NO ESCALATION != GUARANTEED SAFE)",
                 "Candidate active gaps: INCOMPLETE=1, WARNING=1, LIMITATION=1",
@@ -270,7 +270,7 @@ class XrayDiffAndCodecPitestTest {
                 "    + nativeLibs: libx.so",
                 "    + highImpactRefs: com.net|http",
                 "    + gaps: NATIVE_CODE_OPAQUE",
-                "    witness [CLINIT_OS_SINK] a#<clinit> — exec\nline",
+                "    witness [CLINIT_OS_SINK] a#<clinit> — exec line",
                 "  [ADDED] com.new:boom @ boom.jar",
                 "NON-ESCALATED CHANGES (3)",
                 "  [REMOVED] com.old:gone (0.9) @ old.jar",

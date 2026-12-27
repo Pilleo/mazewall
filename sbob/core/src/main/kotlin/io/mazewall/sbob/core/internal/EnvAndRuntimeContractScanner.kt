@@ -12,17 +12,9 @@ import java.lang.classfile.ClassFile
 import java.lang.classfile.ClassModel
 import java.lang.classfile.CodeElement
 import java.lang.classfile.Label
-import java.lang.classfile.PseudoInstruction
-import java.lang.classfile.instruction.BranchInstruction
 import java.lang.classfile.instruction.ConstantInstruction
 import java.lang.classfile.instruction.InvokeDynamicInstruction
 import java.lang.classfile.instruction.InvokeInstruction
-import java.lang.classfile.instruction.LabelTarget
-import java.lang.classfile.instruction.LookupSwitchInstruction
-import java.lang.classfile.instruction.ReturnInstruction
-import java.lang.classfile.instruction.StoreInstruction
-import java.lang.classfile.instruction.TableSwitchInstruction
-import java.lang.classfile.instruction.ThrowInstruction
 import java.lang.constant.DirectMethodHandleDesc
 import java.util.TreeMap
 import java.util.TreeSet
@@ -36,7 +28,6 @@ import java.util.TreeSet
 internal object EnvAndRuntimeContractScanner {
     private const val PREVIEW_MINOR_VERSION = 0xFFFF
     private const val MIN_PREVIEW_CLASSFILE_MAJOR = 56
-    private const val MAX_LOOKBACK = 8
     private const val MAX_CALLERS_PER_ENTRY = 5
 
     private val twoArgSysPropDescs =
@@ -315,13 +306,23 @@ internal object EnvAndRuntimeContractScanner {
             call in fullEnvDumpCalls ->
                 acc.recordAccess(ConfigSourceKind.ENV_VAR, ConfigResolutionKind.FULL_MAP_DUMP, null, tier, caller)
             call == Triple("java/lang/System", "getenv", "(Ljava/lang/String;)Ljava/lang/String;") ->
-                recordLiteralOrUnresolved(ConfigSourceKind.ENV_VAR, argLiteral(elements, idx, jumpTargets, 0), tier, caller, acc)
+                recordLiteralOrUnresolved(
+                    ConfigSourceKind.ENV_VAR,
+                    BytecodeLookupShared.findArgConstantValue(elements, idx, paramIndex = 0, jumpTargets) as? String,
+                    tier,
+                    caller,
+                    acc,
+                )
             call in fullSysPropDumpCalls ->
                 acc.recordAccess(ConfigSourceKind.SYSTEM_PROPERTY, ConfigResolutionKind.FULL_MAP_DUMP, null, tier, caller)
-            call in oneArgSysPropCalls ->
-                recordLiteralOrUnresolved(ConfigSourceKind.SYSTEM_PROPERTY, argLiteral(elements, idx, jumpTargets, 0), tier, caller, acc)
-            isTwoArgSysPropCall(owner, name, desc) ->
-                recordLiteralOrUnresolved(ConfigSourceKind.SYSTEM_PROPERTY, argLiteral(elements, idx, jumpTargets, 1), tier, caller, acc)
+            call in oneArgSysPropCalls || isTwoArgSysPropCall(owner, name, desc) ->
+                recordLiteralOrUnresolved(
+                    ConfigSourceKind.SYSTEM_PROPERTY,
+                    BytecodeLookupShared.findArgConstantValue(elements, idx, paramIndex = 0, jumpTargets) as? String,
+                    tier,
+                    caller,
+                    acc,
+                )
         }
     }
 
@@ -383,51 +384,6 @@ internal object EnvAndRuntimeContractScanner {
         val resolution = if (key != null) ConfigResolutionKind.LITERAL else ConfigResolutionKind.UNRESOLVED_KEY
         acc.recordAccess(source, resolution, key, tier, caller)
     }
-
-    private fun argLiteral(
-        elements: List<CodeElement>,
-        callIndex: Int,
-        jumpTargets: Set<Label>,
-        skipTrailingArgs: Int,
-    ): String? {
-        val targetSlot = skipTrailingArgs + 1
-        val collected = mutableListOf<CodeElement>()
-        var idx = callIndex - 1
-        var inspected = 0
-        var blocked = false
-        while (!blocked && idx >= 0 && inspected < MAX_LOOKBACK && collected.size < targetSlot) {
-            val el = elements[idx]
-            if (isControlBoundary(el, jumpTargets)) {
-                blocked = true
-            } else if (el !is PseudoInstruction) {
-                collected.add(el)
-                inspected++
-            }
-            idx--
-        }
-        val keyElement = if (!blocked) collected.getOrNull(skipTrailingArgs) else null
-        val trailingOk = skipTrailingArgs == 0 || (collected.isNotEmpty() && collected[0] is ConstantInstruction)
-        val raw: Any? = if (trailingOk) (keyElement as? ConstantInstruction)?.constantValue() else null
-        return raw as? String
-    }
-
-    private fun isControlBoundary(
-        el: CodeElement,
-        jumpTargets: Set<Label>,
-    ): Boolean =
-        when (el) {
-            is LabelTarget -> el.label() in jumpTargets
-            is BranchInstruction,
-            is TableSwitchInstruction,
-            is LookupSwitchInstruction,
-            is ReturnInstruction,
-            is ThrowInstruction,
-            is StoreInstruction,
-            is InvokeInstruction,
-            is InvokeDynamicInstruction,
-            -> true
-            else -> false
-        }
 
     private fun buildAccessList(
         acc: Accumulator,

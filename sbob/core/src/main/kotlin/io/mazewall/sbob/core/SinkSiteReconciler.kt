@@ -642,7 +642,8 @@ public object SinkSiteReconciler {
         val isNativeLibOpen =
             lowerSyscall in nativeLibOpenSyscalls &&
                 obs.effects == setOf(JvmEffect.JVM_EFFECT_FS_READ) &&
-                obs.resources.any(SyscallEffectMapper::isSharedObjectPath) &&
+                obs.resources.isNotEmpty() &&
+                obs.resources.all(SyscallEffectMapper::isSharedObjectPath) &&
                 JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD in site.effects
         return when {
             obs.effects.isNotEmpty() -> obs.effects.all { it in site.effects } || isNativeLibOpen
@@ -665,7 +666,8 @@ public object SinkSiteReconciler {
             exactSink.isNotEmpty() -> narrowExactSink(exactSink, callerFrame)
             else -> {
                 val mappedOwners = JdkImplicitPlumbingCatalog.mappedPublicSinkOwners(sinkKey).orEmpty()
-                effectCompatible.filter { site -> methodKey(site.sinkCallee).substringBefore('#') in mappedOwners }
+                val mappedSites = effectCompatible.filter { site -> methodKey(site.sinkCallee).substringBefore('#') in mappedOwners }
+                narrowExactSink(mappedSites, callerFrame)
             }
         }
     }

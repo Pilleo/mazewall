@@ -69,6 +69,7 @@ internal object ScopeDominatorCutFinder {
         sourceFileOf: (String) -> String?,
         allowedEffects: Set<JvmEffect> = slice.effects,
         extraSteadyEffects: Set<JvmEffect> = emptySet(),
+        classToLibraryJar: Map<String, String> = emptyMap(),
     ): List<ScopeCleanupTip> {
         if (slice.effects.isEmpty()) {
             return emptyList()
@@ -86,7 +87,7 @@ internal object ScopeDominatorCutFinder {
                 appClasses = appClasses,
                 allowedEffects = allowedEffects,
                 extraSteadyEffects = extraSteadyEffects,
-                builtinEffects = collectBuiltinEffects(slice.visitedMethods),
+                builtinEffects = collectBuiltinEffects(slice.visitedMethods, appClasses, classToLibraryJar),
                 sourceFileOf = sourceFileOf,
             )
         return slice.effects.sortedBy { it.ordinal }.mapNotNull { effect -> evaluateEffectTip(effect, ctx) }
@@ -135,12 +136,16 @@ internal object ScopeDominatorCutFinder {
         return best?.let { buildTip(effect, it, ctx.allowedEffects, ctx.sourceFileOf) }
     }
 
-    private fun collectBuiltinEffects(visitedMethods: Set<MethodSignature>): Set<JvmEffect> {
+    private fun collectBuiltinEffects(
+        visitedMethods: Set<MethodSignature>,
+        appClasses: Set<String>,
+        classToLibraryJar: Map<String, String>,
+    ): Set<JvmEffect> {
         val effects = HashSet<JvmEffect>()
         val seenOwners = HashSet<String>()
         for (method in visitedMethods) {
             if (!seenOwners.add(method.owner)) continue
-            JniLibraryCatalog.findBuiltinForClass(method.owner)?.let { effects.addAll(it.steadyStateEffects) }
+            JniLibraryCatalog.findBuiltinForClass(method.owner, appClasses, classToLibraryJar)?.let { effects.addAll(it.steadyStateEffects) }
         }
         return effects
     }

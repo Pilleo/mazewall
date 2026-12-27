@@ -80,6 +80,7 @@ public object LibrarySbobGenerator {
         val moduleName: String?,
         val exportedPackages: Set<String>,
         val providedClasses: Set<String>,
+        val isOpenModule: Boolean = false,
     )
 
     private data class LibraryAnalysisBundle(
@@ -172,8 +173,15 @@ public object LibrarySbobGenerator {
             val moduleInfoBytes = resolveModuleInfoBytes(rawEntries, jdkIndex.featureVersion)
             val jpms = inspectModuleInfo(moduleInfoBytes)
             val (moduleCoord, inferredVersion) = resolveModuleIdentity(jarPath, universe, rawEntries, jpms.moduleName, options)
-            val exportedPackages = resolveExportedPackages(universe, jpms.exportedPackages)
+            val exportedPackages = resolveExportedPackages(universe, jpms)
             val apiMethods = collectExportedApiMethods(universe, exportedPackages)
+            val manifestExportedPackages =
+                (
+                    exportedPackages
+                        ?: universe.appClassNames
+                            .mapNotNull { internal -> internal.substringBeforeLast('/', "").takeIf(String::isNotEmpty) }
+                            .toSortedSet()
+                ).sorted()
             val serviceClasses = (collectServiceProviders(universe) + jpms.providedClasses).toSortedSet()
             val reachability = ReachabilityMetadataParser.parse(universe, options.metadataRepos)
             val logging = LoggingConfigAnalyzer.analyze(universe)
@@ -211,7 +219,7 @@ public object LibrarySbobGenerator {
                     version = inferredVersion,
                     jarName = universe.jarName,
                     canonicalContentSha256 = universe.canonicalContentSha256,
-                    exportedPackages = exportedPackages.sorted(),
+                    exportedPackages = manifestExportedPackages,
                     ceilingEffects = rtaOutcome.phaseAEffects.sortedBy { it.ordinal },
                     steadyStateEffects = rtaOutcome.phaseBEffects.sortedBy { it.ordinal },
                     environmentContract = envAndRuntime.environmentContract,
@@ -337,37 +345,59 @@ public object LibrarySbobGenerator {
         rawEntries: Map<String, ByteArray>,
         targetFeature: Int,
     ): ByteArray? {
-        var bestVersion = -1
-        var bestBytes: ByteArray? = rawEntries["module-info.class"]
-        for ((name, bytes) in rawEntries) {
-            if (!name.startsWith(VERSIONS_PREFIX) || !name.endsWith("/module-info.class")) continue
-            val verStr = name.removePrefix(VERSIONS_PREFIX).substringBefore('/')
-            val ver = verStr.toIntOrNull() ?: continue
-            if (ver in MIN_JPMS_FEATURE..targetFeature && ver > bestVersion) {
-                bestVersion = ver
-                bestBytes = bytes
-            }
-        }
-        return bestBytes
+        val base = rawEntries["module-info.class"]
+        if (!isMultiReleaseJar(rawEntries[MANIFEST_PATH])) return base
+        return rawEntries.entries
+            .mapNotNull { (name, bytes) -> parseVersionedModuleInfoVersion(name, targetFeature)?.let { it to bytes } }
+            .maxByOrNull { it.first }
+            ?.second
+            ?: base
     }
+
+    private fun parseVersionedModuleInfoVersion(
+        name: String,
+        targetFeature: Int,
+    ): Int? {
+        if (!name.startsWith(VERSIONS_PREFIX)) return null
+        val verStr = name.removePrefix(VERSIONS_PREFIX).substringBefore('/')
+        if (name != "$VERSIONS_PREFIX$verStr/module-info.class") return null
+        return verStr.toIntOrNull()?.takeIf { it in MIN_JPMS_FEATURE..targetFeature }
+    }
+
+    private fun isMultiReleaseJar(manifestBytes: ByteArray?): Boolean =
+        manifestBytes?.let { bytes ->
+            try {
+                java.io
+                    .ByteArrayInputStream(bytes)
+                    .use { java.util.jar.Manifest(it) }
+                    .mainAttributes
+                    .getValue("Multi-Release")
+                    .equals("true", ignoreCase = true)
+            } catch (_: java.io.IOException) {
+                false
+            } catch (_: IllegalArgumentException) {
+                false
+            }
+        } == true
 
     private fun inspectModuleInfo(bytes: ByteArray?): JpmsInfo {
         if (bytes == null) return JpmsInfo(null, emptySet(), emptySet())
         val model = ClassFile.of().parse(bytes)
         val modAttr = model.findAttribute(Attributes.module()).orElse(null) ?: return JpmsInfo(null, emptySet(), emptySet())
         val moduleName = modAttr.moduleName().name().stringValue()
-        // Include both unqualified and qualified exports so consumer/reflection API surfaces are analyzed.
+        val isOpen = (modAttr.moduleFlagsMask() and ClassFile.ACC_OPEN) != 0
+        // Include unqualified/qualified exports and opens so reflective consumer API surfaces are analyzed.
         val exports =
-            modAttr
-                .exports()
-                .map { it.exportedPackage().name().stringValue() }
-                .toSortedSet()
+            (
+                modAttr.exports().map { it.exportedPackage().name().stringValue() } +
+                    modAttr.opens().map { it.openedPackage().name().stringValue() }
+            ).toSortedSet()
         val provides =
             modAttr
                 .provides()
                 .flatMap { prov -> prov.providesWith().map { it.asInternalName() } }
                 .toSortedSet()
-        return JpmsInfo(moduleName, exports, provides)
+        return JpmsInfo(moduleName, exports, provides, isOpenModule = isOpen)
     }
 
     private fun resolveModuleIdentity(
@@ -395,10 +425,13 @@ public object LibrarySbobGenerator {
 
     private fun resolveExportedPackages(
         universe: ClasspathUniverse,
-        jpmsExports: Set<String>,
-    ): Set<String> {
-        if (jpmsExports.isNotEmpty()) {
-            return jpmsExports
+        jpms: JpmsInfo,
+    ): Set<String>? {
+        if (jpms.moduleName == null || jpms.isOpenModule) {
+            return null
+        }
+        if (jpms.exportedPackages.isNotEmpty()) {
+            return jpms.exportedPackages
         }
         return universe.appClassNames
             .mapNotNull { internal -> internal.substringBeforeLast('/', "").takeIf(String::isNotEmpty) }
@@ -407,7 +440,7 @@ public object LibrarySbobGenerator {
 
     private fun collectExportedApiMethods(
         universe: ClasspathUniverse,
-        exportedPackages: Set<String>,
+        exportedPackages: Set<String>?,
     ): Set<MethodSignature> {
         val cf = ClassFile.of()
         val methods = sortedSetOf<MethodSignature>()
@@ -416,22 +449,71 @@ public object LibrarySbobGenerator {
                 .sorted()
                 .filter { internal ->
                     val pkg = internal.substringBeforeLast('/', "")
-                    exportedPackages.isEmpty() || pkg in exportedPackages
+                    exportedPackages == null || pkg in exportedPackages
                 }
         for (internal in candidates) {
             val bytes = universe.findClassBytes(internal) ?: continue
             val model = cf.parse(bytes)
-            if (model.flags().flagsMask() and ClassFile.ACC_PUBLIC != 0) {
-                for (method in model.methods()) {
-                    val flags = method.flags().flagsMask()
-                    if ((flags and (ClassFile.ACC_PUBLIC or ClassFile.ACC_PROTECTED)) != 0) {
-                        val desc = method.methodTypeSymbol().descriptorString()
-                        methods.add(MethodSignature(internal, method.methodName().stringValue(), desc))
-                    }
-                }
-            }
+            if (model.flags().flagsMask() and ClassFile.ACC_PUBLIC == 0) continue
+            collectPublicAndInheritedMethods(universe, cf, internal, model, methods)
         }
         return methods
+    }
+
+    private fun collectPublicAndInheritedMethods(
+        universe: ClasspathUniverse,
+        cf: ClassFile,
+        rootInternal: String,
+        rootModel: java.lang.classfile.ClassModel,
+        out: MutableSet<MethodSignature>,
+    ) {
+        val queue = ArrayDeque<Pair<String, java.lang.classfile.ClassModel>>()
+        val visited = HashSet<String>()
+        visited.add(rootInternal)
+        queue.add(rootInternal to rootModel)
+        while (queue.isNotEmpty()) {
+            val (owner, model) = queue.removeFirst()
+            collectExposedMethodsFromModel(rootInternal, owner, model, out)
+            model.superclass().ifPresent { superRef ->
+                enqueueSupertype(superRef.asInternalName(), universe, cf, visited, queue)
+            }
+            for (ifaceRef in model.interfaces()) {
+                enqueueSupertype(ifaceRef.asInternalName(), universe, cf, visited, queue)
+            }
+        }
+    }
+
+    private fun collectExposedMethodsFromModel(
+        rootInternal: String,
+        owner: String,
+        model: java.lang.classfile.ClassModel,
+        out: MutableSet<MethodSignature>,
+    ) {
+        val isSuperInterface = owner != rootInternal && (model.flags().flagsMask() and ClassFile.ACC_INTERFACE) != 0
+        for (method in model.methods()) {
+            val flags = method.flags().flagsMask()
+            val name = method.methodName().stringValue()
+            val skipCtor = owner != rootInternal && (name == "<init>" || name == "<clinit>")
+            val skipIfaceStatic = isSuperInterface && (flags and ClassFile.ACC_STATIC) != 0
+            val isExposed = (flags and (ClassFile.ACC_PUBLIC or ClassFile.ACC_PROTECTED)) != 0
+            if (!skipCtor && !skipIfaceStatic && isExposed) {
+                out.add(MethodSignature(owner, name, method.methodTypeSymbol().descriptorString()))
+            }
+        }
+    }
+
+    private fun enqueueSupertype(
+        internalName: String,
+        universe: ClasspathUniverse,
+        cf: ClassFile,
+        visited: MutableSet<String>,
+        queue: ArrayDeque<Pair<String, java.lang.classfile.ClassModel>>,
+    ) {
+        if (visited.add(internalName)) {
+            universe.findClassBytes(internalName)?.let { superBytes ->
+                queue.add(internalName to cf.parse(superBytes))
+            }
+        }
     }
 
     private fun collectServiceProviders(universe: ClasspathUniverse): Set<String> {

@@ -6,6 +6,7 @@ import io.mazewall.sbob.schema.SbobJvmProfile
 import java.lang.classfile.ClassModel
 import java.lang.classfile.MethodModel
 import java.lang.classfile.instruction.ConstantInstruction
+import java.lang.classfile.instruction.ExceptionCatch
 import java.lang.classfile.instruction.FieldInstruction
 import java.lang.classfile.instruction.InvokeDynamicInstruction
 import java.lang.classfile.instruction.InvokeInstruction
@@ -15,6 +16,7 @@ import java.lang.classfile.instruction.NewReferenceArrayInstruction
 import java.lang.classfile.instruction.TypeCheckInstruction
 import java.lang.constant.ClassDesc
 import java.lang.constant.DirectMethodHandleDesc
+import java.lang.constant.DynamicConstantDesc
 import java.lang.constant.MethodTypeDesc
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -121,6 +123,7 @@ internal object JdkModuleClosure {
                 is NewMultiArrayInstruction -> scanDescriptor(el.arrayType().asSymbol().descriptorString(), jdkIndex, flags)
                 is ConstantInstruction -> scanConstant(el.constantValue(), jdkIndex, flags)
                 is InvokeDynamicInstruction -> scanInvokeDynamic(el, jdkIndex, flags)
+                is ExceptionCatch -> el.catchType().ifPresent { recordJdkClass(it.asInternalName(), jdkIndex, flags) }
                 else -> Unit
             }
         }
@@ -140,7 +143,10 @@ internal object JdkModuleClosure {
         value: Any?,
         jdkIndex: JdkRuntimeIndex,
         flags: ModuleFlags,
+        depth: Int = 0,
+        visited: MutableSet<DynamicConstantDesc<*>> = HashSet(),
     ) {
+        if (depth > MAX_CONDY_DEPTH) return
         when (value) {
             is ClassDesc -> scanDescriptor(value.descriptorString(), jdkIndex, flags)
             is MethodTypeDesc -> scanDescriptor(value.descriptorString(), jdkIndex, flags)
@@ -150,9 +156,17 @@ internal object JdkModuleClosure {
                 recordSpecialJdkTrigger(owner, value.methodName(), flags)
                 scanDescriptor(value.lookupDescriptor(), jdkIndex, flags)
             }
+            is DynamicConstantDesc<*> ->
+                if (visited.add(value)) {
+                    scanDescriptor(value.constantType().descriptorString(), jdkIndex, flags)
+                    scanConstant(value.bootstrapMethod(), jdkIndex, flags, depth + 1, visited)
+                    value.bootstrapArgsList().forEach { scanConstant(it, jdkIndex, flags, depth + 1, visited) }
+                }
             else -> Unit
         }
     }
+
+    private const val MAX_CONDY_DEPTH = 16
 
     private fun recordSpecialJdkTrigger(
         owner: String,

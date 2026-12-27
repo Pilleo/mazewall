@@ -5,21 +5,28 @@ import java.lang.classfile.CodeElement
 import java.lang.classfile.Label
 import java.lang.classfile.Opcode
 import java.lang.classfile.PseudoInstruction
+import java.lang.classfile.instruction.ArrayLoadInstruction
 import java.lang.classfile.instruction.ArrayStoreInstruction
 import java.lang.classfile.instruction.BranchInstruction
 import java.lang.classfile.instruction.ConstantInstruction
+import java.lang.classfile.instruction.ConvertInstruction
 import java.lang.classfile.instruction.ExceptionCatch
 import java.lang.classfile.instruction.FieldInstruction
 import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.classfile.instruction.LabelTarget
 import java.lang.classfile.instruction.LoadInstruction
 import java.lang.classfile.instruction.LookupSwitchInstruction
+import java.lang.classfile.instruction.NewMultiArrayInstruction
+import java.lang.classfile.instruction.NewObjectInstruction
+import java.lang.classfile.instruction.NewPrimitiveArrayInstruction
 import java.lang.classfile.instruction.NewReferenceArrayInstruction
+import java.lang.classfile.instruction.OperatorInstruction
 import java.lang.classfile.instruction.ReturnInstruction
 import java.lang.classfile.instruction.StackInstruction
 import java.lang.classfile.instruction.StoreInstruction
 import java.lang.classfile.instruction.TableSwitchInstruction
 import java.lang.classfile.instruction.ThrowInstruction
+import java.lang.classfile.instruction.TypeCheckInstruction
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -27,6 +34,7 @@ import java.lang.classfile.instruction.ThrowInstruction
  * Bytecode inspection helpers shared between `:sbob:core` and `:sbob:graalvm-feature`.
  */
 public object BytecodeLookupShared {
+    private const val ARG_TRACE_LIMIT: Int = 24
     private const val MAX_PROVEN_OPTIONS: Int = 16
     private const val MAX_SET_LOOKBACK: Int = 32
     private const val VARARGS_STORE_STRIDE: Int = 4
@@ -42,6 +50,7 @@ public object BytecodeLookupShared {
     private val readWriteEffects = setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
     private val safeSetFactoryOwners = setOf("java/util/Set", "java/util/EnumSet", "java/util/Collections")
     private val safeSetFactoryMethods = setOf("of", "singleton", "emptySet")
+    private val unaryOperators = setOf(Opcode.INEG, Opcode.LNEG, Opcode.FNEG, Opcode.DNEG, Opcode.ARRAYLENGTH)
 
     public fun prevRealInstruction(
         elements: List<CodeElement>,
@@ -109,6 +118,92 @@ public object BytecodeLookupShared {
             (el is InvokeInstruction && el.typeSymbol().returnType().descriptorString() == "V")
 
     public fun descriptorToInternal(desc: String): String = if (desc.startsWith('L') && desc.endsWith(';')) desc.substring(1, desc.length - 1) else desc
+
+    internal data class StackEffect(
+        val pops: Int,
+        val pushes: Int,
+    )
+
+    internal fun findArgProducerIndex(
+        elements: List<CodeElement>,
+        callIndex: Int,
+        paramIndex: Int,
+        jumpTargets: Set<Label> = collectJumpTargets(elements),
+    ): Int? {
+        val invoke = elements.getOrNull(callIndex) as? InvokeInstruction
+        val paramCount = invoke?.typeSymbol()?.parameterCount() ?: return null
+        if (paramIndex !in 0 until paramCount) return null
+        return traceArgProducerIndex(elements, callIndex - 1, paramCount - 1 - paramIndex, jumpTargets)
+    }
+
+    internal fun findArgConstantValue(
+        elements: List<CodeElement>,
+        callIndex: Int,
+        paramIndex: Int,
+        jumpTargets: Set<Label> = collectJumpTargets(elements),
+    ): Any? = (findArgProducerIndex(elements, callIndex, paramIndex, jumpTargets)?.let(elements::get) as? ConstantInstruction)?.constantValue()
+
+    private fun traceArgProducerIndex(
+        elements: List<CodeElement>,
+        startIdx: Int,
+        initialNeeded: Int,
+        jumpTargets: Set<Label>,
+    ): Int? {
+        var needed = initialNeeded
+        var inspected = 0
+        var idx = startIdx
+        var result: Int? = null
+        var stopped = false
+        while (idx >= 0 && inspected < ARG_TRACE_LIMIT && !stopped) {
+            val curIdx = idx--
+            val el = elements[curIdx]
+            val isJump = el is LabelTarget && el.label() in jumpTargets
+            when {
+                isJump -> stopped = true
+                el is PseudoInstruction -> Unit
+                else -> {
+                    val step = stackEffectOf(el)
+                    when {
+                        step == null -> stopped = true
+                        needed < step.pushes -> {
+                            result = curIdx.takeIf { step.pushes == 1 }
+                            stopped = true
+                        }
+                        else -> {
+                            inspected++
+                            needed = needed - step.pushes + step.pops
+                        }
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    internal fun stackEffectOf(el: CodeElement): StackEffect? =
+        when (el) {
+            is ConstantInstruction, is LoadInstruction, is NewObjectInstruction -> StackEffect(0, 1)
+            is FieldInstruction ->
+                when (el.opcode()) {
+                    Opcode.GETSTATIC -> StackEffect(0, 1)
+                    Opcode.GETFIELD -> StackEffect(1, 1)
+                    else -> null
+                }
+            is InvokeInstruction -> {
+                val mtd = el.typeSymbol()
+                if (mtd.returnType().descriptorString() == "V") {
+                    null
+                } else {
+                    StackEffect(mtd.parameterCount() + (if (el.opcode() == Opcode.INVOKESTATIC) 0 else 1), 1)
+                }
+            }
+            is ArrayLoadInstruction -> StackEffect(2, 1)
+            is NewReferenceArrayInstruction, is NewPrimitiveArrayInstruction, is ConvertInstruction, is TypeCheckInstruction ->
+                StackEffect(1, 1)
+            is NewMultiArrayInstruction -> StackEffect(el.dimensions(), 1)
+            is OperatorInstruction -> StackEffect(if (el.opcode() in unaryOperators) 1 else 2, 1)
+            else -> null
+        }
 
     private fun isProvenReadOnlyVarargs(
         elements: List<CodeElement>,

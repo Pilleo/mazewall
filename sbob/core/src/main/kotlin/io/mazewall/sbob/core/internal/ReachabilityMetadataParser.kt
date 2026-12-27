@@ -26,7 +26,7 @@ import java.util.Properties
 internal object ReachabilityMetadataParser {
     private const val CONFIG_FILE_DIRS_FLAG = "-H:ConfigurationFileDirectories="
     private val json = Json { ignoreUnknownKeys = true }
-    private val validInternalNameRegex = Regex("^[A-Za-z0-9_/$]+$")
+    private val validInternalNameRegex = Regex("^[A-Za-z0-9_$]+(?:/[A-Za-z0-9_$]+)*$")
     private val jvmArrayDescriptorRegex = Regex("^(\\[+)(?:([ZBCSIJFD])|L([^;]+);)$")
     private val jvmPrimitiveArrayRegex = Regex("^\\[+[ZBCSIJFD]$")
     private val sourcePrimitiveArrayRegex = Regex("^(?:boolean|byte|char|short|int|long|float|double)(?:\\[])+$")
@@ -43,7 +43,6 @@ internal object ReachabilityMetadataParser {
             "long" to "J",
             "float" to "F",
             "double" to "D",
-            "void" to "V",
         )
 
     private val kindByFilename =
@@ -467,6 +466,7 @@ internal object ReachabilityMetadataParser {
     }
 
     private fun isPrimitiveOrPrimitiveArrayType(raw: String): Boolean {
+        if (raw.any { it == '\r' || it == '\n' || it == '\u0000' }) return false
         val trimmed = raw.trim()
         return trimmed in primitiveDescriptors ||
             jvmPrimitiveArrayRegex.matches(trimmed) ||
@@ -593,12 +593,17 @@ internal object ReachabilityMetadataParser {
             }
         }
 
+        private val conditionalConstructors = LinkedHashMap<String, MutableSet<String>>()
+
         private fun recordConditional(
             condition: String,
             target: String,
             attrs: ReflectionEntryAttrs,
         ) {
             conditionalReflection.computeIfAbsent(condition) { sortedSetOf() }.add(target)
+            if (attrs.hasConstructor) {
+                conditionalConstructors.computeIfAbsent(condition) { sortedSetOf() }.add(target)
+            }
             if (attrs.unsafe || attrs.hasConstructor) {
                 conditionalInstantiable.computeIfAbsent(condition) { sortedSetOf() }.add(target)
             }
@@ -662,7 +667,17 @@ internal object ReachabilityMetadataParser {
                             .mapValues { it.value.freeze() }
                     },
                 conditionalInstantiableByTrigger = conditionalInstantiable.mapValues { it.value.toSet() },
-                conditionalUnsafeByTrigger = conditionalUnsafe.mapValues { it.value.toSet() },
+                conditionalUnsafeByTrigger =
+                    conditionalUnsafe
+                        .mapValues { (cond, unsafeSet) ->
+                            (
+                                unsafeSet -
+                                    conditionalConstructors[cond].orEmpty() -
+                                    unconditionalConstructors -
+                                    conditionalSerialization[cond].orEmpty() -
+                                    serializationTypes
+                            ).toSet()
+                        }.filterValues { it.isNotEmpty() },
                 conditionalJniByTrigger = conditionalJni.mapValues { it.value.toSet() },
                 serializationTypes = serializationTypes,
                 conditionalSerializationByTrigger = conditionalSerialization.mapValues { it.value.toSet() },

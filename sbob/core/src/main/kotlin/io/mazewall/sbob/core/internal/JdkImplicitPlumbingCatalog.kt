@@ -308,7 +308,7 @@ internal object JdkImplicitPlumbingCatalog {
         allowJdkOnlyPaths: Boolean,
         allowProcSelf: Boolean,
     ): String? {
-        val matchedPrefix = readPathPrefixes.firstOrNull(path::startsWith)
+        val matchedPrefix = readPathPrefixes.firstOrNull { path.startsWith(it) && "/private/" !in path }
         return when {
             path in exactReadPaths -> "jdk-implicit:$path"
             allowJdkOnlyPaths && path in jdkOnlyReadPaths -> "jdk-implicit:$path"

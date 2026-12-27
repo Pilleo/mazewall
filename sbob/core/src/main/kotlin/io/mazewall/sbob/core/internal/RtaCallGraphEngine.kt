@@ -120,14 +120,17 @@ internal object RtaCallGraphEngine {
                 steadyStateNativeOnly = false,
             ).run(phaseARoots)
 
+        val appClasses = universe.appClassNames
+        val classToLibraryJar = snapshot?.classToLibraryJar.orEmpty()
         val phase0SplitClasses =
             JniLibraryCatalog
-                .collectPhase0PreInitClasses(passA.reachableClasses, passA.nativeMethods, waivers, splitOnly = true)
+                .collectPhase0PreInitClasses(passA.reachableClasses, passA.nativeMethods, waivers, splitOnly = true, appClasses, classToLibraryJar)
                 .filter { hierarchy.modelOf(it) != null }
                 .toSet()
         val phase0ClinitSkipClasses =
-            JniLibraryCatalog.phase0ClinitPreInitClasses
-                .filter { it in passA.reachableClasses && hierarchy.modelOf(it) != null }
+            JniLibraryCatalog
+                .collectPhase0ClinitPreInitClasses(passA.reachableClasses, appClasses, classToLibraryJar)
+                .filter { hierarchy.modelOf(it) != null }
                 .toSet()
         val phaseBRoots = UniversalEntrypointExtractor.collectPhaseBRoots(appGraph, phaseARoots)
         val passB =
@@ -144,14 +147,21 @@ internal object RtaCallGraphEngine {
         phaseAEffects.addAll(appGraph.additionalEffects)
         phaseBEffects.addAll(appGraph.additionalEffects)
         phaseBEffects.addAll(
-            JniLibraryCatalog.collectNettySteadyStateEffects(passA.reachableClasses, phaseAEffects, hierarchy, librarySummaries),
+            JniLibraryCatalog.collectNettySteadyStateEffects(
+                passA.reachableClasses,
+                phaseAEffects,
+                hierarchy,
+                librarySummaries,
+                appClasses,
+                classToLibraryJar,
+            ),
         )
         phaseAEffects.addAll(logging.detectedEffects)
         phaseBEffects.addAll(logging.detectedEffects)
         val nativeMethods = (passA.nativeMethods + passB.nativeMethods).toSortedSet()
         val preInit =
             JniLibraryCatalog
-                .collectPhase0PreInitClasses(passA.reachableClasses, nativeMethods, waivers)
+                .collectPhase0PreInitClasses(passA.reachableClasses, nativeMethods, waivers, splitOnly = false, appClasses, classToLibraryJar)
                 .filter { hierarchy.modelOf(it) != null }
                 .toSortedSet()
         val view = buildRtaCallGraphView(passA, passB, nativeMethods, preInit, appGraph, hierarchy)

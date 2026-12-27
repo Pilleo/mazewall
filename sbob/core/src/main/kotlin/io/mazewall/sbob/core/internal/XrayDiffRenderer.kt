@@ -68,7 +68,7 @@ internal object XrayDiffRenderer {
     fun renderText(diff: XrayDiffReport): String =
         buildString {
             val status = if (diff.hasEscalation) "ESCALATION DETECTED" else "NO ESCALATION DETECTED"
-            appendLine("SBoB X-Ray Diff: ${diff.baselineSubject} -> ${diff.candidateSubject} ($status)")
+            appendLine("SBoB X-Ray Diff: ${term(diff.baselineSubject)} -> ${term(diff.candidateSubject)} ($status)")
             appendLine(
                 "Completeness: ${diff.baselineCompleteness.name} -> ${diff.candidateCompleteness.name} | " +
                     "unanalyzed: ${diff.baselineUnanalyzedCount} -> ${diff.candidateUnanalyzedCount} | " +
@@ -79,7 +79,7 @@ internal object XrayDiffRenderer {
             if (diff.addedGlobalGaps.isNotEmpty()) {
                 appendLine("ADDED GLOBAL GAPS (${diff.addedGlobalGaps.size})")
                 diff.addedGlobalGaps.forEach { gap ->
-                    appendLine("  [${gap.severity.name}] ${gap.code.name} (${gap.subject}): ${gap.why}")
+                    appendLine("  [${gap.severity.name}] ${gap.code.name} (${term(gap.subject)}): ${term(gap.why)}")
                 }
                 appendLine()
             }
@@ -95,7 +95,7 @@ internal object XrayDiffRenderer {
                 appendLine()
                 appendLine("NON-ESCALATED CHANGES (${other.size})")
                 other.forEach { art ->
-                    appendLine("  [${art.status.name}] ${art.id}${versionTransition(art)} @ ${art.location}")
+                    appendLine("  [${art.status.name}] ${term(art.id)}${term(versionTransition(art))} @ ${term(art.location)}")
                 }
             }
         }
@@ -233,6 +233,8 @@ internal object XrayDiffRenderer {
         sb.appendLine()
     }
 
+    private fun term(value: String): String = MarkdownSanitizer.sanitizeTerminal(value)
+
     private fun appendTextPosture(
         sb: StringBuilder,
         p: XrayImagePostureDiff,
@@ -240,11 +242,15 @@ internal object XrayDiffRenderer {
         sb.appendLine("CONTAINER POSTURE CHANGES (escalated=${p.hasEscalation})")
         if (p.runsAsRootEscalated) sb.appendLine("  + runsAsRoot: false -> true")
         if (p.shellWrappedEntrypointEscalated) sb.appendLine("  + shellWrappedEntrypoint: false -> true")
-        if (p.baselineUser != p.candidateUser) sb.appendLine("  ~ user: ${p.baselineUser ?: "<none>"} -> ${p.candidateUser ?: "<none>"}")
-        if (p.baselineJdkFeature != p.candidateJdkFeature) sb.appendLine("  ~ jdkFeature: ${p.baselineJdkFeature ?: "<none>"} -> ${p.candidateJdkFeature ?: "<none>"}")
-        if (p.addedJvmFlags.isNotEmpty()) sb.appendLine("  + jvmFlags: ${p.addedJvmFlags.joinToString(" ")}")
-        if (p.removedJvmFlags.isNotEmpty()) sb.appendLine("  - jvmFlags: ${p.removedJvmFlags.joinToString(" ")}")
-        if (p.addedEnvVarNames.isNotEmpty()) sb.appendLine("  + envVarNames: ${p.addedEnvVarNames.joinToString(", ")}")
+        if (p.baselineUser != p.candidateUser) {
+            sb.appendLine("  ~ user: ${term(p.baselineUser ?: "<none>")} -> ${term(p.candidateUser ?: "<none>")}")
+        }
+        if (p.baselineJdkFeature != p.candidateJdkFeature) {
+            sb.appendLine("  ~ jdkFeature: ${p.baselineJdkFeature ?: "<none>"} -> ${p.candidateJdkFeature ?: "<none>"}")
+        }
+        if (p.addedJvmFlags.isNotEmpty()) sb.appendLine("  + jvmFlags: ${p.addedJvmFlags.joinToString(" ") { term(it) }}")
+        if (p.removedJvmFlags.isNotEmpty()) sb.appendLine("  - jvmFlags: ${p.removedJvmFlags.joinToString(" ") { term(it) }}")
+        if (p.addedEnvVarNames.isNotEmpty()) sb.appendLine("  + envVarNames: ${p.addedEnvVarNames.joinToString(", ") { term(it) }}")
         if (p.entrypointChanged) sb.appendLine("  ~ entrypoint changed")
         if (p.cmdChanged) sb.appendLine("  ~ cmd changed")
         sb.appendLine()
@@ -254,18 +260,18 @@ internal object XrayDiffRenderer {
         sb: StringBuilder,
         art: XrayArtifactDiff,
     ) {
-        sb.appendLine("  [${art.status.name}] ${art.id}${versionTransition(art)} @ ${art.location}")
+        sb.appendLine("  [${art.status.name}] ${term(art.id)}${term(versionTransition(art))} @ ${term(art.location)}")
         if (art.addedRiskFlags.isNotEmpty()) sb.appendLine("    + riskFlags: ${art.addedRiskFlags.joinToString(", ") { it.name }}")
         if (art.addedRoles.isNotEmpty()) sb.appendLine("    + roles: ${art.addedRoles.joinToString(", ") { it.name }}")
         if (art.addedEffects.isNotEmpty()) sb.appendLine("    + effects: ${art.addedEffects.joinToString(", ") { it.name }}")
         if (art.addedClinitEffects.isNotEmpty()) sb.appendLine("    + clinitEffects: ${art.addedClinitEffects.joinToString(", ") { it.name }}")
         val envList = envAdditions(art)
-        if (envList.isNotEmpty()) sb.appendLine("    + envReads: ${envList.joinToString(", ")}")
+        if (envList.isNotEmpty()) sb.appendLine("    + envReads: ${envList.joinToString(", ") { term(it) }}")
         if (art.requiresNativeAccessEscalated) sb.appendLine("    + nativeAccess: requires --enable-native-access")
-        if (art.addedNativeLibraries.isNotEmpty()) sb.appendLine("    + nativeLibs: ${art.addedNativeLibraries.joinToString(", ")}")
-        if (art.addedHighImpactRefs.isNotEmpty()) sb.appendLine("    + highImpactRefs: ${art.addedHighImpactRefs.joinToString(", ")}")
+        if (art.addedNativeLibraries.isNotEmpty()) sb.appendLine("    + nativeLibs: ${art.addedNativeLibraries.joinToString(", ") { term(it) }}")
+        if (art.addedHighImpactRefs.isNotEmpty()) sb.appendLine("    + highImpactRefs: ${art.addedHighImpactRefs.joinToString(", ") { term(it) }}")
         if (art.addedGapCodes.isNotEmpty()) sb.appendLine("    + gaps: ${art.addedGapCodes.joinToString(", ") { it.name }}")
-        art.newWitnesses.forEach { w -> sb.appendLine("    witness [${w.category}] ${w.caller} — ${w.detail}") }
+        art.newWitnesses.forEach { w -> sb.appendLine("    witness [${term(w.category)}] ${term(w.caller)} — ${term(w.detail)}") }
     }
 
     private fun appendMarkdownGuaranteeNote(
