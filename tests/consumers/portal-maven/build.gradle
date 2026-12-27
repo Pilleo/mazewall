@@ -1,0 +1,124 @@
+import javax.xml.parsers.DocumentBuilderFactory
+
+plugins { id 'java' }
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(providers.gradleProperty('consumerJdk').getOrElse('25').toInteger())
+    }
+}
+
+def consumerVersion = providers.gradleProperty('consumerVersion').get()
+
+sourceSets {
+    create('worker') {
+        java.srcDir('src/worker/java')
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+
+configurations {
+    portalWorkerRuntime {
+        canBeConsumed = false
+        canBeResolved = true
+        attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+        attributes.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
+    }
+}
+
+dependencies {
+    implementation "io.mazewall:runtime:${consumerVersion}"
+    compileOnly "io.mazewall:portals-processor:${consumerVersion}"
+    annotationProcessor "io.mazewall:portals-processor:${consumerVersion}"
+    workerImplementation sourceSets.main.output
+    workerImplementation "io.mazewall:runtime:${consumerVersion}"
+    portalWorkerRuntime "io.mazewall:worker:${consumerVersion}"
+}
+
+tasks.named('compileJava', JavaCompile) {
+    options.compilerArgs.add('-parameters')
+    options.compilerArgs.add('-processor')
+    options.compilerArgs.add('io.mazewall.portal.processor.PortalContractProcessor')
+}
+
+def workerJar = tasks.register('workerJar', Jar) {
+    archiveBaseName = 'portal-maven-worker'
+    from sourceSets.worker.output
+    filePermissions { unix('0644') }
+    dirPermissions { unix('0755') }
+}
+
+tasks.register('verifyPortalMavenArtifacts') {
+    doLast {
+        rootProject.verifyPackagedArtifacts(configurations.compileClasspath, ['enforcer', 'platform', 'runtime', 'portals-processor'])
+        rootProject.verifyPackagedArtifacts(configurations.runtimeClasspath, ['enforcer', 'platform', 'runtime'])
+        rootProject.verifyPackagedArtifacts(configurations.annotationProcessor, ['enforcer', 'platform', 'runtime', 'portals-processor'])
+        rootProject.verifyPackagedArtifacts(configurations.portalWorkerRuntime, ['enforcer', 'platform', 'runtime', 'worker'])
+
+        def dbf = DocumentBuilderFactory.newInstance()
+        dbf.setNamespaceAware(false)
+        def doc = dbf.newDocumentBuilder().parse(file('pom.xml'))
+        def text = file('pom.xml').getText('UTF-8')
+        assert doc.getElementsByTagName('artifactId').length >= 4 : 'pom.xml missing expected artifactId elements'
+        ['runtime', 'worker', 'portals-processor'].each { id ->
+            assert text.contains("<artifactId>${id}</artifactId>") : "pom.xml missing io.mazewall:${id}"
+        }
+        assert text.contains('<annotationProcessorPaths>') : 'pom.xml missing annotationProcessorPaths'
+        logger.lifecycle('PORTAL_MAVEN_ARTIFACTS_OK')
+    }
+}
+
+tasks.register('verifyProcessorRejection', JavaExec) {
+    dependsOn tasks.named('classes')
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'consumer.portal.VerifyProcessorRejection'
+    def compileCp = configurations.compileClasspath
+    def procCp = configurations.annotationProcessor
+    def invalidSrc = file('src/invalid/java/consumer/portal/InvalidPathContract.java')
+    inputs.files(compileCp).withNormalizer(ClasspathNormalizer)
+    inputs.files(procCp).withNormalizer(ClasspathNormalizer)
+    inputs.file(invalidSrc)
+    def out = new ByteArrayOutputStream()
+    standardOutput = out
+    errorOutput = out
+    doFirst {
+        args compileCp.asPath, procCp.asPath, invalidSrc.absolutePath
+    }
+    doLast {
+        def text = out.toString('UTF-8')
+        logger.lifecycle(text)
+        assert text.contains('PORTAL_PROCESSOR_REJECTION_OK') : "Missing PORTAL_PROCESSOR_REJECTION_OK:\n${text}"
+    }
+}
+
+tasks.register('runPortalMavenConsumer', JavaExec) {
+    dependsOn tasks.named('jar'), workerJar
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    classpath = files(tasks.named('jar')) + configurations.runtimeClasspath
+    mainClass = 'consumer.portal.PortalMavenConsumer'
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+    def workerCp = configurations.portalWorkerRuntime
+    def hostJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
+    def wJar = workerJar.flatMap { it.archiveFile }
+    inputs.files(workerCp).withNormalizer(ClasspathNormalizer)
+    inputs.file(hostJar)
+    inputs.file(wJar)
+    def out = new ByteArrayOutputStream()
+    standardOutput = out
+    errorOutput = out
+    doFirst {
+        def joined = (workerCp.files + [hostJar.get().asFile, wJar.get().asFile]).collect { it.absolutePath }.join(File.pathSeparator)
+        systemProperty 'portal.maven.workerClasspath', joined
+    }
+    doLast {
+        def text = out.toString('UTF-8')
+        logger.lifecycle(text)
+        assert text.contains('PORTAL_MAVEN_CONSUMER_OK') : "Missing PORTAL_MAVEN_CONSUMER_OK:\n${text}"
+    }
+}
+
+tasks.named('check') {
+    dependsOn 'verifyPortalMavenArtifacts', 'verifyProcessorRejection', 'runPortalMavenConsumer'
+}

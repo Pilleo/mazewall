@@ -1,6 +1,7 @@
 package io.mazewall.portal.internal
 
 import io.mazewall.enforcer.api.ContainmentChildLaunch
+import io.mazewall.portal.PortalRecycleReason
 import io.mazewall.portal.PortalRuntimeLimits
 import io.mazewall.portal.spi.ProcessBrokerLifecycle
 import java.util.concurrent.RejectedExecutionException
@@ -23,6 +24,8 @@ internal class PortalElasticScaler(
     private val ownership: WorkerOwnership,
     private val recycleCoordinator: PortalRecycleCoordinator,
     private val nanoClock: () -> Long = System::nanoTime,
+    private val counters: PortalLifecycleCounters = PortalLifecycleCounters(),
+    private val spawnFromZeroFn: () -> AcquiredWorker = ownership::spawnWorker,
 ) {
     private val closed = AtomicBoolean(false)
     private val sweepFuture = AtomicReference<ScheduledFuture<*>?>(null)
@@ -78,16 +81,23 @@ internal class PortalElasticScaler(
         return true
     }
 
-    private fun shouldProceedWithSpawnLocked(requireIdleEmpty: Boolean): Boolean {
+    private data class SpawnDecision(
+        val proceed: Boolean,
+        val fromZero: Boolean,
+    )
+
+    private fun shouldProceedWithSpawnLocked(requireIdleEmpty: Boolean): SpawnDecision {
         val otherInFlight = (ownership.inFlightSpawns.get() - 1).coerceAtLeast(0)
         val activeNonStandby = recycleCoordinator.activeNonStandbyLocked()
         val waiting = recycleCoordinator.waitingCallersCount()
         val hasDemand = !requireIdleEmpty || registries.idle.size < maxOf(1, waiting)
-        return !closed.get() &&
-            ownership.lifecycle() == ProcessBrokerLifecycle.Running &&
-            !ownership.isRestartCooldownActive(nanoClock()) &&
-            hasDemand &&
-            (activeNonStandby + registries.provisionalSlots.size + otherInFlight) < limits.workers
+        val proceed =
+            !closed.get() &&
+                ownership.lifecycle() == ProcessBrokerLifecycle.Running &&
+                !ownership.isRestartCooldownActive(nanoClock()) &&
+                hasDemand &&
+                (activeNonStandby + registries.provisionalSlots.size + otherInFlight) < limits.workers
+        return SpawnDecision(proceed = proceed, fromZero = recycleCoordinator.isScaledToZeroLocked())
     }
 
     // SUPPRESSION-RATIONALE: [worker-boundary] Log elastic spawn and cleanup Exceptions without terminating maintenance while letting fatal Errors propagate.
@@ -96,9 +106,13 @@ internal class PortalElasticScaler(
         try {
             var orphan: AcquiredWorker? = null
             try {
-                val proceed = synchronized(registries.lifecycleGate) { shouldProceedWithSpawnLocked(requireIdleEmpty) }
-                if (!proceed) return
-                val spawned = ownership.spawnWorker()
+                val decision = synchronized(registries.lifecycleGate) { shouldProceedWithSpawnLocked(requireIdleEmpty) }
+                if (!decision.proceed) return
+                val spawned = if (decision.fromZero) {
+                    spawnFromZeroFn().also { counters.recordScaleFromZeroSpawn() }
+                } else {
+                    ownership.spawnWorker()
+                }
                 orphan = spawned
                 if (recycleCoordinator.placeReplacement(spawned)) {
                     ownership.notifyWorkerStarted(spawned.startedLifecycle)
@@ -179,6 +193,7 @@ internal class PortalElasticScaler(
     @Suppress("TooGenericExceptionCaught")
     private fun retireScaledInSlot(slot: WorkerSlot) {
         slot.crash.retirementReason = SlotRetirementReason.SHUTDOWN
+        counters.recordDeterministicRecycle(PortalRecycleReason.IDLE_SCALE_IN)
         try {
             val _ = ownership.destroyer.destroySlot(slot)
         } catch (failure: Exception) {

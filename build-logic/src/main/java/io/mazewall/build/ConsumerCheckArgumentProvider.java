@@ -67,6 +67,10 @@ public abstract class ConsumerCheckArgumentProvider implements CommandLineArgume
     @Input
     public abstract Property<String> getIncludeProfilerApi();
 
+    @Optional
+    @Input
+    public abstract Property<String> getIncludePortalApi();
+
     @Override
     public Iterable<String> asArguments() {
         List<String> args = new ArrayList<>();
@@ -82,6 +86,7 @@ public abstract class ConsumerCheckArgumentProvider implements CommandLineArgume
         addIfPresent(args, "consumerWriteLocks", getConsumerWriteLocks());
         addIfPresent(args, "verificationLock", getVerificationLock());
         addIfPresent(args, "includeProfilerApi", getIncludeProfilerApi());
+        addIfPresent(args, "includePortalApi", getIncludePortalApi());
         return args;
     }
 

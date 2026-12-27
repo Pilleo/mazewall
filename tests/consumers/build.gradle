@@ -93,7 +93,8 @@ subprojects {
                 configurations.getByName(name).resolvedConfiguration.resolvedArtifacts.sort { it.moduleVersion.id.toString() }.each {
                     logger.lifecycle("${project.name} ${name}: ${it.moduleVersion.id} -> ${it.file}")
                 }
-                def owners = project.name in ['doc-snippets', 'profiler-api'] ? ['enforcer', 'platform', 'profiler', 'schema'] : ['enforcer', 'platform']
+                def owners = project.name in ['doc-snippets', 'profiler-api'] ? ['enforcer', 'platform', 'profiler', 'schema'] :
+                    (project.name == 'portal-maven' ? (name == 'compileClasspath' ? ['enforcer', 'platform', 'runtime', 'portals-processor'] : ['enforcer', 'platform', 'runtime']) : ['enforcer', 'platform'])
                 rootProject.verifyPackagedArtifacts(configurations.getByName(name), owners)
             }
             def compilerClasspath = configurations.findByName('kotlinBuildToolsApiClasspath')

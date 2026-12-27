@@ -38,6 +38,7 @@ class PackagedConsumerMatrixHarnessTest {
                     "--no-build-cache",
                     "--no-configuration-cache",
                     "-PincludeProfilerApi=true",
+                    "-PincludePortalApi=true",
                     ":java-api:clean",
                     ":java-jpms:clean",
                     ":kotlin-api:clean",
@@ -53,6 +54,9 @@ class PackagedConsumerMatrixHarnessTest {
                     ":profiler-api:clean",
                     ":profiler-api:check",
                     ":java-api:verifyProfilerTestScope",
+                    ":portal-maven:clean",
+                    ":portal-maven:consumerEnvironment",
+                    ":portal-maven:check",
                     "resolveIntegrationBaselines",
                 ),
             ),
@@ -60,10 +64,12 @@ class PackagedConsumerMatrixHarnessTest {
         assertFalse(arguments.contains("--write-locks"))
         assertTrue(packagedConsumerArguments(directory, directory, "0.1.0-test", "2.4.21", writeLocks = true).contains("--write-locks"))
 
-        val withoutProfiler = packagedConsumerArguments(directory, directory, "0.1.0-test", "2.4.21", writeLocks = false, includeProfilerApi = false)
+        val withoutProfiler = packagedConsumerArguments(directory, directory, "0.1.0-test", "2.4.21", writeLocks = false, includeProfilerApi = false, includePortalApi = false)
         assertFalse(withoutProfiler.contains("-PincludeProfilerApi=true"))
+        assertFalse(withoutProfiler.contains("-PincludePortalApi=true"))
         assertFalse(withoutProfiler.contains(":profiler-api:check"))
         assertFalse(withoutProfiler.contains(":java-api:verifyProfilerTestScope"))
+        assertFalse(withoutProfiler.contains(":portal-maven:check"))
         assertFalse(arguments.contains("--offline"))
         assertTrue(arguments.none { it.startsWith("-PconsumerOfflineRepo=") })
 

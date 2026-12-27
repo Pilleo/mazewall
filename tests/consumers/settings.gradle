@@ -49,3 +49,6 @@ if (providers.gradleProperty('includeProfilerApi').getOrElse('false').toBoolean(
 if (providers.gradleProperty('includeDocSnippets').getOrElse('false').toBoolean()) {
     include 'doc-snippets'
 }
+if (providers.gradleProperty('includePortalApi').getOrElse('false').toBoolean()) {
+    include 'portal-maven'
+}

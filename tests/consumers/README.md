@@ -127,7 +127,7 @@ For a new coordinate, first run the same command with `--write-locks`, review
 the generated locks, then run without that flag. The Profiler fixture declares
 only Profiler and compiles Java and Kotlin calls returning `Policy` and
 `Set<Syscall>`. The Java Enforcer fixture declares Profiler only for tests and
-checks both compile and runtime classpaths. Both checks require the staged Maven artifacts (`consumerCheck` also runs `:profiler-api:check` and `:java-api:verifyProfilerTestScope` by default unless `-PincludeProfilerApi=false` is passed). They run without installing kernel filters.
+checks both compile and runtime classpaths. Both checks require the staged Maven artifacts (`consumerCheck` also runs `:profiler-api:check`, `:java-api:verifyProfilerTestScope`, and `:portal-maven:check` by default unless `-PincludeProfilerApi=false` or `-PincludePortalApi=false` is passed). They run without installing kernel filters.
 
 ## Recorded candidate and historical locks
 
