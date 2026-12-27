@@ -397,6 +397,10 @@ class ProfilerJavaApiTest {
         assertEquals(66L, calledPinned);
         long calledDynamic = TestProfiler.callInTask(TestProfiler::currentScopeId);
         assertEquals(0L, calledDynamic);
+        assertThrows(IllegalArgumentException.class, () -> TestProfiler.runInTask(0L, () -> {}));
+        assertThrows(IllegalArgumentException.class, () -> TestProfiler.runInTask(-1L, () -> {}));
+        assertThrows(IllegalArgumentException.class, () -> TestProfiler.callInTask(0L, () -> 1));
+        assertThrows(IllegalArgumentException.class, () -> TestProfiler.callInTask(-1L, () -> 1));
 
         SyscallMatcher socketMatcherWithMethod = SyscallMatchers.socketWriteFromStack(5432, "com.acme.", "save");
         SyscallMatcher socketMatcherClassOnly = SyscallMatchers.socketWriteFromStack(5432, "com.acme.");

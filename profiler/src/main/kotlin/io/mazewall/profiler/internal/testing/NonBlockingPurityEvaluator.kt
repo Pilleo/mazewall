@@ -57,8 +57,11 @@ internal class NonBlockingPurityEvaluator(
     private val pendingByNotif = ConcurrentHashMap<Long, MutableList<KernelViolation>>()
     private val violations = CopyOnWriteArrayList<KernelViolation>()
 
-    fun evaluateSyscall(obs: NonBlockingObservation) {
-        if (!isMonitoredActiveThread(obs.correlation)) return
+    fun evaluateSyscall(
+        obs: NonBlockingObservation,
+        trustMonitoredPrefix: Boolean = false,
+    ) {
+        if (!trustMonitoredPrefix && !isMonitoredActiveThread(obs.correlation)) return
         val match = classifyViolation(obs) ?: return
         recordViolation(obs, match.first, match.second)
     }
@@ -367,8 +370,12 @@ internal class NonBlockingPurityEvaluator(
             val provisional = buildProvisionalObservation(ctx, config, startNanos, phase1.correlation)
             if (evaluator.classifyViolation(provisional) == null) return
             val finalCorr = resolveFinalCorrelation(ctx, spec, isFutex, phase1)
-            if (!InternalSnapshotGuard.isActive(finalCorr.logicalThreadId)) {
-                evaluator.evaluateSyscall(provisional.withCorrelation(finalCorr))
+            if (!InternalSnapshotGuard.isActive(finalCorr.logicalThreadId, ctx.tid)) {
+                val trustPrefix =
+                    phase1.needsFullNameDisambiguation &&
+                        !evaluator.isMonitoredActiveThread(finalCorr) &&
+                        isAllMonitoredTruncatedPool(ctx.tid, finalCorr, spec, evaluator)
+                evaluator.evaluateSyscall(provisional.withCorrelation(finalCorr), trustMonitoredPrefix = trustPrefix)
             }
         }
 
@@ -385,11 +392,11 @@ internal class NonBlockingPurityEvaluator(
                     resolveUnregisteredPlatform = spec.includeUnboundMatchingThreads && !isFutex,
                     trappedSyscall = ctx.syscall,
                 )
-            if (InternalSnapshotGuard.isActive(initialCorr.logicalThreadId)) return null
+            if (InternalSnapshotGuard.isActive(initialCorr.logicalThreadId, ctx.tid)) return null
             if (isFutex && !evaluator.isTaskActiveForScope(initialCorr)) return null
             val initialMonitored = evaluator.isMonitoredActiveThread(initialCorr)
             val needsDisambiguation =
-                !initialMonitored && isPotentialTruncatedUnboundMatch(initialCorr, spec, isFutex, evaluator)
+                !initialMonitored && isPotentialTruncatedUnboundMatch(ctx.tid, initialCorr, spec, isFutex, evaluator)
             return if (initialMonitored || needsDisambiguation) {
                 Phase1Candidate(initialCorr, needsFullNameDisambiguation = needsDisambiguation)
             } else {
@@ -398,6 +405,7 @@ internal class NonBlockingPurityEvaluator(
         }
 
         private fun isPotentialTruncatedUnboundMatch(
+            tid: Int,
             corr: TaskCorrelation,
             spec: NonBlockingSpec,
             isFutex: Boolean,
@@ -408,6 +416,7 @@ internal class NonBlockingPurityEvaluator(
                 spec.includeUnboundMatchingThreads &&
                     !isFutex &&
                     !corr.isTaskActive &&
+                    corr.carrierThreadName == null &&
                     osName.length == LINUX_COMM_MAX_LEN
             return eligible &&
                 !evaluator.matchesExcluded(osName) &&
@@ -415,6 +424,29 @@ internal class NonBlockingPurityEvaluator(
                     osName = osName,
                     regex = spec.threadNameRegex,
                     excludeThreads = ActiveTaskRegistry.boundPlatformThreads(),
+                    excludedThreadNames = ActiveTaskRegistry.carrierNamesForOtherTids(tid),
+                )
+        }
+
+        private fun isAllMonitoredTruncatedPool(
+            tid: Int,
+            corr: TaskCorrelation,
+            spec: NonBlockingSpec,
+            evaluator: NonBlockingPurityEvaluator,
+        ): Boolean {
+            val osName = corr.osThreadName ?: return false
+            val unresolvedTruncated =
+                corr.logicalThreadId == -1L &&
+                    corr.carrierThreadName == null &&
+                    osName.length == LINUX_COMM_MAX_LEN
+            return unresolvedTruncated &&
+                !evaluator.matchesExcluded(osName) &&
+                LiveStackCorrelator.allUnboundPrefixThreadsMonitored(
+                    osName = osName,
+                    includeRegex = spec.threadNameRegex,
+                    excludeRegex = spec.excludedThreadNameRegex,
+                    excludeThreads = ActiveTaskRegistry.boundPlatformThreads(),
+                    excludedThreadNames = ActiveTaskRegistry.carrierNamesForOtherTids(tid),
                 )
         }
 

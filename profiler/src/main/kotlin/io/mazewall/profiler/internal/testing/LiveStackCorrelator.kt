@@ -158,20 +158,23 @@ internal object LiveStackCorrelator {
         excludedThreadNames: Set<String> = emptySet(),
     ): Thread? {
         if (osThreadName.isNullOrBlank() || osThreadName.length >= LINUX_COMM_MAX_LEN) return null
-        val root = rootThreadGroup() ?: return null
-        val threads = snapshotPlatformThreads(root)
-        var matched: Thread? = null
-        var duplicate = false
-        for (candidate in threads) {
-            if (matchesExactNameCandidate(candidate, osThreadName, excludedThreads, excludedThreadNames, trappedSyscall)) {
-                if (matched != null && matched !== candidate) {
-                    duplicate = true
-                    break
-                }
-                matched = candidate
-            }
-        }
-        return if (duplicate) null else matched
+        return findUniquePlatformThreadByExactName(osThreadName, excludedThreads, excludedThreadNames, trappedSyscall)
+    }
+
+    /**
+     * Resolves an unregistered live platform thread by its exact full Java name (bypassing Linux's
+     * 15-char `comm` gate when [ActiveTaskRegistry] already validated the full carrier name).
+     */
+    internal fun resolvePlatformThreadByExactName(
+        fullThreadName: String,
+        excludedThreads: Set<Thread> = emptySet(),
+        captureStack: Boolean = true,
+        trappedSyscall: ObservedTestSyscall? = null,
+    ): ResolvedUnregisteredThread? {
+        if (fullThreadName.isBlank()) return null
+        val thread = findUniquePlatformThreadByExactName(fullThreadName, excludedThreads, emptySet(), trappedSyscall) ?: return null
+        val stack = if (captureStack) captureStackTrace(thread) else emptyList()
+        return ResolvedUnregisteredThread(thread, stack)
     }
 
     /**
@@ -215,16 +218,47 @@ internal object LiveStackCorrelator {
         osName: String,
         regex: Regex,
         excludeThreads: Set<Thread> = emptySet(),
+        excludedThreadNames: Set<String> = emptySet(),
     ): Boolean {
         if (osName.isBlank()) return false
         val root = rootThreadGroup() ?: return false
         val threads = snapshotPlatformThreads(root)
         return threads.any { candidate ->
             candidate != null &&
-                isEligibleUnregisteredPlatformThread(candidate, excludeThreads, emptySet()) &&
+                isEligibleUnregisteredPlatformThread(candidate, excludeThreads, excludedThreadNames) &&
                 candidate.name.startsWith(osName) &&
                 regex.matches(candidate.name)
         }
+    }
+
+    /**
+     * Returns `true` iff at least one alive unbound platform thread shares [osName] and every such
+     * eligible thread matches [includeRegex] without matching [excludeRegex]. Used to fail closed
+     * when concurrent activity prevents Phase 2 from picking a single worker on a 15-char pool.
+     */
+    internal fun allUnboundPrefixThreadsMonitored(
+        osName: String,
+        includeRegex: Regex,
+        excludeRegex: Regex,
+        excludeThreads: Set<Thread> = emptySet(),
+        excludedThreadNames: Set<String> = emptySet(),
+    ): Boolean {
+        val root = if (osName.isNotBlank()) rootThreadGroup() else null
+        if (root == null) return false
+        var matchedAny = false
+        for (candidate in snapshotPlatformThreads(root)) {
+            if (candidate == null ||
+                !isEligibleUnregisteredPlatformThread(candidate, excludeThreads, excludedThreadNames) ||
+                !candidate.name.startsWith(osName)
+            ) {
+                continue
+            }
+            if (!includeRegex.matches(candidate.name) || excludeRegex.matches(candidate.name)) {
+                return false
+            }
+            matchedAny = true
+        }
+        return matchedAny
     }
 
     internal fun isThreadStateEligible(
@@ -234,8 +268,9 @@ internal object LiveStackCorrelator {
         when (state) {
             Thread.State.RUNNABLE -> true
             Thread.State.TIMED_WAITING -> trappedSyscall in SLEEP_SYSCALLS || trappedSyscall in FUTEX_SYSCALLS
-            Thread.State.WAITING -> trappedSyscall in FUTEX_SYSCALLS
+            Thread.State.WAITING,
             Thread.State.BLOCKED,
+            -> trappedSyscall in FUTEX_SYSCALLS
             Thread.State.NEW,
             Thread.State.TERMINATED,
             -> false
@@ -295,6 +330,28 @@ internal object LiveStackCorrelator {
         queue.clear()
     }
 
+    private fun findUniquePlatformThreadByExactName(
+        fullName: String,
+        excludedThreads: Set<Thread>,
+        excludedThreadNames: Set<String>,
+        trappedSyscall: ObservedTestSyscall?,
+    ): Thread? {
+        val root = rootThreadGroup() ?: return null
+        val threads = snapshotPlatformThreads(root)
+        var matched: Thread? = null
+        var duplicate = false
+        for (candidate in threads) {
+            if (matchesExactNameCandidate(candidate, fullName, excludedThreads, excludedThreadNames, trappedSyscall)) {
+                if (matched != null && matched !== candidate) {
+                    duplicate = true
+                    break
+                }
+                matched = candidate
+            }
+        }
+        return if (duplicate) null else matched
+    }
+
     private fun resolveTruncatedCommPlatformThread(
         osThreadName: String,
         excludedThreads: Set<Thread>,
@@ -308,7 +365,8 @@ internal object LiveStackCorrelator {
         for (candidate in threads) {
             if (candidate != null &&
                 isEligibleUnregisteredPlatformThread(candidate, excludedThreads, excludedThreadNames) &&
-                candidate.name.startsWith(osThreadName)
+                candidate.name.startsWith(osThreadName) &&
+                (trappedSyscall == null || isThreadStateEligible(candidate.state, trappedSyscall))
             ) {
                 candidates += candidate
             }
@@ -475,6 +533,7 @@ internal object LiveStackCorrelator {
             "sun.nio.ch.Net" to "poll",
             "sun.nio.ch.Net" to "poll0",
             "sun.nio.ch.Net" to "pollConnect",
+            "sun.nio.ch.PollSelectorImpl" to "poll",
         )
 
     private const val LINUX_COMM_MAX_LEN = 15

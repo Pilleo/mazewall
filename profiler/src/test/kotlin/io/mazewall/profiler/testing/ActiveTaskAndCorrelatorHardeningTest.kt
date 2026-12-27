@@ -54,7 +54,7 @@ class ActiveTaskAndCorrelatorHardeningTest {
                 ready.countDown()
                 while (!stop.get()) {
                     try {
-                        Thread.sleep(2_000L)
+                        TimeUnit.SECONDS.sleep(2L)
                     } catch (_: InterruptedException) {
                         break
                     }
@@ -365,6 +365,96 @@ class ActiveTaskAndCorrelatorHardeningTest {
         unusedSink.prestartStaggerWorker()
         unusedSink.awaitAndDrain()
         assertTrue(unusedReleased.isEmpty())
+    }
+
+    @Test
+    fun `knownCarrier resolves exact thread identity without mixing active sibling worker stack or logicalThreadId`() {
+        ActiveTaskRegistry.clearForTest()
+        val ready = CountDownLatch(2)
+        val stop = AtomicBoolean(false)
+        val worker1Tid = AtomicInteger(-1)
+        val worker1 =
+            Thread.ofPlatform().name("exact-carrier-pool-1").start {
+                worker1Tid.set(
+                    LinuxNative
+                        .snapshot()
+                        .process
+                        .gettid()
+                        .value,
+                )
+                // Record exact carrier mapping for worker1Tid, then exit task so worker1 is unregistered.
+                ActiveTaskRegistry.runInScope {
+                    assertTrue(ActiveTaskRegistry.currentScopeId() > 0L)
+                }
+                ready.countDown()
+                while (!stop.get()) {
+                    try {
+                        TimeUnit.SECONDS.sleep(2L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+            }
+        val worker2 =
+            Thread.ofPlatform().name("exact-carrier-pool-2").start {
+                ready.countDown()
+                var acc = 0L
+                while (!stop.get()) {
+                    acc += System.nanoTime() and 1L
+                }
+                if (acc == -1L) println(acc)
+            }
+        try {
+            assertTrue(ready.await(5L, TimeUnit.SECONDS))
+            awaitState(worker1, Thread.State.TIMED_WAITING)
+            val corr =
+                ActiveTaskRegistry.resolveAtFreeze(
+                    tid = worker1Tid.get(),
+                    osThreadNameOverride = "exact-carrier-p",
+                    captureStack = true,
+                    resolveUnregisteredPlatform = true,
+                    trappedSyscall = ObservedTestSyscall.CLOCK_NANOSLEEP,
+                )
+            assertEquals("exact-carrier-pool-1", corr.threadName)
+            assertEquals("exact-carrier-pool-1", corr.carrierThreadName)
+            assertEquals(worker1.threadId(), corr.logicalThreadId)
+            assertNotEquals(worker2.threadId(), corr.logicalThreadId)
+        } finally {
+            stop.set(true)
+            worker1.interrupt()
+            worker1.join(5_000L)
+            worker2.join(5_000L)
+            LiveStackCorrelator.stopSamplerForShutdown()
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `Continuation doYield is scored as parked and LiveStackCorrelator handles BLOCKED futex, PollSelectorImpl, and evictIfMatches`() {
+        val doYield = StackTraceElement("jdk.internal.vm.Continuation", "doYield", "Continuation.java", -2)
+        val nativeWrite = StackTraceElement("sun.nio.ch.SocketDispatcher", "write0", "SocketDispatcher.java", -2)
+        assertTrue(ActiveTaskRegistry.VirtualStackScoring.isParkedFrame(doYield))
+        val yieldScore = ActiveTaskRegistry.VirtualStackScoring.stackActivityScore(listOf(doYield))
+        val writeScore = ActiveTaskRegistry.VirtualStackScoring.stackActivityScore(listOf(nativeWrite))
+        assertTrue(writeScore > yieldScore, "Native syscall ($writeScore) must outscore Continuation.doYield ($yieldScore)")
+
+        assertTrue(LiveStackCorrelator.isThreadStateEligible(Thread.State.BLOCKED, ObservedTestSyscall.FUTEX))
+        assertTrue(LiveStackCorrelator.isThreadStateEligible(Thread.State.BLOCKED, ObservedTestSyscall.FUTEX_WAITV))
+        assertFalse(LiveStackCorrelator.isThreadStateEligible(Thread.State.BLOCKED, ObservedTestSyscall.WRITE))
+
+        val pollSelector = StackTraceElement("sun.nio.ch.PollSelectorImpl", "poll", "PollSelectorImpl.java", -2)
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(pollSelector, ObservedTestSyscall.POLL))
+        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(pollSelector, ObservedTestSyscall.WRITE))
+
+        val dir = ActiveTaskRegistry.CarrierDirectory()
+        dir.record(42, "carrier-old")
+        dir.record(42, "carrier-new")
+        dir.evictIfMatches(42, "carrier-old")
+        assertEquals("carrier-new", dir.nameFor(42))
+        assertEquals(42, dir.tidFor("carrier-new"))
+        dir.evictIfMatches(42, "carrier-new")
+        assertNull(dir.nameFor(42))
+        assertNull(dir.tidFor("carrier-new"))
     }
 
     private fun awaitState(

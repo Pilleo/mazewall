@@ -722,28 +722,14 @@ internal class IoBoundaryEvaluator(
                     resolveUnregisteredPlatform = false,
                     trappedSyscall = ctx.syscall,
                 )
-            if (InternalSnapshotGuard.isActive(initialCorr.logicalThreadId)) return
+            if (InternalSnapshotGuard.isActive(initialCorr.logicalThreadId, ctx.tid)) return
             val isAffiliated =
                 if (afterClose) {
                     ActiveTaskRegistry.isScopeAffiliated(scopeId, initialCorr.logicalThreadId, ctx.tid)
                 } else {
                     initialCorr.isTaskActive && ActiveTaskRegistry.isWithinScope(initialCorr.scopeId, scopeId)
                 }
-            val fdMeta =
-                if (ctx.syscall in FD_ARG_SYSCALLS) {
-                    val fd = ctx.args.getOrElse(0) { -1L }.toInt()
-                    val connectTarget =
-                        if (shouldReadConnectTarget(ctx.syscall)) {
-                            NativeArena.ofConfined().use { arena ->
-                                with(arena) { ctx.payloadReader.readSocketTarget(Tid(ctx.tid), ctx.syscall, ctx.args) }
-                            }
-                        } else {
-                            null
-                        }
-                    ctx.fdTable.inspectMetadata(fd, classifierConfig, connectTarget)
-                } else {
-                    null
-                }
+            val fdMeta = inspectFdForNotif(ctx, classifierConfig)
             if (!isAffiliated && !(afterClose && evaluator.isTouchedFd(fdMeta))) return
             val corr =
                 if (spec.captureStackTraces) {
@@ -751,6 +737,7 @@ internal class IoBoundaryEvaluator(
                 } else {
                     initialCorr
                 }
+            if (InternalSnapshotGuard.isActive(corr.logicalThreadId, ctx.tid)) return
             var path: String? = null
             var pathWriteIntent = false
             if (ctx.syscall in PATH_DISK_SYSCALLS) {
@@ -775,6 +762,23 @@ internal class IoBoundaryEvaluator(
                     eventMeta = IoEventMeta(tid = ctx.tid, notifId = ctx.notifId, hasPathWriteIntent = pathWriteIntent),
                 ),
             )
+        }
+
+        private fun inspectFdForNotif(
+            ctx: InspectedNotifContext,
+            classifierConfig: FdClassifierConfig,
+        ): ObservedFdMetadata? {
+            if (ctx.syscall !in FD_ARG_SYSCALLS) return null
+            val fd = ctx.args.getOrElse(0) { -1L }.toInt()
+            val connectTarget =
+                if (shouldReadConnectTarget(ctx.syscall)) {
+                    NativeArena.ofConfined().use { arena ->
+                        with(arena) { ctx.payloadReader.readSocketTarget(Tid(ctx.tid), ctx.syscall, ctx.args) }
+                    }
+                } else {
+                    null
+                }
+            return ctx.fdTable.inspectMetadata(fd, classifierConfig, connectTarget)
         }
 
         internal fun computeOffsetMillis(

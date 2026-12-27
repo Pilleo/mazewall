@@ -86,6 +86,7 @@ class TestProfilerCoroutinesTest {
 
             assertTrue(observedTids.isNotEmpty())
             for (tid in observedTids) {
+                awaitInactive(tid)
                 assertFalse(
                     ActiveTaskRegistry.resolveAtFreeze(tid, captureStack = false).isTaskActive,
                     "Expected no dangling ActiveTaskRegistry binding on tid=$tid after coroutine completion",
@@ -144,6 +145,7 @@ class TestProfilerCoroutinesTest {
 
                 assertEquals(1, activeBeforeSuspend.get())
                 assertEquals(1, activeAfterResume.get())
+                awaitInactive(workerTid.get())
                 assertFalse(ActiveTaskRegistry.resolveAtFreeze(workerTid.get(), captureStack = false).isTaskActive)
             } finally {
                 singleThreadPool.shutdown()
@@ -392,6 +394,47 @@ class TestProfilerCoroutinesTest {
                 cause?.message.orEmpty().contains("kotlinx-coroutines-core"),
                 "Expected clear dependency message, got: ${cause?.message}",
             )
+        }
+    }
+
+    @Test
+    fun `mergeForChild captures launching scope when child launch or withContext overwrites existing dynamic element`() {
+        ActiveTaskRegistry.clearForTest()
+        val sharedScope = CoroutineScope(SupervisorJob() + TestProfiler.coroutineContext(0L))
+        try {
+            val started = CountDownLatch(1)
+            val resume = CompletableDeferred<Unit>()
+            val observedAfterSwitch = AtomicLong(-1L)
+            val observedWithContext = AtomicLong(-1L)
+            var scope1Id = 0L
+            lateinit var childJob: kotlinx.coroutines.Job
+
+            ActiveTaskRegistry.runInScope { sid1 ->
+                scope1Id = sid1
+                childJob =
+                    sharedScope.launch(Dispatchers.Default + TestProfiler.coroutineContext(0L)) {
+                        assertEquals(sid1, ActiveTaskRegistry.resolveAtFreeze(currentTid(), captureStack = false).scopeId)
+                        started.countDown()
+                        resume.await()
+                        observedAfterSwitch.set(ActiveTaskRegistry.resolveAtFreeze(currentTid(), captureStack = false).scopeId)
+                        withContext(Dispatchers.IO + TestProfiler.coroutineContext(0L)) {
+                            observedWithContext.set(ActiveTaskRegistry.resolveAtFreeze(currentTid(), captureStack = false).scopeId)
+                        }
+                    }
+                assertTrue(started.await(5L, TimeUnit.SECONDS))
+            }
+
+            ActiveTaskRegistry.runInScope { sid2 ->
+                assertTrue(sid2 != scope1Id)
+                resume.complete(Unit)
+                runBlocking { childJob.join() }
+            }
+
+            assertEquals(scope1Id, observedAfterSwitch.get())
+            assertEquals(scope1Id, observedWithContext.get())
+        } finally {
+            sharedScope.cancel()
+            ActiveTaskRegistry.clearForTest()
         }
     }
 

@@ -442,15 +442,14 @@ internal class FdDescriptorTable(
         internal fun discoverClasspathDirRoots(
             classpathProperty: String? = System.getProperty("java.class.path"),
             excludedWorkingDir: String? = canonicalWorkingDirectory(),
-        ): List<String> =
-            if (classpathProperty.isNullOrBlank()) {
-                emptyList()
-            } else {
-                classpathProperty
-                    .split(File.pathSeparatorChar)
-                    .mapNotNullTo(LinkedHashSet()) { canonicalDirectoryRoot(it, excludedWorkingDir) }
-                    .toList()
-            }
+        ): List<String> {
+            if (classpathProperty.isNullOrBlank()) return emptyList()
+            val normalizedExcluded = excludedWorkingDir?.let { if (it.endsWith('/')) it else "$it/" }
+            return classpathProperty
+                .split(File.pathSeparatorChar)
+                .mapNotNullTo(LinkedHashSet()) { canonicalDirectoryRoot(it, normalizedExcluded) }
+                .toList()
+        }
 
         private fun canonicalWorkingDirectory(): String? {
             val raw: String? = System.getProperty("user.dir")
@@ -483,7 +482,9 @@ internal class FdDescriptorTable(
             excludedWorkingDir: String?,
         ): String? {
             val canonical = canonicalizeDirectoryPath(rawEntry) ?: return null
-            return if (canonical == "/" || (excludedWorkingDir != null && canonical == excludedWorkingDir)) {
+            val isWorkingDirOrAncestor = excludedWorkingDir != null && excludedWorkingDir.startsWith(canonical)
+            val isTempRoot = canonical == "/tmp/" || canonical == "/var/tmp/" || canonical == TEMP_DIR_PREFIX
+            return if (canonical == "/" || isWorkingDirOrAncestor || isTempRoot) {
                 null
             } else {
                 canonical
@@ -522,9 +523,14 @@ internal class FdDescriptorTable(
                 } catch (_: InvalidPathException) {
                     return false
                 }
-            return roots.any { root ->
-                normalized.startsWith(root) ||
-                    (normalized.length == root.length - 1 && root.startsWith(normalized))
+            return roots.any { rawRoot ->
+                if (rawRoot.isEmpty()) {
+                    false
+                } else {
+                    val root = if (rawRoot.endsWith('/')) rawRoot else "$rawRoot/"
+                    normalized.startsWith(root) ||
+                        (normalized.length == root.length - 1 && root.startsWith(normalized))
+                }
             }
         }
     }

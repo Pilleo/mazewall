@@ -127,7 +127,7 @@ internal object StackTraceFormatter {
     }
 
     internal fun extractClassNameFromJfrFrame(frame: String): String {
-        val beforeLocation = frame.substringBefore('(').substringBefore(':')
+        val beforeLocation = if ('(' in frame) frame.substringBefore('(') else frame.substringBeforeLast(':')
         val withoutHiddenSuffix = beforeLocation.replace(HIDDEN_CLASS_HEX_SUFFIX, "")
         val withoutModule = withoutHiddenSuffix.substringAfterLast('/', withoutHiddenSuffix)
         val lastDot = withoutModule.lastIndexOf('.')

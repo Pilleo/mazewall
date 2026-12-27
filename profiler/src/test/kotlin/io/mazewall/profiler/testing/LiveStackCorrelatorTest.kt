@@ -528,7 +528,25 @@ class LiveStackCorrelatorTest {
                 }
                 assertThrows(IllegalArgumentException::class.java) { TestProfiler.wrapRunnable(Runnable {}, badScopeId) }
                 assertThrows(IllegalArgumentException::class.java) { TestProfiler.wrapCallable(Callable { 1 }, badScopeId) }
+                assertThrows(IllegalArgumentException::class.java) { TestProfiler.runInTask(badScopeId) {} }
+                assertThrows(IllegalArgumentException::class.java) { assertEquals(1, TestProfiler.callInTask(badScopeId) { 1 }) }
             }
+
+            // wrapThreadFactory prefers bound ScopedValue CURRENT_SCOPE_ID over submissionScopeId (StructuredTaskScope path).
+            val inheritedScopeSeen = AtomicLong(-1L)
+            val scopedTf =
+                TestProfiler.wrapThreadFactory { runnable ->
+                    Thread.ofPlatform().unstarted {
+                        ScopedValue.where(ActiveTaskRegistry.CURRENT_SCOPE_ID, 909L).run(runnable)
+                    }
+                }
+            ActiveTaskRegistry.runInScope { outerSid ->
+                assertTrue(outerSid != 909L)
+                val thread = scopedTf.newThread { inheritedScopeSeen.set(TestProfiler.currentScopeId()) }
+                thread.start()
+                thread.join(5_000L)
+            }
+            assertEquals(909L, inheritedScopeSeen.get())
 
             // Wrapping executors or thread factories mid-scope must NOT rebind to the dead scope after it closes.
             lateinit var midScopeExec: Executor
@@ -799,8 +817,8 @@ class LiveStackCorrelatorTest {
                 "Expected no leaked closed entry after off-thread outer close + on-thread inner close",
             )
 
-            // runInTask(0L) / callInTask(0L) must not overwrite active binding with scopeId=0L.
-            TestProfiler.runInTask(0L) {
+            // Internal ActiveTaskRegistry.runInTask(0L) must not overwrite active binding with scopeId=0L.
+            ActiveTaskRegistry.runInTask(0L) {
                 val myTid =
                     LinuxNative
                         .snapshot()

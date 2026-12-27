@@ -23,7 +23,12 @@ internal class CoroutineThreadContextElement(
         return if (parentSid > 0L) CoroutineThreadContextElement(parentSid) else this
     }
 
-    override fun mergeForChild(overwritingElement: CoroutineContext.Element): CoroutineContext = overwritingElement
+    override fun mergeForChild(overwritingElement: CoroutineContext.Element): CoroutineContext =
+        if (overwritingElement is CoroutineThreadContextElement) {
+            overwritingElement.copyForChild()
+        } else {
+            overwritingElement
+        }
 
     override fun updateThreadContext(context: CoroutineContext): AutoCloseable? {
         val sid = pinnedScopeId.takeIf { it > 0L } ?: ActiveTaskRegistry.currentScopeId()

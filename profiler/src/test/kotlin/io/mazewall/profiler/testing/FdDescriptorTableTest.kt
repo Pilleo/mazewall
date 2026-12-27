@@ -244,14 +244,32 @@ class FdDescriptorTableTest {
         assertTrue(FdDescriptorTable.isUnderDirectoryRoot("/app/target/classes/sub/foo..bar.properties", roots))
 
         val userDir = checkNotNull(System.getProperty("user.dir"))
+        val userDirParent =
+            java.nio.file.Path
+                .of(userDir)
+                .toAbsolutePath()
+                .normalize()
+                .parent
+                ?.toString()
         val tempClassesDir =
             java.nio.file.Files
                 .createTempDirectory("mw-cp-classes")
         try {
-            val cp = ".${java.io.File.pathSeparator}$userDir${java.io.File.pathSeparator}${tempClassesDir.toAbsolutePath()}"
+            val entries =
+                listOfNotNull(
+                    ".",
+                    userDir,
+                    userDirParent,
+                    "/tmp",
+                    tempClassesDir.toAbsolutePath().toString(),
+                )
+            val cp = entries.joinToString(java.io.File.pathSeparator)
             val discovered = FdDescriptorTable.discoverClasspathDirRoots(cp)
             val expectedRoot = "${tempClassesDir.toRealPath()}/"
             assertEquals(listOf(expectedRoot), discovered)
+            assertFalse(FdDescriptorTable.isUnderDirectoryRoot("/app/classe", listOf("/app/classes")))
+            assertTrue(FdDescriptorTable.isUnderDirectoryRoot("/app/classes", listOf("/app/classes")))
+            assertTrue(FdDescriptorTable.isUnderDirectoryRoot("/app/classes/App.class", listOf("/app/classes")))
         } finally {
             java.nio.file.Files
                 .deleteIfExists(tempClassesDir)

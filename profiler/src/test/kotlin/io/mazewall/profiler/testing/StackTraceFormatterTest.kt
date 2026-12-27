@@ -182,6 +182,16 @@ class StackTraceFormatterTest {
             "com.acme.OrderService\$\$Lambda",
             StackTraceFormatter.extractClassNameFromJfrFrame("com.acme.OrderService\$\$Lambda/0x0001.run:42"),
         )
+        assertEquals(
+            "sun.nio.ch.NioSocketImpl",
+            StackTraceFormatter.extractClassNameFromJfrFrame(
+                "plugin:1/java.base/sun.nio.ch.NioSocketImpl.implWrite(NioSocketImpl.java:414)",
+            ),
+        )
+        assertEquals(
+            "com.acme.OrderService",
+            StackTraceFormatter.extractClassNameFromJfrFrame("plugin:1/com.acme.OrderService.save:42"),
+        )
 
         val jfrFrames =
             listOf(

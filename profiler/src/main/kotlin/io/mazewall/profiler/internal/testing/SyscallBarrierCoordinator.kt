@@ -338,19 +338,18 @@ internal class SyscallBarrierCoordinator(
             block: () -> T,
         ): T {
             val sink = RuntimeBarrierReleaseSink()
-            if (barrier.releaseOrder == BarrierReleaseOrder.FIFO_STAGGERED && barrier.parties > 1) {
-                sink.prestartStaggerWorker()
-            }
             val coordinator = SyscallBarrierCoordinator(barrier, sink)
             val (holdTimeoutMs, watchdogTimeoutMs) = computeTimeoutConfig(barrier.timeout)
             val config = FdClassifierConfig()
             val handler = createHandler(barrier, coordinator, config, holdTimeoutMs)
             val ruleMask = ruleMaskFor(barrier.matcher)
+            val prestartStagger = barrier.releaseOrder == BarrierReleaseOrder.FIFO_STAGGERED && barrier.parties > 1
             prewarmBarrierClasses()
             return ActiveTaskRegistry.runInScope {
                 executeWithRunner(
                     coordinator = coordinator,
                     watchdogTimeoutMs = watchdogTimeoutMs,
+                    onBeforeHandler = { if (prestartStagger) sink.prestartStaggerWorker() },
                     onFinally = { sink.awaitAndDrain() },
                     withHandler = { body ->
                         TestProfilerRuntime.withActiveHandler(
@@ -368,11 +367,13 @@ internal class SyscallBarrierCoordinator(
         internal fun <T> executeWithRunner(
             coordinator: SyscallBarrierCoordinator,
             watchdogTimeoutMs: Long,
+            onBeforeHandler: () -> Unit = {},
             onFinally: () -> Unit = {},
             withHandler: (() -> T) -> T,
             block: () -> T,
         ): T {
             try {
+                onBeforeHandler()
                 val value =
                     withHandler {
                         val watchdogDone = CountDownLatch(1)
@@ -631,6 +632,7 @@ internal class SyscallBarrierCoordinator(
             Thread
                 .ofPlatform()
                 .daemon(true)
+                .inheritInheritableThreadLocals(false)
                 .name("mazewall-barrier-watchdog")
                 .start {
                     try {
@@ -668,9 +670,7 @@ internal class SyscallBarrierCoordinator(
         private var pendingIds: LongArray = LongArray(0)
         private var cancelled: Boolean = false
 
-        override fun release(notifIds: LongArray) {
-            releaseFn(notifIds)
-        }
+        override fun release(notifIds: LongArray) = releaseFn(notifIds)
 
         fun prestartStaggerWorker() {
             val thread = newStaggerThread { runPrestartedWorker() }
@@ -715,6 +715,7 @@ internal class SyscallBarrierCoordinator(
             Thread
                 .ofPlatform()
                 .daemon(true)
+                .inheritInheritableThreadLocals(false)
                 .name("mazewall-barrier-stagger")
                 .unstarted(task)
 

@@ -37,6 +37,7 @@ import io.mazewall.profiler.api.ViolationRule
 import io.mazewall.profiler.api.ViolationThread
 import io.mazewall.profiler.api.ViolationTiming
 import io.mazewall.profiler.internal.SockaddrDecoder
+import io.mazewall.profiler.internal.engine.OpenHowFlagDecoder
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -201,6 +202,7 @@ internal class TestInspectorBridge(
         val selfTid = native.process.gettid().value
         val _ = LiveStackCorrelator.readOsThreadComm(selfTid)
         val _ = ActiveTaskRegistry.resolveAtFreeze(selfTid, captureStack = false)
+        val _ = InternalSnapshotGuard.isActive(0L, -1)
         val _ = FdDescriptorTable.classifyFilePath("/dev/null")
         val _ = fdTable.inspect(0, FdClassifierConfig())
         val _ = PayloadMemoryReader.looksLikeTlsAppData(ByteArray(TLS_PREWARM_BYTES))
@@ -243,6 +245,10 @@ internal class TestInspectorBridge(
             pollSeg.writeInt(Layouts.POLLFD_FD_OFFSET, -1)
             val _ = with(arena) { payloadReader.readPollFds(Tid(selfTid), pollSeg.address(), 1L) }
             val _ = with(arena) { payloadReader.hasPathWriteIntent(Tid(selfTid), ObservedTestSyscall.OPENAT, longArrayOf(0L, 0L, 0L), arch) }
+            val _ =
+                with(arena) {
+                    payloadReader.hasFailClosedPathWriteIntent(Tid(selfTid), ObservedTestSyscall.OPENAT2, longArrayOf(0L, 0L, 0L, 0L), arch)
+                }
         }
         val loopbackSockaddr = ByteArray(PREWARM_SOCKADDR_BYTES)
         loopbackSockaddr[0] = NativeConstants.AF_INET.toByte()
@@ -513,6 +519,8 @@ internal class TestInspectorBridge(
                 NonBlockingPurityEvaluator::class.java,
                 NonBlockingObservation::class.java,
                 NonBlockingEventMeta::class.java,
+                InternalSnapshotGuard::class.java,
+                OpenHowFlagDecoder::class.java,
             )
     }
 }

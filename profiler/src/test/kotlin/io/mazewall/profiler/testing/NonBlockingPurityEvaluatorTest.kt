@@ -391,7 +391,7 @@ class NonBlockingPurityEvaluatorTest {
                 ready.countDown()
                 while (!stop.get()) {
                     try {
-                        Thread.sleep(2_000L)
+                        TimeUnit.SECONDS.sleep(2L)
                     } catch (_: InterruptedException) {
                         break
                     }
@@ -464,6 +464,144 @@ class NonBlockingPurityEvaluatorTest {
         assertTrue(regex.matches("DefaultDispatch"))
         assertFalse(regex.matches("main"))
         assertFalse(regex.matches("payment-worker-1"))
+    }
+
+    @Test
+    fun `fails closed on concurrent 15-char custom regex pool when all unbound threads are monitored`() {
+        ActiveTaskRegistry.clearForTest()
+        val ready = CountDownLatch(2)
+        val stop = AtomicBoolean(false)
+        val tid2 = AtomicInteger(-1)
+        val w1 =
+            Thread.ofPlatform().name("payment-conc-w-1").start {
+                ready.countDown()
+                while (!stop.get()) {
+                    try {
+                        TimeUnit.SECONDS.sleep(2L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+            }
+        val w2 =
+            Thread.ofPlatform().name("payment-conc-w-2").start {
+                tid2.set(
+                    LinuxNative
+                        .snapshot()
+                        .process
+                        .gettid()
+                        .value,
+                )
+                ready.countDown()
+                while (!stop.get()) {
+                    try {
+                        TimeUnit.SECONDS.sleep(2L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+            }
+        try {
+            assertTrue(ready.await(5L, TimeUnit.SECONDS))
+            awaitState(w1, Thread.State.TIMED_WAITING)
+            awaitState(w2, Thread.State.TIMED_WAITING)
+
+            val native = LinuxNative.snapshot()
+            val arch = Arch.current()
+            val spec =
+                NonBlockingSpec
+                    .builder()
+                    .scopeName("concurrent-15-char-fail-closed")
+                    .threadNameRegex(Regex("payment-conc-w-\\d+"))
+                    .includeUnboundMatchingThreads(true)
+                    .captureStackTraces(false)
+                    .build()
+            val evaluator = NonBlockingPurityEvaluator(spec, scopeId = 1L)
+            val ctx =
+                InspectedNotifContext(
+                    notifId = 21L,
+                    tid = tid2.get(),
+                    syscall = ObservedTestSyscall.CLOCK_NANOSLEEP,
+                    syscallNumber = ObservedTestSyscall.CLOCK_NANOSLEEP.numberFor(arch),
+                    args = LongArray(6),
+                    native = native,
+                    fdTable = FdDescriptorTable(native),
+                    payloadReader = PayloadMemoryReader(TraceeMemoryReader.captured(native)),
+                )
+            NonBlockingPurityEvaluator.inspectAndEvaluate(ctx, FdClassifierConfig(), evaluator, spec, AtomicLong(System.nanoTime()))
+            evaluator.onCommit(21L, valid = true)
+            val violation = evaluator.violations().single()
+            assertEquals(ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD, violation.rule)
+            assertEquals("payment-conc-w-", violation.threadName)
+        } finally {
+            stop.set(true)
+            w1.interrupt()
+            w2.interrupt()
+            w1.join(5_000L)
+            w2.join(5_000L)
+            LiveStackCorrelator.stopSamplerForShutdown()
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `InternalSnapshotGuard suppresses unbound 15-char pool thread by OS tid even without stack capture`() {
+        ActiveTaskRegistry.clearForTest()
+        val ready = CountDownLatch(2)
+        val release = CountDownLatch(1)
+        val guardedTid = AtomicInteger(-1)
+        val peer =
+            Thread.ofPlatform().name("DefaultDispatcher-worker-91").start {
+                ready.countDown()
+                release.await(5L, TimeUnit.SECONDS)
+            }
+        val guardedWorker =
+            Thread.ofPlatform().name("DefaultDispatcher-worker-92").start {
+                guardedTid.set(
+                    LinuxNative
+                        .snapshot()
+                        .process
+                        .gettid()
+                        .value,
+                )
+                InternalSnapshotGuard.guarded {
+                    ready.countDown()
+                    release.await(5L, TimeUnit.SECONDS)
+                }
+            }
+        try {
+            assertTrue(ready.await(5L, TimeUnit.SECONDS))
+            val native = LinuxNative.snapshot()
+            val arch = Arch.current()
+            val spec =
+                NonBlockingSpec
+                    .builder()
+                    .scopeName("unbound-tid-snapshot-guard")
+                    .includeUnboundMatchingThreads(true)
+                    .captureStackTraces(false)
+                    .build()
+            val evaluator = NonBlockingPurityEvaluator(spec, scopeId = 1L)
+            val ctx =
+                InspectedNotifContext(
+                    notifId = 22L,
+                    tid = guardedTid.get(),
+                    syscall = ObservedTestSyscall.CLOCK_NANOSLEEP,
+                    syscallNumber = ObservedTestSyscall.CLOCK_NANOSLEEP.numberFor(arch),
+                    args = LongArray(6),
+                    native = native,
+                    fdTable = FdDescriptorTable(native),
+                    payloadReader = PayloadMemoryReader(TraceeMemoryReader.captured(native)),
+                )
+            NonBlockingPurityEvaluator.inspectAndEvaluate(ctx, FdClassifierConfig(), evaluator, spec, AtomicLong(System.nanoTime()))
+            evaluator.onCommit(22L, valid = true)
+            assertTrue(evaluator.violations().isEmpty(), "InternalSnapshotGuard must suppress unbound 15-char thread by OS tid")
+        } finally {
+            release.countDown()
+            peer.join(5_000L)
+            guardedWorker.join(5_000L)
+            LiveStackCorrelator.stopSamplerForShutdown()
+            ActiveTaskRegistry.clearForTest()
+        }
     }
 
     private fun awaitState(

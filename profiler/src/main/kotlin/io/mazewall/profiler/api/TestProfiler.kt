@@ -246,7 +246,10 @@ public object TestProfiler {
         ActiveTaskRegistry.runInTask(currentScopeId()) { block.run() }
     }
 
-    /** Runs [block] inside both `ScopedValue` and [enterTask] attribution pinned to [scopeId]. */
+    /**
+     * Runs [block] inside both `ScopedValue` and [enterTask] attribution pinned to [scopeId].
+     * Throws [IllegalArgumentException] when [scopeId] is not positive.
+     */
     @JvmStatic
     @MazewallExperimental
     @ApiStatus.Experimental
@@ -255,6 +258,7 @@ public object TestProfiler {
         scopeId: Long,
         block: ThrowingRunnable,
     ) {
+        requirePositiveScopeId(scopeId)
         ActiveTaskRegistry.runInTask(scopeId) { block.run() }
     }
 
@@ -265,7 +269,10 @@ public object TestProfiler {
     @Throws(Exception::class)
     public fun <T> callInTask(block: ThrowingCallable<T>): T = ActiveTaskRegistry.runInTask(currentScopeId()) { block.call() }
 
-    /** Calls [block] inside both `ScopedValue` and [enterTask] attribution pinned to [scopeId]. */
+    /**
+     * Calls [block] inside both `ScopedValue` and [enterTask] attribution pinned to [scopeId].
+     * Throws [IllegalArgumentException] when [scopeId] is not positive.
+     */
     @JvmStatic
     @MazewallExperimental
     @ApiStatus.Experimental
@@ -273,7 +280,10 @@ public object TestProfiler {
     public fun <T> callInTask(
         scopeId: Long,
         block: ThrowingCallable<T>,
-    ): T = ActiveTaskRegistry.runInTask(scopeId) { block.call() }
+    ): T {
+        requirePositiveScopeId(scopeId)
+        return ActiveTaskRegistry.runInTask(scopeId) { block.call() }
+    }
 
     /**
      * Asserts transaction & I/O boundary invariants (Features 1 & 2) around [block].
