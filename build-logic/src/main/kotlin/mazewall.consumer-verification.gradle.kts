@@ -36,6 +36,13 @@ val consumerOfflineSpring =
         attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
     }
 
+val consumerOfflineToolchains =
+    configurations.create("consumerOfflineToolchains") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+    }
+
 val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
 dependencies {
     add(consumerVerification.implementationConfigurationName, project(":test-support:shared"))
@@ -43,6 +50,7 @@ dependencies {
     add(consumerOfflineSpring.name, platform(libs.findLibrary("spring-boot4-bom").get()))
     add(consumerOfflineSpring.name, "org.springframework:spring-aop")
     add(consumerOfflineSpring.name, "org.springframework:spring-jdbc")
+    add(consumerOfflineToolchains.name, "com.google.code.gson:gson:2.10.1")
 }
 
 val stageConsumerMavenRepo =
@@ -50,6 +58,7 @@ val stageConsumerMavenRepo =
         val sourceConfigs =
             listOf(
                 consumerOfflineSpring.name,
+                consumerOfflineToolchains.name,
                 "kotlinBuildToolsApiClasspath",
                 "kotlinCompilerClasspath",
                 "kotlinCompilerPluginClasspathMain",
@@ -76,7 +85,6 @@ val stageConsumerMavenRepo =
             listOf(
                 "org.gradle.toolchains.foojay-resolver-convention:org.gradle.toolchains.foojay-resolver-convention.gradle.plugin:1.0.0",
                 "org.gradle.toolchains:foojay-resolver:1.0.0",
-                "com.google.code.gson:gson:2.10.1",
             ),
         )
         gradleUserHomeDir.set(gradle.gradleUserHomeDir)
