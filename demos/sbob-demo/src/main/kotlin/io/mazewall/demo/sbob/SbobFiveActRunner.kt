@@ -20,12 +20,14 @@ import io.mazewall.sbob.runtime.ContainedThreadEnclaveExecutor
 import io.mazewall.sbob.runtime.KernelCapabilities
 import io.mazewall.sbob.runtime.KernelEnforcementBackend
 import io.mazewall.sbob.runtime.StartupFlagCheckInput
+import io.mazewall.sbob.schema.EscapeKind
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.RuntimeKind
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobJvmProfile
 import io.mazewall.sbob.schema.SbobSealManifest
+import io.mazewall.sbob.schema.SbobWaivers
 import io.mazewall.sbob.schema.TriggerType
 import io.mazewall.sbob.spring.SbobEnclaveDispatcher
 import io.mazewall.sbob.spring.SbobNativeBootstrap
@@ -145,6 +147,20 @@ object SbobFiveActRunner {
                 profileName = "order-ai-service",
                 containerJarPath = "/app/order-service.jar",
                 assertVendor = true,
+                waivers =
+                    SbobWaivers(
+                        waivers =
+                            listOf(
+                                SbobWaivers.WaiverEntry(
+                                    id = "DEMO-AGENT-POISON-LOADCLASS-01",
+                                    caller = "com/acme/orders/OrderApplication#main([Ljava/lang/String;)V",
+                                    escapeKind = EscapeKind.DYNAMIC_CLASS_FOR_NAME,
+                                    declaredEffects = emptySet(),
+                                    justification = "Demo-only ClassLoader.loadClass poison probe exercising SbobClassFileTransformer in Act 3",
+                                    expiresOnUtc = "2028-12-31",
+                                ),
+                            ),
+                    ),
             )
         val result = JarSealer.sealFatJar(rawJar, sealedJar, options)
         check(DEAD_GADGET_INTERNAL !in result.callGraph.reachableClasses) {
