@@ -51,7 +51,7 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `NATIVE_IMAGE ProcessLockdown denies PROT_EXEC mmap and mprotect plus execve while rejecting HOTSPOT_JIT relaxation`() {
+    fun `NATIVE_IMAGE ProcessLockdown fails closed on HotSpot without mutating seccomp filters`() {
         IsolatedProcessTester.runIsolatedTestWithJvmArgs(
             NativeImageProbeMain::class.java.name,
             listOf("-Xint"),
@@ -241,10 +241,11 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
             }
 
             try {
+                val beforeStatus = readSeccompStatus(Path.of("/proc/self/status"))
                 assertThrows(UnsupportedOperationException::class.java) {
                     ProcessLockdown.install(ProcessLockdown.Preset.MAZEWALL, RuntimeProfile.NATIVE_IMAGE)
                 }
-                assertEquals(0, readTaskSeccompStatus(ProcessHandle.current().pid().toInt()).filters)
+                assertEquals(beforeStatus, readSeccompStatus(Path.of("/proc/self/status")))
             } finally {
                 LinuxNative.raw.syscall(
                     arch[Syscall.MUNMAP].toLong(),
