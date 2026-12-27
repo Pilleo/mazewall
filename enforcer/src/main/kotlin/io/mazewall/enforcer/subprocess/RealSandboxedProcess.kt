@@ -39,6 +39,7 @@ internal class RealSandboxedProcess(
     private val stdoutStream: InputStream,
     private val stderrStream: InputStream,
     override val proxyChannel: SubprocessChannel? = null,
+    private val cgroupScope: SubprocessCgroupScope? = null,
 ) : SandboxedProcess() {
     private val closed = AtomicBoolean(false)
 
@@ -82,7 +83,11 @@ internal class RealSandboxedProcess(
     ): CapturedOutput = SandboxedProcessSupport.captureOutput(this, timeout, maxBytes, "Sandboxed process")
 
     override fun close() {
-        SandboxedProcessSupport.closeResources(closed, stdinStream, stdoutStream, stderrStream, proxyChannel)
+        try {
+            SandboxedProcessSupport.closeResources(closed, stdinStream, stdoutStream, stderrStream, proxyChannel)
+        } finally {
+            cgroupScope?.killAndRelease()
+        }
     }
 
     override fun destroy() {
@@ -90,7 +95,11 @@ internal class RealSandboxedProcess(
     }
 
     override fun destroyForcibly(): Process {
-        reaper.destroyForcibly()
+        try {
+            reaper.destroyForcibly()
+        } finally {
+            cgroupScope?.killAndRelease()
+        }
         return this
     }
 
