@@ -19,7 +19,19 @@ internal class TaskCorrelation(
     val stackTrace: List<StackTraceElement>,
     val osThreadName: String?,
     val carrierThreadName: String? = null,
-)
+) {
+    fun withoutStackTrace(): TaskCorrelation =
+        TaskCorrelation(
+            scopeId = scopeId,
+            logicalThreadId = logicalThreadId,
+            threadName = threadName,
+            isVirtual = isVirtual,
+            isTaskActive = isTaskActive,
+            stackTrace = emptyList(),
+            osThreadName = osThreadName,
+            carrierThreadName = carrierThreadName,
+        )
+}
 
 internal class ScopeRegistration(
     val scopeId: Long,
@@ -42,10 +54,7 @@ internal object ActiveTaskRegistry {
 
     private const val NO_SCOPE_ID = 0L
     private const val MAX_SCOPE_NESTING_DEPTH = 64
-    private const val SCORE_NATIVE_SYSCALL = 3
-    private const val SCORE_ACTIVE_FRAME = 2
-    private const val SCORE_NATIVE_PARK = 1
-    private const val SCORE_IDLE_OR_EMPTY = 0
+    private val NOOP_CLOSEABLE = AutoCloseable { /* no-op for non-positive scopeId */ }
 
     private val nextScopeId = AtomicLong(1L)
     private val activeVirtualCount = AtomicInteger(0)
@@ -69,10 +78,25 @@ internal object ActiveTaskRegistry {
             }
             activeScopeStack.addLast(scopeId)
         }
-        val ownerToken = enterTask(scopeId)
+        var entered = false
+        val ownerToken =
+            try {
+                enterTask(scopeId).also { entered = true }
+            } finally {
+                if (!entered) {
+                    synchronized(scopeStackLock) {
+                        activeScopeStack.removeLastOccurrence(scopeId)
+                        scopes.remove(scopeId)
+                        if (parentScopeId != NO_SCOPE_ID) {
+                            scopes[parentScopeId]?.childScopeIds?.remove(scopeId)
+                        }
+                    }
+                }
+            }
         val closed = AtomicBoolean(false)
         return ScopeRegistration(scopeId) {
             if (closed.compareAndSet(false, true)) {
+                state.active = false
                 ownerToken.close()
                 synchronized(scopeStackLock) {
                     activeScopeStack.removeLastOccurrence(scopeId)
@@ -115,6 +139,8 @@ internal object ActiveTaskRegistry {
 
     fun currentScopeId(): Long = currentThreadEnclosingScopeId() ?: latestActiveScopeId()
 
+    internal fun isScopeActive(scopeId: Long): Boolean = scopes[scopeId]?.active == true
+
     fun isWithinScope(
         candidateScopeId: Long,
         targetScopeId: Long,
@@ -144,15 +170,14 @@ internal object ActiveTaskRegistry {
         synchronized(scopeStackLock) {
             activeScopeStack.removeLastOccurrence(scopeId)
             val state = scopes[scopeId] ?: return
+            state.active = false
             state.closed = true
             if (!hasLiveAncestorLocked(state.parentScopeId)) {
                 var top = scopeId
-                var depth = 0
-                while (depth < MAX_SCOPE_NESTING_DEPTH) {
+                while (true) {
                     val parentId = scopes[top]?.parentScopeId ?: NO_SCOPE_ID
-                    if (parentId == NO_SCOPE_ID || !scopes.containsKey(parentId)) break
+                    if (parentId == NO_SCOPE_ID || parentId == top || !scopes.containsKey(parentId)) break
                     top = parentId
-                    depth++
                 }
                 val _ = pruneClosedSubtreeLocked(top)
             }
@@ -160,6 +185,7 @@ internal object ActiveTaskRegistry {
     }
 
     fun enterTask(scopeId: Long = currentScopeId()): AutoCloseable {
+        if (scopeId <= NO_SCOPE_ID) return NOOP_CLOSEABLE
         val thread = Thread.currentThread()
         val logicalId = thread.threadId()
         val stack = localStack.get()
@@ -197,13 +223,19 @@ internal object ActiveTaskRegistry {
         osThreadNameOverride: String? = null,
         captureStack: Boolean = true,
         resolveUnregisteredPlatform: Boolean = true,
+        trappedSyscall: ObservedTestSyscall? = null,
     ): TaskCorrelation {
         val osName = osThreadNameOverride ?: LiveStackCorrelator.readOsThreadComm(tid)
-        val platformMatch = platformBindings[tid]?.let { MatchedThread(it) }
+        val platformMatch = lookupAlivePlatformBinding(tid)
         val chosen = platformMatch ?: matchRunnableVirtualThread(tid, osName, captureStack)
         return if (chosen != null) {
             val thread = chosen.entry.threadRef.get()
-            val stack = chosen.preCapturedStack ?: if (captureStack) LiveStackCorrelator.captureStackTrace(thread) else emptyList()
+            val stack =
+                if (!captureStack) {
+                    emptyList()
+                } else {
+                    chosen.preCapturedStack ?: LiveStackCorrelator.captureStackTrace(thread)
+                }
             val carrierName = resolveCarrierThreadName(tid, chosen.entry, thread)
             TaskCorrelation(
                 scopeId = chosen.entry.binding.scopeId,
@@ -216,9 +248,14 @@ internal object ActiveTaskRegistry {
                 carrierThreadName = carrierName,
             )
         } else {
-            buildUnregisteredCorrelation(tid, osName, captureStack, resolveUnregisteredPlatform)
+            buildUnregisteredCorrelation(tid, osName, captureStack, resolveUnregisteredPlatform, trappedSyscall)
         }
     }
+
+    internal fun boundPlatformThreads(): Set<Thread> =
+        platformBindings.values.mapNotNullTo(HashSet()) { entry ->
+            entry.threadRef.get()?.takeIf(Thread::isAlive)
+        }
 
     fun clearForTest() {
         scopes.clear()
@@ -240,13 +277,11 @@ internal object ActiveTaskRegistry {
 
     private fun hasLiveAncestorLocked(startParentId: Long): Boolean {
         var cur = startParentId
-        var depth = 0
         var live = false
-        while (!live && cur != NO_SCOPE_ID && depth < MAX_SCOPE_NESTING_DEPTH) {
+        while (!live && cur != NO_SCOPE_ID) {
             val state = scopes[cur] ?: break
             live = !state.closed
-            cur = state.parentScopeId
-            depth++
+            cur = if (state.parentScopeId == cur) NO_SCOPE_ID else state.parentScopeId
         }
         return live
     }
@@ -274,12 +309,15 @@ internal object ActiveTaskRegistry {
         }
     }
 
-    private fun firstUnclosed(start: ThreadEntry): ThreadEntry? {
-        var cur: ThreadEntry? = start
-        while (cur != null && cur.binding.closed.get()) {
-            cur = cur.previous
+    private fun lookupAlivePlatformBinding(tid: Int): MatchedThread? {
+        val entry = platformBindings[tid] ?: return null
+        val thread = entry.threadRef.get()
+        return if (thread != null && thread.isAlive) {
+            MatchedThread(entry)
+        } else {
+            platformBindings.remove(tid, entry)
+            null
         }
-        return cur
     }
 
     private fun recordVirtualCarrier(thread: Thread) {
@@ -296,22 +334,24 @@ internal object ActiveTaskRegistry {
         osName: String?,
         captureStack: Boolean,
         resolveUnregisteredPlatform: Boolean,
+        trappedSyscall: ObservedTestSyscall?,
     ): TaskCorrelation {
-        val knownCarrier = carriers.nameFor(tid)
+        val knownCarrier = carriers.validatedNameFor(tid, osName)
         val resolved =
             if (resolveUnregisteredPlatform) {
-                val boundPlatformThreads = platformBindings.values.mapNotNullTo(HashSet()) { it.threadRef.get() }
                 LiveStackCorrelator.resolveUnregisteredPlatformThread(
                     osThreadName = osName,
-                    excludedThreads = boundPlatformThreads,
+                    excludedThreads = boundPlatformThreads(),
                     captureStack = captureStack,
+                    trappedSyscall = trappedSyscall,
+                    excludedThreadNames = carriers.carrierNamesForOtherTids(tid),
                 )
             } else {
                 null
             }
         return TaskCorrelation(
             scopeId = latestActiveScopeId(),
-            logicalThreadId = -1L,
+            logicalThreadId = resolved?.thread?.threadId() ?: -1L,
             threadName = knownCarrier ?: resolved?.thread?.name ?: osName ?: "tid-$tid",
             isVirtual = false,
             isTaskActive = false,
@@ -360,10 +400,10 @@ internal object ActiveTaskRegistry {
             val _ = pruneAndPeekHead(stack)
         }
         if (platformTid != null) {
-            platformBindings.compute(platformTid) { _, current -> current?.let(::firstUnclosed) }
+            platformBindings.compute(platformTid) { _, current -> current?.firstUnclosed() }
         } else {
             virtualBindings.compute(entry.binding.logicalThreadId) { _, current ->
-                val next = current?.let(::firstUnclosed)
+                val next = current?.firstUnclosed()
                 if (current != null && next == null) {
                     activeVirtualCount.decrementAndGet()
                 }
@@ -379,7 +419,7 @@ internal object ActiveTaskRegistry {
     ): MatchedThread? {
         if (activeVirtualCount.get() <= 0) return null
         val runnableCandidates = collectRunnableVirtualCandidates()
-        val knownName = carriers.nameFor(tid)
+        val knownName = carriers.validatedNameFor(tid, osName)
         return if (knownName != null) {
             runnableCandidates.firstOrNull { it.carrierName == knownName }?.let { MatchedThread(it.entry) }
         } else {
@@ -408,11 +448,11 @@ internal object ActiveTaskRegistry {
         candidates: List<VirtualCandidate>,
         captureStack: Boolean,
     ): MatchedThread? {
-        val matching = candidates.filter { matchesUnmappedCarrier(it, tid, osName) }
+        val matching = candidates.filter { VirtualCandidatePicker.matchesUnmappedCarrier(it, tid, osName, carriers) }
         if (matching.isEmpty()) return null
         val selected =
-            if (matching.size > 1 && captureStack) {
-                selectMostActiveCandidate(matching)
+            if (matching.size > 1) {
+                VirtualCandidatePicker.selectMostActiveCandidate(matching)
             } else {
                 SelectedCandidate(matching.first(), preCapturedStack = null)
             }
@@ -420,53 +460,11 @@ internal object ActiveTaskRegistry {
         if (matchedCarrier != null && osName != null && osName == matchedCarrier) {
             carriers.record(tid, matchedCarrier)
         }
-        return MatchedThread(selected.candidate.entry, selected.preCapturedStack)
+        return MatchedThread(
+            entry = selected.candidate.entry,
+            preCapturedStack = if (captureStack) selected.preCapturedStack else null,
+        )
     }
-
-    private fun matchesUnmappedCarrier(
-        candidate: VirtualCandidate,
-        tid: Int,
-        osName: String?,
-    ): Boolean {
-        val carrier = candidate.carrierName ?: return false
-        val prefixOk = osName == null || carrier.startsWith(osName) || osName.startsWith(carrier)
-        val mappedTid = carriers.tidFor(carrier)
-        return prefixOk && (mappedTid == null || mappedTid == tid)
-    }
-
-    private fun selectMostActiveCandidate(candidates: List<VirtualCandidate>): SelectedCandidate {
-        var best: SelectedCandidate? = null
-        var bestScore = -1
-        for (candidate in candidates) {
-            val stack = LiveStackCorrelator.captureStackTrace(candidate.entry.threadRef.get())
-            val score = stackActivityScore(stack)
-            if (score > bestScore) {
-                bestScore = score
-                best = SelectedCandidate(candidate, stack)
-                if (score == SCORE_NATIVE_SYSCALL) break
-            }
-        }
-        return best ?: SelectedCandidate(candidates.first(), emptyList())
-    }
-
-    private fun stackActivityScore(stack: List<StackTraceElement>): Int {
-        val top = stack.firstOrNull() ?: return SCORE_IDLE_OR_EMPTY
-        return when {
-            top.isNativeMethod && !isParkedFrame(top) -> SCORE_NATIVE_SYSCALL
-            !isParkedFrame(top) -> SCORE_ACTIVE_FRAME
-            top.isNativeMethod -> SCORE_NATIVE_PARK
-            else -> SCORE_IDLE_OR_EMPTY
-        }
-    }
-
-    private fun isParkedFrame(frame: StackTraceElement): Boolean =
-        when (frame.className) {
-            "jdk.internal.vm.Continuation" -> frame.methodName.startsWith("yield")
-            "java.lang.VirtualThread" -> frame.methodName.startsWith("park") || frame.methodName == "yieldContinuation"
-            "java.util.concurrent.locks.LockSupport" -> frame.methodName.startsWith("park")
-            "jdk.internal.misc.Unsafe" -> frame.methodName == "park"
-            else -> false
-        }
 
     private fun resolvePlatformTid(): Int {
         val cached = platformTidCache.get()
@@ -483,7 +481,61 @@ internal object ActiveTaskRegistry {
             .gettid()
             .value
 
-    private class CarrierDirectory {
+    private object VirtualCandidatePicker {
+        private const val SCORE_NATIVE_SYSCALL = 3
+        private const val SCORE_ACTIVE_FRAME = 2
+        private const val SCORE_NATIVE_PARK = 1
+        private const val SCORE_IDLE_OR_EMPTY = 0
+
+        fun matchesUnmappedCarrier(
+            candidate: VirtualCandidate,
+            tid: Int,
+            osName: String?,
+            carriers: CarrierDirectory,
+        ): Boolean {
+            val carrier = candidate.carrierName ?: return false
+            val prefixOk = osName == null || carrier.startsWith(osName) || osName.startsWith(carrier)
+            val mappedTid = carriers.tidFor(carrier)
+            return prefixOk && (mappedTid == null || mappedTid == tid)
+        }
+
+        fun selectMostActiveCandidate(candidates: List<VirtualCandidate>): SelectedCandidate {
+            var best: SelectedCandidate? = null
+            var bestScore = -1
+            for (candidate in candidates) {
+                val stack = LiveStackCorrelator.captureStackTrace(candidate.entry.threadRef.get())
+                val score = stackActivityScore(stack)
+                if (score > bestScore) {
+                    bestScore = score
+                    best = SelectedCandidate(candidate, stack)
+                    if (score == SCORE_NATIVE_SYSCALL) break
+                }
+            }
+            return best ?: SelectedCandidate(candidates.first(), emptyList())
+        }
+
+        private fun stackActivityScore(stack: List<StackTraceElement>): Int {
+            val top = stack.firstOrNull() ?: return SCORE_IDLE_OR_EMPTY
+            return when {
+                top.isNativeMethod && !isParkedFrame(top) -> SCORE_NATIVE_SYSCALL
+                !isParkedFrame(top) -> SCORE_ACTIVE_FRAME
+                top.isNativeMethod -> SCORE_NATIVE_PARK
+                else -> SCORE_IDLE_OR_EMPTY
+            }
+        }
+
+        private fun isParkedFrame(frame: StackTraceElement): Boolean =
+            when (frame.className) {
+                "jdk.internal.vm.Continuation" -> frame.methodName.startsWith("yield")
+                "java.lang.VirtualThread" -> frame.methodName.startsWith("park") || frame.methodName == "yieldContinuation"
+                "java.util.concurrent.locks.LockSupport" -> frame.methodName.startsWith("park")
+                "jdk.internal.misc.Unsafe" -> frame.methodName == "park"
+                else -> false
+            }
+    }
+
+    internal class CarrierDirectory {
+        private val lock = Any()
         private val nameByTid = ConcurrentHashMap<Int, String>()
         private val tidByName = ConcurrentHashMap<String, Int>()
 
@@ -491,17 +543,69 @@ internal object ActiveTaskRegistry {
             tid: Int,
             carrierName: String,
         ) {
-            nameByTid[tid] = carrierName
-            tidByName[carrierName] = tid
+            synchronized(lock) {
+                val previousName = nameByTid.put(tid, carrierName)
+                if (previousName != null && previousName != carrierName) {
+                    tidByName.remove(previousName, tid)
+                }
+                val previousTid = tidByName.put(carrierName, tid)
+                if (previousTid != null && previousTid != tid) {
+                    nameByTid.remove(previousTid, carrierName)
+                }
+            }
+        }
+
+        fun evictTid(tid: Int) {
+            synchronized(lock) {
+                val removedName = nameByTid.remove(tid)
+                if (removedName != null) {
+                    tidByName.remove(removedName, tid)
+                }
+            }
         }
 
         fun nameFor(tid: Int): String? = nameByTid[tid]
 
         fun tidFor(carrierName: String): Int? = tidByName[carrierName]
 
+        fun validatedNameFor(
+            tid: Int,
+            osName: String?,
+        ): String? {
+            val knownName = nameByTid[tid] ?: return null
+            val consistent =
+                when {
+                    osName == null -> true
+                    osName.length >= LINUX_COMM_MAX_LEN -> knownName.startsWith(osName)
+                    else -> knownName == osName
+                }
+            return if (consistent) {
+                knownName
+            } else {
+                evictTid(tid)
+                null
+            }
+        }
+
+        fun carrierNamesForOtherTids(tid: Int): Set<String> {
+            val result = HashSet<String>()
+            for ((mappedTid, name) in nameByTid.entries) {
+                if (mappedTid != tid) {
+                    result.add(name)
+                }
+            }
+            return result
+        }
+
         fun clear() {
-            nameByTid.clear()
-            tidByName.clear()
+            synchronized(lock) {
+                nameByTid.clear()
+                tidByName.clear()
+            }
+        }
+
+        private companion object {
+            const val LINUX_COMM_MAX_LEN = 15
         }
     }
 
@@ -517,7 +621,15 @@ internal object ActiveTaskRegistry {
         val threadRef: WeakReference<Thread>,
         val binding: ActiveTaskBinding,
         val previous: ThreadEntry?,
-    )
+    ) {
+        fun firstUnclosed(): ThreadEntry? {
+            var cur: ThreadEntry? = this
+            while (cur != null && cur.binding.closed.get()) {
+                cur = cur.previous
+            }
+            return cur
+        }
+    }
 
     private class VirtualCandidate(
         val carrierName: String?,
@@ -540,6 +652,9 @@ internal object ActiveTaskRegistry {
         val affiliatedThreads: MutableSet<Long> = ConcurrentHashMap.newKeySet()
         val affiliatedPlatformTids: MutableSet<Int> = ConcurrentHashMap.newKeySet()
         val childScopeIds: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+
+        @Volatile
+        var active: Boolean = true
 
         @Volatile
         var closed: Boolean = false

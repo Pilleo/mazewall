@@ -2,6 +2,14 @@
 
 package io.mazewall.profiler.testing
 
+import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.TraceeMemoryReader
+import io.mazewall.ffi.memory.writeLong
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.syscall.Arch
 import io.mazewall.profiler.api.CallAttribution
 import io.mazewall.profiler.api.FdKind
 import io.mazewall.profiler.api.IoBoundarySpec
@@ -13,18 +21,24 @@ import io.mazewall.profiler.api.ScopeHandle
 import io.mazewall.profiler.api.ScopedBillOfBehavior
 import io.mazewall.profiler.api.SocketIdentity
 import io.mazewall.profiler.api.ViolationRule
+import io.mazewall.profiler.internal.testing.ActiveTaskRegistry
 import io.mazewall.profiler.internal.testing.DescriptorKey
+import io.mazewall.profiler.internal.testing.FdClassifierConfig
+import io.mazewall.profiler.internal.testing.FdDescriptorTable
+import io.mazewall.profiler.internal.testing.InspectedNotifContext
 import io.mazewall.profiler.internal.testing.InternalSnapshotGuard
 import io.mazewall.profiler.internal.testing.IoBoundaryEvaluator
 import io.mazewall.profiler.internal.testing.IoEventMeta
 import io.mazewall.profiler.internal.testing.IoSyscallObservation
 import io.mazewall.profiler.internal.testing.ObservedTestSyscall
+import io.mazewall.profiler.internal.testing.PayloadMemoryReader
 import io.mazewall.profiler.internal.testing.TaskCorrelation
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -596,6 +610,104 @@ class IoBoundaryEvaluatorTest {
         val accounting = IoBoundaryEvaluator.accountTcpBill(bill, setOf(5432))
         assertEquals(1, accounting.unmeasurableReasons.size)
         assertTrue(accounting.unmeasurableReasons.single().contains("cookie=0x12ab,"), accounting.unmeasurableReasons.single())
+    }
+
+    @Test
+    fun `PATH_DISK_SYSCALLS with null pathOperand fail closed as FORBID_DISK_IO and ORPHANED_ASYNC_IO under ignoreClasspathJars`() {
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("null-path-fail-closed")
+                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                .forbidOrphanedAsyncIo(true)
+                .build()
+        val evaluator = IoBoundaryEvaluator(spec)
+        val corr = correlation(logicalId = 401L, isVirtual = false, osName = "worker-null")
+
+        for (sc in listOf(ObservedTestSyscall.OPENAT, ObservedTestSyscall.OPENAT2, ObservedTestSyscall.STATX)) {
+            evaluator.evaluateSyscall(obs(sc, null, corr, pathOperand = null))
+        }
+        val diskViolations = evaluator.violations().filter { it.rule == ViolationRule.FORBID_DISK_IO }
+        assertEquals(3, diskViolations.size, "Expected all null-path disk syscalls to fail closed: $diskViolations")
+
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.OPENAT, null, corr, pathOperand = null, afterScopeClose = true))
+        val orphanViolations = evaluator.violations().filter { it.rule == ViolationRule.ORPHANED_ASYNC_IO }
+        assertEquals(1, orphanViolations.size, "Expected post-close null-path OPENAT to fail closed as orphan")
+    }
+
+    @Test
+    fun `unknown open flags and unreadable openat2 open_how fail closed on REGULAR_FILE_CLASSPATH under ignoreClasspathJars`() {
+        ActiveTaskRegistry.clearForTest()
+        val native = LinuxNative.snapshot()
+        val selfTid = native.process.gettid().value
+        val reader = PayloadMemoryReader(TraceeMemoryReader.captured(native))
+        val arch = Arch.current()
+        val fdTable = FdDescriptorTable(native)
+        val config = FdClassifierConfig()
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("openat2-fail-closed")
+                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                .captureStackTraces(false)
+                .build()
+        val evaluator = IoBoundaryEvaluator(spec)
+        val startNanos = AtomicLong(System.nanoTime())
+
+        try {
+            NativeArena.ofConfined().use { arena ->
+                val jarPathBytes = "/opt/app/lib/demo.jar\u0000".toByteArray(StandardCharsets.UTF_8)
+                val jarPathSeg = arena.allocate(jarPathBytes.size.toLong())
+                ManagedSegment.copy(jarPathBytes, 0, jarPathSeg, 0L, jarPathBytes.size)
+                val openHowReadOnly =
+                    arena.allocate(Layouts.OPEN_HOW_SIZE, 8L).also { it.writeLong(Layouts.OPEN_HOW_FLAGS_OFFSET, 0L) }
+                val openHowUnknownBit =
+                    arena.allocate(Layouts.OPEN_HOW_SIZE, 8L).also { it.writeLong(Layouts.OPEN_HOW_FLAGS_OFFSET, 1L shl 30) }
+
+                with(arena) {
+                    val tid = Tid(selfTid)
+                    val unreadableArgs = longArrayOf(-100L, 0L, 0L, Layouts.OPEN_HOW_SIZE)
+                    val unknownBitArgs = longArrayOf(-100L, 0L, openHowUnknownBit.address(), Layouts.OPEN_HOW_SIZE)
+                    val readOnlyArgs = longArrayOf(-100L, 0L, openHowReadOnly.address(), Layouts.OPEN_HOW_SIZE)
+                    // Strict positive hasPathWriteIntent remains false for unreadable openat2 (barrier safety).
+                    assertFalse(reader.hasPathWriteIntent(tid, ObservedTestSyscall.OPENAT2, unreadableArgs, arch))
+                    // Fail-closed hasFailClosedPathWriteIntent flags unreadable openat2, unknown bit, and O_ACCMODE=3.
+                    assertTrue(reader.hasFailClosedPathWriteIntent(tid, ObservedTestSyscall.OPENAT2, unreadableArgs, arch))
+                    assertTrue(reader.hasFailClosedPathWriteIntent(tid, ObservedTestSyscall.OPENAT2, unknownBitArgs, arch))
+                    assertFalse(reader.hasFailClosedPathWriteIntent(tid, ObservedTestSyscall.OPENAT2, readOnlyArgs, arch))
+                    assertTrue(reader.hasFailClosedPathWriteIntent(tid, ObservedTestSyscall.OPENAT, longArrayOf(-100L, 0L, 3L), arch))
+                    val openUnknownArgs = longArrayOf(-100L, 0L, 1L shl 30)
+                    assertTrue(reader.hasFailClosedPathWriteIntent(tid, ObservedTestSyscall.OPENAT, openUnknownArgs, arch))
+                }
+
+                ActiveTaskRegistry.openScope().use { scope ->
+                    val runInspect: (Long, ObservedTestSyscall, LongArray) -> Unit = { id, sc, args ->
+                        val ctx = InspectedNotifContext(id, selfTid, sc, sc.numberFor(arch), args, native, fdTable, reader)
+                        IoBoundaryEvaluator.inspectAndEvaluate(ctx, scope.scopeId, config, evaluator, spec, startNanos, afterClose = false)
+                        evaluator.onCommit(id, valid = true)
+                    }
+                    // Valid read-only OPENAT2 on classpath JAR passes.
+                    runInspect(
+                        1L,
+                        ObservedTestSyscall.OPENAT2,
+                        longArrayOf(-100L, jarPathSeg.address(), openHowReadOnly.address(), Layouts.OPEN_HOW_SIZE),
+                    )
+                    assertTrue(evaluator.violations().isEmpty())
+
+                    // Unreadable OPENAT2, unknown flag bit on OPENAT2, and O_ACCMODE=3 on OPENAT all fail closed.
+                    runInspect(2L, ObservedTestSyscall.OPENAT2, longArrayOf(-100L, jarPathSeg.address(), 0L, Layouts.OPEN_HOW_SIZE))
+                    runInspect(
+                        3L,
+                        ObservedTestSyscall.OPENAT2,
+                        longArrayOf(-100L, jarPathSeg.address(), openHowUnknownBit.address(), Layouts.OPEN_HOW_SIZE),
+                    )
+                    runInspect(4L, ObservedTestSyscall.OPENAT, longArrayOf(-100L, jarPathSeg.address(), 3L))
+                    assertEquals(3, evaluator.violations().count { it.rule == ViolationRule.FORBID_DISK_IO })
+                }
+            }
+        } finally {
+            ActiveTaskRegistry.clearForTest()
+        }
     }
 
     private fun correlation(

@@ -258,6 +258,38 @@ class ViolationDiagnosticsTest {
     }
 
     @Test
+    fun `formats bit-63-set negative SO_COOKIE values as unsigned 64-bit hex`() {
+        val sbob =
+            ScopedBillOfBehavior(
+                scopeName = "unsigned-cookie-check",
+                effects =
+                    listOf(
+                        SbobEffect.TcpTransfer(
+                            "93.184.216.34",
+                            443,
+                            64L,
+                            SocketIdentity(-1L, 201L),
+                            CallAttribution.NativeOrUnmatched,
+                        ),
+                        SbobEffect.VanishedSocket("127.0.0.1", 5432, SocketIdentity(Long.MIN_VALUE, 202L)),
+                    ),
+            )
+        val err = assertThrows<SbobAssertionError> { sbob.assertNoTcp() }
+        val msg = err.message.orEmpty()
+        assertTrue(msg.contains("cookie=0xffffffffffffffff"), msg)
+        assertTrue(msg.contains("cookie=0x8000000000000000"), msg)
+        assertFalse(msg.contains("cookie=0x-"), msg)
+        assertPureAscii(msg)
+
+        val maxCookieMeta = ObservedFdMetadata(20, FdKind.DB_SOCKET, false, null, null, -1L, 1L, 20L).toString()
+        val minCookieMeta = ObservedFdMetadata(21, FdKind.DB_SOCKET, false, null, null, Long.MIN_VALUE, 1L, 21L).toString()
+        assertTrue(maxCookieMeta.contains("cookie=0xffffffffffffffff"), maxCookieMeta)
+        assertTrue(minCookieMeta.contains("cookie=0x8000000000000000"), minCookieMeta)
+        assertFalse(maxCookieMeta.contains("cookie=0x-"), maxCookieMeta)
+        assertFalse(minCookieMeta.contains("cookie=0x-"), minCookieMeta)
+    }
+
+    @Test
     fun `ContentionBudgetRunner includes perWorker tid breakdown in FUTEX_CONTENTION_BUDGET_EXCEEDED detail`() {
         val spec =
             ContentionBudgetSpec

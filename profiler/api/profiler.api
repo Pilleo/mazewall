@@ -1146,16 +1146,16 @@ public final class io/mazewall/profiler/api/TestProfiler {
 	public static final fun shutdown ()V
 	public static final fun withBarrier (Lio/mazewall/profiler/api/SyscallBarrier;Lio/mazewall/profiler/api/ThrowingCallable;)Ljava/lang/Object;
 	public static final fun withBarrierVoid (Lio/mazewall/profiler/api/SyscallBarrier;Lio/mazewall/platform/function/ThrowingRunnable;)V
-	public static final fun wrap (Ljava/lang/Runnable;)Ljava/lang/Runnable;
-	public static final fun wrap (Ljava/lang/Runnable;J)Ljava/lang/Runnable;
-	public static final fun wrap (Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Callable;
-	public static final fun wrap (Ljava/util/concurrent/Callable;J)Ljava/util/concurrent/Callable;
 	public static final fun wrap (Ljava/util/concurrent/Executor;)Ljava/util/concurrent/Executor;
 	public static final fun wrap (Ljava/util/concurrent/Executor;J)Ljava/util/concurrent/Executor;
 	public static final fun wrap (Ljava/util/concurrent/ExecutorService;)Ljava/util/concurrent/ExecutorService;
 	public static final fun wrap (Ljava/util/concurrent/ExecutorService;J)Ljava/util/concurrent/ExecutorService;
-	public static final fun wrap (Ljava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ThreadFactory;
-	public static final fun wrap (Ljava/util/concurrent/ThreadFactory;J)Ljava/util/concurrent/ThreadFactory;
+	public static final fun wrapCallable (Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Callable;
+	public static final fun wrapCallable (Ljava/util/concurrent/Callable;J)Ljava/util/concurrent/Callable;
+	public static final fun wrapRunnable (Ljava/lang/Runnable;)Ljava/lang/Runnable;
+	public static final fun wrapRunnable (Ljava/lang/Runnable;J)Ljava/lang/Runnable;
+	public static final fun wrapThreadFactory (Ljava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ThreadFactory;
+	public static final fun wrapThreadFactory (Ljava/util/concurrent/ThreadFactory;J)Ljava/util/concurrent/ThreadFactory;
 }
 
 public final class io/mazewall/profiler/api/TestProfilerCoroutinesKt {

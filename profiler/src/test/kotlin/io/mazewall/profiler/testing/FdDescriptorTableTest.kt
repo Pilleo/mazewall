@@ -233,6 +233,31 @@ class FdDescriptorTableTest {
         }
     }
 
+    @Test
+    fun `rejects parent traversal segments before normalize and excludes canonical user dir from classpath directory roots`() {
+        val roots = listOf("/app/target/classes/")
+        assertFalse(FdDescriptorTable.isUnderDirectoryRoot("/app/target/classes/symlink_inside_cp/../secret.txt", roots))
+        assertEquals(
+            FdKind.REGULAR_FILE_APP,
+            FdDescriptorTable.classifyFilePath("/app/target/classes/symlink_inside_cp/../secret.txt", roots),
+        )
+        assertTrue(FdDescriptorTable.isUnderDirectoryRoot("/app/target/classes/sub/foo..bar.properties", roots))
+
+        val userDir = checkNotNull(System.getProperty("user.dir"))
+        val tempClassesDir =
+            java.nio.file.Files
+                .createTempDirectory("mw-cp-classes")
+        try {
+            val cp = ".${java.io.File.pathSeparator}$userDir${java.io.File.pathSeparator}${tempClassesDir.toAbsolutePath()}"
+            val discovered = FdDescriptorTable.discoverClasspathDirRoots(cp)
+            val expectedRoot = "${tempClassesDir.toRealPath()}/"
+            assertEquals(listOf(expectedRoot), discovered)
+        } finally {
+            java.nio.file.Files
+                .deleteIfExists(tempClassesDir)
+        }
+    }
+
     private fun writeIpv4Sockaddr(
         addr: ManagedSegment,
         ip: ByteArray,

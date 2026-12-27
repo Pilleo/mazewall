@@ -439,17 +439,25 @@ internal class FdDescriptorTable(
 
         private val CLASSPATH_DIR_ROOTS: List<String> = discoverClasspathDirRoots()
 
-        internal fun discoverClasspathDirRoots(classpathProperty: String? = System.getProperty("java.class.path")): List<String> =
+        internal fun discoverClasspathDirRoots(
+            classpathProperty: String? = System.getProperty("java.class.path"),
+            excludedWorkingDir: String? = canonicalWorkingDirectory(),
+        ): List<String> =
             if (classpathProperty.isNullOrBlank()) {
                 emptyList()
             } else {
                 classpathProperty
                     .split(File.pathSeparatorChar)
-                    .mapNotNullTo(LinkedHashSet(), ::canonicalDirectoryRoot)
+                    .mapNotNullTo(LinkedHashSet()) { canonicalDirectoryRoot(it, excludedWorkingDir) }
                     .toList()
             }
 
-        private fun canonicalDirectoryRoot(rawEntry: String): String? {
+        private fun canonicalWorkingDirectory(): String? {
+            val raw: String? = System.getProperty("user.dir")
+            return raw?.let(::canonicalizeDirectoryPath)
+        }
+
+        private fun canonicalizeDirectoryPath(rawEntry: String): String? {
             val path =
                 if (rawEntry.isBlank()) {
                     null
@@ -467,10 +475,18 @@ internal class FdDescriptorTable(
                 } catch (_: IOException) {
                     path.toAbsolutePath().normalize()
                 }.toString()
-            return when {
-                canonical == "/" -> null
-                canonical.endsWith('/') -> canonical
-                else -> "$canonical/"
+            return if (canonical.endsWith('/')) canonical else "$canonical/"
+        }
+
+        private fun canonicalDirectoryRoot(
+            rawEntry: String,
+            excludedWorkingDir: String?,
+        ): String? {
+            val canonical = canonicalizeDirectoryPath(rawEntry) ?: return null
+            return if (canonical == "/" || (excludedWorkingDir != null && canonical == excludedWorkingDir)) {
+                null
+            } else {
+                canonical
             }
         }
 
@@ -495,11 +511,11 @@ internal class FdDescriptorTable(
             }
         }
 
-        private fun isUnderDirectoryRoot(
+        internal fun isUnderDirectoryRoot(
             path: String,
             roots: List<String>,
         ): Boolean {
-            if (roots.isEmpty() || !path.startsWith('/')) return false
+            if (roots.isEmpty() || !path.startsWith('/') || ".." in path.split('/')) return false
             val normalized =
                 try {
                     Path.of(path).normalize().toString()

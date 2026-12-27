@@ -197,6 +197,7 @@ public class MazewallAssertionError internal constructor(
 @MazewallExperimental
 @ApiStatus.Experimental
 public class BarrierArrival internal constructor(
+    /** 1-based arrival index in commit order (`1..expectedParties`). */
     public val partyIndex: Int,
     public val elapsedMillis: Long,
     public val tid: Int,

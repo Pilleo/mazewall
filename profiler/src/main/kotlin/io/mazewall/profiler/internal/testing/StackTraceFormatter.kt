@@ -15,6 +15,7 @@ internal object StackTraceFormatter {
     private const val FALLBACK_RAW_FRAMES = 6
     private const val MAX_FOLDED_ROOT_PACKAGES = 2
     private const val DEMO_PREFIX = "demo."
+    private val HIDDEN_CLASS_HEX_SUFFIX = Regex("/0x[0-9a-fA-F]+")
 
     private val FRAMEWORK_PREFIXES =
         listOf(
@@ -126,10 +127,11 @@ internal object StackTraceFormatter {
     }
 
     internal fun extractClassNameFromJfrFrame(frame: String): String {
-        val withoutModule = frame.substringAfter('/', frame)
-        val beforeLocation = withoutModule.substringBefore('(').substringBefore(':')
-        val lastDot = beforeLocation.lastIndexOf('.')
-        return if (lastDot > 0) beforeLocation.substring(0, lastDot) else beforeLocation
+        val beforeLocation = frame.substringBefore('(').substringBefore(':')
+        val withoutHiddenSuffix = beforeLocation.replace(HIDDEN_CLASS_HEX_SUFFIX, "")
+        val withoutModule = withoutHiddenSuffix.substringAfterLast('/', withoutHiddenSuffix)
+        val lastDot = withoutModule.lastIndexOf('.')
+        return if (lastDot > 0) withoutModule.substring(0, lastDot) else withoutModule
     }
 
     private fun formatEntries(
@@ -229,9 +231,9 @@ internal object StackTraceFormatter {
         when {
             className.startsWith(DEMO_PREFIX) -> FrameKind.USER
             JDK_PREFIXES.any { className.startsWith(it) } -> FrameKind.JDK
-            isTestClassName(className) -> FrameKind.USER
-            MAZEWALL_PREFIXES.any { className.startsWith(it) } -> FrameKind.MAZEWALL
             FRAMEWORK_PREFIXES.any { className.startsWith(it) } -> FrameKind.FRAMEWORK
+            MAZEWALL_PREFIXES.any { className.startsWith(it) } ->
+                if (isTestClassName(className)) FrameKind.USER else FrameKind.MAZEWALL
             else -> FrameKind.USER
         }
 

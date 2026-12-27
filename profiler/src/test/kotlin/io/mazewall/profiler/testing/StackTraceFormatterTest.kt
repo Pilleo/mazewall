@@ -155,4 +155,80 @@ class StackTraceFormatterTest {
         assertTrue(formatted[1].startsWith("  ... 8 JDK/framework frames folded ("), formatted[1])
         assertEquals("  > com.acme.petclinic.OwnerController.processUpdateOwnerForm(OwnerController.java:169)", formatted[2])
     }
+
+    @Test
+    fun `extractClassNameFromJfrFrame and formatJfrFrames fold JDK 25 hidden lambdas and SpringBootTest while keeping user lambdas`() {
+        assertEquals(
+            "java.lang.invoke.LambdaForm\$MH",
+            StackTraceFormatter.extractClassNameFromJfrFrame("java.base/java.lang.invoke.LambdaForm\$MH/0x00007f.invoke:-1"),
+        )
+        assertEquals(
+            "org.springframework.web.client.RestClient\$\$Lambda",
+            StackTraceFormatter.extractClassNameFromJfrFrame(
+                "org.springframework.web.client.RestClient\$\$Lambda/0x00000001003a4b00.apply:120",
+            ),
+        )
+        assertEquals(
+            "org.springframework.web.client.RestClient\$\$Lambda",
+            StackTraceFormatter.extractClassNameFromJfrFrame(
+                "spring.web/org.springframework.web.client.RestClient\$\$Lambda/0x00000001003a4b01.execute:88",
+            ),
+        )
+        assertEquals(
+            "sun.nio.ch.SocketChannelImpl",
+            StackTraceFormatter.extractClassNameFromJfrFrame("java.base/sun.nio.ch.SocketChannelImpl.write(SocketChannelImpl.java:530)"),
+        )
+        assertEquals(
+            "com.acme.OrderService\$\$Lambda",
+            StackTraceFormatter.extractClassNameFromJfrFrame("com.acme.OrderService\$\$Lambda/0x0001.run:42"),
+        )
+
+        val jfrFrames =
+            listOf(
+                "java.base/sun.nio.ch.SocketChannelImpl.write(SocketChannelImpl.java:530)",
+                "java.base/java.lang.invoke.LambdaForm\$MH/0x00007f.invoke:-1",
+                "org.springframework.web.client.RestClient\$\$Lambda/0x00000001003a4b00.apply:120",
+                "spring.web/org.springframework.web.client.RestClient\$\$Lambda/0x00000001003a4b01.execute:88",
+                "com.acme.OrderService\$\$Lambda/0x0001.run:42",
+                "org.springframework.boot.test.context.SpringBootTest.run:10",
+            )
+        val formatted = StackTraceFormatter.formatJfrFrames(jfrFrames, indent = "  ")
+        assertEquals(
+            listOf(
+                "  java.base/sun.nio.ch.SocketChannelImpl.write(SocketChannelImpl.java:530)",
+                "  ... 3 JDK/framework frames folded (java.lang, org.springframework)",
+                "  > com.acme.OrderService\$\$Lambda/0x0001.run:42",
+                "  ... 1 JDK/framework frame folded (org.springframework)",
+            ),
+            formatted,
+        )
+
+        val springBootTestFrame =
+            StackTraceElement("org.springframework.boot.test.context.SpringBootTest", "run", "SpringBootTest.java", 10)
+        assertNull(StackTraceFormatter.firstUserFrame(listOf(springBootTestFrame)))
+
+        val mazewallInternalTestFrame =
+            StackTraceElement("io.mazewall.profiler.internal.testing.SampleInternalTest", "check", "SampleInternalTest.kt", 12)
+        assertEquals(mazewallInternalTestFrame, StackTraceFormatter.firstUserFrame(listOf(springBootTestFrame, mazewallInternalTestFrame)))
+    }
+
+    @Test
+    fun `formatFrame and formatStack handle null fileName, non-native lineNumber -1, and top-frame USER`() {
+        val unknownSource = StackTraceElement("com.acme.GeneratedProxy", "invoke", null, -1)
+        val syntheticNoLine = StackTraceElement("com.acme.SyntheticCaller", "run", "SyntheticCaller.java", -1)
+        val springBootTest = StackTraceElement("org.springframework.boot.test.context.SpringBootTest", "run", "SpringBootTest.java", 10)
+
+        assertEquals("com.acme.GeneratedProxy.invoke(Unknown Source)", StackTraceFormatter.formatFrame(unknownSource))
+        assertEquals("com.acme.SyntheticCaller.run(SyntheticCaller.java)", StackTraceFormatter.formatFrame(syntheticNoLine))
+
+        val formatted = StackTraceFormatter.formatStack(listOf(unknownSource, syntheticNoLine, springBootTest), indent = "  ")
+        assertEquals(
+            listOf(
+                "  > com.acme.GeneratedProxy.invoke(Unknown Source)",
+                "  > com.acme.SyntheticCaller.run(SyntheticCaller.java)",
+                "  ... 1 JDK/framework frame folded (org.springframework)",
+            ),
+            formatted,
+        )
+    }
 }

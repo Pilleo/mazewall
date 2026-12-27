@@ -156,7 +156,12 @@ internal class IoBoundaryEvaluator(
     }
 
     private fun isNetworkOrAppDisk(obs: IoSyscallObservation): Boolean {
-        val kind = obs.fdMeta?.kind ?: if (obs.pathOperand != null) FdDescriptorTable.classifyFilePath(obs.pathOperand) else null
+        val kind =
+            when {
+                obs.fdMeta != null -> obs.fdMeta.kind
+                obs.syscall in PATH_DISK_SYSCALLS || obs.pathOperand != null -> FdDescriptorTable.classifyFilePath(obs.pathOperand)
+                else -> null
+            }
         return when (kind) {
             FdKind.DB_SOCKET,
             FdKind.DNS_SOCKET,
@@ -196,7 +201,7 @@ internal class IoBoundaryEvaluator(
         if (!spec.forbidDiskIo) return
         val kind =
             when {
-                obs.syscall in PATH_DISK_SYSCALLS && obs.pathOperand != null -> FdDescriptorTable.classifyFilePath(obs.pathOperand)
+                obs.syscall in PATH_DISK_SYSCALLS -> FdDescriptorTable.classifyFilePath(obs.pathOperand)
                 obs.syscall in FD_DISK_SYSCALLS -> obs.fdMeta?.kind
                 else -> null
             }
@@ -214,7 +219,7 @@ internal class IoBoundaryEvaluator(
                 -> false
             }
         if (forbidden) {
-            val path = obs.pathOperand ?: obs.fdMeta?.path.orEmpty()
+            val path = obs.pathOperand ?: obs.fdMeta?.path ?: "<unreadable-path>"
             recordViolation(obs, ViolationRule.FORBID_DISK_IO, "Disk I/O on $path")
         }
     }
@@ -715,6 +720,7 @@ internal class IoBoundaryEvaluator(
                     tid = ctx.tid,
                     captureStack = false,
                     resolveUnregisteredPlatform = false,
+                    trappedSyscall = ctx.syscall,
                 )
             if (InternalSnapshotGuard.isActive(initialCorr.logicalThreadId)) return
             val isAffiliated =
@@ -741,11 +747,7 @@ internal class IoBoundaryEvaluator(
             if (!isAffiliated && !(afterClose && evaluator.isTouchedFd(fdMeta))) return
             val corr =
                 if (spec.captureStackTraces) {
-                    ActiveTaskRegistry.resolveAtFreeze(
-                        tid = ctx.tid,
-                        osThreadNameOverride = initialCorr.osThreadName,
-                        captureStack = true,
-                    )
+                    ActiveTaskRegistry.resolveAtFreeze(ctx.tid, initialCorr.osThreadName, trappedSyscall = ctx.syscall)
                 } else {
                     initialCorr
                 }
@@ -755,7 +757,7 @@ internal class IoBoundaryEvaluator(
                 NativeArena.ofConfined().use { arena ->
                     with(arena) {
                         path = ctx.payloadReader.readPathOperand(Tid(ctx.tid), ctx.syscall, ctx.args)
-                        pathWriteIntent = ctx.payloadReader.hasPathWriteIntent(Tid(ctx.tid), ctx.syscall, ctx.args)
+                        pathWriteIntent = ctx.payloadReader.hasFailClosedPathWriteIntent(Tid(ctx.tid), ctx.syscall, ctx.args)
                     }
                 }
             }
@@ -782,12 +784,7 @@ internal class IoBoundaryEvaluator(
             nowNanos: Long = System.nanoTime(),
         ): Double {
             val anchor =
-                if (afterClose) {
-                    val closed = closeNanos.get()
-                    if (closed > 0L) closed else startNanos.get()
-                } else {
-                    startNanos.get()
-                }
+                if (afterClose) closeNanos.get().takeIf { it > 0L } ?: startNanos.get() else startNanos.get()
             return if (anchor > 0L) ((nowNanos - anchor).coerceAtLeast(0L)) / NANOS_PER_MILLI else 0.0
         }
 

@@ -130,8 +130,10 @@ internal object LiveStackCorrelator {
         return try {
             req.result.get(timeoutMs, TimeUnit.MILLISECONDS)
         } catch (_: TimeoutException) {
+            req.result.cancel(false)
             emptyList()
         } catch (_: InterruptedException) {
+            req.result.cancel(false)
             Thread.currentThread().interrupt()
             emptyList()
         } catch (_: ExecutionException) {
@@ -152,6 +154,8 @@ internal object LiveStackCorrelator {
     internal fun findUniqueUnregisteredPlatformThread(
         osThreadName: String?,
         excludedThreads: Set<Thread> = emptySet(),
+        trappedSyscall: ObservedTestSyscall? = null,
+        excludedThreadNames: Set<String> = emptySet(),
     ): Thread? {
         if (osThreadName.isNullOrBlank() || osThreadName.length >= LINUX_COMM_MAX_LEN) return null
         val root = rootThreadGroup() ?: return null
@@ -159,7 +163,7 @@ internal object LiveStackCorrelator {
         var matched: Thread? = null
         var duplicate = false
         for (candidate in threads) {
-            if (candidate != null && isEligibleUnregisteredPlatformThread(candidate, excludedThreads) && candidate.name == osThreadName) {
+            if (matchesExactNameCandidate(candidate, osThreadName, excludedThreads, excludedThreadNames, trappedSyscall)) {
                 if (matched != null && matched !== candidate) {
                     duplicate = true
                     break
@@ -176,22 +180,99 @@ internal object LiveStackCorrelator {
      * For non-truncated names (`< 15` chars), requires an exact unique name match.
      * For Linux 15-char truncated `comm` values (`== 15` chars, e.g. `reactor-http-ep`), matches alive
      * unbound platform threads whose name starts with [osThreadName]; when multiple pool workers share the
-     * prefix, samples their stacks and picks the unique thread NOT parked in an idle wait/selector frame.
+     * prefix, samples their stacks and disambiguates using [trappedSyscall], thread state, and native frames.
      */
     internal fun resolveUnregisteredPlatformThread(
         osThreadName: String?,
         excludedThreads: Set<Thread> = emptySet(),
         captureStack: Boolean = true,
+        trappedSyscall: ObservedTestSyscall? = null,
+        excludedThreadNames: Set<String> = emptySet(),
     ): ResolvedUnregisteredThread? {
         if (osThreadName.isNullOrBlank()) return null
         return if (osThreadName.length < LINUX_COMM_MAX_LEN) {
-            val thread = findUniqueUnregisteredPlatformThread(osThreadName, excludedThreads) ?: return null
+            val thread =
+                findUniqueUnregisteredPlatformThread(
+                    osThreadName = osThreadName,
+                    excludedThreads = excludedThreads,
+                    trappedSyscall = trappedSyscall,
+                    excludedThreadNames = excludedThreadNames,
+                ) ?: return null
             val stack = if (captureStack) captureStackTrace(thread) else emptyList()
             ResolvedUnregisteredThread(thread, stack)
         } else if (osThreadName.length == LINUX_COMM_MAX_LEN) {
-            resolveTruncatedCommPlatformThread(osThreadName, excludedThreads, captureStack)
+            resolveTruncatedCommPlatformThread(osThreadName, excludedThreads, excludedThreadNames, captureStack, trappedSyscall)
         } else {
             null
+        }
+    }
+
+    /**
+     * Checks without stack sampling whether any alive unbound platform thread whose name starts with
+     * [osName] matches [regex]. Used to avoid dropping custom full-name regexes on 15-char Linux `comm`.
+     */
+    internal fun hasMatchingUnboundThreadPrefix(
+        osName: String,
+        regex: Regex,
+        excludeThreads: Set<Thread> = emptySet(),
+    ): Boolean {
+        if (osName.isBlank()) return false
+        val root = rootThreadGroup() ?: return false
+        val threads = snapshotPlatformThreads(root)
+        return threads.any { candidate ->
+            candidate != null &&
+                isEligibleUnregisteredPlatformThread(candidate, excludeThreads, emptySet()) &&
+                candidate.name.startsWith(osName) &&
+                regex.matches(candidate.name)
+        }
+    }
+
+    internal fun isThreadStateEligible(
+        state: Thread.State,
+        trappedSyscall: ObservedTestSyscall? = null,
+    ): Boolean =
+        when (state) {
+            Thread.State.RUNNABLE -> true
+            Thread.State.TIMED_WAITING -> trappedSyscall in SLEEP_SYSCALLS || trappedSyscall in FUTEX_SYSCALLS
+            Thread.State.WAITING -> trappedSyscall in FUTEX_SYSCALLS
+            Thread.State.BLOCKED,
+            Thread.State.NEW,
+            Thread.State.TERMINATED,
+            -> false
+        }
+
+    internal fun isIdlePlatformWaitFrame(
+        top: StackTraceElement,
+        trappedSyscall: ObservedTestSyscall? = null,
+    ): Boolean {
+        val frameKey = top.className to top.methodName
+        return when {
+            frameKey in ALWAYS_IDLE_SELECTOR_FRAMES -> true
+            frameKey in FUTEX_WAIT_FRAMES -> trappedSyscall !in FUTEX_SYSCALLS
+            frameKey in THREAD_SLEEP_FRAMES -> trappedSyscall !in SLEEP_SYSCALLS
+            frameKey in NET_POLL_FRAMES -> trappedSyscall !in POLL_SYSCALLS
+            else -> false
+        }
+    }
+
+    internal fun selectUniqueActiveCandidate(
+        candidates: List<ResolvedUnregisteredThread>,
+        trappedSyscall: ObservedTestSyscall? = null,
+    ): ResolvedUnregisteredThread? {
+        val nonIdle =
+            candidates.filter { cand ->
+                val top = cand.stackTrace.firstOrNull()
+                top != null && !isIdlePlatformWaitFrame(top, trappedSyscall)
+            }
+        val familyMatches = nonIdle.filter { matchesSyscallNativeFamily(it.stackTrace[0], trappedSyscall) }
+        val nativeMatches = nonIdle.filter { it.stackTrace[0].isNativeMethod }
+        return when {
+            familyMatches.size == 1 -> familyMatches[0]
+            familyMatches.size > 1 -> null
+            nativeMatches.size == 1 -> nativeMatches[0]
+            nativeMatches.size > 1 -> null
+            nonIdle.size == 1 -> nonIdle[0]
+            else -> null
         }
     }
 
@@ -217,13 +298,18 @@ internal object LiveStackCorrelator {
     private fun resolveTruncatedCommPlatformThread(
         osThreadName: String,
         excludedThreads: Set<Thread>,
+        excludedThreadNames: Set<String>,
         captureStack: Boolean,
+        trappedSyscall: ObservedTestSyscall?,
     ): ResolvedUnregisteredThread? {
         val root = rootThreadGroup() ?: return null
         val threads = snapshotPlatformThreads(root)
         val candidates = ArrayList<Thread>()
         for (candidate in threads) {
-            if (candidate != null && isEligibleUnregisteredPlatformThread(candidate, excludedThreads) && candidate.name.startsWith(osThreadName)) {
+            if (candidate != null &&
+                isEligibleUnregisteredPlatformThread(candidate, excludedThreads, excludedThreadNames) &&
+                candidate.name.startsWith(osThreadName)
+            ) {
                 candidates += candidate
             }
         }
@@ -235,33 +321,61 @@ internal object LiveStackCorrelator {
                 ResolvedUnregisteredThread(single, stack)
             }
             !captureStack -> null
-            else -> disambiguateActivePlatformThread(candidates)
+            else -> disambiguateActivePlatformThread(candidates, trappedSyscall)
         }
     }
 
-    private fun disambiguateActivePlatformThread(candidates: List<Thread>): ResolvedUnregisteredThread? {
-        var active: ResolvedUnregisteredThread? = null
-        var ambiguous = false
+    private fun disambiguateActivePlatformThread(
+        candidates: List<Thread>,
+        trappedSyscall: ObservedTestSyscall?,
+    ): ResolvedUnregisteredThread? {
+        val eligible = ArrayList<ResolvedUnregisteredThread>()
         for (candidate in candidates) {
+            if (!isThreadStateEligible(candidate.state, trappedSyscall)) continue
             val stack = captureStackTrace(candidate)
             val top = stack.firstOrNull()
-            if (top != null && !isIdlePlatformWaitFrame(top)) {
-                if (active != null) {
-                    ambiguous = true
-                    break
-                }
-                active = ResolvedUnregisteredThread(candidate, stack)
+            if (top != null && !isIdlePlatformWaitFrame(top, trappedSyscall)) {
+                eligible += ResolvedUnregisteredThread(candidate, stack)
             }
         }
-        return if (ambiguous) null else active
+        return selectUniqueActiveCandidate(eligible, trappedSyscall)
+    }
+
+    private fun matchesExactNameCandidate(
+        candidate: Thread?,
+        osThreadName: String,
+        excludedThreads: Set<Thread>,
+        excludedThreadNames: Set<String>,
+        trappedSyscall: ObservedTestSyscall?,
+    ): Boolean =
+        candidate != null &&
+            isEligibleUnregisteredPlatformThread(candidate, excludedThreads, excludedThreadNames) &&
+            candidate.name == osThreadName &&
+            (trappedSyscall == null || isThreadStateEligible(candidate.state, trappedSyscall))
+
+    private fun matchesSyscallNativeFamily(
+        top: StackTraceElement,
+        trappedSyscall: ObservedTestSyscall?,
+    ): Boolean {
+        if (!top.isNativeMethod || trappedSyscall == null) return false
+        val frameKey = top.className to top.methodName
+        return when {
+            trappedSyscall in SLEEP_SYSCALLS -> frameKey in THREAD_SLEEP_FRAMES
+            trappedSyscall in POLL_SYSCALLS -> frameKey in NET_POLL_FRAMES
+            trappedSyscall in FUTEX_SYSCALLS -> frameKey in FUTEX_WAIT_FRAMES
+            else -> false
+        }
     }
 
     private fun isEligibleUnregisteredPlatformThread(
         candidate: Thread,
         excludedThreads: Set<Thread>,
-    ): Boolean = !candidate.isVirtual && candidate.isAlive && candidate !in excludedThreads
-
-    private fun isIdlePlatformWaitFrame(top: StackTraceElement): Boolean = top.methodName in IDLE_PLATFORM_WAIT_METHODS
+        excludedThreadNames: Set<String>,
+    ): Boolean =
+        !candidate.isVirtual &&
+            candidate.isAlive &&
+            candidate !in excludedThreads &&
+            candidate.name !in excludedThreadNames
 
     private fun rootThreadGroup(): ThreadGroup? {
         var group: ThreadGroup = Thread.currentThread().threadGroup ?: return null
@@ -301,7 +415,9 @@ internal object LiveStackCorrelator {
                     Thread.currentThread().interrupt()
                     break
                 }
-            req.result.complete(req.target.stackTrace.toList())
+            if (!req.result.isDone) {
+                req.result.complete(req.target.stackTrace.toList())
+            }
         }
     }
 
@@ -310,17 +426,55 @@ internal object LiveStackCorrelator {
         val result: CompletableFuture<List<StackTraceElement>>,
     )
 
-    private val IDLE_PLATFORM_WAIT_METHODS =
+    private val SLEEP_SYSCALLS =
         setOf(
-            "epollWait",
-            "epollWait0",
-            "poll",
-            "poll0",
-            "kevent",
-            "park",
-            "wait",
-            "wait0",
-            "sleep0",
+            ObservedTestSyscall.NANOSLEEP,
+            ObservedTestSyscall.CLOCK_NANOSLEEP,
+        )
+
+    private val POLL_SYSCALLS =
+        setOf(
+            ObservedTestSyscall.POLL,
+            ObservedTestSyscall.PPOLL,
+            ObservedTestSyscall.SELECT,
+            ObservedTestSyscall.PSELECT6,
+        )
+
+    private val FUTEX_SYSCALLS =
+        setOf(
+            ObservedTestSyscall.FUTEX,
+            ObservedTestSyscall.FUTEX_WAITV,
+        )
+
+    private val ALWAYS_IDLE_SELECTOR_FRAMES =
+        setOf(
+            "sun.nio.ch.EPoll" to "wait",
+            "io.netty.channel.epoll.Native" to "epollWait",
+            "io.netty.channel.epoll.Native" to "epollWait0",
+            "io.netty.channel.epoll.Native" to "epollWaitNow",
+            "io.netty.channel.kqueue.Native" to "keventWait",
+            "io.netty.channel.kqueue.Native" to "kevent",
+            "sun.nio.ch.KQueue" to "poll",
+        )
+
+    private val FUTEX_WAIT_FRAMES =
+        setOf(
+            "jdk.internal.misc.Unsafe" to "park",
+            "java.lang.Object" to "wait0",
+            "java.lang.Object" to "wait",
+        )
+
+    private val THREAD_SLEEP_FRAMES =
+        setOf(
+            "java.lang.Thread" to "sleep0",
+            "java.lang.Thread" to "sleepNanos0",
+        )
+
+    private val NET_POLL_FRAMES =
+        setOf(
+            "sun.nio.ch.Net" to "poll",
+            "sun.nio.ch.Net" to "poll0",
+            "sun.nio.ch.Net" to "pollConnect",
         )
 
     private const val LINUX_COMM_MAX_LEN = 15

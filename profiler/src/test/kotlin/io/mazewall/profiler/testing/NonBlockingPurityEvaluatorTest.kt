@@ -2,19 +2,39 @@
 
 package io.mazewall.profiler.testing
 
+import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.TraceeMemoryReader
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.syscall.Arch
 import io.mazewall.profiler.api.FdKind
 import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.api.NonBlockingSpec
 import io.mazewall.profiler.api.ObservedFdMetadata
 import io.mazewall.profiler.api.ViolationRule
+import io.mazewall.profiler.internal.testing.ActiveTaskRegistry
+import io.mazewall.profiler.internal.testing.FdClassifierConfig
+import io.mazewall.profiler.internal.testing.FdDescriptorTable
+import io.mazewall.profiler.internal.testing.InspectedNotifContext
+import io.mazewall.profiler.internal.testing.InternalSnapshotGuard
+import io.mazewall.profiler.internal.testing.LiveStackCorrelator
 import io.mazewall.profiler.internal.testing.NonBlockingEventMeta
 import io.mazewall.profiler.internal.testing.NonBlockingObservation
 import io.mazewall.profiler.internal.testing.NonBlockingPurityEvaluator
 import io.mazewall.profiler.internal.testing.ObservedTestSyscall
+import io.mazewall.profiler.internal.testing.PayloadMemoryReader
 import io.mazewall.profiler.internal.testing.TaskCorrelation
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.LockSupport
 
 class NonBlockingPurityEvaluatorTest {
     @Test
@@ -234,6 +254,227 @@ class NonBlockingPurityEvaluatorTest {
             listOf(ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD, ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD),
             evaluator.violations().map { it.rule },
         )
+    }
+
+    @Test
+    fun `PATH_DISK_SYSCALLS with null pathOperand fail closed as BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD`() {
+        val spec =
+            NonBlockingSpec
+                .builder()
+                .scopeName("nb-null-path")
+                .ignoreClasspathJars(true)
+                .build()
+        val evaluator = NonBlockingPurityEvaluator(spec)
+        for (sc in listOf(ObservedTestSyscall.OPENAT, ObservedTestSyscall.OPENAT2, ObservedTestSyscall.STATX)) {
+            evaluator.evaluateSyscall(
+                NonBlockingObservation(
+                    syscall = sc,
+                    syscallNumber = 257,
+                    fdMeta = null,
+                    pathOperand = null,
+                    pollHasNonZeroTimeout = false,
+                    correlation = activeCarrier(),
+                ),
+            )
+        }
+        val fileViolations = evaluator.violations().filter { it.rule == ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD }
+        assertEquals(3, fileViolations.size, "Expected null-path disk syscalls to fail closed: $fileViolations")
+    }
+
+    @Test
+    fun `InternalSnapshotGuard suppresses nested proc self fd opens in inspectAndEvaluate`() {
+        ActiveTaskRegistry.clearForTest()
+        val native = LinuxNative.snapshot()
+        val selfTid = native.process.gettid().value
+        val reader = PayloadMemoryReader(TraceeMemoryReader.captured(native))
+        val fdTable = FdDescriptorTable(native)
+        val config = FdClassifierConfig()
+        val arch = Arch.current()
+        val spec =
+            NonBlockingSpec
+                .builder()
+                .scopeName("nb-snapshot-guard")
+                .threadNameRegex(Regex(".*"))
+                .excludedThreadNameRegex(Regex("^never-match$"))
+                .captureStackTraces(false)
+                .build()
+        val evaluator = NonBlockingPurityEvaluator(spec)
+        val startNanos = AtomicLong(System.nanoTime())
+
+        try {
+            NativeArena.ofConfined().use { arena ->
+                val procPathBytes = "/proc/self/fd\u0000".toByteArray(StandardCharsets.UTF_8)
+                val procPathSeg = arena.allocate(procPathBytes.size.toLong())
+                ManagedSegment.copy(procPathBytes, 0, procPathSeg, 0L, procPathBytes.size)
+                val openArgs = longArrayOf(-100L, procPathSeg.address(), 0L)
+
+                ActiveTaskRegistry.openScope().use {
+                    InternalSnapshotGuard.guarded {
+                        val guardedCtx =
+                            InspectedNotifContext(
+                                notifId = 1L,
+                                tid = selfTid,
+                                syscall = ObservedTestSyscall.OPENAT,
+                                syscallNumber = ObservedTestSyscall.OPENAT.numberFor(arch),
+                                args = openArgs,
+                                native = native,
+                                fdTable = fdTable,
+                                payloadReader = reader,
+                            )
+                        NonBlockingPurityEvaluator.inspectAndEvaluate(guardedCtx, config, evaluator, spec, startNanos)
+                        evaluator.onCommit(1L, valid = true)
+                    }
+                    assertTrue(evaluator.violations().isEmpty(), "Nested InternalSnapshotGuard must suppress /proc/self/fd")
+
+                    val unguardedCtx =
+                        InspectedNotifContext(
+                            notifId = 2L,
+                            tid = selfTid,
+                            syscall = ObservedTestSyscall.OPENAT,
+                            syscallNumber = ObservedTestSyscall.OPENAT.numberFor(arch),
+                            args = openArgs,
+                            native = native,
+                            fdTable = fdTable,
+                            payloadReader = reader,
+                        )
+                    NonBlockingPurityEvaluator.inspectAndEvaluate(unguardedCtx, config, evaluator, spec, startNanos)
+                    evaluator.onCommit(2L, valid = true)
+                    assertEquals(
+                        listOf(ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD),
+                        evaluator.violations().map { it.rule },
+                    )
+                }
+            }
+        } finally {
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `custom full-name regex matches 15-char truncated unbound pool via Phase 2 disambiguation and skips EPOLL_WAIT`() {
+        ActiveTaskRegistry.clearForTest()
+        val native = LinuxNative.snapshot()
+        val reader = PayloadMemoryReader(TraceeMemoryReader.captured(native))
+        val fdTable = FdDescriptorTable(native)
+        val config = FdClassifierConfig()
+        val arch = Arch.current()
+        val spec =
+            NonBlockingSpec
+                .builder()
+                .scopeName("nb-custom-regex")
+                .threadNameRegex("payment-worker-\\d+")
+                .includeUnboundMatchingThreads(true)
+                .captureStackTraces(false)
+                .build()
+        val evaluator = NonBlockingPurityEvaluator(spec)
+        val startNanos = AtomicLong(System.nanoTime())
+
+        val ready = CountDownLatch(2)
+        val stop = AtomicBoolean(false)
+        val sleepingTid = AtomicInteger(-1)
+        val parkedWorker =
+            Thread.ofPlatform().name("payment-worker-1").start {
+                ready.countDown()
+                while (!stop.get()) {
+                    LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50L))
+                }
+            }
+        val sleepingWorker =
+            Thread.ofPlatform().name("payment-worker-2").start {
+                sleepingTid.set(
+                    LinuxNative
+                        .snapshot()
+                        .process
+                        .gettid()
+                        .value,
+                )
+                ready.countDown()
+                while (!stop.get()) {
+                    try {
+                        Thread.sleep(2_000L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+            }
+
+        try {
+            assertTrue(ready.await(5L, TimeUnit.SECONDS))
+            awaitState(parkedWorker, Thread.State.TIMED_WAITING)
+            awaitState(sleepingWorker, Thread.State.TIMED_WAITING)
+
+            val comm = LiveStackCorrelator.readOsThreadComm(sleepingTid.get())
+            assertEquals("payment-worker-", comm)
+            assertTrue(LiveStackCorrelator.hasMatchingUnboundThreadPrefix("payment-worker-", spec.threadNameRegex))
+
+            val epollCtx =
+                InspectedNotifContext(
+                    notifId = 10L,
+                    tid = sleepingTid.get(),
+                    syscall = ObservedTestSyscall.EPOLL_WAIT,
+                    syscallNumber = ObservedTestSyscall.EPOLL_WAIT.numberFor(arch),
+                    args = LongArray(6),
+                    native = native,
+                    fdTable = fdTable,
+                    payloadReader = reader,
+                )
+            NonBlockingPurityEvaluator.inspectAndEvaluate(epollCtx, config, evaluator, spec, startNanos)
+            evaluator.onCommit(10L, valid = true)
+            assertTrue(evaluator.violations().isEmpty(), "EPOLL_WAIT must be ignored immediately")
+
+            val sleepCtx =
+                InspectedNotifContext(
+                    notifId = 11L,
+                    tid = sleepingTid.get(),
+                    syscall = ObservedTestSyscall.CLOCK_NANOSLEEP,
+                    syscallNumber = ObservedTestSyscall.CLOCK_NANOSLEEP.numberFor(arch),
+                    args = LongArray(6),
+                    native = native,
+                    fdTable = fdTable,
+                    payloadReader = reader,
+                )
+            NonBlockingPurityEvaluator.inspectAndEvaluate(sleepCtx, config, evaluator, spec, startNanos)
+            evaluator.onCommit(11L, valid = true)
+
+            val violation = evaluator.violations().single()
+            assertEquals(ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD, violation.rule)
+            assertEquals("payment-worker-2", violation.threadName)
+            assertTrue(violation.stackTrace.isEmpty(), "captureStackTraces=false must strip disambiguation stack")
+        } finally {
+            stop.set(true)
+            sleepingWorker.interrupt()
+            LockSupport.unpark(parkedWorker)
+            parkedWorker.join(5_000L)
+            sleepingWorker.join(5_000L)
+            LiveStackCorrelator.stopSamplerForShutdown()
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `DEFAULT_THREAD_NAME_REGEX matches Netty epoll and Vertx full and 15-char truncated event loop names`() {
+        val regex = NonBlockingSpec.DEFAULT_THREAD_NAME_REGEX
+        assertTrue(regex.matches("epollEventLoopGroup-1-1"))
+        assertTrue(regex.matches("epollEventLoopG"))
+        assertTrue(regex.matches("vert.x-eventloop-thread-0"))
+        assertTrue(regex.matches("vert.x-eventloo"))
+        assertTrue(regex.matches("nioEventLoopGroup-1-1"))
+        assertTrue(regex.matches("nioEventLoopGro"))
+        assertTrue(regex.matches("DefaultDispatcher-worker-1"))
+        assertTrue(regex.matches("DefaultDispatch"))
+        assertFalse(regex.matches("main"))
+        assertFalse(regex.matches("payment-worker-1"))
+    }
+
+    private fun awaitState(
+        thread: Thread,
+        expected: Thread.State,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L)
+        while (System.nanoTime() < deadline) {
+            if (thread.state == expected) return
+            LockSupport.parkNanos(2_000_000L)
+        }
     }
 
     private fun activeCarrier(): TaskCorrelation =

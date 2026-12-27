@@ -125,8 +125,8 @@ public object SyscallMatchers {
         methodName: String? = null,
     ): SyscallMatcher {
         require(port in MIN_PORT..MAX_PORT) { "port out of range: $port" }
-        require(classNamePrefix.isNotEmpty()) { "classNamePrefix must not be empty" }
-        require(methodName == null || methodName.isNotEmpty()) { "methodName must not be empty when provided" }
+        require(classNamePrefix.isNotBlank()) { "classNamePrefix must not be blank" }
+        require(methodName == null || methodName.isNotBlank()) { "methodName must not be blank when provided" }
         return object : WriteOnlySyscallMatcher, StackAwareSyscallMatcher {
             override val targetPort: Int = port
 
@@ -170,8 +170,8 @@ public object SyscallMatchers {
         classNamePrefix: String,
         methodName: String? = null,
     ): SyscallMatcher {
-        require(classNamePrefix.isNotEmpty()) { "classNamePrefix must not be empty" }
-        require(methodName == null || methodName.isNotEmpty()) { "methodName must not be empty when provided" }
+        require(classNamePrefix.isNotBlank()) { "classNamePrefix must not be blank" }
+        require(methodName == null || methodName.isNotBlank()) { "methodName must not be blank when provided" }
         return object : WriteOnlySyscallMatcher, StackAwareSyscallMatcher {
             override val targetPort: Int? = null
 
@@ -215,8 +215,8 @@ public object SyscallMatchers {
         classNamePrefix: String,
         methodName: String,
     ): SyscallMatcher {
-        require(classNamePrefix.isNotEmpty()) { "classNamePrefix must not be empty" }
-        require(methodName.isNotEmpty()) { "methodName must not be empty" }
+        require(classNamePrefix.isNotBlank()) { "classNamePrefix must not be blank" }
+        require(methodName.isNotBlank()) { "methodName must not be blank" }
         return object : StackAwareSyscallMatcher {
             override fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement? = findStackFrame(stack, classNamePrefix, methodName)
 

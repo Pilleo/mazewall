@@ -31,6 +31,7 @@ class ProfilerApiDumpTest {
             "io/mazewall/profiler/iterative/",
             "io/mazewall/profiler/strace/",
             "io/mazewall/profiler/triage/",
+            "kotlinx/coroutines/",
         ).forEach { forbiddenSymbol ->
             assertFalse(apiDump.contains(forbiddenSymbol), "profiler.api exposes $forbiddenSymbol")
         }

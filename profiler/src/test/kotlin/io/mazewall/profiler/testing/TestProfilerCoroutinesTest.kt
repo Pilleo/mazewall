@@ -7,22 +7,29 @@ import io.mazewall.profiler.api.TestProfiler
 import io.mazewall.profiler.api.coroutineContext
 import io.mazewall.profiler.internal.testing.ActiveTaskRegistry
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.LockSupport
 
 class TestProfilerCoroutinesTest {
@@ -187,6 +194,141 @@ class TestProfilerCoroutinesTest {
     }
 
     @Test
+    fun `coroutineContext rejects negative scopeId and handles Dispatchers Unconfined cleanly`() {
+        ActiveTaskRegistry.clearForTest()
+        assertThrows(IllegalArgumentException::class.java) { TestProfiler.coroutineContext(-1L) }
+        assertThrows(IllegalArgumentException::class.java) { TestProfiler.coroutineContext(Long.MIN_VALUE) }
+
+        val resumerPool = Executors.newSingleThreadExecutor { Thread.ofPlatform().name("coro-unconfined-resumer").unstarted(it) }
+        try {
+            val resumerTid = AtomicInteger(-1)
+            val gate = CompletableDeferred<Unit>()
+            val beforeScope = AtomicLong(-1L)
+            val afterScope = AtomicLong(-1L)
+
+            ActiveTaskRegistry.runInScope { scopeId ->
+                runBlocking {
+                    val unconfinedJob =
+                        launch(Dispatchers.Unconfined + TestProfiler.coroutineContext(scopeId)) {
+                            beforeScope.set(ActiveTaskRegistry.resolveAtFreeze(currentTid(), captureStack = false).scopeId)
+                            gate.await()
+                            afterScope.set(ActiveTaskRegistry.resolveAtFreeze(currentTid(), captureStack = false).scopeId)
+                        }
+                    resumerPool
+                        .submit(
+                            Runnable {
+                                resumerTid.set(currentTid())
+                                gate.complete(Unit)
+                            },
+                        ).get(5L, TimeUnit.SECONDS)
+                    unconfinedJob.join()
+                }
+                assertEquals(scopeId, beforeScope.get())
+                assertEquals(scopeId, afterScope.get())
+                assertFalse(ActiveTaskRegistry.resolveAtFreeze(resumerTid.get(), captureStack = false).isTaskActive)
+            }
+        } finally {
+            resumerPool.shutdown()
+            assertTrue(resumerPool.awaitTermination(5L, TimeUnit.SECONDS))
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `coroutineContext restores worker binding after uncaught exception and cancellation`() {
+        ActiveTaskRegistry.clearForTest()
+        val workerPool = Executors.newSingleThreadExecutor { Thread.ofPlatform().name("coro-cleanup-worker").unstarted(it) }
+        val workerDispatcher = workerPool.asCoroutineDispatcher()
+        try {
+            val workerTid = AtomicInteger(-1)
+            runBlocking(workerDispatcher) { workerTid.set(currentTid()) }
+
+            ActiveTaskRegistry.runInScope { scopeId ->
+                val supervisorScope = CoroutineScope(SupervisorJob() + workerDispatcher + TestProfiler.coroutineContext(scopeId))
+                try {
+                    val failing =
+                        supervisorScope.async<Unit> {
+                            assertTrue(ActiveTaskRegistry.resolveAtFreeze(workerTid.get(), captureStack = false).isTaskActive)
+                            error("coro-boom")
+                        }
+                    assertThrows(IllegalStateException::class.java) { runBlocking { failing.await() } }
+                    awaitInactive(workerTid.get())
+                    assertFalse(ActiveTaskRegistry.resolveAtFreeze(workerTid.get(), captureStack = false).isTaskActive)
+
+                    val entered = CountDownLatch(1)
+                    val finallyRan = AtomicBoolean(false)
+                    val cancelJob =
+                        supervisorScope.launch {
+                            awaitCancelledWithFlag(entered, finallyRan)
+                        }
+                    assertTrue(entered.await(5L, TimeUnit.SECONDS))
+                    runBlocking { cancelJob.cancelAndJoin() }
+                    assertTrue(finallyRan.get())
+                    awaitInactive(workerTid.get())
+                    assertFalse(ActiveTaskRegistry.resolveAtFreeze(workerTid.get(), captureStack = false).isTaskActive)
+                } finally {
+                    supervisorScope.cancel()
+                }
+            }
+        } finally {
+            workerDispatcher.close()
+            workerPool.shutdown()
+            assertTrue(workerPool.awaitTermination(5L, TimeUnit.SECONDS))
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `dynamic CopyableThreadContextElement captures launching scope across nested and sibling scopes`() {
+        ActiveTaskRegistry.clearForTest()
+        val sharedScope = CoroutineScope(SupervisorJob() + TestProfiler.coroutineContext(0L))
+        try {
+            val jobASuspended = CountDownLatch(1)
+            val resumeJobA = CompletableDeferred<Unit>()
+            val jobABefore = AtomicLong(-1L)
+            val jobAAfter = AtomicLong(-1L)
+            val jobAAfterActive = AtomicBoolean(false)
+            val jobBSeen = AtomicLong(-1L)
+
+            ActiveTaskRegistry.runInScope { scopeA ->
+                val jobA =
+                    sharedScope.launch(Dispatchers.Default) {
+                        jobABefore.set(ActiveTaskRegistry.resolveAtFreeze(currentTid(), captureStack = false).scopeId)
+                        jobASuspended.countDown()
+                        resumeJobA.await()
+                        val corr = ActiveTaskRegistry.resolveAtFreeze(currentTid(), captureStack = false)
+                        jobAAfterActive.set(corr.isTaskActive)
+                        jobAAfter.set(corr.scopeId)
+                    }
+                assertTrue(jobASuspended.await(5L, TimeUnit.SECONDS))
+
+                // Open nested scopeB while jobA is suspended; jobA must stay pinned to scopeA on resume,
+                // while a sibling jobB launched inside scopeB must capture scopeB.
+                ActiveTaskRegistry.runInScope { scopeB ->
+                    assertTrue(scopeB != scopeA)
+                    resumeJobA.complete(Unit)
+                    val jobB =
+                        sharedScope.launch(Dispatchers.Default) {
+                            jobBSeen.set(ActiveTaskRegistry.resolveAtFreeze(currentTid(), captureStack = false).scopeId)
+                        }
+                    runBlocking {
+                        jobA.join()
+                        jobB.join()
+                    }
+                    assertEquals(scopeB, jobBSeen.get())
+                }
+
+                assertEquals(scopeA, jobABefore.get())
+                assertTrue(jobAAfterActive.get())
+                assertEquals(scopeA, jobAAfter.get())
+            }
+        } finally {
+            sharedScope.cancel()
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
     fun `TestProfiler loads without NoClassDefFoundError and coroutineContext fails fast when kotlinx-coroutines is absent`() {
         val cpEntries =
             System
@@ -195,10 +337,31 @@ class TestProfilerCoroutinesTest {
                 .filter { it.isNotBlank() && !it.contains("kotlinx-coroutines") }
                 .map {
                     java.nio.file.Path
-                    .of(it)
-                    .toUri()
-                    .toURL()
+                        .of(it)
+                        .toUri()
+                        .toURL()
                 }.toTypedArray()
+
+        assertCoroutinesUnavailableFailsFast(cpEntries) { name -> ClassNotFoundException("Hidden by test: $name") }
+        assertCoroutinesUnavailableFailsFast(cpEntries) { name -> NoClassDefFoundError("Broken coroutines artifact: $name") }
+    }
+
+    private suspend fun awaitCancelledWithFlag(
+        entered: CountDownLatch,
+        finallyRan: AtomicBoolean,
+    ) {
+        try {
+            entered.countDown()
+            CompletableDeferred<Unit>().await()
+        } finally {
+            finallyRan.set(true)
+        }
+    }
+
+    private fun assertCoroutinesUnavailableFailsFast(
+        cpEntries: Array<java.net.URL>,
+        failure: (String) -> Throwable,
+    ) {
         val isolatedLoader =
             object : java.net.URLClassLoader(cpEntries, ClassLoader.getPlatformClassLoader()) {
                 override fun loadClass(
@@ -206,7 +369,7 @@ class TestProfilerCoroutinesTest {
                     resolve: Boolean,
                 ): Class<*> {
                     if (name.startsWith("kotlinx.coroutines.")) {
-                        throw ClassNotFoundException("Hidden by test: $name")
+                        throw failure(name)
                     }
                     return super.loadClass(name, resolve)
                 }
@@ -220,7 +383,7 @@ class TestProfilerCoroutinesTest {
             val coroutinesKt = loader.loadClass("io.mazewall.profiler.api.TestProfilerCoroutinesKt")
             val method = coroutinesKt.getMethod("coroutineContext", profilerClass, Long::class.javaPrimitiveType)
             val thrown =
-                org.junit.jupiter.api.Assertions.assertThrows(ReflectiveOperationException::class.java) {
+                assertThrows(ReflectiveOperationException::class.java) {
                     method.invoke(null, profilerInstance, 1L)
                 }
             val cause = thrown.cause

@@ -33,7 +33,18 @@ internal class NonBlockingObservation(
     val pollHasNonZeroTimeout: Boolean,
     val correlation: TaskCorrelation,
     val eventMeta: NonBlockingEventMeta = NonBlockingEventMeta(),
-)
+) {
+    fun withCorrelation(updated: TaskCorrelation): NonBlockingObservation =
+        NonBlockingObservation(
+            syscall = syscall,
+            syscallNumber = syscallNumber,
+            fdMeta = fdMeta,
+            pathOperand = pathOperand,
+            pollHasNonZeroTimeout = pollHasNonZeroTimeout,
+            correlation = updated,
+            eventMeta = eventMeta,
+        )
+}
 
 /**
  * Pure decision engine for Feature 3 (`assertNonBlockingThreads`): detects blocking regular-file I/O,
@@ -48,11 +59,15 @@ internal class NonBlockingPurityEvaluator(
 
     fun evaluateSyscall(obs: NonBlockingObservation) {
         if (!isMonitoredActiveThread(obs.correlation)) return
-        evaluateSleepOrFutex(obs)
-        evaluatePoll(obs)
-        evaluateDiskIo(obs)
-        evaluateSocketIo(obs)
+        val match = classifyViolation(obs) ?: return
+        recordViolation(obs, match.first, match.second)
     }
+
+    internal fun classifyViolation(obs: NonBlockingObservation): Pair<ViolationRule, String>? =
+        classifySleepOrFutex(obs)
+            ?: classifyPoll(obs)
+            ?: classifyDiskIo(obs)
+            ?: classifySocketIo(obs)
 
     fun onCommit(
         notifId: Long,
@@ -66,7 +81,10 @@ internal class NonBlockingPurityEvaluator(
 
     fun violations(): List<KernelViolation> = violations.toList()
 
-    internal fun isTaskActiveForScope(corr: TaskCorrelation): Boolean = corr.isTaskActive && (scopeId == ANY_SCOPE_ID || ActiveTaskRegistry.isWithinScope(corr.scopeId, scopeId))
+    internal fun isTaskActiveForScope(corr: TaskCorrelation): Boolean {
+        val inScope = scopeId == ANY_SCOPE_ID || ActiveTaskRegistry.isWithinScope(corr.scopeId, scopeId)
+        return corr.isTaskActive && inScope
+    }
 
     internal fun isMonitoredActiveThread(corr: TaskCorrelation): Boolean {
         val activeOrUnbound = isTaskActiveForScope(corr) || spec.includeUnboundMatchingThreads
@@ -80,18 +98,20 @@ internal class NonBlockingPurityEvaluator(
             (corr.osThreadName != null && spec.threadNameRegex.matches(corr.osThreadName))
     }
 
-    private fun matchesExcluded(name: String?): Boolean = name != null && spec.excludedThreadNameRegex.matches(name)
+    internal fun matchesExcluded(name: String?): Boolean = name != null && spec.excludedThreadNameRegex.matches(name)
 
-    private fun evaluateSleepOrFutex(obs: NonBlockingObservation) {
+    private fun classifySleepOrFutex(obs: NonBlockingObservation): Pair<ViolationRule, String>? =
         when (obs.syscall) {
             ObservedTestSyscall.NANOSLEEP,
             ObservedTestSyscall.CLOCK_NANOSLEEP,
-            -> recordViolation(obs, ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD, "Native sleep syscall on non-blocking thread")
+            -> ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD to "Native sleep syscall on non-blocking thread"
             ObservedTestSyscall.FUTEX,
             ObservedTestSyscall.FUTEX_WAITV,
             ->
                 if (spec.forbidContendedFutex && isTaskActiveForScope(obs.correlation)) {
-                    recordViolation(obs, ViolationRule.CONTENDED_FUTEX_ON_NONBLOCKING_THREAD, "Contended futex wait on non-blocking thread")
+                    ViolationRule.CONTENDED_FUTEX_ON_NONBLOCKING_THREAD to "Contended futex wait on non-blocking thread"
+                } else {
+                    null
                 }
             ObservedTestSyscall.SOCKET,
             ObservedTestSyscall.CONNECT,
@@ -128,21 +148,22 @@ internal class NonBlockingPurityEvaluator(
             ObservedTestSyscall.EPOLL_WAIT,
             ObservedTestSyscall.EPOLL_PWAIT,
             ObservedTestSyscall.EPOLL_PWAIT2,
-            -> Unit
+            -> null
         }
-    }
 
-    private fun evaluatePoll(obs: NonBlockingObservation) {
+    private fun classifyPoll(obs: NonBlockingObservation): Pair<ViolationRule, String>? {
         val isPollSyscall = obs.syscall in BLOCKING_POLL_SYSCALLS
-        if (isPollSyscall && obs.pollHasNonZeroTimeout && obs.fdMeta?.kind != FdKind.EVENT_LOOP_SELECTOR) {
-            recordViolation(obs, ViolationRule.BLOCKING_POLL_ON_NONBLOCKING_THREAD, "Blocking poll wait with non-zero timeout")
+        return if (isPollSyscall && obs.pollHasNonZeroTimeout && obs.fdMeta?.kind != FdKind.EVENT_LOOP_SELECTOR) {
+            ViolationRule.BLOCKING_POLL_ON_NONBLOCKING_THREAD to "Blocking poll wait with non-zero timeout"
+        } else {
+            null
         }
     }
 
-    private fun evaluateDiskIo(obs: NonBlockingObservation) {
+    private fun classifyDiskIo(obs: NonBlockingObservation): Pair<ViolationRule, String>? {
         val kind =
             when {
-                obs.syscall in PATH_DISK_SYSCALLS && obs.pathOperand != null -> FdDescriptorTable.classifyFilePath(obs.pathOperand)
+                obs.syscall in PATH_DISK_SYSCALLS -> FdDescriptorTable.classifyFilePath(obs.pathOperand)
                 obs.syscall in FD_DISK_SYSCALLS -> obs.fdMeta?.kind
                 else -> null
             }
@@ -153,15 +174,17 @@ internal class NonBlockingPurityEvaluator(
                     !spec.ignoreClasspathJars || obs.eventMeta.hasPathWriteIntent || obs.syscall in DISK_WRITE_SYSCALLS
                 FdKind.DB_SOCKET, FdKind.DNS_SOCKET, FdKind.EXTERNAL_NETWORK_SOCKET, FdKind.EVENT_LOOP_SELECTOR, FdKind.OTHER, null -> false
             }
-        if (forbidden) {
-            val target = obs.pathOperand ?: obs.fdMeta?.path.orEmpty()
-            recordViolation(obs, ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD, "Blocking file I/O on $target")
+        return if (forbidden) {
+            val target = obs.pathOperand ?: obs.fdMeta?.path ?: "<unreadable-path>"
+            ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD to "Blocking file I/O on $target"
+        } else {
+            null
         }
     }
 
-    private fun evaluateSocketIo(obs: NonBlockingObservation) {
-        if (obs.syscall !in SOCKET_IO_SYSCALLS) return
-        val meta = obs.fdMeta ?: return
+    private fun classifySocketIo(obs: NonBlockingObservation): Pair<ViolationRule, String>? {
+        if (obs.syscall !in SOCKET_IO_SYSCALLS) return null
+        val meta = obs.fdMeta ?: return null
         val isSocket =
             when (meta.kind) {
                 FdKind.DB_SOCKET, FdKind.DNS_SOCKET, FdKind.EXTERNAL_NETWORK_SOCKET -> true
@@ -173,9 +196,11 @@ internal class NonBlockingPurityEvaluator(
                 FdKind.OTHER,
                 -> false
             }
-        if (isSocket && !meta.nonBlocking) {
+        return if (isSocket && !meta.nonBlocking) {
             val peer = meta.peer?.toString() ?: "unconnected"
-            recordViolation(obs, ViolationRule.BLOCKING_SOCKET_ON_NONBLOCKING_THREAD, "Blocking socket I/O (O_NONBLOCK=false) on $peer")
+            ViolationRule.BLOCKING_SOCKET_ON_NONBLOCKING_THREAD to "Blocking socket I/O (O_NONBLOCK=false) on $peer"
+        } else {
+            null
         }
     }
 
@@ -209,6 +234,13 @@ internal class NonBlockingPurityEvaluator(
     }
 
     internal companion object {
+        private val IGNORED_SELECTOR_SYSCALLS =
+            setOf(
+                ObservedTestSyscall.EPOLL_WAIT,
+                ObservedTestSyscall.EPOLL_PWAIT,
+                ObservedTestSyscall.EPOLL_PWAIT2,
+            )
+
         private val BLOCKING_POLL_SYSCALLS =
             setOf(
                 ObservedTestSyscall.POLL,
@@ -275,8 +307,14 @@ internal class NonBlockingPurityEvaluator(
             )
 
         private const val ANY_SCOPE_ID = 0L
+        private const val LINUX_COMM_MAX_LEN = 15
 
         private val FD_ARG_SYSCALLS = SOCKET_IO_SYSCALLS + FD_DISK_SYSCALLS
+
+        private class Phase1Candidate(
+            val correlation: TaskCorrelation,
+            val needsFullNameDisambiguation: Boolean,
+        )
 
         fun <T> execute(
             spec: NonBlockingSpec,
@@ -323,25 +361,88 @@ internal class NonBlockingPurityEvaluator(
             spec: NonBlockingSpec,
             startNanos: AtomicLong,
         ) {
+            if (ctx.syscall in IGNORED_SELECTOR_SYSCALLS) return
             val isFutex = ctx.syscall == ObservedTestSyscall.FUTEX || ctx.syscall == ObservedTestSyscall.FUTEX_WAITV
+            val phase1 = resolvePhase1Candidate(ctx, evaluator, spec, isFutex) ?: return
+            val provisional = buildProvisionalObservation(ctx, config, startNanos, phase1.correlation)
+            if (evaluator.classifyViolation(provisional) == null) return
+            val finalCorr = resolveFinalCorrelation(ctx, spec, isFutex, phase1)
+            if (!InternalSnapshotGuard.isActive(finalCorr.logicalThreadId)) {
+                evaluator.evaluateSyscall(provisional.withCorrelation(finalCorr))
+            }
+        }
+
+        private fun resolvePhase1Candidate(
+            ctx: InspectedNotifContext,
+            evaluator: NonBlockingPurityEvaluator,
+            spec: NonBlockingSpec,
+            isFutex: Boolean,
+        ): Phase1Candidate? {
             val initialCorr =
                 ActiveTaskRegistry.resolveAtFreeze(
                     tid = ctx.tid,
                     captureStack = false,
-                    resolveUnregisteredPlatform = spec.includeUnboundMatchingThreads,
+                    resolveUnregisteredPlatform = spec.includeUnboundMatchingThreads && !isFutex,
+                    trappedSyscall = ctx.syscall,
                 )
-            if (!evaluator.isMonitoredActiveThread(initialCorr) || (isFutex && !evaluator.isTaskActiveForScope(initialCorr))) return
-            val corr =
-                if (spec.captureStackTraces && !isFutex) {
-                    ActiveTaskRegistry.resolveAtFreeze(
-                        tid = ctx.tid,
-                        osThreadNameOverride = initialCorr.osThreadName,
-                        captureStack = true,
-                    )
-                } else {
-                    initialCorr
-                }
-            if (!evaluator.isMonitoredActiveThread(corr)) return
+            if (InternalSnapshotGuard.isActive(initialCorr.logicalThreadId)) return null
+            if (isFutex && !evaluator.isTaskActiveForScope(initialCorr)) return null
+            val initialMonitored = evaluator.isMonitoredActiveThread(initialCorr)
+            val needsDisambiguation =
+                !initialMonitored && isPotentialTruncatedUnboundMatch(initialCorr, spec, isFutex, evaluator)
+            return if (initialMonitored || needsDisambiguation) {
+                Phase1Candidate(initialCorr, needsFullNameDisambiguation = needsDisambiguation)
+            } else {
+                null
+            }
+        }
+
+        private fun isPotentialTruncatedUnboundMatch(
+            corr: TaskCorrelation,
+            spec: NonBlockingSpec,
+            isFutex: Boolean,
+            evaluator: NonBlockingPurityEvaluator,
+        ): Boolean {
+            val osName = corr.osThreadName ?: return false
+            val eligible =
+                spec.includeUnboundMatchingThreads &&
+                    !isFutex &&
+                    !corr.isTaskActive &&
+                    osName.length == LINUX_COMM_MAX_LEN
+            return eligible &&
+                !evaluator.matchesExcluded(osName) &&
+                LiveStackCorrelator.hasMatchingUnboundThreadPrefix(
+                    osName = osName,
+                    regex = spec.threadNameRegex,
+                    excludeThreads = ActiveTaskRegistry.boundPlatformThreads(),
+                )
+        }
+
+        private fun resolveFinalCorrelation(
+            ctx: InspectedNotifContext,
+            spec: NonBlockingSpec,
+            isFutex: Boolean,
+            phase1: Phase1Candidate,
+        ): TaskCorrelation {
+            val needsPhase2 = (spec.captureStackTraces && !isFutex) || phase1.needsFullNameDisambiguation
+            if (!needsPhase2) return phase1.correlation
+            val resolved =
+                ActiveTaskRegistry.resolveAtFreeze(
+                    tid = ctx.tid,
+                    osThreadNameOverride = phase1.correlation.osThreadName,
+                    captureStack = true,
+                    resolveUnregisteredPlatform = spec.includeUnboundMatchingThreads && !isFutex,
+                    trappedSyscall = ctx.syscall,
+                )
+            return if (spec.captureStackTraces) resolved else resolved.withoutStackTrace()
+        }
+
+        private fun buildProvisionalObservation(
+            ctx: InspectedNotifContext,
+            config: FdClassifierConfig,
+            startNanos: AtomicLong,
+            corr: TaskCorrelation,
+        ): NonBlockingObservation {
             val pollNonZero = hasNonZeroPollTimeout(ctx)
             val fdMeta = resolveObservationFdMetadata(ctx, config, pollNonZero)
             var path: String? = null
@@ -350,28 +451,26 @@ internal class NonBlockingPurityEvaluator(
                 NativeArena.ofConfined().use { arena ->
                     with(arena) {
                         path = ctx.payloadReader.readPathOperand(Tid(ctx.tid), ctx.syscall, ctx.args)
-                        pathWriteIntent = ctx.payloadReader.hasPathWriteIntent(Tid(ctx.tid), ctx.syscall, ctx.args)
+                        pathWriteIntent = ctx.payloadReader.hasFailClosedPathWriteIntent(Tid(ctx.tid), ctx.syscall, ctx.args)
                     }
                 }
             }
             val started = startNanos.get()
             val offsetMs = if (started > 0L) (System.nanoTime() - started) / NANOS_PER_MILLI else 0.0
-            evaluator.evaluateSyscall(
-                NonBlockingObservation(
-                    syscall = ctx.syscall,
-                    syscallNumber = ctx.syscallNumber,
-                    fdMeta = fdMeta,
-                    pathOperand = path,
-                    pollHasNonZeroTimeout = pollNonZero,
-                    correlation = corr,
-                    eventMeta =
-                        NonBlockingEventMeta(
-                            tid = ctx.tid,
-                            notifId = ctx.notifId,
-                            offsetMillis = offsetMs,
-                            hasPathWriteIntent = pathWriteIntent,
-                        ),
-                ),
+            return NonBlockingObservation(
+                syscall = ctx.syscall,
+                syscallNumber = ctx.syscallNumber,
+                fdMeta = fdMeta,
+                pathOperand = path,
+                pollHasNonZeroTimeout = pollNonZero,
+                correlation = corr,
+                eventMeta =
+                    NonBlockingEventMeta(
+                        tid = ctx.tid,
+                        notifId = ctx.notifId,
+                        offsetMillis = offsetMs,
+                        hasPathWriteIntent = pathWriteIntent,
+                    ),
             )
         }
 

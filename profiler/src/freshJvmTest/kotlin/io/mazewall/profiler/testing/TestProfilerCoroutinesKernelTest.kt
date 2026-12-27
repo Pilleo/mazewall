@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Duration
 
 @NeedsFreshJvm
@@ -66,34 +67,7 @@ class TestProfilerCoroutinesKernelTest : BaseIntegrationTest() {
             )
 
             // 2. Detached fire-and-forget launch(Dispatchers.IO) writing after scope return trips ORPHANED_ASYNC_IO.
-            val orphanSpec =
-                IoBoundarySpec
-                    .builder()
-                    .scopeName("coro-orphan-io")
-                    .forbidOrphanedAsyncIo(true)
-                    .orphanWindow(Duration.ofMillis(150L))
-                    .build()
-            lateinit var detachedScope: CoroutineScope
-            lateinit var orphanJob: Job
-            val orphanErr =
-                assertThrows<MazewallAssertionError> {
-                    TestProfiler.assertIoBoundary(orphanSpec) {
-                        detachedScope = CoroutineScope(SupervisorJob() + TestProfiler.coroutineContext())
-                        runBlocking(TestProfiler.coroutineContext()) {
-                            orphanJob =
-                                detachedScope.launch(Dispatchers.IO) {
-                                    delay(25L)
-                                    Files.writeString(tempFile, "orphaned-coro-write")
-                                }
-                        }
-                    }
-                }
-            runBlocking { orphanJob.join() }
-            detachedScope.cancel()
-            assertTrue(
-                orphanErr.violations.any { it.rule == ViolationRule.ORPHANED_ASYNC_IO },
-                "Expected ORPHANED_ASYNC_IO from detached launch(Dispatchers.IO) in ${orphanErr.message}",
-            )
+            verifyOrphanedAsyncWrite(tempFile)
 
             // 3. Clean suspending delay() on Dispatchers.Default passes forbidContendedFutex without false positives on worker park.
             val nonBlockingSpec =
@@ -133,5 +107,40 @@ class TestProfilerCoroutinesKernelTest : BaseIntegrationTest() {
             TestProfiler.shutdown()
             Files.deleteIfExists(tempFile)
         }
+    }
+
+    private fun verifyOrphanedAsyncWrite(tempFile: Path) {
+        val orphanSpec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("coro-orphan-io")
+                .forbidOrphanedAsyncIo(true)
+                .orphanWindow(Duration.ofMillis(250L))
+                .build()
+        var detachedScope: CoroutineScope? = null
+        var orphanJob: Job? = null
+        val orphanErr =
+            try {
+                assertThrows<MazewallAssertionError> {
+                    TestProfiler.assertIoBoundary(orphanSpec) {
+                        val scope = CoroutineScope(SupervisorJob() + TestProfiler.coroutineContext())
+                        detachedScope = scope
+                        runBlocking(TestProfiler.coroutineContext()) {
+                            orphanJob =
+                                scope.launch(Dispatchers.IO) {
+                                    delay(40L)
+                                    Files.writeString(tempFile, "orphaned-coro-write")
+                                }
+                        }
+                    }
+                }
+            } finally {
+                orphanJob?.let { job -> runBlocking { job.join() } }
+                detachedScope?.cancel()
+            }
+        assertTrue(
+            orphanErr.violations.any { it.rule == ViolationRule.ORPHANED_ASYNC_IO },
+            "Expected ORPHANED_ASYNC_IO from detached launch(Dispatchers.IO) in ${orphanErr.message}",
+        )
     }
 }

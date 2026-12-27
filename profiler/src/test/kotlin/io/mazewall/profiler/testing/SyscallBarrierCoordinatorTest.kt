@@ -247,7 +247,11 @@ class SyscallBarrierCoordinatorTest {
         org.junit.jupiter.api
             .assertThrows<IllegalArgumentException> { SyscallMatchers.stackFrameMatching("", "m") }
         org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { SyscallMatchers.stackFrameMatching("   ", "m") }
+        org.junit.jupiter.api
             .assertThrows<IllegalArgumentException> { SyscallMatchers.stackFrameMatching("c", "") }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { SyscallMatchers.stackFrameMatching("c", "   ") }
     }
 
     @Test
@@ -450,9 +454,13 @@ class SyscallBarrierCoordinatorTest {
         assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(0, "com.example") }
         assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(70_000, "com.example") }
         assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(443, "") }
+        assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(443, "   ") }
         assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(443, "com.example", "") }
+        assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(443, "com.example", " \t ") }
         assertThrows<IllegalArgumentException> { SyscallMatchers.writeFromStack("") }
+        assertThrows<IllegalArgumentException> { SyscallMatchers.writeFromStack("   ") }
         assertThrows<IllegalArgumentException> { SyscallMatchers.writeFromStack("com.example", "") }
+        assertThrows<IllegalArgumentException> { SyscallMatchers.writeFromStack("com.example", " \t ") }
     }
 
     @Test

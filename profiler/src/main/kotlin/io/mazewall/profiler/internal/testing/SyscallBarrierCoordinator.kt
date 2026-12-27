@@ -18,7 +18,10 @@ import io.mazewall.profiler.api.SyscallMatcher
 import io.mazewall.profiler.api.ViolationRule
 import io.mazewall.profiler.api.WriteOnlySyscallMatcher
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
 // @ref: docs/architecture/proposal-testing-profiler.md
@@ -335,6 +338,9 @@ internal class SyscallBarrierCoordinator(
             block: () -> T,
         ): T {
             val sink = RuntimeBarrierReleaseSink()
+            if (barrier.releaseOrder == BarrierReleaseOrder.FIFO_STAGGERED && barrier.parties > 1) {
+                sink.prestartStaggerWorker()
+            }
             val coordinator = SyscallBarrierCoordinator(barrier, sink)
             val (holdTimeoutMs, watchdogTimeoutMs) = computeTimeoutConfig(barrier.timeout)
             val config = FdClassifierConfig()
@@ -473,6 +479,7 @@ internal class SyscallBarrierCoordinator(
 
         private class LazyTaskCorrelation(
             private val tid: Int,
+            private val trappedSyscall: ObservedTestSyscall,
         ) {
             private var cached: TaskCorrelation? = null
             private var capturedStack: Boolean = false
@@ -482,7 +489,7 @@ internal class SyscallBarrierCoordinator(
                 return if (existing != null && (!captureStack || capturedStack)) {
                     existing
                 } else {
-                    ActiveTaskRegistry.resolveAtFreeze(tid, captureStack = captureStack).also {
+                    ActiveTaskRegistry.resolveAtFreeze(tid, captureStack = captureStack, trappedSyscall = trappedSyscall).also {
                         cached = it
                         capturedStack = captureStack
                     }
@@ -507,7 +514,7 @@ internal class SyscallBarrierCoordinator(
             val tlsForTarget = tls && isTlsCandidateForMatcher(barrier.matcher, fdMeta)
             if (tlsForTarget) coordinator.recordTlsSample(true)
             val preview = payload?.previewBytes?.let { String(it, StandardCharsets.ISO_8859_1) }.orEmpty()
-            val lazyCorr = LazyTaskCorrelation(ctx.tid)
+            val lazyCorr = LazyTaskCorrelation(ctx.tid, ctx.syscall)
             val matchCtx =
                 SyscallMatchContext(
                     syscallName = ctx.syscall.linuxName,
@@ -656,12 +663,22 @@ internal class SyscallBarrierCoordinator(
         private val releaseFn: (LongArray) -> Unit = TestProfilerRuntime::releaseNotifs,
     ) : BarrierReleaseSink {
         private val stateLock = Any()
+        private val staggerSignal = CompletableFuture<Pair<Long, LongArray>>()
         private var staggerThread: Thread? = null
         private var pendingIds: LongArray = LongArray(0)
         private var cancelled: Boolean = false
 
         override fun release(notifIds: LongArray) {
             releaseFn(notifIds)
+        }
+
+        fun prestartStaggerWorker() {
+            val thread = newStaggerThread { runPrestartedWorker() }
+            val shouldStart =
+                synchronized(stateLock) {
+                    (!cancelled && staggerThread == null).also { if (it) staggerThread = thread }
+                }
+            if (shouldStart) thread.start()
         }
 
         override fun scheduleStaggered(
@@ -672,26 +689,48 @@ internal class SyscallBarrierCoordinator(
             releaseFn(longArrayOf(notifIds[0]))
             if (notifIds.size == 1) return
             val rest = notifIds.copyOfRange(1, notifIds.size)
-            val immediateRelease: LongArray? =
-                synchronized(stateLock) {
-                    if (cancelled) {
-                        rest
+            var immediateRelease: LongArray? = null
+            var threadToStart: Thread? = null
+            var signalPrestarted = false
+            synchronized(stateLock) {
+                if (cancelled) {
+                    immediateRelease = rest
+                } else {
+                    pendingIds = rest
+                    val existing = staggerThread
+                    if (existing != null) {
+                        signalPrestarted = true
                     } else {
-                        pendingIds = rest
-                        val thread =
-                            Thread
-                                .ofPlatform()
-                                .daemon(true)
-                                .name("mazewall-barrier-stagger")
-                                .unstarted { runStaggeredRelease(delayMillis, rest) }
+                        val thread = newStaggerThread { runStaggeredRelease(delayMillis, rest) }
                         staggerThread = thread
-                        thread.start()
-                        null
+                        threadToStart = thread
                     }
                 }
-            if (immediateRelease != null) {
-                releaseFn(immediateRelease)
             }
+            immediateRelease?.let(releaseFn)
+            if (signalPrestarted) staggerSignal.complete(delayMillis to rest) else threadToStart?.start()
+        }
+
+        private fun newStaggerThread(task: Runnable): Thread =
+            Thread
+                .ofPlatform()
+                .daemon(true)
+                .name("mazewall-barrier-stagger")
+                .unstarted(task)
+
+        private fun runPrestartedWorker() {
+            val batch =
+                try {
+                    staggerSignal.get()
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    null
+                } catch (_: CancellationException) {
+                    null
+                } catch (_: ExecutionException) {
+                    null
+                } ?: return
+            runStaggeredRelease(batch.first, batch.second)
         }
 
         private fun runStaggeredRelease(
@@ -706,20 +745,14 @@ internal class SyscallBarrierCoordinator(
                     } catch (_: InterruptedException) {
                         Thread.currentThread().interrupt()
                         val remaining = synchronized(stateLock) { takePendingLocked(rest, idx) }
-                        if (remaining.isNotEmpty()) {
-                            releaseFn(remaining)
-                        }
+                        if (remaining.isNotEmpty()) releaseFn(remaining)
                         return
                     }
                 }
                 val toRelease = synchronized(stateLock) { takeNextLocked(rest, idx) }
-                if (toRelease.isNotEmpty()) {
-                    releaseFn(toRelease)
-                }
+                if (toRelease.isNotEmpty()) releaseFn(toRelease)
             }
-            synchronized(stateLock) {
-                pendingIds = LongArray(0)
-            }
+            synchronized(stateLock) { pendingIds = LongArray(0) }
         }
 
         private fun takeNextLocked(
@@ -749,18 +782,15 @@ internal class SyscallBarrierCoordinator(
                     existing?.interrupt()
                     existing
                 }
-            if (threadToJoin != null) {
-                joinQuietly(threadToJoin, WATCHDOG_JOIN_MS)
-            }
+            staggerSignal.cancel(false)
+            if (threadToJoin != null) joinQuietly(threadToJoin, WATCHDOG_JOIN_MS)
             val leftover =
                 synchronized(stateLock) {
                     val remaining = pendingIds
                     pendingIds = LongArray(0)
                     remaining
                 }
-            if (leftover.isNotEmpty()) {
-                releaseFn(leftover)
-            }
+            if (leftover.isNotEmpty()) releaseFn(leftover)
         }
     }
 }

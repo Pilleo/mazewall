@@ -23,7 +23,9 @@ import org.opentest4j.TestAbortedException
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -421,8 +423,8 @@ class LiveStackCorrelatorTest {
         val rawPool = Executors.newFixedThreadPool(2)
         val dynamicExec: Executor = TestProfiler.wrap(rawPool as Executor)
         val dynamicSvc = TestProfiler.wrap(rawPool)
-        val dynamicTf = TestProfiler.wrap(Thread.ofPlatform().factory())
-        val dynamicVtTf = TestProfiler.wrap(Thread.ofVirtual().factory())
+        val dynamicTf = TestProfiler.wrapThreadFactory(Thread.ofPlatform().factory())
+        val dynamicVtTf = TestProfiler.wrapThreadFactory(Thread.ofVirtual().factory())
         try {
             // Outside any scope, dynamic executor runs without spurious scope binding.
             val outsideScopeSeen = AtomicLong(-1L)
@@ -473,8 +475,8 @@ class LiveStackCorrelatorTest {
                 vt.join(5_000L)
                 assertEquals(sid, vtSeen.get())
 
-                val wrappedRunnable = TestProfiler.wrap(Runnable { execSeen.set(TestProfiler.currentScopeId()) })
-                val wrappedCallable = TestProfiler.wrap(Callable { TestProfiler.currentScopeId() })
+                val wrappedRunnable = TestProfiler.wrapRunnable { execSeen.set(TestProfiler.currentScopeId()) }
+                val wrappedCallable = TestProfiler.wrapCallable { TestProfiler.currentScopeId() }
                 val pinnedSeen = AtomicLong(-1L)
                 TestProfiler.runInTask(sid + 50L) {
                     pinnedSeen.set(TestProfiler.currentScopeId())
@@ -492,12 +494,12 @@ class LiveStackCorrelatorTest {
             val pinnedSvc = TestProfiler.wrap(rawPool, 777L)
             assertEquals(777L, pinnedSvc.submit(Callable { TestProfiler.currentScopeId() }).get(5L, TimeUnit.SECONDS))
             val pinnedTfSeen = AtomicLong(-1L)
-            val pinnedTf = TestProfiler.wrap(Thread.ofPlatform().factory(), 888L)
+            val pinnedTf = TestProfiler.wrapThreadFactory(Thread.ofPlatform().factory(), 888L)
             val pinnedThread = pinnedTf.newThread { pinnedTfSeen.set(TestProfiler.currentScopeId()) }
             pinnedThread.start()
             pinnedThread.join(5_000L)
             assertEquals(888L, pinnedTfSeen.get())
-            assertEquals(999L, TestProfiler.wrap(Callable { TestProfiler.currentScopeId() }, 999L).call())
+            assertEquals(999L, TestProfiler.wrapCallable(Callable { TestProfiler.currentScopeId() }, 999L).call())
 
             // Blank scopeName validation on IoBoundarySpec and NonBlockingSpec.
             assertThrows(IllegalArgumentException::class.java) { IoBoundarySpec.builder().scopeName("   ") }
@@ -507,6 +509,93 @@ class LiveStackCorrelatorTest {
             assertTrue(dynamicSvc.awaitTermination(5L, TimeUnit.SECONDS))
             assertTrue(dynamicSvc.isShutdown)
             assertTrue(dynamicSvc.isTerminated)
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `pinned wrappers reject non-positive scopeId, stale creationScopeId never rebinds, and service delegates batch and close`() {
+        ActiveTaskRegistry.clearForTest()
+        val rawPool = Executors.newFixedThreadPool(2)
+        val reusableSvc = TestProfiler.wrap(Executors.newFixedThreadPool(2))
+        try {
+            // All 5 pinned wrap* overloads must reject scopeId <= 0L fail-closed.
+            for (badScopeId in listOf(0L, -1L, Long.MIN_VALUE)) {
+                assertThrows(IllegalArgumentException::class.java) { TestProfiler.wrap(Executor { it.run() }, badScopeId) }
+                assertThrows(IllegalArgumentException::class.java) { TestProfiler.wrap(rawPool, badScopeId) }
+                assertThrows(IllegalArgumentException::class.java) {
+                    TestProfiler.wrapThreadFactory(Thread.ofPlatform().factory(), badScopeId)
+                }
+                assertThrows(IllegalArgumentException::class.java) { TestProfiler.wrapRunnable(Runnable {}, badScopeId) }
+                assertThrows(IllegalArgumentException::class.java) { TestProfiler.wrapCallable(Callable { 1 }, badScopeId) }
+            }
+
+            // Wrapping executors or thread factories mid-scope must NOT rebind to the dead scope after it closes.
+            lateinit var midScopeExec: Executor
+            lateinit var midScopeSvc: ExecutorService
+            lateinit var midScopeTf: ThreadFactory
+            var closedScopeId = 0L
+            ActiveTaskRegistry.runInScope { sid ->
+                closedScopeId = sid
+                midScopeExec = TestProfiler.wrap(rawPool as Executor)
+                midScopeSvc = TestProfiler.wrap(rawPool)
+                midScopeTf = TestProfiler.wrapThreadFactory(Thread.ofPlatform().factory())
+                assertEquals(sid, midScopeSvc.submit(Callable { TestProfiler.currentScopeId() }).get(5L, TimeUnit.SECONDS))
+            }
+            assertFalse(ActiveTaskRegistry.isScopeActive(closedScopeId))
+
+            val staleExecSeen = AtomicLong(-1L)
+            val staleExecDone = CountDownLatch(1)
+            midScopeExec.execute {
+                staleExecSeen.set(TestProfiler.currentScopeId())
+                staleExecDone.countDown()
+            }
+            assertTrue(staleExecDone.await(5L, TimeUnit.SECONDS))
+            assertEquals(0L, staleExecSeen.get())
+            assertEquals(0L, midScopeSvc.submit(Callable { TestProfiler.currentScopeId() }).get(5L, TimeUnit.SECONDS))
+
+            val staleTfSeen = AtomicLong(-1L)
+            val staleThread = midScopeTf.newThread { staleTfSeen.set(TestProfiler.currentScopeId()) }
+            staleThread.start()
+            staleThread.join(5_000L)
+            assertEquals(0L, staleTfSeen.get())
+
+            // Sequential reuse across two distinct scopes + submit(Runnable), invokeAll(timeout), and invokeAny.
+            var firstScopeId = 0L
+            ActiveTaskRegistry.runInScope { scopeA ->
+                firstScopeId = scopeA
+                val runnableSeen = AtomicLong(-1L)
+                reusableSvc.submit(Runnable { runnableSeen.set(TestProfiler.currentScopeId()) }).get(5L, TimeUnit.SECONDS)
+                assertEquals(scopeA, runnableSeen.get())
+
+                val timedBatch =
+                    reusableSvc
+                        .invokeAll(
+                            listOf(Callable { TestProfiler.currentScopeId() }, Callable { TestProfiler.currentScopeId() }),
+                            5L,
+                            TimeUnit.SECONDS,
+                        ).map { it.get(5L, TimeUnit.SECONDS) }
+                assertEquals(listOf(scopeA, scopeA), timedBatch)
+                assertEquals(
+                    scopeA,
+                    reusableSvc.invokeAny(listOf(Callable { TestProfiler.currentScopeId() }, Callable { TestProfiler.currentScopeId() })),
+                )
+            }
+            assertEquals(0L, reusableSvc.submit(Callable { TestProfiler.currentScopeId() }).get(5L, TimeUnit.SECONDS))
+
+            ActiveTaskRegistry.runInScope { scopeB ->
+                assertTrue(scopeB != firstScopeId)
+                assertEquals(scopeB, reusableSvc.submit(Callable { TestProfiler.currentScopeId() }).get(5L, TimeUnit.SECONDS))
+            }
+
+            // JDK 25 ExecutorService.close() delegates cleanly and terminates the pool.
+            reusableSvc.close()
+            assertTrue(reusableSvc.isShutdown)
+            assertTrue(reusableSvc.isTerminated)
+        } finally {
+            rawPool.shutdown()
+            assertTrue(rawPool.awaitTermination(5L, TimeUnit.SECONDS))
+            reusableSvc.close()
             ActiveTaskRegistry.clearForTest()
         }
     }

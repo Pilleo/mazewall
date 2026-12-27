@@ -1,19 +1,30 @@
+@file:OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package io.mazewall.profiler.internal.testing
 
-import kotlinx.coroutines.ThreadContextElement
+import kotlinx.coroutines.CopyableThreadContextElement
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
 /**
- * [ThreadContextElement] that enters and exits [ActiveTaskRegistry] task attribution on coroutine
- * resume and suspend boundaries, keeping idle dispatcher workers unattributed while parked.
+ * [CopyableThreadContextElement] that enters and exits [ActiveTaskRegistry] task attribution on
+ * coroutine resume and suspend boundaries, keeping idle dispatcher workers unattributed while
+ * parked and capturing the launching scope for child coroutines when created dynamically (`0L`).
  */
 internal class CoroutineThreadContextElement(
     private val pinnedScopeId: Long,
 ) : AbstractCoroutineContextElement(Key),
-    ThreadContextElement<AutoCloseable?> {
+    CopyableThreadContextElement<AutoCloseable?> {
+    override fun copyForChild(): CopyableThreadContextElement<AutoCloseable?> {
+        if (pinnedScopeId > 0L) return this
+        val parentSid = ActiveTaskRegistry.currentScopeId()
+        return if (parentSid > 0L) CoroutineThreadContextElement(parentSid) else this
+    }
+
+    override fun mergeForChild(overwritingElement: CoroutineContext.Element): CoroutineContext = overwritingElement
+
     override fun updateThreadContext(context: CoroutineContext): AutoCloseable? {
         val sid = pinnedScopeId.takeIf { it > 0L } ?: ActiveTaskRegistry.currentScopeId()
         return if (sid > 0L) ActiveTaskRegistry.enterTask(sid) else null
