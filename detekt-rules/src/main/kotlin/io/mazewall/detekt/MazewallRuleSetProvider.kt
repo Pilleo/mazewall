@@ -24,6 +24,7 @@ class MazewallRuleSetProvider : RuleSetProvider {
                 ::NoVirtualThreadContainmentCall,
                 ::MustCaptureErrnoImmediately,
                 ::NoElseOnSealedWhen,
+                ::FatalErrorMustPropagate,
             ),
         )
 }

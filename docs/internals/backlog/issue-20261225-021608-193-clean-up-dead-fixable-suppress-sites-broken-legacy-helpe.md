@@ -33,6 +33,7 @@ open_questions: false
 1. Delete all 6 dead `MissingUseCall` suppressions, route ~20 catch blocks through `FailureBoundary`, migrate internal `ProcessBroker` to `Retireable`, fix `JfrBackendImpl:159` (`old?.use { it.stop() }`), normalize `SUPPRESSION-RATIONALE` categories in `.agents/CODE_QUALITY.md`, and remove magic numbers / stale `expected*` names.
 2. Delete `SeccompAction.priority` and misleading `ValidationKt` helpers / vacuous contracts.
 3. Set `LargeClass: 550`, add `CyclomaticComplexMethod` & `UnsafeCast` to `ForbiddenSuppress`, enable `UnusedImport` & `WildcardImport`, clean Gradle conventions & `libs.versions.toml`, replace `IsolatedProcessTester` `runCatching`, fix stale test names, and replace polling `Thread.sleep` waits with latches.
+4. Flip staged Wave 3/4/5 Detekt gate flags to `true` once pre-existing sites settle (`FatalErrorMustPropagate: active`, `NoBlockingOrNestedSynchronized.checkTwoHop`, `NoSideEffectInAtomicUpdate.checkTwoHop`, `PublicApiJavaInterop.checkPublicDataClasses`, `PublicApiJavaInterop.checkValueClassGenerics`) and lower `cpdCheck` `--minimum-tokens` to target `90` after Wave 4 deduplication.
 
 ### Module Boundary & Parallel-Agent Guardrails
 - Run as the final mechanical polish pass once module restructurings settle.

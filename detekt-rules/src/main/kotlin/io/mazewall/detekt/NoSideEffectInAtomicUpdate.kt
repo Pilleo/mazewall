@@ -1,10 +1,12 @@
 package io.mazewall.detekt
 
 import dev.detekt.api.Config
+import dev.detekt.api.Configuration
 import dev.detekt.api.Entity
 import dev.detekt.api.Finding
 import dev.detekt.api.RequiresAnalysisApi
 import dev.detekt.api.Rule
+import dev.detekt.api.config
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.resolution.KaFunctionCall
 import org.jetbrains.kotlin.analysis.api.resolution.resolveSuccessfulCall
@@ -34,6 +36,9 @@ class NoSideEffectInAtomicUpdate(
         "Avoid non-idempotent I/O, locking, or lifecycle side effects inside retryable atomic update or ConcurrentHashMap compute lambdas.",
     ),
     RequiresAnalysisApi {
+    @Configuration("Walk up to 2 hops into intra-module callees for side effects and Throwable.addSuppressed mutations.")
+    private val checkTwoHop: Boolean by config(false)
+
     @OptIn(KaExperimentalApi::class)
     override fun visitCallExpression(expression: KtCallExpression) {
         super.visitCallExpression(expression)
@@ -52,8 +57,15 @@ class NoSideEffectInAtomicUpdate(
             if (ownerFqName !in ATOMIC_OWNER_TYPES) return@analyze emptyList()
 
             val found = mutableListOf<Pair<KtCallExpression, String>>()
-            for (body in lambdaBodies) {
-                body.accept(
+            val visitedCallees = mutableSetOf<KtNamedFunction>()
+
+            fun walkBody(
+                currentBody: KtElement,
+                depth: Int,
+                reportAnchor: KtCallExpression?,
+                callTrail: String,
+            ) {
+                currentBody.accept(
                     object : KtTreeVisitorVoid() {
                         override fun visitLambdaExpression(lambdaExpression: KtLambdaExpression) {
                             // Do not descend into nested deferred lambdas.
@@ -72,9 +84,10 @@ class NoSideEffectInAtomicUpdate(
                         }
 
                         override fun visitCallExpression(inner: KtCallExpression) {
+                            val anchor = reportAnchor ?: inner
                             val innerName = inner.calleeExpression?.text
                             if (innerName == "synchronized") {
-                                found += inner to "synchronized(...)"
+                                found += anchor to if (callTrail.isEmpty()) "synchronized(...)" else "$callTrail -> synchronized(...)"
                                 return
                             }
                             val resolved = inner.resolveSuccessfulCall()
@@ -85,32 +98,44 @@ class NoSideEffectInAtomicUpdate(
                             if (method != null) {
                                 val reason =
                                     when {
-                                        method == "close" && receiverMatches(inner, AUTO_CLOSEABLE_TYPES) ->
+                                        method == "close" && receiverMatches(resolved, AUTO_CLOSEABLE_TYPES) ->
                                             "AutoCloseable.close()"
+                                        method == "addSuppressed" && receiverMatches(resolved, THROWABLE_TYPES) ->
+                                            "Throwable.addSuppressed()"
                                         declaredClass in NATIVE_EFFECT_TYPES ->
                                             "$declaredClass.$method()"
-                                        method in EXECUTOR_EFFECT_METHODS && receiverMatches(inner, EXECUTOR_TYPES) ->
+                                        method in EXECUTOR_EFFECT_METHODS && receiverMatches(resolved, EXECUTOR_TYPES) ->
                                             "Executor.$method()"
                                         declaredClass == "java.lang.Thread" && method in THREAD_EFFECT_METHODS ->
                                             "Thread.$method()"
-                                        method == "await" && receiverMatches(inner, LATCH_TYPES) ->
+                                        method == "await" && receiverMatches(resolved, LATCH_TYPES) ->
                                             "CountDownLatch.await()"
-                                        method in FUTURE_WAIT_METHODS && receiverMatches(inner, FUTURE_TYPES) ->
+                                        method in FUTURE_WAIT_METHODS && receiverMatches(resolved, FUTURE_TYPES) ->
                                             "Future.$method()"
                                         else -> null
                                     }
                                 if (reason != null) {
-                                    found += inner to reason
+                                    found += anchor to if (callTrail.isEmpty()) reason else "$callTrail -> $reason"
+                                }
+                            }
+                            if (checkTwoHop && depth < MAX_CALLEE_DEPTH) {
+                                val callee = sym?.psi as? KtNamedFunction
+                                if (callee != null && visitedCallees.add(callee)) {
+                                    val calleeLabel = callee.name ?: innerName ?: "<fn>"
+                                    val nextTrail = if (callTrail.isEmpty()) calleeLabel else "$callTrail -> $calleeLabel"
+                                    callee.bodyExpression?.let { calleeBody ->
+                                        walkBody(calleeBody, depth + 1, anchor, nextTrail)
+                                    }
                                 }
                             }
                             super.visitCallExpression(inner)
                         }
 
                         private fun receiverMatches(
-                            call: KtCallExpression,
+                            resolved: KaFunctionCall<*>?,
                             targets: Set<String>,
                         ): Boolean {
-                            val resolved = call.resolveSuccessfulCall() ?: return false
+                            if (resolved == null) return false
                             val declared = resolved.symbol.callableId
                                 ?.classId
                                 ?.asFqNameString()
@@ -134,6 +159,9 @@ class NoSideEffectInAtomicUpdate(
                         }
                     },
                 )
+            }
+            for (body in lambdaBodies) {
+                walkBody(body, depth = 0, reportAnchor = null, callTrail = "")
             }
             found
         }
@@ -163,6 +191,8 @@ class NoSideEffectInAtomicUpdate(
     }
 
     private companion object {
+        const val MAX_CALLEE_DEPTH = 2
+        val THROWABLE_TYPES = setOf("kotlin.Throwable", "java.lang.Throwable")
         val ATOMIC_UPDATE_METHODS =
             setOf(
                 "updateAndGet",

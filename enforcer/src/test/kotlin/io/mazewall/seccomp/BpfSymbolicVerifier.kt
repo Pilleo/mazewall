@@ -158,6 +158,118 @@ internal object BpfSymbolicVerifier {
         return result
     }
 
+    fun argLoOffset(argIndex: Int): Int = BpfSimulator.SECCOMP_DATA_ARGS_OFFSET + argIndex * 8
+
+    fun argHiOffset(argIndex: Int): Int = BpfSimulator.SECCOMP_DATA_ARGS_OFFSET + argIndex * 8 + 4
+
+    /**
+     * Returns program counters of every vacuous `ALU_AND 0` instruction, which zeroes the
+     * accumulator and can silently turn a guard into a constant branch.
+     */
+    fun findVacuousAluAndZero(program: List<BpfInstruction>): List<Int> =
+        program.mapIndexedNotNull { pc, inst ->
+            if (inst.code == 0x54.toShort() && inst.k == 0) pc else null
+        }
+
+    /**
+     * Returns program counters of conditional jump instructions (`JEQ`, `JGT`, `JSET`) where
+     * either the taken or fall-through branch is provably unsatisfiable under the active path
+     * constraints (including a zeroed accumulator from `ALU_AND 0`).
+     */
+    fun findDeadConditionalBranches(
+        program: List<BpfInstruction>,
+        maxPaths: Int = 50_000,
+    ): List<Int> {
+        val dead = LinkedHashSet<Int>()
+        var steps = 0
+
+        fun walk(
+            pc: Int,
+            acc: Expr?,
+            constraints: List<Constraint>,
+        ) {
+            check(++steps < maxPaths) { "Symbolic BPF path explosion (> $maxPaths steps)" }
+            if (pc !in program.indices) return
+            val inst = program[pc]
+            when (inst.code) {
+                0x20.toShort() -> walk(pc + 1, Expr.Word(inst.k), constraints)
+                0x54.toShort() -> {
+                    val base = requireNotNull(acc) { "ALU_AND with uninitialized accumulator at pc=$pc" }
+                    walk(pc + 1, Expr.And(base, inst.k), constraints)
+                }
+                0x05.toShort() -> walk(pc + inst.k + 1, acc, constraints)
+                0x06.toShort() -> Unit
+                0x15.toShort(), 0x25.toShort(), 0x45.toShort() -> {
+                    val base = requireNotNull(acc) { "Conditional jump with uninitialized accumulator at pc=$pc" }
+                    val (t, f) = branchConstraints(inst.code, base, inst.k)
+                    val trueOk = isConsistent(constraints, t)
+                    val falseOk = isConsistent(constraints, f)
+                    if (!trueOk || !falseOk) {
+                        dead.add(pc)
+                    }
+                    if (trueOk) walk(pc + inst.jt + 1, base, constraints + t)
+                    if (falseOk) walk(pc + inst.jf + 1, base, constraints + f)
+                }
+                else -> error("Unsupported opcode 0x${inst.code.toUByte().toString(16)} at pc=$pc")
+            }
+        }
+
+        walk(0, null, emptyList())
+        return dead.toList()
+    }
+
+    /**
+     * Returns `true` if any reachable path for `(arch, syscallNr)` inspects the upper 32-bit word
+     * (`argHi`) of argument [argIndex]. Required for 64-bit `ULONG64` argument checks.
+     */
+    fun inspectsArgHi(
+        paths: List<ReturnPath>,
+        arch: Arch,
+        syscallNr: Int,
+        argIndex: Int,
+    ): Boolean {
+        val hiOffset = argHiOffset(argIndex)
+        return paths.any { path ->
+            pathAllowsArchAndNr(path.constraints, arch.audit, syscallNr) &&
+                path.constraints.any { constraint -> exprReferencesOffset(constraint.expr, hiOffset) }
+        }
+    }
+
+    /**
+     * Proves `INT32` `SYSCALL_DEFINE` truncation monotonicity: for every supplied low 32-bit value,
+     * varying the upper 32 bits (`argHi`) must never alter the BPF verdict.
+     */
+    fun isInt32TruncationMonotonic(
+        program: List<BpfInstruction>,
+        arch: Arch,
+        syscallNr: Int,
+        argIndex: Int,
+        sampleLowValues: List<Int>,
+        highWordsToTest: List<Int> = listOf(0, 1, 0x7FFFFFFF, Int.MIN_VALUE, -1),
+    ): Boolean {
+        for (low in sampleLowValues) {
+            val baseArgs = LongArray(6)
+            baseArgs[argIndex] = low.toLong() and 0xFFFFFFFFL
+            val baseline = BpfSimulator.simulate(program, syscallNr, arch.audit, baseArgs)
+            for (hi in highWordsToTest) {
+                val args = LongArray(6)
+                args[argIndex] = ((hi.toLong() and 0xFFFFFFFFL) shl 32) or (low.toLong() and 0xFFFFFFFFL)
+                val verdict = BpfSimulator.simulate(program, syscallNr, arch.audit, args)
+                if (verdict != baseline) return false
+            }
+        }
+        return true
+    }
+
+    private fun exprReferencesOffset(
+        expr: Expr,
+        offset: Int,
+    ): Boolean =
+        when (expr) {
+            is Expr.Word -> expr.offset == offset
+            is Expr.And -> exprReferencesOffset(expr.word, offset)
+        }
+
     /** Returns true if `clone(CLONE_THREAD)` without `CLONE_NEW_*` always returns ACT_ALLOW. */
     fun cloneThreadAlwaysAllowed(
         program: List<BpfInstruction>,
@@ -214,8 +326,15 @@ internal object BpfSymbolicVerifier {
         existing: List<Constraint>,
         added: Constraint,
     ): Boolean {
-        val wordOffset = (added.expr as? Expr.Word)?.offset ?: return true
-        if (wordOffset != BpfSimulator.SECCOMP_DATA_NR_OFFSET && wordOffset != BpfSimulator.SECCOMP_DATA_ARCH_OFFSET) {
+        val addedExpr = added.expr
+        if (addedExpr is Expr.And && addedExpr.mask == 0) {
+            return added.matches(0, 0, EMPTY_ARGS)
+        }
+        val wordOffset = (addedExpr as? Expr.Word)?.offset ?: return true
+        if (wordOffset != BpfSimulator.SECCOMP_DATA_NR_OFFSET &&
+            wordOffset != BpfSimulator.SECCOMP_DATA_ARCH_OFFSET &&
+            !isArgOffset(wordOffset)
+        ) {
             return true
         }
         var lo = 0L
@@ -242,6 +361,11 @@ internal object BpfSymbolicVerifier {
             return pinned in lo..hi && pinned !in excluded
         }
         return (hi - lo + 1L) > excluded.count { it in lo..hi }
+    }
+
+    private fun isArgOffset(offset: Int): Boolean {
+        val rel = offset - BpfSimulator.SECCOMP_DATA_ARGS_OFFSET
+        return rel in 0..44 && rel % 4 == 0
     }
 
     private val EMPTY_ARGS = LongArray(6)

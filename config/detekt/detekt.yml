@@ -15,6 +15,9 @@ mazewall:
         # Tracked for follow-up ABI PR (83 domain value-class sites, 158 missing @JvmOverloads sites):
         checkValueClasses: false
         checkMissingJvmOverloads: false
+        # Staged Wave 3/4 toggles (tracked in issue-20261225-021608-193):
+        checkPublicDataClasses: false
+        checkValueClassGenerics: false
         # Pre-existing unsigned-type public API pending Tier E unfreeze:
         excludes:
             - "**/ContextId.kt"
@@ -22,8 +25,16 @@ mazewall:
         active: true
     NoSideEffectInAtomicUpdate:
         active: true
+        # Staged Wave 3 toggle (enable after -582 ProfilerSession fixes):
+        checkTwoHop: false
     NoBlockingOrNestedSynchronized:
         active: true
+        # Staged Wave 3 toggle (enable after -582 ProfilerSession fixes):
+        checkTwoHop: false
+    FatalErrorMustPropagate:
+        # Staged Wave 4/5 toggle (flip to active: true once pre-existing catch sites are remediated; tracked in issue-20261225-021608-193):
+        active: false
+        severity: error
     ConcurrentMutableStateBudget:
         active: true
         maxMutableFields: 6
@@ -848,6 +859,7 @@ style:
             - "EnumStateWithNullablePayload"
             - "ForbiddenMethodCall"
             - "MaxFileLength"
+            - "FatalErrorMustPropagate"
     ForbiddenVoid:
         active: true
         ignoreOverridden: false
