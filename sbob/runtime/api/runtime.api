@@ -85,34 +85,13 @@ public final class io/mazewall/sbob/runtime/JvmRuntimeFlagValidator {
 	public final fun validateStartup (Lio/mazewall/sbob/schema/SbobJvmProfile;Lio/mazewall/sbob/runtime/StartupFlagCheckInput;)V
 }
 
-public final class io/mazewall/sbob/runtime/KernelCapabilities {
-	public fun <init> (ZZZZIZ)V
-	public final fun component1 ()Z
-	public final fun component2 ()Z
-	public final fun component3 ()Z
-	public final fun component4 ()Z
-	public final fun component5 ()I
-	public final fun component6 ()Z
-	public final fun copy (ZZZZIZ)Lio/mazewall/sbob/runtime/KernelCapabilities;
-	public static synthetic fun copy$default (Lio/mazewall/sbob/runtime/KernelCapabilities;ZZZZIZILjava/lang/Object;)Lio/mazewall/sbob/runtime/KernelCapabilities;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getLandlockAbiVersion ()I
-	public final fun getLandlockSupported ()Z
-	public final fun getLandlockTsyncSupported ()Z
-	public final fun getSeccompSupported ()Z
-	public final fun getSeccompTsyncSupported ()Z
-	public fun hashCode ()I
-	public final fun isLinux ()Z
-	public fun toString ()Ljava/lang/String;
-}
-
 public abstract interface class io/mazewall/sbob/runtime/KernelEnforcementBackend {
 	public abstract fun applyPerTaskIoUringRestriction (Z)V
 	public abstract fun applyProcessLandlockWriteAllowlist (Ljava/util/Set;Z)V
 	public fun applyProcessLandlockWriteAllowlist (Ljava/util/Set;ZZZ)V
 	public abstract fun hasActiveIoUringSqPollThread ()Z
 	public abstract fun installProcessSeccomp (Lio/mazewall/enforcer/api/Policy;)V
-	public abstract fun probeCapabilities ()Lio/mazewall/sbob/runtime/KernelCapabilities;
+	public abstract fun probeCapabilities ()Lio/mazewall/enforcer/api/KernelFeatureMatrix;
 }
 
 public final class io/mazewall/sbob/runtime/KernelEnforcementBackend$DefaultImpls {

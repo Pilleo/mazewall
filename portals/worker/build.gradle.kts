@@ -28,14 +28,6 @@ kotlin {
             exclude {
                 annotatedWith.add("io.mazewall.platform.lifecycle.MazewallInternal")
             }
-            include {
-                byNames.addAll(
-                    "io.mazewall.portal.worker.PortalGeneratedDescriptorsKt",
-                    "io.mazewall.portal.worker.PortalWorkerConstructionContext",
-                    "io.mazewall.portal.worker.PortalWorkerFactory",
-                    "io.mazewall.portal.worker.PortalWorkerMain",
-                )
-            }
         }
     }
 }
@@ -50,13 +42,14 @@ kotlinCompilations.named(profileDiagnostics.name) {
 }
 
 val portalWorkerRuntimeJars: FileCollection =
-    configurations
-        .named("runtimeClasspath")
-        .get()
-        .incoming
-        .artifactView {
-            attributes.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
-        }.files
+    files(
+        configurations.named("runtimeClasspath").map { cfg ->
+            cfg.incoming
+                .artifactView {
+                    attributes.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
+                }.files
+        },
+    )
 
 val portalWorkerJarFiles: FileCollection = portalWorkerRuntimeJars + files(tasks.named<Jar>("jar").flatMap { it.archiveFile })
 

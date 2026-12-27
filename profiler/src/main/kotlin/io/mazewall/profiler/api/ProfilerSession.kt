@@ -23,6 +23,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** Owns one operation's listeners, TID mappings, buffered observations, and cleanup result. */
 internal class ProfilerSession(
@@ -229,20 +230,99 @@ internal class ProfilerSession(
     @IgnorableReturnValue
     fun closeWithResult(): SeccompCleanupOutcome {
         closeSessionPhase()
+        val snapshot = listeners.toList()
+        var drainFailure: Throwable? = null
+        var fatalFailure: Error? = null
+        try {
+            // Broadcast pass-through and join reader/collector threads concurrently so drain timeouts overlap,
+            // then close descriptors sequentially so a fatal Error preserves unattempted listener ownership.
+            snapshot.forEach { it.requestPassThrough() }
+            drainListenersConcurrently(snapshot)
+            snapshot.forEach { it.finishClose() }
+        } catch (failure: Exception) {
+            drainFailure = failure
+        } catch (failure: Error) {
+            fatalFailure = failure
+        }
         val (outcome, completedNormal) = synchronized(cleanupLock) {
-            try {
-                listeners.forEach { it.closeWithResult() }
-                cleanupOutcome = currentCleanupOutcome()
-                cleanupOutcome to true
-            } catch (failure: Exception) {
-                cleanupOutcome = currentCleanupOutcome(failure)
-                cleanupOutcome to false
-            } catch (failure: Error) {
-                cleanupOutcome = currentCleanupOutcome(failure)
-                throw failure
+            if (fatalFailure != null) {
+                cleanupOutcome = currentCleanupOutcome(fatalFailure)
+                throw fatalFailure
             }
+            cleanupOutcome = currentCleanupOutcome(drainFailure)
+            cleanupOutcome to (drainFailure == null)
         }
         return if (completedNormal) settleAfterClose(outcome) else outcome
+    }
+
+    private fun drainListenersConcurrently(snapshot: List<ProfilerTraceListener>) {
+        if (snapshot.isEmpty()) return
+        if (snapshot.size == 1) {
+            snapshot.single().joinThreadsForDrain()
+            return
+        }
+        val firstFailure = AtomicReference<Throwable?>(null)
+        val threads =
+            snapshot.mapIndexed { index, listener ->
+                Thread
+                    .ofPlatform()
+                    .daemon(true)
+                    .name("profiler-listener-drain-$index")
+                    .start { drainSingleListener(listener, firstFailure) }
+            }
+        joinAllUninterruptibly(threads)
+        firstFailure.get()?.let { throw it }
+    }
+
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Propagate the first listener drain failure after every concurrent drain thread finishes.
+    @Suppress("TooGenericExceptionCaught")
+    private fun drainSingleListener(
+        listener: ProfilerTraceListener,
+        firstFailure: AtomicReference<Throwable?>,
+    ) {
+        try {
+            listener.joinThreadsForDrain()
+        } catch (failure: Exception) {
+            recordDrainFailure(firstFailure, failure)
+        } catch (failure: Error) {
+            recordDrainFailure(firstFailure, failure)
+        }
+    }
+
+    private fun recordDrainFailure(
+        firstFailure: AtomicReference<Throwable?>,
+        failure: Throwable,
+    ) {
+        while (true) {
+            val current = firstFailure.get()
+            if (current == null) {
+                if (firstFailure.compareAndSet(null, failure)) return
+            } else if (failure is Error && current !is Error) {
+                // Promote a fatal Error above an earlier non-fatal Exception while preserving it as suppressed.
+                if (firstFailure.compareAndSet(current, failure)) {
+                    failure.addSuppressed(current)
+                    return
+                }
+            } else {
+                if (current !== failure) current.addSuppressed(failure)
+                return
+            }
+        }
+    }
+
+    private fun joinAllUninterruptibly(threads: List<Thread>) {
+        var interrupted = false
+        for (thread in threads) {
+            while (true) {
+                try {
+                    thread.join()
+                    break
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt()
     }
 
     // SUPPRESSION-RATIONALE: [cleanup-boundary] Record aborted callback failure before propagating the original fatal error.

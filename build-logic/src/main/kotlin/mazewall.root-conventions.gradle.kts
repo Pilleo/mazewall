@@ -44,6 +44,9 @@ tasks.matching { it.name == "listDeps" }.configureEach {
 
 fun Project.isDemoOrAggregate(): Boolean = path == ":demos" || path.startsWith(":demos:")
 
+val discoveredPublishedModules = ArchitectureAtlasPolicy.discoverPublishedModules(layout.projectDirectory.asFile.toPath())
+val discoveredPublishedModulePaths = discoveredPublishedModules.mapTo(linkedSetOf()) { it.modulePath }
+
 tasks.register("format") {
     group = "formatting"
     description = "Formats Kotlin sources and Gradle scripts with ktlint"
@@ -114,24 +117,7 @@ tasks.register("unitCheck") {
                                                 "detektFreshJvmTest",
                                                 "detektConfinedIntegrationTest",
                                             ) &&
-                                            child.path in
-                                            setOf(
-                                                ":platform",
-                                                ":enforcer",
-                                                ":profiler",
-                                                ":portals:runtime",
-                                                ":portals:codegen",
-                                                ":portals:worker",
-                                                ":sbob:schema",
-                                                ":sbob:core",
-                                                ":sbob:graalvm-feature",
-                                                ":sbob:cli",
-                                                ":sbob:gradle-plugin",
-                                                ":sbob:runtime",
-                                                ":sbob:agent",
-                                                ":sbob:spring-boot",
-                                                ":sbob:adapters",
-                                            )
+                                            child.path in discoveredPublishedModulePaths
                                     )
                             }.map { child.tasks.named(it) }
                     }
@@ -167,7 +153,8 @@ val verifyGradleReproducibility =
                 "integrations/spring/mazewall-spring-boot/gradle.lockfile",
                 "integrations/spring/mazewall-spring-boot-starter/gradle.lockfile",
             ).map(layout.projectDirectory::file)
-        val expectedLockfiles =
+        val publishedLockfiles = discoveredPublishedModules.map { "${it.directory}/gradle.lockfile" }
+        val nonPublishedLockfiles =
             listOf(
                 "gradle.lockfile",
                 "settings-gradle.lockfile",
@@ -175,16 +162,9 @@ val verifyGradleReproducibility =
                 "build-logic/settings-gradle.lockfile",
                 "tools/ci/gradle.lockfile",
                 "tools/ci/settings-gradle.lockfile",
-                "platform/gradle.lockfile",
                 "detekt-rules/gradle.lockfile",
-                "enforcer/gradle.lockfile",
-                "profiler/gradle.lockfile",
                 "profiler-jvmti-ebpf/gradle.lockfile",
                 "portals/gradle.lockfile",
-                "portals/runtime/gradle.lockfile",
-                "portals/codegen/gradle.lockfile",
-                "portals/worker/gradle.lockfile",
-                "portals/processor/gradle.lockfile",
                 "test-support/containers/gradle.lockfile",
                 "test-support/shared/gradle.lockfile",
                 "test-support/native-fixtures/gradle.lockfile",
@@ -193,40 +173,13 @@ val verifyGradleReproducibility =
                 "demos/agent-sandbox-demo/gradle.lockfile",
                 "demos/sbob-demo/gradle.lockfile",
                 "demos/vulnerable-web-app/gradle.lockfile",
-                "sbob/annotations/gradle.lockfile",
-                "sbob/schema/gradle.lockfile",
-                "sbob/core/gradle.lockfile",
-                "sbob/graalvm-feature/gradle.lockfile",
-                "sbob/cli/gradle.lockfile",
-                "sbob/gradle-plugin/gradle.lockfile",
-                "sbob/runtime/gradle.lockfile",
-                "sbob/agent/gradle.lockfile",
-                "sbob/spring-boot/gradle.lockfile",
-                "sbob/adapters/gradle.lockfile",
-                "sbob/micronaut/gradle.lockfile",
-            ).map(layout.projectDirectory::file) + springLockfiles.filter { it.asFile.isFile }
+            )
+        val expectedLockfiles =
+            (nonPublishedLockfiles + publishedLockfiles).distinct().map(layout.projectDirectory::file) +
+                springLockfiles.filter { it.asFile.isFile }
         lockfiles.from(expectedLockfiles)
         libraryLockfiles.from(
-            listOf(
-                "platform/gradle.lockfile",
-                "enforcer/gradle.lockfile",
-                "profiler/gradle.lockfile",
-                "portals/runtime/gradle.lockfile",
-                "portals/codegen/gradle.lockfile",
-                "portals/worker/gradle.lockfile",
-                "portals/processor/gradle.lockfile",
-                "sbob/annotations/gradle.lockfile",
-                "sbob/schema/gradle.lockfile",
-                "sbob/core/gradle.lockfile",
-                "sbob/graalvm-feature/gradle.lockfile",
-                "sbob/cli/gradle.lockfile",
-                "sbob/gradle-plugin/gradle.lockfile",
-                "sbob/runtime/gradle.lockfile",
-                "sbob/agent/gradle.lockfile",
-                "sbob/spring-boot/gradle.lockfile",
-                "sbob/adapters/gradle.lockfile",
-                "sbob/micronaut/gradle.lockfile",
-            ).map(layout.projectDirectory::file) + springLockfiles,
+            publishedLockfiles.map(layout.projectDirectory::file) + springLockfiles,
         )
         stampFile.set(layout.buildDirectory.file("verification-stamps/gradle-reproducibility.stamp"))
     }
@@ -392,7 +345,6 @@ val verifyJpmsModules =
                 "io.mazewall.platform" to
                     setOf(
                         "io.mazewall.platform",
-                        "io.mazewall.platform.fd",
                         "io.mazewall.platform.function",
                         "io.mazewall.platform.lifecycle",
                         "io.mazewall.platform.process",
@@ -538,29 +490,14 @@ val validateDocRefs =
         description = "Validates repository-relative // @ref: doc pointers without capturing Project"
         val repoRoot = layout.projectDirectory.asFile
         val sourceRootNames =
-            listOf(
-                "platform/src",
-                "enforcer/src",
-                "profiler/src",
-                "profiler-jvmti-ebpf/src",
-                "portals/runtime/src",
-                "portals/codegen/src",
-                "portals/worker/src",
-                "portals/processor/src",
-                "sbob/annotations/src",
-                "sbob/schema/src",
-                "sbob/core/src",
-                "sbob/graalvm-feature/src",
-                "sbob/cli/src",
-                "sbob/gradle-plugin/src",
-                "sbob/runtime/src",
-                "sbob/agent/src",
-                "sbob/spring-boot/src",
-                "sbob/adapters/src",
-                "sbob/micronaut/src",
-                "integrations/spring",
-                "demos",
-            )
+            (
+                discoveredPublishedModules.map { "${it.directory}/src" } +
+                    listOf(
+                        "profiler-jvmti-ebpf/src",
+                        "integrations/spring",
+                        "demos",
+                    )
+            ).distinct()
         val sourceRoots = sourceRootNames.map { layout.projectDirectory.dir(it).asFile }
         val sourceInputs =
             sourceRootNames.map { rootName ->

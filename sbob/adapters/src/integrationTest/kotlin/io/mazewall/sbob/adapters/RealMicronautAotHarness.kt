@@ -1,12 +1,12 @@
 package io.mazewall.sbob.adapters
 
+import io.mazewall.enforcer.api.KernelFeatureMatrix
 import io.mazewall.sbob.core.ClasspathDirSealer
 import io.mazewall.sbob.core.GeneratorOptions
 import io.mazewall.sbob.core.JarSealer
 import io.mazewall.sbob.core.SealVerifier
 import io.mazewall.sbob.core.VerifiedSealBundle
 import io.mazewall.sbob.runtime.ArchiveLayoutDetector
-import io.mazewall.sbob.runtime.KernelCapabilities
 import io.mazewall.sbob.runtime.SbobKernelLockdown
 import io.mazewall.sbob.schema.EscapeKind
 import io.mazewall.sbob.schema.JvmEffect
@@ -83,13 +83,13 @@ internal object RealMicronautAotHarness {
         val reachableClasses: Set<String>,
     )
 
-    fun assumeKernelReady(requireLandlock: Boolean = false): KernelCapabilities {
+    fun assumeKernelReady(requireLandlock: Boolean = false): KernelFeatureMatrix {
         val caps = SbobKernelLockdown.defaultBackend().probeCapabilities()
-        val seccompReady = caps.isLinux && caps.seccompSupported && caps.seccompTsyncSupported
+        val seccompReady = caps.seccompSupported && caps.seccompTsyncSupported
         val landlockReady = !requireLandlock || (caps.landlockSupported && caps.landlockAbiVersion >= 1)
         Assumptions.assumeTrue(
             seccompReady && landlockReady,
-            "Requires Linux kernel capabilities (requireLandlock=$requireLandlock, isLinux=${caps.isLinux}, " +
+            "Requires Linux kernel capabilities (requireLandlock=$requireLandlock, " +
                 "seccompTsync=${caps.seccompTsyncSupported}, landlock=${caps.landlockSupported})",
         )
         return caps

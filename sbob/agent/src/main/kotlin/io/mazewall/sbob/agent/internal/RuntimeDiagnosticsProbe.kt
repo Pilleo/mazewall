@@ -1,10 +1,10 @@
 package io.mazewall.sbob.agent.internal
 
 import com.sun.management.HotSpotDiagnosticMXBean
+import io.mazewall.enforcer.api.KernelFeatureMatrix
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.Uncompiled
-import io.mazewall.sbob.runtime.KernelCapabilities
 import io.mazewall.sbob.runtime.KernelEnforcementBackend
 import io.mazewall.sbob.runtime.StartupFlagCheckInput
 import java.lang.management.ManagementFactory
@@ -78,14 +78,12 @@ internal object RuntimeDiagnosticsProbe {
 internal class DryRunKernelBackend : KernelEnforcementBackend {
     val events: MutableList<String> = mutableListOf()
 
-    override fun probeCapabilities(): KernelCapabilities =
-        KernelCapabilities(
-            isLinux = true,
+    override fun probeCapabilities(): KernelFeatureMatrix =
+        KernelFeatureMatrix(
             seccompSupported = true,
             seccompTsyncSupported = true,
-            landlockSupported = true,
+            seccompUserNotifSupported = false,
             landlockAbiVersion = DRY_RUN_LANDLOCK_ABI,
-            landlockTsyncSupported = true,
         )
 
     override fun installProcessSeccomp(policy: Policy<PolicyScope.ProcessWideSafe, Uncompiled>) {

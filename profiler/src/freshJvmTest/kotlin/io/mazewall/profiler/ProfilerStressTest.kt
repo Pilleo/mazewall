@@ -48,7 +48,10 @@ class ProfilerStressTest : BaseIntegrationTest() {
                 futures.forEach { it.get(10, TimeUnit.SECONDS) }
             } finally {
                 wrapped.shutdown()
-                wrapped.awaitTermination(5, TimeUnit.SECONDS)
+                if (!wrapped.awaitTermination(5, TimeUnit.SECONDS)) {
+                    wrapped.shutdownNow()
+                    assertTrue(wrapped.awaitTermination(5, TimeUnit.SECONDS), "Wrapped pool failed to terminate")
+                }
             }
 
             assertTrue(successCount.get() == totalExpected, "All tasks should complete successfully")
@@ -75,7 +78,10 @@ class ProfilerStressTest : BaseIntegrationTest() {
                     futures.forEach { it.get(5, TimeUnit.SECONDS) }
                 } finally {
                     wrapped.shutdown()
-                    wrapped.awaitTermination(2, TimeUnit.SECONDS)
+                    if (!wrapped.awaitTermination(2, TimeUnit.SECONDS)) {
+                        wrapped.shutdownNow()
+                        assertTrue(wrapped.awaitTermination(5, TimeUnit.SECONDS), "Wrapped pool failed to terminate")
+                    }
                 }
             }
         }
@@ -119,11 +125,11 @@ class ProfilerStressTest : BaseIntegrationTest() {
                 }
             assertTrue(results.toSet().size == concurrentRuns, "All concurrent profile blocks should return unique IDs. Got: $results")
             pool.shutdown()
-            pool.awaitTermination(5, TimeUnit.SECONDS)
+            assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS), "Concurrent profiling pool failed to terminate")
         } finally {
             if (!pool.isTerminated) {
                 pool.shutdownNow()
-                pool.awaitTermination(5, TimeUnit.SECONDS)
+                assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS), "Concurrent profiling pool failed to terminate after shutdownNow")
             }
         }
     }

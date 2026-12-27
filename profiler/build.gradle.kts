@@ -269,7 +269,7 @@ dependencies {
     api(project(":platform"))
     api(project(":enforcer"))
     api(project(":sbob:schema"))
-    api(libs.kotlinxSerialization)
+    implementation(libs.kotlinxSerialization)
     compileOnly(libs.jetbrains.annotations)
     compileOnly(libs.kotlinxCoroutines)
 

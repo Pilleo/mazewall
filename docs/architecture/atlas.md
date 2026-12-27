@@ -22,8 +22,8 @@ Auto-generated L1 boundary atlas (structural topology only). Regenerate with `./
 
 | Module | JPMS Exports | Module Dependencies |
 |---|---|---|
-| `:platform` | 6 public, 10 qualified | — |
-| `:enforcer` | 3 public, 7 qualified | `:platform` |
+| `:platform` | 5 public, 11 qualified | — |
+| `:enforcer` | 3 public, 5 qualified | `:platform` |
 | `:profiler` | 1 public | `:enforcer`, `:platform`, `:sbob:schema` |
 | `:portals:runtime` | 2 public, 2 qualified | `:enforcer`, `:platform` |
 | `:portals:codegen` | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |

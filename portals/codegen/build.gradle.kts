@@ -16,18 +16,8 @@ kotlin {
     @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
     abiValidation {
         filters {
-            include {
-                byNames.addAll(
-                    "io.mazewall.portal.codegen.PortalCodegenConventionsExtension",
-                    "io.mazewall.portal.codegen.PortalCodegenExtension",
-                    "io.mazewall.portal.codegen.PortalCodegenPlugin",
-                    "io.mazewall.portal.codegen.PortalGroupCatalogExtension",
-                    "io.mazewall.portal.codegen.PortalHostCallRule",
-                    "io.mazewall.portal.codegen.PortalHostCallsExtension",
-                    "io.mazewall.portal.codegen.PortalJvmMethod",
-                    "io.mazewall.portal.codegen.PortalServiceRegistration",
-                    "io.mazewall.portal.codegen.PortalServiceSpec",
-                )
+            exclude {
+                annotatedWith.add("io.mazewall.platform.lifecycle.MazewallInternal")
             }
         }
     }
@@ -41,11 +31,10 @@ tasks.named<Jar>("jar") {
 
 dependencies {
     implementation(libs.kotlinGradlePlugin)
-    compileOnly(kotlin("reflect"))
-    runtimeOnly(kotlin("reflect"))
+    implementation(kotlin("reflect"))
     implementation(libs.kotlinpoet)
     implementation(project(":platform"))
-    implementation(project(":portals:runtime"))
+    api(project(":portals:runtime"))
     implementation(project(":portals:worker"))
     testImplementation(gradleTestKit())
     testImplementation(kotlin("test"))
@@ -107,18 +96,20 @@ val stageTestKitMavenRepo =
 val kotlinVersion = libs.versions.kotlin.get()
 
 fun runtimeProjectJar(projectPath: String): FileCollection =
-    configurations.runtimeClasspath
-        .get()
-        .incoming
-        .artifactView {
-            attributes.attribute(
-                LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
-                objects.named(LibraryElements.JAR),
-            )
-            componentFilter { id ->
-                id is ProjectComponentIdentifier && id.projectPath == projectPath
-            }
-        }.files
+    files(
+        configurations.named("runtimeClasspath").map { cfg ->
+            cfg.incoming
+                .artifactView {
+                    attributes.attribute(
+                        LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
+                        objects.named(LibraryElements.JAR),
+                    )
+                    componentFilter { id ->
+                        id is ProjectComponentIdentifier && id.projectPath == projectPath
+                    }
+                }.files
+        },
+    )
 
 tasks.test {
     useJUnitPlatform {

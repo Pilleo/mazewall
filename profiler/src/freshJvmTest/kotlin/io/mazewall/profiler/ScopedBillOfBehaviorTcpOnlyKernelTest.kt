@@ -51,11 +51,10 @@ class ScopedBillOfBehaviorTcpOnlyKernelTest : BaseIntegrationTest() {
                 try {
                     // 0. Clean no-TCP default scope passes and writes ZERO JFR temp files.
                     val tmpDir = File(System.getProperty("java.io.tmpdir", "/tmp"))
-                    val pid = ProcessHandle.current().pid()
-                    val beforeJfrFiles = tmpDir.listFiles { _, name -> name.startsWith("mazewall-sbob-jfr-$pid-") }?.size ?: 0
+                    val beforeJfrFiles = tmpDir.listFiles { _, name -> name.startsWith("mazewall-sbob-jfr-") }?.size ?: 0
                     val clean = ScopedProfiler.capture("clean-noop") { }
                     clean.assertNoTcp()
-                    val afterJfrFiles = tmpDir.listFiles { _, name -> name.startsWith("mazewall-sbob-jfr-$pid-") }?.size ?: 0
+                    val afterJfrFiles = tmpDir.listFiles { _, name -> name.startsWith("mazewall-sbob-jfr-") }?.size ?: 0
                     assertEquals(beforeJfrFiles, afterJfrFiles)
 
                     // 1. Vanished silent close with >60ms pause before close on FIRST JFR scope (no false ringWrapped).

@@ -1,5 +1,6 @@
 package io.mazewall.sbob.runtime
 
+import io.mazewall.enforcer.api.KernelFeatureMatrix
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.RuntimeProfile
@@ -38,13 +39,11 @@ class SbobKernelLockdownTest {
             )
         val backend =
             RecordingBackend(
-                KernelCapabilities(
-                    isLinux = true,
+                KernelFeatureMatrix(
                     seccompSupported = true,
                     seccompTsyncSupported = true,
-                    landlockSupported = true,
+                    seccompUserNotifSupported = false,
                     landlockAbiVersion = 8,
-                    landlockTsyncSupported = true,
                 ),
             )
 
@@ -115,13 +114,11 @@ class SbobKernelLockdownTest {
 
         val v7Backend =
             RecordingBackend(
-                KernelCapabilities(
-                    isLinux = true,
+                KernelFeatureMatrix(
                     seccompSupported = true,
                     seccompTsyncSupported = true,
-                    landlockSupported = true,
+                    seccompUserNotifSupported = false,
                     landlockAbiVersion = 5,
-                    landlockTsyncSupported = false,
                 ),
             )
         val needV8 =
@@ -138,13 +135,11 @@ class SbobKernelLockdownTest {
 
         val v8Backend =
             RecordingBackend(
-                KernelCapabilities(
-                    isLinux = true,
+                KernelFeatureMatrix(
                     seccompSupported = true,
                     seccompTsyncSupported = true,
-                    landlockSupported = true,
+                    seccompUserNotifSupported = false,
                     landlockAbiVersion = 8,
-                    landlockTsyncSupported = true,
                 ),
             )
         val k0 =
@@ -183,13 +178,11 @@ class SbobKernelLockdownTest {
             )
         val abi5 =
             RecordingBackend(
-                KernelCapabilities(
-                    isLinux = true,
+                KernelFeatureMatrix(
                     seccompSupported = true,
                     seccompTsyncSupported = true,
-                    landlockSupported = true,
+                    seccompUserNotifSupported = false,
                     landlockAbiVersion = 5,
-                    landlockTsyncSupported = false,
                 ),
             )
         val k1W1 = SbobKernelLockdown.engageStageK1(StageK1Request(profile = w1Profile), abi5)
@@ -262,13 +255,11 @@ class SbobKernelLockdownTest {
         val profile = sampleProfile()
         val backend =
             RecordingBackend(
-                KernelCapabilities(
-                    isLinux = true,
+                KernelFeatureMatrix(
                     seccompSupported = true,
                     seccompTsyncSupported = true,
-                    landlockSupported = true,
+                    seccompUserNotifSupported = false,
                     landlockAbiVersion = 8,
-                    landlockTsyncSupported = true,
                 ),
             )
         var captured: Throwable? = null
@@ -291,13 +282,11 @@ class SbobKernelLockdownTest {
     @Test
     fun `Stage K0 and Stage K1 propagate denyExecute and denyTcpBind from process effects`() {
         val k0Caps =
-            KernelCapabilities(
-                isLinux = true,
+            KernelFeatureMatrix(
                 seccompSupported = true,
                 seccompTsyncSupported = true,
-                landlockSupported = true,
+                seccompUserNotifSupported = false,
                 landlockAbiVersion = 8,
-                landlockTsyncSupported = true,
             )
         val backend = RecordingBackend(k0Caps)
         val profile =
@@ -389,13 +378,11 @@ class SbobKernelLockdownTest {
     ) {
         val noLandlock =
             RecordingBackend(
-                KernelCapabilities(
-                    isLinux = true,
+                KernelFeatureMatrix(
                     seccompSupported = true,
                     seccompTsyncSupported = true,
-                    landlockSupported = false,
+                    seccompUserNotifSupported = false,
                     landlockAbiVersion = 0,
-                    landlockTsyncSupported = false,
                 ),
             )
         val w1Profile =
@@ -414,13 +401,11 @@ class SbobKernelLockdownTest {
 
         val abiZero =
             RecordingBackend(
-                KernelCapabilities(
-                    isLinux = true,
+                KernelFeatureMatrix(
                     seccompSupported = true,
                     seccompTsyncSupported = true,
-                    landlockSupported = true,
+                    seccompUserNotifSupported = false,
                     landlockAbiVersion = 0,
-                    landlockTsyncSupported = false,
                 ),
             )
         val exAbiZero =
@@ -532,13 +517,11 @@ class SbobKernelLockdownTest {
 
         val abi5Backend =
             RecordingBackend(
-                KernelCapabilities(
-                    isLinux = true,
+                KernelFeatureMatrix(
                     seccompSupported = true,
                     seccompTsyncSupported = true,
-                    landlockSupported = true,
+                    seccompUserNotifSupported = false,
                     landlockAbiVersion = 5,
-                    landlockTsyncSupported = false,
                 ),
             )
         val zeroNetNoWriteProfile =
@@ -708,12 +691,12 @@ class SbobKernelLockdownTest {
     )
 
     private class RecordingBackend(
-        private val caps: KernelCapabilities,
+        private val caps: KernelFeatureMatrix,
     ) : KernelEnforcementBackend {
         val events = mutableListOf<String>()
         val landlockCalls = mutableListOf<LandlockCall>()
 
-        override fun probeCapabilities(): KernelCapabilities = caps
+        override fun probeCapabilities(): KernelFeatureMatrix = caps
 
         override fun installProcessSeccomp(policy: Policy<PolicyScope.ProcessWideSafe, Uncompiled>) {
             events.add("SECCOMP")

@@ -1,12 +1,12 @@
 package io.mazewall.sbob.agent
 
+import io.mazewall.enforcer.api.KernelFeatureMatrix
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.sbob.agent.internal.JdkNativeLoadCalleeTransformer
 import io.mazewall.sbob.core.JarSealer
 import io.mazewall.sbob.runtime.BytecodeGuardEngine
-import io.mazewall.sbob.runtime.KernelCapabilities
 import io.mazewall.sbob.runtime.KernelEnforcementBackend
 import io.mazewall.sbob.runtime.StartupFlagCheckInput
 import io.mazewall.sbob.schema.ExitCode
@@ -99,14 +99,12 @@ class SbobAgentHardeningTest {
         var failOnStageK1 = false
         val throwingBackend =
             object : KernelEnforcementBackend {
-                override fun probeCapabilities(): KernelCapabilities =
-                    KernelCapabilities(
-                        isLinux = true,
+                override fun probeCapabilities(): KernelFeatureMatrix =
+                    KernelFeatureMatrix(
                         seccompSupported = true,
                         seccompTsyncSupported = true,
-                        landlockSupported = true,
+                        seccompUserNotifSupported = false,
                         landlockAbiVersion = 8,
-                        landlockTsyncSupported = true,
                     )
 
                 override fun installProcessSeccomp(policy: Policy<PolicyScope.ProcessWideSafe, Uncompiled>) {

@@ -1,5 +1,6 @@
 package io.mazewall.portal.codegen
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.Project
@@ -62,6 +63,7 @@ public open class PortalHostCallsExtension
 }
 
 /** Checks symbolic direct call instructions in compiled main host output. */
+@MazewallInternal
 @DisableCachingByDefault(because = "The check reports diagnostics and has no reusable outputs.")
 public abstract class PortalHostCallCheckTask : DefaultTask() {
     @get:InputFiles

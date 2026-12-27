@@ -3,8 +3,8 @@ module io.mazewall.profiler {
     requires transitive io.mazewall.platform;
     requires transitive io.mazewall.enforcer;
     requires transitive io.mazewall.sbob.schema;
-    requires transitive kotlinx.serialization.core;
-    requires transitive kotlinx.serialization.json;
+    requires kotlinx.serialization.core;
+    requires kotlinx.serialization.json;
     requires static jdk.jfr;
     requires static kotlinx.coroutines.core;
     requires static org.jetbrains.annotations;

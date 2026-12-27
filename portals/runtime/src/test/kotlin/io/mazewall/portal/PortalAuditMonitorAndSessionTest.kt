@@ -13,6 +13,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -94,13 +95,13 @@ class PortalAuditMonitorAndSessionTest {
         val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
         try {
             server.bind(UnixDomainSocketAddress.of(socketPath))
-            val firstConnRead = StringBuilder()
-            val secondConnRead = StringBuilder()
+            val firstConnRead = CompletableFuture<String>()
+            val secondConnRead = CompletableFuture<String>()
             executor.execute {
                 try {
                     server.accept().use { client ->
                         connections.incrementAndGet()
-                        readLine(client, firstConnRead)
+                        firstConnRead.complete(readLine(client))
                         writeAll(client, "WATCHING\nBOUND\nLIVE\n")
                         writeAll(client, "DENIED 1 1700000000000 1700000000.001:10 fs.open\n")
                         writeAll(client, "DENIED 1 1700000000001 1700000000.002:11 fs.open\n")
@@ -110,11 +111,12 @@ class PortalAuditMonitorAndSessionTest {
                     }
                     server.accept().use { client ->
                         connections.incrementAndGet()
-                        readLine(client, secondConnRead)
+                        secondConnRead.complete(readLine(client))
                         writeAll(client, "WATCHING\nBOUND\nLIVE\n")
                     }
-                } catch (_: Throwable) {
-                    // Server stops when test closes channel.
+                } catch (e: Throwable) {
+                    firstConnRead.completeExceptionally(e)
+                    secondConnRead.completeExceptionally(e)
                 }
             }
 
@@ -132,35 +134,37 @@ class PortalAuditMonitorAndSessionTest {
                 session.markPublished()
                 allowDisconnect.countDown()
 
-                val deadline = Deadline.afterMillis(5_000)
-                while (!deadline.isExpired() && connections.get() < 2) {
-                    Thread.onSpinWait()
-                }
+                val first = firstConnRead.get(5, TimeUnit.SECONDS)
+                val second = secondConnRead.get(5, TimeUnit.SECONDS)
+                assertEquals(2, connections.get(), "Expected collector session to reconnect once")
+                assertTrue(first.startsWith("PORTAL-LANDLOCK-1 WATCH $workerId "), "Unexpected WATCH header: $first")
+                assertTrue(second.startsWith("PORTAL-LANDLOCK-1 RESUME $workerId "), "Unexpected RESUME header: $second")
                 val observed = reader.read(cursor).records.filterIsInstance<PortalDenialRecord.Observed>()
                 assertEquals(1, observed.size, "Expected duplicate sequence 1 to be ignored, got $observed")
                 assertEquals("fs.open", observed.single().denial.operation)
-                assertTrue(firstConnRead.toString().startsWith("PORTAL-LANDLOCK-1 WATCH $workerId "))
             }
         } finally {
             allowDisconnect.countDown()
             server.close()
             executor.shutdownNow()
-            Files.walk(dir).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+            executor.awaitTermination(5, TimeUnit.SECONDS)
+            Files.walk(dir).use { stream ->
+                stream.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+            }
         }
     }
 
-    private fun readLine(
-        channel: java.nio.channels.SocketChannel,
-        out: StringBuilder,
-    ) {
+    private fun readLine(channel: java.nio.channels.SocketChannel): String {
+        val out = StringBuilder()
         val buf = ByteBuffer.allocate(1)
         while (channel.read(buf) > 0) {
             buf.flip()
             val ch = buf.get().toInt().toChar()
             buf.clear()
-            if (ch == '\n') return
+            if (ch == '\n') break
             out.append(ch)
         }
+        return out.toString()
     }
 
     private fun writeAll(

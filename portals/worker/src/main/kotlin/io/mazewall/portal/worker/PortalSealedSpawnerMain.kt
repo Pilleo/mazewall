@@ -15,6 +15,7 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.fd.use
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.PrctlCommand
@@ -39,6 +40,7 @@ import java.util.concurrent.atomic.AtomicLong
  * to child FD 3 via [PreExecLandlockLauncher], attaches optional cgroup v2 limits, and returns the
  * broker end via `SCM_RIGHTS`.
  */
+@MazewallInternal
 public object PortalSealedSpawnerMain {
     private const val CONTROL_SOCKET_RAW_FD = 3
     private const val DUPED_CONTROL_MIN_FD = 4

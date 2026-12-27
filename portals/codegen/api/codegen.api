@@ -1,3 +1,19 @@
+public abstract class io/mazewall/portal/codegen/GeneratePortalStubsTask : org/gradle/api/DefaultTask {
+	public fun <init> ()V
+	public final fun generate ()V
+	public abstract fun getClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getDiagnosticOutputDir ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getDispatcherOutputDir ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getGenerateWorker ()Lorg/gradle/api/provider/Property;
+	public abstract fun getGroupCatalogManifests ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getGroupCatalogPackage ()Lorg/gradle/api/provider/Property;
+	public abstract fun getInterfaceNames ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getManifestOutputDir ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getRegistrations ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getStubOutputDir ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getWorkerResourceDir ()Lorg/gradle/api/file/DirectoryProperty;
+}
+
 public abstract interface class io/mazewall/portal/codegen/PortalCodegenConventionsExtension : io/mazewall/portal/codegen/PortalCodegenExtension {
 	public abstract fun getServices ()Lorg/gradle/api/NamedDomainObjectContainer;
 	public abstract fun services (Lorg/gradle/api/Action;)V
@@ -90,5 +106,13 @@ public abstract class io/mazewall/portal/codegen/PortalServiceSpec : org/gradle/
 	public final fun getName ()Ljava/lang/String;
 	public abstract fun getPolicyProfile ()Lorg/gradle/api/provider/Property;
 	public abstract fun getWorkerArtifact ()Lorg/gradle/api/provider/Property;
+}
+
+public abstract class io/mazewall/portal/codegen/PortalWorkerBundleTask : org/gradle/api/DefaultTask {
+	public fun <init> ()V
+	public final fun bundle ()V
+	public abstract fun getArchiveFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getDigestFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getWorkerJars ()Lorg/gradle/api/file/ConfigurableFileCollection;
 }
 

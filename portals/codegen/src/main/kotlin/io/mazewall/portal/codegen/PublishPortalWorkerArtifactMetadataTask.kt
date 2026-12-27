@@ -21,6 +21,7 @@ import java.security.MessageDigest
 import java.util.HexFormat
 
 /** Publishes portable host metadata and opaque bundle bytes, never guest classes. */
+@MazewallInternal
 @CacheableTask
 public abstract class PublishPortalWorkerArtifactMetadataTask : DefaultTask() {
     @get:Input

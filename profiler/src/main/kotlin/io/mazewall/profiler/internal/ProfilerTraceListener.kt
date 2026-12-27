@@ -1,5 +1,6 @@
 package io.mazewall.profiler.internal
 
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.networking.ListenerStartupReporter
 import io.mazewall.ffi.enforcer.networking.SeccompListenerStartup
 import io.mazewall.ffi.memory.NativeArena
@@ -248,82 +249,59 @@ internal class ProfilerTraceListener(
         )
     }
 
-    private enum class StartupState {
-        INITIAL,
-        SETTLED,
-        READY_PENDING,
-        FAILED_UNREPORTED,
-        REPORTED,
-    }
-
     private class StartupCoordinator(
         private val reportStartup: ListenerStartupReporter,
     ) {
-        private val lock = Any()
-        private var state = StartupState.INITIAL
+        private val flags = AtomicInteger(0)
 
         fun report(status: SeccompListenerStartup) {
-            val toEmit =
-                synchronized(lock) {
-                    when (status) {
-                        is SeccompListenerStartup.Ready ->
-                            when (state) {
-                                StartupState.INITIAL -> {
-                                    state = StartupState.READY_PENDING
-                                    null
-                                }
-                                StartupState.SETTLED -> {
-                                    state = StartupState.REPORTED
-                                    status
-                                }
-                                StartupState.READY_PENDING,
-                                StartupState.FAILED_UNREPORTED,
-                                StartupState.REPORTED,
-                                -> null
-                            }
-                        is SeccompListenerStartup.Failed ->
-                            when (state) {
-                                StartupState.REPORTED -> null
-                                StartupState.INITIAL,
-                                StartupState.SETTLED,
-                                StartupState.READY_PENDING,
-                                StartupState.FAILED_UNREPORTED,
-                                -> {
-                                    state = StartupState.REPORTED
-                                    status
-                                }
-                            }
-                    }
+            val emit =
+                when (status) {
+                    is SeccompListenerStartup.Ready -> updateFlagsForReady()
+                    is SeccompListenerStartup.Failed -> updateFlagsForFailure()
                 }
-            if (toEmit != null) {
-                reportStartup(toEmit)
+            if (emit) reportStartup(status)
+        }
+
+        private fun updateFlagsForReady(): Boolean {
+            while (true) {
+                val cur = flags.get()
+                if (cur and (FLAG_READY_PENDING or FLAG_FAILED or FLAG_REPORTED) != 0) return false
+                val next = if (cur and FLAG_SETTLED != 0) cur or FLAG_REPORTED else cur or FLAG_READY_PENDING
+                if (flags.compareAndSet(cur, next)) return next and FLAG_REPORTED != 0
             }
         }
 
-        fun markSettled(): Boolean =
-            synchronized(lock) {
-                when (state) {
-                    StartupState.INITIAL -> {
-                        state = StartupState.SETTLED
-                        false
-                    }
-                    StartupState.READY_PENDING -> {
-                        state = StartupState.REPORTED
-                        true
-                    }
-                    StartupState.SETTLED,
-                    StartupState.FAILED_UNREPORTED,
-                    StartupState.REPORTED,
-                    -> false
-                }
+        private fun updateFlagsForFailure(): Boolean {
+            while (true) {
+                val cur = flags.get()
+                if (cur and FLAG_REPORTED != 0) return false
+                if (flags.compareAndSet(cur, cur or FLAG_REPORTED)) return true
             }
+        }
+
+        fun markSettled(): Boolean {
+            while (true) {
+                val cur = flags.get()
+                if (cur and (FLAG_SETTLED or FLAG_FAILED or FLAG_REPORTED) != 0) return false
+                val next = if (cur and FLAG_READY_PENDING != 0) cur or FLAG_REPORTED else cur or FLAG_SETTLED
+                if (flags.compareAndSet(cur, next)) return next and FLAG_REPORTED != 0
+            }
+        }
 
         fun markFailed() {
-            synchronized(lock) {
-                if (state != StartupState.REPORTED) {
-                    state = StartupState.FAILED_UNREPORTED
-                }
+            while (true) {
+                val cur = flags.get()
+                if (cur and FLAG_REPORTED != 0) return
+                if (flags.compareAndSet(cur, cur or FLAG_FAILED)) return
             }
+        }
+
+        private companion object {
+            const val FLAG_SETTLED = 1
+            const val FLAG_READY_PENDING = 2
+            const val FLAG_REPORTED = 4
+            const val FLAG_FAILED = 8
         }
     }
 
@@ -421,10 +399,56 @@ internal class ProfilerTraceListener(
         closeWithResult().throwIfIncomplete("Profiler trace listener cleanup failed")
     }
 
-    @Synchronized
+    /** Transitions the listener into graceful drain and sends [PASS_THROUGH_COMMAND_BYTE] once. */
+    @IgnorableReturnValue
+    internal fun requestPassThrough(): Boolean {
+        val transitioned = compareAndSetDrain(DrainLifecycle.RUNNING, DrainLifecycle.CLOSING_GRACEFUL)
+        if (transitioned) {
+            // Ask the daemon to finish the active event. Once its ACK arrives, the daemon
+            // continues the syscall, sends the terminal record, and closes this session's socket.
+            logCommandWrite(logger, sendCommand(PASS_THROUGH_COMMAND_BYTE))
+        }
+        return transitioned
+    }
+
+    /** Joins reader and collector threads without closing the socket FD; wakes blocked reads via shutdown(SHUT_RDWR) on timeout. */
+    internal fun joinThreadsForDrain() {
+        if (workerThread == null && collectorThread == null) return
+        var workerJoined = false
+        var collectorJoined = false
+        workerThread?.let {
+            workerJoined = joinThreadForDrain(it, "listener", INTERRUPT_JOIN_TIMEOUT_MS, wakeSocket = true)
+        }
+        collectorThread?.let {
+            collectorJoined = joinThreadForDrain(it, "collector", postInterruptJoinMs = null, wakeSocket = false)
+        }
+        val complete = workerJoined &&
+            collectorJoined &&
+            collectionOutcome == CollectionOutcome.DRAINED &&
+            droppedEvents == 0 &&
+            state is TraceListenerState.Drained
+        runtimeRef.updateAndGet {
+            it.copy(
+                drainComplete = complete,
+                droppedEvents = if (!collectorJoined) it.droppedEvents + 1 else it.droppedEvents,
+            )
+        }
+    }
+
+    /** Closes the listener socket once and retains any still-alive thread owners. */
+    @IgnorableReturnValue
+    internal fun finishClose(): SeccompCleanupOutcome {
+        try {
+            return cleanupOutcome
+        } finally {
+            closeSocketOnce()
+            retainUnfinishedThreads()
+        }
+    }
+
     @IgnorableReturnValue
     fun closeWithResult(): SeccompCleanupOutcome {
-        val requestDrain = compareAndSetDrain(DrainLifecycle.RUNNING, DrainLifecycle.CLOSING_GRACEFUL)
+        val requestDrain = requestPassThrough()
         if (!requestDrain && workerThread == null && collectorThread == null) {
             closeSocketOnce()
             return cleanupOutcome
@@ -433,33 +457,7 @@ internal class ProfilerTraceListener(
         logger.fine("Closing ProfilerTraceListener for fd=${socketFd.value}")
 
         try {
-            // Ask the daemon to finish the active event. Once its ACK arrives, the daemon
-            // continues the syscall, sends the terminal record, and closes this session's socket.
-            if (requestDrain) logCommandWrite(sendCommand(PASS_THROUGH_COMMAND_BYTE))
-
-            var workerJoined = false
-            var collectorJoined = false
-
-            // Step 2: Join the reader after its terminal record and then the consuming collector.
-            workerThread?.let {
-                workerJoined = joinThreadForDrain(it, "listener", INTERRUPT_JOIN_TIMEOUT_MS)
-            }
-
-            collectorThread?.let {
-                collectorJoined = joinThreadForDrain(it, "collector", postInterruptJoinMs = null)
-            }
-
-            val complete = workerJoined &&
-                collectorJoined &&
-                collectionOutcome == CollectionOutcome.DRAINED &&
-                droppedEvents == 0 &&
-                state is TraceListenerState.Drained
-            runtimeRef.updateAndGet {
-                it.copy(
-                    drainComplete = complete,
-                    droppedEvents = if (!collectorJoined) it.droppedEvents + 1 else it.droppedEvents,
-                )
-            }
+            joinThreadsForDrain()
         } finally {
             // Step 3: Retire the descriptor once and retain unfinished thread owners.
             closeSocketOnce()
@@ -498,11 +496,18 @@ internal class ProfilerTraceListener(
         thread: Thread,
         label: String,
         postInterruptJoinMs: Long?,
+        wakeSocket: Boolean,
     ): Boolean =
         try {
             thread.join(JOIN_TIMEOUT_MS)
             if (thread.isAlive) {
                 logger.warning("Trace $label thread for fd=${socketFd.value} did not terminate within $JOIN_TIMEOUT_MS ms")
+                if (wakeSocket && socketFd.isLiveForIo()) {
+                    val shutdownResult = native.networking.shutdown(socketFd, NativeConstants.SHUT_RDWR)
+                    if (shutdownResult is LinuxNative.SyscallResult.Error) {
+                        logger.fine("shutdown(SHUT_RDWR) on fd=${socketFd.value} failed: errno=${shutdownResult.errno}")
+                    }
+                }
                 thread.interrupt()
                 if (postInterruptJoinMs != null) {
                     thread.join(postInterruptJoinMs)
@@ -524,15 +529,6 @@ internal class ProfilerTraceListener(
             return TraceCommandWriteResult.from(res)
         } catch (expectedCommandFailure: Exception) {
             return TraceCommandWriteResult.Threw(expectedCommandFailure)
-        }
-    }
-
-    private fun logCommandWrite(result: TraceCommandWriteResult) {
-        when (result) {
-            TraceCommandWriteResult.Written -> Unit
-            is TraceCommandWriteResult.NativeFailure -> logger.fine("Failed to send pass-through command: errno=${result.errno}")
-            is TraceCommandWriteResult.ShortWrite -> logger.fine("Failed to send pass-through command: bytes=${result.bytes}")
-            is TraceCommandWriteResult.Threw -> logger.fine("Failed to send pass-through command: ${result.cause.javaClass.simpleName}")
         }
     }
 
@@ -744,6 +740,18 @@ internal class ProfilerTraceListener(
             is TraceEvent.FsMutation,
             -> fallback
         }
+    }
+}
+
+private fun logCommandWrite(
+    logger: Logger,
+    result: TraceCommandWriteResult,
+) {
+    when (result) {
+        TraceCommandWriteResult.Written -> Unit
+        is TraceCommandWriteResult.NativeFailure -> logger.fine("Failed to send pass-through command: errno=${result.errno}")
+        is TraceCommandWriteResult.ShortWrite -> logger.fine("Failed to send pass-through command: bytes=${result.bytes}")
+        is TraceCommandWriteResult.Threw -> logger.fine("Failed to send pass-through command: ${result.cause.javaClass.simpleName}")
     }
 }
 

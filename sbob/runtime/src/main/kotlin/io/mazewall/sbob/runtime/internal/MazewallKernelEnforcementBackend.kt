@@ -1,6 +1,7 @@
 package io.mazewall.sbob.runtime.internal
 
 import io.mazewall.enforcer.api.ContainedExecutors
+import io.mazewall.enforcer.api.KernelFeatureMatrix
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
@@ -8,7 +9,6 @@ import io.mazewall.enforcer.api.ProcessLockdown
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.platform.MazewallException
-import io.mazewall.sbob.runtime.KernelCapabilities
 import io.mazewall.sbob.runtime.KernelEnforcementBackend
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
@@ -28,17 +28,18 @@ import java.nio.file.Path
 internal class MazewallKernelEnforcementBackend(
     private val procFdInfoDir: Path = Path.of("/proc/self/fdinfo"),
 ) : KernelEnforcementBackend {
-    override fun probeCapabilities(): KernelCapabilities {
+    override fun probeCapabilities(): KernelFeatureMatrix {
         val diag = Platform.diagnose()
-        val features = diag.features
-        return KernelCapabilities(
-            isLinux = diag.isLinux,
-            seccompSupported = features.seccompSupported,
-            seccompTsyncSupported = features.seccompTsyncSupported,
-            landlockSupported = features.landlockSupported,
-            landlockAbiVersion = features.landlockAbiVersion,
-            landlockTsyncSupported = features.landlockTsyncSupported,
-        )
+        return if (diag.isLinux) {
+            diag.features
+        } else {
+            KernelFeatureMatrix(
+                seccompSupported = false,
+                seccompTsyncSupported = false,
+                seccompUserNotifSupported = false,
+                landlockAbiVersion = 0,
+            )
+        }
     }
 
     override fun installProcessSeccomp(policy: Policy<PolicyScope.ProcessWideSafe, Uncompiled>) {

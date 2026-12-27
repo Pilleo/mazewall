@@ -1,10 +1,10 @@
 package io.mazewall.sbob.spring
 
+import io.mazewall.enforcer.api.KernelFeatureMatrix
 import io.mazewall.sbob.core.GeneratorOptions
 import io.mazewall.sbob.core.JarSealer
 import io.mazewall.sbob.core.SealVerifier
 import io.mazewall.sbob.core.VerifiedSealBundle
-import io.mazewall.sbob.runtime.KernelCapabilities
 import io.mazewall.sbob.runtime.SbobKernelLockdown
 import io.mazewall.sbob.schema.EscapeKind
 import io.mazewall.sbob.schema.JvmEffect
@@ -78,17 +78,16 @@ internal object RealSpringBootAotHarness {
         val canonicalContentSha256: String,
     )
 
-    fun assumeKernelReady(requireLandlock: Boolean): KernelCapabilities {
+    fun assumeKernelReady(requireLandlock: Boolean): KernelFeatureMatrix {
         val caps = SbobKernelLockdown.defaultBackend().probeCapabilities()
         val kernelReady =
-            caps.isLinux &&
-                caps.seccompSupported &&
+            caps.seccompSupported &&
                 caps.seccompTsyncSupported &&
                 caps.landlockSupported &&
                 caps.landlockAbiVersion >= 1
         Assumptions.assumeTrue(
             kernelReady,
-            "Requires Linux kernel capabilities (requireLandlock=$requireLandlock, isLinux=${caps.isLinux}, " +
+            "Requires Linux kernel capabilities (requireLandlock=$requireLandlock, " +
                 "seccompTsync=${caps.seccompTsyncSupported}, landlock=${caps.landlockSupported})",
         )
         return caps
