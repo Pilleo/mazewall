@@ -33,8 +33,6 @@ internal data class ProtectedProcessTarget(
  * `MazewallProcess` ephemeral spawner threads (`flags = 0`, never `TSYNC`).
  */
 internal object SubprocessSeccompComposer {
-    private const val SENDTO_ADDR_ARG_INDEX = 4
-    private const val SENDTO_ADDRLEN_ARG_INDEX = 5
     private val FORK_VFORK_DENYLIST: List<Syscall> = listOf(Syscall.FORK, Syscall.VFORK)
 
     private val TCP_CONNECT_DENIED_SERVER_SYSCALLS: List<Syscall> =
@@ -146,7 +144,7 @@ internal object SubprocessSeccompComposer {
                     is ProcessNetworkPolicy.PreConnectedProxy,
                     -> {
                         add(BpfCustomRule(syscalls = listOf(Syscall.SOCKETPAIR), label = "subprocess_socketpair") { emitRestrictedUnixSocketPair("subprocess") })
-                        add(BpfCustomRule(syscalls = listOf(Syscall.SENDTO), label = "subprocess_sendto") { emitSendtoNullAddrOnly() })
+                        add(SeccompComposerPrimitives.sendtoNullAddrOnlyCustomRule("subprocess"))
                     }
                     is ProcessNetworkPolicy.AllowTcpConnect -> {
                         add(BpfCustomRule(syscalls = listOf(Syscall.SOCKETPAIR), label = "subprocess_socketpair") { emitRestrictedUnixSocketPair("subprocess") })
@@ -230,19 +228,6 @@ internal object SubprocessSeccompComposer {
     ) {
         PureJavaBpfEngine.lockNoNewPrivileges(native)
         ScopedBpfProgram.withProgram(program, native, block)
-    }
-
-    private fun BpfBuilder.Active.emitSendtoNullAddrOnly(): BpfBuilder.Terminated {
-        val denyLabel = nextLabel("sendto_addr_deny")
-        loadAbsolute(argLo(SENDTO_ADDR_ARG_INDEX))
-        jumpIfEqual(0, jf = denyLabel)
-        loadAbsolute(argHi(SENDTO_ADDR_ARG_INDEX))
-        jumpIfEqual(0, jf = denyLabel)
-        loadAbsolute(argLo(SENDTO_ADDRLEN_ARG_INDEX))
-        jumpIfEqual(0, jf = denyLabel)
-        allow()
-        mark(denyLabel)
-        return deny(NativeConstants.EPERM)
     }
 
     private fun BpfBuilder.Active.emitAllowAny32(

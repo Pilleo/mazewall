@@ -22,6 +22,8 @@ internal object SeccompComposerPrimitives {
     const val CLONE_VM_VFORK_MASK = CLONE_VM_FLAG or CLONE_VFORK_FLAG
     const val CLONE_THREAD_FLAG = 0x00010000
     const val EXECVEAT_FLAGS_ARG_INDEX = 4
+    private const val SENDTO_ADDR_ARG_INDEX = 4
+    private const val SENDTO_ADDRLEN_ARG_INDEX = 5
     const val PROT_WRITE_FLAG = 0x02
     const val PROT_EXEC_FLAG = 0x04
     const val MAP_ANONYMOUS_FLAG = 0x20
@@ -564,6 +566,20 @@ internal object SeccompComposerPrimitives {
             for (req in DENIED_IOCTL_REQUESTS) {
                 jumpIfEqual(req, jt = denyLabel)
             }
+            allow()
+            mark(denyLabel)
+            deny(NativeConstants.EPERM)
+        }
+
+    fun sendtoNullAddrOnlyCustomRule(labelPrefix: String): BpfCustomRule =
+        BpfCustomRule(syscalls = listOf(Syscall.SENDTO), label = "${labelPrefix}_sendto") {
+            val denyLabel = nextLabel("${labelPrefix}_sendto_addr_deny")
+            loadAbsolute(argLo(SENDTO_ADDR_ARG_INDEX))
+            jumpIfEqual(0, jf = denyLabel)
+            loadAbsolute(argHi(SENDTO_ADDR_ARG_INDEX))
+            jumpIfEqual(0, jf = denyLabel)
+            loadAbsolute(argLo(SENDTO_ADDRLEN_ARG_INDEX))
+            jumpIfEqual(0, jf = denyLabel)
             allow()
             mark(denyLabel)
             deny(NativeConstants.EPERM)

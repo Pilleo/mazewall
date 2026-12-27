@@ -130,7 +130,6 @@ public object UserNotifDaemonSeccompComposer {
             Syscall.RT_SIGQUEUEINFO,
             Syscall.RT_TGSIGQUEUEINFO,
             Syscall.SETSID,
-            Syscall.SENDTO,
         ) + SeccompComposerPrimitives.CROSS_PROCESS_AND_KERNEL_SURFACE_SYSCALLS +
             SeccompComposerPrimitives.READ_ONLY_FS_MUTATION_SYSCALLS
 
@@ -142,6 +141,7 @@ public object UserNotifDaemonSeccompComposer {
             Syscall.LISTEN,
             Syscall.ACCEPT,
             Syscall.ACCEPT4,
+            Syscall.SENDTO,
             Syscall.SENDMMSG,
             Syscall.RECVMMSG,
         )
@@ -233,6 +233,9 @@ public object UserNotifDaemonSeccompComposer {
                     }
                 }
                 addAll(SeccompComposerPrimitives.resourceSelfOnlyCustomRules(role.labelPrefix))
+                if (role.allowAccept) {
+                    add(SeccompComposerPrimitives.sendtoNullAddrOnlyCustomRule(role.labelPrefix))
+                }
             }
         return BpfRuleCompiler.compile(
             BpfRuleSet(

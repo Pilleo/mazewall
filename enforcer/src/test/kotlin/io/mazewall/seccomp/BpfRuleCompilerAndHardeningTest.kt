@@ -162,11 +162,33 @@ internal class BpfRuleCompilerAndHardeningTest {
 
     @ParameterizedTest
     @ValueSource(strings = ["amd64", "aarch64"])
-    fun `UserNotifDaemonSeccompComposer denies SENDTO for accepting roles and guards KILL when hostTargetPid is null`(archName: String) {
+    fun `UserNotifDaemonSeccompComposer denies addressed SENDTO for accepting roles and guards KILL when hostTargetPid is null`(archName: String) {
         val arch = if (archName == "amd64") Arch.AMD64 else Arch.AARCH64
         for (role in UserNotifDaemonRole.entries) {
             val insns = UserNotifDaemonSeccompComposer.compile(arch, role, hostTargetPid = null, hostTargetPgid = null).instructions
-            assertEquals(eperm, BpfSimulator.simulate(insns, arch[Syscall.SENDTO], arch.audit), "Expected SENDTO EPERM for ${role.name}")
+            if (role.allowAccept) {
+                assertEquals(
+                    eperm,
+                    BpfSimulator.simulate(insns, arch[Syscall.SENDTO], arch.audit, longArrayOf(3L, 0L, 1L, 0L, 0x1000L, 0L)),
+                    "Expected addressed SENDTO EPERM for ${role.name}",
+                )
+                assertEquals(
+                    eperm,
+                    BpfSimulator.simulate(insns, arch[Syscall.SENDTO], arch.audit, longArrayOf(3L, 0L, 1L, 0L, 1L shl 32, 0L)),
+                    "Expected high-word SENDTO EPERM for ${role.name}",
+                )
+                assertEquals(
+                    eperm,
+                    BpfSimulator.simulate(insns, arch[Syscall.SENDTO], arch.audit, longArrayOf(3L, 0L, 1L, 0L, 0L, 16L)),
+                    "Expected non-zero addrlen SENDTO EPERM for ${role.name}",
+                )
+                assertEquals(
+                    NativeConstants.SECCOMP_RET_ALLOW,
+                    BpfSimulator.simulate(insns, arch[Syscall.SENDTO], arch.audit, longArrayOf(3L, 0L, 1L, 0L, 0L, 0L)),
+                )
+            } else {
+                assertEquals(eperm, BpfSimulator.simulate(insns, arch[Syscall.SENDTO], arch.audit), "Expected SENDTO EPERM for ${role.name}")
+            }
             assertEquals(eperm, BpfSimulator.simulate(insns, arch[Syscall.KILL], arch.audit, longArrayOf(0L, 9L)), "Expected KILL(0) EPERM for ${role.name}")
             assertEquals(eperm, BpfSimulator.simulate(insns, arch[Syscall.KILL], arch.audit, longArrayOf(-1L, 9L)), "Expected KILL(-1) EPERM for ${role.name}")
             assertEquals(eperm, BpfSimulator.simulate(insns, arch[Syscall.TGKILL], arch.audit, longArrayOf(0L, 1L, 9L)), "Expected TGKILL(0) EPERM for ${role.name}")
