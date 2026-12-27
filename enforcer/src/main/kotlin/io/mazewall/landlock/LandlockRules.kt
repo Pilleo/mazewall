@@ -27,10 +27,10 @@ import java.util.logging.Logger
 // @ref: docs/architecture/enforcer-landlock-workers.md — Landlock ruleset construction, ABI checks, and TCP port scoping
 
 internal object LandlockRules {
-    internal const val ABI_REFER: Int = 2
-    internal const val ABI_TRUNCATE: Int = 3
-    internal const val ABI_NET: Int = 4
-    internal const val ABI_IOCTL_DEV: Int = 5
+    internal const val ABI_REFER: Int = LandlockAbiProfile.ABI_REFER
+    internal const val ABI_TRUNCATE: Int = LandlockAbiProfile.ABI_TRUNCATE
+    internal const val ABI_NET: Int = LandlockAbiProfile.ABI_NET
+    internal const val ABI_IOCTL_DEV: Int = LandlockAbiProfile.ABI_IOCTL_DEV
 
     private val logger = Logger.getLogger(LandlockRules::class.java.name)
 
@@ -92,19 +92,7 @@ internal object LandlockRules {
     internal fun writeRights(
         abi: Int,
         directory: Boolean,
-    ): Long {
-        val file = Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE or (if (abi >= ABI_TRUNCATE) Landlock.LANDLOCK_ACCESS_FS_TRUNCATE else 0L)
-        return if (directory) {
-            file or
-                Landlock.LANDLOCK_ACCESS_FS_MAKE_REG or
-                Landlock.LANDLOCK_ACCESS_FS_MAKE_DIR or
-                Landlock.LANDLOCK_ACCESS_FS_REMOVE_FILE or
-                Landlock.LANDLOCK_ACCESS_FS_REMOVE_DIR or
-                (if (abi >= ABI_REFER) Landlock.LANDLOCK_ACCESS_FS_REFER else 0L)
-        } else {
-            file
-        }
-    }
+    ): Long = LandlockAbiProfile(abi).writeRights(directory)
 
     context(arena: NativeArena)
     internal fun applyUserRules(
@@ -132,7 +120,7 @@ internal object LandlockRules {
         val openFlags = OpenFlags(NativeConstants.O_PATH or NativeConstants.O_CLOEXEC or NativeConstants.O_NOFOLLOW)
         val initialResult = openPath(resolvedPath, openFlags, ruleset.native)
 
-        val openRes = handleInitialOpenFailure(initialResult, resolvedPath, openFlags, allowedAccess, ruleset.native)
+        val openRes = handleInitialOpenFailure(initialResult, resolvedPath, allowedAccess)
         val (pathFd, isFallback) =
             when (openRes) {
                 is OpenResult.Success -> openRes.fd to openRes.isFallback
@@ -151,33 +139,26 @@ internal object LandlockRules {
         }
     }
 
-    context(arena: NativeArena)
     private fun handleInitialOpenFailure(
         res: LinuxNative.SyscallResult<Long, *>,
         resolvedPath: String,
-        flags: OpenFlags,
         allowedAccess: Long,
-        native: NativeEngine,
     ): OpenResult =
         when (res) {
             is LinuxNative.SyscallResult.Success -> OpenResult.Success(res.getFdOrThrow("open path", FileDescriptorRole.OPath), false)
             is LinuxNative.SyscallResult.Error ->
                 if (res.errno == NativeConstants.ENOENT) {
-                    openWriteFallbackParent(res.errno, resolvedPath, flags, allowedAccess, native)
+                    openWriteFallbackParent(res.errno, resolvedPath, allowedAccess)
                 } else {
                     OpenResult.Error(res.errno)
                 }
         }
 
-    context(arena: NativeArena)
     private fun openWriteFallbackParent(
         errno: Int,
         resolvedPath: String,
-        flags: OpenFlags,
         allowedAccess: Long,
-        native: NativeEngine,
     ): OpenResult {
-        val parentPath = File(resolvedPath).parent ?: "/"
         val hasCreationRights =
             (
                 allowedAccess and (
@@ -190,15 +171,10 @@ internal object LandlockRules {
                         Landlock.LANDLOCK_ACCESS_FS_MAKE_SYM
                 )
             ) != 0L
-        if (resolvedPath.endsWith(" (deleted)") || !hasCreationRights || parentPath == "/") {
-            return OpenResult.Error(errno)
+        if (hasCreationRights) {
+            error("Refusing to escalate missing or dangling-symlink Landlock write grant '$resolvedPath' to parent directory")
         }
-        logger.info("Path $resolvedPath does not exist, falling back to parent directory: $parentPath")
-        val fallbackFlags = OpenFlags(flags.value or NativeConstants.O_PATH or NativeConstants.O_CLOEXEC or NativeConstants.O_NOFOLLOW)
-        return when (val openResult = openPath(parentPath, fallbackFlags, native)) {
-            is LinuxNative.SyscallResult.Success -> OpenResult.Success(openResult.getFdOrThrow("open path", FileDescriptorRole.OPath), true)
-            is LinuxNative.SyscallResult.Error -> OpenResult.Error(openResult.errno)
-        }
+        return OpenResult.Error(errno)
     }
 
     context(arena: NativeArena)

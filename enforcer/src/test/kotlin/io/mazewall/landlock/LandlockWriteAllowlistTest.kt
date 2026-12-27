@@ -7,10 +7,16 @@ import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.ProcessLockdown
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.enforcer.diagnostics.MazewallEvents
+import io.mazewall.enforcer.state.ContainerState
+import io.mazewall.enforcer.state.ContainmentStateRegistry
+import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.LandlockPathBeneathAttrSegment
 import io.mazewall.ffi.memory.LandlockRulesetAttrSegment
+import io.mazewall.ffi.memory.readString
 import io.mazewall.ffi.memory.unwrap
+import io.mazewall.ffi.memory.writeInt
+import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.GuardProcessDescriptors
@@ -42,6 +48,8 @@ internal class LandlockWriteAllowlistTest {
     @AfterEach
     fun tearDown() {
         MazewallEvents.clear()
+        ContainmentStateRegistry.processState = ContainerState()
+        ContainmentStateRegistry.threadState = ContainerState()
         LinuxNative.resetToDefault()
         Platform.resetToDefault()
         System.clearProperty("io.mazewall.fallback")
@@ -70,9 +78,27 @@ internal class LandlockWriteAllowlistTest {
             assertEquals(0L, fileMask and Landlock.LANDLOCK_ACCESS_FS_MAKE_REG, "File mask must exclude MAKE_REG")
             assertEquals(0L, fileMask and Landlock.LANDLOCK_ACCESS_FS_REMOVE_FILE, "File mask must exclude REMOVE_FILE")
             assertEquals(0L, fileMask and Landlock.LANDLOCK_ACCESS_FS_REFER, "File mask must exclude REFER")
+            assertEquals(0L, fileMask and Landlock.LANDLOCK_ACCESS_FS_IOCTL_DEV, "File mask must exclude IOCTL_DEV by default")
             assertNotEquals(0L, fileMask and Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE)
             assertEquals(abi >= LandlockRules.ABI_TRUNCATE, (fileMask and Landlock.LANDLOCK_ACCESS_FS_TRUNCATE) != 0L)
-            assertEquals(abi >= LandlockRules.ABI_IOCTL_DEV, (fileMask and Landlock.LANDLOCK_ACCESS_FS_IOCTL_DEV) != 0L)
+
+            val dirMask = LandlockWriteAllowlist.dirWriteMask(abi)
+            val forbiddenDefaultDirBits =
+                Landlock.LANDLOCK_ACCESS_FS_MAKE_CHAR or
+                    Landlock.LANDLOCK_ACCESS_FS_MAKE_BLOCK or
+                    Landlock.LANDLOCK_ACCESS_FS_MAKE_SOCK or
+                    Landlock.LANDLOCK_ACCESS_FS_MAKE_FIFO or
+                    Landlock.LANDLOCK_ACCESS_FS_MAKE_SYM or
+                    Landlock.LANDLOCK_ACCESS_FS_IOCTL_DEV
+            assertEquals(0L, dirMask and forbiddenDefaultDirBits, "Dir write mask must strip special-file and IOCTL_DEV bits")
+            assertNotEquals(0L, writeOnly and Landlock.LANDLOCK_ACCESS_FS_MAKE_CHAR, "Handled mask must still deny MAKE_CHAR")
+            assertNotEquals(0L, writeOnly and Landlock.LANDLOCK_ACCESS_FS_MAKE_BLOCK, "Handled mask must still deny MAKE_BLOCK")
+            assertNotEquals(0L, writeOnly and Landlock.LANDLOCK_ACCESS_FS_MAKE_SOCK, "Handled mask must still deny MAKE_SOCK")
+            assertNotEquals(0L, writeOnly and Landlock.LANDLOCK_ACCESS_FS_MAKE_FIFO, "Handled mask must still deny MAKE_FIFO")
+            assertNotEquals(0L, writeOnly and Landlock.LANDLOCK_ACCESS_FS_MAKE_SYM, "Handled mask must still deny MAKE_SYM")
+            if (abi >= LandlockRules.ABI_IOCTL_DEV) {
+                assertNotEquals(0L, writeOnly and Landlock.LANDLOCK_ACCESS_FS_IOCTL_DEV, "Handled mask must still deny IOCTL_DEV")
+            }
         }
     }
 
@@ -131,6 +157,7 @@ internal class LandlockWriteAllowlistTest {
         val appliedEvent = assertIs<MazewallEvents.LandlockApplied>(events.single())
         assertEquals(8, appliedEvent.abiVersion)
         assertTrue(appliedEvent.processWide)
+        assertTrue(ContainmentStateRegistry.processState.landlockPolicy != null, "Process-wide write allowlist must update ContainmentStateRegistry")
     }
 
     @Test
@@ -358,8 +385,19 @@ internal class LandlockWriteAllowlistTest {
                         else -> super.syscall(nr, a1, a2, a3, a4, a5, a6)
                     }
             }
-        engine.fileSystem.onOpen = { _, _, _ ->
-            LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(nextFd++).testAcquisition()
+        val fdToMode = mutableMapOf<Int, Int>()
+        engine.fileSystem.onOpen = { pathSeg, _, _ ->
+            val fd = nextFd++.toInt()
+            val path = Path.of(pathSeg.readString(0L))
+            fdToMode[fd] = if (Files.isDirectory(path)) NativeConstants.S_IFDIR else NativeConstants.S_IFREG
+            LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(fd.toLong()).testAcquisition()
+        }
+        engine.fileSystem.onFstat = { fd, buf ->
+            val mode = fdToMode[fd.value] ?: NativeConstants.S_IFREG
+            buf.writeInt(Layouts.STAT_MODE_OFFSET, mode)
+            buf.writeLong(Layouts.STAT_DEV_OFFSET, 1L)
+            buf.writeLong(Layouts.STAT_INO_OFFSET, fd.value.toLong())
+            LinuxNative.SyscallResult.Success(0L)
         }
         engine.fileSystem.onClose = { fd ->
             calls.closedFdRoles.add(fd.role)

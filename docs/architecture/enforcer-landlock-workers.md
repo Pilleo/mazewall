@@ -49,9 +49,11 @@ Experimental `CLONE_NEWNET` support (`network-namespace-design.md`) requires unp
 
 ## Rule-Mask & Path-Type Invariants
 
-- `LandlockRules.writeRights(abi, directory)` is the single source of truth shared by both `LandlockRules.applyUserRules` and `PreparedLandlock.grantAccess`, including `LANDLOCK_ACCESS_FS_REFER` on ABI v2+ and `LANDLOCK_ACCESS_FS_TRUNCATE` on ABI v3+.
-- `Landlock.calculateFinalAccess` classifies the opened `O_PATH` descriptor via `fstat(pathFd)` (`st_mode and S_IFMT`) rather than re-statting the pathname string, falling back to `Files.isDirectory`/`Files.isSymbolicLink` only when a mock engine returns `ENOSYS`.
-- `LandlockRules.openWriteFallbackParent` retains `O_NOFOLLOW` to prevent symlink-swap traversal during missing-target parent fallback.
+- `LandlockAbiProfile(abi)` (`io.mazewall.landlock`) is the single source of truth for ABI constants (`ABI_MIN`..`ABI_TSYNC`), `landlock_ruleset_attr` sizing, and least-privilege access masks across all Landlock appliers (`Landlock`/`LandlockSession`, `LandlockWriteAllowlist`, `SubprocessLandlockComposer`, `DaemonSecurityAttestation`, `ConfinedHelperConfinement`, `SocketHelperMain`, `ProfilerPreparationMain`). `LandlockApplier` centralizes `landlock_create_ruleset` marshalling and rollback-safe `ResourceRetirement` enforcement.
+- `LandlockAbiProfile.writeRights(directory)` and `LandlockWriteAllowlist` default dir/file grants exclude special-file creation (`MAKE_CHAR`, `MAKE_BLOCK`, `MAKE_SOCK`, `MAKE_FIFO`, `MAKE_SYM`) and `IOCTL_DEV` while keeping those rights in `handledWriteFsMask` so they are denied unless explicitly granted. `LandlockWriteAllowlist.install` records its installed policy marker in `ContainmentStateRegistry`.
+- `Landlock.calculateFinalAccess`, `statOpenedPathOrThrow`, and `fstatFileType` classify the opened `O_PATH` descriptor strictly via `fstat(pathFd)` (`st_mode and S_IFMT`) and fail closed on any `fstat` error (including `ENOSYS`) with zero string `Path.of` fallback.
+- `SubprocessLandlockComposer` and `LandlockRules` fail closed on missing, symlink, or dangling-symlink single-file read-write grants (`LinkOption.NOFOLLOW_LINKS` / `O_NOFOLLOW`) instead of escalating to parent-directory read/write/delete/symlink rights. `Landlock.addJvmClasspathRules` filters blank entries (`String::isNotBlank`).
+- `DaemonSecurityAttestation.lockAndInstall` fails closed when `installReadOnlyLandlock = true` on kernels lacking Landlock ABI v1+ or `LANDLOCK_RESTRICT_SELF_TSYNC` (ABI v8+).
 
 ## `PreExecLandlockLaunchRequest` Inherited FD 3 & Chained Executables
 

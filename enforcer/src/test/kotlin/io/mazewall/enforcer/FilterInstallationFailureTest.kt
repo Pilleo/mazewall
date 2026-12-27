@@ -10,6 +10,7 @@ import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.internal.ffi.RealPlatformProvider
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
+import io.mazewall.ffi.memory.writeInt
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.*
@@ -52,6 +53,12 @@ class FilterInstallationFailureTest {
         Platform.setProvider(mockPlatform)
 
         val mockEngine = MockNativeEngine(
+            fileSystem = io.mazewall.enforcer.api.MockNativeFileSystem().apply {
+                onFstat = { _, buf ->
+                    buf.writeInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET, io.mazewall.ffi.NativeConstants.S_IFREG)
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+            },
             process = io.mazewall.enforcer.api.MockNativeProcess().apply {
             onPrctl = { command ->
                 if (command is io.mazewall.platform.syscall.PrctlCommand.SetSeccomp) {
@@ -110,7 +117,14 @@ class FilterInstallationFailureTest {
         }
         Platform.setProvider(mockPlatform)
 
-        val mockEngine = MockNativeEngine()
+        val mockEngine = MockNativeEngine(
+            fileSystem = io.mazewall.enforcer.api.MockNativeFileSystem().apply {
+                onFstat = { _, buf ->
+                    buf.writeInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET, io.mazewall.ffi.NativeConstants.S_IFREG)
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+            },
+        )
 
         // Policy WITH filesystem paths — Landlock WILL be applied (and is irreversible)
         val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead("/tmp").build()
@@ -158,7 +172,14 @@ class FilterInstallationFailureTest {
         }
         Platform.setProvider(mockPlatform)
 
-        val mockEngine = MockNativeEngine()
+        val mockEngine = MockNativeEngine(
+            fileSystem = io.mazewall.enforcer.api.MockNativeFileSystem().apply {
+                onFstat = { _, buf ->
+                    buf.writeInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET, io.mazewall.ffi.NativeConstants.S_IFREG)
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+            },
+        )
 
         // Policy WITH filesystem paths — Landlock WILL be applied before the seccomp failure
         val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead("/tmp").build()

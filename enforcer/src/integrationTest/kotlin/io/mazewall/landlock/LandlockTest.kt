@@ -278,14 +278,21 @@ class LandlockTest : BaseIntegrationTest() {
             ).build()
         val executor = Executors.newSingleThreadExecutor()
         try {
-        executor
-            .submit {
-            ContainedExecutors.installOnCurrentThread(policy).use { receipt ->
-                receipt.requireInstalled()
-                Files.writeString(Path.of(file), "created!")
-            }
-        }.get(10, TimeUnit.SECONDS)
-        if (Files.readString(Path.of(file)) != "created!") throw IllegalStateException("Write failed")
+            val failed =
+                try {
+                    executor
+                        .submit {
+                            ContainedExecutors.installOnCurrentThread(policy).use { receipt ->
+                                receipt.requireInstalled()
+                            }
+                        }.get(10, TimeUnit.SECONDS)
+                    false
+                } catch (e: java.util.concurrent.ExecutionException) {
+                    val cause = e.cause
+                    cause is IllegalStateException && cause.message.orEmpty().contains("Refusing to escalate")
+                }
+            if (!failed) throw IllegalStateException("Expected fail-closed refusal for missing single-file write grant")
+            if (Files.exists(Path.of(file))) throw IllegalStateException("Missing file must not be created")
         } finally {
             executor.shutdown()
             assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS))

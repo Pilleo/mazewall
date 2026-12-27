@@ -13,6 +13,7 @@ import io.mazewall.enforcer.api.ProcessRedirects
 import io.mazewall.enforcer.api.ProcessSandboxSpec
 import io.mazewall.enforcer.api.UnsupportedPlatformException
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.writeInt
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.NativeDescriptorReceipt
@@ -152,6 +153,10 @@ class SubprocessObservedLauncherTest {
                         LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(900_088L).testAcquisition()
                     else -> LinuxNative.SyscallResult.Success(0L)
                 }
+            }
+            engine.fileSystem.onFstat = { _, buf ->
+                buf.writeInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET, io.mazewall.ffi.NativeConstants.S_IFREG)
+                LinuxNative.SyscallResult.Success(0L)
             }
             engine.fileSystem.onOpen = { _, _, _ ->
                 LinuxNative.SyscallResult.Success(900_019L, listOf(NativeDescriptorReceipt.acquired(900_019, synthetic = true)))

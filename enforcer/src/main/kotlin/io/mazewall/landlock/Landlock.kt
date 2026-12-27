@@ -98,16 +98,7 @@ import java.util.logging.Logger
  */
 internal object Landlock {
     /** The kernel requires the request size to stop at fields supported by its ABI. */
-    internal fun rulesetAttrSize(abi: Int): Long =
-        when (val probed = LandlockAbi.fromProbe(abi, 0)) {
-            is LandlockAbi.Unsupported -> Layouts.LANDLOCK_RULESET_ATTR_V1_SIZE
-            is LandlockAbi.Supported ->
-                when (probed.attrTier) {
-                    LandlockAbi.Supported.AttrTier.V6 -> Layouts.LANDLOCK_RULESET_ATTR_SIZE
-                    LandlockAbi.Supported.AttrTier.V4 -> Layouts.LANDLOCK_RULESET_ATTR_V4_SIZE
-                    LandlockAbi.Supported.AttrTier.V1 -> Layouts.LANDLOCK_RULESET_ATTR_V1_SIZE
-                }
-        }
+    internal fun rulesetAttrSize(abi: Int): Long = LandlockAbiProfile(abi).rulesetAttrSize
 
     /**
      * ARCHITECTURAL INVARIANT: FFM Isolation boundary. Landlock must never import or leak
@@ -130,16 +121,9 @@ internal object Landlock {
         ) : AddRuleResult
     }
 
-    /** Apply ruleset to all threads of the process. ABI v8+ (Linux 7.0). */
-    private const val LANDLOCK_RESTRICT_SELF_TSYNC = (1L shl 3)
-
     /** Enable audit logging for restrictions after execve(). ABI v7+ (Linux 6.15+). */
-    internal const val LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON = (1L shl 1)
-    internal const val ABI_AUDIT_LOG = 7
-
-    private const val ABI_V3 = 3
-    private const val ABI_V5 = 5
-    private const val ABI_IPC_SCOPING = 6
+    internal const val LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON = LandlockAbiProfile.LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON
+    internal const val ABI_AUDIT_LOG = LandlockAbiProfile.ABI_AUDIT_LOG
 
     // ── Filesystem access flags ─────────────────────────────────────────
     // Each flag corresponds to a bit in the kernel's `handled_access_fs` / `allowed_access`
@@ -284,26 +268,9 @@ internal object Landlock {
         return session.tryApplyRuleset()
     }
 
-    internal fun getFullAccessMask(abi: Int): Long {
-        var mask = LANDLOCK_ACCESS_FS_READ_FILE or LANDLOCK_ACCESS_FS_READ_DIR or
-            LANDLOCK_ACCESS_FS_EXECUTE or LANDLOCK_ACCESS_FS_WRITE_FILE or
-            LANDLOCK_ACCESS_FS_REMOVE_DIR or LANDLOCK_ACCESS_FS_REMOVE_FILE or
-            LANDLOCK_ACCESS_FS_MAKE_CHAR or LANDLOCK_ACCESS_FS_MAKE_DIR or
-            LANDLOCK_ACCESS_FS_MAKE_REG or LANDLOCK_ACCESS_FS_MAKE_SOCK or
-            LANDLOCK_ACCESS_FS_MAKE_FIFO or LANDLOCK_ACCESS_FS_MAKE_BLOCK or
-            LANDLOCK_ACCESS_FS_MAKE_SYM
-        if (abi >= 2) mask = mask or LANDLOCK_ACCESS_FS_REFER
-        if (abi >= ABI_V3) mask = mask or LANDLOCK_ACCESS_FS_TRUNCATE
-        if (abi >= ABI_V5) mask = mask or LANDLOCK_ACCESS_FS_IOCTL_DEV
-        return mask
-    }
+    internal fun getFullAccessMask(abi: Int): Long = LandlockAbiProfile(abi).fullFsAccessMask()
 
-    internal fun getFullNetAccessMask(abi: Int): Long =
-        if (abi >= 4) {
-            LANDLOCK_ACCESS_NET_BIND_TCP or LANDLOCK_ACCESS_NET_CONNECT_TCP
-        } else {
-            0L
-        }
+    internal fun getFullNetAccessMask(abi: Int): Long = LandlockAbiProfile(abi).fullNetAccessMask()
 
     internal fun handleUnsupportedLandlock() {
         val outcome = handleUnsupportedLandlockOutcome()
@@ -420,7 +387,7 @@ internal object Landlock {
         listOfNotNull(System.getProperty("java.class.path"), System.getProperty("jdk.module.path"))
             .asSequence()
             .flatMap { it.splitToSequence(File.pathSeparator) }
-            .filter { it.isNotEmpty() }
+            .filter(String::isNotBlank)
             .map(::File)
             .filter { it.exists() }
             .filter { seen.add(it.absolutePath) }
@@ -473,23 +440,13 @@ internal object Landlock {
         }
         // Linux rejects any bit outside ACCESS_FILE on a non-directory (regular files, char devices, FIFOs, sockets),
         // while symlinks must retain the full mask so landlock_add_rule rejects them with EINVAL before EBADF.
-        val fstatMask = if (pathFd != null && native != null) fstatFileType(pathFd, native) else null
-        return if (fstatMask != null) {
-            val isDir = fstatMask == NativeConstants.S_IFDIR
-            val isSymlink = fstatMask == NativeConstants.S_IFLNK
-            if (!isDir && !isSymlink) allowedAccess and FILE_RULE_ACCESS else allowedAccess
-        } else {
-            val path =
-                java.nio.file.Path
-                    .of(resolvedPath)
-            val isDir =
-                java.nio.file.Files
-                    .isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
-            val isSymlink =
-                java.nio.file.Files
-                    .isSymbolicLink(path)
-            if (!isDir && !isSymlink) allowedAccess and FILE_RULE_ACCESS else allowedAccess
-        }
+        // Never fall back to host pathname stats (prevents symlink-swap TOCTOU).
+        val openedFd = checkNotNull(pathFd) { "Opened O_PATH descriptor is required to classify Landlock rule target: $resolvedPath" }
+        val engine = checkNotNull(native) { "NativeEngine is required to classify Landlock rule target: $resolvedPath" }
+        val fstatMask = fstatFileType(openedFd, engine)
+        val isDir = fstatMask == NativeConstants.S_IFDIR
+        val isSymlink = fstatMask == NativeConstants.S_IFLNK
+        return if (!isDir && !isSymlink) allowedAccess and FILE_RULE_ACCESS else allowedAccess
     }
 
     internal data class OpenedPathStat(
@@ -531,31 +488,14 @@ internal object Landlock {
                     )
                 }
                 is LinuxNative.SyscallResult.Error ->
-                    if (res.errno == NativeConstants.ENOSYS) {
-                        val path = java.nio.file.Path
-                            .of(pathLabel)
-                        require(
-                            !java.nio.file.Files
-                            .isSymbolicLink(path),
-                        ) {
-                            "Refusing symlink for Landlock rule: $pathLabel"
-                        }
-                        OpenedPathStat(
-                            isDirectory = java.nio.file.Files
-                                .isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS),
-                            device = null,
-                            inode = null,
-                        )
-                    } else {
-                        error("fstat(fd=${pathFd.value}) failed while computing Landlock access mask: errno=${res.errno}")
-                    }
+                    error("fstat(fd=${pathFd.value}) failed while computing Landlock access mask: errno=${res.errno}")
             }
         }
 
     internal fun fstatFileType(
         pathFd: FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned>,
         native: NativeEngine,
-    ): Int? =
+    ): Int =
         NativeArena.ofConfined().use { arena ->
             val statBuf = arena.allocate(io.mazewall.ffi.Layouts.STAT_SIZE, Long.SIZE_BYTES.toLong())
             when (val res = native.fileSystem.fstat(pathFd, statBuf)) {
@@ -564,11 +504,7 @@ internal object Landlock {
                     mode and NativeConstants.S_IFMT
                 }
                 is LinuxNative.SyscallResult.Error ->
-                    if (res.errno == NativeConstants.ENOSYS) {
-                        null
-                    } else {
-                        error("fstat(fd=${pathFd.value}) failed while computing Landlock access mask: errno=${res.errno}")
-                    }
+                    error("fstat(fd=${pathFd.value}) failed while computing Landlock access mask: errno=${res.errno}")
             }
         }
 
@@ -592,7 +528,7 @@ internal object Landlock {
         if (nnpOutcome is PureJavaBpfEngine.NoNewPrivsOutcome.Failed) {
             return LandlockRestrictOutcome.Err(nnpOutcome.errno)
         }
-        val flags = (if (processWide) LANDLOCK_RESTRICT_SELF_TSYNC else 0L) or extraFlags
+        val flags = (if (processWide) LandlockAbiProfile.LANDLOCK_RESTRICT_SELF_TSYNC else 0L) or extraFlags
         val restrictResult = ruleset.native.raw.syscall(
             NativeConstants.LANDLOCK_RESTRICT_SELF_NR,
             io.mazewall.platform.syscall.NativeArg
@@ -652,27 +588,11 @@ internal object Landlock {
         accessMaskNet: Long,
         abi: Int,
         native: NativeEngine = LinuxNative.snapshot(),
-    ): FileDescriptor<FileDescriptorRole.Ruleset, FdState.Open, FdOwnership.Owned> {
-        val rulesetAttr = LandlockRulesetAttrSegment.allocate()
-        rulesetAttr.setHandledAccessFs(accessMaskFs)
-        rulesetAttr.setHandledAccessNet(accessMaskNet)
-        rulesetAttr.setScoped(0L)
-        val size = rulesetAttrSize(abi)
-        val rulesetAttrManaged = rulesetAttr.managed
-        val res = native.raw.syscall(
-            NativeConstants.LANDLOCK_CREATE_RULESET_NR,
-            io.mazewall.platform.syscall.NativeArg
-                .MemoryArg(rulesetAttrManaged),
-            io.mazewall.platform.syscall.NativeArg
-                .LongArg(size),
-            io.mazewall.platform.syscall.NativeArg
-                .MemoryArg(ManagedSegment.NULL),
-        )
-        return when (val created = mapCreateRuleset(res)) {
+    ): FileDescriptor<FileDescriptorRole.Ruleset, FdState.Open, FdOwnership.Owned> =
+        when (val created = tryCreateRuleset(accessMaskFs, accessMaskNet, abi, native, LandlockIpcScope.NONE)) {
             is LandlockFdOutcome.Ok -> created.fd
             is LandlockFdOutcome.Err -> throwCreateRuleset(created.errno)
         }
-    }
 
     context(arena: NativeArena)
     internal fun tryCreateRuleset(
@@ -687,24 +607,7 @@ internal object Landlock {
         abi: Int,
         native: NativeEngine = LinuxNative.snapshot(),
         ipcScope: LandlockIpcScope = LandlockIpcScope.NONE,
-    ): LandlockFdOutcome {
-        require(ipcScope == LandlockIpcScope.NONE || abi >= ABI_IPC_SCOPING) { "Landlock IPC scoping requires ABI 6+" }
-        val rulesetAttr = LandlockRulesetAttrSegment.allocate()
-        rulesetAttr.setHandledAccessFs(accessMaskFs)
-        rulesetAttr.setHandledAccessNet(accessMaskNet)
-        rulesetAttr.setScoped(ipcScope.kernelMask)
-        val size = rulesetAttrSize(abi)
-        val res = native.raw.syscall(
-            NativeConstants.LANDLOCK_CREATE_RULESET_NR,
-            io.mazewall.platform.syscall.NativeArg
-                .MemoryArg(rulesetAttr.managed),
-            io.mazewall.platform.syscall.NativeArg
-                .LongArg(size),
-            io.mazewall.platform.syscall.NativeArg
-                .MemoryArg(ManagedSegment.NULL),
-        )
-        return mapCreateRuleset(res)
-    }
+    ): LandlockFdOutcome = LandlockApplier.createRuleset(LandlockAbiProfile(abi), accessMaskFs, accessMaskNet, ipcScope, native)
 
     context(arena: NativeArena)
     internal fun tryCreateRulesetRetainedWithPostStore(
@@ -715,21 +618,15 @@ internal object Landlock {
         afterTypedStore: () -> Unit,
     ): LandlockFdOutcome {
         val native = retained.requireAcquisitionReady()
-        val rulesetAttr = LandlockRulesetAttrSegment.allocate()
-        rulesetAttr.setHandledAccessFs(accessMaskFs)
-        rulesetAttr.setHandledAccessNet(accessMaskNet)
-        rulesetAttr.setScoped(0L)
-        val size = rulesetAttrSize(abi)
-        val res = native.raw.syscall(
-            NativeConstants.LANDLOCK_CREATE_RULESET_NR,
-            io.mazewall.platform.syscall.NativeArg
-                .MemoryArg(rulesetAttr.managed),
-            io.mazewall.platform.syscall.NativeArg
-                .LongArg(size),
-            io.mazewall.platform.syscall.NativeArg
-                .MemoryArg(ManagedSegment.NULL),
-        )
-        return retained.mapRetainedAcquisition(res, afterTypedStore)
+        return LandlockApplier.createRulesetMapped(
+            profile = LandlockAbiProfile(abi),
+            handledFs = accessMaskFs,
+            handledNet = accessMaskNet,
+            ipcScope = LandlockIpcScope.NONE,
+            native = native,
+        ) { res ->
+            retained.mapRetainedAcquisition(res, afterTypedStore)
+        }
     }
 
     context(arena: NativeArena)
@@ -760,14 +657,6 @@ internal object Landlock {
                 AddRuleResult.Error(res.errno)
             }
         }
-    }
-}
-
-private fun mapCreateRuleset(res: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>): LandlockFdOutcome {
-    return when (res) {
-        is LinuxNative.SyscallResult.Success ->
-            LandlockFdOutcome.Ok(res.getFdOrThrow("create ruleset", FileDescriptorRole.Ruleset))
-        is LinuxNative.SyscallResult.Error -> LandlockFdOutcome.Err(res.errno, res.rawValue)
     }
 }
 

@@ -1,12 +1,14 @@
 package io.mazewall.seccomp
 
+import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.landlock.Landlock
+import io.mazewall.landlock.LandlockAbiProfile
+import io.mazewall.landlock.LandlockApplier
 import io.mazewall.landlock.LandlockFdOutcome
 import io.mazewall.landlock.LandlockRestrictOutcome
 import io.mazewall.landlock.LandlockRuleset
-import io.mazewall.landlock.LandlockWriteAllowlist
 import io.mazewall.landlock.RulesetState
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
@@ -64,10 +66,20 @@ public object DaemonSecurityAttestation {
             }
         }
         if (installReadOnlyLandlock) {
-            val abi = Landlock.getAbiVersion()
-            if (abi >= 1) {
-                installReadOnlyLandlock(engine, abi)
+            val abi = Landlock.getAbiVersion(engine)
+            val profile = LandlockAbiProfile(abi)
+            if (!profile.isSupported) {
+                throw UnsupportedKernelFeatureException(
+                    "Daemon read-only Landlock requires Landlock ABI v${LandlockAbiProfile.ABI_MIN}+ (got $abi) for ${role.name}",
+                )
             }
+            if (!profile.supportsTsync) {
+                throw UnsupportedKernelFeatureException(
+                    "Daemon read-only Landlock requires ABI v${LandlockAbiProfile.ABI_TSYNC} (LANDLOCK_RESTRICT_SELF_TSYNC) " +
+                        "for multi-threaded JVM confinement of ${role.name}; kernel supports ABI v$abi.",
+                )
+            }
+            installReadOnlyLandlock(engine, profile.abi)
         }
         val program = UserNotifDaemonSeccompComposer.compile(arch, role, hostTargetPid, hostTargetPgid)
         SubprocessSeccompComposer.withPreparedProgram(program, engine) { sockFprog ->
@@ -88,11 +100,12 @@ public object DaemonSecurityAttestation {
         engine: NativeEngine,
         abi: Int,
     ) {
-        require(abi >= 1) { "Landlock ABI must be >= 1 (got $abi)" }
+        val profile = LandlockAbiProfile(abi)
+        require(profile.isSupported) { "Landlock ABI must be >= ${LandlockAbiProfile.ABI_MIN} (got $abi)" }
         NativeArena.ofConfined().use { arena ->
             with(arena) {
                 val rulesetFd =
-                    when (val created = Landlock.tryCreateRuleset(Landlock.getFullAccessMask(abi), 0L, abi, engine)) {
+                    when (val created = LandlockApplier.createRuleset(profile, profile.fullFsAccessMask(), native = engine)) {
                         is LandlockFdOutcome.Ok -> created.fd
                         is LandlockFdOutcome.Err -> error("Daemon read-only landlock_create_ruleset failed (errno=${created.errno})")
                     }
@@ -104,7 +117,7 @@ public object DaemonSecurityAttestation {
                                 OpenFlags(NativeConstants.O_PATH or NativeConstants.O_CLOEXEC),
                             ).getFdOrThrow("open(/) for daemon read-only Landlock", FileDescriptorRole.OPath)
                     rootFd.use(engine.fileSystem) { root ->
-                        enforceReadOnlyRoot(engine, ruleset, root, abi)
+                        enforceReadOnlyRoot(engine, ruleset, root, profile)
                     }
                 }
             }
@@ -116,17 +129,22 @@ public object DaemonSecurityAttestation {
         engine: NativeEngine,
         ruleset: FileDescriptor<FileDescriptorRole.Ruleset, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>,
         root: FileDescriptor<FileDescriptorRole.OPath, io.mazewall.platform.fd.FdState.Open, io.mazewall.platform.fd.FdOwnership.Owned>,
-        abi: Int,
+        profile: LandlockAbiProfile,
     ) {
         val rules = LandlockRuleset<RulesetState.Building>(ruleset, engine)
-        val readOnly = Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_READ_DIR
+        val readOnly = profile.readOnlyMask(directory = true)
         when (val added = Landlock.addRuleToRuleset(rules, root, readOnly)) {
             Landlock.AddRuleResult.Success -> Unit
             is Landlock.AddRuleResult.Error ->
                 error("Daemon read-only landlock_add_rule(/) failed (errno=${added.errno})")
         }
-        val processWide = abi >= LandlockWriteAllowlist.ABI_TSYNC
-        when (val enforced = Landlock.tryEnforceRuleset(rules, processWide = processWide)) {
+        if (!profile.supportsTsync) {
+            throw UnsupportedKernelFeatureException(
+                "Daemon read-only Landlock requires ABI v${LandlockAbiProfile.ABI_TSYNC} (LANDLOCK_RESTRICT_SELF_TSYNC); " +
+                    "kernel supports ABI v${profile.abi}.",
+            )
+        }
+        when (val enforced = LandlockApplier.enforce(rules, profile, processWide = true)) {
             is LandlockRestrictOutcome.Ok -> Unit
             is LandlockRestrictOutcome.Err ->
                 error("Daemon read-only landlock_restrict_self failed (errno=${enforced.errno})")

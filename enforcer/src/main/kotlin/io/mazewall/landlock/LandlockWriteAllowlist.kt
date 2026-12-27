@@ -3,7 +3,10 @@ package io.mazewall.landlock
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.KernelCapability
 import io.mazewall.enforcer.api.Platform
+import io.mazewall.enforcer.api.PolicyDefinition
+import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.ProcessLockdown
+import io.mazewall.enforcer.api.TcpPortPolicy
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.enforcer.diagnostics.MazewallEvents
 import io.mazewall.enforcer.diagnostics.requirePlatformThread
@@ -16,6 +19,7 @@ import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.use
 import io.mazewall.platform.lifecycle.OpenFlags
+import io.mazewall.platform.lifecycle.SandboxedPath
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -30,7 +34,7 @@ import java.nio.file.Path
  * classpath or JDK rules.
  */
 internal object LandlockWriteAllowlist {
-    internal const val ABI_TSYNC: Int = 8
+    internal const val ABI_TSYNC: Int = LandlockAbiProfile.ABI_TSYNC
 
     private val STDIO_SYMLINK_PATHS: Set<String> = setOf("/dev/stdin", "/dev/stdout", "/dev/stderr")
 
@@ -57,8 +61,8 @@ internal object LandlockWriteAllowlist {
         return ContainmentStateRegistry.withProcessWriteLock {
             enforceLocked(
                 native = environment.native,
-                abi = abi,
-                tsync = spec.tsync,
+                spec = spec,
+                profile = LandlockAbiProfile(abi),
                 handledFs = handledFs,
                 handledNet = handledNet,
                 resolvedRules = resolvedRules,
@@ -69,47 +73,11 @@ internal object LandlockWriteAllowlist {
     internal fun handledWriteFsMask(
         abi: Int,
         handleExecute: Boolean,
-    ): Long {
-        if (abi < 1) return 0L
-        var mask =
-            Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE or
-                Landlock.LANDLOCK_ACCESS_FS_REMOVE_DIR or
-                Landlock.LANDLOCK_ACCESS_FS_REMOVE_FILE or
-                Landlock.LANDLOCK_ACCESS_FS_MAKE_CHAR or
-                Landlock.LANDLOCK_ACCESS_FS_MAKE_DIR or
-                Landlock.LANDLOCK_ACCESS_FS_MAKE_REG or
-                Landlock.LANDLOCK_ACCESS_FS_MAKE_SOCK or
-                Landlock.LANDLOCK_ACCESS_FS_MAKE_FIFO or
-                Landlock.LANDLOCK_ACCESS_FS_MAKE_BLOCK or
-                Landlock.LANDLOCK_ACCESS_FS_MAKE_SYM
-        if (handleExecute) {
-            mask = mask or Landlock.LANDLOCK_ACCESS_FS_EXECUTE
-        }
-        if (abi >= LandlockRules.ABI_REFER) {
-            mask = mask or Landlock.LANDLOCK_ACCESS_FS_REFER
-        }
-        if (abi >= LandlockRules.ABI_TRUNCATE) {
-            mask = mask or Landlock.LANDLOCK_ACCESS_FS_TRUNCATE
-        }
-        if (abi >= LandlockRules.ABI_IOCTL_DEV) {
-            mask = mask or Landlock.LANDLOCK_ACCESS_FS_IOCTL_DEV
-        }
-        return mask
-    }
+    ): Long = LandlockAbiProfile(abi).handledWriteFsMask(handleExecute)
 
-    internal fun dirWriteMask(abi: Int): Long = handledWriteFsMask(abi, handleExecute = false)
+    internal fun dirWriteMask(abi: Int): Long = LandlockAbiProfile(abi).writeAllowlistDirMask()
 
-    internal fun fileWriteMask(abi: Int): Long {
-        if (abi < 1) return 0L
-        var mask = Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE
-        if (abi >= LandlockRules.ABI_TRUNCATE) {
-            mask = mask or Landlock.LANDLOCK_ACCESS_FS_TRUNCATE
-        }
-        if (abi >= LandlockRules.ABI_IOCTL_DEV) {
-            mask = mask or Landlock.LANDLOCK_ACCESS_FS_IOCTL_DEV
-        }
-        return mask
-    }
+    internal fun fileWriteMask(abi: Int): Long = LandlockAbiProfile(abi).writeAllowlistFileMask()
 
     internal fun handledNetMask(
         abi: Int,
@@ -215,53 +183,60 @@ internal object LandlockWriteAllowlist {
 
     private fun enforceLocked(
         native: NativeEngine,
-        abi: Int,
-        tsync: Boolean,
+        spec: ProcessLockdown.WriteAllowlistSpec,
+        profile: LandlockAbiProfile,
         handledFs: Long,
         handledNet: Long,
         resolvedRules: Map<Path, PathRuleMasks>,
-    ): WriteAllowlistReceipt =
-        NativeArena.ofConfined().use { arena ->
-            with(arena) {
-                val rulesetFd =
-                    when (val created = Landlock.tryCreateRuleset(handledFs, handledNet, abi, native)) {
-                        is LandlockFdOutcome.Ok -> created.fd
-                        is LandlockFdOutcome.Err -> {
-                            Landlock
-                                .classifyLandlockErrno(
-                                    "create write-allowlist ruleset",
-                                    created.errno,
-                                    Platform.FallbackBehavior.FAIL,
-                                ).orThrow()
-                            error("Unreachable after FAIL classification")
-                        }
-                    }
-                rulesetFd.use(native.fileSystem) { ownedFd ->
-                    val ruleset = LandlockRuleset<RulesetState.Building>(ownedFd, native)
-                    val appliedRuleCount = addPathRules(ruleset, resolvedRules, native)
-                    when (val enforced = Landlock.tryEnforceRuleset(ruleset, processWide = tsync)) {
-                        is LandlockRestrictOutcome.Ok -> Unit
-                        is LandlockRestrictOutcome.Err -> {
-                            Landlock
-                                .classifyLandlockErrno(
-                                    "enforce write-allowlist ruleset",
-                                    enforced.errno,
-                                    Platform.FallbackBehavior.FAIL,
-                                ).orThrow()
-                            error("Unreachable after FAIL classification")
-                        }
-                    }
-                    MazewallEvents.emit(MazewallEvents.LandlockApplied(processWide = tsync, abiVersion = abi))
-                    WriteAllowlistReceipt(
-                        abiVersion = abi,
-                        processWide = tsync,
-                        appliedRuleCount = appliedRuleCount,
-                        deniedTcpBind = handledNet != 0L,
-                        handledFilesystemAccessMask = handledFs,
-                    )
-                }
-            }
+    ): WriteAllowlistReceipt {
+        var appliedRuleCount = 0
+        val plan =
+            LandlockPlan(
+                profile = profile,
+                handledFs = handledFs,
+                handledNet = handledNet,
+                processWide = spec.tsync,
+                description = "write-allowlist ruleset",
+            )
+        LandlockApplier
+            .apply(plan = plan, native = native, fallback = Platform.FallbackBehavior.FAIL) { ruleset ->
+                appliedRuleCount = addPathRules(ruleset, resolvedRules, native)
+            }.orThrow()
+        recordContainmentState(spec)
+        MazewallEvents.emit(MazewallEvents.LandlockApplied(processWide = spec.tsync, abiVersion = profile.abi))
+        return WriteAllowlistReceipt(
+            abiVersion = profile.abi,
+            processWide = spec.tsync,
+            appliedRuleCount = appliedRuleCount,
+            deniedTcpBind = handledNet != 0L,
+            handledFilesystemAccessMask = handledFs,
+        )
+    }
+
+    private fun recordContainmentState(spec: ProcessLockdown.WriteAllowlistSpec) {
+        val marker =
+            PolicyDefinition<PolicyScope.ProcessWideSafe>(
+                defaultAction = io.mazewall.platform.syscall.SeccompAction.ACT_ALLOW,
+                syscallActions = emptyMap(),
+                allowMmapExec = true,
+                allowNonThreadClone = true,
+                allowUnsafePrctl = true,
+                lockIntelCet = false,
+                allowedFsReadPaths = emptySet(),
+                allowedFsWritePaths = spec.writablePaths.map { SandboxedPath.of(it.toString(), true) }.toSet(),
+                enforceFilesystemLandlock = true,
+                customViolationPhrases = emptyList(),
+                customViolationRegexes = emptyList(),
+                allowedFsExecutePaths = spec.allowedExecutePaths.map { SandboxedPath.of(it.toString(), true) }.toSet(),
+                tcpConnectPolicy = TcpPortPolicy.Unrestricted,
+                tcpBindPolicy = if (spec.denyTcpBind) TcpPortPolicy.DENY_ALL else TcpPortPolicy.Unrestricted,
+            )
+        if (spec.tsync) {
+            ContainmentStateRegistry.updateProcessState { it.withLandlockPolicy(marker) }
+        } else {
+            ContainmentStateRegistry.threadState = ContainmentStateRegistry.threadState.withLandlockPolicy(marker)
         }
+    }
 
     context(arena: NativeArena)
     private fun addPathRules(

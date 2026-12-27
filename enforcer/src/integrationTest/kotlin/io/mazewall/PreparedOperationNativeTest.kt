@@ -169,7 +169,7 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
                     }
                     assertEquals(DrainReport.Complete, runtime.drain(timeout))
                     assertTrue(descriptors.none { it.isLiveForIo() })
-                    assertTrue(rulesets.none { Files.exists(it) && Files.readSymbolicLink(it).toString().contains("landlock") })
+                    assertTrue(rulesets.none { Files.exists(it) && Files.readSymbolicLink(it).toString().contains("landlock-ruleset") })
                     assertFalse(actionEntered.get())
                     assertFailsWith<IllegalStateException> { resources.validate() }
                 }
@@ -179,7 +179,7 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
 
     private fun liveRulesetPaths(): List<Path> =
         Files.list(Path.of("/proc/self/fd")).use { paths ->
-        paths.filter { Files.exists(it) && Files.readSymbolicLink(it).toString().contains("landlock") }.toList()
+        paths.filter { Files.exists(it) && Files.readSymbolicLink(it).toString().contains("landlock-ruleset") }.toList()
     }
 
     fun verifyBlockedFatalClose(rootName: String) = verifyCloseOutcome(rootName, false, true)
@@ -255,7 +255,7 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
                             "Never hide late owner failure: first=$first later=$later close=$closeFailure",
                         )
                         assertTrue(descriptors.none { it.isLiveForIo() })
-                        assertTrue(rulesets.none { Files.exists(it) && Files.readSymbolicLink(it).toString().contains("landlock") })
+                        assertTrue(rulesets.none { Files.exists(it) && Files.readSymbolicLink(it).toString().contains("landlock-ruleset") })
                         if (fatalFailure) assertTrue(uncaught.get() === fatal)
                         return
                     }
@@ -275,7 +275,7 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
                     assertTrue(outcome.cleanupFailure === fatal)
                     assertTrue(uncaught.get() === fatal)
                     assertTrue(descriptors.none { it.isLiveForIo() })
-                    assertTrue(rulesets.none { Files.exists(it) && Files.readSymbolicLink(it).toString().contains("landlock") })
+                    assertTrue(rulesets.none { Files.exists(it) && Files.readSymbolicLink(it).toString().contains("landlock-ruleset") })
                     val failure = assertFailsWith<io.mazewall.enforcer.api.execution.IncompleteDrainException> { runtime.close() }
                     assertTrue(failure.cause === fatal)
                 } finally {

@@ -10,6 +10,8 @@ import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.ffi.enforcer.networking.helperValue
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.landlock.Landlock
+import io.mazewall.landlock.LandlockAbiProfile
+import io.mazewall.landlock.LandlockApplier
 import io.mazewall.landlock.LandlockFdOutcome
 import io.mazewall.landlock.LandlockRestrictOutcome
 import io.mazewall.landlock.LandlockRuleset
@@ -66,7 +68,8 @@ internal class ConfinedHelperConfinement(
         val environment = InstallationEnvironment.capture()
         check(native is RuntimeSnapshot && environment.native.engineIdentity === native.engineIdentity && environment.fallback == Platform.FallbackBehavior.FAIL)
         val abi = environment.platform.capabilities.matrix.landlockAbiVersion
-        check(abi > 0) { "Confined helper needs Landlock" }
+        val profile = LandlockAbiProfile(abi)
+        check(profile.isSupported) { "Confined helper needs Landlock" }
         roots.zip(manifest.capabilities).forEach { (owner, capability) ->
             check(observations.observeRoot(owner.handle) == capability.identity)
             if (capability.purpose == HelperPurpose.RuntimeSupport) observations.requireContent(owner.handle, capability.contentDigest)
@@ -75,7 +78,7 @@ internal class ConfinedHelperConfinement(
         health()
         NativeArena.ofConfined().use { arena ->
             with(arena) {
-                val ruleset = when (val created = Landlock.tryCreateRuleset(Landlock.getFullAccessMask(abi), 0L, abi, native)) {
+                val ruleset = when (val created = LandlockApplier.createRuleset(profile, profile.fullFsAccessMask(), native = native)) {
                     is LandlockFdOutcome.Ok -> created.fd
                     is LandlockFdOutcome.Err -> throw ConfinedHelperRejection(ConfinedRejectReason.Permission, created.errno)
                 }
@@ -91,8 +94,7 @@ internal class ConfinedHelperConfinement(
                     deadline.remainingNanos(ConfinedDeadline.now(native))
                     // Owner watching uses pidfd_open + epoll/poll (zero /proc/<ppid>/stat reads),
                     // so LANDLOCK_RESTRICT_SELF_TSYNC can be enabled safely on ABI v8+ kernels.
-                    val processWideLandlock = abi >= io.mazewall.landlock.LandlockWriteAllowlist.ABI_TSYNC
-                    when (val installed = Landlock.tryEnforceRuleset(rules, processWide = processWideLandlock)) {
+                    when (val installed = LandlockApplier.enforce(rules, profile, processWide = profile.supportsTsync)) {
                         is LandlockRestrictOutcome.Ok -> Unit
                         is LandlockRestrictOutcome.Err -> throw ConfinedHelperRejection(ConfinedRejectReason.Permission, installed.errno)
                     }
