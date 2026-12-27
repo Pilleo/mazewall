@@ -4,6 +4,7 @@ package io.mazewall.profiler.internal.testing
 
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.FdKind
 import io.mazewall.profiler.api.KernelViolation
 import io.mazewall.profiler.api.MazewallAssertionError
@@ -26,7 +27,7 @@ internal class NonBlockingEventMeta(
 )
 
 internal class NonBlockingObservation(
-    val syscall: ObservedTestSyscall,
+    val syscall: Syscall,
     val syscallNumber: Int,
     val fdMeta: ObservedFdMetadata?,
     val pathOperand: String?,
@@ -105,53 +106,18 @@ internal class NonBlockingPurityEvaluator(
 
     private fun classifySleepOrFutex(obs: NonBlockingObservation): Pair<ViolationRule, String>? =
         when (obs.syscall) {
-            ObservedTestSyscall.NANOSLEEP,
-            ObservedTestSyscall.CLOCK_NANOSLEEP,
+            Syscall.NANOSLEEP,
+            Syscall.CLOCK_NANOSLEEP,
             -> ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD to "Native sleep syscall on non-blocking thread"
-            ObservedTestSyscall.FUTEX,
-            ObservedTestSyscall.FUTEX_WAITV,
+            Syscall.FUTEX,
+            Syscall.FUTEX_WAITV,
             ->
                 if (spec.forbidContendedFutex && isTaskActiveForScope(obs.correlation)) {
                     ViolationRule.CONTENDED_FUTEX_ON_NONBLOCKING_THREAD to "Contended futex wait on non-blocking thread"
                 } else {
                     null
                 }
-            ObservedTestSyscall.SOCKET,
-            ObservedTestSyscall.CONNECT,
-            ObservedTestSyscall.ACCEPT,
-            ObservedTestSyscall.ACCEPT4,
-            ObservedTestSyscall.SENDTO,
-            ObservedTestSyscall.RECVFROM,
-            ObservedTestSyscall.SENDMSG,
-            ObservedTestSyscall.RECVMSG,
-            ObservedTestSyscall.READ,
-            ObservedTestSyscall.WRITE,
-            ObservedTestSyscall.READV,
-            ObservedTestSyscall.WRITEV,
-            ObservedTestSyscall.OPEN,
-            ObservedTestSyscall.OPENAT,
-            ObservedTestSyscall.OPENAT2,
-            ObservedTestSyscall.CREAT,
-            ObservedTestSyscall.PREAD64,
-            ObservedTestSyscall.PWRITE64,
-            ObservedTestSyscall.PREADV,
-            ObservedTestSyscall.PWRITEV,
-            ObservedTestSyscall.PREADV2,
-            ObservedTestSyscall.PWRITEV2,
-            ObservedTestSyscall.FSYNC,
-            ObservedTestSyscall.FDATASYNC,
-            ObservedTestSyscall.STATX,
-            ObservedTestSyscall.NEWFSTATAT,
-            ObservedTestSyscall.UNLINK,
-            ObservedTestSyscall.UNLINKAT,
-            ObservedTestSyscall.POLL,
-            ObservedTestSyscall.PPOLL,
-            ObservedTestSyscall.SELECT,
-            ObservedTestSyscall.PSELECT6,
-            ObservedTestSyscall.EPOLL_WAIT,
-            ObservedTestSyscall.EPOLL_PWAIT,
-            ObservedTestSyscall.EPOLL_PWAIT2,
-            -> null
+            else -> null
         }
 
     private fun classifyPoll(obs: NonBlockingObservation): Pair<ViolationRule, String>? {
@@ -239,74 +205,74 @@ internal class NonBlockingPurityEvaluator(
     internal companion object {
         private val IGNORED_SELECTOR_SYSCALLS =
             setOf(
-                ObservedTestSyscall.EPOLL_WAIT,
-                ObservedTestSyscall.EPOLL_PWAIT,
-                ObservedTestSyscall.EPOLL_PWAIT2,
+                Syscall.EPOLL_WAIT,
+                Syscall.EPOLL_PWAIT,
+                Syscall.EPOLL_PWAIT2,
             )
 
         private val BLOCKING_POLL_SYSCALLS =
             setOf(
-                ObservedTestSyscall.POLL,
-                ObservedTestSyscall.PPOLL,
-                ObservedTestSyscall.SELECT,
-                ObservedTestSyscall.PSELECT6,
+                Syscall.POLL,
+                Syscall.PPOLL,
+                Syscall.SELECT,
+                Syscall.PSELECT6,
             )
 
         private val SOCKET_IO_SYSCALLS =
             setOf(
-                ObservedTestSyscall.CONNECT,
-                ObservedTestSyscall.ACCEPT,
-                ObservedTestSyscall.ACCEPT4,
-                ObservedTestSyscall.SENDTO,
-                ObservedTestSyscall.RECVFROM,
-                ObservedTestSyscall.SENDMSG,
-                ObservedTestSyscall.RECVMSG,
-                ObservedTestSyscall.READ,
-                ObservedTestSyscall.WRITE,
-                ObservedTestSyscall.READV,
-                ObservedTestSyscall.WRITEV,
+                Syscall.CONNECT,
+                Syscall.ACCEPT,
+                Syscall.ACCEPT4,
+                Syscall.SENDTO,
+                Syscall.RECVFROM,
+                Syscall.SENDMSG,
+                Syscall.RECVMSG,
+                Syscall.READ,
+                Syscall.WRITE,
+                Syscall.READV,
+                Syscall.WRITEV,
             )
 
         private val PATH_DISK_SYSCALLS =
             setOf(
-                ObservedTestSyscall.OPEN,
-                ObservedTestSyscall.OPENAT,
-                ObservedTestSyscall.OPENAT2,
-                ObservedTestSyscall.CREAT,
-                ObservedTestSyscall.STATX,
-                ObservedTestSyscall.NEWFSTATAT,
-                ObservedTestSyscall.UNLINK,
-                ObservedTestSyscall.UNLINKAT,
+                Syscall.OPEN,
+                Syscall.OPENAT,
+                Syscall.OPENAT2,
+                Syscall.CREAT,
+                Syscall.STATX,
+                Syscall.FSTATAT,
+                Syscall.UNLINK,
+                Syscall.UNLINKAT,
             )
 
         private val DISK_WRITE_SYSCALLS =
             setOf(
-                ObservedTestSyscall.WRITE,
-                ObservedTestSyscall.WRITEV,
-                ObservedTestSyscall.PWRITE64,
-                ObservedTestSyscall.PWRITEV,
-                ObservedTestSyscall.PWRITEV2,
-                ObservedTestSyscall.FSYNC,
-                ObservedTestSyscall.FDATASYNC,
-                ObservedTestSyscall.CREAT,
-                ObservedTestSyscall.UNLINK,
-                ObservedTestSyscall.UNLINKAT,
+                Syscall.WRITE,
+                Syscall.WRITEV,
+                Syscall.PWRITE64,
+                Syscall.PWRITEV,
+                Syscall.PWRITEV2,
+                Syscall.FSYNC,
+                Syscall.FDATASYNC,
+                Syscall.CREAT,
+                Syscall.UNLINK,
+                Syscall.UNLINKAT,
             )
 
         private val FD_DISK_SYSCALLS =
             setOf(
-                ObservedTestSyscall.READ,
-                ObservedTestSyscall.WRITE,
-                ObservedTestSyscall.READV,
-                ObservedTestSyscall.WRITEV,
-                ObservedTestSyscall.PREAD64,
-                ObservedTestSyscall.PWRITE64,
-                ObservedTestSyscall.PREADV,
-                ObservedTestSyscall.PWRITEV,
-                ObservedTestSyscall.PREADV2,
-                ObservedTestSyscall.PWRITEV2,
-                ObservedTestSyscall.FSYNC,
-                ObservedTestSyscall.FDATASYNC,
+                Syscall.READ,
+                Syscall.WRITE,
+                Syscall.READV,
+                Syscall.WRITEV,
+                Syscall.PREAD64,
+                Syscall.PWRITE64,
+                Syscall.PREADV,
+                Syscall.PWRITEV,
+                Syscall.PREADV2,
+                Syscall.PWRITEV2,
+                Syscall.FSYNC,
+                Syscall.FDATASYNC,
             )
 
         private const val ANY_SCOPE_ID = 0L
@@ -365,7 +331,7 @@ internal class NonBlockingPurityEvaluator(
             startNanos: AtomicLong,
         ) {
             if (ctx.syscall in IGNORED_SELECTOR_SYSCALLS) return
-            val isFutex = ctx.syscall == ObservedTestSyscall.FUTEX || ctx.syscall == ObservedTestSyscall.FUTEX_WAITV
+            val isFutex = ctx.syscall == Syscall.FUTEX || ctx.syscall == Syscall.FUTEX_WAITV
             val phase1 = resolvePhase1Candidate(ctx, evaluator, spec, isFutex) ?: return
             val provisional = buildProvisionalObservation(ctx, config, startNanos, phase1.correlation)
             if (evaluator.classifyViolation(provisional) == null) return
@@ -539,9 +505,9 @@ internal class NonBlockingPurityEvaluator(
             NativeArena.ofConfined().use { arena ->
                 with(arena) {
                     when (ctx.syscall) {
-                        ObservedTestSyscall.POLL, ObservedTestSyscall.PPOLL ->
+                        Syscall.POLL, Syscall.PPOLL ->
                             ctx.payloadReader.readPollFds(Tid(ctx.tid), ctx.args.getOrElse(0) { 0L }, ctx.args.getOrElse(1) { 0L })
-                        ObservedTestSyscall.SELECT, ObservedTestSyscall.PSELECT6 ->
+                        Syscall.SELECT, Syscall.PSELECT6 ->
                             ctx.payloadReader.readSelectFds(
                                 Tid(ctx.tid),
                                 ctx.args.getOrElse(0) { 0L },
@@ -549,87 +515,17 @@ internal class NonBlockingPurityEvaluator(
                                 ctx.args.getOrElse(2) { 0L },
                                 ctx.args.getOrElse(SELECT_EXCEPTFDS_ARG_IDX) { 0L },
                             )
-                        ObservedTestSyscall.SOCKET,
-                        ObservedTestSyscall.CONNECT,
-                        ObservedTestSyscall.ACCEPT,
-                        ObservedTestSyscall.ACCEPT4,
-                        ObservedTestSyscall.SENDTO,
-                        ObservedTestSyscall.RECVFROM,
-                        ObservedTestSyscall.SENDMSG,
-                        ObservedTestSyscall.RECVMSG,
-                        ObservedTestSyscall.READ,
-                        ObservedTestSyscall.WRITE,
-                        ObservedTestSyscall.READV,
-                        ObservedTestSyscall.WRITEV,
-                        ObservedTestSyscall.OPEN,
-                        ObservedTestSyscall.OPENAT,
-                        ObservedTestSyscall.OPENAT2,
-                        ObservedTestSyscall.CREAT,
-                        ObservedTestSyscall.PREAD64,
-                        ObservedTestSyscall.PWRITE64,
-                        ObservedTestSyscall.PREADV,
-                        ObservedTestSyscall.PWRITEV,
-                        ObservedTestSyscall.PREADV2,
-                        ObservedTestSyscall.PWRITEV2,
-                        ObservedTestSyscall.FSYNC,
-                        ObservedTestSyscall.FDATASYNC,
-                        ObservedTestSyscall.STATX,
-                        ObservedTestSyscall.NEWFSTATAT,
-                        ObservedTestSyscall.UNLINK,
-                        ObservedTestSyscall.UNLINKAT,
-                        ObservedTestSyscall.FUTEX,
-                        ObservedTestSyscall.FUTEX_WAITV,
-                        ObservedTestSyscall.NANOSLEEP,
-                        ObservedTestSyscall.CLOCK_NANOSLEEP,
-                        ObservedTestSyscall.EPOLL_WAIT,
-                        ObservedTestSyscall.EPOLL_PWAIT,
-                        ObservedTestSyscall.EPOLL_PWAIT2,
-                        -> null
+                        else -> null
                     }
                 }
             }
 
         private fun hasNonZeroPollTimeout(ctx: InspectedNotifContext): Boolean =
             when (ctx.syscall) {
-                ObservedTestSyscall.POLL -> ctx.args.getOrElse(POLL_TIMEOUT_ARG_IDX) { 0L }.toInt() != 0
-                ObservedTestSyscall.PPOLL -> readTimeoutArgNonZero(ctx, PPOLL_TIMEOUT_ARG_IDX)
-                ObservedTestSyscall.SELECT, ObservedTestSyscall.PSELECT6 -> readTimeoutArgNonZero(ctx, SELECT_TIMEOUT_ARG_IDX)
-                ObservedTestSyscall.SOCKET,
-                ObservedTestSyscall.CONNECT,
-                ObservedTestSyscall.ACCEPT,
-                ObservedTestSyscall.ACCEPT4,
-                ObservedTestSyscall.SENDTO,
-                ObservedTestSyscall.RECVFROM,
-                ObservedTestSyscall.SENDMSG,
-                ObservedTestSyscall.RECVMSG,
-                ObservedTestSyscall.READ,
-                ObservedTestSyscall.WRITE,
-                ObservedTestSyscall.READV,
-                ObservedTestSyscall.WRITEV,
-                ObservedTestSyscall.OPEN,
-                ObservedTestSyscall.OPENAT,
-                ObservedTestSyscall.OPENAT2,
-                ObservedTestSyscall.CREAT,
-                ObservedTestSyscall.PREAD64,
-                ObservedTestSyscall.PWRITE64,
-                ObservedTestSyscall.PREADV,
-                ObservedTestSyscall.PWRITEV,
-                ObservedTestSyscall.PREADV2,
-                ObservedTestSyscall.PWRITEV2,
-                ObservedTestSyscall.FSYNC,
-                ObservedTestSyscall.FDATASYNC,
-                ObservedTestSyscall.STATX,
-                ObservedTestSyscall.NEWFSTATAT,
-                ObservedTestSyscall.UNLINK,
-                ObservedTestSyscall.UNLINKAT,
-                ObservedTestSyscall.FUTEX,
-                ObservedTestSyscall.FUTEX_WAITV,
-                ObservedTestSyscall.NANOSLEEP,
-                ObservedTestSyscall.CLOCK_NANOSLEEP,
-                ObservedTestSyscall.EPOLL_WAIT,
-                ObservedTestSyscall.EPOLL_PWAIT,
-                ObservedTestSyscall.EPOLL_PWAIT2,
-                -> false
+                Syscall.POLL -> ctx.args.getOrElse(POLL_TIMEOUT_ARG_IDX) { 0L }.toInt() != 0
+                Syscall.PPOLL -> readTimeoutArgNonZero(ctx, PPOLL_TIMEOUT_ARG_IDX)
+                Syscall.SELECT, Syscall.PSELECT6 -> readTimeoutArgNonZero(ctx, SELECT_TIMEOUT_ARG_IDX)
+                else -> false
             }
 
         private fun readTimeoutArgNonZero(

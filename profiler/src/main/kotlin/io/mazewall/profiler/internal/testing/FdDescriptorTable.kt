@@ -8,7 +8,7 @@ import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readInt
 import io.mazewall.ffi.memory.readLong
-import io.mazewall.ffi.memory.writeInt
+import io.mazewall.ffi.networking.SocketFdInspector
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.FdOwnership
@@ -244,50 +244,25 @@ internal class FdDescriptorTable(
         devBefore: Long,
         inoBefore: Long,
         buf: InspectBuffers,
-    ): Boolean =
-        native.fileSystem.fstat(token, buf.statAfter) is LinuxNative.SyscallResult.Success &&
-            buf.statAfter.readLong(Layouts.STAT_DEV_OFFSET) == devBefore &&
-            buf.statAfter.readLong(Layouts.STAT_INO_OFFSET) == inoBefore
+    ): Boolean = SocketFdInspector.isStatStable(native, token, devBefore, inoBefore, buf.statAfter)
 
     private fun readIntSockOpt(
         token: FileDescriptor<*, FdState.Open, FdOwnership>,
         optname: Int,
         buf: InspectBuffers,
-    ): Int {
-        buf.optlen.writeInt(0L, Int.SIZE_BYTES)
-        val res = native.networking.getsockopt(token, NativeConstants.SOL_SOCKET, optname, buf.optval, buf.optlen)
-        return if (res is LinuxNative.SyscallResult.Success && buf.optlen.readInt(0L) >= Int.SIZE_BYTES) {
-            buf.optval.readInt(0L)
-        } else {
-            -1
-        }
-    }
+    ): Int = SocketFdInspector.readIntSockOpt(native, token, NativeConstants.SOL_SOCKET, optname, buf.optval, buf.optlen) ?: -1
 
     private fun readLongSockOpt(
         token: FileDescriptor<*, FdState.Open, FdOwnership>,
         optname: Int,
         buf: InspectBuffers,
-    ): Long {
-        buf.optlen.writeInt(0L, Long.SIZE_BYTES)
-        val res = native.networking.getsockopt(token, NativeConstants.SOL_SOCKET, optname, buf.optval, buf.optlen)
-        return if (res is LinuxNative.SyscallResult.Success && buf.optlen.readInt(0L) >= Long.SIZE_BYTES) {
-            buf.optval.readLong(0L)
-        } else {
-            0L
-        }
-    }
+    ): Long = SocketFdInspector.readLongSockOptOrNull(native, token, NativeConstants.SOL_SOCKET, optname, buf.optval, buf.optlen) ?: 0L
 
     private fun readPeerEndpoint(
         token: FileDescriptor<*, FdState.Open, FdOwnership>,
         buf: InspectBuffers,
     ): NetworkEndpoint? {
-        buf.addrLen.writeInt(0L, SockaddrDecoder.MAX_BYTES)
-        val res = native.networking.getpeername(token, buf.addrBuf, buf.addrLen)
-        if (res !is LinuxNative.SyscallResult.Success) return null
-        val len = buf.addrLen.readInt(0L).coerceIn(0, SockaddrDecoder.MAX_BYTES)
-        if (len < MIN_SOCKADDR_BYTES) return null
-        val bytes = ByteArray(len)
-        ManagedSegment.copy(buf.addrBuf, 0L, bytes, 0, len)
+        val bytes = SocketFdInspector.readSockaddrBytes(native, token, buf.addrBuf, buf.addrLen, SockaddrDecoder.MAX_BYTES, isPeer = true) ?: return null
         val decoded = SockaddrDecoder.decode(bytes)
         return if (decoded is ConnectResolution.Resolved) decoded.endpoint else null
     }
@@ -401,7 +376,6 @@ internal class FdDescriptorTable(
         private const val DNS_PORT = 53
         private const val UNIX_HOST_PREFIX = "unix:"
         private const val LINK_BUFFER_BYTES = 512L
-        private const val MIN_SOCKADDR_BYTES = 2
         private const val ALIGN_4 = 4L
         private const val ALIGN_8 = 8L
 

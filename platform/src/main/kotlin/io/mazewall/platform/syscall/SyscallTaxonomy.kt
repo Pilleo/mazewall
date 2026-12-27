@@ -39,7 +39,7 @@ public object SyscallTaxonomy {
             Syscall.LISTEN, Syscall.ACCEPT, Syscall.ACCEPT4, Syscall.GETSOCKOPT,
             Syscall.SETSOCKOPT, Syscall.GETSOCKNAME, Syscall.GETPEERNAME,
             -> SyscallFamily.NETWORK_CONTROL
-            Syscall.SENDTO, Syscall.SENDMSG, Syscall.RECVFROM, Syscall.SENDMMSG, Syscall.RECVMMSG -> SyscallFamily.NETWORK_DATA
+            Syscall.SENDTO, Syscall.SENDMSG, Syscall.RECVFROM, Syscall.RECVMSG, Syscall.SENDMMSG, Syscall.RECVMMSG -> SyscallFamily.NETWORK_DATA
             Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2 -> SyscallFamily.FS_OPEN
             Syscall.FSTAT, Syscall.FSTATAT, Syscall.STATX, Syscall.READLINK, Syscall.READLINKAT, Syscall.GETCWD -> SyscallFamily.FS_READ_METADATA
             Syscall.CREAT, Syscall.TRUNCATE, Syscall.MKDIR, Syscall.MKDIRAT, Syscall.RMDIR,
@@ -76,14 +76,19 @@ public object SyscallTaxonomy {
             Syscall.MQ_OPEN, Syscall.MQ_UNLINK, Syscall.MQ_TIMEDSEND, Syscall.MQ_TIMEDRECEIVE,
             Syscall.MQ_NOTIFY, Syscall.MQ_GETSETATTR,
             -> SyscallFamily.IPC_SIGNAL
-            Syscall.FUTEX, Syscall.SCHED_YIELD, Syscall.RT_SIGACTION, Syscall.RT_SIGPROCMASK,
+            Syscall.FUTEX, Syscall.FUTEX_WAITV, Syscall.SCHED_YIELD, Syscall.RT_SIGACTION, Syscall.RT_SIGPROCMASK,
             Syscall.RT_SIGRETURN, Syscall.GETTID, Syscall.CLOSE, Syscall.ARCH_PRCTL,
             -> SyscallFamily.COORDINATION
-            Syscall.IOCTL, Syscall.PRCTL, Syscall.READ, Syscall.WRITE, Syscall.SPLICE, Syscall.TEE, Syscall.VMSPLICE, Syscall.LSEEK,
-            Syscall.PREAD64, Syscall.PWRITE64, Syscall.FCNTL, Syscall.FLOCK, Syscall.GETRANDOM, Syscall.CLOCK_GETTIME,
+            Syscall.IOCTL, Syscall.PRCTL, Syscall.READ, Syscall.WRITE, Syscall.READV, Syscall.WRITEV,
+            Syscall.SPLICE, Syscall.TEE, Syscall.VMSPLICE, Syscall.LSEEK,
+            Syscall.PREAD64, Syscall.PWRITE64, Syscall.PREADV, Syscall.PWRITEV, Syscall.PREADV2, Syscall.PWRITEV2,
+            Syscall.FCNTL, Syscall.FLOCK, Syscall.GETRANDOM, Syscall.CLOCK_GETTIME,
             Syscall.EXIT, Syscall.EXIT_GROUP, Syscall.GETPID, Syscall.GETPPID, Syscall.GETUID,
             Syscall.GETEUID, Syscall.GETGID, Syscall.GETEGID, Syscall.UMASK, Syscall.PAUSE,
-            Syscall.NANOSLEEP, Syscall.PRLIMIT64, Syscall.SETPRIORITY, Syscall.IOPRIO_SET,
+            Syscall.NANOSLEEP, Syscall.CLOCK_NANOSLEEP,
+            Syscall.POLL, Syscall.PPOLL, Syscall.SELECT, Syscall.PSELECT6,
+            Syscall.EPOLL_WAIT, Syscall.EPOLL_PWAIT, Syscall.EPOLL_PWAIT2,
+            Syscall.PRLIMIT64, Syscall.SETPRIORITY, Syscall.IOPRIO_SET,
             Syscall.SCHED_SETSCHEDULER, Syscall.SCHED_SETPARAM, Syscall.SCHED_SETATTR,
             Syscall.SCHED_SETAFFINITY, Syscall.SETSID, Syscall.SETPGID,
             -> SyscallFamily.OTHER

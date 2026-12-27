@@ -319,15 +319,6 @@ public class BarrierTimeoutException internal constructor(
     public val timedOut: Boolean = diagnostics.timedOut
 }
 
-/** Java-friendly checked-exception value-returning callable for [TestProfiler]. */
-@MazewallExperimental
-@ApiStatus.Experimental
-@FunctionalInterface
-public fun interface ThrowingCallable<T> {
-    @Throws(Exception::class)
-    public fun call(): T
-}
-
 /** Java-friendly checked-exception worker callback receiving worker index for [TestProfiler.assertContentionBudget]. */
 @MazewallExperimental
 @ApiStatus.Experimental

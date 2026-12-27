@@ -3,9 +3,9 @@
 package io.mazewall.profiler.testing
 
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.internal.testing.ActiveTaskRegistry
 import io.mazewall.profiler.internal.testing.LiveStackCorrelator
-import io.mazewall.profiler.internal.testing.ObservedTestSyscall
 import io.mazewall.profiler.internal.testing.SyscallBarrierCoordinator
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -79,7 +79,7 @@ class ActiveTaskAndCorrelatorHardeningTest {
                     tid = 999_901,
                     osThreadNameOverride = "pay-pool-worker",
                     captureStack = true,
-                    trappedSyscall = ObservedTestSyscall.CLOCK_NANOSLEEP,
+                    trappedSyscall = Syscall.CLOCK_NANOSLEEP,
                 )
             assertEquals("pay-pool-worker-sleep", sleepCorr.threadName)
             assertTrue(sleepCorr.stackTrace.isNotEmpty())
@@ -89,7 +89,7 @@ class ActiveTaskAndCorrelatorHardeningTest {
                     tid = 999_902,
                     osThreadNameOverride = "pay-pool-worker",
                     captureStack = true,
-                    trappedSyscall = ObservedTestSyscall.WRITE,
+                    trappedSyscall = Syscall.WRITE,
                 )
             assertEquals("pay-pool-worker-java", writeCorr.threadName)
         } finally {
@@ -119,34 +119,34 @@ class ActiveTaskAndCorrelatorHardeningTest {
         val fileRead = StackTraceElement("java.io.FileInputStream", "readBytes", "FileInputStream.java", -2)
         val javaCompute = StackTraceElement("com.acme.OrderService", "compute", "OrderService.kt", 88)
 
-        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(epollWait, ObservedTestSyscall.POLL))
-        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(nettyEpollWait, ObservedTestSyscall.WRITE))
-        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(kqueuePoll, ObservedTestSyscall.POLL))
-        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(unsafePark, ObservedTestSyscall.NANOSLEEP))
-        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(unsafePark, ObservedTestSyscall.FUTEX))
-        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(objectWait0, ObservedTestSyscall.WRITE))
-        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(objectWait0, ObservedTestSyscall.FUTEX))
+        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(epollWait, Syscall.POLL))
+        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(nettyEpollWait, Syscall.WRITE))
+        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(kqueuePoll, Syscall.POLL))
+        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(unsafePark, Syscall.NANOSLEEP))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(unsafePark, Syscall.FUTEX))
+        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(objectWait0, Syscall.WRITE))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(objectWait0, Syscall.FUTEX))
 
         // Thread.sleep and Net.poll are idle ONLY for non-matching syscalls; user Queue.poll/MyClass.wait are NEVER idle.
-        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(threadSleep, ObservedTestSyscall.NANOSLEEP))
-        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(threadSleep, ObservedTestSyscall.CLOCK_NANOSLEEP))
-        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(threadSleep, ObservedTestSyscall.WRITE))
-        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(netPoll, ObservedTestSyscall.POLL))
-        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(netPoll, ObservedTestSyscall.PPOLL))
-        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(netPoll, ObservedTestSyscall.SELECT))
-        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(netPoll, ObservedTestSyscall.PSELECT6))
-        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(netPoll, ObservedTestSyscall.WRITE))
-        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(userQueuePoll, ObservedTestSyscall.WRITE))
-        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(userQueuePoll, ObservedTestSyscall.POLL))
-        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(userMyWait, ObservedTestSyscall.WRITE))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(threadSleep, Syscall.NANOSLEEP))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(threadSleep, Syscall.CLOCK_NANOSLEEP))
+        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(threadSleep, Syscall.WRITE))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(netPoll, Syscall.POLL))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(netPoll, Syscall.PPOLL))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(netPoll, Syscall.SELECT))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(netPoll, Syscall.PSELECT6))
+        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(netPoll, Syscall.WRITE))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(userQueuePoll, Syscall.WRITE))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(userQueuePoll, Syscall.POLL))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(userMyWait, Syscall.WRITE))
 
         // Thread.State eligibility excludes BLOCKED always and WAITING/TIMED_WAITING unless sleep/futex.
-        assertFalse(LiveStackCorrelator.isThreadStateEligible(Thread.State.BLOCKED, ObservedTestSyscall.WRITE))
-        assertFalse(LiveStackCorrelator.isThreadStateEligible(Thread.State.BLOCKED, ObservedTestSyscall.NANOSLEEP))
-        assertFalse(LiveStackCorrelator.isThreadStateEligible(Thread.State.TIMED_WAITING, ObservedTestSyscall.WRITE))
-        assertTrue(LiveStackCorrelator.isThreadStateEligible(Thread.State.TIMED_WAITING, ObservedTestSyscall.NANOSLEEP))
-        assertFalse(LiveStackCorrelator.isThreadStateEligible(Thread.State.WAITING, ObservedTestSyscall.NANOSLEEP))
-        assertTrue(LiveStackCorrelator.isThreadStateEligible(Thread.State.WAITING, ObservedTestSyscall.FUTEX))
+        assertFalse(LiveStackCorrelator.isThreadStateEligible(Thread.State.BLOCKED, Syscall.WRITE))
+        assertFalse(LiveStackCorrelator.isThreadStateEligible(Thread.State.BLOCKED, Syscall.NANOSLEEP))
+        assertFalse(LiveStackCorrelator.isThreadStateEligible(Thread.State.TIMED_WAITING, Syscall.WRITE))
+        assertTrue(LiveStackCorrelator.isThreadStateEligible(Thread.State.TIMED_WAITING, Syscall.NANOSLEEP))
+        assertFalse(LiveStackCorrelator.isThreadStateEligible(Thread.State.WAITING, Syscall.NANOSLEEP))
+        assertTrue(LiveStackCorrelator.isThreadStateEligible(Thread.State.WAITING, Syscall.FUTEX))
 
         val workerA = Thread.ofPlatform().name("pool-w-1").unstarted {}
         val workerB = Thread.ofPlatform().name("pool-w-2").unstarted {}
@@ -158,7 +158,7 @@ class ActiveTaskAndCorrelatorHardeningTest {
                     LiveStackCorrelator.ResolvedUnregisteredThread(workerA, listOf(userQueuePoll)),
                     LiveStackCorrelator.ResolvedUnregisteredThread(workerB, listOf(netPoll)),
                 ),
-                trappedSyscall = ObservedTestSyscall.POLL,
+                trappedSyscall = Syscall.POLL,
             )
         assertSame(workerB, pollPicked?.thread)
 
@@ -169,7 +169,7 @@ class ActiveTaskAndCorrelatorHardeningTest {
                     LiveStackCorrelator.ResolvedUnregisteredThread(workerA, listOf(fileRead)),
                     LiveStackCorrelator.ResolvedUnregisteredThread(workerB, listOf(threadSleep)),
                 ),
-                trappedSyscall = ObservedTestSyscall.NANOSLEEP,
+                trappedSyscall = Syscall.NANOSLEEP,
             )
         assertSame(workerB, sleepPicked?.thread)
 
@@ -180,7 +180,7 @@ class ActiveTaskAndCorrelatorHardeningTest {
                     LiveStackCorrelator.ResolvedUnregisteredThread(workerA, listOf(userQueuePoll)),
                     LiveStackCorrelator.ResolvedUnregisteredThread(workerB, listOf(javaCompute)),
                 ),
-                trappedSyscall = ObservedTestSyscall.WRITE,
+                trappedSyscall = Syscall.WRITE,
             )
         assertNull(ambiguous)
     }
@@ -413,7 +413,7 @@ class ActiveTaskAndCorrelatorHardeningTest {
                     osThreadNameOverride = "exact-carrier-p",
                     captureStack = true,
                     resolveUnregisteredPlatform = true,
-                    trappedSyscall = ObservedTestSyscall.CLOCK_NANOSLEEP,
+                    trappedSyscall = Syscall.CLOCK_NANOSLEEP,
                 )
             assertEquals("exact-carrier-pool-1", corr.threadName)
             assertEquals("exact-carrier-pool-1", corr.carrierThreadName)
@@ -438,13 +438,13 @@ class ActiveTaskAndCorrelatorHardeningTest {
         val writeScore = ActiveTaskRegistry.VirtualStackScoring.stackActivityScore(listOf(nativeWrite))
         assertTrue(writeScore > yieldScore, "Native syscall ($writeScore) must outscore Continuation.doYield ($yieldScore)")
 
-        assertTrue(LiveStackCorrelator.isThreadStateEligible(Thread.State.BLOCKED, ObservedTestSyscall.FUTEX))
-        assertTrue(LiveStackCorrelator.isThreadStateEligible(Thread.State.BLOCKED, ObservedTestSyscall.FUTEX_WAITV))
-        assertFalse(LiveStackCorrelator.isThreadStateEligible(Thread.State.BLOCKED, ObservedTestSyscall.WRITE))
+        assertTrue(LiveStackCorrelator.isThreadStateEligible(Thread.State.BLOCKED, Syscall.FUTEX))
+        assertTrue(LiveStackCorrelator.isThreadStateEligible(Thread.State.BLOCKED, Syscall.FUTEX_WAITV))
+        assertFalse(LiveStackCorrelator.isThreadStateEligible(Thread.State.BLOCKED, Syscall.WRITE))
 
         val pollSelector = StackTraceElement("sun.nio.ch.PollSelectorImpl", "poll", "PollSelectorImpl.java", -2)
-        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(pollSelector, ObservedTestSyscall.POLL))
-        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(pollSelector, ObservedTestSyscall.WRITE))
+        assertFalse(LiveStackCorrelator.isIdlePlatformWaitFrame(pollSelector, Syscall.POLL))
+        assertTrue(LiveStackCorrelator.isIdlePlatformWaitFrame(pollSelector, Syscall.WRITE))
 
         val dir = ActiveTaskRegistry.CarrierDirectory()
         dir.record(42, "carrier-old")

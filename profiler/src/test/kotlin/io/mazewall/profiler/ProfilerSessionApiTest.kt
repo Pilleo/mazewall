@@ -779,11 +779,11 @@ class ProfilerSessionApiTest {
                 CoverageInferenceCase(
                     label = "unmapped syscall names make coverage incomplete",
                     strategy = ProfileStrategy.USER_NOTIF,
-                    observations = listOf(ProfileObservation.Syscall(corr, ObservationSource.STRACE, "RECVMSG", paths = emptyList())),
+                    observations = listOf(ProfileObservation.Syscall(corr, ObservationSource.STRACE, "UNMAPPED_TEST_SYSCALL", paths = emptyList())),
                     environment = deniedEnv,
                 ) {
                     assertEquals(false, it.complete)
-                    assertTrue(it.warnings.any { w -> w.contains("unmapped syscall") && w.contains("RECVMSG") })
+                    assertTrue(it.warnings.any { w -> w.contains("unmapped syscall") && w.contains("UNMAPPED_TEST_SYSCALL") })
                     assertIs<ProfileEvidence.Incomplete>(it.evidence())
                 },
                 CoverageInferenceCase(

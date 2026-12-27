@@ -536,7 +536,6 @@ class CAbiLayoutOracleTest {
                 "create_module",
                 "query_module",
                 "quotactl",
-                "recvmsg",
                 "shmdt",
                 "readlink",
                 "readlinkat",

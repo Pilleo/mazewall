@@ -34,6 +34,7 @@ class SyscallTest {
         expectedMappings.putAll(getMemoryMappings(arch))
         expectedMappings.putAll(getOtherMappings(arch))
         expectedMappings.putAll(getSubprocessMappings(arch))
+        expectedMappings.putAll(getTestProfilerMappings(arch))
 
         for (syscall in Syscall.entries) {
             if (syscall in SyscallGroups.EXTRA_HARDENING_ALL) {
@@ -225,6 +226,31 @@ class SyscallTest {
             Syscall.VMSPLICE to if (arch == Arch.AMD64) 278 else 75,
             Syscall.PERSONALITY to if (arch == Arch.AMD64) 135 else 92,
         )
+
+    private fun getTestProfilerMappings(arch: Arch): Map<Syscall, Int> {
+        val entries =
+            listOf(
+                Triple(Syscall.RECVMSG, 47, 212),
+                Triple(Syscall.READV, 19, 65),
+                Triple(Syscall.WRITEV, 20, 66),
+                Triple(Syscall.PREADV, 295, 69),
+                Triple(Syscall.PWRITEV, 296, 70),
+                Triple(Syscall.PREADV2, 327, 286),
+                Triple(Syscall.PWRITEV2, 328, 287),
+                Triple(Syscall.FUTEX_WAITV, 449, 449),
+                Triple(Syscall.CLOCK_NANOSLEEP, 230, 115),
+                Triple(Syscall.POLL, 7, -1),
+                Triple(Syscall.PPOLL, 271, 73),
+                Triple(Syscall.SELECT, 23, -1),
+                Triple(Syscall.PSELECT6, 270, 72),
+                Triple(Syscall.EPOLL_WAIT, 232, -1),
+                Triple(Syscall.EPOLL_PWAIT, 281, 22),
+                Triple(Syscall.EPOLL_PWAIT2, 441, 441),
+            )
+        return entries.associate { (syscall, amd64, aarch64) ->
+            syscall to if (arch == Arch.AMD64) amd64 else aarch64
+        }
+    }
 
     @Test
     fun `numberFor works for all entries on current arch without throwing`() {

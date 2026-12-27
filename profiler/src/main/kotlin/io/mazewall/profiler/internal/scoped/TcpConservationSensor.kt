@@ -11,6 +11,7 @@ import io.mazewall.ffi.memory.readByte
 import io.mazewall.ffi.memory.readInt
 import io.mazewall.ffi.memory.readLong
 import io.mazewall.ffi.memory.writeInt
+import io.mazewall.ffi.networking.SocketFdInspector
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
@@ -154,10 +155,7 @@ internal class TcpConservationSensor(
         devBefore: Long,
         inoBefore: Long,
         buf: SnapshotBuffers,
-    ): Boolean =
-        native.fileSystem.fstat(fdToken, buf.statAfter) is LinuxNative.SyscallResult.Success &&
-            buf.statAfter.readLong(Layouts.STAT_DEV_OFFSET) == devBefore &&
-            buf.statAfter.readLong(Layouts.STAT_INO_OFFSET) == inoBefore
+    ): Boolean = SocketFdInspector.isStatStable(native, fdToken, devBefore, inoBefore, buf.statAfter)
 
     private fun recordIfIoUring(
         native: NativeEngine,
@@ -211,14 +209,15 @@ internal class TcpConservationSensor(
         fdToken: FileDescriptor<*, FdState.Open, FdOwnership>,
         buf: SnapshotBuffers,
     ): Long? {
-        buf.optlen.writeInt(0L, Long.SIZE_BYTES)
-        val res = native.networking.getsockopt(
-            fdToken,
-            NativeConstants.SOL_SOCKET,
-            NativeConstants.SO_COOKIE,
-            buf.cookie,
-            buf.optlen,
-        )
+        val res =
+            SocketFdInspector.readLongSockOpt(
+                native,
+                fdToken,
+                NativeConstants.SOL_SOCKET,
+                NativeConstants.SO_COOKIE,
+                buf.cookie,
+                buf.optlen,
+            )
         return when (res) {
             is LinuxNative.SyscallResult.Error -> {
                 if (res.errno == NativeConstants.EBADF || res.errno == NativeConstants.ENOTSOCK) {
@@ -244,17 +243,7 @@ internal class TcpConservationSensor(
         lenBuf: ManagedSegment,
         isPeer: Boolean,
     ): TcpEndpoint? {
-        lenBuf.writeInt(0L, SockaddrDecoder.MAX_BYTES)
-        val res = if (isPeer) {
-            native.networking.getpeername(fdToken, addrBuf, lenBuf)
-        } else {
-            native.networking.getsockname(fdToken, addrBuf, lenBuf)
-        }
-        if (res !is LinuxNative.SyscallResult.Success) return null
-        val len = lenBuf.readInt(0L).coerceIn(0, SockaddrDecoder.MAX_BYTES)
-        if (len < MIN_SOCKADDR_BYTES) return null
-        val addrBytes = ByteArray(len)
-        ManagedSegment.copy(addrBuf, 0L, addrBytes, 0, len)
+        val addrBytes = SocketFdInspector.readSockaddrBytes(native, fdToken, addrBuf, lenBuf, SockaddrDecoder.MAX_BYTES, isPeer) ?: return null
         val decoded = SockaddrDecoder.decode(addrBytes)
         return if (decoded is ConnectResolution.Resolved && decoded.endpoint.port != null) {
             TcpEndpoint(normalizeIpHost(decoded.endpoint.host), decoded.endpoint.port)
@@ -286,7 +275,6 @@ internal class TcpConservationSensor(
     private companion object {
         private const val IO_URING_PREFIX = "anon_inode:[io_uring]"
         private const val LINK_BUFFER_BYTES = 256L
-        private const val MIN_SOCKADDR_BYTES = 2
         private const val BYTE_MASK = 0xFF
         private const val ALIGN_4 = 4L
         private const val ALIGN_8 = 8L

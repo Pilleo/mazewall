@@ -6,12 +6,12 @@ import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.OnUnsupportedPlatform
 import io.mazewall.profiler.internal.testing.FdDescriptorTable
 import io.mazewall.profiler.internal.testing.InspectedNotifContext
 import io.mazewall.profiler.internal.testing.InspectedNotifHandler
 import io.mazewall.profiler.internal.testing.NotifDecision
-import io.mazewall.profiler.internal.testing.ObservedTestSyscall
 import io.mazewall.profiler.internal.testing.PayloadMemoryReader
 import io.mazewall.profiler.internal.testing.RuntimeLifecycleGate
 import io.mazewall.profiler.internal.testing.RuntimeScopeCoordinator
@@ -287,7 +287,7 @@ class TestProfilerRuntimeStateTest {
         return InspectedNotifContext(
             notifId = 42L,
             tid = 123,
-            syscall = ObservedTestSyscall.WRITE,
+            syscall = Syscall.WRITE,
             syscallNumber = 1,
             args = LongArray(6),
             native = native,

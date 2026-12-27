@@ -58,7 +58,7 @@ internal class TestInspectorBridge(
     val fdTable = FdDescriptorTable(native)
     val pendingQueries = ConcurrentHashMap<Long, CompletableFuture<Map<Int, Long>>>()
     private val payloadReader = PayloadMemoryReader(TraceeMemoryReader.captured(native))
-    private val syscallByNr = ObservedTestSyscall.byNumber(arch)
+    private val syscallByNr = TestSyscallCatalog.byNumber(arch)
     private val outbound = ConcurrentLinkedQueue<ByteArray>()
     private val tidReady = CompletableFuture<Int>()
     private val loopStart = CountDownLatch(1)
@@ -237,17 +237,17 @@ internal class TestInspectorBridge(
             val pathSeg = arena.allocate(PREWARM_PATH_BYTES)
             val pathBytes = "/dev/null\u0000".toByteArray(java.nio.charset.StandardCharsets.UTF_8)
             ManagedSegment.copy(pathBytes, 0, pathSeg, 0L, pathBytes.size)
-            val _ = with(arena) { payloadReader.readPathOperand(Tid(selfTid), ObservedTestSyscall.OPEN, longArrayOf(pathSeg.address())) }
+            val _ = with(arena) { payloadReader.readPathOperand(Tid(selfTid), Syscall.OPEN, longArrayOf(pathSeg.address())) }
             val tsSeg = arena.allocate(PREWARM_TIMESPEC_BYTES)
             tsSeg.writeInt(0L, 0)
             val _ = with(arena) { payloadReader.readTimespecNonZero(Tid(selfTid), tsSeg.address()) }
             val pollSeg = arena.allocate(Layouts.POLLFD_SIZE, ALIGN_8)
             pollSeg.writeInt(Layouts.POLLFD_FD_OFFSET, -1)
             val _ = with(arena) { payloadReader.readPollFds(Tid(selfTid), pollSeg.address(), 1L) }
-            val _ = with(arena) { payloadReader.hasPathWriteIntent(Tid(selfTid), ObservedTestSyscall.OPENAT, longArrayOf(0L, 0L, 0L), arch) }
+            val _ = with(arena) { payloadReader.hasPathWriteIntent(Tid(selfTid), Syscall.OPENAT, longArrayOf(0L, 0L, 0L), arch) }
             val _ =
                 with(arena) {
-                    payloadReader.hasFailClosedPathWriteIntent(Tid(selfTid), ObservedTestSyscall.OPENAT2, longArrayOf(0L, 0L, 0L, 0L), arch)
+                    payloadReader.hasFailClosedPathWriteIntent(Tid(selfTid), Syscall.OPENAT2, longArrayOf(0L, 0L, 0L, 0L), arch)
                 }
         }
         val loopbackSockaddr = ByteArray(PREWARM_SOCKADDR_BYTES)
@@ -281,7 +281,7 @@ internal class TestInspectorBridge(
             )
         val obs =
             IoSyscallObservation(
-                syscall = ObservedTestSyscall.WRITE,
+                syscall = Syscall.WRITE,
                 syscallNumber = 0,
                 fdMeta = dbMeta,
                 pathOperand = null,

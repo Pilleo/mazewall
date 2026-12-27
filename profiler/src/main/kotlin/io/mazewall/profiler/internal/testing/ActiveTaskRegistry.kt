@@ -1,6 +1,7 @@
 package io.mazewall.profiler.internal.testing
 
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.syscall.Syscall
 import java.lang.ref.WeakReference
 import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
@@ -227,7 +228,7 @@ internal object ActiveTaskRegistry {
         osThreadNameOverride: String? = null,
         captureStack: Boolean = true,
         resolveUnregisteredPlatform: Boolean = true,
-        trappedSyscall: ObservedTestSyscall? = null,
+        trappedSyscall: Syscall? = null,
     ): TaskCorrelation {
         val osName = osThreadNameOverride ?: LiveStackCorrelator.readOsThreadComm(tid)
         val platformMatch = lookupAlivePlatformBinding(tid)
@@ -340,7 +341,7 @@ internal object ActiveTaskRegistry {
         osName: String?,
         captureStack: Boolean,
         resolveUnregisteredPlatform: Boolean,
-        trappedSyscall: ObservedTestSyscall?,
+        trappedSyscall: Syscall?,
     ): TaskCorrelation {
         val knownCarrier = carriers.validatedNameFor(tid, osName)
         val resolved =

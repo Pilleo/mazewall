@@ -8,9 +8,7 @@ import io.mazewall.ffi.memory.IovecSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.MsghdrSegment
 import io.mazewall.ffi.memory.NativeArena
-import io.mazewall.ffi.memory.readInt
 import io.mazewall.ffi.memory.unwrap
-import io.mazewall.ffi.memory.writeInt
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
@@ -93,8 +91,8 @@ public object SeqpacketSocket {
         val inherited = FileDescriptor.acquired(rawFd, FileDescriptorRole.UnixSocket)
         var closeOriginal = false
         try {
-            val domain = readIntSockOpt(engine, inherited, NativeConstants.SOL_SOCKET, NativeConstants.SO_DOMAIN)
-            val type = readIntSockOpt(engine, inherited, NativeConstants.SOL_SOCKET, NativeConstants.SO_TYPE)
+            val domain = SocketFdInspector.readIntSockOptOrThrow(engine, inherited, NativeConstants.SOL_SOCKET, NativeConstants.SO_DOMAIN)
+            val type = SocketFdInspector.readIntSockOptOrThrow(engine, inherited, NativeConstants.SOL_SOCKET, NativeConstants.SO_TYPE)
             check(domain == NativeConstants.AF_UNIX && type == expectedType) {
                 "inherited FD $rawFd is not AF_UNIX $typeLabel (domain=$domain, type=$type)"
             }
@@ -193,21 +191,6 @@ public object SeqpacketSocket {
             )
         }
     }
-
-    private fun readIntSockOpt(
-        engine: NativeEngine,
-        socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>,
-        level: Int,
-        optname: Int,
-    ): Int =
-        NativeArena.ofConfined().use { arena ->
-            val optval = arena.allocate(Int.SIZE_BYTES.toLong())
-            val optlen = arena.allocate(Int.SIZE_BYTES.toLong()).apply { writeInt(0L, Int.SIZE_BYTES) }
-            when (val res = engine.networking.getsockopt(socket, level, optname, optval, optlen)) {
-                is LinuxNative.SyscallResult.Success -> optval.readInt(0L)
-                is LinuxNative.SyscallResult.Error -> error("getsockopt($level, $optname) failed: errno=${res.errno}")
-            }
-        }
 
     private fun performSend(
         engine: NativeEngine,

@@ -4,6 +4,7 @@ package io.mazewall.profiler.internal.testing
 
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.FdKind
 import io.mazewall.profiler.api.IoBoundarySpec
 import io.mazewall.profiler.api.KernelViolation
@@ -31,7 +32,7 @@ internal class IoEventMeta(
 )
 
 internal class IoSyscallObservation(
-    val syscall: ObservedTestSyscall,
+    val syscall: Syscall,
     val syscallNumber: Int,
     val fdMeta: ObservedFdMetadata?,
     val pathOperand: String?,
@@ -232,8 +233,8 @@ internal class IoBoundaryEvaluator(
     ) {
         val state = socketStates.computeIfAbsent(fdKey) { SocketState() }
         val notifId = obs.eventMeta.notifId
-        val isWriteLike = obs.syscall.isWriteLike()
-        val isReadLike = obs.syscall.isReadLike()
+        val isWriteLike = TestSyscallCatalog.isWriteLike(obs.syscall)
+        val isReadLike = TestSyscallCatalog.isReadLike(obs.syscall)
         val sharingViolation =
             if (notifId > 0L) {
                 val staged = pendingState(notifId)
@@ -470,66 +471,66 @@ internal class IoBoundaryEvaluator(
     }
 
     internal companion object {
-        internal fun shouldReadConnectTarget(syscall: ObservedTestSyscall): Boolean =
-            syscall == ObservedTestSyscall.CONNECT ||
-                syscall == ObservedTestSyscall.SENDTO ||
-                syscall == ObservedTestSyscall.SENDMSG
+        internal fun shouldReadConnectTarget(syscall: Syscall): Boolean =
+            syscall == Syscall.CONNECT ||
+                syscall == Syscall.SENDTO ||
+                syscall == Syscall.SENDMSG
 
         private val NETWORK_IO_SYSCALLS =
             setOf(
-                ObservedTestSyscall.CONNECT,
-                ObservedTestSyscall.ACCEPT,
-                ObservedTestSyscall.ACCEPT4,
-                ObservedTestSyscall.SENDTO,
-                ObservedTestSyscall.RECVFROM,
-                ObservedTestSyscall.SENDMSG,
-                ObservedTestSyscall.RECVMSG,
-                ObservedTestSyscall.READ,
-                ObservedTestSyscall.WRITE,
-                ObservedTestSyscall.READV,
-                ObservedTestSyscall.WRITEV,
+                Syscall.CONNECT,
+                Syscall.ACCEPT,
+                Syscall.ACCEPT4,
+                Syscall.SENDTO,
+                Syscall.RECVFROM,
+                Syscall.SENDMSG,
+                Syscall.RECVMSG,
+                Syscall.READ,
+                Syscall.WRITE,
+                Syscall.READV,
+                Syscall.WRITEV,
             )
 
         private val PATH_DISK_SYSCALLS =
             setOf(
-                ObservedTestSyscall.OPEN,
-                ObservedTestSyscall.OPENAT,
-                ObservedTestSyscall.OPENAT2,
-                ObservedTestSyscall.CREAT,
-                ObservedTestSyscall.STATX,
-                ObservedTestSyscall.NEWFSTATAT,
-                ObservedTestSyscall.UNLINK,
-                ObservedTestSyscall.UNLINKAT,
+                Syscall.OPEN,
+                Syscall.OPENAT,
+                Syscall.OPENAT2,
+                Syscall.CREAT,
+                Syscall.STATX,
+                Syscall.FSTATAT,
+                Syscall.UNLINK,
+                Syscall.UNLINKAT,
             )
 
         private val FD_DISK_SYSCALLS =
             setOf(
-                ObservedTestSyscall.READ,
-                ObservedTestSyscall.WRITE,
-                ObservedTestSyscall.READV,
-                ObservedTestSyscall.WRITEV,
-                ObservedTestSyscall.PREAD64,
-                ObservedTestSyscall.PWRITE64,
-                ObservedTestSyscall.PREADV,
-                ObservedTestSyscall.PWRITEV,
-                ObservedTestSyscall.PREADV2,
-                ObservedTestSyscall.PWRITEV2,
-                ObservedTestSyscall.FSYNC,
-                ObservedTestSyscall.FDATASYNC,
+                Syscall.READ,
+                Syscall.WRITE,
+                Syscall.READV,
+                Syscall.WRITEV,
+                Syscall.PREAD64,
+                Syscall.PWRITE64,
+                Syscall.PREADV,
+                Syscall.PWRITEV,
+                Syscall.PREADV2,
+                Syscall.PWRITEV2,
+                Syscall.FSYNC,
+                Syscall.FDATASYNC,
             )
 
         private val DISK_WRITE_SYSCALLS =
             setOf(
-                ObservedTestSyscall.WRITE,
-                ObservedTestSyscall.WRITEV,
-                ObservedTestSyscall.PWRITE64,
-                ObservedTestSyscall.PWRITEV,
-                ObservedTestSyscall.PWRITEV2,
-                ObservedTestSyscall.FSYNC,
-                ObservedTestSyscall.FDATASYNC,
-                ObservedTestSyscall.CREAT,
-                ObservedTestSyscall.UNLINK,
-                ObservedTestSyscall.UNLINKAT,
+                Syscall.WRITE,
+                Syscall.WRITEV,
+                Syscall.PWRITE64,
+                Syscall.PWRITEV,
+                Syscall.PWRITEV2,
+                Syscall.FSYNC,
+                Syscall.FDATASYNC,
+                Syscall.CREAT,
+                Syscall.UNLINK,
+                Syscall.UNLINKAT,
             )
 
         private val FD_ARG_SYSCALLS = NETWORK_IO_SYSCALLS + FD_DISK_SYSCALLS
