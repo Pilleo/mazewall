@@ -6,10 +6,11 @@ import io.mazewall.enforcer.api.MockSocketManager
 import io.mazewall.ffi.IoctlCommand
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.enforcer.SupervisorResponseLayout
+import io.mazewall.ffi.enforcer.SupervisorResponseSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
-import io.mazewall.ffi.memory.SupervisorResponseSegment
 import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.ffi.memory.readInt
 import io.mazewall.ffi.memory.readLong
@@ -107,7 +108,7 @@ internal class SupervisorBoundaryFixture {
     var decision = 1
     var responseId = 42L
     var error = 13
-    var frameLength = Layouts.SUPERVISOR_RESPONSE_SIZE
+    var frameLength = SupervisorResponseLayout.SIZE
     var pathLength: Int? = null
     var readCount = 0
     var writeCount = 0
@@ -129,12 +130,12 @@ internal class SupervisorBoundaryFixture {
             readCount++
             if (size == 1L) {
                 buffer.writeByte(0, 0)
-            } else if (frameLength == Layouts.SUPERVISOR_RESPONSE_SIZE) {
+            } else if (frameLength == SupervisorResponseLayout.SIZE) {
                 val response = SupervisorResponseSegment.of(buffer)
                 response.setId(responseId)
                 response.setDecision(decision.toByte())
                 response.setErrorNr(error)
-                pathLength?.let { buffer.writeInt(Layouts.SUPERVISOR_RESPONSE_PATH_LEN_OFFSET, it) }
+                pathLength?.let { buffer.writeInt(SupervisorResponseLayout.PATH_LEN_OFFSET, it) }
             }
             success(minOf(frameLength, size))
         }

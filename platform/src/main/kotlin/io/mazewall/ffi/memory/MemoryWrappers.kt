@@ -76,8 +76,8 @@ public value class SockFilterSegment private constructor(
  */
 @JvmInline
 @MazewallInternal
-public value class LandlockRulesetAttrSegment(
-    public val segment: MemorySegment,
+public value class LandlockRulesetAttrSegment internal constructor(
+    internal val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
 
@@ -100,6 +100,8 @@ public value class LandlockRulesetAttrSegment(
     }
 
     public companion object {
+        public fun of(managed: ManagedSegment): LandlockRulesetAttrSegment = LandlockRulesetAttrSegment(managed.native)
+
         context(arena: Arena)
         public fun allocate(): LandlockRulesetAttrSegment = LandlockRulesetAttrSegment(arena.allocate(Layouts.LANDLOCK_RULESET_ATTR))
 
@@ -113,8 +115,8 @@ public value class LandlockRulesetAttrSegment(
  */
 @JvmInline
 @MazewallInternal
-public value class LandlockPathBeneathAttrSegment(
-    public val segment: MemorySegment,
+public value class LandlockPathBeneathAttrSegment internal constructor(
+    internal val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
 
@@ -131,6 +133,8 @@ public value class LandlockPathBeneathAttrSegment(
     }
 
     public companion object {
+        public fun of(managed: ManagedSegment): LandlockPathBeneathAttrSegment = LandlockPathBeneathAttrSegment(managed.native)
+
         context(arena: Arena)
         public fun allocate(): LandlockPathBeneathAttrSegment = LandlockPathBeneathAttrSegment(arena.allocate(Layouts.LANDLOCK_PATH_BENEATH_ATTR))
 
@@ -144,8 +148,8 @@ public value class LandlockPathBeneathAttrSegment(
  */
 @JvmInline
 @MazewallInternal
-public value class PollFdSegment(
-    public val segment: MemorySegment,
+public value class PollFdSegment internal constructor(
+    internal val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
 
@@ -180,8 +184,10 @@ public value class PollFdSegment(
  */
 @JvmInline
 @MazewallInternal
-public value class ErrnoSegment(
-    public val segment: MemorySegment,
+public value class ErrnoSegment
+    @PublishedApi
+    internal constructor(
+    @PublishedApi internal val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
 
@@ -189,24 +195,38 @@ public value class ErrnoSegment(
 
     public companion object {
         @PublishedApi
-        internal val carrierPool: ThreadLocal<MemorySegment?> = ThreadLocal.withInitial {
+        internal class CarrierErrnoSlot {
+            val segment: MemorySegment = Arena.global().allocate(Layouts.ERRNO)
+            var inUse: Boolean = false
+        }
+
+        @PublishedApi
+        internal val carrierPool: ThreadLocal<CarrierErrnoSlot?> = ThreadLocal.withInitial {
             if (Thread.currentThread().isVirtual) {
                 null
             } else {
-                Arena.global().allocate(Layouts.ERRNO)
+                CarrierErrnoSlot()
             }
         }
 
         /**
          * Runs [block] with native errno capture state whose lifetime cannot escape the call.
          *
-         * Carrier threads reuse a process-lifetime global segment. Virtual threads receive a
-         * confined segment backed by a lexical arena because a confined segment cannot safely be
-         * pooled or transferred between virtual-thread executions.
+         * Platform threads reuse a global-arena slot guarded against re-entrancy so nested calls
+         * never clobber an active errno slot (`Arena.ofAuto()` is banned repo-wide by ArchUnit).
+         * Virtual threads and re-entrant calls receive a confined segment.
          */
         public inline fun <T> withCapturedState(block: (ErrnoSegment) -> T): T {
             if (!Thread.currentThread().isVirtual) {
-                return block(ErrnoSegment(checkNotNull(carrierPool.get())))
+                val slot = checkNotNull(carrierPool.get())
+                if (!slot.inUse) {
+                    slot.inUse = true
+                    return try {
+                        block(ErrnoSegment(slot.segment))
+                    } finally {
+                        slot.inUse = false
+                    }
+                }
             }
             return NativeArena.ofConfined().use { arena ->
                 block(ErrnoSegment(arena.arena.allocate(Layouts.ERRNO)))
@@ -215,6 +235,9 @@ public value class ErrnoSegment(
 
         context(arena: Arena)
         public fun allocate(): ErrnoSegment = ErrnoSegment(arena.allocate(Layouts.ERRNO))
+
+        context(arena: NativeArena)
+        public fun allocate(): ErrnoSegment = ErrnoSegment(arena.arena.allocate(Layouts.ERRNO))
     }
 }
 
@@ -223,8 +246,8 @@ public value class ErrnoSegment(
  */
 @JvmInline
 @MazewallInternal
-public value class SeccompNotifAddFdSegment(
-    public val segment: MemorySegment,
+public value class SeccompNotifAddFdSegment internal constructor(
+    internal val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
 
@@ -271,8 +294,8 @@ public value class SeccompNotifAddFdSegment(
  */
 @JvmInline
 @MazewallInternal
-public value class IovecSegment(
-    public val segment: MemorySegment,
+public value class IovecSegment internal constructor(
+    internal val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
 
@@ -293,6 +316,9 @@ public value class IovecSegment(
 
         context(arena: Arena)
         public fun allocate(): IovecSegment = IovecSegment(arena.allocate(Layouts.IOVEC))
+
+        context(arena: NativeArena)
+        public fun allocate(): IovecSegment = IovecSegment(arena.arena.allocate(Layouts.IOVEC))
     }
 }
 
@@ -301,8 +327,8 @@ public value class IovecSegment(
  */
 @JvmInline
 @MazewallInternal
-public value class MsghdrSegment(
-    public val segment: MemorySegment,
+public value class MsghdrSegment internal constructor(
+    internal val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
 
@@ -349,8 +375,13 @@ public value class MsghdrSegment(
     }
 
     public companion object {
+        public fun of(managed: ManagedSegment): MsghdrSegment = MsghdrSegment(managed.unwrap)
+
         context(arena: Arena)
         public fun allocate(): MsghdrSegment = MsghdrSegment(arena.allocate(Layouts.MSGHDR))
+
+        context(arena: NativeArena)
+        public fun allocate(): MsghdrSegment = MsghdrSegment(arena.arena.allocate(Layouts.MSGHDR))
     }
 }
 
@@ -359,8 +390,8 @@ public value class MsghdrSegment(
  */
 @JvmInline
 @MazewallInternal
-public value class CmsghdrSegment(
-    public val segment: MemorySegment,
+public value class CmsghdrSegment internal constructor(
+    internal val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
 
@@ -406,8 +437,13 @@ public value class CmsghdrSegment(
 
         public fun cmsgSpace(fdCount: Int): Long = align8(cmsgLen(fdCount))
 
+        public fun of(managed: ManagedSegment): CmsghdrSegment = CmsghdrSegment(managed.unwrap)
+
         context(arena: Arena)
         public fun allocate(): CmsghdrSegment = CmsghdrSegment(arena.allocate(Layouts.CMSGHDR))
+
+        context(arena: NativeArena)
+        public fun allocate(): CmsghdrSegment = CmsghdrSegment(arena.arena.allocate(Layouts.CMSGHDR))
     }
 }
 
@@ -416,8 +452,8 @@ public value class CmsghdrSegment(
  */
 @JvmInline
 @MazewallInternal
-public value class SockaddrUnSegment(
-    public val segment: MemorySegment,
+public value class SockaddrUnSegment internal constructor(
+    internal val segment: MemorySegment,
 ) {
     public val managed: ManagedSegment get() = ConfinedSegment(segment)
 
@@ -432,64 +468,9 @@ public value class SockaddrUnSegment(
     public companion object {
         context(arena: Arena)
         public fun allocate(): SockaddrUnSegment = SockaddrUnSegment(arena.allocate(Layouts.SOCKADDR_UN))
-    }
-}
-
-/**
- * Type-safe wrapper for supervisor response packet (header + optional exec path).
- */
-@JvmInline
-@MazewallInternal
-public value class SupervisorResponseSegment(
-    public val segment: MemorySegment,
-) {
-    public val managed: ManagedSegment get() = ConfinedSegment(segment)
-
-    public fun getId(): Long = segment.get(JAVA_LONG_NATIVE, Layouts.SUPERVISOR_RESPONSE_ID_OFFSET)
-
-    public fun setId(value: Long) {
-        segment.set(JAVA_LONG_NATIVE, Layouts.SUPERVISOR_RESPONSE_ID_OFFSET, value)
-    }
-
-    public fun getDecision(): Byte = segment.get(ValueLayout.JAVA_BYTE, Layouts.SUPERVISOR_RESPONSE_DECISION_OFFSET)
-
-    public fun setDecision(value: Byte) {
-        segment.set(ValueLayout.JAVA_BYTE, Layouts.SUPERVISOR_RESPONSE_DECISION_OFFSET, value)
-    }
-
-    public fun getErrorNr(): Int = segment.get(JAVA_INT_NATIVE, Layouts.SUPERVISOR_RESPONSE_ERROR_OFFSET)
-
-    public fun setErrorNr(value: Int) {
-        segment.set(JAVA_INT_NATIVE, Layouts.SUPERVISOR_RESPONSE_ERROR_OFFSET, value)
-    }
-
-    public fun getPath(): String? {
-        val len = segment.get(JAVA_INT_NATIVE, Layouts.SUPERVISOR_RESPONSE_PATH_LEN_OFFSET)
-        if (len <= 0) {
-            return null
-        }
-        val capped = minOf(len.toLong(), Layouts.SUPERVISOR_RESPONSE_PATH_CAP).toInt()
-        val bytes = ByteArray(capped)
-        MemorySegment.copy(segment, Layouts.SUPERVISOR_RESPONSE_PATH_OFFSET, MemorySegment.ofArray(bytes), 0L, capped.toLong())
-        return String(bytes, StandardCharsets.UTF_8)
-    }
-
-    public fun setPath(value: String?) {
-        if (value.isNullOrEmpty()) {
-            segment.set(JAVA_INT_NATIVE, Layouts.SUPERVISOR_RESPONSE_PATH_LEN_OFFSET, 0)
-            return
-        }
-        val bytes = value.toByteArray(StandardCharsets.UTF_8)
-        val capped = minOf(bytes.size.toLong(), Layouts.SUPERVISOR_RESPONSE_PATH_CAP).toInt()
-        segment.set(JAVA_INT_NATIVE, Layouts.SUPERVISOR_RESPONSE_PATH_LEN_OFFSET, capped)
-        MemorySegment.copy(MemorySegment.ofArray(bytes), 0L, segment, Layouts.SUPERVISOR_RESPONSE_PATH_OFFSET, capped.toLong())
-    }
-
-    public companion object {
-        public fun of(managed: ManagedSegment): SupervisorResponseSegment = SupervisorResponseSegment(managed.unwrap)
 
         context(arena: NativeArena)
-        public fun allocate(): SupervisorResponseSegment = SupervisorResponseSegment(arena.allocate(Layouts.SUPERVISOR_RESPONSE_SIZE).unwrap)
+        public fun allocate(): SockaddrUnSegment = SockaddrUnSegment(arena.arena.allocate(Layouts.SOCKADDR_UN))
     }
 }
 
@@ -607,21 +588,7 @@ public fun MemorySegment.writeLongBigEndianUnaligned(
     this.set(JAVA_LONG_BE_UNALIGNED, offset, value)
 }
 
-private const val STRERROR_MAX_BYTES = 1024L
-
 @MazewallInternal
-public fun getSystemStrerror(errno: Int): String? {
-    val linker = java.lang.foreign.Linker
-        .nativeLinker()
-    val stdlib = linker.defaultLookup()
-    val strerrorAddress = stdlib.find("strerror").orElse(null) ?: return null
-    val strerror = linker.downcallHandle(
-        strerrorAddress,
-        java.lang.foreign.FunctionDescriptor.of(
-            java.lang.foreign.ValueLayout.ADDRESS,
-            JAVA_INT_NATIVE,
-        ),
-    )
-    val segment = strerror.invoke(errno) as java.lang.foreign.MemorySegment
-    return segment.reinterpret(STRERROR_MAX_BYTES).getString(0)
-}
+public fun getSystemStrerror(errno: Int): String? =
+    io.mazewall.ffi.internal.RealNativeHelper
+    .strerrorR(errno)

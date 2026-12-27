@@ -102,26 +102,51 @@ public object LinuxNative : NativeEngine {    @Volatile
      * @param Handled Whether the result has already been handled at the boundary.
      */
     public sealed interface SyscallResult<out T, out Handled : SyscallHandledState> {
-        /** The call succeeded. */
-        // SUPPRESSION-RATIONALE: [abi-compatibility] Public data class; @JvmSynthetic vars track one-shot descriptor receipt consumption without changing ABI or copy/equals semantics.
-        @Suppress("DataClassShouldBeImmutable")
-        public data class Success<out T, out Handled : SyscallHandledState>(
-            val value: T,
+        /** The call succeeded. Receipt state is excluded from [equals], [hashCode], and [toString]. */
+        public class Success<out T, out Handled : SyscallHandledState>
+        @JvmOverloads
+        constructor(
+            public val value: T,
             @get:JvmSynthetic
             @set:JvmSynthetic
+            @Volatile
             public var descriptorReceipts: List<io.mazewall.platform.fd.NativeDescriptorReceipt> = emptyList(),
-            @get:JvmSynthetic
-            @set:JvmSynthetic
-            public var nextDescriptorReceipt: Int = 0,
+            nextDescriptorReceipt: Int = 0,
         ) : SyscallResult<T, Handled> {
+            private val nextReceipt = java.util.concurrent.atomic.AtomicInteger(nextDescriptorReceipt)
+
+            public var nextDescriptorReceipt: Int
+                @JvmSynthetic get() = nextReceipt.get()
+                @JvmSynthetic set(value) {
+                    nextReceipt.set(value)
+                }
+
+            public operator fun component1(): T = value
+
+            public fun copy(
+                value: @UnsafeVariance T = this.value,
+                descriptorReceipts: List<io.mazewall.platform.fd.NativeDescriptorReceipt> = this.descriptorReceipts,
+                nextDescriptorReceipt: Int = this.nextDescriptorReceipt,
+            ): Success<T, Handled> = Success(value, descriptorReceipts, nextDescriptorReceipt)
+
             @JvmSynthetic
             @Synchronized
             public fun takeDescriptorReceipt(): io.mazewall.platform.fd.NativeDescriptorReceipt {
-                check(nextDescriptorReceipt < descriptorReceipts.size) {
+                val receipts = descriptorReceipts
+                val index = nextReceipt.get()
+                check(index < receipts.size) {
                     "Result has no unconsumed native descriptor acquisition receipt"
                 }
-                return descriptorReceipts[nextDescriptorReceipt++]
+                nextReceipt.set(index + 1)
+                return receipts[index]
             }
+
+            override fun equals(other: Any?): Boolean =
+                this === other || (other is Success<*, *> && value == other.value)
+
+            override fun hashCode(): Int = value?.hashCode() ?: 0
+
+            override fun toString(): String = StringBuilder().append("Success(value=").append(value).append(')').toString()
         }
 
         /** The call failed with a specific Linux [errno]. */

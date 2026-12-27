@@ -109,5 +109,15 @@ class MemoryWrappersTest {
     fun `test getSystemStrerror`() {
         val error = getSystemStrerror(1) // EPERM
         assertTrue(error != null && error.isNotEmpty())
+        assertEquals(error, getSystemStrerror(1))
+    }
+
+    @Test
+    fun `ErrnoSegment withCapturedState isolates re-entrant calls`() {
+        ErrnoSegment.withCapturedState { outer ->
+            ErrnoSegment.withCapturedState { inner ->
+                assertTrue(outer.segment.address() != inner.segment.address())
+            }
+        }
     }
 }

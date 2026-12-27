@@ -5,6 +5,7 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ConfinedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
+import io.mazewall.ffi.memory.unwrap
 import io.mazewall.ffi.networking.SupervisorSocketUtils
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
@@ -25,7 +26,7 @@ internal class SeccompInstallTransport(
             val address = SupervisorSocketUtils.setupSockAddrUn(arena, path)
             var connected: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>? = null
             while (connected == null) {
-                connected = attemptConnect(address.segment)
+                connected = attemptConnect(address.managed.unwrap)
                 if (connected == null) Thread.sleep(minOf(RETRY_DELAY_MS, handshake.remainingMillis()).toLong())
             }
             connected

@@ -16,6 +16,7 @@ import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
 import io.mazewall.ffi.enforcer.internal.PreparedPath
 import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.ffi.memory.CmsghdrSegment
+import io.mazewall.ffi.memory.ConfinedSegment
 import io.mazewall.ffi.memory.IovecSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.MsghdrSegment
@@ -649,8 +650,8 @@ internal object ConfinedHelperProcessFixture {
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
                 if (!armed) return real.networking.sendmsg(sockfd, msg, flags)
                 if (injected && case in setOf(Case.PartialHeader, Case.PartialPayload)) return LinuxNative.SyscallResult.Error(11, -1)
-                val header = MsghdrSegment(msg.native)
-                val iov = IovecSegment(header.getMsgIov().reinterpret(Layouts.IOVEC.byteSize()))
+                val header = MsghdrSegment.of(msg)
+                val iov = IovecSegment.of(ConfinedSegment(header.getMsgIov().reinterpret(Layouts.IOVEC.byteSize())))
                 val size = iov.getIovLen()
                 val data = iov.getIovBase().reinterpret(size)
                 return when {
@@ -668,7 +669,7 @@ internal object ConfinedHelperProcessFixture {
                 flags: Int,
                 header: MsghdrSegment,
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                val control = CmsghdrSegment(header.getMsgControl().reinterpret(header.getMsgControllen()))
+                val control = CmsghdrSegment.of(ConfinedSegment(header.getMsgControl().reinterpret(header.getMsgControllen())))
                 val original = control.getDataFd()
                 control.setDataFd(requireNotNull(wrongRoot))
                 return try {
@@ -736,10 +737,10 @@ internal object ConfinedHelperProcessFixture {
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
                 if (stopReceiving) return LinuxNative.SyscallResult.Error(11, -1)
                 return real.networking.recvmsg(sockfd, msg, flags).also { result ->
-                    val header = MsghdrSegment(msg.native)
+                    val header = MsghdrSegment.of(msg)
                     if (armed && result is LinuxNative.SyscallResult.Success && result.value == 1L && header.getMsgControllen() >= 20) {
                         check(resultFd == null)
-                        resultFd = CmsghdrSegment(header.getMsgControl().reinterpret(header.getMsgControllen())).getDataFd()
+                        resultFd = CmsghdrSegment.of(ConfinedSegment(header.getMsgControl().reinterpret(header.getMsgControllen()))).getDataFd()
                     }
                 }
             }
@@ -817,11 +818,11 @@ internal object ConfinedHelperProcessFixture {
                         msg: ManagedSegment,
                         flags: Int,
                     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
-                        val header = MsghdrSegment(msg.native)
-                        val iov = IovecSegment(header.getMsgIov().reinterpret(Layouts.IOVEC.byteSize()))
+                        val header = MsghdrSegment.of(msg)
+                        val iov = IovecSegment.of(ConfinedSegment(header.getMsgIov().reinterpret(Layouts.IOVEC.byteSize())))
                         val data = iov.getIovBase().reinterpret(iov.getIovLen())
                         if (header.getMsgControllen() >= 20) {
-                            resultFd = CmsghdrSegment(header.getMsgControl().reinterpret(header.getMsgControllen())).getDataFd()
+                            resultFd = CmsghdrSegment.of(ConfinedSegment(header.getMsgControl().reinterpret(header.getMsgControllen()))).getDataFd()
                         } else if (data.byteSize() >= 15) {
                             val tag = data.get(ValueLayout.JAVA_BYTE, 0).toInt() and 255
                             if (tag == 0x52) resultId = data.get(ValueLayout.JAVA_LONG_UNALIGNED.withOrder(java.nio.ByteOrder.BIG_ENDIAN), 131)

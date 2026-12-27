@@ -229,7 +229,7 @@ class LandlockApplyResultTest {
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
                 when (nr) {
                     NativeConstants.LANDLOCK_CREATE_RULESET_NR -> {
-                        assertEquals(expectedMask, LandlockRulesetAttrSegment(assertIs<NativeArg.MemoryArg>(a1).value.unwrap).getScoped())
+                        assertEquals(expectedMask, LandlockRulesetAttrSegment.of(assertIs<NativeArg.MemoryArg>(a1).value).getScoped())
                         assertEquals(NativeArg.LongArg(24), a2)
                         calls.add("create")
                         LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(42).testAcquisition()

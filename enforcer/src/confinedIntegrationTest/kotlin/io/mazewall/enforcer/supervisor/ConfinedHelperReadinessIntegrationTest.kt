@@ -28,6 +28,7 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
 import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.ffi.enforcer.networking.ConfinedHelperChannel
+import io.mazewall.ffi.memory.ConfinedSegment
 import io.mazewall.ffi.memory.IovecSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.MsghdrSegment
@@ -461,8 +462,8 @@ class ConfinedHelperReadinessIntegrationTest {
                 flags: Int,
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
                 if (armed && case == ReadinessCase.Ready) {
-                    val header = MsghdrSegment(msg.native)
-                    val iov = IovecSegment(header.getMsgIov().reinterpret(Layouts.IOVEC.byteSize()))
+                    val header = MsghdrSegment.of(msg)
+                    val iov = IovecSegment.of(ConfinedSegment(header.getMsgIov().reinterpret(Layouts.IOVEC.byteSize())))
                     if (iov.getIovLen() == 133L && header.getMsgControllen() == 0L) {
                         val bytes = iov.getIovBase().reinterpret(133).toArray(ValueLayout.JAVA_BYTE)
                         val frame = ConfinedHelperProtocol.decode(bytes)
@@ -483,8 +484,8 @@ class ConfinedHelperReadinessIntegrationTest {
                 if (armed && held === sockfd) return LinuxNative.SyscallResult.Error(11, -1L)
                 val result = real.networking.recvmsg(sockfd, msg, flags)
                 if (armed && !injected && result is LinuxNative.SyscallResult.Success && result.value == 15L) {
-                    val header = MsghdrSegment(msg.native)
-                    val iov = IovecSegment(header.getMsgIov().reinterpret(Layouts.IOVEC.byteSize()))
+                    val header = MsghdrSegment.of(msg)
+                    val iov = IovecSegment.of(ConfinedSegment(header.getMsgIov().reinterpret(Layouts.IOVEC.byteSize())))
                     check(iov.getIovLen() >= 15L)
                     val data = iov.getIovBase().reinterpret(iov.getIovLen())
                     val tag = data.get(ValueLayout.JAVA_BYTE, 0).toInt() and 255

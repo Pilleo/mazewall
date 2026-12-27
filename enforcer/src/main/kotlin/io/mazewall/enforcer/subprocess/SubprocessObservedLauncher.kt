@@ -206,7 +206,6 @@ public object SubprocessObservedLauncher {
                 FileDescriptorRole.SeccompNotif::class.java.name,
                 ExtraChildCloseSink::class.java.name,
                 ChildCloseStrategy.CloseRangeUnshare::class.java.name,
-                ChildCloseStrategy.ExplicitCloses::class.java.name,
                 ErrnoMapping::class.java.name,
                 NativeSyscallException::class.java.name,
                 ListenerFdSlot::class.java.name,

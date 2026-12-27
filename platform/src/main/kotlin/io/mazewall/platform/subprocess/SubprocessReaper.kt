@@ -119,15 +119,72 @@ public class SubprocessReaper private constructor(
         signalLocked(NativeConstants.SIGKILL, killGroupAndDescendants = true)
     }
 
-    /** Test/poller hook invoked when `pidfd` becomes readable in `epoll`. */
+    /**
+     * Test/poller hook invoked when `pidfd` becomes readable in `epoll`.
+     *
+     * SUPPRESSION-RATIONALE: [cleanup-boundary] Re-arm transient lock timeouts and fail exitFuture terminally on any other failure so waitFor() never deadlocks.
+     */
+    @Suppress("TooGenericExceptionCaught")
     public fun onPidfdReadable() {
         var reapedCode: Int? = null
-        withReaperLock {
-            if (state !is ReapState.Alive) return@withReaperLock
-            reapedCode = tryReapLocked()
+        try {
+            withReaperLock {
+                if (state !is ReapState.Alive) return@withReaperLock
+                reapedCode = tryReapLocked()
+            }
+        } catch (failure: RuntimeException) {
+            handleReadableFailure(failure)
+            return
+        } catch (failure: Error) {
+            failTerminally(failure)
+            throw failure
         }
         reapedCode?.let { code ->
             poller.dispatchCompletion { exitFuture.complete(code) }
+        }
+    }
+
+    private fun handleReadableFailure(failure: RuntimeException) {
+        if (state !is ReapState.Alive) return
+        if (failure is IllegalStateException && failure.message?.startsWith("Timed out acquiring subprocess reaper lock") == true) {
+            val rearmed = poller.tryRearm(pidfdToken, pidfd, NativeConstants.EPOLLIN or NativeConstants.EPOLLONESHOT)
+            if (rearmed) return
+        }
+        failTerminally(failure)
+    }
+
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Best-effort unregister/close of pidfd while preserving the terminal failure on exitFuture.
+    @Suppress("TooGenericExceptionCaught")
+    private fun failTerminally(failure: Throwable) {
+        var closeAttempted = false
+        try {
+            if (reaperLock.tryLock()) {
+                try {
+                    if (state is ReapState.Alive) {
+                        state = ReapState.Reaped(-1)
+                        closeAttempted = true
+                        unregisterAndClosePidfd()
+                    }
+                } finally {
+                    reaperLock.unlock()
+                }
+            }
+        } finally {
+            if (!closeAttempted) {
+                try {
+                    poller.unregister(pidfdToken, pidfd)
+                } catch (_: RuntimeException) {
+                    // Best-effort unregister during terminal reaper failure.
+                }
+                if (pidfd.isLiveForIo()) {
+                    try {
+                        pidfd.close(engine.fileSystem)
+                    } catch (_: RuntimeException) {
+                        // Preserve original terminal failure on exitFuture.
+                    }
+                }
+            }
+            exitFuture.completeExceptionally(failure)
         }
     }
 
@@ -230,7 +287,10 @@ public class SubprocessReaper private constructor(
             pidfdToken,
             pidfd,
             NativeConstants.EPOLLIN or NativeConstants.EPOLLONESHOT,
-            PollerRegistration.PidFd(::onPidfdReadable),
+            PollerRegistration.PidFd(
+                onReadable = ::onPidfdReadable,
+                onFailure = ::failTerminally,
+            ),
         )
     }
 
