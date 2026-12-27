@@ -71,24 +71,20 @@ class BpfHardeningTest : BaseIntegrationTest() {
                 .block(Syscall.MMAP) // Even if we block MMAP, critical bypass allows it for non-exec
                 .build()
 
-        val execResult = AtomicReference<LinuxNative.SyscallResult<Long, *>>()
+        val wxFailure = AtomicReference<Throwable?>()
         val readWriteResult = AtomicReference<LinuxNative.SyscallResult<Long, *>>()
         runFixture {
-                    ContainedExecutors.installOnCurrentThread(policy)
-
-                    // 1. Calling mmap with PROT_EXEC (7) should be blocked (EPERM)
-                    execResult.set(
-                        fixtureMapping(7),
-                    )
-
-                    // 2. Calling mmap with PROT_READ | PROT_WRITE (3) should succeed because MMAP is critical
-                    readWriteResult.set(
-                        fixtureMapping(3),
-                    )
+            val wxPolicy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(Syscall.MMAP).build()
+            wxFailure.set(runCatching { ContainedExecutors.installOnCurrentThread(wxPolicy) }.exceptionOrNull())
+            ContainedExecutors.installOnCurrentThread(policy)
+            // Calling mmap with PROT_READ | PROT_WRITE (3) should succeed because MMAP is critical
+            readWriteResult.set(
+                fixtureMapping(3),
+            )
         }
 
-        val execRes = execResult.get()
-        assertTrue(execRes is LinuxNative.SyscallResult.Error && execRes.errno == 1, "MMAP with PROT_EXEC should have been blocked with EPERM, got $execRes")
+        val rejected = wxFailure.get()
+        assertTrue(rejected is UnsupportedOperationException, "Strict W^X must fail closed on HotSpot, got $rejected")
 
         val rwRes = readWriteResult.get()
         assertTrue(rwRes is LinuxNative.SyscallResult.Success, "Standard MMAP (non-exec) should succeed as it is JVM-critical, got $rwRes")
