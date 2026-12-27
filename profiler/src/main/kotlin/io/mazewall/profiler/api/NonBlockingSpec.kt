@@ -37,7 +37,11 @@ public class NonBlockingSpec private constructor(
         private var captureStackTraces: Boolean = true
         private var onUnsupportedPlatform: OnUnsupportedPlatform = OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX
 
-        public fun scopeName(name: String): Builder = apply { this.scopeName = name }
+        public fun scopeName(name: String): Builder =
+            apply {
+                require(name.isNotBlank()) { "scopeName must not be blank" }
+                this.scopeName = name
+            }
 
         public fun threadNameRegex(regex: Regex): Builder = apply { this.threadNameRegex = regex }
 
@@ -76,7 +80,11 @@ public class NonBlockingSpec private constructor(
 
     public companion object {
         public val DEFAULT_THREAD_NAME_REGEX: Regex =
-            Regex("^(ForkJoinPool-\\d+-worker-\\d+|ForkJoinPool-\\d+-|reactor-http-.*|nioEventLoopGroup-.*|nioEventLoopGro|DefaultDispatcher-worker-\\d+|DefaultDispatch)$")
+            Regex(
+                "^(ForkJoinPool-\\d+-worker-\\d+|ForkJoinPool-\\d+-|reactor-http-.*|" +
+                    "nioEventLoopGroup-.*|nioEventLoopGro|epollEventLoopGroup-.*|epollEventLoopG|" +
+                    "vert\\.x-eventloop.*|vert\\.x-eventloo|DefaultDispatcher-worker-\\d+|DefaultDispatch)$",
+            )
 
         public val DEFAULT_EXCLUDED_THREAD_NAME_REGEX: Regex =
             Regex(

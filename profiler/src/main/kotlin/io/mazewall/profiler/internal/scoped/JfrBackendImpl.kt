@@ -256,11 +256,15 @@ private class JfrBackendImpl : JfrBackend {
 
     private fun parseSocketWrite(event: RecordedEvent): JfrSocketWriteEvent? {
         val rawAddr = event.getString("address") ?: return null
-        val frames = event.stackTrace
-            ?.frames
-            ?.take(MAX_FRAMES)
-            ?.map { "${it.method.type.name}.${it.method.name}:${it.lineNumber}" }
-            .orEmpty()
+        val frames =
+            event.stackTrace
+                ?.frames
+                ?.take(MAX_FRAMES)
+                ?.mapNotNull { frame ->
+                    frame.method?.let { m ->
+                        "${m.type?.name ?: "<unknown>"}.${m.name}:${frame.lineNumber}"
+                    }
+                }.orEmpty()
         return JfrSocketWriteEvent(
             startTime = event.startTime,
             endTime = event.endTime,
@@ -273,7 +277,7 @@ private class JfrBackendImpl : JfrBackend {
     }
 
     private companion object {
-        private const val MAX_FRAMES = 8
+        private const val MAX_FRAMES = 48
         private const val ROTATION_EVENT_THRESHOLD = 8_192
         private const val ROTATION_DUMP_THRESHOLD = 64
     }

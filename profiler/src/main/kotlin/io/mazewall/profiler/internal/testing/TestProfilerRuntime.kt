@@ -75,18 +75,32 @@ internal interface InspectedNotifHandler {
 
 internal object InternalSnapshotGuard {
     private val activeDepths = ConcurrentHashMap<Long, AtomicInteger>()
+    private val activePlatformTids = ConcurrentHashMap<Int, AtomicInteger>()
 
-    fun isActive(logicalThreadId: Long): Boolean = logicalThreadId > 0L && (activeDepths[logicalThreadId]?.get() ?: 0) > 0
+    fun isActive(
+        logicalThreadId: Long,
+        tid: Int = -1,
+    ): Boolean {
+        val logicalActive = logicalThreadId > 0L && (activeDepths[logicalThreadId]?.get() ?: 0) > 0
+        val tidActive = tid > 0 && (activePlatformTids[tid]?.get() ?: 0) > 0
+        return logicalActive || tidActive
+    }
 
     fun <T> guarded(block: () -> T): T {
-        val tid = Thread.currentThread().threadId()
-        val counter = activeDepths.computeIfAbsent(tid) { AtomicInteger(0) }
-        counter.incrementAndGet()
+        val logicalId = Thread.currentThread().threadId()
+        val osTid = ActiveTaskRegistry.currentPlatformTidOrNull()
+        val logicalCounter = activeDepths.computeIfAbsent(logicalId) { AtomicInteger(0) }
+        logicalCounter.incrementAndGet()
+        val tidEntry = osTid?.let { it to activePlatformTids.computeIfAbsent(it) { AtomicInteger(0) } }
+        tidEntry?.second?.incrementAndGet()
         return try {
             block()
         } finally {
-            if (counter.decrementAndGet() <= 0) {
-                activeDepths.remove(tid, counter)
+            if (tidEntry != null && tidEntry.second.decrementAndGet() <= 0) {
+                activePlatformTids.remove(tidEntry.first, tidEntry.second)
+            }
+            if (logicalCounter.decrementAndGet() <= 0) {
+                activeDepths.remove(logicalId, logicalCounter)
             }
         }
     }
@@ -150,8 +164,10 @@ internal object TestProfilerRuntime {
             policy = policy,
             isLinux = isLinuxOs(),
             supported =
-                io.mazewall.profiler.api.ScopedProfiler
-                    .isSupported(),
+                InternalSnapshotGuard.guarded {
+                    io.mazewall.profiler.api.ScopedProfiler
+                        .isSupported()
+                },
             featureMessage = "IoBoundarySpec.maxDbBytesTransferred requires Layer 1 ScopedProfiler (Linux SO_COOKIE + TCP_INFO + /proc/self/fd)",
         )
 

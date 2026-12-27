@@ -271,6 +271,7 @@ dependencies {
     api(project(":sbob:schema"))
     api(libs.kotlinxSerialization)
     compileOnly(libs.jetbrains.annotations)
+    compileOnly(libs.kotlinxCoroutines)
 
     testImplementation(project(":test-support:shared"))
     testImplementation(project(":test-support:native-fixtures"))
@@ -281,6 +282,7 @@ dependencies {
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
     testImplementation(libs.archunit.junit6)
+    testImplementation(libs.kotlinxCoroutines)
     testRuntimeOnly(kotlin("reflect"))
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.slf4j.nop)

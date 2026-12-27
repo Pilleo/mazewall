@@ -1,9 +1,9 @@
 package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.profiler.internal.testing.ViolationDiagnostics
 import org.jetbrains.annotations.ApiStatus
 import java.time.Instant
-import java.util.Locale
 import java.util.Objects
 
 // @ref: docs/architecture/proposal-testing-profiler.md
@@ -150,47 +150,7 @@ public class KernelViolation internal constructor(
     /** Immutable snapshot of the offending thread's Java stack frames captured while frozen in kernel space. */
     public val stackTrace: List<StackTraceElement> = java.util.List.copyOf(stackTrace)
 
-    public fun formatReport(): String =
-        buildString {
-            val formattedOffset = "%.1f".format(Locale.ROOT, offsetMillis)
-            val timingLabel = if (afterScopeClose) "+${formattedOffset}ms AFTER scope closed" else "+${formattedOffset}ms"
-            append("Rule: ")
-            append(rule)
-            append(" (")
-            append(timingLabel)
-            append(")\n")
-            append("  Syscall: ")
-            append(syscallName)
-            append(" (#")
-            append(syscallNumber)
-            append(") | tid=")
-            append(tid)
-            append(" | Thread='")
-            append(threadName)
-            append("' (id=")
-            append(logicalThreadId)
-            append(", isVirtual=")
-            append(isVirtualThread)
-            append(")\n")
-            if (fdMetadata != null) {
-                append("  FD: ")
-                append(fdMetadata)
-                append('\n')
-            }
-            if (detail.isNotEmpty()) {
-                append("  Detail: ")
-                append(detail)
-                append('\n')
-            }
-            if (stackTrace.isNotEmpty()) {
-                append("  Stack at syscall freeze:\n")
-                for (frame in stackTrace.take(MAX_REPORT_FRAMES)) {
-                    append("    at ")
-                    append(frame)
-                    append('\n')
-                }
-            }
-        }
+    public fun formatReport(): String = ViolationDiagnostics.formatViolationReport(this)
 
     override fun equals(other: Any?): Boolean =
         this === other ||
@@ -209,10 +169,6 @@ public class KernelViolation internal constructor(
     override fun hashCode(): Int = Objects.hash(rule, syscallName, syscallNumber, thread, afterScopeClose, fdMetadata, detail, stackTrace)
 
     override fun toString(): String = formatReport().trimEnd()
-
-    private companion object {
-        private const val MAX_REPORT_FRAMES = 16
-    }
 }
 
 /** Assertion failure raised when one or more [KernelViolation] rules trip. */
@@ -233,23 +189,90 @@ public class MazewallAssertionError internal constructor(
         fun formatMessage(
             scopeName: String,
             violations: List<KernelViolation>,
-        ): String =
-            buildString {
-                append("MazewallAssertionError: ")
-                append(violations.size)
-                append(" kernel boundary violation(s) in scope '")
-                append(scopeName)
-                append("':\n")
-                violations.forEachIndexed { index, v ->
-                    append("  [")
-                    append(index + 1)
-                    append("] ")
-                    append(v.formatReport().replace("\n", "\n      "))
-                    append('\n')
-                }
-            }.trimEnd()
+        ): String = ViolationDiagnostics.formatAssertionErrorMessage(scopeName, violations)
     }
 }
+
+/** Immutable diagnostic snapshot of one party that committed to a [SyscallBarrier]. */
+@MazewallExperimental
+@ApiStatus.Experimental
+public class BarrierArrival internal constructor(
+    /** 1-based arrival index in commit order (`1..expectedParties`). */
+    public val partyIndex: Int,
+    public val elapsedMillis: Long,
+    public val tid: Int,
+    public val threadName: String,
+    public val isVirtualThread: Boolean,
+    public val syscallName: String,
+    public val target: String?,
+    public val payloadSnippet: String?,
+    public val matchedFrame: String?,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is BarrierArrival) return false
+        return matchesIdentity(other) && matchesContext(other)
+    }
+
+    private fun matchesIdentity(other: BarrierArrival): Boolean =
+        partyIndex == other.partyIndex &&
+            elapsedMillis == other.elapsedMillis &&
+            tid == other.tid &&
+            threadName == other.threadName &&
+            isVirtualThread == other.isVirtualThread
+
+    private fun matchesContext(other: BarrierArrival): Boolean =
+        syscallName == other.syscallName &&
+            target == other.target &&
+            payloadSnippet == other.payloadSnippet &&
+            matchedFrame == other.matchedFrame
+
+    override fun hashCode(): Int =
+        Objects.hash(
+            partyIndex,
+            elapsedMillis,
+            tid,
+            threadName,
+            isVirtualThread,
+            syscallName,
+            target,
+            payloadSnippet,
+            matchedFrame,
+        )
+
+    override fun toString(): String =
+        buildString {
+            append("BarrierArrival(#")
+            append(partyIndex)
+            append(", t=+")
+            append(elapsedMillis)
+            append("ms, tid=")
+            append(tid)
+            append(", thread=")
+            append(threadName)
+            append(if (isVirtualThread) " [virtual]" else " [platform]")
+            append(", syscall=")
+            append(syscallName)
+            target?.let { append(", ").append(it) }
+            matchedFrame?.let { append(", frame=").append(it) }
+            payloadSnippet?.let { append(", payload=\"").append(it).append('"') }
+            append(')')
+        }
+}
+
+@MazewallExperimental
+internal data class BarrierTimeoutDiagnostics(
+    val arrivals: List<BarrierArrival> = emptyList(),
+    val elapsedMillis: Long = 0L,
+    val timedOut: Boolean = true,
+    val matcherDescription: String? = null,
+    val releaseDescription: String? = null,
+    val staleDrops: Int = 0,
+    val nonMatchingTargetWrites: Int = 0,
+    val lastNearMissPreview: String? = null,
+    val lastNearMissOrigin: String? = null,
+    val isStackAwareMatcher: Boolean = false,
+)
 
 /** Raised when fewer than [expectedParties] threads reach a `SyscallBarrier` before its timeout expires. */
 @MazewallExperimental
@@ -258,30 +281,42 @@ public class BarrierTimeoutException internal constructor(
     public val arrivedParties: Int,
     public val expectedParties: Int,
     public val observedTlsCiphertext: Boolean,
-    message: String = formatMessage(arrivedParties, expectedParties, observedTlsCiphertext),
+    diagnostics: BarrierTimeoutDiagnostics,
+    message: String =
+        ViolationDiagnostics.formatBarrierTimeoutMessage(
+            arrived = arrivedParties,
+            expected = expectedParties,
+            tlsDetected = observedTlsCiphertext,
+            diagnostics = diagnostics,
+        ),
 ) : AssertionError(message) {
-    private companion object {
-        fun formatMessage(
-            arrived: Int,
-            expected: Int,
-            tlsDetected: Boolean,
-        ): String =
-            buildString {
-                append("Only ")
-                append(arrived)
-                append(" of ")
-                append(expected)
-                append(" parties reached the syscall barrier within timeout. ")
-                append("Verify that your connection pool (e.g., HikariCP maximumPoolSize) and carrier pool ")
-                append("have >= ")
-                append(expected)
-                append(" capacity so secondary threads are not blocked in user space waiting for a pooled connection.")
-                if (tlsDetected) {
-                    append(" TLS application-data ciphertext (0x17 0x03) was observed on matching sockets; ")
-                    append("switch to a stack-frame matcher or disable TLS for ASCII payload matching.")
-                }
-            }
-    }
+    internal constructor(
+        arrivedParties: Int,
+        expectedParties: Int,
+        observedTlsCiphertext: Boolean,
+        message: String =
+            ViolationDiagnostics.formatBarrierTimeoutMessage(
+                arrived = arrivedParties,
+                expected = expectedParties,
+                tlsDetected = observedTlsCiphertext,
+                diagnostics = BarrierTimeoutDiagnostics(),
+            ),
+    ) : this(
+        arrivedParties = arrivedParties,
+        expectedParties = expectedParties,
+        observedTlsCiphertext = observedTlsCiphertext,
+        diagnostics = BarrierTimeoutDiagnostics(),
+        message = message,
+    )
+
+    /** Immutable arrival timeline in commit order for parties that reached the barrier. */
+    public val arrivals: List<BarrierArrival> = java.util.List.copyOf(diagnostics.arrivals)
+
+    /** Elapsed wall-clock duration in milliseconds from barrier start until timeout or early exit. */
+    public val elapsedMillis: Long = diagnostics.elapsedMillis
+
+    /** `true` when the barrier watchdog timed out; `false` when the scoped block returned early before timeout. */
+    public val timedOut: Boolean = diagnostics.timedOut
 }
 
 /** Java-friendly checked-exception value-returning callable for [TestProfiler]. */

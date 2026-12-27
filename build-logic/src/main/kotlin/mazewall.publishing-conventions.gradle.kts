@@ -103,7 +103,7 @@ extensions.configure<PublishingExtension> {
                 connection.set("scm:git:https://github.com/Pilleo/mazewall.git")
                 developerConnection.set("scm:git:ssh://git@github.com/Pilleo/mazewall.git")
             }
-            if (modulePath == ":enforcer") {
+            if (modulePath in setOf(":enforcer", ":profiler")) {
                 withXml {
                     val root = asElement()
                     val dependencies = root.getElementsByTagName("dependency")

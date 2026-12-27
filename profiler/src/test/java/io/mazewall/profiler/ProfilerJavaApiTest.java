@@ -5,11 +5,18 @@ import io.mazewall.profiler.api.*;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -317,5 +324,121 @@ class ProfilerJavaApiTest {
         profiler.attach(new io.mazewall.platform.lifecycle.Pid(1), hotSpotOptions);
         MazewallProfiler.observeHotSpot(target, hotSpotOptions);
         ProfileDocument.from(result);
+    }
+
+    @Test
+    void testProfilerJavaWrapOverloadsMatchersAndTaskHelpers() throws Exception {
+        List<String> list = new ArrayList<>();
+        AtomicLong observed = new AtomicLong(-1L);
+
+        Executor direct = TestProfiler.wrap(Runnable::run);
+        direct.execute(() -> list.add("direct"));
+        assertEquals(List.of("direct"), list);
+
+        Executor pinnedDirect = TestProfiler.wrap(Runnable::run, 42L);
+        pinnedDirect.execute(() -> observed.set(TestProfiler.currentScopeId()));
+        assertEquals(42L, observed.get());
+        assertEquals(0L, TestProfiler.currentScopeId());
+
+        try (ExecutorService wrappedPool = TestProfiler.wrap(Executors.newSingleThreadExecutor())) {
+            long dynamicSubmitted =
+                    wrappedPool.submit((Callable<Long>) TestProfiler::currentScopeId).get(5, TimeUnit.SECONDS);
+            assertEquals(0L, dynamicSubmitted);
+            ExecutorService pinnedPool = TestProfiler.wrap(wrappedPool, 43L);
+            long pinnedSubmitted =
+                    pinnedPool.submit((Callable<Long>) TestProfiler::currentScopeId).get(5, TimeUnit.SECONDS);
+            assertEquals(43L, pinnedSubmitted);
+
+            assertThrows(IllegalArgumentException.class, () -> TestProfiler.wrap(Runnable::run, 0L));
+            assertThrows(IllegalArgumentException.class, () -> TestProfiler.wrap(Runnable::run, -1L));
+            assertThrows(IllegalArgumentException.class, () -> TestProfiler.wrap(wrappedPool, 0L));
+            assertThrows(IllegalArgumentException.class, () -> TestProfiler.wrap(wrappedPool, -1L));
+            assertThrows(IllegalArgumentException.class, () -> TestProfiler.wrapThreadFactory(Thread::new, 0L));
+            assertThrows(IllegalArgumentException.class, () -> TestProfiler.wrapThreadFactory(Thread::new, -1L));
+            assertThrows(IllegalArgumentException.class, () -> TestProfiler.wrapRunnable(() -> list.add("bad"), 0L));
+            assertThrows(IllegalArgumentException.class, () -> TestProfiler.wrapRunnable(() -> list.add("bad"), -1L));
+            assertThrows(IllegalArgumentException.class, () -> TestProfiler.wrapCallable(() -> "bad", 0L));
+            assertThrows(IllegalArgumentException.class, () -> TestProfiler.wrapCallable(() -> "bad", -1L));
+        }
+
+        ThreadFactory dynamicTf = TestProfiler.wrapThreadFactory(Thread::new);
+        AtomicLong tfSeen = new AtomicLong(-1L);
+        Thread dynamicThread = dynamicTf.newThread(() -> tfSeen.set(TestProfiler.currentScopeId()));
+        dynamicThread.start();
+        dynamicThread.join(5_000L);
+        assertEquals(0L, tfSeen.get());
+
+        ThreadFactory pinnedTf = TestProfiler.wrapThreadFactory(Thread::new, 44L);
+        Thread pinnedThread = pinnedTf.newThread(() -> tfSeen.set(TestProfiler.currentScopeId()));
+        pinnedThread.start();
+        pinnedThread.join(5_000L);
+        assertEquals(44L, tfSeen.get());
+
+        // Statement expression returning non-void (boolean) must compile unambiguously via wrapRunnable.
+        Runnable wrappedRunnable = TestProfiler.wrapRunnable(() -> list.add("a"));
+        wrappedRunnable.run();
+        assertTrue(list.contains("a"));
+
+        Runnable pinnedRunnable = TestProfiler.wrapRunnable(() -> observed.set(TestProfiler.currentScopeId()), 45L);
+        pinnedRunnable.run();
+        assertEquals(45L, observed.get());
+
+        Callable<String> wrappedCallable = TestProfiler.wrapCallable(() -> "ok");
+        assertEquals("ok", wrappedCallable.call());
+
+        Callable<Long> pinnedCallable = TestProfiler.wrapCallable(TestProfiler::currentScopeId, 46L);
+        assertEquals(46L, pinnedCallable.call());
+
+        TestProfiler.runInTask(55L, () -> observed.set(TestProfiler.currentScopeId()));
+        assertEquals(55L, observed.get());
+        TestProfiler.runInTask(() -> observed.set(TestProfiler.currentScopeId()));
+        assertEquals(0L, observed.get());
+        long calledPinned = TestProfiler.callInTask(66L, TestProfiler::currentScopeId);
+        assertEquals(66L, calledPinned);
+        long calledDynamic = TestProfiler.callInTask(TestProfiler::currentScopeId);
+        assertEquals(0L, calledDynamic);
+        assertThrows(IllegalArgumentException.class, () -> TestProfiler.runInTask(0L, () -> {}));
+        assertThrows(IllegalArgumentException.class, () -> TestProfiler.runInTask(-1L, () -> {}));
+        assertThrows(IllegalArgumentException.class, () -> TestProfiler.callInTask(0L, () -> 1));
+        assertThrows(IllegalArgumentException.class, () -> TestProfiler.callInTask(-1L, () -> 1));
+
+        SyscallMatcher socketMatcherWithMethod = SyscallMatchers.socketWriteFromStack(5432, "com.acme.", "save");
+        SyscallMatcher socketMatcherClassOnly = SyscallMatchers.socketWriteFromStack(5432, "com.acme.");
+        SyscallMatcher writeMatcherClassOnly = SyscallMatchers.writeFromStack("com.acme.");
+        SyscallMatcher writeMatcherWithMethod = SyscallMatchers.writeFromStack("com.acme.", "save");
+        assertNotNull(socketMatcherClassOnly);
+        assertNotNull(writeMatcherClassOnly);
+        assertNotNull(writeMatcherWithMethod);
+        SyscallBarrier barrier = SyscallBarrier.builder()
+                .parties(2)
+                .timeout(Duration.ofSeconds(1))
+                .matcher(socketMatcherWithMethod)
+                .build();
+        assertEquals(2, barrier.getParties());
+        assertThrows(IllegalArgumentException.class, () -> SyscallMatchers.socketWriteFromStack(5432, "   "));
+        assertThrows(IllegalArgumentException.class, () -> SyscallMatchers.writeFromStack("com.acme.", "   "));
+    }
+
+    @SuppressWarnings("unused")
+    private void verifyTestProfilerBarrierGettersCompile(
+            BarrierArrival arrival,
+            BarrierTimeoutException timeout
+    ) {
+        int partyIndex = arrival.getPartyIndex();
+        long arrivalElapsed = arrival.getElapsedMillis();
+        int tid = arrival.getTid();
+        String threadName = arrival.getThreadName();
+        boolean virtualThread = arrival.isVirtualThread();
+        String syscallName = arrival.getSyscallName();
+        String target = arrival.getTarget();
+        String payloadSnippet = arrival.getPayloadSnippet();
+        String matchedFrame = arrival.getMatchedFrame();
+
+        int arrived = timeout.getArrivedParties();
+        int expected = timeout.getExpectedParties();
+        boolean tls = timeout.getObservedTlsCiphertext();
+        List<BarrierArrival> arrivals = timeout.getArrivals();
+        long timeoutElapsed = timeout.getElapsedMillis();
+        boolean timedOut = timeout.getTimedOut();
     }
 }

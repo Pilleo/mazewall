@@ -22,6 +22,8 @@ import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.profiler.api.BarrierArrival
+import io.mazewall.profiler.api.BarrierTimeoutDiagnostics
 import io.mazewall.profiler.api.BarrierTimeoutException
 import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.FdKind
@@ -35,6 +37,7 @@ import io.mazewall.profiler.api.ViolationRule
 import io.mazewall.profiler.api.ViolationThread
 import io.mazewall.profiler.api.ViolationTiming
 import io.mazewall.profiler.internal.SockaddrDecoder
+import io.mazewall.profiler.internal.engine.OpenHowFlagDecoder
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -199,6 +202,8 @@ internal class TestInspectorBridge(
         val selfTid = native.process.gettid().value
         val _ = LiveStackCorrelator.readOsThreadComm(selfTid)
         val _ = ActiveTaskRegistry.resolveAtFreeze(selfTid, captureStack = false)
+        val _ = InternalSnapshotGuard.isActive(0L, -1)
+        val _ = FdDescriptorTable.classifyFilePath("/dev/null")
         val _ = fdTable.inspect(0, FdClassifierConfig())
         val _ = PayloadMemoryReader.looksLikeTlsAppData(ByteArray(TLS_PREWARM_BYTES))
         val _ = LiveStackCorrelator.captureStackTrace(Thread.currentThread())
@@ -240,6 +245,10 @@ internal class TestInspectorBridge(
             pollSeg.writeInt(Layouts.POLLFD_FD_OFFSET, -1)
             val _ = with(arena) { payloadReader.readPollFds(Tid(selfTid), pollSeg.address(), 1L) }
             val _ = with(arena) { payloadReader.hasPathWriteIntent(Tid(selfTid), ObservedTestSyscall.OPENAT, longArrayOf(0L, 0L, 0L), arch) }
+            val _ =
+                with(arena) {
+                    payloadReader.hasFailClosedPathWriteIntent(Tid(selfTid), ObservedTestSyscall.OPENAT2, longArrayOf(0L, 0L, 0L, 0L), arch)
+                }
         }
         val loopbackSockaddr = ByteArray(PREWARM_SOCKADDR_BYTES)
         loopbackSockaddr[0] = NativeConstants.AF_INET.toByte()
@@ -251,13 +260,30 @@ internal class TestInspectorBridge(
     }
 
     private fun prewarmIoEvaluatorPaths() {
-        val evaluator = IoBoundaryEvaluator(IoBoundarySpec.builder().build())
+        val evaluator = IoBoundaryEvaluator(
+            IoBoundarySpec
+            .builder()
+            .dbPorts(PREWARM_DB_PORT)
+            .forbidConcurrentFdSharing(true)
+            .build(),
+        )
         val corr = TaskCorrelation(0L, -1L, "prewarm", false, false, emptyList(), "prewarm")
+        val dbMeta =
+            ObservedFdMetadata(
+                fd = 0,
+                kind = FdKind.DB_SOCKET,
+                nonBlocking = true,
+                path = null,
+                peer = NetworkEndpoint("127.0.0.1", PREWARM_DB_PORT),
+                soCookie = 1L,
+                device = 1L,
+                inode = 1L,
+            )
         val obs =
             IoSyscallObservation(
-                syscall = ObservedTestSyscall.READ,
+                syscall = ObservedTestSyscall.WRITE,
                 syscallNumber = 0,
-                fdMeta = null,
+                fdMeta = dbMeta,
                 pathOperand = null,
                 correlation = corr,
                 offsetMillis = 0.0,
@@ -266,7 +292,8 @@ internal class TestInspectorBridge(
                 eventMeta = IoEventMeta(tid = 0, notifId = 1L),
             )
         evaluator.evaluateSyscall(obs)
-        evaluator.onCommit(1L, valid = false)
+        evaluator.onCommit(1L, valid = true)
+        val _ = evaluator.totalDbRoundtrips()
     }
 
     private fun awaitStart() {
@@ -455,6 +482,7 @@ internal class TestInspectorBridge(
         private const val LOOPBACK_PORT_LO: Byte = 0x38
         private const val LOOPBACK_OCTET_127: Byte = 127
         private const val LOOPBACK_OCTET_1: Byte = 1
+        private const val PREWARM_DB_PORT = 5432
 
         private val PREWARM_CLASSES: List<Class<*>> =
             listOf(
@@ -472,8 +500,12 @@ internal class TestInspectorBridge(
                 ViolationTiming::class.java,
                 KernelViolation::class.java,
                 MazewallAssertionError::class.java,
+                BarrierArrival::class.java,
+                BarrierTimeoutDiagnostics::class.java,
                 BarrierTimeoutException::class.java,
                 SyscallMatchContext::class.java,
+                StackTraceFormatter::class.java,
+                ViolationDiagnostics::class.java,
                 NotifDecision.Continue::class.java,
                 NotifDecision.HoldBarrier::class.java,
                 SupervisorCommand.ValidateAndCommit::class.java,
@@ -487,6 +519,8 @@ internal class TestInspectorBridge(
                 NonBlockingPurityEvaluator::class.java,
                 NonBlockingObservation::class.java,
                 NonBlockingEventMeta::class.java,
+                InternalSnapshotGuard::class.java,
+                OpenHowFlagDecoder::class.java,
             )
     }
 }

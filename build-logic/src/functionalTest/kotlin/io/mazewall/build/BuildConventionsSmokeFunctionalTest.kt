@@ -14,7 +14,7 @@ class BuildConventionsSmokeFunctionalTest {
     lateinit var projectDir: Path
 
     @Test
-    fun `publishing conventions mark enforcer coroutines optional under configuration cache`() {
+    fun `publishing conventions mark enforcer and profiler coroutines optional under configuration cache`() {
         writeBaseGradleProperties()
         Files.writeString(
             projectDir.resolve("settings.gradle.kts"),
@@ -28,12 +28,10 @@ class BuildConventionsSmokeFunctionalTest {
                 }
             }
             rootProject.name = "pub-fixture"
-            include(":enforcer")
+            include(":enforcer", ":profiler")
             """.trimIndent(),
         )
-        Files.createDirectories(projectDir.resolve("enforcer"))
-        Files.writeString(
-            projectDir.resolve("enforcer/build.gradle.kts"),
+        val moduleBuildScript =
             """
             plugins {
                 `java-library`
@@ -49,19 +47,36 @@ class BuildConventionsSmokeFunctionalTest {
                     }
                 }
             }
-            """.trimIndent(),
-        )
+            """.trimIndent()
+        for (module in listOf("enforcer", "profiler")) {
+            Files.createDirectories(projectDir.resolve(module))
+            Files.writeString(projectDir.resolve("$module/build.gradle.kts"), moduleBuildScript)
+        }
 
-        val first = run(":enforcer:generatePomFileForMavenJavaPublication", "--configuration-cache")
+        val first =
+            run(
+                ":enforcer:generatePomFileForMavenJavaPublication",
+                ":profiler:generatePomFileForMavenJavaPublication",
+                "--configuration-cache",
+            )
         assertEquals(TaskOutcome.SUCCESS, first.task(":enforcer:generatePomFileForMavenJavaPublication")?.outcome)
+        assertEquals(TaskOutcome.SUCCESS, first.task(":profiler:generatePomFileForMavenJavaPublication")?.outcome)
         assertTrue(first.output.contains("Configuration cache entry stored"))
 
-        val second = run("--rerun-tasks", ":enforcer:generatePomFileForMavenJavaPublication", "--configuration-cache")
+        val second =
+            run(
+                "--rerun-tasks",
+                ":enforcer:generatePomFileForMavenJavaPublication",
+                ":profiler:generatePomFileForMavenJavaPublication",
+                "--configuration-cache",
+            )
         assertTrue(second.output.contains("Configuration cache entry reused"))
 
-        val pom = Files.readString(projectDir.resolve("enforcer/build/publications/mavenJava/pom-default.xml"))
-        assertTrue(pom.contains("<artifactId>kotlinx-coroutines-core-jvm</artifactId>"))
-        assertTrue(pom.contains("<optional>true</optional>"))
+        for (module in listOf("enforcer", "profiler")) {
+            val pom = Files.readString(projectDir.resolve("$module/build/publications/mavenJava/pom-default.xml"))
+            assertTrue(pom.contains("<artifactId>kotlinx-coroutines-core-jvm</artifactId>"), "Expected coroutines in $module POM")
+            assertTrue(pom.contains("<optional>true</optional>"), "Expected optional=true in $module POM")
+        }
     }
 
     @Test

@@ -3,20 +3,28 @@
 package io.mazewall.profiler.testing
 
 import io.mazewall.profiler.api.BarrierReleaseOrder
+import io.mazewall.profiler.api.DiagnosticSyscallMatcher
 import io.mazewall.profiler.api.FdKind
 import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.api.ObservedFdMetadata
+import io.mazewall.profiler.api.StackAwareSyscallMatcher
 import io.mazewall.profiler.api.SyscallBarrier
 import io.mazewall.profiler.api.SyscallMatchContext
 import io.mazewall.profiler.api.SyscallMatchers
 import io.mazewall.profiler.internal.testing.BarrierReleaseSink
+import io.mazewall.profiler.internal.testing.ObservedTestSyscall
+import io.mazewall.profiler.internal.testing.PendingBarrierArrival
 import io.mazewall.profiler.internal.testing.SyscallBarrierCoordinator
+import io.mazewall.profiler.internal.testing.TestProfilerRuntime
+import io.mazewall.profiler.internal.testing.ViolationDiagnostics
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -239,7 +247,11 @@ class SyscallBarrierCoordinatorTest {
         org.junit.jupiter.api
             .assertThrows<IllegalArgumentException> { SyscallMatchers.stackFrameMatching("", "m") }
         org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { SyscallMatchers.stackFrameMatching("   ", "m") }
+        org.junit.jupiter.api
             .assertThrows<IllegalArgumentException> { SyscallMatchers.stackFrameMatching("c", "") }
+        org.junit.jupiter.api
+            .assertThrows<IllegalArgumentException> { SyscallMatchers.stackFrameMatching("c", "   ") }
     }
 
     @Test
@@ -320,6 +332,216 @@ class SyscallBarrierCoordinatorTest {
             }
         assertEquals("workload-boom", boom.message)
         assertTrue(released.any { 90L in it }, "Held notification 90 must be released when block throws")
+    }
+
+    @Test
+    fun `socketWriteFromStack and writeFromStack are write-only, filter port and optional method, and match TLS ciphertext cleanly`() {
+        val tlsSocket = ObservedFdMetadata(15, FdKind.EXTERNAL_NETWORK_SOCKET, false, null, NetworkEndpoint("127.0.0.1", 443), 9L, 1L, 15L)
+        val otherPortSocket = ObservedFdMetadata(16, FdKind.DB_SOCKET, false, null, NetworkEndpoint("127.0.0.1", 5432), 10L, 1L, 16L)
+        val fileMeta = ObservedFdMetadata(17, FdKind.REGULAR_FILE_TEMP, false, "/tmp/audit.bin", null, 0L, 1L, 17L)
+        val stack =
+            listOf(
+                StackTraceElement("sun.nio.ch.SocketDispatcher", "write0", "SocketDispatcher.java", -2),
+                StackTraceElement("com.example.PaymentClient", "charge", "PaymentClient.kt", 61),
+            )
+        val tlsPayload = String(byteArrayOf(0x17, 0x03, 0x03, 0x00, 0x10, 0x7F), StandardCharsets.ISO_8859_1)
+
+        val tlsWriteCtx =
+            SyscallMatchContext(
+                syscallName = "sendto",
+                isWriteLike = true,
+                fdMetadata = tlsSocket,
+                pathOperand = null,
+                payloadPreview = tlsPayload,
+                looksLikeTlsAppData = true,
+                stackProvider = { stack },
+            )
+        val otherPortCtx =
+            SyscallMatchContext(
+                syscallName = "sendto",
+                isWriteLike = true,
+                fdMetadata = otherPortSocket,
+                pathOperand = null,
+                payloadPreview = "SELECT 1",
+                looksLikeTlsAppData = false,
+                stackProvider = { stack },
+            )
+        val readCtx =
+            SyscallMatchContext(
+                syscallName = "read",
+                isWriteLike = false,
+                fdMetadata = tlsSocket,
+                pathOperand = null,
+                payloadPreview = "",
+                looksLikeTlsAppData = false,
+                stackProvider = { stack },
+            )
+        val fileWriteCtx =
+            SyscallMatchContext(
+                syscallName = "write",
+                isWriteLike = true,
+                fdMetadata = fileMeta,
+                pathOperand = "/tmp/audit.bin",
+                payloadPreview = "entry",
+                looksLikeTlsAppData = false,
+                stackProvider = { stack },
+            )
+
+        val byClassOnly = SyscallMatchers.socketWriteFromStack(443, "com.example.PaymentClient")
+        val byClassAndMethod = SyscallMatchers.socketWriteFromStack(443, "com.example.PaymentClient", "charge")
+        val wrongMethod = SyscallMatchers.socketWriteFromStack(443, "com.example.PaymentClient", "refund")
+        val anyWriteStack = SyscallMatchers.writeFromStack("com.example.PaymentClient")
+        val anyWriteMethod = SyscallMatchers.writeFromStack("com.example.PaymentClient", "charge")
+
+        // Write-only category: never traps reads, openat, statx, or connect.
+        assertEquals(TestProfilerRuntime.RULE_BARRIER, SyscallBarrierCoordinator.ruleMaskFor(byClassOnly))
+        assertEquals(TestProfilerRuntime.RULE_BARRIER, SyscallBarrierCoordinator.ruleMaskFor(anyWriteStack))
+        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(byClassOnly, ObservedTestSyscall.SENDTO))
+        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(byClassOnly, ObservedTestSyscall.WRITEV))
+        assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(byClassOnly, ObservedTestSyscall.READ))
+        assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(byClassOnly, ObservedTestSyscall.OPENAT))
+        assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(byClassOnly, ObservedTestSyscall.STATX))
+        assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(anyWriteStack, ObservedTestSyscall.OPENAT))
+
+        // TLS ciphertext passes socketWriteFromStack while port, method, and write-intent filters hold.
+        assertTrue(byClassOnly.matches(tlsWriteCtx))
+        assertTrue(byClassAndMethod.matches(tlsWriteCtx))
+        assertFalse(wrongMethod.matches(tlsWriteCtx))
+        assertFalse(byClassOnly.matches(otherPortCtx))
+        assertFalse(byClassOnly.matches(readCtx))
+
+        // writeFromStack matches across sockets and regular files, ignoring port.
+        assertTrue(anyWriteStack.matches(tlsWriteCtx))
+        assertTrue(anyWriteStack.matches(otherPortCtx))
+        assertTrue(anyWriteMethod.matches(fileWriteCtx))
+        assertFalse(anyWriteStack.matches(readCtx))
+
+        // Diagnostic descriptions and matched-frame extraction.
+        assertEquals(
+            "socketWriteFromStack(port=443, classPrefix=\"com.example.PaymentClient\")",
+            (byClassOnly as DiagnosticSyscallMatcher).describeForDiagnostics(),
+        )
+        assertEquals(
+            "socketWriteFromStack(port=443, classPrefix=\"com.example.PaymentClient\", method=\"charge\")",
+            (byClassAndMethod as DiagnosticSyscallMatcher).describeForDiagnostics(),
+        )
+        assertEquals(
+            "writeFromStack(classPrefix=\"com.example.PaymentClient\", method=\"charge\")",
+            (anyWriteMethod as DiagnosticSyscallMatcher).describeForDiagnostics(),
+        )
+        assertEquals(
+            stack[1],
+            (byClassAndMethod as StackAwareSyscallMatcher).findMatchingFrame(stack),
+        )
+        assertEquals(
+            "socketWriteContaining(port=5432, substring=\"UPDATE\")",
+            (SyscallMatchers.socketWriteContaining(5432, "UPDATE") as DiagnosticSyscallMatcher).describeForDiagnostics(),
+        )
+        assertEquals(
+            "socketWriteToPort(port=5432)",
+            (SyscallMatchers.socketWriteToPort(5432) as DiagnosticSyscallMatcher).describeForDiagnostics(),
+        )
+        assertEquals(
+            "fileWritePathContaining(\"audit.log\")",
+            (SyscallMatchers.fileWritePathContaining("audit.log") as DiagnosticSyscallMatcher).describeForDiagnostics(),
+        )
+        assertEquals(
+            "stackFrameMatching(classPrefix=\"com.example\", method=\"charge\")",
+            (SyscallMatchers.stackFrameMatching("com.example", "charge") as DiagnosticSyscallMatcher).describeForDiagnostics(),
+        )
+
+        // Preconditions.
+        assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(0, "com.example") }
+        assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(70_000, "com.example") }
+        assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(443, "") }
+        assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(443, "   ") }
+        assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(443, "com.example", "") }
+        assertThrows<IllegalArgumentException> { SyscallMatchers.socketWriteFromStack(443, "com.example", " \t ") }
+        assertThrows<IllegalArgumentException> { SyscallMatchers.writeFromStack("") }
+        assertThrows<IllegalArgumentException> { SyscallMatchers.writeFromStack("   ") }
+        assertThrows<IllegalArgumentException> { SyscallMatchers.writeFromStack("com.example", "") }
+        assertThrows<IllegalArgumentException> { SyscallMatchers.writeFromStack("com.example", " \t ") }
+    }
+
+    @Test
+    fun `captures BarrierArrival timeline, UTF-16BE near-miss hex preview, stack origin, and early-return vs timeout wording`() {
+        val utf16be = "UPDATE".toByteArray(StandardCharsets.UTF_16BE)
+        val nearMissPreview = ViolationDiagnostics.formatNearMissPreview(utf16be)
+        assertTrue(nearMissPreview.contains("ascii=\".U.P.D.A.T.E\""), nearMissPreview)
+        assertTrue(nearMissPreview.contains("hex=00 55 00 50 00 44 00 41 00 54 00 45"), nearMissPreview)
+        assertTrue(nearMissPreview.contains("(12B)"), nearMissPreview)
+
+        val asciiPreview = ViolationDiagnostics.formatNearMissPreview("SELECT 1\n".toByteArray(StandardCharsets.UTF_8))
+        assertEquals("\"SELECT 1\\n\" (9B)", asciiPreview)
+
+        val released = CopyOnWriteArrayList<LongArray>()
+        val sink = recordingSink(released, CopyOnWriteArrayList())
+        val barrier =
+            SyscallBarrier
+                .builder()
+                .parties(2)
+                .timeout(Duration.ofMillis(200L))
+                .matcher(SyscallMatchers.socketWriteFromStack(5432, "com.example.WalletRepo", "debit"))
+                .build()
+
+        // 1. Timeout path captures timeline arrivals, stale drop count, near-miss preview, and near-miss stack origin.
+        val timeoutCoord = SyscallBarrierCoordinator(barrier, sink)
+        val party1 =
+            PendingBarrierArrival(
+                tid = 5001,
+                threadName = "vt-party-1",
+                isVirtualThread = true,
+                syscallName = "sendto",
+                target = "peer=127.0.0.1:5432",
+                payloadSnippet = "UPDATE wallet",
+                matchedFrame = "com.example.WalletRepo.debit(WalletRepo.kt:42)",
+            )
+        val staleParty =
+            PendingBarrierArrival(
+                tid = 5002,
+                threadName = "vt-stale",
+                isVirtualThread = true,
+                syscallName = "sendto",
+                target = "peer=127.0.0.1:5432",
+                payloadSnippet = "UPDATE wallet",
+                matchedFrame = "com.example.WalletRepo.debit(WalletRepo.kt:42)",
+            )
+        assertTrue(timeoutCoord.onCandidateMatched(101L, observedTls = false, arrival = party1))
+        assertTrue(timeoutCoord.onCandidateMatched(102L, observedTls = false, arrival = staleParty))
+        timeoutCoord.onCommit(101L, valid = true)
+        timeoutCoord.onCommit(102L, valid = false)
+        timeoutCoord.recordNearMiss(nearMissPreview, "com.example.OtherRepo.readOnly(OtherRepo.kt:19)")
+        timeoutCoord.onTimeout()
+
+        val timeoutEx = timeoutCoord.timeoutExceptionOrNull()
+        assertNotNull(timeoutEx)
+        assertTrue(timeoutEx!!.timedOut)
+        assertEquals(1, timeoutEx.arrivals.size)
+        assertEquals(1, timeoutEx.arrivals[0].partyIndex)
+        assertEquals(5001, timeoutEx.arrivals[0].tid)
+        assertEquals("vt-party-1", timeoutEx.arrivals[0].threadName)
+        assertTrue(timeoutEx.arrivals[0].isVirtualThread)
+        assertEquals("com.example.WalletRepo.debit(WalletRepo.kt:42)", timeoutEx.arrivals[0].matchedFrame)
+        val timeoutMsg = timeoutEx.message.orEmpty()
+        assertTrue(timeoutMsg.contains("within timeout."), timeoutMsg)
+        assertTrue(timeoutMsg.contains("Outcome: timed out after "), timeoutMsg)
+        assertTrue(timeoutMsg.contains("Stale drops: 1"), timeoutMsg)
+        assertTrue(timeoutMsg.contains("Near misses: 1 write(s)"), timeoutMsg)
+        assertTrue(timeoutMsg.contains("hex=00 55 00 50"), timeoutMsg)
+        assertTrue(timeoutMsg.contains("last write origin: com.example.OtherRepo.readOnly(OtherRepo.kt:19)"), timeoutMsg)
+        assertTrue(timeoutMsg.contains("#1  t=+"), timeoutMsg)
+        assertTrue(timeoutMsg.contains("#2  (missing)"), timeoutMsg)
+
+        // 2. Early block return before watchdog timeout sets timedOut=false and uses early-return wording.
+        val earlyCoord = SyscallBarrierCoordinator(barrier, sink)
+        earlyCoord.recordNearMiss(nearMissPreview, "com.example.WrongClass.exec(WrongClass.kt:8)")
+        val earlyEx = earlyCoord.timeoutExceptionOrNull()
+        assertNotNull(earlyEx)
+        assertFalse(earlyEx!!.timedOut)
+        val earlyMsg = earlyEx.message.orEmpty()
+        assertTrue(earlyMsg.contains("before the block returned."), earlyMsg)
+        assertTrue(earlyMsg.contains("Outcome: block returned early after "), earlyMsg)
+        assertTrue(earlyMsg.contains("last write origin: com.example.WrongClass.exec(WrongClass.kt:8)"), earlyMsg)
     }
 
     private fun recordingSink(

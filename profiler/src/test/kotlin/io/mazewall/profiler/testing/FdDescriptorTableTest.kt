@@ -184,6 +184,98 @@ class FdDescriptorTableTest {
         assertEquals(FdKind.DNS_SOCKET, udpRecv!!.kind)
     }
 
+    @Test
+    fun `classifies dev char devices as OTHER while keeping proc self fd as REGULAR_FILE_APP`() {
+        assertEquals(FdKind.OTHER, FdDescriptorTable.classifyFilePath("/dev/null"))
+        assertEquals(FdKind.OTHER, FdDescriptorTable.classifyFilePath("/dev/urandom"))
+        assertEquals(FdKind.OTHER, FdDescriptorTable.classifyFilePath("/dev/random"))
+        assertEquals(FdKind.REGULAR_FILE_APP, FdDescriptorTable.classifyFilePath("/proc/self/fd"))
+        assertEquals(FdKind.REGULAR_FILE_APP, FdDescriptorTable.classifyFilePath("/proc/self/fd/3"))
+    }
+
+    @Test
+    fun `classifies exploded classpath directory roots as REGULAR_FILE_CLASSPATH without allowing traversal or sibling prefixes`() {
+        val tempDir = java.nio.file.Files
+            .createTempDirectory("mw-cp-root")
+        val fakeJar = tempDir.resolve("dep.jar")
+        java.nio.file.Files
+            .writeString(fakeJar, "jar")
+        try {
+            val discovered =
+                FdDescriptorTable.discoverClasspathDirRoots(
+                    "${tempDir.toAbsolutePath()}${java.io.File.pathSeparator}${fakeJar.toAbsolutePath()}",
+                )
+            val canonicalRoot = tempDir.toRealPath().toString()
+            assertEquals(listOf("$canonicalRoot/"), discovered)
+
+            val roots = listOf("/app/target/classes/")
+            assertEquals(
+                FdKind.REGULAR_FILE_CLASSPATH,
+                FdDescriptorTable.classifyFilePath("/app/target/classes/templates/owners/ownerDetails.html", roots),
+            )
+            assertEquals(
+                FdKind.REGULAR_FILE_CLASSPATH,
+                FdDescriptorTable.classifyFilePath("/app/target/classes", roots),
+            )
+            assertEquals(
+                FdKind.REGULAR_FILE_APP,
+                FdDescriptorTable.classifyFilePath("/app/target/classes-other/data.txt", roots),
+            )
+            assertEquals(
+                FdKind.REGULAR_FILE_APP,
+                FdDescriptorTable.classifyFilePath("/app/target/classes/../../etc/shadow", roots),
+            )
+        } finally {
+            java.nio.file.Files
+                .deleteIfExists(fakeJar)
+            java.nio.file.Files
+                .deleteIfExists(tempDir)
+        }
+    }
+
+    @Test
+    fun `rejects parent traversal segments before normalize and excludes canonical user dir from classpath directory roots`() {
+        val roots = listOf("/app/target/classes/")
+        assertFalse(FdDescriptorTable.isUnderDirectoryRoot("/app/target/classes/symlink_inside_cp/../secret.txt", roots))
+        assertEquals(
+            FdKind.REGULAR_FILE_APP,
+            FdDescriptorTable.classifyFilePath("/app/target/classes/symlink_inside_cp/../secret.txt", roots),
+        )
+        assertTrue(FdDescriptorTable.isUnderDirectoryRoot("/app/target/classes/sub/foo..bar.properties", roots))
+
+        val userDir = checkNotNull(System.getProperty("user.dir"))
+        val userDirParent =
+            java.nio.file.Path
+                .of(userDir)
+                .toAbsolutePath()
+                .normalize()
+                .parent
+                ?.toString()
+        val tempClassesDir =
+            java.nio.file.Files
+                .createTempDirectory("mw-cp-classes")
+        try {
+            val entries =
+                listOfNotNull(
+                    ".",
+                    userDir,
+                    userDirParent,
+                    "/tmp",
+                    tempClassesDir.toAbsolutePath().toString(),
+                )
+            val cp = entries.joinToString(java.io.File.pathSeparator)
+            val discovered = FdDescriptorTable.discoverClasspathDirRoots(cp)
+            val expectedRoot = "${tempClassesDir.toRealPath()}/"
+            assertEquals(listOf(expectedRoot), discovered)
+            assertFalse(FdDescriptorTable.isUnderDirectoryRoot("/app/classe", listOf("/app/classes")))
+            assertTrue(FdDescriptorTable.isUnderDirectoryRoot("/app/classes", listOf("/app/classes")))
+            assertTrue(FdDescriptorTable.isUnderDirectoryRoot("/app/classes/App.class", listOf("/app/classes")))
+        } finally {
+            java.nio.file.Files
+                .deleteIfExists(tempClassesDir)
+        }
+    }
+
     private fun writeIpv4Sockaddr(
         addr: ManagedSegment,
         ip: ByteArray,

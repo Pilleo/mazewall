@@ -619,12 +619,25 @@ internal class TestSupervisorDaemonMode(
                 ObservedTestSyscall.OPENAT,
                 ObservedTestSyscall.OPENAT2,
                 ObservedTestSyscall.CREAT,
+                ObservedTestSyscall.UNLINK,
+                ObservedTestSyscall.UNLINKAT,
+            )
+
+        private val NON_FORWARDED_SELECTOR_SYSCALLS =
+            setOf(
+                ObservedTestSyscall.EPOLL_WAIT,
+                ObservedTestSyscall.EPOLL_PWAIT,
+                ObservedTestSyscall.EPOLL_PWAIT2,
             )
 
         private fun buildForwardRuleMaskByNr(arch: Arch): Map<Int, Int> {
             val map = HashMap<Int, Int>()
             for (entry in ObservedTestSyscall.entries) {
-                if (entry == ObservedTestSyscall.FUTEX || entry == ObservedTestSyscall.FUTEX_WAITV) continue
+                val skip =
+                    entry == ObservedTestSyscall.FUTEX ||
+                        entry == ObservedTestSyscall.FUTEX_WAITV ||
+                        entry in NON_FORWARDED_SELECTOR_SYSCALLS
+                if (skip) continue
                 val nr = entry.numberFor(arch)
                 if (nr < 0) continue
                 var mask =
