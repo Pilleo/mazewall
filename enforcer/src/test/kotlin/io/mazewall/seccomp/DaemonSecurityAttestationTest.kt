@@ -1,7 +1,11 @@
 package io.mazewall.seccomp
 
+import io.mazewall.enforcer.api.MockNativeEngine
+import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.NativeArg
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -80,6 +84,55 @@ internal class DaemonSecurityAttestationTest {
         vt.join()
         val error = caught
         assertTrue(error is IllegalStateException && error.message.orEmpty().contains("platform thread"))
+    }
+
+    @Test
+    fun `lockAndInstall fails closed when read-only Landlock ABI is below 1 or lacks TSYNC`() {
+        for (abi in listOf(0L, 7L)) {
+            val mockEngine =
+                object : MockNativeEngine() {
+                    override fun syscall(
+                        nr: Long,
+                        a1: NativeArg,
+                        a2: NativeArg,
+                        a3: NativeArg,
+                        a4: NativeArg,
+                        a5: NativeArg,
+                        a6: NativeArg,
+                    ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                        if (nr == NativeConstants.LANDLOCK_CREATE_RULESET_NR) {
+                            if (abi == 0L) {
+                                LinuxNative.SyscallResult.Error(NativeConstants.EOPNOTSUPP, -1L)
+                            } else {
+                                LinuxNative.SyscallResult.Success(abi)
+                            }
+                        } else {
+                            super.syscall(nr, a1, a2, a3, a4, a5, a6)
+                        }
+                }
+            val ex =
+                assertThrows<UnsupportedKernelFeatureException> {
+                    DaemonSecurityAttestation.lockAndInstall(
+                        engine = mockEngine,
+                        arch = Arch.current(),
+                        role = UserNotifDaemonRole.ProfilerDaemon,
+                        installReadOnlyLandlock = true,
+                        lockNonDumpable = false,
+                        verifyProcTaskStatus = false,
+                    )
+                }
+            assertTrue(
+                ex.message.orEmpty().contains("Landlock"),
+                "Expected fail-closed Landlock message for ABI $abi, got: ${ex.message}",
+            )
+        }
+    }
+
+    @Test
+    fun `installReadOnlyLandlock rejects ABI below 1`() {
+        assertThrows<IllegalArgumentException> {
+            DaemonSecurityAttestation.installReadOnlyLandlock(MockNativeEngine(), abi = 0)
+        }
     }
 
     private fun writeStatus(

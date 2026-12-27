@@ -3,6 +3,7 @@ package io.mazewall.enforcer.api
 import io.mazewall.enforcer.internal.ffi.RealPlatformProvider
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
+import io.mazewall.ffi.memory.writeInt
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.PrctlCommand
@@ -123,6 +124,10 @@ class RequiredInstallationReceiptTest {
         )
         val engine =
             MockNativeEngine().apply {
+                fileSystem.onFstat = { _, buf ->
+                    buf.writeInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET, io.mazewall.ffi.NativeConstants.S_IFREG)
+                    LinuxNative.SyscallResult.Success(0L)
+                }
                 val seccompNr = Arch.current().seccompSyscallNumber.toLong()
                 process.onPrctl = { command ->
                     if (command is PrctlCommand.SetSeccomp) {

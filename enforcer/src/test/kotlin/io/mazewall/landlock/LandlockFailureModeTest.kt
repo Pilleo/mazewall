@@ -49,6 +49,17 @@ class LandlockFailureModeTest {
         process: MockNativeProcess = MockNativeProcess(),
         memory: MockNativeMemory = MockNativeMemory(),
     ) : MockNativeEngine(fileSystem, networking, process, memory) {
+        init {
+            if (fileSystem.onFstat == null) {
+                fileSystem.onFstat = { _, buf ->
+                    buf.writeInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET, io.mazewall.ffi.NativeConstants.S_IFREG)
+                    buf.writeLong(io.mazewall.ffi.Layouts.STAT_DEV_OFFSET, 1L)
+                    buf.writeLong(io.mazewall.ffi.Layouts.STAT_INO_OFFSET, 1L)
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+            }
+        }
+
         override fun syscall(
             nr: Long,
             a1: io.mazewall.platform.syscall.NativeArg,
@@ -276,7 +287,7 @@ class LandlockFailureModeTest {
             },
         )
         LinuxNative.setEngine(mockFallback)
-        // Must use allowFsWrite to have creation capabilities, so that fallback occurs!
+        // Missing write grant must fail closed instead of escalating to parent directory
         val session1 = LandlockSession(
             WorkerPolicyBuilder
                 .denyList(RuntimeProfile.NATIVE_IMAGE)
@@ -284,9 +295,10 @@ class LandlockFailureModeTest {
             .build()
             .definition,
         )
-        session1.applyRuleset()
+        val escalated = assertFailsWith<IllegalStateException> { session1.applyRuleset() }
+        assertTrue(escalated.message.orEmpty().contains("Refusing to escalate"))
         assertTrue("/nonexistent/file" in attemptedPaths, "Expected initial open attempt for /nonexistent/file")
-        assertTrue("/nonexistent" in openedPaths, "Expected fallback parent open for /nonexistent, got: $openedPaths")
+        assertTrue("/nonexistent" !in openedPaths, "Must NOT fall back to parent directory /nonexistent, got: $openedPaths")
 
         val readOpenedPaths = mutableListOf<String>()
         mock.fileSystem.onOpen = { path, _, _ ->
@@ -454,6 +466,7 @@ class LandlockFailureModeTest {
                 io.mazewall.enforcer.api.Platform
                 .isSupported(),
             )
+        // Missing write grant with (deleted) suffix must also fail closed without parent fallback
         val session = LandlockSession(
             WorkerPolicyBuilder
                 .denyList(RuntimeProfile.NATIVE_IMAGE)
@@ -461,7 +474,7 @@ class LandlockFailureModeTest {
             .build()
             .definition,
         )
-        session.applyRuleset()
+        assertFailsWith<IllegalStateException> { session.applyRuleset() }
 
         assertEquals(1, deletedPathAttempts.get(), "Should only attempt to open the deleted file path once, with no fallback to parent directory")
     }
@@ -613,7 +626,7 @@ class LandlockFailureModeTest {
     }
 
     @Test
-    fun `test fallback parent open flags include O_PATH and O_CLOEXEC and exclude O_NOFOLLOW`() {
+    fun `missing write grant never falls back to parent directory`() {
         val observedFlags = mutableListOf<Pair<String, Int>>()
         val mockFallback = SupportedLandlockMock(
             fileSystem = object : MockNativeFileSystem() {
@@ -622,13 +635,9 @@ class LandlockFailureModeTest {
                     flags: io.mazewall.platform.lifecycle.OpenFlags,
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
                     val pathStr = path.readString(0L)
-                    if (pathStr == "/nonexistent/file") {
+                    if (pathStr == "/nonexistent/file" || pathStr == "/nonexistent") {
                         observedFlags.add(pathStr to flags.value)
                         return LinuxNative.SyscallResult.Error<LinuxNative.SyscallHandledState.Unhandled>(2, -1)
-                    }
-                    if (pathStr == "/nonexistent") {
-                        observedFlags.add(pathStr to flags.value)
-                        return LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(100).testAcquisition()
                     }
                     return LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(100).testAcquisition()
                 }
@@ -636,7 +645,6 @@ class LandlockFailureModeTest {
         )
         LinuxNative.setEngine(mockFallback)
 
-        // Must use allowFsWrite to trigger fallback
         val session = LandlockSession(
             WorkerPolicyBuilder
                 .denyList(RuntimeProfile.NATIVE_IMAGE)
@@ -644,24 +652,43 @@ class LandlockFailureModeTest {
                 .build()
                 .definition,
         )
-        session.applyRuleset()
+        assertFailsWith<IllegalStateException> { session.applyRuleset() }
 
-        // Check that exactly two target open calls were made
-        assertEquals(2, observedFlags.size)
-
-        // First call should be for /nonexistent/file with O_PATH, O_CLOEXEC, and O_NOFOLLOW
+        // Exactly one open call: target itself with O_PATH | O_CLOEXEC | O_NOFOLLOW, never parent
+        assertEquals(1, observedFlags.size)
         val (firstPath, firstFlags) = observedFlags[0]
         assertEquals("/nonexistent/file", firstPath)
         assertTrue((firstFlags and io.mazewall.ffi.NativeConstants.O_PATH) != 0, "First call must contain O_PATH")
         assertTrue((firstFlags and io.mazewall.ffi.NativeConstants.O_CLOEXEC) != 0, "First call must contain O_CLOEXEC")
         assertTrue((firstFlags and io.mazewall.ffi.NativeConstants.O_NOFOLLOW) != 0, "First call must contain O_NOFOLLOW")
+    }
 
-        // Second call (fallback) should be for parent /nonexistent, must contain O_PATH, O_CLOEXEC, and retain O_NOFOLLOW
-        val (secondPath, secondFlags) = observedFlags[1]
-        assertEquals("/nonexistent", secondPath)
-        assertTrue((secondFlags and io.mazewall.ffi.NativeConstants.O_PATH) != 0, "Fallback call must contain O_PATH")
-        assertTrue((secondFlags and io.mazewall.ffi.NativeConstants.O_CLOEXEC) != 0, "Fallback call must contain O_CLOEXEC")
-        assertTrue((secondFlags and io.mazewall.ffi.NativeConstants.O_NOFOLLOW) != 0, "Fallback call must retain O_NOFOLLOW")
+    @Test
+    fun `addJvmClasspathRules ignores blank and whitespace-only entries`() {
+        val openedPaths = mutableListOf<String>()
+        val mock = SupportedLandlockMock()
+        mock.fileSystem.onOpen = { path, _, _ ->
+            openedPaths.add(path.readString(0L))
+            LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(100).testAcquisition()
+        }
+        LinuxNative.setEngine(mock)
+        val previous = System.getProperty("java.class.path")
+        val sep = java.io.File.pathSeparator
+        try {
+            System.setProperty("java.class.path", "$sep   $sep\t$sep")
+            NativeArena.ofConfined().use { arena ->
+                with(arena) {
+                    Landlock.addJvmClasspathRules(
+                        LandlockRuleset(TestFileDescriptors.replace<FileDescriptorRole.Ruleset>(42), mock),
+                        Landlock.LANDLOCK_ACCESS_FS_READ_FILE,
+                    )
+                }
+            }
+            val javaHome = System.getProperty("java.home")
+            assertEquals(listOfNotNull(javaHome), openedPaths)
+        } finally {
+            if (previous != null) System.setProperty("java.class.path", previous) else System.clearProperty("java.class.path")
+        }
     }
 
     @Test
@@ -854,7 +881,9 @@ class LandlockFailureModeTest {
         )
         LinuxNative.setEngine(mock)
         val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsWrite("/root-level-nonexistent.pid").build()
-        LandlockSession(policy.definition).applyRuleset()
+        assertFailsWith<IllegalStateException> {
+            LandlockSession(policy.definition).applyRuleset()
+        }
         assertTrue("/" !in openedPaths, "Must never fall back to opening '/': $openedPaths")
     }
 

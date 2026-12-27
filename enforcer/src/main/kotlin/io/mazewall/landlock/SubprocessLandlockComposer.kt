@@ -47,9 +47,8 @@ internal sealed interface SubprocessLandlockRuleset : Retireable {
         internal val netRestricted: Boolean,
         internal val ipcScoped: Boolean,
     ) : SubprocessLandlockRuleset {
-        fun enforce(logNewExec: Boolean = false): LandlockApplyResult {
-            val extraFlags = if (logNewExec && abi >= Landlock.ABI_AUDIT_LOG) Landlock.LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON else 0L
-            return when (val outcome = Landlock.tryEnforceRuleset(ruleset, processWide = false, extraFlags = extraFlags)) {
+        fun enforce(logNewExec: Boolean = false): LandlockApplyResult =
+            when (val outcome = LandlockApplier.enforce(ruleset, LandlockAbiProfile(abi), processWide = false, logNewExec = logNewExec)) {
                 is LandlockRestrictOutcome.Ok -> LandlockApplyResult.Applied
                 is LandlockRestrictOutcome.Err ->
                     Landlock.classifyLandlockErrno(
@@ -58,7 +57,6 @@ internal sealed interface SubprocessLandlockRuleset : Retireable {
                         fallback = Platform.FallbackBehavior.FAIL,
                     )
             }
-        }
 
         override fun retire() {
             if (ruleset.fd.isLiveForIo()) {
@@ -128,11 +126,10 @@ internal object SystemTlsCertDiscovery {
  */
 @io.mazewall.platform.lifecycle.MazewallInternal
 public object SubprocessLandlockComposer {
-    private const val ABI_MIN_LANDLOCK = 1
-    private const val ABI_REFER = 2
-    private const val ABI_TRUNCATE = 3
-    private const val ABI_NET = 4
-    private const val ABI_IPC_SCOPING = 6
+    private const val ABI_MIN_LANDLOCK = LandlockAbiProfile.ABI_MIN
+    private const val ABI_TRUNCATE = LandlockAbiProfile.ABI_TRUNCATE
+    private const val ABI_NET = LandlockAbiProfile.ABI_NET
+    private const val ABI_IPC_SCOPING = LandlockAbiProfile.ABI_IPC_SCOPING
 
     @io.mazewall.platform.lifecycle.MazewallInternal
     public val SYSTEM_LIB_DIRS: List<Path> = listOf("/lib", "/lib64", "/usr/lib", "/usr/lib64").map(Path::of)
@@ -324,11 +321,17 @@ public object SubprocessLandlockComposer {
         ipcScope: LandlockIpcScope,
         native: NativeEngine,
     ): LandlockRuleset<RulesetState.Building> =
-        when (val created = Landlock.tryCreateRuleset(accessFs, accessNet, abi, native, ipcScope)) {
-            is LandlockFdOutcome.Ok -> LandlockRuleset(created.fd, native)
-            is LandlockFdOutcome.Err ->
-                error("landlock_create_ruleset failed for subprocess with errno=${created.errno}")
-        }
+        LandlockApplier.createBuildingRuleset(
+            plan =
+                LandlockPlan(
+                    profile = LandlockAbiProfile(abi),
+                    handledFs = accessFs,
+                    handledNet = accessNet,
+                    ipcScope = ipcScope,
+                    description = "subprocess",
+                ),
+            native = native,
+        )
 
     private fun collectPathGrants(
         spec: ProcessSandboxSpec,
@@ -443,33 +446,19 @@ public object SubprocessLandlockComposer {
         abi: Int,
         grants: MutableMap<Path, PathGrantMasks>,
     ) {
-        val fileRw =
-            Landlock.LANDLOCK_ACCESS_FS_READ_FILE or
-                Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE or
-                if (abi >= ABI_TRUNCATE) Landlock.LANDLOCK_ACCESS_FS_TRUNCATE else 0L
-        val dirRw =
-            fileRw or
-                Landlock.LANDLOCK_ACCESS_FS_READ_DIR or
-                Landlock.LANDLOCK_ACCESS_FS_REMOVE_DIR or
-                Landlock.LANDLOCK_ACCESS_FS_REMOVE_FILE or
-                Landlock.LANDLOCK_ACCESS_FS_MAKE_DIR or
-                Landlock.LANDLOCK_ACCESS_FS_MAKE_REG or
-                Landlock.LANDLOCK_ACCESS_FS_MAKE_FIFO or
-                Landlock.LANDLOCK_ACCESS_FS_MAKE_SYM or
-                if (abi >= ABI_REFER) Landlock.LANDLOCK_ACCESS_FS_REFER else 0L
+        val profile = LandlockAbiProfile(abi)
+        val fileRw = profile.subprocessFileRwMask()
+        val dirRw = profile.subprocessDirRwMask()
 
         paths.forEach { raw ->
-            if (Files.exists(raw)) {
-                val resolved = raw.toRealPath()
-                mergeGrant(grants, resolved, fileAccess = fileRw, dirAccess = dirRw, pin = PathPin.UnpinnedDirectory)
-            } else {
-                val parent = raw.parent?.takeIf { Files.exists(it) }?.toRealPath()
-                    ?: error("Read-write path and parent directory do not exist: $raw")
-                require(parent != parent.root) {
-                    "Refusing to grant write access to filesystem root '/' for non-existent path: $raw"
-                }
-                mergeGrant(grants, parent, fileAccess = dirRw, dirAccess = dirRw, pin = PathPin.UnpinnedDirectory)
+            require(!Files.isSymbolicLink(raw)) {
+                "Refusing symlink for Landlock read-write grant: $raw"
             }
+            require(Files.exists(raw, LinkOption.NOFOLLOW_LINKS)) {
+                "Read-write path does not exist (refusing parent-directory escalation): $raw"
+            }
+            val resolved = raw.toRealPath(LinkOption.NOFOLLOW_LINKS)
+            mergeGrant(grants, resolved, fileAccess = fileRw, dirAccess = dirRw, pin = PathPin.UnpinnedDirectory)
         }
     }
 

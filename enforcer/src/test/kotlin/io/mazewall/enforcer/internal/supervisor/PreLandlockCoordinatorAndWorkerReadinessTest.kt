@@ -24,6 +24,7 @@ import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
 import io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller
 import io.mazewall.ffi.internal.RecordingCapture
 import io.mazewall.ffi.internal.captureSyntheticWithSupport
+import io.mazewall.ffi.memory.writeInt
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.LiveSetup
 import io.mazewall.platform.fd.retireAfter
@@ -101,6 +102,10 @@ internal class PreLandlockCoordinatorAndWorkerReadinessTest : ConfinedHelperRunt
         SupervisorDaemonManager.getInstance().getOrSpawnSharedDaemon(real)
         Platform.setProvider(MockPlatformProvider())
         val mockNative = MockNativeEngine().apply {
+            fileSystem.onFstat = { _, buf ->
+                buf.writeInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET, io.mazewall.ffi.NativeConstants.S_IFREG)
+                LinuxNative.SyscallResult.Success(0L)
+            }
             onSyscall = { nr, _, _, _, _, _, _ ->
                 if (nr == NativeConstants.LANDLOCK_RESTRICT_SELF_NR) {
                     sawRestrict.set(true)

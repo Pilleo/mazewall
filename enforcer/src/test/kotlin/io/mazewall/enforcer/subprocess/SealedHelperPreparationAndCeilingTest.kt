@@ -116,6 +116,10 @@ internal class SealedHelperPreparationAndCeilingTest {
                     }
             }
         engine.fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Success(nextFd++) }
+        engine.fileSystem.onFstat = { _, buf ->
+            buf.writeInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET, io.mazewall.ffi.NativeConstants.S_IFREG)
+            LinuxNative.SyscallResult.Success(0L)
+        }
         engine.process.onPidfdOpen = { _, _ -> LinuxNative.SyscallResult.Success(nextFd++) }
         engine.subprocess.onEpollCreate1 = { LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(nextFd++).testAcquisition() }
         engine.subprocess.onEventfd = { _, _ -> LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(nextFd++).testAcquisition() }

@@ -4,6 +4,7 @@ package io.mazewall.enforcer.api
 
 import io.mazewall.enforcer.subprocess.SubprocessLauncher
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.writeInt
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.SpawnCapabilities
 import io.mazewall.platform.fd.retireAfter
@@ -103,6 +104,10 @@ internal class PreExecLandlockLauncherTest {
         val fakeExec = Files.write(tempDir.resolve("worker"), byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte()))
         // Keep a static ELF-like header only for ElfInterpreterParser? Actually reuse an existing binary or test via MockNativeEngine.
         val engine = MockNativeEngine()
+        engine.fileSystem.onFstat = { _, buf ->
+            buf.writeInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET, io.mazewall.ffi.NativeConstants.S_IFREG)
+            LinuxNative.SyscallResult.Success(0L)
+        }
         engine.subprocess.capabilities = SpawnCapabilities(hasAddChdirNp = true, hasAddCloseFromNp = false)
         engine.subprocess.spawnedPid = 8181
         var closeRangeSeen = false

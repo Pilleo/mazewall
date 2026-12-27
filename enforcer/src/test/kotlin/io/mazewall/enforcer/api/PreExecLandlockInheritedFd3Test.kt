@@ -4,6 +4,7 @@ package io.mazewall.enforcer.api
 
 import io.mazewall.enforcer.subprocess.SubprocessLauncher
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.writeInt
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.SpawnCapabilities
 import io.mazewall.platform.fd.FdOwnership
@@ -30,6 +31,10 @@ internal class PreExecLandlockInheritedFd3Test {
     ) {
         val exec = Path.of("/bin/true").takeIf { Files.isRegularFile(it) } ?: return
         val engine = MockNativeEngine()
+        engine.fileSystem.onFstat = { _, buf ->
+            buf.writeInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET, io.mazewall.ffi.NativeConstants.S_IFREG)
+            LinuxNative.SyscallResult.Success(0L)
+        }
         engine.subprocess.capabilities = SpawnCapabilities(hasAddChdirNp = true, hasAddCloseFromNp = true)
         engine.subprocess.spawnedPid = 9191
         val dup2Pairs = mutableListOf<Pair<Int, Int>>()

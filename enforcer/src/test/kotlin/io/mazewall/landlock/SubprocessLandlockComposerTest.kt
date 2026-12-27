@@ -11,14 +11,19 @@ import io.mazewall.enforcer.api.ProcAccess
 import io.mazewall.enforcer.api.ProcessDegradedPolicy
 import io.mazewall.enforcer.api.ProcessNetworkPolicy
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
+import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.LandlockNetPortAttrSegment
 import io.mazewall.ffi.memory.LandlockPathBeneathAttrSegment
 import io.mazewall.ffi.memory.LandlockRulesetAttrSegment
 import io.mazewall.ffi.memory.readString
 import io.mazewall.ffi.memory.unwrap
+import io.mazewall.ffi.memory.writeInt
+import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.retireAfter
+import io.mazewall.platform.lifecycle.TestFileDescriptors
 import io.mazewall.platform.lifecycle.testAcquisition
 import io.mazewall.platform.subprocess.ElfLinkage
 import io.mazewall.platform.syscall.NativeArg
@@ -32,6 +37,8 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+
+private const val S_IFCHR: Int = 0x2000
 
 internal class SubprocessLandlockComposerTest {
     private fun rulesetEngine(
@@ -91,6 +98,12 @@ internal class SubprocessLandlockComposerTest {
                     }
             }
         engine.fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Success(91L) }
+        engine.fileSystem.onFstat = { _, buf ->
+            buf.writeInt(Layouts.STAT_MODE_OFFSET, NativeConstants.S_IFREG)
+            buf.writeLong(Layouts.STAT_DEV_OFFSET, 1L)
+            buf.writeLong(Layouts.STAT_INO_OFFSET, 1L)
+            LinuxNative.SyscallResult.Success(0L)
+        }
         return engine to addedRules
     }
 
@@ -169,7 +182,7 @@ internal class SubprocessLandlockComposerTest {
         val roFile = tempDir.resolve("ro.txt")
         val roDir = Files.createDirectory(tempDir.resolve("rodir"))
         val rwDir = Files.createDirectory(tempDir.resolve("rwdir"))
-        val rwNewFile = tempDir.resolve("rwdir").resolve("new-output.txt")
+        val rwExistingFile = Files.writeString(rwDir.resolve("existing-output.txt"), "ok")
         val interp = tempDir.resolve("ld-linux.so")
         Files.write(fakeExec, byteArrayOf(0))
         Files.writeString(roFile, "data")
@@ -181,7 +194,7 @@ internal class SubprocessLandlockComposerTest {
                 .builder(fakeExec)
                 .workingDir(tempDir)
                 .allowReadOnly(roFile, roDir)
-                .allowReadWrite(rwDir, rwNewFile)
+                .allowReadWrite(rwDir, rwExistingFile)
                 .procAccess(ProcAccess.BASIC_SYSINFO)
                 .networkPolicy(ProcessNetworkPolicy.AllowTcpConnect(setOf(443, 8080)))
                 .buildSpec()
@@ -243,12 +256,43 @@ internal class SubprocessLandlockComposerTest {
         }
 
         val fullMask = Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_READ_DIR or Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE
-        val result = Landlock.calculateFinalAccess(fullMask, false, "/dev/null")
+        val charDevEngine =
+            MockNativeEngine().apply {
+                fileSystem.onFstat = { _, buf ->
+                    buf.writeInt(Layouts.STAT_MODE_OFFSET, S_IFCHR)
+                    buf.writeLong(Layouts.STAT_DEV_OFFSET, 1L)
+                    buf.writeLong(Layouts.STAT_INO_OFFSET, 1L)
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+            }
+        val fd = TestFileDescriptors.replace<FileDescriptorRole.OPath>(92)
+        val result = Landlock.calculateFinalAccess(fullMask, false, "/dev/null", fd, charDevEngine)
         assertEquals(Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE, result)
 
+        val symlinkEngine =
+            MockNativeEngine().apply {
+                fileSystem.onFstat = { _, buf ->
+                    buf.writeInt(Layouts.STAT_MODE_OFFSET, NativeConstants.S_IFLNK)
+                    buf.writeLong(Layouts.STAT_DEV_OFFSET, 1L)
+                    buf.writeLong(Layouts.STAT_INO_OFFSET, 2L)
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+            }
         val link = Files.createSymbolicLink(tempDir.resolve("link"), devNull)
-        val symlinkResult = Landlock.calculateFinalAccess(fullMask, false, link.toString())
+        val symlinkResult = Landlock.calculateFinalAccess(fullMask, false, link.toString(), fd, symlinkEngine)
         assertEquals(fullMask, symlinkResult)
+
+        // fstat ENOSYS must fail closed instead of falling back to string Path.of
+        val enosysEngine = MockNativeEngine()
+        assertThrows<IllegalStateException> {
+            Landlock.calculateFinalAccess(fullMask, false, "/dev/null", fd, enosysEngine)
+        }
+        assertThrows<IllegalStateException> {
+            Landlock.fstatFileType(fd, enosysEngine)
+        }
+        assertThrows<IllegalStateException> {
+            Landlock.classifyOpenedPathOrThrow(fd, "/dev/null", enosysEngine)
+        }
     }
 
     @Test
@@ -306,6 +350,12 @@ internal class SubprocessLandlockComposerTest {
             val fd = nextFd++
             fdToPath[fd] = pathSeg.readString(0L)
             LinuxNative.SyscallResult.Success(fd.toLong())
+        }
+        engine.fileSystem.onFstat = { _, buf ->
+            buf.writeInt(Layouts.STAT_MODE_OFFSET, S_IFCHR)
+            buf.writeLong(Layouts.STAT_DEV_OFFSET, 1L)
+            buf.writeLong(Layouts.STAT_INO_OFFSET, 1L)
+            LinuxNative.SyscallResult.Success(0L)
         }
 
         val spec =
@@ -381,6 +431,12 @@ internal class SubprocessLandlockComposerTest {
         engine.fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Success(91L) }
 
         val spec = MazewallProcess.builder(fakeExec).withoutSystemLibraries().buildSpec()
+        engine.fileSystem.onFstat = { _, buf ->
+            buf.writeInt(Layouts.STAT_MODE_OFFSET, NativeConstants.S_IFREG)
+            buf.writeLong(Layouts.STAT_DEV_OFFSET, 1L)
+            buf.writeLong(Layouts.STAT_INO_OFFSET, 1L)
+            LinuxNative.SyscallResult.Success(0L)
+        }
         SubprocessLandlockComposer.prepare(spec, emptyMap(), abi = 7, native = engine).retireAfter { ruleset ->
             assertEquals(LandlockApplyResult.Applied, (ruleset as SubprocessLandlockRuleset.Prepared).enforce(logNewExec = true))
         }
@@ -408,6 +464,29 @@ internal class SubprocessLandlockComposerTest {
                 .buildSpec()
         assertThrows<IllegalArgumentException> {
             SubprocessLandlockComposer.prepare(spec, emptyMap(), abi = 5, native = MockNativeEngine())
+        }
+    }
+
+    @Test
+    fun `refuses missing and dangling-symlink single-file read-write grants without parent escalation`(
+        @TempDir tempDir: Path,
+    ) {
+        val fakeExec = Files.write(tempDir.resolve("tool"), byteArrayOf(0x7F, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte()))
+        val missingFile = tempDir.resolve("missing.json")
+        val danglingLink = Files.createSymbolicLink(tempDir.resolve("dangling.json"), tempDir.resolve("target-gone.json"))
+        val realFile = Files.writeString(tempDir.resolve("real.json"), "{}")
+        val liveLink = Files.createSymbolicLink(tempDir.resolve("live.json"), realFile)
+
+        for (candidate in listOf(missingFile, danglingLink, liveLink)) {
+            val spec =
+                MazewallProcess
+                    .builder(fakeExec)
+                    .allowReadWrite(candidate)
+                    .withoutSystemLibraries()
+                    .buildSpec()
+            assertThrows<IllegalArgumentException> {
+                SubprocessLandlockComposer.prepare(spec, emptyMap(), abi = 6, native = rulesetEngine().first)
+            }
         }
     }
 }

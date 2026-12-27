@@ -9,6 +9,7 @@ import io.mazewall.enforcer.api.PolicyState
 import io.mazewall.enforcer.internal.ffi.RealPlatformProvider
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
+import io.mazewall.ffi.memory.writeInt
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.*
@@ -119,6 +120,10 @@ class InstallationReceiptMatrixTest {
         Platform.setProvider(mockPlatform)
 
         val mockEngine = MockNativeEngine()
+        mockEngine.fileSystem.onFstat = { _, buf ->
+            buf.writeInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET, io.mazewall.ffi.NativeConstants.S_IFREG)
+            LinuxNative.SyscallResult.Success(0L)
+        }
         mockEngine.process.onPrctl = { command ->
             if (scenario.seccompError != null) {
                 if (command is io.mazewall.platform.syscall.PrctlCommand.SetSeccomp) {

@@ -100,6 +100,10 @@ internal class MazewallProcessUnitTest {
                     }
             }
         engine.fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Success(95L) }
+        engine.fileSystem.onFstat = { _, buf ->
+            buf.writeInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET, io.mazewall.ffi.NativeConstants.S_IFREG)
+            LinuxNative.SyscallResult.Success(0L)
+        }
         engine.process.onPidfdOpen = { _, _ -> LinuxNative.SyscallResult.Success(96L) }
         return engine
     }

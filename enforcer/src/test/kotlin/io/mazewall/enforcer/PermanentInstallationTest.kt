@@ -5,6 +5,7 @@ import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
+import io.mazewall.ffi.memory.writeInt
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
@@ -36,6 +37,10 @@ class PermanentInstallationTest {
         var restricted = false
         val native = MockNativeEngine(
             fileSystem = MockNativeFileSystem().apply {
+            onFstat = { _, buf ->
+                buf.writeInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET, io.mazewall.ffi.NativeConstants.S_IFREG)
+                LinuxNative.SyscallResult.Success(0L)
+            }
             onClose = { fd ->
                 if (fd.value == 42 && restricted) throw cleanupFailure
                 LinuxNative.SyscallResult.Success(0L)
@@ -83,6 +88,12 @@ class PermanentInstallationTest {
     @Test fun `failed attempt never reports another installation as its own progress`() {
         Platform.setProvider(MockPlatformProvider())
         val engine = MockNativeEngine(
+            fileSystem = MockNativeFileSystem().apply {
+                onFstat = { _, buf ->
+                    buf.writeInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET, io.mazewall.ffi.NativeConstants.S_IFREG)
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+            },
             process = MockNativeProcess().apply {
             onPrctl = { command ->
                 if (command is io.mazewall.platform.syscall.PrctlCommand.SetSeccomp) {
@@ -154,6 +165,12 @@ class PermanentInstallationTest {
     fun threadThenProcessBody() {
         Platform.setProvider(MockPlatformProvider())
         val engine = MockNativeEngine(
+            fileSystem = MockNativeFileSystem().apply {
+                onFstat = { _, buf ->
+                    buf.writeInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET, io.mazewall.ffi.NativeConstants.S_IFREG)
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+            },
             process = MockNativeProcess().apply {
             onPrctl = { command -> LinuxNative.SyscallResult.Success(if (command is io.mazewall.platform.syscall.PrctlCommand.GetSeccomp) 2L else 0L) }
         },
@@ -175,6 +192,12 @@ class PermanentInstallationTest {
     @Test fun `installer failure preserves Landlock on the actual worker`() {
         Platform.setProvider(MockPlatformProvider())
         val engine = MockNativeEngine(
+            fileSystem = MockNativeFileSystem().apply {
+                onFstat = { _, buf ->
+                    buf.writeInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET, io.mazewall.ffi.NativeConstants.S_IFREG)
+                    LinuxNative.SyscallResult.Success(0L)
+                }
+            },
             process = MockNativeProcess().apply {
             onPrctl = { command ->
                 if (command is io.mazewall.platform.syscall.PrctlCommand.SetSeccomp) {

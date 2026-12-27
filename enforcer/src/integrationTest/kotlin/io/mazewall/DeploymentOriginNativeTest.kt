@@ -298,7 +298,7 @@ object DeploymentNativeProbe {
 
     private fun rulesetOwners(): List<Path> =
         Files.list(Path.of("/proc/self/fd")).use { paths ->
-        paths.filter { Files.exists(it) && Files.readSymbolicLink(it).toString().contains("landlock") }.toList()
+        paths.filter { Files.exists(it) && Files.readSymbolicLink(it).toString().contains("landlock-ruleset") }.toList()
     }
 }
 

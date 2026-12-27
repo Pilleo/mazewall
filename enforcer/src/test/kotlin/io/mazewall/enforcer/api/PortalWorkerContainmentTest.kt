@@ -4,6 +4,7 @@ import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.readString
+import io.mazewall.ffi.memory.writeInt
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
@@ -52,6 +53,10 @@ internal class PortalWorkerContainmentTest {
                 is PrctlCommand.SetNoNewPrivs -> LinuxNative.SyscallResult.Success(0L)
                 else -> LinuxNative.SyscallResult.Success(0L)
             }
+        }
+        engine.fileSystem.onFstat = { _, buf ->
+            buf.writeInt(io.mazewall.ffi.Layouts.STAT_MODE_OFFSET, io.mazewall.ffi.NativeConstants.S_IFREG)
+            LinuxNative.SyscallResult.Success(0L)
         }
         engine.fileSystem.onOpen = { pathSeg, flags, _ ->
             openHandler(pathSeg.readString(0L), flags.value)
