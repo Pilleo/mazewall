@@ -86,22 +86,18 @@ class EnforcerEncapsulationArchitectureTest {
     }
 
     @ArchTest
-    fun `ManagedRuntimeAcquisitionOwner keeps protocol private`(allClasses: JavaClasses) {
+    fun `ManagedRuntimeAcquisitionOwner keeps retained fields private`(allClasses: JavaClasses) {
         val owner = allClasses.get("io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionOwner")
-        assertTrue(JavaModifier.PRIVATE in owner.getField("protocol").modifiers, "protocol must remain private")
-        val leaked =
-            owner.methods.filter { method ->
-                JavaModifier.PRIVATE !in method.modifiers &&
-                    method.rawReturnType.name == "io.mazewall.enforcer.internal.execution.CanonicalAcquisition"
-            }
-        assertTrue(leaked.isEmpty(), "Non-private method returned CanonicalAcquisition: $leaked")
+        for (name in listOf("gate", "snapshot")) {
+            assertTrue(JavaModifier.PRIVATE in owner.getField(name).modifiers, "$name must remain private")
+        }
     }
 
     @ArchTest
-    fun `LegacyPreparationTask fields remain private`(allClasses: JavaClasses) {
-        val task = allClasses.get("io.mazewall.enforcer.internal.execution.LegacyPreparationTask")
-        for (name in listOf("shared", "jobControl", "gate", "physicalManager", "entered")) {
-            assertTrue(JavaModifier.PRIVATE in task.getField(name).modifiers, "LegacyPreparationTask.$name must be private")
+    fun `PreparedOperationResources keeps slots and lock private`(allClasses: JavaClasses) {
+        val resources = allClasses.get("io.mazewall.enforcer.api.execution.PreparedOperationResources")
+        for (name in listOf("slots", "lock")) {
+            assertTrue(JavaModifier.PRIVATE in resources.getField(name).modifiers, "PreparedOperationResources.$name must be private")
         }
     }
 

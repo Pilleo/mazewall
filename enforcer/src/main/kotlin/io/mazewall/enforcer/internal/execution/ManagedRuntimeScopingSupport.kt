@@ -214,7 +214,7 @@ internal fun validateConfinedReadConfiguration(
     lifetime: HelperSupportLifetime,
     observations: HelperSecurityObservation,
 ): io.mazewall.enforcer.internal.execution.ConfinedHelperConfiguration {
-    check(!resources.isDirectResult()) { "Direct result confined preparation is not available" }
+    val _ = resources
     val worker = artifact.document.policy as? CanonicalPolicyArtifact.Worker
         ?: throw IllegalArgumentException("Confined domains require a worker artifact")
     require(worker.runtime == runtime && lifetime == HelperSupportLifetime.NoWriters)
@@ -251,10 +251,6 @@ internal fun submitPreparedScopingClaim(
     beforePolicySnapshot()
     val definition = policy.definition.frozenCopy()
     require(definition == ready.frozen.bootstrap.artifact.document.policy.definition) { "Prepared scoping policy does not match" }
-    check(
-        !ready.frozen.bootstrap.resources
-        .isDirectResult(),
-    ) { "Direct result Live scoping is not available" }
     require(ready.frozen.bootstrap.matchesClaim(owner, definition, limits, preparation.environment.native)) { "Prepared scoping provenance does not match" }
     if (ready.frozen.bootstrap.helperAdmission == null) {
         synchronized(shared.lock) {
@@ -262,7 +258,7 @@ internal fun submitPreparedScopingClaim(
             refuseMissing()
         }
     }
-    val shell = PreparedLandlock.allocateRetained(ready.frozen.bootstrap.resources.resources, preparation.environment)
+    val shell = PreparedLandlock.allocate(ready.frozen.bootstrap.resources.resources, preparation.environment)
     val carrier = ScopingPreparation.ClaimProgress(ready, shell, ready.frozen)
     val event = ScopingPreparation.Event.ClaimRequested(owner, definition, limits, preparation.environment.native, true, generation, shell, ready.frozen, carrier)
     val task = FutureTask { claimTask(preparation, carrier, definition) }
@@ -360,7 +356,7 @@ internal fun prepareAndCommitScopingDomain(
     val helperCapture = checkNotNull(carrier.helperCapture)
     val _ = bootstrap.planScoping(definition)
     synchronized(shared.lock) { checkClaimMayProceed(preparation, carrier, shared.phase == ManagedRuntimePhase.Open) }
-    val landlock = PreparedLandlock.prepareRetainedWithPostStore(
+    val landlock = PreparedLandlock.prepare(
         definition,
         preparation.environment,
         carrier.landlock,

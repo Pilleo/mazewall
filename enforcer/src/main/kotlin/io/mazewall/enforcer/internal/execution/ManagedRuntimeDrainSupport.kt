@@ -23,6 +23,8 @@ import io.mazewall.enforcer.state.ContainmentStateRegistry
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.lifecycle.Deadline
 import java.time.Duration
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
@@ -37,18 +39,36 @@ import java.util.concurrent.atomic.AtomicReference
 internal class DrainBoundary(
     private val owner: ManagedRuntime,
     private val shared: ManagedRuntime.RuntimeState,
-    private val control: RuntimeLegacyControl,
     private val physicalManager: AtomicReference<Thread?>,
     private val opsPermit: RuntimeOperationsPermit,
-    private val awaitConfinedSweepOp: (RuntimeOperationsPermit, RuntimeLegacyControl, Deadline) -> Unit,
+    private val awaitConfinedSweepOp: (RuntimeOperationsPermit, Deadline) -> Unit,
     private val managerTerminatedOp: (RuntimeOperationsPermit) -> Boolean,
-    private val awaitScopingDrainReleaseOp: (RuntimeOperationsPermit, RuntimeLegacyControl, ScopingPreparation, Deadline) -> Unit,
+    private val awaitScopingDrainReleaseOp: (RuntimeOperationsPermit, ScopingPreparation, Deadline) -> Unit,
+    private val activePreparation: AtomicReference<Future<*>?> = AtomicReference(),
 ) {
     init {
-        check(owner.matchesOriginalState(shared, null, opsPermit) && control.matchesState(shared) && control.matchesTaskContext(shared.lock, physicalManager))
+        check(owner.matchesOriginalState(shared, null, opsPermit))
     }
 
-    private fun awaitAcquisition(deadline: Deadline): Boolean = control.awaitCurrent(deadline)
+    private fun awaitActivePreparation(deadline: Deadline): Boolean {
+        val pending = activePreparation.get() ?: return true
+        return try {
+            pending.get(deadline.remainingNanos(), TimeUnit.NANOSECONDS)
+            true
+        } catch (_: TimeoutException) {
+            false
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        } catch (failed: ExecutionException) {
+            firstFatalError(failed.cause)?.let { fatal ->
+                shared.helperDrainFailure.updateAndGet { existing -> CleanupFailures.merge(existing, fatal) }
+            }
+            true
+        } catch (_: CancellationException) {
+            true
+        }
+    }
 
     private fun scopingSnapshot(): DomainDrainSnapshot? =
         synchronized(shared.lock) {
@@ -59,12 +79,12 @@ internal class DrainBoundary(
         }
 
     fun drainConfined(deadline: Deadline): DrainReport {
-        if (awaitScopingDrain(deadline) && awaitAcquisition(deadline)) awaitConfinedSweepOp(opsPermit, control, deadline)
+        if (awaitScopingDrain(deadline) && awaitActivePreparation(deadline)) awaitConfinedSweepOp(opsPermit, deadline)
         val resources = synchronized(shared.lock) { shared.domains.values.toList() }
         val managerLive = physicalManager.get()?.isAlive == true
         val snapshots = resources.map { it.drainSnapshot() }
         val failure = mergeDrainSnapshots(shared, snapshots)
-        val observations = listOfNotNull(failure?.let { DomainDrainSnapshot(false, 0, 0, it) }, scopingSnapshot(), control.acquisitionSnapshot()) + snapshots
+        val observations = listOfNotNull(failure?.let { DomainDrainSnapshot(false, 0, 0, it) }, scopingSnapshot()) + snapshots
         val outcome = DrainLifecycle.evaluate(managerTerminatedOp(opsPermit) && !managerLive, managerLive, observations)
         return if (outcome != DrainReport.Complete) outcome else synchronized(shared.lock) { closedDrainReport(shared) }
     }
@@ -85,7 +105,7 @@ internal class DrainBoundary(
                 }
                 lastObserved = preparation.state
             }
-            awaitScopingDrainReleaseOp(opsPermit, control, preparation, deadline)
+            awaitScopingDrainReleaseOp(opsPermit, preparation, deadline)
         } catch (_: TimeoutException) {
             // Caller budget expires without cancelling construction or release.
         } catch (_: InterruptedException) {
@@ -140,6 +160,21 @@ internal fun closedDrainReport(shared: ManagedRuntime.RuntimeState): DrainReport
     if (shared.scoping.checkedUnknown) return DrainReport.Incomplete(0, 0, shared.scoping.checkedRawFailure)
     val history = transferredScopingHistory(shared.scoping.preparation?.state)
     return if (history == null) DrainReport.Complete else DrainReport.Incomplete(0, 0, history)
+}
+
+internal fun firstFatalError(root: Throwable?): Error? {
+    if (root == null) return null
+    val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+    val queue = ArrayDeque<Throwable>()
+    queue.add(root)
+    while (queue.isNotEmpty()) {
+        val current = queue.removeFirst()
+        if (!seen.add(current)) continue
+        if (current is Error) return current
+        current.cause?.let(queue::add)
+        queue.addAll(current.suppressed)
+    }
+    return null
 }
 
 internal fun extractWorkerArtifactPolicy(
@@ -252,57 +287,8 @@ internal class HelperSweepController(
     }
 }
 
-internal class LegacyRuntimeEnv(
-    private val owner: ManagedRuntime,
-    private val shared: ManagedRuntime.RuntimeState,
-    private val legacyControl: RuntimeLegacyControl,
-    private val legacyOwnershipKey: LegacyOwnershipKey,
-    private val manager: ThreadPoolExecutor,
-    private val managerThread: AtomicReference<Thread?>,
-    private val environment: InstallationEnvironment,
-    private val effects: LegacyAcquisitionEffects,
-    private val id: Long,
-) {
-    fun domainThreadPrefix(): String = "mazewall-domain-$id-"
-
-    fun submit(
-        request: LegacyAcquisitionRequest,
-        helperDrainMode: Boolean,
-        enableHelperDrain: () -> Unit,
-        prepareOnManager: (LegacyAcquisition) -> InProcessDomain,
-    ): Pair<LegacyAcquisition, LegacyPreparationTask> {
-        requireUnrestrictedBootstrapState()
-        val acquisition = LegacyAcquisition(owner, legacyControl, legacyOwnershipKey, shared.lock, manager, environment, effects, request)
-        val task = synchronized(shared.lock) {
-            requireRuntimeOpen(shared.phase == ManagedRuntimePhase.Open)
-            if (request.confined == null) {
-                check(!helperDrainMode) { "Confined runtime cannot mix legacy domains" }
-            } else {
-                check(!helperDrainMode && shared.preparations == 0 && shared.domains.isEmpty()) { "Confined runtime requires one exclusive preparation" }
-                enableHelperDrain()
-            }
-            legacyControl.beginJob()
-            shared.preparations++
-            var submitted = false
-            try {
-                val created = LegacyPreparationTask(shared, legacyControl, shared.lock, managerThread) { prepareOnManager(acquisition) }
-                manager.execute(created)
-                submitted = true
-                created
-            } finally {
-                if (!submitted) {
-                    shared.preparations--
-                    legacyControl.jobFinished()
-                }
-            }
-        }
-        return acquisition to task
-    }
-}
-
 internal fun executeDrain(
     shared: ManagedRuntime.RuntimeState,
-    legacyControl: RuntimeLegacyControl,
     deadline: Deadline,
     helperMode: () -> Boolean,
     drainConfined: (Deadline) -> DrainReport,
@@ -316,17 +302,12 @@ internal fun executeDrain(
             alreadyClosed = true
         } else {
             shared.phase = ManagedRuntimePhase.Draining
-            legacyControl.beginDrain()
             useHelper = helperMode()
         }
     }
     if (alreadyClosed) return closedDrainReport(shared)
-    return try {
-        val outcome = if (useHelper) drainConfined(deadline) else drainLegacy(deadline)
-        if (outcome != DrainReport.Complete) outcome else finalizeCompleteDrain(shared)
-    } finally {
-        synchronized(shared.lock) { legacyControl.endDrain() }
-    }
+    val outcome = if (useHelper) drainConfined(deadline) else drainLegacy(deadline)
+    return if (outcome != DrainReport.Complete) outcome else finalizeCompleteDrain(shared)
 }
 
 internal fun validateOpenBaseline(

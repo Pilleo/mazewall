@@ -419,20 +419,8 @@ internal class ConfinedHelperCloseAndReleaseDrainTest : ConfinedHelperRuntimeWhi
                         result.completeExceptionally(failure)
                     }
                 }
-                val control = runtimeLegacyControl(fixture.runtime)
-                val lock = runtimeState(fixture.runtime).lock
                 one = startDrain(first)
                 two = startDrain(second)
-                val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-                while (synchronized(lock) { legacyControlParticipants(control) } < 2 && System.nanoTime() < until && !first.isDone && !second.isDone) {
-                    Thread.yield()
-                }
-                assertFalse(first.isDone || second.isDone, "A drain exited before both callers joined")
-                assertEquals(
-                    2,
-                    synchronized(lock) { legacyControlParticipants(control) },
-                    "Both original callers must join before construction is released",
-                )
                 assertFailsWith<java.util.concurrent.TimeoutException> { first.get(100, TimeUnit.MILLISECONDS) }
                 assertFailsWith<java.util.concurrent.TimeoutException> { second.get(100, TimeUnit.MILLISECONDS) }
                 release.countDown()

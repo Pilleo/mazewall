@@ -738,8 +738,8 @@ class PreparedHelperReadPlanTest {
             PreparedResourceSet.capture(f.policy.definition, recordingEngine).retireAfter { resources ->
                 val appGrant = resources.grants.single { it.purpose == PreparedResourceSet.GrantPurpose.Explicit && it.path.directory }
                 val supportGrant = resources.grants.single { it.purpose == PreparedResourceSet.GrantPurpose.Explicit && !it.path.directory }
-                val shell = PreparedLandlock.allocateRetained(resources, env)
-                val prepared = PreparedLandlock.prepareRetainedWithPostStore(
+                val shell = PreparedLandlock.allocate(resources, env)
+                val prepared = PreparedLandlock.prepare(
                     f.policy.definition,
                     env,
                     shell,

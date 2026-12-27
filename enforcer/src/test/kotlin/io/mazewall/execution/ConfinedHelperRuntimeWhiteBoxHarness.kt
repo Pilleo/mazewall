@@ -1,11 +1,9 @@
 package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.internal.execution.CanonicalAcquisition
 import io.mazewall.enforcer.internal.execution.GenerationPhase
 import io.mazewall.enforcer.internal.execution.HelperSupportCapture
 import io.mazewall.enforcer.internal.execution.HelperSweepController
-import io.mazewall.enforcer.internal.execution.LegacyPreparationTask
 import io.mazewall.enforcer.internal.execution.LiveCancellationPermit
 import io.mazewall.enforcer.internal.execution.LiveRelease
 import io.mazewall.enforcer.internal.execution.LiveValidationTransport
@@ -14,7 +12,6 @@ import io.mazewall.enforcer.internal.execution.LiveWorkers
 import io.mazewall.enforcer.internal.execution.OwnedDomain
 import io.mazewall.enforcer.internal.execution.OwnedInvocation
 import io.mazewall.enforcer.internal.execution.PreparedHelperReadPlan
-import io.mazewall.enforcer.internal.execution.RuntimeLegacyControl
 import io.mazewall.enforcer.internal.execution.RuntimeOperationsPermit
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
 import io.mazewall.enforcer.internal.execution.ScopingTestEffects
@@ -81,8 +78,6 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
 
     protected fun preparedLandlockRuleset(landlock: PreparedLandlock): Any? = landlock.acquiredRulesetForTest
 
-    protected fun runtimeLegacyControl(runtime: ManagedRuntime): RuntimeLegacyControl = runtime.legacyControl
-
     protected fun runtimeOperations(runtime: ManagedRuntime): ManagedRuntime.RuntimeOperations = readRuntimeField(runtime, "operations") as ManagedRuntime.RuntimeOperations
 
     protected fun runtimeOperationsPermit(runtime: ManagedRuntime): RuntimeOperationsPermit = runtime.operationsPermit
@@ -135,12 +130,6 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
 
     protected fun invocationTaskEnd(invocation: OwnedInvocation<*>): Any? = invocation.taskEnd
 
-    protected fun awaitHelperSweep(
-        runtime: ManagedRuntime,
-        control: RuntimeLegacyControl,
-        deadline: Deadline,
-    ): Any? = runtime.awaitHelperSweep(control, deadline)
-
     protected fun scopingEffects(
         afterTypedStore: () -> Unit = {},
         waitFailureObserver: () -> Unit = {},
@@ -150,8 +139,6 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
     ): ScopingTestEffects = ScopingTestEffects(afterTypedStore, waitFailureObserver, afterDomainCommit, beforeWait, beforePolicySnapshot)
 
     protected fun notificationWorkObservation(work: NotificationWork): Any? = liveObservationOfForTest(work)
-
-    protected fun canonicalOwnerHelperManager(owner: CanonicalAcquisition): Any? = owner.helperManager
 
     protected fun confinedHelperManagerOriginalContext(manager: Any): Any? = (manager as SupervisorDaemonManager).confinedOriginalContextForTest()
 
@@ -184,24 +171,6 @@ internal abstract class ConfinedHelperRuntimeWhiteBoxHarness : ConfinedHelperRun
     protected fun domainLiveRelease(domain: OwnedDomain): LiveRelease = checkNotNull(domain.liveReleaseForTest)
 
     protected fun preparedResourcesPhaseName(resources: PreparedOperationResources): String = resources.phaseNameForTest()
-
-    protected fun legacyControlParticipants(control: RuntimeLegacyControl): Int = control.participants
-
-    protected fun queuedPreparationQuiescence(
-        fixture: RuntimeFixture,
-        queued: Runnable,
-    ): CountDownLatch {
-        val state = runtimeState(fixture.runtime)
-        val manager = runtimeManager(fixture.runtime)
-        return synchronized(state.lock) {
-            assertEquals(1, state.preparations)
-            assertEquals(1, manager.queue.size)
-            assertSame(queued, manager.queue.single())
-            val control = runtimeLegacyControl(fixture.runtime)
-            assertTrue(assertIs<LegacyPreparationTask>(queued).belongsToControlForTest(control))
-            control.quiescence.also { assertEquals(1L, it.count) }
-        }
-    }
 
     protected fun confinedReapAttempt(fixture: RuntimeFixture): CountDownLatch =
         fixture.relay.pool

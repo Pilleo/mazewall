@@ -42,33 +42,13 @@ import java.util.concurrent.atomic.AtomicReference
  * Caller timeout/cancellation is not physical completion; no caller-runs or shared-worker fallback.
  * Completion observers, lazy results and unrelated helper executors are outside the body contract.
  */
-public class ManagedRuntime private constructor(
+public class ManagedRuntime internal constructor(
     public val runtime: RuntimeProfile,
     private val environment: InstallationEnvironment,
     private val preparationTimeout: Duration,
     private val closeTimeout: Duration,
-    legacyAcquisitionEffects: LegacyAcquisitionEffects,
-    internal val operationsPermit: RuntimeOperationsPermit,
+    internal val operationsPermit: RuntimeOperationsPermit = RuntimeOperationsPermit(),
 ) : AutoCloseable {
-    internal constructor(runtime: RuntimeProfile, environment: InstallationEnvironment, preparationTimeout: Duration, closeTimeout: Duration, effects: LegacyAcquisitionEffects) :
-        this(runtime, environment, preparationTimeout, closeTimeout, effects, RuntimeOperationsPermit())
-
-    private constructor(canonical: CanonicalAcquisition, permit: RuntimeOperationsPermit, preparationTimeout: Duration, closeTimeout: Duration) :
-        this(
-            RuntimeProfile.HOTSPOT_JIT.also { check(canonical.permitsBootstrap(permit)) },
-            canonical.captureEnvironment(permit),
-            preparationTimeout,
-            closeTimeout,
-            defaultLegacyAcquisitionEffects,
-            permit,
-        ) {
-        canonical.checkedAssociation(permit)?.let { checkedOperations = CheckedOperationsImpl(this, shared, it, permit) }
-        shared.phase = ManagedRuntimePhase.Bootstrapping
-    }
-
-    private constructor(runtime: RuntimeProfile, environment: InstallationEnvironment, preparationTimeout: Duration, closeTimeout: Duration) :
-        this(runtime, environment, preparationTimeout, closeTimeout, defaultLegacyAcquisitionEffects)
-
     private constructor(runtime: RuntimeProfile, preparationTimeout: Duration, closeTimeout: Duration) :
         this(runtime, InstallationEnvironment.capture(Platform.FallbackBehavior.FAIL), preparationTimeout, closeTimeout) {
         shared.phase = ManagedRuntimePhase.Bootstrapping
@@ -90,7 +70,6 @@ public class ManagedRuntime private constructor(
     private val shared = RuntimeState()
     private val lock = shared.lock
     private val id = identities.incrementAndGet()
-    internal val legacyOwnershipKey = LegacyOwnershipKey()
     private val helperDrainFailure = shared.helperDrainFailure
     private val managerThread = AtomicReference<Thread?>()
     private val manager = ThreadPoolExecutor(
@@ -111,32 +90,21 @@ public class ManagedRuntime private constructor(
         ThreadPoolExecutor.AbortPolicy(),
     )
     internal val helperSweep = HelperSweepController(shared, manager)
+    private val activePreparation = AtomicReference<Future<*>?>()
     private val operations = RuntimeOperations(this, shared, operationsPermit, manager, managerThread, environment, preparationTimeout, closeTimeout, runtime)
-    internal val canonicalOps: CanonicalRuntimeOps get() = operations.canonicalBridge
     private val scopingFailureBoundary = ScopingFailureBoundary(this, shared, operationsPermit)
-    internal val legacyControl = RuntimeLegacyControl(
-        this,
-        shared,
-        legacyOwnershipKey,
-        lock,
-        manager,
-        managerThread,
-        environment,
-        legacyAcquisitionEffects,
-        operationsPermit,
-        operations::legacyGenerationOperation,
-    )
-    private val legacyEnv = LegacyRuntimeEnv(this, shared, legacyControl, legacyOwnershipKey, manager, managerThread, environment, legacyAcquisitionEffects, id)
     private val legacyDrainBoundary = DrainBoundary(
         this,
         shared,
-        legacyControl,
         managerThread,
         operationsPermit,
         operations::awaitConfinedSweep,
         operations::managerTerminated,
         operations::awaitScopingDrainRelease,
+        activePreparation,
     )
+
+    internal var onBaselineFailure: ((Throwable) -> Unit)? = null
 
     internal class RuntimeOperations(
         private val runtimeOwner: ManagedRuntime,
@@ -151,27 +119,9 @@ public class ManagedRuntime private constructor(
     ) {
         private val lock = shared.lock
         private val opsState = RuntimeOperationsState()
-        internal val canonicalBridge = CanonicalRuntimeOps(runtimeOwner, shared, permit, this, opsState, manager, managerThread, ::authenticate, ::canonicalSubmit)
 
         private fun authenticate(candidatePermit: RuntimeOperationsPermit) {
             check(candidatePermit === permit && runtimeOwner.matchesOriginalState(shared, this, candidatePermit))
-        }
-
-        fun canonicalSubmit(
-            candidatePermit: RuntimeOperationsPermit,
-            owner: CanonicalAcquisition,
-        ) {
-            authenticate(candidatePermit)
-            val task = FutureTask {
-                check(canonicalBridge.isCanonicalManager(candidatePermit, owner))
-                if (owner.entered(runtimeOwner)) {
-                    val failure = FailureBoundary.captureThrowable {
-                        installBaselineOnManager(environment, Policy.NO_EXEC_HOTSPOT)
-                    }
-                    owner.finished(runtimeOwner, failure)
-                }
-            }
-            enqueueCanonicalTaskOp(shared, opsState, owner, task, manager) { owner.returned(runtimeOwner) }
         }
 
         fun installInitialBaseline(
@@ -188,8 +138,14 @@ public class ManagedRuntime private constructor(
             baseline: Policy<PolicyScope.ProcessWideSafe, Uncompiled>,
         ) {
             authenticate(candidatePermit)
-            check(candidatePermit === permit && runtimeOwner.matchesOriginalState(shared, this, candidatePermit) && reserveBaselineDispatchOp(shared, opsState, managerThread, null))
-            installBaselineOnManager(environment, baseline)
+            check(candidatePermit === permit && runtimeOwner.matchesOriginalState(shared, this, candidatePermit) && reserveBaselineDispatchOp(shared, opsState, managerThread))
+            FailureBoundary.runCatchingAll(
+                action = { installBaselineOnManager(environment, baseline) },
+                onFailure = { failure ->
+                    runtimeOwner.onBaselineFailure?.invoke(failure)
+                    throw failure
+                },
+            )
         }
 
         fun managerTerminated(candidatePermit: RuntimeOperationsPermit): Boolean =
@@ -206,10 +162,7 @@ public class ManagedRuntime private constructor(
             val _ = requestScopingRelease(candidatePermit, preparation)
         }
 
-        fun mayAwaitHelperSweep(
-            candidatePermit: RuntimeOperationsPermit,
-            control: RuntimeLegacyControl,
-        ): Boolean = authenticate(candidatePermit).let { mayAwaitHelperSweepOp(shared, runtimeOwner.legacyControl, control) }
+        fun mayAwaitHelperSweep(candidatePermit: RuntimeOperationsPermit): Boolean = authenticate(candidatePermit).let { mayAwaitHelperSweepOp(shared) }
 
         fun mayReleaseScoping(
             candidatePermit: RuntimeOperationsPermit,
@@ -218,20 +171,18 @@ public class ManagedRuntime private constructor(
 
         fun awaitConfinedSweep(
             candidatePermit: RuntimeOperationsPermit,
-            control: RuntimeLegacyControl,
             deadline: Deadline,
         ) = authenticate(candidatePermit).let {
-                awaitConfinedSweepFlow(shared, runtimeOwner.legacyControl, control, manager, managerThread, deadline) { runtimeOwner.awaitHelperSweep(control, deadline) }
+                awaitConfinedSweepFlow(shared, manager, managerThread, deadline) { runtimeOwner.awaitHelperSweep(deadline) }
             }
 
         fun awaitScopingDrainRelease(
             candidatePermit: RuntimeOperationsPermit,
-            control: RuntimeLegacyControl,
             preparation: ScopingPreparation,
             deadline: Deadline,
         ) {
             authenticate(candidatePermit)
-            if (shouldAwaitScopingDrainRelease(shared, runtimeOwner.legacyControl, control, preparation)) {
+            if (shouldAwaitScopingDrainRelease(shared, preparation)) {
                 requestScopingRelease(candidatePermit, preparation)?.get(deadline.remainingNanos(), TimeUnit.NANOSECONDS)
             }
         }
@@ -239,12 +190,7 @@ public class ManagedRuntime private constructor(
         fun drainLegacy(
             candidatePermit: RuntimeOperationsPermit,
             deadline: Deadline,
-        ): DrainReport =
-            authenticate(candidatePermit).let {
-                drainLegacyWithCanonicalOp(shared, opsState, manager, managerThread, runtimeOwner.legacyControl, runtimeOwner, deadline) { owner, task ->
-                    canonicalBridge.matchesDiscardedCanonical(candidatePermit, owner, task)
-                }
-            }
+        ): DrainReport = authenticate(candidatePermit).let { drainRuntime(shared, manager, managerThread, deadline) }
 
         private fun requestScopingRelease(
             candidatePermit: RuntimeOperationsPermit,
@@ -252,17 +198,6 @@ public class ManagedRuntime private constructor(
         ): Future<*>? =
             authenticate(candidatePermit).let {
                 requestScopingReleaseFlow(shared, opsState, manager, preparation) { runtimeOwner.releaseScopingOnManager(preparation) }
-            }
-
-        fun legacyGenerationOperation(
-            candidatePermit: RuntimeOperationsPermit,
-            candidate: LegacyAcquisition,
-            candidateKey: LegacyOwnershipKey,
-            action: LegacyGenerationAction,
-        ): Long =
-            synchronized(lock) {
-                authenticate(candidatePermit)
-                executeLegacyGenerationOperation(shared, runtimeOwner.legacyControl, candidate, candidateKey, action)
             }
 
         fun closeScopingPreparation(
@@ -276,16 +211,29 @@ public class ManagedRuntime private constructor(
     public companion object {
         private val identities = AtomicLong()
 
-        internal fun newCanonicalAcquisition(): CanonicalAcquisition = CanonicalAcquisition()
-
-        internal fun newCanonicalAcquisition(request: CheckedBootstrapRequest?): CanonicalAcquisition = CanonicalAcquisition(request)
-
-        internal fun openCanonical(
-            canonical: CanonicalAcquisition,
-            permit: RuntimeOperationsPermit,
+        internal fun openForOwner(
+            runtime: RuntimeProfile,
+            environment: InstallationEnvironment,
             preparationTimeout: Duration,
             closeTimeout: Duration,
-        ): ManagedRuntime = ManagedRuntime(canonical, permit, preparationTimeout, closeTimeout)
+            permit: RuntimeOperationsPermit,
+            baseline: Policy<PolicyScope.ProcessWideSafe, Uncompiled>,
+            checkedFactory: ((ManagedRuntime, RuntimeState, RuntimeOperationsPermit) -> CheckedOperations)? = null,
+            onCreated: (ManagedRuntime) -> Unit = {},
+        ): ManagedRuntime {
+            val owner = ManagedRuntime(runtime, environment, preparationTimeout, closeTimeout, permit)
+            owner.initializeForOwner(permit, checkedFactory)
+            onCreated(owner)
+            return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
+                action = {
+                    owner.installOrdinaryBaseline(baseline)
+                    owner
+                },
+                rollback = {
+                    owner.drain(closeTimeout).let { if (it is DrainReport.Incomplete) throw IncompleteDrainException(it) }
+                },
+            )
+        }
 
         /** Open during trusted platform-thread bootstrap, before entering a narrower worker domain. */
         @JvmStatic
@@ -586,11 +534,48 @@ public class ManagedRuntime private constructor(
         frozenScoping: FrozenStackScoping.Legacy = FrozenStackScoping.Legacy(DefaultStacktraceScopingPolicy),
         confined: ConfinedHelperConfiguration? = null,
     ): InProcessDomain {
+        requireUnrestrictedBootstrapState()
         val resourceRef = AtomicReference<OwnedDomain?>()
-        val request = LegacyAcquisitionRequest(definition, limits, artifact, resources, frozenScoping, confined, resourceRef, legacyEnv.domainThreadPrefix())
-        val (acquisition, prepared) = legacyEnv.submit(request, helperSweep.mode, { helperSweep.mode = true }, ::prepareOnManager)
+        val task = synchronized(lock) {
+            requireRuntimeOpen(shared.phase == ManagedRuntimePhase.Open)
+            if (confined == null) {
+                check(!helperSweep.mode) { "Confined runtime cannot mix legacy domains" }
+            } else {
+                check(!helperSweep.mode && shared.preparations == 0 && shared.domains.isEmpty()) { "Confined runtime requires one exclusive preparation" }
+                helperSweep.mode = true
+            }
+            shared.preparations++
+            var submitted = false
+            try {
+                val createdRef = AtomicReference<FutureTask<InProcessDomain>?>()
+                val created = FutureTask {
+                    try {
+                        FailureBoundary.runCatchingAll(
+                            action = { prepareOnManager(definition, limits, artifact, resources, frozenScoping, confined, resourceRef) },
+                            onFailure = { failure ->
+                                if (createdRef.get()?.isCancelled == true) {
+                                    firstFatalError(failure)?.let { fatal ->
+                                        shared.helperDrainFailure.updateAndGet { existing -> CleanupFailures.merge(existing, fatal) }
+                                    }
+                                }
+                                throw failure
+                            },
+                        )
+                    } finally {
+                        synchronized(lock) { shared.preparations-- }
+                    }
+                }
+                createdRef.set(created)
+                activePreparation.set(created)
+                manager.execute(created)
+                submitted = true
+                created
+            } finally {
+                if (!submitted) shared.preparations--
+            }
+        }
         return FailureBoundary.runCatchingAll(
-            action = { awaitLegacyPreparation(prepared, preparationTimeout, acquisition) },
+            action = { awaitPreparation(task, preparationTimeout) },
             onFailure = { failure ->
                 resourceRef.get()?.fail(failure)
                 throw failure
@@ -598,24 +583,35 @@ public class ManagedRuntime private constructor(
         )
     }
 
-    private fun prepareOnManager(acquisition: LegacyAcquisition): InProcessDomain {
-        synchronized(lock) {
-            requireRuntimeOpen(shared.phase == ManagedRuntimePhase.Open)
-            legacyControl.attach(acquisition)
-        }
-        val resource = acquisition.acquireAndCommit()
-        return FailureBoundary.runCatchingAll(
-            action = {
-                resource.prepare(Deadline.afterDuration(preparationTimeout))
-                synchronized(lock) { requireRuntimeOpen(shared.phase == ManagedRuntimePhase.Open) }
-                InProcessDomain(this, resource)
-            },
-            onFailure = { failure ->
-                resource.fail(failure)
-                throw failure
-            },
-        )
+    private fun initializeForOwner(
+        permit: RuntimeOperationsPermit,
+        checkedFactory: ((ManagedRuntime, RuntimeState, RuntimeOperationsPermit) -> CheckedOperations)?,
+    ) {
+        shared.phase = ManagedRuntimePhase.Bootstrapping
+        checkedFactory?.let { checkedOperations = it(this, shared, permit) }
     }
+
+    private fun prepareOnManager(
+        definition: PolicyDefinition<*>,
+        limits: DomainLimits,
+        artifact: ReviewedOperationArtifact?,
+        resources: PreparedOperationResources?,
+        frozenScoping: FrozenStackScoping.Legacy,
+        confined: ConfinedHelperConfiguration?,
+        resourceRef: AtomicReference<OwnedDomain?>,
+    ): InProcessDomain =
+        prepareDomainOnManager(
+            DomainPreparationRequest(
+                context = DomainPreparationContext(this, shared, id, environment, preparationTimeout),
+                definition = definition,
+                limits = limits,
+                artifact = artifact,
+                resources = resources,
+                frozenScoping = frozenScoping,
+                confined = confined,
+                resourceRef = resourceRef,
+            ),
+        )
 
     /** Capture declared metadata now, outside lifecycle locks and before submission/admission. */
     public fun <T> captureInvocation(
@@ -685,18 +681,10 @@ public class ManagedRuntime private constructor(
         )
 
     public fun drain(timeout: Duration): DrainReport =
-        executeDrain(shared, legacyControl, Deadline.afterDuration(timeout), { helperSweep.mode }, legacyDrainBoundary::drainConfined) { operations.drainLegacy(operationsPermit, it) }
+        executeDrain(shared, Deadline.afterDuration(timeout), { helperSweep.mode }, legacyDrainBoundary::drainConfined) { operations.drainLegacy(operationsPermit, it) }
 
-    internal fun matchesLegacyControl(
-        key: LegacyOwnershipKey,
-        candidate: LegacyControlOps,
-    ): Boolean = key === legacyOwnershipKey && candidate === legacyControl
-
-    internal fun awaitHelperSweep(
-        control: RuntimeLegacyControl,
-        deadline: Deadline,
-    ): Future<*>? =
-        helperSweep.awaitSweep(deadline, { operations.mayAwaitHelperSweep(operationsPermit, control) }) { retry, liveRetryEligible ->
+    internal fun awaitHelperSweep(deadline: Deadline): Future<*>? =
+        helperSweep.awaitSweep(deadline, { operations.mayAwaitHelperSweep(operationsPermit) }) { retry, liveRetryEligible ->
             FutureTask {
                 FailureBoundary
                     .captureThrowable {

@@ -38,7 +38,7 @@ internal class HelperSupportCapture private constructor(
     constructor(domain: OwnedDomain, native: NativeEngine) : this(native, Owner.Domain(domain))
     constructor(carrier: ScopingPreparation.ClaimProgress, native: NativeEngine) : this(native, Owner.Carrier(carrier, Thread.currentThread()))
 
-    private val slots = mutableListOf<PreparedPath.HelperSlot>()
+    private val slots = mutableListOf<PreparedPath.TrackedOPathSlot>()
 
     internal val ownerIdentityForTest: Any
         get() = owner
@@ -58,13 +58,13 @@ internal class HelperSupportCapture private constructor(
 
     fun open(path: Path): PreparedPath {
         check(permitsActor(cleanup = false)) { "Foreign helper support open" }
-        val slot = PreparedPath.HelperSlot(this, native, path)
+        val slot = PreparedPath.TrackedOPathSlot(native, path, "close helper support $path", "Helper support close is in progress")
         slots.add(slot)
         return slot.open()
     }
 
     fun permits(
-        slot: PreparedPath.HelperSlot,
+        slot: PreparedPath.TrackedOPathSlot,
         source: NativeEngine,
         cleanup: Boolean,
     ): Boolean = slots.any { it === slot } && source === native && permitsActor(cleanup)

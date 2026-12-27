@@ -12,7 +12,6 @@ import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionOwner
 import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus
 import io.mazewall.enforcer.api.execution.PreparedOperationResources
 import io.mazewall.enforcer.api.execution.PreparedStackScoping
-import io.mazewall.enforcer.internal.execution.CanonicalAcquisition
 import io.mazewall.enforcer.internal.execution.FrozenStackScoping
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
 import io.mazewall.enforcer.internal.execution.OwnedDomain
@@ -70,7 +69,7 @@ internal object OwnedStackScopingPackagedBridge {
     }
 
     private data class OriginalHelperObservation(
-        val protocol: CanonicalAcquisition,
+        val owner: ManagedRuntimeAcquisitionOwner,
         val manager: SupervisorDaemonManager,
         val context: SupervisorContext,
         val view: HelperSecurityObservation.RetirementView,
@@ -304,8 +303,7 @@ internal object OwnedStackScopingPackagedBridge {
         stopSync: OwnedStackScopingPackagedBridgeHistoryStopSync,
         timeout: Duration,
     ) {
-        val protocol = observedField(owner, "protocol") as CanonicalAcquisition
-        protocol.helperProcessLauncherForTest = object : ProcessLauncher by RealProcessLauncher {
+        owner.helperProcessLauncherForTest = object : ProcessLauncher by RealProcessLauncher {
             override fun removeShutdownHook(hook: Thread) {
                 val call = stopSync.stops.incrementAndGet()
                 if (call == 1) {
@@ -350,7 +348,7 @@ internal object OwnedStackScopingPackagedBridge {
         println("PROTECTED_MAIN_PRODUCER_B6_REFUSED_ORIGINAL_RETIRED")
         verifyHistoryHelperStopRace(owner, refusal, timeout, stopSync) { runState.stopper = it }
         reportOriginalHelper(helper)
-        check(!helper.protocol.helperStarted)
+        check(helper.owner.status() is io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus.Complete)
         check(!helper.context.daemonProcess.isAlive)
         runState.completedHistoryCheck = true
         println("T4_HISTORY_HELPER_RETIRED_OK")
@@ -664,13 +662,9 @@ internal object OwnedStackScopingPackagedBridge {
         }
 
     private fun captureOriginalHelper(owner: ManagedRuntimeAcquisitionOwner): OriginalHelperObservation {
-        val protocol = observedField(owner, "protocol") as CanonicalAcquisition
-        val manager = checkNotNull(protocol.helperManager)
-        val context = checkNotNull(protocol.startedHelperContext)
-        val association = checkNotNull(protocol.originalAssociation)
-        check(association.helperContext === context)
+        val manager = checkNotNull(owner.helperManagerForTest())
+        val context = checkNotNull(owner.helperContextForTest())
         check(manager.confinedOriginalContextForTest() === context)
-        check(protocol.helperStarted)
         val view = checkNotNull(manager.confinedRetirementViewForTest())
         val daemon = checkNotNull(context.confinedBootstrap).child.identity
         val helper = checkNotNull(context.confinedHelper).identity
@@ -678,13 +672,13 @@ internal object OwnedStackScopingPackagedBridge {
         println("PROTECTED_ORIGINAL_DAEMON pid=${daemon.pid.value} start=${daemon.startTimeTicks}")
         println("PROTECTED_ORIGINAL_HELPER pid=${helper.pid.value} start=${helper.startTimeTicks}")
         println("PROTECTED_ORIGINAL_PROC owner=${view.owner} pidns=${view.pidNamespace} proc=${view.procKey}")
-        return OriginalHelperObservation(protocol, manager, context, view)
+        return OriginalHelperObservation(owner, manager, context, view)
     }
 
     private fun reportOriginalHelper(original: OriginalHelperObservation) {
         check(original.manager.confinedOriginalContextForTest() === original.context)
         check(original.manager.confinedRetirementViewForTest() === original.view)
-        val attempted = !original.protocol.helperStarted
+        val attempted = original.owner.status() is io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus.Complete
         println("PROTECTED_ORIGINAL_HELPER_STOP_ATTEMPTED:$attempted")
         if (!attempted) return
         try {

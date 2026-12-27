@@ -211,9 +211,8 @@ public final class ReportStartupOwnershipProbe {
         try {
             var profile = RuntimeProfile.HOTSPOT_JIT;
             var policy = WorkerPolicyBuilder.denyList(profile).allowFsRead(root.resolve("application.jar"), root.resolve("templates/approved.txt")).build();
-            try (var owner = PreparedResolutionOwner.create()) {
-                var resources = owner.resolve(profile, policy, ReportService.class,
-                        Set.of(root.resolve("application.jar"), root.resolve("templates/approved.txt")));
+            try (var resources = PreparedOperationResources.resolve(profile, policy, ReportService.class,
+                    Set.of(root.resolve("application.jar"), root.resolve("templates/approved.txt")))) {
                 var binding = new OperationBinding("render-report", OperationAdapter.SPRING_METHOD,
                         resources.getImplementationSha256(), resources.getResourceGeneration(),
                         Map.of("beanName", "reportService", "className", ReportService.class.getName(),
