@@ -6,8 +6,6 @@ import io.mazewall.enforcer.api.execution.ManagedRuntime
 import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionOwner
 import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus
 import io.mazewall.enforcer.api.execution.PreparedOperationResources
-import io.mazewall.enforcer.api.execution.PreparedResolutionOwner
-import io.mazewall.enforcer.api.execution.PreparedResolutionRetirement
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
@@ -133,13 +131,24 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
                     val release = CountDownLatch(1)
                     val actionEntered = AtomicBoolean()
                     // Deterministic stand-in for non-interruptible I/O while the real validation
-                    // monitor is owned. Actual validation and real acquisitions precede the stall.
-                    val monitor = if (mode == "owner") resources.validationMonitorForTest() else resources.resources
+                    // lock is owned. Actual validation and real acquisitions precede the stall.
                     val validator = Thread.ofPlatform().name("review-validation-stall").start {
-                        synchronized(monitor) {
-                            if (mode == "owner") resources.validate() else resources.resources.validate()
-                            entered.countDown()
-                            release.await()
+                        if (mode == "owner") {
+                            val readLock = resources.readLockForTest()
+                            readLock.lock()
+                            try {
+                                resources.validate()
+                                entered.countDown()
+                                release.await()
+                            } finally {
+                                readLock.unlock()
+                            }
+                        } else {
+                            synchronized(resources.resources) {
+                                resources.resources.validate()
+                                entered.countDown()
+                                release.await()
+                            }
                         }
                     }
                     var submitter: Thread? = null
@@ -384,8 +393,7 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
                 .denyList(RuntimeProfile.HOTSPOT_JIT)
                 .allowFsRead(jar, template)
                 .build()
-            PreparedResolutionOwner.create().use { owner ->
-                val resources = owner.resolve(RuntimeProfile.HOTSPOT_JIT, policy, selected, setOf(template))
+            PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, selected, setOf(template)).use { resources ->
                 val binding = OperationBinding("public-direct-operation", OperationAdapter.CALLABLE, resources.implementationSha256, resources.resourceGeneration, mapOf("entryPoint" to "call()I"))
                 val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy), emptySet(), emptyMap())
                 val artifact = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("external-test-review", document.sha256(), emptySet()), binding)
@@ -394,9 +402,7 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
                 val completed = AtomicBoolean()
                 ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout).use { runtime ->
                     val domain = runtime.prepare(artifact, DomainLimits(1, 1), resources)
-                    owner.close()
                     resources.close()
-                    assertEquals(PreparedResolutionRetirement.Transferred(null), owner.retirement())
                     assertEquals(
                         42,
                         Mazewall.callContained(
@@ -441,8 +447,7 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
                 .denyList(RuntimeProfile.HOTSPOT_JIT)
                 .allowFsRead(jar, template)
                 .build()
-            PreparedResolutionOwner.create().use { resolutionOwner ->
-                val resources = resolutionOwner.resolve(RuntimeProfile.HOTSPOT_JIT, policy, selected, setOf(template))
+            PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, selected, setOf(template)).use { resources ->
                 val binding = OperationBinding(
                     "canonical-direct-operation",
                     OperationAdapter.CALLABLE,
@@ -469,9 +474,7 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
                     val runtime = acquisitionOwner.start(timeout, timeout)
                     assertEquals(ManagedRuntimeAcquisitionStatus.Active, acquisitionOwner.status())
                     val domain = runtime.prepare(artifact, DomainLimits(1, 1), resources)
-                    resolutionOwner.close()
                     resources.close()
-                    assertEquals(PreparedResolutionRetirement.Transferred(null), resolutionOwner.retirement())
 
                     assertEquals(
                         42,

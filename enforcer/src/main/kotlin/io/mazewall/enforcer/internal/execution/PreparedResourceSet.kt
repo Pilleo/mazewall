@@ -93,62 +93,6 @@ internal class PreparedResourceSet private constructor(
         cleanup.finish()
     }
 
-    internal class ManagedCapture(
-        private val runtime: io.mazewall.enforcer.api.execution.ManagedRuntime,
-        private val key: LegacyOwnershipKey,
-        private val record: LegacyAcquisition,
-        private val policy: PolicyDefinition<*>,
-        private val native: NativeEngine,
-        private val afterStore: () -> Unit,
-    ) {
-        private enum class Phase { NEW, CAPTURING, CLOSING }
-
-        internal var slots: List<PreparedPath.ManagedSlot> = emptyList()
-            private set
-        private var phase = Phase.NEW
-
-        fun permitsSlot(
-            slot: PreparedPath.ManagedSlot,
-            cleanup: Boolean,
-        ): Boolean = slots.any { it === slot } && if (cleanup) phase == Phase.CLOSING else phase == Phase.CAPTURING
-
-        private fun requireOwner(cleanup: Boolean) {
-            check(
-                matchesManagedPath(runtime, key, record, this, null, native, cleanup),
-            ) { "Foreign managed capture" }
-        }
-
-        fun capture(): PreparedResourceSet {
-            requireOwner(false)
-            check(phase == Phase.NEW)
-            phase = Phase.CAPTURING
-            val frozen = policy.frozenCopy()
-            require(frozen.enforceLandlock) { "Prepared resource contracts require filesystem containment" }
-            val planned = planPaths(frozen)
-            slots = (planned.explicitPaths + planned.runtimePaths).map {
-                PreparedPath.ManagedSlot(runtime, key, record, this, native, it, afterStore)
-            }
-            val explicit = planned.explicitPaths.mapIndexed { index, path ->
-                Grant(slots[index].open(), path in planned.reads, path in planned.writes, path in planned.executes, GrantPurpose.Explicit)
-            }
-            val automatic = planned.runtimePaths.mapIndexed { index, _ ->
-                Grant(slots[planned.explicitPaths.size + index].open(), true, false, true, GrantPurpose.AutomaticRuntime)
-            }
-            return PreparedResourceSet(java.util.List.copyOf(explicit + automatic), emptyList(), emptyMap(), frozen, native).also { it.validate() }
-        }
-
-        fun closeOwned() {
-            requireOwner(true)
-            check(phase == Phase.CAPTURING || phase == Phase.CLOSING)
-            phase = Phase.CLOSING
-            val retirement = ResourceRetirement()
-            for (index in slots.indices.reversed()) {
-                retirement.attempt { slots[index].closeOwned() }
-            }
-            retirement.finish()
-        }
-    }
-
     companion object {
         private const val MAX_RESOURCE_BYTES = 256L * 1024 * 1024
 
@@ -177,47 +121,32 @@ internal class PreparedResourceSet private constructor(
             return PlannedPaths(reads, writes, executes, explicitPaths, runtimePaths)
         }
 
-        internal fun buildDirect(
-            policy: PolicyDefinition<*>,
-            native: NativeEngine,
-            explicit: List<Grant>,
-            strict: List<PreparedPath>,
-            automatic: List<Grant>,
-        ): PreparedResourceSet {
-            validateDirect(policy, explicit, strict)
-            val digests = strict.filter { !it.directory }.associateWith { contentDigest(it) }
-            return PreparedResourceSet(java.util.List.copyOf(explicit + automatic), strict, digests, policy, native).also { it.validate() }
-        }
-
-        internal fun validateDirect(
-            policy: PolicyDefinition<*>,
-            explicit: List<Grant>,
-            strict: List<PreparedPath>,
-        ) {
-            strict.forEach { path ->
-                require(explicit.any { it.read && contains(it.path, path) })
-                require(explicit.none { it.write && (contains(it.path, path) || contains(path, it.path)) })
-                if (policy.allowedFsWritePaths.isNotEmpty()) requireNoWritableAliases(path)
-            }
-        }
-
         fun capture(
             policy: PolicyDefinition<*>,
             native: NativeEngine,
             readOnlyPaths: Set<Path> = emptySet(),
+            trackedSlots: MutableList<PreparedPath.TrackedOPathSlot>? = null,
         ): PreparedResourceSet {
             val frozen = policy.frozenCopy()
             require(frozen.enforceLandlock) { "Prepared resource contracts require filesystem containment" }
             val owned = mutableListOf<PreparedPath>()
+            val localSlots = mutableListOf<PreparedPath.TrackedOPathSlot>()
             var committed = false
+
+            fun openPinned(path: Path): PreparedPath {
+                val slot = PreparedPath.TrackedOPathSlot(native, path, "close prepared resource $path", "Prepared resource close is in progress")
+                localSlots.add(slot)
+                return slot.open().also { owned.add(it) }
+            }
+
             return ResourceRetirement.runWithCleanup(
                 action = {
                     val planned = planPaths(frozen)
                     val explicit = planned.explicitPaths.map { path ->
-                        val pinned = PreparedPath.open(path, native).also { owned.add(it) }
+                        val pinned = openPinned(path)
                         Grant(pinned, path in planned.reads, path in planned.writes, path in planned.executes, GrantPurpose.Explicit)
                     }
-                    val strict = readOnlyPaths.map { path -> PreparedPath.open(path, native).also { owned.add(it) } }
+                    val strict = readOnlyPaths.map { path -> openPinned(path) }
                     strict.forEach { path ->
                         require(explicit.any { it.read && contains(it.path, path) }) { "Read-only recipe lacks an explicit read allowance: ${path.requested}" }
                         require(explicit.none { it.write && (contains(it.path, path) || contains(path, it.path)) }) {
@@ -226,17 +155,20 @@ internal class PreparedResourceSet private constructor(
                         if (planned.writes.isNotEmpty()) requireNoWritableAliases(path)
                     }
                     val automatic = planned.runtimePaths.map { path ->
-                        Grant(PreparedPath.open(path, native).also { owned.add(it) }, true, false, true, GrantPurpose.AutomaticRuntime)
+                        Grant(openPinned(path), true, false, true, GrantPurpose.AutomaticRuntime)
                     }
                     val digests = strict.filter { !it.directory }.associateWith { contentDigest(it) }
                     PreparedResourceSet(java.util.List.copyOf(explicit + automatic), strict, digests, frozen, native).also {
                         it.validate()
+                        trackedSlots?.addAll(localSlots)
                         committed = true
                     }
                 },
                 cleanup = {
                     if (!committed) {
-                        owned.asReversed().forEach { path -> attempt(path::retire) }
+                        localSlots.asReversed().forEach { slot ->
+                            attempt { slot.closeOwned()?.let { throw it.cause } }
+                        }
                     }
                 },
             )

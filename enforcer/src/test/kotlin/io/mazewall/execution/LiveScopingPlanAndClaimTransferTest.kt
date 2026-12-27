@@ -1,7 +1,6 @@
 package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.*
-import io.mazewall.enforcer.internal.execution.DirectResolutionCapture
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
 import io.mazewall.enforcer.internal.execution.ScopingPreparation
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
@@ -71,69 +70,6 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
                 assertEquals(0, recording.retireCalls.get())
             } finally {
                 ready.value.close()
-            }
-        }
-
-    @Test
-    fun `direct result is refused before Live handler capture`() =
-        withRuntime { fixture ->
-            val policy = (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy
-            val owner = DirectResolutionCapture.create()
-            val direct = owner.prepare(RuntimeProfile.HOTSPOT_JIT, policy, fixture.resources.implementationClass, emptySet())
-            val getters = AtomicInteger()
-            val nativeCalls = AtomicInteger()
-            beforeNative = { nativeCalls.incrementAndGet() }
-            val scoping = object : StacktraceScopingPolicy {
-                override val handlers: Map<Syscall, ScopingHandler>
-                    get() {
-                        getters.incrementAndGet()
-                        error("handler getter must not run")
-                    }
-            }
-            try {
-                val failure = assertFailsWith<IllegalStateException> { captureWithMissingAgent(fixture.runtime, fixture.reviewed, direct, scopingPolicy = scoping) }
-                assertTrue(failure.message.orEmpty().contains("Direct result Live scoping is not available"))
-                assertEquals(0, getters.get())
-                assertEquals(0, nativeCalls.get())
-                assertNull(runtimeState(fixture.runtime).scoping.preparation)
-                direct.validate()
-            } finally {
-                beforeNative = {}
-                direct.close()
-            }
-        }
-
-    @Test
-    fun `direct result is refused before confined manager admission`() =
-        withRuntime { fixture ->
-            val policy = (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy
-            val owner = DirectResolutionCapture.create()
-            val direct = owner.prepare(RuntimeProfile.HOTSPOT_JIT, policy, fixture.resources.implementationClass, emptySet())
-            val entered = CountDownLatch(1)
-            val release = CountDownLatch(1)
-            val manager = runtimeManager(fixture.runtime)
-            val blocker = manager.submit {
-                entered.countDown()
-                check(release.await(5, TimeUnit.SECONDS))
-            }
-            val nativeCalls = AtomicInteger()
-            beforeNative = { nativeCalls.incrementAndGet() }
-            try {
-                assertTrue(entered.await(5, TimeUnit.SECONDS))
-                assertTrue(manager.queue.isEmpty())
-                val failure = assertFailsWith<IllegalStateException> {
-                    fixture.runtime.prepareConfinedRead(fixture.reviewed, DomainLimits(1, 1), direct, fixture.endpoint.context, fixture.support, HelperSupportLifetime.NoWriters)
-                }
-                assertTrue(failure.message.orEmpty().contains("Direct result confined preparation is not available"))
-                assertTrue(manager.queue.isEmpty(), "A direct result must not queue a manager task")
-                assertEquals(0, nativeCalls.get())
-                assertFalse(runtimeHelperSweep(fixture.runtime).mode)
-                direct.validate()
-            } finally {
-                release.countDown()
-                beforeNative = {}
-                direct.close()
-                blocker.get(5, TimeUnit.SECONDS)
             }
         }
 

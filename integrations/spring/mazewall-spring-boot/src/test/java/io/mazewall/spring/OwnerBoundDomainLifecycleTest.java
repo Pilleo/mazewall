@@ -159,13 +159,12 @@ class OwnerBoundDomainLifecycleTest {
 
     private static final class OwnerScenario implements AutoCloseable {
         final ManagedRuntimeAcquisitionOwner owner = ManagedRuntimeAcquisitionOwner.create();
-        final PreparedResolutionOwner resolution = PreparedResolutionOwner.create();
         final PreparedOperationResources resources;
         final ReviewedOperationArtifact reviewed;
         final ManagedRuntime runtime;
 
         OwnerScenario(String operationId, Duration drainTimeout) throws Exception {
-            resources = resolution.resolve(
+            resources = PreparedOperationResources.resolve(
                     RuntimeProfile.HOTSPOT_JIT,
                     workerPolicy,
                     workerLoader.loadClass("fixture.DirectWorker"),
@@ -195,8 +194,7 @@ class OwnerBoundDomainLifecycleTest {
         }
 
         @Override public void close() {
-            try { owner.retire(TIMEOUT); }
-            finally { resolution.close(); }
+            owner.retire(TIMEOUT);
         }
     }
 

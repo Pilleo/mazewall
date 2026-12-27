@@ -269,9 +269,9 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
             val before = runtimeState(fixture.runtime).nextGeneration
             val worker = fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker
             val shell = io.mazewall.landlock.PreparedLandlock
-                .allocateRetained(fixture.resources.resources, association.environment)
+                .allocate(fixture.resources.resources, association.environment)
             val otherShell = io.mazewall.landlock.PreparedLandlock
-                .allocateRetained(fixture.resources.resources, association.environment)
+                .allocate(fixture.resources.resources, association.environment)
 
             fun attempt(
                 carrierReady: io.mazewall.enforcer.internal.execution.ScopingPreparation.State.Ready,

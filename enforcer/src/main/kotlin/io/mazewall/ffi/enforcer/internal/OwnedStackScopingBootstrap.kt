@@ -174,11 +174,7 @@ internal class CheckedBootstrapAssociation(
     internal var helperContext: io.mazewall.enforcer.internal.supervisor.SupervisorContext? = null
         private set
 
-    internal fun bindHelperContext(
-        owner: io.mazewall.enforcer.internal.execution.CanonicalAcquisition,
-        context: io.mazewall.enforcer.internal.supervisor.SupervisorContext,
-    ) {
-        owner.requireHelperContext(this, context)
+    internal fun bindHelperContext(context: io.mazewall.enforcer.internal.supervisor.SupervisorContext) {
         check(request.helperSupport != null && helperContext == null)
         helperContext = context
     }
@@ -400,7 +396,6 @@ internal class OwnedStackScopingBootstrap private constructor(
                 val request = CheckedBootstrapRequest(agentArtifact, identity)
                 return prepareChecked(runtime, artifact, limits, resources, request, owners, methods, corridors, scopingPolicy, CheckedObservations({}, {}, {}, {}))
             }
-            check(!resources.isDirectResult()) { "Direct result Live scoping is not available" }
             val preparation = runtime.admitScopingPreparation()
             var delegated = false
             val (inputs, contexts) = ResourceRetirement.runWithCleanup(
@@ -442,7 +437,6 @@ internal class OwnedStackScopingBootstrap private constructor(
             scopingPolicy: StacktraceScopingPolicy,
             observations: CheckedObservations,
         ): LiveSetup<io.mazewall.enforcer.api.execution.PreparedStackScoping> {
-            check(!resources.isDirectResult()) { "Direct result Live scoping is not available" }
             val preparation = runtime.admitScopingPreparation()
             var reservedReady = false
             var capturedInputs: CaptureInputs? = null

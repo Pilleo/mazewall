@@ -59,12 +59,7 @@ internal class OwnedDomain(
     private var releaseMode: DomainReleaseMode =
         when (scoping) {
             is FrozenStackScoping.Live -> DomainReleaseMode.Live(LiveRelease())
-            is FrozenStackScoping.Legacy ->
-                if (preparedOperation?.isDirectResult() == true) {
-                    DomainReleaseMode.Direct()
-                } else {
-                    DomainReleaseMode.Standard
-                }
+            is FrozenStackScoping.Legacy -> DomainReleaseMode.Standard
         }
     private var phase: GenerationPhase = GenerationPhase.Preparing
     private val bootstrap = Thread.currentThread()
@@ -99,9 +94,6 @@ internal class OwnedDomain(
         get() = synchronized(lock) { helperState.captureOrNull }
     internal val helperSession: ConfinedHelperSession?
         get() = synchronized(lock) { helperState.sessionOrNull }
-
-    private val directPhase: DirectRetirementPhase
-        get() = (releaseMode as? DomainReleaseMode.Direct)?.phase ?: DirectRetirementPhase.Idle
 
     private val liveReleaseOrNull: LiveRelease?
         get() = (releaseMode as? DomainReleaseMode.Live)?.release
@@ -176,18 +168,6 @@ internal class OwnedDomain(
     } else {
         null
     }
-
-    internal val allowsDirectValidation: Boolean
-        get() = synchronized(lock) { !directPhase.isRetiring && (phase == GenerationPhase.Preparing || phase == GenerationPhase.Ready) }
-
-    internal val hasDirectRulesetReceipt: Boolean
-        get() = synchronized(lock) { directPhase === DirectRetirementPhase.RulesetClosed }
-
-    internal val isDirectWorkerActor: Boolean
-        get() = synchronized(lock) { phase == GenerationPhase.Preparing && RuntimeWorkerContext.current === this && threads.any { it === Thread.currentThread() } }
-
-    internal val isDirectRetirementActor: Boolean
-        get() = synchronized(lock) { directPhase.isRetiring && retirement?.isCurrentReleaseActor() == true && physicalWorkersStopped(executor, threads) }
 
     internal fun prepare(
         deadline: Deadline,
@@ -396,25 +376,6 @@ internal class OwnedDomain(
     }
 
     private fun releasePreparedResources() {
-        if (preparedOperation?.isDirectResult() == true) {
-            synchronized(lock) {
-                check(!directPhase.isRetiring && retirement?.isCurrentReleaseActor() == true && physicalWorkersStopped(executor, threads))
-                releaseMode = DomainReleaseMode.Direct(DirectRetirementPhase.ClosingRuleset)
-            }
-            var released = false
-            try {
-                preparedOperation.awaitDirectValidators(DirectClaimAction.RETIRE_DOMAIN)
-                checkNotNull(preparedLandlock).closeDirect(DirectClaimAction.RETIRE_DOMAIN)
-                synchronized(lock) { releaseMode = DomainReleaseMode.Direct(DirectRetirementPhase.RulesetClosed) }
-                preparedOperation.retireDirect(DirectClaimAction.RETIRE_DOMAIN)
-                released = true
-            } finally {
-                synchronized(lock) {
-                    releaseMode = DomainReleaseMode.Direct(if (released) DirectRetirementPhase.Released else DirectRetirementPhase.Idle)
-                }
-            }
-            return
-        }
         if (scoping is FrozenStackScoping.Live) {
             releaseLiveResources()
             return
@@ -705,10 +666,8 @@ internal class OwnedDomain(
         physicalWorkersStopped(executor, threads) &&
             liveWorkerAdmission.receiversExited() &&
             (retirement?.finished() != false) &&
-            domainResourcesRetired(lock, preparedOperation?.isDirectResult() == true) { directResult ->
-                (!directResult || directPhase === DirectRetirementPhase.Released) &&
-                    liveReleaseComplete(liveReleaseOrNull) &&
-                    helperState.isReleased
+            synchronized(lock) {
+                liveReleaseComplete(liveReleaseOrNull) && helperState.isReleased
             }
 
     fun drainSnapshot(): DomainDrainSnapshot {
@@ -720,10 +679,8 @@ internal class OwnedDomain(
             workersStopped &&
                 liveWorkerAdmission.receiversExited() &&
                 (retirement == null || outcome?.releaseAttempted == true) &&
-                domainResourcesRetired(lock, preparedOperation?.isDirectResult() == true) { directResult ->
-                    (!directResult || directPhase === DirectRetirementPhase.Released) &&
-                        liveReleaseComplete(liveReleaseOrNull) &&
-                        helperState.isReleased
+                synchronized(lock) {
+                    liveReleaseComplete(liveReleaseOrNull) && helperState.isReleased
                 }
         val live = liveWorkers()
         val retained = cleanupFailure.get()

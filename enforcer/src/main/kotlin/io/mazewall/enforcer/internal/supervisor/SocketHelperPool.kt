@@ -65,11 +65,10 @@ internal class SocketHelperPool private constructor(
             sessions.single().singleConfinedReapLatchForTest()
         }
 
-    fun confinedProcessIdentity(): ProcessIdentity =
-        synchronized(gate) {
-            check(provisioning == PoolProvisioning.PrestartedConfined && phase === PoolPhase.Prewarmed) { "Confined identity requires its unused prestarted slot" }
-            requireNotNull(helpers.values.single().confinedIdentity) { "Prestarted helper has no acquired process identity" }
-        }
+    fun confinedProcessIdentity(): ProcessIdentity {
+        check(provisioning == PoolProvisioning.PrestartedConfined) { "Confined identity requires its unused prestarted slot" }
+        return confinedLease.processIdentity()
+    }
 
     internal sealed interface Work {
         data class Legacy(
@@ -101,17 +100,9 @@ internal class SocketHelperPool private constructor(
         manifest: ConfinedManifest,
         deadline: ConfinedDeadline,
         plan: PreparedHelperReadPlan?,
-    ): Session =
-        synchronized(gate) {
-        check(provisioning == PoolProvisioning.PrestartedConfined && phase === PoolPhase.Prewarmed) { "Confined helper needs its unused prestarted slot" }
-        val slot = helpers.values.single()
-        val exchange = ConfinedHelperJob(manifest, if (plan == null) ConfinedDelivery.Relay else ConfinedDelivery.Direct, deadline)
-        val work = Work.Confined(exchange, slot, plan)
-        val session = Session(work)
-        session.reserve(work)
-        phase = PoolPhase.ConfinedSpent
-        sessions += session
-        session
+    ): Session {
+        check(provisioning == PoolProvisioning.PrestartedConfined) { "Confined helper needs its unused prestarted slot" }
+        return confinedLease.reserve(manifest, deadline, plan)
     }
 
     init {
@@ -156,34 +147,36 @@ internal class SocketHelperPool private constructor(
             .factory(),
     )
 
-    fun session(): Session =
-        synchronized(gate) {
-        check(!phase.isClosed) { "Socket helper pool is closed" }
+    private val legacyPool = LegacySocketHelperPool(
+        gate = gate,
+        executor = executor,
+        reaper = reaper,
+        helpers = helpers,
+        sessions = sessions,
+        cleanupFailure = cleanupFailure,
+        prewarmTimeoutMillis = prewarmTimeoutMillis,
+        phaseReader = { phase },
+        phaseWriter = { phase = it },
+        sessionFactory = { Session() },
+    ).also { it.reap = ::reap }
+    private val confinedLease = ConfinedHelperLease(
+        gate = gate,
+        executor = executor,
+        reaper = reaper,
+        helpers = helpers,
+        sessions = sessions,
+        phaseReader = { phase },
+        phaseWriter = { phase = it },
+        sessionFactory = { Session(it) },
+    )
+
+    fun session(): Session {
         check(provisioning == PoolProvisioning.Legacy) { "Confined pool cannot admit legacy sessions" }
-        Session().also { sessions += it }
+        return legacyPool.session()
     }
 
     /** Startup-only: initialize every slot before any listener is admitted. */
-    fun prewarm() {
-        val owner = synchronized(gate) {
-            check(phase === PoolPhase.Initial) { "Socket helper startup already spent or closed" }
-            check(executor.taskCount == 0L) { "Helper prewarm must precede operation admission" }
-            Session().also { sessions += it }
-        }
-        owner.retireAfter {
-            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(prewarmTimeoutMillis)
-            // ThreadPoolExecutor assigns each of its first corePoolSize jobs a new worker.
-            val jobs = List(executor.corePoolSize) { owner.prewarmSlot() }
-            val prewarmMessage = "Socket helper prewarm timed out (${prewarmTimeoutMillis}ms for ${jobs.size} helpers)"
-            jobs.forEach { job ->
-                SocketCleanup.await(deadline - System.nanoTime(), prewarmMessage) { job.finished.await(it, TimeUnit.NANOSECONDS) }
-                check(job.result.join() == SocketHelperResult.Connected) { "Authority helper startup failed" }
-            }
-        }
-        synchronized(gate) {
-            if (phase === PoolPhase.Initial) phase = PoolPhase.Prewarmed
-        }
-    }
+    fun prewarm() = legacyPool.prewarm()
 
     inner class Session internal constructor(
         private val confined: Work.Confined? = null,
@@ -662,54 +655,9 @@ internal class SocketHelperPool private constructor(
         }
     }
 
-    private fun closeStandard(deadline: Long) {
-        val owners = synchronized(gate) {
-            sessions.toList()
-        }
-        executor.shutdown()
-        val cleanup = SocketCleanup()
-        owners.forEach { owner -> cleanup.attempt { owner.cancel() } }
-        cleanup.attempt { SocketCleanup.await(deadline - System.nanoTime()) { executor.awaitTermination(it, TimeUnit.NANOSECONDS) } }
-        val retirements = mutableListOf<CountDownLatch>()
-        helpers.entries.forEach { (thread, helper) ->
-            cleanup.attempt {
-                retirements += reap {
-                    helper.retire()
-                    helpers.remove(thread, helper)
-                }
-            }
-        }
-        retirements.forEach { retired ->
-            cleanup.attempt { SocketCleanup.await(deadline - System.nanoTime()) { retired.await(it, TimeUnit.NANOSECONDS) } }
-        }
-        // Failed release remains retryable; idle cleanup threads time out meanwhile.
-        if (helpers.isEmpty() && executor.isTerminated) reaper.shutdown()
-        if (reaper.isShutdown) cleanup.attempt { SocketCleanup.await(deadline - System.nanoTime()) { reaper.awaitTermination(it, TimeUnit.NANOSECONDS) } }
-        cleanupFailure.getAndSet(null)?.let { failure -> cleanup.attempt { throw failure } }
-        cleanup.rethrow()
-    }
+    private fun closeStandard(deadline: Long) = legacyPool.close(deadline)
 
-    private fun closeConfined(deadline: Long) {
-        val owners = synchronized(gate) {
-            sessions.toList()
-        }
-        executor.shutdown()
-        val cleanup = SocketCleanup()
-        owners.forEach { cleanup.attempt(it::retire) }
-        cleanup.attempt { SocketCleanup.await(deadline - System.nanoTime()) { executor.awaitTermination(it, TimeUnit.NANOSECONDS) } }
-        val wasSpent = synchronized(gate) { phase.isSpent }
-        if (!wasSpent) {
-            helpers.entries.forEach { (thread, helper) ->
-                cleanup.attempt {
-            helper.retire()
-            helpers.remove(thread, helper)
-        }
-            }
-        }
-        if (synchronized(gate) { sessions.isEmpty() } && helpers.isEmpty() && executor.isTerminated) reaper.shutdown()
-        if (reaper.isShutdown) cleanup.attempt { SocketCleanup.await(deadline - System.nanoTime()) { reaper.awaitTermination(it, TimeUnit.NANOSECONDS) } }
-        cleanup.rethrow()
-    }
+    private fun closeConfined(deadline: Long) = confinedLease.close(deadline)
 
     private fun reap(action: () -> Unit): CountDownLatch {
         val finished = CountDownLatch(1)

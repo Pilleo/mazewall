@@ -8,35 +8,11 @@ internal enum class ConfinedReleasePart {
     LANDLOCK,
 }
 
-internal sealed interface DirectRetirementPhase {
-    val isRetiring: Boolean get() = false
-    val isRulesetComplete: Boolean get() = false
-
-    data object Idle : DirectRetirementPhase
-
-    data object ClosingRuleset : DirectRetirementPhase {
-        override val isRetiring: Boolean = true
-    }
-
-    data object RulesetClosed : DirectRetirementPhase {
-        override val isRetiring: Boolean = true
-        override val isRulesetComplete: Boolean = true
-    }
-
-    data object Released : DirectRetirementPhase {
-        override val isRulesetComplete: Boolean = true
-    }
-}
-
 internal sealed interface DomainReleaseMode {
     data object Standard : DomainReleaseMode
 
     data class Live(
         val release: LiveRelease,
-    ) : DomainReleaseMode
-
-    data class Direct(
-        val phase: DirectRetirementPhase = DirectRetirementPhase.Idle,
     ) : DomainReleaseMode
 }
 

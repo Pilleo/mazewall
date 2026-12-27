@@ -4,8 +4,6 @@ import io.mazewall.enforcer.api.execution.ManagedRuntime;
 import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionOwner;
 import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus;
 import io.mazewall.enforcer.api.execution.PreparedOperationResources;
-import io.mazewall.enforcer.api.execution.PreparedResolutionOwner;
-import io.mazewall.enforcer.api.execution.PreparedResolutionRetirement;
 import io.mazewall.spring.DomainLifecycle;
 import java.time.Duration;
 import java.util.Optional;
@@ -52,7 +50,6 @@ public final class ReportApplication {
         private boolean failureReady;
         private boolean complete;
         private ConfigurableApplicationContext context;
-        private PreparedResolutionOwner resolution;
         private PreparedOperationResources resources;
         private ManagedRuntimeAcquisitionOwner acquisition;
         private ManagedRuntime runtime;
@@ -182,15 +179,7 @@ public final class ReportApplication {
                 record(pending.getHistory());
             }
         }
-        private void observeResolution(PreparedResolutionRetirement status) {
-            if (status instanceof PreparedResolutionRetirement.Complete done) {
-                resolutionComplete = true; record(done.getHistory());
-            } else if (status instanceof PreparedResolutionRetirement.Transferred transferred) {
-                resolutionTransferred = true; record(transferred.getHistory());
-            } else if (status instanceof PreparedResolutionRetirement.Unknown unknown) {
-                resolutionUnknown = true; record(unknown.getHistory());
-            } else if (status instanceof PreparedResolutionRetirement.Pending pending) record(pending.getHistory());
-        }
+
         private void retire(Duration budget, boolean retry) {
             requireStarter();
             if (metadataUnknown) return;
@@ -225,22 +214,15 @@ public final class ReportApplication {
                 }
             } else if (acquisition == null) coreComplete = true;
             if (metadataUnknown || coreOpaque) return;
-            if (resolution != null && !resolutionComplete && !resolutionTransferred && !resolutionUnknown && !metadataUnknown) {
+            if (resources != null && !resolutionComplete && !resolutionTransferred && !resolutionUnknown && !metadataUnknown) {
                 try {
-                    var observed = resolution.retirement();
-                    observeResolution(observed);
-                    if (observed instanceof PreparedResolutionRetirement.Pending) observeResolution(resolution.retryRetirement());
+                    resources.close();
+                    resolutionComplete = true;
                 } catch (Throwable failure) {
                     record(failure);
-                    boolean pending = false;
-                    try {
-                        var observed = resolution.retirement();
-                        observeResolution(observed);
-                        pending = observed instanceof PreparedResolutionRetirement.Pending;
-                    } catch (Throwable observationFailure) { record(observationFailure); resolutionUnknown = true; }
-                    if (!resolutionComplete && !resolutionTransferred && !pending) resolutionUnknown = true;
+                    resolutionUnknown = true;
                 }
-            } else if (resolution == null) resolutionComplete = true;
+            } else if (resources == null) resolutionComplete = true;
             if (metadataUnknown) return;
             if (bootstrap != null && coreComplete && !retirementOutputDone) {
                 try {
@@ -265,7 +247,7 @@ public final class ReportApplication {
         private void clearCompleted() {
             synchronized (ADMISSION) {
                 complete = true;
-                resolution = null; resources = null; acquisition = null; runtime = null;
+                resources = null; acquisition = null; runtime = null;
                 bootstrap = null; lifecycle = null; context = null;
                 if (retained == this) retained = null;
             }
@@ -351,8 +333,7 @@ public final class ReportApplication {
     }
 
     private static PreparedOperationResources resolve(java.nio.file.Path root, StartupHandle handle) {
-        handle.resolution = PreparedResolutionOwner.create();
-        var resources = handle.resolution.resolve(io.mazewall.enforcer.api.RuntimeProfile.HOTSPOT_JIT,
+        var resources = PreparedOperationResources.resolve(io.mazewall.enforcer.api.RuntimeProfile.HOTSPOT_JIT,
                 ReportBootstrap.policy(root), ReportService.class,
                 java.util.Set.of(root.resolve("application.jar"), root.resolve("templates/approved.txt")));
         handle.resources = resources;

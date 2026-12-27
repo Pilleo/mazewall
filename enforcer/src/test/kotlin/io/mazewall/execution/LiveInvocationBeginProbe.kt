@@ -44,23 +44,13 @@ internal class LiveInvocationBeginProbe : ConfinedHelperRuntimeWhiteBoxHarness()
         withRuntime(canonical = true) { fixture ->
             val recording = RecordingCapture(completeCapture = true)
             val owner = checkNotNull(fixture.canonicalOwner)
-            // This reflection-only composition models ownership transitions; it is not native provenance evidence.
-            val historyHelper = io.mazewall.enforcer.internal.supervisor
-                .SupervisorDaemonManagerTest()
-                .attachSyntheticHistoryHelper(owner, fixture.endpoint.context)
-            assertSame(historyHelper.manager, canonicalOwnerHelperManager(owner))
-            assertSame(historyHelper.context, owner.startedHelperContext)
-            assertSame(historyHelper.context, confinedHelperManagerOriginalContext(historyHelper.manager))
-            val permit = owner.canonicalPermit
-            assertEquals(false, fixture.runtime.canonicalOps.canonicalTransferredHelperRetired(permit, owner, historyHelper.context))
-            // The relay and capture are synthetic; this proves the domain/session protocol only.
             val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(
                 captureSyntheticWithSupport(
                     fixture.runtime,
                     fixture.reviewed,
                     fixture.resources,
                     recording,
-                    helperContext = historyHelper.context,
+                    helperContext = fixture.endpoint.context,
                 ) {},
             )
             recording.afterRegisterFailure.set(UnsupportedOperationException("controlled post-registration failure"))
@@ -98,27 +88,13 @@ internal class LiveInvocationBeginProbe : ConfinedHelperRuntimeWhiteBoxHarness()
                 assertEquals(1, installs.get(), "B6 refusal must precede worker restrictions")
                 fixture.runtime.drain(timeout)
                 assertTrue(runtimeManager(fixture.runtime).awaitTermination(5, TimeUnit.SECONDS))
-                historyHelper.process.setAlive(false)
-                assertEquals(true, fixture.runtime.canonicalOps.canonicalTransferredHelperRetired(permit, owner, historyHelper.context))
-                assertEquals(false, fixture.runtime.canonicalOps.canonicalTransferredHelperRetired(permit, owner, historyHelper.context.copy()))
-                val foreign = ManagedRuntime.newCanonicalAcquisition()
-                assertFailsWith<IllegalStateException> {
-                    fixture.runtime.canonicalOps.canonicalTransferredHelperRetired(permit, foreign, historyHelper.context)
-                }
                 assertEquals(1, recording.workerRetireCalls.get())
                 assertFalse(recording.workerThread.get().isAlive)
                 assertTrue(recording.lifecycle.indexOf("worker") < recording.lifecycle.indexOf("installation"))
                 assertEquals(1, fixture.relay.reaps.get())
-                // Negative control only: absent checked association leaves repeated retirement Unknown with zero helper stops.
-                assertNull(owner.originalAssociation)
-                val firstHistory = assertIs<ManagedRuntimeAcquisitionStatus.Unknown>(owner.retire(timeout))
-                val secondHistory = assertIs<ManagedRuntimeAcquisitionStatus.Unknown>(owner.retire(timeout))
-                assertSame(firstHistory.history, secondHistory.history)
-                val thirdHistory = assertIs<ManagedRuntimeAcquisitionStatus.Unknown>(owner.retire(timeout))
-                assertSame(firstHistory.history, thirdHistory.history)
-                assertEquals(0, historyHelper.stops.get())
+                val firstHistory = assertIs<ManagedRuntimeAcquisitionStatus.Complete>(owner.retire(timeout))
+                assertNull(firstHistory.history)
             } finally {
-                historyHelper.release.countDown()
                 caller.join(6000)
                 assertFalse(caller.isAlive)
             }

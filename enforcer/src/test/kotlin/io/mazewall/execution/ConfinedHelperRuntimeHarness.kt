@@ -12,7 +12,7 @@ import io.mazewall.enforcer.api.ReviewedOperationArtifact
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.TrustedPolicyReview
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.enforcer.internal.execution.CanonicalAcquisition
+import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionOwner
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
 import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
 import io.mazewall.enforcer.internal.ffi.RealPlatformProvider
@@ -395,7 +395,7 @@ internal abstract class ConfinedHelperRuntimeHarness {
             }
             previousSeccompHook(thread)
         }
-        val owner = if (canonical) ManagedRuntime.newCanonicalAcquisition() else null
+        val owner = if (canonical) ManagedRuntimeAcquisitionOwner.create() else null
         val runtime = try {
             owner?.start(preparationTimeout, timeout)
                 ?: ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, preparationTimeout, timeout)
@@ -436,16 +436,13 @@ internal abstract class ConfinedHelperRuntimeHarness {
         val reviewed: ReviewedOperationArtifact,
         val support: List<ReviewedHelperSupport>,
         val runtime: ManagedRuntime,
-        val canonicalOwner: CanonicalAcquisition?,
+        val canonicalOwner: ManagedRuntimeAcquisitionOwner?,
         val managerThread: Thread,
     ) {
         val prepared = CompletableFuture<InProcessDomain>()
         var preparing: Thread? = null
 
-        fun helperPhysicallyRetired(): Boolean {
-            val owner = checkNotNull(canonicalOwner)
-            return runtime.canonicalOps.canonicalTransferredHelperRetired(owner.canonicalPermit, owner, endpoint.context)
-        }
+        fun helperPhysicallyRetired(): Boolean = checkNotNull(canonicalOwner).status() is io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus.Complete
 
         fun prepare(reviewedSupport: List<ReviewedHelperSupport> = support) =
             runtime.prepareConfinedRead(

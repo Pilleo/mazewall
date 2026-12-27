@@ -59,9 +59,8 @@ public final class HeldReportLifecycleProbe {
         Path root = Path.of(args[1]).toRealPath();
         var profile = RuntimeProfile.HOTSPOT_JIT;
         var policy = WorkerPolicyBuilder.denyList(profile).allowFsRead(root.resolve("application.jar"), root.resolve("templates/approved.txt")).build();
-        try (var resolution = PreparedResolutionOwner.create()) {
-            var resources = resolution.resolve(profile, policy, HeldReportService.class,
-                Set.of(root.resolve("application.jar"), root.resolve("templates/approved.txt")));
+        try (var resources = PreparedOperationResources.resolve(profile, policy, HeldReportService.class,
+                Set.of(root.resolve("application.jar"), root.resolve("templates/approved.txt")))) {
             if (args[0].equals("measure")) {
                 System.out.println(new OperationPolicyDocument(binding(resources.getImplementationSha256(), resources.getResourceGeneration()),
                         CanonicalPolicyArtifact.worker(profile, policy), Set.of(), Map.of()).toJson());

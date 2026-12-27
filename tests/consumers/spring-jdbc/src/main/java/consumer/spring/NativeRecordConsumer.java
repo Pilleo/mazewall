@@ -46,8 +46,7 @@ public final class NativeRecordConsumer {
         check(Files.isRegularFile(jar), "Finished ordinary JAR required");
         var profile = RuntimeProfile.HOTSPOT_JIT;
         var policy = WorkerPolicyBuilder.denyList(profile).allowFsRead(jar).build();
-        try (var owner = PreparedResolutionOwner.create()) {
-            try (var resources = owner.resolve(profile, policy, Service.class, Set.of(jar))) {
+        try (var resources = PreparedOperationResources.resolve(profile, policy, Service.class, Set.of(jar))) {
                 if (args[0].equals("measure")) {
                     var document = new OperationPolicyDocument(binding(resources.getImplementationSha256(), resources.getResourceGeneration()),
                             CanonicalPolicyArtifact.worker(profile, policy), Set.of(), Map.of());
@@ -94,6 +93,5 @@ public final class NativeRecordConsumer {
                 System.out.println("NATIVE_RECORD_RESULT_OK shape=closed utf8=bounded jdbc=rollback-before-commit recovery=pass retirement=physical");
             }
         }
-    }
     private static void check(boolean value, String message) { if (!value) throw new AssertionError(message); }
 }

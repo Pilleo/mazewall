@@ -163,9 +163,8 @@ public final class NativeJdbcConsumer {
         Class<?> foreignClass = Class.forName("consumer.spring.ForeignJdbcOperation");
         check(!foreignClass.getProtectionDomain().getCodeSource().getLocation().equals(
                 JdbcOperation.class.getProtectionDomain().getCodeSource().getLocation()), "Actual second implementation origin required");
-        try (var owner = PreparedResolutionOwner.create()) {
-            var resources = owner.resolve(PROFILE, policy, implementation, Set.of(jar, root.resolve("template.txt")));
-            try (resources) { // Resolution/review/binding failures must close unconsumed acquisitions as well.
+        var resources = PreparedOperationResources.resolve(PROFILE, policy, implementation, Set.of(jar, root.resolve("template.txt")));
+        try (resources) { // Resolution/review/binding failures must close unconsumed acquisitions as well.
             if (args[0].equals("measure") || args[0].equals("measure-security")) {
                 try (resources) {
                     var binding = binding(resources.getImplementationSha256(), resources.getResourceGeneration(), implementation, "operation");
@@ -283,7 +282,6 @@ public final class NativeJdbcConsumer {
             resources.close();
             jdbc.execute("shutdown");
         }
-    }
 
     private static SpringOperationBinder.Approval approval(ReviewedOperationArtifact artifact, Object bean) {
         return new SpringOperationBinder.Approval(artifact, bean, JdbcOperation.class.getClassLoader(), PROFILE,
