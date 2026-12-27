@@ -1,10 +1,11 @@
 package io.mazewall.enforcer.internal.supervisor
 
+import io.mazewall.platform.fd.ResourceRetirement
 import java.util.concurrent.CompletableFuture
 
 /** Owns a completed native result through prerequisite cleanup and one future handoff. */
 internal class SocketJobOutcome {
-    val cleanup = SocketCleanup()
+    val cleanup = ResourceRetirement()
     var output: SocketHelperResult? = null
 
     fun dispose() {

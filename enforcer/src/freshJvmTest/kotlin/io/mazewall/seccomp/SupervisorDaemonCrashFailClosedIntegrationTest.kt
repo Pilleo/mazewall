@@ -64,6 +64,7 @@ class SupervisorDaemonCrashFailClosedIntegrationTest : BaseIntegrationTest() {
             val policy = ProcessPolicyBuilder
                 .denyList(RuntimeProfile.NATIVE_IMAGE)
                 .base(Policy.PURE_COMPUTE_UNSAFE)
+                .allowMmapExec()
                 .allow(Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2)
                 .build()
             val daemonContext = manager.getOrSpawnSharedDaemon()

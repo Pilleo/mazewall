@@ -6,6 +6,7 @@ import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.OpenFlags
@@ -149,12 +150,12 @@ internal class TraceeProcAuthority private constructor(
     ): SupervisorOwnedFd = own(engine.fileSystem.openat(proc.handle, arena.allocateFrom(path), OpenFlags(flags)), engine)
 
     override fun retire() {
-        val cleanup = SocketCleanup()
+        val cleanup = ResourceRetirement()
         directories.values.forEach { cleanup.attempt(it::retire) }
         cleanup.attempt { memory?.retire() }
         cleanup.attempt(task::retire)
         cleanup.attempt(proc::retire)
-        cleanup.rethrow()
+        cleanup.finish()
     }
 
     companion object {
@@ -211,10 +212,10 @@ internal class TraceeProcAuthority private constructor(
                     TraceeProcAuthority(engine, proc, TraceeTaskIdentity(tid, tgid, acquiredPidfd), ppid)
                 },
                 rollback = {
-                    val cleanup = SocketCleanup()
+                    val cleanup = ResourceRetirement()
                     cleanup.attempt { pidfd?.retire() }
                     cleanup.attempt(proc::retire)
-                    cleanup.rethrow()
+                    cleanup.finish()
                 },
             )
         }

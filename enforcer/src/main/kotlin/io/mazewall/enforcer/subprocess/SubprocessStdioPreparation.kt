@@ -6,7 +6,6 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
-import io.mazewall.platform.engine.getFdPairOrThrow
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
@@ -16,6 +15,7 @@ import io.mazewall.platform.fd.RollbackScope
 import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.subprocess.Dup2Binding
 import io.mazewall.platform.subprocess.MIN_SAFE_CHILD_FD
+import io.mazewall.platform.subprocess.PosixSpawnCore
 import io.mazewall.platform.subprocess.STDERR_FD
 import io.mazewall.platform.subprocess.configureNonBlockingPipeFd
 import io.mazewall.platform.subprocess.duplicateHostFdToSafeSlot
@@ -215,13 +215,7 @@ internal object SubprocessStdioPreparation {
         bindings.add(Dup2Binding(duped.value, STDERR_FD))
     }
 
-    private fun createPipePair(engine: NativeEngine): Pair<OwnedPipeFd, OwnedPipeFd> =
-        NativeArena.ofConfined().use { arena ->
-            val pipeFds = arena.allocate(2L * Int.SIZE_BYTES, Int.SIZE_BYTES.toLong())
-            engine.subprocess
-                .pipe2(pipeFds, NativeConstants.O_CLOEXEC)
-                .getFdPairOrThrow("pipe2", FileDescriptorRole.Pipe)
-        }
+    private fun createPipePair(engine: NativeEngine): Pair<OwnedPipeFd, OwnedPipeFd> = PosixSpawnCore.createPipe(engine, "stdio")
 
     private fun openRedirectFile(
         engine: NativeEngine,

@@ -4,26 +4,20 @@ import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.PortalWorkerContainment
 import io.mazewall.enforcer.api.ProcessNetworkPolicy
 import io.mazewall.enforcer.api.ProcessSandboxSpec
-import io.mazewall.ffi.NativeConstants
-import io.mazewall.ffi.memory.EpollEventSegment
-import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.networking.SeqpacketSocket
 import io.mazewall.landlock.Landlock
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
-import io.mazewall.platform.fd.FdOwnership
-import io.mazewall.platform.fd.FdState
-import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.fd.retireAfter
-import io.mazewall.platform.fd.use
 import io.mazewall.platform.lifecycle.Pid
+import io.mazewall.platform.subprocess.ProcessHardening
+import io.mazewall.platform.subprocess.SeqpacketSidecarLoop
 import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import io.mazewall.platform.syscall.Arch
-import io.mazewall.platform.syscall.PrctlCommand
 import io.mazewall.seccomp.ProtectedProcessTarget
 import io.mazewall.seccomp.PureJavaBpfEngine
 import io.mazewall.seccomp.SealedSpawnerSeccompComposer
@@ -42,9 +36,6 @@ import java.nio.file.Path
 internal object SealedSpawnerMain {
     private const val CONTROL_SOCKET_RAW_FD = 3
     private const val DUPED_CONTROL_MIN_FD = 4
-    private const val CONTROL_EVENT_TOKEN = 1L
-    private const val HOST_PIDFD_TOKEN = 2L
-    private const val EPOLL_EVENT_CAPACITY = 4
     private const val DEFAULT_POLL_TIMEOUT_MS = 1000
 
     @JvmStatic
@@ -61,7 +52,7 @@ internal object SealedSpawnerMain {
         val helperTarget = ProtectedProcessTarget(selfPid, selfPgid)
 
         val landlockAbi = Landlock.getAbiVersion()
-        lockNonDumpable(engine)
+        ProcessHardening.lockNonDumpable(engine, roleLabel = "sealed-spawner-helper")
         val controlSocket = SeqpacketSocket.adoptInherited(engine, CONTROL_SOCKET_RAW_FD, DUPED_CONTROL_MIN_FD)
         val transport = SeqpacketSpawnerTransport(engine, controlSocket)
         val bootstrap = KernelHelperBootstrap(engine, arch, landlockAbi)
@@ -79,104 +70,21 @@ internal object SealedSpawnerMain {
         }
     }
 
-    private fun lockNonDumpable(engine: NativeEngine) {
-        engine.process.prctl(PrctlCommand.SetDumpable(false)).getOrThrow("prctl(PR_SET_DUMPABLE, 0)")
-        val dumpable = engine.process.prctl(PrctlCommand.GetDumpable).getOrThrow("prctl(PR_GET_DUMPABLE)")
-        check(dumpable == 0L) { "Helper PR_GET_DUMPABLE remained $dumpable after PR_SET_DUMPABLE(0)" }
-    }
-
     private fun runEventLoop(
         engine: NativeEngine,
         transport: SealedSpawnerTransport,
         server: SealedSpawnerServer,
     ) {
         val hostPidfd = requireNotNull(server.hostPidFileDescriptor()) { "Missing pinned host pidfd" }
-        val epfd =
-            engine.subprocess
-                .epollCreate1(NativeConstants.EPOLL_CLOEXEC)
-                .getFdOrThrow("epoll_create1(helper)", FileDescriptorRole.Epoll)
-        epfd.use(engine.fileSystem) { loopEpoll ->
-            registerLoopDescriptors(engine, loopEpoll, transport.rawFd, hostPidfd.value)
-            NativeArena.ofConfined().use { arena ->
-                val events = EpollEventSegment.allocateArray(arena, EPOLL_EVENT_CAPACITY)
-                loopUntilExit(engine, loopEpoll, events, server)
-            }
-        }
-    }
-
-    private fun registerLoopDescriptors(
-        engine: NativeEngine,
-        epfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership>,
-        controlFd: Int,
-        hostPidFd: Int,
-    ) {
-        addEpollInterest(engine, epfd, controlFd, CONTROL_EVENT_TOKEN, NativeConstants.EPOLLIN or NativeConstants.EPOLLHUP or NativeConstants.EPOLLERR)
-        addEpollInterest(engine, epfd, hostPidFd, HOST_PIDFD_TOKEN, NativeConstants.EPOLLIN)
-    }
-
-    private fun addEpollInterest(
-        engine: NativeEngine,
-        epfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership>,
-        fd: Int,
-        token: Long,
-        eventsMask: Int,
-    ) {
-        NativeArena.ofConfined().use { arena ->
-            val ev = EpollEventSegment.allocate(arena)
-            ev.setEvents(eventsMask)
-            ev.setData(token)
-            engine.subprocess.epollCtl(epfd, NativeConstants.EPOLL_CTL_ADD, fd, ev.managed).getOrThrow("epoll_ctl(ADD)")
-        }
-    }
-
-    private fun loopUntilExit(
-        engine: NativeEngine,
-        epfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership>,
-        events: EpollEventSegment,
-        server: SealedSpawnerServer,
-    ) {
-        var keepRunning = true
-        while (keepRunning) {
-            val timeoutMs = server.enforceDeadlinesAndNextTimeoutMs(DEFAULT_POLL_TIMEOUT_MS)
-            val readyCount = pollOnce(engine, epfd, events, timeoutMs)
-            val _ = server.enforceDeadlinesAndNextTimeoutMs(DEFAULT_POLL_TIMEOUT_MS)
-            for (i in 0 until readyCount) {
-                val token = events.getData(i)
-                val revents = events.getEvents(i)
-                if (token == HOST_PIDFD_TOKEN) {
-                    keepRunning = false
-                } else if (token == CONTROL_EVENT_TOKEN && !handleControlReady(revents, server)) {
-                    keepRunning = false
-                }
-            }
-        }
-    }
-
-    private fun pollOnce(
-        engine: NativeEngine,
-        epfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership>,
-        events: EpollEventSegment,
-        timeoutMs: Int,
-    ): Int {
-        while (true) {
-            when (val res = engine.subprocess.epollWait(epfd, events.managed, EPOLL_EVENT_CAPACITY, timeoutMs)) {
-                is LinuxNative.SyscallResult.Success -> return res.value.toInt()
-                is LinuxNative.SyscallResult.Error -> {
-                    if (res.errno == NativeConstants.EINTR) continue
-                    res.throwErrno("epoll_wait(helper)")
-                }
-            }
-        }
-    }
-
-    private fun handleControlReady(
-        revents: Int,
-        server: SealedSpawnerServer,
-    ): Boolean {
-        if ((revents and NativeConstants.EPOLLIN) != 0) {
-            return server.processNextControlPacket()
-        }
-        return (revents and (NativeConstants.EPOLLHUP or NativeConstants.EPOLLERR)) == 0
+        SeqpacketSidecarLoop.run(
+            engine = engine,
+            controlFd = transport.rawFd,
+            hostPidfd = hostPidfd,
+            defaultTimeoutMs = DEFAULT_POLL_TIMEOUT_MS,
+            enforceDeadlinesAndNextTimeoutMs = server::enforceDeadlinesAndNextTimeoutMs,
+            onControlReadable = server::processNextControlPacket,
+            label = "helper",
+        )
     }
 
     private class KernelHelperBootstrap(

@@ -6,6 +6,7 @@ import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.ResourceRetirement
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -298,7 +299,7 @@ internal class ConfinedHelperJob(
         val ticket = Ticket(command)
         val rejected = synchronized(gate) { tryEnqueueMailbox(ticket) }
         if (rejected != null) {
-            val cleanup = SocketCleanup(rejected)
+            val cleanup = ResourceRetirement().apply { record(rejected) }
             if (command is Command.OfferRoot) cleanup.attempt(command.owner::retire)
             ticket.reply.complete(ConfinedStage.Failed(requireNotNull(cleanup.failure)))
         }
@@ -581,7 +582,7 @@ internal class ConfinedHelperJob(
         }
         val (tickets, read, owner) = disposition
         val cause = disposition.cause
-        val cleanup = SocketCleanup(cause)
+        val cleanup = ResourceRetirement().apply { record(cause) }
         try {
             tickets.forEach { ticket -> (ticket.command as? Command.OfferRoot)?.owner?.let { cleanup.attempt(it::retire) } }
             owner?.let { cleanup.attempt(it::retire) }
@@ -628,9 +629,9 @@ internal class ConfinedHelperJob(
     }
 
     fun awaitQuiescence(remainingNanos: () -> Long) {
-        if (ioQuiesced.count != 0L) SocketCleanup.await(remainingNanos()) { ioQuiesced.await(it, TimeUnit.NANOSECONDS) }
+        if (ioQuiesced.count != 0L) awaitCleanupDeadline(remainingNanos()) { ioQuiesced.await(it, TimeUnit.NANOSECONDS) }
         val owner = synchronized(gate) { readPhase.claimOrNull }
-        if (owner != null && owner.quiesced.count != 0L) SocketCleanup.await(remainingNanos()) { owner.quiesced.await(it, TimeUnit.NANOSECONDS) }
+        if (owner != null && owner.quiesced.count != 0L) awaitCleanupDeadline(remainingNanos()) { owner.quiesced.await(it, TimeUnit.NANOSECONDS) }
     }
 
     val cancelled: Boolean get() = synchronized(gate) { lifecycle.terminalOrNull != null }

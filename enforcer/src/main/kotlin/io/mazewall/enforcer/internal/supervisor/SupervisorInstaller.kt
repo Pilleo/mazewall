@@ -104,9 +104,9 @@ internal object SupervisorInstaller {
                 }
             },
             rollback = {
-                val cleanup = SocketCleanup()
+                val cleanup = ResourceRetirement()
                 acquired.forEach { cleanup.attempt { it.unregister(tid) } }
-                cleanup.rethrow()
+                cleanup.finish()
             },
         )
         return SupervisorSession { acquired.forEach { it.unregister(tid) } }
@@ -145,10 +145,12 @@ internal object SupervisorInstaller {
         native: NativeEngine,
         userNotifSupported: Boolean,
         coordinator: SupervisorSeccompNotifInstaller.UncontainedCoordinator? = null,
+        isSubstrateVm: () -> Boolean = ::isSubstrateVmRuntime,
     ): SupervisorSession {
         requireReusableInstallations()
         check(installations.get().isEmpty() && liveInstallations.get().isEmpty()) { "Live supervision requires a fresh platform thread" }
         validateNotVirtual()
+        requireExecutableMappingsAllowed(policy, isSubstrateVm)
         val filter = BpfFilter.build(Arch.current(), policy)
         val lifetime = LiveInstallationLifetime(Thread.currentThread(), native, receipt, activeLiveInstallations::remove)
         activeLiveInstallations.add(lifetime)
@@ -194,18 +196,19 @@ internal object SupervisorInstaller {
         native: NativeEngine,
         userNotifSupported: Boolean,
         coordinator: SupervisorSeccompNotifInstaller.UncontainedCoordinator? = null,
+        isSubstrateVm: () -> Boolean = ::isSubstrateVmRuntime,
     ): SupervisorSession {
         requireReusableInstallations()
         check(liveInstallations.get().isEmpty()) { "Cannot install Legacy supervision over a Live listener" }
         check(installations.get().all { it.capturedScoping.matches(capturedScoping) }) {
             "Cannot replace the scoping policy of a permanent supervised filter; use a new platform thread"
         }
+        // Assert not a virtual thread per Loom carrier poisoning rules
+        validateNotVirtual()
+        requireExecutableMappingsAllowed(policy, isSubstrateVm)
         ValidationListenerPreload.ensureLoaded()
         val context = SupervisorDaemonManager.getInstance().getOrSpawnSharedDaemon(native)
         val arch = Arch.current()
-
-        // Assert not a virtual thread per Loom carrier poisoning rules
-        validateNotVirtual()
 
         val filter = BpfFilter.build(arch, policy)
         val tid = native.process.gettid()
@@ -262,5 +265,19 @@ internal object SupervisorInstaller {
                 attempt(session::retire)
             },
         )
+    }
+
+    private fun isSubstrateVmRuntime(): Boolean =
+        "runtime" == System.getProperty("org.graalvm.nativeimage.imagecode") &&
+            "Substrate VM" == System.getProperty("java.vm.name")
+
+    private fun requireExecutableMappingsAllowed(
+        policy: PolicyDefinition<*>,
+        isSubstrateVm: () -> Boolean,
+    ) {
+        require(policy.allowMmapExec || isSubstrateVm()) {
+            "allowMmapExec=false is not permitted on HotSpot for supervised filters because denying PROT_EXEC " +
+                "mappings can crash the JVM; set allowMmapExec=true or run on GraalVM Substrate VM."
+        }
     }
 }
