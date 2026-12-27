@@ -151,16 +151,51 @@ internal object PathRouter {
         "tools/ci/src/main/kotlin/io/mazewall/ci/GhClient.kt",
     )
 
-    private val INTEGRATIONS_SAFE_SKIP_PREFIXES = listOf(
+    private const val GO_TRIGGER_PREFIX = "profiler/hotspot-agentless/"
+    private const val ENRICHER_CORE_TRIGGER_PREFIX = "profiler/enricher-core/"
+    private const val JVM_ENRICHER_TRIGGER_PREFIX = "profiler/jvm-enricher/"
+    private const val IG_ENRICHER_TRIGGER_PREFIX = "profiler/ig-enricher/"
+
+    private val PROFILER_GO_AND_ENRICHER_PREFIXES = listOf(
+        GO_TRIGGER_PREFIX,
+        ENRICHER_CORE_TRIGGER_PREFIX,
+        JVM_ENRICHER_TRIGGER_PREFIX,
+        IG_ENRICHER_TRIGGER_PREFIX,
+    )
+
+    private val DOCS_AND_AGENTS_PREFIXES = listOf(
         "docs/",
         ".agents/",
-        "infra/",
-        "scripts/",
-        "profiler/hotspot-agentless/",
-        "profiler/enricher-core/",
-        "profiler/jvm-enricher/",
-        "profiler/ig-enricher/",
     )
+
+    private val COMMON_NON_KERNEL_PREFIXES = listOf(
+        "demos/",
+        "integrations/",
+        "detekt-rules/",
+        "config/",
+        "tests/",
+    )
+
+    private val SBOB_KERNEL_TARGETS = listOf(
+        BaselineKernelTarget.SBOB_AGENT,
+        BaselineKernelTarget.SBOB_SPRING_BOOT,
+        BaselineKernelTarget.SBOB_ADAPTERS,
+    )
+
+    private val SBOB_KERNEL_MODULE_PREFIXES = listOf(
+        "sbob/annotations/",
+        "sbob/core/",
+        "sbob/runtime/",
+        "sbob/agent/",
+        "sbob/spring-boot/",
+        "sbob/adapters/",
+        "sbob/micronaut/",
+    )
+
+    private val INTEGRATIONS_SAFE_SKIP_PREFIXES =
+        DOCS_AND_AGENTS_PREFIXES +
+            listOf("infra/", "scripts/") +
+            PROFILER_GO_AND_ENRICHER_PREFIXES
 
     private val PUBLISH_ONLY_EXACT = setOf(
         ".github/workflows/_publish-preview.yml",
@@ -176,11 +211,6 @@ internal object PathRouter {
         "platform/src/main/java/io/mazewall/ffi/internal/LiveStackBootstrap.java",
         "platform/src/main/java/io/mazewall/ffi/internal/ProductionDeploymentVerifier.java",
     )
-
-    private const val GO_TRIGGER_PREFIX = "profiler/hotspot-agentless/"
-    private const val ENRICHER_CORE_TRIGGER_PREFIX = "profiler/enricher-core/"
-    private const val JVM_ENRICHER_TRIGGER_PREFIX = "profiler/jvm-enricher/"
-    private const val IG_ENRICHER_TRIGGER_PREFIX = "profiler/ig-enricher/"
 
     private val SHARED_CORE_PREFIXES = listOf(
         "platform/",
@@ -211,37 +241,26 @@ internal object PathRouter {
         "portals/gradle.lockfile",
     )
 
-    private val CONFINED_SAFE_SKIP_PREFIXES = listOf(
-        "docs/",
-        ".agents/",
-        "demos/",
-        "integrations/",
-        "detekt-rules/",
-        "config/",
-        "tests/",
-        "portals/",
-        "profiler/",
-        "profiler-jvmti-ebpf/",
-        "test-support/containers/",
-        "sbob/",
-    )
+    private val CONFINED_SAFE_SKIP_PREFIXES =
+        DOCS_AND_AGENTS_PREFIXES +
+            COMMON_NON_KERNEL_PREFIXES +
+            listOf(
+                "portals/",
+                "profiler/",
+                "profiler-jvmti-ebpf/",
+                "test-support/containers/",
+                "sbob/",
+            )
 
-    private val BASELINE_KERNEL_SAFE_SKIP_PREFIXES = listOf(
-        "docs/",
-        ".agents/",
-        "demos/",
-        "integrations/",
-        "detekt-rules/",
-        "config/",
-        "tests/",
-        "portals/codegen/",
-        "profiler/hotspot-agentless/",
-        "profiler/enricher-core/",
-        "profiler/jvm-enricher/",
-        "profiler/ig-enricher/",
-        "profiler-jvmti-ebpf/",
-        "sbob/",
-    )
+    private val BASELINE_KERNEL_SAFE_SKIP_PREFIXES =
+        DOCS_AND_AGENTS_PREFIXES +
+            COMMON_NON_KERNEL_PREFIXES +
+            listOf(
+                "portals/codegen/",
+                "profiler-jvmti-ebpf/",
+                "sbob/",
+            ) +
+            PROFILER_GO_AND_ENRICHER_PREFIXES
 
     private val SAFE_SKIP_EXACT = setOf(
         ".github/dependabot.yml",
@@ -432,12 +451,7 @@ internal object PathRouter {
         return IntegrationsFlags(buildLogic = true, springDemos = true, demos = true, consumers = true, tierE = true)
     }
 
-    private fun isKotlinProfilerPath(path: String): Boolean =
-        path.startsWith("profiler/") &&
-            !path.startsWith(GO_TRIGGER_PREFIX) &&
-            !path.startsWith(ENRICHER_CORE_TRIGGER_PREFIX) &&
-            !path.startsWith(JVM_ENRICHER_TRIGGER_PREFIX) &&
-            !path.startsWith(IG_ENRICHER_TRIGGER_PREFIX)
+    private fun isKotlinProfilerPath(path: String): Boolean = path.startsWith("profiler/") && PROFILER_GO_AND_ENRICHER_PREFIXES.none(path::startsWith)
 
     private fun isProfilerKernelPath(path: String): Boolean =
         path == "profiler-jvmti-ebpf/native/tests/TierEAllTargetWorkload.java" ||
@@ -449,14 +463,7 @@ internal object PathRouter {
             path.startsWith("portals/runtime/") ||
             path in PORTALS_RUNTIME_EXACT
 
-    private fun isSbobKernelPath(path: String): Boolean =
-        path.startsWith("sbob/annotations/") ||
-            path.startsWith("sbob/core/") ||
-            path.startsWith("sbob/runtime/") ||
-            path.startsWith("sbob/agent/") ||
-            path.startsWith("sbob/spring-boot/") ||
-            path.startsWith("sbob/adapters/") ||
-            path.startsWith("sbob/micronaut/")
+    private fun isSbobKernelPath(path: String): Boolean = SBOB_KERNEL_MODULE_PREFIXES.any(path::startsWith)
 
     private fun classifyBaselineKernelPath(path: String): Collection<BaselineKernelTarget> {
         if (
@@ -469,12 +476,7 @@ internal object PathRouter {
             return listOf(BaselineKernelTarget.FULL)
         }
         if (path.startsWith("sbob/schema/")) {
-            return listOf(
-                BaselineKernelTarget.PROFILER,
-                BaselineKernelTarget.SBOB_AGENT,
-                BaselineKernelTarget.SBOB_SPRING_BOOT,
-                BaselineKernelTarget.SBOB_ADAPTERS,
-            )
+            return listOf(BaselineKernelTarget.PROFILER) + SBOB_KERNEL_TARGETS
         }
         if (isProfilerKernelPath(path)) {
             return listOf(BaselineKernelTarget.PROFILER)
@@ -483,11 +485,7 @@ internal object PathRouter {
             return listOf(BaselineKernelTarget.PORTALS_WORKER, BaselineKernelTarget.PORTALS_RUNTIME)
         }
         if (isSbobKernelPath(path)) {
-            return listOf(
-                BaselineKernelTarget.SBOB_AGENT,
-                BaselineKernelTarget.SBOB_SPRING_BOOT,
-                BaselineKernelTarget.SBOB_ADAPTERS,
-            )
+            return SBOB_KERNEL_TARGETS
         }
         if (path in SAFE_SKIP_EXACT || BASELINE_KERNEL_SAFE_SKIP_PREFIXES.any(path::startsWith)) {
             return emptyList()

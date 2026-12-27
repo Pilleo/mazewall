@@ -299,3 +299,108 @@ if [[ "$trace_joined" != "START A,END A,START B,END B" && "$trace_joined" != "ST
   fail "case 8 (kernel-check.lock): overlapping kernelCheck execution detected: $trace_joined"
 fi
 echo "PASS: case 8 — pre-push defaults to --max-workers=2 and serializes kernelCheck ($trace_joined)"
+
+# 9. MAZEWALL_POLITE_NO_PRIORITY=1 skips systemd-run/nice/ionice while holding slot FD 8 and throttling siblings.
+BIN_9="$FIXTURE/bin-9"
+WRAPPER_LOG_9="$FIXTURE/wrapper-9.log"
+SLOTS_9="$FIXTURE/slots-9"
+mkdir -p "$BIN_9" "$SLOTS_9"
+: > "$WRAPPER_LOG_9"
+for tool in systemd-run nice ionice; do
+  cat > "$BIN_9/$tool" <<WRAP
+#!/usr/bin/env bash
+printf '%s\n' "$tool" >> "$WRAPPER_LOG_9"
+exit 99
+WRAP
+  chmod +x "$BIN_9/$tool"
+done
+
+HOLD_READY_9="$FIXTURE/hold-9.ready"
+HOLD_RELEASE_9="$FIXTURE/hold-9.release"
+HOLD_GRADLEW_9="$FIXTURE/hold-gradlew-9"
+cat > "$HOLD_GRADLEW_9" <<'HOLDMOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+: > "$HOLD_READY_9"
+while [[ ! -e "$HOLD_RELEASE_9" ]]; do
+  sleep 0.05
+done
+exit 0
+HOLDMOCK
+chmod +x "$HOLD_GRADLEW_9"
+
+HOLD_READY_9="$HOLD_READY_9" \
+  HOLD_RELEASE_9="$HOLD_RELEASE_9" \
+  PATH="$BIN_9:$PATH" \
+  MAZEWALL_DISABLE_SYSTEMD_SLICE=0 \
+  MAZEWALL_POLITE_NO_PRIORITY=1 \
+  MAZEWALL_POLITE_GRADLEW="$HOLD_GRADLEW_9" \
+  MAZEWALL_POLITE_CPUS=12 \
+  MAZEWALL_BUILD_SLOTS_DIR="$SLOTS_9" \
+  "$POLITE" :platform:test > "$FIXTURE/hold-9.out" 2>"$FIXTURE/hold-9.err" &
+hold_9_pid="$!"
+BG_PIDS+=("$hold_9_pid")
+
+wait_9_attempts=0
+while [[ ! -e "$HOLD_READY_9" ]] && (( wait_9_attempts < 50 )); do
+  sleep 0.1
+  wait_9_attempts=$(( wait_9_attempts + 1 ))
+done
+[[ -e "$HOLD_READY_9" ]] || fail "case 9: timed out waiting for no-priority gradlew-polite child"
+[[ ! -s "$WRAPPER_LOG_9" ]] || fail "case 9: priority wrapper invoked under MAZEWALL_POLITE_NO_PRIORITY=1: $(tr '\n' ' ' < "$WRAPPER_LOG_9")"
+
+ARGS_9="$FIXTURE/args-9"
+ARGS_OUT="$ARGS_9" \
+  MAZEWALL_POLITE_NO_PRIORITY=1 \
+  MAZEWALL_POLITE_GRADLEW="$MOCK_GRADLEW" \
+  MAZEWALL_POLITE_CPUS=12 \
+  MAZEWALL_BUILD_SLOTS_DIR="$SLOTS_9" \
+  "$POLITE" :enforcer:test 2>"$FIXTURE/err-9"
+printf '%s\n' \
+  --max-workers=2 \
+  -Pmazewall.test.maxParallelForks=1 \
+  -Pmazewall.freshJvm.maxParallelForks=1 \
+  :enforcer:test > "$FIXTURE/expected-9"
+diff -u "$FIXTURE/expected-9" "$ARGS_9" || fail "case 9 (sibling throttle): unexpected gradle args"
+grep -Fq 'concurrent: 2 active' "$FIXTURE/err-9" || fail "case 9 (sibling throttle): missing concurrent status line"
+
+: > "$HOLD_RELEASE_9"
+wait "$hold_9_pid" || fail "case 9: holder exited non-zero"
+echo "PASS: case 9 — MAZEWALL_POLITE_NO_PRIORITY=1 skips priority wrappers while holding a build slot"
+
+# 10. pre-push invokes gradlew-polite with MAZEWALL_POLITE_NO_PRIORITY=1 and --no-daemon.
+REPO_10="$FIXTURE/push-repo-10"
+REMOTE_10="$FIXTURE/push-remote-10.git"
+mkdir -p "$REPO_10/hooks" "$REPO_10/scripts"
+cp "$CONFINED_BUILD_LANE" "$REPO_10/scripts/"
+cp "$PRE_PUSH" "$REPO_10/hooks/pre-push"
+chmod +x "$REPO_10/hooks/pre-push"
+printf 'include(":enforcer")\n' > "$REPO_10/settings.gradle.kts"
+cat > "$REPO_10/scripts/gradlew-polite" <<'POLITEMARKER'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "${MAZEWALL_POLITE_NO_PRIORITY:-<unset>}" > "$NO_PRIORITY_OUT_10"
+printf '%s\n' "$@" > "$ARGS_OUT_10"
+exit 0
+POLITEMARKER
+chmod +x "$REPO_10/scripts/gradlew-polite"
+printf 'val init = 1\n' > "$REPO_10/App.kt"
+git -C "$REPO_10" init -q --initial-branch=master
+git -C "$REPO_10" add .
+git -C "$REPO_10" commit -qm baseline
+git init -q --bare "$REMOTE_10"
+git -C "$REPO_10" remote add origin "$REMOTE_10"
+git -C "$REPO_10" push -q origin master
+printf 'val init = 2\n' > "$REPO_10/App.kt"
+git -C "$REPO_10" add App.kt
+git -C "$REPO_10" commit -qm "change 10"
+
+NO_PRIORITY_OUT_10="$FIXTURE/no-priority-10" \
+  ARGS_OUT_10="$FIXTURE/push-args-10" \
+  XDG_RUNTIME_DIR="$FIXTURE/runtime-10" \
+  MAZEWALL_PREPUSH_HISTORY_FILE="$FIXTURE/prepush-history-10.tsv" \
+  git -C "$REPO_10" -c core.hooksPath="$REPO_10/hooks" push origin master > "$FIXTURE/push-10.log" 2>&1 \
+  || fail "case 10 (pre-push gradlew-polite): push failed"
+[[ "$(cat "$FIXTURE/no-priority-10")" == "1" ]] || fail "case 10: pre-push did not pass MAZEWALL_POLITE_NO_PRIORITY=1"
+grep -qx -- '--no-daemon' "$FIXTURE/push-args-10" || fail "case 10: pre-push did not pass --no-daemon"
+echo "PASS: case 10 — pre-push invokes gradlew-polite with MAZEWALL_POLITE_NO_PRIORITY=1 and --no-daemon"

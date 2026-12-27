@@ -3,6 +3,9 @@ package io.mazewall.build
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 
 class VerifySupportedApiSurfaceTest {
     private fun cleanPlatformSnapshot(): ApiSnapshotInput =
@@ -128,5 +131,46 @@ class VerifySupportedApiSurfaceTest {
             )
         val violations = SupportedApiSurfacePolicy.findViolations(cleanPlatformSnapshot(), listOf(unknown))
         assertEquals(listOf("Unknown API snapshot 'unexpected/api/unexpected.api' has no forbidden-symbol policy"), violations)
+    }
+
+    @Test
+    fun `newly discovered published module snapshot applies universal forbidden symbols`(
+        @TempDir tempDir: Path,
+    ) {
+        Files.writeString(
+            tempDir.resolve("settings.gradle.kts"),
+            """
+            include(":platform")
+            include(":new:mod")
+            include(":internal:unpub")
+            """.trimIndent() + "\n",
+        )
+        Files.createDirectories(tempDir.resolve("platform/api"))
+        Files.writeString(tempDir.resolve("platform/build.gradle.kts"), """id("mazewall.publishing-conventions")""")
+        Files.writeString(tempDir.resolve("platform/api/platform.api"), "")
+
+        Files.createDirectories(tempDir.resolve("new/mod/api"))
+        Files.writeString(tempDir.resolve("new/mod/build.gradle.kts"), """id("mazewall.publishing-conventions")""")
+        Files.writeString(tempDir.resolve("new/mod/api/mod.api"), "")
+
+        Files.createDirectories(tempDir.resolve("internal/unpub/api"))
+        Files.writeString(tempDir.resolve("internal/unpub/build.gradle.kts"), "")
+        Files.writeString(tempDir.resolve("internal/unpub/api/unpub.api"), "")
+
+        val discovered = SupportedApiSurfacePolicy.discoverModuleSnapshotRelativePaths(tempDir)
+        assertEquals(listOf("new/mod/api/mod.api"), discovered)
+
+        val cleanNew = ApiSnapshotInput("new/mod/api/mod.api", "mod.api", "public final class io/mazewall/mod/Api {}\n")
+        assertEquals(emptyList<String>(), SupportedApiSurfacePolicy.findViolations(cleanPlatformSnapshot(), listOf(cleanNew), discovered.toSet()))
+
+        val badNew =
+            ApiSnapshotInput(
+                "new/mod/api/mod.api",
+                "mod.api",
+                "public final class io/mazewall/ffi/Raw {}\npublic final class java/lang/foreign/Arena {}\n",
+            )
+        val violations = SupportedApiSurfacePolicy.findViolations(cleanPlatformSnapshot(), listOf(badNew), discovered.toSet())
+        assertTrue("mod.api exposes io/mazewall/ffi/" in violations)
+        assertTrue("mod.api exposes java/lang/foreign/" in violations)
     }
 }
