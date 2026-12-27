@@ -1,7 +1,11 @@
 package io.mazewall.sbob.core
 
+import io.mazewall.sbob.core.internal.MarkdownSanitizer
+import io.mazewall.sbob.core.internal.ZipHygieneScanner
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
+import io.mazewall.sbob.schema.LandlockTsyncPolicy
+import io.mazewall.sbob.schema.ProfilePolicy
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobJvmProfile
 import io.mazewall.sbob.schema.SbobSealManifest
@@ -17,10 +21,14 @@ import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.zip.ZipException
-import java.util.zip.ZipFile
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
+
+private const val UNRESOLVED_ENV_MARKER = "<unresolved-env>"
+private const val FULL_ENV_MARKER = "<full-env-map>"
+private const val UNRESOLVED_SYSPROP_MARKER = "<unresolved-sysprop>"
+private const val FULL_SYSPROPS_MARKER = "<full-sysprops-map>"
+private const val REMOVED_SCOPE_SUFFIX = " (removed)"
 
 /** Output format for [SbobProfileDiff.render]. */
 public enum class SbobDiffFormat {
@@ -63,7 +71,9 @@ public data class SbobProfileDiff(
             addedStartupEffects.isNotEmpty() ||
                 addedSteadyStateEffects.isNotEmpty() ||
                 addedEnvVars.isNotEmpty() ||
+                addedSystemProperties.any { it == UNRESOLVED_SYSPROP_MARKER || it == FULL_SYSPROPS_MARKER } ||
                 addedBundledNativeLibraries.isNotEmpty() ||
+                addedJdkModules.isNotEmpty() ||
                 addedWaiverIds.isNotEmpty() ||
                 requiresNativeAccessEscalated ||
                 scopedEntrypointEscalations.isNotEmpty()
@@ -80,7 +90,9 @@ public data class SbobProfileDiff(
     /** Renders a concise human-readable text diff summary. */
     public fun toText(): String =
         buildString {
-            appendLine("SBoB Profile Diff: $baselineProfileName -> $candidateProfileName (hasEscalation=$hasEscalation)")
+            val base = MarkdownSanitizer.sanitizeTerminal(baselineProfileName)
+            val cand = MarkdownSanitizer.sanitizeTerminal(candidateProfileName)
+            appendLine("SBoB Profile Diff: $base -> $cand (hasEscalation=$hasEscalation)")
             appendTextList("  + startupEffects", addedStartupEffects.map(JvmEffect::name))
             appendTextList("  - startupEffects", removedStartupEffects.map(JvmEffect::name))
             appendTextList("  + steadyStateEffects", addedSteadyStateEffects.map(JvmEffect::name))
@@ -98,8 +110,9 @@ public data class SbobProfileDiff(
                 appendLine("  + requiresNativeAccess: false -> true")
             }
             for (esc in scopedEntrypointEscalations) {
-                val label = if (esc.isNewEntrypoint) "new" else "widened"
-                appendLine("  + scopedEntrypoint (${esc.id}, $label): ${esc.addedEffects.joinToString(", ") { it.name }}")
+                val label = scopedEscalationLabel(esc)
+                val safeId = MarkdownSanitizer.sanitizeTerminal(esc.id)
+                appendLine("  + scopedEntrypoint ($safeId, $label): ${esc.addedEffects.joinToString(", ") { it.name }}")
             }
         }
 
@@ -110,7 +123,10 @@ public data class SbobProfileDiff(
     public fun toMarkdown(): String =
         buildString {
             val status = if (hasEscalation) "ESCALATION DETECTED" else "NO ESCALATION"
-            appendLine("### SBoB Capability Diff: `$baselineProfileName` -> `$candidateProfileName`")
+            appendLine(
+                "### SBoB Capability Diff: ${MarkdownSanitizer.mdCode(baselineProfileName)} -> " +
+                    MarkdownSanitizer.mdCode(candidateProfileName),
+            )
             appendLine()
             appendLine("**Status:** $status")
             appendLine()
@@ -130,9 +146,9 @@ public data class SbobProfileDiff(
                 appendLine()
                 appendLine("#### Scoped Entrypoint Escalations")
                 for (esc in scopedEntrypointEscalations) {
-                    val label = if (esc.isNewEntrypoint) "new" else "widened"
-                    val effects = esc.addedEffects.joinToString(", ") { "`${it.name}`" }
-                    appendLine("- **`${esc.id}`** ($label): $effects")
+                    val label = scopedEscalationLabel(esc)
+                    val effects = esc.addedEffects.joinToString(", ") { "`${it.name}`" }.ifEmpty { "—" }
+                    appendLine("- **${MarkdownSanitizer.mdCode(esc.id)}** ($label): $effects")
                 }
             }
         }
@@ -140,7 +156,7 @@ public data class SbobProfileDiff(
     /** Renders a SARIF 2.1.0 JSON report for code-scanning integrations. */
     public fun toSarif(): String {
         val findings = buildSarifFindings()
-        val ruleIds = findings.map { it.first }.distinct()
+        val ruleIds = findings.map { it.ruleId }.distinct()
         val obj =
             buildJsonObject {
                 put("\$schema", "https://json.schemastore.org/sarif-2.1.0.json")
@@ -164,12 +180,21 @@ public data class SbobProfileDiff(
                             }
                         }
                         putJsonArray("results") {
-                            for ((ruleId, message) in findings) {
+                            for (finding in findings) {
                                 addJsonObject {
-                                    put("ruleId", ruleId)
-                                    put("level", sarifLevel(ruleId))
+                                    put("ruleId", finding.ruleId)
+                                    put("level", sarifLevel(finding.ruleId))
                                     putJsonObject("message") {
-                                        put("text", message)
+                                        put("text", finding.message)
+                                    }
+                                    putJsonArray("locations") {
+                                        addJsonObject {
+                                            putJsonObject("physicalLocation") {
+                                                putJsonObject("artifactLocation") {
+                                                    put("uri", toSarifUri(finding.location))
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -179,6 +204,12 @@ public data class SbobProfileDiff(
             }
         return prettyJson.encodeToString(JsonObject.serializer(), obj)
     }
+
+    private data class SarifFinding(
+        val ruleId: String,
+        val message: String,
+        val location: String,
+    )
 
     private fun toJsonObject(): JsonObject =
         buildJsonObject {
@@ -210,42 +241,66 @@ public data class SbobProfileDiff(
             }
         }
 
-    private fun buildSarifFindings(): List<Pair<String, String>> {
-        val findings = mutableListOf<Pair<String, String>>()
+    private fun buildSarifFindings(): List<SarifFinding> {
+        val findings = mutableListOf<SarifFinding>()
         addedSteadyStateEffects.forEach { fx ->
-            findings.add("SBOB-DIFF-STEADY-EFFECT" to "Added steady-state effect ${fx.name} in $candidateProfileName")
+            findings.add(SarifFinding("SBOB-DIFF-STEADY-EFFECT", "Added steady-state effect ${fx.name} in $candidateProfileName", candidateProfileName))
         }
         addedStartupEffects.forEach { fx ->
-            findings.add("SBOB-DIFF-STARTUP-EFFECT" to "Added startup effect ${fx.name} in $candidateProfileName")
+            findings.add(SarifFinding("SBOB-DIFF-STARTUP-EFFECT", "Added startup effect ${fx.name} in $candidateProfileName", candidateProfileName))
         }
         addedEnvVars.forEach { env ->
-            findings.add("SBOB-DIFF-ENV-VAR" to "Added environment variable read '$env' in $candidateProfileName")
+            findings.add(SarifFinding("SBOB-DIFF-ENV-VAR", "Added environment variable read '$env' in $candidateProfileName", candidateProfileName))
         }
+        addedSystemProperties
+            .filter { it == UNRESOLVED_SYSPROP_MARKER || it == FULL_SYSPROPS_MARKER }
+            .forEach { prop ->
+                findings.add(SarifFinding("SBOB-DIFF-SYSPROP", "Added wildcard system property read '$prop' in $candidateProfileName", candidateProfileName))
+            }
         addedBundledNativeLibraries.forEach { lib ->
-            findings.add("SBOB-DIFF-NATIVE-LIB" to "Added bundled native library '$lib' in $candidateProfileName")
+            findings.add(SarifFinding("SBOB-DIFF-NATIVE-LIB", "Added or changed bundled native library '$lib' in $candidateProfileName", lib.substringBefore(" (sha256:")))
+        }
+        addedJdkModules.forEach { mod ->
+            findings.add(SarifFinding("SBOB-DIFF-JDK-MODULE", "Added JDK module '$mod' in $candidateProfileName", candidateProfileName))
         }
         if (requiresNativeAccessEscalated) {
-            findings.add("SBOB-DIFF-NATIVE-ACCESS" to "requiresNativeAccess escalated from false to true in $candidateProfileName")
+            findings.add(SarifFinding("SBOB-DIFF-NATIVE-ACCESS", "requiresNativeAccess escalated from false to true in $candidateProfileName", candidateProfileName))
         }
         addedWaiverIds.forEach { id ->
-            findings.add("SBOB-DIFF-WAIVER" to "Added waiver '$id' in $candidateProfileName")
+            findings.add(SarifFinding("SBOB-DIFF-WAIVER", "Added or widened waiver/exception '$id' in $candidateProfileName", candidateProfileName))
         }
         scopedEntrypointEscalations.forEach { esc ->
-            val names = esc.addedEffects.joinToString(", ") { it.name }
-            findings.add("SBOB-DIFF-SCOPED-ENTRYPOINT" to "Scoped entrypoint '${esc.id}' added effects: $names")
+            val msg =
+                if (esc.id.endsWith(REMOVED_SCOPE_SUFFIX)) {
+                    "Scoped entrypoint '${esc.id.removeSuffix(REMOVED_SCOPE_SUFFIX)}' was removed in $candidateProfileName"
+                } else {
+                    "Scoped entrypoint '${esc.id}' added effects: ${esc.addedEffects.joinToString(", ") { it.name }}"
+                }
+            findings.add(SarifFinding("SBOB-DIFF-SCOPED-ENTRYPOINT", msg, candidateProfileName))
         }
         return findings
     }
 
     private companion object {
         private val prettyJson = Json { prettyPrint = true }
+        private const val HEX_DIGITS = "0123456789ABCDEF"
+        private const val BYTE_MASK = 0xFF
+        private const val NIBBLE_SHIFT = 4
+        private const val NIBBLE_MASK = 0x0F
+
+        fun scopedEscalationLabel(esc: ScopedEntrypointEscalation): String =
+            when {
+                esc.id.endsWith(REMOVED_SCOPE_SUFFIX) -> "removed"
+                esc.isNewEntrypoint -> "new"
+                else -> "widened"
+            }
 
         fun StringBuilder.appendTextList(
             label: String,
             items: List<String>,
         ) {
             if (items.isNotEmpty()) {
-                appendLine("$label: ${items.joinToString(", ")}")
+                appendLine("$label: ${items.joinToString(", ") { MarkdownSanitizer.sanitizeTerminal(it) }}")
             }
         }
 
@@ -257,8 +312,8 @@ public data class SbobProfileDiff(
             if (added.isEmpty() && removed.isEmpty()) {
                 return
             }
-            val addedText = if (added.isEmpty()) "—" else added.joinToString(", ") { "`$it`" }
-            val removedText = if (removed.isEmpty()) "—" else removed.joinToString(", ") { "`$it`" }
+            val addedText = if (added.isEmpty()) "—" else added.joinToString(", ") { MarkdownSanitizer.mdCode(it, inTable = true) }
+            val removedText = if (removed.isEmpty()) "—" else removed.joinToString(", ") { MarkdownSanitizer.mdCode(it, inTable = true) }
             appendLine("| $label | $addedText | $removedText |")
         }
 
@@ -276,10 +331,12 @@ public data class SbobProfileDiff(
                 "SBOB-DIFF-STEADY-EFFECT" -> "New steady-state JVM effect introduced"
                 "SBOB-DIFF-STARTUP-EFFECT" -> "New startup JVM effect introduced"
                 "SBOB-DIFF-ENV-VAR" -> "New environment variable read introduced"
-                "SBOB-DIFF-NATIVE-LIB" -> "New bundled native library introduced"
+                "SBOB-DIFF-SYSPROP" -> "Wildcard system property read introduced"
+                "SBOB-DIFF-NATIVE-LIB" -> "New or modified bundled native library introduced"
+                "SBOB-DIFF-JDK-MODULE" -> "New JDK module added to jlink closure"
                 "SBOB-DIFF-NATIVE-ACCESS" -> "Native access requirement escalated"
-                "SBOB-DIFF-WAIVER" -> "New build-time escape waiver introduced"
-                "SBOB-DIFF-SCOPED-ENTRYPOINT" -> "Scoped entrypoint capability envelope widened"
+                "SBOB-DIFF-WAIVER" -> "New or widened waiver, bounded escape, or invariant weakening introduced"
+                "SBOB-DIFF-SCOPED-ENTRYPOINT" -> "Scoped entrypoint capability envelope widened or removed"
                 else -> "SBoB capability escalation"
             }
 
@@ -291,11 +348,41 @@ public data class SbobProfileDiff(
                 -> "error"
                 else -> "warning"
             }
+
+        fun toSarifUri(rawSubject: String): String {
+            val raw = rawSubject.trimStart('/').ifEmpty { "sbob-profile" }
+            val bytes = raw.toByteArray(StandardCharsets.UTF_8)
+            return buildString(bytes.size) {
+                for (b in bytes) {
+                    val c = b.toInt() and BYTE_MASK
+                    val safe =
+                        c in 'A'.code..'Z'.code ||
+                            c in 'a'.code..'z'.code ||
+                            c in '0'.code..'9'.code ||
+                            c == '-'.code ||
+                            c == '.'.code ||
+                            c == '_'.code ||
+                            c == '~'.code ||
+                            c == '/'.code
+                    if (safe) {
+                        append(c.toChar())
+                    } else {
+                        append('%')
+                        append(HEX_DIGITS[c ushr NIBBLE_SHIFT])
+                        append(HEX_DIGITS[c and NIBBLE_MASK])
+                    }
+                }
+            }
+        }
     }
 }
 
 /** Loads and diffs [SbobJvmProfile] artifacts across YAML files, directories, and sealed JARs. */
 public object SbobProfileDiffer {
+    private const val MAX_PROFILE_YAML_BYTES: Long = 16L * 1024L * 1024L
+    private const val MAX_PROFILE_JAR_BYTES: Long = 256L * 1024L * 1024L
+    private const val SHORT_HASH_LEN = 12
+
     /** Loads an [SbobJvmProfile] from a YAML file, output directory, or sealed JAR archive. */
     public fun loadProfile(path: Path): SbobJvmProfile {
         if (!Files.exists(path)) {
@@ -304,7 +391,7 @@ public object SbobProfileDiffer {
         return when {
             Files.isDirectory(path) -> loadFromDirectory(path)
             path.fileName.toString().endsWith(".jar", ignoreCase = true) -> loadFromJar(path)
-            Files.isRegularFile(path) -> SbobJvmProfile.fromYaml(Files.readString(path, StandardCharsets.UTF_8))
+            Files.isRegularFile(path) -> readYamlBounded(path)
             else -> throw invalidInput("Unsupported SBoB profile path: $path")
         }
     }
@@ -322,20 +409,10 @@ public object SbobProfileDiffer {
         val candEnv = envVarsOf(candidate)
         val baseProps = systemPropertiesOf(baseline)
         val candProps = systemPropertiesOf(candidate)
-        val baseLibs = baseline.nativeLibraries.bundledLoadAllowed
-            .map { it.entryPath }
-            .toSet()
-        val candLibs = candidate.nativeLibraries.bundledLoadAllowed
-            .map { it.entryPath }
-            .toSet()
+        val (addedLibs, removedLibs) = computeNativeLibDiff(baseline, candidate)
         val baseMods = baseline.jdkModules.jlinkModules.toSet()
         val candMods = candidate.jdkModules.jlinkModules.toSet()
-        val baseWaivers = baseline.audit.appliedWaivers
-            .map { it.id }
-            .toSet()
-        val candWaivers = candidate.audit.appliedWaivers
-            .map { it.id }
-            .toSet()
+        val (addedWaivers, removedWaivers) = computeWaiverAndExceptionDiff(baseline, candidate)
         return SbobProfileDiff(
             baselineProfileName = profileLabel(baseline),
             candidateProfileName = profileLabel(candidate),
@@ -346,12 +423,12 @@ public object SbobProfileDiffer {
             addedEnvVars = (candEnv - baseEnv).sorted(),
             removedEnvVars = (baseEnv - candEnv).sorted(),
             addedSystemProperties = (candProps - baseProps).sorted(),
-            addedBundledNativeLibraries = (candLibs - baseLibs).sorted(),
-            removedBundledNativeLibraries = (baseLibs - candLibs).sorted(),
+            addedBundledNativeLibraries = addedLibs,
+            removedBundledNativeLibraries = removedLibs,
             addedJdkModules = (candMods - baseMods).sorted(),
             removedJdkModules = (baseMods - candMods).sorted(),
-            addedWaiverIds = (candWaivers - baseWaivers).sorted(),
-            removedWaiverIds = (baseWaivers - candWaivers).sorted(),
+            addedWaiverIds = addedWaivers,
+            removedWaiverIds = removedWaivers,
             requiresNativeAccessEscalated = !baseline.runtimeInvariants.requiresNativeAccess && candidate.runtimeInvariants.requiresNativeAccess,
             scopedEntrypointEscalations = computeScopedEscalations(baseline, candidate),
         )
@@ -368,32 +445,217 @@ public object SbobProfileDiffer {
         val target =
             candidates.firstOrNull(Files::isRegularFile)
                 ?: throw invalidInput("No sbob-jvm.yaml found under directory: $dir")
-        return SbobJvmProfile.fromYaml(Files.readString(target, StandardCharsets.UTF_8))
+        return readYamlBounded(target)
     }
+
+    private fun readYamlBounded(path: Path): SbobJvmProfile =
+        try {
+            val size = Files.size(path)
+            if (size > MAX_PROFILE_YAML_BYTES) {
+                throw invalidInput("SBoB profile '$path' exceeds maximum YAML size ($MAX_PROFILE_YAML_BYTES bytes)")
+            }
+            SbobJvmProfile.fromYaml(Files.readString(path, StandardCharsets.UTF_8))
+        } catch (ex: IOException) {
+            throw invalidInput("Failed to read SBoB profile '$path': ${ex.message.orEmpty()}", ex)
+        }
 
     private fun loadFromJar(jarPath: Path): SbobJvmProfile =
         try {
-            ZipFile(jarPath.toFile()).use { zip ->
-                val entry =
-                    zip.getEntry(SbobSealManifest.PATH_JVM_YAML)
-                        ?: throw invalidInput("Missing ${SbobSealManifest.PATH_JVM_YAML} inside JAR: $jarPath")
-                val yaml = zip.getInputStream(entry).use { String(it.readAllBytes(), StandardCharsets.UTF_8) }
-                SbobJvmProfile.fromYaml(yaml)
+            val size = Files.size(jarPath)
+            if (size > MAX_PROFILE_JAR_BYTES) {
+                throw invalidInput("JAR archive '$jarPath' exceeds maximum size ($MAX_PROFILE_JAR_BYTES bytes)")
             }
-        } catch (ex: ZipException) {
-            throw invalidInput("Invalid JAR archive '$jarPath': ${ex.message.orEmpty()}", ex)
+            val rawBytes = Files.readAllBytes(jarPath)
+            val (_, entries) =
+                ZipHygieneScanner.readVerifiedEntries(
+                    bytes = rawBytes,
+                    sourceLabel = jarPath.toString(),
+                    maxTotalUncompressedBytes = MAX_PROFILE_JAR_BYTES,
+                )
+            val yamlBytes =
+                entries[SbobSealManifest.PATH_JVM_YAML]
+                    ?: throw invalidInput("Missing ${SbobSealManifest.PATH_JVM_YAML} inside JAR: $jarPath")
+            if (yamlBytes.size.toLong() > MAX_PROFILE_YAML_BYTES) {
+                throw invalidInput("${SbobSealManifest.PATH_JVM_YAML} inside '$jarPath' exceeds maximum size ($MAX_PROFILE_YAML_BYTES bytes)")
+            }
+            SbobJvmProfile.fromYaml(String(yamlBytes, StandardCharsets.UTF_8))
         } catch (ex: IOException) {
             throw invalidInput("Failed to read JAR archive '$jarPath': ${ex.message.orEmpty()}", ex)
         }
+
+    private fun computeNativeLibDiff(
+        baseline: SbobJvmProfile,
+        candidate: SbobJvmProfile,
+    ): Pair<List<String>, List<String>> {
+        val baseByPath = baseline.nativeLibraries.bundledLoadAllowed.groupBy { it.entryPath }
+        val candByPath = candidate.nativeLibraries.bundledLoadAllowed.groupBy { it.entryPath }
+        val added = sortedSetOf<String>()
+        val removed = sortedSetOf<String>()
+        for ((path, candEntries) in candByPath) {
+            val baseEntries = baseByPath[path]
+            if (baseEntries == null) {
+                added.add(path)
+            } else {
+                val baseHashes = baseEntries.mapTo(HashSet()) { it.sha256 }
+                candEntries.filter { it.sha256 !in baseHashes }.forEach {
+                    added.add("$path (sha256:${it.sha256.take(SHORT_HASH_LEN)})")
+                }
+            }
+        }
+        for ((path, baseEntries) in baseByPath) {
+            val candEntries = candByPath[path]
+            if (candEntries == null) {
+                removed.add(path)
+            } else {
+                val candHashes = candEntries.mapTo(HashSet()) { it.sha256 }
+                baseEntries.filter { it.sha256 !in candHashes }.forEach {
+                    removed.add("$path (sha256:${it.sha256.take(SHORT_HASH_LEN)})")
+                }
+            }
+        }
+        return added.toList() to removed.toList()
+    }
+
+    private fun computeWaiverAndExceptionDiff(
+        baseline: SbobJvmProfile,
+        candidate: SbobJvmProfile,
+    ): Pair<List<String>, List<String>> {
+        val added = sortedSetOf<String>()
+        val removed = sortedSetOf<String>()
+        val baseById = baseline.audit.appliedWaivers.groupBy { it.id }
+        val candById = candidate.audit.appliedWaivers.groupBy { it.id }
+        for ((id, candList) in candById) {
+            val baseList = baseById[id]
+            if (baseList == null) {
+                added.add(id)
+            } else {
+                describeWidenedWaiver(id, baseList, candList)?.let(added::add)
+            }
+        }
+        (baseById.keys - candById.keys).forEach(removed::add)
+        val baseBounded = baseline.audit.boundedLibraryEscapes.toSet()
+        val candBounded = candidate.audit.boundedLibraryEscapes.toSet()
+        (candBounded - baseBounded).forEach { added.add("boundedLibraryEscape:$it") }
+        (baseBounded - candBounded).forEach { removed.add("boundedLibraryEscape:$it") }
+        computeInvariantWeakenings(baseline.runtimeInvariants, candidate.runtimeInvariants).forEach(added::add)
+        return added.toList() to removed.toList()
+    }
+
+    private fun describeWidenedWaiver(
+        id: String,
+        baseList: List<SbobJvmProfile.AppliedWaiver>,
+        candList: List<SbobJvmProfile.AppliedWaiver>,
+    ): String? {
+        val baseHashes = baseList.mapTo(HashSet()) { it.sha256 }
+        val baseMethods = baseList.flatMapTo(HashSet()) { it.coveredMethods }
+        val newHashes =
+            candList
+                .map { it.sha256 }
+                .filter { it !in baseHashes }
+                .distinct()
+                .sorted()
+        val newMethods =
+            candList
+                .flatMap { it.coveredMethods }
+                .filter { it !in baseMethods }
+                .distinct()
+                .sorted()
+        if (newHashes.isEmpty() && newMethods.isEmpty()) return null
+        val details =
+            buildList {
+                if (newHashes.isNotEmpty()) add("sha256:${newHashes.joinToString(",") { it.take(SHORT_HASH_LEN) }}")
+                if (newMethods.isNotEmpty()) add("+methods:${newMethods.joinToString(",")}")
+            }
+        return "$id (widened: ${details.joinToString("; ")})"
+    }
+
+    private fun computeInvariantWeakenings(
+        base: SbobJvmProfile.RuntimeInvariants,
+        cand: SbobJvmProfile.RuntimeInvariants,
+    ): List<String> =
+        buildList {
+            checkBooleanHardening(base.forbidJvmAotAndAppCdsCache, cand.forbidJvmAotAndAppCdsCache, "forbidJvmAotAndAppCdsCache=false", this)
+            checkBooleanHardening(base.requireReadOnlyAppRootMount, cand.requireReadOnlyAppRootMount, "requireReadOnlyAppRootMount=false", this)
+            checkBooleanHardening(base.requirePerfDataDisabled, cand.requirePerfDataDisabled, "requirePerfDataDisabled=false", this)
+            checkBooleanHardening(base.forbidExternalLoaderPath, cand.forbidExternalLoaderPath, "forbidExternalLoaderPath=false", this)
+            checkBooleanHardening(base.forbidFileLoggingOverride, cand.forbidFileLoggingOverride, "forbidFileLoggingOverride=false", this)
+            checkBooleanHardening(base.forbidImplicitJvmEnvOptions, cand.forbidImplicitJvmEnvOptions, "forbidImplicitJvmEnvOptions=false", this)
+            if (!base.requiresPreviewFeatures && cand.requiresPreviewFeatures) add("runtimeInvariant:requiresPreviewFeatures=true")
+            val addedLayouts = (cand.allowedPackagingLayouts.toSet() - base.allowedPackagingLayouts.toSet()).sortedBy { it.name }
+            addedLayouts.forEach { add("runtimeInvariant:allowedPackagingLayout+=${it.name}") }
+            if (isTsyncWeakened(base.landlockTsyncPolicy, cand.landlockTsyncPolicy)) {
+                add("runtimeInvariant:landlockTsyncPolicy=${cand.landlockTsyncPolicy.name}")
+            }
+            if (base.profilePolicy == ProfilePolicy.STRICT && cand.profilePolicy != ProfilePolicy.STRICT) {
+                add("runtimeInvariant:profilePolicy=${cand.profilePolicy.name}")
+            }
+            checkClassfileAndPropertyInvariants(base, cand, this)
+        }
+
+    private fun checkBooleanHardening(
+        baseValue: Boolean,
+        candValue: Boolean,
+        label: String,
+        out: MutableList<String>,
+    ) {
+        if (baseValue && !candValue) out.add("runtimeInvariant:$label")
+    }
+
+    private fun isTsyncWeakened(
+        base: LandlockTsyncPolicy,
+        cand: LandlockTsyncPolicy,
+    ): Boolean =
+        (base == LandlockTsyncPolicy.ALWAYS_REQUIRE_ABI_V8_TSYNC && cand != base) ||
+            (base == LandlockTsyncPolicy.REQUIRE_TSYNC_FOR_PATH_SCOPED_K1 && cand == LandlockTsyncPolicy.ALLOW_SECCOMP_FALLBACK_PRE_V8)
+
+    private fun checkClassfileAndPropertyInvariants(
+        base: SbobJvmProfile.RuntimeInvariants,
+        cand: SbobJvmProfile.RuntimeInvariants,
+        out: MutableList<String>,
+    ) {
+        val baseMax = base.maxClassfileMajor
+        val candMax = cand.maxClassfileMajor
+        if (baseMax != null && (candMax == null || candMax > baseMax)) {
+            out.add("runtimeInvariant:maxClassfileMajor=${candMax ?: "unbounded"}")
+        }
+        val baseMin = base.minClassfileMajor
+        val candMin = cand.minClassfileMajor
+        if (baseMin != null && (candMin == null || candMin < baseMin)) {
+            out.add("runtimeInvariant:minClassfileMajor=${candMin ?: "unbounded"}")
+        }
+        if (base.compiledActiveProfiles.toSet() != cand.compiledActiveProfiles.toSet()) {
+            out.add("runtimeInvariant:compiledActiveProfiles changed")
+        }
+        val removedProps =
+            base.requiredRuntimeProperties.entries
+                .filter { (k, v) -> cand.requiredRuntimeProperties[k] != v }
+                .map { it.key }
+                .sorted()
+        removedProps.forEach { out.add("runtimeInvariant:requiredRuntimeProperty changed:$it") }
+        val removedRes = (base.runtimePropertiesResourcePaths.toSet() - cand.runtimePropertiesResourcePaths.toSet()).sorted()
+        removedRes.forEach { out.add("runtimeInvariant:runtimePropertiesResourcePath removed:$it") }
+    }
 
     private fun steadyStateEffectsOf(profile: SbobJvmProfile): Set<JvmEffect> {
         val dropped = profile.processEffects.steadyStatePostStartupDrop.toSet()
         return profile.processEffects.required.filterTo(LinkedHashSet()) { it !in dropped }
     }
 
-    private fun envVarsOf(profile: SbobJvmProfile): Set<String> = (profile.environmentContract.appEnvVars + profile.environmentContract.libraryEnvVars).toSet()
+    private fun envVarsOf(profile: SbobJvmProfile): Set<String> =
+        buildSet {
+            addAll(profile.environmentContract.appEnvVars)
+            addAll(profile.environmentContract.libraryEnvVars)
+            if (profile.environmentContract.hasUnresolvedEnvLookup) add(UNRESOLVED_ENV_MARKER)
+            if (profile.environmentContract.readsFullEnvironmentMap) add(FULL_ENV_MARKER)
+        }
 
-    private fun systemPropertiesOf(profile: SbobJvmProfile): Set<String> = (profile.environmentContract.appSystemProperties + profile.environmentContract.librarySystemProperties).toSet()
+    private fun systemPropertiesOf(profile: SbobJvmProfile): Set<String> =
+        buildSet {
+            addAll(profile.environmentContract.appSystemProperties)
+            addAll(profile.environmentContract.librarySystemProperties)
+            if (profile.environmentContract.hasUnresolvedSystemPropertyLookup) add(UNRESOLVED_SYSPROP_MARKER)
+            if (profile.environmentContract.readsFullSystemProperties) add(FULL_SYSPROPS_MARKER)
+        }
 
     private fun profileLabel(profile: SbobJvmProfile): String = profile.subject.frameworkMetadata["profileName"]?.takeIf(String::isNotBlank) ?: profile.subject.jarName
 
@@ -401,22 +663,33 @@ public object SbobProfileDiffer {
         baseline: SbobJvmProfile,
         candidate: SbobJvmProfile,
     ): List<ScopedEntrypointEscalation> {
-        val baseById = baseline.scopedEntrypoints.associateBy { it.id }
-        return candidate.scopedEntrypoints
-            .sortedBy { it.id }
-            .mapNotNull { cand ->
-                val base = baseById[cand.id]
-                val baseEffects = base?.envelopeEffects.orEmpty().toSet()
-                val added = cand.envelopeEffects
+        val baseById = baseline.scopedEntrypoints.groupBy { it.id }
+        val candById = candidate.scopedEntrypoints.groupBy { it.id }
+        val out = mutableListOf<ScopedEntrypointEscalation>()
+        for (id in candById.keys.sorted()) {
+            val baseList = baseById[id]
+            val baseEffects = baseList?.flatMapTo(HashSet()) { it.envelopeEffects }.orEmpty()
+            val added =
+                candById
+                    .getValue(id)
+                    .flatMap { it.envelopeEffects }
                     .filter { it !in baseEffects }
                     .distinct()
                     .sortedBy(JvmEffect::ordinal)
-                if (added.isEmpty()) {
-                    null
-                } else {
-                    ScopedEntrypointEscalation(id = cand.id, addedEffects = added, isNewEntrypoint = base == null)
-                }
+            if (added.isNotEmpty()) {
+                out.add(ScopedEntrypointEscalation(id = id, addedEffects = added, isNewEntrypoint = baseList == null))
             }
+        }
+        (baseById.keys - candById.keys).sorted().forEach { removedId ->
+            out.add(
+                ScopedEntrypointEscalation(
+                    id = "$removedId$REMOVED_SCOPE_SUFFIX",
+                    addedEffects = emptyList(),
+                    isNewEntrypoint = false,
+                ),
+            )
+        }
+        return out
     }
 
     private fun invalidInput(

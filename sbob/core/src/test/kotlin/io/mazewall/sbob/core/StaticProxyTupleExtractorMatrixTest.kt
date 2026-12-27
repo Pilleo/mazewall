@@ -440,4 +440,99 @@ class StaticProxyTupleExtractorMatrixTest {
             assertTrue(runExtractor(hierarchy, nonClassArrElems).isEmpty())
         }
     }
+
+    @Test
+    fun `invalidates reassigned ClassArray locals, non-final or foreign putstatic, and supports transitive clinit chains`(
+        @TempDir tmp: Path,
+    ) {
+        withHierarchy(tmp, configure = {
+            appClass("com/acme/BaseProxies") { cb ->
+                cb.withField("BASE", classArrayDesc, ClassFile.ACC_STATIC or ClassFile.ACC_FINAL)
+                cb.withField("MUTABLE", classArrayDesc, ClassFile.ACC_STATIC)
+                cb.withMethodBody("<clinit>", MethodTypeDesc.ofDescriptor("()V"), ClassFile.ACC_STATIC) { code ->
+                    code.emitSingleClassArray(ifaceA)
+                    code.putstatic(ClassDesc.ofInternalName("com/acme/BaseProxies"), "BASE", classArrayDesc)
+                    code.emitSingleClassArray(ifaceB)
+                    code.putstatic(ClassDesc.ofInternalName("com/acme/BaseProxies"), "MUTABLE", classArrayDesc)
+                    code.return_()
+                }
+            }
+            appClass("com/acme/DerivedProxies") { cb ->
+                cb.withField("ALIAS", classArrayDesc, ClassFile.ACC_STATIC or ClassFile.ACC_FINAL)
+                cb.withField("OVERWRITTEN", classArrayDesc, ClassFile.ACC_STATIC or ClassFile.ACC_FINAL)
+                cb.withMethodBody("<clinit>", MethodTypeDesc.ofDescriptor("()V"), ClassFile.ACC_STATIC) { code ->
+                    code.getstatic(ClassDesc.ofInternalName("com/acme/BaseProxies"), "BASE", classArrayDesc)
+                    code.putstatic(ClassDesc.ofInternalName("com/acme/DerivedProxies"), "ALIAS", classArrayDesc)
+                    code.emitSingleClassArray(ifaceA)
+                    code.putstatic(ClassDesc.ofInternalName("com/acme/BaseProxies"), "FAKE", classArrayDesc)
+                    code.emitSingleClassArray(ifaceA)
+                    code.putstatic(ClassDesc.ofInternalName("com/acme/DerivedProxies"), "OVERWRITTEN", classArrayDesc)
+                    code.aconst_null()
+                    code.putstatic(ClassDesc.ofInternalName("com/acme/DerivedProxies"), "OVERWRITTEN", classArrayDesc)
+                    code.return_()
+                }
+            }
+        }) { hierarchy ->
+            val reassignedArr =
+                buildSingleMethodElements { code ->
+                    code.emitSingleClassArray(ifaceA)
+                    code.astore(0)
+                    code.aconst_null()
+                    code.astore(0)
+                    code.aconst_null()
+                    code.aload(0)
+                    code.emitGetProxyClassCall()
+                }
+            assertTrue(runExtractor(hierarchy, reassignedArr).isEmpty())
+
+            val transitive =
+                buildSingleMethodElements { code ->
+                    code.aconst_null()
+                    code.getstatic(ClassDesc.ofInternalName("com/acme/DerivedProxies"), "ALIAS", classArrayDesc)
+                    code.emitGetProxyClassCall()
+                }
+            assertEquals(setOf(listOf(ifaceA)), runExtractor(hierarchy, transitive))
+
+            val mutableField =
+                buildSingleMethodElements { code ->
+                    code.aconst_null()
+                    code.getstatic(ClassDesc.ofInternalName("com/acme/BaseProxies"), "MUTABLE", classArrayDesc)
+                    code.emitGetProxyClassCall()
+                }
+            assertTrue(runExtractor(hierarchy, mutableField).isEmpty())
+
+            val overwrittenField =
+                buildSingleMethodElements { code ->
+                    code.aconst_null()
+                    code.getstatic(ClassDesc.ofInternalName("com/acme/DerivedProxies"), "OVERWRITTEN", classArrayDesc)
+                    code.emitGetProxyClassCall()
+                }
+            assertTrue(runExtractor(hierarchy, overwrittenField).isEmpty())
+
+            val foreignField =
+                buildSingleMethodElements { code ->
+                    code.aconst_null()
+                    code.getstatic(ClassDesc.ofInternalName("com/acme/DerivedProxies"), "FAKE", classArrayDesc)
+                    code.emitGetProxyClassCall()
+                }
+            assertTrue(runExtractor(hierarchy, foreignField).isEmpty())
+
+            val dupTuple =
+                buildSingleMethodElements { code ->
+                    code.aconst_null()
+                    code.iconst_2()
+                    code.anewarray(classDesc)
+                    code.dup()
+                    code.iconst_0()
+                    code.ldc(ClassDesc.ofInternalName(ifaceA))
+                    code.aastore()
+                    code.dup()
+                    code.iconst_1()
+                    code.ldc(ClassDesc.ofInternalName(ifaceA))
+                    code.aastore()
+                    code.emitGetProxyClassCall()
+                }
+            assertEquals(setOf(listOf(ifaceA)), runExtractor(hierarchy, dupTuple))
+        }
+    }
 }

@@ -114,13 +114,18 @@ internal object Elf64Support {
             val ehdr = readEhdr(channel, fileSize, path)
             val (phdrRaw, phdrs) = readProgramHeaders(channel, ehdr, fileSize, path)
             val digest = computeCanonicalDigest(channel, ehdr, phdrRaw, phdrs)
-            val loadRanges =
-                phdrs
-                    .filter { it.type == PT_LOAD && it.filesz > 0L }
-                    .map { SegmentRange(it.offset, it.offset + it.filesz) }
+            val hashedRanges =
+                buildList {
+                    add(SegmentRange(ehdr.phoff, ehdr.phoff + ehdr.phnum.toLong() * ehdr.phentsize.toLong()))
+                    for (phdr in phdrs) {
+                        if (isHashedSegmentType(phdr.type) && phdr.filesz > 0L) {
+                            add(SegmentRange(phdr.offset, phdr.offset + phdr.filesz))
+                        }
+                    }
+                }
             val section =
                 if (sectionName != null) {
-                    readNonAllocSection(channel, ehdr, loadRanges, fileSize, sectionName, path)
+                    readNonAllocSection(channel, ehdr, hashedRanges, fileSize, sectionName, path)
                 } else {
                     null
                 }
@@ -237,7 +242,7 @@ internal object Elf64Support {
         md.update(DIGEST_DOMAIN)
         val maskedEhdr = ehdr.raw.copyOf()
         zeroRange(maskedEhdr, EHDR_SHOFF, EHDR_SHOFF_END)
-        zeroRange(maskedEhdr, EHDR_SHNUM, EHDR_SH_TRAILER_END)
+        zeroRange(maskedEhdr, EHDR_SHENTSIZE, EHDR_SH_TRAILER_END)
         md.update(maskedEhdr)
 
         val metaBuf = ByteBuffer.allocate(DIGEST_META_BUFFER_BYTES).order(ByteOrder.LITTLE_ENDIAN)
@@ -290,7 +295,7 @@ internal object Elf64Support {
         fileOffset: Long,
     ) {
         maskFileRangeInChunk(chunk, len, fileOffset, EHDR_SHOFF, EHDR_SHOFF_END)
-        maskFileRangeInChunk(chunk, len, fileOffset, EHDR_SHNUM, EHDR_SH_TRAILER_END)
+        maskFileRangeInChunk(chunk, len, fileOffset, EHDR_SHENTSIZE, EHDR_SH_TRAILER_END)
     }
 
     private fun maskFileRangeInChunk(
@@ -359,7 +364,7 @@ internal object Elf64Support {
         }
         val shEnd = shdr.offset + shdr.size
         requireIntegrity(loadRanges.none { seg -> shdr.offset < seg.end && shEnd > seg.start }) {
-            "ELF section '$sectionName' overlaps PT_LOAD segment in $path"
+            "ELF section '$sectionName' overlaps hashed ELF64 segment or program header table in $path"
         }
         return readExact(channel, shdr.offset, shdr.size.toInt())
     }

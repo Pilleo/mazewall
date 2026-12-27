@@ -1,5 +1,6 @@
 package io.mazewall.sbob.core
 
+import io.mazewall.sbob.core.internal.MarkdownSanitizer
 import io.mazewall.sbob.schema.JvmEffect
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -141,8 +142,8 @@ public data class SinkSiteManifest(
     public fun toText(): String =
         buildString {
             appendLine("SBoB Sink-Site Manifest (v$schemaVersion)")
-            appendLine("  jarName: $jarName")
-            appendLine("  profileName: $profileName")
+            appendLine("  jarName: ${term(jarName)}")
+            appendLine("  profileName: ${term(profileName)}")
             appendLine("  canonicalContentSha256: $canonicalContentSha256")
             val appSites = sinkSites.filter { it.tier == SinkSiteTier.APPLICATION }
             val boundarySites = sinkSites.filter { it.tier == SinkSiteTier.LIBRARY_BOUNDARY }
@@ -176,6 +177,8 @@ public data class SinkSiteManifest(
         return PRETTY_JSON.encodeToString(JsonObject.serializer(), root)
     }
 
+    private fun term(value: String): String = MarkdownSanitizer.sanitizeTerminal(value)
+
     private fun appendTierSites(
         sb: StringBuilder,
         title: String,
@@ -187,11 +190,11 @@ public data class SinkSiteManifest(
         } else {
             for (site in sites) {
                 val loc = site.lineNumber?.let { "bci=${site.bytecodeIndex}, line=$it" } ?: "bci=${site.bytecodeIndex}"
-                val lit = (site.argumentHint as? StaticHoleArgument.StaticLiteral)?.let { " literal=${it.value}" }.orEmpty()
-                sb.appendLine("  - [${site.id}] ${site.phase.name} ($loc)$lit ${site.effects.joinToString(",") { it.name }}")
-                sb.appendLine("    ${site.callerMethod} -> ${site.sinkCallee}")
+                val lit = (site.argumentHint as? StaticHoleArgument.StaticLiteral)?.let { " literal=${term(it.value)}" }.orEmpty()
+                sb.appendLine("  - [${term(site.id)}] ${site.phase.name} ($loc)$lit ${site.effects.joinToString(",") { it.name }}")
+                sb.appendLine("    ${term(site.callerMethod)} -> ${term(site.sinkCallee)}")
                 if (site.reachableFromRoots.isNotEmpty()) {
-                    sb.appendLine("    roots: ${site.reachableFromRoots.joinToString(", ")}")
+                    sb.appendLine("    roots: ${site.reachableFromRoots.joinToString(", ") { term(it) }}")
                 }
             }
         }
@@ -204,9 +207,9 @@ public data class SinkSiteManifest(
             sb.appendLine("  (none)")
         } else {
             for (summary in libraryInternalSummaries) {
-                val sumLabel = summary.matchedSummaryId?.let { " summary=$it" }.orEmpty()
+                val sumLabel = summary.matchedSummaryId?.let { " summary=${term(it)}" }.orEmpty()
                 sb.appendLine(
-                    "  - ${summary.jarName}$sumLabel sites=${summary.siteCount} " +
+                    "  - ${term(summary.jarName)}$sumLabel sites=${summary.siteCount} " +
                         "effects=${summary.effects.joinToString(",") { it.name }}",
                 )
             }
@@ -220,7 +223,7 @@ public data class SinkSiteManifest(
             sb.appendLine("  (none)")
         } else {
             for (root in attributionRoots) {
-                sb.appendLine("  - ${root.kind.name} ${root.id} (${root.method}) sites=${root.reachableSinkSiteIds.size}")
+                sb.appendLine("  - ${root.kind.name} ${term(root.id)} (${term(root.method)}) sites=${root.reachableSinkSiteIds.size}")
             }
         }
         sb.appendLine()
@@ -234,8 +237,8 @@ public data class SinkSiteManifest(
         }
         for (capped in cappedSites) {
             sb.appendLine(
-                "  - ${capped.callerMethod} -> ${capped.sinkCallee} (bci=${capped.bytecodeIndex}, " +
-                    "summary=${capped.librarySummaryId}, suppressed=${capped.suppressedEffects.joinToString(",") { it.name }})",
+                "  - ${term(capped.callerMethod)} -> ${term(capped.sinkCallee)} (bci=${capped.bytecodeIndex}, " +
+                    "summary=${term(capped.librarySummaryId)}, suppressed=${capped.suppressedEffects.joinToString(",") { it.name }})",
             )
         }
     }
@@ -247,16 +250,35 @@ public data class SinkSiteManifest(
 
         /** Parses a [SinkSiteManifest] previously produced by [toJson]. */
         public fun fromJson(json: String): SinkSiteManifest {
-            val root = PRETTY_JSON.parseToJsonElement(json).jsonObject
+            val root =
+                PRETTY_JSON.parseToJsonElement(json) as? JsonObject
+                    ?: throw IllegalArgumentException("Expected JSON object for SinkSiteManifest")
+            val schemaVersion = root.reqString("schemaVersion")
+            require(schemaVersion == SCHEMA_VERSION) {
+                "Unsupported SinkSiteManifest schemaVersion '$schemaVersion'; expected '$SCHEMA_VERSION'"
+            }
+            val sites = root.optArray("sinkSites")?.map { decodeSite(it.reqObj("sinkSites")) }.orEmpty()
+            val seenSiteIds = HashSet<String>(sites.size)
+            for (site in sites) {
+                require(seenSiteIds.add(site.id)) { "Duplicate SinkSite id '${site.id}' in SinkSiteManifest JSON" }
+            }
+            val roots = root.optArray("attributionRoots")?.map { decodeRoot(it.reqObj("attributionRoots")) }.orEmpty()
+            val seenRootIds = HashSet<String>(roots.size)
+            for (attributionRoot in roots) {
+                require(seenRootIds.add(attributionRoot.id)) {
+                    "Duplicate AttributionRoot id '${attributionRoot.id}' in SinkSiteManifest JSON"
+                }
+            }
             return SinkSiteManifest(
-                schemaVersion = root.reqString("schemaVersion"),
+                schemaVersion = schemaVersion,
                 jarName = root.reqString("jarName"),
                 profileName = root.reqString("profileName"),
                 canonicalContentSha256 = root.reqString("canonicalContentSha256"),
-                sinkSites = root["sinkSites"]?.jsonArray?.map { decodeSite(it.jsonObject) }.orEmpty(),
-                attributionRoots = root["attributionRoots"]?.jsonArray?.map { decodeRoot(it.jsonObject) }.orEmpty(),
-                libraryInternalSummaries = root["libraryInternalSummaries"]?.jsonArray?.map { decodeLibSummary(it.jsonObject) }.orEmpty(),
-                cappedSites = root["cappedSites"]?.jsonArray?.map { decodeCapped(it.jsonObject) }.orEmpty(),
+                sinkSites = sites,
+                attributionRoots = roots,
+                libraryInternalSummaries =
+                    root.optArray("libraryInternalSummaries")?.map { decodeLibSummary(it.reqObj("libraryInternalSummaries")) }.orEmpty(),
+                cappedSites = root.optArray("cappedSites")?.map { decodeCapped(it.reqObj("cappedSites")) }.orEmpty(),
             )
         }
 
@@ -295,8 +317,8 @@ public data class SinkSiteManifest(
                 callerMethod = obj.reqString("callerMethod"),
                 sinkCallee = obj.reqString("sinkCallee"),
                 bytecodeIndex = obj.reqInt("bytecodeIndex"),
-                lineNumber = (obj["lineNumber"] as? JsonPrimitive)?.intOrNull,
-                occurrenceOrdinal = (obj["occurrenceOrdinal"] as? JsonPrimitive)?.intOrNull ?: 0,
+                lineNumber = obj.optInt("lineNumber"),
+                occurrenceOrdinal = obj.optInt("occurrenceOrdinal") ?: 0,
                 originKind = SinkOriginKind.valueOf(obj.reqString("originKind")),
                 originLabel = obj.reqString("originLabel"),
                 matchedSummaryId = obj.optString("matchedSummaryId"),
@@ -304,13 +326,12 @@ public data class SinkSiteManifest(
                 effects = obj.effectsList("effects"),
                 reachableFromRoots = obj.strList("reachableFromRoots"),
                 witnessChain = obj.strList("witnessChain"),
-                argumentHint = decodeArgumentHint(obj["argumentHint"] as? JsonObject),
+                argumentHint = decodeArgumentHint(obj.optObject("argumentHint")),
             )
 
         private fun decodeArgumentHint(obj: JsonObject?): StaticHoleArgument =
-            if (obj != null && obj.optString("kind") == "STATIC_LITERAL") {
-                val value = obj.optString("value")
-                if (value != null) StaticHoleArgument.StaticLiteral(value) else StaticHoleArgument.Unresolved
+            if (obj != null && obj.reqString("kind") == "STATIC_LITERAL") {
+                StaticHoleArgument.StaticLiteral(obj.reqString("value"))
             } else {
                 StaticHoleArgument.Unresolved
             }
@@ -333,10 +354,16 @@ public data class SinkSiteManifest(
 
         private fun decodeRoot(obj: JsonObject): AttributionRoot {
             val witnesses =
-                (obj["witnessesBySinkSiteId"] as? JsonObject)
+                obj
+                    .optObject("witnessesBySinkSiteId")
                     ?.entries
                     ?.associate { (k, v) ->
-                        k to (v as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+                        val arr =
+                            v as? JsonArray
+                                ?: throw IllegalArgumentException(
+                                    "Expected JSON array for witnessesBySinkSiteId['$k'] in SinkSiteManifest JSON",
+                                )
+                        k to arr.map { elem -> elem.reqStringScalar("witnessesBySinkSiteId['$k']") }
                     }.orEmpty()
             return AttributionRoot(
                 id = obj.reqString("id"),
@@ -385,20 +412,66 @@ public data class SinkSiteManifest(
 
         private fun strArray(values: List<String>): JsonArray = buildJsonArray { values.forEach { add(JsonPrimitive(it)) } }
 
-        private fun JsonObject.reqString(key: String): String {
-            val primitive = requireNotNull(this[key] as? JsonPrimitive) { "Missing '$key' in SinkSiteManifest JSON" }
-            return requireNotNull(primitive.contentOrNull) { "Missing '$key' in SinkSiteManifest JSON" }
+        private fun kotlinx.serialization.json.JsonElement.reqObj(key: String): JsonObject =
+            this as? JsonObject ?: throw IllegalArgumentException("Expected JSON object element in '$key' of SinkSiteManifest JSON")
+
+        private fun kotlinx.serialization.json.JsonElement.reqStringScalar(key: String): String {
+            val primitive =
+                this as? JsonPrimitive
+                    ?: throw IllegalArgumentException("Expected string element in '$key' of SinkSiteManifest JSON")
+            require(primitive.isString) { "Expected string element in '$key' of SinkSiteManifest JSON" }
+            return requireNotNull(primitive.contentOrNull) { "Expected string element in '$key' of SinkSiteManifest JSON" }
         }
 
-        private fun JsonObject.optString(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
+        private fun JsonObject.reqString(key: String): String {
+            val raw = this[key] ?: throw IllegalArgumentException("Missing '$key' in SinkSiteManifest JSON")
+            return raw.reqStringScalar(key)
+        }
+
+        private fun JsonObject.optString(key: String): String? {
+            val raw = this[key] ?: return null
+            return if (raw is kotlinx.serialization.json.JsonNull) null else raw.reqStringScalar(key)
+        }
 
         private fun JsonObject.reqInt(key: String): Int {
-            val primitive = requireNotNull(this[key] as? JsonPrimitive) { "Missing integer '$key' in SinkSiteManifest JSON" }
+            val primitive =
+                this[key] as? JsonPrimitive
+                    ?: throw IllegalArgumentException("Missing integer '$key' in SinkSiteManifest JSON")
+            require(!primitive.isString) { "Missing integer '$key' in SinkSiteManifest JSON" }
             return requireNotNull(primitive.intOrNull) { "Missing integer '$key' in SinkSiteManifest JSON" }
         }
 
-        private fun JsonObject.strList(key: String): List<String> = (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+        private fun JsonObject.optInt(key: String): Int? {
+            val raw = this[key] ?: return null
+            return if (raw is kotlinx.serialization.json.JsonNull) {
+                null
+            } else {
+                val primitive = raw as? JsonPrimitive ?: throw IllegalArgumentException("Expected integer '$key' in SinkSiteManifest JSON")
+                require(!primitive.isString) { "Expected integer '$key' in SinkSiteManifest JSON" }
+                requireNotNull(primitive.intOrNull) { "Expected integer '$key' in SinkSiteManifest JSON" }
+            }
+        }
 
-        private fun JsonObject.effectsList(key: String): List<JvmEffect> = (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.let(JvmEffect::valueOf) }.orEmpty()
+        private fun JsonObject.optArray(key: String): JsonArray? {
+            val raw = this[key] ?: return null
+            return if (raw is kotlinx.serialization.json.JsonNull) {
+                null
+            } else {
+                raw as? JsonArray ?: throw IllegalArgumentException("Expected JSON array '$key' in SinkSiteManifest JSON")
+            }
+        }
+
+        private fun JsonObject.optObject(key: String): JsonObject? {
+            val raw = this[key] ?: return null
+            return if (raw is kotlinx.serialization.json.JsonNull) {
+                null
+            } else {
+                raw as? JsonObject ?: throw IllegalArgumentException("Expected JSON object '$key' in SinkSiteManifest JSON")
+            }
+        }
+
+        private fun JsonObject.strList(key: String): List<String> = optArray(key)?.map { it.reqStringScalar(key) }.orEmpty()
+
+        private fun JsonObject.effectsList(key: String): List<JvmEffect> = optArray(key)?.map { JvmEffect.valueOf(it.reqStringScalar(key)) }.orEmpty()
     }
 }

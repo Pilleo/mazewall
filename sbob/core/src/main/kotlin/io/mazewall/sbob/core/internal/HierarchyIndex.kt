@@ -2,6 +2,8 @@ package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.core.ClasspathUniverse
 import io.mazewall.sbob.core.MethodSignature
+import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.SbobFailureException
 import java.lang.classfile.ClassFile
 import java.lang.classfile.ClassModel
 import java.lang.classfile.MethodModel
@@ -24,12 +26,22 @@ internal class HierarchyIndex(
     private val supertypesCache = HashMap<String, Set<String>>()
     private val methodResolutionCache = HashMap<MethodSignature, MethodSignature?>()
     private val methodSignaturesCache = HashMap<String, Set<MethodSignature>>()
+    private val sinkSubtypesCache: Set<String> by lazy(LazyThreadSafetyMode.NONE) {
+        SinkCatalog.knownSinkOwners
+            .flatMapTo(HashSet()) { owner -> subtypesOf(owner) }
+            .filterTo(HashSet()) { it in parsedModels }
+    }
 
     init {
         val cf = ClassFile.of()
         for (cls in universe.allClassNames) {
             val bytes = universe.findClassBytes(cls) ?: continue
-            val model = cf.parse(bytes)
+            val model =
+                try {
+                    cf.parse(bytes)
+                } catch (ex: IllegalArgumentException) {
+                    throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, "Corrupt classfile '$cls': ${ex.message.orEmpty()}", cause = ex)
+                }
             parsedModels[cls] = model
             indexModel(cls, model)
         }
@@ -110,6 +122,22 @@ internal class HierarchyIndex(
             collected
         }
 
+    fun hasSinkSubtypeMethodReferencing(
+        nonJdkInternalName: String,
+        constructorsOnly: Boolean,
+    ): Boolean {
+        val needle = "L$nonJdkInternalName;"
+        return sinkSubtypesCache.any { sub ->
+            if (constructorsOnly) {
+                methodsByClass[sub].orEmpty().keys.any { key -> key.startsWith("<init>(") && needle in key }
+            } else {
+                supertypesPlusSelf(sub).any { owner ->
+                    methodsByClass[owner].orEmpty().keys.any { key -> needle in key }
+                }
+            }
+        }
+    }
+
     fun supertypesPlusSelf(internalName: String): Set<String> =
         supertypesCache.getOrPut(internalName) {
             val collected = HashSet<String>()
@@ -143,6 +171,61 @@ internal class HierarchyIndex(
         return out
     }
 
+    private fun directSuperclass(cls: String): String? {
+        val model = parsedModels[cls]
+        if (model != null) {
+            return model.superclass().map { it.asInternalName() }.orElse(null)
+        }
+        return jdkIndex.headerOf(cls)?.superName
+    }
+
+    private fun directInterfaces(cls: String): List<String> {
+        val model = parsedModels[cls]
+        if (model != null) {
+            return model.interfaces().map { it.asInternalName() }
+        }
+        return jdkIndex.headerOf(cls)?.interfaces.orEmpty()
+    }
+
+    private fun superclassChain(startOwner: String): List<String> {
+        val chain = ArrayList<String>()
+        val visited = HashSet<String>()
+        var cur: String? = startOwner
+        while (cur != null && visited.add(cur)) {
+            chain.add(cur)
+            cur = directSuperclass(cur)
+        }
+        return chain
+    }
+
+    private fun superinterfacesOfChain(classChain: List<String>): List<String> {
+        val visited = HashSet<String>(classChain)
+        val out = ArrayList<String>()
+        val queue = ArrayDeque<String>()
+        for (cls in classChain) {
+            for (iface in directInterfaces(cls)) {
+                if (visited.add(iface)) {
+                    queue.add(iface)
+                }
+            }
+        }
+        while (queue.isNotEmpty()) {
+            val iface = queue.removeFirst()
+            out.add(iface)
+            for (parent in directInterfaces(iface)) {
+                if (visited.add(parent)) {
+                    queue.add(parent)
+                }
+            }
+        }
+        return out
+    }
+
+    private fun isMostSpecific(
+        candidate: String,
+        pool: Set<String>,
+    ): Boolean = pool.all { other -> other == candidate || candidate !in supertypesPlusSelf(other) }
+
     fun resolveMethodHierarchy(
         startOwner: String,
         name: String,
@@ -152,23 +235,65 @@ internal class HierarchyIndex(
         if (methodResolutionCache.containsKey(cacheKey)) {
             return methodResolutionCache[cacheKey]
         }
-        val visited = HashSet<String>()
-        val queue = ArrayDeque<String>()
-        queue.add(startOwner)
-        var resolved: MethodSignature? = null
-        while (queue.isNotEmpty()) {
-            val cls = queue.removeFirst()
-            if (!visited.add(cls)) {
-                continue
-            }
-            if (methodsByClass[cls]?.containsKey("$name$descriptor") == true) {
-                resolved = MethodSignature(cls, name, descriptor)
-                break
-            }
-            queue.addAll(directSupertypes(cls))
-        }
+        val key = "$name$descriptor"
+        val chain = superclassChain(startOwner)
+        val resolved =
+            resolveInClassChain(chain, startOwner, key, name, descriptor)
+                ?: resolveInSuperinterfaces(chain, key, name, descriptor)
         methodResolutionCache[cacheKey] = resolved
         return resolved
+    }
+
+    private fun resolveInClassChain(
+        chain: List<String>,
+        startOwner: String,
+        key: String,
+        name: String,
+        descriptor: String,
+    ): MethodSignature? {
+        var abstractFallback: MethodSignature? = null
+        for (cls in chain) {
+            val model = methodsByClass[cls]?.get(key) ?: continue
+            val flags = model.flags().flagsMask()
+            if (cls != startOwner && (flags and ClassFile.ACC_PRIVATE) != 0) {
+                continue
+            }
+            if ((flags and ClassFile.ACC_ABSTRACT) == 0) {
+                return MethodSignature(cls, name, descriptor)
+            }
+            if (abstractFallback == null) {
+                abstractFallback = MethodSignature(cls, name, descriptor)
+            }
+        }
+        return abstractFallback
+    }
+
+    private fun resolveInSuperinterfaces(
+        chain: List<String>,
+        key: String,
+        name: String,
+        descriptor: String,
+    ): MethodSignature? {
+        val concrete = linkedSetOf<String>()
+        val abstractOnly = linkedSetOf<String>()
+        for (iface in superinterfacesOfChain(chain)) {
+            val model = methodsByClass[iface]?.get(key) ?: continue
+            val flags = model.flags().flagsMask()
+            if ((flags and (ClassFile.ACC_PRIVATE or ClassFile.ACC_STATIC)) != 0) {
+                continue
+            }
+            if ((flags and ClassFile.ACC_ABSTRACT) == 0) {
+                concrete.add(iface)
+            } else {
+                abstractOnly.add(iface)
+            }
+        }
+        val concreteWinner = concrete.filter { isMostSpecific(it, concrete) }.minOrNull()
+        if (concreteWinner != null) {
+            return MethodSignature(concreteWinner, name, descriptor)
+        }
+        val abstractWinner = abstractOnly.filter { isMostSpecific(it, abstractOnly) }.minOrNull()
+        return abstractWinner?.let { MethodSignature(it, name, descriptor) }
     }
 
     fun resolveReflectiveMethods(
@@ -177,67 +302,150 @@ internal class HierarchyIndex(
         parameterPrefix: String?,
     ): List<MethodSignature> {
         val out = ArrayList<MethodSignature>()
-        val matchedDescriptors = HashSet<String>()
-        val visited = HashSet<String>()
-        val queue = ArrayDeque<String>()
-        queue.add(startOwner)
-        while (queue.isNotEmpty()) {
-            val cls = queue.removeFirst()
-            if (!visited.add(cls)) {
-                continue
+        val chain = superclassChain(startOwner)
+        val matchedConcrete = HashSet<String>()
+        val abstractCandidates = LinkedHashMap<String, MethodSignature>()
+        for (cls in chain) {
+            collectClassReflectiveMatches(cls, cls == startOwner, name, parameterPrefix, matchedConcrete, abstractCandidates, out)
+        }
+        if (parameterPrefix != null && matchedConcrete.isNotEmpty()) {
+            return out
+        }
+        collectInterfaceReflectiveMatches(chain, name, parameterPrefix, matchedConcrete, abstractCandidates, out)
+        for ((desc, sig) in abstractCandidates) {
+            if (desc !in matchedConcrete) {
+                out.add(sig)
             }
-            val matchedHere = collectDeclaredMatches(cls, name, parameterPrefix, matchedDescriptors, out)
-            if (matchedHere && parameterPrefix != null) {
-                break
-            }
-            queue.addAll(directSupertypes(cls))
         }
         return out
     }
 
-    private fun collectDeclaredMatches(
+    private fun collectClassReflectiveMatches(
         cls: String,
+        isStartOwner: Boolean,
         name: String,
         parameterPrefix: String?,
-        matchedDescriptors: MutableSet<String>,
+        matchedConcrete: MutableSet<String>,
+        abstractCandidates: MutableMap<String, MethodSignature>,
         out: MutableList<MethodSignature>,
-    ): Boolean {
-        val classMethods = methodsByClass[cls] ?: return false
-        var matched = false
+    ) {
+        val classMethods = methodsByClass[cls] ?: return
         for (model in classMethods.values) {
             val mName = model.methodName().stringValue()
             val mDesc = model.methodTypeSymbol().descriptorString()
             val descMatches = parameterPrefix == null || mDesc.startsWith(parameterPrefix)
-            if (mName == name && descMatches && matchedDescriptors.add(mDesc)) {
+            val flags = model.flags().flagsMask()
+            val visible = isStartOwner || (flags and ClassFile.ACC_PRIVATE) == 0
+            if (mName != name || !descMatches || !visible || mDesc in matchedConcrete) {
+                continue
+            }
+            if ((flags and ClassFile.ACC_ABSTRACT) == 0) {
+                matchedConcrete.add(mDesc)
                 out.add(MethodSignature(cls, mName, mDesc))
-                matched = true
+            } else {
+                abstractCandidates.putIfAbsent(mDesc, MethodSignature(cls, mName, mDesc))
             }
         }
-        return matched
+    }
+
+    private fun collectInterfaceReflectiveMatches(
+        chain: List<String>,
+        name: String,
+        parameterPrefix: String?,
+        matchedConcrete: MutableSet<String>,
+        abstractCandidates: MutableMap<String, MethodSignature>,
+        out: MutableList<MethodSignature>,
+    ) {
+        val concreteByDesc = LinkedHashMap<String, MutableSet<String>>()
+        for (iface in superinterfacesOfChain(chain)) {
+            for (model in methodsByClass[iface]?.values.orEmpty()) {
+                val mName = model.methodName().stringValue()
+                val mDesc = model.methodTypeSymbol().descriptorString()
+                val flags = model.flags().flagsMask()
+                val descMatches = parameterPrefix == null || mDesc.startsWith(parameterPrefix)
+                val inheritable = (flags and (ClassFile.ACC_PRIVATE or ClassFile.ACC_STATIC)) == 0
+                if (mName != name || !descMatches || !inheritable || mDesc in matchedConcrete) {
+                    continue
+                }
+                if ((flags and ClassFile.ACC_ABSTRACT) == 0) {
+                    concreteByDesc.computeIfAbsent(mDesc) { linkedSetOf() }.add(iface)
+                } else {
+                    abstractCandidates.putIfAbsent(mDesc, MethodSignature(iface, mName, mDesc))
+                }
+            }
+        }
+        for ((desc, ifaces) in concreteByDesc) {
+            val winner = ifaces.filter { isMostSpecific(it, ifaces) }.minOrNull() ?: continue
+            matchedConcrete.add(desc)
+            out.add(MethodSignature(winner, name, desc))
+        }
     }
 
     fun resolveAllPublicMethods(startOwner: String): List<MethodSignature> {
         val out = ArrayList<MethodSignature>()
-        val seenSignatures = HashSet<String>()
-        val visited = HashSet<String>()
-        val queue = ArrayDeque<String>()
-        queue.add(startOwner)
-        while (queue.isNotEmpty()) {
-            val cls = queue.removeFirst()
-            if (!visited.add(cls)) {
-                continue
-            }
+        val chain = superclassChain(startOwner)
+        val matchedConcrete = HashSet<String>()
+        val abstractCandidates = LinkedHashMap<String, MethodSignature>()
+        for (cls in chain) {
             for (model in methodsByClass[cls]?.values.orEmpty()) {
                 val mName = model.methodName().stringValue()
                 val mDesc = model.methodTypeSymbol().descriptorString()
-                val isPublic = (model.flags().flagsMask() and ClassFile.ACC_PUBLIC) != 0
-                if (isPublic && mName != "<init>" && mName != "<clinit>" && seenSignatures.add("$mName$mDesc")) {
+                val flags = model.flags().flagsMask()
+                val isPublic = (flags and ClassFile.ACC_PUBLIC) != 0
+                val sigKey = "$mName$mDesc"
+                if (!isPublic || mName == "<init>" || mName == "<clinit>" || sigKey in matchedConcrete) {
+                    continue
+                }
+                if ((flags and ClassFile.ACC_ABSTRACT) == 0) {
+                    matchedConcrete.add(sigKey)
                     out.add(MethodSignature(cls, mName, mDesc))
+                } else {
+                    abstractCandidates.putIfAbsent(sigKey, MethodSignature(cls, mName, mDesc))
                 }
             }
-            queue.addAll(directSupertypes(cls))
+        }
+        collectInterfacePublicMatches(chain, matchedConcrete, abstractCandidates, out)
+        for ((sigKey, sig) in abstractCandidates) {
+            if (sigKey !in matchedConcrete) {
+                out.add(sig)
+            }
         }
         return out
+    }
+
+    private fun collectInterfacePublicMatches(
+        chain: List<String>,
+        matchedConcrete: MutableSet<String>,
+        abstractCandidates: MutableMap<String, MethodSignature>,
+        out: MutableList<MethodSignature>,
+    ) {
+        val concreteBySig = LinkedHashMap<String, MutableSet<String>>()
+        val sigParts = HashMap<String, Pair<String, String>>()
+        for (iface in superinterfacesOfChain(chain)) {
+            for (model in methodsByClass[iface]?.values.orEmpty()) {
+                val mName = model.methodName().stringValue()
+                val mDesc = model.methodTypeSymbol().descriptorString()
+                val flags = model.flags().flagsMask()
+                val isPublic = (flags and ClassFile.ACC_PUBLIC) != 0
+                val isStatic = (flags and ClassFile.ACC_STATIC) != 0
+                val sigKey = "$mName$mDesc"
+                if (!isPublic || isStatic || mName == "<init>" || mName == "<clinit>" || sigKey in matchedConcrete) {
+                    continue
+                }
+                sigParts.putIfAbsent(sigKey, mName to mDesc)
+                if ((flags and ClassFile.ACC_ABSTRACT) == 0) {
+                    concreteBySig.computeIfAbsent(sigKey) { linkedSetOf() }.add(iface)
+                } else {
+                    abstractCandidates.putIfAbsent(sigKey, MethodSignature(iface, mName, mDesc))
+                }
+            }
+        }
+        for ((sigKey, ifaces) in concreteBySig) {
+            val winner = ifaces.filter { isMostSpecific(it, ifaces) }.minOrNull() ?: continue
+            val (mName, mDesc) = sigParts.getValue(sigKey)
+            matchedConcrete.add(sigKey)
+            out.add(MethodSignature(winner, mName, mDesc))
+        }
     }
 
     fun resolveAllDeclaredMethods(owner: String): List<MethodSignature> {

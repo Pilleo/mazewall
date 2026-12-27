@@ -1,7 +1,6 @@
 package io.mazewall.sbob.core
 
 import io.mazewall.sbob.core.internal.UniverseScanner
-import io.mazewall.sbob.core.internal.ZipHygieneScanner
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.RuntimeKind
@@ -67,6 +66,7 @@ internal data class LibraryJarOrigin(
     val manifestModuleNames: Set<String>,
     val classNames: Set<String>,
     val embeddedLibraryManifestYaml: String? = null,
+    val canonicalContentSha256: String? = null,
 )
 
 internal data class UniverseIndex(
@@ -76,38 +76,47 @@ internal data class UniverseIndex(
     val classBytesByName: Map<String, ByteArray>,
     val resourcesByPath: Map<String, List<ByteArray>>,
     val nativeLibraryEntries: List<ClasspathUniverse.NativeLibraryEntry>,
-    /** `META-INF/versions/<v>/` class overlays from `Multi-Release: true` library JARs, keyed by internal name then v. */
+    /** `META-INF/versions/<v>/` class overlays from `Multi-Release: true` JARs, keyed by internal name then v. */
     val versionedClassBytes: Map<String, Map<Int, ByteArray>> = emptyMap(),
     val libraryJarNames: Set<String> = emptySet(),
     val libraryOriginsByJar: Map<String, LibraryJarOrigin> = emptyMap(),
     val classToLibraryJar: Map<String, String> = emptyMap(),
     val versionedClassJar: Map<String, String> = emptyMap(),
+    val versionedAppClasses: Set<String> = emptySet(),
 ) {
     /**
-     * Returns an index where each Multi-Release library class resolves to the highest overlay `v <= targetFeature`,
-     * mirroring `java.util.jar.JarFile` runtime versioning. Overlay-only classes join [libraryClassNames].
+     * Returns an index where each Multi-Release class resolves to the highest overlay `v <= targetFeature`,
+     * mirroring `java.util.jar.JarFile` runtime versioning. Overlay-only classes join [appClassNames] or
+     * [libraryClassNames] only when an overlay applies for [targetFeature].
      */
     fun resolvedFor(targetFeature: Int): UniverseIndex {
         if (versionedClassBytes.isEmpty()) {
             return this
         }
         val bytes = LinkedHashMap(classBytesByName)
+        val apps = appClassNames.toSortedSet()
         val libs = libraryClassNames.toSortedSet()
         val classJars = LinkedHashMap(classToLibraryJar)
         for ((internal, byVersion) in versionedClassBytes) {
             val selected = byVersion.filterKeys { it <= targetFeature }.maxByOrNull { it.key } ?: continue
             bytes[internal] = selected.value
-            if (internal !in appClassNames) {
+            if (internal in versionedAppClasses || internal in apps) {
+                apps.add(internal)
+                libs.remove(internal)
+                classJars.remove(internal)
+            } else {
                 libs.add(internal)
-                versionedClassJar[internal]?.let { jar -> classJars.putIfAbsent(internal, jar) }
+                versionedClassJar[internal]?.let { jar -> classJars[internal] = jar }
             }
         }
         return copy(
-            classBytesByName = bytes,
+            appClassNames = apps,
             libraryClassNames = libs,
+            classBytesByName = bytes,
             versionedClassBytes = emptyMap(),
             classToLibraryJar = classJars,
             versionedClassJar = emptyMap(),
+            versionedAppClasses = emptySet(),
         )
     }
 }
@@ -233,8 +242,7 @@ public object FatJarUniverse {
             throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, "Archive is not a regular file: $jarPath")
         }
         val rawJarBytes = Files.readAllBytes(jarPath)
-        val scan = ZipHygieneScanner.scanBytes(rawJarBytes, jarPath.toString())
-        return UniverseScanner.loadFatJarBytes(jarPath.fileName.toString(), rawJarBytes, layout, scan)
+        return UniverseScanner.loadFatJarBytes(jarPath.fileName.toString(), rawJarBytes, layout)
     }
 }
 

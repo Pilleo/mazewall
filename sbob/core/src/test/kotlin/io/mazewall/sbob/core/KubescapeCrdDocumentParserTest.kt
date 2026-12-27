@@ -274,6 +274,57 @@ class KubescapeCrdDocumentParserTest {
                 SinkSiteReconciler.parseKubescapeCrdDocument("- item")
             }.exitCode,
         )
+
+        val duplicateKey =
+            """
+            apiVersion: spdx.softwarecomposition.kubescape.io/v1beta1
+            kind: ContainerProfile
+            kind: ContainerProfile
+            spec: {}
+            """.trimIndent()
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                SinkSiteReconciler.parseKubescapeCrdDocument(duplicateKey)
+            }.exitCode,
+        )
+
+        val flowBomb = "[".repeat(650) + "]".repeat(650)
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                SinkSiteReconciler.parseKubescapeCrdDocument(flowBomb)
+            }.exitCode,
+        )
+
+        val quotedHeaders =
+            """
+            "apiVersion": "spdx.softwarecomposition.kubescape.io/v1beta1"
+            'kind': "ContainerProfile"
+            spec:
+              note: http://example.com#frag
+              identifiedCallStacks: []
+            """.trimIndent()
+        assertTrue(SinkSiteReconciler.parseRuntimeTraceJson(quotedHeaders).isEmpty())
+
+        val nonScalarPath =
+            """
+            apiVersion: spdx.softwarecomposition.kubescape.io/v1beta1
+            kind: ContainerProfile
+            spec:
+              identifiedCallStacks:
+                - context:
+                    syscall: openat
+                    path: { nested: true }
+                  callStack:
+                    root: {}
+            """.trimIndent()
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                SinkSiteReconciler.parseKubescapeCrdDocument(nonScalarPath)
+            }.exitCode,
+        )
     }
 
     @Test

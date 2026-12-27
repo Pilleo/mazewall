@@ -3,6 +3,7 @@ package io.mazewall.sbob.core.internal
 import io.mazewall.sbob.core.ClasspathUniverse
 import io.mazewall.sbob.core.ScopeFindingSeverity
 import io.mazewall.sbob.core.ScopeTargetAssessment
+import io.mazewall.sbob.core.ScopedEntrypointCandidate
 import io.mazewall.sbob.schema.ExecutionModel
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
@@ -35,88 +36,72 @@ internal object ScopedEntrypointAnalyzer {
         waivers: SbobWaivers,
         librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
         universe: ClasspathUniverse? = null,
-        appIndex: ScopeAppIndex? = null,
+        appIndex: ScopeAppIndex,
         enforceSuitability: Boolean = true,
     ): ScopedAnalysisResult {
         val reachable = outcome.callGraph.reachableClasses
         val syntheticReflectiveEdges = UniversalEntrypointExtractor.buildSyntheticReflectionMap(appGraph, waivers)
         val appClasses = universe?.appClassNames.orEmpty()
-        val seenIds = HashSet<String>()
-        val result = mutableListOf<SbobJvmProfile.ScopedEntrypoint>()
-        val assessments = mutableListOf<ScopeTargetAssessment>()
-        val appliedWaivers = LinkedHashMap<String, SbobJvmProfile.AppliedWaiver>()
-        val extraProcessEffects = linkedSetOf<JvmEffect>()
-        val extraSteadyEffects = linkedSetOf<JvmEffect>()
-        val blockingAssessments = mutableListOf<ScopeTargetAssessment>()
         val hooks =
             FrameworkAnalyzerHooks(
                 isolatedBuildToolClassPrefixes = appGraph.isolatedBuildToolClassPrefixes,
                 exemptReflectiveBootstrapOwners = appGraph.exemptReflectiveBootstrapOwners,
                 reflectiveLookupWrappers = appGraph.reflectiveLookupWrappers,
             )
+        val sortedCandidates =
+            appGraph.scopedCandidates.sortedWith(
+                compareBy<ScopedEntrypointCandidate> { it.id }
+                    .thenBy { it.triggerType != TriggerType.SBOB_SCOPE }
+                    .thenBy { it.method.toString() },
+            )
+        val uniqueCandidates = deduplicateAndValidateIds(sortedCandidates)
+        val evalResults = mutableListOf<ScopeEvaluationResult>()
+        val result = mutableListOf<SbobJvmProfile.ScopedEntrypoint>()
+        val appliedWaivers = LinkedHashMap<String, SbobJvmProfile.AppliedWaiver>()
+        val extraProcessEffects = linkedSetOf<JvmEffect>()
+        val extraSteadyEffects = linkedSetOf<JvmEffect>()
+        val snapshot = universe as? io.mazewall.sbob.core.SnapshotUniverse
+        val provenance =
+            SliceProvenance(
+                appClasses = appClasses,
+                excludeRootDispatchOwners = appGraph.syntheticGlueClasses,
+                classToLibraryJar = snapshot?.classToLibraryJar.orEmpty(),
+                libraryOriginsByJar = snapshot?.libraryOriginsByJar.orEmpty(),
+            )
+        val ctx =
+            SliceContext(
+                outcome,
+                jdkIndex,
+                reachability,
+                waivers,
+                librarySummaries,
+                syntheticReflectiveEdges,
+                hooks,
+                appIndex,
+                provenance,
+            )
 
-        for (candidate in appGraph.scopedCandidates.sortedBy { it.id }) {
-            if (candidate.method.owner !in reachable || !seenIds.add(candidate.id)) {
-                continue
-            }
-            val isExplicitScope = candidate.triggerType == TriggerType.SBOB_SCOPE
-            val slice =
-                RtaCallGraphEngine.sliceLocalSubgraphDetailed(
-                    entrypoint = candidate.method,
-                    hierarchy = outcome.classHierarchy,
-                    jdkIndex = jdkIndex,
-                    reachability = reachability,
-                    processInstantiated = outcome.callGraph.instantiatedTypes,
-                    waivers = waivers,
-                    librarySummaries = librarySummaries,
-                    syntheticEdges = syntheticReflectiveEdges,
-                    frameworkHooks = hooks,
-                    options =
-                        RtaCallGraphEngine.SliceOptions(
-                            phase0SkipClasses = outcome.phase0SplitClasses,
-                            phase0ClinitSkipClasses = outcome.phase0ClinitSkipClasses,
-                            recordLocalCallEdges = isExplicitScope,
-                            appClasses = appClasses,
-                        ),
-                )
-
-            val handlerEffectSet = slice.effects.toMutableSet()
-            if (isExplicitScope && appIndex != null) {
-                val eval =
-                    ScopeSuitabilityAnalyzer.evaluate(
-                        method = candidate.method,
-                        slice = slice,
-                        outcome = outcome,
-                        appIndex = appIndex,
-                        waivers = waivers,
-                        isExplicitScope = true,
-                        scopeId = candidate.id,
-                        isReachable = true,
-                    )
-                assessments.add(eval.assessment)
+        for (candidate in uniqueCandidates) {
+            if (candidate.method.owner !in reachable) continue
+            val (entrypoint, eval) = analyzeCandidate(candidate, ctx)
+            result.add(entrypoint)
+            if (eval != null) {
+                evalResults.add(eval)
                 eval.appliedWaivers.forEach { appliedWaivers.putIfAbsent(it.id, it) }
                 extraProcessEffects.addAll(eval.extraProcessEffects)
                 extraSteadyEffects.addAll(eval.extraSteadyStateEffects)
-                handlerEffectSet.addAll(eval.extraSteadyStateEffects)
-                if (eval.assessment.hasBlockingError) {
-                    blockingAssessments.add(eval.assessment)
+            }
+        }
+        val mergedSteadyState = outcome.phaseBEffects + extraSteadyEffects
+        val assessments =
+            evalResults.map { eval ->
+                if (extraSteadyEffects.isEmpty()) {
+                    eval.assessment
+                } else {
+                    ScopeSuitabilityAnalyzer.finalizeWithSteadyState(eval, mergedSteadyState).assessment
                 }
             }
-
-            val handlerEffects = handlerEffectSet.sortedBy { it.ordinal }
-            val envelope = resolveEnvelope(candidate.id, handlerEffects, candidate.explicitAllowedEffects)
-            val denied = JvmEffect.entries.filter { it !in envelope }
-            result.add(
-                SbobJvmProfile.ScopedEntrypoint(
-                    id = candidate.id,
-                    triggerType = candidate.triggerType,
-                    executionModel = ExecutionModel.DEDICATED_EPHEMERAL_THREAD_OR_SUBPROCESS,
-                    handlerEffects = handlerEffects,
-                    envelopeEffects = envelope,
-                    deniedEffects = denied,
-                ),
-            )
-        }
+        val blockingAssessments = assessments.filter { it.hasBlockingError }
         if (enforceSuitability && blockingAssessments.isNotEmpty()) {
             throwBlockingFailure(blockingAssessments)
         }
@@ -129,6 +114,99 @@ internal object ScopedEntrypointAnalyzer {
         )
     }
 
+    private class SliceProvenance(
+        val appClasses: Set<String>,
+        val excludeRootDispatchOwners: Set<String>,
+        val classToLibraryJar: Map<String, String>,
+        val libraryOriginsByJar: Map<String, io.mazewall.sbob.core.LibraryJarOrigin>,
+    )
+
+    private class SliceContext(
+        val outcome: RtaCallGraphEngine.AnalysisOutcome,
+        val jdkIndex: JdkRuntimeIndex,
+        val reachability: ReachabilityMetadataParser.ParsedMetadata,
+        val waivers: SbobWaivers,
+        val librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
+        val syntheticEdges: Map<io.mazewall.sbob.core.MethodSignature, List<String>>,
+        val hooks: FrameworkAnalyzerHooks,
+        val appIndex: ScopeAppIndex,
+        val provenance: SliceProvenance,
+    )
+
+    private fun deduplicateAndValidateIds(sortedCandidates: List<ScopedEntrypointCandidate>): List<ScopedEntrypointCandidate> {
+        val seenById = LinkedHashMap<String, ScopedEntrypointCandidate>()
+        for (candidate in sortedCandidates) {
+            val previous = seenById.putIfAbsent(candidate.id, candidate)
+            if (previous != null && previous.method != candidate.method) {
+                throw SbobFailureException(
+                    ExitCode.ERR_INVALID_CONFIGURATION,
+                    "Duplicate scoped entrypoint id '${candidate.id}' declared on both ${previous.method} and ${candidate.method}. " +
+                        "Each @SbobScope / scoped entrypoint must have a unique id.",
+                )
+            }
+        }
+        return seenById.values.toList()
+    }
+
+    private fun analyzeCandidate(
+        candidate: ScopedEntrypointCandidate,
+        ctx: SliceContext,
+    ): Pair<SbobJvmProfile.ScopedEntrypoint, ScopeEvaluationResult?> {
+        val isExplicitScope = candidate.triggerType == TriggerType.SBOB_SCOPE
+        val slice =
+            RtaCallGraphEngine.sliceLocalSubgraphDetailed(
+                entrypoint = candidate.method,
+                hierarchy = ctx.outcome.classHierarchy,
+                jdkIndex = ctx.jdkIndex,
+                reachability = ctx.reachability,
+                processInstantiated = ctx.outcome.callGraph.instantiatedTypes,
+                waivers = ctx.waivers,
+                librarySummaries = ctx.librarySummaries,
+                syntheticEdges = ctx.syntheticEdges,
+                frameworkHooks = ctx.hooks,
+                options =
+                    RtaCallGraphEngine.SliceOptions(
+                        phase0SkipClasses = ctx.outcome.phase0SplitClasses,
+                        phase0ClinitSkipClasses = ctx.outcome.phase0ClinitSkipClasses,
+                        recordLocalCallEdges = isExplicitScope,
+                        dispatchRootVirtually = true,
+                        appClasses = ctx.provenance.appClasses,
+                        excludeRootDispatchOwners = ctx.provenance.excludeRootDispatchOwners,
+                        classToLibraryJar = ctx.provenance.classToLibraryJar,
+                        libraryOriginsByJar = ctx.provenance.libraryOriginsByJar,
+                    ),
+            )
+        val handlerEffectSet = slice.effects.toMutableSet()
+        val eval =
+            if (isExplicitScope) {
+                ScopeSuitabilityAnalyzer
+                    .evaluate(
+                        method = candidate.method,
+                        slice = slice,
+                        outcome = ctx.outcome,
+                        appIndex = ctx.appIndex,
+                        waivers = ctx.waivers,
+                        isExplicitScope = true,
+                        scopeId = candidate.id,
+                        classToLibraryJar = ctx.provenance.classToLibraryJar,
+                        isReachable = true,
+                    ).also { handlerEffectSet.addAll(it.extraSteadyStateEffects) }
+            } else {
+                null
+            }
+        val handlerEffects = handlerEffectSet.sortedBy { it.ordinal }
+        val envelope = resolveEnvelope(candidate.id, handlerEffects, candidate.explicitAllowedEffects)
+        val denied = JvmEffect.entries.filter { it !in envelope }
+        return SbobJvmProfile.ScopedEntrypoint(
+            id = candidate.id,
+            triggerType = candidate.triggerType,
+            executionModel = ExecutionModel.DEDICATED_EPHEMERAL_THREAD_OR_SUBPROCESS,
+            handlerEffects = handlerEffects,
+            envelopeEffects = envelope,
+            deniedEffects = denied,
+        ) to eval
+    }
+
     private fun throwBlockingFailure(blockingAssessments: List<ScopeTargetAssessment>): Nothing {
         val first = blockingAssessments.first()
         val firstSelector = first.methodSignature.substringBefore('(').replace('/', '.')
@@ -139,10 +217,12 @@ internal object ScopedEntrypointAnalyzer {
                 "- ${assessment.displaySignature}: $reasons"
             }
         val witnesses =
-            first.findings
-                .filter { it.severity == ScopeFindingSeverity.ERROR }
-                .flatMap { it.witnesses }
-                .distinct()
+            blockingAssessments
+                .flatMap { assessment ->
+                    assessment.findings
+                        .filter { it.severity == ScopeFindingSeverity.ERROR }
+                        .flatMap { it.witnesses }
+                }.distinct()
         throw SbobFailureException(
             ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
             "@SbobScope cannot safely sandbox ${blockingAssessments.size} method(s) with a thread enclave:\n" +

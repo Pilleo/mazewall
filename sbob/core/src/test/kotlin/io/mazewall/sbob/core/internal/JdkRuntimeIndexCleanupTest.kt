@@ -24,7 +24,7 @@ class JdkRuntimeIndexCleanupTest {
             }
         }
         val thrown = assertThrows(IOException::class.java) {
-            JdkRuntimeIndex.openJrtWithLoader(loader) { _, _, _ -> throw primary }
+            JdkRuntimeIndex.openJrtWithLoader(loader, newFileSystem = { _, _, _ -> throw primary })
         }
         assertSame(primary, thrown)
         assertTrue(loaderClosed)
@@ -40,7 +40,7 @@ class JdkRuntimeIndexCleanupTest {
             }
         }
         val thrown = assertThrows(OutOfMemoryError::class.java) {
-            JdkRuntimeIndex.openJrtWithLoader(loader) { _, _, _ -> throw primary }
+            JdkRuntimeIndex.openJrtWithLoader(loader, newFileSystem = { _, _, _ -> throw primary })
         }
         assertSame(fatal, thrown)
         assertEquals(listOf(primary), thrown.suppressed.toList())
@@ -89,5 +89,70 @@ class JdkRuntimeIndexCleanupTest {
             }
         }
         assertTrue(closed, "Opened JRT closeable must be closed when initialization throws")
+    }
+
+    @Test
+    fun `openJrtFileSystem passes java_home env and target jrt-fs classloader for non-host JDK home`(
+        @TempDir tempDir: Path,
+    ) {
+        val runningHome = Path.of(System.getProperty("java.home")).toRealPath()
+        val targetHome = Files.createDirectories(tempDir.resolve("target-jdk"))
+        val libDir = Files.createDirectories(targetHome.resolve("lib"))
+        val jrtJar = libDir.resolve("jrt-fs.jar")
+        java.util.jar
+            .JarOutputStream(Files.newOutputStream(jrtJar))
+            .use { jos ->
+                jos.putNextEntry(java.util.jar.JarEntry("META-INF/services/java.nio.file.spi.FileSystemProvider"))
+                jos.write("jdk.internal.jrtfs.JrtFileSystemProvider\n".toByteArray(java.nio.charset.StandardCharsets.UTF_8))
+                jos.closeEntry()
+            }
+
+        var capturedEnv: Map<String, Any>? = null
+        var capturedLoader: ClassLoader? = null
+        val sentinelZip = tempDir.resolve("sentinel.zip")
+        val sentinelFs =
+            FileSystems.newFileSystem(java.net.URI.create("jar:${sentinelZip.toUri()}"), mapOf("create" to "true"))
+        val (fs, closer) =
+            JdkRuntimeIndex.openJrtFileSystem(targetHome.toRealPath(), runningHome) { _, env, loader ->
+                capturedEnv = env
+                capturedLoader = loader
+                sentinelFs
+            }
+        assertSame(sentinelFs, fs)
+        assertEquals(targetHome.toRealPath().toString(), capturedEnv?.get("java.home"))
+        assertTrue(capturedLoader is URLClassLoader)
+        assertEquals(jrtJar.toUri().toURL(), (capturedLoader as URLClassLoader).urLs.single())
+        closer?.close()
+    }
+
+    @Test
+    fun `openJrtFileSystem default opener loads target jrt FileSystemProvider via ServiceLoader`(
+        @TempDir tempDir: Path,
+    ) {
+        val runningHome = Path.of(System.getProperty("java.home")).toRealPath()
+        val targetHome = Files.createDirectories(tempDir.resolve("custom-jdk"))
+        val libDir = Files.createDirectories(targetHome.resolve("lib"))
+        val jrtJar = libDir.resolve("jrt-fs.jar")
+        // Empty jar with no jrt FileSystemProvider must fail with ERR_INVALID_JDK_IMAGE instead of opening host jrt:/
+        java.util.jar
+            .JarOutputStream(Files.newOutputStream(jrtJar))
+            .use { }
+
+        val ex =
+            assertThrows(io.mazewall.sbob.schema.SbobFailureException::class.java) {
+                JdkRuntimeIndex.openJrtFileSystem(targetHome.toRealPath(), runningHome)
+            }
+        assertEquals(io.mazewall.sbob.schema.ExitCode.ERR_INVALID_JDK_IMAGE, ex.exitCode)
+        assertTrue(ex.message.orEmpty().contains("jrt"))
+    }
+
+    @Test
+    fun `methodExists caches class metadata consistently`() {
+        JdkRuntimeIndex.open(null).use { jdk ->
+            assertTrue(jdk.methodExists("java/lang/String", "length", "()I"))
+            assertTrue(jdk.methodExists("java/lang/String", "length", "()I"))
+            assertTrue(!jdk.methodExists("java/lang/String", "noSuchMethod", "()V"))
+            assertTrue(!jdk.methodExists("java/lang/String", "noSuchMethod", "()V"))
+        }
     }
 }

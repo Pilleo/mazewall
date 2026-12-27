@@ -3,6 +3,7 @@ package io.mazewall.sbob.core.internal
 import io.mazewall.sbob.core.CallGraphView
 import io.mazewall.sbob.core.ClasspathUniverse
 import io.mazewall.sbob.core.MethodSignature
+import io.mazewall.sbob.core.SnapshotUniverse
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobWaivers
 
@@ -16,6 +17,7 @@ internal object RtaCallGraphEngine {
         DYNAMIC_CLASS_FOR_NAME,
         DYNAMIC_METHOD_HANDLE_LOOKUP,
         DYNAMIC_DEFINE_CLASS,
+        DYNAMIC_EVAL_OR_JNDI,
         UNSAFE_JACKSON_TYPING,
         FFI_DOWNCALL,
         UNMODELED_NATIVE,
@@ -81,6 +83,7 @@ internal object RtaCallGraphEngine {
         waivers: SbobWaivers,
         librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
     ): AnalysisOutcome {
+        val snapshot = universe as? SnapshotUniverse
         val hierarchy = HierarchyIndex(universe, jdkIndex)
         val syntheticReflectiveEdges = UniversalEntrypointExtractor.buildSyntheticReflectionMap(appGraph, waivers)
         val jniUpcallTypes = reachability.jniTypes.filter { hierarchy.modelOf(it) != null }.toSortedSet()
@@ -105,6 +108,8 @@ internal object RtaCallGraphEngine {
                 isolatedBuildToolClassPrefixes = appGraph.isolatedBuildToolClassPrefixes,
                 exemptReflectiveBootstrapOwners = appGraph.exemptReflectiveBootstrapOwners,
                 reflectiveLookupWrappers = appGraph.reflectiveLookupWrappers,
+                classToLibraryJar = snapshot?.classToLibraryJar.orEmpty(),
+                libraryOriginsByJar = snapshot?.libraryOriginsByJar.orEmpty(),
             )
 
         val phaseARoots = UniversalEntrypointExtractor.collectPhaseARoots(appGraph, logging, hierarchy)
@@ -115,14 +120,17 @@ internal object RtaCallGraphEngine {
                 steadyStateNativeOnly = false,
             ).run(phaseARoots)
 
+        val appClasses = universe.appClassNames
+        val classToLibraryJar = snapshot?.classToLibraryJar.orEmpty()
         val phase0SplitClasses =
             JniLibraryCatalog
-                .collectPhase0PreInitClasses(passA.reachableClasses, passA.nativeMethods, waivers, splitOnly = true)
+                .collectPhase0PreInitClasses(passA.reachableClasses, passA.nativeMethods, waivers, splitOnly = true, appClasses, classToLibraryJar)
                 .filter { hierarchy.modelOf(it) != null }
                 .toSet()
         val phase0ClinitSkipClasses =
-            JniLibraryCatalog.phase0ClinitPreInitClasses
-                .filter { it in passA.reachableClasses && hierarchy.modelOf(it) != null }
+            JniLibraryCatalog
+                .collectPhase0ClinitPreInitClasses(passA.reachableClasses, appClasses, classToLibraryJar)
+                .filter { hierarchy.modelOf(it) != null }
                 .toSet()
         val phaseBRoots = UniversalEntrypointExtractor.collectPhaseBRoots(appGraph, phaseARoots)
         val passB =
@@ -138,15 +146,22 @@ internal object RtaCallGraphEngine {
         val phaseBEffects = passB.effects.toMutableSet()
         phaseAEffects.addAll(appGraph.additionalEffects)
         phaseBEffects.addAll(appGraph.additionalEffects)
-        phaseBEffects.addAll(JniLibraryCatalog.collectNettySteadyStateEffects(passA.reachableClasses, phaseAEffects, hierarchy))
-        if (logging.usesFileAppender) {
-            phaseAEffects.add(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
-            phaseBEffects.add(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
-        }
+        phaseBEffects.addAll(
+            JniLibraryCatalog.collectNettySteadyStateEffects(
+                passA.reachableClasses,
+                phaseAEffects,
+                hierarchy,
+                librarySummaries,
+                appClasses,
+                classToLibraryJar,
+            ),
+        )
+        phaseAEffects.addAll(logging.detectedEffects)
+        phaseBEffects.addAll(logging.detectedEffects)
         val nativeMethods = (passA.nativeMethods + passB.nativeMethods).toSortedSet()
         val preInit =
             JniLibraryCatalog
-                .collectPhase0PreInitClasses(passA.reachableClasses, nativeMethods, waivers)
+                .collectPhase0PreInitClasses(passA.reachableClasses, nativeMethods, waivers, splitOnly = false, appClasses, classToLibraryJar)
                 .filter { hierarchy.modelOf(it) != null }
                 .toSortedSet()
         val view = buildRtaCallGraphView(passA, passB, nativeMethods, preInit, appGraph, hierarchy)
@@ -200,6 +215,9 @@ internal object RtaCallGraphEngine {
         val recordLocalCallEdges: Boolean = false,
         val dispatchRootVirtually: Boolean = false,
         val appClasses: Set<String> = emptySet(),
+        val classToLibraryJar: Map<String, String> = emptyMap(),
+        val libraryOriginsByJar: Map<String, io.mazewall.sbob.core.LibraryJarOrigin> = emptyMap(),
+        val excludeRootDispatchOwners: Set<String> = emptySet(),
     )
 
     /** Computes bean-scoped local RTA reachable effects starting from a single enclave [entrypoint]. */
@@ -257,6 +275,8 @@ internal object RtaCallGraphEngine {
                 isolatedBuildToolClassPrefixes = frameworkHooks.isolatedBuildToolClassPrefixes,
                 exemptReflectiveBootstrapOwners = frameworkHooks.exemptReflectiveBootstrapOwners,
                 reflectiveLookupWrappers = frameworkHooks.reflectiveLookupWrappers,
+                classToLibraryJar = options.classToLibraryJar,
+                libraryOriginsByJar = options.libraryOriginsByJar,
             )
         val out =
             RtaPassRunner(
@@ -269,6 +289,7 @@ internal object RtaCallGraphEngine {
                 recordWitnessParents = true,
                 recordGraphDetails = options.recordLocalCallEdges,
                 dispatchRootVirtually = options.dispatchRootVirtually,
+                excludeRootDispatchOwners = options.excludeRootDispatchOwners,
             ).run(setOf(entrypoint))
         return LocalSliceOutcome(
             effects = out.effects,

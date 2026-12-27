@@ -423,4 +423,232 @@ class CorridorCompilationAdvisorTest {
                     RuntimeStackFrame(callerClass, callerMethod),
                 ),
         )
+
+    @Test
+    fun `routes static AI_TOOL reachable io_uring and AsynchronousFileChannel sites to PORTAL_ISOLATION_REQUIRED`() {
+        val sharedAiSite =
+            appSite(
+                id = "site-shared-ai",
+                caller = "com/acme/SharedReader#read()V",
+                callee = "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
+                effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                roots = listOf("root-web", "root-ai"),
+            )
+        val ioUringSite =
+            appSite(
+                id = "site-uring",
+                caller = "com/acme/RingIo#submit()V",
+                callee = "io/netty/channel/uring/Native#ioUringSetup()I",
+                effects = listOf(JvmEffect.JVM_EFFECT_IO_URING),
+                roots = listOf("root-web-uring"),
+            )
+        val asyncChanSite =
+            appSite(
+                id = "site-async-chan",
+                caller = "com/acme/AsyncFile#open()V",
+                callee = "java/nio/channels/AsynchronousFileChannel#open(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/nio/channels/AsynchronousFileChannel;",
+                effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                roots = listOf("root-web-chan"),
+            )
+        val manifest =
+            manifestOf(
+                sites = listOf(sharedAiSite, ioUringSite, asyncChanSite),
+                roots =
+                    listOf(
+                        root("root-web", "com/acme/SharedReader#read()V", AttributionRootKind.WEB_ENDPOINT, "site-shared-ai"),
+                        root("root-ai", "com/acme/AiEntry#invoke()V", AttributionRootKind.AI_TOOL, "site-shared-ai"),
+                        root("root-web-uring", "com/acme/RingIo#submit()V", AttributionRootKind.WEB_ENDPOINT, "site-uring"),
+                        root("root-web-chan", "com/acme/AsyncFile#open()V", AttributionRootKind.WEB_ENDPOINT, "site-async-chan"),
+                    ),
+            )
+        val observations =
+            listOf(
+                openObservation(listOf("/etc/shared.conf"), "com.acme.SharedReader", "read", "java.nio.file.Files", "readString"),
+                RuntimeObservation(
+                    syscall = "io_uring_setup",
+                    effects = setOf(JvmEffect.JVM_EFFECT_IO_URING),
+                    resources = emptyList(),
+                    stackTrace = listOf(RuntimeStackFrame("com.acme.RingIo", "submit")),
+                ),
+                openObservation(
+                    listOf("/etc/async.dat"),
+                    "com.acme.AsyncFile",
+                    "open",
+                    "java.nio.channels.AsynchronousFileChannel",
+                    "open",
+                ),
+            )
+
+        val byId = SinkSiteReconciler.reconcile(manifest, observations).enforcementAdvice.associateBy { it.siteId }
+        for (id in listOf("site-shared-ai", "site-uring", "site-async-chan")) {
+            assertEquals(EnforcementTargetRecommendation.PORTAL_ISOLATION_REQUIRED, checkNotNull(byId[id]).target, "Expected portal for $id")
+        }
+    }
+
+    @Test
+    fun `rejects JDK_METHOD_HANDLE and clinit from MODE_B_LIVE_CANDIDATE and checks AI_TOOL before PHASE_A_STARTUP_ONLY`() {
+        val mhSite =
+            appSite(
+                id = "site-mh",
+                caller = "com/acme/MhReader#read()V",
+                callee = "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
+                effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                originKind = SinkOriginKind.JDK_METHOD_HANDLE,
+                roots = listOf("root-mh"),
+            )
+        val clinitSite =
+            appSite(
+                id = "site-clinit",
+                caller = "com/acme/StaticReader#<clinit>()V",
+                callee = "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
+                effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                roots = listOf("root-clinit"),
+            )
+        val startupAiSite =
+            appSite(
+                id = "site-startup-ai",
+                caller = "com/acme/BootAi#init()V",
+                callee = "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
+                effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                phase = SinkReachabilityWindow.PHASE_A_STARTUP_ONLY,
+                roots = listOf("root-ai-startup"),
+            )
+        val manifest =
+            manifestOf(
+                sites = listOf(mhSite, clinitSite, startupAiSite),
+                roots =
+                    listOf(
+                        root("root-mh", "com/acme/MhReader#read()V", AttributionRootKind.WEB_ENDPOINT, "site-mh"),
+                        root("root-clinit", "com/acme/StaticReader#<clinit>()V", AttributionRootKind.WEB_ENDPOINT, "site-clinit"),
+                        root("root-ai-startup", "com/acme/BootAi#init()V", AttributionRootKind.AI_TOOL, "site-startup-ai"),
+                    ),
+            )
+        val observations =
+            listOf(
+                openObservation(listOf("/etc/mh.conf"), "com.acme.MhReader", "read", "java.nio.file.Files", "readString"),
+                openObservation(listOf("/etc/clinit.conf"), "com.acme.StaticReader", "<clinit>", "java.nio.file.Files", "readString"),
+                openObservation(listOf("/etc/ai.conf"), "com.acme.BootAi", "init", "java.nio.file.Files", "readString"),
+            )
+
+        val byId = SinkSiteReconciler.reconcile(manifest, observations).enforcementAdvice.associateBy { it.siteId }
+        assertEquals(EnforcementTargetRecommendation.TIER1_LANDLOCK_ONLY, checkNotNull(byId["site-mh"]).target)
+        assertEquals(EnforcementTargetRecommendation.TIER1_LANDLOCK_ONLY, checkNotNull(byId["site-clinit"]).target)
+        assertEquals(EnforcementTargetRecommendation.PORTAL_ISOLATION_REQUIRED, checkNotNull(byId["site-startup-ai"]).target)
+    }
+
+    @Test
+    fun `sanitizes ANSI and newline control characters in advice text output`() {
+        val site =
+            appSite(
+                id = "site-ctrl",
+                caller = "com/acme/Ctrl#read()V",
+                callee = "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
+                effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                roots = listOf("root-ctrl"),
+                hint = StaticHoleArgument.StaticLiteral("/etc/app\u001b[31m\r\nSPOOFED"),
+            )
+        val manifest =
+            manifestOf(
+                sites = listOf(site),
+                roots = listOf(root("root-ctrl", "com/acme/Ctrl#read()V", AttributionRootKind.WEB_ENDPOINT, "site-ctrl")),
+            )
+        val obs =
+            openObservation(
+                listOf("/tmp/evil\u001b]0;title\u0007\nMODE_B_LIVE_CANDIDATE"),
+                "com.acme.Ctrl",
+                "read",
+                "java.nio.file.Files",
+                "readString",
+            )
+        val text = SinkSiteReconciler.reconcile(manifest, listOf(obs)).toText()
+        assertFalse(text.contains('\u001b'))
+        assertFalse(text.contains("\nSPOOFED"))
+        assertFalse(text.contains("\nMODE_B_LIVE_CANDIDATE"))
+    }
+
+    @Test
+    fun `routes pure-Java PHASE_A_STARTUP_ONLY off-stack SharedAsyncWitness to TIER1_LANDLOCK_ONLY while keeping guards`() {
+        val startupOffStack =
+            appSite(
+                id = "site-startup-async",
+                caller = "com/acme/LiveProbeApp#readSecret()Ljava/lang/String;",
+                callee = "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
+                effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                phase = SinkReachabilityWindow.PHASE_A_STARTUP_ONLY,
+                roots = listOf("root-main"),
+            )
+        val steadyOffStack =
+            appSite(
+                id = "site-steady-async",
+                caller = "com/acme/Worker#read()V",
+                callee = "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
+                effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                phase = SinkReachabilityWindow.PHASE_B_SCOPED,
+                roots = listOf("root-web"),
+            )
+        val startupAi =
+            appSite(
+                id = "site-startup-ai-async",
+                caller = "com/acme/AiBoot#read()V",
+                callee = "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
+                effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                phase = SinkReachabilityWindow.PHASE_A_STARTUP_ONLY,
+                roots = listOf("root-ai"),
+            )
+        val startupUring =
+            appSite(
+                id = "site-startup-uring-async",
+                caller = "com/acme/UringBoot#init()V",
+                callee = "io/netty/channel/uring/Native#ioUringSetup()I",
+                effects = listOf(JvmEffect.JVM_EFFECT_IO_URING),
+                phase = SinkReachabilityWindow.PHASE_A_STARTUP_ONLY,
+                roots = listOf("root-main"),
+            )
+        val startupNative =
+            appSite(
+                id = "site-startup-native-async",
+                caller = "com/acme/NativeBoot#open()V",
+                callee = "org/sqlite/core/NativeDB#_open_utf8(Ljava/lang/String;I)V",
+                effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                originKind = SinkOriginKind.JNI_WAIVER,
+                phase = SinkReachabilityWindow.PHASE_A_STARTUP_ONLY,
+                roots = listOf("root-main"),
+            )
+        val manifest =
+            manifestOf(
+                sites = listOf(startupOffStack, steadyOffStack, startupAi, startupUring, startupNative),
+                roots =
+                    listOf(
+                        root("root-main", "com/acme/LiveProbeApp#main([Ljava/lang/String;)V", AttributionRootKind.STARTUP_ENTRYPOINT, "site-startup-async"),
+                        root("root-web", "com/acme/Entry#handle()V", AttributionRootKind.WEB_ENDPOINT, "site-steady-async"),
+                        root("root-ai", "com/acme/AiEntry#invoke()V", AttributionRootKind.AI_TOOL, "site-startup-ai-async"),
+                    ),
+            )
+        val observations =
+            listOf(
+                openObservation(listOf("/etc/a"), "com.acme.LiveProbeApp", "readSecret", "java.nio.file.Files", "readString"),
+                openObservation(listOf("/etc/b"), "com.acme.Worker", "read", "java.nio.file.Files", "readString"),
+                openObservation(listOf("/etc/c"), "com.acme.AiBoot", "read", "java.nio.file.Files", "readString"),
+                RuntimeObservation(
+                    syscall = "io_uring_setup",
+                    effects = setOf(JvmEffect.JVM_EFFECT_IO_URING),
+                    resources = emptyList(),
+                    stackTrace = listOf(RuntimeStackFrame("com.acme.UringBoot", "init")),
+                ),
+                RuntimeObservation(
+                    syscall = "openat",
+                    effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                    resources = listOf("/var/db.sqlite"),
+                    stackTrace = listOf(RuntimeStackFrame("com.acme.NativeBoot", "open")),
+                ),
+            )
+
+        val report = SinkSiteReconciler.reconcile(manifest, observations)
+        assertTrue(report.observations.all { it is ReconciledObservation.SharedAsyncWitness })
+        val byId = report.enforcementAdvice.associateBy { it.siteId }
+        assertEquals(EnforcementTargetRecommendation.TIER1_LANDLOCK_ONLY, checkNotNull(byId["site-startup-async"]).target)
+        for (id in listOf("site-steady-async", "site-startup-ai-async", "site-startup-uring-async", "site-startup-native-async")) {
+            assertEquals(EnforcementTargetRecommendation.PORTAL_ISOLATION_REQUIRED, checkNotNull(byId[id]).target, "Expected portal for $id")
+        }
+    }
 }

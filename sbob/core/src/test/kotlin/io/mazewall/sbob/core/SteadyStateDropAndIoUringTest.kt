@@ -1,6 +1,7 @@
 package io.mazewall.sbob.core
 
 import io.mazewall.sbob.schema.JvmEffect
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -132,8 +133,8 @@ class SteadyStateDropAndIoUringTest {
         assertTrue(JvmEffect.JVM_EFFECT_NET_DATAGRAM in effects.required)
         assertTrue(JvmEffect.JVM_EFFECT_NET_BIND_LISTEN in effects.steadyStatePostStartupDrop)
         assertTrue(JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD in effects.steadyStatePostStartupDrop)
+        assertTrue(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in effects.steadyStatePostStartupDrop)
         assertFalse(JvmEffect.JVM_EFFECT_PROCESS_EXEC in effects.required)
-        assertFalse(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in effects.required)
     }
 
     @Test
@@ -373,5 +374,55 @@ class SteadyStateDropAndIoUringTest {
         assertTrue("io/netty/channel/epoll/Epoll" in preInit)
         assertTrue("io/netty/util/NetUtil" in preInit)
         assertFalse("io/netty/channel/epoll/Native" in preInit)
+    }
+
+    @Test
+    fun `enforces JNI provenance rejects libsecuring false match and includes io_uring upcalls`() {
+        val catalog = io.mazewall.sbob.core.internal.JniLibraryCatalog
+        assertEquals("custom-jni", catalog.findMatchingCatalogId("META-INF/native/libsecuring.so"))
+        assertEquals(
+            "io.netty:netty-transport-native-io_uring:4.2",
+            catalog.findMatchingCatalogId("META-INF/native/libnetty_transport_native_io_uring_x86_64.so"),
+        )
+        assertEquals(
+            "io.netty:netty-transport-native-epoll:4.2",
+            catalog.findMatchingCatalogId("META-INF/native/libnetty_transport_native_epoll_x86_64.so"),
+        )
+        val ioUring = catalog.builtinModels.single { it.catalogId == "io.netty:netty-transport-native-io_uring:4.2" }
+        assertTrue(ioUring.jniUpcallTargets.isNotEmpty())
+
+        // Reject appClasses and wrong JAR families for built-in JNI and FFI models
+        val epollClass = "io/netty/channel/epoll/Native"
+        val cleanerHolder = "io/netty/util/internal/CleanerJava24Linker\$Holder#<clinit>()V"
+        assertTrue(catalog.findBuiltinForClass(epollClass, appClasses = setOf(epollClass)) == null)
+        assertTrue(catalog.findBuiltinForClass(epollClass, classToLibraryJar = mapOf(epollClass to "evil-spoof.jar")) == null)
+        assertTrue(catalog.findBuiltinForClass(epollClass, classToLibraryJar = mapOf(epollClass to "netty-transport-native-epoll-4.2.jar")) != null)
+        assertTrue(catalog.findBuiltinFfi(cleanerHolder, appClasses = setOf("io/netty/util/internal/CleanerJava24Linker\$Holder")) == null)
+        assertTrue(
+            catalog.findBuiltinFfi(
+                cleanerHolder,
+                classToLibraryJar = mapOf("io/netty/util/internal/CleanerJava24Linker\$Holder" to "evil-spoof.jar"),
+            ) == null,
+        )
+        assertTrue(
+            catalog.findBuiltinFfi(
+                cleanerHolder,
+                classToLibraryJar = mapOf("io/netty/util/internal/CleanerJava24Linker\$Holder" to "netty-common-4.2.20.Final.jar"),
+            ) != null,
+        )
+        // Older Tomcat APR classes outside Tomcat 11 allowlist must not auto-match
+        assertTrue(catalog.findBuiltinForClass("org/apache/tomcat/jni/Proc") == null)
+        assertTrue(
+            catalog.findBuiltinForClass(
+                "org/apache/tomcat/jni/Library",
+                classToLibraryJar = mapOf("org/apache/tomcat/jni/Library" to "tomcat-embed-core-11.0.0.jar"),
+            ) != null,
+        )
+        assertTrue(
+            catalog.findBuiltinForClass(
+                "org/apache/tomcat/jni/Pool",
+                classToLibraryJar = mapOf("org/apache/tomcat/jni/Pool" to "tomcat-embed-core-11.0.30.jar"),
+            ) != null,
+        )
     }
 }

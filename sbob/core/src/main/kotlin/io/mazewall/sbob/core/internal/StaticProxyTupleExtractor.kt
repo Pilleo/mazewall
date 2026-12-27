@@ -119,7 +119,7 @@ internal object StaticProxyTupleExtractor {
                 when {
                     v == null && (typeKind == TypeKind.LONG || typeKind == TypeKind.DOUBLE) -> AbsVal.WideUnknown
                     v == null -> AbsVal.Unknown
-                    v is AbsVal.IntConst && slot in reassignedSlots -> AbsVal.Unknown
+                    slot in reassignedSlots && isTrackableLocal(v) -> AbsVal.Unknown
                     else -> v
                 }
             push(result)
@@ -127,8 +127,10 @@ internal object StaticProxyTupleExtractor {
 
         fun storeLocal(slot: Int) {
             val value = pop()
-            locals[slot] = if (value is AbsVal.IntConst && slot in reassignedSlots) AbsVal.Unknown else value
+            locals[slot] = if (slot in reassignedSlots && isTrackableLocal(value)) AbsVal.Unknown else value
         }
+
+        private fun isTrackableLocal(v: AbsVal): Boolean = v is AbsVal.IntConst || v is AbsVal.ClassSet || v is AbsVal.ClassArray
 
         fun handleStackOp(opcode: Opcode) {
             when {
@@ -278,6 +280,15 @@ internal object StaticProxyTupleExtractor {
         emitCartesianTuples(array.slots, out)
     }
 
+    private const val MAX_CLINIT_DEPTH = 16
+
+    private class ClinitContext(
+        val owner: String,
+        val finalStaticFields: Set<String>,
+        val recordedStatics: MutableMap<String, List<Set<String>>> = HashMap(),
+        val poisonedStatics: MutableSet<String> = HashSet(),
+    )
+
     private fun simulateUntilCall(
         elements: List<CodeElement>,
         callIndex: Int,
@@ -291,7 +302,7 @@ internal object StaticProxyTupleExtractor {
             if (idx == callIndex) {
                 return env.peekFromTop(argOffsetFromTop)
             }
-            stepElement(el, env, state, catchLabels, recordedStatics = null)
+            stepElement(el, env, state, catchLabels, clinitCtx = null)
         }
         return null
     }
@@ -301,20 +312,30 @@ internal object StaticProxyTupleExtractor {
         state: AnalysisState,
     ): Map<String, List<Set<String>>> {
         state.staticCache[owner]?.let { return it }
-        if (!state.activeClinits.add(owner)) {
+        if (state.activeClinits.size >= MAX_CLINIT_DEPTH || !state.activeClinits.add(owner)) {
             return emptyMap()
         }
         val recorded = HashMap<String, List<Set<String>>>()
         try {
             val clinitSig = state.hierarchy.resolveMethodHierarchy(owner, "<clinit>", "()V")
+            val ownerModel = state.hierarchy.modelOf(owner)
             val model = clinitSig?.takeIf { it.owner == owner }?.let { state.hierarchy.findMethod(it) }
             val code = model?.code()?.orElse(null)
-            if (code != null) {
+            if (ownerModel != null && code != null) {
+                val finalStatics =
+                    ownerModel
+                        .fields()
+                        .filter {
+                            val mask = it.flags().flagsMask()
+                            (mask and (java.lang.classfile.ClassFile.ACC_STATIC or java.lang.classfile.ClassFile.ACC_FINAL)) ==
+                                (java.lang.classfile.ClassFile.ACC_STATIC or java.lang.classfile.ClassFile.ACC_FINAL)
+                        }.mapTo(HashSet()) { it.fieldName().stringValue() }
+                val clinitCtx = ClinitContext(owner, finalStatics, recorded)
                 val elements = code.elementList()
                 val env = SimEnv(collectReassignedSlots(elements))
                 val catchLabels = collectCatchLabels(elements)
                 for (el in elements) {
-                    stepElement(el, env, state, catchLabels, recordedStatics = recorded)
+                    stepElement(el, env, state, catchLabels, clinitCtx = clinitCtx)
                 }
             }
         } finally {
@@ -344,7 +365,7 @@ internal object StaticProxyTupleExtractor {
         env: SimEnv,
         state: AnalysisState,
         catchLabels: Set<Label>,
-        recordedStatics: MutableMap<String, List<Set<String>>>?,
+        clinitCtx: ClinitContext?,
     ) {
         when (el) {
             is LabelTarget -> if (el.label() in catchLabels) {
@@ -358,7 +379,7 @@ internal object StaticProxyTupleExtractor {
             is StackInstruction -> env.handleStackOp(el.opcode())
             is ArrayLoadInstruction -> stepArrayLoad(el, env)
             is ArrayStoreInstruction -> stepArrayStore(el, env)
-            is FieldInstruction -> stepField(el, env, state, recordedStatics)
+            is FieldInstruction -> stepField(el, env, state, clinitCtx)
             else -> stepControlOrMisc(el, env)
         }
     }
@@ -423,12 +444,12 @@ internal object StaticProxyTupleExtractor {
         el: FieldInstruction,
         env: SimEnv,
         state: AnalysisState,
-        recordedStatics: MutableMap<String, List<Set<String>>>?,
+        clinitCtx: ClinitContext?,
     ) {
         val desc = el.typeSymbol().descriptorString()
         when (el.opcode()) {
-            Opcode.GETSTATIC -> stepGetStatic(el, desc, env, state, recordedStatics != null)
-            Opcode.PUTSTATIC -> stepPutStatic(el.name().stringValue(), desc, env, recordedStatics)
+            Opcode.GETSTATIC -> stepGetStatic(el, desc, env, state, clinitCtx)
+            Opcode.PUTSTATIC -> stepPutStatic(el, desc, env, clinitCtx)
             Opcode.GETFIELD -> {
                 env.pop()
                 env.push(unknownForDescriptor(desc))
@@ -443,11 +464,17 @@ internal object StaticProxyTupleExtractor {
         desc: String,
         env: SimEnv,
         state: AnalysisState,
-        inClinit: Boolean,
+        clinitCtx: ClinitContext?,
     ) {
-        if (!inClinit && desc == CLASS_ARRAY_DESC) {
-            val fieldMap = resolveClassInitStatics(el.owner().asInternalName(), state)
-            val slots = fieldMap[el.name().stringValue()]
+        if (desc == CLASS_ARRAY_DESC) {
+            val fieldOwner = el.owner().asInternalName()
+            val fieldName = el.name().stringValue()
+            val slots =
+                if (clinitCtx != null && fieldOwner == clinitCtx.owner) {
+                    clinitCtx.recordedStatics[fieldName]
+                } else {
+                    resolveClassInitStatics(fieldOwner, state)[fieldName]
+                }
             if (slots != null) {
                 env.push(AbsVal.ClassArray(slots.toMutableList()))
                 return
@@ -457,14 +484,29 @@ internal object StaticProxyTupleExtractor {
     }
 
     private fun stepPutStatic(
-        fieldName: String,
+        el: FieldInstruction,
         desc: String,
         env: SimEnv,
-        recordedStatics: MutableMap<String, List<Set<String>>>?,
+        clinitCtx: ClinitContext?,
     ) {
         val value = env.pop()
-        if (recordedStatics != null && desc == CLASS_ARRAY_DESC && value is AbsVal.ClassArray && value.slots.all { it != null }) {
-            recordedStatics[fieldName] = value.slots.mapNotNull { it }
+        if (clinitCtx == null || desc != CLASS_ARRAY_DESC) {
+            return
+        }
+        val fieldOwner = el.owner().asInternalName()
+        val fieldName = el.name().stringValue()
+        if (fieldOwner != clinitCtx.owner || fieldName !in clinitCtx.finalStaticFields) {
+            return
+        }
+        if (fieldName in clinitCtx.poisonedStatics) {
+            clinitCtx.recordedStatics.remove(fieldName)
+            return
+        }
+        if (value is AbsVal.ClassArray && value.slots.all { it != null } && fieldName !in clinitCtx.recordedStatics) {
+            clinitCtx.recordedStatics[fieldName] = value.slots.mapNotNull { it }
+        } else {
+            clinitCtx.poisonedStatics.add(fieldName)
+            clinitCtx.recordedStatics.remove(fieldName)
         }
     }
 
@@ -609,7 +651,7 @@ internal object StaticProxyTupleExtractor {
             acc = acc.flatMap { prefix -> choices.map { choice -> prefix + choice } }
         }
         for (tuple in acc) {
-            out.add(tuple.sorted())
+            out.add(tuple.distinct().sorted())
         }
     }
 }

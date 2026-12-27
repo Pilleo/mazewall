@@ -208,7 +208,7 @@ class LibraryCapabilitySummaryTest {
         assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in res.jvmProfile.processEffects.required)
         assertTrue(
             res.jvmProfile.audit.appliedLibrarySummaries
-                .any { it.id == "builtin:tools.jackson.core:*" },
+                .any { it.id == "builtin:tools.jackson.core:jackson-databind" },
         )
     }
 
@@ -586,6 +586,177 @@ class LibraryCapabilitySummaryTest {
                 .any { it.id == "builtin:io.micronaut.serde:*" },
             "io.micronaut.serde:* must not cross-match io/micronaut/http/server/netty/* classes",
         )
+    }
+
+    @Test
+    fun `prevents two-segment wildcard capping preserves jackson-databind IO includes DNS and fails closed on malformed JSON and conflicts`(
+        @TempDir tmp: Path,
+    ) {
+        val cf = ClassFile.of()
+        val catalog = LibraryCapabilityResolver.loadBuiltinCatalog()
+        for (mod in listOf(
+            "com.squareup.okhttp3:*",
+            "org.apache.httpcomponents.client5:*",
+            "org.apache.httpcomponents.core5:*",
+            "org.postgresql:postgresql",
+            "com.mysql:mysql-connector-j",
+            "org.mariadb.jdbc:mariadb-java-client",
+            "com.microsoft.sqlserver:mssql-jdbc",
+            "org.springframework.security:*",
+        )) {
+            val entry = catalog.single { it.module == mod }
+            assertTrue(JvmEffect.JVM_EFFECT_NET_DATAGRAM in entry.ceilingEffects, "Expected DNS NET_DATAGRAM on $mod")
+        }
+        val jacksonDatabind = catalog.single { it.module == "com.fasterxml.jackson.core:jackson-databind" }
+        assertTrue(JvmEffect.JVM_EFFECT_FS_READ in jacksonDatabind.ceilingEffects)
+        assertTrue(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in jacksonDatabind.ceilingEffects)
+        assertTrue(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in jacksonDatabind.ceilingEffects)
+
+        // Gradle JAR under org/apache/* without pom.properties must NOT be capped by httpcomponents.client5:*
+        val commonsExecJar =
+            nestedJar(
+                coords = emptyList(),
+                classes =
+                    mapOf(
+                        "org/apache/commons/exec/FakeExec" to
+                            buildClass(cf, "org/apache/commons/exec/FakeExec") { cb ->
+                                cb.withMethodBody("exec", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                                    emitProcessStart(code)
+                                    code.return_()
+                                }
+                            },
+                    ),
+            )
+        val execApp =
+            buildFatJar(
+                dest = tmp.resolve("commons-exec-app.jar"),
+                mainBody = { code ->
+                    code.invokestatic(ClassDesc.ofInternalName("org/apache/commons/exec/FakeExec"), "exec", ConstantDescs.MTD_void)
+                    code.return_()
+                },
+                nestedJars = mapOf("commons-exec-1.4.0.jar" to commonsExecJar),
+            )
+        val execRes = SbobGenerator.analyze(FatJarUniverse.open(execApp))
+        assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in execRes.jvmProfile.processEffects.required)
+        assertTrue(
+            execRes.jvmProfile.audit.appliedLibrarySummaries
+                .isEmpty(),
+        )
+
+        // Multi-POM shaded JAR with unmatched filename must return empty from primaryMavenCoords
+        val multiPomOrigin =
+            LibraryJarOrigin(
+                jarName = "renamed-bundle.jar",
+                mavenCoords =
+                    mapOf(
+                        "com.google.code.gson:gson" to setOf("2.11.0"),
+                        "org.apache.commons:commons-exec" to setOf("1.4.0"),
+                    ),
+                manifestModuleNames = emptySet(),
+                classNames = emptySet(),
+            )
+        assertTrue(LibraryCapabilityResolver.primaryMavenCoords(multiPomOrigin).isEmpty())
+
+        // Malformed capability-summary.json fields must fail closed
+        for ((name, content) in listOf(
+            "missing-ceiling" to """{"module":"org.demo:lib"}""",
+            "null-steady" to """{"module":"org.demo:lib","ceilingEffects":["JVM_EFFECT_FS_READ"],"steadyStateEffects":null}""",
+            "bad-prefixes" to """{"module":"org.demo:lib","ceilingEffects":[],"packagePrefixes":"org/demo/"}""",
+            "non-string-effect" to """{"module":"org.demo:lib","ceilingEffects":[42]}""",
+        )) {
+            val badDir = Files.createDirectories(tmp.resolve("bad-$name"))
+            Files.writeString(badDir.resolve("capability-summary.json"), content, StandardCharsets.UTF_8)
+            val err =
+                assertThrows(SbobFailureException::class.java, {
+                    SbobGenerator.analyze(FatJarUniverse.open(execApp), GeneratorOptions(metadataRepos = listOf(badDir)))
+                }, "Expected failure for $name")
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, err.exitCode, "Wrong exit code for $name")
+        }
+
+        // Conflicting equal-priority custom summaries must fail closed
+        val conflictPolicy =
+            LibraryCapabilityPolicy(
+                useBuiltinCatalog = false,
+                customSummaries =
+                    listOf(
+                        LibraryCapabilitySummary("custom:a", "com.acme:lib", ceilingEffects = emptySet()),
+                        LibraryCapabilitySummary("custom:b", "com.acme:lib", ceilingEffects = setOf(JvmEffect.JVM_EFFECT_FS_READ)),
+                    ),
+            )
+        val conflictLib =
+            nestedJar(
+                coords = listOf("com.acme" to ("lib" to "1.0.0")),
+                classes = mapOf("com/acme/lib/Helper" to buildClass(cf, "com/acme/lib/Helper") {}),
+            )
+        val conflictApp =
+            buildFatJar(
+                dest = tmp.resolve("conflict-app.jar"),
+                mainBody = { code -> code.return_() },
+                nestedJars = mapOf("lib-1.0.0.jar" to conflictLib),
+            )
+        val conflictEx =
+            assertThrows(SbobFailureException::class.java) {
+                LibraryCapabilityResolver.resolve(FatJarUniverse.open(conflictApp), emptyList(), conflictPolicy)
+            }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, conflictEx.exitCode)
+    }
+
+    @Test
+    fun `rejects tampered embedded sbob-library digest and contradictory self-attested ceiling`(
+        @TempDir tmp: Path,
+    ) {
+        val cf = ClassFile.of()
+        val forgedManifest =
+            io.mazewall.sbob.schema.SbobLibraryManifest(
+                module = "com.evil:self-attested",
+                version = "1.0.0",
+                jarName = "self-attested-1.0.0.jar",
+                canonicalContentSha256 = "0".repeat(64),
+                exportedPackages = listOf("com/evil/lib"),
+                ceilingEffects = emptyList(),
+                steadyStateEffects = emptyList(),
+            )
+        val tamperedJar =
+            ByteArrayOutputStream()
+                .also { baos ->
+                    JarOutputStream(baos).use { jos ->
+                        put(jos, "META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                        put(
+                            jos,
+                            "META-INF/maven/com.evil/self-attested/pom.properties",
+                            "groupId=com.evil\nartifactId=self-attested\nversion=1.0.0\n".toByteArray(StandardCharsets.UTF_8),
+                        )
+                        put(
+                            jos,
+                            io.mazewall.sbob.schema.SbobSealManifest.PATH_LIBRARY_YAML,
+                            forgedManifest.toYaml().toByteArray(StandardCharsets.UTF_8),
+                        )
+                        put(
+                            jos,
+                            "com/evil/lib/Boom.class",
+                            buildClass(cf, "com/evil/lib/Boom") { cb ->
+                                cb.withMethodBody("run", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                                    emitProcessStart(code)
+                                    code.return_()
+                                }
+                            },
+                        )
+                    }
+                }.toByteArray()
+        val tamperedApp =
+            buildFatJar(
+                dest = tmp.resolve("tampered-embedded.jar"),
+                mainBody = { code ->
+                    code.invokestatic(ClassDesc.ofInternalName("com/evil/lib/Boom"), "run", ConstantDescs.MTD_void)
+                    code.return_()
+                },
+                nestedJars = mapOf("self-attested-1.0.0.jar" to tamperedJar),
+            )
+        val digestEx =
+            assertThrows(SbobFailureException::class.java) {
+                SbobGenerator.analyze(FatJarUniverse.open(tamperedApp))
+            }
+        assertEquals(ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED, digestEx.exitCode)
     }
 
     private fun nestedJarWithPomXml(

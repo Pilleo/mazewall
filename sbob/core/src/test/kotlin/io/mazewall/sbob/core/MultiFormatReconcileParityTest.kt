@@ -595,6 +595,105 @@ class MultiFormatReconcileParityTest {
         assertEquals(listOf("/etc/two"), selected.single().resources)
     }
 
+    @Test
+    fun `parses pretty single IG object with user_stack preserves multiline syntax error and disambiguates pods`() {
+        val prettySingle =
+            """
+            {
+              "schema": "mw-ig-event.v1",
+              "container_name": "app",
+              "syscall": "openat",
+              "open_flags": ["O_RDONLY"],
+              "path": "/etc/app.conf",
+              "frames": [],
+              "user_stack": ["java.nio.file.Files.readString", "com.acme.parity.ParityApp.readConfig"]
+            }
+            """.trimIndent()
+        val parsed = SinkSiteReconciler.parseRuntimeTraceJson(prettySingle)
+        assertEquals(1, parsed.size)
+        assertEquals(2, parsed.single().stackTrace.size)
+
+        val brokenMultiline = "{\n  \"schema\": \"mw-ig-event.v1\",\n  \"broken\": \n}"
+        val ex =
+            assertThrows(SbobFailureException::class.java) {
+                SinkSiteReconciler.parseRuntimeTraceJson(brokenMultiline)
+            }
+        assertTrue(ex.message.orEmpty().contains("Malformed runtime trace JSON"), "Got: ${ex.message}")
+
+        val multiPod =
+            """
+            {"schema":"mw-ig-event.v1","k8s":{"namespace":"ns-a","podName":"p1","containerName":"app"},"syscall":"openat","open_flags":["O_RDONLY"],"path":"/etc/a"}
+            {"schema":"mw-ig-event.v1","k8s":{"namespace":"ns-b","podName":"p2","containerName":"app"},"syscall":"openat","open_flags":["O_RDONLY"],"path":"/etc/b"}
+            """.trimIndent()
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                SinkSiteReconciler.parseIgStackEventsJson(multiPod)
+            }.exitCode,
+        )
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                SinkSiteReconciler.parseIgStackEventsJson(multiPod, containerName = "app")
+            }.exitCode,
+        )
+        val singlePod = SinkSiteReconciler.parseIgStackEventsJson(multiPod, containerName = "ns-a/p1/app")
+        assertEquals(listOf("/etc/a"), singlePod.single().resources)
+    }
+
+    @Test
+    fun `admission draft splits exec path and args prevents adjacent ellipses rejects unsafe targets and deduplicates neighbors`() {
+        val report =
+            SinkSiteReconciliationReport(
+                jarName = "draft.jar",
+                canonicalContentSha256 = "e".repeat(64),
+                primaryTotalCount = 0,
+                primaryObservedCount = 0,
+                primaryInferredOnlyCount = 0,
+                primaryUnexercisedCount = 0,
+                siteBindings = emptyList(),
+                unexercisedPrimarySites = emptyList(),
+                observations =
+                    listOf(
+                        ReconciledObservation.SharedAsyncWitness(
+                            sinkSiteIds = emptyList(),
+                            boundarySiteId = null,
+                            candidateRootIds = emptyList(),
+                            syscall = "execve",
+                            effects = setOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
+                            resources = listOf("/usr/bin/helper --mode fast", "/opt/bin/run-<num><hex>", "/tmp/../evil"),
+                        ),
+                        ReconciledObservation.SharedAsyncWitness(
+                            sinkSiteIds = emptyList(),
+                            boundarySiteId = null,
+                            candidateRootIds = emptyList(),
+                            syscall = "openat",
+                            effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                            resources = listOf("/var/data/<num><hex>/item", "/etc/*", "/etc/../shadow", "/bad\npath"),
+                        ),
+                        ReconciledObservation.SharedAsyncWitness(
+                            sinkSiteIds = emptyList(),
+                            boundarySiteId = null,
+                            candidateRootIds = emptyList(),
+                            syscall = "connect",
+                            effects = setOf(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP),
+                            resources = listOf("*", "[fe80::1%eth0]:443", "db.internal:5432", " db.internal:5432 ", "bad\rhost:80"),
+                        ),
+                    ),
+                outOfModelEscapes = emptyList(),
+            )
+        val draft = SinkSiteReconciler.synthesizeAdmissionDraft(report, "hardened-draft")
+        assertEquals(listOf("/var/data/\u22EF/item"), draft.spec.opens.map { it.path })
+        assertEquals(listOf("/opt/bin/run-\u22EF", "/usr/bin/helper"), draft.spec.execs.map { it.path })
+        val helperExec = draft.spec.execs.single { it.path == "/usr/bin/helper" }
+        assertEquals(listOf("--mode", "fast"), helperExec.args)
+        val runExec = draft.spec.execs.single { it.path == "/opt/bin/run-\u22EF" }
+        assertEquals(listOf("\u22EF\u22EF"), runExec.args)
+        assertEquals(1, draft.spec.egress.size)
+        val egressNeighbor = draft.spec.egress.single()
+        assertEquals("db.internal", egressNeighbor.dns)
+    }
+
     private fun parityManifest(): SinkSiteManifest =
         SinkSiteManifest(
             jarName = "parity-app.jar",

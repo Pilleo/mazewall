@@ -21,6 +21,12 @@ public data class MethodSignature(
             require(hashIdx > 0) { "Invalid method signature (missing '#'): $raw" }
             val parenIdx = raw.indexOf('(', hashIdx + 1)
             require(parenIdx > hashIdx + 1) { "Invalid method signature (missing '('): $raw" }
+            val closeIdx = raw.indexOf(')', parenIdx + 1)
+            require(closeIdx > parenIdx) { "Invalid method signature (missing ')'): $raw" }
+            require(closeIdx < raw.length - 1) { "Invalid method signature (missing return type): $raw" }
+            require(raw.indexOf('(', parenIdx + 1) == -1 && raw.indexOf(')', closeIdx + 1) == -1) {
+                "Invalid method signature (malformed descriptor): $raw"
+            }
             return MethodSignature(
                 owner = raw.substring(0, hashIdx),
                 name = raw.substring(hashIdx + 1, parenIdx),
@@ -30,14 +36,22 @@ public data class MethodSignature(
 
         internal fun parseOrNull(raw: String): MethodSignature? {
             val hashIdx = raw.indexOf('#')
-            if (hashIdx <= 0) return null
-            val parenIdx = raw.indexOf('(', hashIdx + 1)
-            if (parenIdx <= hashIdx + 1) return null
-            return MethodSignature(
-                owner = raw.substring(0, hashIdx),
-                name = raw.substring(hashIdx + 1, parenIdx),
-                descriptor = raw.substring(parenIdx),
-            )
+            val parenIdx = if (hashIdx > 0) raw.indexOf('(', hashIdx + 1) else -1
+            val closeIdx = if (parenIdx > hashIdx + 1) raw.indexOf(')', parenIdx + 1) else -1
+            val valid =
+                closeIdx > parenIdx &&
+                    closeIdx < raw.length - 1 &&
+                    raw.indexOf('(', parenIdx + 1) == -1 &&
+                    raw.indexOf(')', closeIdx + 1) == -1
+            return if (valid) {
+                MethodSignature(
+                    owner = raw.substring(0, hashIdx),
+                    name = raw.substring(hashIdx + 1, parenIdx),
+                    descriptor = raw.substring(parenIdx),
+                )
+            } else {
+                null
+            }
         }
     }
 }

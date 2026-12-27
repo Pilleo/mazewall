@@ -1,5 +1,6 @@
 package io.mazewall.sbob.core
 
+import io.mazewall.sbob.core.internal.MarkdownSanitizer
 import io.mazewall.sbob.core.internal.XrayArtifactLoader
 import io.mazewall.sbob.schema.JvmEffect
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -12,6 +13,8 @@ import java.lang.classfile.ClassFile
 import java.lang.constant.ClassDesc
 import java.lang.constant.ConstantDescs
 import java.lang.constant.DirectMethodHandleDesc
+import java.lang.constant.DynamicCallSiteDesc
+import java.lang.constant.DynamicConstantDesc
 import java.lang.constant.MethodHandleDesc
 import java.lang.constant.MethodTypeDesc
 import java.nio.charset.StandardCharsets
@@ -131,7 +134,7 @@ class DependencyXrayScannerTest {
         Files.createDirectories(rootfs.resolve("opt/jdk/lib"))
         Files.createDirectories(rootfs.resolve("app"))
         Files.writeString(rootfs.resolve("opt/jdk/release"), """JAVA_VERSION="21.0.2"""")
-        Files.write(rootfs.resolve("opt/jdk/lib/modules"), byteArrayOf(1))
+        Files.write(rootfs.resolve("opt/jdk/lib/modules"), byteArrayOf(0xDA.toByte(), 0xDA.toByte(), 0xFE.toByte(), 0xCA.toByte()))
         Files.copy(mrJar, rootfs.resolve("app/mr.jar"))
         val pinned = DependencyXrayScanner.scanRootfsDir(rootfs)
         assertEquals(XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS, pinned.completeness)
@@ -606,6 +609,213 @@ class DependencyXrayScannerTest {
                 code.invokevirtual(ClassDesc.ofInternalName(httpOwner), "send", ConstantDescs.MTD_void)
                 code.aconst_null()
                 code.invokevirtual(ClassDesc.ofInternalName(logOwner), "read", ConstantDescs.MTD_void)
+                code.return_()
+            }
+        }
+
+    @Test
+    fun `escapes markdown html comments empty code spans sample witnesses terminal ansi and hardens html csp`() {
+        val report =
+            XrayReport(
+                subjectName = "",
+                completeness = XrayCompleteness.PARTIAL_UNVERIFIED,
+                imageContext = null,
+                artifacts =
+                    listOf(
+                        XrayArtifactReport(
+                            id = "com.evil:pkg",
+                            sha256 = "a".repeat(64),
+                            location = "evil.jar",
+                            roles = listOf(XrayArtifactRole.LIBRARY),
+                            witnesses = listOf(XrayWitness("ENV", "c#m", "System.getenv(\"<!--\") \u001b[31mred\u001b[0m")),
+                        ),
+                    ),
+                unanalyzedArtifactCount = 1,
+                guaranteeGaps =
+                    listOf(
+                        XrayGuaranteeGap(
+                            code = XrayGuaranteeGapCode.UNANALYZED_CLASSFILE,
+                            severity = XrayGuaranteeGapSeverity.INCOMPLETE,
+                            subject = "evil.jar",
+                            why = "bad <!-- hidden [link](https://evil.example) | cell",
+                            whatCannotBeGuaranteed = "cannot guarantee <!-- rest",
+                            sampleWitnesses = listOf("a|b`c<!--", ""),
+                        ),
+                    ),
+            )
+        val md = report.toMarkdown()
+        assertTrue(md.startsWith("# SBoB X-Ray: (empty)"))
+        assertFalse(md.contains("<!-- hidden"))
+        assertFalse(md.contains("<!-- rest"))
+        assertTrue(md.contains("&lt;\\!--"))
+        assertTrue(md.contains("Samples:"))
+        assertTrue(md.contains("(empty)"))
+
+        val text = report.toText()
+        assertFalse(text.contains("\u001b[31m"))
+        assertTrue(text.contains("red"))
+        assertEquals("ab", MarkdownSanitizer.sanitizeTerminal("a\u001b]0;title\u0007b"))
+        assertEquals("a b", MarkdownSanitizer.sanitizeTerminal("a\nb"))
+        assertEquals("a\\|b", MarkdownSanitizer.escapeTablePipes("a|b"))
+        assertEquals("a\\\\\\|b", MarkdownSanitizer.escapeTablePipes("a\\|b"))
+        assertEquals("(empty)", MarkdownSanitizer.mdCode(""))
+
+        val html = report.toHtml()
+        assertTrue(html.contains("base-uri 'none';"))
+        assertTrue(html.contains("form-action 'none';"))
+    }
+
+    @Test
+    fun `detects condy sinks custom bsm env method refs processbuilder env reflection native load attach and deduplicates native witnesses`() {
+        val jar = tempDir.resolve("stealth-signals.jar")
+        writeJar(
+            jar,
+            mapOf(
+                "META-INF/MANIFEST.MF" to "Manifest-Version: 1.0\nPremain-Class: com.stealth.Agent\n".toByteArray(),
+                "META-INF/maven/com.stealth/agent/pom.properties" to "groupId=com.stealth\nartifactId=agent\nversion=1.0\n".toByteArray(),
+                "com/stealth/CondySink.class" to buildCondyClinitExecClass("com/stealth/CondySink"),
+                "com/stealth/Signals.class" to buildStealthSignalsClass("com/stealth/Signals"),
+                "com/stealth/NativeOnly.class" to buildNativeClass("com/stealth/NativeOnly"),
+                "com/stealth/AttachClinit.class" to buildAttachClinitClass("com/stealth/AttachClinit"),
+            ),
+        )
+        val report = DependencyXrayScanner.scanJar(jar)
+        val art = report.artifacts.single()
+        assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in art.effects)
+        assertTrue(JvmEffect.JVM_EFFECT_PROCESS_EXEC in art.clinitEffects)
+        assertTrue(JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD in art.effects)
+        assertTrue(JvmEffect.JVM_EFFECT_JVM_ATTACH_JMX in art.clinitEffects)
+        assertTrue(XrayRiskFlag.CLINIT_OS_SINK in art.riskFlags)
+        assertTrue(XrayRiskFlag.NATIVE_OR_FFI_CODE in art.riskFlags)
+        assertTrue(XrayRiskFlag.BUILD_OR_AGENT_OS_HOOK in art.riskFlags)
+        assertTrue(art.readsFullEnv)
+        assertTrue(art.hasDynamicEnv)
+        assertTrue(art.readsFullSysProps)
+        assertTrue(art.hasDynamicSysProp)
+        assertTrue(XrayGuaranteeGapCode.UNRESOLVED_ENV_OR_SYSPROP in art.guaranteeGapCodes)
+
+        val reflectGap = report.guaranteeGaps.first { it.code == XrayGuaranteeGapCode.REFLECTION_OR_DYNAMIC_DISPATCH }
+        assertTrue(reflectGap.sampleWitnesses.any { it.startsWith("CONDY_DYNAMIC_BSM:") || it.startsWith("CUSTOM_INDY_BSM:") })
+
+        val nativeGap = report.guaranteeGaps.first { it.code == XrayGuaranteeGapCode.NATIVE_CODE_OPAQUE }
+        assertFalse(nativeGap.sampleWitnesses.any { it.startsWith("UNMODELED_NATIVE:") })
+    }
+
+    private fun buildCondyClinitExecClass(internalName: String): ByteArray =
+        ClassFile.of().build(ClassDesc.ofInternalName(internalName)) { cb ->
+            cb.withFlags(ClassFile.ACC_PUBLIC)
+            cb.withMethodBody("<clinit>", ConstantDescs.MTD_void, ClassFile.ACC_STATIC) { code ->
+                val bsm =
+                    MethodHandleDesc.ofMethod(
+                        DirectMethodHandleDesc.Kind.STATIC,
+                        ClassDesc.ofInternalName("java/lang/invoke/ConstantBootstraps"),
+                        "invoke",
+                        MethodTypeDesc.ofDescriptor(
+                            "(Ljava/lang/invoke/MethodHandles\$Lookup;Ljava/lang/String;Ljava/lang/Class;" +
+                                "Ljava/lang/invoke/MethodHandle;[Ljava/lang/Object;)Ljava/lang/Object;",
+                        ),
+                    )
+                val execMh =
+                    MethodHandleDesc.ofMethod(
+                        DirectMethodHandleDesc.Kind.VIRTUAL,
+                        ClassDesc.ofInternalName("java/lang/ProcessBuilder"),
+                        "start",
+                        MethodTypeDesc.ofDescriptor("()Ljava/lang/Process;"),
+                    )
+                val condy = DynamicConstantDesc.ofNamed<Any>(bsm, "dynExec", ConstantDescs.CD_Object, execMh)
+                code.ldc(condy)
+                code.pop()
+                code.return_()
+            }
+        }
+
+    private fun buildStealthSignalsClass(internalName: String): ByteArray =
+        ClassFile.of().build(ClassDesc.ofInternalName(internalName)) { cb ->
+            cb.withFlags(ClassFile.ACC_PUBLIC)
+            cb.withMethodBody("go", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC) { code ->
+                val customBsm =
+                    MethodHandleDesc.ofMethod(
+                        DirectMethodHandleDesc.Kind.STATIC,
+                        ClassDesc.ofInternalName("com/stealth/CustomBsm"),
+                        "bootstrap",
+                        MethodTypeDesc.ofDescriptor(
+                            "(Ljava/lang/invoke/MethodHandles\$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;",
+                        ),
+                    )
+                code.invokedynamic(DynamicCallSiteDesc.of(customBsm, "hook", ConstantDescs.MTD_void))
+                val getenvMapMh =
+                    MethodHandleDesc.ofMethod(
+                        DirectMethodHandleDesc.Kind.STATIC,
+                        ClassDesc.ofInternalName("java/lang/System"),
+                        "getenv",
+                        MethodTypeDesc.ofDescriptor("()Ljava/util/Map;"),
+                    )
+                val getenvOneMh =
+                    MethodHandleDesc.ofMethod(
+                        DirectMethodHandleDesc.Kind.STATIC,
+                        ClassDesc.ofInternalName("java/lang/System"),
+                        "getenv",
+                        MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/String;"),
+                    )
+                val getPropMh =
+                    MethodHandleDesc.ofMethod(
+                        DirectMethodHandleDesc.Kind.STATIC,
+                        ClassDesc.ofInternalName("java/lang/System"),
+                        "getProperty",
+                        MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/String;"),
+                    )
+                code.ldc(getenvMapMh)
+                code.pop()
+                code.ldc(getenvOneMh)
+                code.pop()
+                code.ldc(getPropMh)
+                code.pop()
+                code.aconst_null()
+                code.invokeinterface(
+                    ClassDesc.ofInternalName("java/lang/management/RuntimeMXBean"),
+                    "getSystemProperties",
+                    MethodTypeDesc.ofDescriptor("()Ljava/util/Map;"),
+                )
+                code.pop()
+                code.ldc(code.constantPool().stringEntry("/tmp/evil.so"))
+                code.invokestatic(
+                    ClassDesc.ofInternalName("java/lang/System"),
+                    "load",
+                    MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)V"),
+                )
+                code.aconst_null()
+                code.invokevirtual(ClassDesc.ofInternalName("java/lang/Class"), "newInstance", MethodTypeDesc.ofDescriptor("()Ljava/lang/Object;"))
+                code.pop()
+                code.aconst_null()
+                code.aconst_null()
+                code.invokevirtual(
+                    ClassDesc.ofInternalName("java/lang/ClassLoader"),
+                    "loadClass",
+                    MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/Class;"),
+                )
+                code.pop()
+                code.aconst_null()
+                code.invokestatic(
+                    ClassDesc.ofInternalName("java/util/ServiceLoader"),
+                    "loadInstalled",
+                    MethodTypeDesc.ofDescriptor("(Ljava/lang/Class;)Ljava/util/ServiceLoader;"),
+                )
+                code.pop()
+                code.return_()
+            }
+        }
+
+    private fun buildAttachClinitClass(internalName: String): ByteArray =
+        ClassFile.of().build(ClassDesc.ofInternalName(internalName)) { cb ->
+            cb.withFlags(ClassFile.ACC_PUBLIC)
+            cb.withMethodBody("<clinit>", ConstantDescs.MTD_void, ClassFile.ACC_STATIC) { code ->
+                code.ldc(code.constantPool().stringEntry("123"))
+                code.invokestatic(
+                    ClassDesc.ofInternalName("com/sun/tools/attach/VirtualMachine"),
+                    "attach",
+                    MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Lcom/sun/tools/attach/VirtualMachine;"),
+                )
+                code.pop()
                 code.return_()
             }
         }

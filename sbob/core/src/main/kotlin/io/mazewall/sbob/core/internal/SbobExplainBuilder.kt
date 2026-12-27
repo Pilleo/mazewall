@@ -104,6 +104,7 @@ internal object SbobExplainBuilder {
                 JvmEffect.JVM_EFFECT_PROCESS_EXEC,
                 JvmEffect.JVM_EFFECT_FFI_DOWNCALL,
                 JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD,
+                JvmEffect.JVM_EFFECT_JVM_ATTACH_JMX,
                 JvmEffect.JVM_EFFECT_IO_URING,
             )
         return io.mazewall.sbob.core.SbobIoSurface(
@@ -143,10 +144,7 @@ internal object SbobExplainBuilder {
                 } else {
                     unresolvedByEffect[fx] = (unresolvedByEffect[fx] ?: 0) + 1
                 }
-                val callers = callersByEffect.computeIfAbsent(fx) { TreeSet() }
-                if (callers.size < MAX_IO_SAMPLE_CALLERS) {
-                    callers.add(site.caller.toString())
-                }
+                callersByEffect.computeIfAbsent(fx) { TreeSet() }.add(site.caller.toString())
             }
         }
         val allEffects = (literalsByEffect.keys + unresolvedByEffect.keys + callersByEffect.keys).sortedBy { it.ordinal }
@@ -155,7 +153,7 @@ internal object SbobExplainBuilder {
                 effect = fx,
                 literalTargets = literalsByEffect[fx].orEmpty().toList(),
                 unresolvedCallsiteCount = unresolvedByEffect[fx] ?: 0,
-                sampleCallers = callersByEffect[fx].orEmpty().toList(),
+                sampleCallers = callersByEffect[fx].orEmpty().take(MAX_IO_SAMPLE_CALLERS),
             )
         }
     }
@@ -178,6 +176,7 @@ internal object SbobExplainBuilder {
                     effect = effect,
                     phase = ExplanationWindow.STARTUP_CEILING,
                     emitters = emitters,
+                    sinkSites = outcome.phaseASinkSites,
                     chainLookup = callGraph::witnessPath,
                 )
             out.addAll(witnesses)
@@ -200,6 +199,7 @@ internal object SbobExplainBuilder {
                     effect = effect,
                     phase = ExplanationWindow.STEADY_STATE,
                     emitters = emitters,
+                    sinkSites = outcome.phaseBSinkSites,
                     chainLookup = { target -> reconstructWitness(target, outcome.phaseBWitnessParents) },
                 )
             out.addAll(witnesses)
@@ -212,6 +212,7 @@ internal object SbobExplainBuilder {
         effect: JvmEffect,
         phase: ExplanationWindow,
         emitters: List<MethodSignature>,
+        sinkSites: List<RawSinkSite>,
         chainLookup: (MethodSignature) -> List<String>,
     ): List<EffectWitness> {
         val candidates =
@@ -232,16 +233,28 @@ internal object SbobExplainBuilder {
         if (candidates.isNotEmpty()) {
             return candidates
         }
-        return listOfNotNull(syntheticWitnessFor(effect, phase, ctx))
+        return listOfNotNull(syntheticWitnessFor(effect, phase, ctx, sinkSites))
     }
 
     private fun syntheticWitnessFor(
         effect: JvmEffect,
         phase: ExplanationWindow,
         ctx: ExplainContext,
-    ): EffectWitness? {
+        sinkSites: List<RawSinkSite>,
+    ): EffectWitness? =
+        syntheticLoggingWitness(effect, phase, ctx)
+            ?: syntheticBuiltinJniWitness(effect, phase, ctx)
+            ?: syntheticBuiltinFfiWitness(effect, phase, ctx)
+            ?: syntheticNettyNioWitness(effect, phase, ctx)
+            ?: syntheticSinkSiteWitness(effect, phase, ctx, sinkSites)
+
+    private fun syntheticLoggingWitness(
+        effect: JvmEffect,
+        phase: ExplanationWindow,
+        ctx: ExplainContext,
+    ): EffectWitness? =
         if (ctx.logging.usesFileAppender && effect == JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE) {
-            return EffectWitness(
+            EffectWitness(
                 effect = effect,
                 phase = phase,
                 emitterMethod = "synthetic:logging-config",
@@ -249,25 +262,78 @@ internal object SbobExplainBuilder {
                 matchedSummaryId = null,
                 witnessChain = listOf("synthetic:logging-config"),
             )
+        } else {
+            null
         }
-        for (cls in ctx.reachableClasses.sorted()) {
-            val model = JniLibraryCatalog.findBuiltinForClass(cls) ?: continue
+
+    private fun syntheticBuiltinJniWitness(
+        effect: JvmEffect,
+        phase: ExplanationWindow,
+        ctx: ExplainContext,
+    ): EffectWitness? =
+        ctx.reachableClasses.sorted().firstNotNullOfOrNull { cls ->
+            val model = JniLibraryCatalog.findBuiltinForClass(cls) ?: return@firstNotNullOfOrNull null
             val fx = if (phase == ExplanationWindow.STEADY_STATE) model.steadyStateEffects else model.phase0Effects
             if (effect in fx) {
                 val origin = resolveOrigin(cls, ctx)
                 val label = "synthetic:jni-builtin:${model.catalogId}"
-                return EffectWitness(
-                    effect = effect,
-                    phase = phase,
-                    emitterMethod = label,
-                    origin = origin.label,
-                    matchedSummaryId = origin.matchedSummaryId,
-                    witnessChain = listOf(label),
-                )
+                EffectWitness(effect, phase, label, origin.label, origin.matchedSummaryId, listOf(label))
+            } else {
+                null
             }
         }
-        return null
+
+    private fun syntheticBuiltinFfiWitness(
+        effect: JvmEffect,
+        phase: ExplanationWindow,
+        ctx: ExplainContext,
+    ): EffectWitness? =
+        ctx.reachableClasses.sorted().firstNotNullOfOrNull { cls ->
+            val model = JniLibraryCatalog.builtinFfiModels.firstOrNull { it.callerSignature.substringBefore('#') == cls }
+                ?: return@firstNotNullOfOrNull null
+            val fx = if (phase == ExplanationWindow.STEADY_STATE) model.steadyStateEffects else model.phase0Effects
+            if (effect in fx) {
+                val origin = resolveOrigin(cls, ctx)
+                val label = "synthetic:ffi-builtin:${model.catalogId}"
+                EffectWitness(effect, phase, label, origin.label, origin.matchedSummaryId, listOf(label))
+            } else {
+                null
+            }
+        }
+
+    private fun syntheticNettyNioWitness(
+        effect: JvmEffect,
+        phase: ExplanationWindow,
+        ctx: ExplainContext,
+    ): EffectWitness? {
+        val nioHandler = "io/netty/channel/nio/NioIoHandler"
+        val matched =
+            phase == ExplanationWindow.STEADY_STATE &&
+                effect == JvmEffect.JVM_EFFECT_NET_ACCEPT &&
+                nioHandler in ctx.reachableClasses
+        return if (matched) {
+            val origin = resolveOrigin(nioHandler, ctx)
+            val label = "synthetic:netty-nio-steady-state:$nioHandler"
+            EffectWitness(effect, phase, label, origin.label, origin.matchedSummaryId, listOf(label))
+        } else {
+            null
+        }
     }
+
+    private fun syntheticSinkSiteWitness(
+        effect: JvmEffect,
+        phase: ExplanationWindow,
+        ctx: ExplainContext,
+        sinkSites: List<RawSinkSite>,
+    ): EffectWitness? =
+        sinkSites
+            .filter { effect in it.effectiveEffects }
+            .minByOrNull { it.caller.toString() }
+            ?.let { site ->
+                val origin = resolveOrigin(site.caller.owner, ctx)
+                val label = site.caller.toString()
+                EffectWitness(effect, phase, label, origin.label, origin.matchedSummaryId, listOf(label, site.callee.toString()))
+            }
 
     private fun collectUnsummarizedLibraries(
         snapshot: SnapshotUniverse?,

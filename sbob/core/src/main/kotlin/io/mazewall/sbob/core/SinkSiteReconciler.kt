@@ -7,9 +7,11 @@ import io.mazewall.sbob.core.internal.JdkImplicitPlumbingCatalog
 import io.mazewall.sbob.core.internal.JvmEnricherDocumentParser
 import io.mazewall.sbob.core.internal.KubescapeCrdDocumentParser
 import io.mazewall.sbob.core.internal.KubescapeEnrichmentDocumentParser
+import io.mazewall.sbob.core.internal.MarkdownSanitizer
 import io.mazewall.sbob.core.internal.ProfileDocumentParser
 import io.mazewall.sbob.core.internal.RuntimeTraceFormat
 import io.mazewall.sbob.core.internal.SinkCatalog
+import io.mazewall.sbob.core.internal.SyscallEffectMapper
 import io.mazewall.sbob.core.internal.TraceFormatClassifier
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
@@ -22,6 +24,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.util.Locale
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -160,8 +163,8 @@ public data class SinkSiteReconciliationReport(
     public fun toText(): String =
         buildString {
             appendLine("SBoB Sink-Site Reconciliation Report (policy_eligibility=$policyEligibility, governing=$governing)")
-            appendLine("  jarName: $jarName")
-            appendLine("  canonicalContentSha256: $canonicalContentSha256")
+            appendLine("  jarName: ${MarkdownSanitizer.sanitizeTerminal(jarName)}")
+            appendLine("  canonicalContentSha256: ${MarkdownSanitizer.sanitizeTerminal(canonicalContentSha256)}")
             appendLine(
                 "  primaryCoverage: observed=$primaryObservedCount/$primaryTotalCount " +
                     "(inferredOnly=$primaryInferredOnlyCount, unexercised=$primaryUnexercisedCount)",
@@ -212,8 +215,12 @@ public data class SinkSiteReconciliationReport(
             sb.appendLine("  (none)")
         } else {
             for ((binding, obs) in bound) {
-                sb.appendLine("  - [${binding.siteId}] ${binding.tier.name} ${binding.callerMethod} -> ${binding.sinkCallee}")
-                sb.appendLine("    values=${obs.values} witnesses=${obs.witnessKinds.sorted()}")
+                val safeId = MarkdownSanitizer.sanitizeTerminal(binding.siteId)
+                val safeCaller = MarkdownSanitizer.sanitizeTerminal(binding.callerMethod)
+                val safeCallee = MarkdownSanitizer.sanitizeTerminal(binding.sinkCallee)
+                val safeValues = obs.values.map(MarkdownSanitizer::sanitizeTerminal)
+                sb.appendLine("  - [$safeId] ${binding.tier.name} $safeCaller -> $safeCallee")
+                sb.appendLine("    values=$safeValues witnesses=${obs.witnessKinds.sorted()}")
             }
         }
         sb.appendLine()
@@ -225,7 +232,10 @@ public data class SinkSiteReconciliationReport(
             sb.appendLine("  (none)")
         } else {
             for (site in unexercisedPrimarySites) {
-                sb.appendLine("  - [${site.id}] ${site.phase.name} ${site.callerMethod} -> ${site.sinkCallee}")
+                val safeId = MarkdownSanitizer.sanitizeTerminal(site.id)
+                val safeCaller = MarkdownSanitizer.sanitizeTerminal(site.callerMethod)
+                val safeCallee = MarkdownSanitizer.sanitizeTerminal(site.sinkCallee)
+                sb.appendLine("  - [$safeId] ${site.phase.name} $safeCaller -> $safeCallee")
             }
         }
         sb.appendLine()
@@ -238,8 +248,15 @@ public data class SinkSiteReconciliationReport(
             return
         }
         for (escape in outOfModelEscapes) {
-            sb.appendLine("  - ${escape.syscall} ${escape.resources} reason=${escape.reason}")
-            escape.topNonJdkFrame?.let { sb.appendLine("    caller=$it sink=${escape.sinkFrame ?: "unknown"}") }
+            val safeSyscall = MarkdownSanitizer.sanitizeTerminal(escape.syscall)
+            val safeResources = escape.resources.map(MarkdownSanitizer::sanitizeTerminal)
+            val safeReason = MarkdownSanitizer.sanitizeTerminal(escape.reason)
+            sb.appendLine("  - $safeSyscall $safeResources reason=$safeReason")
+            escape.topNonJdkFrame?.let { top ->
+                val safeTop = MarkdownSanitizer.sanitizeTerminal(top)
+                val safeSink = MarkdownSanitizer.sanitizeTerminal(escape.sinkFrame ?: "unknown")
+                sb.appendLine("    caller=$safeTop sink=$safeSink")
+            }
         }
     }
 
@@ -312,8 +329,8 @@ public data class SinkSiteReconciliationReport(
 public object SinkSiteReconciler {
     private val jdkPrefixes = listOf("java/", "javax/", "jdk/", "sun/", "com/sun/")
     private val higherOrderDispatchers =
-        listOf("java/util/stream/", "java/util/Optional", "java/lang/invoke/", "jdk/internal/reflect/", "java/util/concurrent/")
-    private val socketCreationSyscalls = setOf("socket", "socketpair")
+        listOf("java/util/", "java/lang/invoke/", "java/lang/reflect/", "jdk/internal/reflect/")
+    private val nativeLibOpenSyscalls = setOf("open", "openat", "openat2")
     private val socketEffects =
         setOf(
             JvmEffect.JVM_EFFECT_NET_CONNECT_TCP,
@@ -370,8 +387,9 @@ public object SinkSiteReconciler {
     public fun parseRuntimeTraceJson(
         json: String,
         containerName: String? = null,
-    ): List<RuntimeObservation> =
-        when (TraceFormatClassifier.classify(json)) {
+    ): List<RuntimeObservation> {
+        val classified = TraceFormatClassifier.classifyWithParsed(json)
+        return when (classified.format) {
             RuntimeTraceFormat.PROFILE_DOCUMENT_V1 -> {
                 if (!containerName.isNullOrBlank()) {
                     throw SbobFailureException(
@@ -379,13 +397,20 @@ public object SinkSiteReconciler {
                         "ProfileDocument v1 payload has no container metadata to match --container '$containerName'",
                     )
                 }
-                ProfileDocumentParser.parse(json)
+                classified.rootObject?.let(ProfileDocumentParser::parse) ?: ProfileDocumentParser.parse(json)
             }
-            RuntimeTraceFormat.JVM_ENRICHER_OBSERVATIONS -> JvmEnricherDocumentParser.parse(json, containerName)
-            RuntimeTraceFormat.KUBESCAPE_MERGED_ENRICHMENT -> KubescapeEnrichmentDocumentParser.parse(json, containerName)
-            RuntimeTraceFormat.IG_STACK_EVENTS -> IgStackEventParser.parse(json, containerName)
+            RuntimeTraceFormat.JVM_ENRICHER_OBSERVATIONS ->
+                classified.rootObject?.let { JvmEnricherDocumentParser.parse(it, containerName) }
+                    ?: JvmEnricherDocumentParser.parse(json, containerName)
+            RuntimeTraceFormat.KUBESCAPE_MERGED_ENRICHMENT ->
+                classified.rootObject?.let { KubescapeEnrichmentDocumentParser.parse(it, containerName) }
+                    ?: KubescapeEnrichmentDocumentParser.parse(json, containerName)
+            RuntimeTraceFormat.IG_STACK_EVENTS ->
+                classified.igEvents?.let { IgStackEventParser.parse(it, containerName) }
+                    ?: IgStackEventParser.parse(json, containerName)
             RuntimeTraceFormat.KUBESCAPE_CONTAINER_PROFILE_CRD -> KubescapeCrdDocumentParser.parse(json, containerName)
         }
+    }
 
     /** Reconciles a `:profiler` `ProfileDocument` v1 JSON payload directly against [manifest]. */
     public fun reconcileProfileDocument(
@@ -426,6 +451,7 @@ public object SinkSiteReconciler {
             manifest.sinkSites
                 .filter { it.tier == SinkSiteTier.LIBRARY_BOUNDARY }
                 .groupBy { methodKey(it.callerMethod) }
+        val hasModeledProcessExec = primarySites.any { JvmEffect.JVM_EFFECT_PROCESS_EXEC in it.effects }
 
         val observedValuesBySite = LinkedHashMap<String, MutableSet<String>>()
         val witnessKindsBySite = LinkedHashMap<String, MutableSet<String>>()
@@ -434,13 +460,7 @@ public object SinkSiteReconciler {
 
         for (obs in observations) {
             val result =
-                classifyObservation(
-                    obs = obs,
-                    manifest = manifest,
-                    rootsByMethodKey = rootsByMethodKey,
-                    sitesByCaller = sitesByCaller,
-                    boundaryByCaller = boundaryByCaller,
-                )
+                classifyObservation(obs, manifest, rootsByMethodKey, sitesByCaller, boundaryByCaller, hasModeledProcessExec)
             reconciled.add(result)
             recordBindings(result, sitesById, observedValuesBySite, witnessKindsBySite, inferredOnlySites)
         }
@@ -476,7 +496,7 @@ public object SinkSiteReconciler {
             primaryTotalCount = primarySites.size,
             primaryObservedCount = observedCount,
             primaryInferredOnlyCount = inferredCount,
-            primaryUnexercisedCount = unexercised.size,
+            primaryUnexercisedCount = (unexercised.size - inferredCount).coerceAtLeast(0),
             siteBindings = bindings,
             unexercisedPrimarySites = unexercised,
             observations = reconciled,
@@ -493,16 +513,27 @@ public object SinkSiteReconciler {
         rootsByMethodKey: Map<String, List<AttributionRoot>>,
         sitesByCaller: Map<String, List<SinkSite>>,
         boundaryByCaller: Map<String, List<SinkSite>>,
+        hasModeledProcessExec: Boolean,
     ): ReconciledObservation {
-        val plumbingRule = JdkImplicitPlumbingCatalog.matchRuleId(obs.effects, obs.resources, obs.stackTrace, obs.syscall)
-        val nonJdkIndex = obs.stackTrace.indexOfFirst { !isJdkFrame(it) }
+        val nonJdkIndex = obs.stackTrace.indexOfFirst { frame ->
+            !isJdkFrame(frame) && !JdkImplicitPlumbingCatalog.isLambdaTrampoline(frame.className)
+        }
+        val appResult =
+            if (nonJdkIndex >= 0) {
+                classifyAppOrLibraryFrame(obs, nonJdkIndex, rootsByMethodKey, sitesByCaller, boundaryByCaller)
+            } else {
+                null
+            }
+        if (appResult != null && appResult !is ReconciledObservation.OutOfModelEscape) {
+            return appResult
+        }
+        val plumbingRule =
+            JdkImplicitPlumbingCatalog.matchRuleId(obs.effects, obs.resources, obs.stackTrace, obs.syscall, hasModeledProcessExec)
         return when {
             plumbingRule != null ->
                 ReconciledObservation.JdkImplicitPlumbing(plumbingRule, obs.syscall, obs.effects, obs.resources)
-            nonJdkIndex < 0 ->
-                classifyJdkOnly(obs, manifest.primaryDenominatorSites)
-            else ->
-                classifyAppOrLibraryFrame(obs, nonJdkIndex, rootsByMethodKey, sitesByCaller, boundaryByCaller)
+            appResult != null -> appResult
+            else -> classifyJdkOnly(obs, manifest.primaryDenominatorSites)
         }
     }
 
@@ -519,8 +550,8 @@ public object SinkSiteReconciler {
         val sinkKey = sinkFrame?.let(::frameKey)
 
         val candidates = sitesByCaller[callerKey].orEmpty()
-        val matched = matchSites(candidates, sinkKey, obs)
-        val boundarySite = findEnclosingBoundary(obs.stackTrace, nonJdkIndex, boundaryByCaller, obs)
+        val matched = matchSites(candidates, sinkKey, callerFrame, obs)
+        val boundarySite = findEnclosingBoundary(obs.stackTrace, nonJdkIndex, matched, boundaryByCaller, obs)
 
         if (matched.isEmpty() && boundarySite == null) {
             val reason =
@@ -570,6 +601,18 @@ public object SinkSiteReconciler {
         obs: RuntimeObservation,
         primarySites: List<SinkSite>,
     ): ReconciledObservation {
+        if (obs.stackTrace.isEmpty() || obs.stackTrace.any { JdkImplicitPlumbingCatalog.isLambdaTrampoline(it.className) }) {
+            val prefix = if (obs.stackTrace.isEmpty()) "Unattributed/native-only stack" else "Lambda-only stack without caller"
+            return ReconciledObservation.OutOfModelEscape(
+                reason = "$prefix cannot be reconciled to a static SinkSite (effects=${obs.effects})",
+                syscall = obs.syscall,
+                effects = obs.effects,
+                resources = obs.resources,
+                topNonJdkFrame = null,
+                sinkFrame = obs.stackTrace.firstOrNull()?.let(::frameKey),
+                rawStack = obs.stackTrace,
+            )
+        }
         val candidates = primarySites.filter { site -> isEffectCompatible(site, obs) }
         return if (candidates.isNotEmpty()) {
             ReconciledObservation.UnattributedAmbient(
@@ -579,14 +622,8 @@ public object SinkSiteReconciler {
                 resources = obs.resources,
             )
         } else {
-            val prefix =
-                if (obs.stackTrace.isEmpty()) {
-                    "Unattributed/native-only stack"
-                } else {
-                    "JDK-only stack"
-                }
             ReconciledObservation.OutOfModelEscape(
-                reason = "$prefix with no static primary SinkSite covering effects=${obs.effects}",
+                reason = "JDK-only stack with no static primary SinkSite covering effects=${obs.effects}",
                 syscall = obs.syscall,
                 effects = obs.effects,
                 resources = obs.resources,
@@ -600,27 +637,55 @@ public object SinkSiteReconciler {
     private fun isEffectCompatible(
         site: SinkSite,
         obs: RuntimeObservation,
-    ): Boolean =
-        when {
-            obs.effects.isNotEmpty() -> obs.effects.all { it in site.effects }
-            obs.syscall.lowercase(java.util.Locale.ROOT) in socketCreationSyscalls -> site.effects.any { it in socketEffects }
+    ): Boolean {
+        val lowerSyscall = obs.syscall.lowercase(Locale.ROOT)
+        val isNativeLibOpen =
+            lowerSyscall in nativeLibOpenSyscalls &&
+                obs.effects == setOf(JvmEffect.JVM_EFFECT_FS_READ) &&
+                obs.resources.isNotEmpty() &&
+                obs.resources.all(SyscallEffectMapper::isSharedObjectPath) &&
+                JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD in site.effects
+        return when {
+            obs.effects.isNotEmpty() -> obs.effects.all { it in site.effects } || isNativeLibOpen
+            lowerSyscall == "socketpair" -> JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET in site.effects
+            lowerSyscall == "socket" -> site.effects.any { it in socketEffects }
             else -> false
         }
+    }
 
     private fun matchSites(
         candidates: List<SinkSite>,
         sinkKey: String?,
+        callerFrame: RuntimeStackFrame,
         obs: RuntimeObservation,
     ): List<SinkSite> {
         val effectCompatible = candidates.filter { site -> isEffectCompatible(site, obs) }
-        if (sinkKey == null) {
-            return effectCompatible
-        }
-        val exactSink = effectCompatible.filter { methodKey(it.sinkCallee) == sinkKey }
+        val exactSink = if (sinkKey == null) emptyList() else effectCompatible.filter { methodKey(it.sinkCallee) == sinkKey }
         return when {
-            exactSink.isNotEmpty() -> exactSink
-            sinkKey in knownJdkSinkOwnerMethods -> emptyList()
-            else -> effectCompatible
+            sinkKey == null -> effectCompatible
+            exactSink.isNotEmpty() -> narrowExactSink(exactSink, callerFrame)
+            else -> {
+                val mappedOwners = JdkImplicitPlumbingCatalog.mappedPublicSinkOwners(sinkKey).orEmpty()
+                val mappedSites = effectCompatible.filter { site -> methodKey(site.sinkCallee).substringBefore('#') in mappedOwners }
+                narrowExactSink(mappedSites, callerFrame)
+            }
+        }
+    }
+
+    private fun narrowExactSink(
+        exactSink: List<SinkSite>,
+        callerFrame: RuntimeStackFrame,
+    ): List<SinkSite> {
+        val byBci =
+            if (callerFrame.bytecodeIndex >= 0) {
+                exactSink.filter { it.bytecodeIndex == callerFrame.bytecodeIndex }.ifEmpty { exactSink }
+            } else {
+                exactSink
+            }
+        return if (callerFrame.lineNumber > 0) {
+            byBci.filter { it.lineNumber == callerFrame.lineNumber }.ifEmpty { byBci }
+        } else {
+            byBci
         }
     }
 
@@ -631,26 +696,32 @@ public object SinkSiteReconciler {
         if (nonJdkIndex == 0) return null
         val immediate = stack[nonJdkIndex - 1]
         val immClass = normalizeClass(immediate.className)
-        return if (!higherOrderDispatchers.any { immClass.startsWith(it) }) {
-            immediate
-        } else {
-            ((nonJdkIndex - 1) downTo 0)
-                .map { stack[it] }
-                .firstOrNull { frameKey(it) in knownJdkSinkOwnerMethods }
-                ?: immediate
+        val shouldSkip =
+            JdkImplicitPlumbingCatalog.isLambdaTrampoline(immediate.className) ||
+                higherOrderDispatchers.any(immClass::startsWith)
+        if (!shouldSkip) {
+            return immediate
         }
+        val frames = ((nonJdkIndex - 1) downTo 0).map { stack[it] }
+        return frames.firstOrNull { frameKey(it) in knownJdkSinkOwnerMethods }
+            ?: frames.firstOrNull { JdkImplicitPlumbingCatalog.mappedPublicSinkOwners(frameKey(it)) != null }
+            ?: immediate
     }
 
     private fun findEnclosingBoundary(
         stack: List<RuntimeStackFrame>,
         startIndex: Int,
+        matched: List<SinkSite>,
         boundaryByCaller: Map<String, List<SinkSite>>,
         obs: RuntimeObservation,
     ): SinkSite? {
-        for (idx in startIndex until stack.size) {
-            val key = frameKey(stack[idx])
-            val boundaries = boundaryByCaller[key] ?: continue
-            val match = boundaries.firstOrNull { site -> isEffectCompatible(site, obs) }
+        if (matched.none { it.tier == SinkSiteTier.LIBRARY_INTERNAL }) {
+            return null
+        }
+        for (idx in (startIndex + 1) until stack.size) {
+            val boundaries = boundaryByCaller[frameKey(stack[idx])] ?: continue
+            val calleeKey = frameKey(stack[idx - 1])
+            val match = boundaries.firstOrNull { site -> methodKey(site.sinkCallee) == calleeKey && isEffectCompatible(site, obs) }
             if (match != null) return match
         }
         return null
@@ -698,15 +769,12 @@ public object SinkSiteReconciler {
 
     private fun isJdkFrame(frame: RuntimeStackFrame): Boolean {
         val norm = normalizeClass(frame.className)
-        return jdkPrefixes.any { norm.startsWith(it) }
+        return jdkPrefixes.any(norm::startsWith)
     }
 
     private fun frameKey(frame: RuntimeStackFrame): String = "${normalizeClass(frame.className)}#${frame.methodName}"
 
     private fun methodKey(sig: String): String = sig.substringBefore('(')
 
-    private fun normalizeClass(raw: String): String =
-        raw
-            .replace('.', '/')
-            .substringBefore("\$\$")
+    private fun normalizeClass(raw: String): String = raw.replace('.', '/')
 }

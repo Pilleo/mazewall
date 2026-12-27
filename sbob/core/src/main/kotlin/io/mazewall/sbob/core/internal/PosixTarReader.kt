@@ -119,7 +119,16 @@ internal object PosixTarReader {
             sourceLabel: String,
         ): Pair<TarEntryHeader, Long> {
             val localPax = pendingPax
-            val mergedPax = if (localPax != null) globalPax + localPax else globalPax
+            val mergedPax =
+                if (localPax == null) {
+                    globalPax
+                } else {
+                    LinkedHashMap(globalPax).also { merged ->
+                        for ((key, value) in localPax) {
+                            if (value.isEmpty()) merged.remove(key) else merged[key] = value
+                        }
+                    }
+                }
             val rawName = mergedPax["path"] ?: pendingGnuName ?: extractUstarPath(header)
             val rawLink =
                 mergedPax["linkpath"] ?: pendingGnuLink ?: extractFixedString(header, OFF_LINKNAME, LEN_LINKNAME).takeIf { it.isNotEmpty() }

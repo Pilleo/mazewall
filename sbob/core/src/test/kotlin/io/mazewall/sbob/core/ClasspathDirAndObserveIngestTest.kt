@@ -73,6 +73,32 @@ class ClasspathDirAndObserveIngestTest {
                 SealVerifier.loadVerifiedClasspathDir(sealedOut, requireReadOnlyMount = true)
             }
         assertEquals(io.mazewall.sbob.schema.ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED, roEx.exitCode)
+
+        // In-place re-sealing must clean stale META-INF/sbob files (e.g., old .sigstore.json)
+        val staleSig = sealedOut.resolve("META-INF/sbob/stale.sigstore.json")
+        Files.writeString(staleSig, "{}", StandardCharsets.UTF_8)
+        ClasspathDirSealer.sealClasspathDir(
+            appRoot = sealedOut,
+            outputDir = sealedOut,
+            options = GeneratorOptions(packagingLayout = PackagingLayout.CLASSPATH_DIR, observeReports = listOf(observeReport)),
+        )
+        assertTrue(Files.notExists(staleSig))
+        assertEquals(PackagingLayout.CLASSPATH_DIR, SealVerifier.loadVerifiedClasspathDir(sealedOut).layout)
+
+        // Distinct symlinked outputDir and overlapping nested outputDir must be rejected
+        val symlinkOut = tmp.resolve("dist-symlink-out")
+        Files.createSymbolicLink(symlinkOut, sealedOut)
+        val symOutEx =
+            org.junit.jupiter.api.Assertions.assertThrows(io.mazewall.sbob.schema.SbobFailureException::class.java) {
+                ClasspathDirSealer.sealClasspathDir(appRoot = distDir, outputDir = symlinkOut)
+            }
+        assertEquals(io.mazewall.sbob.schema.ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED, symOutEx.exitCode)
+
+        val nestedOutEx =
+            org.junit.jupiter.api.Assertions.assertThrows(io.mazewall.sbob.schema.SbobFailureException::class.java) {
+                ClasspathDirSealer.sealClasspathDir(appRoot = distDir, outputDir = distDir.resolve("nested-out"))
+            }
+        assertEquals(io.mazewall.sbob.schema.ExitCode.ERR_INVALID_CONFIGURATION, nestedOutEx.exitCode)
     }
 
     private fun buildDistAppClass(): ByteArray =

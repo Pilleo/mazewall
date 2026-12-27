@@ -199,4 +199,41 @@ class ContractAndBytecodeVersionTest {
         assertTrue(JvmEffect.JVM_EFFECT_FS_READ in pathAResult.processEffects)
         assertEquals(fatResult.jvmProfile.scopedEntrypoints.map { it.id }, pathAResult.jvmProfile.scopedEntrypoints.map { it.id })
     }
+
+    @Test
+    fun `ContractValidator trims entryClass, validates loaderClassNames, and fails closed on missing class bytes`(
+        @TempDir tmp: Path,
+    ) {
+        val plainJar = SyntheticSpringJarBuilder.buildPlainJar(tmp.resolve("trim-app.jar"), mainClass = "com.acme.PlainApp")
+        val trimmed = SbobGenerator.analyze(FatJarUniverse.open(plainJar), GeneratorOptions(entryClass = "  com.acme.PlainApp  "))
+        assertTrue("com/acme/PlainApp" in trimmed.callGraph.reachableClasses)
+
+        val base = FatJarUniverse.open(plainJar)
+        val missingLoaderUniverse =
+            object : ClasspathUniverse by base {
+                override val loaderClassNames: Set<String> = setOf("com/acme/MissingLoader")
+            }
+        val missingLoaderEx =
+            assertThrows(SbobFailureException::class.java) {
+                SbobGenerator.analyze(missingLoaderUniverse)
+            }
+        assertEquals(ExitCode.ERR_UNSUPPORTED_CLASSFILE_VERSION, missingLoaderEx.exitCode)
+
+        val badLoaderMajorUniverse =
+            object : ClasspathUniverse by base {
+                override val loaderClassNames: Set<String> = setOf("com/acme/LegacyLoader")
+
+                override fun findClassBytes(internalName: String): ByteArray? =
+                    if (internalName == "com/acme/LegacyLoader") {
+                        byteArrayOf(0xCA.toByte(), 0xFE.toByte(), 0xBA.toByte(), 0xBE.toByte(), 0, 0, 0, 44)
+                    } else {
+                        base.findClassBytes(internalName)
+                    }
+            }
+        val badLoaderEx =
+            assertThrows(SbobFailureException::class.java) {
+                SbobGenerator.analyze(badLoaderMajorUniverse)
+            }
+        assertEquals(ExitCode.ERR_UNSUPPORTED_CLASSFILE_VERSION, badLoaderEx.exitCode)
+    }
 }

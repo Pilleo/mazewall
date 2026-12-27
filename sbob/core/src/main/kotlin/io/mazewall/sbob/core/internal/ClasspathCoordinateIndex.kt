@@ -1,6 +1,7 @@
 package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.core.ClasspathUniverse
+import io.mazewall.sbob.core.LibraryJarOrigin
 import io.mazewall.sbob.core.SnapshotUniverse
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -16,22 +17,24 @@ import java.util.jar.Manifest
  * so offline metadata repositories can be matched without network access.
  */
 internal object ClasspathCoordinateIndex {
-    private const val MIN_TWO_SEGMENT_GROUP_PARTS = 3
-
     internal data class ArtifactIndex(
         val mavenCoords: Map<String, Set<String>>,
         val libraryJarNames: Set<String>,
         val manifestModuleNames: Set<String>,
         val libraryClassNames: Set<String>,
+        val libraryOriginsByJar: Map<String, LibraryJarOrigin> = emptyMap(),
     )
 
-    internal fun build(universe: ClasspathUniverse): ArtifactIndex =
-        ArtifactIndex(
+    internal fun build(universe: ClasspathUniverse): ArtifactIndex {
+        val snapshot = universe as? SnapshotUniverse
+        return ArtifactIndex(
             mavenCoords = collectMavenCoordinates(universe),
-            libraryJarNames = (universe as? SnapshotUniverse)?.libraryJarNames.orEmpty(),
+            libraryJarNames = snapshot?.libraryJarNames.orEmpty(),
             manifestModuleNames = collectManifestModuleNames(universe),
             libraryClassNames = universe.libraryClassNames,
+            libraryOriginsByJar = snapshot?.libraryOriginsByJar.orEmpty(),
         )
+    }
 
     internal fun enrichWithGradleJarCoords(
         modules: Iterable<String>,
@@ -54,9 +57,9 @@ internal object ClasspathCoordinateIndex {
             }
             val groupId = module.substring(0, sep)
             val artifactId = module.substring(sep + 1)
-            val versions = findVersionsByJarName(artifactId, artifactIndex.libraryJarNames)
-            if (versions.isNotEmpty() && groupCorroborated(groupId, artifactIndex)) {
-                resolved[module] = versions.toSortedSet()
+            val matchedVersions = findCorroboratedVersions(groupId, artifactId, artifactIndex)
+            if (matchedVersions.isNotEmpty()) {
+                resolved[module] = matchedVersions
             }
         }
         return resolved
@@ -107,27 +110,29 @@ internal object ClasspathCoordinateIndex {
     private fun extractPomXmlVersion(rawXml: String): String? {
         val withoutComments = XML_COMMENT_REGEX.replace(rawXml, "")
         val directXml = XML_NESTED_SECTIONS_REGEX.replace(withoutComments, "")
-        val directVersion =
-            XML_VERSION_REGEX
+        val rawDirectVersion =
+            XML_DIRECT_VERSION_REGEX
                 .find(directXml)
                 ?.groupValues
                 ?.getOrNull(1)
                 ?.trim()
                 ?.takeIf(String::isNotEmpty)
-        val candidate =
-            directVersion
-                ?: XML_PARENT_REGEX
-                    .find(withoutComments)
-                    ?.groupValues
-                    ?.getOrNull(1)
-                    ?.let { parentBody ->
-                        XML_VERSION_REGEX
-                            .find(parentBody)
-                            ?.groupValues
-                            ?.getOrNull(1)
-                            ?.trim()
-                    }
-        return candidate?.takeIf { it.isNotEmpty() && !it.contains("\${") }
+        if (rawDirectVersion != null) {
+            return rawDirectVersion.takeIf { !it.contains("\${") }
+        }
+        val parentVersion =
+            XML_PARENT_REGEX
+                .find(withoutComments)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.let { parentBody ->
+                    XML_VERSION_REGEX
+                        .find(parentBody)
+                        ?.groupValues
+                        ?.getOrNull(1)
+                        ?.trim()
+                }
+        return parentVersion?.takeIf { it.isNotEmpty() && !it.contains("\${") }
     }
 
     internal fun extractManifestModuleNames(
@@ -178,42 +183,59 @@ internal object ClasspathCoordinateIndex {
 
     private val XML_COMMENT_REGEX = Regex("""<!--[\s\S]*?-->""")
     private val XML_NESTED_SECTIONS_REGEX =
-        Regex("""<(parent|dependencies|dependencyManagement|build|profiles|properties)\b[^>]*>[\s\S]*?</\1>""")
+        Regex(
+            "<(parent|dependencies|dependencyManagement|build|profiles|properties|" +
+                "reporting|prerequisites|distributionManagement)\\b[^>]*>[\\s\\S]*?</\\1>",
+        )
     private val XML_PARENT_REGEX = Regex("""<parent\b[^>]*>([\s\S]*?)</parent>""")
     private val XML_VERSION_REGEX = Regex("""<version>\s*([^<$\s]+)\s*</version>""")
+    private val XML_DIRECT_VERSION_REGEX = Regex("""<version>\s*([^<\s]+)\s*</version>""")
 
-    private fun findVersionsByJarName(
+    private fun findCorroboratedVersions(
+        groupId: String,
         artifactId: String,
-        libraryJarNames: Set<String>,
-    ): Set<String> {
+        artifactIndex: ArtifactIndex,
+    ): TreeSet<String> {
         val prefix = "$artifactId-"
         val versions = TreeSet<String>()
-        for (jarName in libraryJarNames) {
-            if (jarName.startsWith(prefix) && jarName.endsWith(".jar")) {
-                val ver = jarName.removePrefix(prefix).removeSuffix(".jar")
-                if (ver.isNotEmpty() && ver[0] in '0'..'9') {
-                    versions.add(ver)
+        for (jarName in artifactIndex.libraryJarNames) {
+            if (!jarName.startsWith(prefix) || !jarName.endsWith(".jar")) continue
+            val ver = jarName.removePrefix(prefix).removeSuffix(".jar")
+            if (ver.isEmpty() || ver[0] !in '0'..'9') continue
+            val origin = artifactIndex.libraryOriginsByJar[jarName]
+            val corroborated =
+                if (origin != null) {
+                    groupCorroboratedInOrigin(groupId, origin)
+                } else {
+                    groupCorroboratedGlobal(groupId, artifactIndex)
                 }
+            if (corroborated) {
+                versions.add(ver)
             }
         }
         return versions
     }
 
-    private fun groupCorroborated(
+    private fun groupCorroboratedInOrigin(
         groupId: String,
-        artifactIndex: ArtifactIndex,
+        origin: LibraryJarOrigin,
     ): Boolean {
-        val manifestMatch = artifactIndex.manifestModuleNames.any { it == groupId || it.startsWith("$groupId.") }
-        if (manifestMatch) {
+        if (origin.manifestModuleNames.any { it == groupId || it.startsWith("$groupId.") }) {
             return true
         }
         val fullPrefix = groupId.replace('.', '/') + "/"
-        if (artifactIndex.libraryClassNames.any { it.startsWith(fullPrefix) }) {
+        return origin.classNames.any { it.startsWith(fullPrefix) }
+    }
+
+    private fun groupCorroboratedGlobal(
+        groupId: String,
+        artifactIndex: ArtifactIndex,
+    ): Boolean {
+        if (artifactIndex.manifestModuleNames.any { it == groupId || it.startsWith("$groupId.") }) {
             return true
         }
-        val segments = groupId.split('.')
-        val twoSegPrefix = if (segments.size >= MIN_TWO_SEGMENT_GROUP_PARTS) "${segments[0]}/${segments[1]}/" else null
-        return twoSegPrefix != null && artifactIndex.libraryClassNames.any { it.startsWith(twoSegPrefix) }
+        val fullPrefix = groupId.replace('.', '/') + "/"
+        return artifactIndex.libraryClassNames.any { it.startsWith(fullPrefix) }
     }
 
     private fun collectManifestModuleNames(universe: ClasspathUniverse): Set<String> {

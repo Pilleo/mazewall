@@ -1,24 +1,70 @@
 package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.core.GeneratorOptions
+import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.RuntimeProfileDocument
+import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobPatternRenderer
 import io.mazewall.sbob.schema.SbobSealManifest
 import io.mazewall.sbob.schema.Sha256
+import java.util.Locale
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
+
+internal fun validateInternalClassName(
+    raw: String,
+    label: String,
+): String {
+    val hasForbiddenChar =
+        raw.isEmpty() ||
+            raw.any { ch -> ch == ',' || ch == '\\' || ch.isWhitespace() || ch.isISOControl() }
+    if (hasForbiddenChar) {
+        throw SbobFailureException(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            "Invalid $label '$raw': must be non-blank without commas, backslashes, whitespace, or control characters",
+        )
+    }
+    return raw
+}
 
 /**
  * SBoB profile formatting and seal-manifest packaging helpers shared between `:sbob:core` and `:sbob:graalvm-feature`.
  */
 public object ProfileProjectionShared {
-    public fun formatSortedLines(items: Collection<String>): String = if (items.isEmpty()) "" else items.sorted().joinToString("\n", postfix = "\n")
+    private val nonProfileCharRegex = Regex("[^a-z0-9-]+")
+    private val repeatedHyphenRegex = Regex("-+")
+
+    public fun formatSortedLines(items: Collection<String>): String =
+        if (items.isEmpty()) {
+            ""
+        } else {
+            items
+                .map { validateInternalClassName(it, "allowlist class name") }
+                .distinct()
+                .sorted()
+                .joinToString("\n", postfix = "\n")
+        }
 
     public fun formatProxyTuples(tuples: Set<List<String>>): String {
         if (tuples.isEmpty()) {
             return ""
         }
-        return tuples.map { it.joinToString(",") }.sorted().joinToString("\n", postfix = "\n")
+        return tuples
+            .map { tuple ->
+                if (tuple.isEmpty()) {
+                    throw SbobFailureException(
+                        ExitCode.ERR_INVALID_CONFIGURATION,
+                        "Invalid proxy tuple: must contain at least one interface name",
+                    )
+                }
+                tuple
+                    .map { validateInternalClassName(it, "proxy interface name") }
+                    .sorted()
+                    .joinToString(",")
+            }.distinct()
+            .sorted()
+            .joinToString("\n", postfix = "\n")
     }
 
     public fun artifact(
@@ -85,10 +131,13 @@ public object ProfileProjectionShared {
         annotations[RuntimeProfileDocument.ANNOTATION_CANONICAL_JAR_SHA256] = request.canonicalContentSha256
         annotations[RuntimeProfileDocument.ANNOTATION_JVM_PROFILE_SHA256] = request.jvmProfileSha256
 
+        val resolvedProfileName = resolveProfileName(request)
+        val execs = resolveExecs(request)
+
         return RuntimeProfileDocument(
             metadata =
                 RuntimeProfileDocument.Metadata(
-                    name = request.options.profileName ?: sanitizeProfileName(request.jarName, request.defaultProfileName),
+                    name = resolvedProfileName,
                     labels =
                         linkedMapOf(
                             RuntimeProfileDocument.LABEL_SUBJECT_TYPE to RuntimeProfileDocument.SUBJECT_CONTAINER,
@@ -100,23 +149,7 @@ public object ProfileProjectionShared {
                 RuntimeProfileDocument.Spec(
                     architectures = request.options.architectures,
                     capabilities = emptyList(),
-                    execs =
-                        if (request.launcherMainClass != null) {
-                            SbobPatternRenderer.renderExecs(
-                                layout = request.options.packagingLayout,
-                                jarName = request.jarName,
-                                containerJarPath = request.containerJarPath,
-                                launcherMainClass = request.launcherMainClass,
-                                nativeBinaryPath = request.options.nativeBinaryPath,
-                            )
-                        } else {
-                            SbobPatternRenderer.renderExecs(
-                                layout = request.options.packagingLayout,
-                                jarName = request.jarName,
-                                containerJarPath = request.containerJarPath,
-                                nativeBinaryPath = request.options.nativeBinaryPath,
-                            )
-                        },
+                    execs = execs,
                     endpoints = request.endpoints,
                     subtract =
                         SbobPatternRenderer.defaultSubtract(
@@ -132,8 +165,53 @@ public object ProfileProjectionShared {
         raw: String,
         defaultName: String,
     ): String {
-        val stripped = raw.removeSuffix(".jar").lowercase(java.util.Locale.ROOT)
-        val clean = stripped.replace(Regex("[^a-z0-9-]"), "-").trim('-')
+        val stripped = raw.lowercase(Locale.ROOT).removeSuffix(".jar")
+        val clean =
+            stripped
+                .replace(nonProfileCharRegex, "-")
+                .replace(repeatedHyphenRegex, "-")
+                .trim('-')
         return clean.ifEmpty { defaultName }
+    }
+
+    private fun resolveProfileName(request: BaseProfileRequest): String {
+        val explicit = request.options.profileName
+        val resolved =
+            if (explicit != null) {
+                explicit.trim()
+            } else {
+                sanitizeProfileName(request.jarName, request.defaultProfileName).trim()
+            }
+        if (resolved.isEmpty() || resolved.any { ch -> ch.isWhitespace() || ch.isISOControl() }) {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_CONFIGURATION,
+                "Profile metadata.name must not be blank or contain whitespace/control characters",
+            )
+        }
+        return resolved
+    }
+
+    private fun resolveExecs(request: BaseProfileRequest): List<RuntimeProfileDocument.ExecCall> {
+        val layout = request.options.packagingLayout
+        val trimmedMain = request.launcherMainClass?.trim()?.takeIf(String::isNotEmpty)
+        val isLauncherLayout = layout == PackagingLayout.EXTRACTED_LAUNCHER || layout == PackagingLayout.CLASSPATH_DIR
+        return when {
+            trimmedMain != null && trimmedMain != SbobPatternRenderer.ARGV_WILDCARD ->
+                SbobPatternRenderer.renderExecs(
+                    layout = layout,
+                    jarName = request.jarName,
+                    containerJarPath = request.containerJarPath,
+                    launcherMainClass = trimmedMain,
+                    nativeBinaryPath = request.options.nativeBinaryPath,
+                )
+            isLauncherLayout -> emptyList()
+            else ->
+                SbobPatternRenderer.renderExecs(
+                    layout = layout,
+                    jarName = request.jarName,
+                    containerJarPath = request.containerJarPath,
+                    nativeBinaryPath = request.options.nativeBinaryPath,
+                )
+        }
     }
 }

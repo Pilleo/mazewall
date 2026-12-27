@@ -3,15 +3,32 @@ package io.mazewall.sbob.core.internal
 import io.mazewall.sbob.core.ClasspathUniverse
 import io.mazewall.sbob.core.GeneratorOptions
 import io.mazewall.sbob.core.SbobFrameworkAdapter
+import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.SbobFailureException
 import java.io.Closeable
+import java.net.URL
 import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Collections
+import java.util.Enumeration
+import java.util.ServiceConfigurationError
 import java.util.ServiceLoader
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 internal object FrameworkAdapterRegistry {
+    private val parentFirstPrefixes =
+        listOf(
+            "java.",
+            "javax.",
+            "jdk.",
+            "sun.",
+            "kotlin.",
+            "io.mazewall.sbob.core.",
+            "io.mazewall.sbob.schema.",
+        )
+
     class LoadedAdapters(
         val adapters: List<SbobFrameworkAdapter>,
         private val loaderToClose: Closeable?,
@@ -35,15 +52,11 @@ internal object FrameworkAdapterRegistry {
         var succeeded = false
         try {
             if (jarLoader != null) {
-                for (adapter in ServiceLoader.load(SbobFrameworkAdapter::class.java, jarLoader)) {
-                    byId.putIfAbsent(adapter.id, adapter)
-                }
+                loadFromServiceLoader(jarLoader, byId, "adapter JAR")
             }
             if (options.discoverClasspathAdapters) {
                 val baseLoader = SbobFrameworkAdapter::class.java.classLoader
-                for (adapter in ServiceLoader.load(SbobFrameworkAdapter::class.java, baseLoader)) {
-                    byId.putIfAbsent(adapter.id, adapter)
-                }
+                loadFromServiceLoader(baseLoader, byId, "classpath")
             }
             val ordered =
                 byId.values.sortedWith(
@@ -58,15 +71,86 @@ internal object FrameworkAdapterRegistry {
         }
     }
 
+    private fun loadFromServiceLoader(
+        loader: ClassLoader,
+        byId: MutableMap<String, SbobFrameworkAdapter>,
+        sourceLabel: String,
+    ) {
+        try {
+            for (adapter in ServiceLoader.load(SbobFrameworkAdapter::class.java, loader)) {
+                byId.putIfAbsent(adapter.id, adapter)
+            }
+        } catch (ex: ServiceConfigurationError) {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_CONFIGURATION,
+                "Failed loading framework adapter from $sourceLabel: ${ex.message.orEmpty()}",
+                cause = ex,
+            )
+        }
+    }
+
     private fun openAdapterJarLoader(adapterJars: List<Path>): URLClassLoader? {
-        val urls =
-            adapterJars
-                .filter { Files.exists(it) }
-                .map { it.toUri().toURL() }
-                .toTypedArray()
-        if (urls.isEmpty()) {
+        if (adapterJars.isEmpty()) {
             return null
         }
-        return URLClassLoader(urls, SbobFrameworkAdapter::class.java.classLoader)
+        val urls =
+            adapterJars
+                .map { jar ->
+                    if (!Files.isRegularFile(jar)) {
+                        throw SbobFailureException(
+                            ExitCode.ERR_INVALID_CONFIGURATION,
+                            "Framework adapter JAR does not exist or is not a regular file: $jar",
+                        )
+                    }
+                    jar.toUri().toURL()
+                }.toTypedArray()
+        return ChildFirstAdapterClassLoader(urls, SbobFrameworkAdapter::class.java.classLoader)
+    }
+
+    private class ChildFirstAdapterClassLoader(
+        urls: Array<URL>,
+        parent: ClassLoader,
+    ) : URLClassLoader(urls, parent) {
+        override fun loadClass(
+            name: String,
+            resolve: Boolean,
+        ): Class<*> {
+            if (parentFirstPrefixes.any { name.startsWith(it) }) {
+                return super.loadClass(name, resolve)
+            }
+            val found =
+                synchronized(getClassLoadingLock(name)) {
+                    findLoadedClass(name) ?: try {
+                        findClass(name)
+                    } catch (_: ClassNotFoundException) {
+                        null
+                    }
+                }
+            if (found != null) {
+                if (resolve) resolveClass(found)
+                return found
+            }
+            return super.loadClass(name, resolve)
+        }
+
+        override fun getResource(name: String): URL? =
+            findResource(name)
+                ?: if (name.startsWith("META-INF/services/")) null else super.getResource(name)
+
+        override fun getResources(name: String): Enumeration<URL> {
+            val child = findResources(name)
+            if (name.startsWith("META-INF/services/")) {
+                return child
+            }
+            val combined = ArrayList<URL>()
+            while (child.hasMoreElements()) {
+                combined.add(child.nextElement())
+            }
+            val parentRes = super.getResources(name)
+            while (parentRes.hasMoreElements()) {
+                combined.add(parentRes.nextElement())
+            }
+            return Collections.enumeration(combined)
+        }
     }
 }

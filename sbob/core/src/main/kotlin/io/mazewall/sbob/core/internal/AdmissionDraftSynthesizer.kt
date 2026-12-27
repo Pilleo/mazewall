@@ -11,6 +11,7 @@ import io.mazewall.sbob.schema.RuntimeProfileDocument.NetworkNeighbor
 import io.mazewall.sbob.schema.RuntimeProfileDocument.OpenCall
 import io.mazewall.sbob.schema.RuntimeProfileDocument.Port
 import io.mazewall.sbob.schema.RuntimeProfileDocument.Spec
+import io.mazewall.sbob.schema.SbobPatternRenderer
 import io.mazewall.sbob.schema.Sha256
 import java.net.InetAddress
 import java.nio.charset.StandardCharsets
@@ -30,6 +31,8 @@ internal object AdmissionDraftSynthesizer {
     private const val PEER_ID_HEX_LENGTH = 16
     private const val MIN_PORT = 1
     private const val MAX_PORT = 65_535
+    private val adjacentDynamicRegex = Regex("\u22EF{2,}")
+    private val whitespaceRegex = Regex("\\s+")
 
     fun synthesize(
         report: SinkSiteReconciliationReport,
@@ -37,13 +40,13 @@ internal object AdmissionDraftSynthesizer {
     ): RuntimeProfileDocument {
         require(name.isNotBlank()) { "Admission draft metadata.name must not be blank" }
         val openEffectsByPath = TreeMap<String, MutableSet<JvmEffect>>()
-        val execPaths = TreeSet<String>()
+        val execCalls = TreeMap<String, ExecCall>()
         val egressEndpoints = TreeSet<String>()
 
         for (obs in report.observations) {
             if (!isEligibleWitness(obs)) continue
             collectOpenEffects(obs, openEffectsByPath)
-            collectExecPaths(obs, execPaths)
+            collectExecCalls(obs, execCalls)
             collectEgressEndpoints(obs, egressEndpoints)
         }
 
@@ -51,8 +54,12 @@ internal object AdmissionDraftSynthesizer {
             openEffectsByPath.map { (path, fx) ->
                 OpenCall(path = path, flags = openFlagsFor(fx))
             }
-        val execs = execPaths.map { path -> ExecCall(path = path) }
-        val egress = egressEndpoints.mapNotNull(::toNetworkNeighbor)
+        val execs = execCalls.values.toList()
+        val egress =
+            egressEndpoints
+                .mapNotNull(::toNetworkNeighbor)
+                .distinctBy { it.identifier }
+                .sortedBy { it.identifier.orEmpty() }
 
         return RuntimeProfileDocument(
             apiVersion = RuntimeProfileDocument.API_VERSION_V1BETA1,
@@ -99,31 +106,59 @@ internal object AdmissionDraftSynthesizer {
         val isWrite = JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in obs.effects
         if (!isRead && !isWrite) return
         for (resource in obs.resources) {
-            if (!resource.startsWith('/')) continue
-            val normalized = normalizeCollapsedPath(resource)
+            val normalized = sanitizeDraftPath(resource) ?: continue
             val fx = out.computeIfAbsent(normalized) { TreeSet(compareBy(JvmEffect::ordinal)) }
             if (isRead) fx.add(JvmEffect.JVM_EFFECT_FS_READ)
             if (isWrite) fx.add(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
         }
     }
 
-    private fun collectExecPaths(
+    private fun collectExecCalls(
         obs: ReconciledObservation,
-        out: MutableSet<String>,
+        out: MutableMap<String, ExecCall>,
     ) {
         if (JvmEffect.JVM_EFFECT_PROCESS_EXEC !in obs.effects) return
-        for (resource in obs.resources) {
-            if (resource.startsWith('/')) {
-                out.add(normalizeCollapsedPath(resource))
-            }
+        obs.resources.mapNotNull(::parseExecCall).forEach { (key, call) ->
+            out.putIfAbsent(key, call)
         }
+    }
+
+    private fun parseExecCall(resource: String): Pair<String, ExecCall>? {
+        val tokens =
+            if (resource.startsWith('/') && resource.none(Char::isISOControl)) {
+                resource.trim().split(whitespaceRegex).filter(String::isNotEmpty)
+            } else {
+                emptyList()
+            }
+        val path = tokens.firstOrNull()?.let(::sanitizeDraftPath) ?: return null
+        val argv =
+            tokens
+                .drop(1)
+                .map { arg -> arg.filterNot(Char::isISOControl) }
+                .filter(String::isNotEmpty)
+                .ifEmpty { listOf(SbobPatternRenderer.ARGV_WILDCARD) }
+        return "$path\u0000${argv.joinToString("\u0000")}" to ExecCall(path = path, args = argv)
+    }
+
+    private fun sanitizeDraftPath(raw: String): String? {
+        val isUnsafe =
+            !raw.startsWith('/') ||
+                '*' in raw ||
+                raw.any(Char::isISOControl) ||
+                raw.split('/').any { seg -> seg == ".." }
+        if (isUnsafe) {
+            return null
+        }
+        val normalized = normalizeCollapsedPath(raw)
+        return normalized.takeIf { SbobPatternRenderer.ARGV_WILDCARD !in it }
     }
 
     private fun normalizeCollapsedPath(path: String): String =
         path
-            .replace("<num>", "\u22EF")
-            .replace("<uuid>", "\u22EF")
-            .replace("<hex>", "\u22EF")
+            .replace("<num>", SbobPatternRenderer.PATH_DYNAMIC_SEGMENT)
+            .replace("<uuid>", SbobPatternRenderer.PATH_DYNAMIC_SEGMENT)
+            .replace("<hex>", SbobPatternRenderer.PATH_DYNAMIC_SEGMENT)
+            .replace(adjacentDynamicRegex, SbobPatternRenderer.PATH_DYNAMIC_SEGMENT)
 
     private fun collectEgressEndpoints(
         obs: ReconciledObservation,
@@ -148,15 +183,26 @@ internal object AdmissionDraftSynthesizer {
     }
 
     private fun toNetworkNeighbor(raw: String): NetworkNeighbor? {
-        val (host, port) = parseHostPort(raw) ?: return null
-        val id = Sha256.hex("tcp|$host|${port ?: "any"}".toByteArray(StandardCharsets.UTF_8)).take(PEER_ID_HEX_LENGTH)
-        val ports = if (port != null) listOf(Port(protocol = "TCP", port = port)) else listOf(Port(protocol = "TCP"))
-        return if (isIpLiteral(host)) {
-            NetworkNeighbor(identifier = id, type = "external", ipAddress = host, ports = ports)
-        } else {
-            NetworkNeighbor(identifier = id, type = "external", dns = host, ports = ports)
-        }
+        val parsed = if (raw.any(Char::isISOControl)) null else parseHostPort(raw)
+        val result =
+            parsed?.takeIf { (host, _) -> isValidNeighborHost(host) }?.let { (host, port) ->
+                val id = Sha256.hex("tcp|$host|${port ?: "any"}".toByteArray(StandardCharsets.UTF_8)).take(PEER_ID_HEX_LENGTH)
+                val ports = if (port != null) listOf(Port(protocol = "TCP", port = port)) else listOf(Port(protocol = "TCP"))
+                if (isIpLiteral(host)) {
+                    NetworkNeighbor(identifier = id, type = "external", ipAddress = host, ports = ports)
+                } else {
+                    NetworkNeighbor(identifier = id, type = "external", dns = host, ports = ports)
+                }
+            }
+        return result
     }
+
+    private fun isValidNeighborHost(host: String): Boolean =
+        host.isNotEmpty() &&
+            host != "*" &&
+            '*' !in host &&
+            '%' !in host &&
+            host.none { ch -> ch.isWhitespace() || ch.isISOControl() }
 
     private fun parseHostPort(raw: String): Pair<String, Int?>? {
         val trimmed = raw.trim()
@@ -180,7 +226,7 @@ internal object AdmissionDraftSynthesizer {
         val close = trimmed.indexOf(']')
         if (close <= 1) return null
         val host = trimmed.substring(1, close).trim()
-        if (host.isEmpty() || !isIpLiteral(host)) return null
+        if (host.isEmpty() || '%' in host || !isIpLiteral(host)) return null
         val rest = trimmed.substring(close + 1)
         return when {
             rest.isEmpty() -> host to null
@@ -192,9 +238,11 @@ internal object AdmissionDraftSynthesizer {
     private fun parseValidPort(raw: String): Int? = raw.trim().toIntOrNull()?.takeIf { it in MIN_PORT..MAX_PORT }
 
     private fun isIpLiteral(host: String): Boolean {
-        val withoutScope = host.substringBefore('%')
+        if ('%' in host) {
+            return false
+        }
         return try {
-            InetAddress.ofLiteral(withoutScope)
+            InetAddress.ofLiteral(host)
             true
         } catch (_: IllegalArgumentException) {
             false

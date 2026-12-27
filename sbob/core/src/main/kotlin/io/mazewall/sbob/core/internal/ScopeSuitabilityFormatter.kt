@@ -59,10 +59,20 @@ internal object ScopeSuitabilityFormatter {
         assessment: ScopeTargetAssessment,
     ) {
         val label = if (assessment.isExplicitScope) "@SbobScope target" else "Target"
-        val scopeSuffix = assessment.scopeId?.let { " (id: $it)" }.orEmpty()
-        sb.appendLine("$label: ${assessment.displaySignature}$scopeSuffix")
-        sb.appendLine("  Verdict: ${assessment.verdictHeadline}")
-        sb.appendLine("  Allowed inside this method: ${formatEffectList(assessment.allowedEffects, emptyLabel = "no OS access (pure in-memory computation)")}")
+        val scopeSuffix =
+            assessment.scopeId
+                ?.takeIf { it != assessment.methodSignature }
+                ?.let { " (id: ${term(it)})" }
+                .orEmpty()
+        val emptyAllowedLabel =
+            if (assessment.hasBlockingError) {
+                "none statically detected (see blocking errors below)"
+            } else {
+                "no OS access (pure in-memory computation)"
+            }
+        sb.appendLine("$label: ${term(assessment.displaySignature)}$scopeSuffix")
+        sb.appendLine("  Verdict: ${term(assessment.verdictHeadline)}")
+        sb.appendLine("  Allowed inside this method: ${formatEffectList(assessment.allowedEffects, emptyLabel = emptyAllowedLabel)}")
         sb.appendLine(
             "  Blocked compared to the rest of your running app: " +
                 formatEffectList(assessment.blockedEffectsVsSteadyState, emptyLabel = "none"),
@@ -70,22 +80,24 @@ internal object ScopeSuitabilityFormatter {
         if (assessment.cleanupTips.isNotEmpty()) {
             sb.appendLine("  Cleanup tips:")
             for (tip in assessment.cleanupTips) {
-                sb.appendLine("    - ${tip.message}")
+                sb.appendLine("    - ${term(tip.message)}")
             }
         }
         if (assessment.findings.isNotEmpty()) {
             sb.appendLine("  Checks:")
             for (finding in assessment.findings) {
                 val tag = severityTag(finding.severity)
-                val waiverSuffix = finding.waivedById?.let { " (waived by $it)" }.orEmpty()
-                sb.appendLine("    [$tag] ${finding.summary}$waiverSuffix")
-                sb.appendLine("      ${finding.detail}")
+                val waiverSuffix = finding.waivedById?.let { " (waived by ${term(it)})" }.orEmpty()
+                sb.appendLine("    [$tag] ${term(finding.summary)}$waiverSuffix")
+                sb.appendLine("      ${term(finding.detail)}")
                 for (witness in finding.witnesses) {
-                    sb.appendLine("      Witness: $witness")
+                    sb.appendLine("      Witness: ${term(witness)}")
                 }
             }
         }
     }
+
+    private fun term(raw: String): String = MarkdownSanitizer.sanitizeTerminal(raw)
 
     fun toJsonObject(assessment: ScopeTargetAssessment): JsonObject =
         buildJsonObject {

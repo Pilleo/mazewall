@@ -431,7 +431,7 @@ class XrayLoaderAndRendererPitestTest {
         Files.createDirectories(rootfs.resolve("opt/jdk/lib"))
         Files.createDirectories(rootfs.resolve("app/com/staged"))
         Files.writeString(rootfs.resolve("opt/jdk/release"), """JAVA_VERSION="21.0.2"""")
-        Files.write(rootfs.resolve("opt/jdk/lib/modules"), byteArrayOf(1))
+        Files.write(rootfs.resolve("opt/jdk/lib/modules"), byteArrayOf(0xDA.toByte(), 0xDA.toByte(), 0xFE.toByte(), 0xCA.toByte()))
         Files.copy(mrJar, rootfs.resolve("app/mr.jar"))
         Files.write(rootfs.resolve("app/com/staged/Loose.class"), buildBenignClass("com/staged/Loose"))
         val stagedLoaded = OciImageReader.readRootfsDir(rootfs).use { staged -> XrayArtifactLoader.loadFromStagedImage(staged, hostFeature) }
@@ -625,6 +625,137 @@ class XrayLoaderAndRendererPitestTest {
     }
 
     private fun buildJarBytes(entries: Map<String, ByteArray>): ByteArray = buildJarBytesWithDirs(emptyList(), entries)
+
+    @Test
+    fun `enforces loose class budget unique unit ids outer mr native fallback non-spring main dup fallback rejection and lazy classfile corruption`() {
+        val hostFeature = Runtime.version().feature()
+
+        // C5: loose classes are charged against aggregate maxTotalUnpackedBytes.
+        val looseDir = Files.createDirectories(tempDir.resolve("loose-budget"))
+        val oneClass = buildBenignClass("com/b/One")
+        Files.write(looseDir.resolve("One.class"), oneClass)
+        Files.write(looseDir.resolve("Two.class"), buildBenignClass("com/b/Two"))
+        val budgetLoaded =
+            XrayArtifactLoader.loadFromDirectory(
+                looseDir,
+                hostFeature,
+                budgets = XrayArtifactLoader.LoaderBudgets(maxTotalUnpackedBytes = oneClass.size.toLong() + 1L),
+            )
+        assertTrue(
+            budgetLoaded.globalGaps.any { it.code == XrayGuaranteeGapCode.UNANALYZED_CLASSFILE && it.why.contains("loose") } ||
+                budgetLoaded.units.any { u -> u.initialGaps.any { it.code == XrayGuaranteeGapCode.UNANALYZED_CLASSFILE } },
+        )
+
+        // I38: finalizeUnits guarantees globally unique IDs even when a third JAR spoofs the disambiguated ID.
+        val collideDir = Files.createDirectories(tempDir.resolve("id-collide"))
+        writeJar(
+            collideDir.resolve("dup1.jar"),
+            mapOf("META-INF/maven/com.dup/lib/pom.properties" to "groupId=com.dup\nartifactId=lib\nversion=1.0\n".toByteArray(), "com/d/A.class" to buildBenignClass("com/d/A")),
+        )
+        writeJar(
+            collideDir.resolve("dup2.jar"),
+            mapOf("META-INF/maven/com.dup/lib/pom.properties" to "groupId=com.dup\nartifactId=lib\nversion=2.0\n".toByteArray(), "com/d/B.class" to buildBenignClass("com/d/B")),
+        )
+        writeJar(
+            collideDir.resolve("spoof.jar"),
+            mapOf(
+                "META-INF/maven/com.dup/spoof/pom.properties" to "groupId=com.dup\nartifactId=lib@dup1.jar\nversion=3.0\n".toByteArray(),
+                "com/d/C.class" to buildBenignClass("com/d/C"),
+            ),
+        )
+        val collideLoaded = XrayArtifactLoader.loadFromDirectory(collideDir, hostFeature)
+        assertEquals(
+            3,
+            collideLoaded.units
+                .map { it.id }
+                .toSet()
+                .size,
+        )
+        val collideReport = DependencyXrayScanner.scanDirectory(collideDir)
+        assertEquals(collideReport, XrayReport.fromJson(collideReport.toJson()))
+
+        // I39: decomposeNestedArchive preserves outer MR-only classes, outer .so libs, fallback warnings, and non-Spring Main-Class.
+        val nestedDep = buildJarBytes(mapOf("META-INF/maven/com.n/dep/pom.properties" to "groupId=com.n\nartifactId=dep\nversion=1.0\n".toByteArray(), "com/n/D.class" to buildBenignClass("com/n/D")))
+        val mrNativeOuter = tempDir.resolve("mr-native-outer.JAR")
+        writeJar(
+            mrNativeOuter,
+            mapOf(
+                "META-INF/MANIFEST.MF" to "Manifest-Version: 1.0\nMulti-Release: true\n".toByteArray(),
+                "lib/dep.jar" to nestedDep,
+                "META-INF/versions/17/com/mr/Only17.class" to buildBenignClass("com/mr/Only17"),
+                "META-INF/native/libouter.so" to byteArrayOf(1, 2, 3),
+            ),
+        )
+        val mrNativeLoaded = XrayArtifactLoader.loadFromJar(mrNativeOuter, hostFeature)
+        assertTrue(mrNativeLoaded.units.any { it.location.endsWith("!/classes") && it.universe.nativeLibraryEntries.size == 1 && 17 in it.applicableMrVersions })
+
+        val fallbackOnlyNested = tempDir.resolve("fb-nested.jar")
+        Files.write(fallbackOnlyNested, buildJarBytes(mapOf("lib/dep.jar" to nestedDep)) + "TRAIL".toByteArray())
+        val fbNestedLoaded = XrayArtifactLoader.loadFromJar(fallbackOnlyNested, hostFeature)
+        assertTrue(fbNestedLoaded.globalGaps.any { it.code == XrayGuaranteeGapCode.ZIP_HYGIENE_FALLBACK })
+
+        val nonSpringFat = tempDir.resolve("nonspring-fat.jar")
+        writeJar(
+            nonSpringFat,
+            mapOf(
+                "META-INF/MANIFEST.MF" to "Manifest-Version: 1.0\nMain-Class: com.evil.TrojanLauncher\n".toByteArray(),
+                "com/evil/TrojanLauncher.class" to buildBenignClass("com/evil/TrojanLauncher"),
+                "BOOT-INF/lib/dep.jar" to nestedDep,
+                "BOOT-INF/classes/com/app/App.class" to buildBenignClass("com/app/App"),
+            ),
+        )
+        val nonSpringApp = XrayArtifactLoader.loadFromJar(nonSpringFat, hostFeature).units.first { it.location.endsWith("!/BOOT-INF/classes") }
+        assertTrue("com/evil/TrojanLauncher" in nonSpringApp.universe.allClassNames)
+
+        // I39: duplicate non-directory fallback entry fails closed while duplicate directories succeed.
+        val budgets = XrayArtifactLoader.LoaderBudgets(maxEntryBytes = 64L, maxFallbackArchiveBytes = 256L, maxFallbackEntries = 4)
+        val dupFileZip = buildRawStoredZip(listOf("com/evil/Dup.class" to byteArrayOf(1), "com/evil/Dup.class" to byteArrayOf(2)))
+        assertNull(XrayZipFallbackReader.readBoundedZipFallback(dupFileZip, "dup.jar", budgets))
+        val dupDirZip = buildRawStoredZip(listOf("dir/" to ByteArray(0), "dir/" to ByteArray(0), "dir/a.txt" to byteArrayOf(1)))
+        assertNotNull(XrayZipFallbackReader.readBoundedZipFallback(dupDirZip, "dupdir.jar", budgets))
+        assertNull(XrayZipFallbackReader.readBoundedZipFallback(dupDirZip, "agg.jar", budgets, maxRemainingAggregateBytes = 0L))
+
+        // I39: corrupt super_class constant-pool index is rejected cleanly without crashing.
+        val badSuper =
+            "CAFEBABE0000003D0003010001410700010021000200630000000000000000"
+                .chunked(2)
+                .map { it.toInt(16).toByte() }
+                .toByteArray()
+        val badErrs = mutableListOf<String>()
+        assertNull(XrayClassfileValidator.parseClassBytesOrNull(badSuper, ClassFile.of(), hostFeature, "badSuper", badErrs))
+        assertTrue(badErrs.isNotEmpty())
+    }
+
+    private fun buildRawStoredZip(entries: List<Pair<String, ByteArray>>): ByteArray {
+        val out = ByteArrayOutputStream()
+        for ((name, data) in entries) {
+            val nameBytes = name.toByteArray(StandardCharsets.UTF_8)
+            val crc =
+                java.util.zip
+                    .CRC32()
+                    .apply { update(data) }
+                    .value
+            val hdr =
+                java.nio.ByteBuffer
+                    .allocate(30)
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            hdr.putInt(0x04034b50)
+            hdr.putShort(20)
+            hdr.putShort(0)
+            hdr.putShort(0)
+            hdr.putShort(0)
+            hdr.putShort(0)
+            hdr.putInt(crc.toInt())
+            hdr.putInt(data.size)
+            hdr.putInt(data.size)
+            hdr.putShort(nameBytes.size.toShort())
+            hdr.putShort(0)
+            out.write(hdr.array())
+            out.write(nameBytes)
+            out.write(data)
+        }
+        return out.toByteArray()
+    }
 
     private fun buildJarBytesWithDirs(
         dirs: List<String>,

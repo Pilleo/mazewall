@@ -39,6 +39,30 @@ class FrameworkAdapterRegistryTest {
         }
     }
 
+    @Test
+    fun `fails closed on non-existent adapter JAR and wraps ServiceConfigurationError`(
+        @TempDir tmp: Path,
+    ) {
+        val missingJar = tmp.resolve("does-not-exist.jar")
+        val missingEx =
+            org.junit.jupiter.api.Assertions.assertThrows(io.mazewall.sbob.schema.SbobFailureException::class.java) {
+                FrameworkAdapterRegistry.load(GeneratorOptions(adapterJars = listOf(missingJar), discoverClasspathAdapters = false))
+            }
+        assertEquals(io.mazewall.sbob.schema.ExitCode.ERR_INVALID_CONFIGURATION, missingEx.exitCode)
+
+        val brokenJar = tmp.resolve("broken-adapter.jar")
+        JarOutputStream(Files.newOutputStream(brokenJar)).use { jos ->
+            jos.putNextEntry(JarEntry("META-INF/services/io.mazewall.sbob.core.SbobFrameworkAdapter"))
+            jos.write("com.missing.NoSuchAdapter\n".toByteArray(StandardCharsets.UTF_8))
+            jos.closeEntry()
+        }
+        val serviceEx =
+            org.junit.jupiter.api.Assertions.assertThrows(io.mazewall.sbob.schema.SbobFailureException::class.java) {
+                FrameworkAdapterRegistry.load(GeneratorOptions(adapterJars = listOf(brokenJar), discoverClasspathAdapters = false))
+            }
+        assertEquals(io.mazewall.sbob.schema.ExitCode.ERR_INVALID_CONFIGURATION, serviceEx.exitCode)
+    }
+
     private fun buildExternalAdapterJar(tmp: Path): Path {
         val srcDir = tmp.resolve("adapter-src")
         val classesDir = tmp.resolve("adapter-classes")

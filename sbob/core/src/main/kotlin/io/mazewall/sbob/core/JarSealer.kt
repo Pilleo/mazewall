@@ -3,17 +3,22 @@ package io.mazewall.sbob.core
 import io.mazewall.sbob.core.internal.FrameworkAdapterRegistry
 import io.mazewall.sbob.core.internal.ZipHygieneScanner
 import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.RuntimeProfileCodec
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobSealManifest
+import java.io.IOException
 import java.nio.charset.StandardCharsets
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.LocalDateTime
 import java.util.TreeMap
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -28,6 +33,7 @@ public object JarSealer {
     private const val FIXED_ZIP_YEAR = 2020
     private val fixedLocalTime: LocalDateTime = LocalDateTime.of(FIXED_ZIP_YEAR, 1, 1, 0, 0, 0)
     private val emptyBytes: ByteArray = ByteArray(0)
+    private val sealedJarPermissions = PosixFilePermissions.fromString("rw-r--r--")
 
     /** Analyzes and seals [inputJar] into deterministic [outputJar], returning the emitted [GeneratorResult]. */
     public fun sealFatJar(
@@ -35,7 +41,9 @@ public object JarSealer {
         outputJar: Path,
         options: GeneratorOptions = GeneratorOptions(),
     ): GeneratorResult {
-        val scan = ZipHygieneScanner.scanJar(inputJar)
+        validateFatJarInputs(inputJar, options)
+        val rawBytes = Files.readAllBytes(inputJar)
+        val (scan, verifiedEntries) = ZipHygieneScanner.readVerifiedEntries(rawBytes, inputJar.toString())
         if (scan.hasOuterSignature) {
             throw SbobFailureException(
                 ExitCode.ERR_SIGNED_JAR_UNSUPPORTED,
@@ -43,23 +51,13 @@ public object JarSealer {
             )
         }
 
-        val entries = TreeMap<String, SealedZipEntry>()
+        val entries = TreeMap<String, ByteArray>()
         val directories = sortedSetOf<String>()
-        readInputEntries(inputJar, entries, directories)
+        populateFromVerifiedScan(scan, verifiedEntries, entries, directories)
 
         FrameworkAdapterRegistry.load(options).use { loaded ->
             if (options.embedFrameworkProperties && loaded.adapters.isNotEmpty()) {
-                val rawMutable = LinkedHashMap<String, ByteArray>(entries.size)
-                entries.forEach { (k, v) -> rawMutable[k] = v.bytes }
-                for (adapter in loaded.adapters) {
-                    adapter.preparePreSealEntries(rawMutable, options)
-                }
-                for ((k, bytes) in rawMutable) {
-                    val prev = entries[k]
-                    if (prev == null || !prev.bytes.contentEquals(bytes)) {
-                        entries[k] = SealedZipEntry(bytes, prev?.comment)
-                    }
-                }
+                applyAdapterMutations(loaded.adapters, options, entries, directories)
             }
             addAncestorDirectories(entries.keys, directories)
 
@@ -72,8 +70,7 @@ public object JarSealer {
                 putSbobArtifacts(entries, result)
                 addAncestorDirectories(entries.keys, directories)
 
-                outputJar.parent?.let { Files.createDirectories(it) }
-                writeDeterministicZip(outputJar, entries, directories)
+                writeAndVerifyAtomically(outputJar, entries, directories)
                 return result
             } finally {
                 Files.deleteIfExists(tempPreSeal)
@@ -81,50 +78,132 @@ public object JarSealer {
         }
     }
 
-    private class SealedZipEntry(
-        val bytes: ByteArray,
-        val comment: String? = null,
-    )
-
-    private fun readInputEntries(
+    private fun validateFatJarInputs(
         inputJar: Path,
-        entries: MutableMap<String, SealedZipEntry>,
+        options: GeneratorOptions,
+    ) {
+        if (options.packagingLayout == PackagingLayout.NATIVE_BINARY ||
+            options.packagingLayout == PackagingLayout.CLASSPATH_DIR
+        ) {
+            throw SbobFailureException(
+                ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT,
+                "JarSealer does not support packaging layout ${options.packagingLayout}",
+            )
+        }
+        if (!Files.isRegularFile(inputJar)) {
+            throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, "Archive is not a regular file: $inputJar")
+        }
+    }
+
+    private fun populateFromVerifiedScan(
+        scan: ZipHygieneScanner.CentralDirectoryScan,
+        verifiedEntries: Map<String, ByteArray>,
+        entries: MutableMap<String, ByteArray>,
         directories: MutableSet<String>,
     ) {
-        ZipFile(inputJar.toFile()).use { zip ->
-            val enum = zip.entries()
-            while (enum.hasMoreElements()) {
-                val entry = enum.nextElement()
-                val name = entry.name
-                if (name.startsWith(SbobSealManifest.SBOB_PREFIX)) {
-                    continue
-                }
-                if (entry.isDirectory) {
-                    directories.add(if (name.endsWith('/')) name else "$name/")
-                } else {
-                    val bytes = zip.getInputStream(entry).use { it.readAllBytes() }
-                    entries[name] = SealedZipEntry(bytes, entry.comment)
-                }
+        for (entryName in scan.entryNames) {
+            if (entryName.startsWith(SbobSealManifest.SBOB_PREFIX)) {
+                continue
+            }
+            if (entryName.endsWith('/')) {
+                directories.add(entryName)
+            }
+        }
+        for ((name, bytes) in verifiedEntries) {
+            if (!name.startsWith(SbobSealManifest.SBOB_PREFIX)) {
+                entries[name] = bytes
             }
         }
     }
 
+    private fun applyAdapterMutations(
+        adapters: List<SbobFrameworkAdapter>,
+        options: GeneratorOptions,
+        entries: MutableMap<String, ByteArray>,
+        directories: MutableSet<String>,
+    ) {
+        val rawMutable = LinkedHashMap<String, ByteArray>(entries)
+        for (adapter in adapters) {
+            adapter.preparePreSealEntries(rawMutable, options)
+        }
+        entries.clear()
+        val seenKeys = HashSet<String>(rawMutable.size + directories.size)
+        seenKeys.addAll(directories)
+        for ((key, bytes) in rawMutable) {
+            if (key.endsWith('/') ||
+                key.startsWith(SbobSealManifest.SBOB_PREFIX) ||
+                ZipHygieneScanner.isSignatureEntry(key)
+            ) {
+                throw SbobFailureException(
+                    ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                    "Adapter produced forbidden pre-seal entry key: '$key'",
+                )
+            }
+            ZipHygieneScanner.validateEntryName(key, seenKeys)
+            entries[key] = bytes
+        }
+    }
+
+    private fun requireOutputParent(
+        outAbs: Path,
+        outputJar: Path,
+    ): Path =
+        outAbs.parent
+            ?: throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, "Output JAR path has no parent directory: $outputJar")
+
+    private fun writeAndVerifyAtomically(
+        outputJar: Path,
+        entries: Map<String, ByteArray>,
+        directories: Set<String>,
+    ) {
+        val outAbs = outputJar.toAbsolutePath().normalize()
+        val parent = requireOutputParent(outAbs, outputJar)
+        Files.createDirectories(parent)
+        val tempSealed = Files.createTempFile(parent, ".sbob-sealed-", ".tmp")
+        var primary: Throwable? = null
+        var cleanupError: IOException? = null
+        try {
+            writeDeterministicZip(tempSealed, entries, directories)
+            Files.getFileAttributeView(tempSealed, PosixFileAttributeView::class.java)?.setPermissions(sealedJarPermissions)
+            val _ = SealVerifier.loadVerifiedFatJar(tempSealed)
+            try {
+                Files.move(tempSealed, outAbs, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tempSealed, outAbs, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } catch (
+            // SUPPRESSION-RATIONALE: [cleanup-boundary] Capture primary failure so temp-file deletion failures attach as suppressed instead of masking it.
+            @Suppress("TooGenericExceptionCaught")
+            failure: Throwable,
+        ) {
+            primary = failure
+            throw failure
+        } finally {
+            try {
+                Files.deleteIfExists(tempSealed)
+            } catch (ex: IOException) {
+                if (primary != null) {
+                    primary.addSuppressed(ex)
+                } else {
+                    cleanupError = ex
+                }
+            }
+        }
+        if (cleanupError != null) {
+            throw cleanupError
+        }
+    }
+
     private fun putSbobArtifacts(
-        entries: MutableMap<String, SealedZipEntry>,
+        entries: MutableMap<String, ByteArray>,
         result: GeneratorResult,
     ) {
-        entries[SbobSealManifest.PATH_BASE_YAML] =
-            SealedZipEntry(RuntimeProfileCodec.toYaml(result.baseProfile).toByteArray(StandardCharsets.UTF_8))
-        entries[SbobSealManifest.PATH_JVM_YAML] =
-            SealedZipEntry(result.jvmProfile.toYaml().toByteArray(StandardCharsets.UTF_8))
-        entries[SbobSealManifest.PATH_CLASSES_ALLOW] =
-            SealedZipEntry(result.classesAllow.toByteArray(StandardCharsets.UTF_8))
-        entries[SbobSealManifest.PATH_PROXIES_ALLOW] =
-            SealedZipEntry(result.proxiesAllow.toByteArray(StandardCharsets.UTF_8))
-        entries[SbobSealManifest.PATH_LOADER_SHA256] =
-            SealedZipEntry(result.loaderSha256.toByteArray(StandardCharsets.UTF_8))
-        entries[SbobSealManifest.PATH_SEAL_YAML] =
-            SealedZipEntry(result.sealManifest.toYaml().toByteArray(StandardCharsets.UTF_8))
+        entries[SbobSealManifest.PATH_BASE_YAML] = RuntimeProfileCodec.toYaml(result.baseProfile).toByteArray(StandardCharsets.UTF_8)
+        entries[SbobSealManifest.PATH_JVM_YAML] = result.jvmProfile.toYaml().toByteArray(StandardCharsets.UTF_8)
+        entries[SbobSealManifest.PATH_CLASSES_ALLOW] = result.classesAllow.toByteArray(StandardCharsets.UTF_8)
+        entries[SbobSealManifest.PATH_PROXIES_ALLOW] = result.proxiesAllow.toByteArray(StandardCharsets.UTF_8)
+        entries[SbobSealManifest.PATH_LOADER_SHA256] = result.loaderSha256.toByteArray(StandardCharsets.UTF_8)
+        entries[SbobSealManifest.PATH_SEAL_YAML] = result.sealManifest.toYaml().toByteArray(StandardCharsets.UTF_8)
     }
 
     private fun addAncestorDirectories(
@@ -145,7 +224,7 @@ public object JarSealer {
 
     private fun writeDeterministicZip(
         target: Path,
-        entries: Map<String, SealedZipEntry>,
+        entries: Map<String, ByteArray>,
         directories: Set<String>,
     ) {
         ZipOutputStream(Files.newOutputStream(target)).use { zos ->
@@ -164,9 +243,8 @@ public object JarSealer {
                 addAll(rest)
             }
             for (name in orderedNames) {
-                val entryData = entries[name]
-                val bytes = entryData?.bytes ?: emptyBytes
-                zos.putNextEntry(createZipEntry(name, bytes, entryData?.comment))
+                val bytes = entries[name] ?: emptyBytes
+                zos.putNextEntry(createZipEntry(name, bytes))
                 if (bytes.isNotEmpty()) {
                     zos.write(bytes)
                 }
@@ -178,11 +256,9 @@ public object JarSealer {
     private fun createZipEntry(
         name: String,
         bytes: ByteArray,
-        comment: String?,
     ): ZipEntry =
         ZipEntry(name).apply {
             timeLocal = fixedLocalTime
-            comment?.let { this.comment = it }
             if (name.endsWith("/") || name.endsWith(".jar")) {
                 method = ZipEntry.STORED
                 size = bytes.size.toLong()

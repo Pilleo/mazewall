@@ -178,6 +178,66 @@ class OfflineMetadataRepoTest {
     }
 
     @Test
+    fun `fails closed on cross-module traversal ReDoS regex malformed index entry and missing declared dir`(
+        @TempDir tmp: Path,
+    ) {
+        val jar =
+            buildAppWithMavenLibs(
+                tmp.resolve("repo-hardening.jar"),
+                libs = listOf(LibSpec("com.example", "target", "1.0.0")),
+                extraClasses = emptyList(),
+            )
+        val travRepo = tmp.resolve("trav-repo")
+        writeText(
+            travRepo.resolve("metadata/index.json"),
+            """[{"directory": "com.example/target", "module": "com.example:target"}]""",
+        )
+        writeText(
+            travRepo.resolve("metadata/com.example/target/index.json"),
+            """[{"metadata-version": "../../other/mod/1.0", "latest": true}]""",
+        )
+        val travErr =
+            assertThrows(SbobFailureException::class.java) {
+                SbobGenerator.analyze(FatJarUniverse.open(jar), GeneratorOptions(metadataRepos = listOf(travRepo)))
+            }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, travErr.exitCode)
+
+        val redosRepo = tmp.resolve("redos-repo")
+        writeText(
+            redosRepo.resolve("metadata/index.json"),
+            """[{"directory": "com.example/target", "module": "com.example:target"}]""",
+        )
+        writeText(
+            redosRepo.resolve("metadata/com.example/target/index.json"),
+            """[{"metadata-version": "1.0", "default-for": "(a+)+$"}]""",
+        )
+        val redosErr =
+            assertThrows(SbobFailureException::class.java) {
+                SbobGenerator.analyze(FatJarUniverse.open(jar), GeneratorOptions(metadataRepos = listOf(redosRepo)))
+            }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, redosErr.exitCode)
+
+        val badEntryRepo = tmp.resolve("bad-entry-repo")
+        writeText(badEntryRepo.resolve("index.json"), """[{"directory": "a/b", "module": 123}]""")
+        val badEntryErr =
+            assertThrows(SbobFailureException::class.java) {
+                SbobGenerator.analyze(FatJarUniverse.open(jar), GeneratorOptions(metadataRepos = listOf(badEntryRepo)))
+            }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, badEntryErr.exitCode)
+
+        val missingDirRepo = tmp.resolve("missing-dir-repo")
+        writeText(
+            missingDirRepo.resolve("metadata/index.json"),
+            """[{"directory": "com.example/target", "module": "com.example:target"}]""",
+        )
+        val missingDirErr =
+            assertThrows(SbobFailureException::class.java) {
+                SbobGenerator.analyze(FatJarUniverse.open(jar), GeneratorOptions(metadataRepos = listOf(missingDirRepo)))
+            }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, missingDirErr.exitCode)
+    }
+
+    @Test
     fun `matches Gradle-built nested jar without pom_properties only when group is corroborated`(
         @TempDir tmp: Path,
     ) {

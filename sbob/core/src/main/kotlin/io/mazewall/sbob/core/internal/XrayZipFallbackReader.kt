@@ -7,6 +7,11 @@ import java.io.IOException
 import java.lang.classfile.Attributes
 import java.lang.classfile.ClassFile
 import java.lang.classfile.ClassModel
+import java.lang.classfile.CodeElement
+import java.lang.classfile.instruction.ConstantInstruction
+import java.lang.classfile.instruction.FieldInstruction
+import java.lang.classfile.instruction.InvokeDynamicInstruction
+import java.lang.classfile.instruction.InvokeInstruction
 import java.util.TreeMap
 import java.util.jar.Manifest
 import java.util.zip.ZipException
@@ -36,6 +41,8 @@ internal object XrayClassfileValidator {
         label: String,
     ): Boolean = parseClassBytesOrNull(bytes, ClassFile.of(), hostJdkFeature, "$label ($internalName)", badWitnesses) != null
 
+    // SUPPRESSION-RATIONALE: [resilience] JDK java.lang.classfile lazy parsing throws IndexOutOfBoundsException on corrupt classfile constant-pool or attribute offsets.
+    @Suppress("TooGenericExceptionCaught")
     fun parseClassBytesOrNull(
         bytes: ByteArray,
         cf: ClassFile,
@@ -48,15 +55,44 @@ internal object XrayClassfileValidator {
             return null
         }
         return try {
-            cf.parse(bytes).also { model ->
-                model.methods().forEach { m -> m.code().ifPresent { c -> c.elementList() } }
-            }
+            cf.parse(bytes).also(::forceMaterializeModel)
         } catch (ex: IllegalArgumentException) {
             badWitnesses.add("$label (${ex.message.orEmpty()})")
             null
         } catch (ex: IllegalStateException) {
             badWitnesses.add("$label (${ex.message.orEmpty()})")
             null
+        } catch (ex: IndexOutOfBoundsException) {
+            badWitnesses.add("$label (${ex.message.orEmpty()})")
+            null
+        }
+    }
+
+    private fun forceMaterializeModel(model: ClassModel) {
+        model.thisClass().asInternalName()
+        model.superclass().ifPresent { it.asInternalName() }
+        model.interfaces().forEach { it.asInternalName() }
+        model.constantPool().forEach { _ -> }
+        model.fields().forEach { it.fieldTypeSymbol() }
+        model.methods().forEach { m ->
+            m.methodTypeSymbol()
+            m.code().ifPresent { c -> c.elementList().forEach(::touchCodeElement) }
+        }
+        ClassStructureTypeExtractor.extractDefineTimeTypes(model).forEach { _ -> }
+        ClassStructureTypeExtractor.extractLinkTimeTypes(model).forEach { _ -> }
+    }
+
+    private fun touchCodeElement(el: CodeElement) {
+        when (el) {
+            is InvokeDynamicInstruction -> {
+                el.typeSymbol()
+                el.bootstrapMethod()
+                el.bootstrapArgs()
+            }
+            is ConstantInstruction -> el.constantValue()
+            is InvokeInstruction -> el.typeSymbol()
+            is FieldInstruction -> el.typeSymbol()
+            else -> Unit
         }
     }
 
@@ -109,9 +145,12 @@ internal object XrayZipFallbackReader {
         rawBytes: ByteArray,
         location: String,
         budgets: XrayArtifactLoader.LoaderBudgets,
+        maxRemainingAggregateBytes: Long = budgets.maxTotalUnpackedBytes,
     ): TreeMap<String, ByteArray>? =
         try {
-            ZipInputStream(ByteArrayInputStream(rawBytes)).use { zis -> readFallbackEntries(zis, location, budgets) }
+            ZipInputStream(ByteArrayInputStream(rawBytes)).use { zis ->
+                readFallbackEntries(zis, location, budgets, maxRemainingAggregateBytes)
+            }
         } catch (_: ZipException) {
             null
         } catch (_: IOException) {
@@ -126,6 +165,7 @@ internal object XrayZipFallbackReader {
         zis: ZipInputStream,
         location: String,
         budgets: XrayArtifactLoader.LoaderBudgets,
+        maxRemainingAggregateBytes: Long,
     ): TreeMap<String, ByteArray>? {
         val out = TreeMap<String, ByteArray>()
         var sawEntry = false
@@ -139,7 +179,8 @@ internal object XrayZipFallbackReader {
             if (isDisallowedFallbackEntry(entry.name, entryCount, budgets.maxFallbackEntries)) {
                 ok = false
             } else {
-                val readBytes = readSingleFallbackEntry(zis, entry.name, entry.isDirectory, location, budgets, totalBytes, out)
+                val readBytes =
+                    readSingleFallbackEntry(zis, entry.name, entry.isDirectory, location, budgets, maxRemainingAggregateBytes, totalBytes, out)
                 if (readBytes == null) ok = false else totalBytes += readBytes
             }
             if (ok) {
@@ -162,16 +203,25 @@ internal object XrayZipFallbackReader {
         isDirectory: Boolean,
         location: String,
         budgets: XrayArtifactLoader.LoaderBudgets,
+        maxRemainingAggregateBytes: Long,
         totalBytes: Long,
         out: MutableMap<String, ByteArray>,
-    ): Long? {
-        if (isDirectory) return 0L
-        val safeName = PosixTarReader.normalizeVirtualPath(entryName, location)
-        val remaining = minOf(budgets.maxEntryBytes, budgets.maxFallbackArchiveBytes - totalBytes)
-        val content = readBoundedStream(zis, remaining) ?: return null
-        if (safeName.isNotEmpty()) out[safeName] = content
-        return content.size.toLong()
-    }
+    ): Long? =
+        if (isDirectory) {
+            0L
+        } else {
+            val safeName = PosixTarReader.normalizeVirtualPath(entryName, location)
+            // Fail closed on duplicate non-directory entries so parser differentials cannot mask an earlier payload.
+            if (safeName.isNotEmpty() && safeName in out) {
+                null
+            } else {
+                val remaining = minOf(budgets.maxEntryBytes, budgets.maxFallbackArchiveBytes - totalBytes, maxRemainingAggregateBytes - totalBytes)
+                readBoundedStream(zis, remaining)?.let { content ->
+                    if (safeName.isNotEmpty()) out[safeName] = content
+                    content.size.toLong()
+                }
+            }
+        }
 
     private fun readBoundedStream(
         zis: ZipInputStream,

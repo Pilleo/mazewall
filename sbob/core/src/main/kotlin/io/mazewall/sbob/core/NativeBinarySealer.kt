@@ -13,10 +13,13 @@ import io.mazewall.sbob.schema.Sha256
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.charset.StandardCharsets
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.time.LocalDateTime
 import java.util.TreeMap
@@ -59,6 +62,7 @@ public object NativeBinarySealer {
     private val fixedLocalTime: LocalDateTime = LocalDateTime.of(FIXED_ZIP_YEAR, 1, 1, 0, 0, 0)
     private const val STREAM_BUFFER_BYTES = 65_536
     private const val OBJCOPY_TIMEOUT_SECONDS = 60L
+    private val sidecarPermissions = PosixFilePermissions.fromString("rw-r--r--")
 
     private class SealInputs(
         val baseProfile: RuntimeProfileDocument,
@@ -142,7 +146,7 @@ public object NativeBinarySealer {
                 SbobSealManifest.PATH_PROXIES_ALLOW to proxiesBytes,
                 SbobSealManifest.PATH_LOADER_SHA256 to loaderBytes,
             )
-        verifyInputSealManifestIfPresent(dir, actualHashes)
+        val hasSealManifest = verifyInputSealManifestIfPresent(dir, actualHashes)
 
         val baseProfile = RuntimeProfileCodec.fromYaml(String(baseBytes, StandardCharsets.UTF_8))
         val jvmProfile = SbobJvmProfile.fromYaml(String(jvmBytes, StandardCharsets.UTF_8))
@@ -151,7 +155,7 @@ public object NativeBinarySealer {
         val loaderSha256 = String(loaderBytes, StandardCharsets.UTF_8)
         val inputs = SealInputs(baseProfile, jvmProfile, classesAllow, proxiesAllow, loaderSha256)
         validateInputsConfiguration(inputs)
-        verifyInternalArtifactHashes(inputs, jvmBytes)
+        verifyInternalArtifactHashes(inputs, jvmBytes, requireJvmProfileAnnotation = !hasSealManifest)
         return inputs
     }
 
@@ -169,12 +173,14 @@ public object NativeBinarySealer {
     private fun verifyInputSealManifestIfPresent(
         dir: Path,
         actualFiles: Map<String, ByteArray>,
-    ) {
+    ): Boolean {
         val sealFile = dir.resolve(SbobSealManifest.PATH_SEAL_YAML)
-        if (!Files.exists(sealFile)) {
-            return
+        if (!Files.exists(sealFile, LinkOption.NOFOLLOW_LINKS)) {
+            return false
         }
-        requireIntegrity(Files.isRegularFile(sealFile)) { "Invalid seal manifest file: $sealFile" }
+        requireIntegrity(!Files.isSymbolicLink(sealFile) && Files.isRegularFile(sealFile, LinkOption.NOFOLLOW_LINKS)) {
+            "Invalid seal manifest file: $sealFile"
+        }
         val manifest = SbobSealManifest.fromYaml(Files.readString(sealFile, StandardCharsets.UTF_8))
         val byPath = manifest.artifacts.associateBy { it.path }
         for ((path, content) in actualFiles) {
@@ -185,11 +191,13 @@ public object NativeBinarySealer {
                 "Input artifact digest mismatch in sbob-seal.yaml for $path"
             }
         }
+        return true
     }
 
     private fun verifyInternalArtifactHashes(
         inputs: SealInputs,
         rawJvmBytes: ByteArray,
+        requireJvmProfileAnnotation: Boolean,
     ) {
         val cu = inputs.jvmProfile.classUniverse
         checkArtifactDigest(cu.allowlistSha256, Sha256.hexUtf8(inputs.classesAllow), "sbob-classes.allow")
@@ -198,6 +206,10 @@ public object NativeBinarySealer {
         val recordedJvmSha = inputs.baseProfile.metadata.annotations[RuntimeProfileDocument.ANNOTATION_JVM_PROFILE_SHA256]
         if (recordedJvmSha != null) {
             checkArtifactDigest(recordedJvmSha, Sha256.hex(rawJvmBytes), "sbob-jvm.yaml")
+        } else if (requireJvmProfileAnnotation) {
+            requireIntegrity(false) {
+                "Input artifacts lack both sbob-seal.yaml and ${RuntimeProfileDocument.ANNOTATION_JVM_PROFILE_SHA256}"
+            }
         }
     }
 
@@ -230,45 +242,14 @@ public object NativeBinarySealer {
     ): NativeSealResult {
         val inspected = Elf64Support.inspect(inputBinary, ELF_SECTION_NAME)
         val unsealedSha = streamFileSha256(inputBinary)
-        val payload = rebindPayload(inputBinary.fileName.toString(), inspected.canonicalBinarySha256, unsealedSha, inputs)
+        val inputFileName =
+            inputBinary.fileName?.toString()
+                ?: throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, "Native binary path has no file name: $inputBinary")
+        val payload = rebindPayload(inputFileName, inspected.canonicalBinarySha256, unsealedSha, inputs)
 
         when (mode) {
-            NativeSealMode.DETACHED_SIDECAR -> {
-                val outAbs = outputPath.toAbsolutePath().normalize()
-                val parent = outAbs.parent?.also { Files.createDirectories(it) }
-                val temp = Files.createTempFile(parent, ".sbob-seal-", ".tmp")
-                var primary: Throwable? = null
-                var cleanupError: Throwable? = null
-                try {
-                    Files.write(temp, payload.zipBytes)
-                    val _ = SealVerifier.loadVerifiedNativeBinary(inputBinary, detachedSealPath = temp)
-                    Files.move(temp, outAbs, StandardCopyOption.REPLACE_EXISTING)
-                } catch (
-                    // SUPPRESSION-RATIONALE: [cleanup-boundary] Capture primary failure so temp-file deletion failures attach as suppressed instead of masking it.
-                    @Suppress("TooGenericExceptionCaught")
-                    failure: Throwable,
-                ) {
-                    primary = failure
-                    throw failure
-                } finally {
-                    try {
-                        Files.deleteIfExists(temp)
-                    } catch (
-                        // SUPPRESSION-RATIONALE: [cleanup-boundary] Attach cleanup failure to primary failure when present so the root error is preserved.
-                        @Suppress("TooGenericExceptionCaught")
-                        cleanupFailure: Throwable,
-                    ) {
-                        if (primary != null) {
-                            primary.addSuppressed(cleanupFailure)
-                        } else {
-                            cleanupError = cleanupFailure
-                        }
-                    }
-                }
-                if (cleanupError != null) {
-                    throw cleanupError
-                }
-            }
+            NativeSealMode.DETACHED_SIDECAR ->
+                writeDetachedSidecarAtomically(inputBinary, outputPath, payload.zipBytes)
             NativeSealMode.EMBEDDED_ELF_SECTION -> {
                 embedSectionWithObjcopy(
                     inputBinary = inputBinary,
@@ -288,6 +269,53 @@ public object NativeBinarySealer {
             baseProfile = payload.baseProfile,
             jvmProfile = payload.jvmProfile,
         )
+    }
+
+    private fun writeDetachedSidecarAtomically(
+        inputBinary: Path,
+        outputPath: Path,
+        zipBytes: ByteArray,
+    ) {
+        val outAbs = outputPath.toAbsolutePath().normalize()
+        val parent = requireOutputParent(outAbs, outputPath)
+        Files.createDirectories(parent)
+        val temp = Files.createTempFile(parent, ".sbob-seal-", ".tmp")
+        var primary: Throwable? = null
+        var cleanupError: Throwable? = null
+        try {
+            Files.write(temp, zipBytes)
+            Files.getFileAttributeView(temp, PosixFileAttributeView::class.java)?.setPermissions(sidecarPermissions)
+            val _ = SealVerifier.loadVerifiedNativeBinary(inputBinary, detachedSealPath = temp)
+            try {
+                Files.move(temp, outAbs, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temp, outAbs, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } catch (
+            // SUPPRESSION-RATIONALE: [cleanup-boundary] Capture primary failure so temp-file deletion failures attach as suppressed instead of masking it.
+            @Suppress("TooGenericExceptionCaught")
+            failure: Throwable,
+        ) {
+            primary = failure
+            throw failure
+        } finally {
+            try {
+                Files.deleteIfExists(temp)
+            } catch (
+                // SUPPRESSION-RATIONALE: [cleanup-boundary] Attach cleanup failure to primary failure when present so the root error is preserved.
+                @Suppress("TooGenericExceptionCaught")
+                cleanupFailure: Throwable,
+            ) {
+                if (primary != null) {
+                    primary.addSuppressed(cleanupFailure)
+                } else {
+                    cleanupError = cleanupFailure
+                }
+            }
+        }
+        if (cleanupError != null) {
+            throw cleanupError
+        }
     }
 
     private fun rebindPayload(
@@ -387,7 +415,8 @@ public object NativeBinarySealer {
         objcopyExecutable: String,
     ) {
         val outAbs = outputBinary.toAbsolutePath().normalize()
-        outAbs.parent?.let { Files.createDirectories(it) }
+        val parent = requireOutputParent(outAbs, outputBinary)
+        Files.createDirectories(parent)
         var payloadFile: Path? = null
         var tempOut: Path? = null
         var logFile: Path? = null
@@ -395,14 +424,18 @@ public object NativeBinarySealer {
         var deleteFailure: IOException? = null
         try {
             val payload = Files.createTempFile("sbob-elf-payload-", ".zip").also { payloadFile = it }
-            val temp = Files.createTempFile(outAbs.parent, ".sbob-elf-", ".tmp").also { tempOut = it }
+            val temp = Files.createTempFile(parent, ".sbob-elf-", ".tmp").also { tempOut = it }
             val log = Files.createTempFile("sbob-objcopy-", ".log").also { logFile = it }
             Files.write(payload, payloadZip)
             val command = buildObjcopyCommand(objcopyExecutable, inputBinary, temp, payload, replaceExisting)
             runObjcopy(command, objcopyExecutable, log)
             copyPosixPermissions(inputBinary, temp)
             val _ = SealVerifier.loadVerifiedNativeBinary(temp)
-            Files.move(temp, outAbs, StandardCopyOption.REPLACE_EXISTING)
+            try {
+                Files.move(temp, outAbs, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temp, outAbs, StandardCopyOption.REPLACE_EXISTING)
+            }
         } catch (
             // SUPPRESSION-RATIONALE: [cleanup-boundary] Capture primary failure so temp-file deletion failures attach as suppressed instead of masking it.
             @Suppress("TooGenericExceptionCaught")
@@ -426,26 +459,53 @@ public object NativeBinarySealer {
         deleteFailure?.let { throw it }
     }
 
+    private fun requireOutputParent(
+        outAbs: Path,
+        rawOutput: Path,
+    ): Path =
+        outAbs.parent
+            ?: throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, "Output path has no parent directory: $rawOutput")
+
+    private fun safeObjcopyPath(
+        path: Path,
+        label: String,
+    ): String {
+        val raw = path.toString()
+        requireConfig(raw.isNotEmpty() && !raw.startsWith('-') && !raw.startsWith('@') && !raw.contains('\u0000')) {
+            "Unsafe $label path for objcopy (must not start with '-' or '@' or contain NUL): $raw"
+        }
+        val abs = path.toAbsolutePath().normalize().toString()
+        requireConfig(!abs.startsWith('-') && !abs.startsWith('@') && !abs.contains('\u0000')) {
+            "Unsafe absolute $label path for objcopy: $abs"
+        }
+        return abs
+    }
+
     private fun buildObjcopyCommand(
         objcopyExecutable: String,
         inputBinary: Path,
         outputBinary: Path,
         payloadFile: Path,
         replaceExisting: Boolean,
-    ): List<String> =
-        buildList {
+    ): List<String> {
+        val safeInput = safeObjcopyPath(inputBinary, "input binary")
+        val safeOutput = safeObjcopyPath(outputBinary, "output binary")
+        val safePayload = safeObjcopyPath(payloadFile, "payload")
+        return buildList {
             add(objcopyExecutable)
             if (replaceExisting) {
                 add("--remove-section")
                 add(ELF_SECTION_NAME)
             }
             add("--add-section")
-            add("$ELF_SECTION_NAME=$payloadFile")
+            add("$ELF_SECTION_NAME=$safePayload")
             add("--set-section-flags")
             add("$ELF_SECTION_NAME=readonly,noload")
-            add(inputBinary.toString())
-            add(outputBinary.toString())
+            add("--")
+            add(safeInput)
+            add(safeOutput)
         }
+    }
 
     private fun runObjcopy(
         command: List<String>,

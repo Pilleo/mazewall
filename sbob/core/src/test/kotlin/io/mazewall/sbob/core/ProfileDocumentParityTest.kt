@@ -148,14 +148,27 @@ class ProfileDocumentParityTest {
     }
 
     @Test
-    fun `jspawnhelper exec is classified as jdk implicit plumbing while bin sh is not`() {
-        val manifest =
+    fun `jspawnhelper exec requires canonical JDK lib path ProcessImpl frame and modeled PROCESS_EXEC`() {
+        val manifestWithExec =
             SinkSiteManifest(
                 jarName = "parity.jar",
                 profileName = "parity",
                 canonicalContentSha256 = "0".repeat(64),
                 attributionRoots = emptyList(),
-                sinkSites = emptyList(),
+                sinkSites =
+                    listOf(
+                        SinkSite(
+                            id = "site:exec",
+                            tier = SinkSiteTier.APPLICATION,
+                            callerMethod = "com/acme/ParityApp#spawnTool()V",
+                            sinkCallee = "java/lang/ProcessBuilder#start()Ljava/lang/Process;",
+                            bytecodeIndex = 1,
+                            effects = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
+                            originKind = SinkOriginKind.JDK_CATALOG,
+                            originLabel = "jdk-catalog",
+                            phase = SinkReachabilityWindow.PHASE_B_AMBIENT,
+                        ),
+                    ),
             )
         val profileJson =
             """
@@ -165,7 +178,7 @@ class ProfileDocumentParityTest {
                 "opens": [],
                 "fsWritePaths": [],
                 "syscalls": ["EXECVE", "EXECVEAT"],
-                "execs": ["/opt/java/openjdk/lib/jspawnhelper", "/bin/sh"],
+                "execs": ["/opt/java/openjdk/lib/jspawnhelper", "/tmp/jspawnhelper", "/bin/sh"],
                 "connects": [],
                 "ioUringOps": [],
                 "stackProfile": [
@@ -184,6 +197,14 @@ class ProfileDocumentParityTest {
                   },
                   {
                     "syscall": "EXECVE",
+                    "paths": ["/tmp/jspawnhelper"],
+                    "stackTrace": [
+                      { "className": "java.lang.ProcessImpl", "methodName": "forkAndExec" },
+                      { "className": "com.acme.ParityApp", "methodName": "runSpoofed" }
+                    ]
+                  },
+                  {
+                    "syscall": "EXECVE",
                     "paths": ["/bin/sh"],
                     "stackTrace": [
                       { "className": "com.acme.ParityApp", "methodName": "runShell" }
@@ -194,14 +215,17 @@ class ProfileDocumentParityTest {
             }
             """.trimIndent()
 
-        val report = SinkSiteReconciler.reconcileProfileDocument(manifest, profileJson)
+        val report = SinkSiteReconciler.reconcileProfileDocument(manifestWithExec, profileJson)
 
         val plumbing = report.observations.filterIsInstance<ReconciledObservation.JdkImplicitPlumbing>()
-        assertEquals(2, plumbing.size)
-        assertTrue(plumbing.all { it.ruleId == "jdk-jspawnhelper" })
+        assertEquals(1, plumbing.size)
+        assertEquals("jdk-jspawnhelper", plumbing.single().ruleId)
+        assertEquals(3, report.outOfModelEscapes.size)
 
-        assertEquals(1, report.outOfModelEscapes.size)
-        assertEquals(listOf("/bin/sh"), report.outOfModelEscapes.single().resources)
+        val manifestWithoutExec = manifestWithExec.copy(sinkSites = emptyList())
+        val unmodeledReport = SinkSiteReconciler.reconcileProfileDocument(manifestWithoutExec, profileJson)
+        assertEquals(0, unmodeledReport.observations.count { it is ReconciledObservation.JdkImplicitPlumbing })
+        assertEquals(4, unmodeledReport.outOfModelEscapes.size)
     }
 
     @Test
@@ -250,7 +274,7 @@ class ProfileDocumentParityTest {
             """.trimIndent()
 
         val obs = SinkSiteReconciler.parseProfileDocumentJson(profileJson)
-        assertEquals(3, obs.size, "prctl must be omitted as non-effectful")
+        assertEquals(3, obs.size, "prctl must be omitted as benign floor syscall")
         assertEquals(setOf(JvmEffect.JVM_EFFECT_NET_DATAGRAM), obs[0].effects)
 
         val manifest =
@@ -270,5 +294,119 @@ class ProfileDocumentParityTest {
             report.observations[1] is ReconciledObservation.OutOfModelEscape,
             "Direct app readlink on /opt/java without leading JDK loader frame must fail closed",
         )
+    }
+
+    @Test
+    fun `honors openFlagsUnknownSymbols preserves bci flags kernel abuse syscalls and narrows plumbing paths`() {
+        val profileJson =
+            """
+            {
+              "version": 1,
+              "behavior": {
+                "fsWritePaths": ["/tmp/rw.dat"],
+                "stackProfile": [
+                  {
+                    "syscall": "OPENAT",
+                    "paths": ["/tmp/unknown-flags.dat"],
+                    "openFlagsEvidenceValue": 0,
+                    "openFlagsUnknownSymbols": ["O_FUTURE_WRITE"],
+                    "stackTrace": [
+                      { "className": "java.nio.file.Files", "methodName": "readString", "bci": 17 }
+                    ]
+                  },
+                  {
+                    "syscall": "OPENAT",
+                    "paths": ["/tmp/rw.dat"],
+                    "stackTrace": [
+                      { "className": "com.acme.ParityApp", "methodName": "openRw" }
+                    ]
+                  },
+                  { "syscall": "fork", "stackTrace": [{ "className": "com.acme.ParityApp", "methodName": "fork" }] },
+                  { "syscall": "vfork", "stackTrace": [{ "className": "com.acme.ParityApp", "methodName": "vfork" }] },
+                  { "syscall": "ptrace", "stackTrace": [{ "className": "com.acme.ParityApp", "methodName": "ptrace" }] },
+                  { "syscall": "bpf", "stackTrace": [{ "className": "com.acme.ParityApp", "methodName": "bpf" }] },
+                  { "syscall": "mount", "stackTrace": [{ "className": "com.acme.ParityApp", "methodName": "mount" }] },
+                  { "syscall": "unshare", "stackTrace": [{ "className": "com.acme.ParityApp", "methodName": "unshare" }] },
+                  { "syscall": "setns", "stackTrace": [{ "className": "com.acme.ParityApp", "methodName": "setns" }] },
+                  { "syscall": "chroot", "stackTrace": [{ "className": "com.acme.ParityApp", "methodName": "chroot" }] },
+                  { "syscall": "init_module", "stackTrace": [{ "className": "com.acme.ParityApp", "methodName": "mod" }] },
+                  { "syscall": "kexec_load", "stackTrace": [{ "className": "com.acme.ParityApp", "methodName": "kexec" }] },
+                  { "syscall": "userfaultfd", "stackTrace": [{ "className": "com.acme.ParityApp", "methodName": "uffd" }] },
+                  { "syscall": "memfd_secret", "stackTrace": [{ "className": "com.acme.ParityApp", "methodName": "memfd" }] }
+                ]
+              }
+            }
+            """.trimIndent()
+        val obs = SinkSiteReconciler.parseProfileDocumentJson(profileJson)
+        assertEquals(14, obs.size)
+        val expectedRw = setOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE)
+        assertEquals(expectedRw, obs[0].effects)
+        assertEquals(17, obs[0].stackTrace.single().bytecodeIndex)
+        assertEquals(expectedRw, obs[1].effects)
+        assertTrue(obs.drop(2).all { it.effects.isEmpty() })
+
+        val emptyManifest =
+            SinkSiteManifest(
+                jarName = "p.jar",
+                profileName = "p",
+                canonicalContentSha256 = "0".repeat(64),
+                attributionRoots = emptyList(),
+                sinkSites = emptyList(),
+            )
+        val plumbingBypassAttempts =
+            listOf(
+                RuntimeObservation(
+                    syscall = "openat",
+                    effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                    resources = listOf("/etc/ssl/certs/../../../etc/shadow"),
+                    stackTrace = listOf(RuntimeStackFrame("sun.security.ssl.X509TrustManagerImpl", "load")),
+                ),
+                RuntimeObservation(
+                    syscall = "openat",
+                    effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                    resources = listOf("/etc/pki/tls/private/server.key"),
+                    stackTrace = listOf(RuntimeStackFrame("sun.security.ssl.X509TrustManagerImpl", "load")),
+                ),
+                RuntimeObservation(
+                    syscall = "openat",
+                    effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                    resources = listOf("/proc/1234/maps"),
+                    stackTrace = listOf(RuntimeStackFrame("jdk.internal.misc.VM", "read")),
+                ),
+                RuntimeObservation(
+                    syscall = "openat",
+                    effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                    resources = listOf("/app/rogue.jar"),
+                    stackTrace = listOf(RuntimeStackFrame("java.lang.ClassLoader", "load")),
+                ),
+                RuntimeObservation(
+                    syscall = "openat",
+                    effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                    resources = listOf("/etc/hosts\u0000ignored"),
+                    stackTrace = listOf(RuntimeStackFrame("sun.net.dns.ResolverConfigurationImpl", "load")),
+                ),
+                RuntimeObservation(
+                    syscall = "openat",
+                    effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                    resources = listOf("/etc/pki/tls/certs/ca-bundle.crt"),
+                    stackTrace = listOf(RuntimeStackFrame("sun.security.ssl.X509TrustManagerImpl", "load")),
+                ),
+                RuntimeObservation(
+                    syscall = "openat",
+                    effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                    resources = listOf("/proc/self/status"),
+                    stackTrace = listOf(RuntimeStackFrame("jdk.internal.misc.VM", "read")),
+                ),
+            )
+        val report = SinkSiteReconciler.reconcile(emptyManifest, plumbingBypassAttempts)
+        assertEquals(5, report.outOfModelEscapes.size)
+        assertEquals(2, report.observations.count { it is ReconciledObservation.JdkImplicitPlumbing })
+
+        val badShape = """{"behavior": {"stackProfile": "not-an-array"}}"""
+        val ex =
+            org.junit.jupiter.api.Assertions.assertThrows(io.mazewall.sbob.schema.SbobFailureException::class.java) {
+                SinkSiteReconciler.parseProfileDocumentJson(badShape)
+            }
+        assertEquals(io.mazewall.sbob.schema.ExitCode.ERR_INVALID_CONFIGURATION, ex.exitCode)
     }
 }

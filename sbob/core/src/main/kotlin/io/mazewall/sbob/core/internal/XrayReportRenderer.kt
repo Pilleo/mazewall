@@ -23,7 +23,7 @@ internal object XrayReportRenderer {
 
     fun renderText(report: XrayReport): String =
         buildString {
-            appendLine("SBoB Dependency & Image X-Ray: ${report.subjectName}")
+            appendLine("SBoB Dependency & Image X-Ray: ${term(report.subjectName)}")
             appendLine(
                 "Completeness: ${report.completeness.name} " +
                     "(${report.artifacts.size} JVM artifacts analyzed, ${report.unanalyzedArtifactCount} unanalyzed)",
@@ -54,11 +54,11 @@ internal object XrayReportRenderer {
         sb: StringBuilder,
         gap: XrayGuaranteeGap,
     ) {
-        sb.appendLine("  [${gap.severity.name}] ${gap.code.name} (${gap.subject})")
-        sb.appendLine("    Why: ${gap.why}")
-        sb.appendLine("    Cannot guarantee: ${gap.whatCannotBeGuaranteed}")
+        sb.appendLine("  [${gap.severity.name}] ${gap.code.name} (${term(gap.subject)})")
+        sb.appendLine("    Why: ${term(gap.why)}")
+        sb.appendLine("    Cannot guarantee: ${term(gap.whatCannotBeGuaranteed)}")
         if (gap.sampleWitnesses.isNotEmpty()) {
-            sb.appendLine("    Samples: ${gap.sampleWitnesses.joinToString("; ")}")
+            sb.appendLine("    Samples: ${gap.sampleWitnesses.joinToString("; ", transform = ::term)}")
         }
     }
 
@@ -73,7 +73,7 @@ internal object XrayReportRenderer {
             return
         }
         for (artifact in flagged) {
-            val ver = artifact.version?.let { " ($it)" }.orEmpty()
+            val ver = artifact.version?.let { " (${term(it)})" }.orEmpty()
             val flags = artifact.riskFlags.joinToString(",") { "[${it.name}]" }
             val detailParts =
                 buildList {
@@ -82,7 +82,7 @@ internal object XrayReportRenderer {
                     if (artifact.witnesses.isNotEmpty()) add("witnesses=${artifact.witnesses.size}")
                 }
             val summarySuffix = if (detailParts.isNotEmpty()) " — ${detailParts.joinToString("; ")} (details in ARTIFACTS)" else ""
-            sb.appendLine("  $flags ${artifact.id}$ver @ ${artifact.location}$summarySuffix")
+            sb.appendLine("  $flags ${term(artifact.id)}$ver @ ${term(artifact.location)}$summarySuffix")
         }
     }
 
@@ -93,8 +93,8 @@ internal object XrayReportRenderer {
         sb.appendLine()
         sb.appendLine("ARTIFACTS (${artifacts.size})")
         for (artifact in artifacts) {
-            val ver = artifact.version?.let { " ($it)" }.orEmpty()
-            sb.appendLine("  - ${artifact.id}$ver [${artifact.roles.joinToString(",") { it.name }}] @ ${artifact.location}")
+            val ver = artifact.version?.let { " (${term(it)})" }.orEmpty()
+            sb.appendLine("  - ${term(artifact.id)}$ver [${artifact.roles.joinToString(",") { it.name }}] @ ${term(artifact.location)}")
             appendArtifactSummaryText(sb, artifact)
         }
     }
@@ -138,8 +138,12 @@ internal object XrayReportRenderer {
         for (gap in gaps) {
             sb.appendLine(
                 "> - **[${gap.severity.name}] `${gap.code.name}`** (${mdCode(gap.subject)}): " +
-                    "${sanitizeMdInline(gap.why)} *Cannot guarantee:* ${sanitizeMdInline(gap.whatCannotBeGuaranteed)}",
+                    "${MarkdownSanitizer.sanitizeMd(gap.why)} *Cannot guarantee:* ${MarkdownSanitizer.sanitizeMd(gap.whatCannotBeGuaranteed)}",
             )
+            if (gap.sampleWitnesses.isNotEmpty()) {
+                val samples = gap.sampleWitnesses.joinToString(", ") { mdCode(it) }
+                sb.appendLine(">   - Samples: $samples")
+            }
         }
         sb.appendLine(">")
         sb
@@ -188,34 +192,17 @@ internal object XrayReportRenderer {
             sb.appendLine()
             sb.appendLine("### ${mdCode(art.id)}")
             art.witnesses.forEach { w ->
-                sb.appendLine("- **${mdCode(w.category)}** ${mdCode(w.caller)} — ${sanitizeMdInline(w.detail)}")
+                sb.appendLine("- **${mdCode(w.category)}** ${mdCode(w.caller)} — ${MarkdownSanitizer.sanitizeMd(w.detail)}")
             }
         }
     }
 
     private fun formatUserDisplay(ctx: XrayImageContext): String = ctx.user ?: if (ctx.imageFormat == "rootfs-dir") "<unknown (rootfs-dir)>" else "<default/root>"
 
-    private fun sanitizeMdInline(raw: String): String = raw.replace('\r', ' ').replace('\n', ' ')
-
     private fun mdCode(
         raw: String,
         inTable: Boolean = false,
-    ): String {
-        val cleaned = sanitizeMdInline(raw).let { if (inTable) it.replace("|", "\\|") else it }
-        var longest = 0
-        var current = 0
-        for (ch in cleaned) {
-            if (ch == '`') {
-                current++
-                if (current > longest) longest = current
-            } else {
-                current = 0
-            }
-        }
-        val fence = "`".repeat(longest + 1)
-        val padded = if (cleaned.startsWith('`') || cleaned.endsWith('`')) " $cleaned " else cleaned
-        return "$fence$padded$fence"
-    }
+    ): String = MarkdownSanitizer.mdCode(raw, inTable)
 
     fun renderJson(report: XrayReport): String =
         buildJsonObject {
@@ -256,14 +243,14 @@ internal object XrayReportRenderer {
         sb: StringBuilder,
         ctx: XrayImageContext,
     ) {
-        val plat = ctx.platform?.let { " | platform=$it" }.orEmpty()
+        val plat = ctx.platform?.let { " | platform=${term(it)}" }.orEmpty()
         val jdk = ctx.detectedJdkFeature?.let { " | jdk=$it" }.orEmpty()
-        sb.appendLine("Image: format=${ctx.imageFormat}$plat$jdk | user=${formatUserDisplay(ctx)} (root=${ctx.runsAsRoot}) | nonJvmFiles=${ctx.nonJvmFileCount}")
-        if (ctx.entrypoint.isNotEmpty()) sb.appendLine("  entrypoint: ${ctx.entrypoint.joinToString(" ")}")
-        if (ctx.cmd.isNotEmpty()) sb.appendLine("  cmd: ${ctx.cmd.joinToString(" ")}")
-        if (ctx.detectedJvmFlags.isNotEmpty()) sb.appendLine("  jvmFlags: ${ctx.detectedJvmFlags.joinToString(" ")}")
-        if (ctx.envVarNames.isNotEmpty()) sb.appendLine("  envVarNames (values redacted): ${ctx.envVarNames.joinToString(", ")}")
-        if (ctx.skippedJdkRoots.isNotEmpty()) sb.appendLine("  skippedJdkRoots: ${ctx.skippedJdkRoots.joinToString(", ")}")
+        sb.appendLine("Image: format=${term(ctx.imageFormat)}$plat$jdk | user=${term(formatUserDisplay(ctx))} (root=${ctx.runsAsRoot}) | nonJvmFiles=${ctx.nonJvmFileCount}")
+        if (ctx.entrypoint.isNotEmpty()) sb.appendLine("  entrypoint: ${ctx.entrypoint.joinToString(" ", transform = ::term)}")
+        if (ctx.cmd.isNotEmpty()) sb.appendLine("  cmd: ${ctx.cmd.joinToString(" ", transform = ::term)}")
+        if (ctx.detectedJvmFlags.isNotEmpty()) sb.appendLine("  jvmFlags: ${ctx.detectedJvmFlags.joinToString(" ", transform = ::term)}")
+        if (ctx.envVarNames.isNotEmpty()) sb.appendLine("  envVarNames (values redacted): ${ctx.envVarNames.joinToString(", ", transform = ::term)}")
+        if (ctx.skippedJdkRoots.isNotEmpty()) sb.appendLine("  skippedJdkRoots: ${ctx.skippedJdkRoots.joinToString(", ", transform = ::term)}")
     }
 
     private fun appendArtifactSummaryText(
@@ -294,8 +281,8 @@ internal object XrayReportRenderer {
         appendCsvLine(sb, "refsHighImpact", art.referencedHighImpactArtifacts)
         appendCsvLine(sb, "gaps", art.guaranteeGapCodes.map { it.name })
         art.witnesses.forEach { w ->
-            val chainSuffix = if (w.callChain.isNotEmpty()) " [chain: ${w.callChain.joinToString(" -> ")}]" else ""
-            sb.appendLine("    witness [${w.category}] ${w.caller} — ${w.detail}$chainSuffix")
+            val chainSuffix = if (w.callChain.isNotEmpty()) " [chain: ${w.callChain.joinToString(" -> ", transform = ::term)}]" else ""
+            sb.appendLine("    witness [${term(w.category)}] ${term(w.caller)} — ${term(w.detail)}$chainSuffix")
         }
     }
 
@@ -305,9 +292,11 @@ internal object XrayReportRenderer {
         values: List<String>,
     ) {
         if (values.isNotEmpty()) {
-            sb.appendLine("    $label: ${values.joinToString(", ")}")
+            sb.appendLine("    $label: ${values.joinToString(", ", transform = ::term)}")
         }
     }
+
+    private fun term(raw: String): String = MarkdownSanitizer.sanitizeTerminal(raw)
 
     private fun imageContextJson(ctx: XrayImageContext): JsonObject =
         buildJsonObject {

@@ -70,7 +70,12 @@ internal object UniversalEntrypointExtractor {
         val cf = ClassFile.of()
         for (className in universe.appClassNames) {
             val bytes = universe.findClassBytes(className) ?: continue
-            val model = cf.parse(bytes)
+            val model =
+                try {
+                    cf.parse(bytes)
+                } catch (ex: IllegalArgumentException) {
+                    throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, "Corrupt classfile '$className': ${ex.message.orEmpty()}", cause = ex)
+                }
             for (method in model.methods()) {
                 val sig = MethodSignature(className, method.methodName().stringValue(), method.methodTypeSymbol().descriptorString())
                 inspectMethodAnnotations(sig, readAnnotations(method), state)
@@ -116,7 +121,8 @@ internal object UniversalEntrypointExtractor {
                             ExitCode.ERR_INVALID_CONFIGURATION,
                             "Waiver '${waiver.id}' has malformed caller signature '${waiver.caller}'",
                         )
-                combined.computeIfAbsent(callerSig) { mutableListOf() }.addAll(waiver.allowedTargets)
+                val normalized = waiver.allowedTargets.map { it.trim().replace('.', '/') }
+                combined.computeIfAbsent(callerSig) { mutableListOf() }.addAll(normalized)
             }
         }
         return combined
@@ -156,11 +162,21 @@ internal object UniversalEntrypointExtractor {
                 val text = String(raw, StandardCharsets.UTF_8)
                 for (rawLine in text.lineSequence()) {
                     val clean = rawLine.substringBefore('#').trim()
-                    if (clean.isNotEmpty() && !clean.contains(' ') && !clean.startsWith('[')) {
+                    if (isValidBinaryClassName(clean)) {
                         target.add(clean.replace('.', '/'))
                     }
                 }
             }
+        }
+    }
+
+    private fun isValidBinaryClassName(name: String): Boolean {
+        if (name.isEmpty()) return false
+        val segments = name.split('.')
+        return segments.all { seg ->
+            seg.isNotEmpty() &&
+                Character.isJavaIdentifierStart(seg[0]) &&
+                seg.substring(1).all(Character::isJavaIdentifierPart)
         }
     }
 
@@ -196,7 +212,9 @@ internal object UniversalEntrypointExtractor {
         for (candidate in frameworkCandidates) {
             byMethodAndKind.putIfAbsent("${candidate.triggerType}:${candidate.method}", candidate)
         }
-        return byMethodAndKind.values.toList()
+        return byMethodAndKind.values.sortedWith(
+            compareBy({ it.triggerType.name }, { it.id }, { it.method.toString() }),
+        )
     }
 
     private fun extractAllowedTargets(ann: Annotation): List<String> {

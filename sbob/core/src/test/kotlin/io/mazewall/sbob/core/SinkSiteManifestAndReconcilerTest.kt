@@ -1,5 +1,6 @@
 package io.mazewall.sbob.core
 
+import io.mazewall.sbob.core.internal.ProfileProjectionShared
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.RuntimeProfileCodec
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -138,10 +139,11 @@ class SinkSiteManifestAndReconcilerTest {
         assertEquals(1, plumbing.size, "Expected /etc/resolv.conf as JdkImplicitPlumbing")
         assertEquals(1, escapes.size, "Expected rogue execve as OutOfModelEscape")
 
-        // 2 primary sites observed (ReportController#load + OrderRepo->PgDriver boundary), 1 unexercised (BackupJob#upload)
+        // 2 primary sites observed (ReportController#load + OrderRepo->PgDriver boundary), 1 inferred-only (BackupJob#upload), 0 strictly unexercised
         assertEquals(3, report.primaryTotalCount)
         assertEquals(2, report.primaryObservedCount)
-        assertEquals(1, report.primaryUnexercisedCount)
+        assertEquals(1, report.primaryInferredOnlyCount)
+        assertEquals(0, report.primaryUnexercisedCount)
         assertTrue(
             report.unexercisedPrimarySites
             .single()
@@ -549,5 +551,358 @@ class SinkSiteManifestAndReconcilerTest {
         )
         assertTrue(manifest.toText().contains("literal=backup.internal:8443"))
         assertEquals(manifest, SinkSiteManifest.fromJson(manifest.toJson()))
+    }
+
+    @Test
+    fun `prevents escape masking via enclosing boundary empty stacks internal JDK frames and unrecognized frames`() {
+        val report = SinkSiteReconciler.reconcile(escapeMaskingManifest(), escapeMaskingObservations())
+        assertEquals(6, report.outOfModelEscapes.size)
+        val matchedIds =
+            report.observations
+                .filterIsInstance<ReconciledObservation.ScopedWitness>()
+                .flatMap { it.sinkSiteIds } +
+                report.observations
+                    .filterIsInstance<ReconciledObservation.SharedAsyncWitness>()
+                    .flatMap { it.sinkSiteIds }
+        assertTrue("s-read-2" in matchedIds)
+        assertTrue("s-read" in matchedIds)
+        assertTrue("s-native" in matchedIds)
+    }
+
+    private fun escapeMaskingManifest(): SinkSiteManifest =
+        SinkSiteManifest(
+            jarName = "guard.jar",
+            profileName = "guard",
+            canonicalContentSha256 = "f".repeat(64),
+            attributionRoots =
+                listOf(
+                    AttributionRoot(
+                        id = "root:ctrl",
+                        kind = AttributionRootKind.WEB_ENDPOINT,
+                        method = "com/acme/Ctrl#handle()V",
+                        reachableSinkSiteIds = listOf("s-boundary", "s-read", "s-read-2"),
+                    ),
+                ),
+            sinkSites =
+                listOf(
+                    SinkSite(
+                        id = "s-boundary",
+                        tier = SinkSiteTier.LIBRARY_BOUNDARY,
+                        callerMethod = "com/acme/Ctrl#handle()V",
+                        sinkCallee = "com/acme/lib/Helper#entry()V",
+                        bytecodeIndex = 2,
+                        originKind = SinkOriginKind.JDK_CATALOG,
+                        originLabel = "jar:lib.jar",
+                        phase = SinkReachabilityWindow.PHASE_B_SCOPED,
+                        effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                        reachableFromRoots = listOf("root:ctrl"),
+                    ),
+                    SinkSite(
+                        id = "s-read",
+                        tier = SinkSiteTier.APPLICATION,
+                        callerMethod = "com/acme/Ctrl#read()V",
+                        sinkCallee = "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
+                        bytecodeIndex = 4,
+                        lineNumber = 40,
+                        originKind = SinkOriginKind.JDK_CATALOG,
+                        originLabel = "application",
+                        phase = SinkReachabilityWindow.PHASE_B_SCOPED,
+                        effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                        reachableFromRoots = listOf("root:ctrl"),
+                    ),
+                    SinkSite(
+                        id = "s-read-2",
+                        tier = SinkSiteTier.APPLICATION,
+                        callerMethod = "com/acme/Ctrl#read()V",
+                        sinkCallee = "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
+                        bytecodeIndex = 12,
+                        lineNumber = 52,
+                        originKind = SinkOriginKind.JDK_CATALOG,
+                        originLabel = "application",
+                        phase = SinkReachabilityWindow.PHASE_B_SCOPED,
+                        effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                        reachableFromRoots = listOf("root:ctrl"),
+                    ),
+                    SinkSite(
+                        id = "s-native",
+                        tier = SinkSiteTier.APPLICATION,
+                        callerMethod = "com/acme/Ctrl#loadNative()V",
+                        sinkCallee = "java/lang/System#load(Ljava/lang/String;)V",
+                        bytecodeIndex = 8,
+                        originKind = SinkOriginKind.JDK_CATALOG,
+                        originLabel = "application",
+                        phase = SinkReachabilityWindow.PHASE_A_STARTUP_ONLY,
+                        effects = listOf(JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD),
+                    ),
+                ),
+        )
+
+    private fun escapeMaskingObservations(): List<RuntimeObservation> =
+        listOf(
+            // Unmodeled library frame under Ctrl#handle must NOT be masked by s-boundary.
+            RuntimeObservation(
+                syscall = "openat",
+                effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                resources = listOf("/etc/shadow"),
+                stackTrace =
+                    listOf(
+                        RuntimeStackFrame("java.nio.file.Files", "readString"),
+                        RuntimeStackFrame("com.acme.evil.UnmodeledLib", "steal"),
+                        RuntimeStackFrame("com.acme.Ctrl", "handle"),
+                    ),
+            ),
+            // Empty stack must fail closed even though primary sites share FS_READ.
+            RuntimeObservation(
+                syscall = "openat",
+                effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                resources = listOf("/etc/secret"),
+                stackTrace = emptyList(),
+            ),
+            // Lambda-only stack without non-JDK caller must fail closed.
+            RuntimeObservation(
+                syscall = "openat",
+                effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                resources = listOf("/etc/secret2"),
+                stackTrace = listOf(RuntimeStackFrame("com.acme.Ctrl\$\$Lambda/0x00080001", "apply")),
+            ),
+            // Unrecognized sink frame on Ctrl#read must NOT fall back to s-read.
+            RuntimeObservation(
+                syscall = "openat",
+                effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                resources = listOf("/etc/secret3"),
+                stackTrace =
+                    listOf(
+                        RuntimeStackFrame("com.acme.unknown.CustomSink", "open"),
+                        RuntimeStackFrame("com.acme.Ctrl", "read"),
+                    ),
+            ),
+            // Legitimate $$ class name must NOT collide with com/acme/Ctrl.
+            RuntimeObservation(
+                syscall = "openat",
+                effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                resources = listOf("/etc/secret4"),
+                stackTrace =
+                    listOf(
+                        RuntimeStackFrame("java.nio.file.Files", "readString"),
+                        RuntimeStackFrame("com.acme.Ctrl\$\$Rogue", "read"),
+                    ),
+            ),
+            // Internal JDK frame UnixNativeDispatcher#open0 reconciles to Files#readString.
+            RuntimeObservation(
+                syscall = "openat",
+                effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                resources = listOf("/data/a.txt"),
+                stackTrace =
+                    listOf(
+                        RuntimeStackFrame("sun.nio.fs.UnixNativeDispatcher", "open0"),
+                        RuntimeStackFrame("com.acme.Ctrl", "read", bytecodeIndex = 12, lineNumber = 52),
+                    ),
+            ),
+            // Lambda trampoline + java.lang.reflect dispatcher skip down to exact site narrowed by BCI/line.
+            RuntimeObservation(
+                syscall = "openat",
+                effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                resources = listOf("/data/b.txt"),
+                stackTrace =
+                    listOf(
+                        RuntimeStackFrame("java.nio.file.Files", "readString"),
+                        RuntimeStackFrame(listOf("java", "lang", "reflect", "Method").joinToString("."), "invoke"),
+                        RuntimeStackFrame("com.acme.Ctrl\$\$Lambda/0x00080002", "apply"),
+                        RuntimeStackFrame("com.acme.Ctrl", "read", bytecodeIndex = 4, lineNumber = 40),
+                    ),
+            ),
+            // openat(FS_READ) of .so under System#load reconciles to NATIVE_LIB_LOAD; O_WRONLY fails closed.
+            RuntimeObservation(
+                syscall = "openat",
+                effects = setOf(JvmEffect.JVM_EFFECT_FS_READ),
+                resources = listOf("/opt/app/libnative.so"),
+                stackTrace =
+                    listOf(
+                        RuntimeStackFrame("java.lang.System", "load"),
+                        RuntimeStackFrame("com.acme.Ctrl", "loadNative"),
+                    ),
+            ),
+            RuntimeObservation(
+                syscall = "openat",
+                effects = setOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+                resources = listOf("/opt/app/libnative.so"),
+                stackTrace =
+                    listOf(
+                        RuntimeStackFrame("java.lang.System", "load"),
+                        RuntimeStackFrame("com.acme.Ctrl", "loadNative"),
+                    ),
+            ),
+        )
+
+    @Test
+    fun `sanitizes ANSI and control chars in report toText and validates manifest fromJson and ProfileProjectionShared`() {
+        val manifest =
+            SinkSiteManifest(
+                jarName = "evil\u001b[31m\r\n.jar",
+                profileName = "evil",
+                canonicalContentSha256 = "0".repeat(64),
+                attributionRoots = emptyList(),
+                sinkSites = emptyList(),
+            )
+        val report =
+            SinkSiteReconciler.reconcile(
+                manifest,
+                listOf(
+                    RuntimeObservation(
+                        syscall = "execve\u001b]0;pwn\u0007",
+                        effects = setOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
+                        resources = listOf("/bin/sh\r\nSPOOF"),
+                        stackTrace = listOf(RuntimeStackFrame("com.acme.Evil\u001b[2J", "run")),
+                    ),
+                ),
+            )
+        val text = report.toText()
+        assertFalse('\u001b' in text)
+        assertFalse('\u0007' in text)
+        assertFalse(text.contains("\r"))
+        assertFalse(text.contains("\nSPOOF"))
+
+        val validJson = manifest.toJson()
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
+            SinkSiteManifest.fromJson(validJson.replace("\"0.1.0\"", "\"9.9.9\""))
+        }
+        val dupSiteJson =
+            """
+            {
+              "schemaVersion": "0.1.0",
+              "jarName": "a.jar",
+              "profileName": "a",
+              "canonicalContentSha256": "${"0".repeat(64)}",
+              "sinkSites": [
+                { "id": "dup", "tier": "APPLICATION", "callerMethod": "a#m()V", "sinkCallee": "b#n()V", "bytecodeIndex": 0, "originKind": "JDK_CATALOG", "originLabel": "x", "phase": "PHASE_B_AMBIENT", "effects": ["JVM_EFFECT_FS_READ"] },
+                { "id": "dup", "tier": "APPLICATION", "callerMethod": "a#m()V", "sinkCallee": "b#n()V", "bytecodeIndex": 1, "originKind": "JDK_CATALOG", "originLabel": "x", "phase": "PHASE_B_AMBIENT", "effects": ["JVM_EFFECT_FS_READ"] }
+              ]
+            }
+            """.trimIndent()
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
+            SinkSiteManifest.fromJson(dupSiteJson)
+        }
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
+            SinkSiteManifest.fromJson("""{"schemaVersion":"0.1.0","jarName":"a","profileName":"a","canonicalContentSha256":"0","sinkSites":{}}""")
+        }
+
+        // C4 & I33 ProfileProjectionShared checks
+        org.junit.jupiter.api.Assertions.assertThrows(io.mazewall.sbob.schema.SbobFailureException::class.java) {
+            ProfileProjectionShared.formatSortedLines(listOf("com/acme/A\ncom/evil/B"))
+        }
+        org.junit.jupiter.api.Assertions.assertThrows(io.mazewall.sbob.schema.SbobFailureException::class.java) {
+            ProfileProjectionShared.formatProxyTuples(setOf(listOf("com/acme/A,com/evil/B")))
+        }
+        assertEquals(
+            "com/acme/A,com/acme/B\n",
+            ProfileProjectionShared.formatProxyTuples(
+                setOf(listOf("com/acme/B", "com/acme/A"), listOf("com/acme/A", "com/acme/B")),
+            ),
+        )
+        assertEquals(
+            "my-app",
+            ProfileProjectionShared.sanitizeProfileName("MY__APP.JAR", "fallback"),
+        )
+        val noMainBase =
+            ProfileProjectionShared.buildBaseProfile(
+                ProfileProjectionShared.BaseProfileRequest(
+                    jarName = "MY__APP.JAR",
+                    canonicalContentSha256 = "0".repeat(64),
+                    options = GeneratorOptions(packagingLayout = io.mazewall.sbob.schema.PackagingLayout.CLASSPATH_DIR),
+                    provenance = "test",
+                    waiverCount = 0,
+                    jvmProfileSha256 = "0".repeat(64),
+                    defaultProfileName = "fallback",
+                    launcherMainClass = null,
+                    ioUringAbsent = true,
+                ),
+            )
+        assertTrue(noMainBase.spec.execs.isEmpty(), "Must not emit wide-open wildcard execs when launcherMainClass is null")
+        org.junit.jupiter.api.Assertions.assertThrows(io.mazewall.sbob.schema.SbobFailureException::class.java) {
+            ProfileProjectionShared.buildBaseProfile(
+                ProfileProjectionShared.BaseProfileRequest(
+                    jarName = "app.jar",
+                    canonicalContentSha256 = "0".repeat(64),
+                    options = GeneratorOptions(profileName = "   "),
+                    provenance = "test",
+                    waiverCount = 0,
+                    jvmProfileSha256 = "0".repeat(64),
+                    defaultProfileName = "fallback",
+                    ioUringAbsent = true,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `includes LIBRARY_BOUNDARY inside AttributionRoot reachability and witness map`(
+        @TempDir tmp: Path,
+    ) {
+        val jar =
+            SyntheticSpringJarBuilder.buildFatJar(tmp.resolve("boundary-root.jar")) {
+                libClass("pg-driver.jar", "com/acme/db/PgDriver") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "openSocket", "()V") { code ->
+                        code.aconst_null()
+                        code.aconst_null()
+                        code.invokevirtual(
+                            ClassDesc.ofInternalName("java/net/Socket"),
+                            "connect",
+                            MethodTypeDesc.ofDescriptor("(Ljava/net/SocketAddress;)V"),
+                        )
+                        code.return_()
+                    }
+                }
+                appClass("com/acme/orders/BoundaryController") { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "handle", "()V") { code ->
+                        code.invokestatic(
+                            ClassDesc.ofInternalName("com/acme/db/PgDriver"),
+                            "openSocket",
+                            MethodTypeDesc.ofDescriptor("()V"),
+                        )
+                        code.return_()
+                    }
+                }
+                appClass(SyntheticSpringJarBuilder.DEFAULT_START_CLASS) { cb ->
+                    SyntheticSpringJarBuilder.addVoidMethod(cb, "main", "([Ljava/lang/String;)V") { code ->
+                        code.invokestatic(
+                            ClassDesc.ofInternalName("com/acme/orders/BoundaryController"),
+                            "handle",
+                            MethodTypeDesc.ofDescriptor("()V"),
+                        )
+                        code.return_()
+                    }
+                }
+            }
+        val handleSig = MethodSignature("com/acme/orders/BoundaryController", "handle", "()V")
+        val opts =
+            GeneratorOptions(
+                frameworkAdapters =
+                    listOf(
+                        SyntheticSpringJarBuilder.testAdapter(
+                            id = "boundary-adapter",
+                            extractFn = { _, _ ->
+                                FrameworkContribution(
+                                    entryClassInternal = SyntheticSpringJarBuilder.DEFAULT_START_CLASS,
+                                    phaseARootClasses = setOf("com/acme/orders/BoundaryController"),
+                                    steadyStateRootMethods = setOf(handleSig),
+                                    scopedCandidates =
+                                        listOf(
+                                            ScopedEntrypointCandidate(
+                                                "boundary-root",
+                                                handleSig,
+                                                io.mazewall.sbob.schema.TriggerType.WEB_ENDPOINT,
+                                                null,
+                                            ),
+                                        ),
+                                )
+                            },
+                        ),
+                    ),
+            )
+        val manifest = SbobGenerator.sinkSites(FatJarUniverse.open(jar), opts)
+        val boundarySite = manifest.sinkSites.single { it.tier == SinkSiteTier.LIBRARY_BOUNDARY }
+        val root = manifest.attributionRoots.single { it.id == "boundary-root" }
+        assertTrue(boundarySite.id in root.reachableSinkSiteIds)
+        assertTrue(root.witnessesBySinkSiteId.containsKey(boundarySite.id))
     }
 }

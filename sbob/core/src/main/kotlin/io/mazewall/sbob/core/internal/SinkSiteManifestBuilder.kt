@@ -76,59 +76,40 @@ internal object SinkSiteManifestBuilder {
             }
         }
 
-        val cappedSites = collectCappedSites(outcome.phaseASinkSites, classToJar, librarySummaries)
-        val appSites = mutableListOf<SinkSite>()
-        val libSites = mutableListOf<SinkSite>()
-        val libEffectsByMethod = HashMap<MethodSignature, MutableSet<JvmEffect>>()
-
-        for (raw in allRawByKey.values) {
-            val tier = if (raw.caller.owner in universe.appClassNames) SinkSiteTier.APPLICATION else SinkSiteTier.LIBRARY_INTERNAL
-            val siteId = siteId(tier, raw.caller, raw.callee, raw.bytecodeIndex, raw.occurrenceOrdinal)
-            val jar = classToJar[raw.caller.owner]
-            val summaryId = jar?.let(librarySummaries::summaryIdForJar)
-            val originLabel = originLabel(raw.caller.owner, universe.appClassNames, jar)
-            val rootsForSite = rootsAndMappings.rootsByRawKey[rawKey(raw.caller, raw.callee, raw.bytecodeIndex, raw.occurrenceOrdinal)].orEmpty().sorted()
-            val phase = resolvePhase(rawKey(raw.caller, raw.callee, raw.bytecodeIndex, raw.occurrenceOrdinal) in phaseBSiteKeys, rootsForSite.isNotEmpty())
-            val site =
-                SinkSite(
-                    id = siteId,
-                    tier = tier,
-                    callerMethod = raw.caller.toString(),
-                    sinkCallee = raw.callee.toString(),
-                    bytecodeIndex = raw.bytecodeIndex,
-                    lineNumber = raw.lineNumber,
-                    occurrenceOrdinal = raw.occurrenceOrdinal,
-                    originKind = raw.originKind,
-                    originLabel = originLabel,
-                    matchedSummaryId = summaryId,
-                    phase = phase,
-                    effects = raw.effectiveEffects.sortedBy { it.ordinal },
-                    reachableFromRoots = rootsForSite,
-                    witnessChain = outcome.callGraph.witnessPath(raw.caller),
-                    argumentHint = raw.argumentHint,
-                )
-            if (tier == SinkSiteTier.APPLICATION) {
-                appSites.add(site)
-            } else {
-                libSites.add(site)
-                libEffectsByMethod.computeIfAbsent(raw.caller) { sortedSetOf() }.addAll(raw.effectiveEffects)
-            }
-        }
+        val cappedSites = collectCappedSites(outcome.phaseASinkSites + outcome.phaseBSinkSites, classToJar, librarySummaries)
+        val assembled =
+            assembleRawSites(
+                allRawByKey = allRawByKey,
+                phaseBSiteKeys = phaseBSiteKeys,
+                appClasses = universe.appClassNames,
+                classToJar = classToJar,
+                librarySummaries = librarySummaries,
+                rootsByRawKey = rootsAndMappings.rootsByRawKey,
+                callGraph = outcome.callGraph,
+            )
 
         val boundarySites =
             buildBoundarySites(
-                edges = outcome.appToLibraryEdges,
-                callGraph = outcome.callGraph,
-                libEffectsByMethod = libEffectsByMethod,
-                rootsByAppCaller = rootsAndMappings.rootsByAppCaller,
-                phaseBMethods = outcome.callGraph.phaseBMethods,
-                classToJar = classToJar,
-                librarySummaries = librarySummaries,
-                syntheticGlueClasses = appGraph.syntheticGlueClasses,
+                BoundaryBuildRequest(
+                    edges = outcome.appToLibraryEdges,
+                    callGraph = outcome.callGraph,
+                    libEffectsByMethod = assembled.libEffectsByMethod,
+                    libPhaseBEffectsByMethod = assembled.libPhaseBEffectsByMethod,
+                    libOriginsByMethod = assembled.libOriginsByMethod,
+                    rootsByAppCaller = rootsAndMappings.rootsByAppCaller,
+                    phaseBMethods = outcome.callGraph.phaseBMethods,
+                    classToJar = classToJar,
+                    librarySummaries = librarySummaries,
+                    syntheticGlueClasses = appGraph.syntheticGlueClasses,
+                ),
             )
+        recordBoundaryRoots(boundarySites, outcome.appToLibraryEdges, rootsAndMappings)
 
-        val allSites = (appSites + boundarySites + libSites).sortedWith(compareBy({ it.tier.ordinal }, { it.callerMethod }, { it.bytecodeIndex }, { it.sinkCallee }))
-        val libSummaries = summarizeLibraryInternal(libSites, classToJar, librarySummaries)
+        val allSites =
+            (assembled.appSites + boundarySites + assembled.libSites).sortedWith(
+                compareBy({ it.tier.ordinal }, { it.callerMethod }, { it.bytecodeIndex }, { it.sinkCallee }),
+            )
+        val libSummaries = summarizeLibraryInternal(assembled.libSites, classToJar, librarySummaries)
         val attributionRoots = buildAttributionRoots(rootSpecs, rootsAndMappings)
 
         return SinkSiteManifest(
@@ -142,11 +123,85 @@ internal object SinkSiteManifestBuilder {
         )
     }
 
+    private data class AssembledSites(
+        val appSites: List<SinkSite>,
+        val libSites: List<SinkSite>,
+        val libEffectsByMethod: Map<MethodSignature, Set<JvmEffect>>,
+        val libPhaseBEffectsByMethod: Map<MethodSignature, Set<JvmEffect>>,
+        val libOriginsByMethod: Map<MethodSignature, Set<SinkOriginKind>>,
+    )
+
+    private fun assembleRawSites(
+        allRawByKey: Map<String, RawSinkSite>,
+        phaseBSiteKeys: Set<String>,
+        appClasses: Set<String>,
+        classToJar: Map<String, String>,
+        librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
+        rootsByRawKey: Map<String, MutableSet<String>>,
+        callGraph: RtaCallGraphEngine.RtaCallGraphView,
+    ): AssembledSites {
+        val appSites = mutableListOf<SinkSite>()
+        val libSites = mutableListOf<SinkSite>()
+        val libEffectsByMethod = HashMap<MethodSignature, MutableSet<JvmEffect>>()
+        val libPhaseBEffectsByMethod = HashMap<MethodSignature, MutableSet<JvmEffect>>()
+        val libOriginsByMethod = HashMap<MethodSignature, MutableSet<SinkOriginKind>>()
+        for (raw in allRawByKey.values) {
+            val rawSiteKey = rawKey(raw.caller, raw.callee, raw.bytecodeIndex, raw.occurrenceOrdinal)
+            val tier = if (raw.caller.owner in appClasses) SinkSiteTier.APPLICATION else SinkSiteTier.LIBRARY_INTERNAL
+            val jar = classToJar[raw.caller.owner]
+            val rootsForSite = rootsByRawKey[rawSiteKey].orEmpty().sorted()
+            val inPhaseB = rawSiteKey in phaseBSiteKeys
+            val site =
+                SinkSite(
+                    id = siteId(tier, raw.caller, raw.callee, raw.bytecodeIndex, raw.occurrenceOrdinal),
+                    tier = tier,
+                    callerMethod = raw.caller.toString(),
+                    sinkCallee = raw.callee.toString(),
+                    bytecodeIndex = raw.bytecodeIndex,
+                    lineNumber = raw.lineNumber,
+                    occurrenceOrdinal = raw.occurrenceOrdinal,
+                    originKind = raw.originKind,
+                    originLabel = originLabel(raw.caller.owner, appClasses, jar),
+                    matchedSummaryId = jar?.let(librarySummaries::summaryIdForJar),
+                    phase = resolvePhase(inPhaseB, rootsForSite.isNotEmpty()),
+                    effects = raw.effectiveEffects.sortedBy { it.ordinal },
+                    reachableFromRoots = rootsForSite,
+                    witnessChain = callGraph.witnessPath(raw.caller),
+                    argumentHint = raw.argumentHint,
+                )
+            if (tier == SinkSiteTier.APPLICATION) {
+                appSites.add(site)
+            } else {
+                libSites.add(site)
+                libEffectsByMethod.computeIfAbsent(raw.caller) { sortedSetOf() }.addAll(raw.effectiveEffects)
+                libOriginsByMethod.computeIfAbsent(raw.caller) { sortedSetOf(compareBy(SinkOriginKind::ordinal)) }.add(raw.originKind)
+                if (inPhaseB) {
+                    libPhaseBEffectsByMethod.computeIfAbsent(raw.caller) { sortedSetOf() }.addAll(raw.effectiveEffects)
+                }
+            }
+        }
+        return AssembledSites(appSites, libSites, libEffectsByMethod, libPhaseBEffectsByMethod, libOriginsByMethod)
+    }
+
     private data class RootComputation(
         val rootsByRawKey: Map<String, MutableSet<String>>,
         val rootsByAppCaller: Map<MethodSignature, MutableSet<String>>,
-        val sitesByRootId: Map<String, MutableSet<String>>,
-        val witnessesByRootId: Map<String, MutableMap<String, List<String>>>,
+        val sitesByRootId: MutableMap<String, MutableSet<String>>,
+        val witnessesByRootId: MutableMap<String, MutableMap<String, List<String>>>,
+        val witnessParentsByRootId: Map<String, Map<MethodSignature, MethodSignature?>>,
+    )
+
+    private data class BoundaryBuildRequest(
+        val edges: List<AppLibraryBoundaryEdge>,
+        val callGraph: RtaCallGraphEngine.RtaCallGraphView,
+        val libEffectsByMethod: Map<MethodSignature, Set<JvmEffect>>,
+        val libPhaseBEffectsByMethod: Map<MethodSignature, Set<JvmEffect>>,
+        val libOriginsByMethod: Map<MethodSignature, Set<SinkOriginKind>>,
+        val rootsByAppCaller: Map<MethodSignature, Set<String>>,
+        val phaseBMethods: Set<MethodSignature>,
+        val classToJar: Map<String, String>,
+        val librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
+        val syntheticGlueClasses: Set<String>,
     )
 
     private fun collectRootSpecs(
@@ -191,6 +246,7 @@ internal object SinkSiteManifestBuilder {
         val rootsByAppCaller = HashMap<MethodSignature, MutableSet<String>>()
         val sitesByRootId = LinkedHashMap<String, MutableSet<String>>()
         val witnessesByRootId = LinkedHashMap<String, MutableMap<String, List<String>>>()
+        val witnessParentsByRootId = LinkedHashMap<String, Map<MethodSignature, MethodSignature?>>()
 
         for (spec in rootSpecs) {
             val slice =
@@ -209,7 +265,15 @@ internal object SinkSiteManifestBuilder {
                             exemptReflectiveBootstrapOwners = appGraph.exemptReflectiveBootstrapOwners,
                             reflectiveLookupWrappers = appGraph.reflectiveLookupWrappers,
                         ),
+                    options =
+                        RtaCallGraphEngine.SliceOptions(
+                            phase0SkipClasses = outcome.phase0SplitClasses,
+                            phase0ClinitSkipClasses = outcome.phase0ClinitSkipClasses,
+                            dispatchRootVirtually = true,
+                            appClasses = appClasses,
+                        ),
                 )
+            witnessParentsByRootId[spec.id] = slice.witnessParents
             val siteSet = sitesByRootId.computeIfAbsent(spec.id) { sortedSetOf() }
             val witnessMap = witnessesByRootId.computeIfAbsent(spec.id) { linkedMapOf() }
             for (method in slice.witnessParents.keys) {
@@ -227,47 +291,74 @@ internal object SinkSiteManifestBuilder {
                 witnessMap.putIfAbsent(id, reconstructChain(raw.caller, slice.witnessParents))
             }
         }
-        return RootComputation(rootsByRawKey, rootsByAppCaller, sitesByRootId, witnessesByRootId)
+        return RootComputation(rootsByRawKey, rootsByAppCaller, sitesByRootId, witnessesByRootId, witnessParentsByRootId)
     }
 
-    private fun buildBoundarySites(
+    private fun recordBoundaryRoots(
+        boundarySites: List<SinkSite>,
         edges: List<AppLibraryBoundaryEdge>,
-        callGraph: RtaCallGraphEngine.RtaCallGraphView,
-        libEffectsByMethod: Map<MethodSignature, Set<JvmEffect>>,
-        rootsByAppCaller: Map<MethodSignature, Set<String>>,
-        phaseBMethods: Set<MethodSignature>,
-        classToJar: Map<String, String>,
-        librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
-        syntheticGlueClasses: Set<String>,
-    ): List<SinkSite> {
+        computed: RootComputation,
+    ) {
+        val edgeBySiteId =
+            edges.associateBy { edge ->
+                siteId(SinkSiteTier.LIBRARY_BOUNDARY, edge.appCaller, edge.libraryCallee, edge.bytecodeIndex, edge.occurrenceOrdinal)
+            }
+        for (boundary in boundarySites) {
+            val edge = edgeBySiteId[boundary.id] ?: continue
+            for (rootId in boundary.reachableFromRoots) {
+                computed.sitesByRootId.computeIfAbsent(rootId) { sortedSetOf() }.add(boundary.id)
+                val parents = computed.witnessParentsByRootId[rootId].orEmpty()
+                val chain =
+                    if (edge.appCaller in parents) {
+                        reconstructChain(edge.appCaller, parents) + edge.libraryCallee.toString()
+                    } else {
+                        boundary.witnessChain
+                    }
+                computed.witnessesByRootId.computeIfAbsent(rootId) { linkedMapOf() }.putIfAbsent(boundary.id, chain)
+            }
+        }
+    }
+
+    private fun buildBoundarySites(req: BoundaryBuildRequest): List<SinkSite> {
         val memo = HashMap<MethodSignature, Set<JvmEffect>>()
+        val memoB = HashMap<MethodSignature, Set<JvmEffect>>()
+        val originMemo = HashMap<MethodSignature, Set<SinkOriginKind>>()
         val seenKeys = HashSet<String>()
         val out = mutableListOf<SinkSite>()
-        for (edge in edges) {
+        for (edge in req.edges) {
             val dedupKey = rawKey(edge.appCaller, edge.libraryCallee, edge.bytecodeIndex, edge.occurrenceOrdinal)
-            if (seenKeys.add(dedupKey) && edge.appCaller.owner !in syntheticGlueClasses) {
-                val reached = reachableLibraryEffects(edge.libraryCallee, callGraph.callEdges, libEffectsByMethod, memo)
+            if (seenKeys.add(dedupKey) && edge.appCaller.owner !in req.syntheticGlueClasses) {
+                val reached = reachableLibraryValues(edge.libraryCallee, req.callGraph.callEdges, req.libEffectsByMethod, memo)
                 if (reached.isNotEmpty()) {
-                    val jar = classToJar[edge.libraryCallee.owner]
-                    val summaryId = jar?.let(librarySummaries::summaryIdForJar)
-                    val roots = rootsByAppCaller[edge.appCaller].orEmpty().sorted()
-                    val phase = resolvePhase(edge.appCaller in phaseBMethods, roots.isNotEmpty())
+                    val reachedB = reachableLibraryValues(edge.libraryCallee, req.callGraph.callEdges, req.libPhaseBEffectsByMethod, memoB)
+                    val origins = reachableLibraryValues(edge.libraryCallee, req.callGraph.callEdges, req.libOriginsByMethod, originMemo)
+                    val jar = req.classToJar[edge.libraryCallee.owner]
+                    val summaryId = jar?.let(req.librarySummaries::summaryIdForJar)
+                    val roots = req.rootsByAppCaller[edge.appCaller].orEmpty().sorted()
+                    val phase = resolvePhase(edge.appCaller in req.phaseBMethods && reachedB.isNotEmpty(), roots.isNotEmpty())
                     out.add(
                         SinkSite(
-                            id = siteId(SinkSiteTier.LIBRARY_BOUNDARY, edge.appCaller, edge.libraryCallee, edge.bytecodeIndex, edge.occurrenceOrdinal),
+                            id =
+                                siteId(
+                                    SinkSiteTier.LIBRARY_BOUNDARY,
+                                    edge.appCaller,
+                                    edge.libraryCallee,
+                                    edge.bytecodeIndex,
+                                    edge.occurrenceOrdinal,
+                                ),
                             tier = SinkSiteTier.LIBRARY_BOUNDARY,
                             callerMethod = edge.appCaller.toString(),
                             sinkCallee = edge.libraryCallee.toString(),
                             bytecodeIndex = edge.bytecodeIndex,
                             lineNumber = edge.lineNumber,
                             occurrenceOrdinal = edge.occurrenceOrdinal,
-                            originKind = SinkOriginKind.JDK_CATALOG,
+                            originKind = selectBoundaryOriginKind(origins),
                             originLabel = jar?.let { "jar:$it" } ?: "classpath:${edge.libraryCallee.owner}",
                             matchedSummaryId = summaryId,
                             phase = phase,
                             effects = reached.sortedBy { it.ordinal },
                             reachableFromRoots = roots,
-                            witnessChain = callGraph.witnessPath(edge.appCaller) + edge.libraryCallee.toString(),
+                            witnessChain = req.callGraph.witnessPath(edge.appCaller) + edge.libraryCallee.toString(),
                         ),
                     )
                 }
@@ -276,25 +367,35 @@ internal object SinkSiteManifestBuilder {
         return out
     }
 
-    private fun reachableLibraryEffects(
+    private fun selectBoundaryOriginKind(origins: Set<SinkOriginKind>): SinkOriginKind =
+        when {
+            SinkOriginKind.FFI_DOWNCALL in origins -> SinkOriginKind.FFI_DOWNCALL
+            SinkOriginKind.JNI_WAIVER in origins -> SinkOriginKind.JNI_WAIVER
+            SinkOriginKind.JNI_BUILTIN in origins -> SinkOriginKind.JNI_BUILTIN
+            SinkOriginKind.JDK_METHOD_HANDLE in origins -> SinkOriginKind.JDK_METHOD_HANDLE
+            SinkOriginKind.LOGGING_CONFIG in origins -> SinkOriginKind.LOGGING_CONFIG
+            else -> SinkOriginKind.JDK_CATALOG
+        }
+
+    private fun <T> reachableLibraryValues(
         start: MethodSignature,
         callEdges: Map<MethodSignature, Set<MethodSignature>>,
-        directEffects: Map<MethodSignature, Set<JvmEffect>>,
-        memo: MutableMap<MethodSignature, Set<JvmEffect>>,
-    ): Set<JvmEffect> {
+        directValues: Map<MethodSignature, Set<T>>,
+        memo: MutableMap<MethodSignature, Set<T>>,
+    ): Set<T> {
         memo[start]?.let { return it }
         val visited = HashSet<MethodSignature>()
         val queue = ArrayDeque<MethodSignature>()
-        val fx = sortedSetOf<JvmEffect>()
+        val values = LinkedHashSet<T>()
         if (visited.add(start)) queue.addLast(start)
         while (queue.isNotEmpty()) {
             val cur = queue.removeFirst()
-            directEffects[cur]?.let(fx::addAll)
+            directValues[cur]?.let(values::addAll)
             for (next in callEdges[cur].orEmpty()) {
                 if (visited.add(next)) queue.addLast(next)
             }
         }
-        val immutable = fx.toSet()
+        val immutable = values.toSet()
         memo[start] = immutable
         return immutable
     }
@@ -402,7 +503,12 @@ internal object SinkSiteManifestBuilder {
         } else {
             existing.copy(
                 effectiveEffects = existing.effectiveEffects + incoming.effectiveEffects,
-                argumentHint = if (existing.argumentHint is StaticHoleArgument.StaticLiteral) existing.argumentHint else incoming.argumentHint,
+                argumentHint =
+                    if (existing.argumentHint is StaticHoleArgument.StaticLiteral) {
+                        existing.argumentHint
+                    } else {
+                        incoming.argumentHint
+                    },
             )
         }
 
