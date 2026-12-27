@@ -89,7 +89,7 @@ class PrctlFixtureSimulationTest {
     @ParameterizedTest
     @MethodSource("architectures")
     fun strictNativeImageDeniesExecutableMappingsButAllowsNonExecutableMappings(arch: Arch) {
-        val strict = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build().definition
+        val strict = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition
         for (syscall in listOf(Syscall.MMAP, Syscall.MPROTECT)) {
             assertMapping(arch, strict, syscall, READ_EXECUTE_PROTECTION, NativeConstants.SECCOMP_RET_ERRNO or 1)
             assertMapping(arch, strict, syscall, READ_WRITE_PROTECTION, NativeConstants.SECCOMP_RET_ALLOW)
