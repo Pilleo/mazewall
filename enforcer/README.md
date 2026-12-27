@@ -141,6 +141,11 @@ process reaping use non-pinning `epoll`/`pidfd` channels.
   `@MazewallExperimental` (`@RequiresOptIn(ERROR)`, hard compiler error in Kotlin)
   and `@ApiStatus.Experimental` (`compileOnly` class-retention metadata surfaced
   by Java IDEs and static-analysis tools; `javac` itself still compiles calls).
+- **Deterministic cleanup & bounded output capture:** `SandboxedProcess` implements
+  `AutoCloseable` with idempotent `close()` releasing parent stdin/stdout/stderr
+  streams and any `proxyChannel` (plus `RemoteSandboxedProcess` cleaner teardown).
+  Use `captureOutput(timeout, maxBytes = SandboxedProcess.DEFAULT_CAPTURE_CAP)` to
+  drain stdout and stderr concurrently without 64 KiB pipe buffer deadlocks.
 - **Mutually exclusive with Tier 1 `NO_EXEC`:** `MazewallProcess.start` fails
   closed once any Mazewall Seccomp filter is installed on the host JVM.
 - **Explicit limits:** No `prlimit64` quotas in v1, L4-only `AllowTcpConnect(ports)`

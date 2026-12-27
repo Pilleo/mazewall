@@ -483,7 +483,9 @@ class ArchitectureTest {
                         name != "io.mazewall.enforcer.internal.supervisor.SupervisorInstallationLifetime" &&
                         !name.startsWith("io.mazewall.enforcer.internal.supervisor.SupervisorInstallationLifetime$") &&
                         name != "io.mazewall.enforcer.subprocess.EphemeralSpawnHandoff" &&
-                        !name.startsWith("io.mazewall.enforcer.subprocess.EphemeralSpawnHandoff$")
+                        !name.startsWith("io.mazewall.enforcer.subprocess.EphemeralSpawnHandoff$") &&
+                        name != "io.mazewall.enforcer.subprocess.SandboxedProcessSupport" &&
+                        !name.startsWith("io.mazewall.enforcer.subprocess.SandboxedProcessSupport$")
                     )
                 }
             })

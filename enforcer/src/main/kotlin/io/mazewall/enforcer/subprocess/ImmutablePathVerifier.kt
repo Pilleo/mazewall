@@ -13,6 +13,8 @@ internal data class HostIdentity(
     val uids: Set<Int>,
     val gids: Set<Int>,
     val capEff: Long,
+    val capPrm: Long = 0L,
+    val capAmb: Long = 0L,
 )
 
 internal data class SpawnerSecurityPolicy(
@@ -39,8 +41,29 @@ internal object ImmutablePathVerifier {
     private const val S_IFDIR = 0b0100_000_000_000_000 // 0040000 octal
     private const val GROUP_WRITE_BIT = 0b000_010_000 // 0020 octal
     private const val WORLD_WRITE_BIT = 0b000_000_010 // 0002 octal
+    private const val CAP_CHOWN_BIT = 1L shl 0
     private const val CAP_DAC_OVERRIDE_BIT = 1L shl 1
+    private const val CAP_DAC_READ_SEARCH_BIT = 1L shl 2
+    private const val CAP_FOWNER_BIT = 1L shl 3
+    private const val CAP_FSETID_BIT = 1L shl 4
+    private const val CAP_KILL_BIT = 1L shl 5
+    private const val CAP_SETUID_BIT = 1L shl 7
     private const val CAP_SYS_PTRACE_BIT = 1L shl 19
+    private const val CAP_SYS_ADMIN_BIT = 1L shl 21
+    private const val CAP_MKNOD_BIT = 1L shl 27
+    private val DANGEROUS_CAPABILITIES: List<Pair<Long, String>> =
+        listOf(
+            CAP_CHOWN_BIT to "CAP_CHOWN",
+            CAP_DAC_OVERRIDE_BIT to "CAP_DAC_OVERRIDE",
+            CAP_DAC_READ_SEARCH_BIT to "CAP_DAC_READ_SEARCH",
+            CAP_FOWNER_BIT to "CAP_FOWNER",
+            CAP_FSETID_BIT to "CAP_FSETID",
+            CAP_KILL_BIT to "CAP_KILL",
+            CAP_SETUID_BIT to "CAP_SETUID",
+            CAP_SYS_PTRACE_BIT to "CAP_SYS_PTRACE",
+            CAP_SYS_ADMIN_BIT to "CAP_SYS_ADMIN",
+            CAP_MKNOD_BIT to "CAP_MKNOD",
+        )
     private const val UNIX_IDENTITY_ATTRS = "unix:uid,gid,mode,dev,ino"
     private const val PROC_SELF_STATUS = "/proc/self/status"
     private const val HEX_RADIX = 16
@@ -52,34 +75,44 @@ internal object ImmutablePathVerifier {
         val uids = LinkedHashSet<Int>()
         val gids = LinkedHashSet<Int>()
         var capEff: Long? = null
+        var capPrm = 0L
+        var capAmb = 0L
         for (line in lines) {
             when {
                 line.startsWith("Uid:") -> parseIntFields(line.removePrefix("Uid:"), uids)
                 line.startsWith("Gid:") -> parseIntFields(line.removePrefix("Gid:"), gids)
                 line.startsWith("Groups:") -> parseIntFields(line.removePrefix("Groups:"), gids)
                 line.startsWith("CapEff:") -> capEff = parseHexMask(line.removePrefix("CapEff:"))
+                line.startsWith("CapPrm:") -> capPrm = parseHexMask(line.removePrefix("CapPrm:"))
+                line.startsWith("CapAmb:") -> capAmb = parseHexMask(line.removePrefix("CapAmb:"))
             }
         }
         require(uids.isNotEmpty() && gids.isNotEmpty() && capEff != null) {
             "Incomplete /proc/self/status identity fields (uids=$uids, gids=$gids, capEff=${capEff ?: "missing"})"
         }
-        return HostIdentity(uids = uids, gids = gids, capEff = capEff)
+        return HostIdentity(uids = uids, gids = gids, capEff = capEff, capPrm = capPrm, capAmb = capAmb)
     }
 
-    fun hasPtraceCapability(identity: HostIdentity): Boolean = (identity.capEff and CAP_SYS_PTRACE_BIT) != 0L
+    fun hasPtraceCapability(identity: HostIdentity): Boolean = ((identity.capEff or identity.capPrm or identity.capAmb) and CAP_SYS_PTRACE_BIT) != 0L
 
-    fun hasDacOverrideCapability(identity: HostIdentity): Boolean = (identity.capEff and CAP_DAC_OVERRIDE_BIT) != 0L
+    fun hasDacOverrideCapability(identity: HostIdentity): Boolean = ((identity.capEff or identity.capPrm or identity.capAmb) and CAP_DAC_OVERRIDE_BIT) != 0L
 
     fun verifyHostCapabilities(identity: HostIdentity) {
-        if (hasPtraceCapability(identity)) {
-            throw SecurityException(
-                "Refusing SealedProcessSpawner with effective CAP_SYS_PTRACE (host can attach to non-dumpable helper)",
-            )
-        }
-        if (hasDacOverrideCapability(identity)) {
-            throw SecurityException(
-                "Refusing SealedProcessSpawner with effective CAP_DAC_OVERRIDE (host can overwrite root-owned binaries)",
-            )
+        verifyCapabilitySet(identity.capEff, "effective")
+        verifyCapabilitySet(identity.capPrm, "permitted")
+        verifyCapabilitySet(identity.capAmb, "ambient")
+    }
+
+    private fun verifyCapabilitySet(
+        mask: Long,
+        setName: String,
+    ) {
+        for ((bit, capName) in DANGEROUS_CAPABILITIES) {
+            if ((mask and bit) != 0L) {
+                throw SecurityException(
+                    "Refusing SealedProcessSpawner with $setName $capName (host can tamper with helper or immutable binaries)",
+                )
+            }
         }
     }
 

@@ -60,4 +60,14 @@ class ReviewedOperationArtifactTest {
         assertFailsWith<IllegalArgumentException> { OperationPolicyDocument.fromJson(json.dropLast(1) + ",\"approved\":true}") }
         assertFailsWith<IllegalArgumentException> { OperationPolicyDocument.fromJson(json.replace("\"formatVersion\":1", "\"formatVersion\":2")) }
     }
+
+    @Test
+    fun `raw utf8 sha256 mismatch rejects before json parsing`() {
+        val review = TrustedPolicyReview("review", "c".repeat(64), emptySet())
+        val error =
+            assertFailsWith<IllegalArgumentException> {
+                ReviewedOperationArtifact.load("{not valid json at all", review, binding())
+            }
+        assertEquals("Document is not covered by the configured trusted review", error.message)
+    }
 }

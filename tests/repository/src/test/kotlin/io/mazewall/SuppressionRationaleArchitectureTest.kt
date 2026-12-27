@@ -285,16 +285,18 @@ class SuppressionRationaleArchitectureTest {
         val ALLOWED_JDK_OR_API_ADAPTERS =
             setOf(
                 "io.mazewall.enforcer.internal.ContainedExecutorWrapper",
+                "io.mazewall.enforcer.subprocess.RealSandboxedProcess",
                 "io.mazewall.enforcer.subprocess.RealSubprocessChannel",
+                "io.mazewall.enforcer.subprocess.RemoteSandboxedProcess",
                 "io.mazewall.platform.subprocess.SubprocessPipeInputStream",
                 "io.mazewall.platform.subprocess.SubprocessPipeOutputStream",
                 "io.mazewall.profiler.internal.NativeSocketInputStream",
                 "io.mazewall.profiler.internal.scoped.ScopedBehaviorEngine.ActiveScopeHandle",
             )
 
-        // Ratchet cap: 6 pure in-memory JDK streams + 16 public *.api AutoCloseable types + 6 JDK/public-interface adapters.
+        // Ratchet cap: 6 pure in-memory JDK streams + 15 public *.api AutoCloseable types + 8 JDK/public-interface adapters.
         // Zero pure internal Mazewall classes allowed.
-        const val MAX_MISSING_USE_IGNORE_ENTRIES = 28
+        const val MAX_MISSING_USE_IGNORE_ENTRIES = 31
 
         // Zero exclusions allowed: all legacy concurrent coordinators now use sealed state machines.
         const val MAX_CONCURRENT_STATE_BUDGET_EXCLUDES = 0

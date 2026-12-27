@@ -620,6 +620,7 @@ standard-library:
             - "java.io.StringWriter"
             # Public *.api AutoCloseable types whose ownership transfers out of factories to callers (cannot migrate off AutoCloseable without breaking ABI)
             - "io.mazewall.enforcer.api.InstallationReceipt"
+            - "io.mazewall.enforcer.api.SandboxedProcess"
             - "io.mazewall.enforcer.api.SealedProcessSpawner"
             - "io.mazewall.enforcer.api.execution.ManagedRuntime"
             - "io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionOwner"
@@ -634,7 +635,9 @@ standard-library:
             - "io.mazewall.profiler.api.ScopeHandle"
             # JDK InputStream/OutputStream/ExecutorService or public SubprocessChannel adapters whose ownership transfers to callers
             - "io.mazewall.enforcer.internal.ContainedExecutorWrapper"
+            - "io.mazewall.enforcer.subprocess.RealSandboxedProcess"
             - "io.mazewall.enforcer.subprocess.RealSubprocessChannel"
+            - "io.mazewall.enforcer.subprocess.RemoteSandboxedProcess"
             - "io.mazewall.platform.subprocess.SubprocessPipeInputStream"
             - "io.mazewall.platform.subprocess.SubprocessPipeOutputStream"
             - "io.mazewall.profiler.internal.NativeSocketInputStream"

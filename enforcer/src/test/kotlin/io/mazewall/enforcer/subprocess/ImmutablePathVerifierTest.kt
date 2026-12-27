@@ -31,6 +31,28 @@ internal class ImmutablePathVerifierTest {
         assertThrows<SecurityException> {
             ImmutablePathVerifier.verifyHostCapabilities(parsed.copy(capEff = 1L shl 1))
         }
+        val dangerousBits = listOf(0, 1, 2, 3, 4, 5, 7, 19, 21, 27)
+        for (bit in dangerousBits) {
+            val mask = 1L shl bit
+            assertThrows<SecurityException> {
+                ImmutablePathVerifier.verifyHostCapabilities(parsed.copy(capEff = mask))
+            }
+            assertThrows<SecurityException> {
+                ImmutablePathVerifier.verifyHostCapabilities(parsed.copy(capPrm = mask))
+            }
+            assertThrows<SecurityException> {
+                ImmutablePathVerifier.verifyHostCapabilities(parsed.copy(capAmb = mask))
+            }
+        }
+        val statusWithPrmAndAmb =
+            ImmutablePathVerifier.parseProcStatus(
+                status + listOf("CapPrm:\t0000000000200000", "CapAmb:\t0000000000000008"),
+            )
+        assertEquals(1L shl 21, statusWithPrmAndAmb.capPrm)
+        assertEquals(1L shl 3, statusWithPrmAndAmb.capAmb)
+        assertThrows<SecurityException> {
+            ImmutablePathVerifier.verifyHostCapabilities(statusWithPrmAndAmb)
+        }
         assertThrows<IllegalArgumentException> {
             ImmutablePathVerifier.parseProcStatus(listOf("Name:\tjava"))
         }

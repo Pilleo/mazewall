@@ -128,4 +128,48 @@ class CanonicalPolicyArtifactTest {
             CanonicalPolicyArtifact.fromJson(denyAll.replace("\"write\":[]", "\"write\":[],\"execute\":[]"))
         }
     }
+
+    @Test
+    fun `decoded landlock policy enforces io_uring denial and validates missing kind and regex bounds`() {
+        val decoded = assertIs<CanonicalPolicyArtifact.Worker>(CanonicalPolicyArtifact.fromJson(denyAll)).policy
+        for (ioUringSys in io.mazewall.platform.syscall.SyscallGroups.IO_URING) {
+            assertEquals(SeccompAction.ACT_ERRNO(), decoded.syscallActions[ioUringSys], "Expected $ioUringSys blocked under Landlock")
+        }
+
+        // Missing "kind" on action or TCP port policy must throw IllegalArgumentException (not NoSuchElementException)
+        assertFailsWith<IllegalArgumentException> {
+            CanonicalPolicyArtifact.fromJson(denyAll.replace("\"defaultAction\":{\"kind\":\"ALLOW\"}", "\"defaultAction\":{}"))
+        }
+        val withNet =
+            CanonicalPolicyArtifact
+                .worker(
+                    RuntimeProfile.HOTSPOT_JIT,
+                    WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowTcpConnectPorts(443).build(),
+                ).toJson()
+        assertFailsWith<IllegalArgumentException> {
+            CanonicalPolicyArtifact.fromJson(withNet.replace("\"tcpBind\":{\"kind\":\"UNRESTRICTED\"}", "\"tcpBind\":{}"))
+        }
+
+        // Duplicate RegexOption, excessive regex length, and excessive regex count reject
+        assertFailsWith<IllegalArgumentException> {
+            CanonicalPolicyArtifact.fromJson(
+                denyAll.replace(
+                    "\"regexes\":[]",
+                    "\"regexes\":[{\"pattern\":\"a\",\"options\":[\"IGNORE_CASE\",\"IGNORE_CASE\"]}]",
+                ),
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            CanonicalPolicyArtifact.fromJson(
+                denyAll.replace(
+                    "\"regexes\":[]",
+                    "\"regexes\":[{\"pattern\":\"${"a".repeat(513)}\",\"options\":[]}]",
+                ),
+            )
+        }
+        val manyRegexes = (1..65).joinToString(",") { "{\"pattern\":\"x\",\"options\":[]}" }
+        assertFailsWith<IllegalArgumentException> {
+            CanonicalPolicyArtifact.fromJson(denyAll.replace("\"regexes\":[]", "\"regexes\":[$manyRegexes]"))
+        }
+    }
 }

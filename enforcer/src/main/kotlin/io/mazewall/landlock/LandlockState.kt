@@ -175,12 +175,13 @@ internal class LandlockSession(
         val cleanup = ResourceRetirement()
         cleanup.attempt { fd.close(native.fileSystem) }
         val closeFailure = cleanup.finishFailure() ?: return false
-        val kept = primary ?: throw closeFailure
-        kept.addSuppressed(closeFailure)
+        if (primary == null) throw closeFailure
+        val merged = CleanupFailures.merge(primary, closeFailure)
+        if (merged !== primary) throw merged
         return true
     }
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record LandlockState.Failed and close ruleset FD on any Throwable before returning Rejected.
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Record LandlockState.Failed and close ruleset FD on any Throwable; rethrow fatal Error.
     fun tryApplyRuleset(): LandlockApplyResult {
         try {
             return when (val capability = capabilities.landlockCapability) {
@@ -192,7 +193,8 @@ internal class LandlockSession(
         } catch (expectedInstallFailure: Exception) {
             return rejectInstallFailure(expectedInstallFailure)
         } catch (expectedFatalFailure: Error) {
-            return rejectInstallFailure(expectedFatalFailure)
+            val _ = rejectInstallFailure(expectedFatalFailure)
+            throw expectedFatalFailure
         }
     }
 

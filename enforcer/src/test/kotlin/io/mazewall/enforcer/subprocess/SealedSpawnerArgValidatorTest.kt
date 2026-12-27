@@ -111,7 +111,41 @@ internal class SealedSpawnerArgValidatorTest {
             tempDir.resolve("sub/new.txt").toString(),
             SealedSpawnerArgValidator.resolveScopedPathKernel(rwSlot, "sub/new.txt", engine),
         )
-        assertEquals(listOf("ok.txt", "escape", "sub/new.txt", "sub/new.txt", "sub"), recordedRelatives)
+        val rootRel = tempDir.normalize().toString().removePrefix("/")
+        assertEquals(
+            listOf(rootRel, "ok.txt", rootRel, "escape", rootRel, "sub/new.txt", rootRel, "sub/new.txt", "sub"),
+            recordedRelatives,
+        )
+    }
+
+    @Test
+    fun `kernel openat2 rejects symlinked slot root ancestors`(
+        @TempDir tempDir: Path,
+    ) {
+        val engine = MockNativeEngine()
+        var nextFd = 40
+        val rootRel = tempDir.normalize().toString().removePrefix("/")
+        engine.fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Success((nextFd++).toLong()) }
+        engine.fileSystem.onOpenat2 = { _, relSeg, _, _ ->
+            val rel =
+                buildString {
+                    var idx = 0L
+                    while (true) {
+                        val b = relSeg.readByte(idx++)
+                        if (b == 0.toByte()) break
+                        append(b.toInt().toChar())
+                    }
+                }
+            if (rel == rootRel) {
+                LinuxNative.SyscallResult.Error(NativeConstants.ELOOP, -1L)
+            } else {
+                LinuxNative.SyscallResult.Success((nextFd++).toLong())
+            }
+        }
+        val slot = ArgSlot.ScopedPath("ro", tempDir, writable = false)
+        assertThrows<IllegalArgumentException> {
+            SealedSpawnerArgValidator.resolveScopedPathKernel(slot, "ok.txt", engine)
+        }
     }
 
     @Test

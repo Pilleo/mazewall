@@ -15,6 +15,8 @@ internal object CanonicalPolicyJson {
     private const val VERSION = 1
     private const val MAX_ACTION_DATA = 65_535
     private const val MAX_PORT = 65_535
+    private const val MAX_REGEX_COUNT = 64
+    private const val MAX_REGEX_PATTERN_CHARS = 512
     private val ROOT_REQUIRED = setOf("formatVersion", "scope", "runtime", "defaultAction", "syscalls", "arguments", "filesystem", "diagnostics")
     private val ROOT_OPTIONAL = setOf("network")
     private val FS_REQUIRED = setOf("kind", "read", "write")
@@ -163,20 +165,32 @@ internal object CanonicalPolicyJson {
             syscalls[syscall] = decodeAction(rule.getValue("action").objectValue())
         }
         val diagnostics = root.getValue("diagnostics").objectValue().fields("phrases", "regexes")
+        val regexEntries = diagnostics.getValue("regexes").arrayValue()
+        require(regexEntries.size <= MAX_REGEX_COUNT) {
+            "Canonical policy artifact exceeds maximum regex count of $MAX_REGEX_COUNT"
+        }
         val expressions =
-            diagnostics.getValue("regexes").arrayValue().map { entry ->
+            regexEntries.map { entry ->
                 val rule = entry.objectValue().fields("pattern", "options")
-                Regex(
-                    rule.getValue("pattern").stringValue(),
-                    rule
-                        .getValue("options")
-                        .arrayValue()
-                        .map { RegexOption.valueOf(it.stringValue()) }
-                        .toSet(),
-                )
+                val pattern = rule.getValue("pattern").stringValue()
+                require(pattern.length <= MAX_REGEX_PATTERN_CHARS) {
+                    "Canonical policy artifact regex exceeds maximum length of $MAX_REGEX_PATTERN_CHARS characters"
+                }
+                val optionValues = rule.getValue("options").arrayValue().map { RegexOption.valueOf(it.stringValue()) }
+                require(optionValues.distinct().size == optionValues.size) {
+                    "Duplicate RegexOption in canonical policy artifact"
+                }
+                Regex(pattern, optionValues.toSet())
             }
+        val defaultAction = decodeAction(root.getValue("defaultAction").objectValue())
+        PolicyDefinition.applyIoUringRules(
+            enforceFilesystemLandlock = enforcedFs,
+            hasRestrictedTcpPolicy = tcpConnect !is TcpPortPolicy.Unrestricted || tcpBind !is TcpPortPolicy.Unrestricted,
+            defaultAction = defaultAction,
+            syscalls = syscalls,
+        )
         return PolicyDefinition(
-            defaultAction = decodeAction(root.getValue("defaultAction").objectValue()),
+            defaultAction = defaultAction,
             syscallActions = syscalls,
             allowMmapExec = args.getValue("executableMappings").booleanValue(),
             allowNonThreadClone = args.getValue("nonThreadClone").booleanValue(),
@@ -216,7 +230,7 @@ internal object CanonicalPolicyJson {
     }
 
     private fun decodeTcpPortPolicy(value: ArtifactJson.Obj): TcpPortPolicy =
-        when (val kind = value.getValue("kind").stringValue()) {
+        when (val kind = requireKindField(value, "TCP port policy")) {
             "UNRESTRICTED" -> {
                 val _ = value.fields("kind")
                 TcpPortPolicy.Unrestricted
@@ -250,6 +264,14 @@ internal object CanonicalPolicyJson {
         }.toSet()
     }
 
+    private fun requireKindField(
+        value: ArtifactJson.Obj,
+        label: String,
+    ): String {
+        val kindElement = value["kind"] ?: throw IllegalArgumentException("Missing 'kind' field in artifact $label")
+        return kindElement.stringValue()
+    }
+
     private fun strings(values: List<String>): ArtifactJson.Arr = ArtifactJson.Arr(values.map { ArtifactJson.Str(it) })
 
     private fun encodeAction(action: SeccompAction): ArtifactJson.Obj =
@@ -279,7 +301,7 @@ internal object CanonicalPolicyJson {
     }
 
     private fun decodeAction(value: ArtifactJson.Obj): SeccompAction {
-        val kind = value.getValue("kind").stringValue()
+        val kind = requireKindField(value, "action")
         if (kind == "ERRNO" || kind == "TRACE") {
             val _ = value.fields("kind", "data")
             val data = value.getValue("data").intValue()
