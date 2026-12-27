@@ -63,6 +63,10 @@ public object SbobPolicyCompiler {
     private val kernelAbuseDenylist: Set<Syscall> =
         setOf(
             Syscall.PTRACE,
+            Syscall.PROCESS_VM_READV,
+            Syscall.PROCESS_VM_WRITEV,
+            Syscall.PIDFD_GETFD,
+            Syscall.OPEN_BY_HANDLE_AT,
             Syscall.BPF,
             Syscall.INIT_MODULE,
             Syscall.FINIT_MODULE,
@@ -106,6 +110,7 @@ public object SbobPolicyCompiler {
             Syscall.CHMOD,
             Syscall.FCHMOD,
             Syscall.FCHMODAT,
+            Syscall.FCHMODAT2,
             Syscall.CHOWN,
             Syscall.FCHOWN,
             Syscall.FCHOWNAT,
@@ -113,6 +118,16 @@ public object SbobPolicyCompiler {
             Syscall.UTIME,
             Syscall.UTIMES,
             Syscall.UTIMENSAT,
+            Syscall.MKNOD,
+            Syscall.MKNODAT,
+            Syscall.SETXATTR,
+            Syscall.LSETXATTR,
+            Syscall.FSETXATTR,
+            Syscall.SETXATTRAT,
+            Syscall.REMOVEXATTR,
+            Syscall.LREMOVEXATTR,
+            Syscall.FREMOVEXATTR,
+            Syscall.REMOVEXATTRAT,
         )
 
     private val fsReadSyscalls: Set<Syscall> =

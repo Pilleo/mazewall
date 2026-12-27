@@ -130,7 +130,15 @@ internal class ThreadCloneInspector : SyscallInspector {
         val nr = arch[Syscall.CLONE]
         val effectiveAction = context.resolveEffectiveAction(nr)
         if (effectiveAction == SeccompAction.ACT_ALLOW && context.allowNonThreadClone) {
-            return emptyList()
+            return listOf(
+                SyscallInspection(
+                    syscallNumber = nr,
+                    argument = SyscallArgument.FIRST,
+                    check = ArgCheck.MaskEquals(CLONE_NEW_MASK, 0L),
+                    ifMatched = SeccompAction.ACT_ALLOW,
+                    ifNotMatched = SeccompAction.ACT_ERRNO(),
+                ),
+            )
         }
 
         val nonThreadAction =
@@ -216,19 +224,13 @@ internal class SocketAddressFamilyInspector : SyscallInspector {
         val socketNr = arch[Syscall.SOCKET]
         val effectiveAction = context.resolveEffectiveAction(socketNr)
         val explicitDomains = context.allowedSocketDomains
-        return when {
-            explicitDomains != null -> explicitDomainInspections(socketNr, effectiveAction, explicitDomains)
-            effectiveAction == SeccompAction.ACT_ALLOW -> emptyList()
-            else ->
-                listOf(
-                    SyscallInspection(
-                        syscallNumber = socketNr,
-                        argument = SyscallArgument.FIRST,
-                        check = ArgCheck.EqualsAny32(listOf(AF_UNIX)),
-                        ifMatched = SeccompAction.ACT_ALLOW, // Preserve local Unix Domain Sockets (AF_UNIX)
-                        ifNotMatched = effectiveAction,
-                    ),
-                )
+        // Do not unconditionally punch an AF_UNIX hole under NO_NETWORK / PURE_COMPUTE:
+        // OpenJDK UnixDispatcher uses socketpair(), not socket(). Callers that require AF_UNIX
+        // socket() must opt in explicitly via allowedSocketDomains.
+        return if (explicitDomains != null) {
+            explicitDomainInspections(socketNr, effectiveAction, explicitDomains)
+        } else {
+            emptyList()
         }
     }
 
@@ -237,28 +239,43 @@ internal class SocketAddressFamilyInspector : SyscallInspector {
         effectiveAction: SeccompAction,
         domains: Set<Int>,
     ): List<SyscallInspection> {
-        if (domains.isEmpty()) {
-            return emptyList()
-        }
         val denyAction =
             if (effectiveAction != SeccompAction.ACT_ALLOW) {
                 effectiveAction
             } else {
                 SeccompAction.ACT_ERRNO()
             }
+        if (domains.isEmpty()) {
+            return if (effectiveAction == SeccompAction.ACT_ALLOW) {
+                listOf(
+                    SyscallInspection(
+                        syscallNumber = socketNr,
+                        argument = SyscallArgument.FIRST,
+                        check = ArgCheck.EqualsAny32(emptyList()),
+                        ifMatched = SeccompAction.ACT_ALLOW,
+                        ifNotMatched = denyAction,
+                    ),
+                )
+            } else {
+                emptyList()
+            }
+        }
+        // Never downgrade ACT_NOTIFY (or ACT_LOG) to ACT_ALLOW on explicitly listed domains.
+        val matchAction =
+            if (effectiveAction == SeccompAction.ACT_NOTIFY || effectiveAction == SeccompAction.ACT_LOG) {
+                effectiveAction
+            } else {
+                SeccompAction.ACT_ALLOW
+            }
         return listOf(
             SyscallInspection(
                 syscallNumber = socketNr,
                 argument = SyscallArgument.FIRST,
                 check = ArgCheck.EqualsAny32(domains.sorted()),
-                ifMatched = SeccompAction.ACT_ALLOW,
+                ifMatched = matchAction,
                 ifNotMatched = denyAction,
             ),
         )
-    }
-
-    private companion object {
-        private const val AF_UNIX = 1
     }
 }
 

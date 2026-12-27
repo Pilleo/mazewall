@@ -101,7 +101,8 @@ class SyscallCatalogParityTest {
                         Syscall.CONNECT,
                         Syscall.EXECVE,
                         Syscall.EXECVEAT,
-                    ).build()
+                    ).addAction(SeccompAction.ACT_ERRNO(), Syscall.CREAT)
+                    .build()
             val program = BpfFilter.build(arch, supervised, warnOnUnsafePrctl = false)
             assertTrue(program.instructions.isNotEmpty())
 

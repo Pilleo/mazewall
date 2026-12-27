@@ -20,16 +20,6 @@ import io.mazewall.seccomp.SeccompComposerPrimitives.argLo
  * Never cache across PIDs because `selfPid` is embedded in the `kill`/`tgkill` argument checks.
  */
 internal object PortalWorkerSeccompComposer {
-    private val SAFE_PRCTL_OPTIONS: List<Int> =
-        listOf(
-            NativeConstants.PR_SET_NAME,
-            NativeConstants.PR_GET_NAME,
-            NativeConstants.PR_GET_SECCOMP,
-            NativeConstants.PR_SET_SECCOMP,
-            NativeConstants.PR_SET_NO_NEW_PRIVS,
-            NativeConstants.PR_GET_NO_NEW_PRIVS,
-        )
-
     private val ALLOWED_IOCTL_REQUESTS: List<Int> =
         listOf(
             NativeConstants.TCGETS,
@@ -115,68 +105,76 @@ internal object PortalWorkerSeccompComposer {
         allowMmapExec: Boolean = true,
     ): BpfProgram<BpfStatus.Verified> {
         require(selfPid > 0) { "selfPid must be positive: $selfPid" }
-        val builder =
-            BpfProgram
-                .builder()
-                .checkArch(arch)
-                .loadSyscallNr()
-
-        emitCloneAndPrctlRules(builder, arch)
-        if (!allowMmapExec) {
-            SeccompComposerPrimitives.emitWxMemoryProtectionRules(
-                builder = builder,
+        val customRules =
+            buildList {
+                add(BpfCustomRule(syscalls = listOf(Syscall.CLONE3), label = "worker_clone3") { deny(NativeConstants.ENOSYS) })
+                add(
+                    BpfCustomRule(syscalls = listOf(Syscall.CLONE), label = "worker_clone") {
+                        val denyLabel = nextLabel("worker_clone_deny")
+                        loadAbsolute(argHi(0))
+                        jumpIfEqual(0, jf = denyLabel)
+                        loadAbsolute(argLo(0))
+                        jumpIfSet(NativeConstants.CLONE_NEW_MASK, jt = denyLabel)
+                        jumpIfSet(CLONE_THREAD_FLAG, jf = denyLabel)
+                        allow()
+                        mark(denyLabel)
+                        deny(NativeConstants.EPERM)
+                    },
+                )
+                add(SeccompComposerPrimitives.prctlAllowlistCustomRule(SeccompComposerPrimitives.SAFE_PRCTL_OPTIONS, "worker"))
+                if (!allowMmapExec) {
+                    addAll(SeccompComposerPrimitives.wxMemoryProtectionCustomRules(allowDynamicSharedLibs = false, labelPrefix = "worker"))
+                }
+                add(BpfCustomRule(syscalls = listOf(Syscall.KILL), label = "worker_kill") { emitSelfTgidOnly(selfPid, "kill") })
+                add(BpfCustomRule(syscalls = listOf(Syscall.TGKILL), label = "worker_tgkill") { emitSelfTgidOnly(selfPid, "tgkill") })
+                add(
+                    BpfCustomRule(syscalls = listOf(Syscall.FCNTL), label = "worker_fcntl") {
+                        val denyLabel = nextLabel("worker_fcntl_deny")
+                        loadAbsolute(argHi(1))
+                        jumpIfEqual(0, jf = denyLabel)
+                        loadAbsolute(argLo(1))
+                        for (cmd in SeccompComposerPrimitives.DENIED_WORKER_FCNTL_COMMANDS) {
+                            jumpIfEqual(cmd, jt = denyLabel)
+                        }
+                        allow()
+                        mark(denyLabel)
+                        deny(NativeConstants.EPERM)
+                    },
+                )
+                add(
+                    BpfCustomRule(syscalls = listOf(Syscall.IOCTL), label = "worker_ioctl") {
+                        val allowLabel = nextLabel("worker_ioctl_allow")
+                        val denyLabel = nextLabel("worker_ioctl_deny")
+                        loadAbsolute(argHi(1))
+                        jumpIfEqual(0, jf = denyLabel)
+                        loadAbsolute(argLo(1))
+                        for (req in ALLOWED_IOCTL_REQUESTS) {
+                            jumpIfEqual(req, jt = allowLabel)
+                        }
+                        mark(denyLabel)
+                        deny(NativeConstants.EPERM)
+                        mark(allowLabel)
+                        allow()
+                    },
+                )
+                addAll(SeccompComposerPrimitives.resourceSelfOnlyCustomRules("worker"))
+            }
+        return BpfRuleCompiler.compile(
+            BpfRuleSet(
                 arch = arch,
-                allowDynamicSharedLibs = false,
-                labelPrefix = "worker",
-            )
-        }
-        emitSignalRules(builder, arch, selfPid)
-        emitAsyncSignalRules(builder, arch)
-        SeccompComposerPrimitives.emitResourceSelfOnlyRules(builder, arch, checkArgHi = true, labelPrefix = "worker")
-        SeccompComposerPrimitives.emitUnconditionalEpermDenylist(
-            builder = builder,
-            arch = arch,
-            syscalls = unconditionalEpermSyscalls(allowScratchFsWrites),
-            extraNrs = extraUnconditionalEpermNrs(arch),
-            labelPrefix = "worker",
-            criticalOverlapMessagePrefix = "Portal worker Seccomp denylist overlapped JVM critical syscalls",
+                customRules = customRules,
+                actionGroups =
+                    listOf(
+                        BpfActionGroup(
+                            action = SeccompAction.ACT_ERRNO(NativeConstants.EPERM),
+                            syscalls = unconditionalEpermSyscalls(allowScratchFsWrites),
+                            extraNumbers = extraUnconditionalEpermNrs(arch),
+                            labelPrefix = "worker_eperm",
+                        ),
+                    ),
+                criticalOverlapMessagePrefix = "Portal worker Seccomp denylist overlapped JVM critical syscalls",
+            ),
         )
-
-        val program = builder.ret(SeccompAction.ACT_ALLOW).build()
-        return BpfStaticVerifier.verify(program)
-    }
-
-    private fun emitCloneAndPrctlRules(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-    ) {
-        builder.expect(Syscall.CLONE3, arch) { deny(NativeConstants.ENOSYS) }
-        builder.expect(Syscall.CLONE, arch) {
-            val denyLabel = nextLabel("worker_clone_deny")
-            loadAbsolute(argHi(0))
-            jumpIfEqual(0, jf = denyLabel)
-            loadAbsolute(argLo(0))
-            jumpIfSet(NativeConstants.CLONE_NEW_MASK, jt = denyLabel)
-            jumpIfSet(CLONE_THREAD_FLAG, jf = denyLabel)
-            allow()
-            mark(denyLabel)
-            deny(NativeConstants.EPERM)
-        }
-        SeccompComposerPrimitives.emitPrctlAllowlistRule(
-            builder = builder,
-            arch = arch,
-            allowedOptions = SAFE_PRCTL_OPTIONS,
-            labelPrefix = "worker",
-        )
-    }
-
-    private fun emitSignalRules(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-        selfPid: Int,
-    ) {
-        builder.expect(Syscall.KILL, arch) { emitSelfTgidOnly(selfPid, "kill") }
-        builder.expect(Syscall.TGKILL, arch) { emitSelfTgidOnly(selfPid, "tgkill") }
     }
 
     private fun BpfBuilder.Active.emitSelfTgidOnly(
@@ -191,31 +189,5 @@ internal object PortalWorkerSeccompComposer {
         allow()
         mark(denyLabel)
         return deny(NativeConstants.EPERM)
-    }
-
-    private fun emitAsyncSignalRules(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-    ) {
-        SeccompComposerPrimitives.emitDeniedFcntlCommandsRule(
-            builder = builder,
-            arch = arch,
-            deniedCommands = SeccompComposerPrimitives.DENIED_WORKER_FCNTL_COMMANDS,
-            labelPrefix = "worker",
-        )
-        builder.expect(Syscall.IOCTL, arch) {
-            val allowLabel = nextLabel("worker_ioctl_allow")
-            val denyLabel = nextLabel("worker_ioctl_deny")
-            loadAbsolute(argHi(1))
-            jumpIfEqual(0, jf = denyLabel)
-            loadAbsolute(argLo(1))
-            for (req in ALLOWED_IOCTL_REQUESTS) {
-                jumpIfEqual(req, jt = allowLabel)
-            }
-            mark(denyLabel)
-            deny(NativeConstants.EPERM)
-            mark(allowLabel)
-            allow()
-        }
     }
 }

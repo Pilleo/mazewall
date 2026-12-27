@@ -353,7 +353,13 @@ internal class OwnedStackScopingBootstrap private constructor(
             policy.defaultAction != io.mazewall.platform.syscall.SeccompAction.ACT_NOTIFY &&
             policy.syscallActions.all { (syscall, action) -> action != io.mazewall.platform.syscall.SeccompAction.ACT_NOTIFY || syscall in inputs.routes },
         ) { "Unrelated notification is not supported" }
-        val denied = setOf(io.mazewall.platform.syscall.Syscall.OPEN, io.mazewall.platform.syscall.Syscall.OPENAT, io.mazewall.platform.syscall.Syscall.OPENAT2) - inputs.routes
+        val denied =
+            setOf(
+                io.mazewall.platform.syscall.Syscall.OPEN,
+                io.mazewall.platform.syscall.Syscall.OPENAT,
+                io.mazewall.platform.syscall.Syscall.OPENAT2,
+                io.mazewall.platform.syscall.Syscall.CREAT,
+            ) - inputs.routes
         val actions = policy.syscallActions.toMutableMap()
         for (route in denied) {
             val existing = actions[route] ?: policy.defaultAction

@@ -33,20 +33,23 @@ internal data class ProtectedProcessTarget(
  * `MazewallProcess` ephemeral spawner threads (`flags = 0`, never `TSYNC`).
  */
 internal object SubprocessSeccompComposer {
-    private const val SENDTO_ADDR_ARG_INDEX = 4
-    private const val SENDTO_ADDRLEN_ARG_INDEX = 5
     private val FORK_VFORK_DENYLIST: List<Syscall> = listOf(Syscall.FORK, Syscall.VFORK)
 
-    private val STRICT_SOCKET_CONFINEMENT_DENYLIST: List<Syscall> =
+    private val TCP_CONNECT_DENIED_SERVER_SYSCALLS: List<Syscall> =
         listOf(
-            Syscall.CONNECT,
             Syscall.BIND,
             Syscall.LISTEN,
             Syscall.ACCEPT,
             Syscall.ACCEPT4,
-            Syscall.SENDMSG,
-            Syscall.SENDMMSG,
         )
+
+    private val STRICT_SOCKET_CONFINEMENT_DENYLIST: List<Syscall> =
+        TCP_CONNECT_DENIED_SERVER_SYSCALLS +
+            listOf(
+                Syscall.CONNECT,
+                Syscall.SENDMSG,
+                Syscall.SENDMMSG,
+            )
 
     private val UNCONDITIONAL_EPERM_SYSCALLS: List<Syscall> =
         listOf(
@@ -108,28 +111,95 @@ internal object SubprocessSeccompComposer {
     ): BpfProgram<BpfStatus.Verified> {
         PureJavaBpfEngine.preloadInstallClasses()
         val protectedTargets = listOf(ProtectedProcessTarget(parentTgid, parentPgid)) + additionalProtectedTargets
-        val builder =
-            BpfProgram
-                .builder()
-                .checkArch(arch)
-                .loadSyscallNr()
+        val customRules =
+            buildList {
+                add(BpfCustomRule(syscalls = listOf(Syscall.CLONE3), label = "subprocess_clone3") { deny(NativeConstants.ENOSYS) })
+                add(
+                    BpfCustomRule(syscalls = listOf(Syscall.CLONE), label = "subprocess_clone") {
+                        val allowLabel = nextLabel("clone_allow")
+                        val denyLabel = nextLabel("clone_deny")
+                        loadAbsolute(argHi(0))
+                        jumpIfEqual(0, jf = denyLabel)
+                        loadAbsolute(argLo(0))
+                        jumpIfSet(NativeConstants.CLONE_NEW_MASK, jt = denyLabel)
+                        if (denyChildProcessFork) {
+                            jumpIfSet(CLONE_THREAD_FLAG, jt = allowLabel)
+                            and(CLONE_VM_VFORK_MASK)
+                            jumpIfEqual(CLONE_VM_VFORK_MASK, jt = allowLabel, jf = denyLabel)
+                        }
+                        mark(allowLabel)
+                        allow()
+                        mark(denyLabel)
+                        deny(NativeConstants.EPERM)
+                    },
+                )
+                add(SeccompComposerPrimitives.prctlAllowlistCustomRule(SeccompComposerPrimitives.SAFE_PRCTL_OPTIONS, "subprocess"))
+                add(SeccompComposerPrimitives.execveatNoEmptyPathCustomRule("subprocess"))
+                addAll(SeccompComposerPrimitives.protectedTargetSignalCustomRules(protectedTargets, "subprocess"))
+                add(SeccompComposerPrimitives.asyncFcntlCustomRule("subprocess"))
+                add(SeccompComposerPrimitives.deniedIoctlCustomRule("subprocess"))
+                addAll(SeccompComposerPrimitives.resourceSelfOnlyCustomRules("subprocess"))
+                when (networkPolicy) {
+                    ProcessNetworkPolicy.DenyAll,
+                    is ProcessNetworkPolicy.PreConnectedProxy,
+                    -> {
+                        add(BpfCustomRule(syscalls = listOf(Syscall.SOCKETPAIR), label = "subprocess_socketpair") { emitRestrictedUnixSocketPair("subprocess") })
+                        add(SeccompComposerPrimitives.sendtoNullAddrOnlyCustomRule("subprocess"))
+                    }
+                    is ProcessNetworkPolicy.AllowTcpConnect -> {
+                        add(BpfCustomRule(syscalls = listOf(Syscall.SOCKETPAIR), label = "subprocess_socketpair") { emitRestrictedUnixSocketPair("subprocess") })
+                        add(
+                            BpfCustomRule(syscalls = listOf(Syscall.SOCKET), label = "subprocess_socket") {
+                                emitTcpConnectSocketRule(
+                                    allowUnix = degradedPolicy == ProcessDegradedPolicy.BEST_EFFORT_LINUX,
+                                    labelPrefix = "subprocess",
+                                )
+                            },
+                        )
+                    }
+                    ProcessNetworkPolicy.Unrestricted -> {
+                        val allowedPairFamilies =
+                            listOf(
+                                NativeConstants.AF_UNIX,
+                                NativeConstants.AF_INET,
+                                NativeConstants.AF_INET6,
+                                NativeConstants.AF_NETLINK,
+                            )
+                        add(
+                            BpfCustomRule(syscalls = listOf(Syscall.SOCKETPAIR), label = "subprocess_socketpair") {
+                                emitAllowAny32(argLo(0), allowedPairFamilies, "socketpair")
+                            },
+                        )
+                        add(BpfCustomRule(syscalls = listOf(Syscall.SOCKET), label = "subprocess_socket") { emitUnrestrictedSocket() })
+                    }
+                }
+            }
 
-        emitCloneRules(builder, arch, denyChildProcessFork)
-        SeccompComposerPrimitives.emitExecveatNoEmptyPathRule(builder, arch, labelPrefix = "subprocess")
-        SeccompComposerPrimitives.emitProtectedTargetSignalRules(
-            builder = builder,
-            arch = arch,
-            targets = protectedTargets,
-            labelPrefix = "subprocess",
+        val extraDenied =
+            when (networkPolicy) {
+                ProcessNetworkPolicy.DenyAll,
+                is ProcessNetworkPolicy.PreConnectedProxy,
+                -> STRICT_SOCKET_CONFINEMENT_DENYLIST + Syscall.SOCKET
+                is ProcessNetworkPolicy.AllowTcpConnect -> TCP_CONNECT_DENIED_SERVER_SYSCALLS
+                ProcessNetworkPolicy.Unrestricted -> emptyList()
+            }
+        val forkDenied = if (denyChildProcessFork) FORK_VFORK_DENYLIST else emptyList()
+        return BpfRuleCompiler.compile(
+            BpfRuleSet(
+                arch = arch,
+                customRules = customRules,
+                actionGroups =
+                    listOf(
+                        BpfActionGroup(
+                            action = SeccompAction.ACT_ERRNO(NativeConstants.EPERM),
+                            syscalls = UNCONDITIONAL_EPERM_SYSCALLS + extraDenied + forkDenied,
+                            extraNumbers = SyscallGroups.numbersFor(arch, SyscallGroups.IPC_ALL + SyscallGroups.KERNEL_SURFACE_AND_MOUNT),
+                            labelPrefix = "subprocess_eperm",
+                        ),
+                    ),
+                criticalOverlapMessagePrefix = "Subprocess Seccomp denylist overlapped JVM critical syscalls",
+            ),
         )
-        SeccompComposerPrimitives.emitAsyncFcntlRule(builder, arch, labelPrefix = "subprocess")
-        SeccompComposerPrimitives.emitDeniedIoctlRule(builder, arch, labelPrefix = "subprocess")
-        SeccompComposerPrimitives.emitResourceSelfOnlyRules(builder, arch, checkArgHi = false, labelPrefix = "subprocess")
-        emitSocketRules(builder, arch, networkPolicy, degradedPolicy)
-        emitUnconditionalDenylist(builder, arch, networkPolicy, denyChildProcessFork)
-
-        val program = builder.ret(SeccompAction.ACT_ALLOW).build()
-        return BpfStaticVerifier.verify(program)
     }
 
     fun install(
@@ -158,83 +228,6 @@ internal object SubprocessSeccompComposer {
     ) {
         PureJavaBpfEngine.lockNoNewPrivileges(native)
         ScopedBpfProgram.withProgram(program, native, block)
-    }
-
-    private fun emitCloneRules(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-        denyChildProcessFork: Boolean,
-    ) {
-        builder.expect(Syscall.CLONE3, arch) {
-            deny(NativeConstants.ENOSYS)
-        }
-        builder.expect(Syscall.CLONE, arch) {
-            val allowLabel = nextLabel("clone_allow")
-            val denyLabel = nextLabel("clone_deny")
-            loadAbsolute(argLo(0))
-            jumpIfSet(NativeConstants.CLONE_NEW_MASK, jt = denyLabel)
-            if (denyChildProcessFork) {
-                jumpIfSet(CLONE_THREAD_FLAG, jt = allowLabel)
-                and(CLONE_VM_VFORK_MASK)
-                jumpIfEqual(CLONE_VM_VFORK_MASK, jt = allowLabel, jf = denyLabel)
-            }
-            mark(allowLabel)
-            allow()
-            mark(denyLabel)
-            deny(NativeConstants.EPERM)
-        }
-    }
-
-    private fun emitSocketRules(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-        networkPolicy: ProcessNetworkPolicy,
-        degradedPolicy: ProcessDegradedPolicy,
-    ) {
-        when (networkPolicy) {
-            ProcessNetworkPolicy.DenyAll,
-            is ProcessNetworkPolicy.PreConnectedProxy,
-            -> {
-                builder.expect(Syscall.SOCKETPAIR, arch) { emitRestrictedUnixSocketPair(labelPrefix = "subprocess") }
-                builder.expect(Syscall.SOCKET, arch) { deny(NativeConstants.EPERM) }
-                builder.expect(Syscall.SENDTO, arch) { emitSendtoNullAddrOnly() }
-            }
-            is ProcessNetworkPolicy.AllowTcpConnect -> {
-                builder.expect(Syscall.SOCKETPAIR, arch) { emitRestrictedUnixSocketPair(labelPrefix = "subprocess") }
-                builder.expect(Syscall.SOCKET, arch) {
-                    emitTcpConnectSocketRule(
-                        allowUnix = degradedPolicy == ProcessDegradedPolicy.BEST_EFFORT_LINUX,
-                        labelPrefix = "subprocess",
-                    )
-                }
-            }
-            ProcessNetworkPolicy.Unrestricted -> {
-                val allowedPairFamilies =
-                    listOf(
-                        NativeConstants.AF_UNIX,
-                        NativeConstants.AF_INET,
-                        NativeConstants.AF_INET6,
-                        NativeConstants.AF_NETLINK,
-                    )
-                builder.expect(Syscall.SOCKETPAIR, arch) {
-                    emitAllowAny32(argLo(0), allowedPairFamilies, "socketpair")
-                }
-                builder.expect(Syscall.SOCKET, arch) { emitUnrestrictedSocket() }
-            }
-        }
-    }
-
-    private fun BpfBuilder.Active.emitSendtoNullAddrOnly(): BpfBuilder.Terminated {
-        val denyLabel = nextLabel("sendto_addr_deny")
-        loadAbsolute(argLo(SENDTO_ADDR_ARG_INDEX))
-        jumpIfEqual(0, jf = denyLabel)
-        loadAbsolute(argHi(SENDTO_ADDR_ARG_INDEX))
-        jumpIfEqual(0, jf = denyLabel)
-        loadAbsolute(argLo(SENDTO_ADDRLEN_ARG_INDEX))
-        jumpIfEqual(0, jf = denyLabel)
-        allow()
-        mark(denyLabel)
-        return deny(NativeConstants.EPERM)
     }
 
     private fun BpfBuilder.Active.emitAllowAny32(
@@ -273,31 +266,5 @@ internal object SubprocessSeccompComposer {
         allow()
         mark(denyLabel)
         return deny(NativeConstants.EPERM)
-    }
-
-    private fun emitUnconditionalDenylist(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-        networkPolicy: ProcessNetworkPolicy,
-        denyChildProcessFork: Boolean,
-    ) {
-        val extraDenied =
-            when (networkPolicy) {
-                ProcessNetworkPolicy.DenyAll,
-                is ProcessNetworkPolicy.PreConnectedProxy,
-                -> STRICT_SOCKET_CONFINEMENT_DENYLIST
-                is ProcessNetworkPolicy.AllowTcpConnect,
-                ProcessNetworkPolicy.Unrestricted,
-                -> emptyList()
-            }
-        val forkDenied = if (denyChildProcessFork) FORK_VFORK_DENYLIST else emptyList()
-        SeccompComposerPrimitives.emitUnconditionalEpermDenylist(
-            builder = builder,
-            arch = arch,
-            syscalls = UNCONDITIONAL_EPERM_SYSCALLS + extraDenied + forkDenied,
-            extraNrs = SyscallGroups.numbersFor(arch, SyscallGroups.IPC_ALL + SyscallGroups.KERNEL_SURFACE_AND_MOUNT),
-            labelPrefix = "subprocess",
-            criticalOverlapMessagePrefix = "Subprocess Seccomp denylist overlapped JVM critical syscalls",
-        )
     }
 }

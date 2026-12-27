@@ -255,9 +255,12 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
                 allowedFsExecutePaths.isNotEmpty()
         val finalSyscalls = syscallActions.toMutableMap()
         if (enforceFilesystemLandlock) {
-            finalSyscalls[Syscall.OPEN] = SeccompAction.ACT_ALLOW
-            finalSyscalls[Syscall.OPENAT] = SeccompAction.ACT_ALLOW
-            finalSyscalls[Syscall.OPENAT2] = SeccompAction.ACT_ALLOW
+            for (openSyscall in listOf(Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2)) {
+                val existing = finalSyscalls[openSyscall]
+                if (existing != SeccompAction.ACT_NOTIFY && existing != SeccompAction.ACT_LOG) {
+                    finalSyscalls[openSyscall] = SeccompAction.ACT_ALLOW
+                }
+            }
         }
         PolicyDefinition.applyIoUringRules(
             enforceFilesystemLandlock = enforceFilesystemLandlock,

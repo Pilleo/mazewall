@@ -3,8 +3,10 @@ package io.mazewall.profiler.internal.engine
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.seccomp.BpfActionGroup
 import io.mazewall.seccomp.BpfProgram
-import io.mazewall.seccomp.BpfStaticVerifier
+import io.mazewall.seccomp.BpfRuleCompiler
+import io.mazewall.seccomp.BpfRuleSet
 import io.mazewall.seccomp.BpfStatus
 
 /**
@@ -60,30 +62,20 @@ internal object SubprocessUserNotifFilter {
             Syscall.IO_URING_REGISTER,
         )
 
-    fun compile(arch: Arch): BpfProgram<BpfStatus.Verified> {
-        val builder =
-            BpfProgram
-                .builder()
-                .checkArch(arch)
-                .loadSyscallNr()
-
-        val numbers =
-            TRAPPED_SYSCALLS
-                .map { it.numberFor(arch) }
-                .filter { it >= 0 }
-                .distinct()
-                .sorted()
-
-        val notifyLabel = builder.nextLabel("notify_trap")
-        val allowLabel = builder.nextLabel("allow_rest")
-        for (nr in numbers) {
-            builder.jumpIfEqual(nr, jt = notifyLabel)
-        }
-        builder.jumpUnconditional(allowLabel)
-        builder.mark(notifyLabel)
-        builder.ret(SeccompAction.ACT_NOTIFY)
-        builder.mark(allowLabel)
-        val program = builder.ret(SeccompAction.ACT_ALLOW).build()
-        return BpfStaticVerifier.verify(program)
-    }
+    fun compile(arch: Arch): BpfProgram<BpfStatus.Verified> =
+        BpfRuleCompiler.compile(
+            BpfRuleSet(
+                arch = arch,
+                defaultAction = SeccompAction.ACT_ALLOW,
+                actionGroups =
+                    listOf(
+                        BpfActionGroup(
+                            action = SeccompAction.ACT_NOTIFY,
+                            syscalls = TRAPPED_SYSCALLS.toList(),
+                            labelPrefix = "subprocess_notif",
+                        ),
+                    ),
+                enforceJvmFloorDisjointness = true,
+            ),
+        )
 }

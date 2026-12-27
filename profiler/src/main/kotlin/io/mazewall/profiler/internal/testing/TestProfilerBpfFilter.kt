@@ -3,9 +3,11 @@ package io.mazewall.profiler.internal.testing
 import io.mazewall.ffi.Layouts
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
-import io.mazewall.seccomp.BpfBuilder
+import io.mazewall.seccomp.BpfActionGroup
+import io.mazewall.seccomp.BpfCustomRule
 import io.mazewall.seccomp.BpfProgram
-import io.mazewall.seccomp.BpfStaticVerifier
+import io.mazewall.seccomp.BpfRuleCompiler
+import io.mazewall.seccomp.BpfRuleSet
 import io.mazewall.seccomp.BpfStatus
 
 // @ref: docs/architecture/proposal-testing-profiler.md
@@ -33,14 +35,38 @@ internal object TestProfilerBpfFilter {
     private const val FUTEX_WAIT_BITSET = 9
 
     fun compile(arch: Arch): BpfProgram<BpfStatus.Verified> {
-        val builder =
-            BpfProgram
-                .builder()
-                .checkArch(arch)
-                .loadSyscallNr()
-
-        emitFutexWaitOnlyFilter(builder, arch)
-
+        val futexNr = ObservedTestSyscall.FUTEX.numberFor(arch)
+        val customRules =
+            if (futexNr >= 0) {
+                val opOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + FUTEX_OP_ARG_INDEX * ARG_STRIDE_BYTES
+                val valOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + FUTEX_VAL_ARG_INDEX * ARG_STRIDE_BYTES
+                val val3Offset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + FUTEX_VAL3_ARG_INDEX * ARG_STRIDE_BYTES
+                listOf(
+                    BpfCustomRule(syscallNumbers = listOf(futexNr), label = "test_futex") {
+                        val checkRegularLabel = nextLabel("futex_check_regular")
+                        val notifyLabel = nextLabel("futex_wait_notify")
+                        val allowLabel = nextLabel("futex_other_allow")
+                        // Allow only the dedicated Two-Step TSYNC installer handshake futex triplet.
+                        loadAbsolute(opOffset)
+                        jumpIfEqual(HANDSHAKE_FUTEX_OP, jf = checkRegularLabel)
+                        loadAbsolute(valOffset)
+                        jumpIfEqual(HANDSHAKE_FUTEX_VAL, jf = checkRegularLabel)
+                        loadAbsolute(val3Offset)
+                        jumpIfEqual(HANDSHAKE_FUTEX_BITSET, jt = allowLabel, jf = checkRegularLabel)
+                        mark(checkRegularLabel)
+                        loadAbsolute(opOffset)
+                        and(FUTEX_CMD_MASK)
+                        jumpIfEqual(FUTEX_WAIT, jt = notifyLabel)
+                        jumpIfEqual(FUTEX_WAIT_BITSET, jt = notifyLabel, jf = allowLabel)
+                        mark(notifyLabel)
+                        notifyUser()
+                        mark(allowLabel)
+                        allow()
+                    },
+                )
+            } else {
+                emptyList()
+            }
         val notifyNumbers =
             ObservedTestSyscall.entries
                 .asSequence()
@@ -50,62 +76,30 @@ internal object TestProfilerBpfFilter {
                 .distinct()
                 .sorted()
                 .toList()
-
-        val notifyLabel = builder.nextLabel("test_notify")
-        val allowLabel = builder.nextLabel("test_allow")
-        builder.loadAbsolute(0)
-        for (nr in notifyNumbers) {
-            builder.jumpIfEqual(nr, jt = notifyLabel)
-        }
-        builder.jumpUnconditional(allowLabel)
-        builder.mark(notifyLabel)
-        builder.ret(SeccompAction.ACT_NOTIFY)
-        builder.mark(allowLabel)
-        val program = builder.ret(SeccompAction.ACT_ALLOW).build()
-        return BpfStaticVerifier.verify(program)
+        return BpfRuleCompiler.compile(
+            BpfRuleSet(
+                arch = arch,
+                defaultAction = SeccompAction.ACT_ALLOW,
+                customRules = customRules,
+                actionGroups =
+                    listOf(
+                        BpfActionGroup(
+                            action = SeccompAction.ACT_NOTIFY,
+                            extraNumbers = notifyNumbers,
+                            labelPrefix = "test_notify",
+                        ),
+                    ),
+                enforceJvmFloorDisjointness = false,
+            ),
+        )
     }
 
     /** Compiles a verified allow-all filter used strictly for Step 2 `SECCOMP_FILTER_FLAG_TSYNC`. */
-    fun compileDummyAllow(arch: Arch): BpfProgram<BpfStatus.Verified> {
-        val program =
-            BpfProgram
-                .builder()
-                .checkArch(arch)
-                .loadSyscallNr()
-                .ret(SeccompAction.ACT_ALLOW)
-                .build()
-        return BpfStaticVerifier.verify(program)
-    }
-
-    private fun emitFutexWaitOnlyFilter(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-    ) {
-        val futexNr = ObservedTestSyscall.FUTEX.numberFor(arch)
-        if (futexNr < 0) return
-        val opOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + FUTEX_OP_ARG_INDEX * ARG_STRIDE_BYTES
-        val valOffset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + FUTEX_VAL_ARG_INDEX * ARG_STRIDE_BYTES
-        val val3Offset = Layouts.SECCOMP_DATA_ARGS_OFFSET.toInt() + FUTEX_VAL3_ARG_INDEX * ARG_STRIDE_BYTES
-        builder.expect(futexNr) {
-            val checkRegularLabel = nextLabel("futex_check_regular")
-            val notifyLabel = nextLabel("futex_wait_notify")
-            val allowLabel = nextLabel("futex_other_allow")
-            // Allow only the dedicated Two-Step TSYNC installer handshake futex triplet.
-            loadAbsolute(opOffset)
-            jumpIfEqual(HANDSHAKE_FUTEX_OP, jf = checkRegularLabel)
-            loadAbsolute(valOffset)
-            jumpIfEqual(HANDSHAKE_FUTEX_VAL, jf = checkRegularLabel)
-            loadAbsolute(val3Offset)
-            jumpIfEqual(HANDSHAKE_FUTEX_BITSET, jt = allowLabel, jf = checkRegularLabel)
-            mark(checkRegularLabel)
-            loadAbsolute(opOffset)
-            and(FUTEX_CMD_MASK)
-            jumpIfEqual(FUTEX_WAIT, jt = notifyLabel)
-            jumpIfEqual(FUTEX_WAIT_BITSET, jt = notifyLabel, jf = allowLabel)
-            mark(notifyLabel)
-            notifyUser()
-            mark(allowLabel)
-            allow()
-        }
-    }
+    fun compileDummyAllow(arch: Arch): BpfProgram<BpfStatus.Verified> =
+        BpfRuleCompiler.compile(
+            BpfRuleSet(
+                arch = arch,
+                defaultAction = SeccompAction.ACT_ALLOW,
+            ),
+        )
 }

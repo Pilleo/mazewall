@@ -52,6 +52,7 @@ class SupervisorBpfCompilationTest {
             .addAction(SeccompAction.ACT_NOTIFY, Syscall.OPEN)
             .addAction(SeccompAction.ACT_NOTIFY, Syscall.OPENAT)
             .addAction(SeccompAction.ACT_NOTIFY, Syscall.OPENAT2)
+            .addAction(SeccompAction.ACT_ERRNO(NativeConstants.EPERM), Syscall.CREAT)
             .addAction(SeccompAction.ACT_NOTIFY, Syscall.CONNECT)
             .build()
 
@@ -121,6 +122,7 @@ class SupervisorBpfCompilationTest {
             .addAction(SeccompAction.ACT_NOTIFY, Syscall.OPENAT)
             .addAction(SeccompAction.ACT_ERRNO(NativeConstants.EPERM), Syscall.OPEN)
             .addAction(SeccompAction.ACT_ERRNO(NativeConstants.EPERM), Syscall.OPENAT2)
+            .addAction(SeccompAction.ACT_ERRNO(NativeConstants.EPERM), Syscall.CREAT)
             .build()
         assertTrue(BpfFilter.build(Arch.AMD64, policy.definition).instructions.isNotEmpty())
         assertTrue(BpfFilter.build(Arch.AARCH64, policy.definition).instructions.isNotEmpty())

@@ -167,7 +167,7 @@ class MazewallProcessSecurityIntegrationTest : BaseIntegrationTest() {
             assertEquals(NativeConstants.EPERM, r["sctp"])
             assertEquals(NativeConstants.EPERM, r["netlink"])
             assertEquals(0, r["tcp_sock"])
-            assertEquals(NativeConstants.EACCES, r["tcp_bind"])
+            assertEquals(NativeConstants.EPERM, r["tcp_bind"])
             assertEquals(NativeConstants.EACCES, r["tcp_connect_80"])
         } else {
             assertThrows<UnsupportedKernelFeatureException> {
