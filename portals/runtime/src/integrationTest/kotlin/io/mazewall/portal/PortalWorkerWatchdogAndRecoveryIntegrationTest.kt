@@ -128,7 +128,7 @@ class PortalWorkerWatchdogAndRecoveryIntegrationTest {
             workerArtifacts = mapOf("worker" to artifact),
             workerBundleCache = Files.createTempDirectory(directory, "runtime-cache-"),
             workerProfiles = mapOf("restricted" to PortalWorkerProfile()),
-            limits = PortalRuntimeLimits(callTimeoutMs = 1_000L),
+            limits = PortalRuntimeLimits(callTimeout = java.time.Duration.ofMillis(1_000L)),
         )
         PortalRuntime.open(config, PortalRestartBudget(maxRestarts = 1, window = Duration.ofSeconds(30))).use { runtime ->
             val service = runtime.get(ValidatedReplyService::class.java, manifest.serviceId)

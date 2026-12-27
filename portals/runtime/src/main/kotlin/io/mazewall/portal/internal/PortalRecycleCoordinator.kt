@@ -267,7 +267,10 @@ internal class PortalRecycleCoordinator(
                 }
                 remaining = deadline.remainingMillis()
             }
-            acquired ?: failCheckoutNotStarted("timed out waiting for an idle portal worker")
+            acquired ?: throw io.mazewall.portal.PortalTimeoutException(
+                "timed out waiting for an idle portal worker",
+                PortalInvocationEvidence.NOT_STARTED,
+            )
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
             failCheckoutNotStarted("interrupted while waiting for an idle portal worker", interrupted)

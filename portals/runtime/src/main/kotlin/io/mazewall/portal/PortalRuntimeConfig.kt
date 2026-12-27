@@ -81,6 +81,10 @@ public class PortalRuntimeConfig(
     public companion object {
         private const val BASELINE_PROFILE = "portal-compute"
 
+        /** Creates a fluent Java/Kotlin builder for [PortalRuntimeConfig]. */
+        @JvmStatic
+        public fun builder(): Builder = Builder()
+
         /** Resolves published services for the explicit fixed worker baseline and strict launch. */
         @JvmStatic
         @JvmOverloads
@@ -189,5 +193,49 @@ public class PortalRuntimeConfig(
                 (snapshot.mode and PosixPathTrust.PERMISSION_MASK) == PosixPathTrust.PRIVATE_DIR_MODE &&
                 VerifiedWorkerCache.isTrustedAncestorChain(candidate.parent, currentUid)
         }
+    }
+
+    /** Fluent Java/Kotlin builder for [PortalRuntimeConfig]. */
+    public class Builder internal constructor() {
+        private var manifests: List<PortalServiceManifest> = emptyList()
+        private var workerArtifacts: Map<String, PortalWorkerArtifact> = emptyMap()
+        private var workerBundleCache: Path = defaultCacheDirectory()
+        private var workerProfiles: Map<String, PortalWorkerProfile> = emptyMap()
+        private var cgroupRoot: Path? = null
+        private var grantRoots: PortalGrantRoots = PortalGrantRoots.empty()
+        private var limits: PortalRuntimeLimits = PortalRuntimeLimits()
+        private var launchProfiles: Map<String, PortalLaunchProfile> = emptyMap()
+        private var requiredLaunchProfiles: Set<String> = emptySet()
+
+        public fun manifests(manifests: List<PortalServiceManifest>): Builder = apply { this.manifests = java.util.List.copyOf(manifests) }
+
+        public fun workerArtifacts(workerArtifacts: Map<String, PortalWorkerArtifact>): Builder = apply { this.workerArtifacts = java.util.Map.copyOf(workerArtifacts) }
+
+        public fun workerBundleCache(workerBundleCache: Path): Builder = apply { this.workerBundleCache = workerBundleCache }
+
+        public fun workerProfiles(workerProfiles: Map<String, PortalWorkerProfile>): Builder = apply { this.workerProfiles = java.util.Map.copyOf(workerProfiles) }
+
+        public fun cgroupRoot(cgroupRoot: Path?): Builder = apply { this.cgroupRoot = cgroupRoot }
+
+        public fun grantRoots(grantRoots: PortalGrantRoots): Builder = apply { this.grantRoots = grantRoots }
+
+        public fun limits(limits: PortalRuntimeLimits): Builder = apply { this.limits = limits }
+
+        public fun launchProfiles(launchProfiles: Map<String, PortalLaunchProfile>): Builder = apply { this.launchProfiles = java.util.Map.copyOf(launchProfiles) }
+
+        public fun requiredLaunchProfiles(requiredLaunchProfiles: Set<String>): Builder = apply { this.requiredLaunchProfiles = java.util.Set.copyOf(requiredLaunchProfiles) }
+
+        public fun build(): PortalRuntimeConfig =
+            PortalRuntimeConfig(
+                manifests = manifests,
+                workerArtifacts = workerArtifacts,
+                workerBundleCache = workerBundleCache,
+                workerProfiles = workerProfiles,
+                cgroupRoot = cgroupRoot,
+                grantRoots = grantRoots,
+                limits = limits,
+                launchProfiles = launchProfiles,
+                requiredLaunchProfiles = requiredLaunchProfiles,
+            )
     }
 }

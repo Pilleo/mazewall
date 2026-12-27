@@ -50,7 +50,7 @@ class PortalRuntimeLimitsTest {
     fun `invalid capacity deadlines and protocol caps cannot create a runtime contract`() {
         assertFailsWith<IllegalArgumentException> { PortalRuntimeLimits(workers = 0) }
         assertFailsWith<IllegalArgumentException> { PortalRuntimeLimits(maxAdmissions = 0) }
-        assertFailsWith<IllegalArgumentException> { PortalRuntimeLimits(callTimeoutMs = 0L) }
+        assertFailsWith<IllegalArgumentException> { PortalRuntimeLimits(callTimeout = java.time.Duration.ZERO) }
         assertFailsWith<IllegalArgumentException> { PortalRuntimeLimits(maxResponseBytes = PortalFrame.MAX_PAYLOAD + 1) }
         assertFailsWith<IllegalArgumentException> { PortalRuntimeLimits(maxCapabilities = PortalFrame.MAX_FDS + 1) }
     }

@@ -758,23 +758,28 @@ internal class StartupRetirement(
             }
             val cleanup = ResourceRetirement()
             val failures = mutableListOf<BrokerCleanupFailure>()
-            attempt.retirement.retireChannel(cleanup, "provisional worker channel", sockets, deadline, finalizeAbsent, failures)
-            attempt.retirement.retireProcess(cleanup, "provisional worker process", deadline, { "provisional portal worker did not exit" }, finalizeAbsent, failures)
-            attempt.retirement.retireCgroup(cleanup, "provisional worker cgroup", cgroups, finalizeAbsent, failures)
-            attempt.retirement.retirePump(cleanup, "provisional worker output", attempt.processOutput, deadline, { "provisional portal worker output pump did not exit" }, finalizeAbsent, failures)
-            attempt.retirement.retireServer(cleanup, "provisional worker listener", sockets, finalizeAbsent, failures)
-            attempt.retirement.retireEndpoint(
+            WorkerResourceBundle.retireInto(
+                tracker = attempt.retirement,
                 cleanup = cleanup,
-                label = "provisional worker",
+                sockets = sockets,
+                cgroups = cgroups,
+                deadline = deadline,
+                spec =
+                    WorkerRetirementSpec(
+                        labelPrefix = "provisional worker",
+                        auditCanary = attempt.auditCanary,
+                        landlockCanary = attempt.landlockCanary,
+                        scratchDir = attempt.scratchDir,
+                        finalizeAbsent = finalizeAbsent,
+                        unreapedMessage = "provisional portal worker did not exit",
+                        unstoppedMessage = "provisional portal worker output pump did not exit",
+                    ),
+                output = attempt.processOutput,
                 audit = attempt.audit,
-                auditCanary = attempt.auditCanary,
-                landlockCanary = attempt.landlockCanary,
                 endpoint = attempt.endpoint,
-                finalizeAbsent = finalizeAbsent,
-                scratchDir = attempt.scratchDir,
                 failures = failures,
             )
-            failures.forEach { logger.log(Level.WARNING, "failed to release ${it.resource}", it.cause) }
+            WorkerResourceBundle.logFailures(logger, failures)
             if (attempt.fullyRetired) provisionalAttempts.remove(attempt)
             cleanup.finish()
             attempt.fullyRetired

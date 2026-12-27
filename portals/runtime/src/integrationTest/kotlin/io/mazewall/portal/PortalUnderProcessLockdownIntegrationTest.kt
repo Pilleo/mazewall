@@ -174,7 +174,7 @@ internal object PortalLockdownSpawnerProbeMain {
         workerClasspath: String,
         spawner: PortalSealedSpawner,
     ): BrokerSpawnContext {
-        val limits = PortalRuntimeLimits(workers = 1, startupTimeoutMs = 30_000)
+        val limits = PortalRuntimeLimits(workers = 1, startupTimeout = java.time.Duration.ofMillis(30_000L))
         val workerProfile = PortalWorkerProfile()
         val launchProfile = PortalLaunchProfile.strict()
         val launchContract = launchProfile.contract()

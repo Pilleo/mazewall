@@ -102,7 +102,7 @@ class RequiredWorkerGenerationTest {
                 return RealProcessLauncher.startProcess(altered, redirectErrorStream, preparation).also { child = it }
             }
         }
-        ProcessBroker(launcher = launcher, limits = PortalRuntimeLimits(startupTimeoutMs = 2500)).use { broker ->
+        ProcessBroker(launcher = launcher, limits = PortalRuntimeLimits(startupTimeout = java.time.Duration.ofMillis(2500L))).use { broker ->
             val failure = assertFailsWith<PortalReadTimeoutException> { broker.start() }
             assertTrue(failure.suppressed.any { it.message.orEmpty().contains("MAZEWALL_PORTAL_WORKER_READY") }, "ACK-only fixture must actually publish its legacy sentinel")
             assertFalse(checkNotNull(child).isAlive)

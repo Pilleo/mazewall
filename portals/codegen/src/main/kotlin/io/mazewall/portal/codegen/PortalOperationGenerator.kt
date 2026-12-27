@@ -26,8 +26,8 @@ import io.mazewall.portal.spi.schema.BoundaryTypes.Kind
 internal object PortalOperationGenerator {
     private val generatedPortalMethod = ClassName("io.mazewall.portal.wire", "PortalMethod").nestedClass("Generated")
     private val codecReader = ClassName("io.mazewall.portal.wire", "PortalCodec").nestedClass("Reader")
-    private val readRoot = ClassName("io.mazewall.portal", "PortalReadRoot")
-    private val readGrant = ClassName("io.mazewall.portal", "PortalReadGrant")
+    private val grantRootId = ClassName("io.mazewall.portal", "PortalGrantRootId")
+    private val readFd = ClassName("io.mazewall.portal", "Capability").nestedClass("ReadFd")
     private val invalidRootNameCharacter = Regex("[^A-Z0-9_]")
     private val internalOptIn = AnnotationSpec
         .builder(ClassName("kotlin", "OptIn"))
@@ -36,7 +36,6 @@ internal object PortalOperationGenerator {
 
     fun addGrantRoots(
         schema: PortalServiceSchema,
-        stub: TypeSpec.Builder,
         companion: TypeSpec.Builder,
     ) {
         val roots = schema.methods
@@ -45,25 +44,17 @@ internal object PortalOperationGenerator {
             .sorted()
         require(roots.distinctBy(::rootName).size == roots.size) { "Portal grant roots have colliding generated names in ${schema.service.name}: $roots" }
         roots.forEach { root ->
-            val marker = rootMarker(schema.service, root)
-            stub.addType(TypeSpec.classBuilder(marker.simpleName).primaryConstructor(FunSpec.constructorBuilder().addModifiers(KModifier.PRIVATE).build()).build())
             companion.addProperty(
                 PropertySpec
-                    .builder("GRANT_ROOT_${rootName(root)}", readRoot.parameterizedBy(marker))
+                    .builder("GRANT_ROOT_${rootName(root)}", grantRootId)
                     .addAnnotation(JvmField::class)
-                    .addAnnotation(internalOptIn)
-                    .initializer("%T(%S)", readRoot, root)
+                    .initializer("%T(%S)", grantRootId, root)
                     .build(),
             )
         }
     }
 
     private fun rootName(root: String): String = root.uppercase(java.util.Locale.ROOT).replace(invalidRootNameCharacter, "_")
-
-    private fun rootMarker(
-        service: Class<*>,
-        root: String,
-    ): ClassName = ClassName(service.packageName, PortalGeneratedNames.stubBinaryName(service).substringAfterLast('.'), "GrantRoot_${rootName(root)}")
 
     fun property(
         service: Class<*>,
@@ -74,7 +65,7 @@ internal object PortalOperationGenerator {
     ): PropertySpec {
         val types = resolveMethodKotlinTypes(service, method.method)
         val parameterTypes = method.request.parameters.mapIndexed { index, parameter ->
-            parameter.grantRoot?.let { readGrant.parameterizedBy(rootMarker(service, it)) }
+            parameter.grantRoot?.let { readFd }
                 ?: typeName(parameter.type, types.parameters.getOrNull(index), types.bindings).copy(nullable = parameter.nullable)
         }
         val argumentType = when (parameterTypes.size) {
@@ -109,7 +100,6 @@ internal object PortalOperationGenerator {
             grantIndexes.forEachIndexed { index, parameter ->
                 if (index > 0) initializer.add(", ")
                 initializer.add("%L", argumentExpression(method, parameter))
-                if (method.request.parameters[parameter].grantRoot != null) initializer.add(".asReadFd()")
             }
             initializer.add(") },\n")
         }

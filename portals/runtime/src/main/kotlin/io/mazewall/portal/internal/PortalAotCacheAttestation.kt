@@ -54,6 +54,28 @@ internal object PortalAotCacheAttestation {
     private const val KEY_ST_DEV = "stDev"
     private const val KEY_ST_INO = "stIno"
     private const val KEY_AOT_SHA256 = "aotSha256"
+    private val CONFLICTING_ADDMODS_ENV_VARS = listOf("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS")
+
+    /**
+     * Fails closed when `jdk.module.addmods` or JVM option injection env vars carry modules
+     * (such as `jdk.internal.vm.ci` on GraalVM 25) that cause Leyden AOT module-graph mismatch
+     * and regress cold start relative to baseline.
+     */
+    fun requireCompatibleModuleAddMods(
+        systemProperty: (String) -> String? = System::getProperty,
+        env: (String) -> String? = System::getenv,
+    ) {
+        val addMods = systemProperty("jdk.module.addmods")?.trim().orEmpty()
+        if (addMods.contains("jdk.internal.vm.ci")) {
+            error("Leyden AOT cache attestation refused: jdk.module.addmods='$addMods' triggers GraalVM module-graph mismatch")
+        }
+        for (name in CONFLICTING_ADDMODS_ENV_VARS) {
+            val value = env(name)?.trim().orEmpty()
+            if (value.contains("--add-modules") || value.contains("jdk.module.addmods") || value.contains("jdk.internal.vm.ci")) {
+                error("Leyden AOT cache attestation refused: $name specifies conflicting module flags ('$value')")
+            }
+        }
+    }
 
     private val REQUIRED_KEYS: Set<String> =
         setOf(
@@ -94,6 +116,7 @@ internal object PortalAotCacheAttestation {
         expectedUid: Long = currentEffectiveUid(),
         attestationPath: Path = attestationPathFor(aotPath),
     ): VerifiedAotCache {
+        requireCompatibleModuleAddMods()
         require(expectedBundleSha256.matches(SHA256_HEX)) {
             "expected bundleSha256 must be 64 hex characters"
         }

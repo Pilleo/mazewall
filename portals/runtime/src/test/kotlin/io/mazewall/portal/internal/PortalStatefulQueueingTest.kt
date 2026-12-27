@@ -34,7 +34,7 @@ class PortalStatefulQueueingTest {
         val config = PortalRuntimeConfig(
             manifests = listOf(manifest),
             workerProfiles = mapOf("restricted" to PortalWorkerProfile()),
-            limits = PortalRuntimeLimits(callTimeoutMs = 5_000L),
+            limits = PortalRuntimeLimits(callTimeout = java.time.Duration.ofMillis(5_000L)),
         )
         PortalRuntime.open(config).use { runtime ->
             val enteredFirst = CountDownLatch(1)
@@ -89,7 +89,7 @@ class PortalStatefulQueueingTest {
         val config = PortalRuntimeConfig(
             manifests = listOf(manifest),
             workerProfiles = mapOf("restricted" to PortalWorkerProfile()),
-            limits = PortalRuntimeLimits(callTimeoutMs = 200L),
+            limits = PortalRuntimeLimits(callTimeout = java.time.Duration.ofMillis(200L)),
         )
         PortalRuntime.open(config).use { runtime ->
             val enteredFirst = CountDownLatch(1)
@@ -133,7 +133,7 @@ class PortalStatefulQueueingTest {
         val config = PortalRuntimeConfig(
             manifests = listOf(lostManifest, siblingManifest, statelessManifest),
             workerProfiles = mapOf("restricted" to PortalWorkerProfile()),
-            limits = PortalRuntimeLimits(callTimeoutMs = 5_000L),
+            limits = PortalRuntimeLimits(callTimeout = java.time.Duration.ofMillis(5_000L)),
         )
         PortalRuntime.open(config).use { runtime ->
             val lostDelegate = object : StatefulWorkService {
@@ -173,7 +173,7 @@ class PortalStatefulQueueingTest {
         val config = PortalRuntimeConfig(
             manifests = listOf(manifest),
             workerProfiles = mapOf("restricted" to PortalWorkerProfile()),
-            limits = PortalRuntimeLimits(callTimeoutMs = 5_000L),
+            limits = PortalRuntimeLimits(callTimeout = java.time.Duration.ofMillis(5_000L)),
         )
         PortalRuntime.open(config).use { runtime ->
             val entered = CountDownLatch(1)
@@ -210,7 +210,7 @@ class PortalStatefulQueueingTest {
         val config = PortalRuntimeConfig(
             manifests = listOf(manifest),
             workerProfiles = mapOf("restricted" to PortalWorkerProfile()),
-            limits = PortalRuntimeLimits(callTimeoutMs = callTimeoutMs),
+            limits = PortalRuntimeLimits(callTimeout = java.time.Duration.ofMillis(callTimeoutMs)),
         )
         PortalRuntime.open(config).use { runtime ->
             val enteredFirst = CountDownLatch(1)
@@ -219,7 +219,7 @@ class PortalStatefulQueueingTest {
             val waiterDeadlineRef = AtomicReference<Deadline>()
             val admittedDeadlineRef = AtomicReference<Deadline>()
             val nestedAdmissionRejected = AtomicReference<PortalCallException>()
-            val admission = PortalCallAdmission(PortalRuntimeLimits(maxAdmissions = 1, callTimeoutMs = callTimeoutMs))
+            val admission = PortalCallAdmission(PortalRuntimeLimits(maxAdmissions = 1, callTimeout = java.time.Duration.ofMillis(callTimeoutMs)))
             val delegate = object : StatefulWorkService {
                 override fun execute(label: String): String {
                     if (label == "holder") {

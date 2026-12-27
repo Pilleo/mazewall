@@ -182,7 +182,7 @@ class ProcessBrokerStartupCleanupIntegrationTest {
             }
         }
         // Only close/join is under a short deadline; real prelaunch measurement uses the normal startup budget.
-        val broker = ProcessBroker(launcher = launcher, limits = PortalRuntimeLimits(closeTimeoutMs = 100))
+        val broker = ProcessBroker(launcher = launcher, limits = PortalRuntimeLimits(closeTimeout = java.time.Duration.ofMillis(100L)))
         val startup = CompletableFuture.runAsync { broker.start() }
         startup.whenComplete { _, _ -> setupObserved.countDown() }
         var primaryFailure: Throwable? = null
@@ -268,7 +268,7 @@ class ProcessBrokerStartupCleanupIntegrationTest {
                 return RealProcessLauncher.startProcess(args, redirectErrorStream, preparation).also { lateChild = it }
             }
         }
-        val broker = ProcessBroker(launcher = launcher, sockets = socketReceipts, limits = PortalRuntimeLimits(startupTimeoutMs = 5_000))
+        val broker = ProcessBroker(launcher = launcher, sockets = socketReceipts, limits = PortalRuntimeLimits(startupTimeout = java.time.Duration.ofMillis(5_000L)))
         val startup = CompletableFuture.runAsync { broker.start() }
         val closeReturned = CountDownLatch(1)
         val closeResult = AtomicReference<Result<Unit>?>()
@@ -376,7 +376,7 @@ class ProcessBrokerStartupCleanupIntegrationTest {
                 }
             }
         }
-        val broker = ProcessBroker(launcher = launcher, sockets = socketReceipts, limits = PortalRuntimeLimits(closeTimeoutMs = 5_000))
+        val broker = ProcessBroker(launcher = launcher, sockets = socketReceipts, limits = PortalRuntimeLimits(closeTimeout = java.time.Duration.ofMillis(5_000L)))
         val closeReturned = CountDownLatch(1)
         val closeResult = AtomicReference<Result<Unit>?>()
         val closeInterrupted = AtomicBoolean()
@@ -674,7 +674,7 @@ class ProcessBrokerStartupCleanupIntegrationTest {
         }
 
         reapFixtureChild.use {
-            ProcessBroker(launcher = launcher, limits = PortalRuntimeLimits(startupTimeoutMs = 150)).use { broker ->
+            ProcessBroker(launcher = launcher, limits = PortalRuntimeLimits(startupTimeout = java.time.Duration.ofMillis(150L))).use { broker ->
                 val startedAt = System.nanoTime()
                 val startupFailure = assertThrows(IllegalStateException::class.java) { broker.start() }
                 val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
@@ -689,7 +689,7 @@ class ProcessBrokerStartupCleanupIntegrationTest {
 
     @Test
     fun `worker checkout consumes the same budget as the subsequent RPC`() {
-        ProcessBroker(limits = PortalRuntimeLimits(callTimeoutMs = 2_000)).use { broker ->
+        ProcessBroker(limits = PortalRuntimeLimits(callTimeout = java.time.Duration.ofMillis(2_000L))).use { broker ->
             broker.start()
             val secondReady = CountDownLatch(1)
             val startSecond = CountDownLatch(1)
@@ -780,7 +780,7 @@ class ProcessBrokerStartupCleanupIntegrationTest {
         ProcessBroker(
             launcher = receipts,
             sockets = socketReceipts,
-            limits = PortalRuntimeLimits(callTimeoutMs = 5_000),
+            limits = PortalRuntimeLimits(callTimeout = java.time.Duration.ofMillis(5_000L)),
             grantRoots = PortalGrantRoots.of(PortalGrantRoot(PROCESS_BROKER_FIXTURE_ROOT, fixture.parent)),
         ).use { broker ->
             broker.start()
@@ -842,7 +842,7 @@ class ProcessBrokerStartupCleanupIntegrationTest {
     fun `interrupted idle checkout preserves interruption without retiring an unclaimed worker`() {
         val receipts = ChildReceipts()
         val socketReceipts = SocketReceipts()
-        ProcessBroker(launcher = receipts, sockets = socketReceipts, limits = PortalRuntimeLimits(callTimeoutMs = 5_000)).use { broker ->
+        ProcessBroker(launcher = receipts, sockets = socketReceipts, limits = PortalRuntimeLimits(callTimeout = java.time.Duration.ofMillis(5_000L))).use { broker ->
             broker.start()
             val activeChild = receipts.children.single()
             val activeOwners = socketReceipts.acquired.toList()

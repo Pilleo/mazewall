@@ -21,6 +21,8 @@ public data class PortalIsolateConfig
         public val options: PortalRuntimeOptions = PortalRuntimeOptions(),
         public val cgroupRoot: Path? = null,
         public val scratch: PortalScratchPolicy = PortalScratchPolicy.Disabled,
+        public val containmentPolicy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict,
+        public val typeAdapters: List<PortalTypeAdapter<*, *>> = emptyList(),
     ) {
         init {
             require(launchProfile.contract().preparationMode == PortalLaunchPreparationMode.STRICT) {
@@ -29,5 +31,63 @@ public data class PortalIsolateConfig
             require(!grantRoots.isScoped) {
                 "Portals.isolate does not support scoped PortalGrantRoots"
             }
+        }
+
+        public companion object {
+            /** Returns default configuration for [Portals.isolate]. */
+            @JvmStatic
+            public fun defaults(): PortalIsolateConfig = PortalIsolateConfig()
+
+            /** Creates a fluent builder for [PortalIsolateConfig]. */
+            @JvmStatic
+            public fun builder(): Builder = Builder()
+        }
+
+        /** Fluent Java/Kotlin builder for [PortalIsolateConfig]. */
+        public class Builder internal constructor() {
+            private var workerClasspath: List<Path> = emptyList()
+            private var workerProfile: PortalWorkerProfile = PortalWorkerProfile()
+            private var launchProfile: PortalLaunchProfile = PortalLaunchProfile.strict()
+            private var grantRoots: PortalGrantRoots = PortalGrantRoots.empty()
+            private var limits: PortalRuntimeLimits = PortalRuntimeLimits()
+            private var options: PortalRuntimeOptions = PortalRuntimeOptions()
+            private var cgroupRoot: Path? = null
+            private var scratch: PortalScratchPolicy = PortalScratchPolicy.Disabled
+            private var containmentPolicy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict
+            private var typeAdapters: List<PortalTypeAdapter<*, *>> = emptyList()
+
+            public fun workerClasspath(workerClasspath: List<Path>): Builder = apply { this.workerClasspath = java.util.List.copyOf(workerClasspath) }
+
+            public fun workerProfile(workerProfile: PortalWorkerProfile): Builder = apply { this.workerProfile = workerProfile }
+
+            public fun launchProfile(launchProfile: PortalLaunchProfile): Builder = apply { this.launchProfile = launchProfile }
+
+            public fun grantRoots(grantRoots: PortalGrantRoots): Builder = apply { this.grantRoots = grantRoots }
+
+            public fun limits(limits: PortalRuntimeLimits): Builder = apply { this.limits = limits }
+
+            public fun options(options: PortalRuntimeOptions): Builder = apply { this.options = options }
+
+            public fun cgroupRoot(cgroupRoot: Path?): Builder = apply { this.cgroupRoot = cgroupRoot }
+
+            public fun scratch(scratch: PortalScratchPolicy): Builder = apply { this.scratch = scratch }
+
+            public fun containmentPolicy(containmentPolicy: PortalContainmentPolicy): Builder = apply { this.containmentPolicy = containmentPolicy }
+
+            public fun typeAdapters(typeAdapters: List<PortalTypeAdapter<*, *>>): Builder = apply { this.typeAdapters = java.util.List.copyOf(typeAdapters) }
+
+            public fun build(): PortalIsolateConfig =
+                PortalIsolateConfig(
+                    workerClasspath = workerClasspath,
+                    workerProfile = workerProfile,
+                    launchProfile = launchProfile,
+                    grantRoots = grantRoots,
+                    limits = limits,
+                    options = options,
+                    cgroupRoot = cgroupRoot,
+                    scratch = scratch,
+                    containmentPolicy = containmentPolicy,
+                    typeAdapters = typeAdapters,
+                )
         }
     }

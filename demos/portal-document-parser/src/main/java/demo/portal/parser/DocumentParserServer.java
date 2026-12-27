@@ -16,6 +16,7 @@ import io.mazewall.portal.PortalRuntimeLimits;
 import io.mazewall.portal.PortalRuntimeOptions;
 import io.mazewall.portal.PortalScratchPolicy;
 import io.mazewall.portal.PortalServiceHealth;
+import io.mazewall.portal.PortalTimeoutException;
 import io.mazewall.portal.PortalWorkerProfile;
 import io.mazewall.portal.Portals;
 import java.io.ByteArrayOutputStream;
@@ -65,21 +66,30 @@ public final class DocumentParserServer implements AutoCloseable {
         this.maxBodyBytes = maxBodyBytes;
         this.concurrency = new Semaphore(maxConcurrentRequests, true);
         PortalRuntimeLimits limits =
-                new PortalRuntimeLimits(2, 16, 2_000L, 30_000L, 5_000L, 256 * 1024, 256 * 1024, 8)
-                        .withRecyclePolicy(new PortalRecyclePolicy.MaxCalls(100))
-                        .withStandbyWorkers(1);
+                PortalRuntimeLimits.builder()
+                        .workers(2)
+                        .maxAdmissions(16)
+                        .callTimeout(Duration.ofSeconds(2))
+                        .startupTimeout(Duration.ofSeconds(30))
+                        .closeTimeout(Duration.ofSeconds(5))
+                        .maxRequestBytes(256 * 1024)
+                        .maxResponseBytes(256 * 1024)
+                        .maxCapabilities(8)
+                        .recyclePolicy(new PortalRecyclePolicy.MaxCalls(100))
+                        .standbyWorkers(1)
+                        .build();
         PortalRuntimeOptions options =
-                new PortalRuntimeOptions(new PortalRestartBudget(10, Duration.ofMinutes(1)));
+                PortalRuntimeOptions.builder()
+                        .restartBudget(new PortalRestartBudget(10, Duration.ofMinutes(1)))
+                        .build();
         PortalIsolateConfig config =
-                new PortalIsolateConfig(
-                        workerClasspath,
-                        new PortalWorkerProfile(64L * 1024 * 1024, null, null),
-                        PortalLaunchProfile.strict(),
-                        PortalGrantRoots.empty(),
-                        limits,
-                        options,
-                        null,
-                        new PortalScratchPolicy.EphemeralDir(8L * 1024 * 1024));
+                PortalIsolateConfig.builder()
+                        .workerClasspath(workerClasspath)
+                        .workerProfile(PortalWorkerProfile.builder().maxHeapBytes(64L * 1024 * 1024).build())
+                        .limits(limits)
+                        .options(options)
+                        .scratch(new PortalScratchPolicy.EphemeralDir())
+                        .build();
         this.portal = Portals.isolate(DocumentParser.class, "demo.portal.parser.DocumentParserWorker", config);
         this.portal.warmUp();
         this.executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -183,7 +193,7 @@ public final class DocumentParserServer implements AutoCloseable {
         if (failure.getWorkerCrash() != null) {
             return 502;
         }
-        if (isTimeoutFailure(failure)) {
+        if (failure instanceof PortalTimeoutException || isTimeoutFailure(failure)) {
             return 504;
         }
         if (failure.getEvidence() == PortalInvocationEvidence.UNKNOWN_COMPLETION) {

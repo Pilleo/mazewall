@@ -92,7 +92,16 @@ class AcceptedSocketCancellationIntegrationTest {
                         assertFalse(releaseLaunch.await(2100, TimeUnit.MILLISECONDS))
                     }
             }
-            val broker = ProcessBroker(launcher = launcher, sockets = sockets, limits = PortalRuntimeLimits(startupTimeoutMs = 2000, closeTimeoutMs = 5000))
+            val broker =
+                ProcessBroker(
+                    launcher = launcher,
+                    sockets = sockets,
+                    limits =
+                        PortalRuntimeLimits(
+                            startupTimeout = java.time.Duration.ofMillis(2000L),
+                            closeTimeout = java.time.Duration.ofMillis(5000L),
+                        ),
+                )
             val pinPath = directory.resolve("carrier.sock")
             val pinListener = RealSocketManager.createUnixServer(pinPath.toString())
             val pinEntered = CountDownLatch(1)
