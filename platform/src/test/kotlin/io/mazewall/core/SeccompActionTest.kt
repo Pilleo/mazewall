@@ -47,41 +47,36 @@ internal class SeccompActionTest {
             Arguments.of(
                 SeccompAction.ACT_KILL_PROCESS,
                 70,
-                7,
                 NativeConstants.SECCOMP_RET_KILL_PROCESS,
                 NativeConstants.SECCOMP_RET_KILL_PROCESS,
             ),
             Arguments.of(
                 SeccompAction.ACT_KILL_THREAD,
                 60,
-                6,
                 NativeConstants.SECCOMP_RET_KILL_THREAD,
                 NativeConstants.SECCOMP_RET_KILL_THREAD,
             ),
-            Arguments.of(SeccompAction.ACT_TRAP, 50, 5, NativeConstants.SECCOMP_RET_TRAP, NativeConstants.SECCOMP_RET_TRAP),
+            Arguments.of(SeccompAction.ACT_TRAP, 50, NativeConstants.SECCOMP_RET_TRAP, NativeConstants.SECCOMP_RET_TRAP),
             Arguments.of(
                 SeccompAction.ACT_ERRNO(NativeConstants.EACCES),
                 41,
-                4,
                 NativeConstants.SECCOMP_RET_ERRNO,
                 NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EACCES,
             ),
             Arguments.of(
                 SeccompAction.ACT_NOTIFY,
                 40,
-                3,
                 NativeConstants.SECCOMP_RET_USER_NOTIF,
                 NativeConstants.SECCOMP_RET_USER_NOTIF,
             ),
             Arguments.of(
                 SeccompAction.ACT_TRACE(1),
                 30,
-                4,
                 NativeConstants.SECCOMP_RET_TRACE,
                 NativeConstants.SECCOMP_RET_TRACE or 1,
             ),
-            Arguments.of(SeccompAction.ACT_LOG, 20, 2, NativeConstants.SECCOMP_RET_LOG, NativeConstants.SECCOMP_RET_LOG),
-            Arguments.of(SeccompAction.ACT_ALLOW, 10, 1, NativeConstants.SECCOMP_RET_ALLOW, NativeConstants.SECCOMP_RET_ALLOW),
+            Arguments.of(SeccompAction.ACT_LOG, 20, NativeConstants.SECCOMP_RET_LOG, NativeConstants.SECCOMP_RET_LOG),
+            Arguments.of(SeccompAction.ACT_ALLOW, 10, NativeConstants.SECCOMP_RET_ALLOW, NativeConstants.SECCOMP_RET_ALLOW),
         )
 
         @JvmStatic
@@ -118,17 +113,15 @@ internal class SeccompActionTest {
         assertEquals(NativeConstants.EPERM, deny.errno)
     }
 
-    @ParameterizedTest(name = "Action {0} -> rank {1}, priority {2}, kernel return {4}")
+    @ParameterizedTest(name = "Action {0} -> rank {1}, kernel return {3}")
     @MethodSource("actionRankings")
-    fun `verify action rank priority and kernel encoding`(
+    fun `verify action rank and kernel encoding`(
         action: SeccompAction,
         expectedRank: Int,
-        expectedPriority: Int,
         expectedNativeCode: Int,
         expectedKernelReturnCode: Int,
     ) {
         assertEquals(expectedRank, action.restrictivenessRank())
-        assertEquals(expectedPriority, action.priority)
         assertEquals(expectedNativeCode, action.nativeCode)
         assertEquals(expectedKernelReturnCode, action.toKernelReturnCode())
     }

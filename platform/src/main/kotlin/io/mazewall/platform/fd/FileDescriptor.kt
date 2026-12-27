@@ -119,6 +119,7 @@ public object FdEpoch {
         val owned: Boolean,
         val allocationSite: Throwable? = null,
         val synthetic: Boolean = false,
+        val testDisplayName: String? = null,
     )
 
     @MazewallInternal
@@ -126,11 +127,21 @@ public object FdEpoch {
         public val fd: Int,
         public val generation: Long,
         public val allocationSite: Throwable?,
+        public val testDisplayName: String? = null,
     )
 
     private val sequence = java.util.concurrent.atomic
         .AtomicLong()
     private val table = ConcurrentHashMap<Int, Slot>()
+    private val activeTestDisplayName = ThreadLocal<String?>()
+
+    /** Optional test display name recorded on owned allocations when `mazewall.leakAudit=true`. */
+    @MazewallInternal
+    public var currentTestDisplayName: String?
+        get() = activeTestDisplayName.get()
+        set(value) {
+            if (value == null) activeTestDisplayName.remove() else activeTestDisplayName.set(value)
+        }
 
     private val leakAuditEnabled: Boolean
         get() = System.getProperty("mazewall.leakAudit")?.equals("true", ignoreCase = true) == true
@@ -145,8 +156,15 @@ public object FdEpoch {
     ): Long {
         if (fd < 0) return 0L
         val identity = nextIdentity()
-        val allocationSite = if (leakAuditEnabled) Throwable("FdEpoch owned allocation (fd=$fd)") else null
-        table[fd] = Slot(identity, true, allocationSite, synthetic)
+        val testName = if (leakAuditEnabled) currentTestDisplayName else null
+        val allocationSite =
+            if (leakAuditEnabled) {
+                val suffix = testName?.let { ", test=$it" }.orEmpty()
+                Throwable("FdEpoch owned allocation (fd=$fd$suffix)")
+            } else {
+                null
+            }
+        table[fd] = Slot(identity, true, allocationSite, synthetic, testName)
         return identity
     }
 
@@ -155,7 +173,7 @@ public object FdEpoch {
     public fun snapshotOwned(): List<LiveOwnedDescriptor> =
         table.entries
             .filter { it.value.owned }
-            .map { LiveOwnedDescriptor(it.key, it.value.generation, it.value.allocationSite) }
+            .map { LiveOwnedDescriptor(it.key, it.value.generation, it.value.allocationSite, it.value.testDisplayName) }
             .sortedBy { it.generation }
 
     /** Returns every currently live real (non-synthetic) owned descriptor tracked in the epoch registry. */
@@ -163,7 +181,7 @@ public object FdEpoch {
     public fun snapshotRealOwned(): List<LiveOwnedDescriptor> =
         table.entries
             .filter { it.value.owned && !it.value.synthetic }
-            .map { LiveOwnedDescriptor(it.key, it.value.generation, it.value.allocationSite) }
+            .map { LiveOwnedDescriptor(it.key, it.value.generation, it.value.allocationSite, it.value.testDisplayName) }
             .sortedBy { it.generation }
 
     private fun nextIdentity(): Long =

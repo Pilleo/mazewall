@@ -6,6 +6,7 @@ import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readByte
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.fd.FdEpoch
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
@@ -31,16 +32,29 @@ public object SubprocessPipeCleaner {
     private val gcRescues =
         java.util.concurrent.atomic
             .AtomicLong(0L)
+    private val rescueTestNames =
+        java.util.concurrent.ConcurrentHashMap
+            .newKeySet<String>()
 
     /** Records that the GC Cleaner rescued an unclosed descriptor (called only from Cleaner runnables). */
-    public fun recordGcRescue() {
+    public fun recordGcRescue(testDisplayName: String? = null) {
         if (System.getProperty("mazewall.leakAudit")?.equals("true", ignoreCase = true) == true) {
             gcRescues.incrementAndGet()
+            if (testDisplayName != null) {
+                rescueTestNames.add(testDisplayName)
+            }
         }
     }
 
     /** Returns and resets the number of unclosed descriptors rescued by the Cleaner. */
     public fun drainGcRescues(): Long = gcRescues.getAndSet(0L)
+
+    /** Returns and clears the test display names attributed to GC Cleaner rescues. */
+    public fun drainGcRescueTestNames(): Set<String> {
+        val snapshot = rescueTestNames.toSet()
+        rescueTestNames.removeAll(snapshot)
+        return snapshot
+    }
 }
 
 private data class PipeState(
@@ -71,6 +85,12 @@ public class PipeReadinessCoordinator(
     private val stateRef = AtomicReference(PipeState())
     private val descriptorClosed = AtomicBoolean(false)
     private val explicitClose = AtomicBoolean(false)
+    private val allocatedInTest: String? =
+        if (System.getProperty("mazewall.leakAudit")?.equals("true", ignoreCase = true) == true) {
+            FdEpoch.currentTestDisplayName
+        } else {
+            null
+        }
 
     internal fun markExplicitClose() {
         explicitClose.set(true)
@@ -151,7 +171,7 @@ public class PipeReadinessCoordinator(
 
     override fun run() {
         if (!explicitClose.get() && !descriptorClosed.get()) {
-            SubprocessPipeCleaner.recordGcRescue()
+            SubprocessPipeCleaner.recordGcRescue(allocatedInTest)
         }
         close()
     }

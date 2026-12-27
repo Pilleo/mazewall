@@ -397,4 +397,28 @@ public object Layouts {
     public const val POSIX_SPAWN_FILE_ACTIONS_SIZE: Long = 256L
     public const val SIGSET_SIZE: Long = 128L
     public const val OPAQUE_BUFFER_ALIGNMENT: Long = 8L
+
+    /**
+     * Corresponds to `struct timespec` in `<time.h>`.
+     */
+    public val TIMESPEC: StructLayout = MemoryLayout.structLayout(
+        NATIVE_LONG.withName("tv_sec"),
+        NATIVE_LONG.withName("tv_nsec"),
+    )
+    public val TIMESPEC_SIZE: Long = TIMESPEC.byteSize()
+    public val TIMESPEC_SEC_OFFSET: Long = TIMESPEC.byteOffset(MemoryLayout.PathElement.groupElement("tv_sec"))
+    public val TIMESPEC_NSEC_OFFSET: Long = TIMESPEC.byteOffset(MemoryLayout.PathElement.groupElement("tv_nsec"))
+
+    /**
+     * Corresponds to `struct ucred` in `<sys/socket.h>` (`SO_PEERCRED`).
+     */
+    public val UCRED: StructLayout = MemoryLayout.structLayout(
+        NATIVE_INT.withName("pid"),
+        NATIVE_INT.withName("uid"),
+        NATIVE_INT.withName("gid"),
+    )
+    public val UCRED_SIZE: Long = UCRED.byteSize()
+    public val UCRED_PID_OFFSET: Long = UCRED.byteOffset(MemoryLayout.PathElement.groupElement("pid"))
+    public val UCRED_UID_OFFSET: Long = UCRED.byteOffset(MemoryLayout.PathElement.groupElement("uid"))
+    public val UCRED_GID_OFFSET: Long = UCRED.byteOffset(MemoryLayout.PathElement.groupElement("gid"))
 }

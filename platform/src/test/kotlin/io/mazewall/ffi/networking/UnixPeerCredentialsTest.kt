@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class UnixPeerCredentialsTest {
@@ -36,6 +37,22 @@ class UnixPeerCredentialsTest {
                     assertEquals(expectedUid, actual.uid)
                     assertEquals(expectedGid, actual.gid)
                     assertTrue(actual.pid > 0)
+                    UnixPeerCredentials.verifyPeer(
+                        engine = LinuxNative,
+                        socket = socket,
+                        expectedPid = ProcessHandle.current().pid(),
+                        expectedUid = expectedUid,
+                        expectedGid = expectedGid.toInt(),
+                    )
+                    assertFailsWith<SecurityException> {
+                        UnixPeerCredentials.verifyPeer(
+                            engine = LinuxNative,
+                            socket = socket,
+                            expectedPid = ProcessHandle.current().pid(),
+                            expectedUid = expectedUid,
+                            expectedGid = expectedGid.toInt() + 1,
+                        )
+                    }
                 }
             } finally {
                 LinuxNative.fileSystem.close(first)
