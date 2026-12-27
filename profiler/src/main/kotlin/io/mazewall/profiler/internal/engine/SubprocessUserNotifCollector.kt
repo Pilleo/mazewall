@@ -90,6 +90,7 @@ internal data class SubprocessCollectionResult(
     val stackOriginCounts: StackSlotOriginCounts = StackSlotOriginCounts(),
 )
 
+// SUPPRESSION-RATIONALE: [single-threaded-owner] Collection state (observations, warnings, stackProfile) is mutated exclusively on the collector thread; only stopStateRef/stopFdLock coordinate stop/retire handoff.
 @Suppress("ConcurrentMutableStateBudget")
 internal class SubprocessUserNotifCollector(
     private val engine: NativeEngine,
