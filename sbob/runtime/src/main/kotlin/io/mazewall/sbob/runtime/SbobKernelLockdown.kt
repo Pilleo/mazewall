@@ -1,5 +1,6 @@
 package io.mazewall.sbob.runtime
 
+import io.mazewall.enforcer.api.KernelFeatureMatrix
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.Uncompiled
@@ -12,19 +13,9 @@ import java.nio.file.Path
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
-/** Host kernel feature snapshot inspected before installing Stage K0 / Stage K1 confinement. */
-public data class KernelCapabilities(
-    public val isLinux: Boolean,
-    public val seccompSupported: Boolean,
-    public val seccompTsyncSupported: Boolean,
-    public val landlockSupported: Boolean,
-    public val landlockAbiVersion: Int,
-    public val landlockTsyncSupported: Boolean,
-)
-
 /** Pluggable kernel enforcement SPI allowing deterministic host-safe verification alongside Linux native runs. */
 public interface KernelEnforcementBackend {
-    public fun probeCapabilities(): KernelCapabilities
+    public fun probeCapabilities(): KernelFeatureMatrix
 
     public fun installProcessSeccomp(policy: Policy<PolicyScope.ProcessWideSafe, Uncompiled>)
 
@@ -194,7 +185,7 @@ public object SbobKernelLockdown {
     private fun applyStageK1Landlock(
         plan: StageK1Plan,
         tsyncPolicy: LandlockTsyncPolicy,
-        caps: KernelCapabilities,
+        caps: KernelFeatureMatrix,
         backend: KernelEnforcementBackend,
         denyExecute: Boolean,
         denyTcpBind: Boolean,
@@ -248,11 +239,11 @@ public object SbobKernelLockdown {
     }
 
     private fun requireBaselineKernel(
-        caps: KernelCapabilities,
+        caps: KernelFeatureMatrix,
         profile: SbobJvmProfile,
         requiresAbiV8: Boolean,
     ) {
-        if (!caps.isLinux || !caps.seccompSupported || !caps.seccompTsyncSupported) {
+        if (!caps.seccompSupported || !caps.seccompTsyncSupported) {
             throw SbobFailureException(
                 ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
                 "Linux kernel with Seccomp-BPF and SECCOMP_FILTER_FLAG_TSYNC is required for SBoB enforcement",

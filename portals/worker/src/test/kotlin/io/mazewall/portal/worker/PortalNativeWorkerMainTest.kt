@@ -209,4 +209,32 @@ class PortalNativeWorkerMainTest {
             )
         }
     }
+
+    @Test
+    fun `hardenProcessStartup disables core dumps and fails closed on native error`() {
+        var calls = 0
+        var shouldFail = false
+        val real = LinuxNative.snapshot()
+        val engine =
+            object : io.mazewall.platform.engine.NativeEngine by real {
+                override val process: io.mazewall.platform.engine.NativeProcess =
+                    object : io.mazewall.platform.engine.NativeProcess by real.process {
+                        override fun disableCoreDumps(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+                            calls++
+                            return if (shouldFail) {
+                                LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.EPERM, -1L)
+                            } else {
+                                LinuxNative.SyscallResult.Success(0L)
+                            }
+                        }
+                    }
+            }
+        PortalNativeWorkerMain.hardenProcessStartup(engine)
+        assertEquals(1, calls)
+        shouldFail = true
+        assertFailsWith<io.mazewall.platform.engine.NativeSyscallException> {
+            PortalNativeWorkerMain.hardenProcessStartup(engine)
+        }
+        assertEquals(2, calls)
+    }
 }

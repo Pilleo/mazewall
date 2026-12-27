@@ -2,6 +2,7 @@
 
 package io.mazewall.portal.codegen
 
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.spi.PortalWorkerBundleFormat
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
@@ -23,6 +24,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /** Packages the curated worker runtime as a deterministic ZIP consumed by the portal runtime. */
+@MazewallInternal
 @CacheableTask
 public abstract class PortalWorkerBundleTask : DefaultTask() {
     // Archive entries embed each JAR's basename and exact bytes.

@@ -78,6 +78,10 @@ public object PortalNativeWorkerMain {
         }
     }
 
+    internal fun hardenProcessStartup(engine: NativeEngine) {
+        PortalWorkerOpenFiles.disableCoreDumps(engine)
+    }
+
     private fun runWorker(
         args: Array<String>,
         extraBuiltinDispatch: NativeExtraBuiltinDispatch?,
@@ -86,6 +90,7 @@ public object PortalNativeWorkerMain {
         val config = parseArgs(args)
         val isolateDispatch = validateConfig(config)
         val engine = LinuxNative.snapshot()
+        hardenProcessStartup(engine)
         val sockets = RealSocketManager
         // Adopt FD 3 and configure O_NONBLOCK before installing TSYNC Seccomp (which denies fcntl(F_SETFL)).
         val connected = PortalSeqpacketBridge.adoptInheritedStream(engine, config.inheritedFd, MIN_DUP_FD)

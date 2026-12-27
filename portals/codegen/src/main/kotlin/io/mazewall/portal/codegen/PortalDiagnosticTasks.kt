@@ -19,6 +19,7 @@ import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
 
 /** Validates configured service bindings against the same bundle used at launch. */
+@MazewallInternal
 @DisableCachingByDefault(because = "The task reports validation failures and has no reusable outputs.")
 public open class PortalCheckTask : DefaultTask() {
     @get:Input
@@ -71,6 +72,7 @@ public open class PortalCheckTask : DefaultTask() {
 }
 
 /** Prints stable configured service metadata without executing worker code. */
+@MazewallInternal
 @DisableCachingByDefault(because = "The task writes diagnostic output rather than reusable artifacts.")
 public abstract class PortalDescribeTask : DefaultTask() {
     @get:Input

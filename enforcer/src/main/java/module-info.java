@@ -10,10 +10,8 @@ module io.mazewall.enforcer {
     exports io.mazewall.enforcer.api.execution;
     exports io.mazewall.enforcer.diagnostics;
 
-    exports io.mazewall.enforcer.internal to io.mazewall.profiler;
     exports io.mazewall.enforcer.internal.seccomp to io.mazewall.profiler;
     exports io.mazewall.enforcer.subprocess to io.mazewall.profiler;
-    exports io.mazewall.ffi.enforcer to io.mazewall.profiler;
     exports io.mazewall.ffi.enforcer.networking to io.mazewall.profiler;
     exports io.mazewall.landlock to io.mazewall.profiler;
     exports io.mazewall.seccomp to io.mazewall.profiler;

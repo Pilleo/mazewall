@@ -5,14 +5,17 @@ import io.mazewall.platform.lifecycle.MazewallInternal
 /** Outcome of executing a single portal RPC inside an isolated native micro-heap. */
 @MazewallInternal
 public sealed interface NativeIsolateOutcome {
+    @MazewallInternal
     public class Success(
         public val payload: ByteArray,
     ) : NativeIsolateOutcome
 
+    @MazewallInternal
     public data class GuestFailure(
         public val message: String,
     ) : NativeIsolateOutcome
 
+    @MazewallInternal
     public data class Unsupported(
         public val reason: String,
     ) : NativeIsolateOutcome

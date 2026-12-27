@@ -3,7 +3,7 @@ package io.mazewall.sbob.micronaut.internal;
 import io.mazewall.enforcer.api.Policy;
 import io.mazewall.enforcer.api.PolicyScope;
 import io.mazewall.enforcer.api.PolicyState;
-import io.mazewall.sbob.runtime.KernelCapabilities;
+import io.mazewall.enforcer.api.KernelFeatureMatrix;
 import io.mazewall.sbob.runtime.KernelEnforcementBackend;
 import java.nio.file.Path;
 import java.util.Set;
@@ -18,8 +18,8 @@ public final class DryRunMicronautKernelBackend implements KernelEnforcementBack
     public DryRunMicronautKernelBackend() {}
 
     @Override
-    public KernelCapabilities probeCapabilities() {
-        return new KernelCapabilities(true, true, true, true, DRY_RUN_LANDLOCK_ABI, true);
+    public KernelFeatureMatrix probeCapabilities() {
+        return new KernelFeatureMatrix(true, true, false, DRY_RUN_LANDLOCK_ABI, false);
     }
 
     @Override

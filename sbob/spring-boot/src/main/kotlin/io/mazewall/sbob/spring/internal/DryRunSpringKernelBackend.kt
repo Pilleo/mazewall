@@ -1,9 +1,9 @@
 package io.mazewall.sbob.spring.internal
 
+import io.mazewall.enforcer.api.KernelFeatureMatrix
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.Uncompiled
-import io.mazewall.sbob.runtime.KernelCapabilities
 import io.mazewall.sbob.runtime.KernelEnforcementBackend
 import java.nio.file.Path
 
@@ -14,14 +14,12 @@ import java.nio.file.Path
  * `kernelMode=dry-run`.
  */
 internal class DryRunSpringKernelBackend : KernelEnforcementBackend {
-    override fun probeCapabilities(): KernelCapabilities =
-        KernelCapabilities(
-            isLinux = true,
+    override fun probeCapabilities(): KernelFeatureMatrix =
+        KernelFeatureMatrix(
             seccompSupported = true,
             seccompTsyncSupported = true,
-            landlockSupported = true,
+            seccompUserNotifSupported = false,
             landlockAbiVersion = DRY_RUN_LANDLOCK_ABI,
-            landlockTsyncSupported = true,
         )
 
     override fun installProcessSeccomp(policy: Policy<PolicyScope.ProcessWideSafe, Uncompiled>) {

@@ -27,7 +27,13 @@ kotlin {
         optIn.set(emptyList())
     }
     @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
-    abiValidation()
+    abiValidation {
+        filters {
+            exclude {
+                annotatedWith.add("io.mazewall.platform.lifecycle.MazewallInternal")
+            }
+        }
+    }
 }
 
 configureJpmsModule("io.mazewall.sbob.runtime")

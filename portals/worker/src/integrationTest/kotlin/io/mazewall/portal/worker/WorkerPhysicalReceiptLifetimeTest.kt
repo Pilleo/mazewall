@@ -1,14 +1,15 @@
 package io.mazewall.portal.worker
 
+import io.mazewall.platform.process.JavaAgentSelection
 import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
 import io.mazewall.platform.process.RealProcessLauncher
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 
 class WorkerPhysicalReceiptLifetimeTest {
@@ -20,9 +21,10 @@ class WorkerPhysicalReceiptLifetimeTest {
                 JvmChildSpec(
                     mainClass = HeldShutdownWorkerMain::class.java.name,
                     classpath = System.getProperty("java.class.path"),
+                    javaAgents = JavaAgentSelection.None,
                 ),
             )
-        val output = LinkedBlockingQueue<String>(64)
+        val output = LinkedBlockingQueue<String>()
         val pump = Thread.ofPlatform().daemon(true).start {
             child.inputStream.bufferedReader().useLines { lines -> lines.forEach { output.offer(it.take(1024)) } }
         }
@@ -65,11 +67,12 @@ internal object HeldShutdownWorkerMain {
         }
         val owner = PortalWorkerProcessReceiptLifetime()
         owner.retain(actual)
-        val shutting = AtomicBoolean()
+        val shutting = CountDownLatch(1)
+        val guestExecuting = CountDownLatch(1)
         Runtime.getRuntime().addShutdownHook(
             Thread({
-                shutting.set(true)
-                Thread.sleep(1000) // Other shutdown hooks can finish while this guest remains alive.
+                shutting.countDown()
+                check(guestExecuting.await(10, TimeUnit.SECONDS)) { "live-guest did not execute during shutdown" }
                 check(owner.isRetaining(actual)) { "actual receipt owner cleared before process end" }
                 println("HELD_SHUTDOWN_ACTUAL_UNSUPERVISED_RECEIPT_RETAINED")
                 System.out.flush()
@@ -77,9 +80,10 @@ internal object HeldShutdownWorkerMain {
             }, "held-guest-shutdown"),
         )
         Thread {
-            while (!shutting.get()) Thread.yield()
+            shutting.await(10, TimeUnit.SECONDS)
             println("NONDAEMON_GUEST_EXECUTING_DURING_SHUTDOWN")
             System.out.flush()
+            guestExecuting.countDown()
             Thread.sleep(30000)
         }.apply {
             name = "live-guest"

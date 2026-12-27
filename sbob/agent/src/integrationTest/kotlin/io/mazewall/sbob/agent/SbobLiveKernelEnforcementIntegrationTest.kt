@@ -52,14 +52,13 @@ class SbobLiveKernelEnforcementIntegrationTest {
 
         val caps = SbobKernelLockdown.defaultBackend().probeCapabilities()
         val kernelReady =
-            caps.isLinux &&
-                caps.seccompSupported &&
+            caps.seccompSupported &&
                 caps.seccompTsyncSupported &&
                 caps.landlockSupported &&
                 caps.landlockAbiVersion >= 1
         Assumptions.assumeTrue(
             kernelReady,
-            "Requires Linux kernel capabilities (requireLandlock=$requireLandlock, isLinux=${caps.isLinux}, " +
+            "Requires Linux kernel capabilities (requireLandlock=$requireLandlock, " +
                 "seccompTsync=${caps.seccompTsyncSupported}, landlock=${caps.landlockSupported})",
         )
 
