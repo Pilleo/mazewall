@@ -1,7 +1,7 @@
 ---
-status: proposal
+status: active
 owner_packages: ["io.mazewall.profiler.api", "io.mazewall.profiler.internal", "io.mazewall.enforcer.internal.supervisor"]
-last_verified: 2026-12-26
+last_verified: 2026-12-27
 ---
 
 # Architecture B: Unprivileged JVMTI-Slot + `USER_NOTIF` Hybrid & Unified Operator Workflow
@@ -116,6 +116,6 @@ How the three stages consume it:
 
 ## 6. Phased Adoption & Exit Criteria
 
-1. **Phase 0 (now):** Land Track 1 (Pure JVMTI unprivileged seeding), Track 2 (`src/tooling` prune), and the two real-kernel E2E tests (non-`--pid=host` container PID-ns + confined seed-to-enforce).
-2. **Phase 1:** Prototype the Architecture B TLS slot agent + `process_vm_readv` reader behind an opt-in flag in `:profiler` (zero changes to `:profiler-jvmti-ebpf`), verifying `x86_64` and `aarch64` parity plus `stack_origin = UNKNOWN` on raw FFM `openat`.
-3. **Phase 2:** Add `--artifacts pinned-artifacts.json` to `corridor-plan` and a thin `LiveCorridorBootstrap` helper in `:enforcer`, keeping existing CLI flags as compatible aliases.
+1. **Phase 0 (done):** Landed Track 1 (Pure JVMTI unprivileged seeding), Track 2 (`src/tooling` prune), and the two real-kernel E2E tests (non-`--pid=host` container PID-ns + confined seed-to-enforce).
+2. **Phase 1 (implemented):** Architecture B native agent `libmazewall_stack_slot.so` (`profiler-jvmti-ebpf/native/include/stack_slot_abi.h`, `stack_slot_table.hpp`, `src/stack_slot_agent.cpp`) and internal `:profiler` `JvmtiStackSlotReader` + `SubprocessProfileRunner.runWithStackSlot(...)` exposed via `AgentCollectionMode.JVMTI_USER_NOTIF` / `jvmti-ebpf-tools agent-run --mode jvmti-usernotif` (zero changes to `:profiler/api` or `module-info.java`), verified unprivileged in `JvmtiStackSlotUserNotifIntegrationTest`.
+3. **Phase 2 (done):** Added `--artifacts pinned-artifacts.json` (`mazewall-artifacts/v1`) to `corridor-plan` / `agent-run` and `LiveCorridorBootstrap.renderProbeSpec(...)` in `:enforcer`, keeping existing CLI flags as compatible aliases.

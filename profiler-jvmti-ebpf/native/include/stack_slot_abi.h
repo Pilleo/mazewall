@@ -1,0 +1,150 @@
+#ifndef MAZEWALL_STACK_SLOT_ABI_H
+#define MAZEWALL_STACK_SLOT_ABI_H
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+
+namespace mazewall::stack_slot {
+
+inline constexpr uint32_t kBootstrapMagic = 0x4D575353u;  // "MWSS"
+inline constexpr uint32_t kBootstrapVersion = 1u;
+
+inline constexpr uint32_t kMaxSlots = 256u;
+inline constexpr uint32_t kMaxFrames = 64u;
+inline constexpr uint32_t kMaxDictEntries = 4096u;
+inline constexpr uint32_t kMaxDictStringBytes = 1048576u;  // 1 MiB
+
+// Slot flags (mw_stack_slot_v1::flags).
+inline constexpr uint32_t MW_SLOT_FLAG_ACTIVE = 1u << 0;
+inline constexpr uint32_t MW_SLOT_FLAG_VIRTUAL_THREAD = 1u << 1;
+inline constexpr uint32_t MW_SLOT_FLAG_TRUNCATED = 1u << 2;
+inline constexpr uint32_t MW_SLOT_FLAG_CAPTURE_FAILED = 1u << 3;
+inline constexpr uint32_t MW_SLOT_FLAG_GENERATION_INVALID = 1u << 4;
+
+// Binding kind identifiers (mw_stack_slot_v1::binding_kind).
+enum BindingKind : uint32_t {
+    MW_BINDING_UNKNOWN = 0u,
+    MW_BINDING_OPEN0 = 1u,
+    MW_BINDING_OPENAT0 = 2u,
+    MW_BINDING_UNLINK0 = 3u,
+    MW_BINDING_UNLINKAT0 = 4u,
+    MW_BINDING_MKDIR0 = 5u,
+    MW_BINDING_RMDIR0 = 6u,
+    MW_BINDING_RENAME0 = 7u,
+    MW_BINDING_RENAMEAT0 = 8u,
+    MW_BINDING_CHMOD0 = 9u,
+    MW_BINDING_CONNECT0 = 10u,
+    MW_BINDING_BIND0 = 11u,
+    MW_BINDING_FORK_AND_EXEC = 12u,
+};
+
+struct mw_stack_slot_frame_v1 {
+    uint32_t method_entry_id;
+    int32_t bci;
+};
+
+struct alignas(64) mw_stack_slot_v1 {
+    std::atomic<uint64_t> seq;        // even = stable, odd = writing
+    std::atomic<int32_t> tid;         // 0 = unused, >0 = Linux SYS_gettid
+    uint32_t flags;                   // MW_SLOT_FLAG_*
+    uint64_t invocation_id;
+    uint64_t symbol_generation;
+    uint32_t binding_kind;
+    uint32_t depth;                   // 0..kMaxFrames
+    mw_stack_slot_frame_v1 frames[kMaxFrames];
+};
+
+struct mw_stack_dict_entry_v1 {
+    uint32_t owner_off;
+    uint16_t owner_len;
+    uint16_t flags;
+    uint32_t name_off;
+    uint16_t name_len;
+    uint16_t desc_len;
+    uint32_t desc_off;
+    uint32_t reserved;
+};
+
+struct mw_stack_dict_v1 {
+    std::atomic<uint32_t> entry_count;        // 0..kMaxDictEntries
+    std::atomic<uint32_t> string_bytes_used;  // 0..kMaxDictStringBytes
+    mw_stack_dict_entry_v1 entries[kMaxDictEntries];
+    char strings[kMaxDictStringBytes];
+};
+
+struct mw_stack_slot_bootstrap_v1 {
+    uint32_t magic;        // kBootstrapMagic ("MWSS")
+    uint32_t version;      // kBootstrapVersion (1)
+    uint32_t pid;          // target JVM PID
+    uint32_t max_slots;    // kMaxSlots (256)
+    uint64_t slots_addr;   // virtual address of mw_stack_slot_v1[max_slots]
+    uint64_t dict_addr;    // virtual address of mw_stack_dict_v1
+    uint32_t slot_stride;  // sizeof(mw_stack_slot_v1)
+    uint32_t dict_bytes;   // sizeof(mw_stack_dict_v1)
+    uint64_t generation;   // monotonically increasing generation at bootstrap write
+    uint64_t reserved[2];  // zero
+};
+
+// Lock-free atomic guarantees required for cross-process process_vm_readv reads.
+static_assert(std::atomic<uint64_t>::is_always_lock_free, "atomic<uint64_t> must be lock-free");
+static_assert(std::atomic<int32_t>::is_always_lock_free, "atomic<int32_t> must be lock-free");
+static_assert(std::atomic<uint32_t>::is_always_lock_free, "atomic<uint32_t> must be lock-free");
+
+// Exact layout checks: mw_stack_slot_frame_v1
+static_assert(sizeof(mw_stack_slot_frame_v1) == 8, "mw_stack_slot_frame_v1 size");
+static_assert(offsetof(mw_stack_slot_frame_v1, method_entry_id) == 0);
+static_assert(offsetof(mw_stack_slot_frame_v1, bci) == 4);
+
+// Exact layout checks: mw_stack_slot_v1
+static_assert(alignof(mw_stack_slot_v1) == 64, "mw_stack_slot_v1 alignment");
+static_assert(sizeof(mw_stack_slot_v1) == 576, "mw_stack_slot_v1 size");
+static_assert(offsetof(mw_stack_slot_v1, seq) == 0);
+static_assert(offsetof(mw_stack_slot_v1, tid) == 8);
+static_assert(offsetof(mw_stack_slot_v1, flags) == 12);
+static_assert(offsetof(mw_stack_slot_v1, invocation_id) == 16);
+static_assert(offsetof(mw_stack_slot_v1, symbol_generation) == 24);
+static_assert(offsetof(mw_stack_slot_v1, binding_kind) == 32);
+static_assert(offsetof(mw_stack_slot_v1, depth) == 36);
+static_assert(offsetof(mw_stack_slot_v1, frames) == 40);
+
+// Exact layout checks: mw_stack_dict_entry_v1
+static_assert(sizeof(mw_stack_dict_entry_v1) == 24, "mw_stack_dict_entry_v1 size");
+static_assert(offsetof(mw_stack_dict_entry_v1, owner_off) == 0);
+static_assert(offsetof(mw_stack_dict_entry_v1, owner_len) == 4);
+static_assert(offsetof(mw_stack_dict_entry_v1, flags) == 6);
+static_assert(offsetof(mw_stack_dict_entry_v1, name_off) == 8);
+static_assert(offsetof(mw_stack_dict_entry_v1, name_len) == 12);
+static_assert(offsetof(mw_stack_dict_entry_v1, desc_len) == 14);
+static_assert(offsetof(mw_stack_dict_entry_v1, desc_off) == 16);
+static_assert(offsetof(mw_stack_dict_entry_v1, reserved) == 20);
+
+// Exact layout checks: mw_stack_dict_v1
+static_assert(sizeof(mw_stack_dict_v1) == 1146888, "mw_stack_dict_v1 size");
+static_assert(offsetof(mw_stack_dict_v1, entry_count) == 0);
+static_assert(offsetof(mw_stack_dict_v1, string_bytes_used) == 4);
+static_assert(offsetof(mw_stack_dict_v1, entries) == 8);
+static_assert(offsetof(mw_stack_dict_v1, strings) == 98312);
+
+// Exact layout checks: mw_stack_slot_bootstrap_v1
+static_assert(sizeof(mw_stack_slot_bootstrap_v1) == 64, "mw_stack_slot_bootstrap_v1 size");
+static_assert(offsetof(mw_stack_slot_bootstrap_v1, magic) == 0);
+static_assert(offsetof(mw_stack_slot_bootstrap_v1, version) == 4);
+static_assert(offsetof(mw_stack_slot_bootstrap_v1, pid) == 8);
+static_assert(offsetof(mw_stack_slot_bootstrap_v1, max_slots) == 12);
+static_assert(offsetof(mw_stack_slot_bootstrap_v1, slots_addr) == 16);
+static_assert(offsetof(mw_stack_slot_bootstrap_v1, dict_addr) == 24);
+static_assert(offsetof(mw_stack_slot_bootstrap_v1, slot_stride) == 32);
+static_assert(offsetof(mw_stack_slot_bootstrap_v1, dict_bytes) == 36);
+static_assert(offsetof(mw_stack_slot_bootstrap_v1, generation) == 40);
+static_assert(offsetof(mw_stack_slot_bootstrap_v1, reserved) == 48);
+
+// Standard-layout sanity check for atomic structs (note: std::atomic is trivially destructible
+// on GCC/libstdc++ for lock-free integer types, and we check size/offset explicitly above).
+static_assert(sizeof(std::atomic<uint64_t>) == sizeof(uint64_t));
+static_assert(sizeof(std::atomic<int32_t>) == sizeof(int32_t));
+static_assert(sizeof(std::atomic<uint32_t>) == sizeof(uint32_t));
+
+}  // namespace mazewall::stack_slot
+
+#endif  // MAZEWALL_STACK_SLOT_ABI_H
