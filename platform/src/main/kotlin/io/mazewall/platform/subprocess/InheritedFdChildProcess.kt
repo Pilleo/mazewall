@@ -7,7 +7,6 @@ import io.mazewall.ffi.networking.SeqpacketSocket
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
-import io.mazewall.platform.engine.getFdPairOrThrow
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
@@ -295,23 +294,18 @@ public object InheritedFdChildProcess {
                     childOwned.add(normalizedChildSock)
                     bindings.add(Dup2Binding(normalizedChildSock.value, INHERITED_FD))
 
-                    val closeStrategy =
-                        if (engine.subprocess.spawnCapabilities().hasAddCloseFromNp) {
-                            ChildCloseStrategy.CloseFrom(MIN_UNRESERVED_FD)
-                        } else {
-                            ChildCloseStrategy.CloseRangeUnshare(MIN_UNRESERVED_FD)
-                        }
+                    val closeStrategy = PosixSpawnCore.selectCloseStrategy(engine, MIN_UNRESERVED_FD)
                     val plan = SubprocessFileActionsPlan(spec.workingDir, bindings, closeStrategy, MIN_UNRESERVED_FD)
                     try {
                         SubprocessSpawnHelper.spawn(engine, spec.executablePath, spec.argv, spec.envp, plan)
                     } finally {
-                        closeQuietly(engine, childOwned)
+                        PosixSpawnCore.closeQuietly(engine, childOwned)
                     }
                 },
                 rollback = {
-                    closeQuietly(engine, listOfNotNull(parentSock, parentStdin, parentStdout, parentStderr) + childOwned)
+                    PosixSpawnCore.closeQuietly(engine, listOfNotNull(parentSock, parentStdin, parentStdout, parentStderr) + childOwned)
                     if (childSock.isLiveForIo() && childSock !in childOwned) {
-                        closeQuietly(engine, listOf(childSock))
+                        PosixSpawnCore.closeQuietly(engine, listOf(childSock))
                     }
                 },
             )
@@ -324,7 +318,7 @@ public object InheritedFdChildProcess {
                     attempt { val _ = engine.process.kill(childPid, NativeConstants.SIGKILL) }
                     attempt { ProcessHandle.of(childPid.toLong()).ifPresent { it.destroyForcibly() } }
                     attempt { reapChildBestEffort(engine, childPid) }
-                    attempt { closeQuietly(engine, listOfNotNull(parentSock, parentStdin, parentStdout, parentStderr)) }
+                    attempt { PosixSpawnCore.closeQuietly(engine, listOfNotNull(parentSock, parentStdin, parentStdout, parentStderr)) }
                 },
             )
         return NativeChildHandle(
@@ -365,11 +359,11 @@ public object InheritedFdChildProcess {
                 null
             }
             ChildStdio.Pipe -> {
-                val (readEnd, writeEnd) = createPipe(engine, "stdin")
+                val (readEnd, writeEnd) = PosixSpawnCore.createPipe(engine, "stdin")
                 val normalizedRead =
                     ResourceRetirement.runWithRollback(
                         action = { normalizeChildStdioFd(engine, readEnd, FileDescriptorRole.Pipe, MIN_UNRESERVED_FD) },
-                        rollback = { closeQuietly(engine, listOf(writeEnd)) },
+                        rollback = { PosixSpawnCore.closeQuietly(engine, listOf(writeEnd)) },
                     )
                 childOwned.add(normalizedRead)
                 bindings.add(Dup2Binding(normalizedRead.value, STDIN_FD))
@@ -391,11 +385,11 @@ public object InheritedFdChildProcess {
                 null
             }
             ChildStdio.Pipe -> {
-                val (readEnd, writeEnd) = createPipe(engine, "fd$targetFd")
+                val (readEnd, writeEnd) = PosixSpawnCore.createPipe(engine, "fd$targetFd")
                 val normalizedWrite =
                     ResourceRetirement.runWithRollback(
                         action = { normalizeChildStdioFd(engine, writeEnd, FileDescriptorRole.Pipe, MIN_UNRESERVED_FD) },
-                        rollback = { closeQuietly(engine, listOf(readEnd)) },
+                        rollback = { PosixSpawnCore.closeQuietly(engine, listOf(readEnd)) },
                     )
                 childOwned.add(normalizedWrite)
                 bindings.add(Dup2Binding(normalizedWrite.value, targetFd))
@@ -440,17 +434,6 @@ public object InheritedFdChildProcess {
         bindings.add(Dup2Binding(normalized.value, targetFd))
     }
 
-    private fun createPipe(
-        engine: NativeEngine,
-        label: String,
-    ): Pair<FileDescriptor<FileDescriptorRole.Pipe, FdState.Open, FdOwnership.Owned>, FileDescriptor<FileDescriptorRole.Pipe, FdState.Open, FdOwnership.Owned>> =
-        NativeArena.ofConfined().use { arena ->
-            val pipeFds = arena.allocate(2L * Int.SIZE_BYTES, Int.SIZE_BYTES.toLong())
-            engine.subprocess
-                .pipe2(pipeFds, NativeConstants.O_CLOEXEC)
-                .getFdPairOrThrow("pipe2($label)", FileDescriptorRole.Pipe)
-        }
-
     private fun reapChildBestEffort(
         engine: NativeEngine,
         childPid: Int,
@@ -468,7 +451,7 @@ public object InheritedFdChildProcess {
         try {
             pollWaitidUntilReaped(engine, pidfd)
         } finally {
-            closeQuietly(engine, listOf(pidfd))
+            PosixSpawnCore.closeQuietly(engine, listOf(pidfd))
         }
     }
 
@@ -496,19 +479,4 @@ public object InheritedFdChildProcess {
     }
 
     private const val REAP_ROLLBACK_TIMEOUT_SECONDS = 2L
-
-    private fun closeQuietly(
-        engine: NativeEngine,
-        fds: List<FileDescriptor<*, FdState.Open, FdOwnership.Owned>>,
-    ) {
-        for (fd in fds) {
-            if (fd.isLiveForIo()) {
-                try {
-                    fd.close(engine.fileSystem)
-                } catch (_: IOException) {
-                    // Best-effort cleanup of already-failing spawn descriptors.
-                }
-            }
-        }
-    }
 }

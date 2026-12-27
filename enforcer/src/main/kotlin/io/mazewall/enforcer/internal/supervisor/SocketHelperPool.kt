@@ -2,6 +2,7 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.internal.execution.PreparedHelperReadPlan
 import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.fd.retireAfter
 import java.util.concurrent.ArrayBlockingQueue
@@ -223,7 +224,7 @@ internal class SocketHelperPool private constructor(
             stage: ConfinedStage,
             deadline: ConfinedDeadline,
         ) {
-            val cleanup = SocketCleanup()
+            val cleanup = ResourceRetirement()
             cleanup.attempt {
                 val index = when (stage) {
                     is ConfinedStage.SetupAccepted -> 0
@@ -371,9 +372,9 @@ internal class SocketHelperPool private constructor(
                 if (jobs.isEmpty()) sessions -= this
                 jobs.toList()
             }
-            val cleanup = SocketCleanup()
+            val cleanup = ResourceRetirement()
             pending.forEach { job -> cleanup.attempt { job.cancel() } }
-            cleanup.rethrow()
+            cleanup.finish()
         }
 
         override fun retire() {
@@ -382,18 +383,18 @@ internal class SocketHelperPool private constructor(
                 retired = true
                 jobs.toList()
             }
-            val cleanup = SocketCleanup()
+            val cleanup = ResourceRetirement()
             cleanup.attempt { cancel() }
             pending.forEach { job ->
                 cleanup.attempt {
                 if (confined == null) {
-                    SocketCleanup.await(deadline - System.nanoTime()) { job.finished.await(it, TimeUnit.NANOSECONDS) }
+                    awaitCleanupDeadline(deadline - System.nanoTime()) { job.finished.await(it, TimeUnit.NANOSECONDS) }
                 } else {
                     job.awaitConfinedRetirement(deadline)
                 }
             }
             }
-            cleanup.rethrow()
+            cleanup.finish()
         }
 
         internal fun remove(job: Job) =
@@ -511,7 +512,7 @@ internal class SocketHelperPool private constructor(
             // task before reusing this slot, so stale cleanup cannot fill the queue.
             val pendingReap = synchronized(gate) { reapState.latchOrNull }
             pendingReap?.let { retired ->
-                outcome.cleanup.attempt { SocketCleanup.await(TimeUnit.SECONDS.toNanos(CLEANUP_SECONDS)) { retired.await(it, TimeUnit.NANOSECONDS) } }
+                outcome.cleanup.attempt { awaitCleanupDeadline(TimeUnit.SECONDS.toNanos(CLEANUP_SECONDS)) { retired.await(it, TimeUnit.NANOSECONDS) } }
             }
         }
 
@@ -544,7 +545,7 @@ internal class SocketHelperPool private constructor(
         }
 
         private fun runConfined(selected: Work.Confined) {
-            val cleanup = SocketCleanup()
+            val cleanup = ResourceRetirement()
             cleanup.attempt {
                 if (!selected.exchange.cancelled) selected.slot.runConfined(selected.exchange)
             }
@@ -563,10 +564,10 @@ internal class SocketHelperPool private constructor(
                     reapState = ReapState.InFlight(it)
                 }
             }
-            val enqueue = SocketCleanup()
+            val enqueue = ResourceRetirement()
             enqueue.attempt {
                 reaper.execute {
-                    val cleanup = SocketCleanup()
+                    val cleanup = ResourceRetirement()
                     cleanup.attempt {
                         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
                         selected.exchange.awaitQuiescence { deadline - System.nanoTime() }
@@ -594,7 +595,7 @@ internal class SocketHelperPool private constructor(
             val retry = synchronized(gate) { reapState.failureObserved }
             requestConfinedRetirement(retry)
             val attempt = synchronized(gate) { reapState.latchOrNull }
-            if (attempt != null) SocketCleanup.await(deadline - System.nanoTime()) { attempt.await(it, TimeUnit.NANOSECONDS) }
+            if (attempt != null) awaitCleanupDeadline(deadline - System.nanoTime()) { attempt.await(it, TimeUnit.NANOSECONDS) }
             val failure = synchronized(gate) {
                 val failed = reapState as? ReapState.Failed
                 if (failed != null) {
@@ -649,7 +650,7 @@ internal class SocketHelperPool private constructor(
                     return next
                 }
             }
-            SocketCleanup.await(deadline - System.nanoTime(), "Concurrent socket helper close timed out") {
+            awaitCleanupDeadline(deadline - System.nanoTime(), "Concurrent socket helper close timed out") {
                 existing.await(it, TimeUnit.NANOSECONDS)
             }
         }
@@ -662,11 +663,11 @@ internal class SocketHelperPool private constructor(
     private fun reap(action: () -> Unit): CountDownLatch {
         val finished = CountDownLatch(1)
         reaper.execute {
-            val cleanup = SocketCleanup()
+            val cleanup = ResourceRetirement()
             cleanup.attempt(action)
             cleanup.failure?.let { cleanupFailure.compareAndSet(null, it) }
             try {
-                cleanup.rethrow()
+                cleanup.finish()
             } finally {
                 finished.countDown()
             }

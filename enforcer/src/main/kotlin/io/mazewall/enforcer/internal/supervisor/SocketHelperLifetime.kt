@@ -1,10 +1,35 @@
 package io.mazewall.enforcer.internal.supervisor
 
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.Retireable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 private const val IO_QUIESCENCE_TIMEOUT_SECONDS = 5L
+
+/** Cleanup owns the deadline even when interrupted; restore the flag after draining. */
+internal fun awaitCleanupDeadline(
+    timeoutNanos: Long,
+    timeoutMessage: String = "Socket helper cleanup timed out",
+    wait: (Long) -> Boolean,
+) {
+    var interrupted = Thread.interrupted()
+    val deadline = System.nanoTime() + timeoutNanos
+    try {
+        while (true) {
+            val remaining = deadline - System.nanoTime()
+            check(remaining > 0) { timeoutMessage }
+            try {
+                check(wait(remaining)) { timeoutMessage }
+                return
+            } catch (_: InterruptedException) {
+                interrupted = true
+            }
+        }
+    } finally {
+        if (interrupted) Thread.currentThread().interrupt()
+    }
+}
 
 /** Stop admission immediately; commit each independent release only after it succeeds. */
 internal class SocketHelperLifetime(
@@ -40,7 +65,7 @@ internal class SocketHelperLifetime(
     private var closingAttempt: CountDownLatch? = null
 
     private fun retireStep(
-        cleanup: SocketCleanup,
+        cleanup: ResourceRetirement,
         step: ReleaseStep,
         action: () -> Unit,
     ) {
@@ -55,11 +80,11 @@ internal class SocketHelperLifetime(
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(IO_QUIESCENCE_TIMEOUT_SECONDS)
         val (attempt, active) = acquireCloseSlot(deadline)
         try {
-            if (active) SocketCleanup.await(deadline - System.nanoTime()) { ioQuiesced.await(it, TimeUnit.NANOSECONDS) }
-            val cleanup = SocketCleanup()
+            if (active) awaitCleanupDeadline(deadline - System.nanoTime()) { ioQuiesced.await(it, TimeUnit.NANOSECONDS) }
+            val cleanup = ResourceRetirement()
             retireStep(cleanup, ReleaseStep.Reap, reap)
             retireStep(cleanup, ReleaseStep.Channel, closeChannel)
-            cleanup.rethrow()
+            cleanup.finish()
         } finally {
             synchronized(ioGate) {
                 if (closingAttempt === attempt) closingAttempt = null
@@ -80,7 +105,7 @@ internal class SocketHelperLifetime(
                 }
                 activeClose
             }
-            SocketCleanup.await(deadline - System.nanoTime(), "Concurrent socket helper lifetime close timed out") {
+            awaitCleanupDeadline(deadline - System.nanoTime(), "Concurrent socket helper lifetime close timed out") {
                 existing.await(it, TimeUnit.NANOSECONDS)
             }
         }

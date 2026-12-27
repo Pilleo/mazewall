@@ -3,6 +3,7 @@ package io.mazewall.enforcer.internal.supervisor
 import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.Platform
+import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
 import io.mazewall.ffi.enforcer.internal.OwnedProcFdReopen
 import io.mazewall.ffi.enforcer.internal.PreparedPath
@@ -68,8 +69,7 @@ internal class ConfinedHelperConfinement(
         val environment = InstallationEnvironment.capture()
         check(native is RuntimeSnapshot && environment.native.engineIdentity === native.engineIdentity && environment.fallback == Platform.FallbackBehavior.FAIL)
         val abi = environment.platform.capabilities.matrix.landlockAbiVersion
-        val profile = LandlockAbiProfile(abi)
-        check(profile.isSupported) { "Confined helper needs Landlock" }
+        val profile = requireLandlockProfile(abi)
         roots.zip(manifest.capabilities).forEach { (owner, capability) ->
             check(observations.observeRoot(owner.handle) == capability.identity)
             if (capability.purpose == HelperPurpose.RuntimeSupport) observations.requireContent(owner.handle, capability.contentDigest)
@@ -93,8 +93,8 @@ internal class ConfinedHelperConfinement(
                     recheckAncestry()
                     deadline.remainingNanos(ConfinedDeadline.now(native))
                     // Owner watching uses pidfd_open + epoll/poll (zero /proc/<ppid>/stat reads),
-                    // so LANDLOCK_RESTRICT_SELF_TSYNC can be enabled safely on ABI v8+ kernels.
-                    when (val installed = LandlockApplier.enforce(rules, profile, processWide = profile.supportsTsync)) {
+                    // so LANDLOCK_RESTRICT_SELF_TSYNC is required and enforced process-wide (ABI v8+).
+                    when (val installed = LandlockApplier.enforce(rules, profile, processWide = true)) {
                         is LandlockRestrictOutcome.Ok -> Unit
                         is LandlockRestrictOutcome.Err -> throw ConfinedHelperRejection(ConfinedRejectReason.Permission, installed.errno)
                     }
@@ -116,6 +116,18 @@ internal class ConfinedHelperConfinement(
         health()
         deadline.remainingNanos(ConfinedDeadline.now(native))
         sealed = true
+    }
+
+    private fun requireLandlockProfile(abi: Int): LandlockAbiProfile {
+        val profile = LandlockAbiProfile(abi)
+        check(profile.isSupported) { "Confined helper needs Landlock" }
+        if (!profile.supportsTsync) {
+            throw UnsupportedKernelFeatureException(
+                "Confined helper Landlock requires ABI v${LandlockAbiProfile.ABI_TSYNC} (LANDLOCK_RESTRICT_SELF_TSYNC) " +
+                    "for multi-threaded JVM confinement; kernel supports ABI v$abi.",
+            )
+        }
+        return profile
     }
 
     context(arena: NativeArena)
@@ -161,9 +173,9 @@ internal class ConfinedHelperConfinement(
     }
 
     override fun retire() {
-        val cleanup = SocketCleanup()
+        val cleanup = ResourceRetirement()
         roots.asReversed().forEach { cleanup.attempt(it::retire) }
         cleanup.attempt(proc::retire)
-        cleanup.rethrow()
+        cleanup.finish()
     }
 }

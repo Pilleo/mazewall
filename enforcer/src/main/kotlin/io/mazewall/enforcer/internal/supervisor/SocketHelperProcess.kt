@@ -400,14 +400,14 @@ internal class SocketHelperProcess internal constructor(
                     reap = { child?.terminate() },
                     closeChannel = { channel?.close(native.fileSystem) },
                 )
-            val retirement = SocketCleanup()
+            val retirement = ResourceRetirement()
             retirement.attempt(lifetime::retire)
-            val cleanup = SocketCleanup(failure)
+            val cleanup = ResourceRetirement().apply { record(failure) }
             retirement.failure?.let { incomplete ->
                 cleanup.attempt { throw incomplete }
                 retainOnIncompleteReap(RetainedStartupHelper(lifetime))
             }
-            cleanup.rethrow()
+            cleanup.finish()
             throw failure
         }
     }

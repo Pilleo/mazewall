@@ -3,6 +3,7 @@ package io.mazewall.enforcer.internal.supervisor
 import io.mazewall.enforcer.internal.supervisor.ConfinedHelperProtocol.Frame
 import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.ffi.enforcer.networking.ConfinedHelperChannel
+import io.mazewall.platform.fd.ResourceRetirement
 import java.util.concurrent.CompletableFuture
 
 internal sealed interface ConfinedRelayEvent {
@@ -199,7 +200,7 @@ internal class ConfinedHelperRelay(
 
     private fun terminate(cause: Throwable) {
         state = ConfinedHelperMachine.evaluate(state, ConfinedHelperEvent.Cancel(cause)).state
-        val cleanup = SocketCleanup()
+        val cleanup = ResourceRetirement()
         intermediate?.let { cleanup.attempt(it::retire) }
         claimId?.let { id -> cleanup.attempt { session.releaseClaim(id, cleanup.failure ?: cause) } }
         cleanup.attempt(session::cancel)
@@ -208,6 +209,6 @@ internal class ConfinedHelperRelay(
         pendingReceipt = null
         intermediate = null
         claimId = null
-        cleanup.rethrow()
+        cleanup.finish()
     }
 }

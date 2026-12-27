@@ -13,12 +13,12 @@ import io.mazewall.ffi.memory.MsghdrSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.ffi.memory.readByte
-import io.mazewall.ffi.memory.readLong
 import io.mazewall.ffi.memory.unwrap
 import io.mazewall.ffi.networking.SupervisorSocketUtils
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.NativeNetworking
+import io.mazewall.platform.engine.NativeSyscallException
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
@@ -30,7 +30,6 @@ import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.Syscall
 import java.io.EOFException
 import java.io.IOException
-import java.lang.foreign.MemoryLayout
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
 import java.util.concurrent.CancellationException
@@ -412,8 +411,6 @@ internal data class ConfinedDeadline(
         private const val MAX_NANOS = 5_000_000_000L
         private const val MAX_POLL_NANOS = 25_000_000L
         private const val NANOS_PER_MILLI = 1_000_000L
-        private const val NANOS_PER_SECOND = 1_000_000_000L
-        private val TIMESPEC = MemoryLayout.structLayout(ValueLayout.JAVA_LONG.withName("seconds"), ValueLayout.JAVA_LONG.withName("nanos"))
 
         fun mint(
             native: NativeEngine,
@@ -439,18 +436,14 @@ internal data class ConfinedDeadline(
         @Suppress("TooGenericExceptionCaught")
         fun now(native: NativeEngine): Long =
             try {
-            NativeArena.ofConfined().use { arena ->
-            val timespec = arena.allocate(TIMESPEC)
-            val result = native.raw.syscall(Arch.current()[Syscall.CLOCK_GETTIME].toLong(), NativeArg.IntArg(1), NativeArg.MemoryArg(timespec))
-            check(result.helperValue("helper CLOCK_MONOTONIC") == 0L) { "Invalid clock_gettime return value" }
-            val seconds = timespec.readLong(0)
-            val nanos = timespec.readLong(8)
-            require(seconds >= 0 && nanos in 0 until NANOS_PER_SECOND) { "Invalid CLOCK_MONOTONIC timespec" }
-            Math.addExact(Math.multiplyExact(seconds, NANOS_PER_SECOND), nanos)
-        }
-        } catch (expectedClockFailure: Exception) {
-            throw ConfinedHelperRejection.classify(expectedClockFailure, ConfinedRejectReason.RuntimeClosure)
-        }
+                NonblockingUnixStream.readMonotonicNanos(native.raw)
+            } catch (syscallFailure: NativeSyscallException) {
+                throw ConfinedHelperRejection.nativeFailure("helper CLOCK_MONOTONIC", syscallFailure.errno).also {
+                    it.addSuppressed(syscallFailure)
+                }
+            } catch (expectedClockFailure: Exception) {
+                throw ConfinedHelperRejection.classify(expectedClockFailure, ConfinedRejectReason.RuntimeClosure)
+            }
     }
 }
 

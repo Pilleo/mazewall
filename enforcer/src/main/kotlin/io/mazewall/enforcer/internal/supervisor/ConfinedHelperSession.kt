@@ -14,6 +14,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.subprocess.ParentPidfd
 import java.util.concurrent.CountDownLatch
@@ -220,7 +221,7 @@ internal class ConfinedHelperSession(
                 },
                 rollback = {
                     synchronized(stateLock) { state = State.Stopped }
-                    val cleanup = SocketCleanup()
+                    val cleanup = ResourceRetirement()
                     cleanup.attempt {
                         activeTransfer?.retire()
                         activeTransfer = null
@@ -229,7 +230,7 @@ internal class ConfinedHelperSession(
                         openSocket?.let(::closeSocket)
                         openSocket = null
                     }
-                    cleanup.rethrow()
+                    cleanup.finish()
                 },
             )
         } catch (failure: Exception) {

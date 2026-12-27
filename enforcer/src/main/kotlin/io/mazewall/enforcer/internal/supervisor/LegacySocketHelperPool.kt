@@ -2,6 +2,7 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.internal.execution.PreparedHelperReadPlan
 import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.retireAfter
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -41,7 +42,7 @@ internal class LegacySocketHelperPool(
             val jobs = List(executor.corePoolSize) { owner.prewarmSlot() }
             val prewarmMessage = "Socket helper prewarm timed out (${prewarmTimeoutMillis}ms for ${jobs.size} helpers)"
             jobs.forEach { job ->
-                SocketCleanup.await(deadline - System.nanoTime(), prewarmMessage) { job.finished.await(it, TimeUnit.NANOSECONDS) }
+                awaitCleanupDeadline(deadline - System.nanoTime(), prewarmMessage) { job.finished.await(it, TimeUnit.NANOSECONDS) }
                 check(job.result.join() == SocketHelperResult.Connected) { "Authority helper startup failed" }
             }
         }
@@ -53,9 +54,9 @@ internal class LegacySocketHelperPool(
     fun close(deadline: Long) {
         val owners = synchronized(gate) { sessions.toList() }
         executor.shutdown()
-        val cleanup = SocketCleanup()
+        val cleanup = ResourceRetirement()
         owners.forEach { owner -> cleanup.attempt { owner.cancel() } }
-        cleanup.attempt { SocketCleanup.await(deadline - System.nanoTime()) { executor.awaitTermination(it, TimeUnit.NANOSECONDS) } }
+        cleanup.attempt { awaitCleanupDeadline(deadline - System.nanoTime()) { executor.awaitTermination(it, TimeUnit.NANOSECONDS) } }
         val retirements = mutableListOf<CountDownLatch>()
         helpers.entries.forEach { (thread, helper) ->
             cleanup.attempt {
@@ -66,12 +67,12 @@ internal class LegacySocketHelperPool(
             }
         }
         retirements.forEach { retired ->
-            cleanup.attempt { SocketCleanup.await(deadline - System.nanoTime()) { retired.await(it, TimeUnit.NANOSECONDS) } }
+            cleanup.attempt { awaitCleanupDeadline(deadline - System.nanoTime()) { retired.await(it, TimeUnit.NANOSECONDS) } }
         }
         if (helpers.isEmpty() && executor.isTerminated) reaper.shutdown()
-        if (reaper.isShutdown) cleanup.attempt { SocketCleanup.await(deadline - System.nanoTime()) { reaper.awaitTermination(it, TimeUnit.NANOSECONDS) } }
+        if (reaper.isShutdown) cleanup.attempt { awaitCleanupDeadline(deadline - System.nanoTime()) { reaper.awaitTermination(it, TimeUnit.NANOSECONDS) } }
         cleanupFailure.getAndSet(null)?.let { failure -> cleanup.attempt { throw failure } }
-        cleanup.rethrow()
+        cleanup.finish()
     }
 }
 
@@ -112,9 +113,9 @@ internal class ConfinedHelperLease(
     fun close(deadline: Long) {
         val owners = synchronized(gate) { sessions.toList() }
         executor.shutdown()
-        val cleanup = SocketCleanup()
+        val cleanup = ResourceRetirement()
         owners.forEach { cleanup.attempt(it::retire) }
-        cleanup.attempt { SocketCleanup.await(deadline - System.nanoTime()) { executor.awaitTermination(it, TimeUnit.NANOSECONDS) } }
+        cleanup.attempt { awaitCleanupDeadline(deadline - System.nanoTime()) { executor.awaitTermination(it, TimeUnit.NANOSECONDS) } }
         val wasSpent = synchronized(gate) { phaseReader().isSpent }
         if (!wasSpent) {
             helpers.entries.forEach { (thread, helper) ->
@@ -125,7 +126,7 @@ internal class ConfinedHelperLease(
             }
         }
         if (synchronized(gate) { sessions.isEmpty() } && helpers.isEmpty() && executor.isTerminated) reaper.shutdown()
-        if (reaper.isShutdown) cleanup.attempt { SocketCleanup.await(deadline - System.nanoTime()) { reaper.awaitTermination(it, TimeUnit.NANOSECONDS) } }
-        cleanup.rethrow()
+        if (reaper.isShutdown) cleanup.attempt { awaitCleanupDeadline(deadline - System.nanoTime()) { reaper.awaitTermination(it, TimeUnit.NANOSECONDS) } }
+        cleanup.finish()
     }
 }

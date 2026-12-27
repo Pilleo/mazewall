@@ -2,6 +2,8 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.fd.FailureBoundary
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.NotifValidated
@@ -150,7 +152,7 @@ internal class TraceeAuthorityNotificationWork(
         val previous = phase
         if (previous is Phase.Closed) return
         phase = Phase.Closed
-        val cleanup = SocketCleanup()
+        val cleanup = ResourceRetirement()
         when (previous) {
             is Phase.AwaitingSnapshot -> disposeWhenDone(previous.pending)
             is Phase.AwaitingVerdict -> disposeWhenDone(previous.pending)
@@ -160,10 +162,23 @@ internal class TraceeAuthorityNotificationWork(
         }
         cleanup.attempt(job::retire)
         cleanup.attempt(session::cancel)
-        cleanup.rethrow()
+        cleanup.finish()
     }
 
     private fun disposeWhenDone(pending: CompletableFuture<SocketHelperResult>) {
         pending.disposeWhenComplete(reportUncaught) { it.dispose() }
+    }
+
+    private fun <T> CompletableFuture<T>.disposeWhenComplete(
+        reportUncaught: (Throwable) -> Unit,
+        dispose: (T) -> Unit,
+    ) {
+        whenComplete { value, _ ->
+            val disposalFailure =
+                FailureBoundary.captureThrowable {
+                    if (value != null) dispose(value)
+                }
+            if (disposalFailure != null) reportUncaught(disposalFailure)
+        }
     }
 }

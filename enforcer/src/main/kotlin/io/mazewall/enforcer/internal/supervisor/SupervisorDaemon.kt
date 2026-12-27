@@ -13,6 +13,7 @@ import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.daemon.DaemonLivenessConfig
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
+import io.mazewall.platform.seccomp.daemon.SeccompDaemonMainShell
 import io.mazewall.platform.subprocess.ParentPidfd
 import java.io.IOException
 import java.io.InputStream
@@ -46,28 +47,33 @@ internal object SupervisorDaemon {
 
     @JvmStatic
     public fun main(args: Array<String>) {
-        try {
-            val rootLogger = java.util.logging.Logger
-                .getLogger("")
-            rootLogger.level = java.util.logging.Level.ALL
-            for (handler in rootLogger.handlers) {
-                handler.level = java.util.logging.Level.ALL
-            }
-        } catch (failure: SecurityException) {
-            System.err.println("[SUPERVISOR-DAEMON] Unable to configure JUL root logger levels: ${failure.message ?: failure.javaClass.simpleName}")
-        }
+        SeccompDaemonMainShell.run(
+            args = args,
+            execute = { cliArgs, _ ->
+                try {
+                    val rootLogger = java.util.logging.Logger
+                        .getLogger("")
+                    rootLogger.level = java.util.logging.Level.ALL
+                    for (handler in rootLogger.handlers) {
+                        handler.level = java.util.logging.Level.ALL
+                    }
+                } catch (failure: SecurityException) {
+                    System.err.println("[SUPERVISOR-DAEMON] Unable to configure JUL root logger levels: ${failure.message ?: failure.javaClass.simpleName}")
+                }
 
-        val mode = provisioning(args)
-        val socketPath = args[0]
-        val native = LinuxNative.snapshot()
-        val pinnedParent = ParentPidfd.pinCurrentParent(native)
-        val exitCode =
-            try {
-                buildEngine(mode, socketPath, native, pinnedParent).retireAfter(::runEngine)
-            } finally {
-                pinnedParent.close(native)
-            }
-        if (exitCode != 0) exitProcess(exitCode)
+                val mode = provisioning(cliArgs)
+                val socketPath = cliArgs[0]
+                val native = LinuxNative.snapshot()
+                val pinnedParent = ParentPidfd.pinCurrentParent(native)
+                val exitCode =
+                    try {
+                        buildEngine(mode, socketPath, native, pinnedParent).retireAfter(::runEngine)
+                    } finally {
+                        pinnedParent.close(native)
+                    }
+                if (exitCode != 0) exitProcess(exitCode)
+            },
+        )
     }
 
     private fun buildEngine(
@@ -86,20 +92,35 @@ internal object SupervisorDaemon {
                 io.mazewall.platform.fd.FdOwnership.Owned,
             >,
         ) -> Unit = { socket -> UnixPeerCredentials.verifyPeer(native, socket, parentPid) }
+        val parentPgid =
+            native.process
+                .getpgid(parentPidInt)
+                .getOrThrow("getpgid(parent=$parentPidInt)")
+                .toInt()
+        val lockAndInstallDaemon: () -> Unit = {
+            io.mazewall.seccomp.DaemonSecurityAttestation.lockAndInstall(
+                engine = native,
+                arch =
+                    io.mazewall.platform.syscall.Arch
+                        .current(),
+                role = io.mazewall.seccomp.UserNotifDaemonRole.SupervisorDaemonConfined,
+                hostTargetPid = parentPidInt,
+                hostTargetPgid = parentPgid,
+                installReadOnlyLandlock = true,
+                lockNonDumpable = true,
+                verifyProcTaskStatus = true,
+            )
+        }
         return when (mode) {
             PoolProvisioning.Legacy ->
                 SupervisorDaemonEngine(
                     socketPath,
                     engine = native,
                     peerAuthenticator = peerAuth,
+                    beforeReady = lockAndInstallDaemon,
                     liveness = liveness,
                 )
             PoolProvisioning.PrestartedConfined -> {
-                val parentPgid =
-                    native.process
-                        .getpgid(parentPidInt)
-                        .getOrThrow("getpgid(parent=$parentPidInt)")
-                        .toInt()
                 val startup = observeConfinedBootstrap(Pid(parentPidInt), native)
                 SupervisorDaemonEngine(
                     socketPath,
@@ -110,22 +131,9 @@ internal object SupervisorDaemon {
                         },
                     confinedBootstrap = startup,
                     peerAuthenticator = peerAuth,
-                    onConfinedSealed = {
-                        // Two-phase HelperSecurityObservation (Bootstrap pre-seal -> Sealed post-seal over mode-0444 /proc files)
-                        // plus pinned daemonPidfd / ParentPidfd remove any need to read ptrace-gated ns/* or root magic symlinks.
-                        io.mazewall.seccomp.DaemonSecurityAttestation.lockAndInstall(
-                            engine = native,
-                            arch =
-                                io.mazewall.platform.syscall.Arch
-                                    .current(),
-                            role = io.mazewall.seccomp.UserNotifDaemonRole.SupervisorDaemonConfined,
-                            hostTargetPid = parentPidInt,
-                            hostTargetPgid = parentPgid,
-                            installReadOnlyLandlock = true,
-                            lockNonDumpable = true,
-                            verifyProcTaskStatus = true,
-                        )
-                    },
+                    // Two-phase HelperSecurityObservation (Bootstrap pre-seal -> Sealed post-seal over mode-0444 /proc files)
+                    // plus pinned daemonPidfd / ParentPidfd remove any need to read ptrace-gated ns/* or root magic symlinks.
+                    onConfinedSealed = lockAndInstallDaemon,
                     liveness = liveness,
                 )
             }
