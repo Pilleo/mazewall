@@ -4,6 +4,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.PrivateUnixEndpoint
@@ -13,7 +14,6 @@ import io.mazewall.portal.internal.PortalCgroupHandle
 import io.mazewall.portal.internal.StartupAttempt
 import io.mazewall.portal.internal.StartupRetirement
 import io.mazewall.portal.internal.WorkerResourceRetirement
-import io.mazewall.portal.spi.CleanupCollector
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -56,7 +56,8 @@ class StartupRetirementTest {
         val endpoint = PrivateUnixEndpoint.create(RealProcessLauncher, "mazewall-retire-test-", "portal.sock")
         val auditCanary = Files.createFile(endpoint.dir.resolve("audit-canary"))
         val landlockCanary = Files.createFile(endpoint.dir.resolve("landlock-canary"))
-        val cleanup = CleanupCollector()
+        val cleanup = ResourceRetirement()
+        val failures = mutableListOf<io.mazewall.portal.internal.BrokerCleanupFailure>()
         val failingAudit = Retireable { throw IOException("audit close boom") }
 
         val retired = WorkerResourceRetirement.retireEndpointResources(
@@ -66,21 +67,15 @@ class StartupRetirementTest {
             auditCanary = auditCanary,
             landlockCanary = landlockCanary,
             endpoint = endpoint,
+            failures = failures,
         )
 
         assertFalse(retired)
         assertFalse(Files.exists(auditCanary))
         assertFalse(Files.exists(landlockCanary))
         assertFalse(Files.exists(endpoint.dir))
-        assertEquals(1, cleanup.outcome().failures.size)
-        assertEquals(
-            "test worker audit session",
-            cleanup
-            .outcome()
-            .failures
-            .single()
-            .resource,
-        )
+        assertEquals(1, failures.size)
+        assertEquals("test worker audit session", failures.single().resource)
     }
 
     private val unusedSockets = object : SocketManager {

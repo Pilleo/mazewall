@@ -1,6 +1,8 @@
 package io.mazewall.portal.worker
 
+import io.mazewall.platform.cgroup.CgroupV2Controller
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.subprocess.NoFollowTreeDelete
 import io.mazewall.portal.spi.PortalLaunchContract
 import io.mazewall.portal.spi.PortalOpenFileLimit
 import io.mazewall.portal.spi.PortalSealedGroupEntry
@@ -11,25 +13,17 @@ import io.mazewall.portal.spi.RuntimePortalProtocol
 import java.io.File
 import java.io.IOException
 import java.nio.charset.StandardCharsets
-import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
-import java.nio.file.SimpleFileVisitor
-import java.nio.file.StandardOpenOption
-import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.PosixFilePermissions
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.locks.LockSupport
 
 /** Validation, command construction, cgroup v2, scratch, and drain helpers for [PortalSealedSpawnerMain]. */
 internal object PortalSealedSpawnerSupport {
     const val WORKER_EXIT_WAIT_MS: Long = 5_000L
     const val DRAIN_JOIN_TIMEOUT_MS: Long = 500L
     private const val MAX_STARTUP_TIMEOUT_MS = 600_000L
-    private const val CGROUP_POLL_MS = 20L
-    private const val CGROUP_RELEASE_TIMEOUT_MS = 2_000L
-    private const val NANOS_PER_MILLI = 1_000_000L
+    private val cgroupController = CgroupV2Controller()
     private const val WORKER_MODULE = "io.mazewall.portal.worker"
     private const val WORKER_MAIN = "io.mazewall.portal.worker.PortalWorkerMain"
     private const val NATIVE_ACCESS_MODULES = "io.mazewall.platform,io.mazewall.enforcer"
@@ -198,13 +192,13 @@ internal object PortalSealedSpawnerSupport {
         val dir = Files.createDirectory(root.resolve("portal-spawner-${ProcessHandle.current().pid()}-$handleId"))
         return ResourceRetirement.runWithRollback(
             action = {
-                group.memoryMaxBytes?.let { writeCgroupFile(dir.resolve("memory.max"), it.toString()) }
+                group.memoryMaxBytes?.let { cgroupController.writeControl(dir.resolve("memory.max"), it.toString()) }
                 val quota = group.cpuQuotaMicros
                 val period = group.cpuPeriodMicros
                 if (quota != null && period != null) {
-                    writeCgroupFile(dir.resolve("cpu.max"), "$quota $period")
+                    cgroupController.writeControl(dir.resolve("cpu.max"), "$quota $period")
                 }
-                group.maxTasks?.let { writeCgroupFile(dir.resolve("pids.max"), it.toString()) }
+                group.maxTasks?.let { cgroupController.writeControl(dir.resolve("pids.max"), it.toString()) }
                 dir
             },
             rollback = { Files.deleteIfExists(dir) },
@@ -216,7 +210,7 @@ internal object PortalSealedSpawnerSupport {
         pid: Long,
         maxTasks: Int?,
     ) {
-        writeCgroupFile(cgroupDir.resolve("cgroup.procs"), pid.toString())
+        cgroupController.writeControl(cgroupDir.resolve("cgroup.procs"), pid.toString())
         if (maxTasks != null) {
             val rawCurrent = Files.readString(cgroupDir.resolve("pids.current"), StandardCharsets.UTF_8).trim()
             val current = rawCurrent.toIntOrNull()
@@ -227,20 +221,7 @@ internal object PortalSealedSpawnerSupport {
     }
 
     fun removeCgroupDir(cgroupDir: Path) {
-        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CGROUP_RELEASE_TIMEOUT_MS)
-        val procs = cgroupDir.resolve("cgroup.procs")
-        while (Files.exists(procs) && Files.readString(procs, StandardCharsets.UTF_8).isNotBlank()) {
-            if (System.nanoTime() >= deadlineNanos) break
-            LockSupport.parkNanos(CGROUP_POLL_MS * NANOS_PER_MILLI)
-        }
-        Files.deleteIfExists(cgroupDir)
-    }
-
-    private fun writeCgroupFile(
-        path: Path,
-        value: String,
-    ) {
-        Files.writeString(path, "$value\n", StandardCharsets.UTF_8, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
+        cgroupController.releaseDirectory(cgroupDir)
     }
 
     fun startBoundedOutputDrain(
@@ -261,26 +242,6 @@ internal object PortalSealedSpawnerSupport {
         }
 
     fun deleteTreeNoFollow(root: Path) {
-        if (!Files.exists(root, NOFOLLOW_LINKS)) return
-        Files.walkFileTree(
-            root,
-            object : SimpleFileVisitor<Path>() {
-                override fun visitFile(
-                    file: Path,
-                    attrs: BasicFileAttributes,
-                ): FileVisitResult {
-                    Files.deleteIfExists(file)
-                    return FileVisitResult.CONTINUE
-                }
-
-                override fun postVisitDirectory(
-                    dir: Path,
-                    exc: IOException?,
-                ): FileVisitResult {
-                    Files.deleteIfExists(dir)
-                    return FileVisitResult.CONTINUE
-                }
-            },
-        )
+        NoFollowTreeDelete.deleteRecursively(root)
     }
 }

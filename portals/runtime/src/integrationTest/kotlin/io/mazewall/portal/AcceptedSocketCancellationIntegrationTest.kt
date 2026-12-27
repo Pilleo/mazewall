@@ -7,12 +7,12 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.process.JvmLaunchPreparation
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
-import io.mazewall.portal.spi.CleanupCollector
 import io.mazewall.portal.spi.ProcessBrokerLifecycle
 import io.mazewall.testing.awaitCondition
 import org.junit.jupiter.api.Test
@@ -146,27 +146,27 @@ class AcceptedSocketCancellationIntegrationTest {
                 throw failure
             } finally {
                 releaseLaunch.countDown()
-                val cleanup = CleanupCollector()
-                cleanup.attempt("carrier control release") {
+                val cleanup = ResourceRetirement()
+                cleanup.attempt {
                     if (pin.isAlive) SocketChannel.open(UnixDomainSocketAddress.of(pinPath)).use { }
                 }
-                cleanup.attempt("carrier control join") {
+                cleanup.attempt {
                     pin.join(5000)
                     check(!pin.isAlive)
                 }
-                cleanup.attempt("carrier control listener") { RealSocketManager.close(pinListener) }
-                cleanup.attempt("startup caller join") {
+                cleanup.attempt { RealSocketManager.close(pinListener) }
+                cleanup.attempt {
                     startup.join(8000)
                     check(!startup.isAlive)
                 }
-                cleanup.attempt("broker retirement") { broker.close() }
-                cleanup.attempt("fixture child retirement") {
+                cleanup.attempt { broker.close() }
+                cleanup.attempt {
                     child.get()?.let {
                         if (it.isAlive) it.destroyForcibly()
                         check(it.waitFor(2, TimeUnit.SECONDS))
                     }
                 }
-                cleanup.outcome().failureOrNull()?.let { throw CleanupFailures.merge(primary, it) }
+                cleanup.finishFailure()?.let { throw CleanupFailures.merge(primary, it) }
             }
         }
     }

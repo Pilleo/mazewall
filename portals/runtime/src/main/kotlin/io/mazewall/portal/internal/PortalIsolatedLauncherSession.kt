@@ -5,11 +5,11 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
-import io.mazewall.portal.spi.CleanupCollector
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalKind
@@ -45,10 +45,10 @@ internal class PortalIsolatedPreparedWorker(
 
     fun retire(sockets: SocketManager = RealSocketManager) {
         check(retired.compareAndSet(false, true)) { "isolated prepared worker already retired" }
-        val cleanup = CleanupCollector()
-        cleanup.attempt("isolated prepared worker socket") { closeWorkerSocket(sockets) }
-        cleanup.attempt("isolated prepared worker backend") { retireAction() }
-        cleanup.outcome().failureOrNull()?.let { throw it }
+        val cleanup = ResourceRetirement()
+        cleanup.attempt { closeWorkerSocket(sockets) }
+        cleanup.attempt { retireAction() }
+        cleanup.finish()
     }
 }
 

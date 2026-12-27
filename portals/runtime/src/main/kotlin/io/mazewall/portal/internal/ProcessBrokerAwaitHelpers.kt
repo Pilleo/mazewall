@@ -1,9 +1,9 @@
 package io.mazewall.portal.internal
 
 import io.mazewall.platform.fd.NativeCloseFailure
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.portal.PortalCallException
-import io.mazewall.portal.spi.CleanupCollector
 import io.mazewall.portal.spi.retirementWaitMillis
 import io.mazewall.portal.spi.withRetirementDeadline
 import java.util.concurrent.CountDownLatch
@@ -37,12 +37,30 @@ internal inline fun <T : Any> ReentrantLock.withRetirementDeadlineOrInterrupted(
         null
     }
 
-internal inline fun attemptInterruptibleRetirement(
-    cleanup: CleanupCollector,
+// SUPPRESSION-RATIONALE: [cleanup-boundary] Records resource label before rethrowing into ResourceRetirement.attempt for fatal-first merging.
+@Suppress("TooGenericExceptionCaught")
+internal fun ResourceRetirement.attemptStep(
     resource: String,
+    failures: MutableList<BrokerCleanupFailure>? = null,
+    action: () -> Unit,
+) {
+    attempt {
+        try {
+            action()
+        } catch (caught: Throwable) {
+            failures?.add(BrokerCleanupFailure(resource, caught))
+            throw caught
+        }
+    }
+}
+
+internal inline fun attemptInterruptibleRetirement(
+    cleanup: ResourceRetirement,
+    resource: String,
+    failures: MutableList<BrokerCleanupFailure>? = null,
     crossinline action: () -> Unit,
 ) {
-    cleanup.attempt(resource) {
+    cleanup.attemptStep(resource, failures) {
         try {
             action()
         } catch (_: InterruptedException) {

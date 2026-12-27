@@ -17,14 +17,12 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.MmapFlags
 import io.mazewall.platform.lifecycle.MmapProt
 import io.mazewall.platform.lifecycle.OpenFlags
-import io.mazewall.portal.spi.CleanupCollector
-import io.mazewall.portal.spi.CleanupFailure
-import io.mazewall.portal.spi.CleanupOutcome
 import io.mazewall.portal.spi.PortalAdmission
 import io.mazewall.portal.spi.PortalGrantProvenance
 import java.io.IOException
@@ -427,12 +425,12 @@ public class Capability private constructor() {
          * dispatch. Callers must retain [CapabilityRetirementOutcome.retained] and retry them.
          */
         internal fun retireAll(capabilities: List<ReadFd>): CapabilityRetirementOutcome {
-            val cleanup = CleanupCollector()
-            capabilities.forEachIndexed { index, capability ->
-                cleanup.attempt("portal capability[$index]") { capability.close() }
+            val cleanup = ResourceRetirement()
+            capabilities.forEach { capability ->
+                cleanup.attempt { capability.close() }
             }
             return CapabilityRetirementOutcome(
-                failures = cleanup.outcome().failures,
+                failure = cleanup.finishFailure(),
                 retained = capabilities.filterNot(ReadFd::isRetired),
             )
         }
@@ -451,10 +449,10 @@ public class Capability private constructor() {
 }
 
 internal data class CapabilityRetirementOutcome(
-    val failures: List<CleanupFailure>,
+    val failure: Throwable?,
     val retained: List<Capability.ReadFd>,
 ) {
-    val complete: Boolean get() = failures.isEmpty() && retained.isEmpty()
+    val complete: Boolean get() = failure == null && retained.isEmpty()
 
-    fun failureOrNull(): Throwable? = CleanupOutcome(failures).failureOrNull()
+    fun failureOrNull(): Throwable? = failure
 }

@@ -4,6 +4,8 @@ package io.mazewall.portal
 
 import io.mazewall.enforcer.api.ContainmentChildLaunch
 import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.enforcer.api.PathPin
+import io.mazewall.ffi.networking.SeqpacketSocket
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.FdOwnership
@@ -22,13 +24,12 @@ import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import io.mazewall.portal.internal.PortalPreExecLauncher
 import io.mazewall.portal.internal.PortalWorkerLaunchHandle
 import io.mazewall.portal.internal.PortalWorkerModulePath
-import io.mazewall.portal.spi.PortalFilePin
+import io.mazewall.portal.spi.PortalFilePins
 import io.mazewall.portal.spi.PortalIsolatedLaunchIdentity
 import io.mazewall.portal.spi.PortalSealedGroupEntry
 import io.mazewall.portal.spi.PortalSealedSpawnerProtocol
 import io.mazewall.portal.spi.PortalSealedSpawnerRequest
 import io.mazewall.portal.spi.PortalSealedSpawnerResponse
-import io.mazewall.portal.spi.PortalSeqpacketBridge
 import io.mazewall.portal.spi.PortalSpawnerErrorCode
 import java.io.File
 import java.io.IOException
@@ -285,13 +286,13 @@ public class PortalSealedSpawner internal constructor(
         if (poisoned.get() || !rpcLock.tryLock(CLOSE_LOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS)) return false
         return try {
             if (child.isAlive()) {
-                PortalSeqpacketBridge.writePacket(
+                SeqpacketSocket.writePacket(
                     engine,
                     child.controlSocket,
                     PortalSealedSpawnerProtocol.encodeRequest(PortalSealedSpawnerRequest.Shutdown),
                 )
                 val _ =
-                    PortalSeqpacketBridge.recvPacket(
+                    SeqpacketSocket.recvPacket(
                         engine = engine,
                         socket = child.controlSocket,
                         maxPayloadBytes = PortalSealedSpawnerProtocol.MAX_PACKET_BYTES,
@@ -331,7 +332,7 @@ public class PortalSealedSpawner internal constructor(
         request: PortalSealedSpawnerRequest,
         maxFds: Int,
         rejectAnyAncillary: Boolean,
-    ): io.mazewall.portal.spi.PortalSeqpacketPacket {
+    ): io.mazewall.ffi.networking.SeqpacketMessage {
         ensureOperational()
         val encoded = PortalSealedSpawnerProtocol.encodeRequest(request)
         acquireRpcLock()
@@ -340,9 +341,9 @@ public class PortalSealedSpawner internal constructor(
             var received: List<FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned>> = emptyList()
             return ResourceRetirement.runWithFailureRollback(
                 action = {
-                    PortalSeqpacketBridge.writePacket(engine, child.controlSocket, encoded)
+                    SeqpacketSocket.writePacket(engine, child.controlSocket, encoded)
                     val packet =
-                        PortalSeqpacketBridge.recvPacket(
+                        SeqpacketSocket.recvPacket(
                             engine = engine,
                             socket = child.controlSocket,
                             maxPayloadBytes = PortalSealedSpawnerProtocol.MAX_PACKET_BYTES,
@@ -503,7 +504,7 @@ public class PortalSealedSpawner internal constructor(
                     ?.parent
                     ?.takeIf { Files.isRegularFile(it.resolve("release")) || Files.isRegularFile(it.resolve("lib/modules")) }
                     ?: defaultJavaHome
-            val javaPin = PortalFilePin.capture(javaExecutable)
+            val javaPin = PortalFilePins.capture(javaExecutable)
             val entries = groups.map(::pinGroup)
             val helperModulePath = entries.first().modulePath
             require(entries.all { it.modulePath == helperModulePath }) {
@@ -537,7 +538,7 @@ public class PortalSealedSpawner internal constructor(
             child: NativeChildHandle,
             stderrDrain: HelperStderrDrain,
             javaExecutable: Path,
-            javaPin: PortalFilePin,
+            javaPin: PathPin.Pinned,
             javaHome: Path,
             maxConcurrentWorkers: Int,
             entries: List<PortalSealedGroupEntry>,
@@ -559,9 +560,9 @@ public class PortalSealedSpawner internal constructor(
                 )
             return ResourceRetirement.runWithFailureRollback(
                 action = {
-                    PortalSeqpacketBridge.writePacket(engine, child.controlSocket, PortalSealedSpawnerProtocol.encodeRequest(sealRequest))
+                    SeqpacketSocket.writePacket(engine, child.controlSocket, PortalSealedSpawnerProtocol.encodeRequest(sealRequest))
                     val reply =
-                        PortalSeqpacketBridge.recvPacket(
+                        SeqpacketSocket.recvPacket(
                             engine = engine,
                             socket = child.controlSocket,
                             maxPayloadBytes = PortalSealedSpawnerProtocol.MAX_PACKET_BYTES,
@@ -613,11 +614,11 @@ public class PortalSealedSpawner internal constructor(
             return PortalSealedGroupEntry(
                 groupId = group.groupId,
                 modulePath = modulePaths.map(Path::toString),
-                modulePathPins = modulePaths.map(PortalFilePin::capture),
+                modulePathPins = modulePaths.map(PortalFilePins::capture),
                 guestClasspath = guestPaths.map(Path::toString),
-                guestClasspathPins = guestPaths.map(PortalFilePin::capture),
+                guestClasspathPins = guestPaths.map(PortalFilePins::capture),
                 workerBundle = bundlePath?.toString(),
-                workerBundlePin = bundlePath?.let(PortalFilePin::capture),
+                workerBundlePin = bundlePath?.let(PortalFilePins::capture),
                 workingDir = group.workingDir.toRealPath().toString(),
                 maxHeapBytes = profile.maxHeapBytes ?: DEFAULT_HEAP_BYTES,
                 maxOpenFiles = profile.resources.maxOpenFiles,

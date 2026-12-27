@@ -8,6 +8,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.process.JvmChildProcess
@@ -26,7 +27,6 @@ import io.mazewall.portal.PortalSealedSpawnerLaunchClaim
 import io.mazewall.portal.PortalWorkerLifecycle
 import io.mazewall.portal.PortalWorkerLifecycleState
 import io.mazewall.portal.PortalWorkerProfile
-import io.mazewall.portal.spi.CleanupCollector
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalGenerationCaptures
 import io.mazewall.portal.spi.PortalLaunchContract
@@ -271,8 +271,8 @@ private fun verifySealedSpawnerPeerCredentials(
     expectedHelperPid: Long,
 ) {
     // socketpair(AF_UNIX) reports creator PID (helper), not child PID, in SO_PEERCRED.
-    io.mazewall.portal.spi.PortalSeqpacketBridge
-        .verifyPeerCredentials(LinuxNative.snapshot(), peer, expectedHelperPid)
+    io.mazewall.portal.spi
+        .verifyPortalPeerCredentials(LinuxNative.snapshot(), peer, expectedHelperPid)
 }
 
 private fun prepareWorkerScratchDir(
@@ -756,25 +756,13 @@ internal class StartupRetirement(
                 }
                 AttemptPhase.Retiring -> true
             }
-            val cleanup = CleanupCollector()
-            attempt.retirement.retireChannel(cleanup, "provisional worker channel", sockets, deadline, finalizeAbsent)
-            attempt.retirement.retireProcess(
-                cleanup = cleanup,
-                label = "provisional worker process",
-                deadline = deadline,
-                unreapedMessage = { "provisional portal worker did not exit" },
-                finalizeAbsent = finalizeAbsent,
-            )
-            attempt.retirement.retireCgroup(cleanup, "provisional worker cgroup", cgroups, finalizeAbsent)
-            attempt.retirement.retirePump(
-                cleanup = cleanup,
-                label = "provisional worker output",
-                output = attempt.processOutput,
-                deadline = deadline,
-                unstoppedMessage = { "provisional portal worker output pump did not exit" },
-                finalizeAbsent = finalizeAbsent,
-            )
-            attempt.retirement.retireServer(cleanup, "provisional worker listener", sockets, finalizeAbsent)
+            val cleanup = ResourceRetirement()
+            val failures = mutableListOf<BrokerCleanupFailure>()
+            attempt.retirement.retireChannel(cleanup, "provisional worker channel", sockets, deadline, finalizeAbsent, failures)
+            attempt.retirement.retireProcess(cleanup, "provisional worker process", deadline, { "provisional portal worker did not exit" }, finalizeAbsent, failures)
+            attempt.retirement.retireCgroup(cleanup, "provisional worker cgroup", cgroups, finalizeAbsent, failures)
+            attempt.retirement.retirePump(cleanup, "provisional worker output", attempt.processOutput, deadline, { "provisional portal worker output pump did not exit" }, finalizeAbsent, failures)
+            attempt.retirement.retireServer(cleanup, "provisional worker listener", sockets, finalizeAbsent, failures)
             attempt.retirement.retireEndpoint(
                 cleanup = cleanup,
                 label = "provisional worker",
@@ -784,11 +772,11 @@ internal class StartupRetirement(
                 endpoint = attempt.endpoint,
                 finalizeAbsent = finalizeAbsent,
                 scratchDir = attempt.scratchDir,
+                failures = failures,
             )
-            val outcome = cleanup.outcome()
-            outcome.failures.forEach { logger.log(Level.WARNING, "failed to release ${it.resource}", it.cause) }
+            failures.forEach { logger.log(Level.WARNING, "failed to release ${it.resource}", it.cause) }
             if (attempt.fullyRetired) provisionalAttempts.remove(attempt)
-            outcome.failureOrNull()?.let { throw it }
+            cleanup.finish()
             attempt.fullyRetired
         } ?: false
 }

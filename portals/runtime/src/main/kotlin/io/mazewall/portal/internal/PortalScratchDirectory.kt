@@ -2,18 +2,13 @@ package io.mazewall.portal.internal
 
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.socket.PrivateUnixEndpoint
+import io.mazewall.platform.subprocess.NoFollowTreeDelete
 import io.mazewall.portal.PortalScratchPolicy
 import io.mazewall.portal.spi.PosixPathTrust
 import io.mazewall.portal.spi.VerifiedWorkerCache
-import java.io.IOException
-import java.nio.file.FileVisitOption
-import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.SimpleFileVisitor
-import java.nio.file.attribute.BasicFileAttributes
-import java.util.EnumSet
 
 /** Owns creation and `NOFOLLOW_LINKS` recursive wipe of per-worker ephemeral scratch directories. */
 internal object PortalScratchDirectory {
@@ -50,33 +45,6 @@ internal object PortalScratchDirectory {
 
     /** Recursively removes [root] without ever following symbolic links. */
     fun deleteNoFollow(root: Path) {
-        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return
-        if (Files.isSymbolicLink(root) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
-            val _ = Files.deleteIfExists(root)
-            return
-        }
-        Files.walkFileTree(
-            root,
-            EnumSet.noneOf(FileVisitOption::class.java),
-            Int.MAX_VALUE,
-            object : SimpleFileVisitor<Path>() {
-                override fun visitFile(
-                    file: Path,
-                    attrs: BasicFileAttributes,
-                ): FileVisitResult {
-                    val _ = Files.deleteIfExists(file)
-                    return FileVisitResult.CONTINUE
-                }
-
-                override fun postVisitDirectory(
-                    dir: Path,
-                    exc: IOException?,
-                ): FileVisitResult {
-                    if (exc != null) throw exc
-                    val _ = Files.deleteIfExists(dir)
-                    return FileVisitResult.CONTINUE
-                }
-            },
-        )
+        NoFollowTreeDelete.deleteRecursively(root)
     }
 }

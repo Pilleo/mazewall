@@ -8,13 +8,13 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.process.destroyForciblyWithDescendants
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.syscall.NativeArg
-import io.mazewall.portal.spi.CleanupCollector
 import io.mazewall.portal.spi.PortalWorkerGeneration
 import java.io.File
 import java.nio.file.Files
@@ -189,19 +189,7 @@ internal class PortalIsolatedLinuxLauncherBackend(
             ).process
     }
 
-    private fun probeLandlockAbi(): Int =
-        when (
-            val result =
-                LinuxNative.snapshot().raw.syscall(
-                    NativeConstants.LANDLOCK_CREATE_RULESET_NR,
-                    NativeArg.LongArg(0L),
-                    NativeArg.LongArg(0L),
-                    NativeArg.LongArg(NativeConstants.LANDLOCK_CREATE_RULESET_VERSION),
-                )
-        ) {
-            is LinuxNative.SyscallResult.Success -> result.value.toInt()
-            is LinuxNative.SyscallResult.Error -> -1
-        }
+    private fun probeLandlockAbi(): Int = io.mazewall.enforcer.api.Platform.featureSnapshot.matrix.landlockAbiVersion
 
     private fun acceptWorker(
         endpoint: WorkerEndpoint,
@@ -236,22 +224,22 @@ internal class PortalIsolatedLinuxLauncherBackend(
         private val endpoint: WorkerEndpoint,
     ) {
         fun retire() {
-            val cleanup = CleanupCollector()
-            cleanup.attempt("isolated worker process termination") { process.destroyForciblyWithDescendants() }
-            cleanup.attempt("isolated worker launcher reap") {
+            val cleanup = ResourceRetirement()
+            cleanup.attempt { process.destroyForciblyWithDescendants() }
+            cleanup.attempt {
                 check(process.waitFor(PROCESS_EXIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)) { "isolated worker launcher did not exit" }
             }
-            cleanup.attempt("isolated worker JVM reap") { observation.awaitExit(PROCESS_EXIT_TIMEOUT_MS) }
-            cleanup.attempt("isolated worker output pump") {
+            cleanup.attempt { observation.awaitExit(PROCESS_EXIT_TIMEOUT_MS) }
+            cleanup.attempt {
                 output.thread.join(OUTPUT_JOIN_TIMEOUT_MS)
                 check(!output.thread.isAlive) { "isolated worker output pump did not exit" }
             }
-            cleanup.attempt("isolated worker cgroup") { releaseCgroup(cgroup) }
-            cleanup.attempt("isolated worker endpoint") { endpoint.retire() }
+            cleanup.attempt { releaseCgroup(cgroup) }
+            cleanup.attempt { endpoint.retire() }
             // Never inspect untrusted guest stdout/stderr to decide retirement success:
             // throwing here after OS cleanup succeeded prevents WorkerRetired from releasing
             // the UID/GID credential lease (permanent credential-pool exhaustion DoS).
-            cleanup.outcome().failureOrNull()?.let { throw it }
+            cleanup.finish()
         }
     }
 
@@ -275,11 +263,11 @@ internal class PortalIsolatedLinuxLauncherBackend(
         }
 
         override fun retire() {
-            val cleanup = CleanupCollector()
-            cleanup.attempt("isolated worker listener") { closeListener() }
-            cleanup.attempt("isolated worker socket path") { Files.deleteIfExists(socketPath) }
-            cleanup.attempt("isolated worker endpoint directory") { Files.deleteIfExists(directory) }
-            cleanup.outcome().failureOrNull()?.let { throw it }
+            val cleanup = ResourceRetirement()
+            cleanup.attempt { closeListener() }
+            cleanup.attempt { Files.deleteIfExists(socketPath) }
+            cleanup.attempt { Files.deleteIfExists(directory) }
+            cleanup.finish()
         }
 
         companion object {

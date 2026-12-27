@@ -1,16 +1,17 @@
 package io.mazewall.portal.worker
 
+import io.mazewall.enforcer.api.PathPin
+import io.mazewall.ffi.networking.SeqpacketSocket
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.Pid
-import io.mazewall.portal.spi.PortalFilePin
+import io.mazewall.portal.spi.PortalFilePins
 import io.mazewall.portal.spi.PortalSealedGroupEntry
 import io.mazewall.portal.spi.PortalSealedSpawnerProtocol
 import io.mazewall.portal.spi.PortalSealedSpawnerRequest
 import io.mazewall.portal.spi.PortalSealedSpawnerResponse
-import io.mazewall.portal.spi.PortalSeqpacketBridge
 import io.mazewall.portal.spi.PortalSpawnerErrorCode
 import io.mazewall.portal.spi.PortalWorkerArgs
 import org.junit.jupiter.api.Test
@@ -48,7 +49,7 @@ class PortalWorkerInheritedFdAndSpawnerTest {
 
     @Test
     fun `PortalSealedSpawnerMain validates group options spawn requests and builds FD-3 worker command`() {
-        val pin = PortalFilePin(1L, 2L)
+        val pin = PathPin.Pinned(1L, 2L)
         val group =
             PortalSealedGroupEntry(
                 groupId = "echo",
@@ -170,7 +171,7 @@ class PortalWorkerInheritedFdAndSpawnerTest {
         assertTrue(Files.exists(target))
 
         val cgroupRoot = Files.createDirectory(tempDir.resolve("cg"))
-        val pin = PortalFilePin(1L, 2L)
+        val pin = PathPin.Pinned(1L, 2L)
         val group =
             PortalSealedGroupEntry(
                 groupId = "cg",
@@ -203,7 +204,10 @@ class PortalWorkerInheritedFdAndSpawnerTest {
         assertFailsWith<IllegalStateException> { PortalSealedSpawnerSupport.attachPidToCgroup(cgDir, 1234L, 4) }
         Files.deleteIfExists(cgDir.resolve("pids.current"))
         Files.writeString(cgDir.resolve("cgroup.procs"), "")
-        assertFailsWith<java.nio.file.DirectoryNotEmptyException> { PortalSealedSpawnerSupport.removeCgroupDir(cgDir) }
+        val removeFailure = assertFailsWith<io.mazewall.platform.cgroup.CgroupV2UnavailableException> {
+            PortalSealedSpawnerSupport.removeCgroupDir(cgDir)
+        }
+        assertTrue(removeFailure.cause is java.nio.file.DirectoryNotEmptyException)
         Files.deleteIfExists(cgDir.resolve("cgroup.procs"))
         PortalSealedSpawnerSupport.removeCgroupDir(cgDir)
         assertFalse(Files.exists(cgDir))
@@ -221,11 +225,11 @@ class PortalWorkerInheritedFdAndSpawnerTest {
             PortalSealedGroupEntry(
                 groupId = "ok",
                 modulePath = listOf(mod.toString()),
-                modulePathPins = listOf(PortalFilePin.capture(mod)),
+                modulePathPins = listOf(PortalFilePins.capture(mod)),
                 guestClasspath = listOf(guest.toString()),
-                guestClasspathPins = listOf(PortalFilePin.capture(guest)),
+                guestClasspathPins = listOf(PortalFilePins.capture(guest)),
                 workerBundle = bundle.toString(),
-                workerBundlePin = PortalFilePin.capture(bundle),
+                workerBundlePin = PortalFilePins.capture(bundle),
                 workingDir = tempDir.toString(),
                 maxHeapBytes = 67_108_864L,
                 maxOpenFiles = null,
@@ -245,7 +249,7 @@ class PortalWorkerInheritedFdAndSpawnerTest {
                 hostPid = 100,
                 hostPgid = 100,
                 javaExecutable = java.toString(),
-                javaExecutablePin = PortalFilePin.capture(java),
+                javaExecutablePin = PortalFilePins.capture(java),
                 javaHome = tempDir.toString(),
                 maxConcurrentWorkers = 2,
                 groups = listOf(group),
@@ -256,7 +260,7 @@ class PortalWorkerInheritedFdAndSpawnerTest {
         assertFailsWith<IllegalArgumentException> { PortalSealedSpawnerMain.validateSealMetadata(seal.copy(hostPid = 0)) }
         assertFailsWith<IllegalArgumentException> { PortalSealedSpawnerMain.validateSealMetadata(seal.copy(maxConcurrentWorkers = 0)) }
         assertFailsWith<IllegalArgumentException> { PortalSealedSpawnerMain.validateSealMetadata(seal.copy(groups = emptyList())) }
-        assertTrue(PortalSealedSpawnerMain.probeLandlockAbi(LinuxNative.snapshot()) >= -1)
+        assertTrue(PortalSealedSpawnerMain.probeLandlockAbi() >= 0)
     }
 
     @Test
@@ -271,7 +275,7 @@ class PortalWorkerInheritedFdAndSpawnerTest {
             PortalSealedGroupEntry(
                 groupId = "svc",
                 modulePath = listOf(mod.toString()),
-                modulePathPins = listOf(PortalFilePin.capture(mod)),
+                modulePathPins = listOf(PortalFilePins.capture(mod)),
                 guestClasspath = emptyList(),
                 guestClasspathPins = emptyList(),
                 workerBundle = null,
@@ -295,14 +299,14 @@ class PortalWorkerInheritedFdAndSpawnerTest {
                 hostPid = selfPid,
                 hostPgid = selfPid,
                 javaExecutable = java.toString(),
-                javaExecutablePin = PortalFilePin.capture(java),
+                javaExecutablePin = PortalFilePins.capture(java),
                 javaHome = tempDir.toString(),
                 maxConcurrentWorkers = 2,
                 groups = listOf(group),
             )
         val hostPidfd = engine.process.pidfdOpen(Pid(selfPid), 0).getFdOrThrow("pidfd_open(self)", FileDescriptorRole.Pid)
         val state = PortalSealedSpawnerMain.SpawnerState(engine, hostPidfd, 1, seal, mapOf(group.groupId to group))
-        val pair = PortalSeqpacketBridge.createSeqpacketPair(engine)
+        val pair = SeqpacketSocket.createPair(engine)
         val client = pair.first
         val server = pair.second
         try {
@@ -311,7 +315,7 @@ class PortalWorkerInheritedFdAndSpawnerTest {
 
             fun dispatchAndRead(req: PortalSealedSpawnerRequest): Pair<Boolean, PortalSealedSpawnerResponse> {
                 val keepRunning = PortalSealedSpawnerMain.dispatchRequest(engine, server, state, req)
-                val reply = PortalSeqpacketBridge.recvPacket(engine, client, PortalSealedSpawnerProtocol.MAX_PACKET_BYTES, maxFds = 0)
+                val reply = SeqpacketSocket.recvPacket(engine, client, PortalSealedSpawnerProtocol.MAX_PACKET_BYTES, maxFds = 0)
                 assertNotNull(reply)
                 return keepRunning to PortalSealedSpawnerProtocol.decodeResponse(reply.payload)
             }
@@ -374,10 +378,9 @@ class PortalWorkerInheritedFdAndSpawnerTest {
             val spawnFail = dispatchAndRead(validSpawn).second as PortalSealedSpawnerResponse.Error
             assertEquals(PortalSpawnerErrorCode.INVALID_ARGUMENT, spawnFail.code)
 
-            // Exercise handleControlEvent on non-EPOLLIN event flags (EPOLLHUP / EPOLLERR / empty).
-            assertTrue(PortalSealedSpawnerMain.handleControlEvent(engine, server, state, 0))
-            assertFalse(PortalSealedSpawnerMain.handleControlEvent(engine, server, state, io.mazewall.ffi.NativeConstants.EPOLLHUP))
-            assertFalse(PortalSealedSpawnerMain.handleControlEvent(engine, server, state, io.mazewall.ffi.NativeConstants.EPOLLERR))
+            // Verify pinnedReadOnlyPaths forwards PathPin.Pinned entries to PreExecLandlockLauncher.
+            val pinnedPaths = PortalSealedSpawnerMain.buildPinnedReadOnlyPaths(group)
+            assertEquals(mapOf(Path.of(group.modulePath.single()) to group.modulePathPins.single()), pinnedPaths)
 
             // Trigger INTEGRITY_FAILURE via replaced pinned java executable.
             val replacement = Files.writeString(tempDir.resolve("java-new"), "new")
@@ -406,8 +409,8 @@ class PortalWorkerInheritedFdAndSpawnerTest {
                         loopFailure.set(t)
                     }
                 }
-            PortalSeqpacketBridge.sendPacket(engine, client, PortalSealedSpawnerProtocol.encodeRequest(PortalSealedSpawnerRequest.Shutdown))
-            val shutdownReply = PortalSeqpacketBridge.recvPacket(engine, client, PortalSealedSpawnerProtocol.MAX_PACKET_BYTES, maxFds = 0)
+            SeqpacketSocket.sendPacket(engine, client, PortalSealedSpawnerProtocol.encodeRequest(PortalSealedSpawnerRequest.Shutdown))
+            val shutdownReply = SeqpacketSocket.recvPacket(engine, client, PortalSealedSpawnerProtocol.MAX_PACKET_BYTES, maxFds = 0)
             assertNotNull(shutdownReply)
             assertEquals(PortalSealedSpawnerResponse.Ack, PortalSealedSpawnerProtocol.decodeResponse(shutdownReply.payload))
             loopThread.join(5_000L)
@@ -415,7 +418,7 @@ class PortalWorkerInheritedFdAndSpawnerTest {
             assertNull(loopFailure.get())
 
             // Exercise peer-close EOF exit.
-            val eofPair = PortalSeqpacketBridge.createSeqpacketPair(engine)
+            val eofPair = SeqpacketSocket.createPair(engine)
             val eofFailure = AtomicReference<Throwable?>(null)
             val eofThread =
                 Thread.ofPlatform().daemon(true).name("spawner-eof-test").start {
@@ -456,7 +459,7 @@ class PortalWorkerInheritedFdAndSpawnerTest {
         val mod = Files.writeString(tempDir.resolve("m.jar"), "mod")
         val guest = Files.writeString(tempDir.resolve("g.jar"), "guest")
         val bundle = Files.writeString(tempDir.resolve("b.zip"), "bundle")
-        val pin = PortalFilePin(1L, 2L)
+        val pin = PathPin.Pinned(1L, 2L)
         val group =
             PortalSealedGroupEntry(
                 groupId = "ro",
@@ -589,7 +592,7 @@ class PortalWorkerInheritedFdAndSpawnerTest {
         val selfPid = ProcessHandle.current().pid().toInt()
         val javaBin = Files.writeString(tempDir.resolve("java"), "bin")
         val mod = Files.writeString(tempDir.resolve("m.jar"), "mod")
-        val pin = PortalFilePin.capture(mod)
+        val pin = PortalFilePins.capture(mod)
         val group =
             PortalSealedGroupEntry(
                 groupId = "wd",
@@ -630,23 +633,23 @@ class PortalWorkerInheritedFdAndSpawnerTest {
                 hostPid = selfPid,
                 hostPgid = selfPid,
                 javaExecutable = javaBin.toString(),
-                javaExecutablePin = PortalFilePin.capture(javaBin),
+                javaExecutablePin = PortalFilePins.capture(javaBin),
                 javaHome = tempDir.toString(),
                 maxConcurrentWorkers = 1,
                 groups = listOf(group),
             )
         val hostPidfd = engine.process.pidfdOpen(Pid(selfPid), 0).getFdOrThrow("pidfd_open(self)", FileDescriptorRole.Pid)
         val state = PortalSealedSpawnerMain.SpawnerState(engine, hostPidfd, 1, seal, mapOf(group.groupId to group))
-        val pair = PortalSeqpacketBridge.createSeqpacketPair(engine)
+        val pair = SeqpacketSocket.createPair(engine)
         try {
             val exited = StubProcess(initiallyAlive = false, exitCode = 99)
             val drain = PortalSealedSpawnerSupport.startBoundedOutputDrain(7L, exited)
             state.activeWorkers[7L] = PortalSealedSpawnerMain.ActiveWorker(7L, exited, 1, null, null, drain)
             assertTrue(PortalSealedSpawnerMain.dispatchRequest(engine, pair.second, state, PortalSealedSpawnerRequest.WorkerStatus(7L)))
-            val first = PortalSealedSpawnerProtocol.decodeResponse(assertNotNull(PortalSeqpacketBridge.recvPacket(engine, pair.first, 4096, 0)).payload)
+            val first = PortalSealedSpawnerProtocol.decodeResponse(assertNotNull(SeqpacketSocket.recvPacket(engine, pair.first, 4096, 0)).payload)
             assertEquals(PortalSealedSpawnerResponse.Status(alive = false, exitCode = 99), first)
             assertTrue(PortalSealedSpawnerMain.dispatchRequest(engine, pair.second, state, PortalSealedSpawnerRequest.WorkerStatus(7L)))
-            val second = PortalSealedSpawnerProtocol.decodeResponse(assertNotNull(PortalSeqpacketBridge.recvPacket(engine, pair.first, 4096, 0)).payload)
+            val second = PortalSealedSpawnerProtocol.decodeResponse(assertNotNull(SeqpacketSocket.recvPacket(engine, pair.first, 4096, 0)).payload)
             assertEquals(PortalSealedSpawnerResponse.Status(alive = false, exitCode = 99), second)
         } finally {
             state.shutdownAll()

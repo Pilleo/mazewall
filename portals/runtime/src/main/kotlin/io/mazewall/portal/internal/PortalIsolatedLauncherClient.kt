@@ -5,10 +5,10 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.socket.RealSocketManager
-import io.mazewall.portal.spi.CleanupCollector
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalKind
@@ -151,20 +151,20 @@ internal class PortalIsolatedLaunchAcquisition(
     override fun retire() {
         val previous = checkNotNull(state.getAndSet(AcquisitionState.Closed))
         if (previous === AcquisitionState.Closed) return
-        val cleanup = CleanupCollector()
+        val cleanup = ResourceRetirement()
         when (previous) {
             is AcquisitionState.Open -> {
-                cleanup.attempt("isolated worker socket") { RealSocketManager.close(previous.worker) }
-                cleanup.attempt("isolated launcher service channel") { previous.service.retire() }
+                cleanup.attempt { RealSocketManager.close(previous.worker) }
+                cleanup.attempt { previous.service.retire() }
             }
             is AcquisitionState.ServiceOnly -> {
-                cleanup.attempt("isolated launcher service channel") { previous.service.retire() }
+                cleanup.attempt { previous.service.retire() }
             }
             AcquisitionState.Claimed,
             AcquisitionState.Closed,
             -> Unit
         }
-        cleanup.outcome().failureOrNull()?.let { throw it }
+        cleanup.finish()
     }
 }
 
