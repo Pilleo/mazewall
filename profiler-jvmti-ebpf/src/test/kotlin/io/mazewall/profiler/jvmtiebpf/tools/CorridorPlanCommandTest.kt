@@ -2,7 +2,10 @@
 
 package io.mazewall.profiler.jvmtiebpf.tools
 
+import io.mazewall.enforcer.api.execution.LiveCorridorFrame
 import io.mazewall.enforcer.api.execution.LiveCorridorPlan
+import io.mazewall.enforcer.api.execution.PinnedArtifactsManifest
+import io.mazewall.enforcer.api.execution.PinnedManifestEntry
 import io.mazewall.ffi.enforcer.internal.LiveCorridorPlanResolver
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
@@ -167,6 +170,66 @@ class CorridorPlanCommandTest {
         assertEquals(2, exitCode)
         assertFalse(Files.exists(missingOut))
         assertTrue(stderr.toString(StandardCharsets.UTF_8).contains("skipped_candidates"))
+    }
+
+    @Test
+    fun `artifacts manifest drives export with sha256 sidecar and verify with implicit or explicit sha256-file`() {
+        val appJar = compileFixtureJar()
+        val appSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(appJar)))
+        val manifest =
+            PinnedArtifactsManifest(
+                entry = LiveCorridorFrame.parse("com.example.e2e.CorridorFixture#readSecret(Ljava/nio/file/Path;)[B"),
+                readRoot = Path.of("/srv/secret"),
+                classPath = listOf(PinnedManifestEntry("fixture", appJar.toAbsolutePath().normalize(), appSha)),
+            )
+        val manifestPath = tempDir.resolve("pinned-artifacts.json")
+        Files.writeString(manifestPath, manifest.toJson())
+
+        assertFailsWith<IllegalArgumentException> {
+            CorridorPlanCommand.parseArgs(
+                listOf("--profile", "p.json", "--artifacts", manifestPath.toString(), "--entry", "a#b()V", "--out", tempDir.resolve("o.json").toString()),
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            CorridorPlanCommand.parseVerifyArgs(
+                listOf("--verify", tempDir.resolve("o.json").toString(), "--artifacts", manifestPath.toString(), "--pin-jar", "fixture=$appJar"),
+            )
+        }
+
+        val doc = writeUserNotifProfileDocument()
+        val planOut = tempDir.resolve("artifact-plan.json")
+        val sidecar = tempDir.resolve("artifact-plan.json.sha256")
+        val exportStdout = ByteArrayOutputStream()
+        val exportExit =
+            CorridorPlanCommand.execute(
+                listOf("--profile", doc.toString(), "--artifacts", manifestPath.toString(), "--out", planOut.toString()),
+                stdout = PrintStream(exportStdout, true, StandardCharsets.UTF_8),
+            )
+        assertEquals(0, exportExit)
+        assertTrue(Files.isRegularFile(sidecar))
+        val fileSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(planOut)))
+        assertEquals("$fileSha  artifact-plan.json\n", Files.readString(sidecar))
+
+        // Verify using default <plan>.sha256 sidecar
+        val verifyOut = ByteArrayOutputStream()
+        assertEquals(
+            0,
+            CorridorPlanCommand.execute(
+                listOf("--verify", planOut.toString(), "--artifacts", manifestPath.toString()),
+                stdout = PrintStream(verifyOut, true, StandardCharsets.UTF_8),
+            ),
+        )
+        assertTrue(verifyOut.toString(StandardCharsets.UTF_8).contains("VALID LiveCorridorPlan sha256=$fileSha"))
+
+        // Verify using explicit --sha256-file
+        val explicitShaFile = tempDir.resolve("explicit.sha256")
+        Files.writeString(explicitShaFile, "$fileSha\n")
+        assertEquals(
+            0,
+            CorridorPlanCommand.execute(
+                listOf("--verify", planOut.toString(), "--artifacts", manifestPath.toString(), "--sha256-file", explicitShaFile.toString()),
+            ),
+        )
     }
 
     private fun writeUserNotifProfileDocument(): Path {

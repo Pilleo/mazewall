@@ -1,5 +1,10 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.profiler.jvmtiebpf.tools
 
+import io.mazewall.enforcer.api.execution.LiveCorridorFrame
+import io.mazewall.enforcer.api.execution.PinnedArtifactsManifest
+import io.mazewall.enforcer.api.execution.PinnedManifestEntry
 import io.mazewall.profiler.api.EbpfCapability
 import io.mazewall.profiler.api.EbpfLoad
 import io.mazewall.profiler.jvmtiebpf.agent.AgentCollection
@@ -229,6 +234,63 @@ class TierEAgentOperatorTest {
                 ),
             )
         }
+    }
+
+    @Test
+    fun `parseAgentRunArgs loads artifacts manifest defaults to jvmti-only and deduplicates classpath`() {
+        val jarPath = Files.writeString(directory.resolve("app.jar"), "jar-content").toAbsolutePath().normalize()
+        val sha =
+            java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest
+                    .getInstance("SHA-256")
+                    .digest(Files.readAllBytes(jarPath)),
+            )
+        val manifest =
+            PinnedArtifactsManifest(
+                entry = LiveCorridorFrame.parse("com.example.Main#run()V"),
+                classPath = listOf(PinnedManifestEntry("app", jarPath, sha)),
+            )
+        val manifestFile = Files.writeString(directory.resolve("pinned-artifacts.json"), manifest.toJson())
+
+        val defaulted =
+            parseAgentRunArgs(
+                listOf(
+                    "--agent",
+                    "/opt/agent.so",
+                    "--artifacts",
+                    manifestFile.toString(),
+                    "--classpath",
+                    jarPath.toString(),
+                    "--out",
+                    "/tmp/report.json",
+                    "--",
+                    "java",
+                    "com.example.Main",
+                ),
+            )
+        assertEquals(AgentCollectionMode.JVMTI_ONLY, defaulted.collectionMode)
+        assertEquals("jdk25-unix-openat0", defaulted.captureProfile)
+        assertEquals(listOf(jarPath), defaulted.classpathEntries)
+
+        val explicitEbpf =
+            parseAgentRunArgs(
+                listOf(
+                    "--agent",
+                    "/opt/agent.so",
+                    "--artifacts",
+                    manifestFile.toString(),
+                    "--mode",
+                    "ebpf",
+                    "--out",
+                    "/tmp/report.json",
+                    "--",
+                    "java",
+                    "com.example.Main",
+                ),
+            )
+        assertEquals(AgentCollectionMode.JVMTI_EBPF, explicitEbpf.collectionMode)
+        assertEquals("full", explicitEbpf.captureProfile)
+        assertEquals(listOf(jarPath), explicitEbpf.classpathEntries)
     }
 
     @Test

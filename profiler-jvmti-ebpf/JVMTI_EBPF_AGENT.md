@@ -67,20 +67,25 @@ A missing agent, refused attach, unmapped agent binary, or target exiting before
 
 ## Seeding an operator-reviewed Live Corridor plan (`ADR-008`)
 
-Raw `JvmtiEbpfProfiler` output stays permanently `policy_eligibility = false` and `coverage.complete = false`. To seed and pre-flight verify a canonical `LiveCorridorPlan` v1 JSON artifact:
+Raw `JvmtiEbpfProfiler` output stays permanently `policy_eligibility = false` and `coverage.complete = false`. The unified `pinned-artifacts.json` (`mazewall-artifacts/v1`, `PinnedArtifactsManifest`) pins `entry`, optional `read_root`/`live_dir`, and SHA-256-verified `module_path`/`class_path` JARs across profiling, plan export, and `libmazewall_manifest_probe.so` spec generation (`LiveCorridorBootstrap.renderProbeSpec(...)`).
 
 ```text
+/opt/jvmti-ebpf/bin/jvmti-ebpf-tools agent-run \
+  --agent /absolute/libmazewall_jvmti_ebpf_profiler.so \
+  --artifacts /absolute/pinned-artifacts.json \
+  --out /tmp/report.json \
+  -- java -cp /absolute/app.jar com.example.Main
+
 /opt/jvmti-ebpf/bin/jvmti-ebpf-tools corridor-plan \
   --profile /tmp/report.json \
-  --entry com.example.Main#run()V \
-  --pin-jar app=/absolute/app.jar \
-  --read-root /absolute/data \
+  --artifacts /absolute/pinned-artifacts.json \
   --out /tmp/live-corridors.json
 
 /opt/jvmti-ebpf/bin/jvmti-ebpf-tools corridor-plan \
   --verify /tmp/live-corridors.json \
-  --sha256 <hex-sha256-of-plan> \
-  --pin-jar app=/absolute/app.jar
+  --artifacts /absolute/pinned-artifacts.json
 ```
 
-`corridor-plan --verify` exits `0` on a valid SHA-256-pinned plan and `2` on any mismatch or forbidden frame. At runtime, `:enforcer` loads the reviewed plan via `LiveCorridorPlan.loadReviewed(...)` and enforces it with `LiveCorridorBootstrap` and `libmazewall_live_stack.so`.
+When `--artifacts` is supplied to `agent-run` and `--mode` is omitted, it defaults to `jvmti-only` (without `--artifacts`, it still defaults to `ebpf`). `corridor-plan --artifacts` writes both `<out>` and an atomic `<out>.sha256` sidecar, and `--verify --artifacts` reads `<plan>.sha256` when neither `--sha256` nor `--sha256-file` is passed. The explicit `--entry`/`--pin-jar`/`--read-root`/`--sha256` flags remain supported.
+
+`corridor-plan --verify` exits `0` on a valid SHA-256-pinned plan and `2` on any mismatch or forbidden frame. At runtime, `:enforcer` loads the reviewed plan via `LiveCorridorPlan.loadReviewed(...)` or `LiveCorridorBootstrap.loadReviewedPlan(planPath, sha256File)` and enforces it with `LiveCorridorBootstrap` and `libmazewall_live_stack.so`.
