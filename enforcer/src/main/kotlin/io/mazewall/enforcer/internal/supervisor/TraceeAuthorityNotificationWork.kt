@@ -69,9 +69,9 @@ internal class TraceeAuthorityNotificationWork(
     context(arena: NativeArena)
     private fun pollSnapshot(current: Phase.AwaitingSnapshot): NotificationProgress {
         if (!job.prepared.isDone) return NotificationProgress.Await
-        val snapshot = job.prepared.join()
-        val postSnapshot = replies.validatePostRead(current.preRead)
-        if (postSnapshot == null) {
+        val snapshot = if (job.prepared.isCancelled || job.prepared.isCompletedExceptionally) null else job.prepared.getNow(null)
+        val postSnapshot = snapshot?.let { replies.validatePostRead(current.preRead) }
+        if (snapshot == null || postSnapshot == null) {
             disposeWhenDone(current.pending)
             return terminal(SupervisorReplyEffect.Error(), NotifResult.TERMINATE)
         }
@@ -111,20 +111,24 @@ internal class TraceeAuthorityNotificationWork(
     context(arena: NativeArena)
     private fun pollResult(current: Phase.AwaitingResult): NotificationProgress {
         if (!current.pending.isDone) return NotificationProgress.Await
-        val result: SocketHelperResult = current.pending.join()
-        if (replies.revalidate(current.proof) == null) {
+        val result = if (current.pending.isCancelled || current.pending.isCompletedExceptionally) null else current.pending.getNow(null)
+        return if (result == null) {
+            terminal(SupervisorReplyEffect.Error(), NotifResult.TERMINATE)
+        } else if (replies.revalidate(current.proof) == null) {
             result.dispose()
-            return terminal(SupervisorReplyEffect.Error(), NotifResult.TERMINATE)
+            terminal(SupervisorReplyEffect.Error(), NotifResult.TERMINATE)
+        } else {
+            val effect =
+                when (result) {
+                    is SocketHelperResult.Authority -> result.effect
+                    is SocketHelperResult.Failed -> SupervisorReplyEffect.Error(result.errno)
+                    SocketHelperResult.Connected, is SocketHelperResult.Opened, is SocketHelperResult.Accepted -> {
+                        result.dispose()
+                        SupervisorReplyEffect.Recycle("Unexpected authority helper result")
+                    }
+                }
+            terminal(effect)
         }
-        val effect = when (result) {
-            is SocketHelperResult.Authority -> result.effect
-            is SocketHelperResult.Failed -> SupervisorReplyEffect.Error(result.errno)
-            SocketHelperResult.Connected, is SocketHelperResult.Opened, is SocketHelperResult.Accepted -> {
-                result.dispose()
-                SupervisorReplyEffect.Recycle("Unexpected authority helper result")
-            }
-        }
-        return terminal(effect)
     }
 
     context(arena: NativeArena)

@@ -81,4 +81,27 @@ class LandlockExceptionSafetyTest {
         // If the bug is present, state will NOT be Failed
         assertTrue(session.state is LandlockState.Failed, "State should be Failed, but was ${session.state}")
     }
+
+    @Test
+    fun `tryApplyRuleset records Failed and rethrows fatal Error`() {
+        Platform.setProvider(MockPlatformProvider)
+        val mockEngine = object : MockNativeEngine() {
+            override fun syscall(
+                nr: Long,
+                a1: io.mazewall.platform.syscall.NativeArg,
+                a2: io.mazewall.platform.syscall.NativeArg,
+                a3: io.mazewall.platform.syscall.NativeArg,
+                a4: io.mazewall.platform.syscall.NativeArg,
+                a5: io.mazewall.platform.syscall.NativeArg,
+                a6: io.mazewall.platform.syscall.NativeArg,
+            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = throw NoSuchMethodError("Simulated fatal native error")
+        }
+        LinuxNative.setEngine(mockEngine)
+
+        val session = LandlockSession(Policy.PURE_COMPUTE_UNSAFE.definition)
+        assertFailsWith<NoSuchMethodError> {
+            session.tryApplyRuleset()
+        }
+        assertTrue(session.state is LandlockState.Failed, "State should be Failed, but was ${session.state}")
+    }
 }

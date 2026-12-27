@@ -158,21 +158,45 @@ internal object SealedSpawnerArgValidator {
         engine: NativeEngine,
     ): String {
         validateScopedPathLexical(slot.name, rawRelative)
-        val rootFlags =
+        val normalizedRoot = slot.root.normalize()
+        require(normalizedRoot.isAbsolute) { "ScopedPath '${slot.name}' root must be absolute: ${slot.root}" }
+        val rootFd = openRootNoSymlinks(slot.name, normalizedRoot, engine)
+        return rootFd.use(engine.fileSystem) { pinnedRoot ->
+            verifyRelativeBeneath(slot, rawRelative, pinnedRoot, engine)
+        }
+    }
+
+    private fun openRootNoSymlinks(
+        slotName: String,
+        normalizedRoot: Path,
+        engine: NativeEngine,
+    ): FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership.Owned> {
+        val dirFlags =
             OpenFlags(
                 NativeConstants.O_PATH or
                     NativeConstants.O_DIRECTORY or
                     NativeConstants.O_NOFOLLOW or
                     NativeConstants.O_CLOEXEC,
             )
-        val rootFd =
+        val slashFd =
             NativeArena.ofConfined().use { arena ->
                 engine.fileSystem
-                    .open(arena.allocateFrom(slot.root.toString()), rootFlags, 0)
-                    .getFdOrThrow("open ScopedPath root ${slot.root}", FileDescriptorRole.OPath)
+                    .open(arena.allocateFrom("/"), dirFlags, 0)
+                    .getFdOrThrow("open ScopedPath filesystem root /", FileDescriptorRole.OPath)
             }
-        return rootFd.use(engine.fileSystem) { pinnedRoot ->
-            verifyRelativeBeneath(slot, rawRelative, pinnedRoot, engine)
+        val relativeRoot = normalizedRoot.toString().removePrefix("/")
+        if (relativeRoot.isEmpty()) {
+            return slashFd
+        }
+        return slashFd.use(engine.fileSystem) { pinnedSlash ->
+            when (val resolved = openBeneathNoSymlinks(pinnedSlash, relativeRoot, engine, requireDirectory = true)) {
+                is LinuxNative.SyscallResult.Success ->
+                    resolved.getFdOrThrow("openat2($slotName root $normalizedRoot)", FileDescriptorRole.OPath)
+                is LinuxNative.SyscallResult.Error ->
+                    throw IllegalArgumentException(
+                        "ScopedPath '$slotName' root '$normalizedRoot' rejected (errno=${resolved.errno})",
+                    )
+            }
         }
     }
 
@@ -221,10 +245,15 @@ internal object SealedSpawnerArgValidator {
         rootFd: FileDescriptor<FileDescriptorRole.OPath, FdState.Open, FdOwnership>,
         relative: String,
         engine: NativeEngine,
+        requireDirectory: Boolean = false,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
         NativeArena.ofConfined().use { arena ->
+            val openFlags =
+                NativeConstants.O_PATH or
+                    NativeConstants.O_CLOEXEC or
+                    if (requireDirectory) NativeConstants.O_DIRECTORY else 0
             val how = arena.allocate(Layouts.OPEN_HOW_SIZE)
-            how.writeLong(Layouts.OPEN_HOW_FLAGS_OFFSET, (NativeConstants.O_PATH or NativeConstants.O_CLOEXEC).toLong())
+            how.writeLong(Layouts.OPEN_HOW_FLAGS_OFFSET, openFlags.toLong())
             how.writeLong(Layouts.OPEN_HOW_MODE_OFFSET, 0L)
             how.writeLong(Layouts.OPEN_HOW_RESOLVE_OFFSET, NativeConstants.RESOLVE_BENEATH or NativeConstants.RESOLVE_NO_SYMLINKS)
             engine.fileSystem.openat2(rootFd, arena.allocateFrom(relative), how, Layouts.OPEN_HOW_SIZE)

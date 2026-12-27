@@ -1,5 +1,6 @@
 package io.mazewall.enforcer.subprocess
 
+import io.mazewall.enforcer.api.CapturedOutput
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.SandboxedProcess
 import io.mazewall.enforcer.api.SubprocessChannel
@@ -176,6 +177,7 @@ internal class RemoteSandboxedProcess internal constructor(
 ) : SandboxedProcess() {
     private val exitFuture = CompletableFuture<Int>()
     private val exitStateRef = AtomicReference<RemoteExitState>(RemoteExitState.Alive)
+    private val closed = AtomicBoolean(false)
     private val monitor = ExitPipeMonitor(engine, poller, exitReadFd, exitFuture, exitStateRef)
     private val cleanable: Cleaner.Cleanable
 
@@ -227,13 +229,30 @@ internal class RemoteSandboxedProcess internal constructor(
     @Throws(TimeoutException::class, InterruptedException::class)
     override fun runAndWait(timeout: Duration): Int {
         require(!timeout.isNegative) { "timeout must not be negative: $timeout" }
-        val nanos = saturatedNanos(timeout)
+        val nanos = SandboxedProcessSupport.saturatedNanos(timeout)
         if (waitFor(nanos, TimeUnit.NANOSECONDS)) {
             return exitValue()
         }
         destroyForcibly()
         waitFor(TIMEOUT_REAP_GRACE_SECONDS, TimeUnit.SECONDS)
         throw TimeoutException("Sealed child process $childPid timed out after $timeout")
+    }
+
+    @Throws(TimeoutException::class, InterruptedException::class)
+    override fun captureOutput(
+        timeout: Duration,
+        maxBytes: Int,
+    ): CapturedOutput = SandboxedProcessSupport.captureOutput(this, timeout, maxBytes, "Sealed child process")
+
+    override fun close() {
+        SandboxedProcessSupport.closeResources(
+            closed = closed,
+            stdinStream = stdinStream,
+            stdoutStream = stdoutStream,
+            stderrStream = stderrStream,
+            proxyChannel = proxyChannel,
+            extraCleanup = ::shutdownCleanerForClose,
+        )
     }
 
     override fun destroy() {
@@ -270,13 +289,5 @@ internal class RemoteSandboxedProcess internal constructor(
 
     private companion object {
         const val TIMEOUT_REAP_GRACE_SECONDS = 2L
-        const val NANOS_PER_SECOND = 1_000_000_000L
-        val MAX_SAFE_SECONDS: Long = (Long.MAX_VALUE / NANOS_PER_SECOND) - 1L
-
-        fun saturatedNanos(timeout: Duration): Long {
-            val seconds = timeout.seconds
-            if (seconds > MAX_SAFE_SECONDS) return Long.MAX_VALUE
-            return (seconds * NANOS_PER_SECOND) + timeout.nano
-        }
     }
 }

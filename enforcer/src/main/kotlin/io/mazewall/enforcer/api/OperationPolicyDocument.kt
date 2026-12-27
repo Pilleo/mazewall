@@ -62,6 +62,15 @@ public class ReviewedOperationArtifact private constructor(
             review: TrustedPolicyReview,
             expectedBinding: OperationBinding,
         ): ReviewedOperationArtifact {
+            val rawSha256 =
+                java.util.HexFormat
+                    .of()
+                    .formatHex(
+                        java.security.MessageDigest
+                            .getInstance("SHA-256")
+                            .digest(document.toByteArray(Charsets.UTF_8)),
+                    )
+            require(rawSha256 == review.documentSha256) { "Document is not covered by the configured trusted review" }
             val decoded = OperationPolicyDocument.fromJson(document)
             require(decoded.sha256() == review.documentSha256) { "Document is not covered by the configured trusted review" }
             require(decoded.binding.matches(expectedBinding)) { "Operation implementation, adapter identity or resource generation does not match configuration" }
