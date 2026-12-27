@@ -108,7 +108,7 @@ For multi-window CI tests that verify TCP OS-boundary atomicity (catching leaked
 - **Optional slow-path JFR (`requires static jdk.jfr`):** In-memory `Recording` (`isToDisk = false`, rotated when idle) fenced by `io.mazewall.ScopeFence`. Clean zero-delta scopes with default options perform zero JFR `/tmp` dumps; `dumpScope()` writes and deletes a temp `.jfr` file in `java.io.tmpdir` only when TCP transfers occur, `JFR_DISAMBIGUATED` sees a vanished socket, or `detectEphemeralViaJfr(true)` is enabled.
 - **`VanishedSocketPolicy`:** `FAIL_CLOSED` by default (emits `VanishedSocket`); opt-in `JFR_DISAMBIGUATED` sums matching `jdk.SocketWrite` events and fails closed if the `PHASE_BEGIN` fence was evicted or `jdk.DataLoss` occurred.
 - **Assertions:** `assertNoTcp()`, `assertOnly(predicate)`, `assertNone(predicate)`, `assertOnlyTcpTo(host, port)`, and `assertMaxActiveSockets(port, max = 1)`.
-- **Caveats:** JVM-wide capture (serialize parallel tests with `@ResourceLock`); async/buffered writes flushing after `end()` escape the window. Layer 2 (`FULL_OS` `USER_NOTIF`) is planned as a follow-up PR.
+- **Caveats:** JVM-wide capture (serialize parallel tests with `@ResourceLock`); async/buffered writes flushing after `end()` escape the window. For full OS-level test assertions (DNS, disk I/O, orphaned async writes, native carrier stalls, deterministic `SyscallBarrier` race stretching, and `futex` contention budgets), use experimental Layer 2 `TestProfiler` — see [Testing with Mazewall](../docs/guides/testing-with-mazewall.md) and [proposal-testing-profiler.md](../docs/architecture/proposal-testing-profiler.md).
 
 See [docs/architecture/scoped-sbob-profiling.md](../docs/architecture/scoped-sbob-profiling.md) for architecture details and the Spring `TransactionExecutionListener` recipe.
 
@@ -120,7 +120,7 @@ Three profiling strategies are available depending on your environment and what 
 
 | Tier | API | Best For | Privilege |
 |------|-----|----------|-----------|
-| **S (Recommended)** | `MazewallProfiler` / `Profiler.profile { }` | Standard synchronous workloads, accurate syscall + path capture | Unprivileged |
+| **S (Recommended)** | `MazewallProfiler` (`MazewallProfiler.open().use { it.profile { } }`) | Standard synchronous workloads, accurate syscall + path capture | Unprivileged |
 | **H (Hybrid)** | `ProfileStrategy.HYBRID_NO_URING` | Disable `io_uring` while profiling; allow `io_uring_*` at runtime and let Landlock bind paths | Unprivileged |
 | **P (strace, internal)** | Not a session API | JVM-floor lab dump / USER_NOTIF-unavailable environments | Parent-child `ptrace` |
 | **eBPF (recorded)** | `ProfileStrategy.EBPF` + `ebpfEventLog` | Compile a rootful sidecar log (`kind=uring ...`) | Capture needs host `CAP_BPF`; compile does not |
@@ -229,5 +229,5 @@ profiler/src/
 ./gradlew :profiler:test
 
 # Full integration suite (requires Podman, Linux 5.0+)
-./scripts/run_tests.sh :profiler:integrationTest
+./scripts/run_containerized_tests.sh :profiler:integrationTest
 ```
