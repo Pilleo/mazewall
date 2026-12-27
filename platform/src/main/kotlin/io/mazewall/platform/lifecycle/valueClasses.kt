@@ -143,6 +143,7 @@ public value class CloneFlags(
 }
 
 /** A monotonic deadline comparable by signed difference within [Long.MAX_VALUE] nanoseconds. */
+@MazewallInternal
 @OptIn(ExperimentalStdlibApi::class)
 @JvmExposeBoxed
 @JvmInline

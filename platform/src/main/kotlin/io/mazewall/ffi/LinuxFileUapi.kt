@@ -103,6 +103,7 @@ public data class DecodedOpenFlags(
                 accessMode == OpenAccessMode.RDWR ||
                 OpenFlagBit.CREAT in flags ||
                 OpenFlagBit.TRUNC in flags ||
+                OpenFlagBit.APPEND in flags ||
                 OpenFlagBit.TMPFILE in flags
 
     /** Returns `true` only when every set bit in [rawFlags] is explicitly present in [allowedMask]. */

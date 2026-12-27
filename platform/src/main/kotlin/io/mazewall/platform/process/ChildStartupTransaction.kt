@@ -163,167 +163,101 @@ public class ChildStartupTransaction private constructor(
     }
 
     private class ConfinedHookState {
-        private sealed interface CommitPhase {
-            data object Pending : CommitPhase
-
-            data object Committed : CommitPhase
-
-            data object HookClosing : CommitPhase
-        }
-
-        private sealed interface FoldPhase {
-            data object NotDispatched : FoldPhase
-
-            data object InFlight : FoldPhase
-
-            data class Completed(
-                val folded: Throwable?,
-                val metadataFailure: Throwable?,
-            ) : FoldPhase
-        }
-
-        private sealed interface RemovalPhase {
-            data object NotDispatched : RemovalPhase
-
-            data object InFlight : RemovalPhase
-
-            data class Completed(
-                val failure: Throwable?,
-                val fold: FoldPhase = FoldPhase.NotDispatched,
-            ) : RemovalPhase
-        }
-
-        private data class HookState(
+        private data class HookSnapshot(
             val dispatchedHook: Thread? = null,
+            val committed: Boolean = false,
+            val hookClosing: Boolean = false,
+            val removalAttempted: Boolean = false,
+            val removalCompleted: Boolean = false,
             val registrationFailure: Throwable? = null,
-            val firstCleanupFailure: Throwable? = null,
+            val cleanupFailure: Throwable? = null,
+            val removalFailure: Throwable? = null,
             val firstFatal: Error? = null,
-            val removal: RemovalPhase = RemovalPhase.NotDispatched,
         ) {
-            fun withFatal(failure: Throwable): HookState = if (failure is Error && firstFatal == null) copy(firstFatal = failure) else this
+            fun withFatal(failure: Throwable?): HookSnapshot = if (failure is Error && firstFatal == null) copy(firstFatal = failure) else this
         }
 
         private val lock = Any()
-        private var commit: CommitPhase = CommitPhase.Pending
-        private var state = HookState()
+        private var snapshot = HookSnapshot()
 
         var dispatchedHook: Thread?
-            get() = synchronized(lock) { state.dispatchedHook }
-            set(value) = synchronized(lock) { state = state.copy(dispatchedHook = value) }
+            get() = synchronized(lock) { snapshot.dispatchedHook }
+            set(value) = synchronized(lock) { snapshot = snapshot.copy(dispatchedHook = value) }
 
         val registrationFailure: Throwable?
-            get() = synchronized(lock) { state.registrationFailure }
+            get() = synchronized(lock) { snapshot.registrationFailure }
 
-        fun beginHookClose() = synchronized(lock) { commit = CommitPhase.HookClosing }
+        fun beginHookClose() = synchronized(lock) { snapshot = snapshot.copy(hookClosing = true) }
 
         fun claimCommit(): Boolean =
             synchronized(lock) {
-                when (commit) {
-                    CommitPhase.Pending -> {
-                        commit = CommitPhase.Committed
-                        true
-                    }
-                    CommitPhase.Committed, CommitPhase.HookClosing -> false
-                }
+                if (snapshot.committed || snapshot.hookClosing) return@synchronized false
+                snapshot = snapshot.copy(committed = true)
+                true
             }
 
         fun recordRegistration(failure: Throwable) =
             synchronized(lock) {
-                state = state.withFatal(failure).copy(registrationFailure = failure)
+                snapshot = snapshot.withFatal(failure).copy(registrationFailure = failure)
             }
 
         fun recordCleanup(failure: Throwable) =
             synchronized(lock) {
-                state = state.withFatal(failure).copy(firstCleanupFailure = state.firstCleanupFailure ?: failure)
+                val updated = snapshot.withFatal(failure)
+                snapshot = updated.copy(cleanupFailure = updated.cleanupFailure ?: failure)
             }
 
-        // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain the original arbitrary removal failure before folding.
+        // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain the original arbitrary removal failure before merging.
         @Suppress("TooGenericExceptionCaught")
         fun remove(launcher: ProcessLauncher): Boolean {
             val hook = checkNotNull(dispatchedHook)
             if (Thread.currentThread() === hook) return false
-            val claimed =
+            val shouldRun =
                 synchronized(lock) {
-                    when (state.removal) {
-                        RemovalPhase.NotDispatched -> {
-                            state = state.copy(removal = RemovalPhase.InFlight)
-                            true
-                        }
-                        RemovalPhase.InFlight, is RemovalPhase.Completed -> false
-                    }
+                    if (snapshot.removalAttempted) return@synchronized false
+                    snapshot = snapshot.copy(removalAttempted = true)
+                    true
                 }
-            if (!claimed) return false
+            if (!shouldRun) return false
             var interrupted = false
-            var failureObserved: Throwable? = null
+            var observed: Throwable? = null
             try {
                 launcher.removeShutdownHook(hook)
             } catch (failure: InterruptedException) {
-                failureObserved = failure
+                observed = failure
                 interrupted = true
                 Thread.interrupted()
             } catch (failure: Throwable) {
-                failureObserved = failure
+                observed = failure
             } finally {
                 synchronized(lock) {
-                    val withErr = if (failureObserved != null) state.withFatal(failureObserved) else state
-                    state = withErr.copy(removal = RemovalPhase.Completed(failureObserved))
+                    snapshot = snapshot.withFatal(observed).copy(removalFailure = observed, removalCompleted = true)
                 }
             }
             return interrupted
         }
 
-        fun failure(): Throwable? {
-            val snap = synchronized(lock) { state }
-            val completedRemoval = snap.removal as? RemovalPhase.Completed
-                ?: return snap.firstFatal ?: checkNotNull(snap.registrationFailure)
-            val cleanup = snap.firstCleanupFailure
-            val removal = completedRemoval.failure
-            if (cleanup != null && removal != null) fold(cleanup, removal)
-            val after = synchronized(lock) { state }
-            val afterRemoval = after.removal as? RemovalPhase.Completed
-            val completedFold = afterRemoval?.fold as? FoldPhase.Completed
-            if (cleanup != null && removal != null && completedFold == null) {
-                return after.firstFatal ?: checkNotNull(after.registrationFailure)
-            }
-            return after.firstFatal ?: completedFold?.folded ?: cleanup ?: removal ?: completedFold?.metadataFailure
-        }
-
-        // SUPPRESSION-RATIONALE: [cleanup-boundary] Preserve raw metadata failure without retrying a broken fold.
+        // SUPPRESSION-RATIONALE: [cleanup-boundary] Preserve merge failure without losing recorded failures.
         @Suppress("TooGenericExceptionCaught")
-        private fun fold(
-            cleanup: Throwable,
-            removal: Throwable,
-        ) {
-            val claimed =
-                synchronized(lock) {
-                    val completedRemoval = state.removal as? RemovalPhase.Completed ?: return@synchronized false
-                    when (completedRemoval.fold) {
-                        FoldPhase.NotDispatched -> {
-                            state = state.copy(removal = completedRemoval.copy(fold = FoldPhase.InFlight))
-                            true
+        fun failure(): Throwable? =
+            synchronized(lock) {
+                val s = snapshot
+                when {
+                    s.firstFatal != null -> s.firstFatal
+                    !s.removalCompleted -> s.registrationFailure
+                    s.cleanupFailure != null && s.removalFailure != null ->
+                        try {
+                            CleanupFailures.merge(s.cleanupFailure, s.removalFailure)
+                        } catch (fatal: Error) {
+                            fatal
+                        } catch (_: Exception) {
+                            s.cleanupFailure
                         }
-                        FoldPhase.InFlight, is FoldPhase.Completed -> false
-                    }
-                }
-            if (!claimed) return
-            var merged: Throwable? = null
-            var metadataErr: Throwable? = null
-            try {
-                merged = CleanupFailures.merge(cleanup, removal)
-            } catch (failure: Throwable) {
-                metadataErr = failure
-            } finally {
-                synchronized(lock) {
-                    val completedRemoval = state.removal as? RemovalPhase.Completed
-                    if (completedRemoval != null) {
-                        var next = state
-                        merged?.let { next = next.withFatal(it) }
-                        metadataErr?.let { next = next.withFatal(it) }
-                        state = next.copy(removal = completedRemoval.copy(fold = FoldPhase.Completed(merged, metadataErr)))
-                    }
+                    s.cleanupFailure != null -> s.cleanupFailure
+                    s.removalFailure != null -> s.removalFailure
+                    else -> null
                 }
             }
-        }
     }
 }
 

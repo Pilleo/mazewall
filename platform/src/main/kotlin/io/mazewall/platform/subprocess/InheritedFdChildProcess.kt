@@ -13,6 +13,7 @@ import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.OpenFlags
@@ -192,7 +193,7 @@ public class NativeChildHandle internal constructor(
     public val stdoutStream: NativePipeInputStream?,
     public val stderrStream: NativePipeInputStream?,
     public val reaper: SubprocessReaper,
-) {
+) : Retireable {
     public fun isAlive(): Boolean = reaper.isAlive()
 
     public fun exitValue(): Int = reaper.exitValue()
@@ -229,6 +230,10 @@ public class NativeChildHandle internal constructor(
         retirement.attempt { stderrStream?.close() }
         retirement.attempt { closeControlSocket() }
         retirement.finish()
+    }
+
+    override fun retire() {
+        closeAllStreams()
     }
 }
 

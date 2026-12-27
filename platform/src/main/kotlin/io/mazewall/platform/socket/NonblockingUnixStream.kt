@@ -2,18 +2,30 @@ package io.mazewall.platform.socket
 
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.IovecSegment
 import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.MsghdrSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
+import io.mazewall.ffi.memory.readByte
+import io.mazewall.ffi.memory.readLong
+import io.mazewall.ffi.memory.unwrap
 import io.mazewall.ffi.networking.SupervisorSocketUtils
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeFileSystem
 import io.mazewall.platform.engine.NativeMemory
+import io.mazewall.platform.engine.NativeNetworking
 import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
+import java.io.IOException
 
 /**
  * Shared nonblocking Unix stream socket helpers: `O_NONBLOCK` configuration,
@@ -187,6 +199,165 @@ public class NonblockingUnixStream(
         return bytes
     }
 
+    /**
+     * Deadline-aware `sendmsg(MSG_DONTWAIT | MSG_NOSIGNAL)` loop for exact frame transmission
+     * over a non-blocking `AF_UNIX` stream socket.
+     */
+    public fun sendAll(
+        networking: NativeNetworking,
+        bytes: ByteArray,
+        deadline: Deadline?,
+        checkAbort: () -> Unit,
+        onTimeout: () -> Nothing,
+        onIoFailure: (String) -> Nothing,
+    ) {
+        if (bytes.isEmpty()) return
+        NativeArena.ofConfined().use { arena ->
+            val data = arena.allocate(bytes.size.toLong())
+            ManagedSegment.copy(bytes, 0, data, 0L, bytes.size)
+            val iov = with(arena) { IovecSegment.allocate() }
+            val message = with(arena) { MsghdrSegment.allocate() }
+            message.setMsgIov(iov.managed.unwrap)
+            message.setMsgIovlen(1)
+            var sent = 0
+            while (sent < bytes.size) {
+                checkAbort()
+                if (deadline != null && deadline.isExpired()) onTimeout()
+                val remaining = bytes.size - sent
+                iov.setIovBase(data.asSlice(sent.toLong(), remaining.toLong()).unwrap)
+                iov.setIovLen(remaining.toLong())
+                val moved =
+                    when (val result = networking.sendmsg(socket, message.managed, NativeConstants.MSG_DONTWAIT or NativeConstants.MSG_NOSIGNAL)) {
+                        is LinuxNative.SyscallResult.Success -> validateTransfer(result.value, remaining, onIoFailure)
+                        is LinuxNative.SyscallResult.Error ->
+                            retryOptimistic(result.errno, NativeConstants.POLLOUT, deadline, checkAbort, onTimeout, onIoFailure)
+                    }
+                sent += moved
+            }
+        }
+    }
+
+    /**
+     * Deadline-aware `recvmsg(MSG_DONTWAIT | MSG_CMSG_CLOEXEC)` loop that rejects unexpected
+     * ancillary control messages (closing any received rights before throwing).
+     */
+    public fun recvExact(
+        networking: NativeNetworking,
+        fileSystem: NativeFileSystem,
+        size: Int,
+        deadline: Deadline?,
+        checkAbort: () -> Unit,
+        onTimeout: () -> Nothing,
+        onIoFailure: (String) -> Nothing,
+    ): ByteArray {
+        require(size >= 0) { "read size must be non-negative" }
+        val bytes = ByteArray(size)
+        if (size == 0) return bytes
+        val zeroControl = ByteArray(SupervisorSocketUtils.MSG_CONTROL_BUF_SIZE.toInt())
+        NativeArena.ofConfined().use { arena ->
+            val data = arena.allocate(size.toLong())
+            val control = arena.allocate(SupervisorSocketUtils.MSG_CONTROL_BUF_SIZE)
+            val iov = with(arena) { IovecSegment.allocate() }
+            val message = with(arena) { MsghdrSegment.allocate() }
+            message.setMsgIov(iov.managed.unwrap)
+            message.setMsgIovlen(1)
+            message.setMsgControl(control.unwrap)
+            var received = 0
+            while (received < size) {
+                checkAbort()
+                if (deadline != null && deadline.isExpired()) onTimeout()
+                val remaining = size - received
+                iov.setIovBase(data.asSlice(received.toLong(), remaining.toLong()).unwrap)
+                iov.setIovLen(remaining.toLong())
+                ManagedSegment.copy(zeroControl, 0, control, 0L, zeroControl.size)
+                message.setMsgControllen(control.byteSize())
+                message.setMsgFlags(0)
+                val result = networking.recvmsg(socket, message.managed, NativeConstants.MSG_DONTWAIT or NativeConstants.MSG_CMSG_CLOEXEC)
+                if (result is LinuxNative.SyscallResult.Success) {
+                    SupervisorSocketUtils.rejectUnexpectedAncillary(message, control.unwrap, fileSystem)
+                }
+                val moved =
+                    when (result) {
+                        is LinuxNative.SyscallResult.Success -> validateTransfer(result.value, remaining, onIoFailure)
+                        is LinuxNative.SyscallResult.Error ->
+                            retryOptimistic(result.errno, NativeConstants.POLLIN, deadline, checkAbort, onTimeout, onIoFailure)
+                    }
+                received += moved
+            }
+            ManagedSegment.copy(data, 0L, bytes, 0, size)
+        }
+        return bytes
+    }
+
+    /** Deadline-aware `SCM_RIGHTS` single-descriptor send helper. */
+    public fun sendFd(
+        networking: NativeNetworking,
+        unixSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>,
+        descriptor: FileDescriptor<*, FdState.Open, FdOwnership>,
+        deadline: Deadline?,
+        checkAbort: () -> Unit,
+        onTimeout: () -> Nothing,
+        onIoFailure: (String) -> Nothing,
+    ) {
+        check(descriptor.isLiveForIo()) { "Transfer descriptor is not live" }
+        val sent =
+            SupervisorSocketUtils.sendDescriptor(unixSocket, descriptor, networking) {
+                awaitReady(NativeConstants.POLLOUT, deadline, checkAbort, onTimeout, onIoFailure)
+            }
+        if (!sent) onIoFailure("sendFd failed")
+    }
+
+    /**
+     * Deadline-aware `SCM_RIGHTS` single-descriptor receive helper validating the
+     * accompanying single zero byte and returning an owned descriptor of [role].
+     */
+    public fun <R : FileDescriptorRole> recvFd(
+        networking: NativeNetworking,
+        fileSystem: NativeFileSystem,
+        role: R,
+        deadline: Deadline?,
+        checkAbort: () -> Unit,
+        onTimeout: () -> Nothing,
+        onIoFailure: (String) -> Nothing,
+    ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> {
+        val zeroControl = ByteArray(SupervisorSocketUtils.MSG_CONTROL_BUF_SIZE.toInt())
+        return NativeArena.ofConfined().use { arena ->
+            val data = arena.allocate(1L)
+            val control = arena.allocate(SupervisorSocketUtils.MSG_CONTROL_BUF_SIZE)
+            val iov = with(arena) { IovecSegment.allocate() }
+            iov.setIovBase(data.unwrap)
+            iov.setIovLen(1L)
+            val message = with(arena) { MsghdrSegment.allocate() }
+            message.setMsgIov(iov.managed.unwrap)
+            message.setMsgIovlen(1L)
+            message.setMsgControl(control.unwrap)
+            while (true) {
+                checkAbort()
+                if (deadline != null && deadline.isExpired()) onTimeout()
+                ManagedSegment.copy(zeroControl, 0, control, 0L, zeroControl.size)
+                message.setMsgControllen(control.byteSize())
+                message.setMsgFlags(0)
+                val result = networking.recvmsg(socket, message.managed, NativeConstants.MSG_DONTWAIT or NativeConstants.MSG_CMSG_CLOEXEC)
+                when (result) {
+                    is LinuxNative.SyscallResult.Error -> {
+                        val _ = retryOptimistic(result.errno, NativeConstants.POLLIN, deadline, checkAbort, onTimeout, onIoFailure)
+                    }
+                    is LinuxNative.SyscallResult.Success -> {
+                        val fd =
+                            SupervisorSocketUtils.validateReceivedDescriptor(result.value, message, control.unwrap, role, fileSystem)
+                                ?: onIoFailure("malformed SCM_RIGHTS receipt")
+                        if (data.readByte(0L) != 0.toByte()) {
+                            fd.closeOwnedResource(fd, fileSystem)
+                            throw IOException("Invalid SCM_RIGHTS marker byte")
+                        }
+                        return@use fd
+                    }
+                }
+            }
+            error("unreachable")
+        }
+    }
+
     private fun handleReadSuccess(
         count: Long,
         remaining: Int,
@@ -225,8 +396,30 @@ public class NonblockingUnixStream(
 
     public companion object {
         public const val DEFAULT_POLL_SLICE_MS: Int = 50
+        private const val CLOCK_MONOTONIC_ID: Int = 1
+        private const val NANOS_PER_SECOND: Long = 1_000_000_000L
         private val POLL_INVALID = NativeConstants.POLLNVAL.toInt()
         private val POLL_ERROR_OR_HANGUP = NativeConstants.POLLERR.toInt() or NativeConstants.POLLHUP.toInt()
+
+        /** Reads `CLOCK_MONOTONIC` nanoseconds using the canonical [Layouts.TIMESPEC] struct layout. */
+        public fun readMonotonicNanos(raw: RawSyscallOperations): Long =
+            NativeArena.ofConfined().use { arena ->
+                val timespec = arena.allocate(Layouts.TIMESPEC)
+                val status =
+                    raw
+                        .syscall(
+                            Arch.current()[Syscall.CLOCK_GETTIME].toLong(),
+                            NativeArg.IntArg(CLOCK_MONOTONIC_ID),
+                            NativeArg.MemoryArg(timespec),
+                        ).getOrThrow("clock_gettime(CLOCK_MONOTONIC)")
+                check(status == 0L) { "Invalid clock_gettime return value: $status" }
+                val seconds = timespec.readLong(Layouts.TIMESPEC_SEC_OFFSET)
+                val nanos = timespec.readLong(Layouts.TIMESPEC_NSEC_OFFSET)
+                require(seconds >= 0L && nanos in 0L until NANOS_PER_SECOND) {
+                    "Invalid CLOCK_MONOTONIC timespec: sec=$seconds nsec=$nanos"
+                }
+                Math.addExact(Math.multiplyExact(seconds, NANOS_PER_SECOND), nanos)
+            }
 
         public data class VectoredSlice(
             public val headerStart: Int,

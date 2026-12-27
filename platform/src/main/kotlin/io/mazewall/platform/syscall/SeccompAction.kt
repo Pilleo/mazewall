@@ -11,20 +11,17 @@ import io.mazewall.ffi.NativeConstants
  * > `ACT_ERRNO` (`0x00050000`) > `ACT_NOTIFY` (`0x7fc00000`) > `ACT_TRACE`
  * (`0x7ff00000`) > `ACT_LOG` (`0x7ffc0000`) > `ACT_ALLOW` (`0x7fff0000`).
  *
- * [priority] is a legacy coarse bucket (`ACT_ERRNO` and `ACT_TRACE` share bucket
- * 4 while `ACT_NOTIFY` is 3). Policy intersection must use [stricter] /
- * [restrictivenessRank], not [priority] alone, unsigned [nativeCode] comparisons
- * (which invert `ACT_KILL_PROCESS`'s sign bit), or payload-bearing
- * [toKernelReturnCode] comparisons.
+ * Policy intersection must use [stricter] / [restrictivenessRank], not unsigned
+ * [nativeCode] comparisons (which invert `ACT_KILL_PROCESS`'s sign bit) or
+ * payload-bearing [toKernelReturnCode] comparisons.
  */
 public sealed interface SeccompAction {
-    public val priority: Int
     public val nativeCode: Int
 
     /**
      * Canonical total order for policy intersection matching Linux UAPI
      * `SECCOMP_RET_*` precedence (where signed minimum action bits win).
-     * Neither [priority] nor payload-bearing return words define this order.
+     * Payload-bearing return words do not define this order.
      */
     public fun restrictivenessRank(): Int =
         when (this) {
@@ -43,13 +40,11 @@ public sealed interface SeccompAction {
 
     /** Immediately terminates the entire process. */
     public data object ACT_KILL_PROCESS : SeccompAction {
-        override val priority: Int = 7
         override val nativeCode: Int = NativeConstants.SECCOMP_RET_KILL_PROCESS
     }
 
     /** Immediately terminates the calling thread. */
     public data object ACT_KILL_THREAD : SeccompAction {
-        override val priority: Int = 6
         override val nativeCode: Int = NativeConstants.SECCOMP_RET_KILL_THREAD
     }
 
@@ -65,7 +60,6 @@ public sealed interface SeccompAction {
      * immediate enforcement in environments utilizing arbitrary native libraries.
      */
     public data object ACT_TRAP : SeccompAction {
-        override val priority: Int = 5
         override val nativeCode: Int = NativeConstants.SECCOMP_RET_TRAP
     }
 
@@ -83,7 +77,6 @@ public sealed interface SeccompAction {
             require(errno in 1..MAX_ACTION_DATA) { "Seccomp errno must be in 1..65535, got $errno" }
         }
 
-        override val priority: Int = 4
         override val nativeCode: Int = NativeConstants.SECCOMP_RET_ERRNO
     }
 
@@ -95,25 +88,21 @@ public sealed interface SeccompAction {
             require(traceId in 0..MAX_ACTION_DATA) { "Seccomp trace ID must be in 0..65535, got $traceId" }
         }
 
-        override val priority: Int = 4
         override val nativeCode: Int = NativeConstants.SECCOMP_RET_TRACE
     }
 
     /** Sends a notification to a userspace supervisor (used by the Profiler). */
     public data object ACT_NOTIFY : SeccompAction {
-        override val priority: Int = 3
         override val nativeCode: Int = NativeConstants.SECCOMP_RET_USER_NOTIF
     }
 
     /** Allows the syscall but logs it via the kernel audit subsystem. */
     public data object ACT_LOG : SeccompAction {
-        override val priority: Int = 2
         override val nativeCode: Int = NativeConstants.SECCOMP_RET_LOG
     }
 
     /** Unconditionally allows the system call. */
     public data object ACT_ALLOW : SeccompAction {
-        override val priority: Int = 1
         override val nativeCode: Int = NativeConstants.SECCOMP_RET_ALLOW
     }
 

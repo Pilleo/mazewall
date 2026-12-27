@@ -9,28 +9,6 @@ public abstract interface class io/mazewall/platform/function/ThrowingRunnable {
 	public abstract fun run ()V
 }
 
-public final class io/mazewall/platform/lifecycle/Deadline {
-	public static final field Companion Lio/mazewall/platform/lifecycle/Deadline$Companion;
-	public fun <init> (J)V
-	public static final synthetic fun box-impl (J)Lio/mazewall/platform/lifecycle/Deadline;
-	public static fun constructor-impl (J)J
-	public fun equals (Ljava/lang/Object;)Z
-	public static fun equals-impl (JLjava/lang/Object;)Z
-	public static final fun equals-impl0 (JJ)Z
-	public final fun getNanoTime ()J
-	public fun hashCode ()I
-	public static fun hashCode-impl (J)I
-	public final fun isExpired (J)Z
-	public static final fun isExpired-impl (JJ)Z
-	public static synthetic fun isExpired-impl$default (JJILjava/lang/Object;)Z
-	public final fun remainingMillis (J)I
-	public static final fun remainingMillis-impl (JJ)I
-	public static synthetic fun remainingMillis-impl$default (JJILjava/lang/Object;)I
-	public fun toString ()Ljava/lang/String;
-	public static fun toString-impl (J)Ljava/lang/String;
-	public final synthetic fun unbox-impl ()J
-}
-
 public final class io/mazewall/platform/lifecycle/Deadline$Companion {
 	public final fun afterMillis-5LgOyYg (JJ)J
 	public static synthetic fun afterMillis-5LgOyYg$default (Lio/mazewall/platform/lifecycle/Deadline$Companion;JJILjava/lang/Object;)J
@@ -61,33 +39,32 @@ public final class io/mazewall/platform/lifecycle/Pid {
 
 public final class io/mazewall/platform/lifecycle/SandboxedPath {
 	public static final field Companion Lio/mazewall/platform/lifecycle/SandboxedPath$Companion;
-	public static final synthetic fun box-impl (Ljava/lang/String;)Lio/mazewall/platform/lifecycle/SandboxedPath;
 	public fun equals (Ljava/lang/Object;)Z
-	public static fun equals-impl (Ljava/lang/String;Ljava/lang/Object;)Z
-	public static final fun equals-impl0 (Ljava/lang/String;Ljava/lang/String;)Z
 	public final fun getValue ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static fun hashCode-impl (Ljava/lang/String;)I
-	public static final fun of (Ljava/lang/String;)Ljava/lang/String;
-	public static final fun of (Ljava/lang/String;Z)Ljava/lang/String;
+	public static final fun of (Ljava/lang/String;)Lio/mazewall/platform/lifecycle/SandboxedPath;
+	public static final fun of (Ljava/lang/String;Z)Lio/mazewall/platform/lifecycle/SandboxedPath;
+	public static final fun of (Ljava/nio/file/Path;)Lio/mazewall/platform/lifecycle/SandboxedPath;
+	public static final fun of (Ljava/nio/file/Path;Z)Lio/mazewall/platform/lifecycle/SandboxedPath;
 	public fun toString ()Ljava/lang/String;
-	public static fun toString-impl (Ljava/lang/String;)Ljava/lang/String;
-	public final synthetic fun unbox-impl ()Ljava/lang/String;
 }
 
 public final class io/mazewall/platform/lifecycle/SandboxedPath$Companion {
-	public final fun of (Ljava/lang/String;)Ljava/lang/String;
-	public final fun of (Ljava/lang/String;Z)Ljava/lang/String;
-	public static synthetic fun of$default (Lio/mazewall/platform/lifecycle/SandboxedPath$Companion;Ljava/lang/String;ZILjava/lang/Object;)Ljava/lang/String;
+	public final fun of (Ljava/lang/String;)Lio/mazewall/platform/lifecycle/SandboxedPath;
+	public final fun of (Ljava/lang/String;Z)Lio/mazewall/platform/lifecycle/SandboxedPath;
+	public final fun of (Ljava/nio/file/Path;)Lio/mazewall/platform/lifecycle/SandboxedPath;
+	public final fun of (Ljava/nio/file/Path;Z)Lio/mazewall/platform/lifecycle/SandboxedPath;
+	public static synthetic fun of$default (Lio/mazewall/platform/lifecycle/SandboxedPath$Companion;Ljava/lang/String;ZILjava/lang/Object;)Lio/mazewall/platform/lifecycle/SandboxedPath;
+	public static synthetic fun of$default (Lio/mazewall/platform/lifecycle/SandboxedPath$Companion;Ljava/nio/file/Path;ZILjava/lang/Object;)Lio/mazewall/platform/lifecycle/SandboxedPath;
 }
 
 public final class io/mazewall/platform/lifecycle/SandboxedPathKt {
 	public static final fun coveredBy (Ljava/util/Set;Ljava/util/Set;)Z
 	public static final fun coversAll (Ljava/util/Set;Ljava/util/Set;)Z
+	public static final fun isUnder (Lio/mazewall/platform/lifecycle/SandboxedPath;Lio/mazewall/platform/lifecycle/SandboxedPath;)Z
 	public static final fun isUnder (Ljava/nio/file/Path;Ljava/nio/file/Path;)Z
-	public static final fun isUnder-tlaJI1o (Ljava/lang/String;Ljava/lang/String;)Z
-	public static final fun isUnderAny-L0hIir0 (Ljava/lang/String;Ljava/util/Set;)Z
-	public static final fun resolveReal-1LBjqyU (Ljava/lang/String;)Ljava/lang/String;
+	public static final fun isUnderAny (Lio/mazewall/platform/lifecycle/SandboxedPath;Ljava/util/Set;)Z
+	public static final fun resolveReal (Lio/mazewall/platform/lifecycle/SandboxedPath;)Lio/mazewall/platform/lifecycle/SandboxedPath;
 }
 
 public final class io/mazewall/platform/lifecycle/Tid {
@@ -107,11 +84,6 @@ public final class io/mazewall/platform/lifecycle/Tid {
 
 public abstract interface class io/mazewall/platform/process/JvmLaunchPreparation {
 	public abstract fun prepare (Ljava/lang/ProcessBuilder;)V
-}
-
-public final class io/mazewall/platform/process/ProcessTreeKt {
-	public static final fun destroyForciblyWithDescendants (Ljava/lang/Process;)V
-	public static final fun snapshotDescendants (Ljava/lang/ProcessHandle;)Ljava/util/List;
 }
 
 public abstract class io/mazewall/platform/syscall/Arch {
@@ -161,7 +133,6 @@ public final class io/mazewall/platform/syscall/ErrnoMapping {
 public abstract interface class io/mazewall/platform/syscall/SeccompAction {
 	public static final field Companion Lio/mazewall/platform/syscall/SeccompAction$Companion;
 	public abstract fun getNativeCode ()I
-	public abstract fun getPriority ()I
 	public fun restrictivenessRank ()I
 	public fun stricter (Lio/mazewall/platform/syscall/SeccompAction;)Lio/mazewall/platform/syscall/SeccompAction;
 	public static fun stricterOf (Lio/mazewall/platform/syscall/SeccompAction;Lio/mazewall/platform/syscall/SeccompAction;)Lio/mazewall/platform/syscall/SeccompAction;
@@ -172,7 +143,6 @@ public final class io/mazewall/platform/syscall/SeccompAction$ACT_ALLOW : io/maz
 	public static final field INSTANCE Lio/mazewall/platform/syscall/SeccompAction$ACT_ALLOW;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getNativeCode ()I
-	public fun getPriority ()I
 	public fun hashCode ()I
 	public fun restrictivenessRank ()I
 	public fun stricter (Lio/mazewall/platform/syscall/SeccompAction;)Lio/mazewall/platform/syscall/SeccompAction;
@@ -190,7 +160,6 @@ public final class io/mazewall/platform/syscall/SeccompAction$ACT_ERRNO : io/maz
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getErrno ()I
 	public fun getNativeCode ()I
-	public fun getPriority ()I
 	public fun hashCode ()I
 	public fun restrictivenessRank ()I
 	public fun stricter (Lio/mazewall/platform/syscall/SeccompAction;)Lio/mazewall/platform/syscall/SeccompAction;
@@ -202,7 +171,6 @@ public final class io/mazewall/platform/syscall/SeccompAction$ACT_KILL_PROCESS :
 	public static final field INSTANCE Lio/mazewall/platform/syscall/SeccompAction$ACT_KILL_PROCESS;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getNativeCode ()I
-	public fun getPriority ()I
 	public fun hashCode ()I
 	public fun restrictivenessRank ()I
 	public fun stricter (Lio/mazewall/platform/syscall/SeccompAction;)Lio/mazewall/platform/syscall/SeccompAction;
@@ -214,7 +182,6 @@ public final class io/mazewall/platform/syscall/SeccompAction$ACT_KILL_THREAD : 
 	public static final field INSTANCE Lio/mazewall/platform/syscall/SeccompAction$ACT_KILL_THREAD;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getNativeCode ()I
-	public fun getPriority ()I
 	public fun hashCode ()I
 	public fun restrictivenessRank ()I
 	public fun stricter (Lio/mazewall/platform/syscall/SeccompAction;)Lio/mazewall/platform/syscall/SeccompAction;
@@ -226,7 +193,6 @@ public final class io/mazewall/platform/syscall/SeccompAction$ACT_LOG : io/mazew
 	public static final field INSTANCE Lio/mazewall/platform/syscall/SeccompAction$ACT_LOG;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getNativeCode ()I
-	public fun getPriority ()I
 	public fun hashCode ()I
 	public fun restrictivenessRank ()I
 	public fun stricter (Lio/mazewall/platform/syscall/SeccompAction;)Lio/mazewall/platform/syscall/SeccompAction;
@@ -238,7 +204,6 @@ public final class io/mazewall/platform/syscall/SeccompAction$ACT_NOTIFY : io/ma
 	public static final field INSTANCE Lio/mazewall/platform/syscall/SeccompAction$ACT_NOTIFY;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getNativeCode ()I
-	public fun getPriority ()I
 	public fun hashCode ()I
 	public fun restrictivenessRank ()I
 	public fun stricter (Lio/mazewall/platform/syscall/SeccompAction;)Lio/mazewall/platform/syscall/SeccompAction;
@@ -253,7 +218,6 @@ public final class io/mazewall/platform/syscall/SeccompAction$ACT_TRACE : io/maz
 	public static synthetic fun copy$default (Lio/mazewall/platform/syscall/SeccompAction$ACT_TRACE;IILjava/lang/Object;)Lio/mazewall/platform/syscall/SeccompAction$ACT_TRACE;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getNativeCode ()I
-	public fun getPriority ()I
 	public final fun getTraceId ()I
 	public fun hashCode ()I
 	public fun restrictivenessRank ()I
@@ -266,7 +230,6 @@ public final class io/mazewall/platform/syscall/SeccompAction$ACT_TRAP : io/maze
 	public static final field INSTANCE Lio/mazewall/platform/syscall/SeccompAction$ACT_TRAP;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getNativeCode ()I
-	public fun getPriority ()I
 	public fun hashCode ()I
 	public fun restrictivenessRank ()I
 	public fun stricter (Lio/mazewall/platform/syscall/SeccompAction;)Lio/mazewall/platform/syscall/SeccompAction;

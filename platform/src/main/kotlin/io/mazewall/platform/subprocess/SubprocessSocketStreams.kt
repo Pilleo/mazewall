@@ -6,6 +6,7 @@ import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readByte
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.fd.FdEpoch
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
@@ -93,6 +94,12 @@ public class SocketReadinessCoordinator(
     private val epollStateLock = ReentrantLock()
     private val descriptorClosed = AtomicBoolean(false)
     private val explicitClose = AtomicBoolean(false)
+    private val allocatedInTest: String? =
+        if (System.getProperty("mazewall.leakAudit")?.equals("true", ignoreCase = true) == true) {
+            FdEpoch.currentTestDisplayName
+        } else {
+            null
+        }
     private val registration = PollerRegistration.Socket(::onEpollEvents)
 
     internal fun markExplicitClose() {
@@ -227,7 +234,7 @@ public class SocketReadinessCoordinator(
 
     override fun run() {
         if (!explicitClose.get() && fd.isLiveForIo()) {
-            SubprocessPipeCleaner.recordGcRescue()
+            SubprocessPipeCleaner.recordGcRescue(allocatedInTest)
         }
         close()
     }

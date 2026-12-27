@@ -4,6 +4,7 @@ import io.mazewall.platform.lifecycle.Deadline;
 import io.mazewall.platform.lifecycle.NewFdFlags;
 import io.mazewall.platform.lifecycle.OpenFlags;
 import io.mazewall.platform.lifecycle.Pid;
+import io.mazewall.platform.lifecycle.SandboxedPath;
 import io.mazewall.platform.lifecycle.Tid;
 import io.mazewall.platform.lifecycle.Uid;
 import io.mazewall.platform.syscall.Arch;
@@ -11,8 +12,12 @@ import io.mazewall.platform.syscall.SeccompAction;
 import io.mazewall.platform.syscall.Syscall;
 import org.junit.jupiter.api.Test;
 
+import java.nio.file.Path;
+import java.util.Set;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PlatformJavaApiTest {
 
@@ -43,5 +48,15 @@ class PlatformJavaApiTest {
         assertEquals(0, flags.getValue());
         assertEquals(1000L, deadline.getNanoTime());
         assertEquals(0, newFdFlags.getValue());
+    }
+
+    @Test
+    void sandboxedPathWorksAsBoxedElementInJavaSet() {
+        SandboxedPath fromString = SandboxedPath.of("/tmp", true);
+        SandboxedPath fromPath = SandboxedPath.of(Path.of("/tmp"), true);
+        assertEquals(fromString, fromPath);
+        assertEquals(fromString.hashCode(), fromPath.hashCode());
+        assertTrue(Set.of(SandboxedPath.of("/tmp", true)).contains(SandboxedPath.of("/tmp", true)));
+        assertTrue(Set.of(fromPath).contains(SandboxedPath.of("/tmp", true)));
     }
 }

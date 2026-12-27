@@ -1118,17 +1118,17 @@ public final class io/mazewall/enforcer/api/WorkerPolicyBuilder {
 	public static final field Companion Lio/mazewall/enforcer/api/WorkerPolicyBuilder$Companion;
 	public final fun addAction (Lio/mazewall/platform/syscall/SeccompAction;[Lio/mazewall/platform/syscall/Syscall;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public final fun allow ([Lio/mazewall/platform/syscall/Syscall;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
+	public final fun allowFsRead (Lio/mazewall/platform/lifecycle/SandboxedPath;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public final fun allowFsRead ([Ljava/io/File;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public final fun allowFsRead ([Ljava/lang/String;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public final fun allowFsRead ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
-	public final fun allowFsRead-1LBjqyU (Ljava/lang/String;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public final fun allowFsReadWrite ([Ljava/io/File;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public final fun allowFsReadWrite ([Ljava/lang/String;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public final fun allowFsReadWrite ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
+	public final fun allowFsWrite (Lio/mazewall/platform/lifecycle/SandboxedPath;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public final fun allowFsWrite ([Ljava/io/File;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public final fun allowFsWrite ([Ljava/lang/String;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public final fun allowFsWrite ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
-	public final fun allowFsWrite-1LBjqyU (Ljava/lang/String;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public final fun allowJvmClasspath ()Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public static final fun allowList (Lio/mazewall/enforcer/api/RuntimeProfile;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public final fun allowMmapExec ()Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
@@ -1166,9 +1166,9 @@ public final class io/mazewall/enforcer/api/WorkerPolicyBuilderKt {
 }
 
 public final class io/mazewall/enforcer/api/WorkerPolicyExtensions {
+	public static final fun allowFsExecute (Lio/mazewall/enforcer/api/WorkerPolicyBuilder;Lio/mazewall/platform/lifecycle/SandboxedPath;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public static final fun allowFsExecute (Lio/mazewall/enforcer/api/WorkerPolicyBuilder;[Ljava/lang/String;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public static final fun allowFsExecute (Lio/mazewall/enforcer/api/WorkerPolicyBuilder;[Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
-	public static final fun allowFsExecute-7_HZDeg (Lio/mazewall/enforcer/api/WorkerPolicyBuilder;Ljava/lang/String;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public static final fun allowTcpBindPorts (Lio/mazewall/enforcer/api/WorkerPolicyBuilder;[I)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public static final fun allowTcpConnectPorts (Lio/mazewall/enforcer/api/WorkerPolicyBuilder;[I)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
 	public static final fun tcpBindPolicy (Lio/mazewall/enforcer/api/WorkerPolicyBuilder;Lio/mazewall/enforcer/api/TcpPortPolicy;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;

@@ -27,6 +27,7 @@
 #include <sys/uio.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <time.h>
 #include "live_stack_context_abi.h"
 #include "live_stack_match_abi.h"
 
@@ -204,6 +205,8 @@ int main(void) {
     SIZE(cmsghdr); OFFSET(cmsghdr, cmsg_len); OFFSET(cmsghdr, cmsg_level); OFFSET(cmsghdr, cmsg_type);
     SIZE(sockaddr_un); OFFSET(sockaddr_un, sun_family); OFFSET(sockaddr_un, sun_path);
     SIZE(pollfd); OFFSET(pollfd, fd); OFFSET(pollfd, events); OFFSET(pollfd, revents);
+    SIZE(timespec); OFFSET(timespec, tv_sec); OFFSET(timespec, tv_nsec);
+    SIZE(ucred); OFFSET(ucred, pid); OFFSET(ucred, uid); OFFSET(ucred, gid);
     SIZE(landlock_ruleset_attr); OFFSET(landlock_ruleset_attr, handled_access_fs);
 #ifdef LANDLOCK_ACCESS_NET_BIND_TCP
     OFFSET(landlock_ruleset_attr, handled_access_net);
