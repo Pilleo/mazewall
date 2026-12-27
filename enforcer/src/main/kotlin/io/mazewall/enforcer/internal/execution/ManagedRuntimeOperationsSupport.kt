@@ -258,7 +258,9 @@ internal fun drainRuntime(
         Thread.currentThread().interrupt()
     }
     val managerLive = managerThread.get()?.isAlive == true
-    return DrainLifecycle.evaluate(manager.isTerminated && !managerLive, managerLive, resources.map { it.drainSnapshot() })
+    val fatalSnapshot = shared.helperDrainFailure.get()?.let { DomainDrainSnapshot(false, 0, 0, it) }
+    val snapshots = listOfNotNull(fatalSnapshot) + resources.map { it.drainSnapshot() }
+    return DrainLifecycle.evaluate(manager.isTerminated && !managerLive, managerLive, snapshots)
 }
 
 internal fun collectLiveRetryEligible(shared: ManagedRuntime.RuntimeState): Set<OwnedDomain> =

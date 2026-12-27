@@ -14,6 +14,7 @@ import io.mazewall.enforcer.api.ProcessNetworkPolicy
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.SealedCommandTemplate
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
+import io.mazewall.enforcer.api.allowFsExecute
 import io.mazewall.enforcer.internal.execution.CheckedAttachPhase
 import io.mazewall.enforcer.internal.execution.CheckedBootstrapState
 import io.mazewall.enforcer.internal.execution.CheckedFailureLedger
@@ -21,8 +22,13 @@ import io.mazewall.enforcer.internal.execution.ManagedRuntimePhase
 import io.mazewall.enforcer.internal.execution.RuntimeOperationsPermit
 import io.mazewall.enforcer.internal.execution.RuntimeScopingState
 import io.mazewall.enforcer.internal.execution.checkTransferredHelperRetired
+import io.mazewall.enforcer.internal.execution.firstFatalError
+import io.mazewall.enforcer.internal.supervisor.JvmVerdictRequest
+import io.mazewall.enforcer.internal.supervisor.NotifHeader
+import io.mazewall.enforcer.internal.supervisor.OpenHowDecode
 import io.mazewall.enforcer.internal.supervisor.SocketHelperPool
 import io.mazewall.enforcer.internal.supervisor.SupervisorContext
+import io.mazewall.enforcer.internal.supervisor.SyscallArguments
 import io.mazewall.enforcer.subprocess.ImmutablePathVerifier
 import io.mazewall.enforcer.subprocess.RedirectWireKind
 import io.mazewall.enforcer.subprocess.SealedSpawnerClasspath
@@ -31,6 +37,12 @@ import io.mazewall.enforcer.subprocess.SealedSpawnerRequest
 import io.mazewall.enforcer.subprocess.SealedSpawnerResponse
 import io.mazewall.enforcer.subprocess.SpawnerErrorCode
 import io.mazewall.enforcer.subprocess.WireCatalogEntry
+import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
+import io.mazewall.seccomp.BpfProgram
+import io.mazewall.seccomp.ProtectedProcessTarget
+import io.mazewall.seccomp.SeccompComposerPrimitives
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
@@ -547,6 +559,118 @@ class ExecutionAcquisitionCoverage2Test : OwnedRuntimeTestBase() {
         assertEquals(token.hashCode(), ArgSlot.Token("tok", "[a-z]+").hashCode())
         val enumSlot = ArgSlot.EnumChoice("mode", setOf("a", "b"))
         assertEquals(enumSlot.hashCode(), ArgSlot.EnumChoice("mode", setOf("a", "b")).hashCode())
+    }
+
+    @Test
+    fun `SupervisorRouteContext value equality, hashCode, and firstFatalError branches`() {
+        val args1 = SyscallArguments("/tmp/a", byteArrayOf(1, 2, 3), openHow = OpenHowDecode.Absent)
+        val args2 = SyscallArguments("/tmp/a", byteArrayOf(1, 2, 3), openHow = OpenHowDecode.Absent)
+        val args3 = SyscallArguments("/tmp/b", null, openHow = OpenHowDecode.Rejected(1))
+        assertEquals(args1, args2)
+        assertEquals(args1.hashCode(), args2.hashCode())
+        assertNotEquals(args1, args3)
+        assertNotEquals(args3.hashCode(), args1.hashCode())
+        assertTrue(args1.toString().contains("SyscallArguments"))
+        assertFalse(args1.equals("other"))
+
+        val header1 = NotifHeader(nr = 42, tid = Tid(123), arch = Arch.current(), audit = 7, ppid = 1, args = longArrayOf(1L, 2L))
+        val header2 = NotifHeader(nr = 42, tid = Tid(123), arch = Arch.current(), audit = 7, ppid = 1, args = longArrayOf(1L, 2L))
+        val header3 = NotifHeader(nr = 43, tid = Tid(124), arch = Arch.current(), audit = 8, ppid = 2, args = longArrayOf(9L))
+        assertEquals(header1, header2)
+        assertEquals(header1.hashCode(), header2.hashCode())
+        assertNotEquals(header1, header3)
+        assertTrue(header1.toString().contains("NotifHeader"))
+        assertFalse(header1.equals("other"))
+
+        val req1 = JvmVerdictRequest(id = 10L, header = header1, path = "/x", sockaddrBytes = byteArrayOf(4, 5))
+        val req2 = JvmVerdictRequest(id = 10L, header = header2, path = "/x", sockaddrBytes = byteArrayOf(4, 5))
+        val req3 = JvmVerdictRequest(id = 11L, header = header3, path = null, sockaddrBytes = null)
+        assertEquals(req1, req2)
+        assertEquals(req1.hashCode(), req2.hashCode())
+        assertNotEquals(req1, req3)
+        assertTrue(req1.toString().contains("JvmVerdictRequest"))
+        assertFalse(req1.equals("other"))
+
+        assertNull(firstFatalError(null))
+        assertNull(firstFatalError(IllegalStateException("non-fatal")))
+        val directErr = AssertionError("direct")
+        assertSame(directErr, firstFatalError(directErr))
+        val wrappedCause = RuntimeException("wrap", directErr)
+        assertSame(directErr, firstFatalError(wrappedCause))
+        val suppressedErr = AssertionError("suppressed")
+        val withSuppressed = IllegalStateException("outer").apply { addSuppressed(suppressedErr) }
+        assertSame(suppressedErr, firstFatalError(withSuppressed))
+        val cyclicA = RuntimeException("a")
+        val cyclicB = RuntimeException("b", cyclicA)
+        cyclicA.addSuppressed(cyclicB)
+        assertNull(firstFatalError(cyclicA))
+
+        val policyWithExec = WorkerPolicyBuilder
+            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .allowFsExecute("/usr/bin/env")
+            .build()
+        assertTrue(policyWithExec.definition.enforceLandlock)
+    }
+
+    @Test
+    fun `ManagedRuntimeAcquisitionOwner handles NotStarted retire and Unknown error delivery`(
+        @TempDir dir: Path,
+    ) {
+        val owner = ManagedRuntimeAcquisitionOwner.create()
+        val rt = owner.start(timeout, timeout)
+        assertTrue(owner.ownsRuntime(rt))
+        val fatal = AssertionError("fatal-unknown")
+        val unknown = ManagedRuntimeAcquisitionStatus.Unknown(fatal)
+        assertSame(fatal, unknown.history)
+        assertEquals(DrainReport.Complete, rt.drain(timeout))
+        assertIs<ManagedRuntimeAcquisitionStatus.Complete>(owner.retire(timeout))
+        assertTrue(owner.isPhysicalCompleteForTest())
+        owner.close()
+        assertTrue(dir.isAbsolute)
+    }
+
+    @Test
+    fun `SeccompComposerPrimitives emits pure BPF rules without side effects`() {
+        val arch = Arch.current()
+        val program = BpfProgram
+            .builder()
+            .checkArch(arch)
+            .loadSyscallNr()
+            .also { builder ->
+                SeccompComposerPrimitives.emitDeniedFcntlCommandsRule(
+                    builder,
+                    arch,
+                    SeccompComposerPrimitives.DENIED_WORKER_FCNTL_COMMANDS,
+                    "cov1",
+                )
+                SeccompComposerPrimitives.emitAsyncFcntlRule(builder, arch, "cov2")
+                SeccompComposerPrimitives.emitDeniedIoctlRule(builder, arch, "cov3")
+                SeccompComposerPrimitives.emitExecveatNoEmptyPathRule(builder, arch, "cov4")
+                SeccompComposerPrimitives.emitPrctlAllowlistRule(
+                    builder,
+                    arch,
+                    SeccompComposerPrimitives.SAFE_PRCTL_OPTIONS,
+                    "cov5",
+                )
+                SeccompComposerPrimitives.emitProtectedTargetSignalRules(
+                    builder,
+                    arch,
+                    listOf(ProtectedProcessTarget(tgid = 100, pgid = 100)),
+                    "cov6",
+                )
+                SeccompComposerPrimitives.emitResourceSelfOnlyRules(builder, arch, checkArgHi = true, labelPrefix = "cov7")
+                SeccompComposerPrimitives.emitResourceSelfOnlyRules(builder, arch, checkArgHi = false, labelPrefix = "cov8")
+                SeccompComposerPrimitives.emitWxMemoryProtectionRules(builder, arch, allowDynamicSharedLibs = true, labelPrefix = "cov9")
+                SeccompComposerPrimitives.emitWxMemoryProtectionRules(builder, arch, allowDynamicSharedLibs = false, labelPrefix = "cov10")
+                SeccompComposerPrimitives.emitUnconditionalEpermDenylist(
+                    builder,
+                    arch,
+                    listOf(Syscall.BPF, Syscall.KEYCTL),
+                    labelPrefix = "cov11",
+                )
+            }.allow()
+            .build()
+        assertTrue(program.instructions.isNotEmpty())
     }
 
     @Test

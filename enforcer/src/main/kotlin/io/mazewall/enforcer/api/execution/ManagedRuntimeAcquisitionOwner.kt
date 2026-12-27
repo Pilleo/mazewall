@@ -199,10 +199,21 @@ public class ManagedRuntimeAcquisitionOwner private constructor(
     public fun retire(timeout: Duration): ManagedRuntimeAcquisitionStatus {
         val targets = claimRetirementTargets() ?: return status()
         val (runtime, helper, initialFailure) = targets
-        val (runtimeComplete, afterRuntime) = drainRetainedRuntime(runtime, timeout, initialFailure)
-        val (helperComplete, combined) = stopRetainedHelper(helper, afterRuntime)
-        return commitRetirementOutcome(runtimeComplete && helperComplete, combined)
+        val runtimeOutcome = drainRetainedRuntime(runtime, timeout, initialFailure)
+        val helperOutcome = stopRetainedHelper(helper, runtimeOutcome.failure)
+        val fatalDuringClose = runtimeOutcome.fatal ?: helperOutcome.fatal
+        return commitRetirementOutcome(
+            complete = runtimeOutcome.complete && helperOutcome.complete,
+            failure = helperOutcome.failure,
+            fatalDuringClose = fatalDuringClose,
+        )
     }
+
+    private data class RetirementStepOutcome(
+        val complete: Boolean,
+        val failure: Throwable?,
+        val fatal: Error? = null,
+    )
 
     private fun claimRetirementTargets(): Triple<ManagedRuntime?, SupervisorDaemonManager?, Throwable?>? =
         synchronized(gate) {
@@ -229,44 +240,77 @@ public class ManagedRuntimeAcquisitionOwner private constructor(
         runtime: ManagedRuntime?,
         timeout: Duration,
         initialFailure: Throwable?,
-    ): Pair<Boolean, Throwable?> {
-        if (runtime == null) return true to initialFailure
+    ): RetirementStepOutcome {
+        if (runtime == null) return RetirementStepOutcome(complete = true, failure = initialFailure)
         var failure = initialFailure
+        var fatal: Error? = null
         val report = FailureBoundary.runCatchingAll(
             action = { runtime.drain(timeout) },
             onFailure = { problem ->
+                if (problem is Error) fatal = problem
                 failure = CleanupFailures.merge(failure, problem)
                 null
             },
         )
         if (report is DrainReport.Incomplete) {
-            report.cleanupFailure?.let { failure = CleanupFailures.merge(failure, it) }
+            report.cleanupFailure?.let { cleanup ->
+                if (fatal == null && cleanup is Error) fatal = cleanup
+                failure = CleanupFailures.merge(failure, cleanup)
+            }
         }
-        return (report == DrainReport.Complete) to failure
+        return RetirementStepOutcome(complete = report == DrainReport.Complete, failure = failure, fatal = fatal)
     }
 
     private fun stopRetainedHelper(
         helper: SupervisorDaemonManager?,
         initialFailure: Throwable?,
-    ): Pair<Boolean, Throwable?> {
-        if (helper == null) return true to initialFailure
+    ): RetirementStepOutcome {
+        if (helper == null) return RetirementStepOutcome(complete = true, failure = initialFailure)
         val helperFailure = FailureBoundary.captureThrowable { helper.stop() }
-        return if (helperFailure == null) true to initialFailure else false to CleanupFailures.merge(initialFailure, helperFailure)
+        return if (helperFailure == null) {
+            RetirementStepOutcome(complete = true, failure = initialFailure)
+        } else {
+            RetirementStepOutcome(
+                complete = false,
+                failure = CleanupFailures.merge(initialFailure, helperFailure),
+                fatal = helperFailure as? Error,
+            )
+        }
     }
 
     private fun commitRetirementOutcome(
         complete: Boolean,
         failure: Throwable?,
+        fatalDuringClose: Error?,
     ): ManagedRuntimeAcquisitionStatus =
         synchronized(gate) {
-            val merged = if (failure != null) CleanupFailures.merge(snapshot.primaryFailure, failure) else snapshot.primaryFailure
+            val currentPrimary = snapshot.primaryFailure
+            val merged =
+                when {
+                    fatalDuringClose != null && currentPrimary !is Error ->
+                        if (currentPrimary != null && currentPrimary !== fatalDuringClose) {
+                            CleanupFailures.merge(fatalDuringClose, currentPrimary)
+                        } else {
+                            fatalDuringClose
+                        }
+                    failure != null -> CleanupFailures.merge(currentPrimary, failure)
+                    else -> currentPrimary
+                }
             val nextState =
                 when {
+                    fatalDuringClose != null -> ManagedRuntimeAcquisitionStatus.Unknown(merged ?: fatalDuringClose)
                     !complete -> ManagedRuntimeAcquisitionStatus.Pending(merged)
                     snapshot.installOutcomeUnknown && merged != null -> ManagedRuntimeAcquisitionStatus.Unknown(merged)
                     else -> ManagedRuntimeAcquisitionStatus.Complete(merged)
                 }
-            snapshot = snapshot.copy(primaryFailure = merged, physicalComplete = complete, state = nextState)
+            val terminal = complete || fatalDuringClose != null
+            val nextUnknown = snapshot.installOutcomeUnknown || fatalDuringClose != null
+            snapshot = snapshot.copy(
+                primaryFailure = merged,
+                physicalComplete = terminal,
+                installOutcomeUnknown = nextUnknown,
+                state = nextState,
+            )
             nextState
         }
 

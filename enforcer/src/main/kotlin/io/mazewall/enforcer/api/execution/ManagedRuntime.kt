@@ -547,13 +547,25 @@ public class ManagedRuntime internal constructor(
             shared.preparations++
             var submitted = false
             try {
+                val createdRef = AtomicReference<FutureTask<InProcessDomain>?>()
                 val created = FutureTask {
                     try {
-                        prepareOnManager(definition, limits, artifact, resources, frozenScoping, confined, resourceRef)
+                        FailureBoundary.runCatchingAll(
+                            action = { prepareOnManager(definition, limits, artifact, resources, frozenScoping, confined, resourceRef) },
+                            onFailure = { failure ->
+                                if (createdRef.get()?.isCancelled == true) {
+                                    firstFatalError(failure)?.let { fatal ->
+                                        shared.helperDrainFailure.updateAndGet { existing -> CleanupFailures.merge(existing, fatal) }
+                                    }
+                                }
+                                throw failure
+                            },
+                        )
                     } finally {
                         synchronized(lock) { shared.preparations-- }
                     }
                 }
+                createdRef.set(created)
                 activePreparation.set(created)
                 manager.execute(created)
                 submitted = true

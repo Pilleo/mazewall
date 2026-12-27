@@ -23,6 +23,8 @@ import io.mazewall.enforcer.state.ContainmentStateRegistry
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.lifecycle.Deadline
 import java.time.Duration
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
@@ -58,7 +60,10 @@ internal class DrainBoundary(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
-        } catch (_: ExecutionException) {
+        } catch (failed: ExecutionException) {
+            firstFatalError(failed.cause)?.let { fatal ->
+                shared.helperDrainFailure.updateAndGet { existing -> CleanupFailures.merge(existing, fatal) }
+            }
             true
         } catch (_: CancellationException) {
             true
@@ -155,6 +160,21 @@ internal fun closedDrainReport(shared: ManagedRuntime.RuntimeState): DrainReport
     if (shared.scoping.checkedUnknown) return DrainReport.Incomplete(0, 0, shared.scoping.checkedRawFailure)
     val history = transferredScopingHistory(shared.scoping.preparation?.state)
     return if (history == null) DrainReport.Complete else DrainReport.Incomplete(0, 0, history)
+}
+
+internal fun firstFatalError(root: Throwable?): Error? {
+    if (root == null) return null
+    val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+    val queue = ArrayDeque<Throwable>()
+    queue.add(root)
+    while (queue.isNotEmpty()) {
+        val current = queue.removeFirst()
+        if (!seen.add(current)) continue
+        if (current is Error) return current
+        current.cause?.let(queue::add)
+        queue.addAll(current.suppressed)
+    }
+    return null
 }
 
 internal fun extractWorkerArtifactPolicy(
