@@ -489,4 +489,73 @@ internal class SubprocessLandlockComposerTest {
             }
         }
     }
+
+    @Test
+    fun `collectPathGrants emits expected access masks for executable, ro, and rw grants`(
+        @TempDir tempDir: Path,
+    ) {
+        val fakeExec = Files.write(tempDir.resolve("tool"), byteArrayOf(0))
+        val roFile = Files.writeString(tempDir.resolve("ro.txt"), "data")
+        val rwDir = Files.createDirectory(tempDir.resolve("rwdir"))
+        val fdToPath = mutableMapOf<Int, String>()
+        val pathToMask = mutableMapOf<String, Long>()
+        var nextFd = 200
+        val engine =
+            object : MockNativeEngine() {
+                override fun syscall(
+                    nr: Long,
+                    a1: NativeArg,
+                    a2: NativeArg,
+                    a3: NativeArg,
+                    a4: NativeArg,
+                    a5: NativeArg,
+                    a6: NativeArg,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                    when (nr) {
+                        NativeConstants.LANDLOCK_CREATE_RULESET_NR ->
+                            LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(77L).testAcquisition()
+                        NativeConstants.LANDLOCK_ADD_RULE_NR -> {
+                            val pathAttr = LandlockPathBeneathAttrSegment.of((a3 as NativeArg.MemoryArg).value)
+                            fdToPath[pathAttr.getParentFd()]?.let { pathToMask[it] = pathAttr.getAllowedAccess() }
+                            LinuxNative.SyscallResult.Success(0L)
+                        }
+                        else -> super.syscall(nr, a1, a2, a3, a4, a5, a6)
+                    }
+            }
+        engine.fileSystem.onOpen = { pathSeg, _, _ ->
+            val fd = nextFd++
+            fdToPath[fd] = pathSeg.readString(0L)
+            LinuxNative.SyscallResult.Success(fd.toLong())
+        }
+        engine.fileSystem.onFstat = { fd, buf ->
+            val path = fdToPath[fd.value]
+            val mode = if (path == rwDir.toRealPath().toString()) NativeConstants.S_IFDIR else NativeConstants.S_IFREG
+            buf.writeInt(Layouts.STAT_MODE_OFFSET, mode)
+            buf.writeLong(Layouts.STAT_DEV_OFFSET, 1L)
+            buf.writeLong(Layouts.STAT_INO_OFFSET, fd.value.toLong())
+            LinuxNative.SyscallResult.Success(0L)
+        }
+
+        val spec =
+            MazewallProcess
+                .builder(fakeExec)
+                .withoutSystemLibraries()
+                .allowReadOnly(roFile)
+                .allowReadWrite(rwDir)
+                .buildSpec()
+        SubprocessLandlockComposer.prepare(spec, mapOf(fakeExec to ElfLinkage.Static), abi = 5, native = engine).retireAfter { _ ->
+            assertEquals(
+                Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_EXECUTE,
+                pathToMask[fakeExec.toRealPath().toString()],
+            )
+            assertEquals(
+                Landlock.LANDLOCK_ACCESS_FS_READ_FILE,
+                pathToMask[roFile.toRealPath().toString()],
+            )
+            val rwMask = pathToMask[rwDir.toRealPath().toString()] ?: 0L
+            assertTrue((rwMask and Landlock.LANDLOCK_ACCESS_FS_WRITE_FILE) != 0L)
+            assertTrue((rwMask and Landlock.LANDLOCK_ACCESS_FS_READ_DIR) != 0L)
+            assertTrue((rwMask and Landlock.LANDLOCK_ACCESS_FS_TRUNCATE) != 0L)
+        }
+    }
 }

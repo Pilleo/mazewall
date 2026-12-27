@@ -24,9 +24,7 @@ import java.nio.channels.SocketChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
-import java.security.MessageDigest
 import java.time.Duration
-import java.util.HexFormat
 
 /**
  * Narrow experimental bridge allowing modular (`--module-path`) callers and confined integration tests
@@ -82,7 +80,6 @@ public class ProtectedLiveOwner internal constructor(
 public object LiveCorridorBootstrap {
     private const val MAX_SUPPORT_FILES = 64
     private const val MAX_SHA256_FILE_BYTES = 4096
-    private const val SHA256_HEX_LENGTH = 64
     private val DEFAULT_LIVE_DIR: Path = Path.of("/etc/mazewall/live")
 
     @JvmStatic
@@ -188,15 +185,15 @@ public object LiveCorridorBootstrap {
             "Expected SHA-256 file must contain a single non-empty line: $path"
         }
         val digest =
-            if (raw.length == SHA256_HEX_LENGTH) {
+            if (raw.length == SHA256_HEX_CHARS) {
                 raw
             } else {
-                require(raw.length > SHA256_HEX_LENGTH + 2 && raw[SHA256_HEX_LENGTH] == ' ' && raw[SHA256_HEX_LENGTH + 1] == ' ') {
+                require(raw.length > SHA256_HEX_CHARS + 2 && raw[SHA256_HEX_CHARS] == ' ' && raw[SHA256_HEX_CHARS + 1] == ' ') {
                     "Expected SHA-256 file must be 64-hex or '<64-hex>  <filename>': $path"
                 }
-                raw.substring(0, SHA256_HEX_LENGTH)
+                raw.substring(0, SHA256_HEX_CHARS)
             }
-        require(digest.length == SHA256_HEX_LENGTH && digest.all { ch -> ch in '0'..'9' || ch in 'a'..'f' }) {
+        require(isLowercaseSha256Hex(digest)) {
             "Expected SHA-256 digest must be 64 lowercase hex characters: $path"
         }
         return digest
@@ -258,21 +255,8 @@ public object LiveCorridorBootstrap {
     public fun createProtectedOwner(supportPaths: List<Path>): ProtectedLiveOwner {
         val handle = LiveDeploymentHandle.fromProtectedStartup()
         val agent = handle.agentArtifact
-        val reviewedSupport = supportPaths.map { ReviewedHelperSupport(it, sha256(it)) }
+        val reviewedSupport = supportPaths.map { ReviewedHelperSupport(it, sha256File(it)) }
         val owner = newCheckedRuntimeOwner(agent, handle, TrustedHelperSupport.reviewed(reviewedSupport, HelperSupportLifetime.NoWriters))
         return ProtectedLiveOwner(agent, handle, owner)
-    }
-
-    private fun sha256(path: Path): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        Files.newInputStream(path).use { input ->
-            val buffer = ByteArray(8192)
-            while (true) {
-                val read = input.read(buffer)
-                if (read <= 0) break
-                digest.update(buffer, 0, read)
-            }
-        }
-        return HexFormat.of().formatHex(digest.digest())
     }
 }

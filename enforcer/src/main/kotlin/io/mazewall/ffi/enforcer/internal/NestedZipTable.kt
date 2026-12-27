@@ -1,7 +1,6 @@
 package io.mazewall.ffi.enforcer.internal
 
 import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
 
 /** ZIP32 central namespace and exact local mappings of already bounded, owned inner bytes. */
 internal class NestedZipTable(
@@ -113,21 +112,15 @@ internal class NestedZipTable(
     }
 
     private fun findEnd(): Int {
-        val minimum = maxOf(0, bytes.size - END_SIZE - MAX_COMMENT)
-        for (offset in bytes.size - END_SIZE downTo minimum) {
-            if (u32(offset) == END_SIGNATURE && offset + END_SIZE + u16(offset + END_COMMENT_SIZE_OFFSET) == bytes.size) return offset
-        }
-        throw IllegalArgumentException("Nested ZIP end record is absent or inconsistent")
+        val minimum = maxOf(0, bytes.size - StrictZip32Validator.EOCD_SIZE - StrictZip32Validator.MAX_COMMENT)
+        val tail = ByteBuffer.wrap(bytes, minimum, bytes.size - minimum)
+        return minimum + StrictZip32Validator.findStrictEocdOffset(tail, minimum.toLong(), bytes.size.toLong(), "Nested ZIP")
     }
 
     private fun decodeName(
         raw: ByteArray,
         flags: Int,
-    ): String {
-        require(flags and UTF8_FLAG != 0 || raw.all { it >= 0 }) { "Non-UTF8 nested ZIP entry names are unsupported" }
-        return io.mazewall.platform.socket.StrictUtf8
-            .decode(raw)
-    }
+    ): String = StrictZip32Validator.decodeEntryName(raw, flags, "nested ZIP")
 
     private fun validateExtra(
         start: Int,
@@ -174,7 +167,6 @@ internal class NestedZipTable(
         private const val END_ENTRY_COUNT_OFFSET = 10
         private const val END_CENTRAL_SIZE_OFFSET = 12
         private const val END_CENTRAL_OFFSET = 16
-        private const val END_COMMENT_SIZE_OFFSET = 20
         private const val CENTRAL_FLAGS_OFFSET = 8
         private const val CENTRAL_METHOD_OFFSET = 10
         private const val CENTRAL_CRC_OFFSET = 16
@@ -204,18 +196,15 @@ internal class NestedZipTable(
         private const val U16_BITS = 16
         private const val BYTE_BITS = 8
         private const val BYTE_MASK = 0xff
-        private const val END_SIZE = 22
-        private const val CENTRAL_SIZE = 46
-        private const val LOCAL_SIZE = 30
-        private const val MAX_COMMENT = 65535
+        private const val END_SIZE = StrictZip32Validator.EOCD_SIZE
+        private const val CENTRAL_SIZE = StrictZip32Validator.CD_FIXED_SIZE
+        private const val LOCAL_SIZE = StrictZip32Validator.LFH_FIXED_SIZE
         private const val SUPPORTED_FLAGS = 0x080e
-        private const val UTF8_FLAG = 0x0800
         private const val DESCRIPTOR_FLAG = 0x0008
         private const val ZIP64_EXTRA = 0x0001
         private const val UNICODE_PATH_EXTRA = 0x7075
-        private const val END_SIGNATURE = 0x06054b50L
-        private const val CENTRAL_SIGNATURE = 0x02014b50L
-        private const val LOCAL_SIGNATURE = 0x04034b50L
-        private const val DESCRIPTOR_SIGNATURE = 0x08074b50L
+        private const val CENTRAL_SIGNATURE = StrictZip32Validator.CD_SIG
+        private const val LOCAL_SIGNATURE = StrictZip32Validator.LFH_SIG
+        private const val DESCRIPTOR_SIGNATURE = StrictZip32Validator.DESCRIPTOR_SIG
     }
 }

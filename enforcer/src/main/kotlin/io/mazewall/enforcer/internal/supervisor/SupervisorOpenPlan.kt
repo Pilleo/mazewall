@@ -28,7 +28,7 @@ internal data class SupervisorOpenPlan(
                             .toLong(),
                         request.how.mode,
                         if (request.path.startsWith("/")) {
-                            request.how.resolve
+                            request.how.resolve.let { raw -> if (raw == 0L) defaultConfinement else raw }
                         } else {
                             request.how.resolve or NativeConstants.RESOLVE_BENEATH
                         },

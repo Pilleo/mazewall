@@ -10,6 +10,8 @@ import io.mazewall.platform.seccomp.BpfSimulator
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import java.nio.file.Path
@@ -415,5 +417,20 @@ internal class SubprocessSeccompComposerTest {
         assertEquals(eperm(), simulate(insns, arch, Syscall.CLONE, 0x00000111L)) // CLONE_VM | SIGCHLD without CLONE_VFORK
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.CLONE, 0x00004111L)) // CLONE_VM | CLONE_VFORK | SIGCHLD
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.CLONE, 0x00010F00L)) // CLONE_THREAD
+    }
+
+    @Test
+    fun `SeccompComposerPrimitives denylist sets include expected kernel and fs mutation syscalls`() {
+        val kernelDenylist = SeccompComposerPrimitives.CROSS_PROCESS_AND_KERNEL_SURFACE_SYSCALLS
+        assertTrue(Syscall.BPF in kernelDenylist)
+        assertTrue(Syscall.KEYCTL in kernelDenylist)
+        assertTrue(Syscall.PERSONALITY in kernelDenylist)
+        assertTrue(Syscall.USERFAULTFD in kernelDenylist)
+
+        val fsDenylist = SeccompComposerPrimitives.READ_ONLY_FS_MUTATION_SYSCALLS
+        assertTrue(Syscall.UNLINKAT in fsDenylist)
+        assertTrue(Syscall.RENAMEAT2 in fsDenylist)
+        assertTrue(Syscall.CREAT in fsDenylist)
+        assertTrue(Syscall.TRUNCATE in fsDenylist)
     }
 }

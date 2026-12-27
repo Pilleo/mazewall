@@ -30,7 +30,7 @@ public class PinnedManifestEntry(
         ) {
             "Manifest entry path must be absolute, normalized, 2..4000 chars, without NUL/CR/LF: $pathString"
         }
-        require(isLowercaseSha256(sha256)) { "Invalid manifest entry sha256 for role $role" }
+        require(isLowercaseSha256Hex(sha256)) { "Invalid manifest entry sha256 for role $role" }
     }
 
     override fun equals(other: Any?): Boolean =
@@ -204,16 +204,16 @@ public class PinnedArtifactsManifest(
     }
 }
 
-private const val SHA256_HEX_LENGTH = 64
+internal const val SHA256_HEX_CHARS = 64
 private const val HASH_BUFFER_BYTES = 8192
 
 private fun hasControlChars(value: String): Boolean = '\u0000' in value || '\n' in value || '\r' in value
 
-private fun isLowercaseSha256(value: String): Boolean =
-    value.length == SHA256_HEX_LENGTH &&
+internal fun isLowercaseSha256Hex(value: String): Boolean =
+    value.length == SHA256_HEX_CHARS &&
         value.all { ch -> ch in '0'..'9' || ch in 'a'..'f' }
 
-private fun sha256File(path: Path): String {
+internal fun sha256File(path: Path): String {
     val digest = MessageDigest.getInstance("SHA-256")
     Files.newInputStream(path).use { input ->
         val buffer = ByteArray(HASH_BUFFER_BYTES)

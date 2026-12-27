@@ -4,6 +4,7 @@ import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.lifecycle.testAcquisition
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -133,6 +134,261 @@ internal class DaemonSecurityAttestationTest {
         assertThrows<IllegalArgumentException> {
             DaemonSecurityAttestation.installReadOnlyLandlock(MockNativeEngine(), abi = 0)
         }
+    }
+
+    @Test
+    fun `installReadOnlyLandlock succeeds on ABI 8 and fails closed on ABI 7 or syscall errors`() {
+        val okEngine = landlockMockEngine(createOk = true, addOk = true, restrictOk = true)
+        DaemonSecurityAttestation.installReadOnlyLandlock(okEngine, abi = 8)
+
+        assertThrows<UnsupportedKernelFeatureException> {
+            DaemonSecurityAttestation.installReadOnlyLandlock(okEngine, abi = 7)
+        }
+        assertThrows<IllegalStateException> {
+            DaemonSecurityAttestation.installReadOnlyLandlock(
+                landlockMockEngine(createOk = false, addOk = true, restrictOk = true),
+                abi = 8,
+            )
+        }
+        assertThrows<IllegalStateException> {
+            DaemonSecurityAttestation.installReadOnlyLandlock(
+                landlockMockEngine(createOk = true, addOk = false, restrictOk = true),
+                abi = 8,
+            )
+        }
+        assertThrows<IllegalStateException> {
+            DaemonSecurityAttestation.installReadOnlyLandlock(
+                landlockMockEngine(createOk = true, addOk = true, restrictOk = false),
+                abi = 8,
+            )
+        }
+    }
+
+    @Test
+    fun `attest rejects virtual thread execution`() {
+        var caught: Throwable? = null
+        val vt =
+            Thread.ofVirtual().start {
+                try {
+                    DaemonSecurityAttestation.attest(
+                        MockNativeEngine(),
+                        Arch.current(),
+                        UserNotifDaemonRole.ProfilerDaemon,
+                        verifyProcTaskStatus = false,
+                    )
+                } catch (t: Throwable) {
+                    caught = t
+                }
+            }
+        vt.join()
+        assertTrue(caught is IllegalStateException && caught?.message.orEmpty().contains("platform thread"))
+    }
+
+    @Test
+    fun `attest via prctl and negative probes verifies every invariant`() {
+        val arch = Arch.current()
+        DaemonSecurityAttestation.attest(
+            engine = attestMockEngine(arch),
+            arch = arch,
+            role = UserNotifDaemonRole.SocketHelperConfined,
+            expectNonDumpable = true,
+            verifyProcTaskStatus = false,
+            expectNetworkDenied = true,
+        )
+        // expectNetworkDenied = false should skip socket(AF_INET) probe
+        DaemonSecurityAttestation.attest(
+            engine = attestMockEngine(arch, socketResult = LinuxNative.SyscallResult.Success(3L)),
+            arch = arch,
+            role = UserNotifDaemonRole.ProfilerDaemon,
+            expectNonDumpable = false,
+            verifyProcTaskStatus = false,
+            expectNetworkDenied = false,
+        )
+        assertThrows<IllegalStateException> {
+            DaemonSecurityAttestation.attest(
+                engine = attestMockEngine(arch, dumpable = 1L),
+                arch = arch,
+                role = UserNotifDaemonRole.SocketHelperConfined,
+                expectNonDumpable = true,
+                verifyProcTaskStatus = false,
+            )
+        }
+        assertThrows<IllegalStateException> {
+            DaemonSecurityAttestation.attest(
+                engine = attestMockEngine(arch, nnp = 0L),
+                arch = arch,
+                role = UserNotifDaemonRole.SocketHelperConfined,
+                verifyProcTaskStatus = false,
+            )
+        }
+        assertThrows<IllegalStateException> {
+            DaemonSecurityAttestation.attest(
+                engine = attestMockEngine(arch, seccomp = 0L),
+                arch = arch,
+                role = UserNotifDaemonRole.SocketHelperConfined,
+                verifyProcTaskStatus = false,
+            )
+        }
+        assertThrows<IllegalStateException> {
+            DaemonSecurityAttestation.attest(
+                engine = attestMockEngine(arch, procOpenErrno = NativeConstants.EPERM),
+                arch = arch,
+                role = UserNotifDaemonRole.SocketHelperConfined,
+                verifyProcTaskStatus = false,
+            )
+        }
+        assertThrows<IllegalStateException> {
+            DaemonSecurityAttestation.attest(
+                engine = attestMockEngine(arch, ioUringResult = LinuxNative.SyscallResult.Success(0L)),
+                arch = arch,
+                role = UserNotifDaemonRole.SocketHelperConfined,
+                verifyProcTaskStatus = false,
+            )
+        }
+        assertThrows<IllegalStateException> {
+            DaemonSecurityAttestation.attest(
+                engine = attestMockEngine(arch, memfdResult = LinuxNative.SyscallResult.Error(NativeConstants.ENOSYS, -1L)),
+                arch = arch,
+                role = UserNotifDaemonRole.SocketHelperConfined,
+                verifyProcTaskStatus = false,
+            )
+        }
+        assertThrows<IllegalStateException> {
+            DaemonSecurityAttestation.attest(
+                engine = attestMockEngine(arch, socketResult = LinuxNative.SyscallResult.Success(5L)),
+                arch = arch,
+                role = UserNotifDaemonRole.SocketHelperConfined,
+                verifyProcTaskStatus = false,
+                expectNetworkDenied = true,
+            )
+        }
+    }
+
+    @Test
+    fun `verifySingleThreadStatus rejects wrong Seccomp mode and missing fields`() {
+        assertThrows<IllegalStateException> {
+            DaemonSecurityAttestation.verifySingleThreadStatus(
+                UserNotifDaemonRole.ProfilerDaemon,
+                "300",
+                "NoNewPrivs:\t1\nSeccomp:\t1\nSeccomp_filters:\t2\n",
+                minExpectedFilters = 1,
+            )
+        }
+        assertThrows<IllegalStateException> {
+            DaemonSecurityAttestation.verifySingleThreadStatus(
+                UserNotifDaemonRole.ProfilerDaemon,
+                "301",
+                "NoNewPrivs:\t1\nSeccomp:\t2\n",
+                minExpectedFilters = 1,
+            )
+        }
+    }
+
+    private fun landlockMockEngine(
+        createOk: Boolean,
+        addOk: Boolean,
+        restrictOk: Boolean,
+    ): MockNativeEngine {
+        val engine =
+            object : MockNativeEngine() {
+                override fun syscall(
+                    nr: Long,
+                    a1: NativeArg,
+                    a2: NativeArg,
+                    a3: NativeArg,
+                    a4: NativeArg,
+                    a5: NativeArg,
+                    a6: NativeArg,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                    when (nr) {
+                        NativeConstants.LANDLOCK_CREATE_RULESET_NR ->
+                            if (createOk) {
+                                LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(77L).testAcquisition()
+                            } else {
+                                LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)
+                            }
+                        NativeConstants.LANDLOCK_ADD_RULE_NR ->
+                            if (addOk) {
+                                LinuxNative.SyscallResult.Success(0L)
+                            } else {
+                                LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)
+                            }
+                        NativeConstants.LANDLOCK_RESTRICT_SELF_NR ->
+                            if (restrictOk) {
+                                LinuxNative.SyscallResult.Success(0L)
+                            } else {
+                                LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1L)
+                            }
+                        else -> super.syscall(nr, a1, a2, a3, a4, a5, a6)
+                    }
+            }
+        engine.fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Success(88L) }
+        return engine
+    }
+
+    private fun attestMockEngine(
+        arch: Arch,
+        dumpable: Long = 0L,
+        nnp: Long = 1L,
+        seccomp: Long = 2L,
+        procOpenErrno: Int = NativeConstants.EACCES,
+        ioUringResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+            LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1L),
+        memfdResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+            LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1L),
+        socketResult: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+            LinuxNative.SyscallResult.Error(NativeConstants.EPERM, -1L),
+    ): MockNativeEngine {
+        val prctlNr =
+            io.mazewall.platform.syscall.Syscall.PRCTL
+                .numberFor(arch)
+                .toLong()
+        val ioUringNr =
+            io.mazewall.platform.syscall.Syscall.IO_URING_SETUP
+                .numberFor(arch)
+                .toLong()
+        val memfdNr =
+            io.mazewall.platform.syscall.Syscall.MEMFD_CREATE
+                .numberFor(arch)
+                .toLong()
+        val socketNr =
+            io.mazewall.platform.syscall.Syscall.SOCKET
+                .numberFor(arch)
+                .toLong()
+        val engine =
+            object : MockNativeEngine() {
+                override fun syscall(
+                    nr: Long,
+                    a1: NativeArg,
+                    a2: NativeArg,
+                    a3: NativeArg,
+                    a4: NativeArg,
+                    a5: NativeArg,
+                    a6: NativeArg,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                    when (nr) {
+                        prctlNr -> {
+                            val cmd = (a1 as NativeArg.LongArg).value.toInt()
+                            when (cmd) {
+                                NativeConstants.PR_GET_NO_NEW_PRIVS -> LinuxNative.SyscallResult.Success(nnp)
+                                NativeConstants.PR_GET_SECCOMP -> LinuxNative.SyscallResult.Success(seccomp)
+                                else -> LinuxNative.SyscallResult.Success(0L)
+                            }
+                        }
+                        ioUringNr -> ioUringResult
+                        memfdNr -> memfdResult
+                        socketNr -> socketResult
+                        else -> super.syscall(nr, a1, a2, a3, a4, a5, a6)
+                    }
+            }
+        engine.process.onPrctl = { cmd ->
+            when (cmd) {
+                io.mazewall.platform.syscall.PrctlCommand.GetDumpable -> LinuxNative.SyscallResult.Success(dumpable)
+                else -> LinuxNative.SyscallResult.Success(0L)
+            }
+        }
+        engine.fileSystem.onOpen = { _, _, _ -> LinuxNative.SyscallResult.Error(procOpenErrno, -1L) }
+        return engine
     }
 
     private fun writeStatus(

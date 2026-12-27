@@ -13,7 +13,6 @@ open_questions: false
 | Module | Class | Line Coverage | Mutation Kill | Test Strength | Notes |
 |---|---|---:|---:|---:|---|
 | `:platform` | `io.mazewall.ffi.internal.LiveStackProtocolCodec` | `68%` (`252/370`) | `36%` (`77/215`) | `57%` (`77/136`) | Large protocol codec with uncovered/weakly asserted branches |
-| `:enforcer` | `io.mazewall.seccomp.DaemonSecurityAttestation` | `19%` (`31/167`) | `23%` (`17/75`) | `89%` (`17/19`) | Majority of attestation code has zero unit-test coverage |
 | `:sbob:core` | `io.mazewall.sbob.core.internal.UnsoundnessGuard` | `60%` (`89/149`) | `25%` (`18/73`) | `55%` (`18/33`) | Needs direct focused unit tests (not only indirect `SbobGenerator` runs) |
 
 *(Note: `io.mazewall.ffi.LayoutValidator` measured `100%` line / `5%` mut `6/120` because it is a constant-assertion table already verified by `CAbiLayoutOracleTest`; it is intentionally excluded from PITest.)*

@@ -158,11 +158,12 @@ class ExecutionAcquisitionCoverage2Test : OwnedRuntimeTestBase() {
         runtime.use {
             val domain = it.prepare(policy, DomainLimits(1, 2))
             val wrapped = it.captureInvocation(domain, bridge, Callable { 123 })
-            val value = it
-                .submit(domain, wrapped)
+            val handle = it.submit(domain, wrapped)
+            val value = handle
                 .result()
                 .toCompletableFuture()
                 .get()
+            handle.executionEnd().toCompletableFuture().get()
             assertEquals(123, value)
             val diag = it.diagnostics(domain)
             assertTrue(diag.invocations.ended >= 1L)
@@ -627,50 +628,6 @@ class ExecutionAcquisitionCoverage2Test : OwnedRuntimeTestBase() {
         assertTrue(owner.isPhysicalCompleteForTest())
         owner.close()
         assertTrue(dir.isAbsolute)
-    }
-
-    @Test
-    fun `SeccompComposerPrimitives emits pure BPF rules without side effects`() {
-        val arch = Arch.current()
-        val program = BpfProgram
-            .builder()
-            .checkArch(arch)
-            .loadSyscallNr()
-            .also { builder ->
-                SeccompComposerPrimitives.emitDeniedFcntlCommandsRule(
-                    builder,
-                    arch,
-                    SeccompComposerPrimitives.DENIED_WORKER_FCNTL_COMMANDS,
-                    "cov1",
-                )
-                SeccompComposerPrimitives.emitAsyncFcntlRule(builder, arch, "cov2")
-                SeccompComposerPrimitives.emitDeniedIoctlRule(builder, arch, "cov3")
-                SeccompComposerPrimitives.emitExecveatNoEmptyPathRule(builder, arch, "cov4")
-                SeccompComposerPrimitives.emitPrctlAllowlistRule(
-                    builder,
-                    arch,
-                    SeccompComposerPrimitives.SAFE_PRCTL_OPTIONS,
-                    "cov5",
-                )
-                SeccompComposerPrimitives.emitProtectedTargetSignalRules(
-                    builder,
-                    arch,
-                    listOf(ProtectedProcessTarget(tgid = 100, pgid = 100)),
-                    "cov6",
-                )
-                SeccompComposerPrimitives.emitResourceSelfOnlyRules(builder, arch, checkArgHi = true, labelPrefix = "cov7")
-                SeccompComposerPrimitives.emitResourceSelfOnlyRules(builder, arch, checkArgHi = false, labelPrefix = "cov8")
-                SeccompComposerPrimitives.emitWxMemoryProtectionRules(builder, arch, allowDynamicSharedLibs = true, labelPrefix = "cov9")
-                SeccompComposerPrimitives.emitWxMemoryProtectionRules(builder, arch, allowDynamicSharedLibs = false, labelPrefix = "cov10")
-                SeccompComposerPrimitives.emitUnconditionalEpermDenylist(
-                    builder,
-                    arch,
-                    listOf(Syscall.BPF, Syscall.KEYCTL),
-                    labelPrefix = "cov11",
-                )
-            }.allow()
-            .build()
-        assertTrue(program.instructions.isNotEmpty())
     }
 
     @Test
