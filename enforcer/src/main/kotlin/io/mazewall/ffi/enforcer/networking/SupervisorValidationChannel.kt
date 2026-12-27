@@ -7,10 +7,11 @@ import io.mazewall.enforcer.internal.supervisor.SupervisorNotificationMachine
 import io.mazewall.enforcer.state.*
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.enforcer.SupervisorResponseLayout
+import io.mazewall.ffi.enforcer.SupervisorResponseSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
-import io.mazewall.ffi.memory.SupervisorResponseSegment
 import io.mazewall.ffi.memory.readByte
 import io.mazewall.ffi.memory.writeByte
 import io.mazewall.platform.engine.LinuxNative
@@ -199,7 +200,7 @@ internal class SupervisorValidationChannel(
         }
         resp.setErrorNr(errorNr)
         resp.setPath(path)
-        writeFully(responseSegment.managed, Layouts.SUPERVISOR_RESPONSE_SIZE)
+        writeFully(responseSegment.managed, SupervisorResponseLayout.SIZE)
     }
 
     private fun writeFully(

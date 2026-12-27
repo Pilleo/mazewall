@@ -2,6 +2,14 @@
 
 package io.mazewall.profiler.testing
 
+import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.TraceeMemoryReader
+import io.mazewall.ffi.memory.writeLong
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.syscall.Arch
 import io.mazewall.profiler.api.CallAttribution
 import io.mazewall.profiler.api.FdKind
 import io.mazewall.profiler.api.IoBoundarySpec
@@ -9,18 +17,30 @@ import io.mazewall.profiler.api.IoUringActivityKind
 import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.api.ObservedFdMetadata
 import io.mazewall.profiler.api.SbobEffect
+import io.mazewall.profiler.api.ScopeHandle
 import io.mazewall.profiler.api.ScopedBillOfBehavior
 import io.mazewall.profiler.api.SocketIdentity
 import io.mazewall.profiler.api.ViolationRule
+import io.mazewall.profiler.internal.testing.ActiveTaskRegistry
 import io.mazewall.profiler.internal.testing.DescriptorKey
+import io.mazewall.profiler.internal.testing.FdClassifierConfig
+import io.mazewall.profiler.internal.testing.FdDescriptorTable
+import io.mazewall.profiler.internal.testing.InspectedNotifContext
+import io.mazewall.profiler.internal.testing.InternalSnapshotGuard
 import io.mazewall.profiler.internal.testing.IoBoundaryEvaluator
 import io.mazewall.profiler.internal.testing.IoEventMeta
 import io.mazewall.profiler.internal.testing.IoSyscallObservation
 import io.mazewall.profiler.internal.testing.ObservedTestSyscall
+import io.mazewall.profiler.internal.testing.PayloadMemoryReader
 import io.mazewall.profiler.internal.testing.TaskCorrelation
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class IoBoundaryEvaluatorTest {
     @Test
@@ -327,6 +347,367 @@ class IoBoundaryEvaluatorTest {
         val anyPortAccounting = IoBoundaryEvaluator.accountTcpBill(nonDbVanishedBill, emptySet())
         assertEquals(256L, anyPortAccounting.bytesDelta)
         assertEquals(1, anyPortAccounting.unmeasurableReasons.size)
+    }
+
+    @Test
+    fun `computeOffsetMillis uses closeNanos for true post-close delta and falls back to startNanos when closeNanos is unset`() {
+        val start = AtomicLong(1_000_000_000L)
+        val close = AtomicLong(1_250_000_000L)
+        val inScopeNow = 1_042_500_000L
+        val afterCloseNow = 1_265_000_000L
+
+        assertEquals(42.5, IoBoundaryEvaluator.computeOffsetMillis(start, close, afterClose = false, nowNanos = inScopeNow), 0.001)
+        assertEquals(15.0, IoBoundaryEvaluator.computeOffsetMillis(start, close, afterClose = true, nowNanos = afterCloseNow), 0.001)
+        assertEquals(
+            265.0,
+            IoBoundaryEvaluator.computeOffsetMillis(start, AtomicLong(0L), afterClose = true, nowNanos = afterCloseNow),
+            0.001,
+        )
+        assertEquals(
+            0.0,
+            IoBoundaryEvaluator.computeOffsetMillis(AtomicLong(0L), AtomicLong(0L), afterClose = false, nowNanos = inScopeNow),
+            0.001,
+        )
+    }
+
+    @Test
+    fun `includes thread names in CONCURRENT_FD_SHARING and resolved FD target in ORPHANED_ASYNC_IO details`() {
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("tx-diag")
+                .dbPorts(5432)
+                .forbidConcurrentFdSharing(true)
+                .forbidOrphanedAsyncIo(true)
+                .build()
+        val evaluator = IoBoundaryEvaluator(spec)
+        val dbMeta =
+            ObservedFdMetadata(
+                fd = 31,
+                kind = FdKind.DB_SOCKET,
+                nonBlocking = true,
+                path = null,
+                peer = NetworkEndpoint("127.0.0.1", 5432),
+                soCookie = 0x303L,
+                device = 1L,
+                inode = 31L,
+            )
+        val fileMeta =
+            ObservedFdMetadata(
+                fd = 32,
+                kind = FdKind.REGULAR_FILE_TEMP,
+                nonBlocking = false,
+                path = "/tmp/orphan-write.log",
+                peer = null,
+                soCookie = 0L,
+                device = 1L,
+                inode = 32L,
+            )
+
+        val owner =
+            TaskCorrelation(
+                scopeId = 1L,
+                logicalThreadId = 201L,
+                threadName = "checkout-vt-1",
+                isVirtual = true,
+                isTaskActive = true,
+                stackTrace = emptyList(),
+                osThreadName = "ForkJoinPool-1-",
+            )
+        val intruder =
+            TaskCorrelation(
+                scopeId = 1L,
+                logicalThreadId = 202L,
+                threadName = "audit-vt-2",
+                isVirtual = true,
+                isTaskActive = true,
+                stackTrace = emptyList(),
+                osThreadName = "ForkJoinPool-2-",
+            )
+
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, owner, notifId = 10L))
+        evaluator.onCommit(10L, valid = true)
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, intruder, notifId = 11L))
+        evaluator.onCommit(11L, valid = true)
+
+        val sharing = evaluator.violations().first { it.rule == ViolationRule.CONCURRENT_FD_SHARING }
+        assertTrue(sharing.detail.contains("'checkout-vt-1' (id=201)"), sharing.detail)
+        assertTrue(sharing.detail.contains("'audit-vt-2' (id=202)"), sharing.detail)
+
+        // Post-close orphan I/O on socket reports peer=... and on file reports path=...
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, dbMeta, owner, afterScopeClose = true, isAffiliated = true))
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, fileMeta, owner, afterScopeClose = true, isAffiliated = true))
+        val orphans = evaluator.violations().filter { it.rule == ViolationRule.ORPHANED_ASYNC_IO }
+        assertEquals(2, orphans.size)
+        assertTrue(orphans[0].detail.contains("peer=127.0.0.1:5432"), orphans[0].detail)
+        assertTrue(orphans[1].detail.contains("path=/tmp/orphan-write.log"), orphans[1].detail)
+    }
+
+    @Test
+    fun `wraps Layer 1 ScopedProfiler begin and end calls inside InternalSnapshotGuard cleanly including nested guard safety`() {
+        val currentThreadId = Thread.currentThread().threadId()
+        assertFalse(InternalSnapshotGuard.isActive(currentThreadId))
+
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("nested-layer1")
+                .dbPorts(5432)
+                .maxDbBytesTransferred(1024L)
+                .build()
+        val guardActiveDuringBegin = AtomicBoolean(false)
+        val guardActiveDuringEnd = AtomicBoolean(false)
+        val fakeHandle =
+            object : ScopeHandle {
+                override fun end(): ScopedBillOfBehavior {
+                    guardActiveDuringEnd.set(InternalSnapshotGuard.isActive(currentThreadId))
+                    return ScopedBillOfBehavior(
+                        scopeName = "nested-layer1",
+                        effects =
+                            listOf(
+                                SbobEffect.TcpTransfer(
+                                    remoteHost = "127.0.0.1",
+                                    remotePort = 5432,
+                                    bytesDelta = 64L,
+                                    socketKey = SocketIdentity(1L, 1L),
+                                    attribution = CallAttribution.NativeOrUnmatched,
+                                ),
+                            ),
+                    )
+                }
+
+                override fun abort() {
+                    // No-op test handle.
+                }
+            }
+
+        val handle =
+            IoBoundaryEvaluator.openLayer1HandleIfNeeded(
+                spec = spec,
+                gate = { true },
+                begin = {
+                    guardActiveDuringBegin.set(InternalSnapshotGuard.isActive(currentThreadId))
+                    fakeHandle
+                },
+            )
+        assertTrue(guardActiveDuringBegin.get(), "Expected InternalSnapshotGuard active during Layer 1 begin()")
+        assertFalse(InternalSnapshotGuard.isActive(currentThreadId), "Guard must clear after begin()")
+
+        val accounting = IoBoundaryEvaluator.finishTcpScope(handle, spec.dbPorts)
+        assertTrue(guardActiveDuringEnd.get(), "Expected InternalSnapshotGuard active during Layer 1 end()")
+        assertEquals(64L, accounting.bytesDelta)
+        assertFalse(InternalSnapshotGuard.isActive(currentThreadId), "Guard must clear after end()")
+
+        // Nested guard stays active for outer guard even if inner end() throws.
+        val throwingHandle =
+            object : ScopeHandle {
+                override fun end(): ScopedBillOfBehavior = throw IllegalStateException("end-boom")
+
+                override fun abort() {
+                    // No-op test handle.
+                }
+            }
+        InternalSnapshotGuard.guarded {
+            assertTrue(InternalSnapshotGuard.isActive(currentThreadId))
+            assertThrows<IllegalStateException> {
+                IoBoundaryEvaluator.finishTcpScope(throwingHandle, spec.dbPorts)
+            }
+            assertTrue(InternalSnapshotGuard.isActive(currentThreadId), "Outer guard must remain active after inner throw")
+        }
+        assertFalse(InternalSnapshotGuard.isActive(currentThreadId), "Guard must clear after outer block exits")
+    }
+
+    @Test
+    fun `ignoreClasspathJars permits read-only and stat on REGULAR_FILE_CLASSPATH but still forbids writes and unlinks`() {
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("cp-readonly")
+                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                .build()
+        val evaluator = IoBoundaryEvaluator(spec)
+        val corr = correlation(logicalId = 301L, isVirtual = false, osName = "worker-cp")
+        val cpMeta =
+            ObservedFdMetadata(
+                fd = 25,
+                kind = FdKind.REGULAR_FILE_CLASSPATH,
+                nonBlocking = false,
+                peer = null,
+                path = "/app/target/classes/templates/index.html",
+                soCookie = 0L,
+                device = 1L,
+                inode = 25L,
+            )
+
+        // Read-only / stat syscalls on REGULAR_FILE_CLASSPATH are ignored when ignoreClasspathJars = true.
+        evaluator.evaluateSyscall(
+            IoSyscallObservation(
+                syscall = ObservedTestSyscall.NEWFSTATAT,
+                syscallNumber = 262,
+                fdMeta = null,
+                pathOperand = "/app/lib/demo.jar",
+                correlation = corr,
+                offsetMillis = 1.0,
+                afterScopeClose = false,
+                eventMeta = IoEventMeta(hasPathWriteIntent = false),
+            ),
+        )
+        evaluator.evaluateSyscall(
+            IoSyscallObservation(
+                syscall = ObservedTestSyscall.OPENAT,
+                syscallNumber = 257,
+                fdMeta = null,
+                pathOperand = "/app/lib/demo.jar",
+                correlation = corr,
+                offsetMillis = 2.0,
+                afterScopeClose = false,
+                eventMeta = IoEventMeta(hasPathWriteIntent = false),
+            ),
+        )
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.READ, cpMeta, corr))
+        assertTrue(evaluator.violations().isEmpty(), "Expected read-only classpath access to pass: ${evaluator.violations()}")
+
+        // Write-like syscalls (open-for-write, write, fsync, unlink) on REGULAR_FILE_CLASSPATH MUST still fail!
+        evaluator.evaluateSyscall(
+            IoSyscallObservation(
+                syscall = ObservedTestSyscall.OPENAT,
+                syscallNumber = 257,
+                fdMeta = null,
+                pathOperand = "/app/lib/demo.jar",
+                correlation = corr,
+                offsetMillis = 3.0,
+                afterScopeClose = false,
+                eventMeta = IoEventMeta(hasPathWriteIntent = true),
+            ),
+        )
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.WRITE, cpMeta, corr))
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.FSYNC, cpMeta, corr))
+        evaluator.evaluateSyscall(
+            IoSyscallObservation(
+                syscall = ObservedTestSyscall.UNLINKAT,
+                syscallNumber = 263,
+                fdMeta = null,
+                pathOperand = "/app/lib/demo.jar",
+                correlation = corr,
+                offsetMillis = 4.0,
+                afterScopeClose = false,
+            ),
+        )
+        val diskViolations = evaluator.violations().filter { it.rule == ViolationRule.FORBID_DISK_IO }
+        assertEquals(4, diskViolations.size, "Expected all 4 write/unlink operations on classpath to be flagged: $diskViolations")
+    }
+
+    @Test
+    fun `accountTcpBill formats vanished socket cookie in unsigned hex`() {
+        val bill =
+            ScopedBillOfBehavior(
+                scopeName = "vanished-hex",
+                effects =
+                    listOf(
+                        SbobEffect.VanishedSocket("127.0.0.1", 5432, SocketIdentity(0x12abL, 42L)),
+                    ),
+            )
+        val accounting = IoBoundaryEvaluator.accountTcpBill(bill, setOf(5432))
+        assertEquals(1, accounting.unmeasurableReasons.size)
+        assertTrue(accounting.unmeasurableReasons.single().contains("cookie=0x12ab,"), accounting.unmeasurableReasons.single())
+    }
+
+    @Test
+    fun `PATH_DISK_SYSCALLS with null pathOperand fail closed as FORBID_DISK_IO and ORPHANED_ASYNC_IO under ignoreClasspathJars`() {
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("null-path-fail-closed")
+                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                .forbidOrphanedAsyncIo(true)
+                .build()
+        val evaluator = IoBoundaryEvaluator(spec)
+        val corr = correlation(logicalId = 401L, isVirtual = false, osName = "worker-null")
+
+        for (sc in listOf(ObservedTestSyscall.OPENAT, ObservedTestSyscall.OPENAT2, ObservedTestSyscall.STATX)) {
+            evaluator.evaluateSyscall(obs(sc, null, corr, pathOperand = null))
+        }
+        val diskViolations = evaluator.violations().filter { it.rule == ViolationRule.FORBID_DISK_IO }
+        assertEquals(3, diskViolations.size, "Expected all null-path disk syscalls to fail closed: $diskViolations")
+
+        evaluator.evaluateSyscall(obs(ObservedTestSyscall.OPENAT, null, corr, pathOperand = null, afterScopeClose = true))
+        val orphanViolations = evaluator.violations().filter { it.rule == ViolationRule.ORPHANED_ASYNC_IO }
+        assertEquals(1, orphanViolations.size, "Expected post-close null-path OPENAT to fail closed as orphan")
+    }
+
+    @Test
+    fun `unknown open flags and unreadable openat2 open_how fail closed on REGULAR_FILE_CLASSPATH under ignoreClasspathJars`() {
+        ActiveTaskRegistry.clearForTest()
+        val native = LinuxNative.snapshot()
+        val selfTid = native.process.gettid().value
+        val reader = PayloadMemoryReader(TraceeMemoryReader.captured(native))
+        val arch = Arch.current()
+        val fdTable = FdDescriptorTable(native)
+        val config = FdClassifierConfig()
+        val spec =
+            IoBoundarySpec
+                .builder()
+                .scopeName("openat2-fail-closed")
+                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                .captureStackTraces(false)
+                .build()
+        val evaluator = IoBoundaryEvaluator(spec)
+        val startNanos = AtomicLong(System.nanoTime())
+
+        try {
+            NativeArena.ofConfined().use { arena ->
+                val jarPathBytes = "/opt/app/lib/demo.jar\u0000".toByteArray(StandardCharsets.UTF_8)
+                val jarPathSeg = arena.allocate(jarPathBytes.size.toLong())
+                ManagedSegment.copy(jarPathBytes, 0, jarPathSeg, 0L, jarPathBytes.size)
+                val openHowReadOnly =
+                    arena.allocate(Layouts.OPEN_HOW_SIZE, 8L).also { it.writeLong(Layouts.OPEN_HOW_FLAGS_OFFSET, 0L) }
+                val openHowUnknownBit =
+                    arena.allocate(Layouts.OPEN_HOW_SIZE, 8L).also { it.writeLong(Layouts.OPEN_HOW_FLAGS_OFFSET, 1L shl 30) }
+
+                with(arena) {
+                    val tid = Tid(selfTid)
+                    val unreadableArgs = longArrayOf(-100L, 0L, 0L, Layouts.OPEN_HOW_SIZE)
+                    val unknownBitArgs = longArrayOf(-100L, 0L, openHowUnknownBit.address(), Layouts.OPEN_HOW_SIZE)
+                    val readOnlyArgs = longArrayOf(-100L, 0L, openHowReadOnly.address(), Layouts.OPEN_HOW_SIZE)
+                    // Strict positive hasPathWriteIntent remains false for unreadable openat2 (barrier safety).
+                    assertFalse(reader.hasPathWriteIntent(tid, ObservedTestSyscall.OPENAT2, unreadableArgs, arch))
+                    // Fail-closed hasFailClosedPathWriteIntent flags unreadable openat2, unknown bit, and O_ACCMODE=3.
+                    assertTrue(reader.hasFailClosedPathWriteIntent(tid, ObservedTestSyscall.OPENAT2, unreadableArgs, arch))
+                    assertTrue(reader.hasFailClosedPathWriteIntent(tid, ObservedTestSyscall.OPENAT2, unknownBitArgs, arch))
+                    assertFalse(reader.hasFailClosedPathWriteIntent(tid, ObservedTestSyscall.OPENAT2, readOnlyArgs, arch))
+                    assertTrue(reader.hasFailClosedPathWriteIntent(tid, ObservedTestSyscall.OPENAT, longArrayOf(-100L, 0L, 3L), arch))
+                    val openUnknownArgs = longArrayOf(-100L, 0L, 1L shl 30)
+                    assertTrue(reader.hasFailClosedPathWriteIntent(tid, ObservedTestSyscall.OPENAT, openUnknownArgs, arch))
+                }
+
+                ActiveTaskRegistry.openScope().use { scope ->
+                    val runInspect: (Long, ObservedTestSyscall, LongArray) -> Unit = { id, sc, args ->
+                        val ctx = InspectedNotifContext(id, selfTid, sc, sc.numberFor(arch), args, native, fdTable, reader)
+                        IoBoundaryEvaluator.inspectAndEvaluate(ctx, scope.scopeId, config, evaluator, spec, startNanos, afterClose = false)
+                        evaluator.onCommit(id, valid = true)
+                    }
+                    // Valid read-only OPENAT2 on classpath JAR passes.
+                    runInspect(
+                        1L,
+                        ObservedTestSyscall.OPENAT2,
+                        longArrayOf(-100L, jarPathSeg.address(), openHowReadOnly.address(), Layouts.OPEN_HOW_SIZE),
+                    )
+                    assertTrue(evaluator.violations().isEmpty())
+
+                    // Unreadable OPENAT2, unknown flag bit on OPENAT2, and O_ACCMODE=3 on OPENAT all fail closed.
+                    runInspect(2L, ObservedTestSyscall.OPENAT2, longArrayOf(-100L, jarPathSeg.address(), 0L, Layouts.OPEN_HOW_SIZE))
+                    runInspect(
+                        3L,
+                        ObservedTestSyscall.OPENAT2,
+                        longArrayOf(-100L, jarPathSeg.address(), openHowUnknownBit.address(), Layouts.OPEN_HOW_SIZE),
+                    )
+                    runInspect(4L, ObservedTestSyscall.OPENAT, longArrayOf(-100L, jarPathSeg.address(), 3L))
+                    assertEquals(3, evaluator.violations().count { it.rule == ViolationRule.FORBID_DISK_IO })
+                }
+            }
+        } finally {
+            ActiveTaskRegistry.clearForTest()
+        }
     }
 
     private fun correlation(

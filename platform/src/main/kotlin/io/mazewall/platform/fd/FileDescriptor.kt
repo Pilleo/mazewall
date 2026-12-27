@@ -135,8 +135,6 @@ public object FdEpoch {
     private val leakAuditEnabled: Boolean
         get() = System.getProperty("mazewall.leakAudit")?.equals("true", ignoreCase = true) == true
 
-    public fun claimOpen(fd: Int): Long = if (fd < 0) 0L else table.computeIfAbsent(fd) { Slot(nextIdentity(), false) }.generation
-
     public fun borrowLiveGeneration(fd: Int): Long = if (fd < 0) 0L else table[fd]?.generation ?: 0L
 
     public fun adoptKernelReuse(fd: Int): Long = adoptKernelReuse(fd, synthetic = false)
@@ -315,17 +313,20 @@ private sealed interface CloseOutcome {
  * @param S The state of this file descriptor (e.g., [FdState.Open], [FdState.Closed]).
  * @param O The ownership contract for this descriptor ([FdOwnership.Owned] or [FdOwnership.Unowned]).
  * @param lifecycle Internal shared lifecycle holder backing [value], [arena], and close state.
+ * @param viewRole Optional role override for typed views created by [withRole].
  */
 @MazewallInternal
 public class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O : FdOwnership> internal constructor(
     private val lifecycle: FdLifecycle,
+    private val viewRole: FileDescriptorRole?,
 ) {
+    internal constructor(lifecycle: FdLifecycle) : this(lifecycle, null)
+
     public val value: Int get() = lifecycle.value
     public val arena: NativeArena? get() = lifecycle.arena
 
 @MazewallInternal
     public val generation: Long get() = lifecycle.generation
-    private var viewRole: FileDescriptorRole? = null
 
 @MazewallInternal
     public val role: FileDescriptorRole get() = viewRole ?: lifecycle.role
@@ -349,6 +350,15 @@ public class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O :
      * [close] and for tokens whose generation does not match the live epoch.
      */
     public fun isLiveForIo(): Boolean = isValid
+
+    /**
+     * True when this descriptor still owns a live kernel fd that must receive close(2).
+     * Decoupled from attached arena liveness so closing the arena first never skips close(2).
+     */
+    internal fun needsKernelClose(): Boolean =
+        value >= 0 &&
+            !lifecycle.closed &&
+            (if (lifecycle.generation == 0L) lifecycle.ownership !is FdOwnership.Owned else FdEpoch.isLive(value, lifecycle.generation))
 
     /** [AT_FDCWD] or a live directory descriptor. */
     public fun isUsableAsDirfd(): Boolean = value == NativeConstants.AT_FDCWD || isLiveForIo()
@@ -410,7 +420,7 @@ public class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O :
     ) {
         check(owner === this) { "Owner token mismatch during close" }
         synchronized(lifecycle) {
-            if (value < 0 || isClosedType() || !isLiveForIo()) return
+            if (!needsKernelClose()) return
             val closeFailure = dispatchClose(owner, native)
             markClosed()
             closeArena(closeFailure)?.let {
@@ -577,7 +587,7 @@ public class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O :
         public fun <R : FileDescriptorRole> withRole(
             source: FileDescriptor<*, FdState.Open, FdOwnership.Owned>,
             role: R,
-        ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> = FileDescriptor<R, FdState.Open, FdOwnership.Owned>(source.lifecycle).also { it.viewRole = role }
+        ): FileDescriptor<R, FdState.Open, FdOwnership.Owned> = FileDescriptor(source.lifecycle, role)
 
         private fun <R : FileDescriptorRole, O : FdOwnership> open(
             value: Int,
@@ -586,14 +596,8 @@ public class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O :
             ownership: O,
         ): FileDescriptor<R, FdState.Open, O> {
             val closed = value < 0
-            val generation = if (closed) {
-                0L
-            } else if (ownership is FdOwnership.Owned) {
-                FdEpoch.claimOpen(value)
-            } else {
-                // Unowned descriptor: borrow active generation if already tracked, otherwise 0L (never leak entries into FdEpoch.table)
-                FdEpoch.borrowLiveGeneration(value)
-            }
+            // Unowned descriptor: borrow active generation if already tracked, otherwise 0L (never leak entries into FdEpoch.table)
+            val generation = if (closed) 0L else FdEpoch.borrowLiveGeneration(value)
             return FileDescriptor(
                 FdLifecycle(value, arena, generation, role, ownership, closed = closed),
             )
@@ -602,7 +606,7 @@ public class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O :
 @MazewallInternal
         public fun <R : FileDescriptorRole, O : FdOwnership> closedView(source: FileDescriptor<R, *, O>): FileDescriptor<R, FdState.Closed, O> {
             source.markClosed()
-            return FileDescriptor(source.lifecycle)
+            return FileDescriptor(source.lifecycle, source.viewRole)
         }
     }
 }

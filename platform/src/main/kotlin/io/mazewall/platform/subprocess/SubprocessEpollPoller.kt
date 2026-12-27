@@ -36,6 +36,7 @@ public sealed interface PollerRegistration {
 
     public data class PidFd(
         val onReadable: () -> Unit,
+        val onFailure: (Throwable) -> Unit = {},
     ) : PollerRegistration
 }
 
@@ -165,22 +166,67 @@ public class SubprocessEpollPoller public constructor(
         }
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Fatal poller loop exit must mark stopped, evict sharedRef, and notify registrations before rethrowing.
+    @Suppress("TooGenericExceptionCaught")
     private fun runLoop() {
-        NativeArena.ofConfined().use { arena ->
-            val events = EpollEventSegment.allocateArray(arena, MAX_EVENTS)
-            val wakeupDrainBuf = arena.allocate(WAKEUP_COUNTER_BYTES)
-            while (!stopped.get()) {
-                drainPendingUnrestrictedTasks()
-                val readyCount = waitForEvents(events)
-                if (readyCount < 0) {
+        var fatalExit: Throwable? = null
+        try {
+            NativeArena.ofConfined().use { arena ->
+                val events = EpollEventSegment.allocateArray(arena, MAX_EVENTS)
+                val wakeupDrainBuf = arena.allocate(WAKEUP_COUNTER_BYTES)
+                while (!stopped.get()) {
                     drainPendingUnrestrictedTasks()
-                    return
+                    val readyCount = waitForEvents(events)
+                    if (readyCount < 0) {
+                        drainPendingUnrestrictedTasks()
+                        return
+                    }
+                    dispatchReadyEvents(events, readyCount, wakeupDrainBuf)
+                    drainPendingUnrestrictedTasks()
                 }
-                dispatchReadyEvents(events, readyCount, wakeupDrainBuf)
                 drainPendingUnrestrictedTasks()
             }
-            drainPendingUnrestrictedTasks()
+        } catch (failure: Throwable) {
+            fatalExit = failure
+            handleFatalLoopExit(failure)
+            throw failure
+        } finally {
+            if (fatalExit == null && stopped.get()) {
+                sharedRef.compareAndSet(this, null)
+            }
         }
+    }
+
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Continue notifying all remaining registrations during fatal poller eviction.
+    @Suppress("TooGenericExceptionCaught")
+    private fun handleFatalLoopExit(failure: Throwable) {
+        stopped.set(true)
+        sharedRef.compareAndSet(this, null)
+        val snapshot = ArrayList(registrations.values)
+        registrations.clear()
+        for (registration in snapshot) {
+            when (registration) {
+                is PollerRegistration.PidFd ->
+                    try {
+                        registration.onFailure(failure)
+                    } catch (_: RuntimeException) {
+                        // Continue notifying remaining registrations during fatal poller eviction.
+                    }
+                is PollerRegistration.Pipe ->
+                    try {
+                        registration.onReady()
+                    } catch (_: RuntimeException) {
+                        // Continue notifying remaining registrations during fatal poller eviction.
+                    }
+                is PollerRegistration.Socket ->
+                    try {
+                        registration.onReady(NativeConstants.EPOLLERR)
+                    } catch (_: RuntimeException) {
+                        // Continue notifying remaining registrations during fatal poller eviction.
+                    }
+            }
+        }
+        System.err.println("SubprocessEpollPoller terminated fatally and evicted shared instance: ${failure.message ?: failure.javaClass.simpleName}")
     }
 
     private fun waitForEvents(events: EpollEventSegment): Int {
@@ -212,6 +258,8 @@ public class SubprocessEpollPoller public constructor(
         }
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Isolate per-callback RuntimeExceptions so one failing registration cannot kill the shared epoll daemon.
+    @Suppress("TooGenericExceptionCaught")
     private fun dispatchRegistration(
         token: Long,
         readyEvents: Int,
@@ -225,9 +273,7 @@ public class SubprocessEpollPoller public constructor(
             }
         } catch (failure: java.io.IOException) {
             System.err.println("SubprocessEpollPoller callback failed for token=$token: ${failure.message ?: failure.javaClass.simpleName}")
-        } catch (failure: io.mazewall.platform.engine.NativeSyscallException) {
-            System.err.println("SubprocessEpollPoller callback failed for token=$token: ${failure.message ?: failure.javaClass.simpleName}")
-        } catch (failure: IllegalStateException) {
+        } catch (failure: RuntimeException) {
             System.err.println("SubprocessEpollPoller callback failed for token=$token: ${failure.message ?: failure.javaClass.simpleName}")
         }
     }
@@ -246,10 +292,16 @@ public class SubprocessEpollPoller public constructor(
         drainPendingUnrestrictedTasks()
     }
 
+    // SUPPRESSION-RATIONALE: [cleanup-boundary] Isolate per-task RuntimeExceptions so one rejected completion cannot kill the shared epoll daemon.
+    @Suppress("TooGenericExceptionCaught")
     private fun drainPendingUnrestrictedTasks() {
         while (true) {
             val task = pendingUnrestrictedTasks.poll() ?: return
-            completionExecutor.execute(task)
+            try {
+                completionExecutor.execute(task)
+            } catch (failure: RuntimeException) {
+                System.err.println("SubprocessEpollPoller completion task failed: ${failure.message ?: failure.javaClass.simpleName}")
+            }
         }
     }
 
@@ -333,7 +385,13 @@ public class SubprocessEpollPoller public constructor(
 
         public fun shared(): SubprocessEpollPoller {
             while (true) {
-                sharedRef.get()?.let { return it }
+                val existing = sharedRef.get()
+                if (existing != null && !existing.stopped.get() && existing.pollerThread.isAlive) {
+                    return existing
+                }
+                if (existing != null) {
+                    sharedRef.compareAndSet(existing, null)
+                }
                 val created = SubprocessEpollPoller(LinuxNative.snapshot())
                 if (sharedRef.compareAndSet(null, created)) {
                     return created

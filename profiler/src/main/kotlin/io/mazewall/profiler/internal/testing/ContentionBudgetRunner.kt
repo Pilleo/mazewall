@@ -136,10 +136,15 @@ internal object ContentionBudgetRunner {
         val result = ContentionBudgetResult(totalWaits, perWorker, totalWall, totalCpu)
         if (totalWaits > spec.maxFutexWaits) {
             val arch = Arch.current()
+            val perWorkerSummary =
+                perWorker.entries.joinToString(separator = ", ", prefix = "[", postfix = "]") { (tid, waits) ->
+                    "tid-$tid:$waits"
+                }
             val detail =
                 "Observed $totalWaits contended futex wait(s) across ${spec.workers} workers " +
                     "(budget=${spec.maxFutexWaits}, wall=${formatMs(totalWall)}ms, " +
-                    "cpu=${formatMs(totalCpu)}ms, estOffCpu=${formatMs(result.estimatedOffCpuNanos)}ms)"
+                    "cpu=${formatMs(totalCpu)}ms, estOffCpu=${formatMs(result.estimatedOffCpuNanos)}ms, " +
+                    "perWorker=$perWorkerSummary)"
             val violation =
                 KernelViolation(
                     rule = ViolationRule.FUTEX_CONTENTION_BUDGET_EXCEEDED,

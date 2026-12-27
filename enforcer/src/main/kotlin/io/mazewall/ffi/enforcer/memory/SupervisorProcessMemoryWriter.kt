@@ -1,7 +1,6 @@
 package io.mazewall.ffi.enforcer.memory
 
 import io.mazewall.ffi.Layouts
-import io.mazewall.ffi.memory.ConfinedSegment
 import io.mazewall.ffi.memory.IovecSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.unwrap
@@ -26,17 +25,17 @@ internal object SupervisorProcessMemoryWriter {
         val localBuf = arena.allocate(bytes.size.toLong())
         MemorySegment.copy(bytes, 0, localBuf.unwrap, ValueLayout.JAVA_BYTE, 0L, bytes.size)
 
-        val localIov = IovecSegment(arena.allocate(Layouts.IOVEC).unwrap)
+        val localIov = with(arena) { IovecSegment.allocate() }
         localIov.setIovBase(localBuf.unwrap)
         localIov.setIovLen(bytes.size.toLong())
 
-        val remoteIov = IovecSegment(arena.allocate(Layouts.IOVEC).unwrap)
+        val remoteIov = with(arena) { IovecSegment.allocate() }
         remoteIov.setIovBase(MemorySegment.ofAddress(remoteAddr))
         remoteIov.setIovLen(bytes.size.toLong())
 
         var res: LinuxNative.SyscallResult<Long, *>
         do {
-            res = engine.memory.processVmWritev(Pid(tid.value), ConfinedSegment(localIov.segment), 1, ConfinedSegment(remoteIov.segment), 1, 0)
+            res = engine.memory.processVmWritev(Pid(tid.value), localIov.managed, 1, remoteIov.managed, 1, 0)
         } while (res is LinuxNative.SyscallResult.Error && res.errno == io.mazewall.ffi.NativeConstants.EINTR)
         return res is LinuxNative.SyscallResult.Success && res.value == bytes.size.toLong()
     }

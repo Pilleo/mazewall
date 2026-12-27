@@ -120,7 +120,10 @@ class ScopedTransactionGuardIntegrationTest {
             val leakMsg = httpLeak.message.orEmpty()
             assertContains(leakMsg, ":$httpPort")
             assertContains(leakMsg, "cookie=")
-            assertFalse(leakMsg.contains("cookie=0,"), "Expected warm keep-alive TCP_INFO detection (non-zero cookie): $leakMsg")
+            assertFalse(
+                leakMsg.contains("cookie=0x0,") || leakMsg.contains("cookie=0,"),
+                "Expected warm keep-alive TCP_INFO detection (non-zero cookie): $leakMsg",
+            )
 
             // 5. Dirty rollback (HTTP call inside a rolled-back TX) STILL fails.
             val rollbackLeak = assertThrows<SbobAssertionError> {

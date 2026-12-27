@@ -3,6 +3,7 @@ package io.mazewall.enforcer.internal.supervisor
 import io.mazewall.enforcer.api.*
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.enforcer.SupervisorResponseLayout
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.ffi.memory.writeLong
@@ -124,7 +125,7 @@ class SupervisorTerminalFailureTest {
                         assertSame(closer.failure, assertThrows(IllegalStateException::class.java) { handler.retire() })
                         fixture.engine.pollResult = SupervisorBoundaryFixture.success(1)
                         fixture.pathLength = null
-                        fixture.frameLength = Layouts.SUPERVISOR_RESPONSE_SIZE
+                        fixture.frameLength = SupervisorResponseLayout.SIZE
                         fixture.responseId = 43
                         val next = fixture.notification(arena, Arch.AMD64[Syscall.CLONE]).also { it.writeLong(0, 43) }
                         assertThrows(IllegalStateException::class.java) {

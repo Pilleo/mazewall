@@ -19,6 +19,19 @@ import java.lang.module.ModuleFinder
 import java.nio.file.Files
 import java.nio.file.Path
 
+/** Discovers published modules that declare a JPMS `src/main/java/module-info.java` descriptor. */
+object JpmsModuleDiscoveryPolicy {
+    const val MODULE_INFO_RELATIVE_PATH = "src/main/java/module-info.java"
+
+    fun discoverJpmsModulePaths(repositoryRoot: Path): Set<String> {
+        val root = repositoryRoot.toAbsolutePath().normalize()
+        return ArchitectureAtlasPolicy
+            .discoverPublishedModules(root)
+            .filter { Files.isRegularFile(root.resolve(it.directory).resolve(MODULE_INFO_RELATIVE_PATH)) }
+            .mapTo(linkedSetOf()) { it.modulePath }
+    }
+}
+
 /**
  * Verifies compiled JPMS `module-info.class` descriptors across all runtime library JARs
  * and compiles + executes a JDK 25 modular consumer with `--enable-native-access`.

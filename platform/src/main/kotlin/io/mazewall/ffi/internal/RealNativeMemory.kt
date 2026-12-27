@@ -67,6 +67,13 @@ public object MemorySyscallInvoker {
         iov: MemorySegment,
         iovcnt: Int,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = longCall { handle.invokeExact(it, fd, iov, iovcnt) as Long }
+
+    public fun strerrorR(
+        handle: MethodHandle,
+        errno: Int,
+        buffer: MemorySegment,
+        bufferSize: Long,
+    ): Int = handle.invokeExact(errno, buffer, bufferSize) as Int
 }
 
 @MazewallInternal
@@ -233,6 +240,35 @@ public object RealNativeMemory : NativeMemory {
 public object RealNativeHelper {
     private val linker: Linker = Linker.nativeLinker()
     private val stdlib: SymbolLookup = linker.defaultLookup()
+    private const val STRERROR_MAX_BYTES = 1024L
+    private val strerrorRCache = java.util.concurrent.ConcurrentHashMap<Int, String>()
+    private val strerrorRHandle: MethodHandle? by lazy {
+        val symbol = stdlib.find("__xpg_strerror_r").orElse(null)
+            ?: stdlib.find("strerror_r").orElse(null)
+            ?: return@lazy null
+        linker.downcallHandle(
+            symbol,
+            FunctionDescriptor.of(
+                ValueLayout.JAVA_INT,
+                ValueLayout.JAVA_INT,
+                ValueLayout.ADDRESS,
+                ValueLayout.JAVA_LONG,
+            ),
+        )
+    }
+
+    /** Thread-safe, cached XSI `strerror_r` lookup (glibc `__xpg_strerror_r` or musl `strerror_r`). */
+    public fun strerrorR(errno: Int): String? {
+        strerrorRCache[errno]?.let { return it }
+        val handle = strerrorRHandle ?: return null
+        val text =
+            NativeArena.ofConfined().use { arena ->
+                val buffer = arena.arena.allocate(STRERROR_MAX_BYTES)
+                val status = MemorySyscallInvoker.strerrorR(handle, errno, buffer, STRERROR_MAX_BYTES)
+                if (status == 0) buffer.getString(0L) else null
+            }
+        return text?.also { strerrorRCache.putIfAbsent(errno, it) }
+    }
 
     public fun result(
         ret: Long,

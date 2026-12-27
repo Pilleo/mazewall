@@ -3,10 +3,10 @@ package io.mazewall.enforcer.internal.supervisor
 import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.DefaultStacktraceScopingPolicy
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
+import io.mazewall.ffi.enforcer.SupervisorResponseSegment
 import io.mazewall.ffi.enforcer.networking.SupervisorValidationChannel
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
-import io.mazewall.ffi.memory.SupervisorResponseSegment
 import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.platform.daemon.DiagnosticLevel
 import io.mazewall.platform.daemon.DiagnosticSink

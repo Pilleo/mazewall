@@ -2,10 +2,11 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.enforcer.SupervisorResponseLayout
+import io.mazewall.ffi.enforcer.SupervisorResponseSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
-import io.mazewall.ffi.memory.SupervisorResponseSegment
 import io.mazewall.ffi.memory.readInt
 import io.mazewall.ffi.supervisor.JvmVerdictRequestEncoder
 import io.mazewall.platform.engine.LinuxNative
@@ -75,7 +76,7 @@ internal class JvmVerdictExchange(
                 engine.memory,
                 socket,
                 bytes,
-                Layouts.SUPERVISOR_RESPONSE_SIZE.toInt(),
+                SupervisorResponseLayout.SIZE.toInt(),
                 deadline,
                 nanoTime = nanoTime,
             )
@@ -112,10 +113,10 @@ internal class JvmVerdictExchange(
         val poll = PollFdSegment.of(arena.allocate(Layouts.POLLFD))
         poll.setFd(socket.value)
         poll.setEvents(NativeConstants.POLLIN)
-        val buffer = arena.allocate(Layouts.SUPERVISOR_RESPONSE_SIZE)
+        val buffer = arena.allocate(SupervisorResponseLayout.SIZE)
         val deadline = Deadline.afterMillis(TIMEOUT_MILLIS)
         val pollBuffer = poll.managed
-        val result = SocketIo.readFully(engine.memory, socket, buffer, Layouts.SUPERVISOR_RESPONSE_SIZE, deadline) { timeout ->
+        val result = SocketIo.readFully(engine.memory, socket, buffer, SupervisorResponseLayout.SIZE, deadline) { timeout ->
             if (Thread.currentThread().isInterrupted) {
                 LinuxNative.SyscallResult.Error(NativeConstants.EIO, -1L)
             } else {
@@ -146,8 +147,8 @@ internal class JvmVerdictExchange(
         buffer: ManagedSegment,
     ): JvmExchangeResult {
         val response = SupervisorResponseSegment.of(buffer)
-        val pathLength = buffer.readInt(Layouts.SUPERVISOR_RESPONSE_PATH_LEN_OFFSET)
-        if (pathLength !in 0..Layouts.SUPERVISOR_RESPONSE_PATH_CAP.toInt()) return JvmExchangeResult.Malformed("invalid exec path length: $pathLength")
+        val pathLength = buffer.readInt(SupervisorResponseLayout.PATH_LEN_OFFSET)
+        if (pathLength !in 0..SupervisorResponseLayout.PATH_CAP.toInt()) return JvmExchangeResult.Malformed("invalid exec path length: $pathLength")
         val route = SupervisorJvmVerdictResolver.route(
             request.id,
             request.header.nr,
@@ -157,7 +158,7 @@ internal class JvmVerdictExchange(
             response.getErrorNr(),
         ) ?: return JvmExchangeResult.Malformed("notification ID mismatch")
         val bytes = ByteArray(pathLength)
-        ManagedSegment.copy(buffer, Layouts.SUPERVISOR_RESPONSE_PATH_OFFSET, bytes, 0, pathLength)
+        ManagedSegment.copy(buffer, SupervisorResponseLayout.PATH_OFFSET, bytes, 0, pathLength)
         val path = if (bytes.isEmpty()) null else decodePath(bytes)
         return if (bytes.isNotEmpty() && path == null) JvmExchangeResult.Malformed("invalid UTF-8 exec path") else JvmExchangeResult.Verdict(route, path)
     }

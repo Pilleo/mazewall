@@ -356,7 +356,7 @@ internal class LandlockWriteAllowlistTest {
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
                     when (nr) {
                         NativeConstants.LANDLOCK_CREATE_RULESET_NR -> {
-                            val attr = LandlockRulesetAttrSegment((a1 as NativeArg.MemoryArg).value.unwrap)
+                            val attr = LandlockRulesetAttrSegment.of((a1 as NativeArg.MemoryArg).value)
                             calls.createdFsMasks.add(attr.getHandledAccessFs())
                             calls.createdNetMasks.add(attr.getHandledAccessNet())
                             if (createErrno != null) {
@@ -366,7 +366,7 @@ internal class LandlockWriteAllowlistTest {
                             }
                         }
                         NativeConstants.LANDLOCK_ADD_RULE_NR -> {
-                            val attr = LandlockPathBeneathAttrSegment((a3 as NativeArg.MemoryArg).value.unwrap)
+                            val attr = LandlockPathBeneathAttrSegment.of((a3 as NativeArg.MemoryArg).value)
                             calls.addedRuleMasks.add(attr.getAllowedAccess())
                             if (addRuleErrno != null) {
                                 LinuxNative.SyscallResult.Error(addRuleErrno, -1L)

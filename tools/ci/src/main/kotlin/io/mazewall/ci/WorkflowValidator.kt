@@ -16,6 +16,17 @@ internal object WorkflowValidator {
     private val STEP_OUTPUT_REF_RE = Regex("""steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)""")
     private val PREPARE_OUTPUT_REF_RE = Regex("""needs\.prepare-ci-tool\.outputs\.([A-Za-z0-9_-]+)""")
     private val INPUTS_EXPR_RE = Regex("""\$\{\{\s*inputs\.""")
+    private val DUMMY_PLAN_DECISION =
+        RoutingDecision(
+            runNative = true,
+            runGo = true,
+            runJvmEnricher = true,
+            runIgEnricher = true,
+            runConfined = true,
+            baselineKernelTasks = emptyList(),
+            verifyBaselineResults = false,
+            reason = "validator",
+        )
 
     fun discoverFiles(repoRoot: Path): List<Path> {
         val found = sortedSetOf<Path>()
@@ -221,18 +232,7 @@ internal object WorkflowValidator {
         if (outputs?.containsKey("jar_sha256") != true) {
             violations.add("ci.yml: prepare-ci-tool must export outputs.jar_sha256")
         }
-        val dummyPlanDecision =
-            RoutingDecision(
-                runNative = true,
-                runGo = true,
-                runJvmEnricher = true,
-                runIgEnricher = true,
-                runConfined = true,
-                baselineKernelTasks = emptyList(),
-                verifyBaselineResults = false,
-                reason = "validator",
-            )
-        for ((key, _) in dummyPlanDecision.githubOutputPairs(RoutingScope.ALL)) {
+        for ((key, _) in DUMMY_PLAN_DECISION.githubOutputPairs(RoutingScope.ALL)) {
             if (outputs?.containsKey(key) != true) {
                 violations.add("ci.yml: prepare-ci-tool must export outputs.$key")
             }
@@ -515,21 +515,10 @@ internal object WorkflowValidator {
         violations: MutableList<String>,
     ) {
         val declaredOutputs = asStringMap(runCiToolDoc["outputs"]) ?: emptyMap()
-        val dummyDecision =
-            RoutingDecision(
-                runNative = true,
-                runGo = true,
-                runJvmEnricher = true,
-                runIgEnricher = true,
-                runConfined = true,
-                baselineKernelTasks = emptyList(),
-                verifyBaselineResults = false,
-                reason = "validator",
-            )
-        validateActionOutputForwarding(declaredOutputs, dummyDecision, violations)
+        validateActionOutputForwarding(declaredOutputs, DUMMY_PLAN_DECISION, violations)
         validatePrepareOutputReferences(ciJobs, violations)
         val execKeyToOutputName = buildExecKeyToOutputMap(declaredOutputs)
-        validateJobRouteStepOutputs(ciJobs, declaredOutputs, dummyDecision, execKeyToOutputName, violations)
+        validateJobRouteStepOutputs(ciJobs, declaredOutputs, DUMMY_PLAN_DECISION, execKeyToOutputName, violations)
     }
 
     private fun validateActionOutputForwarding(

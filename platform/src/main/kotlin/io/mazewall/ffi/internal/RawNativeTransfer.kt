@@ -213,6 +213,14 @@ public object RawNativeTransfer {
             val arg = args[index]
             if (arg is NativeArg.MemoryArg) {
                 checked[index] = true
+                require(
+                    arg.value !is io.mazewall.ffi.memory.SharedSegment ||
+                        arg.value.native.scope() == java.lang.foreign.Arena
+                            .global()
+                            .scope(),
+                ) {
+                    "Closable SharedSegment cannot be passed via raw-address syscall(2) argument ${index + 1}; use ConfinedSegment or global arena"
+                }
                 NativeTransfer.bytes(arg.value)
                 return arg.value
             }

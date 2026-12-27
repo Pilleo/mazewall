@@ -18,6 +18,7 @@ See the [preview scope and compatibility policy](STABILITY.md).
 | You need to learn which files or syscalls a trusted workload uses before writing a policy. | Profile representative runs in a disposable test JVM. Review coverage and warnings, then independently review and test the policy before enforcement. See the [Profiler quickstart](#quickstart-profile-a-workload-in-tests). |
 | A Spring Boot 4.2+ AOT application needs an offline, sealed static capability ceiling with `-javaagent` Stage K0 + Stage K1 ratchet and explicit scoped enclaves. | Use the `io.mazewall.sbob` Gradle plugin, `:sbob:agent`, and `:sbob:spring-boot`. See the [SBoB for Spring Boot guide](docs/guides/sbob-spring-boot.md). |
 | You want CI tests to catch leaked HTTP/gRPC calls, synchronous dual-writes, or 2nd HikariCP sockets inside DB transactions. | Use [`ScopedProfiler`](#quickstart-verify-transaction-tcp-io-scopedbillofbehavior-experimental) (`ScopedProfiler.capture`, `@MazewallExperimental`). Zero `-javaagent`; works under container `RuntimeDefault` seccomp. |
+| You want CI tests to catch external I/O, DNS/disk leaks, native carrier stalls (FFM/JNI), orphaned async writes, check-then-act races, or hidden C++/lock `futex` contention. | Use [`TestProfiler`](docs/guides/testing-with-mazewall.md) (`@MazewallExperimental`, Layer 2 `seccomp_unotify`). See the [Testing with Mazewall guide](docs/guides/testing-with-mazewall.md). |
 
 Owned workers share the host heap and the process descriptor table. Landlock
 can deny opening a path while a descriptor opened earlier still grants access.
@@ -180,6 +181,8 @@ For Spring Boot / `DataSourceTransactionManager` suites, attach a compact
 - `afterCommit` / `afterRollback`: if `tx.isNewTransaction`, pop, call `end().assertOnlyTcpTo("127.0.0.1", dbPort).assertMaxActiveSockets(dbPort, 1)`
 
 Note: default options perform zero JFR `/tmp` dumps on clean no-TCP scopes; when TCP transfers occur (or with opt-in `JFR_DISAMBIGUATED` / `detectEphemeralViaJfr(true)`), `jdk.jfr` dumps and deletes a temporary `.jfr` file in `java.io.tmpdir`. See [docs/architecture/scoped-sbob-profiling.md](docs/architecture/scoped-sbob-profiling.md) for caveats and coverage.
+
+For Layer 2 kernel-level test assertions beyond Layer 1 TCP (DNS/disk hygiene, orphaned async I/O, native FFM/JNI carrier stalls, deterministic `SyscallBarrier` race stretching, and `futex` contention budgets), see the [Testing with Mazewall guide](docs/guides/testing-with-mazewall.md).
 
 ### Tested with Mazewall
 
@@ -470,6 +473,7 @@ and regression checks.
 |---|---|
 | Install and write my first policy | [GETTING_STARTED.md](GETTING_STARTED.md) |
 | Auto-generate a policy from my workload | [profiler/README.md](profiler/README.md) |
+| Test services for I/O leaks, carrier stalls, races, and lock contention | [docs/guides/testing-with-mazewall.md](docs/guides/testing-with-mazewall.md) |
 | Seal and enforce a Spring Boot 4.2+ AOT app with SBoB | [docs/guides/sbob-spring-boot.md](docs/guides/sbob-spring-boot.md) |
 | See it block real CVEs (Log4Shell, SSRF, XXE) | [Demo README](demos/vulnerable-web-app/README.md) |
 | Understand the threat model and what it can't stop | [docs/architecture/security-model.md](docs/architecture/security-model.md) |

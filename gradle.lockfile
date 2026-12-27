@@ -26,6 +26,7 @@ com.github.oowekyala.ooxml:nice-xml-messages:3.1=pmdCpd
 com.github.oowekyala:fx-live-templates:1.0=pmdCpd
 com.google.auto.value:auto-value-annotations:1.11.0=detekt,ktlint,ktlintRuleset
 com.google.code.findbugs:jsr305:3.0.2=detekt,ktlint,ktlintRuleset
+com.google.code.gson:gson:2.10.1=consumerOfflineToolchains
 com.google.code.gson:gson:2.11.0=testRuntimeClasspath
 com.google.code.gson:gson:2.15.0=pmdCpd
 com.google.errorprone:error_prone_annotations:2.27.0=testRuntimeClasspath

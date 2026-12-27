@@ -2,6 +2,7 @@ package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.profiler.internal.scoped.hostsMatch
+import io.mazewall.profiler.internal.testing.StackTraceFormatter
 import org.jetbrains.annotations.ApiStatus
 import java.util.Objects
 import java.util.function.Predicate
@@ -176,18 +177,31 @@ public class ScopedBillOfBehavior internal constructor(
     private fun formatEffect(effect: SbobEffect): String =
         when (effect) {
             is SbobEffect.TcpTransfer -> {
-                val base = "TcpTransfer(${effect.remoteHost}:${effect.remotePort}, +${effect.bytesDelta}B, cookie=${effect.socketKey.soCookie}, ino=${effect.socketKey.inode})"
+                val cookieHex = java.lang.Long.toUnsignedString(effect.socketKey.soCookie, HEX_RADIX)
+                val base =
+                    "TcpTransfer(${effect.remoteHost}:${effect.remotePort}, +${effect.bytesDelta}B, " +
+                        "cookie=0x$cookieHex, ino=${effect.socketKey.inode})"
                 when (val attr = effect.attribution) {
-                    is CallAttribution.JfrStackTrace -> "$base [${attr.threadName}: ${attr.frames.take(MAX_PREVIEW_FRAMES).joinToString(" <- ")}]"
+                    is CallAttribution.JfrStackTrace -> {
+                        val formattedFrames = StackTraceFormatter.formatJfrFrames(attr.frames, indent = "      ")
+                        if (formattedFrames.isEmpty()) {
+                            "$base [thread=${attr.threadName}]"
+                        } else {
+                            "$base [thread=${attr.threadName}]\n" + formattedFrames.joinToString("\n")
+                        }
+                    }
                     CallAttribution.NativeOrUnmatched -> "$base [NativeOrUnmatched]"
                 }
             }
-            is SbobEffect.VanishedSocket -> "VanishedSocket(${effect.remoteHost}:${effect.remotePort}, cookie=${effect.socketKey.soCookie}, ino=${effect.socketKey.inode})"
+            is SbobEffect.VanishedSocket -> {
+                val cookieHex = java.lang.Long.toUnsignedString(effect.socketKey.soCookie, HEX_RADIX)
+                "VanishedSocket(${effect.remoteHost}:${effect.remotePort}, cookie=0x$cookieHex, ino=${effect.socketKey.inode})"
+            }
             is SbobEffect.IoUringActivity -> "IoUringActivity(fd=${effect.fd}, kind=${effect.kind})"
         }
 
     private companion object {
-        private const val MAX_PREVIEW_FRAMES = 3
+        private const val HEX_RADIX = 16
         private const val MAX_TCP_PORT = 65535
     }
 }

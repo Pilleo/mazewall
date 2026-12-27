@@ -318,6 +318,7 @@ public object InheritedFdChildProcess {
                 rollback = {
                     attempt { val _ = engine.process.kill(childPid, NativeConstants.SIGKILL) }
                     attempt { ProcessHandle.of(childPid.toLong()).ifPresent { it.destroyForcibly() } }
+                    attempt { reapChildBestEffort(engine, childPid) }
                     attempt { closeQuietly(engine, listOfNotNull(parentSock, parentStdin, parentStdout, parentStderr)) }
                 },
             )
@@ -360,7 +361,11 @@ public object InheritedFdChildProcess {
             }
             ChildStdio.Pipe -> {
                 val (readEnd, writeEnd) = createPipe(engine, "stdin")
-                val normalizedRead = normalizeChildStdioFd(engine, readEnd, FileDescriptorRole.Pipe, MIN_UNRESERVED_FD)
+                val normalizedRead =
+                    ResourceRetirement.runWithRollback(
+                        action = { normalizeChildStdioFd(engine, readEnd, FileDescriptorRole.Pipe, MIN_UNRESERVED_FD) },
+                        rollback = { closeQuietly(engine, listOf(writeEnd)) },
+                    )
                 childOwned.add(normalizedRead)
                 bindings.add(Dup2Binding(normalizedRead.value, STDIN_FD))
                 writeEnd
@@ -382,7 +387,11 @@ public object InheritedFdChildProcess {
             }
             ChildStdio.Pipe -> {
                 val (readEnd, writeEnd) = createPipe(engine, "fd$targetFd")
-                val normalizedWrite = normalizeChildStdioFd(engine, writeEnd, FileDescriptorRole.Pipe, MIN_UNRESERVED_FD)
+                val normalizedWrite =
+                    ResourceRetirement.runWithRollback(
+                        action = { normalizeChildStdioFd(engine, writeEnd, FileDescriptorRole.Pipe, MIN_UNRESERVED_FD) },
+                        rollback = { closeQuietly(engine, listOf(readEnd)) },
+                    )
                 childOwned.add(normalizedWrite)
                 bindings.add(Dup2Binding(normalizedWrite.value, targetFd))
                 readEnd
@@ -436,6 +445,52 @@ public object InheritedFdChildProcess {
                 .pipe2(pipeFds, NativeConstants.O_CLOEXEC)
                 .getFdPairOrThrow("pipe2($label)", FileDescriptorRole.Pipe)
         }
+
+    private fun reapChildBestEffort(
+        engine: NativeEngine,
+        childPid: Int,
+    ) {
+        val pidfdRes = engine.process.pidfdOpen(
+            io.mazewall.platform.lifecycle
+                .Pid(childPid),
+            0,
+        )
+        val pidfd =
+            when (pidfdRes) {
+                is LinuxNative.SyscallResult.Success -> pidfdRes.takeDescriptorReceipt().consume(FileDescriptorRole.Pid)
+                is LinuxNative.SyscallResult.Error -> return
+            }
+        try {
+            pollWaitidUntilReaped(engine, pidfd)
+        } finally {
+            closeQuietly(engine, listOf(pidfd))
+        }
+    }
+
+    private fun pollWaitidUntilReaped(
+        engine: NativeEngine,
+        pidfd: FileDescriptor<FileDescriptorRole.Pid, FdState.Open, FdOwnership.Owned>,
+    ) {
+        val deadlineNanos = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS
+            .toNanos(REAP_ROLLBACK_TIMEOUT_SECONDS)
+        NativeArena.ofConfined().use { arena ->
+            val siginfo = io.mazewall.ffi.memory.SigInfoSegment
+                .allocate(arena)
+            val options = NativeConstants.WEXITED or NativeConstants.WNOHANG
+            while (System.nanoTime() < deadlineNanos) {
+                val res = engine.subprocess.waitidPidfd(pidfd, siginfo.managed, options)
+                val done =
+                    when (res) {
+                        is LinuxNative.SyscallResult.Success -> siginfo.getSiPid() != 0
+                        is LinuxNative.SyscallResult.Error -> res.errno != NativeConstants.EINTR
+                    }
+                if (done) return
+                Thread.onSpinWait()
+            }
+        }
+    }
+
+    private const val REAP_ROLLBACK_TIMEOUT_SECONDS = 2L
 
     private fun closeQuietly(
         engine: NativeEngine,

@@ -798,7 +798,7 @@ class LandlockFailureModeTest {
             ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
                 if (nr == io.mazewall.ffi.NativeConstants.LANDLOCK_CREATE_RULESET_NR && a1 is NativeArg.MemoryArg && a1.value != ManagedSegment.NULL) {
                     rulesetCreatedCount++
-                    val attr = LandlockRulesetAttrSegment(a1.value.unwrap)
+                    val attr = LandlockRulesetAttrSegment.of(a1.value)
                     createdMasks.add(attr.getHandledAccessFs() to attr.getHandledAccessNet())
                     return LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(42L).testAcquisition()
                 }
@@ -908,7 +908,7 @@ class LandlockFailureModeTest {
                     a2 is io.mazewall.platform.syscall.NativeArg.LongArg
                 ) {
                     observedSizes.add(a2.value)
-                    val rulesetAttr = LandlockRulesetAttrSegment(a1.value.unwrap)
+                    val rulesetAttr = LandlockRulesetAttrSegment.of(a1.value)
                     observedNetMasks.add(rulesetAttr.getHandledAccessNet())
                     return LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(100L).testAcquisition()
                 }

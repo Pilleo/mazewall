@@ -61,7 +61,7 @@ internal class SubprocessLandlockComposerTest {
                 ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
                     when (nr) {
                         NativeConstants.LANDLOCK_CREATE_RULESET_NR -> {
-                            val attr = LandlockRulesetAttrSegment((a1 as NativeArg.MemoryArg).value.unwrap)
+                            val attr = LandlockRulesetAttrSegment.of((a1 as NativeArg.MemoryArg).value)
                             capturedNetMask = attr.getHandledAccessNet()
                             capturedScopedMask = attr.getScoped()
                             addedRules.add(0 to capturedNetMask)
@@ -80,7 +80,7 @@ internal class SubprocessLandlockComposerTest {
                                     LinuxNative.SyscallResult.Success(0L)
                                 }
                             } else {
-                                val pathAttr = LandlockPathBeneathAttrSegment(argSeg)
+                                val pathAttr = LandlockPathBeneathAttrSegment.of(a3.value)
                                 addedRules.add(ruleType to pathAttr.getAllowedAccess())
                                 LinuxNative.SyscallResult.Success(0L)
                             }
@@ -336,7 +336,7 @@ internal class SubprocessLandlockComposerTest {
                         NativeConstants.LANDLOCK_CREATE_RULESET_NR ->
                             LinuxNative.SyscallResult.Success<Long, LinuxNative.SyscallHandledState.Unhandled>(77L).testAcquisition()
                         NativeConstants.LANDLOCK_ADD_RULE_NR -> {
-                            val pathAttr = LandlockPathBeneathAttrSegment((a3 as NativeArg.MemoryArg).value.unwrap)
+                            val pathAttr = LandlockPathBeneathAttrSegment.of((a3 as NativeArg.MemoryArg).value)
                             val path = fdToPath[pathAttr.getParentFd()]
                             if (path != null) {
                                 pathToMask[path] = pathAttr.getAllowedAccess()

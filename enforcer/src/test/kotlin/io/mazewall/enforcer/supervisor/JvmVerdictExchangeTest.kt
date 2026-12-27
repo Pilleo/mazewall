@@ -3,9 +3,10 @@ package io.mazewall.enforcer.internal.supervisor
 import io.mazewall.enforcer.api.*
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.enforcer.SupervisorResponseLayout
+import io.mazewall.ffi.enforcer.SupervisorResponseSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
-import io.mazewall.ffi.memory.SupervisorResponseSegment
 import io.mazewall.ffi.memory.writeByte
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
@@ -184,7 +185,7 @@ class JvmVerdictExchangeTest {
 
     private fun frame(): ByteArray =
         NativeArena.ofConfined().use { arena ->
-            val buffer = arena.allocate(Layouts.SUPERVISOR_RESPONSE_SIZE)
+            val buffer = arena.allocate(SupervisorResponseLayout.SIZE)
             SupervisorResponseSegment.of(buffer).apply {
                 setId(42)
                 setDecision(1)

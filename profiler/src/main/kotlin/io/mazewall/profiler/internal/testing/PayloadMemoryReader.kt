@@ -1,13 +1,15 @@
 package io.mazewall.profiler.internal.testing
 
+import io.mazewall.ffi.DecodedOpenFlags
 import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.OpenAccessMode
+import io.mazewall.ffi.OpenFlagBit
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.NetworkEndpoint
-import io.mazewall.profiler.compiler.LinuxOpenFlags
 import io.mazewall.profiler.ffi.ProfilerFfiLayouts
 import io.mazewall.profiler.internal.SockaddrDecoder
 import io.mazewall.profiler.internal.engine.OpenHowFlagDecoder
@@ -388,15 +390,39 @@ internal class PayloadMemoryReader(
         syscall: ObservedTestSyscall,
         args: LongArray,
         arch: Arch = Arch.current(),
+    ): Boolean = evaluatePathWriteIntent(tid, syscall, args, arch, failClosed = false)
+
+    /**
+     * Fail-closed write-intent check for boundary/purity evaluators: treats unknown flag bits,
+     * [OpenAccessMode.UNKNOWN], and unreadable or extended `openat2(2)` `open_how` structs as write-like.
+     */
+    context(arena: NativeArena)
+    internal fun hasFailClosedPathWriteIntent(
+        tid: Tid,
+        syscall: ObservedTestSyscall,
+        args: LongArray,
+        arch: Arch = Arch.current(),
+    ): Boolean = evaluatePathWriteIntent(tid, syscall, args, arch, failClosed = true)
+
+    context(arena: NativeArena)
+    private fun evaluatePathWriteIntent(
+        tid: Tid,
+        syscall: ObservedTestSyscall,
+        args: LongArray,
+        arch: Arch,
+        failClosed: Boolean,
     ): Boolean =
         when (syscall) {
             ObservedTestSyscall.CREAT,
             ObservedTestSyscall.UNLINK,
             ObservedTestSyscall.UNLINKAT,
             -> true
-            ObservedTestSyscall.OPEN -> LinuxOpenFlags.isWrite(args.getOrElse(1) { 0L }, arch)
-            ObservedTestSyscall.OPENAT -> LinuxOpenFlags.isWrite(args.getOrElse(2) { 0L }, arch)
-            ObservedTestSyscall.OPENAT2 -> readOpenAt2WriteIntent(tid, args, arch)
+            ObservedTestSyscall.OPEN -> isWriteFlags(args.getOrElse(1) { 0L }, arch, failClosed)
+            ObservedTestSyscall.OPENAT -> isWriteFlags(args.getOrElse(2) { 0L }, arch, failClosed)
+            ObservedTestSyscall.OPENAT2 -> {
+                val flags = readOpenAt2Flags(tid, args)
+                if (flags == null) failClosed else isWriteFlags(flags, arch, failClosed)
+            }
             ObservedTestSyscall.STATX,
             ObservedTestSyscall.NEWFSTATAT,
             ObservedTestSyscall.SOCKET,
@@ -433,12 +459,22 @@ internal class PayloadMemoryReader(
             -> false
         }
 
+    private fun isWriteFlags(
+        flags: Long,
+        arch: Arch,
+        failClosed: Boolean,
+    ): Boolean {
+        val decoded = DecodedOpenFlags.decode(flags, arch)
+        val explicitWrite = decoded.isWrite || OpenFlagBit.APPEND in decoded.flags
+        val unknownWrite = failClosed && (decoded.hasUnknownBits || decoded.accessMode == OpenAccessMode.UNKNOWN)
+        return explicitWrite || unknownWrite
+    }
+
     context(arena: NativeArena)
-    private fun readOpenAt2WriteIntent(
+    private fun readOpenAt2Flags(
         tid: Tid,
         args: LongArray,
-        arch: Arch,
-    ): Boolean {
+    ): Long? {
         val howPtr = args.getOrElse(OPENAT2_HOW_ARG_INDEX) { 0L }
         val howSize = args.getOrElse(OPENAT2_SIZE_ARG_INDEX) { 0L }
         val bytes =
@@ -447,8 +483,7 @@ internal class PayloadMemoryReader(
             } else {
                 null
             }
-        val flags = bytes?.let { OpenHowFlagDecoder.decodeOpenHowFlags(it, howSize) }
-        return flags != null && LinuxOpenFlags.isWrite(flags, arch)
+        return bytes?.let { OpenHowFlagDecoder.decodeOpenHowFlags(it, howSize) }
     }
 
     internal companion object {

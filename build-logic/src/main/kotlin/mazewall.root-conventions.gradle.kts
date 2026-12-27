@@ -1,6 +1,7 @@
 import io.mazewall.build.ArchitectureAtlasPolicy
 import io.mazewall.build.BuildPolicy
 import io.mazewall.build.JacocoCoveragePolicy
+import io.mazewall.build.JpmsModuleDiscoveryPolicy
 import io.mazewall.build.PackageTopologyPolicy
 import io.mazewall.build.ReportArchitectureMetrics
 import io.mazewall.build.ShrinkTestReflectionRatchet
@@ -286,22 +287,13 @@ val verifySupportedApiSurface =
     tasks.register<VerifySupportedApiSurface>("verifySupportedApiSurface") {
         group = "verification"
         description = "Rejects implementation packages and types from published Kotlin ABI snapshots"
-        dependsOn(
-            ":platform:checkKotlinAbi",
-            ":enforcer:checkKotlinAbi",
-            ":profiler:checkKotlinAbi",
-            ":sbob:schema:checkKotlinAbi",
-            ":sbob:core:checkKotlinAbi",
-            ":sbob:graalvm-feature:checkKotlinAbi",
-            ":sbob:cli:checkKotlinAbi",
-            ":sbob:gradle-plugin:checkKotlinAbi",
-            ":sbob:runtime:checkKotlinAbi",
-            ":sbob:agent:checkKotlinAbi",
-            ":sbob:spring-boot:checkKotlinAbi",
-            ":sbob:adapters:checkKotlinAbi",
-        )
-        dependsOn(SupportedApiSurfacePolicy.PORTAL_ARTIFACTS.map { ":portals:$it:checkKotlinAbi" })
-        val snapshotRelPaths = SupportedApiSurfacePolicy.MODULE_FORBIDDEN_SYMBOLS.keys.toList()
+        val discoveredWithApi =
+            ArchitectureAtlasPolicy
+                .discoverPublishedModules(layout.projectDirectory.asFile.toPath())
+                .filter { it.apiSnapshotPath != null }
+        dependsOn(discoveredWithApi.map { "${it.modulePath}:checkKotlinAbi" })
+        val snapshotRelPaths =
+            SupportedApiSurfacePolicy.discoverModuleSnapshotRelativePaths(layout.projectDirectory.asFile.toPath())
         platformSnapshot.set(layout.projectDirectory.file(SupportedApiSurfacePolicy.PLATFORM_SNAPSHOT_RELATIVE_PATH))
         moduleSnapshots.from(snapshotRelPaths.map(layout.projectDirectory::file))
         moduleSnapshotRelativePaths.set(snapshotRelPaths)
@@ -340,8 +332,10 @@ tasks.register<ShrinkTestReflectionRatchet>("shrinkTestReflectionRatchet") {
     repositoryRoot.set(layout.projectDirectory)
 }
 
-val coreJpmsModulePaths = setOf(":platform", ":sbob:schema", ":enforcer", ":profiler", ":portals:runtime", ":portals:worker", ":portals:processor")
-val sbobJpmsModulePaths = setOf(":sbob:annotations", ":sbob:core", ":sbob:runtime", ":sbob:agent")
+val discoveredJpmsModulePaths = JpmsModuleDiscoveryPolicy.discoverJpmsModulePaths(layout.projectDirectory.asFile.toPath())
+val rootClasspathJpmsModulePaths = setOf(":platform", ":sbob:schema", ":enforcer", ":profiler", ":portals:runtime", ":portals:worker", ":portals:processor")
+val coreJpmsModulePaths = discoveredJpmsModulePaths.filterTo(linkedSetOf()) { it in rootClasspathJpmsModulePaths }
+val sbobJpmsModulePaths = discoveredJpmsModulePaths.filterTo(linkedSetOf()) { it !in rootClasspathJpmsModulePaths }
 val sbobJpmsModules =
     configurations.create("sbobJpmsModules") {
         isCanBeConsumed = false

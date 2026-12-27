@@ -122,7 +122,6 @@ class MustCaptureErrnoImmediately(
                 "RealNativeMemory.kt",
                 "RealNativeSubprocess.kt",
                 "RealNativeStackContexts.kt",
-                "MemoryWrappers.kt",
             )
     }
 }

@@ -283,6 +283,32 @@ class TestProfilerIoBoundaryKernelTest : BaseIntegrationTest() {
             err.violations.any { it.rule == ViolationRule.FORBID_EXTERNAL_NETWORK },
             "Outer assertIoBoundary must still catch FORBID_EXTERNAL_NETWORK inside nested withBarrier: ${err.message}",
         )
+
+        // Nested Layer 1 maxDbBytesTransferred inside outer forbidDiskIo(true) must not self-trap on /proc/self/fd.
+        val outerNoDisk =
+            IoBoundarySpec
+                .builder()
+                .scopeName("outer-forbid-disk")
+                .dbPorts(setOf(dbPort))
+                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                .orphanWindow(Duration.ZERO)
+                .build()
+        val innerByteBudget =
+            IoBoundarySpec
+                .builder()
+                .scopeName("inner-layer1-bytes")
+                .dbPorts(setOf(dbPort))
+                .maxDbBytesTransferred(1_000_000L)
+                .orphanWindow(Duration.ZERO)
+                .build()
+        TestProfiler.assertIoBoundary(outerNoDisk) {
+            TestProfiler.assertIoBoundary(innerByteBudget) {
+                Socket(java.net.Proxy.NO_PROXY).use { db ->
+                    db.connect(InetSocketAddress(loopback, dbPort), 5_000)
+                    roundtrip(db.getOutputStream(), db.getInputStream(), "LAYER1\n")
+                }
+            }
+        }
     }
 
     private fun verifyFileWriteBarrierIgnoresReadOpen(tempFile: java.nio.file.Path) {

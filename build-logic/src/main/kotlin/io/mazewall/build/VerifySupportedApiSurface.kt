@@ -15,6 +15,7 @@ import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import java.nio.file.Files
+import java.nio.file.Path
 
 data class ApiSnapshotInput(
     val relativePath: String,
@@ -178,13 +179,38 @@ object SupportedApiSurfacePolicy {
             SUPPORTED_PLATFORM_TYPES
         }
 
+    val UNIVERSAL_FORBIDDEN_SYMBOLS =
+        listOf(
+            "io/mazewall/ffi/",
+            "io/mazewall/seccomp/",
+            "java/lang/foreign/",
+        )
+
+    fun discoverModuleSnapshotRelativePaths(repositoryRoot: Path): List<String> =
+        ArchitectureAtlasPolicy
+            .discoverPublishedModules(repositoryRoot)
+            .mapNotNull { it.apiSnapshotPath }
+            .filterNot { it == PLATFORM_SNAPSHOT_RELATIVE_PATH }
+
+    fun forbiddenSymbolsFor(
+        snapshotRelativePath: String,
+        discoveredPublishedSnapshots: Set<String> = emptySet(),
+    ): List<String>? =
+        MODULE_FORBIDDEN_SYMBOLS[snapshotRelativePath]
+            ?: if (snapshotRelativePath in discoveredPublishedSnapshots) {
+                UNIVERSAL_FORBIDDEN_SYMBOLS
+            } else {
+                null
+            }
+
     fun findViolations(
         platformSnapshot: ApiSnapshotInput,
         moduleSnapshots: List<ApiSnapshotInput>,
+        discoveredPublishedSnapshots: Set<String> = emptySet(),
     ): List<String> {
         val violations = mutableListOf<String>()
         for (snapshot in moduleSnapshots) {
-            val forbiddenSymbols = MODULE_FORBIDDEN_SYMBOLS[snapshot.relativePath]
+            val forbiddenSymbols = forbiddenSymbolsFor(snapshot.relativePath, discoveredPublishedSnapshots)
             if (forbiddenSymbols == null) {
                 violations.add("Unknown API snapshot '${snapshot.relativePath}' has no forbidden-symbol policy")
                 continue
@@ -258,7 +284,11 @@ abstract class VerifySupportedApiSurface : DefaultTask() {
                     content = file.readText(),
                 )
             }
-        val violations = SupportedApiSurfacePolicy.findViolations(platformInput, moduleInputs)
+        val discoveredSnapshots =
+            SupportedApiSurfacePolicy
+                .discoverModuleSnapshotRelativePaths(rootDir.toPath())
+                .toSet()
+        val violations = SupportedApiSurfacePolicy.findViolations(platformInput, moduleInputs, discoveredSnapshots)
         check(violations.isEmpty()) {
             "Published API contains implementation declarations:\n${violations.joinToString("\n")}"
         }
