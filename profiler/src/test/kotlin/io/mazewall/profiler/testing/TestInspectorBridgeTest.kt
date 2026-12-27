@@ -22,7 +22,6 @@ import io.mazewall.profiler.internal.testing.CommitDecision
 import io.mazewall.profiler.internal.testing.InspectedNotifContext
 import io.mazewall.profiler.internal.testing.InspectedNotifHandler
 import io.mazewall.profiler.internal.testing.NotifDecision
-import io.mazewall.profiler.internal.testing.ObservedTestSyscall
 import io.mazewall.profiler.internal.testing.SupervisorCommand
 import io.mazewall.profiler.internal.testing.SupervisorEvent
 import io.mazewall.profiler.internal.testing.TestInspectorBridge
@@ -46,7 +45,7 @@ class TestInspectorBridgeTest {
     @Test
     fun `dispatches notifications, commit callbacks, futex queries, and partial IO with EINTR and EAGAIN`() {
         val arch = Arch.current()
-        val writeNr = ObservedTestSyscall.WRITE.numberFor(arch)
+        val writeNr = Syscall.WRITE.numberFor(arch)
         val harness = BridgeHarness(arch, injectIoRetries = true)
         val seenCommits = CopyOnWriteArrayList<Pair<Long, Boolean>>()
         val seenNotifs = CopyOnWriteArrayList<Long>()
@@ -94,7 +93,7 @@ class TestInspectorBridgeTest {
     @Test
     fun `defaults to CONTINUE when activeHandler is null and fails queries immediately after stop or crash`() {
         val arch = Arch.current()
-        val writeNr = ObservedTestSyscall.WRITE.numberFor(arch)
+        val writeNr = Syscall.WRITE.numberFor(arch)
         val harness = BridgeHarness(arch)
 
         harness.use { h ->
@@ -124,7 +123,7 @@ class TestInspectorBridgeTest {
     @Test
     fun `handler failure fails pending queries and enqueues EnterPassThrough`() {
         val arch = Arch.current()
-        val writeNr = ObservedTestSyscall.WRITE.numberFor(arch)
+        val writeNr = Syscall.WRITE.numberFor(arch)
         val harness = BridgeHarness(arch)
         harness.bridge.activeHandler.set(
             object : InspectedNotifHandler {

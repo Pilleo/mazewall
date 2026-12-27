@@ -7,6 +7,7 @@ import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.FdKind
 import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.api.NonBlockingSpec
@@ -21,7 +22,6 @@ import io.mazewall.profiler.internal.testing.LiveStackCorrelator
 import io.mazewall.profiler.internal.testing.NonBlockingEventMeta
 import io.mazewall.profiler.internal.testing.NonBlockingObservation
 import io.mazewall.profiler.internal.testing.NonBlockingPurityEvaluator
-import io.mazewall.profiler.internal.testing.ObservedTestSyscall
 import io.mazewall.profiler.internal.testing.PayloadMemoryReader
 import io.mazewall.profiler.internal.testing.TaskCorrelation
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -52,7 +52,7 @@ class NonBlockingPurityEvaluatorTest {
         for (name in excludedNames) {
             evaluator.evaluateSyscall(
                 NonBlockingObservation(
-                    syscall = ObservedTestSyscall.CLOCK_NANOSLEEP,
+                    syscall = Syscall.CLOCK_NANOSLEEP,
                     syscallNumber = 230,
                     fdMeta = null,
                     pathOperand = null,
@@ -64,7 +64,7 @@ class NonBlockingPurityEvaluatorTest {
         // Idle worker (isTaskActive == false)
         evaluator.evaluateSyscall(
             NonBlockingObservation(
-                syscall = ObservedTestSyscall.FUTEX,
+                syscall = Syscall.FUTEX,
                 syscallNumber = 202,
                 fdMeta = null,
                 pathOperand = null,
@@ -75,7 +75,7 @@ class NonBlockingPurityEvaluatorTest {
         // Classpath JAR read ignored when ignoreClasspathJars = true
         evaluator.evaluateSyscall(
             NonBlockingObservation(
-                syscall = ObservedTestSyscall.OPENAT,
+                syscall = Syscall.OPENAT,
                 syscallNumber = 257,
                 fdMeta = null,
                 pathOperand = "/opt/app/lib/demo.jar",
@@ -86,7 +86,7 @@ class NonBlockingPurityEvaluatorTest {
         // Non-blocking socket allowed
         evaluator.evaluateSyscall(
             NonBlockingObservation(
-                syscall = ObservedTestSyscall.READ,
+                syscall = Syscall.READ,
                 syscallNumber = 0,
                 fdMeta = fdMeta(fd = 10, kind = FdKind.EXTERNAL_NETWORK_SOCKET, nonBlocking = true, peer = NetworkEndpoint("127.0.0.1", 8080)),
                 pathOperand = null,
@@ -97,7 +97,7 @@ class NonBlockingPurityEvaluatorTest {
         // Event loop selector poll ignored
         evaluator.evaluateSyscall(
             NonBlockingObservation(
-                syscall = ObservedTestSyscall.PPOLL,
+                syscall = Syscall.PPOLL,
                 syscallNumber = 271,
                 fdMeta = fdMeta(fd = 11, kind = FdKind.EVENT_LOOP_SELECTOR, nonBlocking = true),
                 pathOperand = null,
@@ -110,7 +110,7 @@ class NonBlockingPurityEvaluatorTest {
         // Positive triggers on active ForkJoinPool carrier (with Linux 15-char truncated osThreadName)
         evaluator.evaluateSyscall(
             NonBlockingObservation(
-                syscall = ObservedTestSyscall.READ,
+                syscall = Syscall.READ,
                 syscallNumber = 0,
                 fdMeta = fdMeta(fd = 12, kind = FdKind.REGULAR_FILE_APP, nonBlocking = false, path = "/data/secret.bin"),
                 pathOperand = null,
@@ -121,7 +121,7 @@ class NonBlockingPurityEvaluatorTest {
         )
         evaluator.evaluateSyscall(
             NonBlockingObservation(
-                syscall = ObservedTestSyscall.RECVFROM,
+                syscall = Syscall.RECVFROM,
                 syscallNumber = 45,
                 fdMeta = fdMeta(fd = 13, kind = FdKind.DB_SOCKET, nonBlocking = false, peer = NetworkEndpoint("127.0.0.1", 5432)),
                 pathOperand = null,
@@ -132,7 +132,7 @@ class NonBlockingPurityEvaluatorTest {
         )
         evaluator.evaluateSyscall(
             NonBlockingObservation(
-                syscall = ObservedTestSyscall.CLOCK_NANOSLEEP,
+                syscall = Syscall.CLOCK_NANOSLEEP,
                 syscallNumber = 230,
                 fdMeta = null,
                 pathOperand = null,
@@ -143,7 +143,7 @@ class NonBlockingPurityEvaluatorTest {
         )
         evaluator.evaluateSyscall(
             NonBlockingObservation(
-                syscall = ObservedTestSyscall.PPOLL,
+                syscall = Syscall.PPOLL,
                 syscallNumber = 271,
                 fdMeta = null,
                 pathOperand = null,
@@ -154,7 +154,7 @@ class NonBlockingPurityEvaluatorTest {
         )
         evaluator.evaluateSyscall(
             NonBlockingObservation(
-                syscall = ObservedTestSyscall.FUTEX,
+                syscall = Syscall.FUTEX,
                 syscallNumber = 202,
                 fdMeta = null,
                 pathOperand = null,
@@ -166,7 +166,7 @@ class NonBlockingPurityEvaluatorTest {
         // Stale notifId=6 must be discarded on commit(false)
         evaluator.evaluateSyscall(
             NonBlockingObservation(
-                syscall = ObservedTestSyscall.NANOSLEEP,
+                syscall = Syscall.NANOSLEEP,
                 syscallNumber = 35,
                 fdMeta = null,
                 pathOperand = null,
@@ -217,7 +217,7 @@ class NonBlockingPurityEvaluatorTest {
 
         evaluator.evaluateSyscall(
             NonBlockingObservation(
-                syscall = ObservedTestSyscall.FUTEX,
+                syscall = Syscall.FUTEX,
                 syscallNumber = 202,
                 fdMeta = null,
                 pathOperand = null,
@@ -229,7 +229,7 @@ class NonBlockingPurityEvaluatorTest {
 
         evaluator.evaluateSyscall(
             NonBlockingObservation(
-                syscall = ObservedTestSyscall.CLOCK_NANOSLEEP,
+                syscall = Syscall.CLOCK_NANOSLEEP,
                 syscallNumber = 230,
                 fdMeta = null,
                 pathOperand = null,
@@ -242,7 +242,7 @@ class NonBlockingPurityEvaluatorTest {
         val truncatedOnly = corr(threadName = "ForkJoinPool-1-", osThreadName = "ForkJoinPool-1-", carrierName = null, active = false)
         evaluator.evaluateSyscall(
             NonBlockingObservation(
-                syscall = ObservedTestSyscall.CLOCK_NANOSLEEP,
+                syscall = Syscall.CLOCK_NANOSLEEP,
                 syscallNumber = 230,
                 fdMeta = null,
                 pathOperand = null,
@@ -265,7 +265,7 @@ class NonBlockingPurityEvaluatorTest {
                 .ignoreClasspathJars(true)
                 .build()
         val evaluator = NonBlockingPurityEvaluator(spec)
-        for (sc in listOf(ObservedTestSyscall.OPENAT, ObservedTestSyscall.OPENAT2, ObservedTestSyscall.STATX)) {
+        for (sc in listOf(Syscall.OPENAT, Syscall.OPENAT2, Syscall.STATX)) {
             evaluator.evaluateSyscall(
                 NonBlockingObservation(
                     syscall = sc,
@@ -314,8 +314,8 @@ class NonBlockingPurityEvaluatorTest {
                             InspectedNotifContext(
                                 notifId = 1L,
                                 tid = selfTid,
-                                syscall = ObservedTestSyscall.OPENAT,
-                                syscallNumber = ObservedTestSyscall.OPENAT.numberFor(arch),
+                                syscall = Syscall.OPENAT,
+                                syscallNumber = Syscall.OPENAT.numberFor(arch),
                                 args = openArgs,
                                 native = native,
                                 fdTable = fdTable,
@@ -330,8 +330,8 @@ class NonBlockingPurityEvaluatorTest {
                         InspectedNotifContext(
                             notifId = 2L,
                             tid = selfTid,
-                            syscall = ObservedTestSyscall.OPENAT,
-                            syscallNumber = ObservedTestSyscall.OPENAT.numberFor(arch),
+                            syscall = Syscall.OPENAT,
+                            syscallNumber = Syscall.OPENAT.numberFor(arch),
                             args = openArgs,
                             native = native,
                             fdTable = fdTable,
@@ -411,8 +411,8 @@ class NonBlockingPurityEvaluatorTest {
                 InspectedNotifContext(
                     notifId = 10L,
                     tid = sleepingTid.get(),
-                    syscall = ObservedTestSyscall.EPOLL_WAIT,
-                    syscallNumber = ObservedTestSyscall.EPOLL_WAIT.numberFor(arch),
+                    syscall = Syscall.EPOLL_WAIT,
+                    syscallNumber = Syscall.EPOLL_WAIT.numberFor(arch),
                     args = LongArray(6),
                     native = native,
                     fdTable = fdTable,
@@ -426,8 +426,8 @@ class NonBlockingPurityEvaluatorTest {
                 InspectedNotifContext(
                     notifId = 11L,
                     tid = sleepingTid.get(),
-                    syscall = ObservedTestSyscall.CLOCK_NANOSLEEP,
-                    syscallNumber = ObservedTestSyscall.CLOCK_NANOSLEEP.numberFor(arch),
+                    syscall = Syscall.CLOCK_NANOSLEEP,
+                    syscallNumber = Syscall.CLOCK_NANOSLEEP.numberFor(arch),
                     args = LongArray(6),
                     native = native,
                     fdTable = fdTable,
@@ -521,8 +521,8 @@ class NonBlockingPurityEvaluatorTest {
                 InspectedNotifContext(
                     notifId = 21L,
                     tid = tid2.get(),
-                    syscall = ObservedTestSyscall.CLOCK_NANOSLEEP,
-                    syscallNumber = ObservedTestSyscall.CLOCK_NANOSLEEP.numberFor(arch),
+                    syscall = Syscall.CLOCK_NANOSLEEP,
+                    syscallNumber = Syscall.CLOCK_NANOSLEEP.numberFor(arch),
                     args = LongArray(6),
                     native = native,
                     fdTable = FdDescriptorTable(native),
@@ -585,8 +585,8 @@ class NonBlockingPurityEvaluatorTest {
                 InspectedNotifContext(
                     notifId = 22L,
                     tid = guardedTid.get(),
-                    syscall = ObservedTestSyscall.CLOCK_NANOSLEEP,
-                    syscallNumber = ObservedTestSyscall.CLOCK_NANOSLEEP.numberFor(arch),
+                    syscall = Syscall.CLOCK_NANOSLEEP,
+                    syscallNumber = Syscall.CLOCK_NANOSLEEP.numberFor(arch),
                     args = LongArray(6),
                     native = native,
                     fdTable = FdDescriptorTable(native),

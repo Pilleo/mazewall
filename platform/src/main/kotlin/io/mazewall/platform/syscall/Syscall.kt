@@ -203,6 +203,24 @@ public enum class Syscall private constructor(
     SPLICE(275, 76),
     TEE(276, 77),
     VMSPLICE(278, 75),
+
+    // Unified from ObservedTestSyscall (TestProfiler I/O & blocking-sync observation)
+    RECVMSG(47, 212),
+    READV(19, 65),
+    WRITEV(20, 66),
+    PREADV(295, 69),
+    PWRITEV(296, 70),
+    PREADV2(327, 286),
+    PWRITEV2(328, 287),
+    FUTEX_WAITV(449, 449),
+    CLOCK_NANOSLEEP(230, 115),
+    POLL(7, -1),
+    PPOLL(271, 73),
+    SELECT(23, -1),
+    PSELECT6(270, 72),
+    EPOLL_WAIT(232, -1),
+    EPOLL_PWAIT(281, 22),
+    EPOLL_PWAIT2(441, 441),
     ;
 
     /** Canonical Linux UAPI syscall name (lower-case, byte-for-byte). */

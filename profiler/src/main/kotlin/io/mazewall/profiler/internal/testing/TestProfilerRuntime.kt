@@ -56,7 +56,7 @@ internal sealed interface NotifDecision {
 internal class InspectedNotifContext(
     val notifId: Long,
     val tid: Int,
-    val syscall: ObservedTestSyscall,
+    val syscall: Syscall,
     val syscallNumber: Int,
     val args: LongArray,
     val native: NativeEngine,
@@ -360,7 +360,7 @@ internal object TestProfilerRuntime {
     ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
         val clientFd = openClientAndSendHello(native, socketPath, inspectorTid, samplerTid)
         val handshake = TsyncHandshakeState()
-        val futexNr = ObservedTestSyscall.FUTEX.numberFor(arch).toLong()
+        val futexNr = Syscall.FUTEX.numberFor(arch).toLong()
         var committed = false
         try {
             NativeArena.ofShared().use { gateArena ->
@@ -417,7 +417,7 @@ internal object TestProfilerRuntime {
                 val packedTest = with(arena) { native.memory.newSockFProg(testFilter.instructions) }
                 val packedDummy = with(arena) { native.memory.newSockFProg(dummyAllow.instructions) }
                 val seccompNr = arch.seccompSyscallNumber.toLong()
-                val futexNr = ObservedTestSyscall.FUTEX.numberFor(arch).toLong()
+                val futexNr = Syscall.FUTEX.numberFor(arch).toLong()
                 val modeArg = NativeArg.LongArg(NativeConstants.SECCOMP_SET_MODE_FILTER.toLong())
                 val newListenerArg = NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_NEW_LISTENER)
                 val tsyncArg = NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_TSYNC.toLong())
@@ -471,7 +471,7 @@ internal object TestProfilerRuntime {
         val _ = native.raw.syscall(seccompNr, modeArg, newListenerArg, NativeArg.NullArg)
         val _ = native.raw.syscall(seccompNr, modeArg, tsyncArg, NativeArg.NullArg)
         // Dry-run the handshake futex (returns EAGAIN while word == 0) to warm the 6-arg downcall handle.
-        val futexNr = ObservedTestSyscall.FUTEX.numberFor(arch).toLong()
+        val futexNr = Syscall.FUTEX.numberFor(arch).toLong()
         gateSegment.writeInt(0L, 0)
         val _ =
             native.raw.syscall(

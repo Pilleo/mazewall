@@ -4,6 +4,7 @@ package io.mazewall.profiler.internal.testing
 
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.ContentionBudgetResult
 import io.mazewall.profiler.api.ContentionBudgetSpec
 import io.mazewall.profiler.api.IntThrowingConsumer
@@ -148,8 +149,8 @@ internal object ContentionBudgetRunner {
             val violation =
                 KernelViolation(
                     rule = ViolationRule.FUTEX_CONTENTION_BUDGET_EXCEEDED,
-                    syscallName = ObservedTestSyscall.FUTEX.linuxName,
-                    syscallNumber = ObservedTestSyscall.FUTEX.numberFor(arch),
+                    syscallName = Syscall.FUTEX.linuxName,
+                    syscallNumber = Syscall.FUTEX.numberFor(arch),
                     thread =
                         ViolationThread(
                             tid =

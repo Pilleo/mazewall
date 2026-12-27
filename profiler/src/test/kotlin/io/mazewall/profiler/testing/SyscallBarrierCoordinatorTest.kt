@@ -2,6 +2,7 @@
 
 package io.mazewall.profiler.testing
 
+import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.BarrierReleaseOrder
 import io.mazewall.profiler.api.DiagnosticSyscallMatcher
 import io.mazewall.profiler.api.FdKind
@@ -12,7 +13,6 @@ import io.mazewall.profiler.api.SyscallBarrier
 import io.mazewall.profiler.api.SyscallMatchContext
 import io.mazewall.profiler.api.SyscallMatchers
 import io.mazewall.profiler.internal.testing.BarrierReleaseSink
-import io.mazewall.profiler.internal.testing.ObservedTestSyscall
 import io.mazewall.profiler.internal.testing.PendingBarrierArrival
 import io.mazewall.profiler.internal.testing.SyscallBarrierCoordinator
 import io.mazewall.profiler.internal.testing.TestProfilerRuntime
@@ -191,11 +191,11 @@ class SyscallBarrierCoordinatorTest {
                 io.mazewall.profiler.internal.testing.TestProfilerRuntime.RULE_NON_BLOCKING,
             SyscallBarrierCoordinator.ruleMaskFor(stackMatcher),
         )
-        assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(writeMatcher, io.mazewall.profiler.internal.testing.ObservedTestSyscall.CONNECT))
-        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(pathMatcher, io.mazewall.profiler.internal.testing.ObservedTestSyscall.OPENAT))
-        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(stackMatcher, io.mazewall.profiler.internal.testing.ObservedTestSyscall.CONNECT))
-        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(stackMatcher, io.mazewall.profiler.internal.testing.ObservedTestSyscall.READ))
-        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(stackMatcher, io.mazewall.profiler.internal.testing.ObservedTestSyscall.FSYNC))
+        assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(writeMatcher, Syscall.CONNECT))
+        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(pathMatcher, Syscall.OPENAT))
+        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(stackMatcher, Syscall.CONNECT))
+        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(stackMatcher, Syscall.READ))
+        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(stackMatcher, Syscall.FSYNC))
     }
 
     @Test
@@ -396,12 +396,12 @@ class SyscallBarrierCoordinatorTest {
         // Write-only category: never traps reads, openat, statx, or connect.
         assertEquals(TestProfilerRuntime.RULE_BARRIER, SyscallBarrierCoordinator.ruleMaskFor(byClassOnly))
         assertEquals(TestProfilerRuntime.RULE_BARRIER, SyscallBarrierCoordinator.ruleMaskFor(anyWriteStack))
-        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(byClassOnly, ObservedTestSyscall.SENDTO))
-        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(byClassOnly, ObservedTestSyscall.WRITEV))
-        assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(byClassOnly, ObservedTestSyscall.READ))
-        assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(byClassOnly, ObservedTestSyscall.OPENAT))
-        assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(byClassOnly, ObservedTestSyscall.STATX))
-        assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(anyWriteStack, ObservedTestSyscall.OPENAT))
+        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(byClassOnly, Syscall.SENDTO))
+        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(byClassOnly, Syscall.WRITEV))
+        assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(byClassOnly, Syscall.READ))
+        assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(byClassOnly, Syscall.OPENAT))
+        assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(byClassOnly, Syscall.STATX))
+        assertFalse(SyscallBarrierCoordinator.shouldInspectSyscall(anyWriteStack, Syscall.OPENAT))
 
         // TLS ciphertext passes socketWriteFromStack while port, method, and write-intent filters hold.
         assertTrue(byClassOnly.matches(tlsWriteCtx))

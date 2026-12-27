@@ -18,7 +18,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.syscall.Arch
-import io.mazewall.profiler.internal.testing.ObservedTestSyscall
+import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.internal.testing.SupervisorCommand
 import io.mazewall.profiler.internal.testing.SupervisorEvent
 import io.mazewall.profiler.internal.testing.TestSupervisorDaemonMode
@@ -40,8 +40,8 @@ class TestSupervisorSessionTest {
     @Test
     fun `holds 2 concurrent notifications, bypasses inspectorTid, discards stale ENOENT, counts futex, enforces deadline, and enters pass-through`() {
         val arch = Arch.current()
-        val writeNr = ObservedTestSyscall.WRITE.numberFor(arch)
-        val futexNr = ObservedTestSyscall.FUTEX.numberFor(arch)
+        val writeNr = Syscall.WRITE.numberFor(arch)
+        val futexNr = Syscall.FUTEX.numberFor(arch)
         val nowNanos = AtomicLong(1_000_000_000L)
         val harness = MockSupervisorHarness(arch, clockNanos = nowNanos::get, initialBypassTids = setOf(900))
         harness.use { h ->
@@ -59,7 +59,7 @@ class TestSupervisorSessionTest {
     @Test
     fun `processes SetMode and QueryFutex without starvation when listenerFd never returns EAGAIN`() {
         val arch = Arch.current()
-        val futexNr = ObservedTestSyscall.FUTEX.numberFor(arch)
+        val futexNr = Syscall.FUTEX.numberFor(arch)
         val nextId = AtomicLong(1L)
         val harness = MockSupervisorHarness(arch, continuousNotifNr = futexNr, continuousPid = 303, nextNotifId = nextId)
         harness.use { h ->
@@ -73,10 +73,10 @@ class TestSupervisorSessionTest {
     @Test
     fun `forwards only ruleMask-interested syscalls during RULE_BARRIER and RULE_CONTENTION`() {
         val arch = Arch.current()
-        val writeNr = ObservedTestSyscall.WRITE.numberFor(arch)
-        val readNr = ObservedTestSyscall.READ.numberFor(arch)
-        val newfstatatNr = ObservedTestSyscall.NEWFSTATAT.numberFor(arch)
-        val futexNr = ObservedTestSyscall.FUTEX.numberFor(arch)
+        val writeNr = Syscall.WRITE.numberFor(arch)
+        val readNr = Syscall.READ.numberFor(arch)
+        val newfstatatNr = Syscall.FSTATAT.numberFor(arch)
+        val futexNr = Syscall.FUTEX.numberFor(arch)
         val harness = MockSupervisorHarness(arch)
         harness.use { h ->
             h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 1 shl 2, forwardFutex = false, resetFutexCounts = true), requestId = 1L)
@@ -100,7 +100,7 @@ class TestSupervisorSessionTest {
     @Test
     fun `runLoop releases held and in-flight notifications in finally when driveUntilExit throws on malformed frame`() {
         val arch = Arch.current()
-        val writeNr = ObservedTestSyscall.WRITE.numberFor(arch)
+        val writeNr = Syscall.WRITE.numberFor(arch)
         val harness = MockSupervisorHarness(arch)
         harness.use { h ->
             h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 1, forwardFutex = false, resetFutexCounts = true), requestId = 1L)

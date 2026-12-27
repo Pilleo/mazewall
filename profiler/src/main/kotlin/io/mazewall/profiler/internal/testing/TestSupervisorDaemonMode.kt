@@ -22,6 +22,7 @@ import io.mazewall.platform.seccomp.UserNotifValidation
 import io.mazewall.platform.seccomp.daemon.ReceiveOutcome
 import io.mazewall.platform.seccomp.daemon.UserNotifReceive
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import java.util.ArrayDeque
 import java.util.concurrent.TimeUnit
 
@@ -39,8 +40,8 @@ internal class TestSupervisorDaemonMode(
     private val clockNanos: () -> Long = System::nanoTime,
     arch: Arch = Arch.current(),
 ) {
-    private val futexNr: Int = ObservedTestSyscall.FUTEX.numberFor(arch)
-    private val futexWaitvNr: Int = ObservedTestSyscall.FUTEX_WAITV.numberFor(arch)
+    private val futexNr: Int = Syscall.FUTEX.numberFor(arch)
+    private val futexWaitvNr: Int = Syscall.FUTEX_WAITV.numberFor(arch)
     private val forwardRuleMaskByNr: Map<Int, Int> = buildForwardRuleMaskByNr(arch)
 
     @Volatile
@@ -615,33 +616,33 @@ internal class TestSupervisorDaemonMode(
 
         private val PATH_OPEN_SYSCALLS =
             setOf(
-                ObservedTestSyscall.OPEN,
-                ObservedTestSyscall.OPENAT,
-                ObservedTestSyscall.OPENAT2,
-                ObservedTestSyscall.CREAT,
-                ObservedTestSyscall.UNLINK,
-                ObservedTestSyscall.UNLINKAT,
+                Syscall.OPEN,
+                Syscall.OPENAT,
+                Syscall.OPENAT2,
+                Syscall.CREAT,
+                Syscall.UNLINK,
+                Syscall.UNLINKAT,
             )
 
         private val NON_FORWARDED_SELECTOR_SYSCALLS =
             setOf(
-                ObservedTestSyscall.EPOLL_WAIT,
-                ObservedTestSyscall.EPOLL_PWAIT,
-                ObservedTestSyscall.EPOLL_PWAIT2,
+                Syscall.EPOLL_WAIT,
+                Syscall.EPOLL_PWAIT,
+                Syscall.EPOLL_PWAIT2,
             )
 
         private fun buildForwardRuleMaskByNr(arch: Arch): Map<Int, Int> {
             val map = HashMap<Int, Int>()
-            for (entry in ObservedTestSyscall.entries) {
+            for (entry in TestSyscallCatalog.monitored) {
                 val skip =
-                    entry == ObservedTestSyscall.FUTEX ||
-                        entry == ObservedTestSyscall.FUTEX_WAITV ||
+                    entry == Syscall.FUTEX ||
+                        entry == Syscall.FUTEX_WAITV ||
                         entry in NON_FORWARDED_SELECTOR_SYSCALLS
                 if (skip) continue
                 val nr = entry.numberFor(arch)
                 if (nr < 0) continue
                 var mask =
-                    when (entry.category) {
+                    when (TestSyscallCatalog.categoryOf(entry)) {
                         TestSyscallCategory.NETWORK_SOCKET,
                         TestSyscallCategory.FILESYSTEM,
                         -> TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING
@@ -649,7 +650,7 @@ internal class TestSupervisorDaemonMode(
                         TestSyscallCategory.SLEEP,
                         -> TestProfilerRuntime.RULE_NON_BLOCKING
                     }
-                if (entry.isWriteLike()) mask = mask or TestProfilerRuntime.RULE_BARRIER
+                if (TestSyscallCatalog.isWriteLike(entry)) mask = mask or TestProfilerRuntime.RULE_BARRIER
                 if (entry in PATH_OPEN_SYSCALLS) mask = mask or TestProfilerRuntime.RULE_BARRIER_OPEN
                 map[nr] = mask
             }
