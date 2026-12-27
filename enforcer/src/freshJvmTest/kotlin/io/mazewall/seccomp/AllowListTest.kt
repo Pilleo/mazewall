@@ -79,7 +79,7 @@ LinuxNative.raw.syscall(
 
                     val policy =
                         ProcessPolicyBuilder
-                            .denyList(RuntimeProfile.NATIVE_IMAGE)
+                            .denyList(RuntimeProfile.HOTSPOT_JIT)
                             .defaultAction(
                                 io.mazewall.platform.syscall.SeccompAction
                                 .ACT_ERRNO(),
@@ -111,7 +111,7 @@ LinuxNative.raw.syscall(
 
                     val policy =
                         ProcessPolicyBuilder
-                            .denyList(RuntimeProfile.NATIVE_IMAGE)
+                            .denyList(RuntimeProfile.HOTSPOT_JIT)
                             .defaultAction(
                                 io.mazewall.platform.syscall.SeccompAction
                                 .ACT_ERRNO(),

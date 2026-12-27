@@ -254,7 +254,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
         operation: () -> Unit,
     ): ExecutionException {
         val executor = Executors.newSingleThreadExecutor()
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
+        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
         try {
             return assertFailsWith<ExecutionException> {
                 executor

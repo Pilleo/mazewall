@@ -38,7 +38,7 @@ class BpfHardeningTest : BaseIntegrationTest() {
         }
         val policy =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList(RuntimeProfile.HOTSPOT_JIT)
                 .allowUnsafePrctl() // Disable argument inspection (previously would cause PRCTL to be skipped in block list)
                 .block(Syscall.PRCTL) // Explicitly block it
                 .build()
@@ -67,7 +67,7 @@ class BpfHardeningTest : BaseIntegrationTest() {
         }
         val policy =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList(RuntimeProfile.HOTSPOT_JIT)
                 .block(Syscall.MMAP) // Even if we block MMAP, critical bypass allows it for non-exec
                 .build()
 
@@ -341,7 +341,7 @@ class BpfHardeningTest : BaseIntegrationTest() {
                     "prctl" -> fixture.`test that prctl can be blocked when inspection is explicitly disabled`()
                     "mmap" -> fixture.`test that mmap with PROT_EXEC is blocked by default and standard mmap is preserved`()
                     "stuck" -> fixture.runFixture(retirementMillis = args[1].toLong()) {
-                        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(Syscall.MMAP).build()
+                        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(Syscall.MMAP).build()
                         ContainedExecutors.installOnCurrentThread(policy)
                         println("F12_CONTAINED_WORKER_HELD")
                         val neverReleased = CountDownLatch(1)

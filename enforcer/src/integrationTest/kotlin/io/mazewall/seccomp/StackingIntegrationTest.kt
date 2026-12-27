@@ -64,7 +64,7 @@ class StackingIntegrationTest : BaseIntegrationTest() {
             for (syscall in safeSyscalls.take(34)) {
                 val policy =
                     ProcessPolicyBuilder
-                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .denyList(RuntimeProfile.HOTSPOT_JIT)
                         .block(Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER)
                         .block(syscall)
                         .build()

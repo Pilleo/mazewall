@@ -25,7 +25,7 @@ class ThreadPoolWhitelistTest : BaseIntegrationTest() {
         val executor = Executors.newSingleThreadExecutor()
 
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList(RuntimeProfile.HOTSPOT_JIT)
             .defaultAction(SeccompAction.ACT_LOG)
             .allow(Syscall.READ, Syscall.WRITE)
             .build()
@@ -46,7 +46,7 @@ class ThreadPoolWhitelistTest : BaseIntegrationTest() {
 
         // Removing WRITE changes its action from ALLOW to LOG: writes remain allowed but are audited.
         val tighterPolicy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList(RuntimeProfile.HOTSPOT_JIT)
             .defaultAction(SeccompAction.ACT_LOG)
             .allow(Syscall.READ)
             .build()

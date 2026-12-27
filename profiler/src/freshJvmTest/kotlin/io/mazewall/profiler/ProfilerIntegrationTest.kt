@@ -226,7 +226,7 @@ class ProfilerIntegrationTest : BaseIntegrationTest() {
         )
 
         // Verify DSL has the correct builder and allowFsRead
-        assertTrue(dsl.contains("WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE)"))
+        assertTrue(dsl.contains("WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)"))
         assertTrue(dsl.contains("allowFsRead(\"/etc/hostname\")"))
     }
 
