@@ -45,6 +45,25 @@ class PublicApiJavaInterop(
     @Configuration("Flag public functions and constructors with default parameter values missing @JvmOverloads.")
     private val checkMissingJvmOverloads: Boolean by config(false)
 
+    @Configuration("Flag public data classes on supported public APIs to preserve binary evolution freedom.")
+    private val checkPublicDataClasses: Boolean by config(false)
+
+    @Configuration("Flag @JvmInline value class inside generic type arguments (depth > 0) or on @JvmName declarations without @JvmExposeBoxed.")
+    private val checkValueClassGenerics: Boolean by config(false)
+
+    override fun visitClass(klass: KtClass) {
+        super.visitClass(klass)
+        if (!checkPublicDataClasses) return
+        if (!klass.isData()) return
+        if (!PublicApiVisibility.isPublicApi(klass)) return
+        report(
+            Finding(
+                Entity.atName(klass),
+                "Public data class '${klass.name}' freezes constructor/componentN/copy ABI. Use a regular class with explicit equals/hashCode/toString and a builder or factory instead.",
+            ),
+        )
+    }
+
     override fun visitNamedFunction(function: KtNamedFunction) {
         super.visitNamedFunction(function)
         if (!PublicApiVisibility.isPublicApi(function)) return
@@ -70,9 +89,11 @@ class PublicApiJavaInterop(
 
     override fun visitProperty(property: KtProperty) {
         super.visitProperty(property)
-        if ((!checkUnsignedTypes && !checkValueClasses) || property.isLocal || !PublicApiVisibility.isPublicApi(property)) return
+        if ((!checkUnsignedTypes && !checkValueClasses && !checkValueClassGenerics) || property.isLocal || !PublicApiVisibility.isPublicApi(property)) return
+        val flagDirectValueClass =
+            checkValueClasses || (checkValueClassGenerics && hasJvmNameWithoutExposeBoxed(property))
         val offender = analyze(property) {
-            findKotlinOnlyType(property.returnType) { it.symbol }
+            findKotlinOnlyType(property.returnType, flagDirectValueClass = flagDirectValueClass) { it.symbol }
         }
         if (offender != null) {
             report(
@@ -85,11 +106,15 @@ class PublicApiJavaInterop(
     }
 
     private fun checkSignatureTypes(function: KtNamedFunction) {
-        if (!checkUnsignedTypes && !checkValueClasses) return
+        if (!checkUnsignedTypes && !checkValueClasses && !checkValueClassGenerics) return
+        val flagDirectValueClass =
+            checkValueClasses || (checkValueClassGenerics && hasJvmNameWithoutExposeBoxed(function))
         val offender = analyze(function) {
             function.valueParameters
-                .firstNotNullOfOrNull { param -> findKotlinOnlyType(param.returnType) { it.symbol } }
-                ?: findKotlinOnlyType(function.returnType) { it.symbol }
+                .firstNotNullOfOrNull { param ->
+                    findKotlinOnlyType(param.returnType, flagDirectValueClass = flagDirectValueClass) { it.symbol }
+                }
+                ?: findKotlinOnlyType(function.returnType, flagDirectValueClass = flagDirectValueClass) { it.symbol }
         }
         if (offender != null) {
             report(
@@ -102,9 +127,12 @@ class PublicApiJavaInterop(
     }
 
     private fun checkParameterTypes(constructor: KtFunction) {
-        if (!checkUnsignedTypes && !checkValueClasses) return
+        if (!checkUnsignedTypes && !checkValueClasses && !checkValueClassGenerics) return
+        val flagDirectValueClass = checkValueClasses
         val offender = analyze(constructor) {
-            constructor.valueParameters.firstNotNullOfOrNull { param -> findKotlinOnlyType(param.returnType) { it.symbol } }
+            constructor.valueParameters.firstNotNullOfOrNull { param ->
+                findKotlinOnlyType(param.returnType, flagDirectValueClass = flagDirectValueClass) { it.symbol }
+            }
         }
         if (offender != null) {
             report(
@@ -115,6 +143,10 @@ class PublicApiJavaInterop(
             )
         }
     }
+
+    private fun hasJvmNameWithoutExposeBoxed(declaration: org.jetbrains.kotlin.psi.KtAnnotated): Boolean =
+        PublicApiVisibility.hasAnnotation(declaration, "JvmName") &&
+            !PublicApiVisibility.hasAnnotation(declaration, "JvmExposeBoxed")
 
     private fun checkDefaultParameters(
         function: KtFunction,
@@ -157,6 +189,8 @@ class PublicApiJavaInterop(
 
     private fun findKotlinOnlyType(
         type: KaType,
+        depth: Int = 0,
+        flagDirectValueClass: Boolean = checkValueClasses,
         visited: MutableSet<KaType> = mutableSetOf(),
         resolveSymbol: (KaType) -> Any?,
     ): String? {
@@ -167,14 +201,15 @@ class PublicApiJavaInterop(
             if (checkUnsignedTypes && fqName != null && fqName in KOTLIN_UNSIGNED_TYPES) {
                 return fqName
             }
-            if (checkValueClasses && symbol.isInline) {
+            val banValueClass = flagDirectValueClass || (checkValueClassGenerics && depth > 0)
+            if (banValueClass && symbol.isInline) {
                 return fqName ?: symbol.name.asString()
             }
         }
         if (type is KaClassType) {
             for (arg in type.typeArguments) {
                 if (arg is KaTypeArgumentWithVariance) {
-                    findKotlinOnlyType(arg.type, visited, resolveSymbol)?.let { return it }
+                    findKotlinOnlyType(arg.type, depth + 1, flagDirectValueClass, visited, resolveSymbol)?.let { return it }
                 }
             }
         }
