@@ -48,7 +48,12 @@ class PermanentSupervisorRegistrationIntegrationTest : BaseIntegrationTest() {
         val scoping = object : StacktraceScopingPolicy {
             override val handlers: Map<Syscall, ScopingHandler> = handlers
         }
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowMmapExec().build()
+        val policy =
+            ProcessPolicyBuilder
+                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .allowMmapExec()
+                .block(Syscall.CREAT)
+                .build()
         try {
             Executors.newSingleThreadExecutor().use { raw ->
                 repeat(2) {

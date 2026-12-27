@@ -146,22 +146,15 @@ class BpfFilterTest {
         for (i in filter.indices) {
             val f = filter[i]
             if (f.code == 0x15.toShort() && f.k == mmapNr) {
-                // Should load args[2] HI (offset 32 + 4)
+                // Loads args[2] HI (offset 32 + 4) and enforces argHi == 0 directly (no vacuous AND 0).
                 val ldArgs = filter[i + 1]
-                if (ldArgs.code == 0x20.toShort() && ldArgs.k == 36) {
-                    // Should bitwise AND with 0x04 (PROT_EXEC) -> hi mask is 0
-                    val andIns = filter[i + 2]
-                    if (andIns.code == 0x54.toShort() && andIns.k == 0) {
-                        // Should check JEQ 0 (expected hi)
-                        val jeqIns = filter[i + 3]
-                        if (jeqIns.code == 0x15.toShort() && jeqIns.k == 0) {
-                            foundInspection = true
-                        }
-                    }
+                val jeqIns = filter[i + 2]
+                if (ldArgs.code == 0x20.toShort() && ldArgs.k == 36 && jeqIns.code == 0x15.toShort() && jeqIns.k == 0) {
+                    foundInspection = true
                 }
             }
         }
-        assertTrue(foundInspection, "Filter should inspect mmap arguments for PROT_EXEC")
+        assertTrue(foundInspection, "Filter should inspect mmap arguments for PROT_EXEC with non-vacuous argHi == 0 check")
     }
 
     @Test
@@ -174,18 +167,16 @@ class BpfFilterTest {
         for (i in filter.indices) {
             val f = filter[i]
             if (f.code == 0x15.toShort() && f.k == cloneNr) {
-                // Should load args[0] HI (offset 16 + 4)
+                // Loads args[0] HI (offset 16 + 4) and enforces argHi == 0 directly (no vacuous AND 0),
+                // preventing upper-32-bit flags such as CLONE_INTO_CGROUP (1L << 33) from bypassing the check.
                 val ldArgs = filter[i + 1]
-                if (ldArgs.code == 0x20.toShort() && ldArgs.k == 20) {
-                    // Should mask CLONE_VM | CLONE_THREAD (0x00010100) -> hi mask = 0
-                    val mask = filter[i + 2]
-                    if (mask.code == 0x54.toShort() && mask.k == 0) {
-                        foundInspection = true
-                    }
+                val jeqIns = filter[i + 2]
+                if (ldArgs.code == 0x20.toShort() && ldArgs.k == 20 && jeqIns.code == 0x15.toShort() && jeqIns.k == 0) {
+                    foundInspection = true
                 }
             }
         }
-        assertTrue(foundInspection, "Filter should inspect clone arguments for CLONE_THREAD")
+        assertTrue(foundInspection, "Filter should inspect clone arguments for CLONE_THREAD with non-vacuous argHi == 0 check")
     }
 
     @Test
@@ -554,30 +545,41 @@ class BpfFilterTest {
     }
 
     @Test
-    fun `test socket address family inspector allows AF_UNIX and blocks others under NO_NETWORK`() {
-        // Policy.NO_NETWORK blocks Syscall.SOCKET, resulting in ACT_ERRNO by default
+    fun `test socket address family inspector blocks AF_UNIX under NO_NETWORK unless explicitly opted in`() {
+        val eperm = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM
         val policy = Policy.NO_NETWORK
         val filter = BpfFilter.build(arch, policy.definition).instructions
-
         val socketNr = Syscall.SOCKET.numberFor(arch)
         assertTrue(socketNr >= 0, "socket syscall number must be valid")
+        // Without explicit allowedSocketDomains opt-in, AF_UNIX socket() must be denied under NO_NETWORK.
+        assertEquals(eperm, BpfSimulator.simulate(filter, socketNr, arch.audit, longArrayOf(1L, 1L, 0L)))
+        assertEquals(eperm, BpfSimulator.simulate(filter, socketNr, arch.audit, longArrayOf(2L, 1L, 0L)))
+        // With explicit opt-in via restrictSocketDomains(setOf(AF_UNIX)), AF_UNIX is allowed while AF_INET is denied.
+        val optInPolicy =
+            ProcessPolicyBuilder
+                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .block(Syscall.SOCKET)
+                .restrictSocketDomains(setOf(1))
+                .build()
+        val optInFilter = BpfFilter.build(arch, optInPolicy.definition).instructions
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, BpfSimulator.simulate(optInFilter, socketNr, arch.audit, longArrayOf(1L, 1L, 0L)))
+        assertEquals(eperm, BpfSimulator.simulate(optInFilter, socketNr, arch.audit, longArrayOf(2L, 1L, 0L)))
 
-        // Find the inspection block for Syscall.SOCKET
-        // It checks if arg[0] equals AF_UNIX (1).
-        // Let's verify by checking instructions structure for Syscall.SOCKET
-        var foundSocketInspection = false
-        for (i in filter.indices) {
-            val f = filter[i]
-            if (f.code == 0x15.toShort() && f.k == socketNr) {
-                // EqualsAny32 (int ABI): loads ONLY arg[0] LO (offset 16); high word ignored
-                val ldArgs = filter[i + 1]
-                if (ldArgs.code == 0x20.toShort() && ldArgs.k == 16) {
-                    foundSocketInspection = true
-                    break
-                }
-            }
-        }
-        assertTrue(foundSocketInspection, "BpfFilter should contain the socket address family argument inspection")
+        // SocketAddressFamilyInspector must never downgrade ACT_NOTIFY to ACT_ALLOW for explicitly listed domains.
+        val notifyFilter =
+            BpfFilter
+                .buildFromActions(
+                arch = arch,
+                syscallActions = mapOf(socketNr to SeccompAction.ACT_NOTIFY),
+                defaultAction = SeccompAction.ACT_ALLOW,
+                pipeline = BpfFilter.getSyscallInspectionPipeline(),
+                profilingMode = true,
+                allowedSocketDomains = setOf(1),
+            ).instructions
+        assertEquals(
+            NativeConstants.SECCOMP_RET_USER_NOTIF,
+            BpfSimulator.simulate(notifyFilter, socketNr, arch.audit, longArrayOf(1L, 1L, 0L)),
+        )
     }
 
     @Test
@@ -864,9 +866,10 @@ class BpfFilterTest {
         }
     }
 
-    @ParameterizedTest(name = "ThreadCloneInspector skips dead clone inspection on default-ALLOW when allowNonThreadClone is true ({0})")
+    @ParameterizedTest(name = "ThreadCloneInspector denies CLONE_NEW_* and high-32-bit flags even when allowNonThreadClone is true ({0})")
     @MethodSource("targetArchitectures")
     fun `ThreadCloneInspector skips dead clone inspection on default-ALLOW when clone is allowed`(targetArch: Arch) {
+        val eperm = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM
         val policy =
             ProcessPolicyBuilder
                 .denyList(RuntimeProfile.NATIVE_IMAGE)
@@ -874,18 +877,10 @@ class BpfFilterTest {
                 .build()
         val filter = BpfFilter.build(targetArch, policy.definition).instructions
         val cloneNr = targetArch[Syscall.CLONE]
-        assertFalse(
-            filter.any { it.code == 0x15.toShort() && it.k == cloneNr },
-            "Default-ALLOW policy with allowNonThreadClone=true and unblocked CLONE must not emit dead JEQ clone on ${targetArch.name}",
-        )
-        assertEquals(
-            NativeConstants.SECCOMP_RET_ALLOW,
-            BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0x00010000L)),
-        )
-        assertEquals(
-            NativeConstants.SECCOMP_RET_ALLOW,
-            BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0L)),
-        )
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0x00010000L)))
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0L)))
+        assertEquals(eperm, BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(0x10000000L)))
+        assertEquals(eperm, BpfSimulator.simulate(filter, cloneNr, targetArch.audit, longArrayOf(1L shl 33)))
     }
 
     @ParameterizedTest(name = "ThreadCloneInspector denies non-thread clone on default-ALLOW when allowNonThreadClone is false ({0})")

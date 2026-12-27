@@ -146,13 +146,8 @@ internal class SyscallAndIoctlWitnessTest {
             sortedSetOf(
                 "io.mazewall.enforcer.internal.seccomp.BpfFilter",
                 "io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller",
-                "io.mazewall.profiler.internal.engine.SubprocessUserNotifFilter",
-                "io.mazewall.profiler.internal.testing.TestProfilerBpfFilter",
                 "io.mazewall.seccomp.BpfBuilder",
-                "io.mazewall.seccomp.PortalWorkerSeccompComposer",
-                "io.mazewall.seccomp.SealedSpawnerSeccompComposer",
-                "io.mazewall.seccomp.SubprocessSeccompComposer",
-                "io.mazewall.seccomp.UserNotifDaemonSeccompComposer",
+                "io.mazewall.seccomp.BpfRuleCompiler",
             )
 
         val ALLOWED_BASE_IOCTLS: Set<String> = setOf("TCGETS", "FIONREAD", "FIONBIO", "FIOCLEX")

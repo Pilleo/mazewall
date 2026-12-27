@@ -88,17 +88,6 @@ public enum class UserNotifDaemonRole(
  */
 @MazewallInternal
 public object UserNotifDaemonSeccompComposer {
-    private val SAFE_PRCTL_OPTIONS: List<Int> =
-        listOf(
-            NativeConstants.PR_GET_DUMPABLE,
-            NativeConstants.PR_SET_NAME,
-            NativeConstants.PR_GET_NAME,
-            NativeConstants.PR_GET_SECCOMP,
-            NativeConstants.PR_SET_SECCOMP,
-            NativeConstants.PR_SET_NO_NEW_PRIVS,
-            NativeConstants.PR_GET_NO_NEW_PRIVS,
-        )
-
     private val BASE_ALLOWED_IOCTL_REQUESTS: List<Int> =
         listOf(
             NativeConstants.TCGETS,
@@ -141,6 +130,7 @@ public object UserNotifDaemonSeccompComposer {
             Syscall.RT_SIGQUEUEINFO,
             Syscall.RT_TGSIGQUEUEINFO,
             Syscall.SETSID,
+            Syscall.SENDTO,
         ) + SeccompComposerPrimitives.CROSS_PROCESS_AND_KERNEL_SURFACE_SYSCALLS +
             SeccompComposerPrimitives.READ_ONLY_FS_MUTATION_SYSCALLS
 
@@ -152,7 +142,6 @@ public object UserNotifDaemonSeccompComposer {
             Syscall.LISTEN,
             Syscall.ACCEPT,
             Syscall.ACCEPT4,
-            Syscall.SENDTO,
             Syscall.SENDMMSG,
             Syscall.RECVMMSG,
         )
@@ -176,38 +165,91 @@ public object UserNotifDaemonSeccompComposer {
         require((hostTargetPid == null) == (hostTargetPgid == null)) {
             "hostTargetPid and hostTargetPgid must both be provided or both be null"
         }
-        val builder =
-            BpfProgram
-                .builder()
-                .checkArch(arch)
-                .loadSyscallNr()
-
-        emitCloneAndPrctlRules(builder, arch, role.labelPrefix)
-        if (hostTargetPid != null && hostTargetPgid != null) {
-            SeccompComposerPrimitives.emitProtectedTargetSignalRules(
-                builder = builder,
+        val protectedTargets =
+            if (hostTargetPid != null && hostTargetPgid != null) {
+                listOf(ProtectedProcessTarget(hostTargetPid, hostTargetPgid))
+            } else {
+                emptyList()
+            }
+        val allowedIoctls = allowedIoctlsFor(role)
+        val customRules =
+            buildList {
+                add(BpfCustomRule(syscalls = listOf(Syscall.CLONE3), label = "${role.labelPrefix}_clone3") { deny(NativeConstants.ENOSYS) })
+                add(
+                    BpfCustomRule(syscalls = listOf(Syscall.CLONE), label = "${role.labelPrefix}_clone") {
+                        val denyLabel = nextLabel("${role.labelPrefix}_clone_deny")
+                        loadAbsolute(argHi(0))
+                        jumpIfEqual(0, jf = denyLabel)
+                        loadAbsolute(argLo(0))
+                        jumpIfSet(NativeConstants.CLONE_NEW_MASK, jt = denyLabel)
+                        jumpIfSet(CLONE_THREAD_FLAG, jf = denyLabel)
+                        allow()
+                        mark(denyLabel)
+                        deny(NativeConstants.EPERM)
+                    },
+                )
+                add(SeccompComposerPrimitives.prctlAllowlistCustomRule(SeccompComposerPrimitives.SAFE_PRCTL_OPTIONS, role.labelPrefix))
+                // Always emit KILL/TGKILL/SETPGID guards (even when hostTargetPid == null) to block 0/-1/PGID escape.
+                addAll(SeccompComposerPrimitives.protectedTargetSignalCustomRules(protectedTargets, role.labelPrefix))
+                add(SeccompComposerPrimitives.asyncFcntlCustomRule(role.labelPrefix))
+                add(
+                    BpfCustomRule(syscalls = listOf(Syscall.IOCTL), label = "${role.labelPrefix}_ioctl") {
+                        val allowLabel = nextLabel("${role.labelPrefix}_ioctl_allow")
+                        val denyLabel = nextLabel("${role.labelPrefix}_ioctl_deny")
+                        loadAbsolute(argHi(1))
+                        jumpIfEqual(0, jf = denyLabel)
+                        loadAbsolute(argLo(1))
+                        for (req in allowedIoctls) {
+                            jumpIfEqual(req, jt = allowLabel)
+                        }
+                        mark(denyLabel)
+                        deny(NativeConstants.EPERM)
+                        mark(allowLabel)
+                        allow()
+                    },
+                )
+                if (role.enforceReadOnlyOpenInBpf) {
+                    add(
+                        BpfCustomRule(syscalls = listOf(Syscall.OPENAT), label = "${role.labelPrefix}_openat") {
+                            val denyLabel = nextLabel("${role.labelPrefix}_openat_write_deny")
+                            loadAbsolute(argLo(2))
+                            jumpIfSet(OPEN_WRITE_FLAGS_MASK, jt = denyLabel)
+                            allow()
+                            mark(denyLabel)
+                            deny(NativeConstants.EPERM)
+                        },
+                    )
+                    if (Syscall.OPEN.numberFor(arch) >= 0) {
+                        add(
+                            BpfCustomRule(syscalls = listOf(Syscall.OPEN), label = "${role.labelPrefix}_open") {
+                                val denyLabel = nextLabel("${role.labelPrefix}_open_write_deny")
+                                loadAbsolute(argLo(1))
+                                jumpIfSet(OPEN_WRITE_FLAGS_MASK, jt = denyLabel)
+                                allow()
+                                mark(denyLabel)
+                                deny(NativeConstants.EPERM)
+                            },
+                        )
+                    }
+                }
+                addAll(SeccompComposerPrimitives.resourceSelfOnlyCustomRules(role.labelPrefix))
+            }
+        return BpfRuleCompiler.compile(
+            BpfRuleSet(
                 arch = arch,
-                targets = listOf(ProtectedProcessTarget(hostTargetPid, hostTargetPgid)),
-                labelPrefix = role.labelPrefix,
-            )
-        }
-        SeccompComposerPrimitives.emitAsyncFcntlRule(builder, arch, labelPrefix = role.labelPrefix)
-        emitIoctlAllowlistRule(builder, arch, role)
-        if (role.enforceReadOnlyOpenInBpf) {
-            emitReadOnlyOpenRules(builder, arch, role.labelPrefix)
-        }
-        SeccompComposerPrimitives.emitResourceSelfOnlyRules(builder, arch, checkArgHi = true, labelPrefix = role.labelPrefix)
-        SeccompComposerPrimitives.emitUnconditionalEpermDenylist(
-            builder = builder,
-            arch = arch,
-            syscalls = deniedSyscallsFor(role),
-            extraNrs = SyscallGroups.numbersFor(arch, SyscallGroups.EXTRA_HARDENING_ALL),
-            labelPrefix = role.labelPrefix,
-            criticalOverlapMessagePrefix = "USER_NOTIF daemon Seccomp denylist overlapped JVM critical syscalls for ${role.name}",
+                customRules = customRules,
+                actionGroups =
+                    listOf(
+                        BpfActionGroup(
+                            action = SeccompAction.ACT_ERRNO(NativeConstants.EPERM),
+                            syscalls = deniedSyscallsFor(role),
+                            extraNumbers = SyscallGroups.numbersFor(arch, SyscallGroups.EXTRA_HARDENING_ALL),
+                            labelPrefix = "${role.labelPrefix}_eperm",
+                        ),
+                    ),
+                criticalOverlapMessagePrefix = "USER_NOTIF daemon Seccomp denylist overlapped JVM critical syscalls for ${role.name}",
+            ),
         )
-
-        val program = builder.ret(SeccompAction.ACT_ALLOW).build()
-        return BpfStaticVerifier.verify(program)
     }
 
     internal fun deniedSyscallsFor(role: UserNotifDaemonRole): List<Syscall> =
@@ -247,76 +289,4 @@ public object UserNotifDaemonSeccompComposer {
                 add(NativeConstants.SECCOMP_IOCTL_NOTIF_ADDFD.toInt())
             }
         }
-
-    private fun emitCloneAndPrctlRules(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-        labelPrefix: String,
-    ) {
-        builder.expect(Syscall.CLONE3, arch) { deny(NativeConstants.ENOSYS) }
-        builder.expect(Syscall.CLONE, arch) {
-            val denyLabel = nextLabel("${labelPrefix}_clone_deny")
-            loadAbsolute(argHi(0))
-            jumpIfEqual(0, jf = denyLabel)
-            loadAbsolute(argLo(0))
-            jumpIfSet(NativeConstants.CLONE_NEW_MASK, jt = denyLabel)
-            jumpIfSet(CLONE_THREAD_FLAG, jf = denyLabel)
-            allow()
-            mark(denyLabel)
-            deny(NativeConstants.EPERM)
-        }
-        SeccompComposerPrimitives.emitPrctlAllowlistRule(
-            builder = builder,
-            arch = arch,
-            allowedOptions = SAFE_PRCTL_OPTIONS,
-            labelPrefix = labelPrefix,
-        )
-    }
-
-    private fun emitReadOnlyOpenRules(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-        labelPrefix: String,
-    ) {
-        builder.expect(Syscall.OPENAT, arch) {
-            val denyLabel = nextLabel("${labelPrefix}_openat_write_deny")
-            loadAbsolute(argLo(2))
-            jumpIfSet(OPEN_WRITE_FLAGS_MASK, jt = denyLabel)
-            allow()
-            mark(denyLabel)
-            deny(NativeConstants.EPERM)
-        }
-        if (Syscall.OPEN.numberFor(arch) >= 0) {
-            builder.expect(Syscall.OPEN, arch) {
-                val denyLabel = nextLabel("${labelPrefix}_open_write_deny")
-                loadAbsolute(argLo(1))
-                jumpIfSet(OPEN_WRITE_FLAGS_MASK, jt = denyLabel)
-                allow()
-                mark(denyLabel)
-                deny(NativeConstants.EPERM)
-            }
-        }
-    }
-
-    private fun emitIoctlAllowlistRule(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-        role: UserNotifDaemonRole,
-    ) {
-        val allowed = allowedIoctlsFor(role)
-        builder.expect(Syscall.IOCTL, arch) {
-            val allowLabel = nextLabel("${role.labelPrefix}_ioctl_allow")
-            val denyLabel = nextLabel("${role.labelPrefix}_ioctl_deny")
-            loadAbsolute(argHi(1))
-            jumpIfEqual(0, jf = denyLabel)
-            loadAbsolute(argLo(1))
-            for (req in allowed) {
-                jumpIfEqual(req, jt = allowLabel)
-            }
-            mark(denyLabel)
-            deny(NativeConstants.EPERM)
-            mark(allowLabel)
-            allow()
-        }
-    }
 }

@@ -59,11 +59,27 @@ internal object SeccompComposerPrimitives {
             Syscall.SCHED_SETATTR,
         )
 
+    const val TIOCSTI = 0x5412
+    const val TIOCLINUX = 0x541C
+
+    val SAFE_PRCTL_OPTIONS: List<Int> =
+        listOf(
+            NativeConstants.PR_GET_DUMPABLE,
+            NativeConstants.PR_SET_NAME,
+            NativeConstants.PR_GET_NAME,
+            NativeConstants.PR_GET_SECCOMP,
+            NativeConstants.PR_SET_SECCOMP,
+            NativeConstants.PR_SET_NO_NEW_PRIVS,
+            NativeConstants.PR_GET_NO_NEW_PRIVS,
+        )
+
     val DENIED_IOCTL_REQUESTS: List<Int> =
         listOf(
             NativeConstants.FIOSETOWN,
             NativeConstants.SIOCSPGRP,
             NativeConstants.FIOASYNC,
+            TIOCSTI,
+            TIOCLINUX,
         )
 
     val CROSS_PROCESS_AND_KERNEL_SURFACE_SYSCALLS: List<Syscall> =
@@ -156,12 +172,16 @@ internal object SeccompComposerPrimitives {
             val allowLabel = nextLabel("${labelPrefix}_fcntl_allow")
             val denyLabel = nextLabel("${labelPrefix}_fcntl_deny")
             val checkSetfl = nextLabel("${labelPrefix}_fcntl_setfl")
+            loadAbsolute(argHi(1))
+            jumpIfEqual(0, jf = denyLabel)
             loadAbsolute(argLo(1))
             for (cmd in DENIED_FCNTL_COMMANDS) {
                 jumpIfEqual(cmd, jt = denyLabel)
             }
             jumpIfEqual(NativeConstants.F_SETFL, jt = checkSetfl, jf = allowLabel)
             mark(checkSetfl)
+            loadAbsolute(argHi(2))
+            jumpIfEqual(0, jf = denyLabel)
             loadAbsolute(argLo(2))
             jumpIfSet(NativeConstants.O_ASYNC, jt = denyLabel, jf = allowLabel)
             mark(allowLabel)
@@ -178,6 +198,8 @@ internal object SeccompComposerPrimitives {
     ) {
         builder.expect(Syscall.IOCTL, arch) {
             val denyLabel = nextLabel("${labelPrefix}_ioctl_deny")
+            loadAbsolute(argHi(1))
+            jumpIfEqual(0, jf = denyLabel)
             loadAbsolute(argLo(1))
             for (req in DENIED_IOCTL_REQUESTS) {
                 jumpIfEqual(req, jt = denyLabel)
@@ -278,7 +300,7 @@ internal object SeccompComposerPrimitives {
     fun emitResourceSelfOnlyRules(
         builder: BpfBuilder.Active,
         arch: Arch,
-        checkArgHi: Boolean,
+        checkArgHi: Boolean = true,
         labelPrefix: String,
     ) {
         for (syscall in RESOURCE_SELF_ONLY_SYSCALLS) {
@@ -407,6 +429,197 @@ internal object SeccompComposerPrimitives {
         }
     }
 
+    fun resourceSelfOnlyCustomRules(labelPrefix: String): List<BpfCustomRule> =
+        RESOURCE_SELF_ONLY_SYSCALLS.map { syscall ->
+            BpfCustomRule(
+                syscalls = listOf(syscall),
+                label = "${labelPrefix}_${syscall.name.lowercase(java.util.Locale.ROOT)}",
+            ) {
+                val denyLabel = nextLabel("${labelPrefix}_${syscall.name.lowercase(java.util.Locale.ROOT)}_deny")
+                loadAbsolute(argHi(0))
+                jumpIfEqual(0, jf = denyLabel)
+                loadAbsolute(argLo(0))
+                jumpIfEqual(0, jf = denyLabel)
+                allow()
+                mark(denyLabel)
+                deny(NativeConstants.EPERM)
+            }
+        } +
+            BpfCustomRule(
+                syscalls = listOf(Syscall.SETPRIORITY),
+                label = "${labelPrefix}_setpriority",
+            ) {
+                val denyLabel = nextLabel("${labelPrefix}_setpriority_deny")
+                loadAbsolute(argHi(0))
+                jumpIfEqual(0, jf = denyLabel)
+                loadAbsolute(argLo(0))
+                jumpIfEqual(NativeConstants.PRIO_PROCESS, jf = denyLabel)
+                loadAbsolute(argHi(1))
+                jumpIfEqual(0, jf = denyLabel)
+                loadAbsolute(argLo(1))
+                jumpIfEqual(0, jf = denyLabel)
+                allow()
+                mark(denyLabel)
+                deny(NativeConstants.EPERM)
+            }
+
+    fun protectedTargetSignalCustomRules(
+        targets: List<ProtectedProcessTarget>,
+        labelPrefix: String,
+    ): List<BpfCustomRule> {
+        val deniedKillTargets =
+            buildSet {
+                add(0)
+                add(-1)
+                targets.forEach { target ->
+                    add(target.tgid)
+                    add(-target.pgid)
+                }
+            }
+        val deniedTgkillTargets = targets.mapTo(LinkedHashSet()) { it.tgid }
+        return listOf(
+            BpfCustomRule(syscalls = listOf(Syscall.SETPGID), label = "${labelPrefix}_setpgid") {
+                val denyLabel = nextLabel("${labelPrefix}_setpgid_deny")
+                loadAbsolute(argLo(0))
+                jumpIfEqual(0, jf = denyLabel)
+                loadAbsolute(argLo(1))
+                jumpIfEqual(0, jf = denyLabel)
+                allow()
+                mark(denyLabel)
+                deny(NativeConstants.EPERM)
+            },
+            BpfCustomRule(syscalls = listOf(Syscall.KILL), label = "${labelPrefix}_kill") {
+                val denyLabel = nextLabel("${labelPrefix}_kill_deny")
+                loadAbsolute(argLo(0))
+                for (target in deniedKillTargets) {
+                    jumpIfEqual(target, jt = denyLabel)
+                }
+                allow()
+                mark(denyLabel)
+                deny(NativeConstants.EPERM)
+            },
+            BpfCustomRule(syscalls = listOf(Syscall.TGKILL), label = "${labelPrefix}_tgkill") {
+                val denyLabel = nextLabel("${labelPrefix}_tgkill_deny")
+                loadAbsolute(argLo(0))
+                for (tgid in deniedTgkillTargets) {
+                    jumpIfEqual(tgid, jt = denyLabel)
+                }
+                jumpIfEqual(0, jt = denyLabel)
+                jumpIfSet(Int.MIN_VALUE, jt = denyLabel)
+                allow()
+                mark(denyLabel)
+                deny(NativeConstants.EPERM)
+            },
+        )
+    }
+
+    fun prctlAllowlistCustomRule(
+        allowedOptions: List<Int>,
+        labelPrefix: String,
+    ): BpfCustomRule =
+        BpfCustomRule(syscalls = listOf(Syscall.PRCTL), label = "${labelPrefix}_prctl") {
+            val allowLabel = nextLabel("${labelPrefix}_prctl_allow")
+            val denyLabel = nextLabel("${labelPrefix}_prctl_deny")
+            loadAbsolute(argHi(0))
+            jumpIfEqual(0, jf = denyLabel)
+            loadAbsolute(argLo(0))
+            for (option in allowedOptions) {
+                jumpIfEqual(option, jt = allowLabel)
+            }
+            mark(denyLabel)
+            deny(NativeConstants.EPERM)
+            mark(allowLabel)
+            allow()
+        }
+
+    fun asyncFcntlCustomRule(labelPrefix: String): BpfCustomRule =
+        BpfCustomRule(syscalls = listOf(Syscall.FCNTL), label = "${labelPrefix}_fcntl") {
+            val allowLabel = nextLabel("${labelPrefix}_fcntl_allow")
+            val denyLabel = nextLabel("${labelPrefix}_fcntl_deny")
+            val checkSetfl = nextLabel("${labelPrefix}_fcntl_setfl")
+            loadAbsolute(argHi(1))
+            jumpIfEqual(0, jf = denyLabel)
+            loadAbsolute(argLo(1))
+            for (cmd in DENIED_FCNTL_COMMANDS) {
+                jumpIfEqual(cmd, jt = denyLabel)
+            }
+            jumpIfEqual(NativeConstants.F_SETFL, jt = checkSetfl, jf = allowLabel)
+            mark(checkSetfl)
+            loadAbsolute(argHi(2))
+            jumpIfEqual(0, jf = denyLabel)
+            loadAbsolute(argLo(2))
+            jumpIfSet(NativeConstants.O_ASYNC, jt = denyLabel, jf = allowLabel)
+            mark(allowLabel)
+            allow()
+            mark(denyLabel)
+            deny(NativeConstants.EPERM)
+        }
+
+    fun deniedIoctlCustomRule(labelPrefix: String): BpfCustomRule =
+        BpfCustomRule(syscalls = listOf(Syscall.IOCTL), label = "${labelPrefix}_ioctl") {
+            val denyLabel = nextLabel("${labelPrefix}_ioctl_deny")
+            loadAbsolute(argHi(1))
+            jumpIfEqual(0, jf = denyLabel)
+            loadAbsolute(argLo(1))
+            for (req in DENIED_IOCTL_REQUESTS) {
+                jumpIfEqual(req, jt = denyLabel)
+            }
+            allow()
+            mark(denyLabel)
+            deny(NativeConstants.EPERM)
+        }
+
+    fun execveatNoEmptyPathCustomRule(labelPrefix: String): BpfCustomRule =
+        BpfCustomRule(syscalls = listOf(Syscall.EXECVEAT), label = "${labelPrefix}_execveat") {
+            val denyLabel = nextLabel("${labelPrefix}_execveat_deny")
+            loadAbsolute(argLo(EXECVEAT_FLAGS_ARG_INDEX))
+            jumpIfSet(NativeConstants.AT_EMPTY_PATH, jt = denyLabel)
+            allow()
+            mark(denyLabel)
+            deny(NativeConstants.EPERM)
+        }
+
+    fun wxMemoryProtectionCustomRules(
+        allowDynamicSharedLibs: Boolean,
+        labelPrefix: String,
+    ): List<BpfCustomRule> =
+        PROT_EXEC_ONLY_SYSCALLS.map { syscall ->
+            BpfCustomRule(
+                syscalls = listOf(syscall),
+                label = "${labelPrefix}_${syscall.name.lowercase(java.util.Locale.ROOT)}",
+            ) {
+                val denyLabel = nextLabel("${labelPrefix}_${syscall.name.lowercase(java.util.Locale.ROOT)}_deny")
+                loadAbsolute(argHi(MMAP_PROT_ARG_INDEX))
+                jumpIfEqual(0, jf = denyLabel)
+                loadAbsolute(argLo(MMAP_PROT_ARG_INDEX))
+                jumpIfSet(PROT_EXEC_FLAG, jt = denyLabel)
+                allow()
+                mark(denyLabel)
+                deny(NativeConstants.EPERM)
+            }
+        } +
+            BpfCustomRule(syscalls = listOf(Syscall.MMAP), label = "${labelPrefix}_mmap") {
+                val allowLabel = nextLabel("${labelPrefix}_mmap_allow")
+                val denyLabel = nextLabel("${labelPrefix}_mmap_deny")
+                loadAbsolute(argHi(MMAP_PROT_ARG_INDEX))
+                jumpIfEqual(0, jf = denyLabel)
+                loadAbsolute(argLo(MMAP_PROT_ARG_INDEX))
+                jumpIfSet(PROT_EXEC_FLAG, jf = allowLabel)
+                if (!allowDynamicSharedLibs) {
+                    jumpUnconditional(denyLabel)
+                } else {
+                    jumpIfSet(PROT_WRITE_FLAG, jt = denyLabel)
+                    loadAbsolute(argHi(MMAP_FLAGS_ARG_INDEX))
+                    jumpIfEqual(0, jf = denyLabel)
+                    loadAbsolute(argLo(MMAP_FLAGS_ARG_INDEX))
+                    jumpIfSet(MAP_ANONYMOUS_FLAG, jt = denyLabel, jf = allowLabel)
+                }
+                mark(allowLabel)
+                allow()
+                mark(denyLabel)
+                deny(NativeConstants.EPERM)
+            }
+
     fun emitUnconditionalEpermDenylist(
         builder: BpfBuilder.Active,
         arch: Arch,
@@ -426,15 +639,11 @@ internal object SeccompComposerPrimitives {
                 "$criticalOverlapMessagePrefix: ${nrs.filter { it in critical }}"
             }
         }
-        builder.loadAbsolute(BpfFilter.SECCOMP_DATA_NR_OFFSET)
-        val denyLabel = builder.nextLabel("${labelPrefix}_eperm")
-        val skipLabel = builder.nextLabel("${labelPrefix}_allow")
-        for (nr in nrs) {
-            builder.jumpIfEqual(nr, jt = denyLabel)
-        }
-        builder.jumpUnconditional(skipLabel)
-        builder.mark(denyLabel)
-        builder.ret(SeccompAction.ACT_ERRNO(NativeConstants.EPERM))
-        builder.mark(skipLabel)
+        BpfRuleCompiler.emitChunkedGroup(
+            builder = builder,
+            nrs = nrs,
+            action = SeccompAction.ACT_ERRNO(NativeConstants.EPERM),
+            labelPrefix = labelPrefix,
+        )
     }
 }

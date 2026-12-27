@@ -22,17 +22,6 @@ import io.mazewall.seccomp.SeccompComposerPrimitives.emitTcpConnectSocketRule
  * restricted at the child layer unless also allowed by the child's per-entry policy.
  */
 internal object SealedSpawnerSeccompComposer {
-    private val SAFE_HELPER_PRCTL_OPTIONS: List<Int> =
-        listOf(
-            NativeConstants.PR_GET_DUMPABLE,
-            NativeConstants.PR_SET_NAME,
-            NativeConstants.PR_GET_NAME,
-            NativeConstants.PR_GET_SECCOMP,
-            NativeConstants.PR_SET_SECCOMP,
-            NativeConstants.PR_SET_NO_NEW_PRIVS,
-            NativeConstants.PR_GET_NO_NEW_PRIVS,
-        )
-
     private val UNCONDITIONAL_EPERM_SYSCALLS: List<Syscall> =
         listOf(
             // Socket server / datagram fan-out disabled in helper
@@ -95,124 +84,76 @@ internal object SealedSpawnerSeccompComposer {
         allowChildFork: Boolean,
         helperTarget: ProtectedProcessTarget? = null,
     ): BpfProgram<BpfStatus.Verified> {
-        val builder =
-            BpfProgram
-                .builder()
-                .checkArch(arch)
-                .loadSyscallNr()
-
-        emitCloneAndExecRules(builder, arch, allowChildFork)
-        emitPrctlAndMemoryWxRules(builder, arch, allowDynamicSharedLibs)
-        emitPidfdOpenRule(builder, arch, hostTarget, helperTarget)
-        SeccompComposerPrimitives.emitProtectedTargetSignalRules(
-            builder = builder,
-            arch = arch,
-            targets = listOf(hostTarget),
-            labelPrefix = "helper",
-        )
-        SeccompComposerPrimitives.emitAsyncFcntlRule(builder, arch, labelPrefix = "helper")
-        SeccompComposerPrimitives.emitDeniedIoctlRule(builder, arch, labelPrefix = "helper")
-        SeccompComposerPrimitives.emitResourceSelfOnlyRules(builder, arch, checkArgHi = false, labelPrefix = "helper")
-        emitSocketRules(builder, arch, allowTcpConnect)
+        val customRules =
+            buildList {
+                add(BpfCustomRule(syscalls = listOf(Syscall.CLONE3), label = "helper_clone3") { deny(NativeConstants.ENOSYS) })
+                add(
+                    BpfCustomRule(syscalls = listOf(Syscall.CLONE), label = "helper_clone") {
+                        val allowLabel = nextLabel("helper_clone_allow")
+                        val denyLabel = nextLabel("helper_clone_deny")
+                        loadAbsolute(argHi(0))
+                        jumpIfEqual(0, jf = denyLabel)
+                        loadAbsolute(argLo(0))
+                        jumpIfSet(NativeConstants.CLONE_NEW_MASK, jt = denyLabel)
+                        if (allowChildFork) {
+                            jumpUnconditional(allowLabel)
+                        } else {
+                            jumpIfSet(CLONE_THREAD_FLAG, jt = allowLabel)
+                            and(CLONE_VM_VFORK_MASK)
+                            jumpIfEqual(CLONE_VM_VFORK_MASK, jt = allowLabel, jf = denyLabel)
+                        }
+                        mark(allowLabel)
+                        allow()
+                        mark(denyLabel)
+                        deny(NativeConstants.EPERM)
+                    },
+                )
+                add(SeccompComposerPrimitives.execveatNoEmptyPathCustomRule("helper"))
+                add(SeccompComposerPrimitives.prctlAllowlistCustomRule(SeccompComposerPrimitives.SAFE_PRCTL_OPTIONS, "helper"))
+                addAll(SeccompComposerPrimitives.wxMemoryProtectionCustomRules(allowDynamicSharedLibs, "helper"))
+                add(
+                    BpfCustomRule(syscalls = listOf(Syscall.PIDFD_OPEN), label = "helper_pidfd_open") {
+                        val denyLabel = nextLabel("helper_pidfd_open_deny")
+                        loadAbsolute(argHi(0))
+                        jumpIfEqual(0, jf = denyLabel)
+                        loadAbsolute(argLo(0))
+                        jumpIfEqual(0, jt = denyLabel)
+                        jumpIfSet(Int.MIN_VALUE, jt = denyLabel)
+                        jumpIfEqual(hostTarget.tgid, jt = denyLabel)
+                        if (helperTarget != null && helperTarget.tgid != hostTarget.tgid) {
+                            jumpIfEqual(helperTarget.tgid, jt = denyLabel)
+                        }
+                        allow()
+                        mark(denyLabel)
+                        deny(NativeConstants.EPERM)
+                    },
+                )
+                addAll(SeccompComposerPrimitives.protectedTargetSignalCustomRules(listOf(hostTarget), "helper"))
+                add(SeccompComposerPrimitives.asyncFcntlCustomRule("helper"))
+                add(SeccompComposerPrimitives.deniedIoctlCustomRule("helper"))
+                addAll(SeccompComposerPrimitives.resourceSelfOnlyCustomRules("helper"))
+                add(BpfCustomRule(syscalls = listOf(Syscall.SOCKETPAIR), label = "helper_socketpair") { emitRestrictedUnixSocketPair("helper") })
+                if (allowTcpConnect) {
+                    add(BpfCustomRule(syscalls = listOf(Syscall.SOCKET), label = "helper_socket") { emitTcpConnectSocketRule(allowUnix = false, labelPrefix = "helper") })
+                }
+            }
+        val extraNetworkDenials = if (allowTcpConnect) emptyList() else listOf(Syscall.SOCKET, Syscall.CONNECT)
         val forkDenials = if (allowChildFork) emptyList() else listOf(Syscall.FORK, Syscall.VFORK)
-        SeccompComposerPrimitives.emitUnconditionalEpermDenylist(
-            builder = builder,
-            arch = arch,
-            syscalls = UNCONDITIONAL_EPERM_SYSCALLS + forkDenials,
-            extraNrs = SyscallGroups.numbersFor(arch, SyscallGroups.EXTRA_HARDENING_ALL),
-            labelPrefix = "helper",
-            criticalOverlapMessagePrefix = "Sealed spawner Layer 1 Seccomp denylist overlapped JVM critical syscalls",
+        return BpfRuleCompiler.compile(
+            BpfRuleSet(
+                arch = arch,
+                customRules = customRules,
+                actionGroups =
+                    listOf(
+                        BpfActionGroup(
+                            action = SeccompAction.ACT_ERRNO(NativeConstants.EPERM),
+                            syscalls = UNCONDITIONAL_EPERM_SYSCALLS + extraNetworkDenials + forkDenials,
+                            extraNumbers = SyscallGroups.numbersFor(arch, SyscallGroups.EXTRA_HARDENING_ALL),
+                            labelPrefix = "helper_eperm",
+                        ),
+                    ),
+                criticalOverlapMessagePrefix = "Sealed spawner Layer 1 Seccomp denylist overlapped JVM critical syscalls",
+            ),
         )
-
-        val program = builder.ret(SeccompAction.ACT_ALLOW).build()
-        return BpfStaticVerifier.verify(program)
-    }
-
-    private fun emitCloneAndExecRules(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-        allowChildFork: Boolean,
-    ) {
-        builder.expect(Syscall.CLONE3, arch) { deny(NativeConstants.ENOSYS) }
-        builder.expect(Syscall.CLONE, arch) {
-            val allowLabel = nextLabel("helper_clone_allow")
-            val denyLabel = nextLabel("helper_clone_deny")
-            loadAbsolute(argHi(0))
-            jumpIfEqual(0, jf = denyLabel)
-            loadAbsolute(argLo(0))
-            jumpIfSet(NativeConstants.CLONE_NEW_MASK, jt = denyLabel)
-            if (allowChildFork) {
-                jumpUnconditional(allowLabel)
-            } else {
-                jumpIfSet(CLONE_THREAD_FLAG, jt = allowLabel)
-                and(CLONE_VM_VFORK_MASK)
-                jumpIfEqual(CLONE_VM_VFORK_MASK, jt = allowLabel, jf = denyLabel)
-            }
-            mark(allowLabel)
-            allow()
-            mark(denyLabel)
-            deny(NativeConstants.EPERM)
-        }
-        SeccompComposerPrimitives.emitExecveatNoEmptyPathRule(builder, arch, labelPrefix = "helper")
-    }
-
-    private fun emitPidfdOpenRule(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-        hostTarget: ProtectedProcessTarget,
-        helperTarget: ProtectedProcessTarget?,
-    ) {
-        builder.expect(Syscall.PIDFD_OPEN, arch) {
-            val denyLabel = nextLabel("helper_pidfd_open_deny")
-            loadAbsolute(argHi(0))
-            jumpIfEqual(0, jf = denyLabel)
-            loadAbsolute(argLo(0))
-            jumpIfEqual(0, jt = denyLabel)
-            jumpIfSet(Int.MIN_VALUE, jt = denyLabel)
-            jumpIfEqual(hostTarget.tgid, jt = denyLabel)
-            if (helperTarget != null && helperTarget.tgid != hostTarget.tgid) {
-                jumpIfEqual(helperTarget.tgid, jt = denyLabel)
-            }
-            allow()
-            mark(denyLabel)
-            deny(NativeConstants.EPERM)
-        }
-    }
-
-    private fun emitPrctlAndMemoryWxRules(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-        allowDynamicSharedLibs: Boolean,
-    ) {
-        SeccompComposerPrimitives.emitPrctlAllowlistRule(
-            builder = builder,
-            arch = arch,
-            allowedOptions = SAFE_HELPER_PRCTL_OPTIONS,
-            labelPrefix = "helper",
-        )
-        SeccompComposerPrimitives.emitWxMemoryProtectionRules(
-            builder = builder,
-            arch = arch,
-            allowDynamicSharedLibs = allowDynamicSharedLibs,
-            labelPrefix = "helper",
-        )
-    }
-
-    private fun emitSocketRules(
-        builder: BpfBuilder.Active,
-        arch: Arch,
-        allowTcpConnect: Boolean,
-    ) {
-        builder.expect(Syscall.SOCKETPAIR, arch) { emitRestrictedUnixSocketPair(labelPrefix = "helper") }
-        builder.expect(Syscall.SOCKET, arch) {
-            if (!allowTcpConnect) {
-                deny(NativeConstants.EPERM)
-            } else {
-                emitTcpConnectSocketRule(allowUnix = false, labelPrefix = "helper")
-            }
-        }
-        if (!allowTcpConnect) {
-            builder.expect(Syscall.CONNECT, arch) { deny(NativeConstants.EPERM) }
-        }
     }
 }

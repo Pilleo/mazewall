@@ -272,31 +272,78 @@ public object BpfFilter {
                             ret(ifMatchedNative)
                         }
 
-                    is ArgCheck.MaskEquals -> {
-                        val maskHi = (check.mask ushr 32).toInt()
-                        val expectedHi = (check.expected ushr 32).toInt()
-                        val maskLo = check.mask.toInt()
-                        val expectedLo = check.expected.toInt()
-
-                        val checkLoLabel = nextLabel("${labelPrefix}_check_lo")
-                        val denyLabel = nextLabel("${labelPrefix}_deny")
-                        val allowLabel = nextLabel("${labelPrefix}_allow")
-
-                        // A = (args[i][63:32] & mask[63:32]); both words must match for a 64-bit match.
-                        loadAbsolute(argOffsetHi)
-                        and(maskHi)
-                        jumpIfEqual(expectedHi, jt = checkLoLabel, jf = denyLabel)
-                        mark(checkLoLabel)
-                        // A = (args[i][31:0] & mask[31:0]); a mismatch takes the unmatched action.
-                        loadAbsolute(argOffsetLo)
-                        and(maskLo)
-                        jumpIfEqual(expectedLo, jt = allowLabel, jf = denyLabel)
-                        mark(denyLabel)
-                        ret(ifNotMatchedNative)
-                        mark(allowLabel)
-                        ret(ifMatchedNative)
-                    }
+                    is ArgCheck.MaskEquals ->
+                        emitMaskEquals(
+                            check = check,
+                            argOffsetLo = argOffsetLo,
+                            argOffsetHi = argOffsetHi,
+                            labelPrefix = labelPrefix,
+                            ifMatchedNative = ifMatchedNative,
+                            ifNotMatchedNative = ifNotMatchedNative,
+                        )
                 }
+            }
+        }
+    }
+
+    private fun BpfBuilder.Active.emitMaskEquals(
+        check: ArgCheck.MaskEquals,
+        argOffsetLo: Int,
+        argOffsetHi: Int,
+        labelPrefix: String,
+        ifMatchedNative: SeccompAction,
+        ifNotMatchedNative: SeccompAction,
+    ): BpfBuilder.Terminated {
+        val maskHi = (check.mask ushr 32).toInt()
+        val expectedHi = (check.expected ushr 32).toInt()
+        val maskLo = check.mask.toInt()
+        val expectedLo = check.expected.toInt()
+
+        return when {
+            maskHi == 0 && maskLo == 0 -> ret(ifMatchedNative)
+            maskHi == 0 -> {
+                // Never emit a vacuous (argHi & 0) == 0 check: enforce argHi == 0 so upper-32-bit
+                // flags (e.g. CLONE_INTO_CGROUP = 1L << 33) cannot silently bypass the check.
+                val checkLoLabel = nextLabel("${labelPrefix}_check_lo")
+                val denyLabel = nextLabel("${labelPrefix}_deny")
+                val allowLabel = nextLabel("${labelPrefix}_allow")
+                loadAbsolute(argOffsetHi)
+                jumpIfEqual(0, jt = checkLoLabel, jf = denyLabel)
+                mark(checkLoLabel)
+                loadAbsolute(argOffsetLo)
+                and(maskLo)
+                jumpIfEqual(expectedLo, jt = allowLabel, jf = denyLabel)
+                mark(denyLabel)
+                ret(ifNotMatchedNative)
+                mark(allowLabel)
+                ret(ifMatchedNative)
+            }
+            maskLo == 0 -> {
+                val denyLabel = nextLabel("${labelPrefix}_deny")
+                val allowLabel = nextLabel("${labelPrefix}_allow")
+                loadAbsolute(argOffsetHi)
+                and(maskHi)
+                jumpIfEqual(expectedHi, jt = allowLabel, jf = denyLabel)
+                mark(denyLabel)
+                ret(ifNotMatchedNative)
+                mark(allowLabel)
+                ret(ifMatchedNative)
+            }
+            else -> {
+                val checkLoLabel = nextLabel("${labelPrefix}_check_lo")
+                val denyLabel = nextLabel("${labelPrefix}_deny")
+                val allowLabel = nextLabel("${labelPrefix}_allow")
+                loadAbsolute(argOffsetHi)
+                and(maskHi)
+                jumpIfEqual(expectedHi, jt = checkLoLabel, jf = denyLabel)
+                mark(checkLoLabel)
+                loadAbsolute(argOffsetLo)
+                and(maskLo)
+                jumpIfEqual(expectedLo, jt = allowLabel, jf = denyLabel)
+                mark(denyLabel)
+                ret(ifNotMatchedNative)
+                mark(allowLabel)
+                ret(ifMatchedNative)
             }
         }
     }
@@ -424,7 +471,7 @@ public object BpfFilter {
         defaultAction: SeccompAction,
     ) {
         val families = listOf(
-            "open" to listOf(arch[Syscall.OPEN], arch[Syscall.OPENAT], arch[Syscall.OPENAT2]),
+            "open" to listOf(arch[Syscall.OPEN], arch[Syscall.OPENAT], arch[Syscall.OPENAT2], arch[Syscall.CREAT]),
             "accept" to listOf(arch[Syscall.ACCEPT], arch[Syscall.ACCEPT4]),
             "exec" to listOf(arch[Syscall.EXECVE], arch[Syscall.EXECVEAT]),
             "spawn" to listOf(arch[Syscall.FORK], arch[Syscall.VFORK], arch[Syscall.CLONE]),
