@@ -74,14 +74,12 @@ internal class SealedSpawnerSeccompComposerTest {
         assertEquals(eperm(), simulate(insns, arch, Syscall.PRCTL, NativeConstants.PR_SET_PTRACER.toLong(), 0L))
         assertEquals(eperm(), simulate(insns, arch, Syscall.PRCTL, NativeConstants.PR_SET_MM.toLong(), 0L))
 
-        // Static-only W^X blocks all PROT_EXEC mmap & mprotect (and non-zero argHi(2))
+        // Layer 1 runs on a HotSpot -Xint helper: mmap/mprotect/pkey_mprotect are allowed (no Layer 1 W^X),
+        // while personality(READ_IMPLIES_EXEC) remains unconditionally denied.
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.MMAP, 0L, 4096L, PROT_READ or PROT_WRITE, MAP_PRIVATE or MAP_ANONYMOUS))
-        assertEquals(eperm(), simulate(insns, arch, Syscall.MMAP, 0L, 4096L, PROT_READ or PROT_EXEC, MAP_PRIVATE))
-        assertEquals(eperm(), simulate(insns, arch, Syscall.MPROTECT, 0L, 4096L, PROT_READ or PROT_EXEC))
-        assertEquals(eperm(), simulate(insns, arch, Syscall.PKEY_MPROTECT, 0L, 4096L, PROT_EXEC))
-        assertEquals(eperm(), simulate(insns, arch, Syscall.MMAP, 0L, 4096L, HIGH_WORD_SPOOF or PROT_READ, MAP_PRIVATE or MAP_ANONYMOUS))
-        assertEquals(eperm(), simulate(insns, arch, Syscall.MPROTECT, 0L, 4096L, HIGH_WORD_SPOOF or PROT_READ))
-        assertEquals(eperm(), simulate(insns, arch, Syscall.PKEY_MPROTECT, 0L, 4096L, HIGH_WORD_SPOOF or PROT_READ))
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.MMAP, 0L, 4096L, PROT_READ or PROT_EXEC, MAP_PRIVATE))
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.MPROTECT, 0L, 4096L, PROT_READ or PROT_EXEC))
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.PKEY_MPROTECT, 0L, 4096L, PROT_EXEC))
         // personality(READ_IMPLIES_EXEC) unconditionally denied
         assertEquals(eperm(), simulate(insns, arch, Syscall.PERSONALITY, 0x0400000L))
 
@@ -135,12 +133,8 @@ internal class SealedSpawnerSeccompComposerTest {
                     allowChildFork = true,
                 ).instructions
 
-        // File-backed RX mmap (ld-linux.so) allowed
+        // Layer 1 omits W^X for the HotSpot -Xint helper while keeping personality(READ_IMPLIES_EXEC) denied.
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.MMAP, 0L, 4096L, PROT_READ or PROT_EXEC, MAP_PRIVATE))
-        // RWX, anonymous RX, and non-zero flags high word still blocked
-        assertEquals(eperm(), simulate(insns, arch, Syscall.MMAP, 0L, 4096L, PROT_READ or PROT_WRITE or PROT_EXEC, MAP_PRIVATE))
-        assertEquals(eperm(), simulate(insns, arch, Syscall.MMAP, 0L, 4096L, PROT_READ or PROT_EXEC, MAP_PRIVATE or MAP_ANONYMOUS))
-        assertEquals(eperm(), simulate(insns, arch, Syscall.MMAP, 0L, 4096L, PROT_READ or PROT_EXEC, HIGH_WORD_SPOOF or MAP_PRIVATE))
         assertEquals(eperm(), simulate(insns, arch, Syscall.PERSONALITY, 0x0400000L))
         // TCP stream allowed, UDP/bind/listen blocked
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.SOCKET, NativeConstants.AF_INET.toLong(), NativeConstants.SOCK_STREAM.toLong(), 0L))

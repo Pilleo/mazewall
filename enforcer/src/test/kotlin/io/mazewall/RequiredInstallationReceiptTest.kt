@@ -146,7 +146,7 @@ class RequiredInstallationReceiptTest {
             }
         LinuxNative.setEngine(engine)
 
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead("/tmp").build()
+        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/tmp").build()
         val receipt = ContainedExecutors.installOnCurrentThread(policy)
 
         assertIs<InstallationReceipt.Outcome.Failed>(receipt.outcome)
@@ -160,7 +160,7 @@ class RequiredInstallationReceiptTest {
     @Test
     fun `bypassed narrower landlock preserves prior irreversible landlock and yields Bypassed outcome`() {
         System.setProperty("io.mazewall.fallback", "WARN_AND_BYPASS")
-        val parentPolicy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead("/tmp").build()
+        val parentPolicy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/tmp").build()
         ContainmentStateRegistry.threadState = ContainerState().withLandlockPolicy(parentPolicy.definition)
 
         Platform.setProvider(
@@ -178,7 +178,7 @@ class RequiredInstallationReceiptTest {
         )
         LinuxNative.setEngine(MockNativeEngine())
 
-        val narrowerPolicy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).filesystem(FileSystemPolicy.DenyAll).build()
+        val narrowerPolicy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
         val receipt = ContainedExecutors.installOnCurrentThread(narrowerPolicy)
 
         assertIs<InstallationReceipt.Outcome.Bypassed>(receipt.outcome)

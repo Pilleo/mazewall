@@ -68,7 +68,7 @@ class BobCompilerTest {
 
         val expectedDsl =
             """
-val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE)
+val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
     .base(Policy.PURE_COMPUTE_UNSAFE)
     .unblock(
         Syscall.CONNECT,
@@ -99,7 +99,7 @@ val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE)
         val dsl = bob.toDslAllowingIncomplete("Policy.PURE_COMPUTE_UNSAFE", Policy.PURE_COMPUTE_UNSAFE)
         val expectedDsl =
             """
-val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE)
+val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
     .base(Policy.PURE_COMPUTE_UNSAFE)
     .build()
             """.trimIndent()
@@ -122,7 +122,7 @@ val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE)
         val dsl = bob.toDslAllowingIncomplete("Policy.PURE_COMPUTE_UNSAFE", Policy.PURE_COMPUTE_UNSAFE)
         val expectedDsl =
             """
-val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE)
+val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
     .base(Policy.PURE_COMPUTE_UNSAFE)
     .build()
             """.trimIndent()

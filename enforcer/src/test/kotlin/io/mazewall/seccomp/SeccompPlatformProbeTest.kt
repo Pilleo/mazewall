@@ -106,7 +106,7 @@ class SeccompPlatformProbeTest {
 
         try {
             val compiled = ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList(RuntimeProfile.HOTSPOT_JIT)
                 .build()
                 .definition
                 .compile(Arch.AARCH64)

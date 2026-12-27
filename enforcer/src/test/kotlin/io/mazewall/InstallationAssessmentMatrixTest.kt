@@ -17,21 +17,21 @@ class InstallationAssessmentMatrixTest {
         HOTSPOT({ Policy.NO_EXEC_HOTSPOT.definition }),
         LANDLOCK({
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList(RuntimeProfile.HOTSPOT_JIT)
                 .allowFsRead("/tmp")
                 .build()
                 .definition
         }),
         USER_NOTIF({
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList(RuntimeProfile.HOTSPOT_JIT)
                 .addAction(SeccompAction.ACT_NOTIFY, Syscall.OPENAT)
                 .build()
                 .definition
         }),
         INTEL_CET({
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList(RuntimeProfile.HOTSPOT_JIT)
                 .lockIntelCet()
                 .build()
                 .definition

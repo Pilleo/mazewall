@@ -80,7 +80,9 @@ internal object SealedSpawnerSeccompComposer {
         arch: Arch,
         hostTarget: ProtectedProcessTarget,
         allowTcpConnect: Boolean,
-        allowDynamicSharedLibs: Boolean,
+        // SUPPRESSION-RATIONALE: [compat-default] Retained with default false in Wave 4A so callers stay source-compatible after removing Layer 1 W^X.
+        @Suppress("UnusedParameter")
+        allowDynamicSharedLibs: Boolean = false,
         allowChildFork: Boolean,
         helperTarget: ProtectedProcessTarget? = null,
     ): BpfProgram<BpfStatus.Verified> {
@@ -110,7 +112,6 @@ internal object SealedSpawnerSeccompComposer {
                 )
                 add(SeccompComposerPrimitives.execveatNoEmptyPathCustomRule("helper"))
                 add(SeccompComposerPrimitives.prctlAllowlistCustomRule(SeccompComposerPrimitives.SAFE_PRCTL_OPTIONS, "helper"))
-                addAll(SeccompComposerPrimitives.wxMemoryProtectionCustomRules(allowDynamicSharedLibs, "helper"))
                 add(
                     BpfCustomRule(syscalls = listOf(Syscall.PIDFD_OPEN), label = "helper_pidfd_open") {
                         val denyLabel = nextLabel("helper_pidfd_open_deny")

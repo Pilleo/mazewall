@@ -372,10 +372,10 @@ internal fun prepareArtifactDomain(
     runtime: RuntimeProfile,
     artifact: ReviewedOperationArtifact,
     limits: DomainLimits,
-    resources: PreparedOperationResources?,
-    prepareDefinitionFn: (PolicyDefinition<*>, DomainLimits, ReviewedOperationArtifact?, PreparedOperationResources?) -> InProcessDomain,
+    resources: PreparedOperationResources,
+    prepareDefinitionFn: (PolicyDefinition<*>, DomainLimits, ReviewedOperationArtifact, PreparedOperationResources) -> InProcessDomain,
 ): InProcessDomain {
     val worker = extractWorkerArtifactPolicy(artifact, runtime)
-    val prepared = prepareDefinitionFn(worker.policy.definition.frozenCopy(), limits, if (resources == null) null else artifact, resources)
+    val prepared = prepareDefinitionFn(worker.policy.definition.frozenCopy(), limits, artifact, resources)
     return InProcessDomain(owner, prepared.resource, artifact.binding)
 }

@@ -54,7 +54,7 @@ class PermanentInstallationTest {
         }
         LinuxNative.setEngine(native)
         val entries = AtomicInteger()
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead("/tmp").build()
+        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/tmp").build()
         Executors.newSingleThreadExecutor().use { worker ->
             val failure = assertFailsWith<ExecutionException> {
                 worker
@@ -105,7 +105,7 @@ class PermanentInstallationTest {
         },
         )
         val otherPolicy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList(RuntimeProfile.HOTSPOT_JIT)
             .block(Syscall.EXECVE)
             .build()
             .definition
@@ -126,7 +126,7 @@ class PermanentInstallationTest {
         }
         LinuxNative.setEngine(engine)
         val failure = assertFailsWith<Exception> {
-            ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(Syscall.EXECVEAT).build())
+            ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(Syscall.EXECVEAT).build())
         }
         assertFalse(
             failure is io.mazewall.enforcer.api.PartialInstallationException,
@@ -142,7 +142,7 @@ class PermanentInstallationTest {
         engine.onSyscall = { _, _, _, _, _, _, _ -> LinuxNative.SyscallResult.Success(0L) }
         LinuxNative.setEngine(engine)
         val failure = assertFailsWith<io.mazewall.enforcer.api.PartialInstallationException> {
-            ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(Syscall.EXECVE).build())
+            ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(Syscall.EXECVE).build())
         }
         assertTrue(failure.progress.seccompApplied)
         assertFalse(failure.progress.landlockApplied)
@@ -181,7 +181,7 @@ class PermanentInstallationTest {
             LinuxNative.SyscallResult.Success(0L)
         }
         LinuxNative.setEngine(engine)
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(Syscall.EXECVE).build()
+        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(Syscall.EXECVE).build()
         ContainedExecutors.installOnCurrentThread(policy)
         val before = installs
         ContainedExecutors.installOnProcess(policy)
@@ -217,7 +217,7 @@ class PermanentInstallationTest {
         }
         LinuxNative.setEngine(engine)
         val entries = AtomicInteger()
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead("/tmp").build()
+        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/tmp").build()
         Executors.newSingleThreadExecutor().use { worker ->
             val failure = assertFailsWith<ExecutionException> {
                 worker

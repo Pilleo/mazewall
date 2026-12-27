@@ -96,6 +96,8 @@ internal fun installInitialBaselineFlow(
     requirePositiveTimeout(preparationTimeout)
     requirePositiveTimeout(closeTimeout)
     requireUnrestrictedBootstrapState()
+    io.mazewall.seccomp.WxRuntimeGuard
+        .requireSupported(baseline.allowMmapExec, "ManagedRuntime.open")
     require(!baseline.definition.hasWorkerFilesystemIntent()) { "The host baseline must have process-safe scope" }
     require(baseline.allowMmapExec == runtime.allowsExecutableMappings) { "Process mapping floor does not match the declared runtime" }
     synchronized(shared.lock) {

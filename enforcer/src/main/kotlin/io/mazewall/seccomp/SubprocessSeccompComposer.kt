@@ -108,6 +108,8 @@ internal object SubprocessSeccompComposer {
         degradedPolicy: ProcessDegradedPolicy,
         additionalProtectedTargets: List<ProtectedProcessTarget> = emptyList(),
         denyChildProcessFork: Boolean = false,
+        enforceWx: Boolean = false,
+        allowDynamicSharedLibs: Boolean = true,
     ): BpfProgram<BpfStatus.Verified> {
         PureJavaBpfEngine.preloadInstallClasses()
         val protectedTargets = listOf(ProtectedProcessTarget(parentTgid, parentPgid)) + additionalProtectedTargets
@@ -134,6 +136,9 @@ internal object SubprocessSeccompComposer {
                     },
                 )
                 add(SeccompComposerPrimitives.prctlAllowlistCustomRule(SeccompComposerPrimitives.SAFE_PRCTL_OPTIONS, "subprocess"))
+                if (enforceWx) {
+                    addAll(SeccompComposerPrimitives.wxMemoryProtectionCustomRules(allowDynamicSharedLibs, "subprocess"))
+                }
                 add(SeccompComposerPrimitives.execveatNoEmptyPathCustomRule("subprocess"))
                 addAll(SeccompComposerPrimitives.protectedTargetSignalCustomRules(protectedTargets, "subprocess"))
                 add(SeccompComposerPrimitives.asyncFcntlCustomRule("subprocess"))
@@ -184,6 +189,7 @@ internal object SubprocessSeccompComposer {
                 ProcessNetworkPolicy.Unrestricted -> emptyList()
             }
         val forkDenied = if (denyChildProcessFork) FORK_VFORK_DENYLIST else emptyList()
+        val wxDenied = if (enforceWx) listOf(Syscall.PERSONALITY) else emptyList()
         return BpfRuleCompiler.compile(
             BpfRuleSet(
                 arch = arch,
@@ -192,7 +198,7 @@ internal object SubprocessSeccompComposer {
                     listOf(
                         BpfActionGroup(
                             action = SeccompAction.ACT_ERRNO(NativeConstants.EPERM),
-                            syscalls = UNCONDITIONAL_EPERM_SYSCALLS + extraDenied + forkDenied,
+                            syscalls = UNCONDITIONAL_EPERM_SYSCALLS + extraDenied + forkDenied + wxDenied,
                             extraNumbers = SyscallGroups.numbersFor(arch, SyscallGroups.IPC_ALL + SyscallGroups.KERNEL_SURFACE_AND_MOUNT),
                             labelPrefix = "subprocess_eperm",
                         ),

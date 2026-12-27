@@ -88,17 +88,36 @@ internal class MmapExecInspector : SyscallInspector {
     ): List<SyscallInspection> {
         if (context.allowMmapExec) return emptyList()
 
-        return listOf(arch[Syscall.MMAP], arch[Syscall.MPROTECT], arch[Syscall.PKEY_MPROTECT])
-            .filter { it >= 0 }
-            .map { nr ->
-                SyscallInspection(
-                    syscallNumber = nr,
-                    argument = SyscallArgument.THIRD,
-                    check = ArgCheck.MaskEquals(PROT_EXEC, 0x00L),
-                    ifMatched = context.resolveEffectiveAction(nr),
-                    ifNotMatched = SeccompAction.ACT_ERRNO(),
+        val mmapInspections =
+            listOf(arch[Syscall.MMAP], arch[Syscall.MPROTECT], arch[Syscall.PKEY_MPROTECT])
+                .filter { it >= 0 }
+                .map { nr ->
+                    val effectiveAction = context.resolveEffectiveAction(nr)
+                    SyscallInspection(
+                        syscallNumber = nr,
+                        argument = SyscallArgument.THIRD,
+                        check = ArgCheck.MaskEquals(PROT_EXEC, 0x00L),
+                        ifMatched = effectiveAction,
+                        ifNotMatched = effectiveAction.stricter(SeccompAction.ACT_ERRNO()),
+                    )
+                }
+        val personalityNr = arch[Syscall.PERSONALITY]
+        val personalityInspection =
+            if (personalityNr >= 0) {
+                val effectiveAction = context.resolveEffectiveAction(personalityNr)
+                listOf(
+                    SyscallInspection(
+                        syscallNumber = personalityNr,
+                        argument = SyscallArgument.FIRST,
+                        check = ArgCheck.EqualsAny32(emptyList()),
+                        ifMatched = effectiveAction,
+                        ifNotMatched = effectiveAction.stricter(SeccompAction.ACT_ERRNO()),
+                    ),
                 )
+            } else {
+                emptyList()
             }
+        return mmapInspections + personalityInspection
     }
 
     private companion object {

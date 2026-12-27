@@ -230,8 +230,9 @@ class PolicyTest {
     }
 
     @Test
-    fun `NO_EXEC is not a JIT-safe process-wide recipe`() {
-        assertFalse(Policy.NO_EXEC.allowMmapExec, "raw NO_EXEC still denies PROT_EXEC mmap/mprotect")
+    fun `NO_EXEC is JIT-safe by default while NO_EXEC_NATIVE_IMAGE enforces W^X`() {
+        assertTrue(Policy.NO_EXEC.allowMmapExec, "NO_EXEC defaults to allowMmapExec=true for HotSpot safety")
+        assertFalse(Policy.NO_EXEC_NATIVE_IMAGE.allowMmapExec, "NO_EXEC_NATIVE_IMAGE denies PROT_EXEC mmap/mprotect")
         assertFalse(Policy.NO_EXEC.isSyscallAllowed(Syscall.EXECVE))
         assertTrue(Policy.NO_EXEC_HOTSPOT.allowMmapExec)
         assertFalse(Policy.NO_EXEC_HOTSPOT.isSyscallAllowed(Syscall.EXECVE))
@@ -438,7 +439,7 @@ class PolicyTest {
         assertTrue(hotspot.argumentRules.allowExecutableMappings)
         assertFalse(native.argumentRules.allowExecutableMappings)
         assertFalse(hotspot.isSyscallAllowed(Syscall.CONNECT))
-        assertFalse(Policy.NO_NETWORK.argumentRules.allowExecutableMappings)
+        assertTrue(Policy.NO_NETWORK.argumentRules.allowExecutableMappings)
     }
 
     @Test

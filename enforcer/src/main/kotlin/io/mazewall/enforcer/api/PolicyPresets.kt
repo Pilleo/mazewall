@@ -39,12 +39,8 @@ public object PolicyPresets {
     /**
      * Blocks `execve` / `execveat` / `memfd_create` / `io_uring_setup` / `io_uring_enter`.
      *
-     * **Not JIT-safe process-wide.** [PolicyBuilder] defaults `allowMmapExec` to false, so this
-     * preset also emits `mmap`/`mprotect` `PROT_EXEC` denies. [installOnProcess][io.mazewall.enforcer.api.ContainedExecutors.installOnProcess]
-     * then reaches HotSpot compiler threads and can fatal the JVM.
-     *
-     * Use [NO_EXEC_HOTSPOT] for a running HotSpot process. Use this preset only when you
-     * intend W^X (AOT / no further code generation) or you will call [PolicyBuilder.allowMmapExec].
+     * HotSpot-safe by default (`allowMmapExec = true`). For strict W^X on GraalVM Native Image
+     * (Substrate VM), use [NO_EXEC_NATIVE_IMAGE] or `forRuntime(RuntimeProfile.NATIVE_IMAGE)`.
      */
     @JvmField
     public val NO_EXEC: PolicyDefinition<PolicyScope.ProcessWideSafe> =
@@ -70,10 +66,16 @@ public object PolicyPresets {
             .build()
 
     /**
-     * Explicit W^X name for [NO_EXEC]. Same filters: no exec/memfd and no `PROT_EXEC`.
+     * Explicit strict W^X variant of [NO_EXEC] for GraalVM Native Image (Substrate VM).
+     * Rejects installation on HotSpot JVMs.
      */
     @JvmField
-    public val NO_EXEC_NATIVE_IMAGE: PolicyDefinition<PolicyScope.ProcessWideSafe> = NO_EXEC
+    public val NO_EXEC_NATIVE_IMAGE: PolicyDefinition<PolicyScope.ProcessWideSafe> =
+        PolicyBuilder
+            .process()
+            .base(NO_EXEC)
+            .forRuntime(RuntimeProfile.NATIVE_IMAGE)
+            .build()
 
     /**
      * Blocks all network-related system calls. Safe for process-wide application.

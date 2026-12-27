@@ -96,6 +96,9 @@ public object SbobKernelLockdown {
         rejectVirtualThread("Stage K0")
         JvmRuntimeFlagValidator.validateStartup(request.profile, request.flagInput)
         val plan = SbobPolicyCompiler.compileStageK0(request.profile, request.writableOverridePaths, request.tempDir)
+        if (backend is MazewallKernelEnforcementBackend) {
+            requireWxSupported(plan.seccompPolicy.allowMmapExec, "Stage K0")
+        }
         val caps = backend.probeCapabilities()
         requireBaselineKernel(caps, request.profile, plan.requiresIoUringPerTaskRestriction)
 
@@ -147,6 +150,9 @@ public object SbobKernelLockdown {
             writableOverridePaths = request.writableOverridePaths,
         )
         val plan = SbobPolicyCompiler.compileStageK1(request.profile, request.writableOverridePaths)
+        if (backend is MazewallKernelEnforcementBackend) {
+            requireWxSupported(plan.seccompPolicy.allowMmapExec, "Stage K1")
+        }
         for (internalClass in plan.phase0PreInitClasses) {
             request.phase0ClassInitializer(internalClass)
         }
@@ -228,6 +234,23 @@ public object SbobKernelLockdown {
         } else {
             backend.hasActiveIoUringSqPollThread()
         }
+
+    private fun isSubstrateVm(): Boolean =
+        "runtime" == System.getProperty("org.graalvm.nativeimage.imagecode") &&
+            "Substrate VM" == System.getProperty("java.vm.name")
+
+    private fun requireWxSupported(
+        allowMmapExec: Boolean,
+        stageName: String,
+    ) {
+        if (!allowMmapExec && !isSubstrateVm()) {
+            throw SbobFailureException(
+                ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
+                "Refusing $stageName strict W^X (allowMmapExec = false) on HotSpot JVM; " +
+                    "use allowMmapExec = true or GraalVM Native Image (Substrate VM)",
+            )
+        }
+    }
 
     private fun rejectVirtualThread(stageName: String) {
         if (Thread.currentThread().isVirtual) {

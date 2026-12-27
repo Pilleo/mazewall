@@ -82,7 +82,7 @@ class IntelCetTest {
         }
         Platform.setProvider(nonLinuxProvider)
 
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).lockIntelCet().build()
+        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).lockIntelCet().build()
 
         assertThrows<UnsupportedOperationException> {
             policy.install()
@@ -105,7 +105,7 @@ class IntelCetTest {
         Platform.setProvider(linuxAmd64Provider)
         Platform.isCpuCetSupportedOverride = false
 
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).lockIntelCet().build()
+        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).lockIntelCet().build()
 
         assertThrows<IllegalStateException> {
             policy.install()
@@ -122,7 +122,7 @@ class IntelCetTest {
         System.setProperty("io.mazewall.fallback", "WARN_AND_BYPASS")
 
         try {
-            val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).lockIntelCet().build()
+            val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).lockIntelCet().build()
             assertDoesNotThrow {
                 policy.install().use { receipt ->
                     assertFalse(receipt.installed)
@@ -153,7 +153,7 @@ class IntelCetTest {
         System.setProperty("io.mazewall.fallback", "WARN_AND_BYPASS")
 
         try {
-            val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).lockIntelCet().build()
+            val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).lockIntelCet().build()
             assertDoesNotThrow {
                 policy.install().use { receipt ->
                     assertFalse(receipt.installed)
@@ -220,7 +220,7 @@ class IntelCetTest {
         customEngine.process.prctlResult = LinuxNative.SyscallResult.Success(2L)
         LinuxNative.setEngine(customEngine)
 
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).lockIntelCet().build()
+        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).lockIntelCet().build()
         assertDoesNotThrow {
             ContainedExecutors.installOnCurrentThread(policy)
         }
@@ -280,7 +280,7 @@ class IntelCetTest {
         customEngine.process.prctlResult = LinuxNative.SyscallResult.Success(2L)
         LinuxNative.setEngine(customEngine)
 
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).lockIntelCet().build()
+        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).lockIntelCet().build()
         assertThrows<IllegalStateException> {
             ContainedExecutors.installOnCurrentThread(policy)
         }
