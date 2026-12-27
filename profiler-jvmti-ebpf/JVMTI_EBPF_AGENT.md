@@ -59,7 +59,18 @@ For unprivileged pure-JVMTI corridor discovery (zero `CAP_BPF`/eBPF, joins `MZOB
   -- java -cp /absolute/app.jar com.example.Main
 ```
 
-`--mode` accepts `ebpf` (default, fails closed without tracing eBPF) or `jvmti-only` (unprivileged, never downgraded silently from `ebpf`). Unknown values exit `2`.
+`--mode` accepts `ebpf` (default, fails closed without tracing eBPF), `jvmti-only` (unprivileged pure-JVMTI), or `jvmti-usernotif` (unprivileged Architecture B hybrid using `libmazewall_stack_slot.so` + `:profiler` `SUBPROCESS_USER_NOTIF`, passing `-agentpath:<so>=bootstrap=<abs-path>`). Modes are never downgraded silently. Unknown values exit `2`.
+
+For unprivileged Architecture B hybrid discovery (zero `CAP_BPF`/eBPF, kernel-authoritative syscalls + exact JVM descriptors in TLS slot):
+
+```text
+/opt/jvmti-ebpf/bin/jvmti-ebpf-tools agent-run \
+  --agent /absolute/libmazewall_stack_slot.so \
+  --mode jvmti-usernotif \
+  --classpath /absolute/app.jar \
+  --out /tmp/report.json \
+  -- java -cp /absolute/app.jar com.example.Main
+```
 
 The command must be a JVM invocation. In `--mode ebpf`, the tool inserts `-agentpath:/absolute/libmazewall_jvmti_ebpf_profiler.so=session=4d5a,session-bound-definitions,definitions=/absolute/definitions.mzse,mode=full-stream,ready-gate=/absolute/ready` as the first JVM argument. In `--mode jvmti-only`, it passes `open-boundary=<abs-path>` instead of `ready-gate=`.
 

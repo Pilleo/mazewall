@@ -28,6 +28,7 @@ import io.mazewall.profiler.jvmtiebpf.agent.AgentProfiler
 import io.mazewall.profiler.jvmtiebpf.agent.AgentRunOutcome
 import io.mazewall.profiler.jvmtiebpf.agent.ClassFileLineResolver
 import io.mazewall.profiler.jvmtiebpf.agent.JvmtiOnlyProfiler
+import io.mazewall.profiler.jvmtiebpf.agent.JvmtiUserNotifProfiler
 import io.mazewall.profiler.jvmtiebpf.attribution.TierECaptureProfile
 import io.mazewall.profiler.jvmtiebpf.ringbuf.CapturedOperand
 import java.nio.file.Files
@@ -47,6 +48,9 @@ public class JvmtiEbpfProfiler private constructor(
         check(!closed) { "JvmtiEbpfProfiler is closed" }
         val library = agentOptions.agentLibrary
         require(library.toString().isNotBlank()) { "AgentOptions.agentLibrary must not be blank" }
+        if (agentOptions.collectionMode == AgentCollectionMode.JVMTI_USER_NOTIF) {
+            return JvmtiUserNotifProfiler.run(library, command)
+        }
         val profile = TierECaptureProfile.fromProperty(agentOptions.captureProfile)
         return withOptionalOwnedTempDir(agentOptions.definitions) { definitions ->
             agentResult(agentRunner.run(library, definitions, command, profile), command)
@@ -356,6 +360,7 @@ public class JvmtiEbpfProfiler private constructor(
                 when (agentOptions.collectionMode) {
                     AgentCollectionMode.JVMTI_EBPF -> LiveAgentCommandRunner
                     AgentCollectionMode.JVMTI_ONLY -> LiveJvmtiOnlyCommandRunner
+                    AgentCollectionMode.JVMTI_USER_NOTIF -> UnusedUserNotifCommandRunner
                 }
             return open(agentOptions, runner)
         }
@@ -420,4 +425,12 @@ internal object LiveJvmtiOnlyCommandRunner : AgentCommandRunner {
         command: List<String>,
         captureProfile: TierECaptureProfile,
     ): AgentRunOutcome = JvmtiOnlyProfiler.runLive(agentLibrary, definitions, command, captureProfile)
+}
+
+internal object UnusedUserNotifCommandRunner : AgentCommandRunner {
+    override fun run(
+        agentLibrary: Path,
+        definitions: Path,
+        command: List<String>,
+    ): AgentRunOutcome = error("JVMTI_USER_NOTIF dispatches directly to JvmtiUserNotifProfiler")
 }

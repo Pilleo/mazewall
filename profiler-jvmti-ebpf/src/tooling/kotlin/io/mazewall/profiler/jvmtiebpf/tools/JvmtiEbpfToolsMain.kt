@@ -17,7 +17,7 @@ import java.nio.file.StandardCopyOption
 import kotlin.system.exitProcess
 
 private const val USAGE: String =
-    "usage: agent-run --agent <so> [--artifacts <pinned-artifacts.json>] [--mode <ebpf|jvmti-only>] " +
+    "usage: agent-run --agent <so> [--artifacts <pinned-artifacts.json>] [--mode <ebpf|jvmti-only|jvmti-usernotif>] " +
         "[--definitions <file>] [--capture-profile <profile>] [--classpath <entry>]... --out <report.json> -- <java> [args]" +
         " | corridor-plan --profile <doc.json> " +
         "(--artifacts <pinned-artifacts.json> | --entry <owner#name(desc)ret> --pin-jar <[label=]jar>... [--read-root <dir>]) " +
@@ -186,7 +186,8 @@ private fun parseCollectionMode(
         null -> if (hasArtifacts) AgentCollectionMode.JVMTI_ONLY else AgentCollectionMode.JVMTI_EBPF
         "ebpf" -> AgentCollectionMode.JVMTI_EBPF
         "jvmti-only" -> AgentCollectionMode.JVMTI_ONLY
-        else -> throw IllegalArgumentException("unknown agent-run --mode: $raw (expected ebpf or jvmti-only)")
+        "jvmti-usernotif" -> AgentCollectionMode.JVMTI_USER_NOTIF
+        else -> throw IllegalArgumentException("unknown agent-run --mode: $raw (expected ebpf, jvmti-only, or jvmti-usernotif)")
     }
 
 private fun writeAgentDocument(

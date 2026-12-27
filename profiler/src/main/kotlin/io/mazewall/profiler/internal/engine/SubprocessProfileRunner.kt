@@ -6,6 +6,7 @@ import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.ProcessSandboxSpec
 import io.mazewall.enforcer.subprocess.ListenerFdSlot
 import io.mazewall.enforcer.subprocess.SubprocessObservedLauncher
+import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.profiler.api.EbpfCapability
@@ -16,11 +17,13 @@ import io.mazewall.profiler.api.SandboxedProcessOutcome
 import io.mazewall.profiler.api.SubprocessIoUringMode
 import io.mazewall.profiler.api.SubprocessProfileOptions
 import io.mazewall.profiler.compiler.BobCompiler
+import io.mazewall.profiler.internal.stackslot.JvmtiStackSlotReader
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.lang.ProcessBuilder.Redirect
+import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -40,9 +43,26 @@ internal object SubprocessProfileRunner {
     fun run(
         spec: ProcessSandboxSpec,
         options: SubprocessProfileOptions,
+    ): ProfilingResult<SandboxedProcessOutcome> = runInternal(spec, options, stackSlotReader = null)
+
+    internal fun runWithStackSlot(
+        spec: ProcessSandboxSpec,
+        options: SubprocessProfileOptions,
+        bootstrapPath: Path,
+    ): ProfilingResult<SandboxedProcessOutcome> {
+        val engine = LinuxNative.snapshot()
+        val reader = JvmtiStackSlotReader(bootstrapPath, EngineBackedMemoryReader(TraceeMemoryReader.captured(engine)))
+        return runInternal(spec, options, stackSlotReader = reader, providedEngine = engine)
+    }
+
+    private fun runInternal(
+        spec: ProcessSandboxSpec,
+        options: SubprocessProfileOptions,
+        stackSlotReader: JvmtiStackSlotReader?,
+        providedEngine: io.mazewall.platform.engine.NativeEngine? = null,
     ): ProfilingResult<SandboxedProcessOutcome> {
         val arch = Arch.current()
-        val engine = LinuxNative.snapshot()
+        val engine = providedEngine ?: LinuxNative.snapshot()
         val filterProgram = SubprocessUserNotifFilter.compile(arch)
         val collector =
             SubprocessUserNotifCollector(
@@ -50,6 +70,7 @@ internal object SubprocessProfileRunner {
                 arch = arch,
                 maxObservations = options.maxObservations,
                 ioUringMode = options.ioUringMode,
+                stackSlotReader = stackSlotReader,
             )
         val listenerSlot = ListenerFdSlot()
         val collectionRef = AtomicReference<SubprocessCollectionResult?>()
@@ -286,7 +307,10 @@ internal object SubprocessProfileRunner {
                 add("USER_NOTIF collector exceeded post-exit drain grace (${options.postExitDrainGrace})")
             }
         }
-        val bob = BobCompiler.compileObservations(collection.observations, allowIncompleteOpenFlags = true)
+        val bob =
+            BobCompiler
+                .compileObservations(collection.observations, allowIncompleteOpenFlags = true)
+                .withStackProfile(collection.stackProfile)
         val environment =
             ProfileEnvironment(
                 kernelRelease = io.mazewall.profiler.internal
@@ -309,7 +333,7 @@ internal object SubprocessProfileRunner {
         return ProfilingResult(
             value = outcome,
             behavior = bob,
-            stackProfile = emptyMap(),
+            stackProfile = collection.stackProfile,
             coverage = coverage,
             observations = collection.observations,
         )

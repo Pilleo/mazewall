@@ -35,7 +35,20 @@ if(MAZEWALL_ENABLE_TIER_E_USDT)
 endif()
 set_target_properties(mazewall_jvmti_ebpf_profiler PROPERTIES OUTPUT_NAME mazewall_jvmti_ebpf_profiler)
 
+# Architecture B: unprivileged JVMTI seqlock TLS slot agent (zero eBPF/USDT/MZSD/MZSE).
+add_library(mazewall_stack_slot SHARED src/stack_slot_agent.cpp)
+target_include_directories(mazewall_stack_slot PRIVATE include ${JNI_INCLUDE_DIRS})
+target_compile_options(mazewall_stack_slot PRIVATE -Wall -Wextra -Werror -fvisibility=hidden -fvisibility-inlines-hidden)
+set_target_properties(mazewall_stack_slot PROPERTIES OUTPUT_NAME mazewall_stack_slot)
+
 enable_testing()
+
+add_executable(stack_slot_table_test tests/stack_slot_table_test.cpp)
+target_include_directories(stack_slot_table_test PRIVATE include)
+target_compile_options(stack_slot_table_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+find_package(Threads REQUIRED)
+target_link_libraries(stack_slot_table_test PRIVATE Threads::Threads)
+add_test(NAME stack_slot_table_test COMMAND stack_slot_table_test)
 
 add_executable(open_boundary_recorder_test tests/open_boundary_recorder_test.cpp)
 target_include_directories(open_boundary_recorder_test PRIVATE include ${JNI_INCLUDE_DIRS})
@@ -473,6 +486,8 @@ add_custom_target(mazewall_sanitizer_tests
         lifecycle_identity_fixture
         lifecycle_identity_stress_fixture
         lifecycle_barrier_test
+        stack_slot_table_test
+        mazewall_stack_slot
         mazewall_jvmti_ebpf_profiler)
 
 set(MAZEWALL_SANITIZER_CTESTS
@@ -512,7 +527,8 @@ set(MAZEWALL_SANITIZER_CTESTS
     capture_timing_diagnostic_test
     lifecycle_identity_fixture
     lifecycle_identity_stress_fixture
-    lifecycle_barrier_test)
+    lifecycle_barrier_test
+    stack_slot_table_test)
 
 foreach(sanitizer_test IN LISTS MAZEWALL_SANITIZER_CTESTS)
     set_property(TEST "${sanitizer_test}" APPEND PROPERTY LABELS "sanitizer")

@@ -36,11 +36,16 @@ import io.mazewall.profiler.api.ObservationSource
 import io.mazewall.profiler.api.OpenFlagsEvidence
 import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.ProfileObservation
+import io.mazewall.profiler.api.StackFrameDetail
 import io.mazewall.profiler.api.SubprocessIoUringMode
+import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.ClassifiedEndpoint
 import io.mazewall.profiler.compiler.EndpointClassifier
 import io.mazewall.profiler.compiler.ObservedBindKind
 import io.mazewall.profiler.internal.ProfilerSyscallCatalog
+import io.mazewall.profiler.internal.stackslot.JvmtiStackSlotReader
+import io.mazewall.profiler.internal.stackslot.StackSlotOriginCounts
+import io.mazewall.profiler.internal.stackslot.StackSlotReadResult
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicReference
 
@@ -81,8 +86,12 @@ internal data class SubprocessCollectionResult(
     val deniedIoUringAttempts: Int,
     val truncatedByLimit: Boolean,
     val warnings: List<String>,
+    val stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>> = emptyMap(),
+    val stackOriginCounts: StackSlotOriginCounts = StackSlotOriginCounts(),
 )
 
+// SUPPRESSION-RATIONALE: [single-threaded-owner] Collection state (observations, warnings, stackProfile) is mutated exclusively on the collector thread; only stopStateRef/stopFdLock coordinate stop/retire handoff.
+@Suppress("ConcurrentMutableStateBudget")
 internal class SubprocessUserNotifCollector(
     private val engine: NativeEngine,
     arch: Arch,
@@ -90,6 +99,7 @@ internal class SubprocessUserNotifCollector(
     private val ioUringMode: SubprocessIoUringMode,
     private val memoryReader: ProfilerMemoryReader = EngineBackedMemoryReader(TraceeMemoryReader.captured(engine)),
     private val socketKindOverride: ((Tid, Int, Long, FileDescriptor<FileDescriptorRole.SeccompNotif, FdState.Open, FdOwnership.Owned>) -> SocketKind)? = null,
+    private val stackSlotReader: JvmtiStackSlotReader? = null,
 ) : Retireable {
     private sealed interface StopState {
         val readySignaled: Boolean
@@ -122,6 +132,8 @@ internal class SubprocessUserNotifCollector(
         val deniedIoUringAttempts: Int = 0,
         val truncatedByLimit: Boolean = false,
         val hadUninspectableOpenFlags: Boolean = false,
+        val stackOriginCounts: StackSlotOriginCounts = StackSlotOriginCounts(),
+        val stackProfile: Map<TraceEvent, List<Array<StackTraceElement>>> = emptyMap(),
     )
 
     private var gateState: SessionGateState = SessionGateState.Uninitialized
@@ -204,6 +216,12 @@ internal class SubprocessUserNotifCollector(
             cleanup.finish()
         }
         val cleanDrain = drainComplete && !counters.hadUninspectableOpenFlags
+        if (stackSlotReader != null) {
+            warnings.add(counters.stackOriginCounts.formatDiagnostic())
+            warnings.add(
+                "JVMTI TLS stack slot descriptors are untrusted tracee memory; require offline ADR-008 corridor-plan verification before enforcement",
+            )
+        }
         return SubprocessCollectionResult(
             observations = observations.toList(),
             droppedEvents = counters.droppedEvents,
@@ -211,6 +229,8 @@ internal class SubprocessUserNotifCollector(
             deniedIoUringAttempts = counters.deniedIoUringAttempts,
             truncatedByLimit = counters.truncatedByLimit,
             warnings = warnings.toList(),
+            stackProfile = counters.stackProfile,
+            stackOriginCounts = counters.stackOriginCounts,
         )
     }
 
@@ -348,16 +368,88 @@ internal class SubprocessUserNotifCollector(
             counters = counters.copy(truncatedByLimit = true, droppedEvents = counters.droppedEvents + 1)
             warnings.add("USER_NOTIF observation limit reached ($maxObservations)")
         } else {
-            val _ = UserNotifValidation.withValidatedRead(
+            var readStackResult: StackSlotReadResult? = null
+            UserNotifValidation.withValidatedRead(
                 raw = engine.raw,
                 listenerFd = notifFd,
                 id = notif.id,
                 onInvalid = {},
-                read = { extractObservation(notifFd, notif, syscall) },
-                commit = { observation, _ -> observation?.let(observations::add) },
+                read = {
+                    val obs = extractObservation(notifFd, notif, syscall)
+                    if (obs != null && stackSlotReader != null) {
+                        readStackResult = stackSlotReader.read(Tid(notif.pid))
+                    }
+                    obs
+                },
+                commit = { observation, _ ->
+                    if (observation != null) {
+                        observations.add(observation)
+                        readStackResult?.let { slotResult ->
+                            recordStackSlotResult(observation, notif, syscall, slotResult)
+                        }
+                    }
+                },
             )
         }
         sendContinue(notifFd, notif.id, respSeg)
+    }
+
+    private fun recordStackSlotResult(
+        observation: ProfileObservation,
+        notif: SeccompNotification,
+        syscall: Syscall,
+        slotResult: StackSlotReadResult,
+    ) {
+        counters = counters.copy(stackOriginCounts = counters.stackOriginCounts.increment(slotResult))
+        if (slotResult !is StackSlotReadResult.Captured || slotResult.frames.isEmpty()) return
+        val event = buildTraceEventForStack(observation, notif, syscall)
+        val elements =
+            slotResult.frames
+                .map { frame -> StackTraceElement(frame.owner, frame.name, null, -1) }
+                .toTypedArray()
+        event.jvmStackTrace = elements
+        event.stackFrameDetails =
+            slotResult.frames.map { frame ->
+                StackFrameDetail(
+                    descriptor = frame.descriptor.ifBlank { null },
+                    bci = frame.bci.takeIf { it >= 0 }?.toLong(),
+                )
+            }
+        val existing = counters.stackProfile[event].orEmpty()
+        val updated = counters.stackProfile + (event to (existing + listOf(elements)))
+        counters = counters.copy(stackProfile = updated)
+    }
+
+    private fun buildTraceEventForStack(
+        observation: ProfileObservation,
+        notif: SeccompNotification,
+        syscall: Syscall,
+    ): TraceEvent {
+        val tid = Tid(notif.pid)
+        val syscallName = syscall.name
+        val obsSyscall = observation as? ProfileObservation.Syscall
+        return if (obsSyscall != null &&
+            (syscall == Syscall.OPEN || syscall == Syscall.OPENAT || syscall == Syscall.OPENAT2) &&
+            obsSyscall.paths.isNotEmpty() &&
+            obsSyscall.openFlagsEvidence != null
+        ) {
+            val evidence = obsSyscall.openFlagsEvidence
+            TraceEvent.Open(
+                tid = tid,
+                syscallName = syscallName,
+                path = obsSyscall.paths.first(),
+                flags = evidence.value,
+                mode = 0,
+                openFlagsEvidence = evidence,
+            )
+        } else {
+            TraceEvent(
+                tidValue = tid.value,
+                syscallName = syscallName,
+                args = notif.args,
+                paths = observation.paths,
+            )
+        }
     }
 
     private fun handleIoUring(
