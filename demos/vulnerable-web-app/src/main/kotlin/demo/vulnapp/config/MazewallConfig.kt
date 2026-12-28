@@ -127,7 +127,7 @@ internal class MazewallConfig(
         val realService = DefaultDeserializationService()
         val basePolicy = WorkerPolicyBuilder
             .denyList()
-            .base(Policy.PURE_COMPUTE as Policy<PolicyScope.ThreadLocalOnly, *>)
+            .base(WorkerPolicyBuilder.denyList().blockNetwork().blockProcessCreation().allowJvmClasspath().build() as Policy<PolicyScope.ThreadLocalOnly, *>)
             .allowMmapExec()
             .allowFsRead(resources.data.toString())
             .allowJvmClasspath()

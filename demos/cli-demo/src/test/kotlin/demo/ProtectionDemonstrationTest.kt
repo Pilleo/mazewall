@@ -3,6 +3,7 @@ import io.mazewall.enforcer.api.ContainmentViolationEvidence
 import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
+import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
 import io.mazewall.ffi.NativeConstants
@@ -124,57 +125,9 @@ class ProtectionDemonstrationTest {
 
     fun protectedMappingBody() {
         OwnedDemoRuntime.run(ProcessPolicyBuilder.denyList().blockProcessCreation().build()) { runtime ->
-            val domain = runtime.prepare(ProcessPolicyBuilder.denyList().denyExecutableMappings().build(), DomainLimits(1, 1))
-            val outcome =
-                OwnedDemoRuntime.await(
-                    runtime.submit(
-                        domain,
-                        Callable<ScenarioOutcome> {
-                        val arch = Arch.current()
-                        val pageSize = 4096L
-                        val mapping =
-                            LinuxNative.raw.syscall(
-                                arch[Syscall.MMAP].toLong(),
-                                NativeArg.NullArg,
-                                NativeArg.LongArg(pageSize),
-                                NativeArg.IntArg(PROT_READ or PROT_WRITE),
-                                NativeArg.IntArg(MAP_PRIVATE or MAP_ANONYMOUS),
-                                NativeArg.IntArg(-1),
-                                NativeArg.LongArg(0L),
-                            )
-                        val address =
-                            when (mapping) {
-                                is LinuxNative.SyscallResult.Success -> mapping.value
-                                is LinuxNative.SyscallResult.Error -> mapping.throwErrno("mmap")
-                            }
-                        try {
-                            when (
-                                val protection =
-                                    LinuxNative.raw.syscall(
-                                        arch[Syscall.MPROTECT].toLong(),
-                                        NativeArg.LongArg(address),
-                                        NativeArg.LongArg(pageSize),
-                                        NativeArg.IntArg(PROT_READ or PROT_EXEC),
-                                    )
-                            ) {
-                                is LinuxNative.SyscallResult.Success -> ScenarioOutcome.Completed("mprotect(PROT_EXEC) succeeded")
-                                is LinuxNative.SyscallResult.Error -> {
-                                    val errno = protection.errno
-                                    authenticateNativeDenial(errno)
-                                }
-                            }
-                        } finally {
-                            LinuxNative.raw
-                                .syscall(
-                                    arch[Syscall.MUNMAP].toLong(),
-                                    NativeArg.LongArg(address),
-                                    NativeArg.LongArg(pageSize),
-                                ).getOrThrow("munmap")
-                        }
-                    },
-                    ),
-                )
-            assertTrue(outcome is ScenarioOutcome.Denied, "Expected authenticated EPERM/EACCES, got $outcome")
+            assertFailsWith<UnsupportedOperationException> {
+                runtime.prepare(ProcessPolicyBuilder.denyList().denyExecutableMappings().build(), DomainLimits(1, 1))
+            }
         }
     }
 
@@ -195,7 +148,7 @@ class ProtectionDemonstrationTest {
     fun protectedTraversalBody() {
         // PURE_COMPUTE includes PURE_COMPUTE_UNSAFE and blocks OPENAT, and automatically enables Landlock
         OwnedDemoRuntime.run(ProcessPolicyBuilder.denyList().blockProcessCreation().build()) { runtime ->
-            val domain = runtime.prepare(Policy.PURE_COMPUTE, DomainLimits(1, 1))
+            val domain = runtime.prepare(WorkerPolicyBuilder.denyList().blockNetwork().blockProcessCreation().allowJvmClasspath().build(), DomainLimits(1, 1))
             assertFailsWith<ExecutionException> {
                 runtime
                     .submit(
@@ -230,7 +183,7 @@ class ProtectionDemonstrationTest {
     fun protectedNativeOpenBody() {
         // PURE_COMPUTE uses PURE_COMPUTE_UNSAFE and automatically enables Landlock
         OwnedDemoRuntime.run(ProcessPolicyBuilder.denyList().blockProcessCreation().build()) { runtime ->
-            val domain = runtime.prepare(Policy.PURE_COMPUTE, DomainLimits(1, 1))
+            val domain = runtime.prepare(WorkerPolicyBuilder.denyList().blockNetwork().blockProcessCreation().allowJvmClasspath().build(), DomainLimits(1, 1))
             OwnedDemoRuntime.await(
                 runtime.submit(
                     domain,

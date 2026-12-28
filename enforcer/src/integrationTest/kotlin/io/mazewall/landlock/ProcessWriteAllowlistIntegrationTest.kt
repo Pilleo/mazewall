@@ -155,16 +155,17 @@ class ProcessWriteAllowlistIntegrationTest : BaseIntegrationTest() {
 
     fun verifyDenyExecuteBlocksExecve(scriptPathArg: String) {
         val supportsTsync = Landlock.getAbiVersion() >= LandlockWriteAllowlist.ABI_TSYNC
-        ProcessLockdown
-            .builder(ProcessLockdown.Preset.MAZEWALL)
-            .denyExecute()
-            .landlockScope(
-                if (supportsTsync) {
-                    ProcessLockdown.LandlockProcessScope.PROCESS_WIDE_TSYNC
-                } else {
-                    ProcessLockdown.LandlockProcessScope.CALLING_THREAD_ONLY
-                },
-            ).install()
+        LandlockWriteAllowlist.install(
+            ProcessLockdown.LandlockSpec(
+                denyExecute = true,
+                scope =
+                    if (supportsTsync) {
+                        ProcessLockdown.LandlockProcessScope.PROCESS_WIDE_TSYNC
+                    } else {
+                        ProcessLockdown.LandlockProcessScope.CALLING_THREAD_ONLY
+                    },
+            ),
+        )
         val failure =
             assertFailsWith<IOException> {
                 ProcessBuilder(scriptPathArg).start()

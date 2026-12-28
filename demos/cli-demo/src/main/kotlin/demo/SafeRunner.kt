@@ -1,6 +1,7 @@
 package demo
 
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.InProcessDomain
@@ -9,7 +10,7 @@ import java.util.concurrent.Callable
 
 object SafeRunner {
     internal val policy =
-        WorkerPolicyBuilder.denyList().denyExecutableMappings()
+        WorkerPolicyBuilder.denyList()
             .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
             .base(ProcessPolicyBuilder.denyList().allowNonThreadClone().blockNetwork().build())
             .build()

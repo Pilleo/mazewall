@@ -320,8 +320,13 @@ class PortalWorkerPolicyNativeTest : BaseIntegrationTest() {
             val nativePolicy = Policy.restrictFurtherWith(*nativeComponents)
             assertEquals(nativeCombined, nativePolicy.definition)
             Files.writeString(directory.resolve("native-image-combined.json"), CanonicalPolicyArtifact.worker(nativePolicy).toJson())
+            val contradictionJson =
+                CanonicalPolicyArtifact
+                    .worker(nativePolicy)
+                    .toJson()
+                    .replace("\"runtime\":\"NATIVE_IMAGE\"", "\"runtime\":\"HOTSPOT_JIT\"")
             val contradiction = assertFailsWith<IllegalArgumentException> {
-                PreparedOperationResources.resolve(nativePolicy, PortalWorkerPolicyNativeTest::class.java, emptySet())
+                CanonicalPolicyArtifact.fromJson(contradictionJson)
             }
             assertTrue(contradiction.message.orEmpty().contains("contradict"))
             val legacy = ProfilingResult(result.value, result.behavior, result.stackProfile)

@@ -120,11 +120,7 @@ class ProfilerIntegrationTest : BaseIntegrationTest() {
         val wrapped = service.wrap(
             raw,
             false,
-            ProcessPolicyBuilder
-            .denyList()
-            .blockNetwork()
-            .blockProcessCreation()
-            .build(),
+            Policy(defaultProfilingFloor()),
         )
         try {
             assertTrue(wrapped.submit(Callable { File("/etc/hostname").readText() }).get(15, TimeUnit.SECONDS).isNotBlank())
@@ -213,21 +209,13 @@ class ProfilerIntegrationTest : BaseIntegrationTest() {
 
         // Let's compile!
         val compiledPolicy = result.toPolicyAllowingIncomplete(
-            ProcessPolicyBuilder
-            .denyList()
-            .blockNetwork()
-            .blockProcessCreation()
-            .build(),
+            Policy(defaultProfilingFloor()),
         )
         val dsl =
             result
                 .toDslAllowingIncomplete(
-                    "ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build()",
-                    ProcessPolicyBuilder
-                    .denyList()
-                    .blockNetwork()
-                    .blockProcessCreation()
-                    .build(),
+                    "Policy(defaultProfilingFloor())",
+                    Policy(defaultProfilingFloor()),
                 )
         println("Profiler compiled DSL:\n$dsl")
 
@@ -303,11 +291,7 @@ class ProfilerIntegrationTest : BaseIntegrationTest() {
         val wrapped = Profiler.wrap(
             pool,
             false,
-            ProcessPolicyBuilder
-            .denyList()
-            .blockNetwork()
-            .blockProcessCreation()
-            .build(),
+            Policy(defaultProfilingFloor()),
         )
         try {
             wrapped
@@ -362,11 +346,7 @@ LinuxNative.raw.syscall(
         val wrapped = Profiler.wrap(
             pool,
             false,
-            ProcessPolicyBuilder
-            .denyList()
-            .blockNetwork()
-            .blockProcessCreation()
-            .build(),
+            Policy(defaultProfilingFloor()),
         )
         try {
             val taskCount = 200
@@ -401,11 +381,7 @@ LinuxNative.raw.syscall(
         val wrapped = Profiler.wrap(
             pool,
             false,
-            ProcessPolicyBuilder
-            .denyList()
-            .blockNetwork()
-            .blockProcessCreation()
-            .build(),
+            Policy(defaultProfilingFloor()),
         )
         try {
             val future =
@@ -436,11 +412,7 @@ LinuxNative.raw.syscall(
         val wrapped = Profiler.wrap(
             pool,
             false,
-            ProcessPolicyBuilder
-            .denyList()
-            .blockNetwork()
-            .blockProcessCreation()
-            .build(),
+            Policy(defaultProfilingFloor()),
         )
         try {
             val target = File("/etc/hostname")
@@ -475,11 +447,7 @@ LinuxNative.raw.syscall(
         val wrapped = Profiler.wrap(
             pool,
             false,
-            ProcessPolicyBuilder
-            .denyList()
-            .blockNetwork()
-            .blockProcessCreation()
-            .build(),
+            Policy(defaultProfilingFloor()),
         )
         val running = CountDownLatch(1)
         val releaseWork = CountDownLatch(1)
@@ -527,11 +495,7 @@ LinuxNative.raw.syscall(
         val wrapped = Profiler.wrap(
             Executors.newSingleThreadExecutor(),
             false,
-            ProcessPolicyBuilder
-            .denyList()
-            .blockNetwork()
-            .blockProcessCreation()
-            .build(),
+            Policy(defaultProfilingFloor()),
         )
         try {
             val tasks = listOf(Callable { input.readText() })
@@ -553,11 +517,7 @@ LinuxNative.raw.syscall(
         val pool = Executors.newSingleThreadExecutor()
         val wrapped = Profiler.wrap(
             pool,
-            ProcessPolicyBuilder
-            .denyList()
-            .blockNetwork()
-            .blockProcessCreation()
-            .build(),
+            Policy(defaultProfilingFloor()),
         )
         try {
             wrapped
