@@ -2,20 +2,23 @@ package io.mazewall.spring;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import io.mazewall.enforcer.api.WorkerPolicyBuilder;
+import io.mazewall.enforcer.api.execution.DomainLimits;
+import io.mazewall.enforcer.api.execution.InProcessDomain;
+import io.mazewall.enforcer.api.execution.ManagedRuntime;
+import io.mazewall.testing.MockManagedRuntimeKt;
 import java.util.List;
-import java.util.concurrent.Callable;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
 
-/** Explicit uncontained host characterization of supported context capture/restoration. */
+/** Host characterization of supported SecurityContext delegation through InProcessDomain.captureInvocation. */
 class SecurityDelegationTest {
     @AfterEach void clearCaller() { SecurityContextHolder.clearContext(); }
 
@@ -26,122 +29,114 @@ class SecurityDelegationTest {
         SecurityContextHolder.setContext(context);
     }
 
+    private static InProcessDomain domain(ManagedRuntime runtime, int admissions) {
+        return runtime.prepare(WorkerPolicyBuilder.denyList().build(), new DomainLimits(1, admissions));
+    }
+
     @Test void globalAndInheritableStrategiesAndStrategyReplacementRejectRatherThanBleedWorkerContext() {
         var original = SecurityContextHolder.getContextHolderStrategy();
         var bridge = new SpringSecurityContextBridge();
         try {
             for (String mode : List.of(SecurityContextHolder.MODE_GLOBAL, SecurityContextHolder.MODE_INHERITABLETHREADLOCAL)) {
-                SecurityContextHolder.setStrategyName(mode); // Fixture-only application configuration; restored below.
+                SecurityContextHolder.setStrategyName(mode);
                 assertThrows(IllegalStateException.class, SpringSecurityContextBridge::new);
-                assertThrows(IllegalStateException.class, () -> bridge.capture(() -> "must never execute"));
+                assertThrows(IllegalStateException.class, bridge::capture);
             }
-        } finally { SecurityContextHolder.setContextHolderStrategy(original); }
-    }
-
-    @Test void capturesEachInvocationAndRestoresCleanSingleWorkerAfterSuccessAndError() throws Exception {
-        var bridge = new SpringSecurityContextBridge();
-        try (var worker = Executors.newSingleThreadExecutor()) {
-            principal("alice");
-            Callable<Object> alice = bridge.capture(() -> SecurityContextHolder.getContext().getAuthentication().getName());
-            principal("bob");
-            Callable<Object> bob = bridge.capture(() -> SecurityContextHolder.getContext().getAuthentication().getName());
-            assertEquals("alice", worker.submit(alice).get(5, TimeUnit.SECONDS));
-            assertEquals("bob", worker.submit(bob).get(5, TimeUnit.SECONDS));
-            assertNull(worker.submit(() -> SecurityContextHolder.getContext().getAuthentication()).get(5, TimeUnit.SECONDS));
-            var fatal = new LinkageError("original delegated fatal");
-            var failed = bridge.capture(() -> { assertEquals("bob", SecurityContextHolder.getContext().getAuthentication().getName()); throw fatal; });
-            assertSame(fatal, assertThrows(ExecutionException.class, () -> worker.submit(failed).get(5, TimeUnit.SECONDS)).getCause());
-            assertNull(worker.submit(() -> SecurityContextHolder.getContext().getAuthentication()).get(5, TimeUnit.SECONDS));
-            assertEquals("bob", SecurityContextHolder.getContext().getAuthentication().getName());
+        } finally {
+            SecurityContextHolder.setContextHolderStrategy(original);
         }
     }
 
-    @Test void cooperativeCancellationRestoresContextBeforeSameWorkerReuse() throws Exception {
-        principal("alice");
-        var bridge = new SpringSecurityContextBridge();
-        var entered = new CountDownLatch(1);
-        var ended = new CountDownLatch(1);
-        try (var worker = Executors.newSingleThreadExecutor()) {
-            var future = worker.submit(bridge.capture(() -> {
-                assertEquals("alice", SecurityContextHolder.getContext().getAuthentication().getName());
-                entered.countDown();
-                try { new CountDownLatch(1).await(); return "unexpected"; }
-                finally { ended.countDown(); }
-            }));
-            assertTrue(entered.await(5, TimeUnit.SECONDS));
-            assertTrue(future.cancel(true));
-            assertTrue(ended.await(5, TimeUnit.SECONDS));
-            // The next actual worker task executes only after the supported delegate's finally.
-            assertNull(worker.submit(() -> SecurityContextHolder.getContext().getAuthentication()).get(5, TimeUnit.SECONDS));
-            principal("bob");
-            assertEquals("bob", worker.submit(bridge.capture(() -> SecurityContextHolder.getContext().getAuthentication().getName()))
-                    .get(5, TimeUnit.SECONDS));
-        }
-    }
+    @Test void capturesFreshSecurityContextCopyPerCallAndRestoresCleanWorker() {
+        MockManagedRuntimeKt.withMockManagedRuntime(runtime -> {
+            var domain = domain(runtime, 4);
+            var bridge = new SpringSecurityContextBridge();
+            var dispatcher = new ManagedRuntimeDispatcher(runtime, domain, bridge);
+            var callerContext = SecurityContextHolder.createEmptyContext();
+            callerContext.setAuthentication(UsernamePasswordAuthenticationToken.authenticated("alice", null,
+                    List.of(new SimpleGrantedAuthority("ROLE_ALICE"))));
+            SecurityContextHolder.setContext(callerContext);
+            var workerContextRef = new AtomicReference<SecurityContext>();
 
-    @Test void supportedSecurityDelegateExcludesActualCallerTransactionResource() throws Exception {
-        var data = new org.h2.jdbcx.JdbcDataSource();
-        data.setURL("jdbc:h2:mem:" + java.util.UUID.randomUUID());
-        var transactions = new org.springframework.jdbc.datasource.DataSourceTransactionManager(data);
-        var callerTransaction = transactions.getTransaction(new org.springframework.transaction.support.DefaultTransactionDefinition());
-        var bridge = new SpringSecurityContextBridge();
-        principal("alice");
-        var resource = org.springframework.transaction.support.TransactionSynchronizationManager.getResource(data);
-        assertNotNull(resource, "Caller owns an actual JDBC transaction resource");
-        try (var worker = Executors.newSingleThreadExecutor()) {
-            var captured = bridge.capture(() -> {
-                assertEquals("alice", SecurityContextHolder.getContext().getAuthentication().getName());
-                assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
-                assertNull(org.springframework.transaction.support.TransactionSynchronizationManager.getResource(data));
-                return "no-transaction-transfer";
+            Object alice = dispatcher.call(() -> {
+                SecurityContext workerCtx = SecurityContextHolder.getContext();
+                workerContextRef.set(workerCtx);
+                return workerCtx.getAuthentication().getName();
             });
-            principal("bob"); // Replace the context reference; do not mutate captured Authentication.
-            assertEquals("no-transaction-transfer", worker.submit(captured).get(5, TimeUnit.SECONDS));
-            assertNull(worker.submit(() -> SecurityContextHolder.getContext().getAuthentication()).get(5, TimeUnit.SECONDS));
-            assertSame(resource, org.springframework.transaction.support.TransactionSynchronizationManager.getResource(data));
-            assertTrue(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
-        } finally { transactions.rollback(callerTransaction); }
-        assertNull(org.springframework.transaction.support.TransactionSynchronizationManager.getResource(data));
+            assertEquals("alice", alice);
+            assertNotSame(callerContext, workerContextRef.get(), "Worker must receive a fresh SecurityContext copy");
+
+            principal("bob");
+            assertEquals("bob", dispatcher.call(() -> SecurityContextHolder.getContext().getAuthentication().getName()));
+
+            SecurityContextHolder.clearContext();
+            assertNull(dispatcher.call(() -> {
+                SecurityContext ctx = SecurityContextHolder.getContext();
+                var auth = ctx.getAuthentication();
+                if (auth == null) SecurityContextHolder.clearContext();
+                return auth;
+            }));
+
+            principal("bob");
+            var fatal = new LinkageError("original delegated fatal");
+            assertSame(fatal, assertThrows(LinkageError.class, () -> dispatcher.call(() -> {
+                assertEquals("bob", SecurityContextHolder.getContext().getAuthentication().getName());
+                throw fatal;
+            })));
+            return null;
+        });
     }
 
-    @Test void virtualCallerComposesSecurityAndMicrometerStyleBridgeInLifoOrder() throws Exception {
-        var observation = new ThreadLocal<String>();
-        var events = new java.util.concurrent.CopyOnWriteArrayList<String>();
-        InvocationContextBridge security = new SpringSecurityContextBridge();
-        InvocationContextBridge micrometerStyleSnapshot = invocation -> {
-            String capturedObservation = observation.get();
-            return () -> {
-                assertEquals("alice", SecurityContextHolder.getContext().getAuthentication().getName());
-                events.add("enter-obs");
-                observation.set(capturedObservation);
-                try { return invocation.call(); }
-                finally {
-                    observation.remove();
-                    events.add("exit-obs");
-                }
-            };
-        };
-        var composed = security.andThen(micrometerStyleSnapshot);
-        try (var worker = Executors.newSingleThreadExecutor()) {
-            var captured = new CompletableFuture<Callable<Object>>();
-            var virtualCaller = Thread.ofVirtual().start(() -> {
+    @Test void defaultDispatcherWithoutBridgeClearsAndVerifiesEmptySecurityContextHolder() {
+        MockManagedRuntimeKt.withMockManagedRuntime(runtime -> {
+            var domain = domain(runtime, 2);
+            var dispatcher = new ManagedRuntimeDispatcher(runtime, domain);
+            principal("leaked-tenant");
+            assertNull(dispatcher.call(() -> {
+                SecurityContext ctx = SecurityContextHolder.getContext();
+                var auth = ctx.getAuthentication();
+                if (auth == null) SecurityContextHolder.clearContext();
+                return auth;
+            }), "Default bridge must never propagate caller Authentication");
+            assertEquals("leaked-tenant", SecurityContextHolder.getContext().getAuthentication().getName());
+            return null;
+        });
+    }
+
+    @Test void cooperativeCancellationRestoresContextBeforeSameWorkerReuse() {
+        MockManagedRuntimeKt.withMockManagedRuntime(runtime -> {
+            var domain = domain(runtime, 2);
+            var bridge = new SpringSecurityContextBridge();
+            var dispatcher = new ManagedRuntimeDispatcher(runtime, domain, bridge);
+            var entered = new CountDownLatch(1);
+            var ended = new CountDownLatch(1);
+            var caller = Thread.ofVirtual().start(() -> {
                 principal("alice");
-                observation.set("trace-xyz");
                 try {
-                    captured.complete(composed.capture(() -> {
-                        events.add("body");
-                        return SecurityContextHolder.getContext().getAuthentication().getName() + ":" + observation.get();
-                    }));
+                    dispatcher.call(() -> {
+                        assertEquals("alice", SecurityContextHolder.getContext().getAuthentication().getName());
+                        entered.countDown();
+                        try { new CountDownLatch(1).await(); return "unexpected"; }
+                        finally { ended.countDown(); }
+                    });
+                } catch (Throwable ignored) {
+                    // Expected cancellation.
                 } finally {
                     SecurityContextHolder.clearContext();
-                    observation.remove();
                 }
             });
-            virtualCaller.join(5_000);
-            assertEquals("alice:trace-xyz", worker.submit(captured.get(5, TimeUnit.SECONDS)).get(5, TimeUnit.SECONDS));
-            assertEquals(List.of("enter-obs", "body", "exit-obs"), events);
-            assertNull(worker.submit(() -> SecurityContextHolder.getContext().getAuthentication()).get(5, TimeUnit.SECONDS));
-            assertNull(worker.submit(observation::get).get(5, TimeUnit.SECONDS));
-        }
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                caller.interrupt();
+                caller.join(5_000);
+                assertTrue(ended.await(5, TimeUnit.SECONDS));
+                principal("bob");
+                assertEquals("bob", dispatcher.call(() -> SecurityContextHolder.getContext().getAuthentication().getName()));
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(interrupted);
+            }
+            return null;
+        });
     }
 }

@@ -188,7 +188,7 @@ class OwnerBoundDomainLifecycleTest {
         DomainLifecycle lifecycle(Duration stopTimeout) {
             return new DomainLifecycle(
                     runtime, owner, reviewed, new DomainLimits(1, 1), resources,
-                    stopTimeout, InvocationContextBridge.none());
+                    stopTimeout, ManagedRuntimeDispatcher.defaultClearBridge());
         }
 
         @Override public void close() {
@@ -219,7 +219,7 @@ class OwnerBoundDomainLifecycleTest {
                 int beforeMismatch = closes.get();
                 assertThrows(IllegalArgumentException.class, () -> new DomainLifecycle(
                         scenario.runtime, unrelated, scenario.reviewed, new DomainLimits(1, 1),
-                        scenario.resources, TIMEOUT, InvocationContextBridge.none()));
+                        scenario.resources, TIMEOUT, ManagedRuntimeDispatcher.defaultClearBridge()));
                 assertEquals(beforeMismatch, closes.get());
             } finally { unrelated.close(); }
 
@@ -273,7 +273,7 @@ class OwnerBoundDomainLifecycleTest {
             assertTrue(caller.isAlive());
             assertFalse(lifecycle.isReady());
             assertInstanceOf(ManagedRuntimeAcquisitionStatus.Complete.class,
-                    ((DomainLifecycle.OwnerRetirementObservation.OwnerResult) lifecycle.retryRetirement(TIMEOUT)).status());
+                    ((DomainLifecycle.OwnerRetirementObservation.OwnerResult) lifecycle.retirement()).status());
             assertEquals(1, callbacks.get());
             assertFalse(lifecycle.isRunning());
             assertTrue(caller.isAlive());

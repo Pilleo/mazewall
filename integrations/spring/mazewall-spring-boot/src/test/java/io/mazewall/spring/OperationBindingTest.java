@@ -76,7 +76,9 @@ class OperationBindingTest {
             artifact = artifact(target, SpringOperationBinder.methodDescriptor(target.getClass().getMethod("run")), "operation", SpringOperationBinder.classResourceSha256(target.getClass()));
             binder = SpringOperationBinder.forTrustedHostCharacterization(beans, dispatch, artifact);
             var attributes = new MatchAlwaysTransactionAttributeSource();
-            attributes.setTransactionAttribute(new RuleBasedTransactionAttribute());
+            var defaultRule = new RuleBasedTransactionAttribute();
+            defaultRule.getRollbackRules().add(new org.springframework.transaction.interceptor.RollbackRuleAttribute(java.io.IOException.class));
+            attributes.setTransactionAttribute(defaultRule);
             var factory = new ProxyFactory(target);
             factory.addAdvisor(binder.dispatchAdvisor());
             factory.addAdvisor(new DefaultPointcutAdvisor(new TransactionInterceptor(

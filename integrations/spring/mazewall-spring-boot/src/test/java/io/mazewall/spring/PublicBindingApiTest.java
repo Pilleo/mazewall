@@ -46,8 +46,9 @@ class PublicBindingApiTest {
                         SpringOperationBinder.inApprovedCommonDomain(beans, lifecycle, artifact, guard);
                         // S0 structural host characterization remains explicitly uncontained, without required binding.
                         BoundInvocationInterceptor.forTrustedHostCharacterization(body -> body.proceed());
-                        io.mazewall.spring.InvocationContextBridge composed =
-                                io.mazewall.spring.InvocationContextBridge.none().andThen(invocation -> invocation);
+                        io.mazewall.enforcer.api.execution.InvocationContextBridge bridge =
+                                () -> new io.mazewall.enforcer.api.execution.InvocationContextSnapshot(
+                                        java.util.Map.of(), ignored -> () -> {});
                     }
                 }
                 """);
