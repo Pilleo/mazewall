@@ -55,6 +55,8 @@ public object MazewallProcess {
         private var procAccess: ProcAccess = ProcAccess.NONE
         private var networkPolicy: ProcessNetworkPolicy = ProcessNetworkPolicy.DenyAll
         private var degradedPolicy: ProcessDegradedPolicy = ProcessDegradedPolicy.STRICT
+        private var denyChildProcessFork: Boolean = false
+        private var cgroupLimits: ProcessCgroupLimits? = null
         private var stdinRedirect: Redirect = Redirect.PIPE
         private var stdoutRedirect: Redirect = Redirect.PIPE
         private var stderrRedirect: Redirect = Redirect.PIPE
@@ -153,6 +155,23 @@ public object MazewallProcess {
                 this.degradedPolicy = policy
             }
 
+        /**
+         * When `true`, blocks child process creation (`fork`, `vfork`, `clone3`, non-thread `clone`,
+         * and `setpgid`), mediating `posix_spawn`'s single `clone(CLONE_VM | CLONE_VFORK)` (and
+         * initial `execve`/`execveat` when no extra executables are configured) via a one-shot
+         * ephemeral `SECCOMP_FILTER_FLAG_NEW_LISTENER` closed immediately when `posix_spawn` returns.
+         */
+        public fun denyChildProcessFork(deny: Boolean = true): Builder =
+            apply {
+                this.denyChildProcessFork = deny
+            }
+
+        /** Configures optional delegated cgroup v2 limits (`pids.max`, `memory.max`, `cgroup.kill`). */
+        public fun cgroupLimits(limits: ProcessCgroupLimits): Builder =
+            apply {
+                this.cgroupLimits = limits
+            }
+
         /** Configures child standard input redirection. */
         public fun redirectInput(source: Redirect): Builder =
             apply {
@@ -228,6 +247,8 @@ public object MazewallProcess {
                         procAccess = procAccess,
                         networkPolicy = networkPolicy,
                         degradedPolicy = degradedPolicy,
+                        denyChildProcessFork = denyChildProcessFork,
+                        cgroupLimits = cgroupLimits,
                     ),
                 redirects =
                     ProcessRedirects(

@@ -148,6 +148,21 @@ process reaping use non-pinning `epoll`/`pidfd` channels.
   drain stdout and stderr concurrently without 64 KiB pipe buffer deadlocks.
 - **Mutually exclusive with Tier 1 `NO_EXEC`:** `MazewallProcess.start` fails
   closed once any Mazewall Seccomp filter is installed on the host JVM.
+- **One-shot ephemeral fork mediation (`denyChildProcessFork`):** Enabling
+  `denyChildProcessFork(true)` on `MazewallProcess.Builder` blocks `fork`,
+  `vfork`, `clone3`, non-thread `clone`, and `setpgid`, while keeping
+  `CLONE_THREAD` at `ACT_ALLOW`. `posix_spawn`'s single
+  `clone(CLONE_VM | CLONE_VFORK)` (and initial `execve`/`execveat` when
+  `extraExecutables` is empty) is mediated by a one-shot ephemeral
+  `SECCOMP_FILTER_FLAG_NEW_LISTENER` serviced on `SubprocessEpollPoller.shared()`
+  with zero tracee memory reads and closed immediately when `posix_spawn`
+  returns (0 steady-state FDs). If `seccomp(NEW_LISTENER)` returns `EBUSY`,
+  `STRICT` throws `UnsupportedKernelFeatureException` and `BEST_EFFORT_LINUX`
+  degrades to static cBPF with a warning.
+- **Optional delegated cgroup v2 limits (`cgroupLimits`):** Pass
+  `ProcessCgroupLimits(delegatedRoot, pidsMax, memoryMaxBytes)` to bound child
+  threads/processes and memory via `:platform`'s `CgroupV2Controller`; teardown
+  writes `cgroup.kill = 1` (when present) and drains/removes the child cgroup.
 - **Explicit limits:** No `prlimit64` quotas in v1, L4-only `AllowTcpConnect(ports)`
   (UDP DNS blocked), `#!` shebangs rejected, and `STRICT` requires `glibc >= 2.34`
   with an outer seccomp policy permitting `close_range`.

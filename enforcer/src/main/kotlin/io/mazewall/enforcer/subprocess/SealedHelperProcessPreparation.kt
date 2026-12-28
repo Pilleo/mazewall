@@ -28,6 +28,7 @@ import io.mazewall.platform.subprocess.SubprocessReaper
 import io.mazewall.platform.subprocess.configureNonBlockingPipeFd
 import io.mazewall.platform.subprocess.normalizeChildStdioFd
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.seccomp.ForkMediationOptions
 import io.mazewall.seccomp.ProtectedProcessTarget
 import io.mazewall.seccomp.SubprocessSeccompComposer
 import java.io.File
@@ -103,6 +104,7 @@ internal object SealedHelperProcessPreparation {
         val landlock = SubprocessLandlockComposer.prepare(spec, linkages, landlockAbi, engine)
         return ResourceRetirement.runWithRollback(
             action = {
+                val gateInitialExec = denyChildProcessFork && spec.extraExecutables.isEmpty()
                 val bpfProgram =
                     SubprocessSeccompComposer.compile(
                         arch = arch,
@@ -112,7 +114,22 @@ internal object SealedHelperProcessPreparation {
                         degradedPolicy = spec.degradedPolicy,
                         additionalProtectedTargets = listOf(hostTarget),
                         denyChildProcessFork = denyChildProcessFork,
+                        forkMediation = ForkMediationOptions(enabled = denyChildProcessFork, gateInitialExec = gateInitialExec),
                     )
+                val fallbackBpfProgram =
+                    if (denyChildProcessFork && spec.degradedPolicy == io.mazewall.enforcer.api.ProcessDegradedPolicy.BEST_EFFORT_LINUX) {
+                        SubprocessSeccompComposer.compile(
+                            arch = arch,
+                            parentTgid = helperTarget.tgid,
+                            parentPgid = helperTarget.pgid,
+                            networkPolicy = spec.networkPolicy,
+                            degradedPolicy = spec.degradedPolicy,
+                            additionalProtectedTargets = listOf(hostTarget),
+                            denyChildProcessFork = true,
+                        )
+                    } else {
+                        null
+                    }
                 val minUnreservedFd = minUnreservedFdFor(spec.networkPolicy)
                 val stdio = SubprocessLauncher.prepareStdio(spec, engine, minUnreservedFd)
                 val closeStrategy =
@@ -130,6 +147,10 @@ internal object SealedHelperProcessPreparation {
                         bpfProgram = bpfProgram,
                         stdio = stdio,
                         securityMode = SpawnSecurityMode.SealedHelperChild,
+                        denyChildProcessFork = denyChildProcessFork,
+                        gateInitialExec = gateInitialExec,
+                        degradedPolicy = spec.degradedPolicy,
+                        fallbackBpfProgram = fallbackBpfProgram,
                     )
                 val childPid = SubprocessLauncher.launchRawSpawn(inputs)
                 val reaper =

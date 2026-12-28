@@ -110,6 +110,7 @@ pitest {
             "io.mazewall.sbob.core.XrayReportDiffer*",
             "io.mazewall.sbob.core.SealVerifier*",
             "io.mazewall.sbob.core.internal.ContractValidator*",
+            "io.mazewall.sbob.core.internal.UnsoundnessGuard*",
         ),
     )
     targetTests.set(
@@ -133,11 +134,12 @@ pitest {
             "io.mazewall.sbob.core.XrayDiffAndCodecPitestTest",
             "io.mazewall.sbob.core.internal.IntegrityHardeningRegressionTest",
             "io.mazewall.sbob.core.internal.SyscallEffectMapperParityTest",
+            "io.mazewall.sbob.core.internal.UnsoundnessGuardPitestTest",
         ),
     )
     timeoutConstInMillis.set(2000)
     timeoutFactor.set(BigDecimal.valueOf(1.25))
-    coverageThreshold.set(88)
-    mutationThreshold.set(68)
-    testStrengthThreshold.set(74)
+    coverageThreshold.set(91)
+    mutationThreshold.set(70)
+    testStrengthThreshold.set(75)
 }
