@@ -12,9 +12,9 @@ See the [preview scope and compatibility policy](STABILITY.md).
 
 | What the operation needs | Use |
 |---|---|
-| A trusted synchronous parser handles an uploaded file and should only read approved paths. You control its dependencies and can keep all of its work on the same platform thread. | Use an owned Enforcer worker. Prepare a domain with the required policy and limits, then invoke it through `Mazewall.callContained`. Keep the JVM-safe process baseline. See the [owned worker walkthrough](enforcer/README.md#owned-synchronous-workers). |
-| You need to run an untrusted or external native CLI binary / `stdio` tool (without `CLONE_NEWUSER`) with restricted filesystem, `/proc`, environment, and L4 TCP ports. | Use [`MazewallProcess`](enforcer/README.md#confining-external-subprocesses-mazewallprocess-experimental) (`@MazewallExperimental`). Confines the child on an unrestricted ephemeral spawner without contaminating host threads; mutually exclusive with Tier 1 `NO_EXEC_HOTSPOT`. |
-| A document-processing plugin needs a separate address space and OS identity to keep host credentials out of reach. | Use a process Portal with the dedicated-identity launcher. Put the implementation on the worker classpath, send a bounded request, and grant only the needed data and read descriptors. See the [dedicated-identity deployment](docs/guides/portal-service-isolation.md#dedicated-identity-launcher-preview). |
+| A trusted synchronous parser handles an uploaded file and should only read approved paths. You control its dependencies and can keep all of its work on the same platform thread. | Use an owned Enforcer worker. Prepare an `InProcessDomain` with the required policy and limits, then invoke it through `domain.call(...)`. Keep the JVM-safe process baseline. See the [owned worker walkthrough](enforcer/README.md#owned-synchronous-workers). |
+| You need to run an untrusted or external native CLI binary / `stdio` tool (without `CLONE_NEWUSER`) with restricted filesystem, `/proc`, environment, and L4 TCP ports. | Use [`MazewallProcess`](enforcer/README.md#confining-external-subprocesses-mazewallprocess-experimental) (`@MazewallExperimental`, returns `AutoCloseable` `SandboxedProcess`). Confines the child on an unrestricted ephemeral spawner without contaminating host threads; for pre-lockdown catalog coexistence with `ProcessLockdown`, use `SealedProcessSpawner` with `ArgSlot.bind`. |
+| A document-processing plugin needs a separate address space and OS identity to keep host credentials out of reach. | Use a process Portal: direct `PortalRuntime.builder(...)` or codegen-free `RawPortal.builder(...)` with `PortalClasspath` runs on **Linux 5.13+** (Landlock ABI v1+). For dedicated OS UID/GID + namespace isolation, use the optional **Linux 7.0+ / ABI v8** root daemon ([dedicated-identity deployment](docs/guides/portal-service-isolation.md#dedicated-identity-launcher-preview)). |
 | You need to learn which files or syscalls a trusted workload uses before writing a policy. | Profile representative runs in a disposable test JVM. Review coverage and warnings, then independently review and test the policy before enforcement. See the [Profiler quickstart](#quickstart-profile-a-workload-in-tests). |
 | A Spring Boot 4.2+ AOT application needs an offline, sealed static capability ceiling with `-javaagent` Stage K0 + Stage K1 ratchet and explicit scoped enclaves. | Use the `io.mazewall.sbob` Gradle plugin, `:sbob:agent`, and `:sbob:spring-boot`. See the [SBoB for Spring Boot guide](docs/guides/sbob-spring-boot.md). |
 | You want CI tests to catch leaked HTTP/gRPC calls, synchronous dual-writes, or 2nd HikariCP sockets inside DB transactions. | Use [`ScopedProfiler`](#quickstart-verify-transaction-tcp-io-scopedbillofbehavior-experimental) (`ScopedProfiler.capture`, `@MazewallExperimental`). Zero `-javaagent`; works under container `RuntimeDefault` seccomp. |
@@ -42,14 +42,18 @@ with `--enable-native-access=ALL-UNNAMED` when using the classpath.
 
 ```java
 import io.mazewall.enforcer.api.ProcessLockdown;
-import io.mazewall.enforcer.api.RuntimeProfile;
 
 public final class ServiceBootstrap {
     public static void main(String[] args) {
-        ProcessLockdown.install(ProcessLockdown.Preset.MAZEWALL, RuntimeProfile.HOTSPOT_JIT);
+        var receipt = ProcessLockdown.install(ProcessLockdown.Preset.MAZEWALL);
+        // Or customize with ProcessLockdown.builder(ProcessLockdown.Preset.MAZEWALL)
+        //   .blockIoUring()
+        //   .install();
     }
 }
 ```
+
+`ProcessLockdown` provides **3** presets: `Preset.MAZEWALL` (recommended), `Preset.ELASTICSEARCH`, and `Preset.OPENSEARCH`. See the packaged preview verification project in [`tests/consumers/preview/`](tests/consumers/preview/build.gradle).
 
 After successful installation, the kernel denies external program execution
 on existing and future threads. The filter is irreversible. Abort startup if
@@ -72,15 +76,17 @@ where `CLONE_NEWUSER` is disabled. Enable native access with
 import io.mazewall.enforcer.api.MazewallProcess;
 import io.mazewall.enforcer.api.ProcAccess;
 import io.mazewall.enforcer.api.ProcessNetworkPolicy;
+import io.mazewall.enforcer.api.SandboxedProcess;
 import java.nio.file.Path;
 import java.time.Duration;
 
-var process = MazewallProcess.builder(Path.of("/bin/cat"), "/work/input.txt")
+try (SandboxedProcess process = MazewallProcess.builder(Path.of("/bin/cat"), "/work/input.txt")
     .allowReadOnly(Path.of("/work"))
     .networkPolicy(ProcessNetworkPolicy.denyAll())
     .procAccess(ProcAccess.NONE)
-    .start();
-int exitCode = process.runAndWait(Duration.ofSeconds(5));
+    .start()) {
+    int exitCode = process.runAndWait(Duration.ofSeconds(5));
+}
 ```
 
 In Kotlin, opt in explicitly with `@OptIn(MazewallExperimental::class)`:
@@ -95,15 +101,16 @@ import java.nio.file.Path
 import java.time.Duration
 
 @OptIn(MazewallExperimental::class)
-fun runTool(workspace: Path): Int {
-    val process = MazewallProcess.builder(Path.of("/bin/cat"), "$workspace/input.txt")
+fun runTool(workspace: Path): Int =
+    MazewallProcess.builder(Path.of("/bin/cat"), "$workspace/input.txt")
         .allowReadOnly(workspace)
         .networkPolicy(ProcessNetworkPolicy.DenyAll)
         .procAccess(ProcAccess.NONE)
         .start()
-    return process.runAndWait(Duration.ofSeconds(5))
-}
+        .use { process -> process.runAndWait(Duration.ofSeconds(5)) }
 ```
+
+To keep a fixed command catalog usable **after** `ProcessLockdown.install(...)`, open a `SealedProcessSpawner` before lockdown and bind typed slots with `ArgSlot.bind(...)` (`EnumChoice`, `BoundedInt`, `Token`, `ScopedPath`).
 
 Try it end-to-end with:
 
@@ -207,17 +214,15 @@ mazewall lets you wrap trusted code that processes risky input in **kernel-enfor
 ## Try an experimental worker sandbox example
 
 From the repository root, use JDK 25 on Linux with the required Seccomp/Landlock
-support **and Clang with a BPF backend** for the source build, then run:
+support (no Clang or native C toolchain is required for `:platform`, `:enforcer`,
+`:profiler`, or `:demos:cli-demo`), then run:
 
 ```bash
 ./gradlew :demos:cli-demo:runWorkspaceExample --console=plain
 ```
 
-The CLI module also builds profiler resources, which invoke `clang -target bpf`
-even though this example does not profile anything. See the
-[compiler probe and configured development-container route](demos/cli-demo/README.md#start-here-an-owned-workspace-read)
-before the first build. This is a source-build tool requirement, not a native C
-runtime dependency of the core API.
+Only the opt-in `-PincludeJvmtiEbpfProfiler=true` module invokes `clang -target bpf`
+to compile its BTF schema; it is not part of the default build or runtime.
 
 It reads an approved file, proves a real denied sibling open while the host can
 still read that sibling, and requires actual worker cleanup. It creates only
@@ -296,7 +301,6 @@ The filter is applied via Linux `prctl`/`seccomp` — the same mechanism Docker 
 
 <!-- consumer: readme-owned -->
 ```kotlin
-import io.mazewall.enforcer.api.Mazewall
 import io.mazewall.enforcer.api.ProcessPolicies
 import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
@@ -321,10 +325,9 @@ fun prepareOwnedDomain(runtime: ManagedRuntime): InProcessDomain = runtime.prepa
 )
 
 fun ownedExample(
-    runtime: ManagedRuntime,
     domain: InProcessDomain,
     workload: Callable<Int>,
-): Int = Mazewall.callContained(runtime, domain, workload)
+): Int = domain.call(workload)
 ```
 
 The application lifecycle owner stores the bootstrapped runtime before preparation,
@@ -410,7 +413,7 @@ mazewall operates in two tiers. Think of it as the difference between the buildi
 | Tier | API | Scope | Purpose |
 |---|---|---|---|
 | **Tier 1** | `ContainedExecutors.installOnProcess(Policy.NO_EXEC_HOTSPOT)` | Entire JVM | Global backstop — no `execve`/`execveat`/`memfd_create`/`io_uring_*`; HotSpot JIT may still create executable mappings |
-| **Tier 2** | `ManagedRuntime.prepare` + `Mazewall.callContained` | Owned platform workers | Required installation before synchronous body entry; finite admission and owned retirement |
+| **Tier 2** | `ManagedRuntime.prepare` + `InProcessDomain.call` | Owned platform workers | Required installation before synchronous body entry; finite admission and owned retirement |
 
 > [!IMPORTANT]
 > **Stack Tier 1 first.** Tier 2 alone does not fully isolate malicious code that can use standard Java concurrency APIs (`CompletableFuture`, virtual threads) to escape to unrestricted sibling threads. See [docs/architecture/security-model.md](docs/architecture/security-model.md) for the complete threat model.
@@ -434,6 +437,22 @@ The difference: Docker applies these at the *container* (process) level. mazewal
 Implementation uses the JDK **Foreign Function & Memory API** (JDK 25) to make the `prctl`/`seccomp` syscalls directly from Kotlin.
 
 Elasticsearch pioneered a process-wide variant of this pattern in the JVM since 2015 (originally configured via `bootstrap.system_call_filter`, now a mandatory, non-configurable startup check). mazewall brings that approach to per-thread granularity, composable with standard Java executor infrastructure.
+
+---
+
+## What Happens When a Policy Blocks an Operation
+
+When Seccomp-BPF or Landlock denies a syscall, the Linux kernel returns an `errno` (`EPERM`, `EACCES`, or `ENOSYS` for a defunct supervisor) rather than killing the JVM. Use [`ContainmentViolationDetector`](enforcer/src/main/kotlin/io/mazewall/enforcer/api/ContainmentViolationDetector.kt) in `io.mazewall.enforcer.api` to distinguish kernel-observed denials from JDK permission exceptions:
+
+| Scenario | Kernel / Runtime Outcome | How `ContainmentViolationDetector` Classifies It |
+|---|---|---|
+| Supervised `USER_NOTIF` denial | Throws structured `ContainmentViolationException` | `KERNEL_OBSERVED` (`isKernelObservedViolation(t) == true`) |
+| Landlock or DAC file open denial | `java.nio.file.AccessDeniedException` (`EACCES`) | `JDK_PERMISSION_DENIAL` (inferred; could also be DAC/container LSM) |
+| Blocked `execve` / `socket` / `connect` (`ACT_ERRNO`) | `IOException` / `SocketException` with `EPERM` (`errno=1`) or `EACCES` (`errno=13`) | `JDK_PERMISSION_DENIAL` (heuristic match on message / errno) |
+| Defunct `USER_NOTIF` supervisor | `ENOSYS` (`errno=38`, "Function not implemented") | `JDK_PERMISSION_DENIAL` when supervisor is defunct |
+| Unrelated `EINVAL` (`errno=22`) or missing file | Ordinary JDK exception | `null` (intentionally excluded to avoid false positives) |
+
+Never swallow, downgrade, or silently bypass `EPERM` or `EACCES` in production error handlers.
 
 ---
 
@@ -490,7 +509,7 @@ and regression checks.
 | `:platform` | Linux UAPI FFM layouts, native downcalls, owned `FileDescriptor` lifecycle, and socket/daemon transport | Internal ABI boundary (`io.mazewall.platform`) |
 | `:enforcer` | Process lockdown, worker containment, Landlock, `MazewallProcess`, and `USER_NOTIF` supervision | Process lockdown & SBOB projection in preview; worker/`MazewallProcess` experimental |
 | `:profiler` | Developer tool — profiles workloads via `USER_NOTIF` and exports SBOB v0.4.0 YAML / policy DSL | Synchronous profiling in preview; generated policies require validation |
-| `:portals:runtime`, `:portals:worker`, `:portals:codegen` | Out-of-process worker isolation over framed `AF_UNIX` RPC, `SCM_RIGHTS` read FDs, and Gradle/KotlinPoet stubs | Experimental OS-process isolation (Linux 7.0+ / Landlock ABI v8) |
+| `:portals:runtime`, `:portals:worker`, `:portals:codegen` | Out-of-process worker isolation over framed `AF_UNIX` RPC, `SCM_RIGHTS` read FDs, and Gradle/KotlinPoet stubs | Experimental OS-process isolation (**Linux 5.13+** direct Portals / `RawPortal`; optional **Linux 7.0+ / ABI v8** root daemon) |
 | `:sbob:annotations`, `:sbob:schema`, `:sbob:core`, `:sbob:graalvm-feature`, `:sbob:cli`, `:sbob:gradle-plugin`, `:sbob:runtime`, `:sbob:agent`, `:sbob:spring-boot` | Offline static Spring Boot 4 AOT / GraalVM SBoB analysis, sealing, `-javaagent` Stage K0 guard, and Stage K1 ratchet + explicit enclaves | Preview (`W2` path-scoped Stage K1 locked to Linux 7.0+ ABI v8+ `TSYNC`) |
 | `:demos:sbob-demo` | 5-act end-to-end SBoB showcase | 🚫 Demo only |
 | `:demos:cli-demo` | Interactive CLI exploits showcase | 🚫 Demo only |

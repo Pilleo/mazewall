@@ -14,7 +14,7 @@ import java.util.TreeMap
 import java.util.TreeSet
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
-// @ref: docs/decisions/ADR-006-library-capability-summaries-over-bytecode-heuristics.md
+// @ref: docs/decisions/ADR-007-library-capability-summaries-over-bytecode-heuristics.md
 
 internal object SbobExplainBuilder {
     private data class MethodOrigin(

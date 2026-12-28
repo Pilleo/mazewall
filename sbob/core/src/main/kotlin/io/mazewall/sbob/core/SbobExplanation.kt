@@ -11,7 +11,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
-// @ref: docs/decisions/ADR-006-library-capability-summaries-over-bytecode-heuristics.md
+// @ref: docs/decisions/ADR-007-library-capability-summaries-over-bytecode-heuristics.md
 
 /** Phase in which a reported [JvmEffect] witness was observed during static analysis. */
 public enum class ExplanationWindow {

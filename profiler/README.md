@@ -195,6 +195,7 @@ For detailed design and lifecycle rules, see [docs/architecture/profiler-usernot
 - **`Profiler` / `ProfilerDaemon`**: Implements the out-of-process `USER_NOTIF` engine. The daemon receives the seccomp listener FD via UNIX socket `SCM_RIGHTS` passing, intercepts trapped syscalls, resolves paths via `process_vm_readv`, and sends an ACK back to release the worker thread.
 - **`ProfilerTraceListener`**: Bridge between the daemon and the JVM — receives `TraceEvent`s and correlates them with JVM stack traces via `ThreadRegistry`.
 - **`MazewallProfiler`**: Owned session, strategy selection, coverage on the result. eBPF fails closed until a collector exists.
+- **`ScopedProfiler`**: Experimental low-overhead Layer 1 `TCP_INFO` transaction I/O verification (`ScopedProfiler.capture("tx") { ... }`). Works under container `RuntimeDefault` seccomp without `seccomp(2)` or `ptrace(2)`. See [scoped-sbob-profiling.md](../docs/architecture/scoped-sbob-profiling.md).
 - **`DescendantStrace` / `StraceCollector`**: Internal child-JVM `strace -f` tooling (`src/tooling`) for floor dumps (traces `file,network,io_uring_setup,io_uring_enter,io_uring_register` with streaming parsing). Not part of the runtime JAR or operator API.
 - **`BobCompiler` / `BillOfBehavior`**: Deduplicates raw high-frequency syscall streams and compiles the structured behavioral contract.
 

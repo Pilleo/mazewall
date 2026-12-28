@@ -29,7 +29,7 @@ import java.time.ZoneOffset
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 // @ref: docs/architecture/proposal-sbob-scope-suitability.md
-// @ref: docs/decisions/ADR-006-library-capability-summaries-over-bytecode-heuristics.md
+// @ref: docs/decisions/ADR-007-library-capability-summaries-over-bytecode-heuristics.md
 
 /**
  * Public entry point orchestrating Stages 0–5 of offline SBoB static analysis

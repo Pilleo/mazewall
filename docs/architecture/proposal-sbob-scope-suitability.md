@@ -8,7 +8,7 @@ last_verified: 2026-12-25
 
 * **Document ID:** `docs/architecture/proposal-sbob-scope-suitability.md`
 * **Status:** Approved
-* **Related Specs & ADRs:** [proposal-sbob-static-generator.md](proposal-sbob-static-generator.md), [security-model.md](security-model.md), [ADR-003 (Loom Virtual Thread Prohibition)](../decisions/ADR-003-loom-virtual-thread-prohibition.md), [ADR-006 (Library Capability Summaries Over Bytecode Heuristics)](../decisions/ADR-006-library-capability-summaries-over-bytecode-heuristics.md)
+* **Related Specs & ADRs:** [proposal-sbob-static-generator.md](proposal-sbob-static-generator.md), [security-model.md](security-model.md), [ADR-003 (Loom Virtual Thread Prohibition)](../decisions/ADR-003-loom-virtual-thread-prohibition.md), [ADR-007 (Library Capability Summaries Over Bytecode Heuristics)](../decisions/ADR-007-library-capability-summaries-over-bytecode-heuristics.md)
 * **Touched Modules:** `:sbob:schema`, `:sbob:core`, `:sbob:cli`, `:sbob:gradle-plugin`
 
 ---

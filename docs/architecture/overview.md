@@ -28,9 +28,9 @@ Mazewall is a Linux JVM sandboxing and syscall-observability library built on JD
 
 ## Public API & Package Boundary
 
-- **Enforcer (`io.mazewall.enforcer.api`, `.execution`, `.policy`)**: `ContainedExecutors` installs permanent process-wide Tier 1 baselines and thread-scoped Tier 2 policies; experimental `@MazewallExperimental` `MazewallProcess` / `SandboxedProcess` launches external OS binaries on ephemeral platform threads under `NO_NEW_PRIVS` + Landlock + companion Seccomp-BPF + scrubbed environments; `ManagedRuntime` / `PreparedOperationResources` bind reviewed artifacts (`ByteArray`/`JAR`/`Boot 4.1.1`/exploded roots) and `O_PATH` descriptors; `PolicyPresets` (`NO_EXEC_HOTSPOT`, `NO_NETWORK`, `PURE_COMPUTE`, `READ_ONLY`, `NO_EXEC`) express closed-set rules.
+- **Enforcer (`io.mazewall.enforcer.api`, `.execution`)**: `ProcessLockdown.install` / `.builder` installs permanent process-wide Tier 1 baselines (`Preset.MAZEWALL`, `ELASTICSEARCH`, `OPENSEARCH`); `ManagedRuntime` / `InProcessDomain.call` runs owned Tier 2 synchronous workers with reviewed artifacts and `O_PATH` descriptors; experimental `@MazewallExperimental` `MazewallProcess` / `SandboxedProcess` (`AutoCloseable`) launches external OS binaries under `NO_NEW_PRIVS` + Landlock + companion Seccomp-BPF + scrubbed environments, and `SealedProcessSpawner` (`ArgSlot.bind`) provides pre-lockdown catalog spawning; `ContainmentViolationDetector` classifies structured and inferred denials; `Policy` / `WorkerPolicyBuilder` express closed-set rules.
 - **Profiler (`io.mazewall.profiler.api`)**: `MazewallProfiler` (`MazewallProfiler.open().use { it.profile { ... } }`) records observed syscalls and filesystem accesses via `USER_NOTIF` into immutable `BillOfBehavior` profiles (never silently widening enforcement); experimental `@MazewallExperimental` `ScopedProfiler` captures low-overhead Layer 1 `TCP_INFO` `ScopedBillOfBehavior` windows, and experimental `TestProfiler` adds Layer 2 `seccomp_unotify` test assertions (I/O boundaries, carrier purity, `SyscallBarrier`, and `futex` contention budgets).
-- **Portals (`io.mazewall.portal`)**: `PortalRuntime` and generated stubs isolate untrusted first-party JVM components in child processes with strict payload/FD budgets.
+- **Portals (`io.mazewall.portal`)**: `PortalRuntime.builder`, codegen-free `RawPortal.builder`, and `PortalClasspath` isolate untrusted first-party JVM components in child processes on **Linux 5.13+** (Landlock ABI v1+) with strict payload/FD budgets; the optional root daemon path adds **Linux 7.0+ (Landlock ABI v8+ `TSYNC`)**.
 - **FFM & JPMS Boundary**: Raw `java.lang.foreign`, `io.mazewall.ffi.*`, and `io.mazewall.platform.engine` stay encapsulated inside `:platform` and guarded `:enforcer` adapters (`io.mazewall.ffi.enforcer.*`) via qualified `module-info.java` exports; `ArchitectureTest` rejects FFM imports from public API or application packages, and modular applications grant native FFM access explicitly with `--enable-native-access=io.mazewall.platform`.
 - **Verified `jdeps` Runtime Closures**: `io.mazewall.platform` depends solely on `java.base`, `java.management`, and `kotlin.stdlib`; `io.mazewall.enforcer` depends solely on `io.mazewall.platform`, `java.base`, `java.logging`, `java.management`, and `kotlin.stdlib` (zero third-party runtime dependencies, plus optional `requires static` on `kotlinx.coroutines.core` and `org.jetbrains.annotations`), keeping `kotlinx.serialization`, `:sbob:schema` (`snakeyaml-engine`), profiler, reflection, and HTTP stacks out of enforcement artifacts; `io.mazewall.profiler` declares optional `requires static jdk.jfr` (for slow-path `ScopedBillOfBehavior` socket attribution) and `requires static kotlinx.coroutines.core` (for `TestProfiler.coroutineContext()`), so minimal `jlink` runtimes and non-coroutine consumers remain bootable without either module.
 
@@ -41,7 +41,7 @@ flowchart LR
     subgraph HostJVM["Host / Broker JVM Process"]
         direction TB
         App["Application / Framework Code"]
-        Tier1["Tier 1: Process-Wide Baseline<br/>(TSYNC Seccomp + ABI8 Landlock)"]
+        Tier1["Tier 1: Process-Wide Baseline<br/>(TSYNC Seccomp + optional Landlock)"]
         Tier2["Tier 2: Contained Platform Thread<br/>(Thread-Local Landlock/Seccomp)"]
         Daemon["USER_NOTIF Loop<br/>(Daemon / Supervisor)"]
         Broker["ProcessBroker + PortalRuntime<br/>(openat2 RESOLVE_BENEATH)"]
@@ -55,7 +55,7 @@ flowchart LR
         Guest["Generated Dispatcher -> Guest Service"]
         WMain --> Guest
     end
-    subgraph Kernel["Linux Kernel >= 6.2 (ABI8+ for Portals)"]
+    subgraph Kernel["Linux Kernel >= 5.13 (Direct Portals/RawPortal; optional root daemon on 7.0+/ABI8+)"]
         LSM["Landlock LSM + Seccomp-BPF"]
         EBPF["Optional eBPF / USDT Probes (Tier E, policy_eligibility=false)"]
     end

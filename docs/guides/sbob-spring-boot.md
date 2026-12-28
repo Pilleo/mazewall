@@ -7,7 +7,7 @@ and `:sbob:spring-boot`) on **JDK 25+** and **Linux `x86_64`**.
 For full design details, exit codes, and threat-model invariants, see
 [proposal-sbob-static-generator.md](../architecture/proposal-sbob-static-generator.md),
 [ADR-001 (Landlock Before Seccomp)](../decisions/ADR-001-landlock-before-seccomp.md), and
-[ADR-006 (Library Capability Summaries Over Bytecode Heuristics)](../decisions/ADR-006-library-capability-summaries-over-bytecode-heuristics.md).
+[ADR-007 (Library Capability Summaries Over Bytecode Heuristics)](../decisions/ADR-007-library-capability-summaries-over-bytecode-heuristics.md).
 For GraalVM Native Image builds, see
 [proposal-sbob-graalvm-native.md](../architecture/proposal-sbob-graalvm-native.md).
 
@@ -268,7 +268,7 @@ application callbacks / explicit waivers. Applied summaries and capped effects a
 recorded deterministically under `audit.appliedLibrarySummaries` in `sbob-jvm.yaml`.
 For the design rationale — including why custom Wave 6 WebFlux/Pass B bytecode heuristics
 were dropped in favor of coordinate-matched summaries — see
-[ADR-006](../decisions/ADR-006-library-capability-summaries-over-bytecode-heuristics.md).
+[ADR-007](../decisions/ADR-007-library-capability-summaries-over-bytecode-heuristics.md).
 
 - **Gradle DSL:**
   ```kotlin
