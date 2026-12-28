@@ -63,7 +63,7 @@ object BuildPolicy {
             adaptiveUnitTestForks(isCi = false, cpus = cpus, totalMemGiB = totalMemGiB)
         }
 
-    fun adaptiveKernelTestSlots(cpus: Int): Int = if (cpus >= 4) 2 else 1
+    fun adaptiveKernelTestSlots(cpus: Int): Int = if (cpus >= 8) 2 else 1
 
     fun resolveFreshJvmForks(
         overrideProperty: String?,
