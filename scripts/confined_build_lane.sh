@@ -149,6 +149,65 @@ install_container_cache_retention() {
   fi
 }
 
+# Runs a command while holding all gradlew-polite build slots exclusively via nested `flock -o`
+# so sibling host Gradle builds cannot starve CONFINED Docker handshakes and no lock FDs leak into children.
+# Optional leading `--outer-lock <lock_file> <timeout_s>` acquires an outer lock before the slots (acyclic order).
+run_with_exclusive_build_slots() (
+  local outer_lock="" outer_timeout_s="" host_cpus max_slots slots_dir wait_timeout_s i
+  local -a cmd=()
+  if [[ "${1:-}" == "--outer-lock" ]]; then
+    if (( $# < 4 )); then
+      echo "ERROR: run_with_exclusive_build_slots --outer-lock requires <lock_file> <timeout_s> <cmd...>" >&2
+      exit 2
+    fi
+    outer_lock="$2"
+    outer_timeout_s="$3"
+    shift 3
+    if ! [[ "$outer_timeout_s" =~ ^[0-9]+$ ]]; then
+      outer_timeout_s=1800
+    fi
+  fi
+  if (( $# == 0 )); then
+    echo "ERROR: run_with_exclusive_build_slots requires a command to execute." >&2
+    exit 2
+  fi
+
+  host_cpus="${MAZEWALL_POLITE_CPUS:-$(nproc 2>/dev/null || echo 4)}"
+  if ! [[ "$host_cpus" =~ ^[1-9][0-9]*$ ]]; then
+    host_cpus=4
+  fi
+
+  if [[ -n "${MAZEWALL_LOCAL_BUILD_SLOTS:-}" ]]; then
+    max_slots="$MAZEWALL_LOCAL_BUILD_SLOTS"
+    if ! [[ "$max_slots" =~ ^[1-9][0-9]*$ ]]; then
+      echo "ERROR: MAZEWALL_LOCAL_BUILD_SLOTS must be a positive integer (got '$max_slots')." >&2
+      exit 2
+    fi
+  elif (( host_cpus >= 8 )); then
+    max_slots=2
+  else
+    max_slots=1
+  fi
+
+  wait_timeout_s="${MAZEWALL_CONFINED_SLOT_WAIT_TIMEOUT_S:-${MAZEWALL_POLITE_WAIT_TIMEOUT_S:-1800}}"
+  if ! [[ "$wait_timeout_s" =~ ^[0-9]+$ ]]; then
+    wait_timeout_s=1800
+  fi
+
+  slots_dir="${MAZEWALL_BUILD_SLOTS_DIR:-${XDG_RUNTIME_DIR:-/tmp}/mazewall-hooks-$(id -u)/slots}"
+  mkdir -p "$slots_dir"
+  chmod 700 "$slots_dir"
+
+  if [[ -n "$outer_lock" ]]; then
+    cmd+=(flock -o -w "$outer_timeout_s" "$outer_lock")
+  fi
+  for (( i = 1; i <= max_slots; i++ )); do
+    cmd+=(flock -o -w "$wait_timeout_s" "${slots_dir}/slot-${i}.lock")
+  done
+  cmd+=("$@")
+  exec "${cmd[@]}"
+)
+
 run_confined_build_lane() {
   local canonical_root containerfile_sha image_sha image_id project_key toolchain_key confined_gradle_home
   local docker_sock="${MAZEWALL_DOCKER_SOCK:-/var/run/docker.sock}"

@@ -182,17 +182,16 @@ run_without_git_local_environment() (
   "$@"
 )
 
-run_locked() {
-  local lock_file="$1"
-  shift
-  run_without_git_local_environment flock -o -w 900 "$lock_file" "$@" </dev/null
-}
+PREPUSH_LOCK_WAIT_TIMEOUT_S="${MAZEWALL_PREPUSH_LOCK_WAIT_TIMEOUT_S:-1800}"
+if ! [[ "$PREPUSH_LOCK_WAIT_TIMEOUT_S" =~ ^[0-9]+$ ]]; then
+  PREPUSH_LOCK_WAIT_TIMEOUT_S=1800
+fi
 
 run_locked_pair() {
   local outer_lock="$1"
   local inner_lock="$2"
   shift 2
-  run_without_git_local_environment flock -o -w 900 "$outer_lock" flock -o -w 900 "$inner_lock" "$@" </dev/null
+  run_without_git_local_environment flock -o -w "$PREPUSH_LOCK_WAIT_TIMEOUT_S" "$outer_lock" flock -o -w "$PREPUSH_LOCK_WAIT_TIMEOUT_S" "$inner_lock" "$@" </dev/null
 }
 
 gradle_rc=0
@@ -220,7 +219,10 @@ if [[ "$SPLIT_CONFINED_LANE" == true ]]; then
       rm -f "$CONFINED_OK"
       echo "==> Running CONFINED kernel lane in rootful Docker (CAP_CHECKPOINT_RESTORE)..."
       confined_rc=0
-      run_locked "$CONFINED_DOCKER_LOCK" bash -eu -c 'source "$1/scripts/confined_build_lane.sh"; run_confined_build_lane "$1"' _ "$ROOT_DIR" > "$PREPUSH_CONFINED_LOG" 2>&1 || confined_rc=$?
+      run_without_git_local_environment \
+        run_with_exclusive_build_slots --outer-lock "$CONFINED_DOCKER_LOCK" "$PREPUSH_LOCK_WAIT_TIMEOUT_S" \
+        bash -eu -c 'source "$1/scripts/confined_build_lane.sh"; run_confined_build_lane "$1"' _ "$ROOT_DIR" \
+        </dev/null > "$PREPUSH_CONFINED_LOG" 2>&1 || confined_rc=$?
       if (( confined_rc != 0 )); then
         cp -f "$PREPUSH_CONFINED_LOG" "$PREPUSH_CONFINED_FAIL_LOG" 2>/dev/null || true
         echo "--- Confined helper lane failure ---"

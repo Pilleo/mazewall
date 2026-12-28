@@ -74,7 +74,7 @@ printf '%s\n' :platform:test > "$FIXTURE/expected-1"
 diff -u "$FIXTURE/expected-1" "$ARGS_1" || fail "case 1 (solo): unexpected gradle args"
 echo "PASS: case 1 — solo run injects no throttle flags"
 
-# 2. Concurrent run: slot-1 held -> injects --max-workers=2 and 1-fork properties.
+# 2. Concurrent run: slot-1 held -> injects --max-workers=2 only (no config-cache-busting -P fork flags).
 SLOTS_2="$FIXTURE/slots-2"
 mkdir -p "$SLOTS_2"
 flock "$SLOTS_2/slot-1.lock" sleep 30 &
@@ -89,29 +89,27 @@ ARGS_OUT="$ARGS_2" \
   "$POLITE" :enforcer:test 2>"$FIXTURE/err-2"
 printf '%s\n' \
   --max-workers=2 \
-  -Pmazewall.test.maxParallelForks=1 \
-  -Pmazewall.freshJvm.maxParallelForks=1 \
   :enforcer:test > "$FIXTURE/expected-2"
 diff -u "$FIXTURE/expected-2" "$ARGS_2" || fail "case 2 (concurrent): unexpected gradle args"
 grep -Fq 'concurrent: 2 active' "$FIXTURE/err-2" || fail "case 2 (concurrent): missing status line"
-echo "PASS: case 2 — concurrent run throttles workers and test forks"
+echo "PASS: case 2 — concurrent run throttles --max-workers without injecting -P fork flags"
 
-# 3. Caller override preservation: keeps explicit --max-workers and unit fork override.
+# 3. Caller override preservation: keeps explicit --max-workers and unit fork override with zero extra injected args.
 ARGS_3="$FIXTURE/args-3"
 ARGS_OUT="$ARGS_3" \
   MAZEWALL_POLITE_GRADLEW="$MOCK_GRADLEW" \
   MAZEWALL_POLITE_CPUS=12 \
   MAZEWALL_BUILD_SLOTS_DIR="$SLOTS_2" \
-  "$POLITE" --max-workers=4 -Pmazewall.test.maxParallelForks=3 :enforcer:test 2>/dev/null
+  "$POLITE" --max-workers=4 -Pmazewall.test.maxParallelForks=3 :enforcer:test 2>"$FIXTURE/err-3"
 printf '%s\n' \
-  -Pmazewall.freshJvm.maxParallelForks=1 \
   --max-workers=4 \
   -Pmazewall.test.maxParallelForks=3 \
   :enforcer:test > "$FIXTURE/expected-3"
 diff -u "$FIXTURE/expected-3" "$ARGS_3" || fail "case 3 (override): unexpected gradle args"
+grep -Fq 'injected: none' "$FIXTURE/err-3" || fail "case 3 (override): expected injected: none"
 echo "PASS: case 3 — caller worker and fork overrides are preserved"
 
-# 4. Sub-build (-p build-logic) skips root fork properties.
+# 4. Sub-build (-p build-logic) injects --max-workers only.
 ARGS_4="$FIXTURE/args-4"
 ARGS_OUT="$ARGS_4" \
   MAZEWALL_POLITE_GRADLEW="$MOCK_GRADLEW" \
@@ -124,7 +122,7 @@ printf '%s\n' \
   build-logic \
   check > "$FIXTURE/expected-4"
 diff -u "$FIXTURE/expected-4" "$ARGS_4" || fail "case 4 (subbuild): unexpected gradle args"
-echo "PASS: case 4 — sub-build injects --max-workers but skips root fork properties"
+echo "PASS: case 4 — sub-build injects --max-workers only"
 
 # 5. Slot queueing and timeout with MAX_SLOTS=1.
 SLOTS_5="$FIXTURE/slots-5"
@@ -358,8 +356,6 @@ ARGS_OUT="$ARGS_9" \
   "$POLITE" :enforcer:test 2>"$FIXTURE/err-9"
 printf '%s\n' \
   --max-workers=2 \
-  -Pmazewall.test.maxParallelForks=1 \
-  -Pmazewall.freshJvm.maxParallelForks=1 \
   :enforcer:test > "$FIXTURE/expected-9"
 diff -u "$FIXTURE/expected-9" "$ARGS_9" || fail "case 9 (sibling throttle): unexpected gradle args"
 grep -Fq 'concurrent: 2 active' "$FIXTURE/err-9" || fail "case 9 (sibling throttle): missing concurrent status line"
@@ -404,3 +400,152 @@ NO_PRIORITY_OUT_10="$FIXTURE/no-priority-10" \
 [[ "$(cat "$FIXTURE/no-priority-10")" == "1" ]] || fail "case 10: pre-push did not pass MAZEWALL_POLITE_NO_PRIORITY=1"
 grep -qx -- '--no-daemon' "$FIXTURE/push-args-10" || fail "case 10: pre-push did not pass --no-daemon"
 echo "PASS: case 10 — pre-push invokes gradlew-polite with MAZEWALL_POLITE_NO_PRIORITY=1 and --no-daemon"
+
+# 11. run_with_exclusive_build_slots holds all gradlew-polite slots exclusively, leaks no FDs, and releases on exit.
+SLOTS_11="$FIXTURE/slots-11"
+mkdir -p "$SLOTS_11"
+EXCL_READY_11="$FIXTURE/excl-11.ready"
+EXCL_RELEASE_11="$FIXTURE/excl-11.release"
+EXCL_DAEMON_PID_11="$FIXTURE/excl-11.daemon.pid"
+
+(
+  source "$CONFINED_BUILD_LANE"
+  MAZEWALL_POLITE_CPUS=12 \
+    MAZEWALL_BUILD_SLOTS_DIR="$SLOTS_11" \
+    run_with_exclusive_build_slots bash -eu -c '
+      sleep 20 </dev/null >/dev/null 2>&1 &
+      printf "%s\n" "$!" > "$1"
+      : > "$2"
+      while [[ ! -e "$3" ]]; do
+        sleep 0.05
+      done
+    ' _ "$EXCL_DAEMON_PID_11" "$EXCL_READY_11" "$EXCL_RELEASE_11"
+) &
+excl_11_pid="$!"
+BG_PIDS+=("$excl_11_pid")
+
+wait_11_attempts=0
+while [[ ! -e "$EXCL_READY_11" ]] && (( wait_11_attempts < 50 )); do
+  sleep 0.1
+  wait_11_attempts=$(( wait_11_attempts + 1 ))
+done
+[[ -e "$EXCL_READY_11" ]] || fail "case 11: timed out waiting for exclusive slot holder"
+excl_daemon_pid="$(cat "$EXCL_DAEMON_PID_11")"
+BG_PIDS+=("$excl_daemon_pid")
+
+set +e
+ARGS_OUT="$FIXTURE/args-11-blocked" \
+  MAZEWALL_POLITE_GRADLEW="$MOCK_GRADLEW" \
+  MAZEWALL_POLITE_CPUS=12 \
+  MAZEWALL_POLITE_WAIT_TIMEOUT_S=1 \
+  MAZEWALL_BUILD_SLOTS_DIR="$SLOTS_11" \
+  "$POLITE" :platform:test 2>"$FIXTURE/err-11-blocked"
+blocked_11_rc=$?
+set -e
+(( blocked_11_rc != 0 )) || fail "case 11: gradlew-polite should block while exclusive slots are held"
+grep -Fq 'Timed out' "$FIXTURE/err-11-blocked" || fail "case 11: missing slot timeout diagnostic"
+
+: > "$EXCL_RELEASE_11"
+wait "$excl_11_pid" || fail "case 11: exclusive slot holder exited non-zero"
+kill -0 "$excl_daemon_pid" 2>/dev/null || fail "case 11: detached daemon exited prematurely"
+flock -n "$SLOTS_11/slot-1.lock" true || fail "case 11: slot-1.lock remained held after exit (FD leak)"
+flock -n "$SLOTS_11/slot-2.lock" true || fail "case 11: slot-2.lock remained held after exit (FD leak)"
+echo "PASS: case 11 — run_with_exclusive_build_slots blocks siblings, leaks zero FDs, and releases all slots"
+
+# 12. pre-push CONFINED lane holds all build slots exclusively and honors MAZEWALL_PREPUSH_LOCK_WAIT_TIMEOUT_S.
+cap_eff_12="$(awk '/^CapEff:/ {print $2}' /proc/self/status 2>/dev/null || true)"
+if [[ -n "$cap_eff_12" ]] && (( (16#$cap_eff_12 & (1 << 40)) == 0 )) && [[ "$(id -u)" -ne 0 ]] \
+  && [[ "$(cat /proc/self/uid_map 2>/dev/null || true)" =~ ^[[:space:]]*0[[:space:]]+0[[:space:]]+4294967295[[:space:]]*$ ]]; then
+  CASE_12="$FIXTURE/case-12"
+  REPO_12="$CASE_12/repo"
+  REMOTE_12="$CASE_12/remote.git"
+  RUNTIME_12="$CASE_12/runtime"
+  SLOTS_12="$CASE_12/slots"
+  BIN_12="$CASE_12/bin"
+  mkdir -p "$REPO_12/hooks" "$REPO_12/scripts" "$REPO_12/infra/dev" "$REPO_12/gradle/wrapper" "$BIN_12" "$RUNTIME_12" "$SLOTS_12"
+  cp "$CONFINED_BUILD_LANE" "$REPO_12/scripts/"
+  cp "$PRE_PUSH" "$REPO_12/hooks/pre-push"
+  chmod +x "$REPO_12/hooks/pre-push"
+  printf 'include(":enforcer")\n' > "$REPO_12/settings.gradle.kts"
+  printf 'distributionUrl=https://example.invalid/gradle.zip\n' > "$REPO_12/gradle/wrapper/gradle-wrapper.properties"
+  printf 'FROM scratch\n' > "$REPO_12/infra/dev/Containerfile"
+  csha_12="$(sha256sum "$REPO_12/infra/dev/Containerfile" | cut -d' ' -f1)"
+  cat > "$BIN_12/docker" <<DOCKER12
+#!/usr/bin/env bash
+set -euo pipefail
+case "\$*" in
+  *" info "*) printf '["name=seccomp,profile=builtin"]\n' ;;
+  *"io.mazewall.containerfile.sha256"*) printf '%s\n' "$csha_12" ;;
+  *"{{.Id}}"*) printf 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n' ;;
+  *) echo "unexpected docker invocation: \$*" >&2; exit 99 ;;
+esac
+DOCKER12
+  chmod +x "$BIN_12/docker"
+  cat > "$REPO_12/gradlew" <<'GRADLE12'
+#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p enforcer/build/confined-lane
+printf 'fp-12\n' > enforcer/build/confined-lane/fingerprint.txt
+exit 0
+GRADLE12
+  chmod +x "$REPO_12/gradlew"
+  cat > "$REPO_12/scripts/run_confined_helper_tests.sh" <<RUNNER12
+#!/usr/bin/env bash
+set -euo pipefail
+if flock -n "$SLOTS_12/slot-1.lock" true; then
+  echo "slot-1.lock was NOT held during CONFINED run" >&2
+  exit 91
+fi
+if flock -n "$SLOTS_12/slot-2.lock" true; then
+  echo "slot-2.lock was NOT held during CONFINED run" >&2
+  exit 92
+fi
+printf 'locked-1-and-2\n' > "$CASE_12/slots-observed"
+exit 0
+RUNNER12
+  chmod +x "$REPO_12/scripts/run_confined_helper_tests.sh"
+  git -C "$REPO_12" init -q --initial-branch=master
+  git -C "$REPO_12" add .
+  git -C "$REPO_12" commit -qm baseline
+  git init -q --bare "$REMOTE_12"
+  git -C "$REPO_12" remote add origin "$REMOTE_12"
+  git -C "$REPO_12" push -q origin master
+  printf 'val updated = 2\n' > "$REPO_12/App.kt"
+  git -C "$REPO_12" add App.kt
+  git -C "$REPO_12" commit -qm "trigger confined"
+  python3 -c 'import socket, sys; s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(sys.argv[1])' "$CASE_12/mock-docker.sock"
+
+  PATH="$BIN_12:$PATH" \
+    XDG_RUNTIME_DIR="$RUNTIME_12" \
+    XDG_CACHE_HOME="$CASE_12/cache" \
+    MAZEWALL_DOCKER_SOCK="$CASE_12/mock-docker.sock" \
+    MAZEWALL_POLITE_CPUS=12 \
+    MAZEWALL_BUILD_SLOTS_DIR="$SLOTS_12" \
+    MAZEWALL_PREPUSH_HISTORY_FILE="$CASE_12/prepush-history.tsv" \
+    git -C "$REPO_12" -c core.hooksPath="$REPO_12/hooks" push origin master > "$CASE_12/push.log" 2>&1 \
+    || fail "case 12a (pre-push CONFINED exclusive slots): push failed"
+  [[ "$(cat "$CASE_12/slots-observed")" == "locked-1-and-2" ]] || fail "case 12a: expected both slots locked during CONFINED"
+
+  printf 'val updated = 3\n' > "$REPO_12/App.kt"
+  git -C "$REPO_12" add App.kt
+  git -C "$REPO_12" commit -qm "trigger lock timeout"
+  flock "$RUNTIME_12/mazewall-hooks-$(id -u)/kernel-check.lock" sleep 5 &
+  hold_12_pid="$!"
+  BG_PIDS+=("$hold_12_pid")
+  wait_for_lock_held "$RUNTIME_12/mazewall-hooks-$(id -u)/kernel-check.lock"
+  set +e
+  PATH="$BIN_12:$PATH" \
+    XDG_RUNTIME_DIR="$RUNTIME_12" \
+    XDG_CACHE_HOME="$CASE_12/cache" \
+    MAZEWALL_DOCKER_SOCK="$CASE_12/mock-docker.sock" \
+    MAZEWALL_POLITE_CPUS=12 \
+    MAZEWALL_BUILD_SLOTS_DIR="$SLOTS_12" \
+    MAZEWALL_PREPUSH_LOCK_WAIT_TIMEOUT_S=1 \
+    MAZEWALL_PREPUSH_HISTORY_FILE="$CASE_12/prepush-history.tsv" \
+    git -C "$REPO_12" -c core.hooksPath="$REPO_12/hooks" push origin master > "$CASE_12/push-timeout.log" 2>&1
+  timeout_12_rc=$?
+  set -e
+  wait "$hold_12_pid" || true
+  (( timeout_12_rc != 0 )) || fail "case 12b: expected pre-push to fail closed when kernel-check.lock exceeded 1s timeout"
+  echo "PASS: case 12 — pre-push CONFINED holds all build slots and honors MAZEWALL_PREPUSH_LOCK_WAIT_TIMEOUT_S"
+fi

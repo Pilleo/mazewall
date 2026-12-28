@@ -368,7 +368,7 @@ if [[ "$SPLIT_CONFINED_LANE" == true ]]; then
       CURRENT_STAGE="confined"
       echo "==> Running CONFINED kernel lane in rootful Docker (CAP_CHECKPOINT_RESTORE)..."
       confined_rc=0
-      run_locked_timed "$CONFINED_DOCKER_LOCK" bash -eu -c 'source "$1/scripts/confined_build_lane.sh"; run_confined_build_lane "$1"' _ "$ROOT_DIR" > "$PRECOMMIT_CONFINED_LOG" 2>&1 || confined_rc=$?
+      run_locked_timed "$CONFINED_DOCKER_LOCK" bash -eu -c 'source "$1/scripts/confined_build_lane.sh"; run_with_exclusive_build_slots bash -eu -c '\''source "$1/scripts/confined_build_lane.sh"; run_confined_build_lane "$1"'\'' _ "$1"' _ "$ROOT_DIR" > "$PRECOMMIT_CONFINED_LOG" 2>&1 || confined_rc=$?
       LOCK_WAIT_S=$((LOCK_WAIT_S + TIMED_STAGE_WAIT_S))
       CONFINED_S=$TIMED_STAGE_RUN_S
       if (( confined_rc != 0 )); then

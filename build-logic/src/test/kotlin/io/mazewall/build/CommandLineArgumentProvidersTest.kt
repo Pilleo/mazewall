@@ -265,6 +265,7 @@ class CommandLineArgumentProvidersTest {
                 ManagedFixtureClasspathArgumentProvider::class.java,
                 ConsumerCheckArgumentProvider::class.java,
                 PortalCodegenFixtureArguments::class.java,
+                PortalNativeWorkerBinaryArgProvider::class.java,
                 PortalWorkerClasspathArgProvider::class.java,
                 ProbeParallelismArgumentProvider::class.java,
                 PublicCompileClasspathArguments::class.java,
@@ -296,6 +297,66 @@ class CommandLineArgumentProvidersTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `cpd check task is cacheable and emits relocatable cli args`() {
+        assertTrue(CpdCheckTask::class.java.isAnnotationPresent(org.gradle.api.tasks.CacheableTask::class.java))
+        val repoRoot = Files.createDirectories(tempDir.resolve("repo"))
+        val report = repoRoot.resolve("build/reports/cpd/kotlin-cpd.txt")
+        val args =
+            CpdCheckTask.buildArguments(
+                minimumTokens = 154,
+                reportFile = report.toFile(),
+                repositoryRoot = repoRoot.toFile(),
+                relativeSourceDirs = listOf("platform/src/main/kotlin", "enforcer/src/main/kotlin"),
+            )
+        assertEquals(
+            listOf(
+                "cpd",
+                "--minimum-tokens",
+                "154",
+                "--language",
+                "kotlin",
+                "--format",
+                "text",
+                "--report-file",
+                report.toFile().absolutePath,
+                "--dir",
+                repoRoot.resolve("platform/src/main/kotlin").toFile().absolutePath,
+                "--dir",
+                repoRoot.resolve("enforcer/src/main/kotlin").toFile().absolutePath,
+            ),
+            args,
+        )
+    }
+
+    @Test
+    fun `portal native worker binary provider emits both paths with or without files`() {
+        val workerBin = tempDir.resolve("build/native/portal-native-worker")
+        val workerTestBin = tempDir.resolve("build/native/portal-native-worker-test")
+        val absentProvider =
+            objects.newInstance(PortalNativeWorkerBinaryArgProvider::class.java).apply {
+                workerBinary.set(workerBin.toFile())
+                workerTestBinary.set(workerTestBin.toFile())
+            }
+        assertEquals(
+            listOf(
+                "-Dio.mazewall.portal.native.worker.binary=${workerBin.toFile().absolutePath}",
+                "-Dio.mazewall.portal.native.worker.test.binary=${workerTestBin.toFile().absolutePath}",
+            ),
+            absentProvider.asArguments().toList(),
+        )
+
+        touch(workerBin)
+        touch(workerTestBin)
+        val presentProvider =
+            objects.newInstance(PortalNativeWorkerBinaryArgProvider::class.java).apply {
+                workerBinary.set(workerBin.toFile())
+                workerTestBinary.set(workerTestBin.toFile())
+                existingBinaries.from(workerBin.toFile(), workerTestBin.toFile())
+            }
+        assertEquals(absentProvider.asArguments().toList(), presentProvider.asArguments().toList())
     }
 
     private fun touch(path: Path): Path {
