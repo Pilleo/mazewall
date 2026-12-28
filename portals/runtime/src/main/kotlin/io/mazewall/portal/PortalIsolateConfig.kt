@@ -23,6 +23,8 @@ public data class PortalIsolateConfig
         public val scratch: PortalScratchPolicy = PortalScratchPolicy.Disabled,
         public val containmentPolicy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict,
         public val typeAdapters: List<PortalTypeAdapter<*, *>> = emptyList(),
+        public val cacheDirectory: Path? = null,
+        public val guestJarAllowlist: Set<String> = emptySet(),
     ) {
         init {
             require(launchProfile.contract().preparationMode == PortalLaunchPreparationMode.STRICT) {
@@ -55,6 +57,8 @@ public data class PortalIsolateConfig
             private var scratch: PortalScratchPolicy = PortalScratchPolicy.Disabled
             private var containmentPolicy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict
             private var typeAdapters: List<PortalTypeAdapter<*, *>> = emptyList()
+            private var cacheDirectory: Path? = null
+            private var guestJarAllowlist: Set<String> = emptySet()
 
             public fun workerClasspath(workerClasspath: List<Path>): Builder = apply { this.workerClasspath = java.util.List.copyOf(workerClasspath) }
 
@@ -76,6 +80,10 @@ public data class PortalIsolateConfig
 
             public fun typeAdapters(typeAdapters: List<PortalTypeAdapter<*, *>>): Builder = apply { this.typeAdapters = java.util.List.copyOf(typeAdapters) }
 
+            public fun cacheDirectory(cacheDirectory: Path?): Builder = apply { this.cacheDirectory = cacheDirectory }
+
+            public fun guestJarAllowlist(guestJarAllowlist: Set<String>): Builder = apply { this.guestJarAllowlist = java.util.Set.copyOf(guestJarAllowlist) }
+
             public fun build(): PortalIsolateConfig =
                 PortalIsolateConfig(
                     workerClasspath = workerClasspath,
@@ -88,6 +96,8 @@ public data class PortalIsolateConfig
                     scratch = scratch,
                     containmentPolicy = containmentPolicy,
                     typeAdapters = typeAdapters,
+                    cacheDirectory = cacheDirectory,
+                    guestJarAllowlist = guestJarAllowlist,
                 )
         }
     }

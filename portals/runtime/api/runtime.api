@@ -118,6 +118,28 @@ public final class io/mazewall/portal/PortalCgroupUsage {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class io/mazewall/portal/PortalClasspath {
+	public static final field INSTANCE Lio/mazewall/portal/PortalClasspath;
+	public static final field WORKER_DEPS_RESOURCE Ljava/lang/String;
+	public static final fun defaultCacheDirectory ()Ljava/nio/file/Path;
+	public static final fun discoverRuntimeModules ()Ljava/util/List;
+	public static final fun discoverRuntimeModules (Lio/mazewall/portal/PortalContainmentPolicy;)Ljava/util/List;
+	public static final fun discoverRuntimeModules (Lio/mazewall/portal/PortalContainmentPolicy;Ljava/nio/file/Path;)Ljava/util/List;
+	public static synthetic fun discoverRuntimeModules$default (Lio/mazewall/portal/PortalContainmentPolicy;Ljava/nio/file/Path;ILjava/lang/Object;)Ljava/util/List;
+	public static final fun parseSpringBootArchivePath (Ljava/net/URI;)Ljava/nio/file/Path;
+	public static final fun parseWorkerDepsAllowlist (Ljava/io/InputStream;)Ljava/util/Set;
+	public static final fun resolve (Ljava/lang/Class;)Lio/mazewall/portal/ResolvedPortalClasspath;
+	public static final fun resolve (Ljava/lang/Class;Ljava/util/List;)Lio/mazewall/portal/ResolvedPortalClasspath;
+	public static final fun resolve (Ljava/lang/Class;Ljava/util/List;Lio/mazewall/portal/PortalContainmentPolicy;)Lio/mazewall/portal/ResolvedPortalClasspath;
+	public static final fun resolve (Ljava/lang/Class;Ljava/util/List;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/nio/file/Path;)Lio/mazewall/portal/ResolvedPortalClasspath;
+	public static final fun resolve (Ljava/lang/Class;Ljava/util/List;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/nio/file/Path;Ljava/util/Set;)Lio/mazewall/portal/ResolvedPortalClasspath;
+	public static synthetic fun resolve$default (Ljava/lang/Class;Ljava/util/List;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/nio/file/Path;Ljava/util/Set;ILjava/lang/Object;)Lio/mazewall/portal/ResolvedPortalClasspath;
+	public static final fun snapshotDirectory (Ljava/nio/file/Path;)Ljava/nio/file/Path;
+	public static final fun snapshotDirectory (Ljava/nio/file/Path;Ljava/nio/file/Path;)Ljava/nio/file/Path;
+	public static final fun snapshotDirectory (Ljava/nio/file/Path;Ljava/nio/file/Path;Lio/mazewall/portal/PortalContainmentPolicy;)Ljava/nio/file/Path;
+	public static synthetic fun snapshotDirectory$default (Ljava/nio/file/Path;Ljava/nio/file/Path;Lio/mazewall/portal/PortalContainmentPolicy;ILjava/lang/Object;)Ljava/nio/file/Path;
+}
+
 public abstract interface class io/mazewall/portal/PortalContainmentPolicy {
 	public static final field Companion Lio/mazewall/portal/PortalContainmentPolicy$Companion;
 	public static final field REQUIRE_KERNEL_CONTAINMENT_ENV Ljava/lang/String;
@@ -503,10 +525,14 @@ public final class io/mazewall/portal/PortalIsolateConfig {
 	public fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;)V
 	public fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;Lio/mazewall/portal/PortalContainmentPolicy;)V
 	public fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/util/List;)V
-	public synthetic fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/util/List;Ljava/nio/file/Path;)V
+	public fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/util/List;Ljava/nio/file/Path;Ljava/util/Set;)V
+	public synthetic fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/util/List;Ljava/nio/file/Path;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public static final fun builder ()Lio/mazewall/portal/PortalIsolateConfig$Builder;
 	public final fun component1 ()Ljava/util/List;
 	public final fun component10 ()Ljava/util/List;
+	public final fun component11 ()Ljava/nio/file/Path;
+	public final fun component12 ()Ljava/util/Set;
 	public final fun component2 ()Lio/mazewall/portal/PortalWorkerProfile;
 	public final fun component3 ()Lio/mazewall/portal/PortalLaunchProfile;
 	public final fun component4 ()Lio/mazewall/portal/PortalGrantRoots;
@@ -515,13 +541,15 @@ public final class io/mazewall/portal/PortalIsolateConfig {
 	public final fun component7 ()Ljava/nio/file/Path;
 	public final fun component8 ()Lio/mazewall/portal/PortalScratchPolicy;
 	public final fun component9 ()Lio/mazewall/portal/PortalContainmentPolicy;
-	public final fun copy (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/util/List;)Lio/mazewall/portal/PortalIsolateConfig;
-	public static synthetic fun copy$default (Lio/mazewall/portal/PortalIsolateConfig;Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/util/List;ILjava/lang/Object;)Lio/mazewall/portal/PortalIsolateConfig;
+	public final fun copy (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/util/List;Ljava/nio/file/Path;Ljava/util/Set;)Lio/mazewall/portal/PortalIsolateConfig;
+	public static synthetic fun copy$default (Lio/mazewall/portal/PortalIsolateConfig;Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/util/List;Ljava/nio/file/Path;Ljava/util/Set;ILjava/lang/Object;)Lio/mazewall/portal/PortalIsolateConfig;
 	public static final fun defaults ()Lio/mazewall/portal/PortalIsolateConfig;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCacheDirectory ()Ljava/nio/file/Path;
 	public final fun getCgroupRoot ()Ljava/nio/file/Path;
 	public final fun getContainmentPolicy ()Lio/mazewall/portal/PortalContainmentPolicy;
 	public final fun getGrantRoots ()Lio/mazewall/portal/PortalGrantRoots;
+	public final fun getGuestJarAllowlist ()Ljava/util/Set;
 	public final fun getLaunchProfile ()Lio/mazewall/portal/PortalLaunchProfile;
 	public final fun getLimits ()Lio/mazewall/portal/PortalRuntimeLimits;
 	public final fun getOptions ()Lio/mazewall/portal/PortalRuntimeOptions;
@@ -535,9 +563,11 @@ public final class io/mazewall/portal/PortalIsolateConfig {
 
 public final class io/mazewall/portal/PortalIsolateConfig$Builder {
 	public final fun build ()Lio/mazewall/portal/PortalIsolateConfig;
+	public final fun cacheDirectory (Ljava/nio/file/Path;)Lio/mazewall/portal/PortalIsolateConfig$Builder;
 	public final fun cgroupRoot (Ljava/nio/file/Path;)Lio/mazewall/portal/PortalIsolateConfig$Builder;
 	public final fun containmentPolicy (Lio/mazewall/portal/PortalContainmentPolicy;)Lio/mazewall/portal/PortalIsolateConfig$Builder;
 	public final fun grantRoots (Lio/mazewall/portal/PortalGrantRoots;)Lio/mazewall/portal/PortalIsolateConfig$Builder;
+	public final fun guestJarAllowlist (Ljava/util/Set;)Lio/mazewall/portal/PortalIsolateConfig$Builder;
 	public final fun launchProfile (Lio/mazewall/portal/PortalLaunchProfile;)Lio/mazewall/portal/PortalIsolateConfig$Builder;
 	public final fun limits (Lio/mazewall/portal/PortalRuntimeLimits;)Lio/mazewall/portal/PortalIsolateConfig$Builder;
 	public final fun options (Lio/mazewall/portal/PortalRuntimeOptions;)Lio/mazewall/portal/PortalIsolateConfig$Builder;
@@ -1333,6 +1363,17 @@ public final class io/mazewall/portal/RawPortal$Companion {
 
 public abstract interface class io/mazewall/portal/RawPortalHandler {
 	public abstract fun handle (Ljava/lang/String;[BLjava/util/List;)[B
+}
+
+public final class io/mazewall/portal/ResolvedPortalClasspath {
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getGuestClasspath ()Ljava/util/List;
+	public final fun getModulePath ()Ljava/util/List;
+	public final fun getPinnedSnapshotCount ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class io/mazewall/portal/WorkerPolicyDenial {

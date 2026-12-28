@@ -600,6 +600,7 @@ internal class WorkerLaunchPreparer(
                         extraReadOnlyPaths = guestClasspath + rawLaunch?.handlerClasspath.orEmpty(),
                         scratchDir = scratchDir,
                         verifiedAotCache = resolvedAotCache,
+                        pinnedClasspathEntries = runtimeLaunch?.pinnedReadOnlyPaths.orEmpty(),
                     ).also { launchResult = it }
                     .process
             }

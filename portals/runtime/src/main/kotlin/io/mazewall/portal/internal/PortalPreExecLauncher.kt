@@ -12,6 +12,8 @@ import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.process.JvmChildProcess
 import io.mazewall.platform.process.JvmChildSpec
 import io.mazewall.platform.process.JvmLaunchPreparation
+import io.mazewall.portal.PortalClasspath
+import io.mazewall.portal.spi.FileIdentity
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -115,6 +117,7 @@ internal object PortalPreExecLauncher {
         extraReadOnlyPaths: Collection<Path> = emptyList(),
         scratchDir: Path? = null,
         verifiedAotCache: VerifiedAotCache? = null,
+        pinnedClasspathEntries: Map<Path, FileIdentity> = emptyMap(),
     ): PreExecLandlockLaunchResult {
         require(spec.modulePath.isNotEmpty()) {
             "pre-exec worker requires a valid JPMS modulePath"
@@ -145,12 +148,15 @@ internal object PortalPreExecLauncher {
                 verifiedAotCache = verifiedAotCache,
             )
         val context = materializeLaunchContext(initialCommand, preparation)
-        val pinnedReadOnlyPaths =
-            verifiedAotCache
-                ?.let { aot ->
-                val verifiedPath = PortalAotCacheAttestation.verifyPinned(aot)
-                mapOf(verifiedPath to PathPin.Pinned(aot.dev, aot.ino))
-            }.orEmpty()
+        val pinnedReadOnlyPaths = LinkedHashMap<Path, PathPin>()
+        for ((pinnedPath, expectedIdentity) in pinnedClasspathEntries) {
+            val verifiedPath = PortalClasspath.verifyPinnedFile(pinnedPath, expectedIdentity)
+            pinnedReadOnlyPaths[verifiedPath] = PathPin.Pinned(expectedIdentity.dev, expectedIdentity.ino)
+        }
+        if (verifiedAotCache != null) {
+            val verifiedPath = PortalAotCacheAttestation.verifyPinned(verifiedAotCache)
+            pinnedReadOnlyPaths[verifiedPath] = PathPin.Pinned(verifiedAotCache.dev, verifiedAotCache.ino)
+        }
         return PreExecLandlockLauncher.start(
             PreExecLandlockLaunchRequest(
                 command = context.command,
