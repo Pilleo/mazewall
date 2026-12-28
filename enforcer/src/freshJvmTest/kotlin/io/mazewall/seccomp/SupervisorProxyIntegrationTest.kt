@@ -461,7 +461,7 @@ class SupervisorProxyIntegrationTest : BaseIntegrationTest() {
                 .denyList()
                 .blockNetwork()
                 .blockProcessCreation()
-                .block(Syscall.CREAT)
+                .block(Syscall.CREAT, Syscall.OPENAT2)
                 .build(),
             ).allowMmapExec()
             .allow(Syscall.OPEN, Syscall.OPENAT)
@@ -544,7 +544,7 @@ class SupervisorProxyIntegrationTest : BaseIntegrationTest() {
                 .denyList()
                 .blockNetwork()
                 .blockProcessCreation()
-                .block(Syscall.CREAT)
+                .block(Syscall.CREAT, Syscall.OPENAT2)
                 .build(),
             ).allowMmapExec()
             .allow(Syscall.OPEN, Syscall.OPENAT)
