@@ -58,6 +58,9 @@ class TestProfilerBpfFilterTest {
                 Syscall.READLINKAT,
                 Syscall.PROCESS_VM_READV,
                 Syscall.GETTID,
+                Syscall.EPOLL_WAIT,
+                Syscall.EPOLL_PWAIT,
+                Syscall.EPOLL_PWAIT2,
             )
         for (syscall in neverTrapped) {
             val nr = syscall.numberFor(arch)

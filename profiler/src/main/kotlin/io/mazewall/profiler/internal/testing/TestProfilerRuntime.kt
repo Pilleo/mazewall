@@ -2,6 +2,7 @@
 
 package io.mazewall.profiler.internal.testing
 
+import io.mazewall.enforcer.api.PreExecLandlockLaunchRequest
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.enforcer.api.UnsupportedPlatformException
 import io.mazewall.ffi.Layouts
@@ -20,23 +21,15 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.Deadline
-import io.mazewall.platform.process.ChildProcessResources
-import io.mazewall.platform.process.ChildStartupTransaction
-import io.mazewall.platform.process.JavaAgentSelection
-import io.mazewall.platform.process.JvmChildProcess
-import io.mazewall.platform.process.JvmChildSpec
-import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.SocketIo
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.PrctlCommand
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.OnUnsupportedPlatform
-import io.mazewall.profiler.internal.engine.DAEMON_READY_SENTINEL
-import io.mazewall.profiler.internal.engine.ProfilerDaemon
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -47,6 +40,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal sealed interface NotifDecision {
     data object Continue : NotifDecision
+
+    data object ContinueUnstaged : NotifDecision
 
     class HoldBarrier(
         val timeoutMs: Int,
@@ -120,11 +115,91 @@ internal object TestProfilerRuntime {
     const val RULE_CONTENTION: Int = 1 shl 3
     const val RULE_BARRIER_OPEN: Int = 1 shl 4
 
-    private const val STARTUP_READY_TIMEOUT_SEC = 30L
     private const val HANDSHAKE_TIMEOUT_MS = 10_000L
     private const val STEP1_FAST_SPIN_MS = 50L
     private const val COMMAND_SYNC_TIMEOUT_SEC = 10L
     private const val ALIGN_8 = 8L
+
+    internal sealed interface SupportProbeResult {
+        data object Supported : SupportProbeResult
+
+        data class Unsupported(
+            val featureMessage: String,
+        ) : SupportProbeResult
+    }
+
+    internal fun probeSupport(
+        isLinux: Boolean,
+        userNotifSupported: Boolean,
+        tsyncSupported: Boolean,
+        landlockAbi: Int,
+        hasAddChdirNp: Boolean,
+    ): SupportProbeResult =
+        when {
+            !isLinux -> SupportProbeResult.Unsupported("Linux with SECCOMP_RET_USER_NOTIF and Landlock ABI v1+")
+            !userNotifSupported -> SupportProbeResult.Unsupported("SECCOMP_RET_USER_NOTIF")
+            !tsyncSupported -> SupportProbeResult.Unsupported("SECCOMP_FILTER_FLAG_TSYNC")
+            landlockAbi < 1 -> SupportProbeResult.Unsupported("Landlock ABI v1+ (Linux 5.13+)")
+            !hasAddChdirNp -> SupportProbeResult.Unsupported("glibc posix_spawn_file_actions_addchdir_np")
+            else -> SupportProbeResult.Supported
+        }
+
+    private fun probeCurrentSupport(): SupportProbeResult {
+        val isLinux = TestSupervisorLauncher.isLinuxOs()
+        if (!isLinux) {
+            return probeSupport(
+                isLinux = false,
+                userNotifSupported = false,
+                tsyncSupported = false,
+                landlockAbi = 0,
+                hasAddChdirNp = false,
+            )
+        }
+        val arch =
+            try {
+                Arch.current()
+            } catch (_: UnsupportedOperationException) {
+                return SupportProbeResult.Unsupported("supported CPU architecture (x86_64/aarch64)")
+            }
+        val native = LinuxNative.snapshot()
+        val seccompNr = arch.seccompSyscallNumber.toLong()
+        val modeArg = NativeArg.LongArg(NativeConstants.SECCOMP_SET_MODE_FILTER.toLong())
+        val userNotifRes =
+            native.raw.syscall(
+                seccompNr,
+                modeArg,
+                NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_NEW_LISTENER),
+                NativeArg.NullArg,
+            )
+        val tsyncRes =
+            native.raw.syscall(
+                seccompNr,
+                modeArg,
+                NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_TSYNC.toLong()),
+                NativeArg.NullArg,
+            )
+        // Direct syscall avoids Platform.featureSnapshot reading /proc/cpuinfo inside forbidDiskIo scopes.
+        val landlockRes =
+            native.raw.syscall(
+                NativeConstants.LANDLOCK_CREATE_RULESET_NR,
+                NativeArg.NullArg,
+                NativeArg.LongArg(0L),
+                NativeArg.LongArg(NativeConstants.LANDLOCK_CREATE_RULESET_VERSION),
+            )
+        val landlockAbi =
+            if (landlockRes is LinuxNative.SyscallResult.Success) {
+                landlockRes.value.toInt()
+            } else {
+                0
+            }
+        return probeSupport(
+            isLinux = true,
+            userNotifSupported = userNotifRes is LinuxNative.SyscallResult.Error && userNotifRes.errno == NativeConstants.EFAULT,
+            tsyncSupported = tsyncRes is LinuxNative.SyscallResult.Error && tsyncRes.errno == NativeConstants.EFAULT,
+            landlockAbi = landlockAbi,
+            hasAddChdirNp = native.subprocess.spawnCapabilities().hasAddChdirNp,
+        )
+    }
 
     private val lifecycleLock = Any()
     private val lifecycleGate = RuntimeLifecycleGate()
@@ -133,37 +208,22 @@ internal object TestProfilerRuntime {
     private val sessionStarter = SingleFlightSessionStarter(lifecycleLock, lifecycleGate, sessionRef) { it.enterPassThroughAndStop() }
     private val requestIds = AtomicLong(1L)
 
-    fun isSupported(): Boolean {
-        if (!isLinuxOs()) return false
-        val arch =
-            try {
-                Arch.current()
-            } catch (_: UnsupportedOperationException) {
-                return false
-            }
-        val native = LinuxNative.snapshot()
-        val res =
-            native.raw.syscall(
-                arch.seccompSyscallNumber.toLong(),
-                NativeArg.LongArg(NativeConstants.SECCOMP_SET_MODE_FILTER.toLong()),
-                NativeArg.LongArg(NativeConstants.SECCOMP_FILTER_FLAG_NEW_LISTENER),
-                NativeArg.NullArg,
-            )
-        return res is LinuxNative.SyscallResult.Error && res.errno == NativeConstants.EFAULT
-    }
+    fun isSupported(): Boolean = probeCurrentSupport() is SupportProbeResult.Supported
 
-    fun checkPlatformGate(policy: OnUnsupportedPlatform): Boolean =
-        evaluateFeatureGate(
+    fun checkPlatformGate(policy: OnUnsupportedPlatform): Boolean {
+        val probe = probeCurrentSupport()
+        return evaluateFeatureGate(
             policy = policy,
-            isLinux = isLinuxOs(),
-            supported = isSupported(),
-            featureMessage = "SECCOMP_RET_USER_NOTIF",
+            isLinux = TestSupervisorLauncher.isLinuxOs(),
+            supported = probe is SupportProbeResult.Supported,
+            featureMessage = (probe as? SupportProbeResult.Unsupported)?.featureMessage ?: "SECCOMP_RET_USER_NOTIF",
         )
+    }
 
     fun checkLayer1ByteBudgetGate(policy: OnUnsupportedPlatform): Boolean =
         evaluateFeatureGate(
             policy = policy,
-            isLinux = isLinuxOs(),
+            isLinux = TestSupervisorLauncher.isLinuxOs(),
             supported =
                 InternalSnapshotGuard.guarded {
                     io.mazewall.profiler.api.ScopedProfiler
@@ -180,10 +240,10 @@ internal object TestProfilerRuntime {
     ): Boolean {
         if (isLinux && supported) return true
         return when (policy) {
-            OnUnsupportedPlatform.SKIP_ALWAYS -> skipOrFalse("TestProfiler requires Linux with $featureMessage.")
+            OnUnsupportedPlatform.SKIP_ALWAYS -> TestSupervisorLauncher.skipOrFalse("TestProfiler requires Linux with $featureMessage.")
             OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX ->
                 if (!isLinux) {
-                    skipOrFalse("TestProfiler requires Linux (current OS: ${System.getProperty("os.name")}).")
+                    TestSupervisorLauncher.skipOrFalse("TestProfiler requires Linux (current OS: ${System.getProperty("os.name")}).")
                 } else {
                     throw UnsupportedKernelFeatureException("Linux kernel/environment lacks $featureMessage required by TestProfiler.")
                 }
@@ -280,72 +340,59 @@ internal object TestProfilerRuntime {
 
     private val NOOP_HANDLER: InspectedNotifHandler =
         object : InspectedNotifHandler {
-            override fun handle(ctx: InspectedNotifContext): NotifDecision = NotifDecision.Continue
+            override fun handle(ctx: InspectedNotifContext): NotifDecision = NotifDecision.ContinueUnstaged
         }
 
     private fun startRuntimeSession(): RuntimeSession {
         val native = LinuxNative.snapshot()
         val arch = Arch.current()
         val samplerTid = LiveStackCorrelator.ensureSamplerStarted()
-        val startup = ChildStartupTransaction(RealProcessLauncher, "mazewall-test-prof-", "test-prof.sock")
-        val resources = launchDaemon(startup)
+        val supervisor = TestSupervisorLauncher.launch(native)
         val inspector = TestInspectorBridge(native, arch)
         var tsyncInstalled = false
         val clientFd =
             try {
                 val inspectorTid = inspector.startAndCaptureTid()
-                val fd = installFilterAndHandshake(native, arch, resources.endpoint.path, inspectorTid, samplerTid)
+                val fd = installFilterAndHandshake(native, arch, supervisor.parentSock, inspectorTid, samplerTid)
                 tsyncInstalled = true
                 fd
             } finally {
                 if (!tsyncInstalled) {
                     inspector.stopAndJoin()
-                    resources.retire()
+                    supervisor.retire()
                 }
             }
-        detachShutdownHookAndEndpoint(resources)
-        val session = RuntimeSession(resources, inspector, clientFd)
-        for (tid in LiveStackCorrelator.discoverJvmHousekeepingTids()) {
-            session.enqueueCommand(SupervisorCommand.RegisterBypassTid(tid, enabled = true))
-        }
-        inspector.beginLoop(clientFd)
-        return session
+        return ResourceRetirement.runWithRollback(
+            action = {
+                TestSupervisorLauncher.detachShutdownHook(supervisor.shutdownHook)
+                val session = RuntimeSession(supervisor, inspector, clientFd)
+                for (tid in LiveStackCorrelator.discoverJvmHousekeepingTids()) {
+                    session.enqueueCommand(SupervisorCommand.RegisterBypassTid(tid, enabled = true))
+                }
+                inspector.beginLoop(clientFd)
+                session
+            },
+            rollback = {
+                inspector.stopAndJoin()
+                if (clientFd.isLiveForIo()) clientFd.close(native.fileSystem)
+                supervisor.retire()
+            },
+        )
     }
 
-    private fun detachShutdownHookAndEndpoint(resources: ChildProcessResources) {
-        try {
-            Runtime.getRuntime().removeShutdownHook(resources.shutdownHook)
-        } catch (_: IllegalStateException) {
-            // JVM shutdown already in progress.
-        }
-        resources.endpoint.retire()
-    }
-
-    private fun launchDaemon(startup: ChildStartupTransaction): ChildProcessResources =
-        startup.runStartup { tx ->
-            val spec =
-                JvmChildSpec(
-                    mainClass = ProfilerDaemon::class.java.name,
-                    mainArgs = listOf("--test-supervisor", tx.endpoint.path),
-                    maxHeap = "64m",
-                    javaAgents = JavaAgentSelection.JacocoOnly,
-                    extraJvmArgs = JvmChildProcess.HARDENED_DAEMON_JVM_ARGS,
-                )
-            val _ = tx.start(spec)
-            tx.startOutputPump(sentinel = DAEMON_READY_SENTINEL, onLine = {}, threadName = "mazewall-test-daemon-out")
-            tx.registerShutdownHook { tx.endpoint.retire() }
-            tx.awaitReady(STARTUP_READY_TIMEOUT_SEC)
-            tx.commit()
-        }
+    internal fun buildLaunchRequest(
+        command: List<String>,
+        inheritedFd3: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+    ): PreExecLandlockLaunchRequest = TestSupervisorLauncher.buildLaunchRequest(command, inheritedFd3)
 
     private fun installFilterAndHandshake(
         native: NativeEngine,
         arch: Arch,
-        socketPath: String,
+        clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         inspectorTid: Int,
         samplerTid: Int,
     ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
-        val clientFd = openClientAndSendHello(native, socketPath, inspectorTid, samplerTid)
+        sendHello(native, clientFd, inspectorTid, samplerTid)
         val handshake = TsyncHandshakeState()
         val futexNr = Syscall.FUTEX.numberFor(arch).toLong()
         var committed = false
@@ -578,27 +625,17 @@ internal object TestProfilerRuntime {
         return checkNotNull(handshake.listenerResult.get()) { "Timed out waiting for Step 1 NEW_LISTENER install" }
     }
 
-    private fun openClientAndSendHello(
+    private fun sendHello(
         native: NativeEngine,
-        socketPath: String,
+        clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         inspectorTid: Int,
         samplerTid: Int,
-    ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
-        val clientFd = SupervisorSocketUtils.connectDescriptorWithRetry(socketPath, native)
-        var ok = false
-        try {
-            val helloBytes = TestSupervisorProtocol.encodeHello(TestSupervisorHello(inspectorTid, samplerTid))
-            NativeArena.ofConfined().use { arena ->
-                val helloSeg = arena.allocate(helloBytes.size.toLong())
-                ManagedSegment.copy(helloBytes, 0, helloSeg, 0L, helloBytes.size)
-                SocketIo.writeFully(native.memory, clientFd, helloSeg, helloBytes.size.toLong()).getOrThrow("send HELLO")
-            }
-            ok = true
-            return clientFd
-        } finally {
-            if (!ok && clientFd.isLiveForIo()) {
-                clientFd.close(native.fileSystem)
-            }
+    ) {
+        val helloBytes = TestSupervisorProtocol.encodeHello(TestSupervisorHello(inspectorTid, samplerTid))
+        NativeArena.ofConfined().use { arena ->
+            val helloSeg = arena.allocate(helloBytes.size.toLong())
+            ManagedSegment.copy(helloBytes, 0, helloSeg, 0L, helloBytes.size)
+            SocketIo.writeFully(native.memory, clientFd, helloSeg, helloBytes.size.toLong()).getOrThrow("send HELLO")
         }
     }
 
@@ -644,27 +681,6 @@ internal object TestProfilerRuntime {
         }
     }
 
-    private fun isLinuxOs(): Boolean =
-        System
-            .getProperty("os.name")
-            .orEmpty()
-            .lowercase(Locale.ROOT)
-            .contains("linux")
-
-    private fun skipOrFalse(message: String): Boolean {
-        val aborted =
-            try {
-                Class
-                    .forName("org.opentest4j.TestAbortedException")
-                    .getConstructor(String::class.java)
-                    .newInstance(message) as? RuntimeException
-            } catch (_: ReflectiveOperationException) {
-                null
-            }
-        if (aborted != null) throw aborted
-        return false
-    }
-
     private const val TSYNC_CMD_WAIT = 0
     private const val TSYNC_CMD_PROCEED = 1
     private const val TSYNC_CMD_ABORT = 2
@@ -678,7 +694,7 @@ internal object TestProfilerRuntime {
     }
 
     private class RuntimeSession(
-        private val resources: ChildProcessResources,
+        private val supervisor: LaunchedTestSupervisor,
         private val inspector: TestInspectorBridge,
         private val clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
     ) {
@@ -711,7 +727,7 @@ internal object TestProfilerRuntime {
                 clientFd.close(LinuxNative.snapshot().fileSystem)
             }
             // Keep daemon alive via ParentPidfd until JVM exits so TSYNC filter never sees ENOSYS.
-            val _ = resources
+            val _ = supervisor
         }
     }
 }

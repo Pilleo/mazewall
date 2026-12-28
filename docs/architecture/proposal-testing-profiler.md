@@ -1,13 +1,13 @@
 ---
 status: experimental
 owner_packages: ["io.mazewall.profiler.api", "io.mazewall.profiler.internal.testing"]
-last_verified: 2026-12-26
+last_verified: 2026-12-28
 ---
 
 # Design Proposal: Kernel-Level Testing & Concurrency Profiler (`TestProfiler`)
 
 * **Target Modules:** `:profiler` (`io.mazewall.profiler.api` experimental public DSL + `io.mazewall.profiler.internal.testing` engine; zero edits to `:platform` or `:enforcer`, zero new Gradle modules, zero new `main()` entrypoints, zero new runtime dependencies — `kotlinx-coroutines-core` is `compileOnly` / `requires static` only) and `:demos:cli-demo` (outreach presentation tour).
-* **Target Runtime:** Linux 5.15+ (`x86_64`, `aarch64`) for live kernel assertions, JDK 25+ (`--release 25`); graceful configurable skip on macOS/Windows (`OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX`).
+* **Target Runtime:** Linux 5.13+ (`x86_64`, `aarch64`) with `SECCOMP_RET_USER_NOTIF`, `SECCOMP_FILTER_FLAG_TSYNC`, Landlock ABI v1+, and glibc `posix_spawn_file_actions_addchdir_np` for live kernel assertions, JDK 25+ (`--release 25`); graceful configurable skip on macOS/Windows (`OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX`).
 
 ---
 
@@ -31,7 +31,7 @@ Explicit non-goals for v1:
 
 ### 2.1 Multi-In-Flight `--test-supervisor` Mode in Existing `ProfilerDaemon`
 
-Standard `ProfilerSessionHandler` and `SeccompSessionHandler` process strictly one pending notification per listener FD (`ActivePending`), which would deadlock a 2-party `SyscallBarrier` and hide concurrent FD overlap. `RealDaemonRunner` adds an internal `--test-supervisor <socketPath>` dispatch mode on the existing `ProfilerDaemon` entrypoint (preserving `SidecarConfinementWitnessTest` and `UserNotifDaemonRole.ProfilerDaemon` self-confinement):
+Standard `ProfilerSessionHandler` and `SeccompSessionHandler` process strictly one pending notification per listener FD (`ActivePending`), which would deadlock a 2-party `SyscallBarrier` and hide concurrent FD overlap. `RealDaemonRunner` adds an internal `--test-supervisor --fd3` dispatch mode on the existing `ProfilerDaemon` entrypoint (preserving `SidecarConfinementWitnessTest` and `UserNotifDaemonRole.ProfilerDaemon` self-confinement). The host JVM spawns the daemon via `PreExecLandlockLauncher` with read-only Landlock over `/` (Landlock ABI v1+, Linux 5.13+), `javaAgents = JavaAgentSelection.None`, and an anonymous `AF_UNIX` `SOCK_STREAM | SOCK_CLOEXEC` `socketpair` passed on inherited FD 3 — eliminating temporary socket directories and the ABI v8 `LANDLOCK_RESTRICT_SELF_TSYNC` requirement. Before locking `PR_SET_DUMPABLE=0` and sealing with `TSYNC` Seccomp (`installReadOnlyLandlock = false`), the daemon verifies peer credentials, `PR_GET_NO_NEW_PRIVS == 1`, and `open("/proc/self/comm", O_WRONLY | O_CLOEXEC) == EACCES`:
 
 1. **Zero `TSYNC` Self-Trap:** Because `ProfilerDaemon` runs in a `ParentPidfd`-pinned child OS process, Two-Step `TSYNC` in the test JVM monitors pre-existing JDK Virtual Thread `ForkJoinPool` carriers without trapping the daemon's own `poll`/`ioctl` loop.
 2. **O(1) `inspectorTid` & `samplerTid` Bypass & Zero-IPC `futex` Accounting:** At handshake, the test JVM registers its dedicated uncontained `TestInspectorThread` `tid` (`inspectorTid`) and stack sampler `tid` (`samplerTid`). Inside `ProfilerDaemon`:

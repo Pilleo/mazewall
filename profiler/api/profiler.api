@@ -430,6 +430,7 @@ public final class io/mazewall/profiler/api/NetworkEndpoint {
 public final class io/mazewall/profiler/api/NonBlockingSpec {
 	public static final field Companion Lio/mazewall/profiler/api/NonBlockingSpec$Companion;
 	public static final fun builder ()Lio/mazewall/profiler/api/NonBlockingSpec$Builder;
+	public final fun getAllowedBlockingCalls ()Ljava/util/Set;
 	public final fun getCaptureStackTraces ()Z
 	public final fun getExcludedThreadNameRegex ()Lkotlin/text/Regex;
 	public final fun getForbidContendedFutex ()Z
@@ -440,7 +441,18 @@ public final class io/mazewall/profiler/api/NonBlockingSpec {
 	public final fun getThreadNameRegex ()Lkotlin/text/Regex;
 }
 
+public final class io/mazewall/profiler/api/NonBlockingSpec$AllowedBlockingCall {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getClassName ()Ljava/lang/String;
+	public final fun getMethodName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/mazewall/profiler/api/NonBlockingSpec$Builder {
+	public final fun allowBlockingCallsInside (Ljava/lang/Class;Ljava/lang/String;)Lio/mazewall/profiler/api/NonBlockingSpec$Builder;
+	public final fun allowBlockingCallsInside (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/profiler/api/NonBlockingSpec$Builder;
 	public final fun build ()Lio/mazewall/profiler/api/NonBlockingSpec;
 	public final fun captureStackTraces ()Lio/mazewall/profiler/api/NonBlockingSpec$Builder;
 	public final fun captureStackTraces (Z)Lio/mazewall/profiler/api/NonBlockingSpec$Builder;

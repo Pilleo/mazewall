@@ -71,6 +71,42 @@ class TestSupervisorSessionTest {
     }
 
     @Test
+    fun `CONTINUE_NO_ACK skips post-read ID_VALID and CommitOk while immediately sending CONTINUE`() {
+        val arch = Arch.current()
+        val writeNr = Syscall.WRITE.numberFor(arch)
+        val harness = MockSupervisorHarness(arch)
+        harness.use { h ->
+            h.sendAndSync(SupervisorCommand.SetMode(ruleMask = 1, forwardFutex = false, resetFutexCounts = true), requestId = 1L)
+            h.enqueueNotif(FakeNotif(id = 400L, pid = 401, nr = writeNr))
+            h.awaitCondition { h.hasNotifEvent(400L) }
+            val validCallsBefore = h.idValidCallCount(400L)
+            val commitOkBefore = h.commitOkCount()
+            h.send(
+                SupervisorCommand.ValidateAndCommit(
+                    notifId = 400L,
+                    decision = io.mazewall.profiler.internal.testing.CommitDecision.CONTINUE_NO_ACK,
+                    timeoutMs = 0,
+                ),
+            )
+            h.awaitCondition { h.hasReply(400L) }
+            assertEquals(NativeConstants.SECCOMP_USER_NOTIF_FLAG_CONTINUE.toInt(), h.replyFlags(400L))
+            assertEquals(validCallsBefore, h.idValidCallCount(400L), "CONTINUE_NO_ACK must skip post-read NOTIF_ID_VALID")
+            assertEquals(commitOkBefore, h.commitOkCount(), "CONTINUE_NO_ACK must not emit CommitOk")
+        }
+    }
+
+    @Test
+    fun `exits cleanly on lone POLLHUP on listenerFd without calling NOTIF_RECV`() {
+        val arch = Arch.current()
+        val harness = MockSupervisorHarness(arch)
+        harness.use { h ->
+            h.triggerListenerHup()
+            h.awaitExit(timeoutMillis = 3_000L)
+            assertEquals(null, h.failureOrNull(), "Lone POLLHUP must exit cleanly without calling NOTIF_RECV")
+        }
+    }
+
+    @Test
     fun `forwards only ruleMask-interested syscalls during RULE_BARRIER and RULE_CONTENTION`() {
         val arch = Arch.current()
         val writeNr = Syscall.WRITE.numberFor(arch)
@@ -288,6 +324,8 @@ class TestSupervisorSessionTest {
         private val nextNotifId: AtomicLong = AtomicLong(1L),
     ) : AutoCloseable {
         private val parentExited = AtomicBoolean(false)
+        private val listenerHup = AtomicBoolean(false)
+        private val listenerPollReady = AtomicBoolean(false)
         private val incomingNotifs = LinkedBlockingQueue<FakeNotif>()
         private val clientToDaemon = LinkedBlockingQueue<ByteArray>()
         private val daemonToClient = ByteArrayOutputStream()
@@ -347,6 +385,12 @@ class TestSupervisorSessionTest {
         fun enqueueNotif(notif: FakeNotif) {
             incomingNotifs.add(notif)
         }
+
+        fun triggerListenerHup() {
+            listenerHup.set(true)
+        }
+
+        fun idValidCallCount(id: Long): Int = synchronized(lock) { validCalls[id] ?: 0 }
 
         fun markStaleOnSecondValidation(id: Long) {
             synchronized(lock) { invalidIds.add(id) }
@@ -446,6 +490,10 @@ class TestSupervisorSessionTest {
             }
 
         private fun handleRecv(arg: ManagedSegment): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
+            // Mirror Linux kernel contract: SECCOMP_IOCTL_NOTIF_RECV ignores O_NONBLOCK and blocks when empty.
+            if (!listenerPollReady.getAndSet(false)) {
+                return error("SECCOMP_IOCTL_NOTIF_RECV invoked without a preceding POLLIN-ready poll()")
+            }
             val existing = ByteArray(Layouts.SECCOMP_NOTIF_SIZE.toInt())
             ManagedSegment.copy(arg, 0L, existing, 0, existing.size)
             if (existing.any { it != 0.toByte() }) return LinuxNative.SyscallResult.Error(NativeConstants.EINVAL, -1L)
@@ -456,17 +504,14 @@ class TestSupervisorSessionTest {
                 } else {
                     incomingNotifs.poll()
                 }
-            return if (next == null) {
-                LinuxNative.SyscallResult.Error(NativeConstants.EAGAIN, -1L)
-            } else {
-                arg.writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, next.id)
-                arg.writeInt(Layouts.SECCOMP_NOTIF_PID_OFFSET, next.pid)
-                arg.writeInt(Layouts.SECCOMP_NOTIF_NR_OFFSET, next.nr)
-                for (i in 0 until 6) {
-                    arg.writeLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET + i * 8L, next.args.getOrElse(i) { 0L })
-                }
-                LinuxNative.SyscallResult.Success(0L)
+            checkNotNull(next) { "SECCOMP_IOCTL_NOTIF_RECV called with no pending notification (would block in kernel)" }
+            arg.writeLong(Layouts.SECCOMP_NOTIF_ID_OFFSET, next.id)
+            arg.writeInt(Layouts.SECCOMP_NOTIF_PID_OFFSET, next.pid)
+            arg.writeInt(Layouts.SECCOMP_NOTIF_NR_OFFSET, next.nr)
+            for (i in 0 until 6) {
+                arg.writeLong(Layouts.SECCOMP_NOTIF_ARGS_OFFSET + i * 8L, next.args.getOrElse(i) { 0L })
             }
+            return LinuxNative.SyscallResult.Success(0L)
         }
 
         private fun handleIdValid(arg: ManagedSegment): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
@@ -505,8 +550,16 @@ class TestSupervisorSessionTest {
         ): Int {
             var revents = 0
             val wantIn = (events and NativeConstants.POLLIN.toInt()) != 0
-            if (fd == LISTENER_FD && wantIn && (continuousNotifNr != null || incomingNotifs.isNotEmpty())) {
-                revents = revents or NativeConstants.POLLIN.toInt()
+            if (fd == LISTENER_FD) {
+                if (listenerHup.get()) {
+                    revents = revents or NativeConstants.POLLHUP.toInt()
+                    listenerPollReady.set(false)
+                } else if (wantIn && (continuousNotifNr != null || incomingNotifs.isNotEmpty())) {
+                    revents = revents or NativeConstants.POLLIN.toInt()
+                    listenerPollReady.set(true)
+                } else {
+                    listenerPollReady.set(false)
+                }
             }
             if (fd == SOCKET_FD) {
                 val hasIn = synchronized(lock) { clientReadBuffer.isNotEmpty() || clientToDaemon.isNotEmpty() }

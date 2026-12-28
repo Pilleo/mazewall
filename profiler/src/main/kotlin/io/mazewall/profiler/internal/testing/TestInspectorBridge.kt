@@ -4,11 +4,12 @@ package io.mazewall.profiler.internal.testing
 
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.EpollEventSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.TraceeMemoryReader
-import io.mazewall.ffi.memory.readShort
 import io.mazewall.ffi.memory.writeInt
+import io.mazewall.ffi.memory.writeLong
 import io.mazewall.ffi.memory.writeShort
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
@@ -17,6 +18,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
@@ -45,6 +47,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 // @ref: docs/architecture/proposal-testing-profiler.md
@@ -64,6 +67,7 @@ internal class TestInspectorBridge(
     private val loopStart = CountDownLatch(1)
     private val loopState = AtomicReference<InspectorLoopState>(InspectorLoopState.Running)
     private val socketRef = AtomicReference<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?>(null)
+    private val pollerState = PollerState()
 
     @Volatile
     private var thread: Thread? = null
@@ -87,6 +91,7 @@ internal class TestInspectorBridge(
 
     fun enqueueCommand(cmd: SupervisorCommand) {
         outbound.offer(TestSupervisorProtocol.encodeCommand(cmd))
+        signalWakeupIfExternal()
     }
 
     fun submitFutexQuery(
@@ -110,13 +115,23 @@ internal class TestInspectorBridge(
     }
 
     fun stopAndJoin() {
-        requestStop()
+        val transitioned = loopState.compareAndSet(InspectorLoopState.Running, InspectorLoopState.Stopped)
+        val t = thread
+        if (transitioned && t != null && t.isAlive && Thread.currentThread() !== t) {
+            writeWakeupFd()
+        }
         loopStart.countDown()
-        val t = thread ?: return
-        try {
-            t.join(INSPECTOR_JOIN_MS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+        if (t != null) {
+            try {
+                t.join(INSPECTOR_JOIN_MS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            if (!t.isAlive) {
+                closePollerFds()
+            }
+        } else {
+            closePollerFds()
         }
         pendingQueries.values.forEach { it.complete(emptyMap()) }
         pendingQueries.clear()
@@ -132,18 +147,24 @@ internal class TestInspectorBridge(
     private fun runLoop() {
         try {
             prewarmInspectionClasses()
+            // Open epoll + eventfd before tidReady so they exist prior to any IoBoundary beforeFds snapshot.
+            openPollerFds()
             tidReady.complete(native.process.gettid().value)
             awaitStart()
             val clientFd = socketRef.get() ?: return
+            val poller = pollerState.pollerRef.get() ?: return
+            registerClientFd(poller.epfd, clientFd)
             val decoder = TestSupervisorProtocol.FrameStreamDecoder()
             NativeArena.ofConfined().use { arena ->
-                val pfd = arena.allocate(Layouts.POLLFD_SIZE, ALIGN_8)
+                val events = EpollEventSegment.allocateArray(arena, EPOLL_EVENT_CAPACITY)
+                val wakeupBuf = arena.allocate(Long.SIZE_BYTES.toLong(), ALIGN_8)
                 val readBuf = arena.allocate(IO_BUFFER_BYTES, ALIGN_8)
                 val writeBuf = arena.allocate(IO_BUFFER_BYTES, ALIGN_8)
                 val writePfd = arena.allocate(Layouts.POLLFD_SIZE, ALIGN_8)
                 while (isRunning()) {
+                    pollerState.wakeupPending.set(false)
                     drainOutbound(clientFd, writeBuf, writePfd)
-                    pollAndRead(clientFd, pfd, readBuf, writeBuf, writePfd, decoder)
+                    waitAndDispatch(poller.epfd, clientFd, events, wakeupBuf, readBuf, writeBuf, writePfd, decoder)
                 }
                 drainOutbound(clientFd, writeBuf, writePfd, allowWhenStopped = true)
             }
@@ -307,25 +328,117 @@ internal class TestInspectorBridge(
         }
     }
 
-    private fun pollAndRead(
+    private fun openPollerFds() {
+        val createdEpfd =
+            native.subprocess
+                .epollCreate1(NativeConstants.EPOLL_CLOEXEC)
+                .getFdOrThrow("epoll_create1(inspector)", FileDescriptorRole.Epoll)
+        val createdWakeup =
+            ResourceRetirement.runWithRollback(
+                action = {
+                    native.subprocess
+                        .eventfd(0, NativeConstants.EFD_NONBLOCK or NativeConstants.EFD_CLOEXEC)
+                        .getFdOrThrow("eventfd(inspector)", FileDescriptorRole.Generic)
+                },
+                rollback = {
+                    if (createdEpfd.isLiveForIo()) createdEpfd.close(native.fileSystem)
+                },
+            )
+        val _ =
+            ResourceRetirement.runWithRollback(
+                action = {
+                    NativeArena.ofConfined().use { arena ->
+                        val ev = EpollEventSegment.allocate(arena)
+                        ev.setEvents(NativeConstants.EPOLLIN)
+                        ev.setData(EPOLL_TOKEN_WAKEUP)
+                        native.subprocess
+                            .epollCtl(createdEpfd, NativeConstants.EPOLL_CTL_ADD, createdWakeup.value, ev.managed)
+                            .getOrThrow("epoll_ctl(ADD, wakeupFd)")
+                    }
+                },
+                rollback = {
+                    if (createdWakeup.isLiveForIo()) createdWakeup.close(native.fileSystem)
+                    if (createdEpfd.isLiveForIo()) createdEpfd.close(native.fileSystem)
+                },
+            )
+        pollerState.pollerRef.set(PollerFds(createdEpfd, createdWakeup))
+    }
+
+    private fun registerClientFd(
+        activeEpfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership.Owned>,
         clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
-        pfd: ManagedSegment,
+    ) {
+        NativeArena.ofConfined().use { arena ->
+            val ev = EpollEventSegment.allocate(arena)
+            ev.setEvents(NativeConstants.EPOLLIN or NativeConstants.EPOLLHUP or NativeConstants.EPOLLERR)
+            ev.setData(EPOLL_TOKEN_CLIENT)
+            native.subprocess
+                .epollCtl(activeEpfd, NativeConstants.EPOLL_CTL_ADD, clientFd.value, ev.managed)
+                .getOrThrow("epoll_ctl(ADD, clientFd)")
+        }
+    }
+
+    private fun closePollerFds() {
+        val poller = pollerState.pollerRef.getAndSet(null) ?: return
+        if (poller.wakeupFd.isLiveForIo()) poller.wakeupFd.close(native.fileSystem)
+        if (poller.epfd.isLiveForIo()) poller.epfd.close(native.fileSystem)
+    }
+
+    private fun signalWakeupIfExternal() {
+        val t = thread
+        val shouldSignal =
+            t != null &&
+                Thread.currentThread() !== t &&
+                loopState.get() is InspectorLoopState.Running &&
+                t.isAlive &&
+                pollerState.wakeupPending.compareAndSet(false, true)
+        if (shouldSignal) {
+            writeWakeupFd()
+        }
+    }
+
+    private fun writeWakeupFd() {
+        val w = pollerState.pollerRef.get()?.wakeupFd ?: return
+        if (!w.isLiveForIo()) return
+        NativeArena.ofConfined().use { arena ->
+            val buf = arena.allocate(Long.SIZE_BYTES.toLong(), ALIGN_8)
+            buf.writeLong(0L, 1L)
+            val _ = native.memory.write(w, buf, Long.SIZE_BYTES.toLong())
+        }
+    }
+
+    private fun drainWakeupFd(wakeupBuf: ManagedSegment) {
+        val w = pollerState.pollerRef.get()?.wakeupFd ?: return
+        if (!w.isLiveForIo()) return
+        val _ = native.memory.read(w, wakeupBuf, Long.SIZE_BYTES.toLong())
+    }
+
+    private fun waitAndDispatch(
+        activeEpfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership.Owned>,
+        clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        events: EpollEventSegment,
+        wakeupBuf: ManagedSegment,
         readBuf: ManagedSegment,
         writeBuf: ManagedSegment,
         writePfd: ManagedSegment,
         decoder: TestSupervisorProtocol.FrameStreamDecoder,
     ) {
-        pfd.writeInt(Layouts.POLLFD_FD_OFFSET, clientFd.value)
-        pfd.writeShort(Layouts.POLLFD_EVENTS_OFFSET, NativeConstants.POLLIN)
-        pfd.writeShort(Layouts.POLLFD_REVENTS_OFFSET, 0)
-        val pollRes = native.raw.poll(pfd, 1L, INSPECTOR_POLL_MS)
-        if (pollRes !is LinuxNative.SyscallResult.Success || pollRes.value <= 0L) return
-        val revents = pfd.readShort(Layouts.POLLFD_REVENTS_OFFSET).toInt()
-        if ((revents and NativeConstants.POLLIN.toInt()) != 0) {
-            readAvailable(clientFd, readBuf, writeBuf, writePfd, decoder)
-        }
-        if ((revents and (NativeConstants.POLLHUP.toInt() or NativeConstants.POLLERR.toInt())) != 0) {
-            requestStop()
+        val res = native.subprocess.epollWait(activeEpfd, events.managed, EPOLL_EVENT_CAPACITY, INSPECTOR_EPOLL_WAIT_MS)
+        if (res !is LinuxNative.SyscallResult.Success || res.value <= 0L) return
+        val count = res.value.toInt().coerceAtMost(EPOLL_EVENT_CAPACITY)
+        for (i in 0 until count) {
+            val token = events.getData(i)
+            val revents = events.getEvents(i)
+            if (token == EPOLL_TOKEN_WAKEUP) {
+                drainWakeupFd(wakeupBuf)
+            } else if (token == EPOLL_TOKEN_CLIENT) {
+                if ((revents and NativeConstants.EPOLLIN) != 0) {
+                    readAvailable(clientFd, readBuf, writeBuf, writePfd, decoder)
+                }
+                if ((revents and (NativeConstants.EPOLLHUP or NativeConstants.EPOLLERR)) != 0) {
+                    requestStop()
+                }
+            }
         }
     }
 
@@ -350,6 +463,7 @@ internal class TestInspectorBridge(
                     decoder.append(chunk, n)
                     handleDecodedEvents(decoder)
                     drainOutbound(clientFd, writeBuf, writePfd)
+                    if (n < readBuf.byteSize()) return
                 }
                 is LinuxNative.SyscallResult.Error -> {
                     if (res.errno != NativeConstants.EAGAIN && res.errno != NativeConstants.EINTR) {
@@ -376,26 +490,35 @@ internal class TestInspectorBridge(
     private fun handleNotificationEvent(event: SupervisorEvent.Notification) {
         val handler = activeHandler.get()
         val syscall = syscallByNr[event.nr]
+        val w = pollerState.pollerRef.get()?.wakeupFd
+        val isInternalWakeupWrite =
+            syscall == Syscall.WRITE &&
+                event.args.isNotEmpty() &&
+                w != null &&
+                w.isLiveForIo() &&
+                event.args[0] == w.value.toLong()
         val decision =
-            if (handler == null || syscall == null) {
-                NotifDecision.Continue
-            } else {
-                handler.handle(
-                    InspectedNotifContext(
-                        notifId = event.notifId,
-                        tid = event.pid,
-                        syscall = syscall,
-                        syscallNumber = event.nr,
-                        args = event.args,
-                        native = native,
-                        fdTable = fdTable,
-                        payloadReader = payloadReader,
-                    ),
-                )
+            when {
+                isInternalWakeupWrite -> NotifDecision.ContinueUnstaged
+                handler == null || syscall == null -> NotifDecision.ContinueUnstaged
+                else ->
+                    handler.handle(
+                        InspectedNotifContext(
+                            notifId = event.notifId,
+                            tid = event.pid,
+                            syscall = syscall,
+                            syscallNumber = event.nr,
+                            args = event.args,
+                            native = native,
+                            fdTable = fdTable,
+                            payloadReader = payloadReader,
+                        ),
+                    )
             }
         val commitCmd =
             when (decision) {
                 NotifDecision.Continue -> SupervisorCommand.ValidateAndCommit(event.notifId, CommitDecision.CONTINUE, 0)
+                NotifDecision.ContinueUnstaged -> SupervisorCommand.ValidateAndCommit(event.notifId, CommitDecision.CONTINUE_NO_ACK, 0)
                 is NotifDecision.HoldBarrier -> SupervisorCommand.ValidateAndCommit(event.notifId, CommitDecision.HOLD_BARRIER, decision.timeoutMs)
             }
         enqueueCommand(commitCmd)
@@ -457,6 +580,16 @@ internal class TestInspectorBridge(
         val _ = native.raw.poll(writePfd, 1L, INSPECTOR_POLL_MS)
     }
 
+    private class PollerState {
+        val wakeupPending = AtomicBoolean(false)
+        val pollerRef = AtomicReference<PollerFds?>(null)
+    }
+
+    private class PollerFds(
+        val epfd: FileDescriptor<FileDescriptorRole.Epoll, FdState.Open, FdOwnership.Owned>,
+        val wakeupFd: FileDescriptor<FileDescriptorRole.Generic, FdState.Open, FdOwnership.Owned>,
+    )
+
     private sealed interface InspectorLoopState {
         data object Running : InspectorLoopState
 
@@ -470,6 +603,10 @@ internal class TestInspectorBridge(
     private companion object {
         private const val STARTUP_READY_TIMEOUT_SEC = 30L
         private const val INSPECTOR_POLL_MS = 2
+        private const val INSPECTOR_EPOLL_WAIT_MS = 500
+        private const val EPOLL_EVENT_CAPACITY = 4
+        private const val EPOLL_TOKEN_CLIENT = 1L
+        private const val EPOLL_TOKEN_WAKEUP = 2L
         private const val INSPECTOR_JOIN_MS = 2_000L
         private const val IO_BUFFER_BYTES = 16_384L
         private const val ALIGN_8 = 8L
@@ -510,6 +647,7 @@ internal class TestInspectorBridge(
                 StackTraceFormatter::class.java,
                 ViolationDiagnostics::class.java,
                 NotifDecision.Continue::class.java,
+                NotifDecision.ContinueUnstaged::class.java,
                 NotifDecision.HoldBarrier::class.java,
                 SupervisorCommand.ValidateAndCommit::class.java,
                 SupervisorEvent.Notification::class.java,

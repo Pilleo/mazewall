@@ -60,9 +60,6 @@ internal object TestSyscallCatalog {
             Syscall.PPOLL to TestSyscallCategory.BLOCKING_SYNC,
             Syscall.SELECT to TestSyscallCategory.BLOCKING_SYNC,
             Syscall.PSELECT6 to TestSyscallCategory.BLOCKING_SYNC,
-            Syscall.EPOLL_WAIT to TestSyscallCategory.BLOCKING_SYNC,
-            Syscall.EPOLL_PWAIT to TestSyscallCategory.BLOCKING_SYNC,
-            Syscall.EPOLL_PWAIT2 to TestSyscallCategory.BLOCKING_SYNC,
         )
 
     private val WRITE_LIKE: Set<Syscall> =

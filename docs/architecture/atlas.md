@@ -15,7 +15,7 @@ Auto-generated L1 boundary atlas (structural topology only). Regenerate with `./
 | Published modules | 19 | Listed in the module table below |
 | Production `main()` entrypoints | 11 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 2 | `BpfFilter.kt`, `BpfRuleCompiler.kt` |
-| Landlock appliers | 7 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `ProfilerPreparationMain.kt` |
+| Landlock appliers | 8 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `DaemonRunner.kt`, `ProfilerPreparationMain.kt` |
 | `*Machine.kt` state machines | 10 | `ConfinedHelperMachine.kt`, `SupervisorSessionMachine.kt`, `SeccompConnectionMachine.kt`, `UnixListenDaemonMachine.kt`, `PortalBrokerCallMachine.kt`, `PortalIsolatedLauncherSessionMachine.kt`, `PortalWorkerMachine.kt`, `TraceListenerMachine.kt`, `ProfilerSessionMachine.kt`, `HotSpotSessionMachine.kt` |
 
 ## Module JPMS Exports & Dependencies

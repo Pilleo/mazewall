@@ -115,10 +115,15 @@ internal class TestSupervisorDaemonMode(
         if (nfds == FULL_POLL_NFDS) {
             dispatchSocketEvents(ctx)
         }
-        if (hasAnyEvent(ctx.buffers.pollFds, LISTENER_SLOT)) {
-            if (!drainListener(ctx)) return false
+        val listenerRevents =
+            ctx.buffers.pollFds
+                .readShort(LISTENER_SLOT * Layouts.POLLFD_SIZE + Layouts.POLLFD_REVENTS_OFFSET)
+                .toInt()
+        return when {
+            (listenerRevents and NativeConstants.POLLIN.toInt()) != 0 -> drainListener(ctx)
+            (listenerRevents and (NativeConstants.POLLHUP.toInt() or NativeConstants.POLLERR.toInt() or NativeConstants.POLLNVAL.toInt())) != 0 -> false
+            else -> true
         }
-        return true
     }
 
     context(arena: NativeArena)
@@ -146,24 +151,20 @@ internal class TestSupervisorDaemonMode(
 
     context(arena: NativeArena)
     private fun drainListener(ctx: LoopContext): Boolean {
-        var keepRunning = true
-        var drained = 0
-        while (keepRunning && drained < MAX_NOTIFS_PER_POLL) {
-            ctx.buffers.notifBuf.fill(0)
-            when (val outcome = UserNotifReceive.receiveOne(native.raw, ctx.listenerFd, ctx.buffers.notifBuf)) {
-                ReceiveOutcome.Received -> {
-                    handleNotification(ctx)
-                    drained++
-                }
-                ReceiveOutcome.NotReady, ReceiveOutcome.RetryAfterPoll -> break
-                ReceiveOutcome.Closed -> keepRunning = false
-                is ReceiveOutcome.Failed -> {
-                    System.err.println("[TEST-SUPERVISOR] listener receive failed errno=${outcome.errno}")
-                    keepRunning = false
-                }
+        // SECCOMP_IOCTL_NOTIF_RECV ignores O_NONBLOCK and blocks when empty; receive strictly once per POLLIN wakeup.
+        ctx.buffers.notifBuf.fill(0)
+        return when (val outcome = UserNotifReceive.receiveOne(native.raw, ctx.listenerFd, ctx.buffers.notifBuf)) {
+            ReceiveOutcome.Received -> {
+                handleNotification(ctx)
+                true
+            }
+            ReceiveOutcome.NotReady, ReceiveOutcome.RetryAfterPoll -> true
+            ReceiveOutcome.Closed -> false
+            is ReceiveOutcome.Failed -> {
+                System.err.println("[TEST-SUPERVISOR] listener receive failed errno=${outcome.errno}")
+                false
             }
         }
-        return keepRunning
     }
 
     context(arena: NativeArena)
@@ -187,14 +188,18 @@ internal class TestSupervisorDaemonMode(
         }
     }
 
-    context(arena: NativeArena)
     private fun forwardForInspection(
         ctx: LoopContext,
         id: Long,
         pid: Int,
         nr: Int,
     ) {
-        val preRead = UserNotifValidation.validatePreRead(native.raw, ctx.listenerFd, id)
+        val preRead =
+            NativeArena.ofConfined().use { callArena ->
+                with(callArena) {
+                    UserNotifValidation.validatePreRead(native.raw, ctx.listenerFd, id)
+                }
+            }
         if (preRead == null) return
         val args =
             LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT) { idx ->
@@ -259,13 +264,24 @@ internal class TestSupervisorDaemonMode(
         }
     }
 
-    context(arena: NativeArena)
     private fun commitDecision(
         ctx: LoopContext,
         command: SupervisorCommand.ValidateAndCommit,
     ) {
+        if (command.decision == CommitDecision.CONTINUE_NO_ACK) {
+            val _ = ctx.ledger.remove(command.notifId)
+            sendContinue(ctx, command.notifId)
+            return
+        }
         val entry = ctx.ledger.getInFlight(command.notifId)
-        val postRead = entry?.let { UserNotifValidation.validatePostRead(native.raw, ctx.listenerFd, it.preRead) }
+        val postRead =
+            entry?.let { inFlight ->
+                NativeArena.ofConfined().use { callArena ->
+                    with(callArena) {
+                        UserNotifValidation.validatePostRead(native.raw, ctx.listenerFd, inFlight.preRead)
+                    }
+                }
+            }
         if (postRead == null) {
             val _ = ctx.ledger.remove(command.notifId)
             ctx.io.enqueue(TestSupervisorProtocol.encodeEvent(SupervisorEvent.CommitStale(command.notifId)))
@@ -282,6 +298,7 @@ internal class TestSupervisorDaemonMode(
                 val _ = ctx.ledger.remove(command.notifId)
                 sendContinue(ctx, command.notifId)
             }
+            CommitDecision.CONTINUE_NO_ACK -> error("unreachable")
         }
         ctx.io.enqueue(TestSupervisorProtocol.encodeEvent(SupervisorEvent.CommitOk(command.notifId)))
         flushWrites(ctx)
@@ -406,11 +423,6 @@ internal class TestSupervisorDaemonMode(
     }
 
     private fun hasReadOrHangup(
-        pfds: ManagedSegment,
-        slot: Int,
-    ): Boolean = pfds.readShort(slot * Layouts.POLLFD_SIZE + Layouts.POLLFD_REVENTS_OFFSET).toInt() != 0
-
-    private fun hasAnyEvent(
         pfds: ManagedSegment,
         slot: Int,
     ): Boolean = pfds.readShort(slot * Layouts.POLLFD_SIZE + Layouts.POLLFD_REVENTS_OFFSET).toInt() != 0
@@ -605,7 +617,6 @@ internal class TestSupervisorDaemonMode(
         private const val PARENT_SLOT_WITH_SOCKET = 2
         private const val PASS_THROUGH_POLL_NFDS = 2
         private const val FULL_POLL_NFDS = 3
-        private const val MAX_NOTIFS_PER_POLL = 16
         private const val MAX_POLL_TIMEOUT_MS = 25
         private const val MIN_BARRIER_MS = 1
         private const val MAX_BARRIER_MS = 60_000
@@ -624,20 +635,10 @@ internal class TestSupervisorDaemonMode(
                 Syscall.UNLINKAT,
             )
 
-        private val NON_FORWARDED_SELECTOR_SYSCALLS =
-            setOf(
-                Syscall.EPOLL_WAIT,
-                Syscall.EPOLL_PWAIT,
-                Syscall.EPOLL_PWAIT2,
-            )
-
         private fun buildForwardRuleMaskByNr(arch: Arch): Map<Int, Int> {
             val map = HashMap<Int, Int>()
             for (entry in TestSyscallCatalog.monitored) {
-                val skip =
-                    entry == Syscall.FUTEX ||
-                        entry == Syscall.FUTEX_WAITV ||
-                        entry in NON_FORWARDED_SELECTOR_SYSCALLS
+                val skip = entry == Syscall.FUTEX || entry == Syscall.FUTEX_WAITV
                 if (skip) continue
                 val nr = entry.numberFor(arch)
                 if (nr < 0) continue

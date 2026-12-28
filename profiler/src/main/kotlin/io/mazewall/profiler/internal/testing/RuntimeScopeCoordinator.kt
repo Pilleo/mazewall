@@ -213,9 +213,11 @@ private class CompositeInspectedNotifHandler(
 ) : InspectedNotifHandler {
     override fun handle(ctx: InspectedNotifContext): NotifDecision {
         var holdTimeoutMs = 0
+        var anyContinue = false
         for (handler in handlers) {
             when (val decision = handler.handle(ctx)) {
-                NotifDecision.Continue -> Unit
+                NotifDecision.ContinueUnstaged -> Unit
+                NotifDecision.Continue -> anyContinue = true
                 is NotifDecision.HoldBarrier -> {
                     if (decision.timeoutMs > holdTimeoutMs) {
                         holdTimeoutMs = decision.timeoutMs
@@ -223,7 +225,11 @@ private class CompositeInspectedNotifHandler(
                 }
             }
         }
-        return if (holdTimeoutMs > 0) NotifDecision.HoldBarrier(holdTimeoutMs) else NotifDecision.Continue
+        return when {
+            holdTimeoutMs > 0 -> NotifDecision.HoldBarrier(holdTimeoutMs)
+            anyContinue -> NotifDecision.Continue
+            else -> NotifDecision.ContinueUnstaged
+        }
     }
 
     override fun onCommit(

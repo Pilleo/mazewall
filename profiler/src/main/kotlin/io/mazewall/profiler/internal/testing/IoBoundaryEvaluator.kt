@@ -98,6 +98,8 @@ internal class IoBoundaryEvaluator(
         }
     }
 
+    internal fun hasPending(notifId: Long): Boolean = notifId > 0L && pendingByNotif.containsKey(notifId)
+
     private fun pendingState(notifId: Long): PendingNotifState = pendingByNotif.computeIfAbsent(notifId) { PendingNotifState() }
 
     fun isTouchedFd(fdMeta: ObservedFdMetadata?): Boolean = fdMeta != null && socketIdentityKey(fdMeta) in touchedFds
@@ -605,7 +607,7 @@ internal class IoBoundaryEvaluator(
             object : InspectedNotifHandler {
                 override fun handle(ctx: InspectedNotifContext): NotifDecision {
                     inspectAndEvaluate(ctx, scopeId, classifierConfig, evaluator, spec, startNanos, afterClose.get(), closeNanos)
-                    return NotifDecision.Continue
+                    return if (evaluator.hasPending(ctx.notifId)) NotifDecision.Continue else NotifDecision.ContinueUnstaged
                 }
 
                 override fun onCommit(
@@ -749,7 +751,6 @@ internal class IoBoundaryEvaluator(
                     }
                 }
             }
-            val offsetMs = computeOffsetMillis(startNanos, closeNanos, afterClose)
             evaluator.evaluateSyscall(
                 IoSyscallObservation(
                     syscall = ctx.syscall,
@@ -757,7 +758,7 @@ internal class IoBoundaryEvaluator(
                     fdMeta = fdMeta,
                     pathOperand = path,
                     correlation = corr,
-                    offsetMillis = offsetMs,
+                    offsetMillis = computeOffsetMillis(startNanos, closeNanos, afterClose),
                     afterScopeClose = afterClose,
                     isScopeAffiliated = isAffiliated,
                     eventMeta = IoEventMeta(tid = ctx.tid, notifId = ctx.notifId, hasPathWriteIntent = pathWriteIntent),

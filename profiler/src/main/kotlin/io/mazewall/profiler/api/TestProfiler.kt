@@ -30,7 +30,7 @@ import java.util.concurrent.TimeUnit
 @MazewallExperimental
 @ApiStatus.Experimental
 public object TestProfiler {
-    /** Probes Linux `SECCOMP_RET_USER_NOTIF` support without throwing. */
+    /** Probes Linux `SECCOMP_RET_USER_NOTIF`, `SECCOMP_FILTER_FLAG_TSYNC`, and Landlock ABI v1+ support without throwing. */
     @JvmStatic
     public fun isUserNotifSupported(): Boolean = TestProfilerRuntime.isSupported()
 

@@ -57,6 +57,10 @@ internal class NonBlockingPurityEvaluator(
 ) {
     private val pendingByNotif = ConcurrentHashMap<Long, MutableList<KernelViolation>>()
     private val violations = CopyOnWriteArrayList<KernelViolation>()
+    private val allowedMethodsByClass: Map<String, Set<String>> =
+        spec.allowedBlockingCalls
+            .groupBy({ it.className }, { it.methodName })
+            .mapValues { (_, methods) -> HashSet(methods) }
 
     fun evaluateSyscall(
         obs: NonBlockingObservation,
@@ -64,8 +68,19 @@ internal class NonBlockingPurityEvaluator(
     ) {
         if (!trustMonitoredPrefix && !isMonitoredActiveThread(obs.correlation)) return
         val match = classifyViolation(obs) ?: return
+        if (isAllowedByCallSite(match.first, obs.correlation.stackTrace)) return
         recordViolation(obs, match.first, match.second)
     }
+
+    internal fun isAllowedByCallSite(
+        rule: ViolationRule,
+        stackTrace: List<StackTraceElement>,
+    ): Boolean =
+        rule != ViolationRule.CONTENDED_FUTEX_ON_NONBLOCKING_THREAD &&
+            allowedMethodsByClass.isNotEmpty() &&
+            stackTrace.any { frame -> allowedMethodsByClass[frame.className]?.contains(frame.methodName) == true }
+
+    internal fun hasPending(notifId: Long): Boolean = notifId > 0L && pendingByNotif.containsKey(notifId)
 
     internal fun classifyViolation(obs: NonBlockingObservation): Pair<ViolationRule, String>? =
         classifySleepOrFutex(obs)
@@ -193,7 +208,7 @@ internal class NonBlockingPurityEvaluator(
                 timing = ViolationTiming(obs.eventMeta.offsetMillis, afterScopeClose = false),
                 fdMetadata = obs.fdMeta,
                 detail = detail,
-                stackTrace = obs.correlation.stackTrace,
+                stackTrace = if (spec.captureStackTraces) obs.correlation.stackTrace else emptyList(),
             )
         if (obs.eventMeta.notifId > 0L) {
             pendingByNotif.computeIfAbsent(obs.eventMeta.notifId) { CopyOnWriteArrayList() }.add(violation)
@@ -297,7 +312,7 @@ internal class NonBlockingPurityEvaluator(
                     object : InspectedNotifHandler {
                         override fun handle(ctx: InspectedNotifContext): NotifDecision {
                             inspectAndEvaluate(ctx, config, evaluator, spec, startNanos)
-                            return NotifDecision.Continue
+                            return if (evaluator.hasPending(ctx.notifId)) NotifDecision.Continue else NotifDecision.ContinueUnstaged
                         }
 
                         override fun onCommit(
@@ -382,6 +397,7 @@ internal class NonBlockingPurityEvaluator(
                 spec.includeUnboundMatchingThreads &&
                     !isFutex &&
                     !corr.isTaskActive &&
+                    corr.logicalThreadId == -1L &&
                     corr.carrierThreadName == null &&
                     osName.length == LINUX_COMM_MAX_LEN
             return eligible &&
@@ -422,17 +438,17 @@ internal class NonBlockingPurityEvaluator(
             isFutex: Boolean,
             phase1: Phase1Candidate,
         ): TaskCorrelation {
-            val needsPhase2 = (spec.captureStackTraces && !isFutex) || phase1.needsFullNameDisambiguation
+            val needsPhase2 =
+                ((spec.captureStackTraces || spec.allowedBlockingCalls.isNotEmpty()) && !isFutex) ||
+                    phase1.needsFullNameDisambiguation
             if (!needsPhase2) return phase1.correlation
-            val resolved =
-                ActiveTaskRegistry.resolveAtFreeze(
-                    tid = ctx.tid,
-                    osThreadNameOverride = phase1.correlation.osThreadName,
-                    captureStack = true,
-                    resolveUnregisteredPlatform = spec.includeUnboundMatchingThreads && !isFutex,
-                    trappedSyscall = ctx.syscall,
-                )
-            return if (spec.captureStackTraces) resolved else resolved.withoutStackTrace()
+            return ActiveTaskRegistry.resolveAtFreeze(
+                tid = ctx.tid,
+                osThreadNameOverride = phase1.correlation.osThreadName,
+                captureStack = true,
+                resolveUnregisteredPlatform = spec.includeUnboundMatchingThreads && !isFutex,
+                trappedSyscall = ctx.syscall,
+            )
         }
 
         private fun buildProvisionalObservation(

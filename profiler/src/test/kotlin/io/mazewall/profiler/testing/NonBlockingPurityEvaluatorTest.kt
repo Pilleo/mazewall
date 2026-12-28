@@ -205,6 +205,163 @@ class NonBlockingPurityEvaluatorTest {
     }
 
     @Test
+    fun `allowBlockingCallsInside validates inputs, keeps nested binary names, and returns immutable set`() {
+        val spec =
+            NonBlockingSpec
+                .builder()
+                .allowBlockingCallsInside(NestedAllowTarget::class.java, "loadConfig")
+                .allowBlockingCallsInside("com.example.Other", "init")
+                .build()
+        assertEquals(2, spec.allowedBlockingCalls.size)
+        assertTrue(
+            spec.allowedBlockingCalls.contains(
+                NonBlockingSpec.AllowedBlockingCall(NestedAllowTarget::class.java.name, "loadConfig"),
+            ),
+        )
+        org.junit.jupiter.api.assertThrows<UnsupportedOperationException> {
+            (spec.allowedBlockingCalls as MutableSet).clear()
+        }
+        org.junit.jupiter.api.assertThrows<IllegalArgumentException> {
+            NonBlockingSpec.builder().allowBlockingCallsInside("", "m")
+        }
+        org.junit.jupiter.api.assertThrows<IllegalArgumentException> {
+            NonBlockingSpec.builder().allowBlockingCallsInside(" com.example.Foo", "m")
+        }
+        org.junit.jupiter.api.assertThrows<IllegalArgumentException> {
+            NonBlockingSpec.builder().allowBlockingCallsInside("com/example/Foo", "m")
+        }
+        org.junit.jupiter.api.assertThrows<IllegalArgumentException> {
+            NonBlockingSpec.builder().allowBlockingCallsInside("com.example.Foo", " m ")
+        }
+        org.junit.jupiter.api.assertThrows<IllegalArgumentException> {
+            NonBlockingSpec.builder().allowBlockingCallsInside(Int::class.javaPrimitiveType!!, "m")
+        }
+        org.junit.jupiter.api.assertThrows<IllegalArgumentException> {
+            NonBlockingSpec.builder().allowBlockingCallsInside(Array<String>::class.java, "m")
+        }
+    }
+
+    @Test
+    fun `allowBlockingCallsInside suppresses non-futex blocking frames, fails closed on empty stack, and never suppresses futex`() {
+        val spec =
+            NonBlockingSpec
+                .builder()
+                .forbidContendedFutex()
+                .allowBlockingCallsInside("com.example.Allowed", "readMarker")
+                .build()
+        val evaluator = NonBlockingPurityEvaluator(spec)
+        val allowedFrame = StackTraceElement("com.example.Allowed", "readMarker", "Allowed.java", 42)
+        val otherFrame = StackTraceElement("com.example.Other", "readMarker", "Other.java", 10)
+        val wrongMethodFrame = StackTraceElement("com.example.Allowed", "otherMethod", "Allowed.java", 50)
+
+        assertTrue(evaluator.isAllowedByCallSite(ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD, listOf(allowedFrame)))
+        assertTrue(evaluator.isAllowedByCallSite(ViolationRule.BLOCKING_SOCKET_ON_NONBLOCKING_THREAD, listOf(allowedFrame)))
+        assertTrue(evaluator.isAllowedByCallSite(ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD, listOf(allowedFrame)))
+        assertTrue(evaluator.isAllowedByCallSite(ViolationRule.BLOCKING_POLL_ON_NONBLOCKING_THREAD, listOf(allowedFrame)))
+        assertFalse(evaluator.isAllowedByCallSite(ViolationRule.CONTENDED_FUTEX_ON_NONBLOCKING_THREAD, listOf(allowedFrame)))
+        assertFalse(evaluator.isAllowedByCallSite(ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD, emptyList()))
+        assertFalse(evaluator.isAllowedByCallSite(ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD, listOf(otherFrame)))
+        assertFalse(evaluator.isAllowedByCallSite(ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD, listOf(wrongMethodFrame)))
+    }
+
+    @Test
+    fun `allowBlockingCallsInside works with captureStackTraces false and strips stacks on remaining violations`() {
+        ActiveTaskRegistry.clearForTest()
+        val native = LinuxNative.snapshot()
+        val arch = Arch.current()
+        val spec =
+            NonBlockingSpec
+                .builder()
+                .scopeName("allowlist-no-stack")
+                .threadNameRegex(Regex(".*"))
+                .excludedThreadNameRegex(Regex("^never-match$"))
+                .includeUnboundMatchingThreads(true)
+                .captureStackTraces(false)
+                .allowBlockingCallsInside(NonBlockingPurityEvaluatorTest::class.java, "invokeAllowlistedSleep")
+                .build()
+        val evaluator = NonBlockingPurityEvaluator(spec)
+        val startNanos = AtomicLong(System.nanoTime())
+        val ready = CountDownLatch(1)
+        val stop = AtomicBoolean(false)
+        val tidRef = AtomicInteger(-1)
+        val worker =
+            Thread.ofPlatform().name("nb-allowlist-w").start {
+                tidRef.set(native.process.gettid().value)
+                invokeAllowlistedSleep(ready, stop)
+            }
+        try {
+            assertTrue(ready.await(5L, TimeUnit.SECONDS))
+            awaitState(worker, Thread.State.TIMED_WAITING)
+            ActiveTaskRegistry.openScope().use {
+                val allowedCtx =
+                    InspectedNotifContext(
+                        notifId = 31L,
+                        tid = tidRef.get(),
+                        syscall = Syscall.CLOCK_NANOSLEEP,
+                        syscallNumber = Syscall.CLOCK_NANOSLEEP.numberFor(arch),
+                        args = LongArray(6),
+                        native = native,
+                        fdTable = FdDescriptorTable(native),
+                        payloadReader = PayloadMemoryReader(TraceeMemoryReader.captured(native)),
+                    )
+                NonBlockingPurityEvaluator.inspectAndEvaluate(allowedCtx, FdClassifierConfig(), evaluator, spec, startNanos)
+                evaluator.onCommit(31L, valid = true)
+                assertTrue(evaluator.violations().isEmpty(), "Expected allowlisted frame to suppress violation even with captureStackTraces=false")
+
+                val unallowedSpec =
+                    NonBlockingSpec
+                        .builder()
+                        .scopeName("unallowlisted-no-stack")
+                        .threadNameRegex(Regex(".*"))
+                        .excludedThreadNameRegex(Regex("^never-match$"))
+                        .includeUnboundMatchingThreads(true)
+                        .captureStackTraces(false)
+                        .allowBlockingCallsInside("com.example.Never", "never")
+                        .build()
+                val unallowedEvaluator = NonBlockingPurityEvaluator(unallowedSpec)
+                val deniedCtx =
+                    InspectedNotifContext(
+                        notifId = 32L,
+                        tid = tidRef.get(),
+                        syscall = Syscall.CLOCK_NANOSLEEP,
+                        syscallNumber = Syscall.CLOCK_NANOSLEEP.numberFor(arch),
+                        args = LongArray(6),
+                        native = native,
+                        fdTable = FdDescriptorTable(native),
+                        payloadReader = PayloadMemoryReader(TraceeMemoryReader.captured(native)),
+                    )
+                NonBlockingPurityEvaluator.inspectAndEvaluate(deniedCtx, FdClassifierConfig(), unallowedEvaluator, unallowedSpec, startNanos)
+                unallowedEvaluator.onCommit(32L, valid = true)
+                val v = unallowedEvaluator.violations().single()
+                assertEquals(ViolationRule.BLOCKING_SLEEP_ON_NONBLOCKING_THREAD, v.rule)
+                assertTrue(v.stackTrace.isEmpty(), "captureStackTraces=false must strip stacks from reported violations")
+            }
+        } finally {
+            stop.set(true)
+            worker.interrupt()
+            worker.join(5_000L)
+            LiveStackCorrelator.stopSamplerForShutdown()
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    private fun invokeAllowlistedSleep(
+        ready: CountDownLatch,
+        stop: AtomicBoolean,
+    ) {
+        ready.countDown()
+        while (!stop.get()) {
+            try {
+                TimeUnit.SECONDS.sleep(2L)
+            } catch (_: InterruptedException) {
+                break
+            }
+        }
+    }
+
+    private class NestedAllowTarget
+
+    @Test
     fun `includeUnboundMatchingThreads flags blocking sleep without enterTask while ignoring idle futex park`() {
         val spec =
             NonBlockingSpec

@@ -30,7 +30,7 @@ internal object LiveStackCorrelator {
         Regex(
             "^(G1.*|GC Thread.*|ZGC.*|Shenandoah.*|C1 Compiler.*|C2 Compiler.*|VM Thread.*|" +
                 "Service Thread.*|Monitor Deflat.*|JFR.*|Reference Handl.*|Finalizer|Common-Cleaner.*|" +
-                "Signal Dispatch.*|Notification Th.*|Attach Listener.*)$",
+                "Signal Dispatch.*|Notification Th.*|Attach Listener.*|mazewall-subpro.*|mazewall-test-d.*)$",
         )
 
     @Volatile

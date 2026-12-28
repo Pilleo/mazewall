@@ -15,6 +15,7 @@ internal enum class CommitDecision(
 ) {
     CONTINUE(TestSupervisorProtocol.DECISION_CONTINUE),
     HOLD_BARRIER(TestSupervisorProtocol.DECISION_HOLD_BARRIER),
+    CONTINUE_NO_ACK(TestSupervisorProtocol.DECISION_CONTINUE_NO_ACK),
     ;
 
     companion object {
@@ -22,6 +23,7 @@ internal enum class CommitDecision(
             when (byte) {
                 CONTINUE.wireByte -> CONTINUE
                 HOLD_BARRIER.wireByte -> HOLD_BARRIER
+                CONTINUE_NO_ACK.wireByte -> CONTINUE_NO_ACK
                 else -> throw IllegalArgumentException("Unknown TestSupervisor commit decision byte: $byte")
             }
     }
@@ -103,6 +105,7 @@ internal object TestSupervisorProtocol {
 
     const val DECISION_CONTINUE: Byte = 0
     const val DECISION_HOLD_BARRIER: Byte = 1
+    const val DECISION_CONTINUE_NO_ACK: Byte = 2
 
     const val MAX_FRAME_PAYLOAD_BYTES: Int = 1 shl 20
     const val SYSCALL_ARGS_COUNT: Int = 6
