@@ -503,7 +503,23 @@ class SupervisorDaemonEngineTest {
 
     @Test
     fun `run closes client sockets and active listeners on exception or break`() {
-        val mockEngine = MockNativeEngine()
+        val nextEventFd = AtomicInteger(900)
+        val mockEngine = object : MockNativeEngine() {
+            override fun syscall(
+                nr: Long,
+                a1: NativeArg,
+                a2: NativeArg,
+                a3: NativeArg,
+                a4: NativeArg,
+                a5: NativeArg,
+                a6: NativeArg,
+            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                if (nr == 290L || nr == 19L) {
+                    LinuxNative.SyscallResult.Success(nextEventFd.getAndIncrement().toLong())
+                } else {
+                    super.syscall(nr, a1, a2, a3, a4, a5, a6)
+                }
+        }
         val expectedCloses = CountDownLatch(2)
 
         val mockSocket = object : TestSocketManager(5) {
@@ -561,7 +577,23 @@ class SupervisorDaemonEngineTest {
         val client2Finished = CountDownLatch(1)
         val shutdownAllowed = CountDownLatch(1)
 
-        val mockEngine = MockNativeEngine()
+        val nextEventFd = AtomicInteger(910)
+        val mockEngine = object : MockNativeEngine() {
+            override fun syscall(
+                nr: Long,
+                a1: NativeArg,
+                a2: NativeArg,
+                a3: NativeArg,
+                a4: NativeArg,
+                a5: NativeArg,
+                a6: NativeArg,
+            ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> =
+                if (nr == 290L || nr == 19L) {
+                    LinuxNative.SyscallResult.Success(nextEventFd.getAndIncrement().toLong())
+                } else {
+                    super.syscall(nr, a1, a2, a3, a4, a5, a6)
+                }
+        }
         val mockSocket = object : TestSocketManager(5) {
             override fun recvDescriptor(
                 socketFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership>,

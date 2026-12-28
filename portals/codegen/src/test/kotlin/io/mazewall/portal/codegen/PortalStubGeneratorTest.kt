@@ -143,6 +143,8 @@ class PortalStubGeneratorTest {
         val files = PortalStubGenerator.generate(SampleGreeter::class.java)
         val dispatcher = files.single { it.name == "SampleGreeterPortalDispatcher" }.toString()
         assertTrue(dispatcher.contains("val METHOD_IDS: IntArray"), "registry bootstrap needs METHOD_IDS")
+        assertTrue(dispatcher.contains("public const val GREET_METHOD_ID: Int = "), "dispatcher should expose symbolic method ID constants")
+        assertFalse(dispatcher.contains("private const val GREET_METHOD_ID"), "dispatcher method ID constants must match dispatcher visibility")
         // Ids must stay outside the builtin range (PortalMethods 1..4).
         val ids = Regex("const val [A-Z_]+_METHOD_ID: Int = ([\\d_]+)")
             .find(dispatcher)!!

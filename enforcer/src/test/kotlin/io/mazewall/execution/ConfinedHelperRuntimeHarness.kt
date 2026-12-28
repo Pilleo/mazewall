@@ -426,6 +426,14 @@ internal abstract class ConfinedHelperRuntimeHarness {
                 runCatching { runtime.drain(timeout) }
                 runCatching { runtime.drain(timeout) }
             }
+            val manager = ManagedRuntimeWhiteBox.readField(runtime, "manager") as java.util.concurrent.ThreadPoolExecutor
+            if (!manager.isTerminated) {
+                manager.shutdownNow()
+                manager.awaitTermination(timeout.toMillis(), TimeUnit.MILLISECONDS)
+            }
+            if (fixture.managerThread.isAlive) {
+                fixture.managerThread.join(timeout.toMillis())
+            }
         }
     }
 

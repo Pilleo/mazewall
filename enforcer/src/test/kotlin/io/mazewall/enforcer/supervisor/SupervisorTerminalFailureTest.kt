@@ -96,7 +96,7 @@ class SupervisorTerminalFailureTest {
     fun `failed exchange and failed close cannot admit a second notification`(): List<DynamicTest> =
         unusableExchanges().map { case ->
             DynamicTest.dynamicTest(case.name) {
-                val fixture = SupervisorBoundaryFixture()
+                SupervisorBoundaryFixture().use { fixture ->
                 case.configure(fixture)
                 val closer = ThrowingCloser(fixture.sockets)
                 val handler = fixture.handler(closer, nanoTime = { fixture.nowNanos })
@@ -141,6 +141,7 @@ class SupervisorTerminalFailureTest {
                 }
                 assertTrue(closer.attempts.get() >= 1)
                 assertEquals(1, fixture.writeCount)
+                }
             }
         }
 

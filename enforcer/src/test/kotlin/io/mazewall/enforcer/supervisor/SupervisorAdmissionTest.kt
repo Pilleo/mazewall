@@ -44,7 +44,7 @@ class SupervisorAdmissionTest {
 
     @Test
     fun `TID accounting spans distinct listener handlers and teardown releases once`() {
-        val fixture = SupervisorBoundaryFixture()
+        SupervisorBoundaryFixture().use { fixture ->
         val admission = SupervisorAdmission()
         val first = fixture.handler(admission = admission)
         val second = fixture.handler(admission = admission)
@@ -70,12 +70,13 @@ class SupervisorAdmissionTest {
                 all.forEach { it.close() }
             }
         }
+        }
     }
 
     @ParameterizedTest
     @ValueSource(ints = [4, 5, 2])
     fun `overload sends one EAGAIN through reactor even on EINTR or failure`(errno: Int) {
-        val fixture = SupervisorBoundaryFixture()
+        SupervisorBoundaryFixture().use { fixture ->
         val admission = SupervisorAdmission()
         val leases = (0 until 8).map { checkNotNull(admission.acquire(Tid(1))) }
         fixture.replyResult = SupervisorBoundaryFixture.failure(errno)
@@ -104,12 +105,13 @@ class SupervisorAdmissionTest {
             }
         }
         leases.forEach { it.close() }
+        }
     }
 
     @ParameterizedTest
     @ValueSource(strings = ["deny", "success", "timeout", "exception", "shutdown"])
     fun `reactor releases counted work on every terminal path`(path: String) {
-        val fixture = SupervisorBoundaryFixture()
+        SupervisorBoundaryFixture().use { fixture ->
         val admission = SupervisorAdmission()
         val leases = (0 until 7).map { checkNotNull(admission.acquire(Tid(1))) }
         val io = fixture.engine.onIoctl
@@ -132,6 +134,7 @@ class SupervisorAdmissionTest {
             }
         }
         leases.forEach { it.close() }
+        }
     }
 
     private fun exerciseTerminalPath(
@@ -193,7 +196,7 @@ class SupervisorAdmissionTest {
 
     @Test
     fun `ninth pending notification from one TID is rejected before preparation`() {
-        val fixture = SupervisorBoundaryFixture()
+        SupervisorBoundaryFixture().use { fixture ->
         fixture.handler().retireAfter { handler ->
             NativeArena.ofConfined().use { arena ->
                 with(arena) {
@@ -212,6 +215,7 @@ class SupervisorAdmissionTest {
                     }
                 }
             }
+        }
         }
     }
 }
