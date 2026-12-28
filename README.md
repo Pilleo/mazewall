@@ -122,7 +122,7 @@ Try it end-to-end with:
 
 | Boundary / Constraint | Current behavior |
 |---|---|
-| **Tier 1 `NO_EXEC_HOTSPOT` mutual exclusion** | Fails closed once any Mazewall Seccomp filter is installed on the host JVM (`ContainmentChildLaunch.requireUnfiltered`). |
+| **Tier 1 `ProcessLockdown.Preset.MAZEWALL` mutual exclusion** | Fails closed once any Mazewall Seccomp filter is installed on the host JVM (`ContainmentChildLaunch.requireUnfiltered`). |
 | **No `prlimit64` / `setrlimit` resource quotas** | Linux `rlimits` share/affect same-UID state (`RLIMIT_NPROC`) or break runtimes (`RLIMIT_AS`); use outer container/VM limits or delegated cgroup v2. |
 | **L4 port rules only (no L7 SSRF filtering)** | `AllowTcpConnect(ports)` filters TCP ports on Landlock ABI v4+ (Linux 6.7+) and blocks UDP DNS. It does not inspect hostnames or IPs (localhost/IMDS); pair `DenyAll` or an external egress proxy for L7 control. |
 | **Linux / glibc / static `PT_INTERP` bounds** | Linux `x86_64` qualified; `STRICT` requires `glibc >= 2.34` (`posix_spawn_file_actions_addclosefrom_np`) and outer container profiles allowing `close_range`. `#!` shebang scripts are rejected. |
@@ -390,7 +390,7 @@ mazewall operates in two tiers. Think of it as the difference between the buildi
 │  │                                                                │ │
 │  │  ┌─────────── JVM Process ────────────────────────────────┐   │ │
 │  │  │                                                         │   │ │
-│  │  │  [Tier 1] installOnProcess(NO_EXEC_HOTSPOT)            │   │ │
+│  │  │  [Tier 1] ProcessLockdown.install(Preset.MAZEWALL)       │   │ │
 │  │  │  Nothing in this JVM ever spawns a shell               │   │ │
 │  │  │                                                         │   │ │
 │  │  │  ┌─ HTTP Thread Pool ──┐  ┌─ YAML Import Pool ───────┐ │   │ │
@@ -517,7 +517,7 @@ and regression checks.
 
 ---
 
-The library is actively developed. Core sandboxing (`NO_EXEC`, `NO_NETWORK`, `PURE_COMPUTE`) and the profiler workflow have automated test coverage, but APIs and behavior can change. Before evaluating it in an application, reproduce the relevant demonstrations, use dedicated platform-thread pools, install the process-wide baseline first, and review the [threat model](docs/architecture/security-model.md) and [backlog](docs/internals/backlog/).
+The library is actively developed. Core sandboxing (`ProcessLockdown.Preset.*`, `ProcessPolicyBuilder`, `WorkerPolicyBuilder`) and the profiler workflow have automated test coverage, but APIs and behavior can change. Before evaluating it in an application, reproduce the relevant demonstrations, use dedicated platform-thread pools, install the process-wide baseline first, and review the [threat model](docs/architecture/security-model.md) and [backlog](docs/internals/backlog/).
 
 ---
 

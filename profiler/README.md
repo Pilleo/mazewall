@@ -55,7 +55,7 @@ fun convertProfile(result: ProfilingResult<*>) = run {
 ```
 
 `profileBase` in the emitted DSL refers to the base constructed above. Keep that
-declaration with the generated code. For Native Image, select `NATIVE_IMAGE` for
+declaration with the generated code. For Native Image, call `.denyExecutableMappings()` on
 both the base and restrictive component. An intersection cannot restore mapping
 permission already denied by another component. Unrestricted JIT helper threads
 do not prove mapping denial safe on every HotSpot worker.

@@ -136,7 +136,7 @@ process reaping use non-pinning `epoll`/`pidfd` channels.
   streams and any `proxyChannel` (plus `RemoteSandboxedProcess` cleaner teardown).
   Use `captureOutput(timeout, maxBytes = SandboxedProcess.DEFAULT_CAPTURE_CAP)` to
   drain stdout and stderr concurrently without 64 KiB pipe buffer deadlocks.
-- **Mutually exclusive with Tier 1 `NO_EXEC`:** `MazewallProcess.start` fails
+- **Mutually exclusive with Tier 1 `ProcessLockdown.Preset.MAZEWALL`:** `MazewallProcess.start` fails
   closed once any Mazewall Seccomp filter is installed on the host JVM.
 - **One-shot ephemeral fork mediation (`denyChildProcessFork`):** Enabling
   `denyChildProcessFork(true)` on `MazewallProcess.Builder` blocks `fork`,
@@ -332,8 +332,8 @@ original cause and observed/inferred category. Unobserved swallowed errors canno
 be recovered by `currentInvocationEvidence()`.
 
 HotSpot background compiler threads do not establish that every executable mapping
-occurs outside the worker. Select `HOTSPOT_JIT` before restrictive composition;
-raw `NO_EXEC`/`PURE_COMPUTE` mapping denial is not unconditionally thread-local safe.
+occurs outside the worker. Keep executable mappings enabled (`allowMmapExec()`) before restrictive composition;
+raw `denyExecutableMappings()` denial is not unconditionally thread-local safe on HotSpot.
 
 ---
 
