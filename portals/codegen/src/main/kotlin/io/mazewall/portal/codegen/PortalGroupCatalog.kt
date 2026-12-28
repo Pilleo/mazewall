@@ -74,9 +74,19 @@ internal class PortalGroupCatalog(
             catalog.addProperty(
                 PropertySpec
                     .builder("SERVICE_$name", SERVICE_ID)
-                    .addAnnotation(JvmField::class)
-                    .initializer("%T(%S)", SERVICE_ID, manifest.serviceId.value)
-                    .build(),
+                    .getter(
+                        com.squareup.kotlinpoet.FunSpec
+                            .getterBuilder()
+                            .addAnnotation(JvmStatic::class)
+                            .addAnnotation(
+                                com.squareup.kotlinpoet.AnnotationSpec
+                                    .builder(ClassName("kotlin", "OptIn"))
+                                    .addMember("%T::class", ClassName("kotlin", "ExperimentalStdlibApi"))
+                                    .build(),
+                            ).addAnnotation(ClassName("kotlin.jvm", "JvmExposeBoxed"))
+                            .addStatement("return %T(%S)", SERVICE_ID, manifest.serviceId.value)
+                            .build(),
+                    ).build(),
             )
         }
         return FileSpec.builder(packageName, CATALOG).addType(catalog.build()).build()

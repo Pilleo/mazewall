@@ -57,7 +57,7 @@ class PortalGroupCatalogTest {
         assertTrue(generated.contains("const val GROUP_BETA: String"), generated)
         assertTrue(generated.contains("SERVICE_GREETER_SVC: PortalServiceId"), generated)
         assertTrue(generated.contains("SERVICE_FD_SVC: PortalServiceId"), generated)
-        assertTrue(generated.contains("@JvmField"), generated)
+        assertTrue(generated.contains("@JvmExposeBoxed"), generated)
     }
 
     @ParameterizedTest(name = "rejects colliding identifiers ({0})")

@@ -47,9 +47,18 @@ internal object PortalOperationGenerator {
             companion.addProperty(
                 PropertySpec
                     .builder("GRANT_ROOT_${rootName(root)}", grantRootId)
-                    .addAnnotation(JvmField::class)
-                    .initializer("%T(%S)", grantRootId, root)
-                    .build(),
+                    .getter(
+                        FunSpec
+                            .getterBuilder()
+                            .addAnnotation(
+                                AnnotationSpec
+                                    .builder(ClassName("kotlin", "OptIn"))
+                                    .addMember("%T::class", ClassName("kotlin", "ExperimentalStdlibApi"))
+                                    .build(),
+                            ).addAnnotation(ClassName("kotlin.jvm", "JvmExposeBoxed"))
+                            .addStatement("return %T(%S)", grantRootId, root)
+                            .build(),
+                    ).build(),
             )
         }
     }
