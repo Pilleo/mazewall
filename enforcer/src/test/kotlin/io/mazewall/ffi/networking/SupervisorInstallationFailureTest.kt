@@ -30,7 +30,8 @@ class SupervisorInstallationFailureTest {
                 filter = io.mazewall.enforcer.internal.seccomp.BpfFilter.build(
                     Arch.current(),
                     ProcessPolicyBuilder
-                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .denyList()
+                        .denyExecutableMappings()
                     .build()
                     .definition,
                 ),
@@ -83,7 +84,11 @@ class SupervisorInstallationFailureTest {
                 socketPath = "/unused",
                 filter = BpfFilter.build(
                     Arch.current(),
-                    ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition,
+                    ProcessPolicyBuilder
+                        .denyList()
+                        .denyExecutableMappings()
+                        .build()
+                        .definition,
                 ),
                 processWide = false,
                 connectWithRetry = { error("must not connect") },

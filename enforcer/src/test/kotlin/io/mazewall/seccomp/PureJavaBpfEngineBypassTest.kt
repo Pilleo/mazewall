@@ -30,7 +30,13 @@ class PureJavaBpfEngineBypassTest {
 
     @Test
     fun `PureJavaBpfEngine install still throws IllegalStateException from virtual thread`() {
-        val policy = Policy.PURE_COMPUTE_UNSAFE.definition.compile(Arch.current())
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build()
+            .definition
+            .compile(Arch.current())
         val virtualThreadExecutor = Executors.newVirtualThreadPerTaskExecutor()
 
         virtualThreadExecutor

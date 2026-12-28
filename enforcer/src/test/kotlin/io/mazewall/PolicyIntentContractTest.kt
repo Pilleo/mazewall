@@ -12,8 +12,16 @@ import org.junit.jupiter.api.Test
 class PolicyIntentContractTest {
     @Test
     fun `active empty filesystem intersection remains active after template reconstruction`() {
-        val left = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead("/input/a").build()
-        val right = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead("/input/b").build()
+        val left = WorkerPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .allowFsRead("/input/a")
+            .build()
+        val right = WorkerPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .allowFsRead("/input/b")
+            .build()
         val intersection = PolicyDefinition.intersection(left.definition, right.definition)
 
         assertTrue(intersection.enforceLandlock)
@@ -99,7 +107,11 @@ class PolicyIntentContractTest {
 
     @Test
     fun `denyProcessCreation and combineAll return frozen collection snapshots`() {
-        val definition = ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT).definition
+        val definition = ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .build()
+            .definition
         val other =
             PolicyDefinition<PolicyScope.ProcessWideSafe>(
                 syscallActions = mapOf(Syscall.GETPID to SeccompAction.ACT_ERRNO()),

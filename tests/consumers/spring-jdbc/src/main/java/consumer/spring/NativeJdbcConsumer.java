@@ -241,7 +241,7 @@ public final class NativeJdbcConsumer {
         var effects = new SpringTransactionEffects();
         var guard = new SpringTransactionGuard(beans, "jdbc", effects);
         // Explicit trusted application bootstrap: never installed by starter/binder/lifecycle.
-        try (var runtime = ManagedRuntime.open(PROFILE, Policy.NO_EXEC_HOTSPOT, BUDGET, BUDGET)) {
+        try (var runtime = ManagedRuntime.open(PROFILE, ProcessPolicyBuilder.denyList().blockProcessCreation().build(), BUDGET, BUDGET)) {
             var lifecycle = new DomainLifecycle(runtime, artifact, new DomainLimits(1, 4), resources, Duration.ofMillis(50),
                     security == null ? InvocationContextBridge.none() : security.contexts());
             lifecycle.start();
@@ -320,7 +320,7 @@ public final class NativeJdbcConsumer {
             Set<Path> strictPaths, ReviewedOperationArtifact artifact, ReviewedOperationArtifact staleArtifact,
             ReviewedOperationArtifact wrongMemberArtifact, Class<?> implementation) {
         var unused = PreparedOperationResources.resolve(PROFILE, policy, implementation, strictPaths);
-        try (var runtime = ManagedRuntime.open(PROFILE, Policy.NO_EXEC_HOTSPOT, BUDGET, BUDGET)) {
+        try (var runtime = ManagedRuntime.open(PROFILE, ProcessPolicyBuilder.denyList().blockProcessCreation().build(), BUDGET, BUDGET)) {
             var lifecycle = new DomainLifecycle(runtime, artifact, new DomainLimits(1, 1), unused, BUDGET);
             lifecycle.stop(); // Never claimed: lifecycle closes the genuine acquisitions.
             assertClosed(unused);
@@ -330,7 +330,7 @@ public final class NativeJdbcConsumer {
         } finally { unused.close(); }
         for (var rejected : List.of(staleArtifact, wrongMemberArtifact)) {
         var failed = PreparedOperationResources.resolve(PROFILE, policy, implementation, strictPaths);
-        try (var runtime = ManagedRuntime.open(PROFILE, Policy.NO_EXEC_HOTSPOT, BUDGET, BUDGET)) {
+        try (var runtime = ManagedRuntime.open(PROFILE, ProcessPolicyBuilder.denyList().blockProcessCreation().build(), BUDGET, BUDGET)) {
             var lifecycle = new DomainLifecycle(runtime, rejected, new DomainLimits(1, 1), failed, BUDGET);
             try { lifecycle.start(); throw new AssertionError("Invalid reviewed implementation/member accepted"); }
             catch (IllegalArgumentException mismatch) {

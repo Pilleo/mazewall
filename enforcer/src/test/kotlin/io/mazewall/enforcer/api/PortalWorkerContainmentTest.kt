@@ -268,7 +268,13 @@ internal class PortalWorkerContainmentTest {
 
         resetState()
         ContainmentStateRegistry.processState =
-            ContainerState(landlockPolicy = ProcessPolicies.workerFilesystem(RuntimeProfile.HOTSPOT_JIT).definition)
+            ContainerState(
+            landlockPolicy = WorkerPolicyBuilder
+                .denyList()
+                .allowJvmClasspath()
+                .build()
+                .definition,
+        )
         assertThrows(IllegalStateException::class.java) {
             PortalWorkerContainment.installPostExecVerified(engine, abi8Caps, selfPid = 500, arch = Arch.AMD64)
         }

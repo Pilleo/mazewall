@@ -19,7 +19,12 @@ class ContainerStateTest {
     @Test
     fun `test withNewSeccompPolicy updates state correctly`() {
         val initialState = ContainerState()
-        val policy = Policy.PURE_COMPUTE_UNSAFE.definition
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build()
+            .definition
         val nextState = initialState.withNewSeccompPolicy(
             toInstall = policy,
             newBlocks = mapOf(Syscall.EXECVE to SeccompAction.ACT_KILL_PROCESS),
@@ -42,7 +47,13 @@ class ContainerStateTest {
     @Test
     fun `test withLandlockPolicy updates state correctly`() {
         val initialState = ContainerState()
-        val policy = Policy.PURE_COMPUTE.definition
+        val policy = WorkerPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .allowJvmClasspath()
+            .build()
+            .definition
         val nextState = initialState.withLandlockPolicy(policy)
 
         assertEquals(policy, nextState.landlockPolicy)
@@ -52,7 +63,8 @@ class ContainerStateTest {
     fun `withNewSeccompPolicy enforces canonical action rank for default and explicit actions`() {
         val dummyPolicy =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .allowMmapExec()
                 .allowNonThreadClone()
                 .allowUnsafePrctl()

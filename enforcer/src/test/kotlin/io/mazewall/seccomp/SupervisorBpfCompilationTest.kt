@@ -28,19 +28,31 @@ class SupervisorBpfCompilationTest {
     @ValueSource(strings = ["amd64", "aarch64"])
     fun `unsupported supervised operations are rejected during compilation`(architecture: String) {
         val arch = if (architecture == "amd64") Arch.AMD64 else Arch.AARCH64
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).addAction(SeccompAction.ACT_NOTIFY, Syscall.UNLINKAT).build()
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .addAction(SeccompAction.ACT_NOTIFY, Syscall.UNLINKAT)
+            .build()
         assertFailsWith<IllegalArgumentException> { BpfFilter.build(arch, policy.definition) }
     }
 
     @Test
     fun `default notify cannot dispatch unhandled operations`() {
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).defaultAction(SeccompAction.ACT_NOTIFY).build()
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .defaultAction(SeccompAction.ACT_NOTIFY)
+            .build()
         assertFailsWith<IllegalArgumentException> { BpfFilter.build(arch, policy.definition) }
     }
 
     @Test
     fun `profiler can observe operations without enforcement handlers`() {
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).addAction(SeccompAction.ACT_NOTIFY, Syscall.UNLINKAT).build()
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .addAction(SeccompAction.ACT_NOTIFY, Syscall.UNLINKAT)
+            .build()
         val program = BpfFilter.build(arch, policy.definition, profilingMode = true)
         assertTrue(program.instructions.isNotEmpty())
     }
@@ -48,7 +60,8 @@ class SupervisorBpfCompilationTest {
     @Test
     fun `policy builder with supervise produces notify action in bpf filter`() {
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .addAction(SeccompAction.ACT_NOTIFY, Syscall.OPEN)
             .addAction(SeccompAction.ACT_NOTIFY, Syscall.OPENAT)
             .addAction(SeccompAction.ACT_NOTIFY, Syscall.OPENAT2)
@@ -104,7 +117,8 @@ class SupervisorBpfCompilationTest {
         )
         for (syscall in cases) {
             val policy = ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_ALLOW)
                 .addAction(SeccompAction.ACT_NOTIFY, syscall)
                 .build()
@@ -117,7 +131,8 @@ class SupervisorBpfCompilationTest {
     @Test
     fun `symmetric ACT_NOTIFY open family with denied sibling compiles cleanly`() {
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .defaultAction(SeccompAction.ACT_ALLOW)
             .addAction(SeccompAction.ACT_NOTIFY, Syscall.OPENAT)
             .addAction(SeccompAction.ACT_ERRNO(NativeConstants.EPERM), Syscall.OPEN)

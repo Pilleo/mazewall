@@ -3,7 +3,6 @@ package io.mazewall.enforcer.api.execution
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
 import io.mazewall.enforcer.api.OperationAdapter
 import io.mazewall.enforcer.api.OperationBinding
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.platform.engine.LinuxNative
 import org.junit.jupiter.api.Test
@@ -27,15 +26,15 @@ class DeploymentOriginTest {
     fun `exploded complete tree bytes and required entry identity are retained`() {
         val root = DeploymentPackagingFixture.compile(directory)
         URLClassLoader(arrayOf(root.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(root).build()
-            val resources = PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("fixture.Operation"), emptySet())
+            val policy = WorkerPolicyBuilder.denyList().allowFsRead(root).build()
+            val resources = PreparedOperationResources.resolve(policy, loader.loadClass("fixture.Operation"), emptySet())
             try {
                 resources.validate()
                 val generation = resources.resourceGeneration
                 Files.writeString(root.resolve("application.properties"), "fixture=changed\n")
                 assertFailsWith<IllegalStateException> { resources.validate() }
                 assertEquals(generation, resources.resourceGeneration)
-                PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("fixture.Operation"), emptySet()).use { replaced ->
+                PreparedOperationResources.resolve(policy, loader.loadClass("fixture.Operation"), emptySet()).use { replaced ->
                     assertNotEquals(resources.implementationSha256, replaced.implementationSha256)
                 }
             } finally {
@@ -49,8 +48,8 @@ class DeploymentOriginTest {
     fun `exploded selected file replacement with identical bytes rejects`() {
         val root = DeploymentPackagingFixture.compile(directory)
         URLClassLoader(arrayOf(root.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(root).build()
-            PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("fixture.Operation"), emptySet()).use { resources ->
+            val policy = WorkerPolicyBuilder.denyList().allowFsRead(root).build()
+            PreparedOperationResources.resolve(policy, loader.loadClass("fixture.Operation"), emptySet()).use { resources ->
                 val selected = root.resolve("fixture/Operation.class")
                 val bytes = Files.readAllBytes(selected)
                 Files.move(selected, directory.resolve("retired.class"))
@@ -65,8 +64,8 @@ class DeploymentOriginTest {
         val root = DeploymentPackagingFixture.compile(directory)
         Files.createSymbolicLink(root.resolve("escape"), Files.writeString(directory.resolve("secret.txt"), "secret"))
         URLClassLoader(arrayOf(root.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(root).build()
-            assertFailsWith<IllegalArgumentException> { PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("fixture.Operation"), emptySet()) }
+            val policy = WorkerPolicyBuilder.denyList().allowFsRead(root).build()
+            assertFailsWith<IllegalArgumentException> { PreparedOperationResources.resolve(policy, loader.loadClass("fixture.Operation"), emptySet()) }
         }
     }
 
@@ -74,8 +73,8 @@ class DeploymentOriginTest {
     fun `exploded file only grants cannot silently authorize implementation root`() {
         val root = DeploymentPackagingFixture.compile(directory)
         URLClassLoader(arrayOf(root.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(root.resolve("fixture/Operation.class")).build()
-            assertFailsWith<IllegalArgumentException> { PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("fixture.Operation"), emptySet()) }
+            val policy = WorkerPolicyBuilder.denyList().allowFsRead(root.resolve("fixture/Operation.class")).build()
+            assertFailsWith<IllegalArgumentException> { PreparedOperationResources.resolve(policy, loader.loadClass("fixture.Operation"), emptySet()) }
         }
     }
 
@@ -83,8 +82,8 @@ class DeploymentOriginTest {
     fun `exploded added required resource invalidates complete tree snapshot`() {
         val root = DeploymentPackagingFixture.compile(directory)
         URLClassLoader(arrayOf(root.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(root).build()
-            PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("fixture.Operation"), emptySet()).use { resources ->
+            val policy = WorkerPolicyBuilder.denyList().allowFsRead(root).build()
+            PreparedOperationResources.resolve(policy, loader.loadClass("fixture.Operation"), emptySet()).use { resources ->
                 Files.writeString(root.resolve("new.properties"), "added")
                 assertFailsWith<IllegalStateException> { resources.validate() }
             }
@@ -95,8 +94,8 @@ class DeploymentOriginTest {
     fun `exploded removed resource invalidates complete tree snapshot`() {
         val root = DeploymentPackagingFixture.compile(directory)
         URLClassLoader(arrayOf(root.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(root).build()
-            PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("fixture.Operation"), emptySet()).use { resources ->
+            val policy = WorkerPolicyBuilder.denyList().allowFsRead(root).build()
+            PreparedOperationResources.resolve(policy, loader.loadClass("fixture.Operation"), emptySet()).use { resources ->
                 Files.delete(root.resolve("application.properties"))
                 assertFailsWith<IllegalStateException> { resources.validate() }
             }
@@ -108,8 +107,8 @@ class DeploymentOriginTest {
         val root = DeploymentPackagingFixture.compile(directory)
         val alias = Files.createSymbolicLink(directory.resolve("current"), root)
         URLClassLoader(arrayOf(alias.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(alias).build()
-            val resources = PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("fixture.Operation"), emptySet())
+            val policy = WorkerPolicyBuilder.denyList().allowFsRead(alias).build()
+            val resources = PreparedOperationResources.resolve(policy, loader.loadClass("fixture.Operation"), emptySet())
             val owners = DeploymentOwnerAssertions.pathsBelow(root)
             assertTrue(owners.size >= 5, "Actual root, directory and leaf descriptors must be owned")
             Files.delete(alias)
@@ -128,8 +127,8 @@ class DeploymentOriginTest {
             it.write(java.nio.ByteBuffer.wrap(byteArrayOf(1)))
         }
         URLClassLoader(arrayOf(root.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(root).build()
-            assertFailsWith<IllegalArgumentException> { PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("fixture.Operation"), emptySet()) }
+            val policy = WorkerPolicyBuilder.denyList().allowFsRead(root).build()
+            assertFailsWith<IllegalArgumentException> { PreparedOperationResources.resolve(policy, loader.loadClass("fixture.Operation"), emptySet()) }
             assertTrue(DeploymentOwnerAssertions.pathsBelow(root).isEmpty(), "Failed capture must close all actual deployment owners")
         }
     }
@@ -149,8 +148,8 @@ class DeploymentOriginTest {
                 it.position(256L * 1024 * 1024)
                 it.write(java.nio.ByteBuffer.wrap(byteArrayOf(1)))
             }
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(jar).build()
-            val failure = assertFailsWith<IllegalArgumentException> { PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, selected, emptySet()) }
+            val policy = WorkerPolicyBuilder.denyList().allowFsRead(jar).build()
+            val failure = assertFailsWith<IllegalArgumentException> { PreparedOperationResources.resolve(policy, selected, emptySet()) }
             assertTrue(checkNotNull(failure.message).contains("bounded identity budget"))
         }
     }
@@ -164,40 +163,40 @@ object DeploymentOriginProbe {
         arguments: Array<String>,
     ) {
         val jar = Path.of(arguments[1])
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(jar).build()
+        val policy = WorkerPolicyBuilder.denyList().allowFsRead(jar).build()
         if (arguments[0].startsWith("central-")) {
             assertEquals(42, selected.getMethod("call").invoke(selected.getConstructor().newInstance()))
-            assertFailsWith<IllegalArgumentException> { PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, selected, emptySet()) }
+            assertFailsWith<IllegalArgumentException> { PreparedOperationResources.resolve(policy, selected, emptySet()) }
             println("REJECTED_CENTRAL")
             return
         }
         if (arguments[0] == "reject-loader") {
-            val failure = assertFailsWith<IllegalArgumentException> { PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, selected, emptySet()) }
+            val failure = assertFailsWith<IllegalArgumentException> { PreparedOperationResources.resolve(policy, selected, emptySet()) }
             assertTrue(checkNotNull(failure.message).contains("Unsupported Boot loader implementation bytes"))
             println("REJECTED_LOADER")
             return
         }
         if (arguments[0] == "reject-traversal" || arguments[0] == "reject-duplicate") {
-            val failure = assertFailsWith<IllegalArgumentException> { PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, selected, emptySet()) }
+            val failure = assertFailsWith<IllegalArgumentException> { PreparedOperationResources.resolve(policy, selected, emptySet()) }
             val message = checkNotNull(failure.message)
             assertTrue(if (arguments[0] == "reject-traversal") message.contains("traverses") else message.contains("Ambiguous"))
             println("REJECTED_ENTRY")
             return
         }
-        val resources = PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, selected, emptySet())
+        val resources = PreparedOperationResources.resolve(policy, selected, emptySet())
         try {
             assertEquals(42, selected.getMethod("call").invoke(selected.getConstructor().newInstance()))
             assertEquals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(jar))), resources.implementationSha256)
             val inherited = OperationBinding("boot-fixture", OperationAdapter.CALLABLE, resources.implementationSha256, resources.resourceGeneration, mapOf("entryPoint" to "hashCode()I"))
-            assertFailsWith<IllegalArgumentException> { resources.claim(inherited, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy), LinuxNative.snapshot(), 8) }
+            assertFailsWith<IllegalArgumentException> { resources.claim(inherited, CanonicalPolicyArtifact.worker(policy), LinuxNative.snapshot(), 8) }
             val binding = OperationBinding("boot-fixture", OperationAdapter.CALLABLE, resources.implementationSha256, resources.resourceGeneration, mapOf("entryPoint" to "call()I"))
             if (arguments[0] == "reject-member") {
-                val failure = assertFailsWith<IllegalArgumentException> { resources.claim(binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy), LinuxNative.snapshot(), 8) }
+                val failure = assertFailsWith<IllegalArgumentException> { resources.claim(binding, CanonicalPolicyArtifact.worker(policy), LinuxNative.snapshot(), 8) }
                 assertTrue(checkNotNull(failure.message).contains("outside the selected artifact"))
                 println("REJECTED_MEMBER")
                 return
             }
-            resources.claim(binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy), LinuxNative.snapshot(), 8)
+            resources.claim(binding, CanonicalPolicyArtifact.worker(policy), LinuxNative.snapshot(), 8)
             resources.validate()
             when (arguments[0]) {
                 "mutate" -> {

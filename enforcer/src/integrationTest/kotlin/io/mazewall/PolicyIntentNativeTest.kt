@@ -29,15 +29,15 @@ class PolicyIntentNativeTest : BaseIntegrationTest() {
         val path = Path.of(file)
         assertEquals("caller-readable", Files.readString(path))
         val left = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsRead("/policy-intent/left")
             .build()
         val right = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsRead("/policy-intent/right")
             .build()
         val intersected = PolicyDefinition.intersection(left.definition, right.definition)
-        val rebuilt = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).base(intersected).build()
+        val rebuilt = WorkerPolicyBuilder.denyList().base(intersected).build()
         assertTrue(rebuilt.definition.enforceLandlock)
         verifyDenyAllPolicy(file, rebuilt)
     }
@@ -55,7 +55,7 @@ class PolicyIntentNativeTest : BaseIntegrationTest() {
     }
 
     fun verifyExplicitDenyAll(file: String) {
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
+        val policy = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
         verifyDenyAllPolicy(file, policy)
     }
 

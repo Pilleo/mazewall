@@ -2,7 +2,6 @@ package io.mazewall.spring;
 
 import io.mazewall.enforcer.api.OperationAdapter;
 import io.mazewall.enforcer.api.ReviewedOperationArtifact;
-import io.mazewall.enforcer.api.RuntimeProfile;
 import io.mazewall.enforcer.api.execution.PreparedOperationResources;
 import java.io.IOException;
 import java.io.InputStream;

@@ -54,7 +54,7 @@ class PureJavaBpfEngineReproductionTest {
         val mockEngine = MockNativeEngine(process = mockProcess, memory = mockMemory)
         LinuxNative.setEngine(mockEngine)
 
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val policy = ProcessPolicyBuilder.denyList().build()
         val compiled = policy.definition.compile(Arch.current())
 
         assertFailsWith<RuntimeException> {
@@ -78,7 +78,7 @@ class PureJavaBpfEngineReproductionTest {
         val mockEngine = MockNativeEngine(process = mockProcess, memory = mockMemory)
         LinuxNative.setEngine(mockEngine)
 
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val policy = ProcessPolicyBuilder.denyList().build()
         val compiled = policy.definition.compile(Arch.current())
 
         assertFailsWith<AssertionError> {
@@ -145,7 +145,7 @@ class PureJavaBpfEngineReproductionTest {
         }
         LinuxNative.setEngine(mockEngine)
 
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val policy = ProcessPolicyBuilder.denyList().build()
         val compiled = policy.definition.compile(Arch.current())
 
         PureJavaBpfEngine.install(compiled)

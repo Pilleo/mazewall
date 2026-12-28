@@ -66,7 +66,7 @@ public final class NativeRecordConsumer {
                 jdbc.execute("create table audit(name varchar(20))");
                 var target = new Service(jdbc);
                 var budget = Duration.ofSeconds(10);
-                try (var runtime = ManagedRuntime.open(profile, Policy.NO_EXEC_HOTSPOT, budget, budget)) {
+                try (var runtime = ManagedRuntime.open(profile, ProcessPolicyBuilder.denyList().blockProcessCreation().build(), budget, budget)) {
                     var lifecycle = new DomainLifecycle(runtime, artifact, new DomainLimits(1, 4), resources, Duration.ofMillis(50));
                     lifecycle.start();
                     var beans = new DefaultListableBeanFactory();

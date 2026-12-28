@@ -45,8 +45,8 @@ class ContainedExecutorTest {
         try {
             val timeout = Duration.ofSeconds(5)
             val caller = Thread.currentThread()
-            ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout).use { runtime ->
-                val domain = runtime.prepare(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build(), DomainLimits(1, 1))
+            ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout).use { runtime ->
+                val domain = runtime.prepare(WorkerPolicyBuilder.denyList().build(), DomainLimits(1, 1))
                 val handle = runtime.submit(domain, Callable { Thread.currentThread() })
                 val worker = handle.result().toCompletableFuture().get(5, TimeUnit.SECONDS)
                 assertTrue(worker !== caller)

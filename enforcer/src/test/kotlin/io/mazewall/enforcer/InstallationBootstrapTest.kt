@@ -7,7 +7,6 @@ import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.PlatformProvider
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.internal.ffi.RealPlatformProvider
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
@@ -61,7 +60,7 @@ class InstallationBootstrapTest {
             Recording().use { recording ->
                 recording.enable("jdk.ClassLoad")
                 recording.start()
-                ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()).use { receipt ->
+                ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList().build()).use { receipt ->
                     receipt.requireInstalled()
                 }
                 recording.stop()

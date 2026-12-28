@@ -34,7 +34,7 @@ class CapturedSeccompBackendTest {
         val legacyInstalls = AtomicInteger()
         val selected = createSelectedBackend(switchAt, foreign, installs, verifies, legacyInstalls)
         LinuxNative.setEngine(selected)
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val policy = WorkerPolicyBuilder.denyList().build()
         val sandbox = PolicyCompilationCache.getOrCompile(policy.definition, Arch.current())
 
         if (switchAt == SwitchAt.PUBLICATION) {

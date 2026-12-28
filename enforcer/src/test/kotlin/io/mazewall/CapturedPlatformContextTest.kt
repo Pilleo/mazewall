@@ -45,7 +45,7 @@ class CapturedPlatformContextTest {
             override fun getOsName(): String = "Windows"
         })
         System.setProperty("io.mazewall.fallback", "SILENT_BYPASS")
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val policy = WorkerPolicyBuilder.denyList().build()
 
         Executors.newSingleThreadExecutor().use { worker ->
             assertTrue(
@@ -101,7 +101,7 @@ class CapturedPlatformContextTest {
 
             override fun probeCetSupported(): Boolean = false
         })
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
+        val policy = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
 
         ContainedExecutors.installOnDedicatedProcess(policy).use { receipt ->
             assertEquals(Platform.FallbackBehavior.FAIL, receipt.fallback)
@@ -153,7 +153,7 @@ class CapturedPlatformContextTest {
             }
         }
         LinuxNative.setEngine(selected)
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
+        val policy = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
 
         ContainedExecutors.installOnCurrentThread(policy).use { receipt ->
             receipt.requireInstalled()
@@ -186,7 +186,7 @@ class CapturedPlatformContextTest {
             override fun checkSeccompSanity(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Error(22, -1L)
         })
 
-        ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()).use { receipt ->
+        ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList().build()).use { receipt ->
             org.junit.jupiter.api.Assertions.assertDoesNotThrow {
                 receipt.requireInstalled()
             }

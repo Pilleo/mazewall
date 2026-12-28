@@ -8,7 +8,6 @@ import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.PolicyScope
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.execution.PreparedOperationResources
 import io.mazewall.enforcer.engine.JvmFloorPresets
@@ -250,10 +249,10 @@ class PortalWorkerPolicyNativeTest : BaseIntegrationTest() {
             components.forEachIndexed { index, policy ->
                 Files.writeString(
                     directory.resolve("component-$index.json"),
-                    CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy).toJson(),
+                    CanonicalPolicyArtifact.worker(policy).toJson(),
                 )
             }
-            Files.writeString(directory.resolve("combined.json"), CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, finalPolicy).toJson())
+            Files.writeString(directory.resolve("combined.json"), CanonicalPolicyArtifact.worker(finalPolicy).toJson())
             Files.writeString(directory.resolve("expected-result.txt"), result.value.second.toString())
             nativeImageAndIncompleteControls(result, directory)
             Profiler.shutdown()
@@ -266,7 +265,7 @@ class PortalWorkerPolicyNativeTest : BaseIntegrationTest() {
             val components = (0..3)
                 .map { index ->
                 val artifact = CanonicalPolicyArtifact.fromJson(Files.readString(directory.resolve("component-$index.json"))) as CanonicalPolicyArtifact.Worker
-                assertEquals(RuntimeProfile.HOTSPOT_JIT, artifact.runtime)
+                assertTrue(artifact.allowExecutableMappings)
                 artifact.policy
             }.toTypedArray()
             val combined = PolicyDefinition.intersection(*components.map { it.definition }.toTypedArray())
@@ -320,9 +319,9 @@ class PortalWorkerPolicyNativeTest : BaseIntegrationTest() {
             }
             val nativePolicy = Policy.restrictFurtherWith(*nativeComponents)
             assertEquals(nativeCombined, nativePolicy.definition)
-            Files.writeString(directory.resolve("native-image-combined.json"), CanonicalPolicyArtifact.worker(RuntimeProfile.NATIVE_IMAGE, nativePolicy).toJson())
+            Files.writeString(directory.resolve("native-image-combined.json"), CanonicalPolicyArtifact.worker(nativePolicy).toJson())
             val contradiction = assertFailsWith<IllegalArgumentException> {
-                PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, nativePolicy, PortalWorkerPolicyNativeTest::class.java, emptySet())
+                PreparedOperationResources.resolve(nativePolicy, PortalWorkerPolicyNativeTest::class.java, emptySet())
             }
             assertTrue(contradiction.message.orEmpty().contains("contradict"))
             val legacy = ProfilingResult(result.value, result.behavior, result.stackProfile)

@@ -28,7 +28,7 @@ class SeccompEngineTest {
                 get() = true
         }
 
-        val emptyPolicy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
+        val emptyPolicy = ProcessPolicyBuilder.denyList().denyExecutableMappings().build()
         val arch = io.mazewall.platform.syscall.Arch
             .current()
         val compiledSandbox = emptyPolicy.definition.compile(arch)

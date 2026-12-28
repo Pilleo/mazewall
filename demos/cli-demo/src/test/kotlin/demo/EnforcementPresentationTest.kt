@@ -4,7 +4,6 @@ import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.ExecutionEnd
@@ -67,8 +66,8 @@ class EnforcementPresentationTest {
         DemoFixture.create("presentation-no-exec").use { fixture ->
             // This command has no external input and can only create our acquired marker.
             val command = ProcessBuilder("sh", "-c", "printf escaped > '${fixture.marker.absolutePath}'")
-            OwnedDemoRuntime.run(Policy.NO_EXEC_HOTSPOT) { runtime ->
-                val domain = runtime.prepare(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build(), DomainLimits(1, 1))
+            OwnedDemoRuntime.run(ProcessPolicyBuilder.denyList().blockProcessCreation().build()) { runtime ->
+                val domain = runtime.prepare(WorkerPolicyBuilder.denyList().build(), DomainLimits(1, 1))
                 assertEquals("ordinary work", OwnedDemoRuntime.await(runtime.submit(domain, Callable { "ordinary work" })))
                 val denied = runtime.submit(domain, Callable { command.start() })
                 val failure = assertFailsWith<ExecutionException> { denied.result().toCompletableFuture().get(5, TimeUnit.SECONDS) }
@@ -90,9 +89,9 @@ class EnforcementPresentationTest {
             listener.soTimeout = 2_000
             Socket(loopback, listener.localPort).use { listener.accept().close() }
             println("CONTROL: the exact loopback destination is reachable before containment")
-            OwnedDemoRuntime.run(Policy.NO_EXEC_HOTSPOT) { runtime ->
-                val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
-                    .base(Policy.NO_NETWORK).build()
+            OwnedDemoRuntime.run(ProcessPolicyBuilder.denyList().blockProcessCreation().build()) { runtime ->
+                val policy = WorkerPolicyBuilder.denyList()
+                    .base(ProcessPolicyBuilder.denyList().allowNonThreadClone().blockNetwork().build()).build()
                 val domain = runtime.prepare(policy, DomainLimits(1, 1))
                 assertEquals(42, OwnedDemoRuntime.await(runtime.submit(domain, Callable { 6 * 7 })))
                 val denied = runtime.submit(domain, Callable {

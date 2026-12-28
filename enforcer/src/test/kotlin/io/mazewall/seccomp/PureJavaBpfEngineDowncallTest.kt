@@ -5,7 +5,6 @@ import io.mazewall.enforcer.api.MockNativeMemory
 import io.mazewall.enforcer.api.MockNativeProcess
 import io.mazewall.enforcer.api.PolicyCompilationCache
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.compile
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
@@ -77,7 +76,7 @@ class PureJavaBpfEngineDowncallTest(
         }
 
         val compiled = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .build()
             .definition
             .compile(target.arch)
@@ -112,7 +111,7 @@ class PureJavaBpfEngineDowncallTest(
         }
 
         val compiled = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .build()
             .definition
             .compile(target.arch)
@@ -147,7 +146,7 @@ class PureJavaBpfEngineDowncallTest(
             onSyscall = { _, _, _, _, _, _, _ -> LinuxNative.SyscallResult.Error(errno, -1L) }
         }
         val compiled = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .build()
             .definition
             .compile(target.arch)
@@ -192,7 +191,7 @@ class PureJavaBpfEngineDowncallTest(
             }
         }
         val compiled = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .build()
             .definition
             .compile(target.arch)

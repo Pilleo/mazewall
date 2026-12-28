@@ -6,7 +6,6 @@ import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.DrainReport
@@ -179,11 +178,11 @@ internal fun firstFatalError(root: Throwable?): Error? {
 
 internal fun extractWorkerArtifactPolicy(
     artifact: ReviewedOperationArtifact,
-    expectedRuntime: RuntimeProfile,
+    expectedAllowExecutableMappings: Boolean,
 ): CanonicalPolicyArtifact.Worker {
     val worker = artifact.document.policy as? CanonicalPolicyArtifact.Worker
         ?: throw IllegalArgumentException("In-process domains require worker policy artifacts")
-    require(worker.runtime == expectedRuntime) { "Reviewed operation runtime does not match owner" }
+    require(worker.allowExecutableMappings == expectedAllowExecutableMappings) { "Reviewed operation executableMappings does not match owner" }
     return worker
 }
 
@@ -311,7 +310,7 @@ internal fun executeDrain(
 }
 
 internal fun validateOpenBaseline(
-    runtime: RuntimeProfile,
+    allowExecutableMappings: Boolean,
     baseline: Policy<PolicyScope.ProcessWideSafe, Uncompiled>,
     preparationTimeout: Duration,
     closeTimeout: Duration,
@@ -320,8 +319,10 @@ internal fun validateOpenBaseline(
     requirePositiveTimeout(preparationTimeout)
     requirePositiveTimeout(closeTimeout)
     requireUnrestrictedBootstrapState()
+    io.mazewall.seccomp.WxRuntimeGuard
+        .requireSupported(allowExecutableMappings, "ManagedRuntime.open")
     require(!baseline.definition.hasWorkerFilesystemIntent()) { "The host baseline must have process-safe scope" }
-    require(baseline.allowMmapExec == runtime.allowsExecutableMappings) { "Process mapping floor does not match the declared runtime" }
+    require(baseline.allowMmapExec == allowExecutableMappings) { "Process mapping floor does not match the declared runtime" }
 }
 
 internal fun publishScopingPreparationFlow(
@@ -369,13 +370,13 @@ internal fun <T> captureInvocationFlow(
 
 internal fun prepareArtifactDomain(
     owner: ManagedRuntime,
-    runtime: RuntimeProfile,
+    allowExecutableMappings: Boolean,
     artifact: ReviewedOperationArtifact,
     limits: DomainLimits,
     resources: PreparedOperationResources,
     prepareDefinitionFn: (PolicyDefinition<*>, DomainLimits, ReviewedOperationArtifact, PreparedOperationResources) -> InProcessDomain,
 ): InProcessDomain {
-    val worker = extractWorkerArtifactPolicy(artifact, runtime)
+    val worker = extractWorkerArtifactPolicy(artifact, allowExecutableMappings)
     val prepared = prepareDefinitionFn(worker.policy.definition.frozenCopy(), limits, artifact, resources)
     return InProcessDomain(owner, prepared.resource, artifact.binding)
 }

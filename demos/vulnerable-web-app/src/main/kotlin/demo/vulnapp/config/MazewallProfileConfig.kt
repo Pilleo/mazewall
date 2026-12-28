@@ -2,7 +2,6 @@ package demo.vulnapp.config
 
 import demo.vulnapp.service.*
 import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.profiler.api.MazewallProfiler
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -25,8 +24,8 @@ internal class MazewallProfileConfig(
             MazewallProfiler.wrapExecutor(
                 raw,
                 WorkerPolicyBuilder
-                    .denyList(RuntimeProfile.HOTSPOT_JIT)
-                    .base(Policy.PURE_COMPUTE_UNSAFE)
+                    .denyList()
+                    .base(ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build())
                     .allowMmapExec()
                     .build(),
             )

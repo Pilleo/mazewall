@@ -8,7 +8,6 @@ import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.frozenCopy
@@ -43,14 +42,14 @@ import java.util.concurrent.atomic.AtomicReference
  * Completion observers, lazy results and unrelated helper executors are outside the body contract.
  */
 public class ManagedRuntime internal constructor(
-    public val runtime: RuntimeProfile,
+    public val allowExecutableMappings: Boolean,
     private val environment: InstallationEnvironment,
     private val preparationTimeout: Duration,
     private val closeTimeout: Duration,
     internal val operationsPermit: RuntimeOperationsPermit = RuntimeOperationsPermit(),
 ) : AutoCloseable {
-    private constructor(runtime: RuntimeProfile, preparationTimeout: Duration, closeTimeout: Duration) :
-        this(runtime, InstallationEnvironment.capture(Platform.FallbackBehavior.FAIL), preparationTimeout, closeTimeout) {
+    private constructor(allowExecutableMappings: Boolean, preparationTimeout: Duration, closeTimeout: Duration) :
+        this(allowExecutableMappings, InstallationEnvironment.capture(Platform.FallbackBehavior.FAIL), preparationTimeout, closeTimeout) {
         shared.phase = ManagedRuntimePhase.Bootstrapping
     }
 
@@ -91,7 +90,7 @@ public class ManagedRuntime internal constructor(
     )
     internal val helperSweep = HelperSweepController(shared, manager)
     private val activePreparation = AtomicReference<Future<*>?>()
-    private val operations = RuntimeOperations(this, shared, operationsPermit, manager, managerThread, environment, preparationTimeout, closeTimeout, runtime)
+    private val operations = RuntimeOperations(this, shared, operationsPermit, manager, managerThread, environment, preparationTimeout, closeTimeout, allowExecutableMappings)
     private val scopingFailureBoundary = ScopingFailureBoundary(this, shared, operationsPermit)
     private val legacyDrainBoundary = DrainBoundary(
         this,
@@ -115,7 +114,7 @@ public class ManagedRuntime internal constructor(
         private val environment: InstallationEnvironment,
         private val preparationTimeout: Duration,
         private val closeTimeout: Duration,
-        private val runtime: RuntimeProfile,
+        private val allowExecutableMappings: Boolean,
     ) {
         private val lock = shared.lock
         private val opsState = RuntimeOperationsState()
@@ -128,7 +127,7 @@ public class ManagedRuntime internal constructor(
             candidatePermit: RuntimeOperationsPermit,
             baseline: Policy<PolicyScope.ProcessWideSafe, Uncompiled>,
         ) = authenticate(candidatePermit).let {
-                installInitialBaselineFlow(shared, opsState, runtime, preparationTimeout, closeTimeout, baseline) {
+                installInitialBaselineFlow(shared, opsState, allowExecutableMappings, preparationTimeout, closeTimeout, baseline) {
                     manager.submit(Callable { installInitialBaselineOnManager(candidatePermit, baseline) })
                 }
             }
@@ -212,7 +211,7 @@ public class ManagedRuntime internal constructor(
         private val identities = AtomicLong()
 
         internal fun openForOwner(
-            runtime: RuntimeProfile,
+            allowExecutableMappings: Boolean,
             environment: InstallationEnvironment,
             preparationTimeout: Duration,
             closeTimeout: Duration,
@@ -221,7 +220,7 @@ public class ManagedRuntime internal constructor(
             checkedFactory: ((ManagedRuntime, RuntimeState, RuntimeOperationsPermit) -> CheckedOperations)? = null,
             onCreated: (ManagedRuntime) -> Unit = {},
         ): ManagedRuntime {
-            val owner = ManagedRuntime(runtime, environment, preparationTimeout, closeTimeout, permit)
+            val owner = ManagedRuntime(allowExecutableMappings, environment, preparationTimeout, closeTimeout, permit)
             owner.initializeForOwner(permit, checkedFactory)
             onCreated(owner)
             return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
@@ -238,13 +237,13 @@ public class ManagedRuntime internal constructor(
         /** Open during trusted platform-thread bootstrap, before entering a narrower worker domain. */
         @JvmStatic
         public fun open(
-            runtime: RuntimeProfile,
             baseline: Policy<PolicyScope.ProcessWideSafe, Uncompiled>,
             preparationTimeout: Duration,
             closeTimeout: Duration,
         ): ManagedRuntime {
-            validateOpenBaseline(runtime, baseline, preparationTimeout, closeTimeout)
-            val owner = ManagedRuntime(runtime, preparationTimeout, closeTimeout)
+            val allowExecutableMappings = baseline.allowMmapExec
+            validateOpenBaseline(allowExecutableMappings, baseline, preparationTimeout, closeTimeout)
+            val owner = ManagedRuntime(allowExecutableMappings, preparationTimeout, closeTimeout)
             return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
                 action = {
                     owner.installOrdinaryBaseline(baseline)
@@ -481,7 +480,7 @@ public class ManagedRuntime internal constructor(
         resources: PreparedOperationResources,
     ): InProcessDomain {
         operations.requireAdmission(operationsPermit)
-        return prepareArtifactDomain(this, runtime, artifact, limits, resources) { def, lim, art, res -> prepareDefinition(def, lim, art, res) }
+        return prepareArtifactDomain(this, allowExecutableMappings, artifact, limits, resources) { def, lim, art, res -> prepareDefinition(def, lim, art, res) }
     }
 
     internal fun prepareConfinedRead(
@@ -494,7 +493,7 @@ public class ManagedRuntime internal constructor(
         observations: HelperSecurityObservation = HelperSecurityObservation(),
     ): InProcessDomain {
         operations.requireAdmission(operationsPermit)
-        val configuration = validateConfinedReadConfiguration(runtime, artifact, resources, context, support, lifetime, observations)
+        val configuration = validateConfinedReadConfiguration(allowExecutableMappings, artifact, resources, context, support, lifetime, observations)
         return InProcessDomain(this, prepareDefinition(configuration.policy.definition.frozenCopy(), limits, artifact, resources, confined = configuration).resource, artifact.binding)
     }
 

@@ -5,7 +5,6 @@ import io.mazewall.enforcer.api.PolicyCompilationCache
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.ProcessLockdown
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.enforcer.state.ContainerState
@@ -92,17 +91,20 @@ class ProcessFilterInstallerTest {
             mapOf(
                 ProcessLockdown.Preset.ELASTICSEARCH to ProcessFilterInstaller.ELASTICSEARCH_BLOCKED_SYSCALLS,
                 ProcessLockdown.Preset.OPENSEARCH to ProcessFilterInstaller.OPENSEARCH_BLOCKED_SYSCALLS,
-                ProcessLockdown.Preset.MAZEWALL to ProcessFilterInstaller.DENY_PROCESS_CREATION_BLOCKED_SYSCALLS,
-                ProcessLockdown.Preset.MAZEWALL_STRICT to ProcessFilterInstaller.MAZEWALL_STRICT_BLOCKED_SYSCALLS,
+                ProcessLockdown.Preset.MAZEWALL to ProcessFilterInstaller.MAZEWALL_BLOCKED_SYSCALLS,
             )
         assertEquals(ProcessLockdown.Preset.entries.toSet(), expected.keys)
+        assertTrue(ProcessLockdown.Preset.ELASTICSEARCH.isUpstreamCompatibilityOnly)
+        assertTrue(ProcessLockdown.Preset.OPENSEARCH.isUpstreamCompatibilityOnly)
+        assertFalse(ProcessLockdown.Preset.MAZEWALL.isUpstreamCompatibilityOnly)
         for ((preset, syscalls) in expected) {
             ContainmentStateRegistry.processState = ContainerState()
-            val installed = ProcessLockdown.install(preset, RuntimeProfile.HOTSPOT_JIT)
+            val installed = ProcessLockdown.install(preset)
             assertEquals(1, installed.filterDepth)
+            assertEquals(preset, installed.preset)
             assertEquals(Arch.current().name.lowercase(java.util.Locale.ROOT), installed.architecture)
             assertEquals(syscalls, ContainmentStateRegistry.processState.syscallActions.keys)
-            assertEquals(1, ProcessLockdown.install(preset, RuntimeProfile.HOTSPOT_JIT).filterDepth)
+            assertEquals(1, ProcessLockdown.install(preset).filterDepth)
         }
     }
 
@@ -147,7 +149,7 @@ class ProcessFilterInstallerTest {
             ProcessFilterInstaller.OPENSEARCH_BLOCKED_SYSCALLS +
                 ProcessFilterInstaller.DENY_PROCESS_CREATION_BLOCKED_SYSCALLS +
                 Syscall.CLONE,
-            ProcessFilterInstaller.MAZEWALL_STRICT_BLOCKED_SYSCALLS,
+            ProcessFilterInstaller.MAZEWALL_BLOCKED_SYSCALLS,
         )
 
         val deny = ProcessFilterInstaller.denyProcessCreationDefinition(allowExecutableMappings = true)
@@ -227,7 +229,7 @@ class ProcessFilterInstallerTest {
             assertFailsWith<IllegalStateException> {
                 ProcessFilterInstaller.install(hotspot, mockEngine, cmdlineTokens = listOf("java", "Main"))
             }
-        assertTrue(relaxFailure.message.orEmpty().contains("RuntimeProfile.HOTSPOT_JIT"))
+        assertTrue(relaxFailure.message.orEmpty().contains("executable mappings"))
         assertNull(ContainmentStateRegistry.processState.installationFailure)
     }
 
@@ -316,14 +318,14 @@ class ProcessFilterInstallerTest {
     }
 
     @Test
-    fun `MAZEWALL_STRICT enforces CLONE_THREAD and rejects non-thread and namespace clone on AMD64 and AARCH64`() {
+    fun `MAZEWALL enforces CLONE_THREAD and rejects non-thread and namespace clone on AMD64 and AARCH64`() {
         for (targetArch in listOf(Arch.AMD64, Arch.AARCH64)) {
             val eperm = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM
             val enosys = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.ENOSYS
             for (allowExecutableMappings in listOf(true, false)) {
                 val definition =
                     ProcessFilterInstaller.policyDefinition(
-                        ProcessFilterInstaller.MAZEWALL_STRICT_BLOCKED_SYSCALLS,
+                        ProcessFilterInstaller.MAZEWALL_BLOCKED_SYSCALLS,
                         allowExecutableMappings = allowExecutableMappings,
                     )
                 val filter = BpfFilter.build(targetArch, definition).instructions

@@ -7,7 +7,6 @@ import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.FileSystemPolicy
 import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.state.ContainmentStateRegistry
 import io.mazewall.platform.engine.LinuxNative
@@ -131,7 +130,7 @@ class OwnedIndependentHelperNativeTest : BaseIntegrationTest() {
         val releaseCallback = CountDownLatch(1)
         assertTrue(LinuxNative.isRealEngineActive())
         record(proof, "native-authority-RealNativeEngine")
-        ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout).use { runtime ->
+        ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout).use { runtime ->
             val helper = Executors.newSingleThreadExecutor { task ->
                 Thread.ofPlatform().name("task5b-independent-helper").inheritInheritableThreadLocals(false).unstarted(task).also {
                     check(helperThread.compareAndSet(null, it))
@@ -142,7 +141,7 @@ class OwnedIndependentHelperNativeTest : BaseIntegrationTest() {
                 val bootstrap = helper.submit(Callable { record(proof, "helper-prestarted-outside-worker-Landlock") }).get(SIGNAL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 val actualHelper = checkNotNull(helperThread.get())
                 assertTrue(actualHelper !== caller && !actualHelper.isVirtual)
-                val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
+                val policy = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
                 val domain = runtime.prepare(policy, DomainLimits(WORKER_CAPACITY, ADMISSION_CAPACITY))
                 val handle = runtime.submit(
                     domain,

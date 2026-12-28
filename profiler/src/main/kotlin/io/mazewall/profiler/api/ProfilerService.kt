@@ -2,11 +2,14 @@ package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyDefinition
-import io.mazewall.enforcer.api.PolicyPresets
+import io.mazewall.enforcer.api.PolicyScope
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.diagnostics.validateNotVirtual
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
+import io.mazewall.platform.syscall.Syscall
+import io.mazewall.platform.syscall.SyscallGroups
 import io.mazewall.profiler.ffi.ProfilerNativeCommandWriter
 import io.mazewall.profiler.internal.TraceListenerMachine
 import java.io.File
@@ -51,7 +54,7 @@ internal class ProfilerService(
     }
 
     fun openSession(
-        policy: PolicyDefinition<*> = PolicyPresets.PURE_COMPUTE_UNSAFE,
+        policy: PolicyDefinition<*> = defaultProfilingFloor(),
         processWide: Boolean = false,
         captureStackTraces: Boolean = true,
     ): ProfilerSession {
@@ -245,7 +248,7 @@ internal class ProfilerService(
         captureStackTraces: Boolean = true,
         vararg policies: Policy<*, Uncompiled>,
     ): ProfiledExecutor {
-        val policy = if (policies.isEmpty()) PolicyPresets.PURE_COMPUTE_UNSAFE else PolicyDefinition.combine(policies = policies.map { it.definition }.toTypedArray())
+        val policy = if (policies.isEmpty()) defaultProfilingFloor() else PolicyDefinition.combine(policies = policies.map { it.definition }.toTypedArray())
         return ProfiledExecutor(delegate, openSession(policy, captureStackTraces = captureStackTraces))
     }
 
@@ -312,6 +315,50 @@ internal fun validateStackCaptureRuntimeBoundary(
         }
     }
 }
+
+private const val HEXADECIMAL_RADIX = 16
+private const val UNICODE_ESCAPE_DIGITS = 4
+
+internal fun kotlinStringLiteral(value: String): String =
+    buildString {
+        append('"')
+        for (character in value) {
+            when (character) {
+                '\\', '"', '$' -> append('\\').append(character)
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                '\b' -> append("\\b")
+                else -> {
+                    if (character.isISOControl() || character in '\u2028'..'\u2029') {
+                        append("\\u").append(character.code.toString(HEXADECIMAL_RADIX).padStart(UNICODE_ESCAPE_DIGITS, '0'))
+                    } else {
+                        append(character)
+                    }
+                }
+            }
+        }
+        append('"')
+    }
+
+internal fun defaultProfilingFloor(): PolicyDefinition<PolicyScope.ProcessWideSafe> =
+    ProcessPolicyBuilder
+        .denyList()
+        .blockNetwork()
+        .blockProcessCreation()
+        .apply {
+            for (sys in SyscallGroups.FS_OPEN) block(sys)
+            for (sys in SyscallGroups.FS_MUTATE_PATH) block(sys)
+            block(
+                Syscall.READLINK,
+                Syscall.READLINKAT,
+                Syscall.FTRUNCATE,
+                Syscall.FCHMOD,
+                Syscall.FSETXATTR,
+                Syscall.FREMOVEXATTR,
+            )
+        }.build()
+        .definition
 
 private fun appendedBootClasspathEntries(jvmInputArguments: List<String>): Sequence<String> =
     jvmInputArguments

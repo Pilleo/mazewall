@@ -1,6 +1,7 @@
 package io.mazewall.enforcer.diagnostics
 
 import io.mazewall.platform.fd.FailureBoundary
+import io.mazewall.platform.lifecycle.MazewallInternal
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.logging.Logger
 
@@ -81,15 +82,17 @@ public object MazewallEvents {
      * propagate.
      */
     @Volatile
-    public var failOnListenerError: Boolean = false
+    internal var failOnListenerError: Boolean = false
 
     private val listeners = CopyOnWriteArrayList<DiagnosticEventListener>()
 
     /** Registers a listener. No-op if already registered. */
+    @MazewallInternal
     public fun register(listener: DiagnosticEventListener) {
         listeners.addIfAbsent(listener)
     }
 
+    @MazewallInternal
     public fun unregister(listener: DiagnosticEventListener) {
         listeners.remove(listener)
     }
@@ -100,6 +103,7 @@ public object MazewallEvents {
      * Emits [event] to every listener. Listener exceptions are isolated unless
      * [failOnListenerError] was enabled by the operator (test seam). Errors always propagate.
      */
+    @MazewallInternal
     public fun emit(event: Event) {
         for (listener in listeners) {
             FailureBoundary.runCatchingNonFatal(
@@ -113,7 +117,7 @@ public object MazewallEvents {
     }
 
     /** Test seam. */
-    public fun clear(): Unit = listeners.clear()
+    internal fun clear(): Unit = listeners.clear()
 }
 
 /** Functional SAM for Kotlin/Java listeners. */

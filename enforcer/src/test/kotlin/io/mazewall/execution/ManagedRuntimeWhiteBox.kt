@@ -1,7 +1,6 @@
 package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.InstallationEnvironment
-import io.mazewall.enforcer.api.RuntimeProfile
 import java.time.Duration
 
 /** Shared white-box reflection helpers for tests inspecting private [ManagedRuntime] fields/constructors. */
@@ -32,9 +31,9 @@ internal object ManagedRuntimeWhiteBox {
     }
 
     fun newManagedRuntime(
-        profile: RuntimeProfile,
+        allowExecutableMappings: Boolean,
         environment: InstallationEnvironment,
         prepareTimeout: Duration,
         drainTimeout: Duration,
-    ): ManagedRuntime = ManagedRuntime(profile, environment, prepareTimeout, drainTimeout)
+    ): ManagedRuntime = ManagedRuntime(allowExecutableMappings, environment, prepareTimeout, drainTimeout)
 }

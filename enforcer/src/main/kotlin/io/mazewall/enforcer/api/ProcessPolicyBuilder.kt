@@ -43,7 +43,19 @@ public class ProcessPolicyBuilder private constructor(
         }
 
     @IgnorableReturnValue
-    public fun forRuntime(runtime: RuntimeProfile): ProcessPolicyBuilder = apply { configuration.forRuntime(runtime) }
+    public fun blockProcessCreation(): ProcessPolicyBuilder = apply { configuration.blockProcessCreation() }
+
+    @IgnorableReturnValue
+    public fun blockCrossProcessInspection(): ProcessPolicyBuilder = apply { configuration.blockCrossProcessInspection() }
+
+    @IgnorableReturnValue
+    public fun blockNetwork(): ProcessPolicyBuilder = apply { configuration.blockNetwork() }
+
+    @IgnorableReturnValue
+    public fun blockFilesystemMutations(): ProcessPolicyBuilder = apply { configuration.blockFilesystemMutations() }
+
+    @IgnorableReturnValue
+    public fun denyExecutableMappings(): ProcessPolicyBuilder = apply { configuration.denyExecutableMappings() }
 
     @JvmOverloads
     @IgnorableReturnValue
@@ -85,16 +97,28 @@ public class ProcessPolicyBuilder private constructor(
 
     public companion object {
         @JvmStatic
-        public fun denyList(runtime: RuntimeProfile): ProcessPolicyBuilder = ProcessPolicyBuilder(PolicyBuilder<PolicyScope.ProcessWideSafe>().forRuntime(runtime))
+        public fun denyList(): ProcessPolicyBuilder = ProcessPolicyBuilder(PolicyBuilder<PolicyScope.ProcessWideSafe>())
 
         /** Includes the canonical JVM coordination/read floor; workload permissions remain explicit. */
         @JvmStatic
-        public fun allowList(runtime: RuntimeProfile): ProcessPolicyBuilder =
+        public fun allowList(): ProcessPolicyBuilder =
             ProcessPolicyBuilder(
                 PolicyBuilder<PolicyScope.ProcessWideSafe>()
                     .defaultAction(SeccompAction.ACT_ERRNO())
-                    .forRuntime(runtime)
                     .apply { JvmFloorPresets.fullJvmFloor().forEach { allow(it) } },
             )
+
+        @JvmStatic
+        public fun from(base: Policy<PolicyScope.ProcessWideSafe, *>): ProcessPolicyBuilder = from(base.definition)
+
+        @JvmStatic
+        public fun from(base: PolicyDefinition<PolicyScope.ProcessWideSafe>): ProcessPolicyBuilder {
+            base.requireNoWorkerFilesystemIntent()
+            return ProcessPolicyBuilder(
+                PolicyBuilder<PolicyScope.ProcessWideSafe>().apply {
+                    copyBaseFrom(base, adoptDefaultAction = true)
+                },
+            )
+        }
     }
 }

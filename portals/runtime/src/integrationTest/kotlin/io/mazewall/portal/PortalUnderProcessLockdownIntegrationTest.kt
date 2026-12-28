@@ -3,7 +3,6 @@ package io.mazewall.portal
 import io.mazewall.enforcer.api.ContainmentChildLaunch
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.ProcessLockdown
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.RealSocketManager
@@ -129,7 +128,7 @@ internal object PortalLockdownSpawnerProbeMain {
                     ),
                 ).open()
         spawner.use {
-            val installation = ProcessLockdown.install(ProcessLockdown.Preset.MAZEWALL_STRICT, RuntimeProfile.HOTSPOT_JIT)
+            val installation = ProcessLockdown.install(ProcessLockdown.Preset.MAZEWALL)
             check(installation.filterDepth >= 1) { "Expected active MAZEWALL_STRICT filter depth >= 1" }
             val hostStatus = Files.readAllLines(Path.of("/proc/self/status"))
             check(hostStatus.any { it.startsWith("Seccomp:") && it.endsWith("2") }) { "Host Seccomp mode != 2" }

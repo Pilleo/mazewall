@@ -67,7 +67,11 @@ class ProfilerDogfoodingIntegrationTest : BaseIntegrationTest() {
         val arch = Arch.current()
         val sbob =
             ScopedProfiler.capture("mazewall-policy-assess-offline") {
-                val policy = Policy.NO_NETWORK
+                val policy = ProcessPolicyBuilder
+                    .denyList()
+                    .allowNonThreadClone()
+                    .blockNetwork()
+                    .build()
                 val assessment = ContainedExecutors.assessOnProcess(policy)
                 assertTrue(assessment.toString().isNotEmpty(), "Process assessment must return a summary")
                 val state = ContainerState().withAppliedFilter(policy.definition)

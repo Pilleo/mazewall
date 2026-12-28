@@ -44,7 +44,7 @@ class CapturedSeccompBackendNativeTest : BaseIntegrationTest() {
         LinuxNative.setEngine(object : NativeEngine by real {
             override val process: NativeProcess = selectedProcess
         })
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(Syscall.EXECVE).build()
+        val policy = WorkerPolicyBuilder.denyList().block(Syscall.EXECVE).build()
         try {
             Executors.newSingleThreadExecutor().use { worker ->
                 assertEquals(

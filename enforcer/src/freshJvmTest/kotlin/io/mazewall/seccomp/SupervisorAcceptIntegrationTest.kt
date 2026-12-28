@@ -57,9 +57,15 @@ class SupervisorAcceptIntegrationTest : BaseIntegrationTest() {
         val authorized = AtomicInteger()
         val scopingPolicy = createAcceptScopingPolicy(authorized)
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
-            .base(Policy.PURE_COMPUTE_UNSAFE)
-            .allowJvmClasspath()
+            .denyList()
+            .denyExecutableMappings()
+            .base(
+                ProcessPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .build(),
+            ).allowJvmClasspath()
             .allowMmapExec()
             .allow(Syscall.ACCEPT, Syscall.ACCEPT4)
             .build()

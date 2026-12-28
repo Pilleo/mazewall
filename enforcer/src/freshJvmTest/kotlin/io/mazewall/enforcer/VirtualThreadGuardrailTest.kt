@@ -31,7 +31,7 @@ class VirtualThreadGuardrailTest : BaseIntegrationTest() {
         try {
             val future =
                 executor.submit {
-                    ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build())
+                    ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList().build())
                 }
             val exception =
                 assertFailsWith<ExecutionException> {
@@ -51,7 +51,7 @@ class VirtualThreadGuardrailTest : BaseIntegrationTest() {
         try {
             executor
                 .submit {
-                    ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build())
+                    ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList().build())
                     // If it doesn't throw, it succeeds
                 }.get()
         } finally {
@@ -66,7 +66,7 @@ class VirtualThreadGuardrailTest : BaseIntegrationTest() {
         try {
             val future =
                 vExecutor.submit {
-                    ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()).use { receipt ->
+                    ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList().build()).use { receipt ->
                         receipt.requireInstalled()
                         entries.incrementAndGet()
                     }
@@ -87,7 +87,7 @@ class VirtualThreadGuardrailTest : BaseIntegrationTest() {
         try {
             val future =
                 executor.submit {
-                    ContainedExecutors.installOnProcess(ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build())
+                    ContainedExecutors.installOnProcess(ProcessPolicyBuilder.denyList().build())
                 }
             val exception =
                 assertFailsWith<ExecutionException> {

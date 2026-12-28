@@ -79,7 +79,7 @@ class RequiredTaskEntryTest {
 
             override fun probeCetSupported(): Boolean = false
         })
-        val builder = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(Syscall.EXECVE)
+        val builder = WorkerPolicyBuilder.denyList().block(Syscall.EXECVE)
         if (failure in setOf(Failure.LANDLOCK_UNAVAILABLE, Failure.LANDLOCK_THEN_SECCOMP_DENIED)) {
             builder.filesystem(FileSystemPolicy.DenyAll)
         }

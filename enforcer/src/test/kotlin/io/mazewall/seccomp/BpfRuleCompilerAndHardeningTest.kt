@@ -7,7 +7,6 @@ import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.ProcessDegradedPolicy
 import io.mazewall.enforcer.api.ProcessNetworkPolicy
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.seccomp.BpfSimulator
@@ -98,7 +97,11 @@ internal class BpfRuleCompilerAndHardeningTest {
     @ValueSource(strings = ["amd64", "aarch64"])
     fun `MaskEquals rejects upper-32-bit CLONE_INTO_CGROUP flag instead of emitting vacuous AND 0`(archName: String) {
         val arch = if (archName == "amd64") Arch.AMD64 else Arch.AARCH64
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(Syscall.CLONE).build()
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .block(Syscall.CLONE)
+            .build()
         val insns = BpfFilter.build(arch, policy.definition).instructions
         val cloneNr = arch[Syscall.CLONE]
         val cloneIntoCgroup = (1L shl 33) or 0x00010000L
@@ -114,7 +117,8 @@ internal class BpfRuleCompilerAndHardeningTest {
     fun `CREAT is enforced in open supervised alias symmetry on amd64`() {
         val policy =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_ALLOW)
                 .addAction(SeccompAction.ACT_NOTIFY, Syscall.OPENAT)
                 .addAction(SeccompAction.ACT_ERRNO(NativeConstants.EPERM), Syscall.OPEN)

@@ -3,7 +3,6 @@ package io.mazewall.enforcer.diagnostics
 import io.mazewall.enforcer.api.BaseIntegrationTest
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.IsolatedProcessTester
-import io.mazewall.enforcer.api.RuntimeProfile
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path

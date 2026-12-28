@@ -2,7 +2,6 @@ package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.api.BaseIntegrationTest
 import io.mazewall.enforcer.api.NeedsFreshJvm
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.readByte
@@ -53,7 +52,7 @@ class ProfilerPassThroughIntegrationTest : BaseIntegrationTest() {
                 val destination = InetSocketAddress(loopback, server.localPort)
                 val daemon = manager.getOrSpawnSharedDaemon()
                 val policy = WorkerPolicyBuilder
-                    .denyList(RuntimeProfile.HOTSPOT_JIT)
+                    .denyList()
                     .block(Syscall.CONNECT)
                     .build()
                     .definition

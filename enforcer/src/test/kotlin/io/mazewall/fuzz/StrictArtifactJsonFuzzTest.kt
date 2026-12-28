@@ -35,7 +35,7 @@ class StrictArtifactJsonFuzzTest {
     @Test
     fun `regression seeds reject deep nesting duplicate keys surrogates and noncanonical escapes`() {
         val valid =
-            """{"formatVersion":1,"scope":"WORKER","runtime":"HOTSPOT_JIT","defaultAction":{"kind":"ALLOW"},"syscalls":[],"arguments":{"executableMappings":false,"nonThreadClone":false,"unsafePrctl":false,"cetLock":false},"filesystem":{"kind":"UNRESTRICTED","read":[],"write":[]},"diagnostics":{"phrases":[],"regexes":[]}}"""
+            """{"formatVersion":1,"scope":"WORKER","runtime":"HOTSPOT_JIT","defaultAction":{"kind":"ALLOW"},"syscalls":[],"arguments":{"executableMappings":true,"nonThreadClone":false,"unsafePrctl":false,"cetLock":false},"filesystem":{"kind":"UNRESTRICTED","read":[],"write":[]},"diagnostics":{"phrases":[],"regexes":[]}}"""
         assertEquals(valid, CanonicalPolicyArtifact.fromJson(valid).toJson())
 
         assertThrows<IllegalArgumentException> { StrictArtifactJson.parse("{\"a\":".repeat(64) + "1" + "}".repeat(64)) }

@@ -28,7 +28,7 @@ class ProcessContainmentTest : BaseIntegrationTest() {
     fun testProcessWide() {
         val safeGlobalPolicy =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .block(Syscall.EXECVE, Syscall.EXECVEAT, Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER)
                 .allowMmapExec()
                 .allowNonThreadClone()
@@ -43,8 +43,8 @@ class ProcessContainmentTest : BaseIntegrationTest() {
     fun testInheritance() {
         val policy =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
-                .base(Policy.NO_EXEC)
+                .denyList()
+                .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
                 .allowMmapExec()
                 .build()
         ContainedExecutors.installOnProcess(policy)
@@ -101,9 +101,14 @@ class ProcessContainmentTest : BaseIntegrationTest() {
         }
 
         val noNetworkAllowJit = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
-            .base(Policy.NO_NETWORK)
-            .allowMmapExec()
+            .denyList()
+            .base(
+                ProcessPolicyBuilder
+                .denyList()
+                .allowNonThreadClone()
+                .blockNetwork()
+                .build(),
+            ).allowMmapExec()
             .build()
         ContainedExecutors.installOnProcess(noNetworkAllowJit)
 
@@ -159,7 +164,7 @@ class ProcessContainmentTest : BaseIntegrationTest() {
         for (i in 0 until 32) {
             ContainedExecutors.installOnCurrentThread(
                 ProcessPolicyBuilder
-                    .denyList(RuntimeProfile.HOTSPOT_JIT)
+                    .denyList()
                     .block(safeSyscalls[i])
                     .allowMmapExec()
                     .allowNonThreadClone()
@@ -170,7 +175,7 @@ class ProcessContainmentTest : BaseIntegrationTest() {
         val installation = runCatching {
             ContainedExecutors.installOnCurrentThread(
                 ProcessPolicyBuilder
-                    .denyList(RuntimeProfile.HOTSPOT_JIT)
+                    .denyList()
                     .block(safeSyscalls[32])
                     .allowMmapExec()
                     .allowNonThreadClone()
@@ -183,7 +188,7 @@ class ProcessContainmentTest : BaseIntegrationTest() {
     }
 
     fun testHotspotJitSurvivesNoExecHotspot() {
-        ContainedExecutors.installOnProcess(Policy.NO_EXEC_HOTSPOT)
+        ContainedExecutors.installOnProcess(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
         var acc = 0L
         repeat(80_000) { i ->
             acc += (i * 31L) xor i.toLong()
@@ -228,7 +233,7 @@ class ProcessContainmentTest : BaseIntegrationTest() {
 
     fun testLandlockSupportLimits() {
         val policyWithFs = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowMmapExec()
             .allowFsRead("/etc")
             .build()

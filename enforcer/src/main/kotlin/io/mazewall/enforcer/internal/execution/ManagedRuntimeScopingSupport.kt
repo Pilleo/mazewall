@@ -206,7 +206,7 @@ internal fun admitScopingPreparationFlow(
 }
 
 internal fun validateConfinedReadConfiguration(
-    runtime: io.mazewall.enforcer.api.RuntimeProfile,
+    allowExecutableMappings: Boolean,
     artifact: io.mazewall.enforcer.api.ReviewedOperationArtifact,
     resources: PreparedOperationResources,
     context: SupervisorContext,
@@ -217,7 +217,7 @@ internal fun validateConfinedReadConfiguration(
     val _ = resources
     val worker = artifact.document.policy as? CanonicalPolicyArtifact.Worker
         ?: throw IllegalArgumentException("Confined domains require a worker artifact")
-    require(worker.runtime == runtime && lifetime == HelperSupportLifetime.NoWriters)
+    require(worker.allowExecutableMappings == allowExecutableMappings && lifetime == HelperSupportLifetime.NoWriters)
     requireNotNull(context.confinedBootstrap)
     requireNotNull(context.confinedHelper)
     return io.mazewall.enforcer.internal.execution

@@ -15,7 +15,11 @@ import kotlin.test.assertTrue
 class InstallationReceiptTest {
     @Test
     fun `closing a receipt retires its supervisor registration once`() {
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .build()
+            .definition
         var closes = 0
         val receipt = InstallationReceipt.withSupervisorRegistration(false, policy, AutoCloseable { closes++ })
 
@@ -27,7 +31,14 @@ class InstallationReceiptTest {
 
     @Test
     fun `receipt defaults to installed status`() {
-        val receipt = InstallationReceipt(false, ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition)
+        val receipt = InstallationReceipt(
+            false,
+            ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .build()
+            .definition,
+        )
 
         assertTrue(receipt.installed)
         assertEquals(false, receipt.landlockApplied)
@@ -38,7 +49,11 @@ class InstallationReceiptTest {
         val receipt =
             InstallationReceipt(
                 processWide = false,
-                requestedPolicy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition,
+                requestedPolicy = ProcessPolicyBuilder
+                    .denyList()
+                    .denyExecutableMappings()
+                    .build()
+                    .definition,
                 installed = false,
                 landlockApplied = true,
             )
@@ -48,7 +63,14 @@ class InstallationReceiptTest {
 
     @Test
     fun `unsupervised receipts can be released by fire-and-forget install APIs`() {
-        val receipt = InstallationReceipt(false, ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition)
+        val receipt = InstallationReceipt(
+            false,
+            ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .build()
+            .definition,
+        )
         assertDoesNotThrow { receipt.releaseIfUnsupervised() }
     }
 
@@ -57,7 +79,11 @@ class InstallationReceiptTest {
         val receipt =
             InstallationReceipt.withSupervisorRegistration(
                 false,
-                ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition,
+                ProcessPolicyBuilder
+                    .denyList()
+                    .denyExecutableMappings()
+                    .build()
+                    .definition,
                 AutoCloseable { },
             )
         kotlin.test.assertFailsWith<IllegalStateException> { receipt.releaseIfUnsupervised() }
@@ -66,7 +92,11 @@ class InstallationReceiptTest {
 
     @Test
     fun `installed receipt cannot carry a failure`() {
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .build()
+            .definition
         kotlin.test.assertFailsWith<IllegalArgumentException> {
             InstallationReceipt(
                 processWide = false,
@@ -79,7 +109,11 @@ class InstallationReceiptTest {
 
     @Test
     fun `supervised installed receipt cannot carry a failure and leaves registration uninvoked`() {
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .build()
+            .definition
         var closes = 0
         kotlin.test.assertFailsWith<IllegalArgumentException> {
             InstallationReceipt.withSupervisorRegistration(
@@ -95,7 +129,11 @@ class InstallationReceiptTest {
 
     @Test
     fun `outcome factories project compatibility fields and rethrow exact failures`() {
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .build()
+            .definition
         val rootCause = IllegalStateException("root")
         val failedCause = PartialInstallationException(InstallationProgress(false, landlockApplied = true, seccompApplied = false), rootCause)
         val failed =
@@ -138,7 +176,7 @@ class InstallationReceiptTest {
     fun `requireInstalled rejection preserves supervisor lease until close`() {
         val policy =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .filesystem(FileSystemPolicy.DenyAll)
                 .lockIntelCet()
                 .build()
@@ -197,7 +235,7 @@ class InstallationReceiptTest {
     fun `inherited filesystem restriction without newly applied stages satisfies requireInstalled`() {
         val policy =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .filesystem(FileSystemPolicy.DenyAll)
                 .build()
                 .definition
@@ -216,7 +254,11 @@ class InstallationReceiptTest {
 
     @Test
     fun `close detaches registration once even when registration close throws`() {
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .build()
+            .definition
         var closes = 0
         val closeError = IllegalStateException("close failure")
         val receipt =

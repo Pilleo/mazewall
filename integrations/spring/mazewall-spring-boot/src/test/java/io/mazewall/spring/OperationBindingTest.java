@@ -57,8 +57,7 @@ class OperationBindingTest {
         var binding = new OperationBinding("write", OperationAdapter.SPRING_METHOD, hash, "resources-v1",
                 Map.of("beanName", beanName, "className", target.getClass().getName(),
                         "methodDescriptor", methodDescriptor));
-        var policy = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT,
-                WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build());
+        var policy = CanonicalPolicyArtifact.worker(WorkerPolicyBuilder.denyList().build());
         var document = new OperationPolicyDocument(binding, policy, Set.of(), Map.of());
         return ReviewedOperationArtifact.load(document.toJson(),
                 new TrustedPolicyReview("application reviewer", document.sha256(), Set.of()), binding);

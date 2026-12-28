@@ -167,7 +167,13 @@ class LandlockFailureModeTest {
         }
         LinuxNative.setEngine(mock)
 
-        val session = LandlockSession(ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition)
+        val session = LandlockSession(
+            ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .build()
+            .definition,
+        )
         org.junit.jupiter.api.Assumptions
             .assumeTrue(
                 io.mazewall.enforcer.api.Platform
@@ -187,7 +193,14 @@ class LandlockFailureModeTest {
         val mockEngine = SupportedLandlockMock()
         LinuxNative.setEngine(mockEngine)
 
-        val session = LandlockSession(ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition, processWide = true)
+        val session = LandlockSession(
+            ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .build()
+            .definition,
+            processWide = true,
+        )
         org.junit.jupiter.api.Assertions.assertDoesNotThrow {
             session.applyRuleset()
         }
@@ -204,7 +217,14 @@ class LandlockFailureModeTest {
 
         // Should log warning and continue with thread-scoped
         System.setProperty("io.mazewall.fallback", "WARN_AND_BYPASS")
-        val session = LandlockSession(ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition, processWide = true)
+        val session = LandlockSession(
+            ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .build()
+            .definition,
+            processWide = true,
+        )
         org.junit.jupiter.api.Assertions.assertDoesNotThrow {
             session.applyRuleset()
         }
@@ -290,7 +310,8 @@ class LandlockFailureModeTest {
         // Missing write grant must fail closed instead of escalating to parent directory
         val session1 = LandlockSession(
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
             .allowFsWrite(SandboxedPath.of("/nonexistent/file", true))
             .build()
             .definition,
@@ -310,7 +331,8 @@ class LandlockFailureModeTest {
         try {
             val session2 = LandlockSession(
                 WorkerPolicyBuilder
-                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .denyList()
+                    .denyExecutableMappings()
                 .allowFsRead(tempFile.absolutePath)
                 .build()
                 .definition,
@@ -352,7 +374,8 @@ class LandlockFailureModeTest {
         try {
             val policy =
                 WorkerPolicyBuilder
-                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .denyList()
+                    .denyExecutableMappings()
                     .allowFsWrite(file.absolutePath)
                     .build()
                     .definition
@@ -420,7 +443,8 @@ class LandlockFailureModeTest {
         LinuxNative.setEngine(mock)
         val policy =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .allowFsRead("/tmp/required-grant")
                 .build()
                 .definition
@@ -469,7 +493,8 @@ class LandlockFailureModeTest {
         // Missing write grant with (deleted) suffix must also fail closed without parent fallback
         val session = LandlockSession(
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
             .allowFsWrite(SandboxedPath.of("/nonexistent/file (deleted)", true))
             .build()
             .definition,
@@ -505,7 +530,8 @@ class LandlockFailureModeTest {
         System.setProperty("io.mazewall.fallback", "SILENT_BYPASS")
         // Request policy requiring ABI v2 (rename)
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .allowFsRead("/tmp")
             .allow(io.mazewall.platform.syscall.Syscall.RENAME)
             .build()
@@ -524,7 +550,14 @@ class LandlockFailureModeTest {
         LinuxNative.setEngine(mockEngine)
 
         System.setProperty("io.mazewall.fallback", "SILENT_BYPASS")
-        val session = LandlockSession(ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition, processWide = true)
+        val session = LandlockSession(
+            ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .build()
+            .definition,
+            processWide = true,
+        )
         // Should run and apply thread-scoped silently without warning or exception
         org.junit.jupiter.api.Assertions.assertDoesNotThrow {
             session.applyRuleset()
@@ -647,7 +680,8 @@ class LandlockFailureModeTest {
 
         val session = LandlockSession(
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .allowFsWrite(SandboxedPath.of("/nonexistent/file", true))
                 .build()
                 .definition,
@@ -715,7 +749,8 @@ class LandlockFailureModeTest {
 
         val session = LandlockSession(
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .allowFsRead(SandboxedPath.of("/nonexistent/file", true))
                 .build()
                 .definition,
@@ -731,7 +766,11 @@ class LandlockFailureModeTest {
     fun `test net access mask calculation for ABI versions`() {
         // ABI < 4
         assertEquals(0L, Landlock.getFullNetAccessMask(3))
-        val policyWithBlocks = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(io.mazewall.platform.syscall.Syscall.BIND, io.mazewall.platform.syscall.Syscall.CONNECT).build()
+        val policyWithBlocks = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .block(io.mazewall.platform.syscall.Syscall.BIND, io.mazewall.platform.syscall.Syscall.CONNECT)
+            .build()
         assertEquals(0L, Landlock.getNetAccessMask(3, policyWithBlocks.definition))
 
         // ABI >= 4 (getFullNetAccessMask)
@@ -740,34 +779,55 @@ class LandlockFailureModeTest {
 
         // ABI >= 4 (getNetAccessMask)
         // Scenario A: blocks both BIND and CONNECT
-        val policyBlockBoth = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(io.mazewall.platform.syscall.Syscall.BIND, io.mazewall.platform.syscall.Syscall.CONNECT).build()
+        val policyBlockBoth = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .block(io.mazewall.platform.syscall.Syscall.BIND, io.mazewall.platform.syscall.Syscall.CONNECT)
+            .build()
         assertEquals(fullNetMask, Landlock.getNetAccessMask(4, policyBlockBoth.definition))
 
         // Scenario B: blocks only BIND
-        val policyBlockBind = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(io.mazewall.platform.syscall.Syscall.BIND).build()
+        val policyBlockBind = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .block(io.mazewall.platform.syscall.Syscall.BIND)
+            .build()
         assertEquals(Landlock.LANDLOCK_ACCESS_NET_BIND_TCP, Landlock.getNetAccessMask(4, policyBlockBind.definition))
 
         // Scenario C: blocks only CONNECT
-        val policyBlockConnect = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(io.mazewall.platform.syscall.Syscall.CONNECT).build()
+        val policyBlockConnect = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .block(io.mazewall.platform.syscall.Syscall.CONNECT)
+            .build()
         assertEquals(Landlock.LANDLOCK_ACCESS_NET_CONNECT_TCP, Landlock.getNetAccessMask(4, policyBlockConnect.definition))
 
         // Scenario D: blocks neither and TcpPortPolicy is Unrestricted
-        val policyBlockNone = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
+        val policyBlockNone = ProcessPolicyBuilder.denyList().denyExecutableMappings().build()
         assertEquals(0L, Landlock.getNetAccessMask(4, policyBlockNone.definition))
 
         // Scenario E: allows CONNECT/BIND syscalls with explicit TcpPortPolicy restrictions
-        val policyConnectPorts = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowTcpConnectPorts(443).build()
+        val policyConnectPorts = WorkerPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .allowTcpConnectPorts(443)
+            .build()
         assertEquals(Landlock.LANDLOCK_ACCESS_NET_CONNECT_TCP, Landlock.getNetAccessMask(4, policyConnectPorts.definition))
         assertEquals(0L, Landlock.getNetAccessMask(3, policyConnectPorts.definition))
 
-        val policyBindDenyAll = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).tcpBindPolicy(TcpPortPolicy.DENY_ALL).build()
+        val policyBindDenyAll = WorkerPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .tcpBindPolicy(TcpPortPolicy.DENY_ALL)
+            .build()
         assertEquals(Landlock.LANDLOCK_ACCESS_NET_BIND_TCP, Landlock.getNetAccessMask(4, policyBindDenyAll.definition))
     }
 
     @Test
     fun `test TCP-only policy ABI below 4 handling and ABI 4 net port rule installation`() {
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .allowTcpConnectPorts(0, 443)
             .allowTcpBindPorts(8080)
             .build()
@@ -846,7 +906,11 @@ class LandlockFailureModeTest {
     @ParameterizedTest(name = "TCP port policy on Landlock ABI below 4 honors fallback {0}")
     @EnumSource(Platform.FallbackBehavior::class)
     fun `TCP port policy on Landlock ABI below 4 honors fallback mode`(behavior: Platform.FallbackBehavior) {
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowTcpConnectPorts(443).build()
+        val policy = WorkerPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .allowTcpConnectPorts(443)
+            .build()
         val abi3Snapshot =
             KernelFeatureSnapshot(
                 matrix = KernelFeatureMatrix(true, true, false, 3, false),
@@ -880,7 +944,11 @@ class LandlockFailureModeTest {
             },
         )
         LinuxNative.setEngine(mock)
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsWrite("/root-level-nonexistent.pid").build()
+        val policy = WorkerPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .allowFsWrite("/root-level-nonexistent.pid")
+            .build()
         assertFailsWith<IllegalStateException> {
             LandlockSession(policy.definition).applyRuleset()
         }

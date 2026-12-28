@@ -3,6 +3,7 @@ package io.mazewall.ffi.internal
 import io.mazewall.enforcer.api.DefaultStacktraceScopingPolicy
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.execution.DomainLimits
@@ -850,7 +851,7 @@ internal object OwnedStackScopingPackagedBridge {
         check(producerPath == expectedProducer) { "producer did not resolve from the final enforcer JAR" }
         val setup = buildPackagedWorkloadSetup(null, null)
         val timeout = Duration.ofSeconds(10)
-        val runtime = ManagedRuntime.open(setup.profile, Policy.NO_EXEC_HOTSPOT, timeout, timeout)
+        val runtime = ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout)
         try {
             val entry = OwnedStackScopingPackagedWorkload::class.java.getMethod("call")
             val boundary = unixDispatcherMethod(openat = false)

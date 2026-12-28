@@ -22,7 +22,7 @@ import org.junit.jupiter.api.parallel.Isolated
 class PolicyBuilderContractTest {
     @Test
     fun `fluent methods return same instance`() {
-        val b = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE)
+        val b = ProcessPolicyBuilder.denyList().denyExecutableMappings()
         assertSame(b, b.block(Syscall.EXECVE), "block should return same instance")
         assertSame(b, b.allow(Syscall.READ), "allow should return same instance")
         assertSame(b, b.defaultAction(SeccompAction.ACT_ERRNO()), "defaultAction should return same instance")
@@ -30,7 +30,7 @@ class PolicyBuilderContractTest {
 
     @Test
     fun `build creates snapshot not aliased by subsequent mutations`() {
-        val b = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE)
+        val b = ProcessPolicyBuilder.denyList().denyExecutableMappings()
         val def1 = b.block(Syscall.EXECVE).build()
 
         // Mutate after build
@@ -47,7 +47,7 @@ class PolicyBuilderContractTest {
 
     @Test
     fun `build twice yields different definitions`() {
-        val b = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE)
+        val b = ProcessPolicyBuilder.denyList().denyExecutableMappings()
         val def1 = b.block(Syscall.EXECVE).build()
 
         // Mutate and build again
@@ -109,7 +109,7 @@ class PolicyBuilderContractTest {
 
     @Test
     fun `PolicyDefinition copy snapshots mutable collection inputs`() {
-        val base = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build().definition
+        val base = WorkerPolicyBuilder.denyList().build().definition
         val copyActions = mutableMapOf<Syscall, SeccompAction>(Syscall.GETPID to SeccompAction.ACT_ERRNO())
         val copyReads = mutableSetOf(SandboxedPath.of("/tmp", allowNonExistent = true))
         val copyWrites = mutableSetOf(SandboxedPath.of("/var/tmp", allowNonExistent = true))
@@ -167,7 +167,7 @@ class PolicyBuilderContractTest {
         val path = SandboxedPath.of("/tmp/forged", allowNonExistent = true)
         val withPaths = PolicyDefinition<PolicyScope.ProcessWideSafe>(allowedFsReadPaths = setOf(path))
         val activeEmpty = PolicyDefinition<PolicyScope.ProcessWideSafe>(enforceLandlock = true)
-        val builder = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+        val builder = ProcessPolicyBuilder.denyList()
         val pathFailure = assertThrows(IllegalArgumentException::class.java) { builder.base(withPaths) }
         val emptyFailure = assertThrows(IllegalArgumentException::class.java) { builder.base(activeEmpty) }
 
@@ -186,23 +186,34 @@ class PolicyBuilderContractTest {
     @Test
     fun `process preset copy rejects filesystem intent`() {
         val path = SandboxedPath.of("/tmp/forged", allowNonExistent = true)
+        val noExec = ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .build()
+            .definition
+        val noNet = ProcessPolicyBuilder
+            .denyList()
+            .allowNonThreadClone()
+            .blockNetwork()
+            .build()
+            .definition
         val presetFailure =
             assertThrows(IllegalArgumentException::class.java) {
-                PolicyPresets.NO_EXEC.copy(allowedFsReadPaths = setOf(path))
+                noExec.copy(allowedFsReadPaths = setOf(path))
             }
-        val combined = PolicyDefinition.intersection(PolicyPresets.NO_EXEC, PolicyPresets.NO_NETWORK)
+        val combined = PolicyDefinition.intersection(noExec, noNet)
         val combinedFailure =
             assertThrows(IllegalArgumentException::class.java) {
                 combined.copy(enforceLandlock = true)
             }
         assertTrue(presetFailure.message.orEmpty().contains("worker filesystem intent"))
         assertTrue(combinedFailure.message.orEmpty().contains("worker filesystem intent"))
-        assertFalse(PolicyPresets.NO_EXEC.enforceLandlock)
+        assertFalse(noExec.enforceLandlock)
     }
 
     @Test
     fun `process copy and install reject filesystem intent that worker construction keeps`() {
-        val process = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build().definition
+        val process = ProcessPolicyBuilder.denyList().build().definition
         val path = SandboxedPath.of("/tmp/forged", allowNonExistent = true)
         val copyFailure =
             assertThrows(IllegalArgumentException::class.java) {
@@ -217,7 +228,7 @@ class PolicyBuilderContractTest {
         assertTrue(copyFailure.message.orEmpty().contains("worker filesystem intent"))
         assertTrue(installFailure.message.orEmpty().contains("worker filesystem intent"))
 
-        val worker = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
+        val worker = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
         assertTrue(worker.definition.enforceLandlock)
         assertEquals(SeccompAction.ACT_ERRNO(), process.copy(syscallActions = mapOf(Syscall.GETPID to SeccompAction.ACT_ERRNO())).syscallActions[Syscall.GETPID])
     }

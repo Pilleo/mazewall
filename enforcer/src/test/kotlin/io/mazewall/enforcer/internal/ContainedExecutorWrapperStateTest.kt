@@ -73,7 +73,7 @@ class ContainedExecutorWrapperStateTest {
         }
         LinuxNative.setEngine(mockEngine)
 
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(Syscall.EXECVE).build()
+        val policy = ProcessPolicyBuilder.denyList().block(Syscall.EXECVE).build()
         val delegate = Executors.newSingleThreadExecutor()
         val wrapper = ContainedExecutorWrapper(delegate, policy.definition)
 
@@ -141,7 +141,7 @@ class ContainedExecutorWrapperStateTest {
         }
         LinuxNative.setEngine(mockEngine)
 
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(Syscall.EXECVE).build()
+        val policy = ProcessPolicyBuilder.denyList().block(Syscall.EXECVE).build()
         val delegate = Executors.newSingleThreadExecutor()
         val wrapper = ContainedExecutorWrapper(delegate, policy.definition)
 
@@ -194,7 +194,7 @@ class ContainedExecutorWrapperStateTest {
         LinuxNative.setEngine(mockEngine)
 
         // Policy WITHOUT Landlock paths so Landlock is not applied
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(Syscall.EXECVE).build()
+        val policy = ProcessPolicyBuilder.denyList().block(Syscall.EXECVE).build()
         val delegate = Executors.newSingleThreadExecutor()
         val wrapper = ContainedExecutorWrapper(delegate, policy.definition)
 

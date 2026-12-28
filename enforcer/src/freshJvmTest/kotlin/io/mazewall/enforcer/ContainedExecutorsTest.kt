@@ -33,9 +33,9 @@ import kotlin.test.assertTrue
 class ContainedExecutorsTest : BaseIntegrationTest() {
     fun testOwnedBlocksExecve() {
         val timeout = Duration.ofSeconds(10)
-        val baseline = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowNonThreadClone().build()
-        ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, baseline, timeout, timeout).use { runtime ->
-            val domain = runtime.prepare(Policy.NO_EXEC, DomainLimits(1, 1))
+        val baseline = ProcessPolicyBuilder.denyList().allowNonThreadClone().build()
+        ManagedRuntime.open(baseline, timeout, timeout).use { runtime ->
+            val domain = runtime.prepare(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), DomainLimits(1, 1))
             val future = runtime.submit(domain, java.util.concurrent.Callable { ProcessBuilder("echo", "hello").start() })
             val failure = assertFailsWith<ExecutionException> { future.result().toCompletableFuture().get(10, TimeUnit.SECONDS) }
             assertIs<ContainmentViolationException>(failure.cause)
@@ -46,9 +46,9 @@ class ContainedExecutorsTest : BaseIntegrationTest() {
 
     fun testPerThreadIsolation() {
         val timeout = Duration.ofSeconds(10)
-        val baseline = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowNonThreadClone().build()
-        ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, baseline, timeout, timeout).use { runtime ->
-            val domain = runtime.prepare(Policy.NO_EXEC, DomainLimits(1, 1))
+        val baseline = ProcessPolicyBuilder.denyList().allowNonThreadClone().build()
+        ManagedRuntime.open(baseline, timeout, timeout).use { runtime ->
+            val domain = runtime.prepare(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), DomainLimits(1, 1))
             val future = runtime.submit(domain, java.util.concurrent.Callable { "installed" })
             assertEquals("installed", future.result().toCompletableFuture().get(10, TimeUnit.SECONDS))
             assertIs<ExecutionEnd.Finished>(future.executionEnd().toCompletableFuture().get(10, TimeUnit.SECONDS))
@@ -69,9 +69,9 @@ class ContainedExecutorsTest : BaseIntegrationTest() {
 
     fun testOwnedContainsAllTasks() {
         val timeout = Duration.ofSeconds(10)
-        val baseline = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowNonThreadClone().build()
-        ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, baseline, timeout, timeout).use { runtime ->
-            val domain = runtime.prepare(Policy.NO_EXEC, DomainLimits(2, 2))
+        val baseline = ProcessPolicyBuilder.denyList().allowNonThreadClone().build()
+        ManagedRuntime.open(baseline, timeout, timeout).use { runtime ->
+            val domain = runtime.prepare(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), DomainLimits(2, 2))
             val tasks = listOf(
                 java.util.concurrent.Callable { ProcessBuilder("echo", "1").start() },
                 java.util.concurrent.Callable { ProcessBuilder("echo", "2").start() },
@@ -88,9 +88,9 @@ class ContainedExecutorsTest : BaseIntegrationTest() {
 
     fun testOwnedContainsSingleResult() {
         val timeout = Duration.ofSeconds(10)
-        val baseline = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowNonThreadClone().build()
-        ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, baseline, timeout, timeout).use { runtime ->
-            val domain = runtime.prepare(Policy.NO_EXEC, DomainLimits(2, 2))
+        val baseline = ProcessPolicyBuilder.denyList().allowNonThreadClone().build()
+        ManagedRuntime.open(baseline, timeout, timeout).use { runtime ->
+            val domain = runtime.prepare(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), DomainLimits(2, 2))
             val future = runtime.submit(
                 domain,
                 java.util.concurrent.Callable {
@@ -116,13 +116,13 @@ class ContainedExecutorsTest : BaseIntegrationTest() {
                 java.util.concurrent.Callable {
                 ContainedExecutors.installOnCurrentThread(
                     WorkerPolicyBuilder
-                        .denyList(RuntimeProfile.HOTSPOT_JIT)
+                        .denyList()
                         .allowFsRead(parent.toString())
                         .build(),
                 )
                 ContainedExecutors.installOnCurrentThread(
                     WorkerPolicyBuilder
-                        .denyList(RuntimeProfile.HOTSPOT_JIT)
+                        .denyList()
                         .allowFsRead(child.toString())
                         .build(),
                 )
@@ -140,8 +140,8 @@ class ContainedExecutorsTest : BaseIntegrationTest() {
         val executor = Executors.newSingleThreadExecutor()
         try {
             val future = executor.submit {
-                ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/tmp").build())
-                ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/etc").build())
+                ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList().allowFsRead("/tmp").build())
+                ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList().allowFsRead("/etc").build())
             }
             try {
                 future.get()
@@ -163,7 +163,7 @@ class ContainedExecutorsTest : BaseIntegrationTest() {
             val future = executor.submit {
                 ContainedExecutors.installOnCurrentThread(
                     WorkerPolicyBuilder
-                        .denyList(RuntimeProfile.HOTSPOT_JIT)
+                        .denyList()
                         .allowFsRead(
                         io.mazewall.platform.lifecycle.SandboxedPath
                     .of("/tmp", true),
@@ -171,7 +171,7 @@ class ContainedExecutorsTest : BaseIntegrationTest() {
                 )
                 ContainedExecutors.installOnCurrentThread(
                     WorkerPolicyBuilder
-                        .denyList(RuntimeProfile.HOTSPOT_JIT)
+                        .denyList()
                         .allowFsRead(
                         io.mazewall.platform.lifecycle.SandboxedPath
                     .of("/tmp-foo", true),
@@ -197,7 +197,7 @@ class ContainedExecutorsTest : BaseIntegrationTest() {
         try {
             val future = executor.submit(
                 java.util.concurrent.Callable {
-                val p = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/tmp").build()
+                val p = WorkerPolicyBuilder.denyList().allowFsRead("/tmp").build()
                 ContainedExecutors.installOnCurrentThread(p)
                 ContainedExecutors.installOnCurrentThread(p)
                 "success"
@@ -222,7 +222,7 @@ class ContainedExecutorsTest : BaseIntegrationTest() {
         val executor = Executors.newSingleThreadExecutor()
         val future = executor.submit(
             java.util.concurrent.Callable {
-            ContainedExecutors.installOnCurrentThread(Policy.NO_EXEC).use { receipt ->
+            ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList().blockProcessCreation().build()).use { receipt ->
                 receipt.requireInstalled()
                 "success"
             }
@@ -262,8 +262,16 @@ class ContainedExecutorsTest : BaseIntegrationTest() {
 
     fun testOwnedResultTimeouts() {
         val timeout = Duration.ofSeconds(5)
-        ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout).use { runtime ->
-            val domain = runtime.prepare(Policy.PURE_COMPUTE, DomainLimits(2, 2))
+        ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout).use { runtime ->
+            val domain = runtime.prepare(
+                WorkerPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .allowJvmClasspath()
+                .build(),
+                DomainLimits(2, 2),
+            )
             val tasks = listOf(
                 java.util.concurrent.Callable { "task1" },
                 java.util.concurrent.Callable { "task2" },

@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
+
 package io.mazewall.landlock
 
 import io.mazewall.enforcer.api.KernelCapability
@@ -14,7 +16,6 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.LandlockPathBeneathAttrSegment
 import io.mazewall.ffi.memory.LandlockRulesetAttrSegment
 import io.mazewall.ffi.memory.readString
-import io.mazewall.ffi.memory.unwrap
 import io.mazewall.ffi.memory.writeInt
 import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.LinuxNative
@@ -117,24 +118,24 @@ internal class LandlockWriteAllowlistTest {
         val events = mutableListOf<MazewallEvents.Event>()
         MazewallEvents.register { events.add(it) }
 
-        val installation =
-            ProcessLockdown.installWriteAllowlist(
-                ProcessLockdown.WriteAllowlistSpec(
+        val receipt =
+            LandlockWriteAllowlist.install(
+                ProcessLockdown.LandlockSpec(
                     writablePaths = setOf(dir, file, overlap),
                     denyExecute = true,
                     allowedExecutePaths = setOf(overlap),
                     denyTcpBind = true,
-                    tsync = true,
+                    scope = ProcessLockdown.LandlockProcessScope.PROCESS_WIDE_TSYNC,
                 ),
             )
 
-        assertEquals(8, installation.abiVersion)
-        assertTrue(installation.processWide)
-        assertEquals(3, installation.appliedRuleCount)
-        assertTrue(installation.deniedTcpBind)
-        assertEquals(LandlockWriteAllowlist.handledWriteFsMask(8, handleExecute = true), installation.handledFilesystemAccessMask)
+        assertEquals(8, receipt.abiVersion)
+        assertTrue(receipt.processWide)
+        assertEquals(3, receipt.appliedRuleCount)
+        assertTrue(receipt.deniedTcpBind)
+        assertEquals(LandlockWriteAllowlist.handledWriteFsMask(8, handleExecute = true), receipt.handledFilesystemAccessMask)
 
-        assertEquals(listOf(installation.handledFilesystemAccessMask), recorded.createdFsMasks)
+        assertEquals(listOf(receipt.handledFilesystemAccessMask), recorded.createdFsMasks)
         assertEquals(listOf(Landlock.LANDLOCK_ACCESS_NET_BIND_TCP), recorded.createdNetMasks)
         assertEquals(
             listOf(
@@ -161,55 +162,42 @@ internal class LandlockWriteAllowlistTest {
     }
 
     @Test
+    fun `LandlockSpec defaults to PROCESS_WIDE_TSYNC fail-closed`() {
+        val defaultSpec = ProcessLockdown.LandlockSpec(denyExecute = true)
+        assertEquals(ProcessLockdown.LandlockProcessScope.PROCESS_WIDE_TSYNC, defaultSpec.scope)
+    }
+
+    @Test
     fun `installWriteAllowlist caps tcpBind below ABI 4 and supports denyExecute with zero paths`() {
         Platform.setProvider(MockPlatformProvider().apply { mockLandlockAbiVersion = 3 })
         val (engine, recorded) = recordingEngine()
         LinuxNative.setEngine(engine)
 
         org.junit.jupiter.api.assertThrows<UnsupportedKernelFeatureException> {
-            ProcessLockdown.installWriteAllowlist(
-                ProcessLockdown.WriteAllowlistSpec(
-                    writablePaths = emptySet(),
+            LandlockWriteAllowlist.install(
+                ProcessLockdown.LandlockSpec(
                     denyExecute = true,
-                    allowedExecutePaths = emptySet(),
                     denyTcpBind = true,
-                    tsync = false,
+                    scope = ProcessLockdown.LandlockProcessScope.CALLING_THREAD_ONLY,
                 ),
             )
         }
 
-        val installation =
-            ProcessLockdown.installWriteAllowlist(
-                ProcessLockdown.WriteAllowlistSpec(
-                    writablePaths = emptySet(),
+        val receipt =
+            LandlockWriteAllowlist.install(
+                ProcessLockdown.LandlockSpec(
                     denyExecute = true,
-                    allowedExecutePaths = emptySet(),
-                    denyTcpBind = false,
-                    tsync = false,
+                    scope = ProcessLockdown.LandlockProcessScope.CALLING_THREAD_ONLY,
                 ),
             )
 
-        assertEquals(3, installation.abiVersion)
-        assertFalse(installation.processWide)
-        assertEquals(0, installation.appliedRuleCount)
-        assertFalse(installation.deniedTcpBind)
+        assertEquals(3, receipt.abiVersion)
+        assertFalse(receipt.processWide)
+        assertEquals(0, receipt.appliedRuleCount)
+        assertFalse(receipt.deniedTcpBind)
         assertEquals(listOf(0L), recorded.createdNetMasks)
         assertEquals(listOf(0L), recorded.restrictFlags)
         assertTrue(recorded.addedRuleMasks.isEmpty())
-
-        val copyLike =
-            ProcessLockdown.installWriteAllowlist(
-                ProcessLockdown.WriteAllowlistSpec(
-                    writablePaths = emptySet(),
-                    denyExecute = true,
-                    allowedExecutePaths = emptySet(),
-                    denyTcpBind = false,
-                    tsync = false,
-                ),
-            )
-        assertEquals(installation, copyLike)
-        assertEquals(installation.hashCode(), copyLike.hashCode())
-        assertTrue(installation.toString().contains("abiVersion=3"))
     }
 
     @Test
@@ -224,21 +212,19 @@ internal class LandlockWriteAllowlistTest {
             specPaths.add(Path.of("/dev/null"))
         }
 
-        val installation =
-            ProcessLockdown.installWriteAllowlist(
-                ProcessLockdown.WriteAllowlistSpec(
+        val receipt =
+            LandlockWriteAllowlist.install(
+                ProcessLockdown.LandlockSpec(
                     writablePaths = specPaths,
-                    denyExecute = false,
-                    denyTcpBind = false,
-                    tsync = false,
+                    scope = ProcessLockdown.LandlockProcessScope.CALLING_THREAD_ONLY,
                 ),
             )
 
         if (hasDevNull) {
-            assertTrue(installation.appliedRuleCount >= 1)
+            assertTrue(receipt.appliedRuleCount >= 1)
             assertTrue(recorded.addedRuleMasks.contains(LandlockWriteAllowlist.fileWriteMask(5)))
         }
-        assertFalse(installation.deniedTcpBind)
+        assertFalse(receipt.deniedTcpBind)
     }
 
     @Test
@@ -249,8 +235,8 @@ internal class LandlockWriteAllowlistTest {
         LinuxNative.setEngine(recordingEngine().first)
 
         assertFailsWith<IllegalArgumentException> {
-            ProcessLockdown.installWriteAllowlist(
-                ProcessLockdown.WriteAllowlistSpec(writablePaths = setOf(tempDir.resolve("missing"))),
+            LandlockWriteAllowlist.install(
+                ProcessLockdown.LandlockSpec(writablePaths = setOf(tempDir.resolve("missing"))),
             )
         }
     }
@@ -260,33 +246,33 @@ internal class LandlockWriteAllowlistTest {
         Platform.setProvider(MockPlatformProvider().apply { mockLandlockAbiVersion = 7 })
         LinuxNative.setEngine(recordingEngine().first)
         assertFailsWith<UnsupportedKernelFeatureException> {
-            ProcessLockdown.installWriteAllowlist(ProcessLockdown.WriteAllowlistSpec(tsync = true))
+            LandlockWriteAllowlist.install(ProcessLockdown.LandlockSpec(readOnlyFilesystem = true))
         }
 
         Platform.setProvider(MockPlatformProvider().apply { mockLandlockAbiVersion = 0 })
         assertFailsWith<UnsupportedKernelFeatureException> {
-            ProcessLockdown.installWriteAllowlist(ProcessLockdown.WriteAllowlistSpec())
+            LandlockWriteAllowlist.install(ProcessLockdown.LandlockSpec(readOnlyFilesystem = true))
         }
 
         Platform.setProvider(object : MockPlatformProvider() {
             override fun getLandlockCapability(): KernelCapability<Int> = KernelCapability.Rejected(NativeConstants.EPERM)
         })
         assertFailsWith<IllegalStateException> {
-            ProcessLockdown.installWriteAllowlist(ProcessLockdown.WriteAllowlistSpec())
+            LandlockWriteAllowlist.install(ProcessLockdown.LandlockSpec(readOnlyFilesystem = true))
         }
 
         Platform.setProvider(object : MockPlatformProvider() {
             override fun getLandlockCapability(): KernelCapability<Int> = KernelCapability.ProbeFailed(IllegalStateException("probe boom"))
         })
         assertFailsWith<IllegalStateException> {
-            ProcessLockdown.installWriteAllowlist(ProcessLockdown.WriteAllowlistSpec())
+            LandlockWriteAllowlist.install(ProcessLockdown.LandlockSpec(readOnlyFilesystem = true))
         }
 
         Platform.setProvider(object : MockPlatformProvider() {
             override fun getOsName(): String = "macOS"
         })
         assertFailsWith<UnsupportedOperationException> {
-            ProcessLockdown.installWriteAllowlist(ProcessLockdown.WriteAllowlistSpec())
+            LandlockWriteAllowlist.install(ProcessLockdown.LandlockSpec(readOnlyFilesystem = true))
         }
     }
 
@@ -299,7 +285,7 @@ internal class LandlockWriteAllowlistTest {
         val vt =
             Thread.ofVirtual().start {
                 try {
-                    ProcessLockdown.installWriteAllowlist(ProcessLockdown.WriteAllowlistSpec())
+                    LandlockWriteAllowlist.install(ProcessLockdown.LandlockSpec(readOnlyFilesystem = true))
                 } catch (t: Throwable) {
                     failure.set(t)
                 }
@@ -318,20 +304,20 @@ internal class LandlockWriteAllowlistTest {
         val (createErrEngine, _) = recordingEngine(createErrno = NativeConstants.ENOSYS)
         LinuxNative.setEngine(createErrEngine)
         assertFailsWith<UnsupportedKernelFeatureException> {
-            ProcessLockdown.installWriteAllowlist(ProcessLockdown.WriteAllowlistSpec(writablePaths = setOf(dir)))
+            LandlockWriteAllowlist.install(ProcessLockdown.LandlockSpec(writablePaths = setOf(dir)))
         }
 
         val (addErrEngine, addRecorded) = recordingEngine(addRuleErrno = NativeConstants.EPERM)
         LinuxNative.setEngine(addErrEngine)
         assertFailsWith<IllegalStateException> {
-            ProcessLockdown.installWriteAllowlist(ProcessLockdown.WriteAllowlistSpec(writablePaths = setOf(dir)))
+            LandlockWriteAllowlist.install(ProcessLockdown.LandlockSpec(writablePaths = setOf(dir)))
         }
         assertEquals(listOf(FileDescriptorRole.OPath, FileDescriptorRole.Ruleset), addRecorded.closedFdRoles)
 
         val (restrictErrEngine, restrictRecorded) = recordingEngine(restrictErrno = NativeConstants.EPERM)
         LinuxNative.setEngine(restrictErrEngine)
         assertFailsWith<IllegalStateException> {
-            ProcessLockdown.installWriteAllowlist(ProcessLockdown.WriteAllowlistSpec(writablePaths = setOf(dir)))
+            LandlockWriteAllowlist.install(ProcessLockdown.LandlockSpec(writablePaths = setOf(dir)))
         }
         assertEquals(listOf(FileDescriptorRole.OPath, FileDescriptorRole.Ruleset), restrictRecorded.closedFdRoles)
     }

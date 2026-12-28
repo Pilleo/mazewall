@@ -321,7 +321,6 @@ have been removed. Use owned preparation above for synchronous application work.
 Low-level installation requires an acquired dedicated platform thread and a required
 receipt before target entry; its caller owns physical thread retirement. Do not use
 shared/framework/caller-runs pools or install on virtual threads. The experimental
-`SandboxDispatcher`/coroutine APIs retain their internal worker machinery and separate gates.
 
 ### Diagnostics and runtime compatibility
 

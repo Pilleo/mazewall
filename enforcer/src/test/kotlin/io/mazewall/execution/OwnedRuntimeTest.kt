@@ -112,12 +112,12 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
     @Test
     fun `public synthetic runtime constructor cannot admit a domain before baseline`() {
         val constructor = ManagedRuntime::class.java.getConstructor(
-            RuntimeProfile::class.java,
+            Boolean::class.javaPrimitiveType,
             Duration::class.java,
             Duration::class.java,
             kotlin.jvm.internal.DefaultConstructorMarker::class.java,
         )
-        val runtime = constructor.newInstance(RuntimeProfile.HOTSPOT_JIT, timeout, timeout, null)
+        val runtime = constructor.newInstance(true, timeout, timeout, null)
         try {
             assertFailsWith<RejectedExecutionException> { runtime.prepare(policy(), DomainLimits(1, 1)) }
             val managerThread = readPrivateRuntimeField(runtime, "managerThread") as AtomicReference<*>
@@ -130,13 +130,13 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
     @Test
     fun `static scoping boundary rejects another original runtime state`() {
         val constructor = ManagedRuntime::class.java.getConstructor(
-            RuntimeProfile::class.java,
+            Boolean::class.javaPrimitiveType,
             Duration::class.java,
             Duration::class.java,
             kotlin.jvm.internal.DefaultConstructorMarker::class.java,
         )
-        val first = constructor.newInstance(RuntimeProfile.HOTSPOT_JIT, timeout, timeout, null)
-        val second = constructor.newInstance(RuntimeProfile.HOTSPOT_JIT, timeout, timeout, null)
+        val first = constructor.newInstance(true, timeout, timeout, null)
+        val second = constructor.newInstance(true, timeout, timeout, null)
         try {
             val shared = readPrivateRuntimeField(second, "shared") as ManagedRuntime.RuntimeState
             val boundary = Class
@@ -233,7 +233,7 @@ class OwnedRuntimeTest : OwnedRuntimeTestBase() {
                 nativeCalls.incrementAndGet()
                 LinuxNative.SyscallResult.Success(if (command is PrctlCommand.GetSeccomp) 2L else 0L)
             }
-            assertFailsWith<IllegalStateException> { actual.installInitialBaseline(RuntimeOperationsPermit(), Policy.NO_EXEC_HOTSPOT) }
+            assertFailsWith<IllegalStateException> { actual.installInitialBaseline(RuntimeOperationsPermit(), ProcessPolicyBuilder.denyList().blockProcessCreation().build()) }
             assertEquals(0, nativeCalls.get())
             assertIs<ManagedRuntimeAcquisitionStatus.Active>(owner.status())
             val domain = runtime.prepare(policy(), DomainLimits(1, 1))

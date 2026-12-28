@@ -49,7 +49,8 @@ class InstallSelfVerifierTest {
         BpfFilter.build(
             arch,
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_ALLOW)
                 .block(Syscall.CONNECT)
                 .build()
@@ -104,7 +105,7 @@ class InstallSelfVerifierTest {
 
     @Test
     fun `installation callback cannot disable previously selected self verification`() {
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(Syscall.CONNECT).build()
+        val policy = WorkerPolicyBuilder.denyList().block(Syscall.CONNECT).build()
         val program = BpfFilter.build(Arch.current(), policy.definition)
         val engine = oracleMock(program) { nr ->
             if (nr == Arch.current().seccompSyscallNumber) LinuxNative.SyscallResult.Success(0L) else null

@@ -2,7 +2,7 @@ package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.platform.lifecycle.PathNormalizer
@@ -30,9 +30,6 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.nio.file.Path
-
-private const val HEXADECIMAL_RADIX = 16
-private const val UNICODE_ESCAPE_DIGITS = 4
 
 private val jsonSerializer = Json {
     prettyPrint = true
@@ -134,34 +131,41 @@ public class BillOfBehavior internal constructor(
 
     /**
      * Compiles this bill of behavior into a [io.mazewall.enforcer.api.Policy] starting from [base].
-     * Relative paths in the BoB are resolved against [baseCwd].
+     * Defaults HotSpot-safe (`allowMmapExec = true`); pass [denyExecutableMappings] = `true` for
+     * GraalVM Native Image / strict W^X. Relative paths in the BoB are resolved against [baseCwd].
      */
     @JvmOverloads
     public fun toPolicy(
-        base: Policy<*, Uncompiled> = Policy.PURE_COMPUTE_UNSAFE,
+        base: Policy<*, Uncompiled> = defaultBasePolicy(),
         baseCwd: Path? = null,
         coverage: ProfilingCoverage? = null,
-    ): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> = compilePolicy(base, baseCwd, coverage, allowIncomplete = false)
+        denyExecutableMappings: Boolean = false,
+    ): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> = compilePolicy(base, baseCwd, coverage, denyExecutableMappings, allowIncomplete = false)
 
     /** Test/demo seam. Production compilers must not use this. */
     @JvmSynthetic
     @JvmName("toPolicyAllowingIncomplete")
     internal fun toPolicyAllowingIncomplete(
-        base: Policy<*, Uncompiled> = Policy.PURE_COMPUTE_UNSAFE,
+        base: Policy<*, Uncompiled> = defaultBasePolicy(),
         baseCwd: Path? = null,
         coverage: ProfilingCoverage? = null,
-    ): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> = compilePolicy(base, baseCwd, coverage, allowIncomplete = true)
+        denyExecutableMappings: Boolean = false,
+    ): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> = compilePolicy(base, baseCwd, coverage, denyExecutableMappings, allowIncomplete = true)
 
     private fun compilePolicy(
         base: Policy<*, Uncompiled>,
         baseCwd: Path?,
         coverage: ProfilingCoverage?,
+        denyExecutableMappings: Boolean,
         allowIncomplete: Boolean,
     ): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> {
         val evidence = coverage ?: ProfilingCoverage.absent()
         requireCoverage(evidence, allowIncomplete, target = "toPolicy()", checkCompleteFirst = false)
 
-        val builder = WorkerPolicyBuilder.denyList(if (base.allowMmapExec) RuntimeProfile.HOTSPOT_JIT else RuntimeProfile.NATIVE_IMAGE).base(base)
+        val builder = WorkerPolicyBuilder.from(base)
+        if (denyExecutableMappings) {
+            builder.denyExecutableMappings()
+        }
         if (base.defaultAction == io.mazewall.platform.syscall.SeccompAction.ACT_ALLOW) {
             syscalls.filter { !base.isSyscallAllowed(it) }.forEach { builder.unblock(it) }
         } else {
@@ -186,30 +190,35 @@ public class BillOfBehavior internal constructor(
 
     /**
      * Emits a copy-pasteable Kotlin DSL snippet that reproduces the compiled policy.
-     * Relative paths in the BoB are resolved against [baseCwd].
+     * Requires explicit [coverage] (does not default to throwing `ProfilingCoverage.absent()`).
+     * Defaults HotSpot-safe (`allowMmapExec = true`); pass [denyExecutableMappings] = `true` for
+     * GraalVM Native Image / strict W^X. Relative paths in the BoB are resolved against [baseCwd].
      */
     @JvmOverloads
     public fun toDsl(
-        basePolicyName: String = "Policy.PURE_COMPUTE_UNSAFE",
-        base: Policy<*, Uncompiled> = Policy.PURE_COMPUTE_UNSAFE,
+        basePolicyName: String = DEFAULT_BASE_POLICY_NAME,
+        base: Policy<*, Uncompiled> = defaultBasePolicy(),
         baseCwd: Path? = null,
-        coverage: ProfilingCoverage = ProfilingCoverage.absent(),
-    ): String = compileDsl(basePolicyName, base, baseCwd, coverage, allowIncomplete = false)
+        coverage: ProfilingCoverage,
+        denyExecutableMappings: Boolean = false,
+    ): String = compileDsl(basePolicyName, base, baseCwd, coverage, denyExecutableMappings, allowIncomplete = false)
 
     @JvmSynthetic
     @JvmName("toDslAllowingIncomplete")
     internal fun toDslAllowingIncomplete(
-        basePolicyName: String = "Policy.PURE_COMPUTE_UNSAFE",
-        base: Policy<*, Uncompiled> = Policy.PURE_COMPUTE_UNSAFE,
+        basePolicyName: String = DEFAULT_BASE_POLICY_NAME,
+        base: Policy<*, Uncompiled> = defaultBasePolicy(),
         baseCwd: Path? = null,
         coverage: ProfilingCoverage = ProfilingCoverage.absent(),
-    ): String = compileDsl(basePolicyName, base, baseCwd, coverage, allowIncomplete = true)
+        denyExecutableMappings: Boolean = false,
+    ): String = compileDsl(basePolicyName, base, baseCwd, coverage, denyExecutableMappings, allowIncomplete = true)
 
     private fun compileDsl(
         basePolicyName: String,
         base: Policy<*, Uncompiled>,
         baseCwd: Path?,
         coverage: ProfilingCoverage,
+        denyExecutableMappings: Boolean,
         allowIncomplete: Boolean,
     ): String {
         requireCoverage(coverage, allowIncomplete, target = "toDsl()", checkCompleteFirst = true)
@@ -217,10 +226,10 @@ public class BillOfBehavior internal constructor(
         val sb = StringBuilder()
         val pOpens = PathNormalizer.normalizeAndPrune(opens, baseCwd)
         val pWrites = PathNormalizer.normalizeAndPrune(fsWritePaths, baseCwd)
-        val runtimeName = if (base.allowMmapExec) "HOTSPOT_JIT" else "NATIVE_IMAGE"
-        val builderCall = "WorkerPolicyBuilder.denyList(RuntimeProfile.$runtimeName)"
-        sb.append("val policy = $builderCall\n")
-        sb.append("    .base($basePolicyName)\n")
+        sb.append("val policy = WorkerPolicyBuilder.from($basePolicyName)\n")
+        if (denyExecutableMappings || !base.allowMmapExec) {
+            sb.append("    .denyExecutableMappings()\n")
+        }
 
         val (methodName, list) =
             if (base.defaultAction == io.mazewall.platform.syscall.SeccompAction.ACT_ALLOW) {
@@ -564,6 +573,15 @@ public class BillOfBehavior internal constructor(
             }.sortedWith(STACK_PROFILE_ENTRY_COMPARATOR)
 
     public companion object {
+        internal const val DEFAULT_BASE_POLICY_NAME: String = "ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build()"
+
+        internal fun defaultBasePolicy(): Policy<PolicyScope.ProcessWideSafe, Uncompiled> =
+            ProcessPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .build()
+
         private val STRING_LIST_COMPARATOR: Comparator<List<String>> =
             Comparator { left, right ->
                 val limit = minOf(left.size, right.size)
@@ -757,28 +775,6 @@ public class BillOfBehavior internal constructor(
         }
     }
 }
-
-internal fun kotlinStringLiteral(value: String): String =
-    buildString {
-        append('"')
-        for (character in value) {
-            when (character) {
-                '\\', '"', '$' -> append('\\').append(character)
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                '\t' -> append("\\t")
-                '\b' -> append("\\b")
-                else -> {
-                    if (character.isISOControl() || character in '\u2028'..'\u2029') {
-                        append("\\u").append(character.code.toString(HEXADECIMAL_RADIX).padStart(UNICODE_ESCAPE_DIGITS, '0'))
-                    } else {
-                        append(character)
-                    }
-                }
-            }
-        }
-        append('"')
-    }
 
 private fun requireComplete(
     behavior: BillOfBehavior,

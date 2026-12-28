@@ -31,20 +31,24 @@ Because Linux threads share a single virtual address space (`CLONE_VM`), thread-
 - **Loom Carrier Contamination**: Installing Seccomp or Landlock from a Java virtual thread permanently taints its shared carrier OS thread. Containment entrypoints reject virtual threads (`Thread.isVirtual()`). See [ADR-003](../decisions/ADR-003-loom-virtual-thread-prohibition.md).
 - **Native ACE**: If guest code gains native arbitrary code execution (JNI, unchecked FFM, JVM C2 exploit) inside the same process, it can overwrite sibling thread stacks or heaps. Untrusted native/parser workloads require **Portal process isolation**.
 
-## Baseline Policy Surfaces (`NO_EXEC_HOTSPOT`)
+## Baseline Policy Surfaces (`ProcessLockdown.Preset.MAZEWALL`)
 
-`PolicyPresets.NO_EXEC_HOTSPOT` (and `ProcessPolicies.denyProcessCreation`) blocks process-creation and asynchronous execution escape vectors across the process:
+`ProcessLockdown.Preset` exposes exactly three presets: `MAZEWALL` (hardened default, folding the former `MAZEWALL_STRICT`), `ELASTICSEARCH`, and `OPENSEARCH`. `ELASTICSEARCH` (`{EXECVE, EXECVEAT, FORK, VFORK}`) and `OPENSEARCH` (`+ PTRACE, PROCESS_VM_READV, PROCESS_VM_WRITEV, PIDFD_GETFD`) carry `isUpstreamCompatibilityOnly = true` and exist strictly for upstream syscall parity.
+
+`ProcessLockdown.builder(preset)` (and Kotlin `ProcessLockdown.install(preset) { ... }`) executes an atomic **Landlock-then-Seccomp** transaction under `ContainmentStateRegistry.withProcessWriteLock` and defaults Landlock to `LandlockProcessScope.PROCESS_WIDE_TSYNC` (fail-closed requiring ABI v8+; `CALLING_THREAD_ONLY` is explicit opt-in). Composable fluent toggles (`blockProcessCreation()`, `blockCrossProcessInspection()`, `blockNetwork()`, `blockFilesystemMutations()`, `denyExecutableMappings()`) are available directly on `ProcessPolicyBuilder`, `WorkerPolicyBuilder`, and `ProcessLockdown.Builder`.
+
+`ProcessPolicyBuilder.denyList().blockProcessCreation().build()` and `ProcessLockdown.Preset.MAZEWALL` block process-creation and asynchronous execution escape vectors across the process:
 
 - `execve`, `execveat`
-- `memfd_create`
-- `io_uring_setup`, `io_uring_enter` (prevents kernel async ring bypasses of synchronous syscall inspection)
+- `memfd_create`, `memfd_secret`
+- `io_uring_setup`, `io_uring_enter`, `io_uring_register` (prevents kernel async ring bypasses of synchronous syscall inspection)
 - `clone3` (unconditionally trapped with `ENOSYS` so `glibc`/runtimes fall back to inspectable `clone`)
 
-Under `NO_EXEC_HOTSPOT` and default hard lockdown, zero process-creation capability exists (`ProcessLockdown.Installation.spawnerChannelOpen == false`): `ContainmentChildLaunch.requireUnfiltered` fails closed on child spawns, with no ambient spawner and no silent fallback.
+Under `ProcessLockdown.Preset.MAZEWALL` and default hard lockdown, zero process-creation capability exists (`ProcessLockdown.Receipt.spawnerChannelOpen == false`): `ContainmentChildLaunch.requireUnfiltered` fails closed on child spawns, with no ambient spawner and no silent fallback.
 
 ### Opt-In Pre-Lockdown Catalog Spawning (`SealedProcessSpawner`)
 
-Workloads that must retain Tier 1 `NO_EXEC_HOTSPOT` on the host JVM while spawning a fixed set of `MazewallProcess` commands can explicitly configure and open an experimental [SealedProcessSpawner](../../enforcer/src/main/kotlin/io/mazewall/enforcer/api/SealedProcessSpawner.kt) **before** calling `ProcessLockdown.install(...)`. This launches one pre-lockdown `-Xint` pure-JVM helper over an `AF_UNIX` `SOCK_SEQPACKET` channel with `PR_SET_DUMPABLE = 0`, dual parent-death detection (`SOCK_SEQPACKET` EOF + `pidfd_open`), immutable binary/classpath verification, pre-exec Layer 1 Landlock, Layer 1 `TSYNC` Seccomp (denying `personality(READ_IMPLIES_EXEC)` and dangerous kernel surfaces), typed `ArgSlot` validation (`openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)`), and Layer 2 child confinement protecting both host and helper PIDs/PGIDs. Concurrent or subsequent `ProcessLockdown.install(...)` records `spawnerChannelOpen = true` on `ProcessLockdown.Installation`; because host ACE can invoke the open socket FD directly, the effective blast radius is the union of all sealed catalog entries (see [proposal-sealed-process-spawner.md](proposal-sealed-process-spawner.md)).
+Workloads that must retain Tier 1 `ProcessLockdown.Preset.MAZEWALL` on the host JVM while spawning a fixed set of `MazewallProcess` commands can explicitly configure and open an experimental [SealedProcessSpawner](../../enforcer/src/main/kotlin/io/mazewall/enforcer/api/SealedProcessSpawner.kt) **before** calling `ProcessLockdown.install(...)`. This launches one pre-lockdown `-Xint` pure-JVM helper over an `AF_UNIX` `SOCK_SEQPACKET` channel with `PR_SET_DUMPABLE = 0`, dual parent-death detection (`SOCK_SEQPACKET` EOF + `pidfd_open`), immutable binary/classpath verification, pre-exec Layer 1 Landlock, Layer 1 `TSYNC` Seccomp (denying `personality(READ_IMPLIES_EXEC)` and dangerous kernel surfaces), typed `ArgSlot` validation (`openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)`), and Layer 2 child confinement protecting both host and helper PIDs/PGIDs. Concurrent or subsequent `ProcessLockdown.install(...)` records `spawnerChannelOpen = true` on `ProcessLockdown.Receipt`; because host ACE can invoke the open socket FD directly, the effective blast radius is the union of all sealed catalog entries (see [proposal-sealed-process-spawner.md](proposal-sealed-process-spawner.md)).
 
 ## Deployment & Kernel Constraints
 
@@ -70,7 +74,7 @@ On JDK 25 (with `SecurityManager` / `AccessControlException` permanently removed
 
 ### Recommended Catch & Blocking Pattern
 
-1. **Inside managed execution** (`ManagedRuntime`, `ContainedExecutors`, `SandboxDispatcher`, Spring AOP): catch `io.mazewall.enforcer.api.ContainmentViolationException` (subclass of `io.mazewall.platform.MazewallException`). It preserves `evidence` and, when available, structured `errno` / `syscallNr`.
+1. **Inside managed execution** (`ManagedRuntime`, `ContainedExecutors`, Spring AOP): catch `io.mazewall.enforcer.api.ContainmentViolationException` (subclass of `io.mazewall.platform.MazewallException`). It preserves `evidence` and, when available, structured `errno` / `syscallNr`.
 2. **Outside managed wrappers** (e.g., `installOnProcess` or global HTTP `@RestControllerAdvice` / servlet filters where raw JDK `IOException`s bubble out): catch `ContainmentViolationException` first, then pass fallback `IOException` / `Exception` instances to `ContainmentViolationDetector.diagnose(throwable)`, which walks the full cause and suppressed chain.
 3. **Auto-block vs. alert:**
    - **`OBSERVED_POLICY_DENIAL`** (structured/wrapped `ContainmentViolationException`): high-confidence containment breach signal — safe to trigger automated session/IP blocking, WAF rules, and alerting.
@@ -78,6 +82,6 @@ On JDK 25 (with `SecurityManager` / `AccessControlException` permanently removed
 
 ### Preset & Syscall Boundary Hardening
 
-- Default-allow presets (`NO_EXEC`, `NO_EXEC_HOTSPOT`, `NO_EXEC_NO_FS_WRITE`, `DEFAULT_SAFE`, `PURE_COMPUTE_UNSAFE`, `PURE_COMPUTE`) and `ProcessPolicies.denyProcessCreation` block `FORK`, `VFORK`, `UNSHARE`, `SETNS`, `MEMFD_SECRET`, `USERFAULTFD`, `BPF`, and `IO_URING_REGISTER`.
-- `NO_NETWORK` and `ProcessPolicies.denyNetwork` explicitly opt into `allowNonThreadClone()` while blocking `IO_URING_SETUP`/`ENTER`/`REGISTER`.
+- `ProcessLockdown.Preset.MAZEWALL` and `blockProcessCreation()` block `FORK`, `VFORK`, `UNSHARE`, `SETNS`, `MEMFD_CREATE`, `MEMFD_SECRET`, `USERFAULTFD`, `BPF`, and `IO_URING_*` (with `MAZEWALL` also blocking `PTRACE`, `PROCESS_VM_*`, `PIDFD_GETFD`, and non-thread `CLONE`).
+- `blockNetwork()` blocks `SyscallGroups.NETWORK_ALL` and `SyscallGroups.IO_URING`; callers opting out of process-creation restrictions call `allowNonThreadClone()` explicitly.
 - `ThreadCloneInspector` enforces `allowNonThreadClone` on default-`ACT_ALLOW` policies, and `PolicyDefinition.applyIoUringRules` blocks all `SyscallGroups.IO_URING` entry points whenever default action != `ACT_ALLOW`, Landlock filesystem or TCP enforcement is active, or **any** syscall is restricted (unless explicitly opted out), backed by the exhaustive `SyscallFamily` taxonomy.

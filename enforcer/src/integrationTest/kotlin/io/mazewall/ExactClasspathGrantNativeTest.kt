@@ -45,7 +45,7 @@ class ExactClasspathGrantNativeTest : BaseIntegrationTest() {
     ) {
         System.setProperty("io.mazewall.fallback", "FAIL")
         System.setProperty("java.class.path", System.getProperty("java.class.path") + File.pathSeparator + artifact)
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
+        val policy = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
         Executors.newSingleThreadExecutor().use { worker ->
             assertEquals(
                 42,
@@ -83,9 +83,9 @@ class ExactClasspathGrantNativeTest : BaseIntegrationTest() {
         sibling: String,
     ) {
         val path = Path.of(artifact)
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(path).build()
+        val policy = WorkerPolicyBuilder.denyList().allowFsRead(path).build()
         val timeout = Duration.ofSeconds(10)
-        ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout).use { runtime ->
+        ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout).use { runtime ->
             val domain = runtime.prepare(policy, DomainLimits(2, 2))
             repeat(2) {
                 assertEquals(

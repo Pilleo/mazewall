@@ -7,7 +7,7 @@ import io.mazewall.enforcer.api.OperationAdapter
 import io.mazewall.enforcer.api.OperationBinding
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.TcpPortPolicy
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.internal.execution.CheckedAttachPhase
@@ -142,14 +142,14 @@ class ExecutionAcquisitionCoverageTest {
             out.closeEntry()
         }
         val data = Files.writeString(dir.resolve("data.txt"), "abc")
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(jar, data).build()
-        val otherPolicy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(jar).build()
+        val policy = WorkerPolicyBuilder.denyList().allowFsRead(jar, data).build()
+        val otherPolicy = WorkerPolicyBuilder.denyList().allowFsRead(jar).build()
         URLClassLoader(arrayOf(jar.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
             val cls = loader.loadClass("cov.SampleOp")
-            val resources = PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, cls, setOf(data))
+            val resources = PreparedOperationResources.resolve(policy, cls, setOf(data))
             try {
-                val worker = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy)
-                val otherWorker = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, otherPolicy)
+                val worker = CanonicalPolicyArtifact.worker(policy)
+                val otherWorker = CanonicalPolicyArtifact.worker(otherPolicy)
                 val valid = OperationBinding("cov-op", OperationAdapter.CALLABLE, resources.implementationSha256, resources.resourceGeneration, mapOf("entryPoint" to "go()I"))
                 val real = LinuxNative.snapshot()
 
@@ -214,12 +214,12 @@ class ExecutionAcquisitionCoverageTest {
         val outside = Files.writeString(dir.resolve("outside.txt"), "no")
         val real = LinuxNative.snapshot()
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsRead(readDir)
             .allowFsWrite(writeDir)
             .build()
         val otherPolicy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsRead(readDir)
             .build()
         val captured = PreparedResourceSet.capture(policy.definition, real, setOf(readFile))
@@ -242,7 +242,7 @@ class ExecutionAcquisitionCoverageTest {
         // Strict read-only path overlapping writable directory fails closed.
         val writeFile = Files.writeString(writeDir.resolve("mutable.txt"), "x")
         val overlap = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsRead(writeDir)
             .allowFsWrite(writeDir)
             .build()
@@ -262,7 +262,7 @@ class ExecutionAcquisitionCoverageTest {
         @TempDir dir: Path,
     ) {
         val readDir = Files.createDirectory(dir.resolve("r"))
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(readDir).build()
+        val policy = WorkerPolicyBuilder.denyList().allowFsRead(readDir).build()
         val env = InstallationEnvironment.capture(Platform.FallbackBehavior.FAIL)
         val otherEnv = InstallationEnvironment.capture(Platform.FallbackBehavior.FAIL)
         val resources = PreparedResourceSet.capture(policy.definition, env.native)
@@ -277,7 +277,7 @@ class ExecutionAcquisitionCoverageTest {
             val outcome = landlock.mapRetainedAcquisition(LinuxNative.SyscallResult.Error(22, -22L)) {}
             assertIs<LandlockFdOutcome.Err>(outcome)
 
-            val noLandlock = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+            val noLandlock = WorkerPolicyBuilder.denyList().build()
             assertNull(PreparedLandlock.prepare(noLandlock.definition, env, landlock))
 
             val abi = env.platform.capabilities.matrix.landlockAbiVersion
@@ -342,7 +342,7 @@ class ExecutionAcquisitionCoverageTest {
         assertTrue(DomainHelperState.Released().isReleased)
 
         assertFailsWith<IllegalArgumentException> {
-            ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, Duration.ZERO, Duration.ofSeconds(1))
+            ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), Duration.ZERO, Duration.ofSeconds(1))
         }
         assertEquals(ManagedRuntimeAcquisitionStatus.Complete(null), owner.retire(Duration.ofSeconds(1)))
         assertEquals(ManagedRuntimeAcquisitionStatus.Complete(null), owner.retire(Duration.ofSeconds(1)))

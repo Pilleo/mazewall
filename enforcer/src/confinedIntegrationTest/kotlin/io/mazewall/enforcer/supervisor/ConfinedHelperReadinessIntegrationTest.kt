@@ -9,7 +9,6 @@ import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.PolicyState
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.TrustedPolicyReview
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
@@ -144,10 +143,10 @@ class ConfinedHelperReadinessIntegrationTest {
         LinuxNative.setEngine(observing)
         val timeout = Duration.ofSeconds(10)
         try {
-            val runtime = ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout)
+            val runtime = ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout)
             try {
                 val owner = current()
-                val domain = runtime.prepare(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(Syscall.CONNECT).build(), DomainLimits(1, 1))
+                val domain = runtime.prepare(WorkerPolicyBuilder.denyList().block(Syscall.CONNECT).build(), DomainLimits(1, 1))
                 val invocation = runtime.submit(domain, Callable { 42 })
                 assertEquals(42, invocation.result().toCompletableFuture().get(5, TimeUnit.SECONDS))
                 assertEquals(2, installations.size, "Exactly one Tier1 and one worker filter must be observed")
@@ -219,9 +218,9 @@ class ConfinedHelperReadinessIntegrationTest {
             println("MANAGED_BOOTSTRAP daemon=${context.daemonProcess.pid()} helper=${helper.identity} ancestry=${helper.ancestry.canonical}")
             reviewedSupport.forEach { println("SUPPORT path=${it.path} sha256=${it.sha256} no-writers=disposable-fixture-lifetime") }
             URLClassLoader(arrayOf(operationJar.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
-                PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("fixture.Operation"), emptySet()).use { resources ->
+                PreparedOperationResources.resolve(policy, loader.loadClass("fixture.Operation"), emptySet()).use { resources ->
                     val binding = OperationBinding("readiness", OperationAdapter.CALLABLE, resources.implementationSha256, resources.resourceGeneration, mapOf("entryPoint" to "call()I"))
-                    val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy), emptySet(), emptyMap())
+                    val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(policy), emptySet(), emptyMap())
                     val reviewed = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("fixture", document.sha256(), emptySet()), binding)
                     verifyManagedRuntimeLifecycle(
                         ReadinessContext(case, readable, effects, resources, context, reviewedSupport, reviewed, process, process.onExit()),
@@ -278,7 +277,7 @@ class ConfinedHelperReadinessIntegrationTest {
         val support = (classpath + mapped + listOf(Path.of(System.getProperty("java.home"), "lib/modules"))).map { it.toRealPath() }.distinct()
         val reviewedSupport = support.map { ReviewedHelperSupport(it, digest(it)) }
         val builder = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsRead(application)
             .allowFsRead(operationJar)
             .block(Syscall.CONNECT)
@@ -293,7 +292,7 @@ class ConfinedHelperReadinessIntegrationTest {
         helperIdentity: io.mazewall.enforcer.internal.supervisor.ProcessIdentity,
     ) {
         val timeout = Duration.ofSeconds(10)
-        val runtime = ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout)
+        val runtime = ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout)
         try {
             val native = LinuxNative.snapshot()
             val denied = native.raw.syscall(Syscall.EXECVE.numberFor(Arch.current()).toLong())
@@ -419,7 +418,7 @@ class ConfinedHelperReadinessIntegrationTest {
             val worker = Thread.currentThread().name.startsWith("mazewall-domain-") && !Thread.currentThread().name.endsWith("resource-retirement")
             if (armed && !injected && case == ReadinessCase.KnownWorkerLandlock && worker) {
                 injected = true
-                val narrower = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(application).build()
+                val narrower = WorkerPolicyBuilder.denyList().allowFsRead(application).build()
                 ContainedExecutors.installOnCurrentThread(narrower).use { it.requireInstalled() }
             }
             if (armed && case == ReadinessCase.WorkerAncestry && worker && path.fileName.toString() == "timens_offsets") {

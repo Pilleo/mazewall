@@ -244,7 +244,11 @@ class BillOfBehaviorTest {
             )
 
         // Deny-list mode base policy (blocks OPEN, so should unblock it)
-        val denyPolicy = io.mazewall.enforcer.api.Policy.PURE_COMPUTE_UNSAFE
+        val denyPolicy = io.mazewall.enforcer.api.ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build()
         val compiledDeny = bob.toPolicyAllowingIncomplete(denyPolicy)
         assertEquals(setOf("/read"), compiledDeny.allowedFsReadPaths.map { it.value }.toSet())
         assertEquals(setOf("/write"), compiledDeny.allowedFsWritePaths.map { it.value }.toSet())
@@ -252,7 +256,8 @@ class BillOfBehaviorTest {
         // Allow-list mode base policy
         val policy = bob.toPolicyAllowingIncomplete(
             io.mazewall.enforcer.api.ProcessPolicyBuilder
-                .denyList(io.mazewall.enforcer.api.RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(
                     io.mazewall.platform.syscall.SeccompAction
                     .ACT_ERRNO(),
@@ -280,9 +285,18 @@ class BillOfBehaviorTest {
             )
 
         // Deny-list base DSL
-        val dslDeny = bob.toDslAllowingIncomplete("Policy.PURE_COMPUTE_UNSAFE", io.mazewall.enforcer.api.Policy.PURE_COMPUTE_UNSAFE)
-        assertTrue(dslDeny.contains("WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)"))
-        assertTrue(dslDeny.contains(".base(Policy.PURE_COMPUTE_UNSAFE)"))
+        val dslDeny =
+            bob
+                .toDslAllowingIncomplete(
+                    "io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().block(Syscall.OPEN).build()",
+                    io.mazewall.enforcer.api.ProcessPolicyBuilder
+                        .denyList()
+                        .blockNetwork()
+                        .blockProcessCreation()
+                        .block(Syscall.OPEN)
+                        .build(),
+                )
+        assertTrue(dslDeny.contains("WorkerPolicyBuilder.from(io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().block(Syscall.OPEN).build())"))
         assertTrue(dslDeny.contains("Syscall.OPEN"))
         assertTrue(dslDeny.contains(".allowFsRead(\"/read\")"))
         assertTrue(dslDeny.contains(".allowFsWrite(\"/write\")"))
@@ -290,13 +304,14 @@ class BillOfBehaviorTest {
         // Allow-list base DSL
         val allowBase =
             io.mazewall.enforcer.api.ProcessPolicyBuilder
-                .denyList(io.mazewall.enforcer.api.RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(
                     io.mazewall.platform.syscall.SeccompAction
                     .ACT_ERRNO(),
                 ).build()
         val dslAllow = bob.toDslAllowingIncomplete(
-            "ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).defaultAction(SeccompAction.ACT_ERRNO()).build()",
+            "ProcessPolicyBuilder.denyList().denyExecutableMappings().defaultAction(SeccompAction.ACT_ERRNO()).build()",
             allowBase,
         )
         assertTrue(dslAllow.contains(".allow("))
@@ -331,7 +346,13 @@ class BillOfBehaviorTest {
                 ),
             )
 
-        val policy = bob.toPolicyAllowingIncomplete(io.mazewall.enforcer.api.Policy.PURE_COMPUTE_UNSAFE)
+        val policy = bob.toPolicyAllowingIncomplete(
+            io.mazewall.enforcer.api.ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build(),
+        )
 
         // Verifying the compiled policy allowed paths are pruned to keep the most generic parent (covers all children)!
         assertEquals(setOf("/home", "/tmp"), policy.allowedFsReadPaths.map { it.value }.toSet())
@@ -525,7 +546,7 @@ class BillOfBehaviorTest {
     fun `toDsl without coverage evidence is incomplete`() {
         val bob = BillOfBehavior(opens = setOf("/tmp/a"))
         assertFailsWith<IncompleteProfileException> {
-            bob.toDsl()
+            bob.toDsl(coverage = ProfilingCoverage.absent())
         }
     }
 
@@ -562,7 +583,7 @@ class BillOfBehaviorTest {
     fun `toDsl should throw on observed execs without allowIncomplete`() {
         val bob = BillOfBehavior(execs = setOf("/usr/bin/bash"))
         assertFailsWith<IncompleteProfileException> {
-            bob.toDsl()
+            bob.toDsl(coverage = ProfilingCoverage.absent())
         }
     }
 
@@ -570,7 +591,7 @@ class BillOfBehaviorTest {
     fun `toDsl should throw on observed connects without allowIncomplete`() {
         val bob = BillOfBehavior(connects = setOf(NetworkEndpoint("127.0.0.1", 8080)))
         assertFailsWith<IncompleteProfileException> {
-            bob.toDsl()
+            bob.toDsl(coverage = ProfilingCoverage.absent())
         }
     }
 

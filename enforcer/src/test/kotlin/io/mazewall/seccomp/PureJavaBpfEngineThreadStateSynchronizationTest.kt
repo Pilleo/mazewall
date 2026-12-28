@@ -67,7 +67,13 @@ class PureJavaBpfEngineThreadStateSynchronizationTest {
         }
         LinuxNative.setEngine(mockEngine)
 
-        val policy = Policy.PURE_COMPUTE_UNSAFE.definition.compile(Arch.current())
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build()
+            .definition
+            .compile(Arch.current())
 
         // Ensure initially uninitialized/unprivileged
         assertEquals(EngineState.UnprivilegedImpl, PureJavaBpfEngine.state)

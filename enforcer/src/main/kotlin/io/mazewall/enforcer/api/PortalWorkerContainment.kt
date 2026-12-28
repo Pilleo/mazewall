@@ -197,7 +197,12 @@ public object PortalWorkerContainment {
             "Dedicated process filesystem containment requires Landlock TSYNC (ABI 8+)"
         }
         lockNonDumpable(native)
-        val landlockPolicy = ProcessPolicies.workerFilesystem(RuntimeProfile.HOTSPOT_JIT).definition
+        val landlockPolicy =
+            WorkerPolicyBuilder
+                .denyList()
+                .allowJvmClasspath()
+                .build()
+                .definition
         val seccompDefinition =
             workerPolicyDefinition(
                 allowScratchFsWrites = allowScratchFsWrites,

@@ -2,7 +2,6 @@ package io.mazewall.spring;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import io.mazewall.enforcer.api.RuntimeProfile;
 import io.mazewall.spring.fixture.SharedOperation;
 import java.io.File;
 import java.net.URL;

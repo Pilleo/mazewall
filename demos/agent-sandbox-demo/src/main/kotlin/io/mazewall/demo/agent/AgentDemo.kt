@@ -6,7 +6,6 @@ import dev.langchain4j.data.message.AiMessage
 import dev.langchain4j.data.message.ToolExecutionResultMessage
 import dev.langchain4j.model.chat.ChatLanguageModel
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.Supervision
 import io.mazewall.platform.syscall.Syscall
@@ -91,11 +90,11 @@ private fun runAgentScenarioConfigured(
         // We block highly sensitive system administration syscalls for the entire process,
         // ensuring that even if an attacker achieves Arbitrary Code Execution (ACE) on any thread, 
         // they cannot escape the container namespace boundary via mount, ptrace, unshare, etc.
-        val processBaseline = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+        val processBaseline = ProcessPolicyBuilder.denyList()
             .allowMmapExec()
             .block(Syscall.PTRACE, Syscall.MOUNT, Syscall.UNSHARE, Syscall.CHROOT)
             .build()
-        ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, processBaseline, Duration.ofSeconds(30), Duration.ofSeconds(5)).use { runtime ->
+        ManagedRuntime.open(processBaseline, Duration.ofSeconds(30), Duration.ofSeconds(5)).use { runtime ->
             println("[MAZEWALL] Tier 1 Process-wide containment applied (blocked PTRACE, MOUNT, UNSHARE, CHROOT).")
             return runAgentScenario(runtime, scenario, expected)
         }

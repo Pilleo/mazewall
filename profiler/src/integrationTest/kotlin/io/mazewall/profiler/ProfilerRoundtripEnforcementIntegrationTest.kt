@@ -43,7 +43,14 @@ class ProfilerRoundtripEnforcementIntegrationTest : BaseIntegrationTest() {
                 assertFalse(secretPath in result.behavior.opens, "Unexpected $secretPath in opens")
                 assertFalse(secretPath in result.behavior.fsWritePaths, "Unexpected $secretPath in fsWritePaths")
 
-                val policy = result.behavior.toPolicy(base = Policy.PURE_COMPUTE_UNSAFE, coverage = result.coverage)
+                val policy = result.behavior.toPolicy(
+                    base = ProcessPolicyBuilder
+                    .denyList()
+                    .blockNetwork()
+                    .blockProcessCreation()
+                    .build(),
+                    coverage = result.coverage,
+                )
                 val outcome = CompletableFuture<Unit>()
                 val worker = Thread.ofPlatform().start {
                     try {

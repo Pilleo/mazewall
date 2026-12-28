@@ -85,10 +85,64 @@ public class WorkerPolicyBuilder private constructor(
     public fun allowFsReadWrite(vararg files: File): WorkerPolicyBuilder = apply { files.forEach { allowFsReadWrite(it.path) } }
 
     @IgnorableReturnValue
+    public fun allowFsExecute(vararg paths: String): WorkerPolicyBuilder =
+        apply {
+            paths.forEach { configuration = configuration.allowFsExecute(it) }
+        }
+
+    @IgnorableReturnValue
+    public fun allowFsExecute(path: SandboxedPath): WorkerPolicyBuilder =
+        apply {
+            configuration = configuration.allowFsExecute(path)
+        }
+
+    @IgnorableReturnValue
+    public fun allowFsExecute(vararg paths: Path): WorkerPolicyBuilder = apply { paths.forEach { allowFsExecute(it.toString()) } }
+
+    @IgnorableReturnValue
+    public fun allowFsExecute(vararg files: File): WorkerPolicyBuilder = apply { files.forEach { allowFsExecute(it.path) } }
+
+    @IgnorableReturnValue
+    public fun tcpConnectPolicy(policy: TcpPortPolicy): WorkerPolicyBuilder =
+        apply {
+            configuration = configuration.tcpConnectPolicy(policy)
+        }
+
+    @IgnorableReturnValue
+    public fun allowTcpConnectPorts(vararg ports: Int): WorkerPolicyBuilder =
+        apply {
+            configuration = configuration.allowTcpConnectPortSet(ports.toSet())
+        }
+
+    @IgnorableReturnValue
+    public fun tcpBindPolicy(policy: TcpPortPolicy): WorkerPolicyBuilder =
+        apply {
+            configuration = configuration.tcpBindPolicy(policy)
+        }
+
+    @IgnorableReturnValue
+    public fun allowTcpBindPorts(vararg ports: Int): WorkerPolicyBuilder =
+        apply {
+            configuration = configuration.allowTcpBindPortSet(ports.toSet())
+        }
+
+    @IgnorableReturnValue
     public fun allowJvmClasspath(): WorkerPolicyBuilder = apply { configuration = configuration.allowJvmClasspath() }
 
     @IgnorableReturnValue
-    public fun forRuntime(runtime: RuntimeProfile): WorkerPolicyBuilder = apply { configuration.forRuntime(runtime) }
+    public fun blockProcessCreation(): WorkerPolicyBuilder = apply { configuration.blockProcessCreation() }
+
+    @IgnorableReturnValue
+    public fun blockCrossProcessInspection(): WorkerPolicyBuilder = apply { configuration.blockCrossProcessInspection() }
+
+    @IgnorableReturnValue
+    public fun blockNetwork(): WorkerPolicyBuilder = apply { configuration.blockNetwork() }
+
+    @IgnorableReturnValue
+    public fun blockFilesystemMutations(): WorkerPolicyBuilder = apply { configuration.blockFilesystemMutations() }
+
+    @IgnorableReturnValue
+    public fun denyExecutableMappings(): WorkerPolicyBuilder = apply { configuration.denyExecutableMappings() }
 
     @JvmOverloads
     @IgnorableReturnValue
@@ -122,15 +176,25 @@ public class WorkerPolicyBuilder private constructor(
 
     public companion object {
         @JvmStatic
-        public fun denyList(runtime: RuntimeProfile): WorkerPolicyBuilder = WorkerPolicyBuilder(PolicyBuilder<PolicyScope.ThreadLocalOnly>().forRuntime(runtime))
+        public fun denyList(): WorkerPolicyBuilder = WorkerPolicyBuilder(PolicyBuilder<PolicyScope.ThreadLocalOnly>())
 
         @JvmStatic
-        public fun allowList(runtime: RuntimeProfile): WorkerPolicyBuilder =
+        public fun allowList(): WorkerPolicyBuilder =
             WorkerPolicyBuilder(
                 PolicyBuilder<PolicyScope.ThreadLocalOnly>()
                     .defaultAction(SeccompAction.ACT_ERRNO())
-                    .forRuntime(runtime)
                     .apply { JvmFloorPresets.fullJvmFloor().forEach { allow(it) } },
+            )
+
+        @JvmStatic
+        public fun from(base: Policy<*, *>): WorkerPolicyBuilder = from(base.definition)
+
+        @JvmStatic
+        public fun from(base: PolicyDefinition<*>): WorkerPolicyBuilder =
+            WorkerPolicyBuilder(
+                PolicyBuilder<PolicyScope.ThreadLocalOnly>().apply {
+                    copyBaseFrom(base, adoptDefaultAction = true)
+                },
             )
     }
 }

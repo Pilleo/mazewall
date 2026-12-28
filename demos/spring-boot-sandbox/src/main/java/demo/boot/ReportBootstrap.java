@@ -101,7 +101,7 @@ final class ReportBootstrap implements AutoCloseable {
                     + " generation=" + resources.getResourceGeneration()
                     + " reviewer=" + external.getProperty("reviewer"));
             // Explicit operator-owned platform bootstrap; process baseline is permanent, not starter magic.
-            var runtime = ManagedRuntime.open(PROFILE, Policy.NO_EXEC_HOTSPOT, BUDGET, BUDGET);
+            var runtime = ManagedRuntime.open(PROFILE, ProcessPolicyBuilder.denyList().blockProcessCreation().build(), BUDGET, BUDGET);
             try {
                 var state = new ReportState();
                 var lifecycle = new DomainLifecycle(runtime, artifact, new DomainLimits(1, 4), resources, Duration.ofMillis(50),

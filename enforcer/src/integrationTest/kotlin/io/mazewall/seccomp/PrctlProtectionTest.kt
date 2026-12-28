@@ -43,7 +43,7 @@ class PrctlProtectionTest : BaseIntegrationTest() {
     @EnabledIfLinuxAndSupported
     fun `prctl PR_SET_NAME is allowed under default strict policy`() {
         val executor = Executors.newSingleThreadExecutor()
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val policy = ProcessPolicyBuilder.denyList().build()
 
         try {
             executor
@@ -71,7 +71,7 @@ class PrctlProtectionTest : BaseIntegrationTest() {
     @EnabledIfLinuxAndSupported
     fun `prctl PR_GET_NAME is allowed under default strict policy`() {
         val executor = Executors.newSingleThreadExecutor()
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val policy = ProcessPolicyBuilder.denyList().build()
 
         try {
             executor
@@ -102,7 +102,7 @@ class PrctlProtectionTest : BaseIntegrationTest() {
     @EnabledIfLinuxAndSupported
     fun `unsafe prctl options are blocked by default strict policy`() {
         val executor = Executors.newSingleThreadExecutor()
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val policy = ProcessPolicyBuilder.denyList().build()
 
         try {
             assertFailsWith<ExecutionException> {
@@ -136,7 +136,7 @@ LinuxNative.process
     @EnabledIfLinuxAndSupported
     fun `unsafe prctl options are allowed when allowUnsafePrctl is explicitly set`() {
         val executor = Executors.newSingleThreadExecutor()
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowUnsafePrctl().build()
+        val policy = ProcessPolicyBuilder.denyList().allowUnsafePrctl().build()
 
         try {
             executor

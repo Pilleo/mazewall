@@ -3,7 +3,6 @@ import io.mazewall.enforcer.api.ContainmentViolationEvidence
 import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
 import io.mazewall.ffi.NativeConstants
@@ -83,8 +82,8 @@ class ProtectionDemonstrationTest {
     }
 
     fun protectedMemfdBody() {
-        OwnedDemoRuntime.run(Policy.NO_EXEC_HOTSPOT) { runtime ->
-            val domain = runtime.prepare(Policy.NO_EXEC, DomainLimits(1, 1))
+        OwnedDemoRuntime.run(ProcessPolicyBuilder.denyList().blockProcessCreation().build()) { runtime ->
+            val domain = runtime.prepare(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), DomainLimits(1, 1))
             OwnedDemoRuntime.await(
                 runtime.submit(
                     domain,
@@ -124,8 +123,8 @@ class ProtectionDemonstrationTest {
     }
 
     fun protectedMappingBody() {
-        OwnedDemoRuntime.run(Policy.NO_EXEC_HOTSPOT) { runtime ->
-            val domain = runtime.prepare(ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build(), DomainLimits(1, 1))
+        OwnedDemoRuntime.run(ProcessPolicyBuilder.denyList().blockProcessCreation().build()) { runtime ->
+            val domain = runtime.prepare(ProcessPolicyBuilder.denyList().denyExecutableMappings().build(), DomainLimits(1, 1))
             val outcome =
                 OwnedDemoRuntime.await(
                     runtime.submit(
@@ -195,7 +194,7 @@ class ProtectionDemonstrationTest {
 
     fun protectedTraversalBody() {
         // PURE_COMPUTE includes PURE_COMPUTE_UNSAFE and blocks OPENAT, and automatically enables Landlock
-        OwnedDemoRuntime.run(Policy.NO_EXEC_HOTSPOT) { runtime ->
+        OwnedDemoRuntime.run(ProcessPolicyBuilder.denyList().blockProcessCreation().build()) { runtime ->
             val domain = runtime.prepare(Policy.PURE_COMPUTE, DomainLimits(1, 1))
             assertFailsWith<ExecutionException> {
                 runtime
@@ -230,7 +229,7 @@ class ProtectionDemonstrationTest {
     @OptIn(MazewallInternal::class)
     fun protectedNativeOpenBody() {
         // PURE_COMPUTE uses PURE_COMPUTE_UNSAFE and automatically enables Landlock
-        OwnedDemoRuntime.run(Policy.NO_EXEC_HOTSPOT) { runtime ->
+        OwnedDemoRuntime.run(ProcessPolicyBuilder.denyList().blockProcessCreation().build()) { runtime ->
             val domain = runtime.prepare(Policy.PURE_COMPUTE, DomainLimits(1, 1))
             OwnedDemoRuntime.await(
                 runtime.submit(

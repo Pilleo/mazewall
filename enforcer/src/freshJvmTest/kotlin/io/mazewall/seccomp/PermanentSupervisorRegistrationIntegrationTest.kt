@@ -50,7 +50,7 @@ class PermanentSupervisorRegistrationIntegrationTest : BaseIntegrationTest() {
         }
         val policy =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowMmapExec()
                 .block(Syscall.CREAT)
                 .build()

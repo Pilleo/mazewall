@@ -2,7 +2,6 @@ package io.mazewall.enforcer.diagnostics
 
 import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeMapping
 import io.mazewall.platform.fd.FileDescriptor

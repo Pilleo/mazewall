@@ -1,7 +1,6 @@
 package demo
 
 import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.InProcessDomain
@@ -10,9 +9,9 @@ import java.util.concurrent.Callable
 
 object SafeRunner {
     internal val policy =
-        WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE)
-            .base(Policy.NO_EXEC)
-            .base(Policy.NO_NETWORK)
+        WorkerPolicyBuilder.denyList().denyExecutableMappings()
+            .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
+            .base(ProcessPolicyBuilder.denyList().allowNonThreadClone().blockNetwork().build())
             .build()
 
     fun run(payload: String) = runContained { VulnerableLogger.log(payload) }
@@ -31,10 +30,10 @@ object SafeRunner {
         }
 
     private fun <T> withContainedDomain(action: (ManagedRuntime, InProcessDomain) -> T): T =
-        OwnedDemoRuntime.run(Policy.NO_EXEC_HOTSPOT) { runtime ->
+        OwnedDemoRuntime.run(ProcessPolicyBuilder.denyList().blockProcessCreation().build()) { runtime ->
             val domain = runtime.prepare(policy, DomainLimits(1, 1))
             println("\u001b[32;1m[STATUS] BEHAVIORAL PROTECTION: ACTIVE\u001b[0m")
-            println("Contract: Policy.NO_EXEC + Policy.NO_NETWORK")
+            println("Contract: ProcessPolicyBuilder.denyList().blockProcessCreation().build() + ProcessPolicyBuilder.denyList().allowNonThreadClone().blockNetwork().build()")
             val benign = "benign demo input"
             check(OwnedDemoRuntime.await(runtime.submit(domain, Callable { VulnerableLogger.log(benign) })) == "Logged: $benign") {
                 "benign logging failed on the restricted worker"

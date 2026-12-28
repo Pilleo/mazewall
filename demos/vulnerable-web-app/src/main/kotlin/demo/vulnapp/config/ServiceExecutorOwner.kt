@@ -1,7 +1,6 @@
 package demo.vulnapp.config
 
 import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.DrainReport
@@ -300,7 +299,7 @@ internal class ProfiledServiceExecutor(
 
 internal class ServiceExecutorOwner(
     internal val drainTimeout: Duration,
-    private val openRuntime: () -> ManagedRuntime = { ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, Duration.ofSeconds(SERVICE_PREPARATION_SECONDS), drainTimeout) },
+    private val openRuntime: () -> ManagedRuntime = { ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), Duration.ofSeconds(SERVICE_PREPARATION_SECONDS), drainTimeout) },
 ) {
     private sealed interface RuntimeLifecycle {
         data object Idle : RuntimeLifecycle

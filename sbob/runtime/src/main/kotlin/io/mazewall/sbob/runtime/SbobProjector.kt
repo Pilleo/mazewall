@@ -1,7 +1,6 @@
 package io.mazewall.sbob.runtime
 
 import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.sbob.schema.RuntimeProfileDocument
@@ -35,7 +34,7 @@ internal object SbobProjector {
     fun project(
         document: RuntimeProfileDocument,
         base: Policy<*, Uncompiled>,
-        runtime: RuntimeProfile,
+        denyExecutableMappings: Boolean,
         container: String?,
         baseCwd: Path?,
     ): SbobProjection {
@@ -55,9 +54,8 @@ internal object SbobProjector {
         val sections = resolveSections(document, container)
         val builder =
             WorkerPolicyBuilder
-                .denyList(runtime)
-                .base(base.definition)
-                .forRuntime(runtime)
+                .from(base.definition)
+                .apply { if (denyExecutableMappings) denyExecutableMappings() }
 
         val subtractedSyscalls = SbobProjectionSections.projectSyscalls(builder, base.definition, sections, entries)
         SbobProjectionSections.projectOpens(builder, base.definition, sections, baseCwd, entries)

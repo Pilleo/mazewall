@@ -34,7 +34,8 @@ class ProfilerInstallerTest {
                 ProfilerInstaller.installProfilingFilterForThread(
                     context = ProfilerInstallationContext(native, userNotifSupported = true),
                     socketPath = "/tmp/nonexistent-path.sock",
-                    policy = Policy.PURE_COMPUTE_UNSAFE.definition,
+                    policy = io.mazewall.profiler.api
+                        .defaultProfilingFloor(),
                     accumulatedLogs = accumulatedLogs,
                     stackTracesMap = null,
                     pathCache = pathCache,
@@ -69,7 +70,8 @@ class ProfilerInstallerTest {
                 ProfilerInstaller.installProfilingFilterForThread(
                     context = ProfilerInstallationContext(native, userNotifSupported = true),
                     socketPath = "/tmp/nonexistent-path.sock",
-                    policy = Policy.PURE_COMPUTE_UNSAFE.definition,
+                    policy = io.mazewall.profiler.api
+                        .defaultProfilingFloor(),
                     accumulatedLogs = accumulatedLogs,
                     stackTracesMap = null,
                     pathCache = pathCache,
@@ -115,7 +117,8 @@ class ProfilerInstallerTest {
                 ProfilerInstaller.installProfilingFilterForThread(
                     context = ProfilerInstallationContext(native, userNotifSupported = true),
                     socketPath = "/tmp/nonexistent-path.sock",
-                    policy = Policy.PURE_COMPUTE_UNSAFE.definition,
+                    policy = io.mazewall.profiler.api
+                        .defaultProfilingFloor(),
                     accumulatedLogs = accumulatedLogs,
                     stackTracesMap = null,
                     pathCache = pathCache,

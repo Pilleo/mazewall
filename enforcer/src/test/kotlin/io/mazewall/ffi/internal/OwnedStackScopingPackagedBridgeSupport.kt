@@ -5,7 +5,6 @@ import io.mazewall.enforcer.api.OperationAdapter
 import io.mazewall.enforcer.api.OperationBinding
 import io.mazewall.enforcer.api.OperationPolicyDocument
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.TrustedPolicyReview
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.ManagedRuntime
@@ -46,7 +45,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 internal data class OwnedStackScopingPackagedBridgeWorkloadSetup(
-    val profile: RuntimeProfile,
+    val allowExecutableMappings: Boolean,
     val policy: io.mazewall.enforcer.api.Policy<io.mazewall.enforcer.api.PolicyScope.ThreadLocalOnly, io.mazewall.enforcer.api.Uncompiled>,
     val resources: PreparedOperationResources,
     val reviewed: ReviewedOperationArtifact,
@@ -530,20 +529,20 @@ internal fun buildPackagedWorkloadSetup(
     appRoot: Path?,
     support: List<ReviewedHelperSupport>?,
 ): OwnedStackScopingPackagedBridgeWorkloadSetup {
-    val profile = RuntimeProfile.HOTSPOT_JIT
+    val profile = true
     val artifactPath = Path
         .of(
             OwnedStackScopingPackagedWorkload::class.java.protectionDomain.codeSource.location
         .toURI(),
         ).toRealPath()
-    val policyBuilder = WorkerPolicyBuilder.denyList(profile).allowFsRead(artifactPath)
+    val policyBuilder = WorkerPolicyBuilder.denyList().allowFsRead(artifactPath)
     if (appRoot != null) {
         require(Files.isDirectory(appRoot))
         policyBuilder.allowFsRead(appRoot)
     }
     support?.forEach { policyBuilder.allowFsRead(it.path) }
     val policy = policyBuilder.build()
-    val resources = PreparedOperationResources.resolve(profile, policy, OwnedStackScopingPackagedWorkload::class.java, emptySet())
+    val resources = PreparedOperationResources.resolve(policy, OwnedStackScopingPackagedWorkload::class.java, emptySet())
     val binding = OperationBinding(
         "packaged",
         OperationAdapter.CALLABLE,
@@ -551,7 +550,7 @@ internal fun buildPackagedWorkloadSetup(
         resources.resourceGeneration,
         mapOf("entryPoint" to "call()I"),
     )
-    val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(profile, policy), emptySet(), emptyMap())
+    val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(policy), emptySet(), emptyMap())
     val reviewed = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("test", document.sha256(), emptySet()), binding)
     return OwnedStackScopingPackagedBridgeWorkloadSetup(profile, policy, resources, reviewed)
 }

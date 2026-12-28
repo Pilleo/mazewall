@@ -122,16 +122,29 @@ public class ProfilingResult<T> private constructor(
 
     @JvmOverloads
     public fun toPolicy(
-        base: io.mazewall.enforcer.api.Policy<*, io.mazewall.enforcer.api.Uncompiled> = io.mazewall.enforcer.api.Policy.PURE_COMPUTE_UNSAFE,
+        base: io.mazewall.enforcer.api.Policy<*, io.mazewall.enforcer.api.Uncompiled> =
+            io.mazewall.enforcer.api.ProcessPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .build(),
         baseCwd: java.nio.file.Path? = null,
-    ): io.mazewall.enforcer.api.Policy<io.mazewall.enforcer.api.PolicyScope.ThreadLocalOnly, io.mazewall.enforcer.api.Uncompiled> = behavior.toPolicy(base, baseCwd, coverage)
+        denyExecutableMappings: Boolean = false,
+    ): io.mazewall.enforcer.api.Policy<io.mazewall.enforcer.api.PolicyScope.ThreadLocalOnly, io.mazewall.enforcer.api.Uncompiled> = behavior.toPolicy(base, baseCwd, coverage, denyExecutableMappings)
 
     @JvmSynthetic
     @JvmName("toPolicyAllowingIncomplete")
     internal fun toPolicyAllowingIncomplete(
-        base: io.mazewall.enforcer.api.Policy<*, io.mazewall.enforcer.api.Uncompiled> = io.mazewall.enforcer.api.Policy.PURE_COMPUTE_UNSAFE,
+        base: io.mazewall.enforcer.api.Policy<*, io.mazewall.enforcer.api.Uncompiled> =
+            io.mazewall.enforcer.api.ProcessPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .build(),
         baseCwd: java.nio.file.Path? = null,
-    ): io.mazewall.enforcer.api.Policy<io.mazewall.enforcer.api.PolicyScope.ThreadLocalOnly, io.mazewall.enforcer.api.Uncompiled> = behavior.toPolicyAllowingIncomplete(base, baseCwd, coverage)
+        denyExecutableMappings: Boolean = false,
+    ): io.mazewall.enforcer.api.Policy<io.mazewall.enforcer.api.PolicyScope.ThreadLocalOnly, io.mazewall.enforcer.api.Uncompiled> =
+        behavior.toPolicyAllowingIncomplete(base, baseCwd, coverage, denyExecutableMappings)
 
     @io.mazewall.enforcer.api.MazewallExperimental
     @org.jetbrains.annotations.ApiStatus.Experimental
@@ -149,42 +162,70 @@ public class ProfilingResult<T> private constructor(
 
     @JvmOverloads
     public fun toDsl(
-        basePolicyName: String = "Policy.PURE_COMPUTE_UNSAFE",
-        base: io.mazewall.enforcer.api.Policy<*, io.mazewall.enforcer.api.Uncompiled> = io.mazewall.enforcer.api.Policy.PURE_COMPUTE_UNSAFE,
+        basePolicyName: String = "ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build()",
+        base: io.mazewall.enforcer.api.Policy<*, io.mazewall.enforcer.api.Uncompiled> =
+            io.mazewall.enforcer.api.ProcessPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .build(),
         baseCwd: java.nio.file.Path? = null,
-    ): String = behavior.toDsl(basePolicyName, base, baseCwd, coverage)
+        denyExecutableMappings: Boolean = false,
+    ): String = behavior.toDsl(basePolicyName, base, baseCwd, coverage, denyExecutableMappings)
 
     @JvmSynthetic
     @JvmName("toDslAllowingIncomplete")
     internal fun toDslAllowingIncomplete(
-        basePolicyName: String = "Policy.PURE_COMPUTE_UNSAFE",
-        base: io.mazewall.enforcer.api.Policy<*, io.mazewall.enforcer.api.Uncompiled> = io.mazewall.enforcer.api.Policy.PURE_COMPUTE_UNSAFE,
+        basePolicyName: String = "ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build()",
+        base: io.mazewall.enforcer.api.Policy<*, io.mazewall.enforcer.api.Uncompiled> =
+            io.mazewall.enforcer.api.ProcessPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .build(),
         baseCwd: java.nio.file.Path? = null,
-    ): String = behavior.toDslAllowingIncomplete(basePolicyName, base, baseCwd, coverage)
+        denyExecutableMappings: Boolean = false,
+    ): String = behavior.toDslAllowingIncomplete(basePolicyName, base, baseCwd, coverage, denyExecutableMappings)
 
     /**
      * Compiles this profile into policies for [io.mazewall.enforcer.api.ContainedExecutors.installOnDedicatedProcess].
      * Incomplete coverage fails closed; it never produces a worker allow-list.
-     * Select the runtime before restrictive composition. Collection completeness applies only to
-     * the measured scope; it does not approve the generated policy or cover future workload paths.
+     * Defaults HotSpot-safe (`allowMmapExec = true`); pass `denyExecutableMappings = true` for GraalVM Native Image.
+     * Collection completeness applies only to the measured scope; it does not approve the generated policy or cover future workload paths.
      */
     @JvmOverloads
-    public fun toDedicatedWorkerPolicies(
-        runtime: io.mazewall.enforcer.api.RuntimeProfile = io.mazewall.enforcer.api.RuntimeProfile.HOTSPOT_JIT,
-    ): Array<io.mazewall.enforcer.api.Policy<*, io.mazewall.enforcer.api.Uncompiled>> {
-        val base = io.mazewall.enforcer.api.WorkerPolicyBuilder
-            .denyList(runtime)
-            .base(io.mazewall.enforcer.api.Policy.PURE_COMPUTE_UNSAFE)
-            .forRuntime(runtime)
-            .build()
-        val bob = toPolicy(base = base)
+    public fun toDedicatedWorkerPolicies(denyExecutableMappings: Boolean = false): Array<io.mazewall.enforcer.api.Policy<*, io.mazewall.enforcer.api.Uncompiled>> {
+        val baseBuilder =
+            io.mazewall.enforcer.api.WorkerPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+        if (denyExecutableMappings) baseBuilder.denyExecutableMappings()
+        val base = baseBuilder.build()
+        val bob = toPolicy(base = base, denyExecutableMappings = denyExecutableMappings)
+        val workerFs =
+            io.mazewall.enforcer.api.WorkerPolicyBuilder
+                .denyList()
+                .allowJvmClasspath()
+                .apply { if (denyExecutableMappings) denyExecutableMappings() }
+                .build()
+        val noProc =
+            io.mazewall.enforcer.api.ProcessPolicyBuilder
+                .denyList()
+                .blockProcessCreation()
+                .apply { if (denyExecutableMappings) denyExecutableMappings() }
+                .build()
+        val noNet =
+            io.mazewall.enforcer.api.ProcessPolicyBuilder
+                .denyList()
+                .allowNonThreadClone()
+                .blockNetwork()
+                .apply { if (denyExecutableMappings) denyExecutableMappings() }
+                .build()
         return arrayOf(
-            io.mazewall.enforcer.api.ProcessPolicies
-                .workerFilesystem(runtime),
-            io.mazewall.enforcer.api.ProcessPolicies
-                .denyProcessCreation(runtime),
-            io.mazewall.enforcer.api.ProcessPolicies
-                .denyNetwork(runtime),
+            workerFs,
+            noProc,
+            noNet,
             bob,
         )
     }

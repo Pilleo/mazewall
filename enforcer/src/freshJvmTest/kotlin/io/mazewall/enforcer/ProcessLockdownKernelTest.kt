@@ -5,7 +5,6 @@ import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.NeedsFreshJvm
 import io.mazewall.enforcer.api.ProcessLockdown
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
@@ -89,7 +88,7 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
             }
 
             assertTrue(preReady.await(WAIT_SECONDS, TimeUnit.SECONDS))
-            val first = ProcessLockdown.install(preset, RuntimeProfile.HOTSPOT_JIT)
+            val first = ProcessLockdown.install(preset)
             assertTrue(first.filterDepth >= 1, "Installed filter depth must be positive for $preset")
             installedDepth.set(first.filterDepth)
             installed.countDown()
@@ -98,7 +97,7 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
             assertTrue(!preExisting.isAlive, "Pre-existing thread must finish cleanly")
             workerFailure.get()?.let { throw it }
 
-            val repeated = ProcessLockdown.install(preset, RuntimeProfile.HOTSPOT_JIT)
+            val repeated = ProcessLockdown.install(preset)
             assertEquals(first.filterDepth, repeated.filterDepth, "Repeated install for $preset must be idempotent")
 
             assertExecDenied("calling platform thread")
@@ -112,7 +111,7 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
             val poolSum = ForkJoinPool.commonPool().submit<Int> { 40 + 2 }.get(WAIT_SECONDS, TimeUnit.SECONDS)
             assertEquals(42, poolSum)
 
-            if (preset == ProcessLockdown.Preset.MAZEWALL_STRICT) {
+            if (preset == ProcessLockdown.Preset.MAZEWALL) {
                 assertCloneDenied(SIGCHLD_SIGNAL, "clone(SIGCHLD)")
                 assertCloneDenied(CLONE_THREAD or CLONE_NEWUSER, "clone(CLONE_THREAD | CLONE_NEWUSER)")
             }
@@ -185,7 +184,7 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
             val vt = Thread.ofVirtual().start {
                 try {
                     assertThrows(IllegalStateException::class.java) {
-                        ProcessLockdown.install(ProcessLockdown.Preset.MAZEWALL, RuntimeProfile.HOTSPOT_JIT)
+                        ProcessLockdown.install(ProcessLockdown.Preset.MAZEWALL)
                     }
                     val afterProcess = readSeccompStatus(Path.of("/proc/self/status"))
                     assertEquals(
@@ -243,7 +242,7 @@ class ProcessLockdownKernelTest : BaseIntegrationTest() {
             try {
                 val beforeStatus = readSeccompStatus(Path.of("/proc/self/status"))
                 assertThrows(UnsupportedOperationException::class.java) {
-                    ProcessLockdown.install(ProcessLockdown.Preset.MAZEWALL, RuntimeProfile.NATIVE_IMAGE)
+                    ProcessLockdown.builder(ProcessLockdown.Preset.MAZEWALL).denyExecutableMappings().install()
                 }
                 assertEquals(beforeStatus, readSeccompStatus(Path.of("/proc/self/status")))
             } finally {

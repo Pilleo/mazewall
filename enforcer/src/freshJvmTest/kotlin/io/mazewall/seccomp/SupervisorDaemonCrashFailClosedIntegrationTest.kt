@@ -7,7 +7,6 @@ import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.NeedsFreshJvm
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.ScopingHandler
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.enforcer.api.Supervision
@@ -62,9 +61,15 @@ class SupervisorDaemonCrashFailClosedIntegrationTest : BaseIntegrationTest() {
                 )
             }
             val policy = ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
-                .base(Policy.PURE_COMPUTE_UNSAFE)
-                .allowMmapExec()
+                .denyList()
+                .denyExecutableMappings()
+                .base(
+                    ProcessPolicyBuilder
+                    .denyList()
+                    .blockNetwork()
+                    .blockProcessCreation()
+                    .build(),
+                ).allowMmapExec()
                 .allow(Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2)
                 .build()
             val daemonContext = manager.getOrSpawnSharedDaemon()

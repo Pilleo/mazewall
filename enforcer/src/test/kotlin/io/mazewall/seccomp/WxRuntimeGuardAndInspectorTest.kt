@@ -11,9 +11,8 @@ import io.mazewall.enforcer.api.KernelFeatureSnapshot
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.PolicyBuilder
 import io.mazewall.enforcer.api.PolicyDefinition
-import io.mazewall.enforcer.api.PolicyPresets
 import io.mazewall.enforcer.api.PolicyScope
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.engine.FilterInstallationPlanner
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.ffi.NativeConstants
@@ -45,11 +44,19 @@ internal class WxRuntimeGuardAndInspectorTest {
     fun `defaults allow executable mappings for HotSpot safety`() {
         assertTrue(PolicyDefinition<PolicyScope.ProcessWideSafe>().allowMmapExec)
         assertTrue(PolicyBuilder.process().build().allowMmapExec)
-        assertTrue(PolicyPresets.NO_EXEC.allowMmapExec)
-        assertTrue(PolicyPresets.NO_EXEC_HOTSPOT.allowMmapExec)
-        assertTrue(PolicyPresets.NO_EXEC_NO_FS_WRITE.allowMmapExec)
-        assertTrue(PolicyPresets.NO_NETWORK.allowMmapExec)
-        assertFalse(PolicyPresets.NO_EXEC_NATIVE_IMAGE.allowMmapExec)
+        val noExec = ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .build()
+            .definition
+        val noExecNative = ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .denyExecutableMappings()
+            .build()
+            .definition
+        assertTrue(noExec.allowMmapExec)
+        assertFalse(noExecNative.allowMmapExec)
     }
 
     @Test

@@ -8,7 +8,6 @@ import io.mazewall.enforcer.api.MazewallProcess
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.ProcAccess
 import io.mazewall.enforcer.api.ProcessNetworkPolicy
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.TcpPortPolicy
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.sbob.runtime.SbobParser
@@ -131,7 +130,15 @@ class SubprocessUserNotifIntegrationTest : BaseIntegrationTest() {
                 assertTrue(RuntimeProfileDocument.Port("TCP-$port", "TCP", port) in egressPeer.ports)
 
                 val roundTripped = SbobParser.parseRuntimeProfile(sbobYaml)
-                val projected = SbobParser.project(roundTripped, Policy.PURE_COMPUTE_UNSAFE, RuntimeProfile.HOTSPOT_JIT)
+                val projected = SbobParser.project(
+                    roundTripped,
+                    ProcessPolicyBuilder
+                    .denyList()
+                    .blockNetwork()
+                    .blockProcessCreation()
+                    .build(),
+                    RuntimeProfile.HOTSPOT_JIT,
+                )
                 assertTrue(projected.policy.isSyscallAllowed(Syscall.OPENAT))
                 assertTrue(projected.policy.allowedFsReadPaths.any { Path.of(it.value).toRealPath() == input1.toRealPath() })
                 assertTrue(projected.policy.allowedFsWritePaths.any { Path.of(it.value).normalize() == workDir.resolve("parent_out.txt").toRealPath().normalize() })

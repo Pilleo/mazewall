@@ -3,7 +3,6 @@ package io.mazewall.enforcer.internal.artifact
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.PolicyScope
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.TcpPortPolicy
 import io.mazewall.enforcer.api.hasWorkerFilesystemIntent
 import io.mazewall.platform.lifecycle.SandboxedPath
@@ -22,6 +21,14 @@ internal object CanonicalPolicyJson {
     private val FS_REQUIRED = setOf("kind", "read", "write")
     private val FS_OPTIONAL = setOf("execute")
 
+    private fun runtimeName(allowMmapExec: Boolean): String = if (allowMmapExec) "HOTSPOT_JIT" else "NATIVE_IMAGE"
+
+    private fun scopeName(artifact: CanonicalPolicyArtifact): String =
+        when (artifact) {
+            is CanonicalPolicyArtifact.Worker -> "WORKER"
+            is CanonicalPolicyArtifact.Process -> "PROCESS"
+        }
+
     fun encode(artifact: CanonicalPolicyArtifact): String = toJsonObject(artifact).toJson()
 
     fun toJsonObject(artifact: CanonicalPolicyArtifact): ArtifactJson.Obj {
@@ -34,14 +41,8 @@ internal object CanonicalPolicyJson {
         }
         return buildArtifactJsonObject {
             put("formatVersion", VERSION)
-            put(
-                "scope",
-                when (artifact) {
-                    is CanonicalPolicyArtifact.Worker -> "WORKER"
-                    is CanonicalPolicyArtifact.Process -> "PROCESS"
-                },
-            )
-            put("runtime", artifact.runtime.name)
+            put("scope", scopeName(artifact))
+            put("runtime", runtimeName(policy.allowMmapExec))
             put("defaultAction", encodeAction(policy.defaultAction))
             put(
                 "syscalls",
@@ -115,13 +116,23 @@ internal object CanonicalPolicyJson {
     fun decodeObject(root: ArtifactJson.Obj): CanonicalPolicyArtifact {
         val checked = root.fields(ROOT_REQUIRED, ROOT_OPTIONAL)
         require(checked.getValue("formatVersion").intValue() == VERSION) { "Unsupported policy artifact version" }
-        val runtime = RuntimeProfile.valueOf(checked.getValue("runtime").stringValue())
+        val runtimeAllowsExec =
+            when (val runtimeName = checked.getValue("runtime").stringValue()) {
+                "HOTSPOT_JIT" -> true
+                "NATIVE_IMAGE" -> false
+                else -> throw IllegalArgumentException("Unknown runtime profile in policy artifact: $runtimeName")
+            }
         return when (val scope = checked.getValue("scope").stringValue()) {
-            "WORKER" -> CanonicalPolicyArtifact.Worker(runtime, definition<PolicyScope.ThreadLocalOnly>(checked))
+            "WORKER" -> {
+                val parsed = definition<PolicyScope.ThreadLocalOnly>(checked)
+                require(parsed.allowMmapExec == runtimeAllowsExec) { "Policy executableMappings contradicts artifact runtime" }
+                CanonicalPolicyArtifact.Worker(parsed)
+            }
             "PROCESS" -> {
                 val parsed = definition<PolicyScope.ProcessWideSafe>(checked)
+                require(parsed.allowMmapExec == runtimeAllowsExec) { "Policy executableMappings contradicts artifact runtime" }
                 require(!parsed.hasWorkerFilesystemIntent()) { "Process artifacts cannot contain worker filesystem or TCP intent" }
-                CanonicalPolicyArtifact.Process(runtime, parsed)
+                CanonicalPolicyArtifact.Process(parsed)
             }
             else -> throw IllegalArgumentException("Unknown artifact scope: $scope")
         }

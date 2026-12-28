@@ -22,16 +22,16 @@ class MazewallJavaApiTest {
 
     @Test
     void testPresetsAccess() {
-        assertNotNull(Policy.PURE_COMPUTE);
-        assertNotNull(Policy.PURE_COMPUTE_UNSAFE);
-        assertNotNull(Policy.NO_NETWORK);
-        assertNotNull(Policy.NO_EXEC_HOTSPOT);
+        assertNotNull(WorkerPolicyBuilder.denyList().blockNetwork().blockProcessCreation().allowJvmClasspath().build());
+        assertNotNull(ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build());
+        assertNotNull(ProcessPolicyBuilder.denyList().allowNonThreadClone().blockNetwork().build());
+        assertNotNull(ProcessPolicyBuilder.denyList().blockProcessCreation().build());
     }
 
     @Test
     void testJavaPolicyBuilderThreadLocal() {
-        Policy<PolicyScope.ThreadLocalOnly, PolicyState.Uncompiled> policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
-                .base(Policy.PURE_COMPUTE)
+        Policy<PolicyScope.ThreadLocalOnly, PolicyState.Uncompiled> policy = WorkerPolicyBuilder.denyList()
+                .base(WorkerPolicyBuilder.denyList().blockNetwork().blockProcessCreation().allowJvmClasspath().build())
                 .defaultAction(SeccompAction.ACT_ALLOW.INSTANCE)
                 .allow(Syscall.READ, Syscall.WRITE)
                 .unblock(Syscall.OPENAT)
@@ -59,8 +59,8 @@ class MazewallJavaApiTest {
 
     @Test
     void testJavaPolicyBuilderProcessWide() {
-        Policy<PolicyScope.ProcessWideSafe, PolicyState.Uncompiled> processPolicy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
-                .base(Policy.PURE_COMPUTE_UNSAFE)
+        Policy<PolicyScope.ProcessWideSafe, PolicyState.Uncompiled> processPolicy = ProcessPolicyBuilder.denyList()
+                .base(ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build())
                 .defaultAction(SeccompAction.ACT_ALLOW.INSTANCE)
                 .allow(Syscall.GETPID)
                 .build();
@@ -72,17 +72,17 @@ class MazewallJavaApiTest {
 
     @Test
     void testWorkerFilesystemMutationRetainsIgnoredResult() {
-        WorkerPolicyBuilder builder = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT);
+        WorkerPolicyBuilder builder = WorkerPolicyBuilder.denyList();
         builder.allowFsRead("/tmp");
         assertEquals(1, builder.build().getAllowedFsReadPaths().size());
     }
 
     @Test
     void testCombinePolicies() {
-        Policy<PolicyScope.ThreadLocalOnly, PolicyState.Uncompiled> p1 = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+        Policy<PolicyScope.ThreadLocalOnly, PolicyState.Uncompiled> p1 = WorkerPolicyBuilder.denyList()
                 .allow(Syscall.READ)
                 .build();
-        Policy<PolicyScope.ThreadLocalOnly, PolicyState.Uncompiled> p2 = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+        Policy<PolicyScope.ThreadLocalOnly, PolicyState.Uncompiled> p2 = WorkerPolicyBuilder.denyList()
                 .allow(Syscall.WRITE)
                 .build();
 
@@ -100,7 +100,7 @@ class MazewallJavaApiTest {
     @Test
     void testCanonicalCallableEntryIsUnambiguous() {
         try (ManagedRuntime runtime = OwnedRuntimeJavaTestSupport.open()) {
-            InProcessDomain domain = runtime.prepare(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build(), new DomainLimits(1, 1));
+            InProcessDomain domain = runtime.prepare(WorkerPolicyBuilder.denyList().build(), new DomainLimits(1, 1));
             String callableResult = Mazewall.callContained(runtime, domain, () -> "successCallable");
             assertEquals("successCallable", callableResult);
         } finally {
@@ -119,7 +119,7 @@ class MazewallJavaApiTest {
                 return java.util.Map.of();
             };
             InProcessDomain domain = runtime.prepare(
-                    WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build(),
+                    WorkerPolicyBuilder.denyList().build(),
                     new DomainLimits(1, 1), scoping);
             assertEquals("custom-owned", Mazewall.callContained(runtime, domain, () -> "custom-owned"));
             assertEquals(1, captures.get());
@@ -131,7 +131,7 @@ class MazewallJavaApiTest {
     @Test
     void testContainedExecutors() throws Exception {
         try (ManagedRuntime runtime = OwnedRuntimeJavaTestSupport.open()) {
-            InProcessDomain domain = runtime.prepare(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build(), new DomainLimits(2, 2));
+            InProcessDomain domain = runtime.prepare(WorkerPolicyBuilder.denyList().build(), new DomainLimits(2, 2));
             InvocationHandle<String> invocation = runtime.submit(domain, () -> "owned");
             assertEquals("owned", invocation.result().toCompletableFuture().get());
             assertInstanceOf(ExecutionEnd.Finished.class, invocation.executionEnd().toCompletableFuture().get());
@@ -145,7 +145,7 @@ class MazewallJavaApiTest {
         var context = new ThreadLocal<java.util.Map<String, String>>();
         try (ManagedRuntime runtime = OwnedRuntimeJavaTestSupport.open()) {
             // Synchronous result delivery may precede executionEnd; keep one worker with two bounded admissions.
-            InProcessDomain domain = runtime.prepare(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build(), new DomainLimits(1, 2));
+            InProcessDomain domain = runtime.prepare(WorkerPolicyBuilder.denyList().build(), new DomainLimits(1, 2));
             var mutable = new java.util.HashMap<String, String>();
             mutable.put("request", "captured");
             context.set(mutable);
@@ -169,7 +169,7 @@ class MazewallJavaApiTest {
     void testInstallationReceiptAccessors() {
         InstallationReceipt receipt = new InstallationReceipt(
                 true,
-                io.mazewall.enforcer.api.PolicyPresets.NO_EXEC,
+                ProcessPolicyBuilder.denyList().blockProcessCreation().build().getDefinition(),
                 12345L,
                 true,
                 Platform.configuredFallback(),
@@ -190,7 +190,7 @@ class MazewallJavaApiTest {
         IllegalStateException sentinel = new IllegalStateException("sentinel failure");
         assertThrows(IllegalArgumentException.class, () -> new InstallationReceipt(
                 false,
-                io.mazewall.enforcer.api.PolicyPresets.NO_EXEC,
+                ProcessPolicyBuilder.denyList().blockProcessCreation().build().getDefinition(),
                 12345L,
                 true,
                 Platform.FallbackBehavior.FAIL,
@@ -203,7 +203,7 @@ class MazewallJavaApiTest {
         InstallationProgress progress = new InstallationProgress(false, true, false, false);
         InstallationReceipt partial = new InstallationReceipt(
                 false,
-                io.mazewall.enforcer.api.PolicyPresets.NO_EXEC,
+                ProcessPolicyBuilder.denyList().blockProcessCreation().build().getDefinition(),
                 12345L,
                 false,
                 Platform.FallbackBehavior.FAIL,
@@ -223,7 +223,7 @@ class MazewallJavaApiTest {
 
     @Test
     void testJavaPolicyDefinitionSnapshotsMutableCollectionsAndExposesImmutableViews() {
-        Policy<PolicyScope.ThreadLocalOnly, PolicyState.Uncompiled> seeded = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+        Policy<PolicyScope.ThreadLocalOnly, PolicyState.Uncompiled> seeded = WorkerPolicyBuilder.denyList()
                 .allowFsRead("/tmp")
                 .allowFsWrite("/var/tmp")
                 .build();
@@ -294,7 +294,7 @@ class MazewallJavaApiTest {
 
     @Test
     void testJavaProcessBuilderRejectsRawFilesystemIntent() {
-        SandboxedPath path = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+        SandboxedPath path = WorkerPolicyBuilder.denyList()
                 .allowFsRead("/tmp")
                 .build()
                 .getAllowedFsReadPaths()
@@ -317,12 +317,12 @@ class MazewallJavaApiTest {
         );
         IllegalArgumentException thrown = assertThrows(
                 IllegalArgumentException.class,
-                () -> ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).base(forged)
+                () -> ProcessPolicyBuilder.denyList().base(forged)
         );
         assertTrue(thrown.getMessage().contains("worker filesystem intent"));
 
         PolicyDefinition<PolicyScope.ProcessWideSafe> process = ProcessPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .build()
                 .getDefinition();
         assertThrows(
@@ -359,7 +359,7 @@ class MazewallJavaApiTest {
     @Test
     void testJavaInteropOverloadsAndStaticFactories() {
         Policy<PolicyScope.ProcessWideSafe, PolicyState.Uncompiled> policy =
-                ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+                ProcessPolicyBuilder.denyList()
                         .customViolationRegex("denied_.*")
                         .customViolationRegex(Pattern.compile("secret_.*"))
                         .build();
@@ -388,8 +388,4 @@ class MazewallJavaApiTest {
         }
     }
 
-    @SuppressWarnings("unused")
-    private void verifySandboxDispatcherRunnableOverload(Policy<?, ?> policy) {
-        SandboxDispatcher.execute(policy, (Runnable) () -> {});
-    }
 }

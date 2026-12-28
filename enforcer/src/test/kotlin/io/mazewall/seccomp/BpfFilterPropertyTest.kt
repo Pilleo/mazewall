@@ -71,7 +71,8 @@ class BpfFilterPropertyTest {
         runBlocking {
             Syscall.entries.chunked(10).forEach { randomSyscalls ->
                 val policy = ProcessPolicyBuilder
-                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .denyList()
+                    .denyExecutableMappings()
                     .apply {
                         randomSyscalls.forEach { block(it) }
                     }.build()

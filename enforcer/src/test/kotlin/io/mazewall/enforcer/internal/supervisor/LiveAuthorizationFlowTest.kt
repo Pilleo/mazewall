@@ -11,8 +11,8 @@ import io.mazewall.enforcer.api.OperationPolicyDocument
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.PlatformProvider
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.ScopingHandler
 import io.mazewall.enforcer.api.TrustedPolicyReview
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
@@ -624,21 +624,19 @@ class LiveAuthorizationFlowTest {
             ): PreparedStage2Target {
                 val jarPath = compileStage2TargetJar(workDir)
                 val workerPolicy = WorkerPolicyBuilder
-                    .denyList(RuntimeProfile.HOTSPOT_JIT)
+                    .denyList()
                     .allowFsRead(appDir)
                     .allowFsRead(supportJar)
                     .allowFsRead(jarPath)
                     .build()
-                val policy = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, workerPolicy)
+                val policy = CanonicalPolicyArtifact.worker(workerPolicy)
                 val loader = URLClassLoader(arrayOf(jarPath.toUri().toURL()), ClassLoader.getPlatformClassLoader())
                 val runtime = ManagedRuntime.open(
-                    RuntimeProfile.HOTSPOT_JIT,
-                    Policy.NO_EXEC_HOTSPOT,
+                    ProcessPolicyBuilder.denyList().blockProcessCreation().build(),
                     Duration.ofSeconds(5),
                     Duration.ofSeconds(5),
                 )
                 val resources = PreparedOperationResources.resolve(
-                    RuntimeProfile.HOTSPOT_JIT,
                     workerPolicy,
                     loader.loadClass("Stage2Target"),
                     emptySet(),

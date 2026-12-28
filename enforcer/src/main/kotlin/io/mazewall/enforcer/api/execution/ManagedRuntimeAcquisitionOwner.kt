@@ -2,8 +2,7 @@ package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.Platform
-import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.diagnostics.requirePlatformThread
 import io.mazewall.enforcer.internal.execution.CheckedOperationsImpl
 import io.mazewall.enforcer.internal.execution.RuntimeOperationsPermit
@@ -122,12 +121,12 @@ public class ManagedRuntimeAcquisitionOwner private constructor(
         }
         startHelperIfRequested(environment, association)
         val runtime = ManagedRuntime.openForOwner(
-            runtime = RuntimeProfile.HOTSPOT_JIT,
+            allowExecutableMappings = true,
             environment = environment,
             preparationTimeout = preparationTimeout,
             closeTimeout = closeTimeout,
             permit = RuntimeOperationsPermit(),
-            baseline = Policy.NO_EXEC_HOTSPOT,
+            baseline = ProcessPolicyBuilder.denyList().blockProcessCreation().build(),
             checkedFactory = association?.let { assoc ->
                 { owner, shared, opPermit -> CheckedOperationsImpl(owner, shared, assoc, opPermit) }
             },

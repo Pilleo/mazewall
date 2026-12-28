@@ -115,14 +115,15 @@ public class ContainedThreadEnclaveExecutor
 
         fun installThreadReadOnlyLandlock(entrypoint: SbobJvmProfile.ScopedEntrypoint) {
             try {
-                val _ = ProcessLockdown.installWriteAllowlist(
-                    ProcessLockdown.WriteAllowlistSpec(
-                        writablePaths = SbobPolicyCompiler.w0SinkWritePaths,
-                        denyExecute = JvmEffect.JVM_EFFECT_PROCESS_EXEC in entrypoint.deniedEffects,
-                        denyTcpBind = JvmEffect.JVM_EFFECT_NET_BIND_LISTEN in entrypoint.deniedEffects,
-                        tsync = false,
-                    ),
-                )
+                val _ =
+                    ProcessLockdown
+                        .builder(ProcessLockdown.Preset.MAZEWALL)
+                        .allowWritesOnlyUnder(SbobPolicyCompiler.w0SinkWritePaths)
+                        .apply {
+                            if (JvmEffect.JVM_EFFECT_PROCESS_EXEC in entrypoint.deniedEffects) denyExecute()
+                            if (JvmEffect.JVM_EFFECT_NET_BIND_LISTEN in entrypoint.deniedEffects) denyTcpBind()
+                            landlockScope(ProcessLockdown.LandlockProcessScope.CALLING_THREAD_ONLY)
+                        }.install()
             } catch (ex: UnsupportedKernelFeatureException) {
                 failEnclaveLandlock(entrypoint.id, ex)
             } catch (ex: MazewallException) {

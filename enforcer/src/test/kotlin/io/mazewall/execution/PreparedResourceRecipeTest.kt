@@ -1,6 +1,5 @@
 package io.mazewall.enforcer.api.execution
 
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.internal.execution.PreparedResourceSet
 import io.mazewall.platform.engine.LinuxNative
@@ -19,7 +18,7 @@ class PreparedResourceRecipeTest {
     fun `writable ancestry cannot cancel explicit read only intent`() {
         val template = Files.writeString(directory.resolve("template.txt"), "template")
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsRead(template)
             .allowFsWrite(directory)
             .build()
@@ -31,7 +30,7 @@ class PreparedResourceRecipeTest {
         val template = Files.writeString(directory.resolve("template.txt"), "template")
         val alias = Files.createLink(directory.resolve("alias.txt"), template)
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsRead(template)
             .allowFsWrite(alias)
             .build()
@@ -42,12 +41,12 @@ class PreparedResourceRecipeTest {
     fun `ordinary read allowances permit writable overlap but strict recipe detects content mutation`() {
         val template = Files.writeString(directory.resolve("template.txt"), "template")
         val writable = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsRead(template)
             .allowFsWrite(directory)
             .build()
         PreparedResourceSet.capture(writable.definition, LinuxNative.snapshot()).retireAfter { it.validate() }
-        val read = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(template).build()
+        val read = WorkerPolicyBuilder.denyList().allowFsRead(template).build()
         PreparedResourceSet.capture(read.definition, LinuxNative.snapshot(), setOf(template)).retireAfter { strict ->
             val generation = strict.generation
             Files.writeString(template, "mutated!")
@@ -62,7 +61,7 @@ class PreparedResourceRecipeTest {
         val output = Files.createDirectory(directory.resolve("output"))
         Files.createLink(output.resolve("alias.txt"), template)
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsRead(template)
             .allowFsWrite(output)
             .build()

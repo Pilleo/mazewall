@@ -59,7 +59,14 @@ class InstallationReceiptSupervisorSessionTest {
 
     @Test
     fun `unsupervised filter installation does not report a supervisor session`() {
-        val receipt = ContainedExecutors.installOnCurrentThread(Policy.NO_NETWORK.definition)
+        val receipt = ContainedExecutors.installOnCurrentThread(
+            ProcessPolicyBuilder
+            .denyList()
+            .allowNonThreadClone()
+            .blockNetwork()
+            .build()
+            .definition,
+        )
 
         receipt.use { assertTrue(it.installed) }
     }

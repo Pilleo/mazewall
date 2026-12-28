@@ -29,9 +29,9 @@ import java.nio.file.Path
  * Installs an irreversible process-wide or thread-local Landlock write-allowlist lockdown.
  *
  * Unlike read+write worker sandboxes, write-allowlist lockdown only places write/mutation rights
- * (and optional `EXECUTE` / `NET_BIND_TCP`) in `handled_access_*`. Unhandled read rights
- * (`READ_FILE`, `READ_DIR`) remain implicitly unrestricted across the process without duplicating
- * classpath or JDK rules.
+ * (and optional `EXECUTE` / `NET_BIND_TCP` / `NET_CONNECT_TCP`) in `handled_access_*`. Unhandled
+ * read rights (`READ_FILE`, `READ_DIR`) remain implicitly unrestricted across the process without
+ * duplicating classpath or JDK rules.
  */
 internal object LandlockWriteAllowlist {
     internal const val ABI_TSYNC: Int = LandlockAbiProfile.ABI_TSYNC
@@ -44,30 +44,50 @@ internal object LandlockWriteAllowlist {
         val appliedRuleCount: Int,
         val deniedTcpBind: Boolean,
         val handledFilesystemAccessMask: Long,
+        val handledNetworkAccessMask: Long = 0L,
     )
 
-    internal fun install(spec: ProcessLockdown.WriteAllowlistSpec): WriteAllowlistReceipt {
+    internal fun install(spec: ProcessLockdown.LandlockSpec): WriteAllowlistReceipt =
+        ContainmentStateRegistry.withProcessWriteLock {
+            install(spec, underProcessWriteLock = true)
+        }
+
+    internal fun install(
+        spec: ProcessLockdown.LandlockSpec,
+        underProcessWriteLock: Boolean,
+    ): WriteAllowlistReceipt {
+        check(underProcessWriteLock) { "Caller must hold ContainmentStateRegistry.withProcessWriteLock" }
         requirePlatformThread()
         val environment = InstallationEnvironment.capture(Platform.FallbackBehavior.FAIL)
         if (!environment.platform.isLinux) {
             throw UnsupportedOperationException("Mazewall Landlock process write-allowlist requires Linux.")
         }
-        val abi = requireLandlockAbi(environment.platform.capabilities.landlockCapability, spec.tsync)
+        val tsync = spec.scope == ProcessLockdown.LandlockProcessScope.PROCESS_WIDE_TSYNC
+        val abi = requireLandlockAbi(environment.platform.capabilities.landlockCapability, tsync)
+        val handleFsWrites = spec.readOnlyFilesystem || spec.writablePaths.isNotEmpty()
         val handleExecute = spec.denyExecute || spec.allowedExecutePaths.isNotEmpty()
-        val handledFs = handledWriteFsMask(abi, handleExecute)
-        val handledNet = handledNetMask(abi, spec.denyTcpBind)
+        val handledFs =
+            if (handleFsWrites) {
+                handledWriteFsMask(abi, handleExecute)
+            } else if (handleExecute) {
+                Landlock.LANDLOCK_ACCESS_FS_EXECUTE
+            } else {
+                0L
+            }
+        val handledNet = handledNetMask(abi, spec)
         val resolvedRules = resolveRules(spec, abi)
+        val netPortRules = resolveNetPortRules(spec)
 
-        return ContainmentStateRegistry.withProcessWriteLock {
-            enforceLocked(
-                native = environment.native,
-                spec = spec,
-                profile = LandlockAbiProfile(abi),
-                handledFs = handledFs,
-                handledNet = handledNet,
-                resolvedRules = resolvedRules,
-            )
-        }
+        return enforceLocked(
+            native = environment.native,
+            spec = spec,
+            tsync = tsync,
+            profile = LandlockAbiProfile(abi),
+            handledFs = handledFs,
+            handledNet = handledNet,
+            resolvedRules = resolvedRules,
+            netPortRules = netPortRules,
+        )
     }
 
     internal fun handledWriteFsMask(
@@ -84,13 +104,37 @@ internal object LandlockWriteAllowlist {
         denyTcpBind: Boolean,
     ): Long {
         if (!denyTcpBind) return 0L
+        requireNetAbi(abi, "Landlock TCP bind restriction")
+        return Landlock.LANDLOCK_ACCESS_NET_BIND_TCP
+    }
+
+    internal fun handledNetMask(
+        abi: Int,
+        spec: ProcessLockdown.LandlockSpec,
+    ): Long {
+        var mask = 0L
+        if (spec.denyTcpBind || spec.allowedTcpBindPorts.isNotEmpty()) {
+            mask = mask or Landlock.LANDLOCK_ACCESS_NET_BIND_TCP
+        }
+        if (spec.allowedTcpConnectPorts.isNotEmpty()) {
+            mask = mask or Landlock.LANDLOCK_ACCESS_NET_CONNECT_TCP
+        }
+        if (mask != 0L) {
+            requireNetAbi(abi, "Landlock TCP port restriction")
+        }
+        return mask
+    }
+
+    private fun requireNetAbi(
+        abi: Int,
+        description: String,
+    ) {
         if (abi < LandlockRules.ABI_NET) {
             throw UnsupportedKernelFeatureException(
-                "Landlock TCP bind restriction requires Landlock ABI v${LandlockRules.ABI_NET} (Linux 6.7+); " +
+                "$description requires Landlock ABI v${LandlockRules.ABI_NET} (Linux 6.7+); " +
                     "kernel supports ABI v$abi.",
             )
         }
-        return Landlock.LANDLOCK_ACCESS_NET_BIND_TCP
     }
 
     private fun requireLandlockAbi(
@@ -131,7 +175,7 @@ internal object LandlockWriteAllowlist {
     }
 
     private fun resolveRules(
-        spec: ProcessLockdown.WriteAllowlistSpec,
+        spec: ProcessLockdown.LandlockSpec,
         abi: Int,
     ): Map<Path, PathRuleMasks> {
         val rules = LinkedHashMap<Path, PathRuleMasks>()
@@ -161,6 +205,19 @@ internal object LandlockWriteAllowlist {
         return rules
     }
 
+    private fun resolveNetPortRules(spec: ProcessLockdown.LandlockSpec): Map<Int, Long> {
+        val grants = LinkedHashMap<Int, Long>()
+        if (!spec.denyTcpBind) {
+            for (port in spec.allowedTcpBindPorts) {
+                grants[port] = (grants[port] ?: 0L) or Landlock.LANDLOCK_ACCESS_NET_BIND_TCP
+            }
+        }
+        for (port in spec.allowedTcpConnectPorts) {
+            grants[port] = (grants[port] ?: 0L) or Landlock.LANDLOCK_ACCESS_NET_CONNECT_TCP
+        }
+        return grants
+    }
+
     private fun resolvePathOrNullIfStdio(rawPath: Path): Path? {
         val normalizedText = rawPath.normalize().toString()
         val isStdio = normalizedText in STDIO_SYMLINK_PATHS
@@ -183,11 +240,13 @@ internal object LandlockWriteAllowlist {
 
     private fun enforceLocked(
         native: NativeEngine,
-        spec: ProcessLockdown.WriteAllowlistSpec,
+        spec: ProcessLockdown.LandlockSpec,
+        tsync: Boolean,
         profile: LandlockAbiProfile,
         handledFs: Long,
         handledNet: Long,
         resolvedRules: Map<Path, PathRuleMasks>,
+        netPortRules: Map<Int, Long>,
     ): WriteAllowlistReceipt {
         var appliedRuleCount = 0
         val plan =
@@ -195,25 +254,42 @@ internal object LandlockWriteAllowlist {
                 profile = profile,
                 handledFs = handledFs,
                 handledNet = handledNet,
-                processWide = spec.tsync,
+                processWide = tsync,
                 description = "write-allowlist ruleset",
             )
         LandlockApplier
             .apply(plan = plan, native = native, fallback = Platform.FallbackBehavior.FAIL) { ruleset ->
-                appliedRuleCount = addPathRules(ruleset, resolvedRules, native)
+                appliedRuleCount = addPathRules(ruleset, resolvedRules, native) + addNetPortRules(ruleset, netPortRules)
             }.orThrow()
-        recordContainmentState(spec)
-        MazewallEvents.emit(MazewallEvents.LandlockApplied(processWide = spec.tsync, abiVersion = profile.abi))
+        recordContainmentState(spec, tsync, handledFs)
+        MazewallEvents.emit(MazewallEvents.LandlockApplied(processWide = tsync, abiVersion = profile.abi))
         return WriteAllowlistReceipt(
             abiVersion = profile.abi,
-            processWide = spec.tsync,
+            processWide = tsync,
             appliedRuleCount = appliedRuleCount,
-            deniedTcpBind = handledNet != 0L,
+            deniedTcpBind = spec.denyTcpBind && (handledNet and Landlock.LANDLOCK_ACCESS_NET_BIND_TCP) != 0L,
             handledFilesystemAccessMask = handledFs,
+            handledNetworkAccessMask = handledNet,
         )
     }
 
-    private fun recordContainmentState(spec: ProcessLockdown.WriteAllowlistSpec) {
+    private fun recordContainmentState(
+        spec: ProcessLockdown.LandlockSpec,
+        tsync: Boolean,
+        handledFs: Long,
+    ) {
+        val bindPolicy =
+            when {
+                spec.denyTcpBind -> TcpPortPolicy.DENY_ALL
+                spec.allowedTcpBindPorts.isNotEmpty() -> TcpPortPolicy.AllowPorts(spec.allowedTcpBindPorts)
+                else -> TcpPortPolicy.Unrestricted
+            }
+        val connectPolicy =
+            if (spec.allowedTcpConnectPorts.isNotEmpty()) {
+                TcpPortPolicy.AllowPorts(spec.allowedTcpConnectPorts)
+            } else {
+                TcpPortPolicy.Unrestricted
+            }
         val marker =
             PolicyDefinition<PolicyScope.ProcessWideSafe>(
                 defaultAction = io.mazewall.platform.syscall.SeccompAction.ACT_ALLOW,
@@ -224,14 +300,14 @@ internal object LandlockWriteAllowlist {
                 lockIntelCet = false,
                 allowedFsReadPaths = emptySet(),
                 allowedFsWritePaths = spec.writablePaths.map { SandboxedPath.of(it.toString(), true) }.toSet(),
-                enforceFilesystemLandlock = true,
+                enforceFilesystemLandlock = handledFs != 0L,
                 customViolationPhrases = emptyList(),
                 customViolationRegexes = emptyList(),
                 allowedFsExecutePaths = spec.allowedExecutePaths.map { SandboxedPath.of(it.toString(), true) }.toSet(),
-                tcpConnectPolicy = TcpPortPolicy.Unrestricted,
-                tcpBindPolicy = if (spec.denyTcpBind) TcpPortPolicy.DENY_ALL else TcpPortPolicy.Unrestricted,
+                tcpConnectPolicy = connectPolicy,
+                tcpBindPolicy = bindPolicy,
             )
-        if (spec.tsync) {
+        if (tsync) {
             ContainmentStateRegistry.updateProcessState { it.withLandlockPolicy(marker) }
         } else {
             ContainmentStateRegistry.threadState = ContainmentStateRegistry.threadState.withLandlockPolicy(marker)
@@ -264,6 +340,30 @@ internal object LandlockWriteAllowlist {
                                 Platform.FallbackBehavior.FAIL,
                             ).orThrow()
                     }
+                }
+            }
+        }
+        return applied
+    }
+
+    context(arena: NativeArena)
+    private fun addNetPortRules(
+        ruleset: LandlockRuleset<RulesetState.Building>,
+        netPortRules: Map<Int, Long>,
+    ): Int {
+        var applied = 0
+        for ((port, mask) in netPortRules) {
+            when (val added = LandlockRules.addNetPortRule(ruleset, port, mask)) {
+                Landlock.AddRuleResult.Success -> {
+                    applied++
+                }
+                is Landlock.AddRuleResult.Error -> {
+                    Landlock
+                        .classifyLandlockErrno(
+                            "add TCP port rule for port $port",
+                            added.errno,
+                            Platform.FallbackBehavior.FAIL,
+                        ).orThrow()
                 }
             }
         }

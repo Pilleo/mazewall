@@ -110,7 +110,7 @@ class JvmFloorWorkloadTest {
             }
             val errno = mode.toInt()
             val policy = WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .addAction(SeccompAction.ACT_ERRNO(errno), Syscall.CONNECT)
                 .build()
             assertTrue(!Thread.currentThread().isVirtual, "CONNECT denial acquisition must use a disposable platform thread")

@@ -43,8 +43,8 @@ class OwnedRuntimeNativeTest : BaseIntegrationTest() {
         val applies = java.util.concurrent.atomic
             .AtomicInteger()
         val bridge = createOwnedBridge(caller, worker, local, applies)
-        ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout).use { runtime ->
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
+        ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout).use { runtime ->
+            val policy = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
             val domain = runtime.prepare(policy, DomainLimits(1, 2))
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
@@ -248,8 +248,8 @@ class OwnedRuntimeNativeTest : BaseIntegrationTest() {
 
     fun verifyOwnedRuntime(file: String) {
         val timeout = Duration.ofSeconds(10)
-        ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout).use { runtime ->
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
+        ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout).use { runtime ->
+            val policy = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
             val domain = runtime.prepare(policy, DomainLimits(2, 2))
             val entered = CountDownLatch(2)
             val handles = List(2) {
