@@ -182,9 +182,7 @@ not preserve permission to replace it later. Do not silently weaken the baseline
 
 <!-- consumer: getting-started-owned -->
 ```kotlin
-import io.mazewall.enforcer.api.Mazewall
-import io.mazewall.enforcer.api.ProcessPolicies
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessLockdown
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.DrainReport
@@ -195,22 +193,20 @@ import java.util.concurrent.Callable
 
 // The application lifecycle owner retains this runtime before preparing workers.
 fun bootstrapEvaluationRuntime(): ManagedRuntime = ManagedRuntime.open(
-    RuntimeProfile.HOTSPOT_JIT,
-    ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT),
+    ProcessLockdown.Preset.MAZEWALL,
     Duration.ofSeconds(10),
     Duration.ofSeconds(10),
 )
 
 fun prepareEvaluation(runtime: ManagedRuntime): InProcessDomain = runtime.prepare(
-    WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build(),
+    WorkerPolicyBuilder.denyList().build(),
     DomainLimits(workers = 4, maxAdmissions = 64),
 )
 
 fun evaluate(
-    runtime: ManagedRuntime,
     domain: InProcessDomain,
     workload: Callable<String>,
-): String = Mazewall.callContained(runtime, domain, workload)
+): String = domain.call(workload)
 
 // Called by the lifecycle owner at shutdown, not by evaluate().
 fun drainEvaluation(runtime: ManagedRuntime): DrainReport {
@@ -256,18 +252,16 @@ Caller interruption and exceptional result delivery are not physical-end evidenc
 
 <!-- consumer: getting-started-parser -->
 ```kotlin
-import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.ManagedRuntime
 
 fun prepareParser(runtime: ManagedRuntime) = runtime.prepare(
-    WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
-    .base(Policy.NO_NETWORK)
-    .allowFsRead("/data/incoming")   // explicit allow; everything else is denied by Landlock
-    .allowJvmClasspath()             // required if your parser lazily loads classes
-    .build(),
+    WorkerPolicyBuilder.denyList()
+        .blockNetwork()
+        .allowFsRead("/data/incoming")   // explicit allow; everything else is denied by Landlock
+        .allowJvmClasspath()             // required if your parser lazily loads classes
+        .build(),
     DomainLimits(workers = 2, maxAdmissions = 16),
 )
 ```
@@ -281,18 +275,20 @@ mapping denial is not safe merely because work runs on one HotSpot worker.
 
 <!-- consumer: getting-started-compute -->
 ```kotlin
-import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.ManagedRuntime
 
 fun prepareCompute(runtime: ManagedRuntime) = runtime.prepare(
-    WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE)
-    .base(Policy.PURE_COMPUTE)       // blocks exec + network + filesystem writes + mmap(PROT_EXEC)
-    .allowFsRead("/models")          // model weights
-    .allowFsWrite("/tmp/inference")  // scratch space only
-    .build(),
+    WorkerPolicyBuilder.denyList()
+        .blockProcessCreation()
+        .blockNetwork()
+        .blockFilesystemMutations()
+        .denyExecutableMappings()       // blocks mmap/mprotect(PROT_EXEC); AOT/native-image only
+        .allowFsRead("/models")          // model weights
+        .allowFsWrite("/tmp/inference")  // scratch space only
+        .allowJvmClasspath()
+        .build(),
     DomainLimits(workers = 8, maxAdmissions = 32),
 )
 ```
@@ -301,21 +297,20 @@ fun prepareCompute(runtime: ManagedRuntime) = runtime.prepare(
 
 <!-- consumer: getting-started-data -->
 ```kotlin
-import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.ManagedRuntime
 
 fun prepareDataOperation(runtime: ManagedRuntime) = runtime.prepare(
-    WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
-    .base(Policy.PURE_COMPUTE_UNSAFE)
-    .forRuntime(RuntimeProfile.HOTSPOT_JIT)
-    .allowFsRead("/secure/input")
-    .allowFsWrite("/secure/output")
-    .allowJvmClasspath()
-    // No .allowNetwork() → connect/sendmsg are blocked at kernel level
-    .build(),
+    WorkerPolicyBuilder.denyList()
+        .blockProcessCreation()
+        .blockNetwork()
+        .blockFilesystemMutations()
+        .allowMmapExec()
+        .allowFsRead("/secure/input")
+        .allowFsWrite("/secure/output")
+        .allowJvmClasspath()
+        .build(),
     DomainLimits(workers = 2, maxAdmissions = 16),
 )
 ```
@@ -329,13 +324,12 @@ certification. Preserve observed versus inferred diagnostics and the original ca
 
 <!-- consumer: getting-started-custom -->
 ```kotlin
-import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 
-fun customPolicy() = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
-    // Start from a built-in base
-    .base(Policy.NO_EXEC_HOTSPOT)
+fun customPolicy() = WorkerPolicyBuilder.denyList()
+    // Block process creation while keeping HotSpot JIT executable mappings allowed
+    .blockProcessCreation()
+    .allowMmapExec()
 
     // Filesystem access (Landlock — inode-backed file or directory rules)
     .allowFsRead("/data/in")
@@ -343,7 +337,7 @@ fun customPolicy() = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
     .allowJvmClasspath()       // auto-whitelists java.home + classpath entries
 
     // Fine-grained syscall control (advanced — see enforcer/README.md)
-    // .allowMmapExec()         // needed if the pool runs a JIT-compiled native agent
+    // .denyExecutableMappings() // W^X-style; AOT / no further code generation only
     // .allowNonThreadClone(true) // advanced: permits non-thread clone; review process creation separately
 
     .build()
@@ -415,7 +409,7 @@ keep that evidence distinct from exception-based inference and preserve causes.
 
 ## Known Limitations
 
-- **Thread and process isolation**. Thread-scoped restrictions apply to the worker executing the operation. JVM threads share the heap and descriptor table, and other executors run with their own restrictions. Use a JVM-safe process baseline such as `Policy.NO_EXEC_HOTSPOT` for a HotSpot JVM that needs no later child launches. See the [boundary selection guide](README.md#choose-a-boundary-for-your-operation) for operations that require a separate address space.
+- **Thread and process isolation**. Thread-scoped restrictions apply to the worker executing the operation. JVM threads share the heap and descriptor table, and other executors run with their own restrictions. Use a JVM-safe process baseline such as `ProcessLockdown.Preset.MAZEWALL` for a HotSpot JVM that needs no later child launches. See the [boundary selection guide](README.md#choose-a-boundary-for-your-operation) for operations that require a separate address space.
 - **JIT Compiler Coexistence**: Unrestricted background compiler threads do not prove every executable-mapping request stays off a contained worker. Lazy/native/runtime work and inherited restrictions matter. Select `HOTSPOT_JIT` for HotSpot policies before restrictive composition and validate post-install workloads. `NO_EXEC`/`PURE_COMPUTE` deny executable mappings and are not unconditionally safe even thread-locally on HotSpot.
 - **Platform threads only**: Virtual threads (Loom) are explicitly rejected at runtime. Use platform thread pools for sandboxed work.
 - **Linux only**: macOS and Windows do not have Seccomp-BPF or Landlock. `ProcessLockdown`, `MazewallProcess`, and `SealedProcessSpawner` fail closed and throw (ignoring `IO_MAZEWALL_FALLBACK`); explicit fallback modes apply only where an operator opts in via the legacy fallback configuration.

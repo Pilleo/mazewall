@@ -34,23 +34,22 @@ For a HotSpot JVM, normalize the template's executable-mapping floor explicitly:
 
 <!-- consumer: profiler-convert -->
 ```kotlin
-import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.ProcessPolicies
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.restrictFurtherWith
 import io.mazewall.profiler.api.ProfilingResult
 
 fun convertProfile(result: ProfilingResult<*>) = run {
-    val profileBase = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
-        .base(Policy.PURE_COMPUTE_UNSAFE)
-        .forRuntime(RuntimeProfile.HOTSPOT_JIT)
+    val profileBase = WorkerPolicyBuilder.denyList()
+        .blockProcessCreation()
+        .blockFilesystemMutations()
+        .allowMmapExec()
         .build()
     println(result.toProfileDocumentJson()) // persist behavior AND measured coverage
     println(result.toDsl(basePolicyName = "profileBase", base = profileBase))
     val candidate = result.toPolicy(base = profileBase) // refuses incomplete coverage
     candidate.restrictFurtherWith(
-        ProcessPolicies.denyNetwork(RuntimeProfile.HOTSPOT_JIT),
+        ProcessPolicyBuilder.denyList().blockNetwork().build(),
     )
 }
 ```
@@ -81,7 +80,7 @@ fun prepareCandidate(
 )
 ```
 
-Use `Mazewall.callContained(runtime, domain, Callable { ... })` for materialized
+Use `domain.call(Callable { ... })` on an `InProcessDomain` for materialized
 synchronous work. The [owned runtime recipe](../enforcer/README.md#owned-synchronous-workers)
 defines bootstrap, admission, cancellation, physical end and bounded drain. Required
 installation precedes body entry; review approval is not conferred by conversion.
