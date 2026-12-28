@@ -29,7 +29,7 @@ dependencies {
     testImplementation("com.fasterxml.jackson.core:jackson-annotations")
     testImplementation("org.assertj:assertj-core")
     testImplementation("jakarta.annotation:jakarta.annotation-api")
-    testImplementation("javax.annotation:javax.annotation-api:1.3.2")
+    testImplementation(libs.javax.annotation.api)
     testImplementation("com.h2database:h2")
     testImplementation(project(":test-support:shared"))
     testImplementation(project(":test-support:native-fixtures"))

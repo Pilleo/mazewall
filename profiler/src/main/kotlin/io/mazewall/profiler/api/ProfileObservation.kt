@@ -1,10 +1,6 @@
 package io.mazewall.profiler.api
 
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.profiler.api.PathResolution
-import io.mazewall.profiler.api.SyscallEvent
-import io.mazewall.profiler.api.SyscallEventState
-import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.ClassifiedEndpoint
 import io.mazewall.profiler.compiler.EndpointClassifier
 import io.mazewall.profiler.compiler.ObservedBindKind

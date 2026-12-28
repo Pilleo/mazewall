@@ -5,7 +5,6 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
-import io.mazewall.ffi.networking.SeccompConnection
 import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.platform.engine.recover
 import io.mazewall.platform.fd.FdOwnership

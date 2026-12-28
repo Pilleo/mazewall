@@ -2,7 +2,6 @@ package io.mazewall.ffi.enforcer.internal
 
 import java.net.JarURLConnection
 import java.net.URI
-import java.net.URL
 import java.net.URLClassLoader
 import java.nio.file.Path
 import java.util.jar.JarFile

@@ -3,8 +3,7 @@ package io.mazewall.spring;
 import io.mazewall.enforcer.api.execution.InvocationContextBridge;
 import io.mazewall.enforcer.api.execution.InvocationContextSnapshot;
 import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -17,9 +16,7 @@ import org.springframework.security.core.context.SecurityContextHolderStrategy;
  * {@link ThreadLocal}s and wraps it in a fresh {@link SecurityContext} copy per worker call.
  */
 public final class SpringSecurityContextBridge implements InvocationContextBridge {
-    private static final String TOKEN_KEY = "mazewall.security.snapshotToken";
     private final SecurityContextHolderStrategy strategy = SecurityContextHolder.getContextHolderStrategy();
-    private final ConcurrentHashMap<String, CapturedAuthentication> pending = new ConcurrentHashMap<>();
 
     private record CapturedAuthentication(Authentication authentication) {}
 
@@ -49,15 +46,16 @@ public final class SpringSecurityContextBridge implements InvocationContextBridg
                     "Security holder strategy changed after explicit bridge configuration");
         }
         Authentication captured = snapshotWithoutMutatingEmpty(strategy);
-        String token = UUID.randomUUID().toString();
-        pending.put(token, new CapturedAuthentication(captured));
-        return new InvocationContextSnapshot(Map.of(TOKEN_KEY, token), metadata -> {
+        // Bind the single-use snapshot to this returned InvocationContextSnapshot rather than a
+        // bridge-level map so discarded snapshots never retain Authentication entries.
+        AtomicReference<CapturedAuthentication> entryRef =
+                new AtomicReference<>(new CapturedAuthentication(captured));
+        return new InvocationContextSnapshot(Map.of(), ignored -> {
+            CapturedAuthentication entry = entryRef.getAndSet(null);
             if (SecurityContextHolder.getContextHolderStrategy() != strategy) {
                 throw new IllegalStateException(
                         "Security holder strategy changed before worker context install");
             }
-            String key = metadata.get(TOKEN_KEY);
-            CapturedAuthentication entry = key == null ? null : pending.remove(key);
             if (entry == null) {
                 throw new IllegalStateException("Missing captured SecurityContext snapshot for invocation");
             }

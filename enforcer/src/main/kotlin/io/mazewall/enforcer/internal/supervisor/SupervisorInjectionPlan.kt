@@ -2,7 +2,6 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.lifecycle.SyscallNumber
-import io.mazewall.platform.seccomp.SupervisedKind
 import io.mazewall.platform.syscall.Arch
 
 /** Pure classification of the local resource required by an injection route. */

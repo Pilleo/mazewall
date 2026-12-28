@@ -11,8 +11,6 @@ import io.mazewall.platform.function.ThrowingRunnable
 import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
-import io.mazewall.platform.syscall.Syscall
-import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.collector.CollectorDrain
 import io.mazewall.profiler.collector.EbpfCollector
 import io.mazewall.profiler.collector.ObservationMerger
@@ -21,11 +19,9 @@ import io.mazewall.profiler.internal.UserNotifRunner
 import io.mazewall.profiler.internal.hotspot.HotSpotSessionFactory
 import io.mazewall.profiler.internal.hotspot.RealHotSpotSessionFactory
 import org.jetbrains.annotations.ApiStatus
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.TimeUnit
 
 public class ProfileOptions
     @JvmOverloads

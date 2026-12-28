@@ -4,7 +4,6 @@ package io.mazewall.profiler.compiler
 
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.ProcAccess
-import io.mazewall.enforcer.api.ProcessDegradedPolicy
 import io.mazewall.enforcer.api.ProcessNetworkPolicy
 import io.mazewall.enforcer.api.ProcessSandboxSpec
 import io.mazewall.landlock.SubprocessLandlockComposer

@@ -114,10 +114,11 @@ internal class OwnedPortalInvocation<T>(
             retirement.failure?.let { throw it }
             check(retirement.started) { "Portal operation mapping returned without invoking its prepared worker" }
             if (delivered.complete(value)) owner.recordDelivery()
-        } catch (bodyFailure: Throwable) {
-            val terminal = retirement.failure?.let { CleanupFailures.merge(bodyFailure, it) } ?: bodyFailure
-            failure = terminal
-            deliverFailure(terminal)
+        } catch (bodyFailure: Error) {
+            failure = recordBodyFailure(bodyFailure)
+            throw bodyFailure
+        } catch (bodyFailure: Exception) {
+            failure = recordBodyFailure(bodyFailure)
         } finally {
             synchronized(lock) {
                 transition(PortalInvocationEvent.BODY_ENDED, State.Retiring)
@@ -135,6 +136,12 @@ internal class OwnedPortalInvocation<T>(
                 publishEnd(if (retirement.started) ExecutionEnd.Finished(finalFailure) else ExecutionEnd.NotStarted(checkNotNull(finalFailure)))
             }
         }
+    }
+
+    private fun recordBodyFailure(bodyFailure: Throwable): Throwable {
+        val terminal = retirement.failure?.let { CleanupFailures.merge(bodyFailure, it) } ?: bodyFailure
+        deliverFailure(terminal)
+        return terminal
     }
 
     private fun publishEnd(outcome: ExecutionEnd) {

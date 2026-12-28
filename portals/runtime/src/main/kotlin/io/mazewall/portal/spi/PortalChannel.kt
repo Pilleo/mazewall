@@ -9,7 +9,6 @@ import io.mazewall.ffi.memory.writeLong
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
-import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
@@ -17,6 +16,7 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.NativeCloseFailure
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.Retireable
+import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.lifecycle.OpenFlags

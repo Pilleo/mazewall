@@ -1,6 +1,5 @@
 package io.mazewall.enforcer.api
 
-import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
 import java.util.function.IntConsumer
 

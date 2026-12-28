@@ -4,7 +4,6 @@ import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.daemon.SeccompStreamEnd
-import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.BobCompiler
 import io.mazewall.profiler.compiler.ClassifiedEndpoint
 import io.mazewall.profiler.compiler.EndpointClassifier

@@ -28,18 +28,6 @@ kotlin {
 
 configureJpmsModule("io.mazewall.sbob.schema")
 
-afterEvaluate {
-    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-        val cleanArgs =
-            compilerOptions.freeCompilerArgs
-                .get()
-                .toList()
-                .filterNot { it.contains("MazewallInternal") }
-        compilerOptions.freeCompilerArgs.set(cleanArgs)
-        compilerOptions.optIn.set(emptyList())
-    }
-}
-
 dependencies {
     implementation(libs.snakeyaml.engine)
     api(libs.kotlinxSerialization)

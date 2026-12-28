@@ -1,7 +1,6 @@
 package io.mazewall.platform.process
 
 import io.mazewall.platform.lifecycle.MazewallInternal
-import java.io.IOException
 import java.nio.file.Path
 import java.nio.file.attribute.FileAttribute
 

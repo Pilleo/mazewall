@@ -2,7 +2,6 @@ package io.mazewall.portal.internal
 
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Deadline
-import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalMalformedPayloadException

@@ -1910,9 +1910,6 @@ public final class io/mazewall/enforcer/diagnostics/MazewallEvents$SelfVerificat
 }
 
 public final class io/mazewall/enforcer/diagnostics/ValidationKt {
-	public static final fun isVirtualOrCarrierThread ()Z
-	public static final fun isVirtualOrCarrierThread (Ljava/lang/Thread;)Z
-	public static synthetic fun isVirtualOrCarrierThread$default (Ljava/lang/Thread;ILjava/lang/Object;)Z
 	public static final fun requirePlatformThread ()V
 	public static final fun requirePlatformThread (Ljava/lang/Thread;)V
 	public static synthetic fun requirePlatformThread$default (Ljava/lang/Thread;ILjava/lang/Object;)V

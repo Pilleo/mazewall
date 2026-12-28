@@ -9,7 +9,6 @@ import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.SbobFailureException
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 // @ref: docs/architecture/proposal-sbob-graalvm-native.md

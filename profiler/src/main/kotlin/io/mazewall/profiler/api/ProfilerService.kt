@@ -99,26 +99,7 @@ internal class ProfilerService(
         val session = openSession(processWide = processWide, captureStackTraces = captureStackTraces)
         val result = AtomicReference<T>()
         val failure = AtomicReference<Throwable>()
-        val worker =
-            try {
-                Thread {
-                    try {
-                        session.installOnCurrentThread()
-                        result.set(block())
-                    } catch (workerFailure: Exception) {
-                        failure.set(workerFailure)
-                    } catch (workerFailure: Error) {
-                        failure.set(workerFailure)
-                    } finally {
-                        survivingWorkers.remove(Thread.currentThread())
-                    }
-                }.apply {
-                    name = "mazewall-profiler-worker"
-                    start()
-                }
-            } catch (startupFailure: Throwable) {
-                throw retireSessionQuietly(session, startupFailure)
-            }
+        val worker = startWorkerThread(session, result, failure, block)
         try {
             worker.join(limits.workerTimeoutMillis)
         } catch (interrupted: InterruptedException) {
@@ -159,6 +140,35 @@ internal class ProfilerService(
         session.retire()
         return session.result(result.get())
     }
+
+    // SUPPRESSION-RATIONALE: [worker-boundary] Transfer every workload failure and cleanly retire interrupted workers.
+    @Suppress("TooGenericExceptionCaught")
+    private fun <T> startWorkerThread(
+        session: ProfilerSession,
+        result: AtomicReference<T>,
+        failure: AtomicReference<Throwable>,
+        block: () -> T,
+    ): Thread =
+        try {
+            Thread {
+                try {
+                    session.installOnCurrentThread()
+                    result.set(block())
+                } catch (workerFailure: Exception) {
+                    failure.set(workerFailure)
+                } catch (workerFailure: Error) {
+                    failure.set(workerFailure)
+                    throw workerFailure
+                } finally {
+                    survivingWorkers.remove(Thread.currentThread())
+                }
+            }.apply {
+                name = "mazewall-profiler-worker"
+                start()
+            }
+        } catch (startupFailure: Throwable) {
+            throw retireSessionQuietly(session, startupFailure)
+        }
 
     private fun retireSessionQuietly(
         session: ProfilerSession,
@@ -284,9 +294,8 @@ internal class ProfilerService(
     }
 
     internal fun stopDaemonForTest() {
-        synchronized(cleanupLock) {
-            runtime.daemonManager().stop()
-        }
+        val manager = synchronized(cleanupLock) { runtime.daemonManager() }
+        manager.stop()
     }
 
     @Volatile

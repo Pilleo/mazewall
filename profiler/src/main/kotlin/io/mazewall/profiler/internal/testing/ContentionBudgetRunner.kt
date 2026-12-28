@@ -112,7 +112,10 @@ internal object ContentionBudgetRunner {
             state.cpuNanos[idx] = if (cpuSupported) (threadMx.currentThreadCpuTime - cpuStart).coerceAtLeast(0L) else 0L
             state.finishedMeasured.incrementAndGet()
             val _ = state.awaitPhase(BurstPhase.Done)
-        } catch (t: Throwable) {
+        } catch (t: Error) {
+            state.recordFailure(t)
+            throw t
+        } catch (t: Exception) {
             state.recordFailure(t)
         }
     }

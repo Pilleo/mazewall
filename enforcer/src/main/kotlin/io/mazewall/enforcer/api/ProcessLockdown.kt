@@ -2,7 +2,6 @@ package io.mazewall.enforcer.api
 
 import io.mazewall.enforcer.state.ContainmentStateRegistry
 import io.mazewall.landlock.LandlockWriteAllowlist
-import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.platform.syscall.SyscallGroups
 import io.mazewall.seccomp.ProcessFilterInstaller

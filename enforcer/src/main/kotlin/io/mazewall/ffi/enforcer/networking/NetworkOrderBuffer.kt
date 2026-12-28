@@ -1,8 +1,5 @@
 package io.mazewall.ffi.enforcer.networking
 
-import io.mazewall.enforcer.diagnostics.*
-import io.mazewall.enforcer.engine.*
-import io.mazewall.enforcer.state.*
 import io.mazewall.ffi.memory.writeByte
 import io.mazewall.ffi.memory.writeIntBigEndian
 import io.mazewall.ffi.memory.writeIntBigEndianUnaligned

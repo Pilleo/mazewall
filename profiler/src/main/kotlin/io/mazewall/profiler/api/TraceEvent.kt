@@ -2,9 +2,6 @@ package io.mazewall.profiler.api
 
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Syscall
-import io.mazewall.profiler.api.PathResolution
-import io.mazewall.profiler.api.SyscallEvent
-import io.mazewall.profiler.api.SyscallEventState
 import io.mazewall.profiler.internal.ProfilerSyscallCatalog
 import java.util.Locale
 

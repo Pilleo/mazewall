@@ -1,18 +1,12 @@
 package io.mazewall.landlock
 
-import io.mazewall.enforcer.api.*
+import io.mazewall.enforcer.api.KernelFeatureSnapshot
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
-import io.mazewall.enforcer.diagnostics.*
-import io.mazewall.enforcer.engine.*
-import io.mazewall.enforcer.state.*
-import io.mazewall.ffi.LandlockAbi
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.ffi.memory.ConfinedSegment
 import io.mazewall.ffi.memory.LandlockPathBeneathAttrSegment
-import io.mazewall.ffi.memory.LandlockRulesetAttrSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.openPath
@@ -21,16 +15,11 @@ import io.mazewall.ffi.memory.readLong
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
-import io.mazewall.platform.engine.onFailure
-import io.mazewall.platform.engine.onSuccess
-import io.mazewall.platform.engine.recover
-import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.use
-import io.mazewall.platform.lifecycle.SandboxedPath
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.seccomp.PureJavaBpfEngine
 import java.io.File

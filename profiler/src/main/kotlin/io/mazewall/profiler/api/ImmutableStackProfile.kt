@@ -1,7 +1,5 @@
 package io.mazewall.profiler.api
 
-import io.mazewall.profiler.api.TraceEvent
-
 /**
  * Internal value object for stack attribution data.
  *

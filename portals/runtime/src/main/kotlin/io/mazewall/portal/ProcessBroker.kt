@@ -16,7 +16,6 @@ import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.portal.internal.AcquiredWorker
-import io.mazewall.portal.internal.BrokerCallContext
 import io.mazewall.portal.internal.BrokerCleanupFailure
 import io.mazewall.portal.internal.BrokerCloseResult
 import io.mazewall.portal.internal.BrokerObservation
@@ -73,9 +72,7 @@ import io.mazewall.portal.spi.openGrantedRead
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
 import io.mazewall.portal.wire.PortalWireBroker
-import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
-import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.util.Collections
@@ -84,9 +81,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.logging.Logger
@@ -716,7 +711,10 @@ public class ProcessBroker internal constructor(
                     failures,
                 )
             }
-        } catch (unexpected: Throwable) {
+        } catch (unexpected: Error) {
+            failure = cleanup.finishFailure()?.let { CleanupFailures.merge(it, unexpected) } ?: unexpected
+            throw unexpected
+        } catch (unexpected: Exception) {
             failure = cleanup.finishFailure()?.let { CleanupFailures.merge(it, unexpected) } ?: unexpected
         } finally {
             synchronized(registries.lifecycleGate) {

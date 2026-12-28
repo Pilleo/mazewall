@@ -3,7 +3,6 @@ import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.platform.MazewallException
-import io.mazewall.platform.lifecycle.Pid
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.PathResolutionCause
@@ -12,7 +11,6 @@ import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.SyscallEventState
 import io.mazewall.profiler.api.combinePathResolution
 import io.mazewall.profiler.api.pathOperands
-import io.mazewall.profiler.api.resolved
 
 private const val STATX_FLAGS_ARG_INDEX = 2
 private const val FSTATAT_FLAGS_ARG_INDEX = 3

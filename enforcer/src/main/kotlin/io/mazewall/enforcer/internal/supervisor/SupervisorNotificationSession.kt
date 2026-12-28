@@ -31,8 +31,6 @@ internal class SupervisorNotificationSession(
         check(!closed) { "Supervisor notification session is closed" }
         val capacity = admission.acquire(Tid(notification.pid))
         if (capacity == null) {
-            // SUPPRESSION-RATIONALE: [ownership-transfer] Returned NotificationWork is owned and closed by the session handler.
-            @Suppress("MissingUseCall")
             return object : NotificationWork {
                 context(arena: NativeArena)
                 override fun poll(): NotificationProgress = NotificationProgress.Ready({ replies.rejectOverload(SupervisorReplyContext(notification.id, response)) })
@@ -42,8 +40,6 @@ internal class SupervisorNotificationSession(
         return io.mazewall.platform.fd.ResourceRetirement.runWithRollback(
             action = {
                 val delegate = authority(notification, response, deadline).also { createdDelegate = it }
-                // SUPPRESSION-RATIONALE: [ownership-transfer] Returned NotificationWork is owned and closed by the session handler.
-                @Suppress("MissingUseCall")
                 object : NotificationWork {
                     private var retired = false
 

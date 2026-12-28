@@ -10,7 +10,6 @@ import io.mazewall.portal.PortalDeathEvent
 import io.mazewall.portal.PortalWorkerCrashReport
 import io.mazewall.portal.PortalWorkerLifecycle
 import io.mazewall.portal.PortalWorkerLifecycleState
-import java.util.concurrent.locks.ReentrantLock
 import java.util.logging.Logger
 
 internal class SlotDestroyer(

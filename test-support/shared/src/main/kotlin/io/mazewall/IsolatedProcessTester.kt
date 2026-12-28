@@ -217,25 +217,28 @@ object IsolatedProcessTester {
         var failure: Throwable? = null
         var interrupted = Thread.interrupted()
         try {
-        val waiting = runCatching {
-            if (interrupted) throw InterruptedException("Isolated test waiter was already interrupted")
-            beforeWait()
-            waitCompleted(lifecycle.waitFor(process, timeout))
-        }
-        waiting.exceptionOrNull()?.let { caught ->
-            failure = when (caught) {
-                is InterruptedException -> {
-                    interrupted = true
-                    IllegalStateException("Interrupted while waiting for isolated test process", caught)
+            val waitFailure =
+                io.mazewall.platform.fd.FailureBoundary.captureThrowable {
+                    if (interrupted) throw InterruptedException("Isolated test waiter was already interrupted")
+                    beforeWait()
+                    waitCompleted(lifecycle.waitFor(process, timeout))
                 }
-                else -> caught
+            if (waitFailure != null) {
+                failure =
+                    if (waitFailure is InterruptedException) {
+                        interrupted = true
+                        IllegalStateException("Interrupted while waiting for isolated test process", waitFailure)
+                    } else {
+                        waitFailure
+                    }
             }
-        }
         } finally {
             try {
                 interrupted = Thread.interrupted() || interrupted
-                val cleanup = runCatching { terminateTree(process, lifecycle) }
-                cleanup.exceptionOrNull()?.let { cleanupFailure ->
+                val cleanupFailure =
+                    io.mazewall.platform.fd.FailureBoundary
+                        .captureThrowable { terminateTree(process, lifecycle) }
+                if (cleanupFailure != null) {
                     failure = CleanupFailures.merge(failure, cleanupFailure)
                 }
             } finally {
@@ -262,12 +265,10 @@ object IsolatedProcessTester {
         var interrupted = Thread.interrupted()
 
         fun attempt(action: () -> Unit) {
-            val outcome = runCatching(action)
-            outcome.exceptionOrNull()?.let { caught ->
-                when (caught) {
-                    is InterruptedException -> interrupted = true
-                    else -> Unit
-                }
+            val caught = io.mazewall.platform.fd.FailureBoundary
+                .captureThrowable(action)
+            if (caught != null) {
+                if (caught is InterruptedException) interrupted = true
                 failure = CleanupFailures.merge(failure, caught)
             }
             interrupted = Thread.interrupted() || interrupted
@@ -320,46 +321,50 @@ object IsolatedTestRunner {
         val methodName = args[1]
         val methodArgs = args.drop(2).toTypedArray()
 
-        val execution = runCatching {
-            val clazz = Class.forName(className)
-            val instance = try {
-                clazz.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
-            } catch (e: NoSuchMethodException) {
-                // Handle objects/singletons
-                System.err.println("No no-argument constructor for $className; trying INSTANCE: $e")
-                val singleton = runCatching { clazz.getField("INSTANCE").get(null) }
-                singleton.exceptionOrNull()?.let { failure ->
-                    if (failure !== e) failure.addSuppressed(e)
-                }
-                singleton.getOrThrow()
-            }
-
-            val methods = clazz.declaredMethods.filter { it.name == methodName }
-            if (methods.isEmpty()) {
-                throw NoSuchMethodException("Method $methodName not found in $className")
-            }
-
-            // Prioritize the method with matching parameter count
-            val method = methods.find { it.parameterCount == methodArgs.size }
-                ?: methods.find { it.parameterCount == 1 && it.parameterTypes[0] == Array<String>::class.java }
-                ?: methods.first()
-
-            method.isAccessible = true
-
-            when (method.parameterCount) {
-                0 -> method.invoke(instance)
-                1 -> {
-                    if (method.parameterTypes[0] == Array<String>::class.java) {
-                        method.invoke(instance, methodArgs)
-                    } else {
-                        method.invoke(instance, methodArgs[0])
+        val failure: Throwable? =
+            try {
+                val clazz = Class.forName(className)
+                val instance = try {
+                    clazz.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+                } catch (e: NoSuchMethodException) {
+                    // Handle objects/singletons
+                    System.err.println("No no-argument constructor for $className; trying INSTANCE: $e")
+                    try {
+                        clazz.getField("INSTANCE").get(null)
+                    } catch (singletonFailure: Exception) {
+                        if (singletonFailure !== e) singletonFailure.addSuppressed(e)
+                        throw singletonFailure
                     }
                 }
 
-                else -> method.invoke(instance, *methodArgs)
+                val methods = clazz.declaredMethods.filter { it.name == methodName }
+                if (methods.isEmpty()) {
+                    throw NoSuchMethodException("Method $methodName not found in $className")
+                }
+
+                // Prioritize the method with matching parameter count
+                val method = methods.find { it.parameterCount == methodArgs.size }
+                    ?: methods.find { it.parameterCount == 1 && it.parameterTypes[0] == Array<String>::class.java }
+                    ?: methods.first()
+
+                method.isAccessible = true
+
+                when (method.parameterCount) {
+                    0 -> method.invoke(instance)
+                    1 -> {
+                        if (method.parameterTypes[0] == Array<String>::class.java) {
+                            method.invoke(instance, methodArgs)
+                        } else {
+                            method.invoke(instance, methodArgs[0])
+                        }
+                    }
+
+                    else -> method.invoke(instance, *methodArgs)
+                }
+                null
+            } catch (caught: Exception) {
+                caught
             }
-        }
-        val failure = execution.exceptionOrNull()
         if (failure == null) {
             System.exit(0)
             return
@@ -388,7 +393,12 @@ object IsolatedTestRunner {
             val cause = IllegalStateException("actual wrapper cause receipt")
             check(invocationFailure(InvocationTargetException(cause)) === cause)
             val fatal = AssertionError("direct fatal identity receipt")
-            val observed = runCatching { invocationFailure(fatal) }.exceptionOrNull()
+            val observed = try {
+                val _ = invocationFailure(fatal)
+                null
+            } catch (error: Error) {
+                error
+            }
             check(observed === fatal)
             println("null-wrapper and direct-fatal identities retained")
         }

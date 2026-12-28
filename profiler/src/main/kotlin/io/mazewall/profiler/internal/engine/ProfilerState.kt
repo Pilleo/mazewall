@@ -1,16 +1,11 @@
 package io.mazewall.profiler.internal.engine
 
-import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
-import io.mazewall.profiler.api.PathResolution
-import io.mazewall.profiler.api.PathResolutionCause
-import io.mazewall.profiler.api.PathResolutionFailure
 import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.SyscallEventState
-import io.mazewall.profiler.api.combinePathResolution
 
 /**
  * States representing the lifecycle of a profiler connection/session.

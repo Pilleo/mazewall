@@ -107,7 +107,7 @@ internal class PreparedRetirement(
             problem = fatal
             recordFailure(fatal)
             throw fatal
-        } catch (failure: Throwable) {
+        } catch (failure: Exception) {
             problem = failure
             recordFailure(failure)
         } finally {

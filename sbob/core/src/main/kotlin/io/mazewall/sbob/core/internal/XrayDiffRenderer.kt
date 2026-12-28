@@ -575,26 +575,36 @@ internal object XrayDiffRenderer {
                 "<image>" -> "sbob-xray/image"
                 else -> subject.trimStart('/').ifEmpty { "sbob-xray/unknown" }
             }
-        val bytes = raw.toByteArray(StandardCharsets.UTF_8)
-        return buildString(bytes.size) {
-            for (b in bytes) {
-                val c = b.toInt() and BYTE_MASK
-                val safe =
-                    c in 'A'.code..'Z'.code ||
-                        c in 'a'.code..'z'.code ||
-                        c in '0'.code..'9'.code ||
-                        c == '-'.code ||
-                        c == '.'.code ||
-                        c == '_'.code ||
-                        c == '~'.code ||
-                        c == '/'.code
-                if (safe) {
-                    append(c.toChar())
-                } else {
-                    append('%')
-                    append(HEX_DIGITS[c ushr NIBBLE_SHIFT])
-                    append(HEX_DIGITS[c and NIBBLE_MASK])
-                }
+        return percentEncodeSarifUri(raw, BYTE_MASK, HEX_DIGITS, NIBBLE_SHIFT, NIBBLE_MASK)
+    }
+}
+
+internal fun percentEncodeSarifUri(
+    raw: String,
+    byteMask: Int = 0xFF,
+    hexDigits: String = "0123456789ABCDEF",
+    nibbleShift: Int = 4,
+    nibbleMask: Int = 0x0F,
+): String {
+    val bytes = raw.toByteArray(StandardCharsets.UTF_8)
+    return buildString(bytes.size) {
+        for (b in bytes) {
+            val c = b.toInt() and byteMask
+            val safe =
+                c in 'A'.code..'Z'.code ||
+                    c in 'a'.code..'z'.code ||
+                    c in '0'.code..'9'.code ||
+                    c == '-'.code ||
+                    c == '.'.code ||
+                    c == '_'.code ||
+                    c == '~'.code ||
+                    c == '/'.code
+            if (safe) {
+                append(c.toChar())
+            } else {
+                append('%')
+                append(hexDigits[c ushr nibbleShift])
+                append(hexDigits[c and nibbleMask])
             }
         }
     }

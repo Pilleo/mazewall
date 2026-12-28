@@ -3,7 +3,6 @@ package io.mazewall.profiler.internal
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.networking.NativeDescriptorInputStream
 import io.mazewall.platform.engine.NativeMemory
-import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor

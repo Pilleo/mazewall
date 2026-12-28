@@ -1,7 +1,6 @@
 package io.mazewall.enforcer.api
 
 import io.mazewall.enforcer.subprocess.SubprocessLauncher
-import io.mazewall.landlock.SystemTlsCertDiscovery
 import org.jetbrains.annotations.ApiStatus
 import java.io.IOException
 import java.lang.ProcessBuilder.Redirect

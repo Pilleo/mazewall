@@ -3,12 +3,7 @@ import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.TraceeMemoryReader
 import io.mazewall.platform.engine.NativeSyscallException
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.profiler.api.PathResolution
 import io.mazewall.profiler.api.PathResolutionCause
-import io.mazewall.profiler.api.PathResolutionFailure
-import io.mazewall.profiler.api.SyscallEvent
-import io.mazewall.profiler.api.SyscallEventState
-import io.mazewall.profiler.api.combinePathResolution
 
 /**
  * Interface for reading memory and resolving paths from a tracee process or thread.

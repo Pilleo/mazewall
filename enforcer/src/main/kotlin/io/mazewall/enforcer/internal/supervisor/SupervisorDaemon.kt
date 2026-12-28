@@ -1,9 +1,5 @@
 package io.mazewall.enforcer.internal.supervisor
 
-import io.mazewall.enforcer.api.*
-import io.mazewall.enforcer.diagnostics.*
-import io.mazewall.enforcer.engine.*
-import io.mazewall.enforcer.state.*
 import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
 import io.mazewall.ffi.networking.UnixPeerCredentials
 import io.mazewall.platform.engine.LinuxNative
@@ -153,8 +149,11 @@ internal object SupervisorDaemon {
         return try {
             engine.run()
             evaluateCleanupOutcome(engine.cleanupOutcome)
-        } catch (expectedFatalFailure: Throwable) {
-            logger.log(java.util.logging.Level.SEVERE, "[SUPERVISOR-FATAL] Fatal error in SupervisorDaemon", expectedFatalFailure)
+        } catch (fatalFailure: Error) {
+            logger.log(java.util.logging.Level.SEVERE, "[SUPERVISOR-FATAL] Fatal error in SupervisorDaemon", fatalFailure)
+            throw fatalFailure
+        } catch (fatalFailure: Exception) {
+            logger.log(java.util.logging.Level.SEVERE, "[SUPERVISOR-FATAL] Fatal error in SupervisorDaemon", fatalFailure)
             1
         } finally {
             unregisterShutdownHook(hook, removeShutdownHook)

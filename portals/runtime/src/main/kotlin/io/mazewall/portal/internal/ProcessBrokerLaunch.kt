@@ -49,8 +49,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.locks.ReentrantLock
-import java.util.logging.Level
 import java.util.logging.Logger
 
 @OptIn(MazewallExperimental::class)

@@ -147,7 +147,10 @@ internal class TestInspectorBridge(
                 }
                 drainOutbound(clientFd, writeBuf, writePfd, allowWhenStopped = true)
             }
-        } catch (t: Throwable) {
+        } catch (t: Error) {
+            failLoop(t)
+            throw t
+        } catch (t: Exception) {
             failLoop(t)
         }
     }

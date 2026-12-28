@@ -8,7 +8,6 @@ import io.mazewall.enforcer.api.PortalWorkerContainment
 import io.mazewall.enforcer.api.PreExecWorkerContainmentReceipt
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.platform.socket.RealSocketManager
-import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.spi.PortalWorkerReady

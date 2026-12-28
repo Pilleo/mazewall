@@ -114,7 +114,10 @@ internal class RuntimeScopeCoordinator {
             try {
                 applyMode(parent.ruleMask, parent.forwardFutex, false)
                 drainSync()
-            } catch (t: Throwable) {
+            } catch (t: Error) {
+                teardownFailure = t
+                throw t
+            } catch (t: Exception) {
                 teardownFailure = t
             } finally {
                 setActiveHandler(parent.handler)

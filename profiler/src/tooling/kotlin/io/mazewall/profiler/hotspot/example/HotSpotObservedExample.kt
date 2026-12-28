@@ -111,15 +111,9 @@ internal object HotSpotObservedExample {
             stage: String,
             action: () -> Unit,
         ) {
-            try {
-                action()
-            } catch (
-                // SUPPRESSION-RATIONALE: [cleanup-boundary] Record every Throwable (including Error) via CleanupFailures.merge.
-                @Suppress("TooGenericExceptionCaught")
-                caught: Throwable,
-            ) {
-                record(stage, caught)
-            }
+            io.mazewall.platform.fd.FailureBoundary
+                .captureThrowable(action)
+                ?.let { record(stage, it) }
         }
 
         fun writeEvidence() {

@@ -39,7 +39,11 @@ internal object PortalWorkerBootstrapShell {
         var activeChannel: PortalChannel? = null
         try {
             body { activeChannel = it }
-        } catch (failure: Throwable) {
+        } catch (failure: Error) {
+            exitCode = 1
+            writeBestEffortError(failurePrefix, failure)
+            Runtime.getRuntime().halt(1)
+        } catch (failure: Exception) {
             exitCode = 1
             writeBestEffortError(failurePrefix, failure)
         } finally {
@@ -141,7 +145,9 @@ internal object PortalWorkerBootstrapShell {
         try {
             System.err.println("$prefix: ${formatFailureMessage(failure)}")
             System.err.flush()
-        } catch (_: Throwable) {
+        } catch (ignored: Error) {
+            throw ignored
+        } catch (_: Exception) {
             // Best-effort diagnostic only before halting the worker process.
         }
     }
@@ -156,6 +162,7 @@ internal object PortalWorkerBootstrapShell {
             activeChannel?.stopPollerForHalt()
         } catch (_: Throwable) {
             // Proceed directly to halt regardless of poller cleanup state.
+            Runtime.getRuntime().halt(exitCode)
         } finally {
             Runtime.getRuntime().halt(exitCode)
         }

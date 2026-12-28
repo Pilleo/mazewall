@@ -19,7 +19,6 @@ import io.mazewall.portal.spi.PortalReadTimeoutException
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
 import java.time.Duration
-import java.util.Collections
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -199,8 +198,6 @@ internal class MultiplexedPool(
         } catch (cleanup: Exception) {
             if (cleanup !== cause) cause.addSuppressed(cleanup)
             null
-        } catch (fatal: Error) {
-            fatal
         }
 
     private fun recordFailureAndScheduleRecycle(
@@ -381,7 +378,10 @@ internal class SlotMultiplexer(
             while (keepReading && !stopped.get() && !failed.get()) {
                 keepReading = readSingleReply()
             }
-        } catch (failure: Throwable) {
+        } catch (failure: Error) {
+            if (!stopped.get()) fail(failure)
+            throw failure
+        } catch (failure: Exception) {
             if (!stopped.get()) fail(failure)
         }
     }

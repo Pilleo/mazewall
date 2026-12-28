@@ -1,17 +1,12 @@
 package io.mazewall.enforcer.api
 
-import io.mazewall.enforcer.api.*
-import io.mazewall.enforcer.diagnostics.*
-import io.mazewall.enforcer.engine.*
 import io.mazewall.enforcer.internal.FallbackConfigParser
 import io.mazewall.enforcer.internal.ffi.RealPlatformProvider
-import io.mazewall.enforcer.state.*
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.readLong
 import io.mazewall.platform.MazewallException
 import io.mazewall.platform.engine.LinuxNative
-import io.mazewall.platform.engine.LinuxNative.SyscallHandledState
 import io.mazewall.platform.engine.LinuxNative.SyscallResult
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.lifecycle.MazewallInternal

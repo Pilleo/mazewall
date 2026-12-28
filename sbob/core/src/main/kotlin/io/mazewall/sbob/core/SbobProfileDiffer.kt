@@ -283,10 +283,6 @@ public data class SbobProfileDiff(
 
     private companion object {
         private val prettyJson = Json { prettyPrint = true }
-        private const val HEX_DIGITS = "0123456789ABCDEF"
-        private const val BYTE_MASK = 0xFF
-        private const val NIBBLE_SHIFT = 4
-        private const val NIBBLE_MASK = 0x0F
 
         fun scopedEscalationLabel(esc: ScopedEntrypointEscalation): String =
             when {
@@ -349,31 +345,9 @@ public data class SbobProfileDiff(
                 else -> "warning"
             }
 
-        fun toSarifUri(rawSubject: String): String {
-            val raw = rawSubject.trimStart('/').ifEmpty { "sbob-profile" }
-            val bytes = raw.toByteArray(StandardCharsets.UTF_8)
-            return buildString(bytes.size) {
-                for (b in bytes) {
-                    val c = b.toInt() and BYTE_MASK
-                    val safe =
-                        c in 'A'.code..'Z'.code ||
-                            c in 'a'.code..'z'.code ||
-                            c in '0'.code..'9'.code ||
-                            c == '-'.code ||
-                            c == '.'.code ||
-                            c == '_'.code ||
-                            c == '~'.code ||
-                            c == '/'.code
-                    if (safe) {
-                        append(c.toChar())
-                    } else {
-                        append('%')
-                        append(HEX_DIGITS[c ushr NIBBLE_SHIFT])
-                        append(HEX_DIGITS[c and NIBBLE_MASK])
-                    }
-                }
-            }
-        }
+        fun toSarifUri(rawSubject: String): String =
+            io.mazewall.sbob.core.internal
+            .percentEncodeSarifUri(rawSubject.trimStart('/').ifEmpty { "sbob-profile" })
     }
 }
 

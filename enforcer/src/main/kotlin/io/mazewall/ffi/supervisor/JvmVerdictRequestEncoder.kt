@@ -4,11 +4,6 @@ import io.mazewall.ffi.enforcer.networking.NetworkOrderBuffer
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.native
-import io.mazewall.ffi.memory.writeByte
-import io.mazewall.ffi.memory.writeInt
-import io.mazewall.ffi.memory.writeIntUnaligned
-import io.mazewall.ffi.memory.writeLong
-import io.mazewall.ffi.memory.writeLongUnaligned
 import java.nio.charset.StandardCharsets
 
 /** Arena-scoped wire encoding for the JVM verdict request frame. */

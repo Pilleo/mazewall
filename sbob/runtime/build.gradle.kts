@@ -38,18 +38,6 @@ kotlin {
 
 configureJpmsModule("io.mazewall.sbob.runtime")
 
-afterEvaluate {
-    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-        val cleanArgs =
-            compilerOptions.freeCompilerArgs
-                .get()
-                .toList()
-                .filterNot { it.contains("MazewallInternal") }
-        compilerOptions.freeCompilerArgs.set(cleanArgs)
-        compilerOptions.optIn.set(emptyList())
-    }
-}
-
 dependencies {
     api(project(":sbob:schema"))
     api(project(":sbob:core"))

@@ -121,7 +121,7 @@ public object ElfDynamicDependencyParser {
     ): ElfDynamicDependencies {
         require(!Files.isSymbolicLink(elfFile)) { "Refusing symlink ELF binary: $elfFile" }
         require(Files.isRegularFile(elfFile, NOFOLLOW_LINKS)) { "ELF path is not a regular file: $elfFile" }
-        FileChannel.open(elfFile, StandardOpenOption.READ).use { channel ->
+        FileChannel.open(elfFile, StandardOpenOption.READ, NOFOLLOW_LINKS).use { channel ->
             val fileSize = channel.size()
             val header = readAndValidateHeader(elfFile, channel, fileSize, expectedMachine, allowedTypes)
             val (loadSegments, dynamic) = readProgramHeaders(elfFile, channel, fileSize, header)
@@ -285,9 +285,11 @@ public object ElfDynamicDependencyParser {
         size: Long,
     ): Long {
         for (segment in loadSegments) {
-            val rel = vaddr - segment.vaddr
-            if (rel >= 0L && rel <= segment.fileSize - size) {
-                return addExact(segment.fileOffset, rel, elfFile, "DT_STRTAB file offset")
+            if (java.lang.Long.compareUnsigned(vaddr, segment.vaddr) >= 0) {
+                val rel = vaddr - segment.vaddr
+                if (size <= segment.fileSize && java.lang.Long.compareUnsigned(rel, segment.fileSize - size) <= 0) {
+                    return addExact(segment.fileOffset, rel, elfFile, "DT_STRTAB file offset")
+                }
             }
         }
         throw IllegalArgumentException("DT_STRTAB range (vaddr=0x${vaddr.toString(HEX_RADIX)}, size=$size) is not covered by PT_LOAD: $elfFile")

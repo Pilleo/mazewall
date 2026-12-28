@@ -15,8 +15,10 @@ mazewall:
         # Tracked for follow-up ABI PR (83 domain value-class sites, 158 missing @JvmOverloads sites):
         checkValueClasses: false
         checkMissingJvmOverloads: false
-        # Staged Wave 3/4 toggles (tracked in issue-20261225-021608-193):
+        # Kept false: enabling flags 174 public data classes (including @Serializable DTOs/records across 11 modules).
+        # Handle public data-class ABI freezing selectively in dedicated API PRs rather than bulk-breaking Kotlin ergonomics.
         checkPublicDataClasses: false
+        # Kept false pending follow-up PR (4 sites: PortalIsolationException, PortalRuntime, StacktraceScopingPolicy):
         checkValueClassGenerics: false
         # Pre-existing unsigned-type public API pending Tier E unfreeze:
         excludes:
@@ -25,16 +27,24 @@ mazewall:
         active: true
     NoSideEffectInAtomicUpdate:
         active: true
-        # Staged Wave 3 toggle (enable after -582 ProfilerSession fixes):
-        checkTwoHop: false
+        # Ratcheted Wave 4G toggle:
+        checkTwoHop: true
     NoBlockingOrNestedSynchronized:
         active: true
-        # Staged Wave 3 toggle (enable after -582 ProfilerSession fixes):
+        # Kept false pending follow-up PR (38 two-hop lock-refactor sites across enforcer/platform/portals/profiler):
         checkTwoHop: false
     FatalErrorMustPropagate:
-        # Staged Wave 4/5 toggle (flip to active: true once pre-existing catch sites are remediated; tracked in issue-20261225-021608-193):
-        active: false
+        active: true
         severity: error
+        # Optional native/SPI/JFR loading probes degrade cleanly when unavailable.
+        ignoredErrorTypes:
+            - "java.lang.UnsatisfiedLinkError"
+            - "java.lang.LinkageError"
+            - "java.util.ServiceConfigurationError"
+        # Centralized fatal-first folding primitives audited by ArchUnit; callers fold/rethrow Error via CleanupFailures.merge.
+        excludes:
+            - "**/FailureBoundary.kt"
+            - "**/ResourceRetirement.kt"
     ConcurrentMutableStateBudget:
         active: true
         maxMutableFields: 6
@@ -141,7 +151,8 @@ complexity:
         ignoredLabels: []
     LargeClass:
         active: true
-        allowedLines: 1000
+        # Kept at 800 pending follow-up PR (16 classes exceed 550 lines):
+        allowedLines: 800
     LongMethod:
         active: true
         allowedLines: 100
@@ -859,6 +870,8 @@ style:
             - "ForbiddenMethodCall"
             - "MaxFileLength"
             - "FatalErrorMustPropagate"
+            - "CyclomaticComplexMethod"
+            - "UnsafeCast"
     ForbiddenVoid:
         active: true
         ignoreOverridden: false
@@ -1009,7 +1022,7 @@ style:
         active: false
         allowForUnclearPrecedence: false
     UnusedImport:
-        active: false
+        active: true
         additionalOperatorSet: []
     UnusedParameter:
         active: true
@@ -1045,6 +1058,6 @@ style:
         aliases: ["CanBeVal"]
         ignoreLateinitVar: false
     WildcardImport:
-        active: false
+        active: true
         excludeImports:
             - "java.util.*"

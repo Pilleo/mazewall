@@ -16,7 +16,6 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.use
 import io.mazewall.platform.syscall.NativeArg
-import java.nio.file.Path
 
 // @ref: docs/architecture/enforcer-landlock-workers.md — Unified Landlock ABI profile, masks, and ruleset applier
 

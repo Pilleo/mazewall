@@ -118,19 +118,15 @@ internal fun mergeCleanupFailure(
     return primary
 }
 
-// SUPPRESSION-RATIONALE: [cleanup-boundary] Attempt every retained owner before propagating original fatal/secondary failures.
-@Suppress("TooGenericExceptionCaught")
 internal inline fun <T> forEachRetainingCleanupFailures(
     items: List<T>,
-    action: (T) -> Unit,
+    crossinline action: (T) -> Unit,
 ) {
     var failure: Throwable? = null
     items.forEach { item ->
-        try {
-            action(item)
-        } catch (caught: Throwable) {
-            failure = mergeCleanupFailure(failure, caught)
-        }
+        val caught = io.mazewall.platform.fd.FailureBoundary
+            .captureThrowable { action(item) }
+        if (caught != null) failure = mergeCleanupFailure(failure, caught)
     }
     failure?.let { throw it }
 }
@@ -206,7 +202,10 @@ internal class ProfiledServiceExecutor(
         val thread: Thread = Thread.ofPlatform().name("web-profiler-collector-close").inheritInheritableThreadLocals(false).unstarted {
             try {
                 action()
-            } catch (caught: Throwable) {
+            } catch (caught: Error) {
+                failure = caught
+                throw caught
+            } catch (caught: Exception) {
                 failure = caught
             } finally {
                 interrupted = Thread.currentThread().isInterrupted
@@ -224,7 +223,7 @@ internal class ProfiledServiceExecutor(
     }
 
     fun <T> call(block: () -> T): T {
-        if (!accepting.get()) throw RejectedExecutionException("service executor is draining")
+        ensureAccepting()
         val accepted = delegate.submit(Callable(block))
         return try {
             accepted.get()
@@ -235,6 +234,10 @@ internal class ProfiledServiceExecutor(
             Thread.currentThread().interrupt()
             throw failure
         }
+    }
+
+    private fun ensureAccepting() {
+        if (!accepting.get()) throw RejectedExecutionException("service executor is draining")
     }
 
     fun execute(block: () -> Unit) {
@@ -251,8 +254,6 @@ internal class ProfiledServiceExecutor(
         accepting.set(false)
     }
 
-    // SUPPRESSION-RATIONALE: [worker-boundary] A failed cleanup-thread start stays an owned, retryable original failure.
-    @Suppress("TooGenericExceptionCaught")
     internal fun awaitDrain(budget: DrainBudget): ExecutorDrain {
         val stopped = try {
             raw.awaitTermination(budget.remaining().toNanos(), TimeUnit.NANOSECONDS)
@@ -264,12 +265,25 @@ internal class ProfiledServiceExecutor(
             forceStop()
             return if (Thread.currentThread().isInterrupted) ExecutorDrain.Incomplete.Interrupted else ExecutorDrain.Incomplete.Timeout(budget.elapsed())
         }
-        val action = collector ?: return ExecutorDrain.Complete
+        val action = collector
+        return if (action == null) ExecutorDrain.Complete else awaitCollectorClose(action, budget)
+    }
+
+    // SUPPRESSION-RATIONALE: [worker-boundary] A failed cleanup-thread start stays an owned, retryable original failure.
+    @Suppress("TooGenericExceptionCaught")
+    private fun awaitCollectorClose(
+        action: () -> Unit,
+        budget: DrainBudget,
+    ): ExecutorDrain {
         val attempt = closing ?: CollectorClose(action).also {
             closing = it
             try {
                 it.thread.start()
-            } catch (failure: Throwable) {
+            } catch (failure: Error) {
+                it.failure = failure
+                it.ended.countDown()
+                throw failure
+            } catch (failure: Exception) {
                 it.failure = failure
                 it.ended.countDown()
             }
@@ -390,7 +404,20 @@ internal class ServiceExecutorOwner(
     }
 
     fun prepare(policy: Policy<*, Uncompiled>): OwnedServiceOperation {
-        val existing = synchronized(stateLock) {
+        val existing = beginPreparation()
+        try {
+            val owned = existing ?: openRuntime().also(::publishPreparedRuntime)
+            requireOpenForPreparation("runtime acquired after close; retained for retirement")
+            val domain = owned.prepare(policy, DomainLimits(SERVICE_WORKERS, SERVICE_ADMISSIONS))
+            requireOpenForPreparation("domain prepared after close; retained for retirement")
+            return OwnedServiceOperation(owned, domain, admitting)
+        } finally {
+            finishPreparation()
+        }
+    }
+
+    private fun beginPreparation(): ManagedRuntime? =
+        synchronized(stateLock) {
             val current = lifecycle
             if (current !is OwnerLifecycle.Open || current.runtime is RuntimeLifecycle.Opening) {
                 throw RejectedExecutionException("service owner closed or bootstrap already in progress")
@@ -400,37 +427,35 @@ internal class ServiceExecutorOwner(
             lifecycle = current.copy(runtime = nextRuntime, acquisitions = current.acquisitions + 1, revision = current.revision + 1)
             current.runtimeOrNull
         }
-        try {
-            val owned = existing ?: openRuntime().also { acquired ->
-                synchronized(stateLock) {
-                    lifecycle =
-                        when (val current = lifecycle) {
-                            is OwnerLifecycle.Open -> current.copy(runtime = RuntimeLifecycle.Ready(acquired), revision = current.revision + 1)
-                            is OwnerLifecycle.Closing -> current.copy(runtimeOrNull = acquired, revision = current.revision + 1)
-                            OwnerLifecycle.Drained -> current
-                        }
+
+    private fun publishPreparedRuntime(acquired: ManagedRuntime) {
+        synchronized(stateLock) {
+            lifecycle =
+                when (val current = lifecycle) {
+                    is OwnerLifecycle.Open -> current.copy(runtime = RuntimeLifecycle.Ready(acquired), revision = current.revision + 1)
+                    is OwnerLifecycle.Closing -> current.copy(runtimeOrNull = acquired, revision = current.revision + 1)
+                    OwnerLifecycle.Drained -> current
                 }
-            }
-            synchronized(stateLock) {
-                if (lifecycle !is OwnerLifecycle.Open) throw RejectedExecutionException("runtime acquired after close; retained for retirement")
-            }
-            val domain = owned.prepare(policy, DomainLimits(SERVICE_WORKERS, SERVICE_ADMISSIONS))
-            synchronized(stateLock) {
-                if (lifecycle !is OwnerLifecycle.Open) throw RejectedExecutionException("domain prepared after close; retained for retirement")
-            }
-            return OwnedServiceOperation(owned, domain, admitting)
-        } finally {
-            synchronized(stateLock) {
-                lifecycle =
-                    when (val current = lifecycle) {
-                        is OwnerLifecycle.Open -> {
-                            val settledRuntime = if (current.runtime is RuntimeLifecycle.Opening) RuntimeLifecycle.Idle else current.runtime
-                            current.copy(runtime = settledRuntime, acquisitions = current.acquisitions - 1, revision = current.revision + 1)
-                        }
-                        is OwnerLifecycle.Closing -> current.copy(acquisitions = current.acquisitions - 1, revision = current.revision + 1)
-                        OwnerLifecycle.Drained -> current
+        }
+    }
+
+    private fun requireOpenForPreparation(message: String) {
+        synchronized(stateLock) {
+            if (lifecycle !is OwnerLifecycle.Open) throw RejectedExecutionException(message)
+        }
+    }
+
+    private fun finishPreparation() {
+        synchronized(stateLock) {
+            lifecycle =
+                when (val current = lifecycle) {
+                    is OwnerLifecycle.Open -> {
+                        val settledRuntime = if (current.runtime is RuntimeLifecycle.Opening) RuntimeLifecycle.Idle else current.runtime
+                        current.copy(runtime = settledRuntime, acquisitions = current.acquisitions - 1, revision = current.revision + 1)
                     }
-            }
+                    is OwnerLifecycle.Closing -> current.copy(acquisitions = current.acquisitions - 1, revision = current.revision + 1)
+                    OwnerLifecycle.Drained -> current
+                }
         }
     }
 
@@ -466,8 +491,6 @@ internal class ServiceExecutorOwner(
             false
         }
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] All exact owners get a cleanup attempt before preserving original fatal identity.
-    @Suppress("TooGenericExceptionCaught")
     private fun executeDrainSteps(
         ownedRuntime: ManagedRuntime?,
         snapshotExecutors: List<ProfiledServiceExecutor>,
@@ -477,11 +500,7 @@ internal class ServiceExecutorOwner(
         var outcome: ExecutorDrain = ExecutorDrain.Complete
 
         fun attempt(action: () -> ExecutorDrain) {
-            val drained = try {
-                action()
-            } catch (failure: Throwable) {
-                ExecutorDrain.Incomplete.ProfilerCleanup(failure)
-            }
+            val drained = attemptDrainStep(action)
             if (drained is ExecutorDrain.Incomplete) outcome = ExecutorDrain.combine(outcome, drained)
         }
         snapshotExecutors.forEach { executor ->
@@ -491,32 +510,52 @@ internal class ServiceExecutorOwner(
             }
         }
         ownedRuntime?.let { owned ->
-            attempt {
-                when (val report = owned.drain(budget.remaining())) {
-                    DrainReport.Complete -> ExecutorDrain.Complete
-                    is DrainReport.Incomplete -> ExecutorDrain.Incomplete.Runtime(report)
-                }
-            }
+            attempt { drainOwnedRuntime(owned, budget) }
         }
         snapshotExecutors.forEach { executor -> attempt { executor.awaitDrain(budget) } }
         if (Thread.currentThread().isInterrupted && outcome == ExecutorDrain.Complete) outcome = ExecutorDrain.Incomplete.Interrupted
+        return finalizeDrainLifecycle(outcome, snapshotRevision)
+    }
+
+    private fun attemptDrainStep(action: () -> ExecutorDrain): ExecutorDrain {
+        var result: ExecutorDrain = ExecutorDrain.Complete
+        val failure = io.mazewall.platform.fd.FailureBoundary
+            .captureThrowable { result = action() }
+        return if (failure != null) ExecutorDrain.Incomplete.ProfilerCleanup(failure) else result
+    }
+
+    private fun drainOwnedRuntime(
+        owned: ManagedRuntime,
+        budget: DrainBudget,
+    ): ExecutorDrain =
+        when (val report = owned.drain(budget.remaining())) {
+            DrainReport.Complete -> ExecutorDrain.Complete
+            is DrainReport.Incomplete -> ExecutorDrain.Incomplete.Runtime(report)
+        }
+
+    private fun finalizeDrainLifecycle(
+        initialOutcome: ExecutorDrain,
+        snapshotRevision: Long,
+    ): ExecutorDrain =
         synchronized(stateLock) {
             val current = lifecycle
-            if (current.acquisitions != 0 || current.revision != snapshotRevision) {
-                outcome = ExecutorDrain.combine(outcome, ExecutorDrain.Incomplete.InProgress("acquisition/publication still requires retirement"))
-            }
+            val outcome =
+                if (current.acquisitions != 0 || current.revision != snapshotRevision) {
+                    ExecutorDrain.combine(initialOutcome, ExecutorDrain.Incomplete.InProgress("acquisition/publication still requires retirement"))
+                } else {
+                    initialOutcome
+                }
             lifecycle =
-                when (val finalOutcome = outcome) {
+                when (outcome) {
                     ExecutorDrain.Complete -> {
                         retained.remove(this)
                         OwnerLifecycle.Drained
                     }
                     is ExecutorDrain.Incomplete ->
-                        OwnerLifecycle.Closing(current.runtimeOrNull, current.acquisitions, current.revision, finalOutcome)
+                        OwnerLifecycle.Closing(current.runtimeOrNull, current.acquisitions, current.revision, outcome)
                 }
+            outcome
         }
-        return outcome
-    }
 
     private fun rethrowFatalDrainError(outcome: ExecutorDrain) {
         if (outcome !is ExecutorDrain.Incomplete) return
@@ -563,7 +602,11 @@ internal class ServiceExecutionConfig {
     @Bean
     fun serviceExecutorOwner(): ServiceExecutorOwner {
         val seconds = System.getProperty("mazewall.executor-drain-seconds", "10").toLongOrNull()
-        require(seconds != null && seconds in 1..300) { "mazewall.executor-drain-seconds must be in 1..300" }
+        require(seconds != null && seconds in 1..MAX_DRAIN_SECONDS) { "mazewall.executor-drain-seconds must be in 1..$MAX_DRAIN_SECONDS" }
         return ServiceExecutorOwner(Duration.ofSeconds(seconds))
+    }
+
+    private companion object {
+        const val MAX_DRAIN_SECONDS = 300L
     }
 }

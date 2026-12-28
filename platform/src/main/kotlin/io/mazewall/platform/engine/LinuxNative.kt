@@ -3,7 +3,8 @@ package io.mazewall.platform.engine
 
 import io.mazewall.platform.MazewallException
 import io.mazewall.platform.lifecycle.MazewallInternal
-import io.mazewall.platform.fd.*
+import io.mazewall.platform.fd.NativeDescriptorReceipt
+import io.mazewall.platform.fd.ResourceRetirement
 
 import io.mazewall.platform.fd.FdOwnership
 
@@ -11,6 +12,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.close
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.internal.RealNativeEngine
 import kotlin.contracts.ExperimentalContracts

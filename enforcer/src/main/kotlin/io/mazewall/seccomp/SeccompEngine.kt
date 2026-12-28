@@ -1,10 +1,6 @@
 package io.mazewall.seccomp
 
-import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.api.CompiledSandbox
-import io.mazewall.enforcer.diagnostics.*
-import io.mazewall.enforcer.engine.*
-import io.mazewall.enforcer.state.*
 
 /**
  * Sealed interface representing the type-safe lifecycle states of a SeccompEngine.

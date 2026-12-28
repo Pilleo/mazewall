@@ -63,7 +63,12 @@ public object PortalSealedSpawnerMain {
             controlSocket.use(engine.fileSystem) { socket ->
                 runWithControlSocket(engine, socket)
             }
-        } catch (failure: Throwable) {
+        } catch (failure: Error) {
+            exitCode = 1
+            System.err.println("portal sealed spawner failed: ${failure.message ?: failure.javaClass.name}")
+            System.err.flush()
+            Runtime.getRuntime().halt(1)
+        } catch (failure: Exception) {
             exitCode = 1
             System.err.println("portal sealed spawner failed: ${failure.message ?: failure.javaClass.name}")
             System.err.flush()

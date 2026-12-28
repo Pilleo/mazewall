@@ -392,16 +392,17 @@ private class PipeDrainSession(
                 val buffer = ByteArray(PIPE_READ_CHUNK_BYTES)
                 pumpUntilEof(pollFd, scratch, buffer)
             }
-        } catch (failure: Throwable) {
+        } catch (failure: Error) {
+            recordDrainFailure(failure)
+            throw failure
+        } catch (failure: Exception) {
             recordDrainFailure(failure)
         } finally {
             // Exclusive owner of readEnd once started: closing here guarantees zero FD reuse inside poll/read
             // and delivers immediate EPIPE to a worker still flooding after overflow or error.
-            try {
-                readEnd.close(engine.fileSystem)
-            } catch (closeFailure: Throwable) {
-                recordCloseFailure(closeFailure)
-            }
+            io.mazewall.platform.fd.FailureBoundary
+                .captureThrowable { readEnd.close(engine.fileSystem) }
+                ?.let(::recordCloseFailure)
             val state = drainState.get()
             if (state.failure != null) {
                 state.abortIo?.invoke()

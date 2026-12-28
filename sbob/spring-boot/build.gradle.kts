@@ -43,18 +43,6 @@ kotlin {
 
 registerKernelSourceSet("integrationTest")
 
-afterEvaluate {
-    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-        val cleanArgs =
-            compilerOptions.freeCompilerArgs
-                .get()
-                .toList()
-                .filterNot { it.contains("MazewallInternal") }
-        compilerOptions.freeCompilerArgs.set(cleanArgs)
-        compilerOptions.optIn.set(emptyList())
-    }
-}
-
 tasks.named<Jar>("jar") {
     manifest {
         attributes("Automatic-Module-Name" to "io.mazewall.sbob.spring")
@@ -178,14 +166,14 @@ dependencies {
     realBootAppRuntime(platform(libs.spring.boot4.bom))
     realBootAppRuntime("org.springframework.boot:spring-boot-starter-web")
     realBootAppRuntime("org.springframework.boot:spring-boot-starter-jdbc")
-    realBootAppRuntime("org.xerial:sqlite-jdbc:3.55.0.0")
+    realBootAppRuntime(libs.sqlite.jdbc)
     realBootAppRuntime(project(":sbob:annotations"))
 
     realSecurityAppRuntime(platform(libs.spring.boot4.bom))
     realSecurityAppRuntime("org.springframework.boot:spring-boot-starter-web")
     realSecurityAppRuntime("org.springframework.boot:spring-boot-starter-security")
     realSecurityAppRuntime("org.springframework.boot:spring-boot-starter-jdbc")
-    realSecurityAppRuntime("org.xerial:sqlite-jdbc:3.55.0.0")
+    realSecurityAppRuntime(libs.sqlite.jdbc)
     realSecurityAppRuntime(project(":sbob:annotations"))
 
     realWebFluxAppRuntime(platform(libs.spring.boot4.bom))
@@ -213,7 +201,7 @@ dependencies {
     "integrationTestImplementation"("org.springframework.boot:spring-boot-starter-web")
     "integrationTestImplementation"("org.springframework.boot:spring-boot-starter-jdbc")
     "integrationTestImplementation"("org.springframework.boot:spring-boot-loader-tools:${libs.versions.springBoot4.get()}")
-    "integrationTestImplementation"("org.xerial:sqlite-jdbc:3.55.0.0")
+    "integrationTestImplementation"(libs.sqlite.jdbc)
     "integrationTestImplementation"(project(":sbob:core"))
     "integrationTestImplementation"(project(":sbob:cli"))
     "integrationTestImplementation"(project(":sbob:annotations"))

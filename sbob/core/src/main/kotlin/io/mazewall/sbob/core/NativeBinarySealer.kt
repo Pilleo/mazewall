@@ -299,24 +299,41 @@ public object NativeBinarySealer {
             primary = failure
             throw failure
         } finally {
-            try {
-                Files.deleteIfExists(temp)
-            } catch (
-                // SUPPRESSION-RATIONALE: [cleanup-boundary] Attach cleanup failure to primary failure when present so the root error is preserved.
-                @Suppress("TooGenericExceptionCaught")
-                cleanupFailure: Throwable,
-            ) {
-                if (primary != null) {
-                    primary.addSuppressed(cleanupFailure)
-                } else {
-                    cleanupError = cleanupFailure
-                }
-            }
+            cleanupError = deleteTempPreservingPrimary(temp, primary)
         }
         if (cleanupError != null) {
             throw cleanupError
         }
     }
+
+    private fun deleteTempPreservingPrimary(
+        temp: Path,
+        primary: Throwable?,
+    ): Throwable? =
+        try {
+            Files.deleteIfExists(temp)
+            null
+        } catch (
+            // SUPPRESSION-RATIONALE: [cleanup-boundary] Attach cleanup failure to primary failure when present so the root error is preserved.
+            @Suppress("TooGenericExceptionCaught")
+            cleanupFailure: Error,
+        ) {
+            if (primary != null) {
+                primary.addSuppressed(cleanupFailure)
+            }
+            throw if (primary is Error) primary else cleanupFailure
+        } catch (
+            // SUPPRESSION-RATIONALE: [cleanup-boundary] Attach cleanup failure to primary failure when present so the root error is preserved.
+            @Suppress("TooGenericExceptionCaught")
+            cleanupFailure: Exception,
+        ) {
+            if (primary != null) {
+                primary.addSuppressed(cleanupFailure)
+                null
+            } else {
+                cleanupFailure
+            }
+        }
 
     private fun rebindPayload(
         binaryName: String,
@@ -437,9 +454,16 @@ public object NativeBinarySealer {
                 Files.move(temp, outAbs, StandardCopyOption.REPLACE_EXISTING)
             }
         } catch (
+            // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain primary Error while running finally temp-file cleanup.
+            @Suppress("TooGenericExceptionCaught")
+            failure: Error,
+        ) {
+            bodyFailure = failure
+            throw failure
+        } catch (
             // SUPPRESSION-RATIONALE: [cleanup-boundary] Capture primary failure so temp-file deletion failures attach as suppressed instead of masking it.
             @Suppress("TooGenericExceptionCaught")
-            failure: Throwable,
+            failure: Exception,
         ) {
             bodyFailure = failure
         } finally {
@@ -451,7 +475,13 @@ public object NativeBinarySealer {
                 }
             }
         }
-        val primary = bodyFailure
+        throwObjcopyOutcome(bodyFailure, deleteFailure)
+    }
+
+    private fun throwObjcopyOutcome(
+        primary: Throwable?,
+        deleteFailure: IOException?,
+    ) {
         if (primary != null) {
             deleteFailure?.let(primary::addSuppressed)
             throw primary

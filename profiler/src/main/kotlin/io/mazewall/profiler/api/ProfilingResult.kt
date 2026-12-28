@@ -3,7 +3,6 @@
 package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.api.MazewallExperimental
-import io.mazewall.profiler.api.TraceEvent
 import org.jetbrains.annotations.ApiStatus
 
 /**

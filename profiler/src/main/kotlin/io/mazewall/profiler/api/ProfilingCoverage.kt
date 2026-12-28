@@ -1,8 +1,6 @@
 package io.mazewall.profiler.api
 
 import io.mazewall.platform.MazewallException
-import io.mazewall.profiler.api.PathResolution
-import io.mazewall.profiler.api.PathResolutionFailure
 import io.mazewall.profiler.internal.ProfilerSyscallCatalog
 
 /**

@@ -330,6 +330,7 @@ internal fun captureCrashAndScheduleRecycle(
         if (captureFailure !== cause) cause.addSuppressed(captureFailure)
     } catch (fatal: Error) {
         captureError = fatal
+        throw fatal
     } finally {
         scheduleRecyclePreservingError(slot, reason, captureError, scheduleRecycle)
     }
@@ -349,8 +350,11 @@ private fun scheduleRecyclePreservingError(
     }
     try {
         scheduleRecycle(slot, reason)
-    } catch (secondary: Throwable) {
+    } catch (secondary: Error) {
         if (secondary !== captureError) captureError.addSuppressed(secondary)
+        throw captureError
+    } catch (secondary: Exception) {
+        captureError.addSuppressed(secondary)
     }
 }
 

@@ -10,7 +10,6 @@ import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
-import io.mazewall.platform.fd.FileDescriptorRole
 import java.lang.foreign.MemorySegment
 
 /** Native-only bridge for the shared reactor; injected transport operations remain authoritative. */

@@ -1,17 +1,12 @@
 package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.core.XrayArtifactReport
-import io.mazewall.sbob.core.XrayArtifactRole
 import io.mazewall.sbob.core.XrayCompleteness
 import io.mazewall.sbob.core.XrayGuaranteeGap
-import io.mazewall.sbob.core.XrayGuaranteeGapCode
-import io.mazewall.sbob.core.XrayGuaranteeGapSeverity
 import io.mazewall.sbob.core.XrayImageContext
 import io.mazewall.sbob.core.XrayReport
-import io.mazewall.sbob.core.XrayRiskFlag
 import io.mazewall.sbob.core.XrayWitness
 import io.mazewall.sbob.schema.ExitCode
-import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobFailureException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json

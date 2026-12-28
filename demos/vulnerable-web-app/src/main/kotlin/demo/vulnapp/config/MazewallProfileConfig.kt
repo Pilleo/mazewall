@@ -1,7 +1,17 @@
 package demo.vulnapp.config
 
-import demo.vulnapp.service.*
-import io.mazewall.enforcer.api.Policy
+import demo.vulnapp.service.AdminService
+import demo.vulnapp.service.DefaultAdminService
+import demo.vulnapp.service.DefaultDeserializationService
+import demo.vulnapp.service.DefaultFileService
+import demo.vulnapp.service.DefaultProxyService
+import demo.vulnapp.service.DefaultXmlImportService
+import demo.vulnapp.service.DefaultYamlImportService
+import demo.vulnapp.service.DeserializationService
+import demo.vulnapp.service.FileService
+import demo.vulnapp.service.ProxyService
+import demo.vulnapp.service.XmlImportService
+import demo.vulnapp.service.YamlImportService
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.profiler.api.MazewallProfiler

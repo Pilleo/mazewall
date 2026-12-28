@@ -123,14 +123,17 @@ internal class PreparedPath private constructor(
                 SlotState.Dispatched -> error(inProgressMessage)
                 is SlotState.Open -> {
                     state = SlotState.Dispatched
-                    try {
-                        native.fileSystem.close(current.descriptor).getOrThrow(closeLabel)
-                        current.descriptor.markClosed()
+                    val failure =
+                        io.mazewall.platform.fd.FailureBoundary.captureThrowable {
+                            native.fileSystem.close(current.descriptor).getOrThrow(closeLabel)
+                            current.descriptor.markClosed()
+                        }
+                    if (failure == null) {
                         state = SlotState.Complete
                         null
-                    } catch (problem: Throwable) {
-                        state = SlotState.Unknown(problem)
-                        SlotCloseFailure(problem, newlyDispatched = true)
+                    } else {
+                        state = SlotState.Unknown(failure)
+                        SlotCloseFailure(failure, newlyDispatched = true)
                     }
                 }
             }

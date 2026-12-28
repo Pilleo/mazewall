@@ -1,10 +1,11 @@
 package io.mazewall.platform.process
 
-import io.mazewall.platform.fd.*
+import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /** Acquires one child JVM's resources; ownership transfers only after readiness is verified. */
@@ -147,14 +148,10 @@ public class ChildStartupTransaction private constructor(
         }
     }
 
-    // SUPPRESSION-RATIONALE: [cleanup-boundary] Retain arbitrary original cleanup failure before the independent removal.
-    @Suppress("TooGenericExceptionCaught")
     private fun closeAfterFailedRegistration(state: ConfinedHookState) {
-        try {
-            resources.retire()
-        } catch (failure: Throwable) {
-            state.recordCleanup(failure)
-        }
+        io.mazewall.platform.fd.FailureBoundary
+            .captureThrowable { resources.retire() }
+            ?.let(state::recordCleanup)
         var interrupted = Thread.interrupted()
         if (state.remove(resources.launcher)) interrupted = true
         if (interrupted) Thread.currentThread().interrupt()
@@ -227,7 +224,10 @@ public class ChildStartupTransaction private constructor(
                 observed = failure
                 interrupted = true
                 Thread.interrupted()
-            } catch (failure: Throwable) {
+            } catch (failure: Error) {
+                observed = failure
+                throw failure
+            } catch (failure: Exception) {
                 observed = failure
             } finally {
                 synchronized(lock) {
@@ -249,7 +249,7 @@ public class ChildStartupTransaction private constructor(
                         try {
                             CleanupFailures.merge(s.cleanupFailure, s.removalFailure)
                         } catch (fatal: Error) {
-                            fatal
+                            throw fatal
                         } catch (mergeFailure: Exception) {
                             s.cleanupFailure.also {
                                 if (it !== s.removalFailure) it.addSuppressed(s.removalFailure)

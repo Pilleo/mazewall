@@ -1,16 +1,29 @@
 package io.mazewall.enforcer.internal.seccomp
 
-import io.mazewall.enforcer.api.*
-import io.mazewall.enforcer.diagnostics.*
-import io.mazewall.enforcer.engine.*
-import io.mazewall.enforcer.state.*
+import io.mazewall.enforcer.api.PolicyDefinition
+import io.mazewall.enforcer.diagnostics.MazewallEvents
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
-import io.mazewall.seccomp.*
+import io.mazewall.seccomp.ArgCheck
+import io.mazewall.seccomp.BpfBuilder
+import io.mazewall.seccomp.BpfLabel
+import io.mazewall.seccomp.BpfProgram
+import io.mazewall.seccomp.BpfStaticVerifier
+import io.mazewall.seccomp.BpfStatus
+import io.mazewall.seccomp.Clone3Inspector
+import io.mazewall.seccomp.DefaultSyscallInspectionPipeline
+import io.mazewall.seccomp.InspectionContext
+import io.mazewall.seccomp.MmapExecInspector
+import io.mazewall.seccomp.SeccompMonotonicInspector
+import io.mazewall.seccomp.SocketAddressFamilyInspector
+import io.mazewall.seccomp.SyscallInspection
+import io.mazewall.seccomp.SyscallInspectionPipeline
+import io.mazewall.seccomp.ThreadCloneInspector
+import io.mazewall.seccomp.UnsafePrctlInspector
 import java.util.logging.Logger
 
 // @ref: docs/architecture/enforcer-bpf.md#bpf-construction — BPF linear scan architecture, instruction limits, and 8-bit relative jump constraint

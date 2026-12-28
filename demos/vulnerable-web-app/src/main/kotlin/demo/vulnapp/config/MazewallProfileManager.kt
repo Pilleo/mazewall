@@ -54,7 +54,10 @@ internal class MazewallProfileManager private constructor(
         val thread: Thread = Thread.ofPlatform().name("web-profile-publication").inheritInheritableThreadLocals(false).unstarted {
             try {
                 result.complete(action())
-            } catch (failure: Throwable) {
+            } catch (failure: Error) {
+                result.completeExceptionally(failure)
+                throw failure
+            } catch (failure: Exception) {
                 result.completeExceptionally(failure)
             } finally {
                 interrupted = Thread.currentThread().isInterrupted
@@ -136,7 +139,10 @@ internal class MazewallProfileManager private constructor(
         if (!attempt.started.compareAndSet(false, true)) return
         try {
             attempt.thread.start()
-        } catch (failure: Throwable) {
+        } catch (failure: Error) {
+            attempt.result.completeExceptionally(failure)
+            throw failure
+        } catch (failure: Exception) {
             attempt.result.completeExceptionally(failure)
         }
     }
