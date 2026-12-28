@@ -7,6 +7,7 @@ import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.MazewallProcess
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.ProcessSandboxSpec
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.ffi.NativeConstants

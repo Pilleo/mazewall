@@ -8,6 +8,7 @@ import io.mazewall.enforcer.api.OperationPolicyDocument
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.PolicyState
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
 import io.mazewall.enforcer.api.TrustedPolicyReview
 import io.mazewall.enforcer.api.WorkerPolicyBuilder

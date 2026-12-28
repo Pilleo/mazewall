@@ -7,6 +7,7 @@ import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.FileSystemPolicy
 import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.state.ContainmentStateRegistry
 import io.mazewall.platform.engine.LinuxNative

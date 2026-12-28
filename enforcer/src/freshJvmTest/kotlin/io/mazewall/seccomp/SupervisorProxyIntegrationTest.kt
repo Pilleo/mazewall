@@ -321,7 +321,7 @@ class SupervisorProxyIntegrationTest : BaseIntegrationTest() {
         val supervisor = manager.getOrSpawnSharedDaemon()
         val timeout = java.time.Duration.ofSeconds(15)
         val runtime = io.mazewall.enforcer.api.execution.ManagedRuntime
-            .open(RuntimeProfile.HOTSPOT_JIT, ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout)
+            .open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout)
         try {
             val handlers = mutableMapOf<Syscall, ScopingHandler>(Syscall.CONNECT to { _, _, _ -> true })
             val supplied = object : StacktraceScopingPolicy {

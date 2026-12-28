@@ -35,7 +35,7 @@ object LiveCorridorConfinedChild {
 
         // Confirm untrusted -cp code runs in unnamed module with zero FFM/internal access.
         check(!LiveCorridorConfinedChild::class.java.module.isNamed) { "app child must run in unnamed module" }
-        check(RuntimeProfile::class.java.module.name == "io.mazewall.enforcer") { "enforcer must run in io.mazewall.enforcer module" }
+        check(io.mazewall.enforcer.api.ProcessLockdown::class.java.module.name == "io.mazewall.enforcer") { "enforcer must run in io.mazewall.enforcer module" }
         check(
             io.mazewall.platform.syscall.Arch::class.java.module.name == "io.mazewall.platform",
         ) { "platform must run in io.mazewall.platform module" }

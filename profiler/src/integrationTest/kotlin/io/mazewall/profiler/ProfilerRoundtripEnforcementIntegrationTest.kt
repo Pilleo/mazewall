@@ -5,6 +5,7 @@ import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.nio.file.Files

@@ -216,7 +216,7 @@ class PortalWorkerPolicyNativeTest : BaseIntegrationTest() {
             val result = MazewallProfiler.open(options).use { profiler ->
                 val initial = profiler.snapshot()
                 assertFalse(initial.coverage.complete)
-                assertFailsWith<IncompleteProfileException> { initial.toDedicatedWorkerPolicies(RuntimeProfile.HOTSPOT_JIT) }
+                assertFailsWith<IncompleteProfileException> { initial.toDedicatedWorkerPolicies(denyExecutableMappings = false) }
                 val measured = profiler.profile {
                     worker.set(Thread.currentThread())
                     collectors.set(observeCollectors(priorThreads))
@@ -239,7 +239,7 @@ class PortalWorkerPolicyNativeTest : BaseIntegrationTest() {
             assertFalse(result.coverage.processWide, "Completeness describes this synchronous observed thread scope")
             println("TASK5A_PROFILE_ENDED worker=${worker.get().threadId()} alive=${worker.get().isAlive} drain=${result.coverage.drainComplete} complete=${result.coverage.complete}")
             // Retain the real public refusal if the selected collector cannot certify this workload.
-            val components = result.toDedicatedWorkerPolicies(RuntimeProfile.HOTSPOT_JIT).map(::workerPolicy).toTypedArray()
+            val components = result.toDedicatedWorkerPolicies(denyExecutableMappings = false).map(::workerPolicy).toTypedArray()
             val combined = PolicyDefinition.intersection(*components.map { it.definition }.toTypedArray())
             assertTrue(combined.allowMmapExec)
             JvmFloorPresets.fullJvmFloor().forEach { assertTrue(combined.isSyscallAllowed(it), "Missing final JVM floor: $it") }
@@ -308,7 +308,7 @@ class PortalWorkerPolicyNativeTest : BaseIntegrationTest() {
             result: ProfilingResult<*>,
             directory: Path,
         ) {
-            val nativeComponents = result.toDedicatedWorkerPolicies(RuntimeProfile.NATIVE_IMAGE).map(::workerPolicy).toTypedArray()
+            val nativeComponents = result.toDedicatedWorkerPolicies(denyExecutableMappings = true).map(::workerPolicy).toTypedArray()
             val nativeCombined = PolicyDefinition.intersection(*nativeComponents.map { it.definition }.toTypedArray())
             assertFalse(nativeCombined.allowMmapExec)
             val arch = Arch.current()
@@ -325,7 +325,7 @@ class PortalWorkerPolicyNativeTest : BaseIntegrationTest() {
             }
             assertTrue(contradiction.message.orEmpty().contains("contradict"))
             val legacy = ProfilingResult(result.value, result.behavior, result.stackProfile)
-            assertFailsWith<IncompleteProfileException> { legacy.toDedicatedWorkerPolicies(RuntimeProfile.HOTSPOT_JIT) }
+            assertFailsWith<IncompleteProfileException> { legacy.toDedicatedWorkerPolicies(denyExecutableMappings = false) }
             val log = directory.resolve("recorded.log")
             Files.writeString(log, "kind=uring tid=1 opcode=IORING_OP_NOP\n")
             MazewallProfiler.open(ProfileOptions(strategy = ProfileStrategy.USER_NOTIF, captureStacks = false, ebpfEventLog = log)).use { profiler ->
@@ -342,7 +342,7 @@ class PortalWorkerPolicyNativeTest : BaseIntegrationTest() {
                 Files.writeString(directory.resolve("recorded-profile.json"), recorded.toProfileDocumentJson())
                 assertFalse(recorded.coverage.complete || recorded.coverage.drainComplete)
                 assertEquals(recorded.coverage, profiler.snapshot().coverage)
-                assertFailsWith<IncompleteProfileException> { recorded.toDedicatedWorkerPolicies(RuntimeProfile.HOTSPOT_JIT) }
+                assertFailsWith<IncompleteProfileException> { recorded.toDedicatedWorkerPolicies(denyExecutableMappings = false) }
             }
             println("TASK5A_CONTROLS nativeImageMappings=false contradictionRejected=true legacyRejected=true recordedRejected=true")
         }

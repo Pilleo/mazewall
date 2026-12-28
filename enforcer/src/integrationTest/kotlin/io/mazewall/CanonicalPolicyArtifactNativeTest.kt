@@ -29,7 +29,7 @@ class CanonicalPolicyArtifactNativeTest : BaseIntegrationTest() {
         val document = CanonicalPolicyArtifact.worker(original).toJson()
         val decoded = assertIs<CanonicalPolicyArtifact.Worker>(CanonicalPolicyArtifact.fromJson(document))
         val timeout = Duration.ofSeconds(10)
-        ManagedRuntime.open(decoded.runtime, ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout).use { runtime ->
+        ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout).use { runtime ->
             val domain = runtime.prepare(decoded.policy, DomainLimits(1, 1))
             assertFailsWith<ContainmentViolationException> {
                 Mazewall.callContained(runtime, domain, Callable { Files.readString(Path.of(file)) })

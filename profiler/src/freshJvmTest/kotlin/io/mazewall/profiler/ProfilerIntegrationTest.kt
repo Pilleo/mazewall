@@ -3,6 +3,7 @@ package io.mazewall.profiler.api
 import io.mazewall.enforcer.api.BaseIntegrationTest
 import io.mazewall.enforcer.api.NeedsFreshJvm
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.ffi.memory.ConfinedSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.platform.engine.LinuxNative

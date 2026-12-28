@@ -8,6 +8,7 @@ import io.mazewall.enforcer.api.MazewallProcess
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.ProcAccess
 import io.mazewall.enforcer.api.ProcessNetworkPolicy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.TcpPortPolicy
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.sbob.runtime.SbobParser
@@ -137,7 +138,7 @@ class SubprocessUserNotifIntegrationTest : BaseIntegrationTest() {
                     .blockNetwork()
                     .blockProcessCreation()
                     .build(),
-                    RuntimeProfile.HOTSPOT_JIT,
+                    denyExecutableMappings = false,
                 )
                 assertTrue(projected.policy.isSyscallAllowed(Syscall.OPENAT))
                 assertTrue(projected.policy.allowedFsReadPaths.any { Path.of(it.value).toRealPath() == input1.toRealPath() })
