@@ -143,11 +143,12 @@ internal class OwnedInvocation<T>(
                 restorationFailure = cleanup
             }
         }
-        val primary = outcome.exceptionOrNull()
-        val failure = restorationFailure?.let {
-            CleanupFailures.merge(primary, it)
-        } ?: primary
-        if (restorationFailure != null || failure is Error) contextFailed(checkNotNull(failure))
+        val settlement = InvocationSettlement.resolve(
+            bodyFailure = outcome.exceptionOrNull(),
+            restorationFailure = restorationFailure,
+        )
+        val failure = settlement.failure
+        if (settlement.quarantine) contextFailed(checkNotNull(failure))
         if (failure != null) throw failure
         return outcome.getOrThrow()
     }
@@ -508,6 +509,31 @@ private fun wasInterrupted(failure: Throwable): Boolean = failure is Interrupted
 
 private fun restoreLiveInterrupt(failure: Throwable) {
     if (wasInterrupted(failure)) Thread.currentThread().interrupt()
+}
+
+/** Pure settlement decision for context-bridged invocation outcomes. */
+internal object InvocationSettlement {
+    data class Decision(
+        val failure: Throwable?,
+        val quarantine: Boolean,
+    )
+
+    fun resolve(
+        bodyFailure: Throwable? = null,
+        restorationFailure: Throwable? = null,
+        observedFailure: Throwable? = null,
+        applicationFailure: Throwable? = null,
+    ): Decision {
+        if (applicationFailure != null) {
+            val merged = observedFailure?.let { CleanupFailures.merge(it, applicationFailure) } ?: applicationFailure
+            return Decision(failure = merged, quarantine = true)
+        }
+        var merged = observedFailure
+        if (bodyFailure != null) merged = CleanupFailures.merge(merged, bodyFailure)
+        if (restorationFailure != null) merged = CleanupFailures.merge(merged, restorationFailure)
+        val quarantine = restorationFailure != null || merged is Error
+        return Decision(failure = merged, quarantine = quarantine)
+    }
 }
 
 /** Pending is a retained native observation, not a native failure. */

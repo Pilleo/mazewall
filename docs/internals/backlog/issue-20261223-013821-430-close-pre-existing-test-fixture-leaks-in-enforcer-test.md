@@ -15,6 +15,13 @@ open_questions: false
 - Inspection of `SubprocessPipeStreams.kt` / `SubprocessSocketStreams.kt` confirmed that `SubprocessPipeInputStream` / `SubprocessPipeOutputStream` / `SubprocessSocketChannel` already mark `explicitClose = true` on `close()` / `retire()`, and `stdout`/`stderr` pipes intentionally remain open past child exit to preserve `process.waitFor(); readAllBytes()`. The remaining `SubprocessPipeCleaner` GC rescues (`458` in `:enforcer:integrationTest`, `4` in `:enforcer:test`, `1` in `:portals:runtime:integrationTest`) therefore originate from callers in `:enforcer` / `:portals` (`SubprocessLauncher`, `SealedSpawnerClient`, `RealSandboxedProcess`) not invoking `close()`/`retire()` on process teardown, which was out of scope for this `:platform`-only PR.
 - No `mazewall.leakAudit.*=false` opt-outs were removed yet; `enforcer/build.gradle.kts` and `portals/runtime/build.gradle.kts` remain unchanged.
 
+**Status update (Wave 4D PR 3):**
+- `:portals:runtime:integrationTest` passes with all 6 leak gates hard-fail.
+- `:enforcer:integrationTest` passes with all 6 leak gates hard-fail (`458 -> 0` `SubprocessPipeCleaner` GC rescues after closing `MazewallProcess` handles in `MazewallProcessLifecycleIntegrationTest`, `MazewallProcessSecurityIntegrationTest`, and `MazewallProcessProxyChannelIntegrationTest`). `mazewall.leakAudit.gcRescues=false` removed from both `configureEnforcerSuite` and `tasks.test`.
+- `:enforcer:test` GC rescues reduced `4 -> 0` (`SealedSpawnerServerAndClientTest`, `SealedHelperPreparationAndCeilingTest`). `LiveAuthorizationFlowTest.PreparedStage2Target.close()` now retires `sessionFuture.get()`, `plan`, and `resources`; `LiveDispatcherB7QualificationTest.B7DaemonRelay.close()` now tracks and closes accepted sockets; `LandlockFailureModeTest` closes all 3 `Landlock.createRuleset(...)` FDs.
+- `ResourceLeakGuard` now prints `SubprocessPipeCleaner.drainGcRescueTestNames()` on GC rescues.
+- Remaining scoped opt-outs in `enforcer/build.gradle.kts` `tasks.test`: `mazewall.leakAudit.threads=false` (`25 mazewall-manager-*`, `34 supervisor-socket-slot-0`) and `mazewall.leakAudit.fds=false` (to re-enable after the remaining `2 EventFdCompletionWakeup` leaks and thread leaks are closed).
+
 **Status update (Round 3 PR 4):**
 - `:portals:runtime:integrationTest` now runs with `mazewall.leakAudit.fds=true` hard-fail (**0 FD leaks** after `PortalWorkerLaunchHandle.closeStreams()`). Only `1` `SubprocessPipeCleaner` GC rescue remains, so `gcRescues=false` is still scoped on `configurePortalIntegrationSuite()` and `isolatedLauncherQualification`.
 - `:portals:codegen:functionalTest` narrowed from `mazewall.leakAudit=false` to `mazewall.leakAudit.descendants=false` (only TestKit daemons remain opted out).

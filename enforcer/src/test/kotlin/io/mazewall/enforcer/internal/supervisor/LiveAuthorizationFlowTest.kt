@@ -588,6 +588,9 @@ class LiveAuthorizationFlowTest {
             domainInstance.beginDrain()
             domainInstance.awaitRetirement(Deadline.afterDuration(Duration.ofSeconds(5)))
             unregisterDomainFromRuntime()
+            runCatching { sessionFuture.get()?.retire(ConfinedDeadline.mint(real) { 5_000_000_000L }) }
+            plan.retire()
+            resources.close()
             runtime.drain(Duration.ofSeconds(5))
             loader.close()
         }
@@ -598,6 +601,7 @@ class LiveAuthorizationFlowTest {
             domainInstance.beginDrain()
             domainInstance.awaitRetirement(Deadline.afterDuration(Duration.ofSeconds(5)))
             unregisterDomainFromRuntime()
+            runCatching { sessionFuture.get()?.retire(ConfinedDeadline.mint(real) { 5_000_000_000L }) }
             plan.retire()
             resources.close()
             runtime.drain(Duration.ofSeconds(5))

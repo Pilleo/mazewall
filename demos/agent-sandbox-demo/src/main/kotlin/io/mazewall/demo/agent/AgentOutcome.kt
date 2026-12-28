@@ -62,9 +62,8 @@ internal fun classifyToolOutcome(result: Result<String>): AgentOutcome =
             when (diagnostic?.evidence) {
                 io.mazewall.enforcer.api.ContainmentViolationEvidence.KERNEL_OBSERVED ->
                     AgentOutcome.Denied(diagnostic.evidence.name)
-                io.mazewall.enforcer.api.ContainmentViolationEvidence.JDK_PERMISSION_DENIAL,
-                io.mazewall.enforcer.api.ContainmentViolationEvidence.KERNEL_OBSERVED,
-                -> AgentOutcome.Inconclusive(diagnostic.evidence.name)
+                io.mazewall.enforcer.api.ContainmentViolationEvidence.JDK_PERMISSION_DENIAL ->
+                    AgentOutcome.Inconclusive(diagnostic.evidence.name)
                 null -> AgentOutcome.InfrastructureFailure(failure)
             }
         },
