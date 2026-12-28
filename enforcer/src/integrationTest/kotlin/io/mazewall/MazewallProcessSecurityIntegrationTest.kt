@@ -75,13 +75,16 @@ class MazewallProcessSecurityIntegrationTest : BaseIntegrationTest() {
         val unlistedExec = Files.copy(Path.of("/bin/true"), tempDir.resolve("unlisted-true"))
         unlistedExec.toFile().setExecutable(true)
 
-        val proc =
+        val output =
             MazewallProcess
                 .builder(probeBinary, "t04", unlistedExec.toString())
                 .workingDir(tempDir)
                 .start()
-        val output = proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
-        assertEquals(0, proc.waitFor(), "Unexpected T-04 failure: $output")
+                .use { proc ->
+                    val out = proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
+                    assertEquals(0, proc.waitFor(), "Unexpected T-04 failure: $out")
+                    out
+                }
 
         val results = parseKeyValues(output)
         assertEquals(0, results["devnull"])
@@ -92,9 +95,11 @@ class MazewallProcessSecurityIntegrationTest : BaseIntegrationTest() {
 
     @Test
     fun `T-05 blocks fileless memfd and clone3 or clone namespace escapes while allowing child pthreads`() {
-        val proc = MazewallProcess.builder(probeBinary, "t05").start()
-        val output = proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
-        assertEquals(0, proc.waitFor(), "Unexpected T-05 failure: $output")
+        val output = MazewallProcess.builder(probeBinary, "t05").start().use { proc ->
+            val out = proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
+            assertEquals(0, proc.waitFor(), "Unexpected T-05 failure: $out")
+            out
+        }
 
         val results = parseKeyValues(output)
         assertEquals(NativeConstants.EPERM, results["memfd_create"])
@@ -117,12 +122,15 @@ class MazewallProcessSecurityIntegrationTest : BaseIntegrationTest() {
             .toInt()
         val siblingTid = LinuxNative.process.gettid().value
 
-        val proc =
+        val output =
             MazewallProcess
                 .builder(probeBinary, "t06", ppid.toString(), parentPgid.toString(), siblingTid.toString())
                 .start()
-        val output = proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
-        assertEquals(0, proc.waitFor(), "Unexpected T-06 failure: $output")
+                .use { proc ->
+                    val out = proc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
+                    assertEquals(0, proc.waitFor(), "Unexpected T-06 failure: $out")
+                    out
+                }
 
         val results = parseKeyValues(output)
         val eperm = NativeConstants.EPERM
@@ -154,13 +162,16 @@ class MazewallProcessSecurityIntegrationTest : BaseIntegrationTest() {
     fun `T-07 enforces socket family, type, protocol, BIND_TCP, and Unrestricted AF_NETLINK rules`() {
         val abi = Platform.featureMatrix.landlockAbiVersion
         if (abi >= 4) {
-            val allowProc =
+            val out =
                 MazewallProcess
                     .builder(probeBinary, "t07-allow")
                     .networkPolicy(ProcessNetworkPolicy.AllowTcpConnect(setOf(443)))
                     .start()
-            val out = allowProc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
-            assertEquals(0, allowProc.waitFor(), "Unexpected T-07 allow failure: $out")
+                    .use { allowProc ->
+                        val text = allowProc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
+                        assertEquals(0, allowProc.waitFor(), "Unexpected T-07 allow failure: $text")
+                        text
+                    }
             val r = parseKeyValues(out)
             assertEquals(NativeConstants.EPERM, r["udp"])
             assertEquals(NativeConstants.EPERM, r["raw_inet"])
@@ -179,13 +190,16 @@ class MazewallProcessSecurityIntegrationTest : BaseIntegrationTest() {
             }
         }
 
-        val unrestrictedProc =
+        val unrestrictedOut =
             MazewallProcess
                 .builder(probeBinary, "t07-unrestricted")
                 .networkPolicy(ProcessNetworkPolicy.Unrestricted)
                 .start()
-        val unrestrictedOut = unrestrictedProc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
-        assertEquals(0, unrestrictedProc.waitFor(), "Unexpected T-07 unrestricted failure: $unrestrictedOut")
+                .use { unrestrictedProc ->
+                    val text = unrestrictedProc.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
+                    assertEquals(0, unrestrictedProc.waitFor(), "Unexpected T-07 unrestricted failure: $text")
+                    text
+                }
         val u = parseKeyValues(unrestrictedOut)
         assertEquals(0, u["netlink"])
         assertEquals(NativeConstants.EPERM, u["packet"])

@@ -72,21 +72,22 @@ class MazewallProcessProxyChannelIntegrationTest : BaseIntegrationTest() {
 
     @Test
     fun `T-12a PreConnectedProxy SocketPair delivers half-closed stream at FD 3 and blocks all socket escapes`() {
-        val proc =
-            MazewallProcess
-                .builder(probeBinary, "t12-proxy")
-                .networkPolicy(ProcessNetworkPolicy.PreConnectedProxy.SocketPair)
-                .start()
-        val channel = requireNotNull(proc.proxyChannel) { "Expected non-null proxyChannel for SocketPair" }
+        MazewallProcess
+            .builder(probeBinary, "t12-proxy")
+            .networkPolicy(ProcessNetworkPolicy.PreConnectedProxy.SocketPair)
+            .start()
+            .use { proc ->
+                val channel = requireNotNull(proc.proxyChannel) { "Expected non-null proxyChannel for SocketPair" }
 
-        channel.outputStream.write("hello-proxy".toByteArray(StandardCharsets.UTF_8))
-        channel.outputStream.close()
-        assertEquals(0, proc.waitFor())
+                channel.outputStream.write("hello-proxy".toByteArray(StandardCharsets.UTF_8))
+                channel.outputStream.close()
+                assertEquals(0, proc.waitFor())
 
-        // Drain post-waitFor to verify buffered kernel socket data survives child exit.
-        val response = channel.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
-        channel.close()
-        assertProxyProbeContract(parseKeyValues(response), expectedEcho = "hello-proxy")
+                // Drain post-waitFor to verify buffered kernel socket data survives child exit.
+                val response = channel.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
+                channel.close()
+                assertProxyProbeContract(parseKeyValues(response), expectedEcho = "hello-proxy")
+            }
 
         // Verify concurrent Virtual Threads using PreConnectedProxy.SocketPair never poison carriers.
         val baselineSeccomp =
@@ -101,19 +102,20 @@ class MazewallProcessProxyChannelIntegrationTest : BaseIntegrationTest() {
                 val done = CompletableFuture<Unit>()
                 Thread.ofVirtual().start {
                     try {
-                        val vtProc =
-                            MazewallProcess
-                                .builder(probeBinary, "t12-proxy")
-                                .networkPolicy(ProcessNetworkPolicy.PreConnectedProxy.SocketPair)
-                                .start()
-                        requireNotNull(vtProc.proxyChannel) { "Expected non-null proxyChannel for SocketPair" }.use { ch ->
-                            val payload = "vt-$idx"
-                            ch.outputStream.write(payload.toByteArray(StandardCharsets.UTF_8))
-                            ch.shutdownOutput()
-                            assertEquals(0, vtProc.waitFor())
-                            val resp = ch.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
-                            assertProxyProbeContract(parseKeyValues(resp), expectedEcho = payload)
-                        }
+                        MazewallProcess
+                            .builder(probeBinary, "t12-proxy")
+                            .networkPolicy(ProcessNetworkPolicy.PreConnectedProxy.SocketPair)
+                            .start()
+                            .use { vtProc ->
+                                requireNotNull(vtProc.proxyChannel) { "Expected non-null proxyChannel for SocketPair" }.use { ch ->
+                                    val payload = "vt-$idx"
+                                    ch.outputStream.write(payload.toByteArray(StandardCharsets.UTF_8))
+                                    ch.shutdownOutput()
+                                    assertEquals(0, vtProc.waitFor())
+                                    val resp = ch.inputStream.readAllBytes().toString(StandardCharsets.UTF_8)
+                                    assertProxyProbeContract(parseKeyValues(resp), expectedEcho = payload)
+                                }
+                            }
                         val carrierSeccomp = LinuxNative.process.prctl(PrctlCommand.GetSeccomp).getOrThrow("PR_GET_SECCOMP")
                         assertEquals(baselineSeccomp, carrierSeccomp)
                         done.complete(Unit)
@@ -161,13 +163,14 @@ class MazewallProcessProxyChannelIntegrationTest : BaseIntegrationTest() {
                     }
                 }
 
-            val proc =
-                MazewallProcess
-                    .builder(probeBinary, "t12-proxy")
-                    .networkPolicy(ProcessNetworkPolicy.PreConnectedProxy.UnixSocket(socketPath))
-                    .start()
-            assertNull(proc.proxyChannel)
-            assertEquals(0, proc.waitFor())
+            MazewallProcess
+                .builder(probeBinary, "t12-proxy")
+                .networkPolicy(ProcessNetworkPolicy.PreConnectedProxy.UnixSocket(socketPath))
+                .start()
+                .use { proc ->
+                    assertNull(proc.proxyChannel)
+                    assertEquals(0, proc.waitFor())
+                }
             serverThread.join(5000)
 
             val response = childResponseFuture.get(5, TimeUnit.SECONDS)

@@ -312,9 +312,14 @@ class LandlockFailureModeTest {
             WorkerPolicyBuilder
                 .denyList()
                 .denyExecutableMappings()
-            .allowFsWrite(SandboxedPath.of("/nonexistent/file", true))
-            .build()
-            .definition,
+                .allowFsWrite(SandboxedPath.of("/nonexistent/file", true))
+                .build()
+                .definition,
+            native = mockFallback,
+            capabilities = KernelFeatureSnapshot(
+                matrix = KernelFeatureMatrix(true, true, false, 5, false),
+                landlockCapability = KernelCapability.Available(5),
+            ),
         )
         val escalated = assertFailsWith<IllegalStateException> { session1.applyRuleset() }
         assertTrue(escalated.message.orEmpty().contains("Refusing to escalate"))
@@ -326,16 +331,20 @@ class LandlockFailureModeTest {
             readOpenedPaths += path.readString(0L)
             mock.fileSystem.openResult
         }
-        LinuxNative.setEngine(mock)
         val tempFile = java.io.File.createTempFile("landlock-test", "txt")
         try {
             val session2 = LandlockSession(
                 WorkerPolicyBuilder
                     .denyList()
                     .denyExecutableMappings()
-                .allowFsRead(tempFile.absolutePath)
-                .build()
-                .definition,
+                    .allowFsRead(tempFile.absolutePath)
+                    .build()
+                    .definition,
+                native = mock,
+                capabilities = KernelFeatureSnapshot(
+                    matrix = KernelFeatureMatrix(true, true, false, 5, false),
+                    landlockCapability = KernelCapability.Available(5),
+                ),
             )
             session2.applyRuleset()
             assertTrue(tempFile.absolutePath in readOpenedPaths, "Expected open for ${tempFile.absolutePath}, got: $readOpenedPaths")
@@ -943,14 +952,20 @@ class LandlockFailureModeTest {
                 }
             },
         )
-        LinuxNative.setEngine(mock)
         val policy = WorkerPolicyBuilder
             .denyList()
             .denyExecutableMappings()
             .allowFsWrite("/root-level-nonexistent.pid")
             .build()
         assertFailsWith<IllegalStateException> {
-            LandlockSession(policy.definition).applyRuleset()
+            LandlockSession(
+                policy.definition,
+                native = mock,
+                capabilities = KernelFeatureSnapshot(
+                    matrix = KernelFeatureMatrix(true, true, false, 5, false),
+                    landlockCapability = KernelCapability.Available(5),
+                ),
+            ).applyRuleset()
         }
         assertTrue("/" !in openedPaths, "Must never fall back to opening '/': $openedPaths")
     }
@@ -988,13 +1003,13 @@ class LandlockFailureModeTest {
         NativeArena.ofConfined().use { arena ->
             with(arena) {
                 // Test ABI 3 (size should be 8L / V1 size, net mask is unused but let's check)
-                Landlock.createRuleset(15L, Landlock.LANDLOCK_ACCESS_NET_BIND_TCP, 3)
+                Landlock.createRuleset(15L, Landlock.LANDLOCK_ACCESS_NET_BIND_TCP, 3).close(mock.fileSystem)
 
                 // Test ABI 4 (size should be 16L / V2 size, net mask should be passed correctly)
-                Landlock.createRuleset(15L, Landlock.LANDLOCK_ACCESS_NET_CONNECT_TCP, 4)
+                Landlock.createRuleset(15L, Landlock.LANDLOCK_ACCESS_NET_CONNECT_TCP, 4).close(mock.fileSystem)
 
                 // ABI 6 adds the scoped field, so the full current struct is valid.
-                Landlock.createRuleset(15L, Landlock.LANDLOCK_ACCESS_NET_CONNECT_TCP, 6)
+                Landlock.createRuleset(15L, Landlock.LANDLOCK_ACCESS_NET_CONNECT_TCP, 6).close(mock.fileSystem)
             }
         }
 

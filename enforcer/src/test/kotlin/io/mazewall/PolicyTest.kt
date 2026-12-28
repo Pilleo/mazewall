@@ -155,133 +155,34 @@ class PolicyTest {
         assertTrue(!p2.isSyscallAllowed(Syscall.CONNECT))
     }
 
-    @Test
-    fun `combine() intersects Landlock paths`() {
-        val p1 =
-            WorkerPolicyBuilder
-                .denyList()
-                .denyExecutableMappings()
-                .allowFsRead(SandboxedPath.of("/a", true))
-                .allowFsRead(SandboxedPath.of("/common", true))
-                .build()
-        val p2 =
-            WorkerPolicyBuilder
-                .denyList()
-                .denyExecutableMappings()
-                .allowFsRead(SandboxedPath.of("/b", true))
-                .allowFsRead(SandboxedPath.of("/common", true))
-                .build()
-        val combined = Policy.combine(p1, p2)
+    @ParameterizedTest(name = "Landlock read intersection: {0} ∩ {1} = {2} (enforce={3})")
+    @MethodSource("landlockIntersectionCases")
+    fun `combine intersects Landlock paths commutatively`(
+        leftPaths: List<String>,
+        rightPaths: List<String>,
+        expectedPaths: Set<String>,
+        expectedEnforceLandlock: Boolean,
+    ) {
+        fun buildReadPolicy(paths: List<String>) =
+            if (paths.isEmpty()) {
+                WorkerPolicyBuilder.denyList().denyExecutableMappings().build()
+            } else {
+                var builder = WorkerPolicyBuilder.denyList().denyExecutableMappings()
+                for (path in paths) {
+                    builder = builder.allowFsRead(SandboxedPath.of(path, true))
+                }
+                builder.build()
+            }
 
-        assertEquals(setOf("/common"), combined.allowedFsReadPaths.map { it.value }.toSet(), "Landlock paths should be intersected")
-        assertTrue(combined.enforceLandlock, "Should enforce Landlock")
-    }
+        val left = buildReadPolicy(leftPaths)
+        val right = buildReadPolicy(rightPaths)
+        val forward = Policy.combine(left, right)
+        val reverse = Policy.combine(right, left)
 
-    @Test
-    fun `combine() hierarchical Landlock paths yield most restrictive`() {
-        val p1 = WorkerPolicyBuilder
-            .denyList()
-            .denyExecutableMappings()
-            .allowFsRead(SandboxedPath.of("/var", true))
-            .build()
-        val p2 = WorkerPolicyBuilder
-            .denyList()
-            .denyExecutableMappings()
-            .allowFsRead(SandboxedPath.of("/var/log", true))
-            .build()
-        val combined = Policy.combine(p1, p2)
-
-        assertEquals(setOf("/var/log"), combined.allowedFsReadPaths.map { it.value }.toSet(), "Should yield the more restrictive path")
-        assertTrue(combined.enforceLandlock)
-    }
-
-    @Test
-    fun `combine() path intersection edge cases`() {
-        // Test /h1 vs /h2 (should not intersect)
-        val p1 = WorkerPolicyBuilder
-            .denyList()
-            .denyExecutableMappings()
-            .allowFsRead(SandboxedPath.of("/h1", true))
-            .build()
-        val p2 = WorkerPolicyBuilder
-            .denyList()
-            .denyExecutableMappings()
-            .allowFsRead(SandboxedPath.of("/h2", true))
-            .build()
-        val combined = Policy.combine(p1, p2)
-        assertTrue(combined.allowedFsReadPaths.isEmpty(), "/h1 should not intersect with /h2")
-
-        // Test nested paths
-        val p3 = WorkerPolicyBuilder
-            .denyList()
-            .denyExecutableMappings()
-            .allowFsRead(SandboxedPath.of("/d1", true))
-            .build()
-        val p4 = WorkerPolicyBuilder
-            .denyList()
-            .denyExecutableMappings()
-            .allowFsRead(SandboxedPath.of("/d1/db", true))
-            .build()
-        assertEquals(
-            setOf("/d1/db"),
-            Policy
-            .combine(p3, p4)
-            .allowedFsReadPaths
-            .map { it.value }
-            .toSet(),
-        )
-    }
-
-    @Test
-    fun `combine() disjoint Landlock paths forces Landlock`() {
-        val p1 = WorkerPolicyBuilder
-            .denyList()
-            .denyExecutableMappings()
-            .allowFsRead(SandboxedPath.of("/a", true))
-            .build()
-        val p2 = WorkerPolicyBuilder
-            .denyList()
-            .denyExecutableMappings()
-            .allowFsRead(SandboxedPath.of("/b", true))
-            .build()
-
-        val combined = Policy.combine(p1, p2)
-        assertTrue(combined.enforceLandlock)
-        assertTrue(combined.allowedFsReadPaths.isEmpty())
-    }
-
-    @Test
-    fun `combine() with no FS paths results in empty set`() {
-        val p1 = ProcessPolicyBuilder
-            .denyList()
-            .denyExecutableMappings()
-            .block(Syscall.BIND)
-            .build()
-        val p2 = ProcessPolicyBuilder
-            .denyList()
-            .denyExecutableMappings()
-            .block(Syscall.CONNECT)
-            .build()
-        val combined = Policy.combine(p1, p2)
-        assertTrue(combined.allowedFsReadPaths.isEmpty())
-        assertFalse(combined.enforceLandlock)
-    }
-
-    @Test
-    fun `combineInternal handles empty read-path intersection`() {
-        val p1 = WorkerPolicyBuilder
-            .denyList()
-            .denyExecutableMappings()
-            .allowFsRead(SandboxedPath.of("/a", true))
-            .build()
-        val p2 = WorkerPolicyBuilder
-            .denyList()
-            .denyExecutableMappings()
-            .allowFsRead(SandboxedPath.of("/b", true))
-            .build()
-        val combined = Policy.combine(p1, p2)
-        assertTrue(combined.allowedFsReadPaths.isEmpty())
-        assertTrue(combined.enforceLandlock)
+        assertEquals(expectedPaths, forward.allowedFsReadPaths.map { it.value }.toSet())
+        assertEquals(expectedEnforceLandlock, forward.enforceLandlock)
+        assertEquals(forward.allowedFsReadPaths.map { it.value }.toSet(), reverse.allowedFsReadPaths.map { it.value }.toSet())
+        assertEquals(forward.enforceLandlock, reverse.enforceLandlock)
     }
 
     @Test
@@ -1149,6 +1050,17 @@ class PolicyTest {
                 Arguments.of(SeccompAction.ACT_KILL_THREAD, false),
                 Arguments.of(SeccompAction.ACT_KILL_PROCESS, false),
                 Arguments.of(SeccompAction.ACT_NOTIFY, true),
+            )
+
+        @JvmStatic
+        fun landlockIntersectionCases(): Stream<Arguments> =
+            Stream.of(
+                Arguments.of(listOf("/a", "/common"), listOf("/b", "/common"), setOf("/common"), true),
+                Arguments.of(listOf("/var"), listOf("/var/log"), setOf("/var/log"), true),
+                Arguments.of(listOf("/h1"), listOf("/h2"), emptySet<String>(), true),
+                Arguments.of(listOf("/d1"), listOf("/d1/db"), setOf("/d1/db"), true),
+                Arguments.of(listOf("/a"), listOf("/b"), emptySet<String>(), true),
+                Arguments.of(emptyList<String>(), emptyList<String>(), emptySet<String>(), false),
             )
 
         @JvmStatic
