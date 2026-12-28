@@ -43,6 +43,7 @@ val totalMemGiB = BuildPolicy.hostMemoryGiB()
 val testHeap =
     providers.gradleProperty("mazewall.test.heap").orElse(BuildPolicy.adaptiveTestHeap(isCi, totalMemGiB)).get()
 val testMinHeap = providers.gradleProperty("mazewall.test.minHeap").getOrElse(BuildPolicy.DEFAULT_TEST_MIN_HEAP)
+val cpus = Runtime.getRuntime().availableProcessors()
 val unitTestForks =
     providers
         .gradleProperty("mazewall.test.maxParallelForks")
@@ -50,23 +51,25 @@ val unitTestForks =
             BuildPolicy
                 .adaptiveUnitTestForks(
                     isCi,
-                    Runtime.getRuntime().availableProcessors(),
+                    cpus,
                     totalMemGiB,
                 ).toString(),
         ).get()
         .toInt()
 val freshJvmForks =
-    providers
-        .gradleProperty("mazewall.freshJvm.maxParallelForks")
-        .orElse(
-            BuildPolicy
-                .adaptiveFreshJvmForks(
-                    isCi,
-                    Runtime.getRuntime().availableProcessors(),
-                    totalMemGiB,
-                ).toString(),
-        ).get()
-        .toInt()
+    BuildPolicy.resolveFreshJvmForks(
+        providers.gradleProperty("mazewall.freshJvm.maxParallelForks").orNull,
+        isCi,
+        cpus,
+        totalMemGiB,
+    )
+val kernelTestGate =
+    gradle.sharedServices.registerIfAbsent(
+        "mazewallKernelTestGate",
+        io.mazewall.build.KernelTestConcurrencyService::class.java,
+    ) {
+        maxParallelUsages.set(BuildPolicy.adaptiveKernelTestSlots(cpus))
+    }
 val freshKernelProp =
     providers
         .gradleProperty("mazewall.freshKernelEvidence")
@@ -133,6 +136,7 @@ tasks.withType<Test>().configureEach {
         name == "confinedIntegrationTest" ||
         name == "rootfulContainerTest"
     ) {
+        usesService(kernelTestGate)
         jvmArgs("-XX:ErrorFile=build/test-results/$name/hs_err_pid%p.log")
         // Filter helper/inner classes out of JUnit Platform filenameScan() so forkEvery=1
         // does not spawn empty JVMs and maxParallelForks>1 does not skew round-robin parity.

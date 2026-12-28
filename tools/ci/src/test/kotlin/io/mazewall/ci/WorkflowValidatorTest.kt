@@ -548,6 +548,31 @@ class WorkflowValidatorTest {
         assertTrue(violations.any { "issues: write without contents or packages permissions" in it })
     }
 
+    @Test
+    fun `native Go cache trim guard requires trim txt refresh on all three Go gate steps`() {
+        val stepNames =
+            listOf(
+                "Run HotSpot Agentless Go Unit and Vulnerability Gates",
+                "Run JVM Enricher Go and eBPF Unit, Vulnerability, and Build Gates",
+                "Run IG Enricher Go Unit, Vulnerability, and Build Gates",
+            )
+        val validSteps =
+            stepNames.associateWith {
+                mapOf<String, Any?>("run" to "mkdir -p \"\$GOCACHE\"\nprintf '%s\\n' \"\$(date +%s)\" > \"\$GOCACHE/trim.txt\"")
+            }
+        val validViolations = mutableListOf<String>()
+        WorkflowValidator.validateNativeGoCacheTrimGuard(validSteps, validViolations)
+        assertEquals(emptyList<String>(), validViolations)
+
+        val missingTrimSteps = validSteps.toMutableMap()
+        missingTrimSteps[stepNames[0]] = mapOf("run" to "mkdir -p \"\$GOCACHE\"")
+        val missingViolations = mutableListOf<String>()
+        WorkflowValidator.validateNativeGoCacheTrimGuard(missingTrimSteps, missingViolations)
+        assertEquals(1, missingViolations.size)
+        assertTrue(missingViolations.single().contains("\$GOCACHE/trim.txt"))
+        assertTrue(missingViolations.single().contains(stepNames[0]))
+    }
+
     private fun findRepoRoot(): Path {
         var current = Path.of(".").toAbsolutePath().normalize()
         while (!Files.exists(current.resolve(".git"))) {

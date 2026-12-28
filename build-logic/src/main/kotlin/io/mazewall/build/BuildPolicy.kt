@@ -52,6 +52,29 @@ object BuildPolicy {
             else -> "768m"
         }
 
+    fun adaptiveEnforcerUnitTestForks(
+        isCi: Boolean,
+        cpus: Int,
+        totalMemGiB: Long,
+    ): Int =
+        if (isCi) {
+            if (cpus >= 4 && totalMemGiB >= 12L) 2 else 1
+        } else {
+            adaptiveUnitTestForks(isCi = false, cpus = cpus, totalMemGiB = totalMemGiB)
+        }
+
+    fun adaptiveKernelTestSlots(cpus: Int): Int = if (cpus >= 4) 2 else 1
+
+    fun resolveFreshJvmForks(
+        overrideProperty: String?,
+        isCi: Boolean,
+        cpus: Int,
+        totalMemGiB: Long,
+    ): Int {
+        val parsed = overrideProperty?.trim()?.takeIf { it.isNotEmpty() }?.toIntOrNull()
+        return parsed?.coerceAtLeast(1) ?: adaptiveFreshJvmForks(isCi, cpus, totalMemGiB)
+    }
+
     fun adaptiveProbeParallelism(
         isCi: Boolean,
         cpus: Int,

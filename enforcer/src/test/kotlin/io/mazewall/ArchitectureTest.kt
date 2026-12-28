@@ -52,7 +52,9 @@ class MazewallProductionLocations : LocationProvider {
 @AnalyzeClasses(
     locations = [MazewallProductionLocations::class],
     importOptions = [ImportOption.DoNotIncludeTests::class, DoNotIncludeCompiledTestOutputs::class],
-    cacheMode = CacheMode.FOREVER,
+    // Sole @AnalyzeClasses suite in :enforcer:test; PER_CLASS reuses one import across bundled
+    // ArchTests while releasing the heap graph before the remaining test classes run.
+    cacheMode = CacheMode.PER_CLASS,
 )
 class ArchitectureTest {
     @ArchTest

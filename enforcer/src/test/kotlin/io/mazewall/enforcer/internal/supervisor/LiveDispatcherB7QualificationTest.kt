@@ -665,7 +665,10 @@ internal class LiveDispatcherB7QualificationTest {
 
         override fun close() {
             stopped.set(true)
-            if (serverSocket.isLiveForIo()) real.fileSystem.close(serverSocket)
+            if (serverSocket.isLiveForIo()) {
+                real.networking.shutdown(serverSocket, NativeConstants.SHUT_RDWR)
+                real.fileSystem.close(serverSocket)
+            }
             liveListeners.forEach { slot ->
                 if (slot.listener.isLiveForIo()) real.fileSystem.close(slot.listener)
                 if (slot.socket.isLiveForIo()) real.fileSystem.close(slot.socket)
@@ -674,6 +677,7 @@ internal class LiveDispatcherB7QualificationTest {
                 if (socket.isLiveForIo()) real.fileSystem.close(socket)
             }
             acceptThread.join(2000)
+            check(!acceptThread.isAlive) { "b7-daemon-accept thread did not terminate after shutdown" }
             controlThreads.forEach { it.join(2000) }
             inner.close()
         }

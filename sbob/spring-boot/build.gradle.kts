@@ -139,6 +139,18 @@ tasks.register<Test>("integrationTest") {
     useJUnitPlatform()
     dependsOn(agentBundle)
     dependsOn(tasks.named("jar"))
+    val isCi =
+        providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+            providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
+    forkEvery = 0
+    maxParallelForks =
+        io.mazewall.build.BuildPolicy.resolveFreshJvmForks(
+            providers.gradleProperty("mazewall.freshJvm.maxParallelForks").orNull,
+            isCi,
+            Runtime.getRuntime().availableProcessors(),
+            io.mazewall.build.BuildPolicy
+                .hostMemoryGiB(),
+        )
     maxHeapSize = "1536m"
     systemProperty("junit.jupiter.execution.timeout.default", "4 m")
     // Live Spring Boot integration suite installs permanent USER_NOTIF filters served by the shared

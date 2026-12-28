@@ -315,9 +315,12 @@ jobs:
               if: needs.prepare-ci-tool.outputs.go_run == 'true'
               env:
                   GO_DEPS_CACHE_HIT: ${{ steps.cache-go-deps.outputs.cache-hit }}
+                  GO_BUILD_CACHE_HIT: ${{ steps.cache-go-build.outputs.cache-hit }}
                   GOCACHE: ${{ runner.temp }}/go-build-cache
               run: |
                   mkdir -p "$GOCACHE"
+                  # Prevent Go's 5-day DiskCache.Trim() from wiping immutable Actions Cache entries older than 5d1h.
+                  printf '%s\n' "$(date +%s)" > "$GOCACHE/trim.txt"
                   if [ "$GO_DEPS_CACHE_HIT" != "true" ] || [ ! -d profiler/hotspot-agentless/build/deps ]; then
                       GADGET_BUILDER="$(go -C profiler/hotspot-agentless run ./cmd/mw-collector-tools image --key gadget_builder)"
                       docker --host unix:///var/run/docker.sock pull "$GADGET_BUILDER"
@@ -328,6 +331,9 @@ jobs:
                   fi
                   python3 scripts/normalize_git_mtimes.py profiler/hotspot-agentless
                   make -C profiler/hotspot-agentless unit vuln GOVULNCHECK="$RUNNER_TEMP/go-bin/govulncheck"
+                  if [ "$GO_BUILD_CACHE_HIT" != "true" ]; then
+                      find "$GOCACHE" -mindepth 2 -maxdepth 2 -type f -mtime +14 -delete
+                  fi
             - name: Save Prepared Go Agentless Deps
               if: success() && needs.prepare-ci-tool.outputs.go_run == 'true' && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && steps.cache-go-deps.outputs.cache-hit != 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -360,11 +366,14 @@ jobs:
               if: needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true'
               env:
                   JVM_ENRICHER_DEPS_CACHE_HIT: ${{ steps.cache-jvm-enricher-deps.outputs.cache-hit }}
+                  JVM_ENRICHER_BUILD_CACHE_HIT: ${{ steps.cache-jvm-enricher-build.outputs.cache-hit }}
                   GOCACHE: ${{ runner.temp }}/go-jvm-enricher-build-cache
                   GOBIN: ${{ runner.temp }}/go-bin
               run: |
                   set -euo pipefail
                   mkdir -p "$GOCACHE" "$GOBIN"
+                  # Prevent Go's 5-day DiskCache.Trim() from wiping immutable Actions Cache entries older than 5d1h.
+                  printf '%s\n' "$(date +%s)" > "$GOCACHE/trim.txt"
                   if ! command -v clang >/dev/null 2>&1 || ! command -v bpftool >/dev/null 2>&1 || [ ! -f /usr/include/bpf/bpf_helpers.h ]; then
                       sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang bpftool libbpf-dev
                   fi
@@ -377,6 +386,9 @@ jobs:
                   python3 scripts/normalize_git_mtimes.py profiler/enricher-core
                   python3 scripts/normalize_git_mtimes.py profiler/jvm-enricher
                   make -C profiler/jvm-enricher unit vuln build
+                  if [ "$JVM_ENRICHER_BUILD_CACHE_HIT" != "true" ]; then
+                      find "$GOCACHE" -mindepth 2 -maxdepth 2 -type f -mtime +14 -delete
+                  fi
             - name: Restore Prepared IG Enricher Deps
               id: cache-ig-enricher-deps
               if: needs.prepare-ci-tool.outputs.ig_enricher_run == 'true'
@@ -399,11 +411,14 @@ jobs:
               if: needs.prepare-ci-tool.outputs.ig_enricher_run == 'true'
               env:
                   IG_ENRICHER_DEPS_CACHE_HIT: ${{ steps.cache-ig-enricher-deps.outputs.cache-hit }}
+                  IG_ENRICHER_BUILD_CACHE_HIT: ${{ steps.cache-ig-enricher-build.outputs.cache-hit }}
                   GOCACHE: ${{ runner.temp }}/go-ig-enricher-build-cache
                   GOBIN: ${{ runner.temp }}/go-bin
               run: |
                   set -euo pipefail
                   mkdir -p "$GOCACHE" "$GOBIN"
+                  # Prevent Go's 5-day DiskCache.Trim() from wiping immutable Actions Cache entries older than 5d1h.
+                  printf '%s\n' "$(date +%s)" > "$GOCACHE/trim.txt"
                   if [ "$IG_ENRICHER_DEPS_CACHE_HIT" != "true" ] || [ ! -d profiler/ig-enricher/build/deps ] || [ ! -s profiler/ig-enricher/internal/igrunner/embed/gadget.oci.tar ]; then
                       if ! docker --host unix:///var/run/docker.sock image inspect ghcr.io/inspektor-gadget/gadget-builder@sha256:dba339d2a2f189ae5fcdc08730e6cac128d4ed30c3af42e5fb93a5c8cf4c77aa >/dev/null 2>&1; then
                           docker --host unix:///var/run/docker.sock pull ghcr.io/inspektor-gadget/gadget-builder@sha256:dba339d2a2f189ae5fcdc08730e6cac128d4ed30c3af42e5fb93a5c8cf4c77aa
@@ -415,6 +430,9 @@ jobs:
                   python3 scripts/normalize_git_mtimes.py profiler/enricher-core
                   python3 scripts/normalize_git_mtimes.py profiler/ig-enricher
                   make -C profiler/ig-enricher unit vuln build
+                  if [ "$IG_ENRICHER_BUILD_CACHE_HIT" != "true" ]; then
+                      find "$GOCACHE" -mindepth 2 -maxdepth 2 -type f -mtime +14 -delete
+                  fi
             - name: Save Cached govulncheck Binary
               if: success() && (needs.prepare-ci-tool.outputs.go_run == 'true' || needs.prepare-ci-tool.outputs.jvm_enricher_run == 'true' || needs.prepare-ci-tool.outputs.ig_enricher_run == 'true') && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && steps.cache-govulncheck.outputs.cache-hit != 'true'
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -556,7 +574,7 @@ jobs:
                   if [[ "${GITHUB_EVENT_NAME:-}" == "workflow_dispatch" || "${GITHUB_REF:-}" == refs/tags/* ]]; then
                       fresh_args+=(-Pmazewall.freshKernelEvidence=true)
                   fi
-                  ./scripts/run_containerized_tests.sh "${tasks[@]}" -PmazewallKernelLane=BASELINE --max-workers=2 --console=plain "${fresh_args[@]}"
+                  ./scripts/run_containerized_tests.sh "${tasks[@]}" -PmazewallKernelLane=BASELINE --max-workers=4 --console=plain "${fresh_args[@]}"
                   case "$VERIFY_BASELINE" in
                       true)
                           python3 scripts/verify_confined_helper_results.py baseline --results enforcer/build/test-results/integrationTest
