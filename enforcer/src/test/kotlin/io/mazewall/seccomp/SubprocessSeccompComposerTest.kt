@@ -417,6 +417,71 @@ internal class SubprocessSeccompComposerTest {
         assertEquals(eperm(), simulate(insns, arch, Syscall.CLONE, 0x00000111L)) // CLONE_VM | SIGCHLD without CLONE_VFORK
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.CLONE, 0x00004111L)) // CLONE_VM | CLONE_VFORK | SIGCHLD
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.CLONE, 0x00010F00L)) // CLONE_THREAD
+        // High 32 bits non-zero on clone flags rejected
+        assertEquals(eperm(), simulate(insns, arch, Syscall.CLONE, (1L shl 32) or 0x00010000L))
+        // Static cBPF fallback allows setpgid(0, 0) for posix_spawn POSIX_SPAWN_SETPGROUP while blocking setpgid(0, parentPgid)
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(insns, arch, Syscall.SETPGID, 0L, 0L))
+        assertEquals(eperm(), simulate(insns, arch, Syscall.SETPGID, 0L, parentPgid.toLong()))
+    }
+
+    @ParameterizedTest
+    @MethodSource("arches")
+    fun `mediateForkWithUserNotif routes CLONE_VM_VFORK and optional initial execve to USER_NOTIF while keeping CLONE_THREAD allowed`(arch: Arch) {
+        val withExecGate =
+            SubprocessSeccompComposer
+                .compile(
+                    arch = arch,
+                    parentTgid = parentTgid,
+                    parentPgid = parentPgid,
+                    networkPolicy = ProcessNetworkPolicy.DenyAll,
+                    degradedPolicy = ProcessDegradedPolicy.STRICT,
+                    denyChildProcessFork = true,
+                    forkMediation = ForkMediationOptions(enabled = true, gateInitialExec = true),
+                ).instructions
+
+        assertEquals(enosys(), simulate(withExecGate, arch, Syscall.CLONE3, 0L))
+        if (Syscall.FORK.numberFor(arch) >= 0) {
+            assertEquals(eperm(), simulate(withExecGate, arch, Syscall.FORK))
+        }
+        if (Syscall.VFORK.numberFor(arch) >= 0) {
+            assertEquals(eperm(), simulate(withExecGate, arch, Syscall.VFORK))
+        }
+        assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, simulate(withExecGate, arch, Syscall.SETPGID, 0L, 0L))
+        assertEquals(eperm(), simulate(withExecGate, arch, Syscall.CLONE, (1L shl 32) or 0x00004111L))
+        assertEquals(eperm(), simulate(withExecGate, arch, Syscall.CLONE, 17L)) // SIGCHLD only
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(withExecGate, arch, Syscall.CLONE, 0x00010F00L)) // CLONE_THREAD
+        assertEquals(
+            NativeConstants.SECCOMP_RET_USER_NOTIF,
+            simulate(withExecGate, arch, Syscall.CLONE, 0x00004111L), // CLONE_VM | CLONE_VFORK | SIGCHLD
+        )
+        assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, simulate(withExecGate, arch, Syscall.EXECVE, 0L, 0L, 0L))
+        assertEquals(
+            NativeConstants.SECCOMP_RET_USER_NOTIF,
+            simulate(withExecGate, arch, Syscall.EXECVEAT, -100L, 0L, 0L, 0L, 0L),
+        )
+        assertEquals(
+            eperm(),
+            simulate(withExecGate, arch, Syscall.EXECVEAT, 3L, 0L, 0L, 0L, NativeConstants.AT_EMPTY_PATH.toLong()),
+        )
+
+        val withoutExecGate =
+            SubprocessSeccompComposer
+                .compile(
+                    arch = arch,
+                    parentTgid = parentTgid,
+                    parentPgid = parentPgid,
+                    networkPolicy = ProcessNetworkPolicy.DenyAll,
+                    degradedPolicy = ProcessDegradedPolicy.STRICT,
+                    denyChildProcessFork = true,
+                    forkMediation = ForkMediationOptions(enabled = true, gateInitialExec = false),
+                ).instructions
+        assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, simulate(withoutExecGate, arch, Syscall.CLONE, 0x00004111L))
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(withoutExecGate, arch, Syscall.EXECVE, 0L, 0L, 0L))
+        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, simulate(withoutExecGate, arch, Syscall.EXECVEAT, -100L, 0L, 0L, 0L, 0L))
+        assertEquals(
+            eperm(),
+            simulate(withoutExecGate, arch, Syscall.EXECVEAT, 3L, 0L, 0L, 0L, NativeConstants.AT_EMPTY_PATH.toLong()),
+        )
     }
 
     @Test
