@@ -16,7 +16,6 @@ import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 final class ReportBootstrap implements AutoCloseable {
     enum Target { REPORT, VERIFICATION, UNSUPPORTED }
 
-    static final RuntimeProfile PROFILE = RuntimeProfile.HOTSPOT_JIT;
     static final Duration BUDGET = Duration.ofSeconds(10);
     private final Path root;
     private final PreparedOperationResources resources;
@@ -56,21 +55,21 @@ final class ReportBootstrap implements AutoCloseable {
 
     static PreparedOperationResources resolve(Path root, Target target) {
         Path jar = root.resolve("application.jar");
-        var policy = WorkerPolicyBuilder.denyList(PROFILE)
+        var policy = WorkerPolicyBuilder.denyList()
                 .allowFsRead(jar, root.resolve("template.txt"))
                 .allowFsWrite(root.resolve("reports/quarterly.txt")).build();
-        return PreparedOperationResources.resolve(PROFILE, policy, implementation(target),
+        return PreparedOperationResources.resolve(policy, implementation(target),
                 Set.of(jar, root.resolve("template.txt")));
     }
 
     static void measure(Path root, Target target) throws Exception {
         boolean unsupported = target == Target.UNSUPPORTED;
         try (var resources = resolve(root, target)) {
-            var policy = WorkerPolicyBuilder.denyList(PROFILE)
+            var policy = WorkerPolicyBuilder.denyList()
                     .allowFsRead(root.resolve("application.jar"), root.resolve("template.txt"))
                     .allowFsWrite(root.resolve("reports/quarterly.txt")).build();
             var document = new OperationPolicyDocument(binding(resources.getImplementationSha256(), resources.getResourceGeneration(), target),
-                    CanonicalPolicyArtifact.worker(PROFILE, policy), Set.of(), Map.of());
+                    CanonicalPolicyArtifact.worker(policy), Set.of(), Map.of());
             CandidatePublication.publish(root, unsupported ? "unsupported-candidate.json" : "candidate.json", document.toJson(),
                     unsupported ? "unsupported-generation.txt" : "candidate-generation.txt", resources.getResourceGeneration());
             System.out.println("BOOT_CANDIDATE_ONLY wholeOuterJar=" + resources.getImplementationSha256()
@@ -101,7 +100,7 @@ final class ReportBootstrap implements AutoCloseable {
                     + " generation=" + resources.getResourceGeneration()
                     + " reviewer=" + external.getProperty("reviewer"));
             // Explicit operator-owned platform bootstrap; process baseline is permanent, not starter magic.
-            var runtime = ManagedRuntime.open(PROFILE, ProcessPolicyBuilder.denyList().blockProcessCreation().build(), BUDGET, BUDGET);
+            var runtime = ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), BUDGET, BUDGET);
             try {
                 var state = new ReportState();
                 var lifecycle = new DomainLifecycle(runtime, artifact, new DomainLimits(1, 4), resources, Duration.ofMillis(50),
@@ -127,7 +126,7 @@ final class ReportBootstrap implements AutoCloseable {
     }
     void bind(Reports registered) throws Exception {
         binder.bind(new SpringOperationBinder.Approval(artifact, registered, implementation(target).getClassLoader(),
-                PROFILE, resources.getResourceGeneration(), Set.of(SpringOperationBinder.Phase.BODY,
+                resources.getResourceGeneration(), Set.of(SpringOperationBinder.Phase.BODY,
                 SpringOperationBinder.Phase.TRANSACTION_COMPLETION)));
         binder.validateRequiredBindings(List.of("reportService"));
     }

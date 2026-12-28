@@ -333,7 +333,7 @@ public final class ReportApplication {
     }
 
     private static PreparedOperationResources resolve(java.nio.file.Path root, StartupHandle handle) {
-        var resources = PreparedOperationResources.resolve(io.mazewall.enforcer.api.RuntimeProfile.HOTSPOT_JIT,
+        var resources = PreparedOperationResources.resolve(
                 ReportBootstrap.policy(root), ReportService.class,
                 java.util.Set.of(root.resolve("application.jar"), root.resolve("templates/approved.txt")));
         handle.resources = resources;
@@ -344,7 +344,7 @@ public final class ReportApplication {
         var resources = resolve(root, handle);
         var document = new io.mazewall.enforcer.api.OperationPolicyDocument(
                 ReportBootstrap.binding(resources.getImplementationSha256(), resources.getResourceGeneration()),
-                io.mazewall.enforcer.api.CanonicalPolicyArtifact.worker(io.mazewall.enforcer.api.RuntimeProfile.HOTSPOT_JIT,
+                io.mazewall.enforcer.api.CanonicalPolicyArtifact.worker(
                         ReportBootstrap.policy(root)), java.util.Set.of(), java.util.Map.of());
         System.out.println(document.toJson());
     }

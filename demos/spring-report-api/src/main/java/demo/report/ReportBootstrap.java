@@ -18,7 +18,6 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 
 /** Explicit deployment review, resource owner and pre-traffic singleton binding; never starter magic. */
 final class ReportBootstrap {
-    private static final RuntimeProfile PROFILE = RuntimeProfile.HOTSPOT_JIT;
     private static final Duration BUDGET = Duration.ofSeconds(10);
     private final Path root;
     private final PreparedOperationResources resources;
@@ -39,7 +38,7 @@ final class ReportBootstrap {
                 ReportRequestContext.bridge(effects, worker));
     }
     static Policy<PolicyScope.ThreadLocalOnly, PolicyState.Uncompiled> policy(Path root) {
-        return WorkerPolicyBuilder.denyList(PROFILE).allowFsRead(root.resolve("application.jar"), root.resolve("templates/approved.txt")).build();
+        return WorkerPolicyBuilder.denyList().allowFsRead(root.resolve("application.jar"), root.resolve("templates/approved.txt")).build();
     }
     static OperationBinding binding(String sha, String generation) {
         return new OperationBinding("render-report", OperationAdapter.SPRING_METHOD, sha, generation,
@@ -61,7 +60,7 @@ final class ReportBootstrap {
         Reports proxy = binder.createJdbcProxy(Reports.class, new ReportService(jdbc, root.resolve("templates")),
                 SpringSecurityMethodAdvice.authorizationAdvisor());
         beans.registerSingleton("reportService", proxy);
-        binder.bind(new SpringOperationBinder.Approval(artifact, proxy, ReportService.class.getClassLoader(), PROFILE,
+        binder.bind(new SpringOperationBinder.Approval(artifact, proxy, ReportService.class.getClassLoader(),
                 resources.getResourceGeneration(), Set.of(SpringOperationBinder.Phase.BODY, SpringOperationBinder.Phase.TRANSACTION_COMPLETION)));
         binder.validateRequiredBindings(List.of("reportService"));
     }
