@@ -21,7 +21,7 @@ internal object SecurityCheck {
     private const val FLAG_NEW_LISTENER = "SECCOMP_FILTER_FLAG_NEW_LISTENER"
     private val TSYNC_NEW_LISTENER_OR_RE =
         Regex("""$FLAG_TSYNC\s*(?:\||\bor\b)\s*$FLAG_NEW_LISTENER|$FLAG_NEW_LISTENER\s*(?:\||\bor\b)\s*$FLAG_TSYNC""")
-    private val WIDENED_FFI_LAYOUT_RE = Regex("""ValueLayout\.JAVA_LONG\.withName\("(k|code)"\)""")
+    private val WIDENED_FFI_LAYOUT_RE = Regex("""(?:ValueLayout\.JAVA_LONG|NATIVE_LONG)\.withName\("(k|code|jt|jf)"\)""")
     private val RUNTIME_EXEC_RE = Regex("""Runtime\.getRuntime\(\)\.exec\(""")
     private val JVM_GITHUB_TOKEN_ENV_RE = Regex("""System\.getenv\("GITHUB_TOKEN"\)""")
     private val NATIVE_GITHUB_TOKEN_ENV_RE = Regex("""getenv\("GITHUB_TOKEN"\)""")
@@ -157,7 +157,7 @@ internal object SecurityCheck {
                         violations.add("$rel:$lineNo: forbidden combination $FLAG_TSYNC / $FLAG_NEW_LISTENER")
                     }
                     if (rel.startsWith("platform/src/main/kotlin/io/mazewall/ffi/") && WIDENED_FFI_LAYOUT_RE.containsMatchIn(line)) {
-                        violations.add("$rel:$lineNo: widened sock_filter field layout (JAVA_LONG for k/code)")
+                        violations.add("$rel:$lineNo: widened sock_filter field layout (JAVA_LONG/NATIVE_LONG for k/code/jt/jf)")
                     }
                     if (RUNTIME_EXEC_RE.containsMatchIn(line)) {
                         violations.add("$rel:$lineNo: forbidden Runtime.getRuntime().exec( in production code")

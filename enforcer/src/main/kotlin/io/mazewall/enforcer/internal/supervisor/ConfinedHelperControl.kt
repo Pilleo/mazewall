@@ -228,8 +228,12 @@ internal class ConfinedHelperControl(
             }
         }
 
+        fun retireLocked() {
+            state = AdmissionState.Revoked
+        }
+
         override fun retire() {
-            synchronized(gate) { state = AdmissionState.Revoked }
+            synchronized(gate) { retireLocked() }
         }
     }
 
@@ -239,7 +243,7 @@ internal class ConfinedHelperControl(
         if (binding != null) {
             controlSession = ControlSession.Retired(binding, current.conversationOrNull)
         }
-        liveAdmissions.forEach { it.retire() }
+        liveAdmissions.forEach { it.retireLocked() }
     }
 
     fun connectionClosed(
@@ -435,7 +439,7 @@ internal class ConfinedHelperControl(
             check(currentBinding == null || currentBinding == frame.binding) { "Retirement cannot replace the spent binding" }
             val currentConversation = controlSession.conversationOrNull
             controlSession = ControlSession.Retired(frame.binding, currentConversation)
-            liveAdmissions.forEach { it.retire() }
+            liveAdmissions.forEach { it.retireLocked() }
             currentConversation?.also {
                 if (it.ended.count != 0L && it !== current) {
                     reason.compareAndSet(null, StopReason.Cancel)

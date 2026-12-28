@@ -264,33 +264,38 @@ internal class ProfilerService(
 
     /** Closing sessions leaves the daemon serving permanent kernel filters in pass-through mode. */
     fun shutdown() {
-        synchronized(cleanupLock) {
-            val closing = ArrayList(sessions)
-            try {
-                closing.forEach { it.closeWithResult() }
-            } finally {
-                survivingWorkers.removeIf { !it.isAlive }
-                val survivorOutcomes =
-                    survivingWorkers
-                        .filter { it.isAlive }
-                        .map { worker ->
-                            SeccompCleanupOutcome.Incomplete(
-                                listOf(
-                                    IllegalStateException(
-                                        "Profiler worker '${worker.name}' is still alive at service shutdown",
+        val closing = synchronized(cleanupLock) { ArrayList(sessions) }
+        val settledOutcome: SeccompCleanupOutcome
+        try {
+            closing.forEach { it.closeWithResult() }
+        } finally {
+            settledOutcome =
+                synchronized(cleanupLock) {
+                    survivingWorkers.removeIf { !it.isAlive }
+                    val survivorOutcomes =
+                        survivingWorkers
+                            .filter { it.isAlive }
+                            .map { worker ->
+                                SeccompCleanupOutcome.Incomplete(
+                                    listOf(
+                                        IllegalStateException(
+                                            "Profiler worker '${worker.name}' is still alive at service shutdown",
+                                        ),
                                     ),
-                                ),
-                                emptyList(),
-                            )
-                        }
-                // A session publishes its aborted outcome before the same fatal error escapes.
-                cleanupOutcome = profilerCleanupOutcome(
-                    closing.map { it.cleanupOutcome } + survivorOutcomes,
-                    closing.flatMap { it.retryableOwnership() },
-                )
-            }
-            cleanupOutcome.throwIfIncomplete("Profiler service cleanup failed")
+                                    emptyList(),
+                                )
+                            }
+                    // A session publishes its aborted outcome before the same fatal error escapes.
+                    val outcome =
+                        profilerCleanupOutcome(
+                            closing.map { it.cleanupOutcome } + survivorOutcomes,
+                            closing.flatMap { it.retryableOwnership() },
+                        )
+                    cleanupOutcome = outcome
+                    outcome
+                }
         }
+        settledOutcome.throwIfIncomplete("Profiler service cleanup failed")
     }
 
     internal fun stopDaemonForTest() {

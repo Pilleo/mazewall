@@ -1,6 +1,7 @@
 import dev.detekt.gradle.Detekt
 import dev.detekt.gradle.extensions.DetektExtension
 import dev.detekt.gradle.extensions.FailOnSeverity
+import io.mazewall.build.DETEKT_TEST_TASK_NAMES
 import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.jvm.toolchain.JavaToolchainService
@@ -52,8 +53,6 @@ configure<DetektExtension> {
     parallel = false
 }
 
-val detektTestTaskNames =
-    setOf("detektTest", "detektIntegrationTest", "detektFreshJvmTest", "detektConfinedIntegrationTest")
 val coreDetektTestModules =
     setOf(
         ":",
@@ -83,7 +82,7 @@ if (!project.path.startsWith(":demos:")) {
     }
     val testConfig = file("$rootDir/config/detekt/detekt-test.yml")
     if (project.path != ":detekt-rules" && testConfig.isFile) {
-        tasks.withType<Detekt>().matching { it.name in detektTestTaskNames }.configureEach {
+        tasks.withType<Detekt>().matching { it.name in DETEKT_TEST_TASK_NAMES }.configureEach {
             config.setFrom(files(testConfig))
             baseline.set(null as java.io.File?)
             libraries.setFrom(files())
@@ -95,7 +94,7 @@ if (!project.path.startsWith(":demos:")) {
         buildSet {
             addAll(listOf("detektMain", "detektTooling", "detektTriage", "detektProfileDiagnostics"))
             if (project.path in coreDetektTestModules) {
-                addAll(detektTestTaskNames)
+                addAll(DETEKT_TEST_TASK_NAMES)
             }
         }
     tasks.named("check") {
@@ -106,7 +105,7 @@ if (!project.path.startsWith(":demos:")) {
 val javaToolchain = extensions.getByType<JavaPluginExtension>().toolchain
 val javaToolchains = extensions.getByType<JavaToolchainService>()
 tasks.withType<Detekt>().configureEach {
-    if (name !in detektTestTaskNames) {
+    if (name !in DETEKT_TEST_TASK_NAMES) {
         jdkHome.set(javaToolchains.launcherFor(javaToolchain).map { it.metadata.installationPath })
     }
     reports {

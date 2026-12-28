@@ -68,7 +68,7 @@ internal class ProfilerDaemonManager(
 
                 return existing
             }
-            existing?.let { cleanupDaemon(it) }
+            existing?.let { cleanupDaemonLocked(it) }
             val newContext = spawnDaemon()
             sharedDaemonContext = newContext
             return newContext
@@ -82,7 +82,7 @@ internal class ProfilerDaemonManager(
         synchronized(daemonLock) {
             retirePendingStartup()
             sharedDaemonContext?.let {
-                cleanupDaemon(it)
+                cleanupDaemonLocked(it)
                 sharedDaemonContext = null
             }
         }
@@ -90,15 +90,19 @@ internal class ProfilerDaemonManager(
 
     fun cleanupDaemon(context: DaemonContext) {
         synchronized(daemonLock) {
-            DaemonPtracer.retire(engine, context.daemonProcess)
-            val resources = ownedResources ?: return
-            require(resources.process === context.daemonProcess) { "Cannot retire a daemon not owned by this manager" }
-            resources.retireAfter {
-                if (context.daemonProcess.isAlive) triggerDaemonShutdown(context.socketPath, context.daemonProcess, resources.endpoint)
-            }
-            sharedDaemonContext = null
-            ownedResources = null
+            cleanupDaemonLocked(context)
         }
+    }
+
+    private fun cleanupDaemonLocked(context: DaemonContext) {
+        DaemonPtracer.retire(engine, context.daemonProcess)
+        val resources = ownedResources ?: return
+        require(resources.process === context.daemonProcess) { "Cannot retire a daemon not owned by this manager" }
+        resources.retireAfter {
+            if (context.daemonProcess.isAlive) triggerDaemonShutdown(context.socketPath, context.daemonProcess, resources.endpoint)
+        }
+        sharedDaemonContext = null
+        ownedResources = null
     }
 
     private fun retirePendingStartup() {

@@ -201,7 +201,40 @@ python3 "$root/scripts/capture_confined_build_log.py" "$receipt" \
     timeout --signal=TERM --kill-after=15s 2730s "${docker[@]}" start --attach "$id"
 result=$?
 set -e
-[[ $result == 0 ]] || exit "$result"
+if [[ $result != 0 ]]; then
+    if [[ -f "$receipt/build.log" ]]; then
+        echo "--- last 80 lines of $receipt/build.log ---" >&2
+        tail -n 80 "$receipt/build.log" >&2 || true
+    fi
+    confined_results_dir="$root/enforcer/build/test-results/confinedIntegrationTest"
+    if [[ -d "$confined_results_dir" ]]; then
+        python3 - "$confined_results_dir" <<'PY' >&2 || true
+import pathlib, sys, xml.etree.ElementTree as ET
+results_dir = pathlib.Path(sys.argv[1])
+findings = []
+for path in sorted(results_dir.glob("TEST-*.xml")):
+    try:
+        root = ET.parse(path).getroot()
+    except (ET.ParseError, OSError):
+        continue
+    for case in root.findall("testcase"):
+        for tag in ("failure", "error", "skipped"):
+            elem = case.find(tag)
+            if elem is not None:
+                cls = case.get("classname") or ""
+                name = case.get("name") or ""
+                msg = (elem.get("message") or elem.text or "").strip().splitlines()
+                summary = msg[0] if msg else ""
+                findings.append(f"  [{tag}] {cls}#{name}: {summary}" if summary else f"  [{tag}] {cls}#{name}")
+                break
+if findings:
+    print("--- confinedIntegrationTest failure/error/skipped summary ---", file=sys.stderr)
+    for line in findings:
+        print(line, file=sys.stderr)
+PY
+    fi
+    exit "$result"
+fi
 "${docker[@]}" inspect --format '{{json .State}}' "$id" > "$receipt/success-state.json"
 python3 "$root/scripts/verify_confined_helper_results.py" state --input "$receipt/success-state.json"
 python3 "$root/scripts/verify_confined_helper_results.py" identity --input "$receipt/workload-status.txt" --uid "$uid" --gid "$gid"

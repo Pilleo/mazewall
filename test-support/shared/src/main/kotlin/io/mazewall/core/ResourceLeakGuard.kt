@@ -293,6 +293,7 @@ public class NativeArenaSuiteLeakListener : LauncherSessionListener {
                 "trace-collector-",
                 "profiler-preparation",
                 "sbob-observe-",
+                "sbob-enclave-",
             )
         const val THREAD_SETTLE_NANOS = 1_000_000_000L
     }

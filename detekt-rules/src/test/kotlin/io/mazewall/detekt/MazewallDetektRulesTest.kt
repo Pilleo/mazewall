@@ -641,6 +641,144 @@ class MazewallDetektRulesTest {
     }
 
     @Test
+    fun `FatalErrorMustPropagate rejects lambda conditional and local-function halt or guard bypasses`() {
+        val issues = analyzeSource(
+            """
+            fun conditionalHalt(flag: Boolean) {
+                try {
+                    error("boom")
+                } catch (t: Throwable) {
+                    if (flag) {
+                        Runtime.getRuntime().halt(1)
+                    }
+                }
+            }
+
+            fun lambdaHalt() {
+                try {
+                    error("boom")
+                } catch (t: Throwable) {
+                    val deferred = { Runtime.getRuntime().halt(1) }
+                    deferred.hashCode()
+                }
+            }
+
+            fun nestedGuard(flag: Boolean) {
+                try {
+                    error("boom")
+                } catch (t: Throwable) {
+                    if (flag) {
+                        if (t is Error) throw t
+                    }
+                }
+            }
+
+            fun lambdaGuard() {
+                try {
+                    error("boom")
+                } catch (t: Throwable) {
+                    val f = { if (t is Error) throw t }
+                    f.hashCode()
+                }
+            }
+
+            fun localFnGuard() {
+                try {
+                    error("boom")
+                } catch (t: Throwable) {
+                    fun check() {
+                        if (t is Error) throw t
+                    }
+                    check()
+                }
+            }
+
+            fun bothBranchesHalt(flag: Boolean) {
+                try {
+                    error("boom")
+                } catch (t: Throwable) {
+                    if (flag) {
+                        Runtime.getRuntime().halt(1)
+                    } else {
+                        Runtime.getRuntime().halt(2)
+                    }
+                }
+            }
+
+            fun topLevelGuardWithHalt() {
+                try {
+                    error("boom")
+                } catch (t: Throwable) {
+                    if (t is Error) {
+                        Runtime.getRuntime().halt(1)
+                    }
+                }
+            }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "FatalErrorMustPropagate" }
+
+        assertEquals(5, issues.size, "Unexpected issues: ${issues.map { it.message }}")
+    }
+
+    @Test
+    fun `NoBlockingOrNestedSynchronized flags locks conditions barriers phasers and sync inline HOF lambdas`() {
+        val issues = analyzeSource(
+            """
+            import java.util.concurrent.CyclicBarrier
+            import java.util.concurrent.Phaser
+            import java.util.concurrent.TimeUnit
+            import java.util.concurrent.locks.Condition
+            import java.util.concurrent.locks.ReentrantLock
+            import kotlin.concurrent.withLock
+
+            class LockAndHofSample(
+                private val monitor: Any,
+                private val lock: ReentrantLock,
+                private val condition: Condition,
+                private val barrier: CyclicBarrier,
+                private val phaser: Phaser,
+            ) {
+                fun badDirect() {
+                    synchronized(monitor) {
+                        condition.await()
+                        condition.await(1, TimeUnit.SECONDS)
+                        condition.awaitUninterruptibly()
+                        barrier.await()
+                        phaser.arriveAndAwaitAdvance()
+                        lock.lockInterruptibly()
+                        lock.tryLock(1, TimeUnit.SECONDS)
+                        lock.withLock {}
+                    }
+                }
+
+                fun badInlineHofs(items: List<String>) {
+                    synchronized(monitor) {
+                        items.forEach { _ -> barrier.await() }
+                        monitor.let { phaser.arriveAndAwaitAdvance() }
+                    }
+                }
+
+                fun goodNonBlockingTryLock(): Boolean =
+                    synchronized(monitor) {
+                        val deferred = Runnable { barrier.await() }
+                        deferred.hashCode()
+                        lock.tryLock()
+                    }
+            }
+            """.trimIndent(),
+        ).filter { it.ruleInstance.id == "NoBlockingOrNestedSynchronized" }
+
+        assertEquals(10, issues.size, "Unexpected issues: ${issues.map { it.message }}")
+        assertTrue(issues.any { it.message.contains("Condition.await()") })
+        assertTrue(issues.any { it.message.contains("Condition.awaitUninterruptibly()") })
+        assertTrue(issues.any { it.message.contains("CyclicBarrier.await()") })
+        assertTrue(issues.any { it.message.contains("Phaser.arriveAndAwaitAdvance()") })
+        assertTrue(issues.any { it.message.contains("Lock.lockInterruptibly()") })
+        assertTrue(issues.any { it.message.contains("Lock.tryLock(timeout, unit)") })
+        assertTrue(issues.any { it.message.contains("Lock.withLock()") })
+    }
+
+    @Test
     fun `NoElseOnSealedWhen flags else on sealed subject`() {
         val issues = analyzeSource(
             """
@@ -867,6 +1005,8 @@ class MazewallDetektRulesTest {
                 NoElseOnSealedWhen:
                     active: true
                     ignoredSubjectTypes: $ignoredSealedYaml
+                FatalErrorMustPropagate:
+                    active: true
             """.trimIndent(),
         )
 

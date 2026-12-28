@@ -334,11 +334,11 @@ public class ProcessBroker internal constructor(
                         val current = runtimeState
                         check(current.lifecycle == ProcessBrokerLifecycle.Starting) { "broker closed during startup" }
                         acquired.forEach { check(workerOwnership.publishSlot(it)) { "portal idle queue rejected startup worker" } }
-                        acquired.forEach { worker -> multiplexedPool?.register(worker.slot) }
                         runtimeState = current.copy(
                             lifecycle = ProcessBrokerLifecycleMachine.evaluate(current.lifecycle, ProcessBrokerLifecycleEvent.StartupSucceeded).state,
                         )
                     }
+                    acquired.forEach { worker -> multiplexedPool?.register(worker.slot) }
                     recycleCoordinator.refillStandby()
                     elasticScaler.start()
                 },

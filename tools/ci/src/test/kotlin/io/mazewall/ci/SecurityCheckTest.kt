@@ -167,6 +167,13 @@ class SecurityCheckTest {
             mapOf(
                 "enforcer/src/main/kotlin/BadFlags.kt" to "val f = $tsync or $newListener\n",
                 "platform/src/main/kotlin/io/mazewall/ffi/BadLayout.kt" to "val l = ValueLayout.JAVA_LONG.withName(\"k\")\n",
+                "platform/src/main/kotlin/io/mazewall/ffi/BadNativeLongLayout.kt" to
+                    listOf(
+                        "val c = NATIVE_LONG.withName(\"code\")",
+                        "val jt = NATIVE_LONG.withName(\"jt\")",
+                        "val jf = NATIVE_LONG.withName(\"jf\")",
+                        "val k = NATIVE_LONG.withName(\"k\")",
+                    ).joinToString("\n", postfix = "\n"),
                 "enforcer/src/main/kotlin/BadExec.kt" to "fun f() { Runtime.getRuntime().exec(\"id\") }\n",
                 "enforcer/src/main/kotlin/BadEnv.kt" to "val t = System.getenv(\"GITHUB_TOKEN\")\n",
                 "enforcer/src/main/kotlin/BadArena.kt" to "val a = NativeArena.ofConfined().apply { }\n",
@@ -174,9 +181,9 @@ class SecurityCheckTest {
             ),
         )
         val violations = SecurityCheck.checkZone0SourcePatterns(badRepo.root)
-        assertEquals(8, violations.size, "Expected 8 violations, got: $violations")
+        assertEquals(12, violations.size, "Expected 12 violations, got: $violations")
         assertTrue(violations.any { "TSYNC" in it && "NEW_LISTENER" in it })
-        assertTrue(violations.any { "sock_filter" in it })
+        assertTrue(violations.count { "sock_filter" in it } == 5)
         assertTrue(violations.any { "Runtime.getRuntime().exec(" in it })
         assertTrue(violations.any { "System.getenv(\"GITHUB_TOKEN\")" in it })
         assertTrue(violations.any { "NativeArena.ofConfined/Shared()" in it })
