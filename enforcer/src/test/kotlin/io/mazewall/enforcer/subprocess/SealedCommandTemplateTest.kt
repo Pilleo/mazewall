@@ -80,15 +80,6 @@ internal class SealedCommandTemplateTest {
                 .build()
         }
         assertThrows<IllegalArgumentException> {
-            SealedCommandTemplate.builder(sampleExecutable).degradedPolicy(ProcessDegradedPolicy.BEST_EFFORT_LINUX).build()
-        }
-        assertThrows<IllegalArgumentException> {
-            SealedCommandTemplate.builder(sampleExecutable).redirectInput(Redirect.INHERIT).build()
-        }
-        assertThrows<IllegalArgumentException> {
-            SealedCommandTemplate.builder(sampleExecutable).redirectOutput(Redirect.to(tempDir.resolve("out.txt").toFile())).build()
-        }
-        assertThrows<IllegalArgumentException> {
             SealedCommandTemplate.builder(sampleExecutable).allowReadOnly(Path.of("/"))
         }
         assertThrows<IllegalArgumentException> {

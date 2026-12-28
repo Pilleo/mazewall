@@ -182,7 +182,7 @@ class OwnedIndependentHelperNativeTest : BaseIntegrationTest() {
                     assertFailsWith<ExecutionException> { handle.result().toCompletableFuture().get(SIGNAL_TIMEOUT_SECONDS, TimeUnit.SECONDS) }.cause,
                 )
                 assertSame(primary.get(), delivery.cause)
-                assertEquals(ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE, delivery.evidence)
+                assertEquals(ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, delivery.evidence)
                 assertNull(delivery.errno)
                 assertNull(delivery.syscallNr)
                 verifyLateCallback(

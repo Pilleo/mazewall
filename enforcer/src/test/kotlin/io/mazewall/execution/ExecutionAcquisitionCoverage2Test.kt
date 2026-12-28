@@ -90,7 +90,6 @@ class ExecutionAcquisitionCoverage2Test : OwnedRuntimeTestBase() {
             .withoutSystemLibraries()
             .procAccess(ProcAccess.NONE)
             .networkPolicy(ProcessNetworkPolicy.DenyAll)
-            .degradedPolicy(ProcessDegradedPolicy.STRICT)
             .redirectErrorStream(true)
             .build()
         val t2 = SealedCommandTemplate
@@ -107,7 +106,6 @@ class ExecutionAcquisitionCoverage2Test : OwnedRuntimeTestBase() {
             .withoutSystemLibraries()
             .procAccess(ProcAccess.NONE)
             .networkPolicy(ProcessNetworkPolicy.DenyAll)
-            .degradedPolicy(ProcessDegradedPolicy.STRICT)
             .redirectErrorStream(true)
             .build()
         val t3 = SealedCommandTemplate.builder(exe).arg("-q").build()
@@ -213,9 +211,7 @@ class ExecutionAcquisitionCoverage2Test : OwnedRuntimeTestBase() {
         val dirPath = Files.createDirectory(dir.resolve("d"))
         val built = SealedCommandTemplate
             .builder(exe)
-            .redirectInput(ProcessBuilder.Redirect.DISCARD)
-            .redirectOutput(ProcessBuilder.Redirect.PIPE)
-            .redirectError(ProcessBuilder.Redirect.PIPE)
+            .discardStdin()
             .allowReadOnly(inFile)
             .allowReadWrite(dirPath)
             .allowExecutable(exe)
@@ -227,15 +223,6 @@ class ExecutionAcquisitionCoverage2Test : OwnedRuntimeTestBase() {
         assertTrue(built.toString().contains("bin"))
         assertNotNull(built.toHelperCeilingSpec())
 
-        assertFailsWith<IllegalArgumentException> {
-            SealedCommandTemplate.builder(exe).redirectInput(ProcessBuilder.Redirect.from(inFile.toFile())).build()
-        }
-        assertFailsWith<IllegalArgumentException> {
-            SealedCommandTemplate.builder(exe).redirectOutput(ProcessBuilder.Redirect.to(outFile.toFile())).build()
-        }
-        assertFailsWith<IllegalArgumentException> {
-            SealedCommandTemplate.builder(exe).redirectError(ProcessBuilder.Redirect.to(errFile.toFile())).build()
-        }
         assertFailsWith<IllegalArgumentException> {
             SealedCommandTemplate.builder(Path.of("relative/tool")).build()
         }

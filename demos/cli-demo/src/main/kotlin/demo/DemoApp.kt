@@ -1,6 +1,6 @@
 package demo
 
-import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
+import io.mazewall.enforcer.api.ContainmentViolationDetector
 import kotlin.system.exitProcess
 
 fun main(args: Array<String>) {
@@ -69,7 +69,7 @@ internal fun runSafe(): ScenarioResult = DemoFixture.create("safe").use { fixtur
 internal fun classifyContainmentFailure(failure: Throwable): ScenarioOutcome {
     rethrowFatalOrRestoreInterruption(failure)
     val diagnostic = ContainmentViolationDetector.diagnose(failure)
-    return if (diagnostic?.evidence == io.mazewall.enforcer.api.ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL) {
+    return if (diagnostic?.evidence == io.mazewall.enforcer.api.ContainmentViolationEvidence.KERNEL_OBSERVED) {
         ScenarioOutcome.Denied(diagnostic.evidence.name)
     } else {
         ScenarioOutcome.InfrastructureFailure(failure)

@@ -1,9 +1,9 @@
 package demo
 
-import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
+import io.mazewall.enforcer.api.ContainmentViolationDetector
 import io.mazewall.enforcer.api.ContainmentViolationEvidence
 import io.mazewall.enforcer.api.ContainmentViolationException
-import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
+import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -38,7 +38,7 @@ class DemoAppTest {
     fun networkBody() {
         val report = runNoNetwork()
         assertTrue(report.passed, report.render())
-        assertTrue(report.render().contains("INFERRED_PERMISSION_FAILURE"), report.render())
+        assertTrue(report.render().contains("JDK_PERMISSION_DENIAL"), report.render())
     }
 
     @Test
@@ -58,7 +58,7 @@ class DemoAppTest {
         assertTrue(runUnsafe().passed)
         val safe = runSafe()
         assertTrue(safe.passed, safe.render())
-        assertTrue(safe.render().contains("INFERRED_PERMISSION_FAILURE"), safe.render())
+        assertTrue(safe.render().contains("JDK_PERMISSION_DENIAL"), safe.render())
     }
 
     @Test
@@ -82,6 +82,6 @@ class DemoAppTest {
         val failure = assertFailsWith<ContainmentViolationException> {
             SafeRunner.run($$"${jndi:ldap://test?cmd=ls}")
         }
-        assertEquals(ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE, ContainmentViolationDetector.diagnose(failure)?.evidence)
+        assertEquals(ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, ContainmentViolationDetector.diagnose(failure)?.evidence)
     }
 }

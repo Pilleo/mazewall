@@ -1,6 +1,6 @@
 package io.mazewall.spring;
 
-import io.mazewall.enforcer.diagnostics.ContainmentDiagnostic;
+import io.mazewall.enforcer.api.ContainmentDiagnostic;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;

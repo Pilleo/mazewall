@@ -47,12 +47,17 @@ class VerifyJpmsModulesTest {
                         package io.mazewall.enforcer.api;
                         public enum Policy { JVM_FLOOR_SYSCALLS }
                         """.trimIndent() + "\n",
-                    "io/mazewall/enforcer/diagnostics/ContainmentViolationDetector.java" to
+                    "io/mazewall/enforcer/api/ContainmentViolationDetector.java" to
+                        """
+                        package io.mazewall.enforcer.api;
+                        public final class ContainmentViolationDetector {
+                            public static String diagnose(Throwable cause) { return cause.getMessage(); }
+                        }
+                        """.trimIndent() + "\n",
+                    "io/mazewall/enforcer/diagnostics/MazewallEvents.java" to
                         """
                         package io.mazewall.enforcer.diagnostics;
-                        public final class ContainmentViolationDetector {
-                            public String diagnose(Throwable cause) { return cause.getMessage(); }
-                        }
+                        public final class MazewallEvents {}
                         """.trimIndent() + "\n",
                 ),
                 modulePath = listOf(platformJar),

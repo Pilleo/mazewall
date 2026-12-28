@@ -85,7 +85,7 @@ class IntelCetTest {
         val policy = ProcessPolicyBuilder.denyList().lockIntelCet().build()
 
         assertThrows<UnsupportedOperationException> {
-            policy.install()
+            ContainedExecutors.installOnCurrentThread(policy.definition)
         }
     }
 
@@ -108,7 +108,7 @@ class IntelCetTest {
         val policy = ProcessPolicyBuilder.denyList().lockIntelCet().build()
 
         assertThrows<IllegalStateException> {
-            policy.install()
+            ContainedExecutors.installOnCurrentThread(policy.definition)
         }
     }
 
@@ -124,7 +124,7 @@ class IntelCetTest {
         try {
             val policy = ProcessPolicyBuilder.denyList().lockIntelCet().build()
             assertDoesNotThrow {
-                policy.install().use { receipt ->
+                ContainedExecutors.installOnCurrentThread(policy.definition).use { receipt ->
                     assertFalse(receipt.installed)
                     assertEquals(CetOutcome.UNCONFIRMED, receipt.cetOutcome)
                 }
@@ -155,7 +155,7 @@ class IntelCetTest {
         try {
             val policy = ProcessPolicyBuilder.denyList().lockIntelCet().build()
             assertDoesNotThrow {
-                policy.install().use { receipt ->
+                ContainedExecutors.installOnCurrentThread(policy.definition).use { receipt ->
                     assertFalse(receipt.installed)
                     assertEquals(CetOutcome.UNCONFIRMED, receipt.cetOutcome)
                 }

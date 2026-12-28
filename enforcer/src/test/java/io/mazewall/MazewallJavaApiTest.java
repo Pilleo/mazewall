@@ -101,7 +101,7 @@ class MazewallJavaApiTest {
     void testCanonicalCallableEntryIsUnambiguous() {
         try (ManagedRuntime runtime = OwnedRuntimeJavaTestSupport.open()) {
             InProcessDomain domain = runtime.prepare(WorkerPolicyBuilder.denyList().build(), new DomainLimits(1, 1));
-            String callableResult = Mazewall.callContained(runtime, domain, () -> "successCallable");
+            String callableResult = domain.call(() -> "successCallable");
             assertEquals("successCallable", callableResult);
         } finally {
             OwnedRuntimeJavaTestSupport.reset();
@@ -121,7 +121,7 @@ class MazewallJavaApiTest {
             InProcessDomain domain = runtime.prepare(
                     WorkerPolicyBuilder.denyList().build(),
                     new DomainLimits(1, 1), scoping);
-            assertEquals("custom-owned", Mazewall.callContained(runtime, domain, () -> "custom-owned"));
+            assertEquals("custom-owned", domain.call(() -> "custom-owned"));
             assertEquals(1, captures.get());
         } finally {
             OwnedRuntimeJavaTestSupport.reset();
@@ -156,9 +156,9 @@ class MazewallJavaApiTest {
             });
             Callable<String> captured = runtime.captureInvocation(domain, bridge, () -> context.get().get("request"));
             mutable.put("request", "changed");
-            assertEquals("captured", Mazewall.callContained(runtime, domain, captured));
+            assertEquals("captured", domain.call(captured));
             assertEquals("changed", context.get().get("request"));
-            assertNull(Mazewall.callContained(runtime, domain, () -> context.get()));
+            assertNull(domain.call(() -> context.get()));
         } finally {
             context.remove();
             OwnedRuntimeJavaTestSupport.reset();
@@ -375,17 +375,15 @@ class MazewallJavaApiTest {
         assertNotNull(new ArgSlot.ScopedPath("p", Path.of("/tmp")));
         assertFalse(io.mazewall.enforcer.diagnostics.ValidationKt.isVirtualOrCarrierThread());
 
-        try {
-            io.mazewall.enforcer.diagnostics.ContainmentViolationDetector.Companion.registerRegex("custom_denied_.*");
-            io.mazewall.enforcer.diagnostics.ContainmentViolationDetector.Companion.registerRegex(Pattern.compile("custom_secret_.*"));
-            assertNotNull(io.mazewall.enforcer.diagnostics.ContainmentViolationDetector.Companion.diagnose(
-                    new java.nio.file.AccessDeniedException("/tmp/secret")
-            ));
-            assertFalse(io.mazewall.enforcer.diagnostics.ContainmentViolationDetector.Companion
-                    .findViolationRangesList("Permission denied on /tmp/secret").isEmpty());
-        } finally {
-            io.mazewall.enforcer.diagnostics.ContainmentViolationDetector.Companion.resetToDefaults();
-        }
+        var detector = io.mazewall.enforcer.api.ContainmentViolationDetector.builder()
+                .addPattern("custom_denied_.*")
+                .addPattern(Pattern.compile("custom_secret_.*"))
+                .build();
+        assertNotNull(detector.diagnoseThrowable(new java.nio.file.AccessDeniedException("/tmp/secret")));
+        assertTrue(detector.matchesViolation(new java.io.IOException("custom_denied_action")));
+        assertFalse(detector.matchesKernelObservedViolation(new java.io.IOException("custom_denied_action")));
+        assertFalse(io.mazewall.enforcer.api.ContainmentViolationDetector
+                .findViolationRangesList("Permission denied on /tmp/secret").isEmpty());
     }
 
 }

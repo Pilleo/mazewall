@@ -3,7 +3,6 @@ package consumer
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.PolicyState
-import io.mazewall.enforcer.api.Mazewall
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.MazewallProcess
 import io.mazewall.enforcer.api.ProcAccess
@@ -19,7 +18,7 @@ import java.nio.file.Path
 import java.util.concurrent.Callable
 
 fun callableExample(runtime: ManagedRuntime, domain: InProcessDomain): String =
-    Mazewall.callContained(runtime, domain, Callable { "contained" })
+    domain.call(Callable { "contained" })
 
 fun contextAndCustomPreparation(runtime: ManagedRuntime): String {
     val policy = WorkerPolicyBuilder.denyList().build()
@@ -30,7 +29,7 @@ fun contextAndCustomPreparation(runtime: ManagedRuntime): String {
     val contexts = io.mazewall.enforcer.api.execution.InvocationContextBridge {
         io.mazewall.enforcer.api.execution.InvocationContextSnapshot(mapOf("request" to "kotlin")) { AutoCloseable {} }
     }
-    return Mazewall.callContained(runtime, domain, runtime.captureInvocation(domain, contexts, Callable { "declared" }))
+    return domain.call(runtime.captureInvocation(domain, contexts, Callable { "declared" }))
 }
 
 @OptIn(MazewallExperimental::class)

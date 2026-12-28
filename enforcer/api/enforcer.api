@@ -28,8 +28,17 @@ public abstract interface class io/mazewall/enforcer/api/ArgSlot {
 	public static fun token (Ljava/lang/String;Ljava/lang/String;I)Lio/mazewall/enforcer/api/ArgSlot$Token;
 }
 
+public final class io/mazewall/enforcer/api/ArgSlot$BoundArg {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRawValue ()Ljava/lang/String;
+	public final fun getSlotName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class io/mazewall/enforcer/api/ArgSlot$BoundedInt : io/mazewall/enforcer/api/ArgSlot {
 	public fun <init> (Ljava/lang/String;JJ)V
+	public final fun bind (J)Lio/mazewall/enforcer/api/ArgSlot$BoundArg;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getMax ()J
 	public final fun getMin ()J
@@ -50,6 +59,7 @@ public final class io/mazewall/enforcer/api/ArgSlot$Companion {
 
 public final class io/mazewall/enforcer/api/ArgSlot$EnumChoice : io/mazewall/enforcer/api/ArgSlot {
 	public fun <init> (Ljava/lang/String;Ljava/util/Set;)V
+	public final fun bind (Ljava/lang/String;)Lio/mazewall/enforcer/api/ArgSlot$BoundArg;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAllowed ()Ljava/util/Set;
 	public fun getName ()Ljava/lang/String;
@@ -61,6 +71,7 @@ public final class io/mazewall/enforcer/api/ArgSlot$ScopedPath : io/mazewall/enf
 	public fun <init> (Ljava/lang/String;Ljava/nio/file/Path;)V
 	public fun <init> (Ljava/lang/String;Ljava/nio/file/Path;Z)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/nio/file/Path;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun bind (Ljava/lang/String;)Lio/mazewall/enforcer/api/ArgSlot$BoundArg;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getName ()Ljava/lang/String;
 	public final fun getRoot ()Ljava/nio/file/Path;
@@ -73,6 +84,7 @@ public final class io/mazewall/enforcer/api/ArgSlot$Token : io/mazewall/enforcer
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;I)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun bind (Ljava/lang/String;)Lio/mazewall/enforcer/api/ArgSlot$BoundArg;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getMaxLength ()I
 	public fun getName ()Ljava/lang/String;
@@ -110,13 +122,6 @@ public final class io/mazewall/enforcer/api/CanonicalPolicyArtifact$Worker : io/
 public final class io/mazewall/enforcer/api/CapturedOutput {
 	public fun <init> (I[B[BZZ)V
 	public synthetic fun <init> (I[B[BZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()I
-	public final fun component2 ()[B
-	public final fun component3 ()[B
-	public final fun component4 ()Z
-	public final fun component5 ()Z
-	public final fun copy (I[B[BZZ)Lio/mazewall/enforcer/api/CapturedOutput;
-	public static synthetic fun copy$default (Lio/mazewall/enforcer/api/CapturedOutput;I[B[BZZILjava/lang/Object;)Lio/mazewall/enforcer/api/CapturedOutput;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getExitCode ()I
 	public final fun getStderr ()[B
@@ -145,23 +150,87 @@ public final class io/mazewall/enforcer/api/ContainedExecutors {
 	public final fun installOnProcess ([Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/InstallationReceipt;
 }
 
-public final class io/mazewall/enforcer/api/ContainmentChildLaunch$Refused : io/mazewall/platform/MazewallException {
+public final class io/mazewall/enforcer/api/ContainmentChildLaunchRefusedException : io/mazewall/platform/MazewallException {
+}
+
+public final class io/mazewall/enforcer/api/ContainmentDiagnostic {
+	public fun <init> (Ljava/lang/Throwable;Lio/mazewall/enforcer/api/ContainmentViolationEvidence;Lio/mazewall/enforcer/api/ContainmentViolationException;)V
+	public synthetic fun <init> (Ljava/lang/Throwable;Lio/mazewall/enforcer/api/ContainmentViolationEvidence;Lio/mazewall/enforcer/api/ContainmentViolationException;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCause ()Ljava/lang/Throwable;
+	public final fun getEvidence ()Lio/mazewall/enforcer/api/ContainmentViolationEvidence;
+	public final fun getViolation ()Lio/mazewall/enforcer/api/ContainmentViolationException;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/enforcer/api/ContainmentViolationDetector {
+	public static final field Companion Lio/mazewall/enforcer/api/ContainmentViolationDetector$Companion;
+	public static final fun builder ()Lio/mazewall/enforcer/api/ContainmentViolationDetector$Builder;
+	public static final fun defaults ()Lio/mazewall/enforcer/api/ContainmentViolationDetector;
+	public static final fun diagnose (Ljava/lang/Throwable;)Lio/mazewall/enforcer/api/ContainmentDiagnostic;
+	public final fun diagnoseThrowable (Ljava/lang/Throwable;)Lio/mazewall/enforcer/api/ContainmentDiagnostic;
+	public final fun findCause (Ljava/lang/Throwable;)Ljava/lang/Throwable;
+	public final fun findRanges (Ljava/lang/String;)Ljava/util/List;
+	public final fun findStructured (Ljava/lang/Throwable;)Lio/mazewall/enforcer/api/ContainmentViolationException;
+	public static final fun findStructuredViolation (Ljava/lang/Throwable;)Lio/mazewall/enforcer/api/ContainmentViolationException;
+	public static final fun findViolationCause (Ljava/lang/Throwable;)Ljava/lang/Throwable;
+	public static final fun findViolationRangesList (Ljava/lang/String;)Ljava/util/List;
+	public final fun getRegisteredPatterns ()Ljava/util/List;
+	public final fun getRegisteredPhrases ()Ljava/util/List;
+	public static final fun isKernelObservedViolation (Ljava/lang/Throwable;)Z
+	public static final fun isViolation (Ljava/lang/Throwable;)Z
+	public final fun matchesKernelObservedViolation (Ljava/lang/Throwable;)Z
+	public final fun matchesViolation (Ljava/lang/Throwable;)Z
+}
+
+public final class io/mazewall/enforcer/api/ContainmentViolationDetector$Builder {
+	public final fun addMatcher (Lio/mazewall/enforcer/api/ViolationMatcher;)Lio/mazewall/enforcer/api/ContainmentViolationDetector$Builder;
+	public final fun addPattern (Ljava/lang/String;)Lio/mazewall/enforcer/api/ContainmentViolationDetector$Builder;
+	public final fun addPattern (Ljava/util/regex/Pattern;)Lio/mazewall/enforcer/api/ContainmentViolationDetector$Builder;
+	public final fun addPatterns (Ljava/util/Collection;)Lio/mazewall/enforcer/api/ContainmentViolationDetector$Builder;
+	public final fun addPhrase (Ljava/lang/String;)Lio/mazewall/enforcer/api/ContainmentViolationDetector$Builder;
+	public final fun addPhrases (Ljava/util/Collection;)Lio/mazewall/enforcer/api/ContainmentViolationDetector$Builder;
+	public final fun build ()Lio/mazewall/enforcer/api/ContainmentViolationDetector;
+	public final fun classLoader (Ljava/lang/ClassLoader;)Lio/mazewall/enforcer/api/ContainmentViolationDetector$Builder;
+	public final fun loadServices (Z)Lio/mazewall/enforcer/api/ContainmentViolationDetector$Builder;
+	public final fun useDefaults (Z)Lio/mazewall/enforcer/api/ContainmentViolationDetector$Builder;
+}
+
+public final class io/mazewall/enforcer/api/ContainmentViolationDetector$Companion {
+	public final fun builder ()Lio/mazewall/enforcer/api/ContainmentViolationDetector$Builder;
+	public final fun defaults ()Lio/mazewall/enforcer/api/ContainmentViolationDetector;
+	public final fun diagnose (Ljava/lang/Throwable;)Lio/mazewall/enforcer/api/ContainmentDiagnostic;
+	public final fun findStructuredViolation (Ljava/lang/Throwable;)Lio/mazewall/enforcer/api/ContainmentViolationException;
+	public final fun findViolationCause (Ljava/lang/Throwable;)Ljava/lang/Throwable;
+	public final fun findViolationRangesList (Ljava/lang/String;)Ljava/util/List;
+	public final fun isKernelObservedViolation (Ljava/lang/Throwable;)Z
+	public final fun isViolation (Ljava/lang/Throwable;)Z
 }
 
 public final class io/mazewall/enforcer/api/ContainmentViolationEvidence : java/lang/Enum {
-	public static final field INFERRED_PERMISSION_FAILURE Lio/mazewall/enforcer/api/ContainmentViolationEvidence;
-	public static final field OBSERVED_POLICY_DENIAL Lio/mazewall/enforcer/api/ContainmentViolationEvidence;
-	public static final field UNKNOWN Lio/mazewall/enforcer/api/ContainmentViolationEvidence;
+	public static final field JDK_PERMISSION_DENIAL Lio/mazewall/enforcer/api/ContainmentViolationEvidence;
+	public static final field KERNEL_OBSERVED Lio/mazewall/enforcer/api/ContainmentViolationEvidence;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/enforcer/api/ContainmentViolationEvidence;
 	public static fun values ()[Lio/mazewall/enforcer/api/ContainmentViolationEvidence;
 }
 
 public final class io/mazewall/enforcer/api/ContainmentViolationException : io/mazewall/platform/MazewallException {
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;Ljava/lang/Integer;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;Ljava/lang/Integer;Ljava/lang/Integer;)V
 	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;Ljava/lang/Integer;Ljava/lang/Integer;Lio/mazewall/enforcer/api/ContainmentViolationEvidence;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;Ljava/lang/Integer;Ljava/lang/Integer;Lio/mazewall/enforcer/api/ContainmentViolationEvidence;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;Ljava/lang/Integer;Ljava/lang/Integer;Lio/mazewall/enforcer/api/ContainmentViolationEvidence;Lio/mazewall/platform/syscall/Syscall;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;Ljava/lang/Integer;Ljava/lang/Integer;Lio/mazewall/enforcer/api/ContainmentViolationEvidence;Lio/mazewall/platform/syscall/Syscall;Lio/mazewall/platform/syscall/Arch;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;Ljava/lang/Integer;Ljava/lang/Integer;Lio/mazewall/enforcer/api/ContainmentViolationEvidence;Lio/mazewall/platform/syscall/Syscall;Lio/mazewall/platform/syscall/Arch;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;Ljava/lang/Integer;Ljava/lang/Integer;Lio/mazewall/enforcer/api/ContainmentViolationEvidence;Lio/mazewall/platform/syscall/Syscall;Lio/mazewall/platform/syscall/Arch;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getArch ()Lio/mazewall/platform/syscall/Arch;
 	public final fun getErrno ()Ljava/lang/Integer;
+	public final fun getErrnoName ()Ljava/lang/String;
 	public final fun getEvidence ()Lio/mazewall/enforcer/api/ContainmentViolationEvidence;
+	public final fun getSyscall ()Lio/mazewall/platform/syscall/Syscall;
 	public final fun getSyscallNr ()Ljava/lang/Integer;
 }
 
@@ -208,23 +277,6 @@ public final class io/mazewall/enforcer/api/FileSystemPolicy$Unrestricted : io/m
 }
 
 public final class io/mazewall/enforcer/api/InstallationAssessment {
-	public fun <init> (Lio/mazewall/enforcer/api/InstallationScope;ZLio/mazewall/enforcer/api/Platform$FallbackBehavior;Lio/mazewall/enforcer/api/PolicyArgumentRules;Lio/mazewall/enforcer/api/PolicyMode;Ljava/util/List;Ljava/util/List;Ljava/util/List;ZIZZZZ)V
-	public final fun component1 ()Lio/mazewall/enforcer/api/InstallationScope;
-	public final fun component10 ()I
-	public final fun component11 ()Z
-	public final fun component12 ()Z
-	public final fun component13 ()Z
-	public final fun component14 ()Z
-	public final fun component2 ()Z
-	public final fun component3 ()Lio/mazewall/enforcer/api/Platform$FallbackBehavior;
-	public final fun component4 ()Lio/mazewall/enforcer/api/PolicyArgumentRules;
-	public final fun component5 ()Lio/mazewall/enforcer/api/PolicyMode;
-	public final fun component6 ()Ljava/util/List;
-	public final fun component7 ()Ljava/util/List;
-	public final fun component8 ()Ljava/util/List;
-	public final fun component9 ()Z
-	public final fun copy (Lio/mazewall/enforcer/api/InstallationScope;ZLio/mazewall/enforcer/api/Platform$FallbackBehavior;Lio/mazewall/enforcer/api/PolicyArgumentRules;Lio/mazewall/enforcer/api/PolicyMode;Ljava/util/List;Ljava/util/List;Ljava/util/List;ZIZZZZ)Lio/mazewall/enforcer/api/InstallationAssessment;
-	public static synthetic fun copy$default (Lio/mazewall/enforcer/api/InstallationAssessment;Lio/mazewall/enforcer/api/InstallationScope;ZLio/mazewall/enforcer/api/Platform$FallbackBehavior;Lio/mazewall/enforcer/api/PolicyArgumentRules;Lio/mazewall/enforcer/api/PolicyMode;Ljava/util/List;Ljava/util/List;Ljava/util/List;ZIZZZZILjava/lang/Object;)Lio/mazewall/enforcer/api/InstallationAssessment;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getArgumentRules ()Lio/mazewall/enforcer/api/PolicyArgumentRules;
 	public final fun getBlockedStages ()Ljava/util/List;
@@ -245,20 +297,9 @@ public final class io/mazewall/enforcer/api/InstallationAssessment {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class io/mazewall/enforcer/api/InstallationAssessor {
-	public static final field INSTANCE Lio/mazewall/enforcer/api/InstallationAssessor;
-	public final fun assess (Lio/mazewall/enforcer/api/PolicyDefinition;Z)Lio/mazewall/enforcer/api/InstallationAssessment;
-}
-
 public final class io/mazewall/enforcer/api/InstallationProgress {
 	public fun <init> (ZZZZ)V
 	public synthetic fun <init> (ZZZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()Z
-	public final fun component2 ()Z
-	public final fun component3 ()Z
-	public final fun component4 ()Z
-	public final fun copy (ZZZZ)Lio/mazewall/enforcer/api/InstallationProgress;
-	public static synthetic fun copy$default (Lio/mazewall/enforcer/api/InstallationProgress;ZZZZILjava/lang/Object;)Lio/mazewall/enforcer/api/InstallationProgress;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCetLocked ()Z
 	public final fun getLandlockApplied ()Z
@@ -359,13 +400,6 @@ public final class io/mazewall/enforcer/api/KernelFeatureMatrix {
 	public static final field Companion Lio/mazewall/enforcer/api/KernelFeatureMatrix$Companion;
 	public fun <init> (ZZZIZ)V
 	public synthetic fun <init> (ZZZIZILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()Z
-	public final fun component2 ()Z
-	public final fun component3 ()Z
-	public final fun component4 ()I
-	public final fun component5 ()Z
-	public final fun copy (ZZZIZ)Lio/mazewall/enforcer/api/KernelFeatureMatrix;
-	public static synthetic fun copy$default (Lio/mazewall/enforcer/api/KernelFeatureMatrix;ZZZIZILjava/lang/Object;)Lio/mazewall/enforcer/api/KernelFeatureMatrix;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCetSupported ()Z
 	public final fun getLandlockAbiVersion ()I
@@ -381,12 +415,6 @@ public final class io/mazewall/enforcer/api/KernelFeatureMatrix {
 public final class io/mazewall/enforcer/api/KernelFeatureMatrix$Companion {
 }
 
-public final class io/mazewall/enforcer/api/Mazewall {
-	public static final field INSTANCE Lio/mazewall/enforcer/api/Mazewall;
-	public static final fun callContained (Lio/mazewall/enforcer/api/execution/ManagedRuntime;Lio/mazewall/enforcer/api/execution/InProcessDomain;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
-	public static final fun currentInvocationEvidence ()Lio/mazewall/enforcer/api/execution/InvocationEvidence;
-}
-
 public abstract interface annotation class io/mazewall/enforcer/api/MazewallExperimental : java/lang/annotation/Annotation {
 }
 
@@ -397,28 +425,40 @@ public final class io/mazewall/enforcer/api/MazewallProcess {
 	public static final fun start (Lio/mazewall/enforcer/api/ProcessSandboxSpec;)Lio/mazewall/enforcer/api/SandboxedProcess;
 }
 
-public final class io/mazewall/enforcer/api/MazewallProcess$Builder {
-	public final fun allowExecutable ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
-	public final fun allowReadOnly ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
-	public final fun allowReadWrite ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
-	public final fun allowSystemTlsCerts ()Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+public final class io/mazewall/enforcer/api/MazewallProcess$Builder : io/mazewall/enforcer/api/ProcessSandboxBuilder {
+	public fun allowExecutable ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public synthetic fun allowExecutable ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun allowReadOnly ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public synthetic fun allowReadOnly ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun allowReadWrite ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public synthetic fun allowReadWrite ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun allowSystemTlsCerts ()Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public synthetic fun allowSystemTlsCerts ()Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
 	public final fun buildSpec ()Lio/mazewall/enforcer/api/ProcessSandboxSpec;
 	public final fun cgroupLimits (Lio/mazewall/enforcer/api/ProcessCgroupLimits;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
 	public final fun degradedPolicy (Lio/mazewall/enforcer/api/ProcessDegradedPolicy;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
-	public final fun denyChildProcessFork (Z)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
-	public static synthetic fun denyChildProcessFork$default (Lio/mazewall/enforcer/api/MazewallProcess$Builder;ZILjava/lang/Object;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
-	public final fun env (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public final fun denyChildProcessFork ()Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public fun denyChildProcessFork (Z)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public synthetic fun denyChildProcessFork (Z)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun env (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public synthetic fun env (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
 	public final fun inheritIO ()Lio/mazewall/enforcer/api/MazewallProcess$Builder;
-	public final fun networkPolicy (Lio/mazewall/enforcer/api/ProcessNetworkPolicy;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public fun networkPolicy (Lio/mazewall/enforcer/api/ProcessNetworkPolicy;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public synthetic fun networkPolicy (Lio/mazewall/enforcer/api/ProcessNetworkPolicy;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
 	public final fun passThroughEnv ([Ljava/lang/String;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
-	public final fun procAccess (Lio/mazewall/enforcer/api/ProcAccess;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public fun procAccess (Lio/mazewall/enforcer/api/ProcAccess;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public synthetic fun procAccess (Lio/mazewall/enforcer/api/ProcAccess;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
 	public final fun redirectError (Ljava/lang/ProcessBuilder$Redirect;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
-	public final fun redirectErrorStream (Z)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public fun redirectErrorStream (Z)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public synthetic fun redirectErrorStream (Z)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
 	public final fun redirectInput (Ljava/lang/ProcessBuilder$Redirect;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
 	public final fun redirectOutput (Ljava/lang/ProcessBuilder$Redirect;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public synthetic fun self ()Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
 	public final fun start ()Lio/mazewall/enforcer/api/SandboxedProcess;
-	public final fun withoutSystemLibraries ()Lio/mazewall/enforcer/api/MazewallProcess$Builder;
-	public final fun workingDir (Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public fun withoutSystemLibraries ()Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public synthetic fun withoutSystemLibraries ()Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun workingDir (Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/MazewallProcess$Builder;
+	public synthetic fun workingDir (Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
 }
 
 public final class io/mazewall/enforcer/api/OperationAdapter : java/lang/Enum {
@@ -475,18 +515,6 @@ public final class io/mazewall/enforcer/api/Platform {
 
 public final class io/mazewall/enforcer/api/Platform$Diagnostics {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZZLio/mazewall/enforcer/api/SeccompMode;Lio/mazewall/enforcer/api/YamaPtraceScope;Lio/mazewall/enforcer/api/KernelFeatureMatrix;Z)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun component10 ()Z
-	public final fun component2 ()Ljava/lang/String;
-	public final fun component3 ()Ljava/lang/String;
-	public final fun component4 ()Z
-	public final fun component5 ()Z
-	public final fun component6 ()Z
-	public final fun component7 ()Lio/mazewall/enforcer/api/SeccompMode;
-	public final fun component8 ()Lio/mazewall/enforcer/api/YamaPtraceScope;
-	public final fun component9 ()Lio/mazewall/enforcer/api/KernelFeatureMatrix;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZZLio/mazewall/enforcer/api/SeccompMode;Lio/mazewall/enforcer/api/YamaPtraceScope;Lio/mazewall/enforcer/api/KernelFeatureMatrix;Z)Lio/mazewall/enforcer/api/Platform$Diagnostics;
-	public static synthetic fun copy$default (Lio/mazewall/enforcer/api/Platform$Diagnostics;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZZLio/mazewall/enforcer/api/SeccompMode;Lio/mazewall/enforcer/api/YamaPtraceScope;Lio/mazewall/enforcer/api/KernelFeatureMatrix;ZILjava/lang/Object;)Lio/mazewall/enforcer/api/Platform$Diagnostics;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getFeatures ()Lio/mazewall/enforcer/api/KernelFeatureMatrix;
 	public final fun getOsArch ()Ljava/lang/String;
@@ -545,11 +573,6 @@ public final class io/mazewall/enforcer/api/Policy$Companion {
 public final class io/mazewall/enforcer/api/PolicyArgumentRules {
 	public static final field Companion Lio/mazewall/enforcer/api/PolicyArgumentRules$Companion;
 	public fun <init> (ZZZ)V
-	public final fun component1 ()Z
-	public final fun component2 ()Z
-	public final fun component3 ()Z
-	public final fun copy (ZZZ)Lio/mazewall/enforcer/api/PolicyArgumentRules;
-	public static synthetic fun copy$default (Lio/mazewall/enforcer/api/PolicyArgumentRules;ZZZILjava/lang/Object;)Lio/mazewall/enforcer/api/PolicyArgumentRules;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAllowExecutableMappings ()Z
 	public final fun getInspectNonThreadClone ()Z
@@ -611,7 +634,6 @@ public final class io/mazewall/enforcer/api/PolicyDefinition$Companion {
 }
 
 public final class io/mazewall/enforcer/api/PolicyKt {
-	public static final fun install (Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/InstallationReceipt;
 	public static final fun plusProcessWide (Lio/mazewall/enforcer/api/Policy;Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/Policy;
 	public static final fun plusThreadLocal (Lio/mazewall/enforcer/api/Policy;Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/Policy;
 	public static final fun restrictFurtherWith (Lio/mazewall/enforcer/api/Policy;Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/Policy;
@@ -654,11 +676,6 @@ public final class io/mazewall/enforcer/api/ProcAccess : java/lang/Enum {
 public final class io/mazewall/enforcer/api/ProcessCgroupLimits {
 	public fun <init> (Ljava/nio/file/Path;Ljava/lang/Long;Ljava/lang/Long;)V
 	public synthetic fun <init> (Ljava/nio/file/Path;Ljava/lang/Long;Ljava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()Ljava/nio/file/Path;
-	public final fun component2 ()Ljava/lang/Long;
-	public final fun component3 ()Ljava/lang/Long;
-	public final fun copy (Ljava/nio/file/Path;Ljava/lang/Long;Ljava/lang/Long;)Lio/mazewall/enforcer/api/ProcessCgroupLimits;
-	public static synthetic fun copy$default (Lio/mazewall/enforcer/api/ProcessCgroupLimits;Ljava/nio/file/Path;Ljava/lang/Long;Ljava/lang/Long;ILjava/lang/Object;)Lio/mazewall/enforcer/api/ProcessCgroupLimits;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getDelegatedRoot ()Ljava/nio/file/Path;
 	public final fun getMemoryMaxBytes ()Ljava/lang/Long;
@@ -859,6 +876,40 @@ public final class io/mazewall/enforcer/api/ProcessPolicyBuilder$Companion {
 	public final fun from (Lio/mazewall/enforcer/api/PolicyDefinition;)Lio/mazewall/enforcer/api/ProcessPolicyBuilder;
 }
 
+public abstract class io/mazewall/enforcer/api/ProcessSandboxBuilder {
+	public fun allowExecutable ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun allowReadOnly ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun allowReadWrite ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun allowSystemTlsCerts ()Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun denyChildProcessFork (Z)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun env (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	protected final fun getDenyChildProcessFork ()Z
+	protected final fun getExplicitEnv ()Ljava/util/LinkedHashMap;
+	protected final fun getExtraExecutables ()Ljava/util/LinkedHashSet;
+	protected final fun getIncludeSystemLibraries ()Z
+	protected final fun getNetworkPolicy ()Lio/mazewall/enforcer/api/ProcessNetworkPolicy;
+	protected final fun getProcAccess ()Lio/mazewall/enforcer/api/ProcAccess;
+	protected final fun getReadOnlyPaths ()Ljava/util/LinkedHashSet;
+	protected final fun getReadWritePaths ()Ljava/util/LinkedHashSet;
+	protected final fun getRedirectErrorStream ()Z
+	protected final fun getWorkingDir ()Ljava/nio/file/Path;
+	public fun networkPolicy (Lio/mazewall/enforcer/api/ProcessNetworkPolicy;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun procAccess (Lio/mazewall/enforcer/api/ProcAccess;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun redirectErrorStream (Z)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	protected final fun requireNoNul (Ljava/lang/String;Ljava/lang/String;)V
+	protected abstract fun self ()Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	protected final fun setDenyChildProcessFork (Z)V
+	protected final fun setIncludeSystemLibraries (Z)V
+	protected final fun setNetworkPolicy (Lio/mazewall/enforcer/api/ProcessNetworkPolicy;)V
+	protected final fun setProcAccess (Lio/mazewall/enforcer/api/ProcAccess;)V
+	protected final fun setRedirectErrorStream (Z)V
+	protected final fun setWorkingDir (Ljava/nio/file/Path;)V
+	protected fun validateEnvKey (Ljava/lang/String;)V
+	protected fun validatePath (Ljava/nio/file/Path;Ljava/lang/String;)V
+	public fun withoutSystemLibraries ()Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun workingDir (Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+}
+
 public final class io/mazewall/enforcer/api/ProcessSandboxSpec {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCgroupLimits ()Lio/mazewall/enforcer/api/ProcessCgroupLimits;
@@ -934,27 +985,38 @@ public final class io/mazewall/enforcer/api/SealedCommandTemplate {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class io/mazewall/enforcer/api/SealedCommandTemplate$Builder {
-	public final fun allowExecutable ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
-	public final fun allowReadOnly ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
-	public final fun allowReadWrite ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
-	public final fun allowSystemTlsCerts ()Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+public final class io/mazewall/enforcer/api/SealedCommandTemplate$Builder : io/mazewall/enforcer/api/ProcessSandboxBuilder {
+	public synthetic fun allowExecutable ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun allowExecutable ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public synthetic fun allowReadOnly ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun allowReadOnly ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public synthetic fun allowReadWrite ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun allowReadWrite ([Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public synthetic fun allowSystemTlsCerts ()Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun allowSystemTlsCerts ()Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
 	public final fun arg (Lio/mazewall/enforcer/api/ArgSlot;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
 	public final fun arg (Ljava/lang/String;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
 	public final fun args ([Ljava/lang/String;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
 	public final fun build ()Lio/mazewall/enforcer/api/SealedCommandTemplate;
-	public final fun degradedPolicy (Lio/mazewall/enforcer/api/ProcessDegradedPolicy;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
-	public final fun denyChildProcessFork (Z)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
-	public final fun env (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public synthetic fun denyChildProcessFork (Z)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun denyChildProcessFork (Z)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun discardStderr ()Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun discardStdin ()Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public final fun discardStdout ()Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public synthetic fun env (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun env (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
 	public final fun maxDuration (Ljava/time/Duration;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
-	public final fun networkPolicy (Lio/mazewall/enforcer/api/ProcessNetworkPolicy;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
-	public final fun procAccess (Lio/mazewall/enforcer/api/ProcAccess;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
-	public final fun redirectError (Ljava/lang/ProcessBuilder$Redirect;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
-	public final fun redirectErrorStream (Z)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
-	public final fun redirectInput (Ljava/lang/ProcessBuilder$Redirect;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
-	public final fun redirectOutput (Ljava/lang/ProcessBuilder$Redirect;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
-	public final fun withoutSystemLibraries ()Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
-	public final fun workingDir (Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public synthetic fun networkPolicy (Lio/mazewall/enforcer/api/ProcessNetworkPolicy;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun networkPolicy (Lio/mazewall/enforcer/api/ProcessNetworkPolicy;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public synthetic fun procAccess (Lio/mazewall/enforcer/api/ProcAccess;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun procAccess (Lio/mazewall/enforcer/api/ProcAccess;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public synthetic fun redirectErrorStream (Z)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun redirectErrorStream (Z)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public synthetic fun self ()Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public synthetic fun withoutSystemLibraries ()Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun withoutSystemLibraries ()Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
+	public synthetic fun workingDir (Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/ProcessSandboxBuilder;
+	public fun workingDir (Ljava/nio/file/Path;)Lio/mazewall/enforcer/api/SealedCommandTemplate$Builder;
 }
 
 public final class io/mazewall/enforcer/api/SealedCommandTemplate$Companion {
@@ -969,6 +1031,7 @@ public final class io/mazewall/enforcer/api/SealedProcessSpawner : java/lang/Aut
 	public final fun isOpen ()Z
 	public final fun spawn (Ljava/lang/String;)Lio/mazewall/enforcer/api/SandboxedProcess;
 	public final fun spawn (Ljava/lang/String;Ljava/util/Map;)Lio/mazewall/enforcer/api/SandboxedProcess;
+	public final fun spawn (Ljava/lang/String;[Lio/mazewall/enforcer/api/ArgSlot$BoundArg;)Lio/mazewall/enforcer/api/SandboxedProcess;
 }
 
 public final class io/mazewall/enforcer/api/SealedProcessSpawner$Builder {
@@ -1108,6 +1171,10 @@ public final class io/mazewall/enforcer/api/UnsupportedPlatformException : io/ma
 	public fun <init> (Ljava/lang/String;)V
 }
 
+public abstract interface class io/mazewall/enforcer/api/ViolationMatcher {
+	public abstract fun matches (Ljava/lang/Throwable;)Z
+}
+
 public final class io/mazewall/enforcer/api/WorkerPolicyBuilder {
 	public static final field Companion Lio/mazewall/enforcer/api/WorkerPolicyBuilder$Companion;
 	public final fun addAction (Lio/mazewall/platform/syscall/SeccompAction;[Lio/mazewall/platform/syscall/Syscall;)Lio/mazewall/enforcer/api/WorkerPolicyBuilder;
@@ -1233,16 +1300,23 @@ public final class io/mazewall/enforcer/api/execution/CancellationDisposition : 
 }
 
 public final class io/mazewall/enforcer/api/execution/DomainLimits {
+	public static final field Companion Lio/mazewall/enforcer/api/execution/DomainLimits$Companion;
+	public static final field MAX_ADMISSIONS_LIMIT I
 	public fun <init> (II)V
-	public final fun component1 ()I
-	public final fun component2 ()I
-	public final fun copy (II)Lio/mazewall/enforcer/api/execution/DomainLimits;
-	public static synthetic fun copy$default (Lio/mazewall/enforcer/api/execution/DomainLimits;IIILjava/lang/Object;)Lio/mazewall/enforcer/api/execution/DomainLimits;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getMaxAdmissions ()I
 	public final fun getWorkers ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+	public static final fun workers (I)Lio/mazewall/enforcer/api/execution/DomainLimits$Builder;
+}
+
+public final class io/mazewall/enforcer/api/execution/DomainLimits$Builder {
+	public final fun maxInFlight (I)Lio/mazewall/enforcer/api/execution/DomainLimits;
+}
+
+public final class io/mazewall/enforcer/api/execution/DomainLimits$Companion {
+	public final fun workers (I)Lio/mazewall/enforcer/api/execution/DomainLimits$Builder;
 }
 
 public abstract interface class io/mazewall/enforcer/api/execution/DrainReport {
@@ -1287,14 +1361,6 @@ public final class io/mazewall/enforcer/api/execution/ExecutionDiagnostics {
 	public static final field Companion Lio/mazewall/enforcer/api/execution/ExecutionDiagnostics$Companion;
 	public static final field UNAVAILABLE Lio/mazewall/enforcer/api/execution/ExecutionDiagnostics;
 	public fun <init> (Lio/mazewall/enforcer/api/execution/ExecutionDiagnosticState;Lio/mazewall/enforcer/api/execution/ExecutionGeneration;Lio/mazewall/enforcer/api/execution/InvocationDiagnostics;IIZ)V
-	public final fun component1 ()Lio/mazewall/enforcer/api/execution/ExecutionDiagnosticState;
-	public final fun component2 ()Lio/mazewall/enforcer/api/execution/ExecutionGeneration;
-	public final fun component3 ()Lio/mazewall/enforcer/api/execution/InvocationDiagnostics;
-	public final fun component4 ()I
-	public final fun component5 ()I
-	public final fun component6 ()Z
-	public final fun copy (Lio/mazewall/enforcer/api/execution/ExecutionDiagnosticState;Lio/mazewall/enforcer/api/execution/ExecutionGeneration;Lio/mazewall/enforcer/api/execution/InvocationDiagnostics;IIZ)Lio/mazewall/enforcer/api/execution/ExecutionDiagnostics;
-	public static synthetic fun copy$default (Lio/mazewall/enforcer/api/execution/ExecutionDiagnostics;Lio/mazewall/enforcer/api/execution/ExecutionDiagnosticState;Lio/mazewall/enforcer/api/execution/ExecutionGeneration;Lio/mazewall/enforcer/api/execution/InvocationDiagnostics;IIZILjava/lang/Object;)Lio/mazewall/enforcer/api/execution/ExecutionDiagnostics;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getGeneration ()Lio/mazewall/enforcer/api/execution/ExecutionGeneration;
 	public final fun getInvocations ()Lio/mazewall/enforcer/api/execution/InvocationDiagnostics;
@@ -1393,10 +1459,23 @@ public final class io/mazewall/enforcer/api/execution/ExecutionTransitionExcepti
 }
 
 public final class io/mazewall/enforcer/api/execution/InProcessDomain {
+	public static final field Companion Lio/mazewall/enforcer/api/execution/InProcessDomain$Companion;
+	public final fun call (Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public final fun callUnchecked (Ljava/util/concurrent/Callable;)Ljava/lang/Object;
+	public final fun captureInvocation (Lio/mazewall/enforcer/api/execution/InvocationContextBridge;Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Callable;
+	public static final fun currentInvocationEvidence ()Lio/mazewall/enforcer/api/execution/InvocationEvidence;
 	public final fun diagnostics ()Lio/mazewall/enforcer/api/execution/ExecutionDiagnostics;
 	public final fun getGeneration ()J
 	public final fun getLimits ()Lio/mazewall/enforcer/api/execution/DomainLimits;
 	public final fun getOperationBinding ()Lio/mazewall/enforcer/api/OperationBinding;
+	public final fun requireOwner (Lio/mazewall/enforcer/api/execution/ManagedRuntime;)Lio/mazewall/enforcer/api/execution/InProcessDomain;
+	public final fun run (Ljava/lang/Runnable;)V
+	public final fun runUnchecked (Ljava/lang/Runnable;)V
+	public final fun submit (Ljava/util/concurrent/Callable;)Lio/mazewall/enforcer/api/execution/InvocationHandle;
+}
+
+public final class io/mazewall/enforcer/api/execution/InProcessDomain$Companion {
+	public final fun currentInvocationEvidence ()Lio/mazewall/enforcer/api/execution/InvocationEvidence;
 }
 
 public final class io/mazewall/enforcer/api/execution/IncompleteDrainException : io/mazewall/platform/MazewallException {
@@ -1416,13 +1495,6 @@ public final class io/mazewall/enforcer/api/execution/InvocationDiagnostics {
 	public fun <init> ()V
 	public fun <init> (JJJJJ)V
 	public synthetic fun <init> (JJJJJILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()J
-	public final fun component2 ()J
-	public final fun component3 ()J
-	public final fun component4 ()J
-	public final fun component5 ()J
-	public final fun copy (JJJJJ)Lio/mazewall/enforcer/api/execution/InvocationDiagnostics;
-	public static synthetic fun copy$default (Lio/mazewall/enforcer/api/execution/InvocationDiagnostics;JJJJJILjava/lang/Object;)Lio/mazewall/enforcer/api/execution/InvocationDiagnostics;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAdmitted ()J
 	public final fun getCancellationRequests ()J
@@ -1434,16 +1506,18 @@ public final class io/mazewall/enforcer/api/execution/InvocationDiagnostics {
 }
 
 public final class io/mazewall/enforcer/api/execution/InvocationEvidence {
+	public static final field Companion Lio/mazewall/enforcer/api/execution/InvocationEvidence$Companion;
 	public fun <init> (JLjava/lang/Throwable;)V
-	public final fun component1 ()J
-	public final fun component2 ()Ljava/lang/Throwable;
-	public final fun copy (JLjava/lang/Throwable;)Lio/mazewall/enforcer/api/execution/InvocationEvidence;
-	public static synthetic fun copy$default (Lio/mazewall/enforcer/api/execution/InvocationEvidence;JLjava/lang/Throwable;ILjava/lang/Object;)Lio/mazewall/enforcer/api/execution/InvocationEvidence;
+	public static final fun current ()Lio/mazewall/enforcer/api/execution/InvocationEvidence;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getDomainGeneration ()J
 	public final fun getObservedFailure ()Ljava/lang/Throwable;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/enforcer/api/execution/InvocationEvidence$Companion {
+	public final fun current ()Lio/mazewall/enforcer/api/execution/InvocationEvidence;
 }
 
 public abstract interface class io/mazewall/enforcer/api/execution/InvocationHandle {
@@ -1534,19 +1608,36 @@ public final class io/mazewall/enforcer/api/execution/LiveCorridorRoute : java/l
 
 public final class io/mazewall/enforcer/api/execution/ManagedRuntime : java/lang/AutoCloseable {
 	public static final field Companion Lio/mazewall/enforcer/api/execution/ManagedRuntime$Companion;
+	public static final fun builder (Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/execution/ManagedRuntime$Builder;
+	public static final fun builder (Lio/mazewall/enforcer/api/ProcessLockdown$Preset;)Lio/mazewall/enforcer/api/execution/ManagedRuntime$Builder;
 	public final fun captureInvocation (Lio/mazewall/enforcer/api/execution/InProcessDomain;Lio/mazewall/enforcer/api/execution/InvocationContextBridge;Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Callable;
 	public fun close ()V
 	public final fun drain (Ljava/time/Duration;)Lio/mazewall/enforcer/api/execution/DrainReport;
 	public final fun getAllowExecutableMappings ()Z
 	public static final fun open (Lio/mazewall/enforcer/api/Policy;Ljava/time/Duration;Ljava/time/Duration;)Lio/mazewall/enforcer/api/execution/ManagedRuntime;
+	public static final fun open (Lio/mazewall/enforcer/api/ProcessLockdown$Preset;)Lio/mazewall/enforcer/api/execution/ManagedRuntime;
+	public static final fun open (Lio/mazewall/enforcer/api/ProcessLockdown$Preset;Ljava/time/Duration;)Lio/mazewall/enforcer/api/execution/ManagedRuntime;
+	public static final fun open (Lio/mazewall/enforcer/api/ProcessLockdown$Preset;Ljava/time/Duration;Ljava/time/Duration;)Lio/mazewall/enforcer/api/execution/ManagedRuntime;
 	public final fun prepare (Lio/mazewall/enforcer/api/Policy;Lio/mazewall/enforcer/api/execution/DomainLimits;)Lio/mazewall/enforcer/api/execution/InProcessDomain;
 	public final fun prepare (Lio/mazewall/enforcer/api/Policy;Lio/mazewall/enforcer/api/execution/DomainLimits;Lio/mazewall/enforcer/api/StacktraceScopingPolicy;)Lio/mazewall/enforcer/api/execution/InProcessDomain;
 	public final fun prepare (Lio/mazewall/enforcer/api/ReviewedOperationArtifact;Lio/mazewall/enforcer/api/execution/DomainLimits;Lio/mazewall/enforcer/api/execution/PreparedOperationResources;)Lio/mazewall/enforcer/api/execution/InProcessDomain;
 	public final fun submit (Lio/mazewall/enforcer/api/execution/InProcessDomain;Ljava/util/concurrent/Callable;)Lio/mazewall/enforcer/api/execution/InvocationHandle;
 }
 
+public final class io/mazewall/enforcer/api/execution/ManagedRuntime$Builder {
+	public final fun closeTimeout (Ljava/time/Duration;)Lio/mazewall/enforcer/api/execution/ManagedRuntime$Builder;
+	public final fun open ()Lio/mazewall/enforcer/api/execution/ManagedRuntime;
+	public final fun preparationTimeout (Ljava/time/Duration;)Lio/mazewall/enforcer/api/execution/ManagedRuntime$Builder;
+}
+
 public final class io/mazewall/enforcer/api/execution/ManagedRuntime$Companion {
+	public final fun builder (Lio/mazewall/enforcer/api/Policy;)Lio/mazewall/enforcer/api/execution/ManagedRuntime$Builder;
+	public final fun builder (Lio/mazewall/enforcer/api/ProcessLockdown$Preset;)Lio/mazewall/enforcer/api/execution/ManagedRuntime$Builder;
 	public final fun open (Lio/mazewall/enforcer/api/Policy;Ljava/time/Duration;Ljava/time/Duration;)Lio/mazewall/enforcer/api/execution/ManagedRuntime;
+	public final fun open (Lio/mazewall/enforcer/api/ProcessLockdown$Preset;)Lio/mazewall/enforcer/api/execution/ManagedRuntime;
+	public final fun open (Lio/mazewall/enforcer/api/ProcessLockdown$Preset;Ljava/time/Duration;)Lio/mazewall/enforcer/api/execution/ManagedRuntime;
+	public final fun open (Lio/mazewall/enforcer/api/ProcessLockdown$Preset;Ljava/time/Duration;Ljava/time/Duration;)Lio/mazewall/enforcer/api/execution/ManagedRuntime;
+	public static synthetic fun open$default (Lio/mazewall/enforcer/api/execution/ManagedRuntime$Companion;Lio/mazewall/enforcer/api/ProcessLockdown$Preset;Ljava/time/Duration;Ljava/time/Duration;ILjava/lang/Object;)Lio/mazewall/enforcer/api/execution/ManagedRuntime;
 }
 
 public final class io/mazewall/enforcer/api/execution/ManagedRuntimeAcquisitionOwner : java/lang/AutoCloseable {
@@ -1705,66 +1796,6 @@ public final class io/mazewall/enforcer/api/execution/RuntimeAcquisitionUnknownE
 	public final fun getStatus ()Lio/mazewall/enforcer/api/execution/ManagedRuntimeAcquisitionStatus$Unknown;
 }
 
-public final class io/mazewall/enforcer/diagnostics/ContainmentDiagnostic {
-	public fun <init> (Ljava/lang/Throwable;Lio/mazewall/enforcer/api/ContainmentViolationEvidence;Lio/mazewall/enforcer/api/ContainmentViolationException;)V
-	public synthetic fun <init> (Ljava/lang/Throwable;Lio/mazewall/enforcer/api/ContainmentViolationEvidence;Lio/mazewall/enforcer/api/ContainmentViolationException;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()Ljava/lang/Throwable;
-	public final fun component2 ()Lio/mazewall/enforcer/api/ContainmentViolationEvidence;
-	public final fun component3 ()Lio/mazewall/enforcer/api/ContainmentViolationException;
-	public final fun copy (Ljava/lang/Throwable;Lio/mazewall/enforcer/api/ContainmentViolationEvidence;Lio/mazewall/enforcer/api/ContainmentViolationException;)Lio/mazewall/enforcer/diagnostics/ContainmentDiagnostic;
-	public static synthetic fun copy$default (Lio/mazewall/enforcer/diagnostics/ContainmentDiagnostic;Ljava/lang/Throwable;Lio/mazewall/enforcer/api/ContainmentViolationEvidence;Lio/mazewall/enforcer/api/ContainmentViolationException;ILjava/lang/Object;)Lio/mazewall/enforcer/diagnostics/ContainmentDiagnostic;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getCause ()Ljava/lang/Throwable;
-	public final fun getEvidence ()Lio/mazewall/enforcer/api/ContainmentViolationEvidence;
-	public final fun getViolation ()Lio/mazewall/enforcer/api/ContainmentViolationException;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class io/mazewall/enforcer/diagnostics/ContainmentViolationDetector {
-	public static final field Companion Lio/mazewall/enforcer/diagnostics/ContainmentViolationDetector$Companion;
-	public fun <init> ()V
-	public fun <init> (Ljava/util/List;)V
-	public fun <init> (Ljava/util/List;Z)V
-	public fun <init> (Ljava/util/List;ZLjava/lang/ClassLoader;)V
-	public fun <init> (Ljava/util/List;ZLjava/lang/ClassLoader;Z)V
-	public fun <init> (Ljava/util/List;ZLjava/lang/ClassLoader;ZLjava/util/List;)V
-	public fun <init> (Ljava/util/List;ZLjava/lang/ClassLoader;ZLjava/util/List;Ljava/util/List;)V
-	public synthetic fun <init> (Ljava/util/List;ZLjava/lang/ClassLoader;ZLjava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun diagnose (Ljava/lang/Throwable;)Lio/mazewall/enforcer/diagnostics/ContainmentDiagnostic;
-	public final fun findStructuredViolation (Ljava/lang/Throwable;)Lio/mazewall/enforcer/api/ContainmentViolationException;
-	public final fun findViolationCause (Ljava/lang/Throwable;)Ljava/lang/Throwable;
-	public final fun findViolationRanges (Ljava/lang/String;)Lkotlin/sequences/Sequence;
-	public final fun findViolationRangesList (Ljava/lang/String;)Ljava/util/List;
-	public final fun getRegisteredPhrases ()Ljava/util/List;
-	public final fun getRegisteredRegexes ()Ljava/util/List;
-	public final fun isContainmentViolation (Ljava/lang/Throwable;)Z
-	public final fun registerMatcher (Lio/mazewall/enforcer/diagnostics/ViolationMatcher;)V
-	public final fun registerPhrase (Ljava/lang/String;)V
-	public final fun registerRegex (Ljava/lang/String;)V
-	public final fun registerRegex (Ljava/util/regex/Pattern;)V
-	public final fun registerRegex (Lkotlin/text/Regex;)V
-	public final fun resetToDefaults ()V
-}
-
-public final class io/mazewall/enforcer/diagnostics/ContainmentViolationDetector$Companion {
-	public final fun diagnose (Ljava/lang/Throwable;)Lio/mazewall/enforcer/diagnostics/ContainmentDiagnostic;
-	public final fun findStructuredViolation (Ljava/lang/Throwable;)Lio/mazewall/enforcer/api/ContainmentViolationException;
-	public final fun findViolationCause (Ljava/lang/Throwable;)Ljava/lang/Throwable;
-	public final fun findViolationRanges (Ljava/lang/String;)Lkotlin/sequences/Sequence;
-	public final fun findViolationRangesList (Ljava/lang/String;)Ljava/util/List;
-	public final fun getDENIED_PHRASES ()[Ljava/lang/String;
-	public final fun getRegisteredPhrases ()Ljava/util/List;
-	public final fun getRegisteredRegexes ()Ljava/util/List;
-	public final fun isContainmentViolation (Ljava/lang/Throwable;)Z
-	public final fun registerMatcher (Lio/mazewall/enforcer/diagnostics/ViolationMatcher;)V
-	public final fun registerPhrase (Ljava/lang/String;)V
-	public final fun registerRegex (Ljava/lang/String;)V
-	public final fun registerRegex (Ljava/util/regex/Pattern;)V
-	public final fun registerRegex (Lkotlin/text/Regex;)V
-	public final fun resetToDefaults ()V
-}
-
 public abstract interface class io/mazewall/enforcer/diagnostics/DiagnosticEventListener {
 	public abstract fun onEvent (Lio/mazewall/enforcer/diagnostics/MazewallEvents$Event;)V
 }
@@ -1887,9 +1918,5 @@ public final class io/mazewall/enforcer/diagnostics/ValidationKt {
 	public static synthetic fun requirePlatformThread$default (Ljava/lang/Thread;ILjava/lang/Object;)V
 	public static final fun validateLinuxAndNotVirtual ()V
 	public static final fun validateNotVirtual ()V
-}
-
-public abstract interface class io/mazewall/enforcer/diagnostics/ViolationMatcher {
-	public abstract fun matches (Ljava/lang/Throwable;)Z
 }
 

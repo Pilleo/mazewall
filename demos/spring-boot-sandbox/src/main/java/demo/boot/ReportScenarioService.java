@@ -1,6 +1,5 @@
 package demo.boot;
 
-import io.mazewall.enforcer.api.Mazewall;
 import io.mazewall.spring.MazewallOperation;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,7 +18,7 @@ public class ReportScenarioService implements Reports {
         this.jdbc = jdbc;
         this.root = root;
         this.state = state;
-        if (Thread.currentThread().isVirtual() || Mazewall.currentInvocationEvidence() != null) {
+        if (Thread.currentThread().isVirtual() || io.mazewall.enforcer.api.execution.InProcessDomain.currentInvocationEvidence() != null) {
             throw new IllegalStateException("Initialization is trusted platform bootstrap, not protected body");
         }
         jdbc.execute("create table effects(name varchar(40))");

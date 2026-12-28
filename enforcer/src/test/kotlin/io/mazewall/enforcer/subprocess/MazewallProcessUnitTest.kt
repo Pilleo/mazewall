@@ -207,7 +207,7 @@ internal class MazewallProcessUnitTest {
                         filterDepth = 1,
                         syscallActions = mapOf(Syscall.EXECVE to SeccompAction.ACT_ERRNO()),
                     )
-                assertThrows<ContainmentChildLaunch.Refused> {
+                assertThrows<io.mazewall.enforcer.api.ContainmentChildLaunchRefusedException> {
                     SubprocessLauncher.start(strictSpec, engine, { poller }, isLinux = true, { 6 }, Arch.current(), 1000)
                 }
             }

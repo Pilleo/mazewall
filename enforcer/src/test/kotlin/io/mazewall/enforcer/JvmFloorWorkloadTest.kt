@@ -130,7 +130,7 @@ class JvmFloorWorkloadTest {
             )
             assertTrue(permission.message.orEmpty().contains(errnoMessage), "actual permission failure must retain errno=$errno evidence: $permission")
             assertTrue(
-                io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
+                io.mazewall.enforcer.api.ContainmentViolationDetector
                 .diagnose(permission)
                 ?.cause === permission,
                     "actual denial evidence must retain its acquired exception identity",
@@ -142,7 +142,7 @@ class JvmFloorWorkloadTest {
             val failure = outcome.exceptionOrNull()
             assertTrue(failure is java.io.IOException, "actual errno=$errno denial must propagate, got $failure")
             assertTrue(
-                io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
+                io.mazewall.enforcer.api.ContainmentViolationDetector
                 .diagnose(checkNotNull(failure)) != null,
                     "permission evidence must survive",
             )

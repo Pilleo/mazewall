@@ -1,8 +1,11 @@
 package io.mazewall.enforcer
 
+import io.mazewall.enforcer.api.ContainmentViolationDetector
 import io.mazewall.enforcer.api.ContainmentViolationEvidence
 import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.platform.MazewallException
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -17,7 +20,9 @@ class ContainmentViolationExceptionTest {
                 cause = IllegalStateException("cause"),
                 errno = 1,
                 syscallNr = 59,
-                evidence = ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL,
+                evidence = ContainmentViolationEvidence.KERNEL_OBSERVED,
+                arch = Arch.AMD64,
+                syscall = Syscall.EXECVE,
             )
         val caught =
             assertFailsWith<MazewallException> {
@@ -27,7 +32,19 @@ class ContainmentViolationExceptionTest {
         assertEquals("contained", violation.message)
         assertIs<IllegalStateException>(violation.cause)
         assertEquals(1, violation.errno)
+        assertEquals("EPERM", violation.errnoName)
         assertEquals(59, violation.syscallNr)
-        assertEquals(ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL, violation.evidence)
+        assertEquals(Syscall.EXECVE, violation.syscall)
+        assertEquals(Arch.AMD64, violation.arch)
+        assertEquals(ContainmentViolationEvidence.KERNEL_OBSERVED, violation.evidence)
+    }
+
+    @Test
+    fun `default detector classifies structured violation as kernel observed`() {
+        val violation = ContainmentViolationException("denied", errno = 13)
+        assertEquals(ContainmentViolationEvidence.KERNEL_OBSERVED, violation.evidence)
+        assertEquals("EACCES", violation.errnoName)
+        assertEquals(true, ContainmentViolationDetector.isViolation(violation))
+        assertEquals(true, ContainmentViolationDetector.isKernelObservedViolation(violation))
     }
 }

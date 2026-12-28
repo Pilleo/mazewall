@@ -1,18 +1,18 @@
 package demo
+import io.mazewall.enforcer.api.ContainmentViolationDetector
 import io.mazewall.enforcer.api.ContainmentViolationEvidence
 import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
-import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.ConfinedSegment
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
-import io.mazewall.platform.syscall.Syscall
 import io.mazewall.platform.syscall.NativeArg
+import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.lang.foreign.Arena
@@ -59,7 +59,7 @@ class ProtectionDemonstrationTest {
             val ex = assertFailsWith<ContainmentViolationException> { SafeRunner.run(payload) }
 
             assertEquals(
-                ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE,
+                ContainmentViolationEvidence.JDK_PERMISSION_DENIAL,
                 ContainmentViolationDetector.diagnose(ex)?.evidence,
                 "Expected an inferred permission failure, got: ${ex.cause}",
             )
@@ -160,7 +160,7 @@ class ProtectionDemonstrationTest {
                     .toCompletableFuture()
                     .get(10, TimeUnit.SECONDS)
             }.let { e ->
-                assertEquals(ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE, ContainmentViolationDetector.diagnose(e)?.evidence)
+                assertEquals(ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, ContainmentViolationDetector.diagnose(e)?.evidence)
             }
         }
     }

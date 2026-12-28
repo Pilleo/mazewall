@@ -199,7 +199,7 @@ class SupervisorDaemonManagerTest {
         val manager = SupervisorDaemonManager(mockEngine, MockSocketManager(), MockProcessLauncher())
 
         val ex =
-            assertThrows<io.mazewall.enforcer.api.ContainmentChildLaunch.Refused> {
+            assertThrows<io.mazewall.enforcer.api.ContainmentChildLaunchRefusedException> {
                 manager.getOrSpawnSharedDaemon()
             }
         assertTrue(ex.message!!.contains("mazewall seccomp"))

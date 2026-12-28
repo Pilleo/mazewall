@@ -78,7 +78,7 @@ class ArchTest {
     @Test
     fun `test Arch current with explicit arguments`() {
         assertEquals(Arch.AARCH64, Arch.current("aarch64"))
-        assertFailsWith<UnsupportedOperationException> {
+        assertFailsWith<io.mazewall.platform.syscall.UnsupportedArchitectureException> {
             Arch.current("mips")
         }
     }

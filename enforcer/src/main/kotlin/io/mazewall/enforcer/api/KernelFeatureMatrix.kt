@@ -17,18 +17,42 @@ import io.mazewall.enforcer.state.*
  * @property landlockAbiVersion The supported Landlock ABI version (0 = Unsupported, 1-8+).
  * @property cetSupported True if Intel CET Shadow Stack is supported (requires both CPU and kernel support).
  */
-public data class KernelFeatureMatrix(
-    val seccompSupported: Boolean,
-    val seccompTsyncSupported: Boolean,
-    val seccompUserNotifSupported: Boolean,
-    val landlockAbiVersion: Int,
-    val cetSupported: Boolean = false,
+public class KernelFeatureMatrix(
+    public val seccompSupported: Boolean,
+    public val seccompTsyncSupported: Boolean,
+    public val seccompUserNotifSupported: Boolean,
+    public val landlockAbiVersion: Int,
+    public val cetSupported: Boolean = false,
 ) {
     /** True if Landlock ABI v8 is available, supporting process-wide TSYNC. */
-    val landlockTsyncSupported: Boolean get() = landlockAbiVersion >= 8
+    public val landlockTsyncSupported: Boolean get() = landlockAbiVersion >= 8
 
     /** True if any Landlock version is supported. */
-    val landlockSupported: Boolean get() = landlockAbiVersion >= 1
+    public val landlockSupported: Boolean get() = landlockAbiVersion >= 1
+
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (
+                other is KernelFeatureMatrix &&
+                    seccompSupported == other.seccompSupported &&
+                    seccompTsyncSupported == other.seccompTsyncSupported &&
+                    seccompUserNotifSupported == other.seccompUserNotifSupported &&
+                    landlockAbiVersion == other.landlockAbiVersion &&
+                    cetSupported == other.cetSupported
+            )
+
+    override fun hashCode(): Int =
+        java.util.Objects.hash(
+            seccompSupported,
+            seccompTsyncSupported,
+            seccompUserNotifSupported,
+            landlockAbiVersion,
+            cetSupported,
+        )
+
+    override fun toString(): String =
+        "KernelFeatureMatrix(seccompSupported=$seccompSupported, seccompTsyncSupported=$seccompTsyncSupported, " +
+            "seccompUserNotifSupported=$seccompUserNotifSupported, landlockAbiVersion=$landlockAbiVersion, cetSupported=$cetSupported)"
 
     public companion object {
         /**

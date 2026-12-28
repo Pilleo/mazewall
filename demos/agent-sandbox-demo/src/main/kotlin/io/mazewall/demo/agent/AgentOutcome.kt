@@ -1,9 +1,9 @@
 package io.mazewall.demo.agent
 
-import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
+import io.mazewall.enforcer.api.ContainmentViolationDetector
 import java.io.File
-import java.nio.file.Files
 import java.nio.file.FileVisitResult
+import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
@@ -60,10 +60,10 @@ internal fun classifyToolOutcome(result: Result<String>): AgentOutcome =
             rethrowFatalOrRestoreInterruption(failure)
             val diagnostic = ContainmentViolationDetector.diagnose(failure)
             when (diagnostic?.evidence) {
-                io.mazewall.enforcer.api.ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL ->
+                io.mazewall.enforcer.api.ContainmentViolationEvidence.KERNEL_OBSERVED ->
                     AgentOutcome.Denied(diagnostic.evidence.name)
-                io.mazewall.enforcer.api.ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE,
-                io.mazewall.enforcer.api.ContainmentViolationEvidence.UNKNOWN,
+                io.mazewall.enforcer.api.ContainmentViolationEvidence.JDK_PERMISSION_DENIAL,
+                io.mazewall.enforcer.api.ContainmentViolationEvidence.KERNEL_OBSERVED,
                 -> AgentOutcome.Inconclusive(diagnostic.evidence.name)
                 null -> AgentOutcome.InfrastructureFailure(failure)
             }

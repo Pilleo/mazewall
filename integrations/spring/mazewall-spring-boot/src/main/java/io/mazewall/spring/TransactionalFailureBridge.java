@@ -1,6 +1,6 @@
 package io.mazewall.spring;
 
-import io.mazewall.enforcer.diagnostics.ContainmentDiagnostic;
+import io.mazewall.enforcer.api.ContainmentDiagnostic;
 import java.util.Objects;
 
 /** Internal unchecked rollback bridge; the dispatch boundary restores the original caller cause. */

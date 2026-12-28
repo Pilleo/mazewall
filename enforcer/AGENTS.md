@@ -84,7 +84,7 @@ The violation detector in `ContainedExecutors.isDirectContainmentViolation()` us
 2. **Priority 2 (for `IOException`/`SocketException` only):** `(?i)\bOperation not permitted\b|\bPermission denied\b|\brefusé\b|\bverweigert\b|\bnegado\b` and `"Cannot run"`.
 3. `AccessDeniedException` (`java.nio.file`) — always treated as a violation.
 4. **Prohibited:** broad fragments like `"denied"` without class restrictions (avoid false positives on standard business logic exceptions).
-- **Traversing:** Always call `isContainmentViolation(t)` (performs cause-chain traversal) rather than calling `isDirectContainmentViolation(t)` directly.
+- **Traversing:** Always call `isViolation(t)` / `isKernelObservedViolation(t)` / `diagnose(t)` (performs cause-chain traversal) rather than calling `isDirectContainmentViolation(t)` directly.
 
 ### 9. Live Corridor Enforcement Invariants
 - **Single-use `(invocation, publication)` consumption:** `LiveStackContext` snapshots stay read-only; the supervisor commits consumption only after atomic `SECCOMP_IOCTL_NOTIF_ADDFD | SECCOMP_ADDFD_FLAG_SEND` returns `Sent`, leaving it unadvanced on `-ENOENT` (`NotificationGone`) or pre-`ADDFD` invalidation so `ERESTARTSYS`/`EINTR` retries succeed cleanly while replays fail closed with `-EPERM`.

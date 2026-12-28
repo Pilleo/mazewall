@@ -1,44 +1,73 @@
 package io.mazewall.enforcer.api
 
-import io.mazewall.enforcer.api.*
-import io.mazewall.enforcer.diagnostics.*
-import io.mazewall.enforcer.engine.*
-import io.mazewall.enforcer.state.*
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.MazewallException
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 
 /** The strength of evidence behind a containment diagnostic. */
 public enum class ContainmentViolationEvidence {
     /** Mazewall observed the policy denial at its kernel-facing boundary. */
-    OBSERVED_POLICY_DENIAL,
+    KERNEL_OBSERVED,
 
-    /** A third-party exception resembled a permission failure but was not authenticated by Mazewall. */
-    INFERRED_PERMISSION_FAILURE,
-
-    /** The exception is structured but its origin was not recorded by this library version. */
-    UNKNOWN,
+    /** A JDK or third-party exception resembled a permission failure but was not directly observed by Mazewall. */
+    JDK_PERMISSION_DENIAL,
 }
 
 /**
  * Exception thrown when a contained task violates the configured policy
  * (e.g., attempts to execute a blocked syscall).
  *
- * ### Structured taxonomy (issue-20260823-171958)
- * When mazewall itself observes the kernel decision (supervisor verdicts, raw-syscall wrappers),
- * violations carry [errno] and [syscallNr] so consumers never need to parse messages.
- * [io.mazewall.enforcer.diagnostics.ContainmentViolationDetector] matches this type structurally
- * FIRST; locale-sensitive message regexes are only a fallback for third-party exceptions that
- * cross the boundary from JDK/library internals, where no structured signal exists.
+ * When Mazewall itself observes the kernel decision (supervisor verdicts, raw-syscall wrappers),
+ * violations carry [errno], [errnoName], [syscallNr], [syscall], and [arch] so callers never need
+ * to parse locale-sensitive messages. [ContainmentViolationDetector] matches this type structurally
+ * first before applying any JDK permission-denial heuristics.
  *
  * @param message human-readable description of the violation.
  * @param cause underlying exception that triggered or accompanied the violation, if any.
- * @property errno kernel errno of the denied decision, when known (see `NativeConstants`).
+ * @property errno kernel errno of the denied decision, when known (see [NativeConstants]).
  * @property syscallNr syscall number whose execution was denied, when known.
- * @property evidence whether Mazewall observed the denial or only has incomplete provenance.
+ * @property evidence whether Mazewall directly observed the denial or inferred it from a JDK exception.
+ * @property syscall resolved [Syscall] corresponding to [syscallNr] on [arch], when known.
+ * @property arch Linux architecture on which the denied syscall occurred, when known.
+ * @property errnoName symbolic errno name (e.g. `"EPERM"`, `"EACCES"`) when known.
  */
-public class ContainmentViolationException(
-    message: String,
-    cause: Throwable? = null,
-    public val errno: Int? = null,
-    public val syscallNr: Int? = null,
-    public val evidence: ContainmentViolationEvidence = ContainmentViolationEvidence.UNKNOWN,
-) : MazewallException(message, cause)
+public class ContainmentViolationException
+    @JvmOverloads
+    constructor(
+        message: String,
+        cause: Throwable? = null,
+        public val errno: Int? = null,
+        public val syscallNr: Int? = null,
+        public val evidence: ContainmentViolationEvidence = ContainmentViolationEvidence.KERNEL_OBSERVED,
+        public val syscall: Syscall? = resolveSyscall(syscallNr, null),
+        public val arch: Arch? = null,
+        public val errnoName: String? = errno?.let(::resolveErrnoName),
+    ) : MazewallException(message, cause) {
+    private companion object {
+        fun resolveErrnoName(errno: Int): String? =
+            when (errno) {
+                NativeConstants.EPERM -> "EPERM"
+                NativeConstants.EACCES -> "EACCES"
+                NativeConstants.ENOSYS -> "ENOSYS"
+                NativeConstants.EINVAL -> "EINVAL"
+                NativeConstants.ENOENT -> "ENOENT"
+                NativeConstants.EOPNOTSUPP -> "EOPNOTSUPP"
+                else -> null
+            }
+
+        fun resolveSyscall(
+            syscallNr: Int?,
+            arch: Arch?,
+        ): Syscall? {
+            if (syscallNr == null) return null
+            val targetArch =
+                arch ?: try {
+                    Arch.current()
+                } catch (_: io.mazewall.platform.syscall.UnsupportedArchitectureException) {
+                    return null
+                }
+            return Syscall.fromNumber(targetArch, syscallNr)
+        }
+    }
+}

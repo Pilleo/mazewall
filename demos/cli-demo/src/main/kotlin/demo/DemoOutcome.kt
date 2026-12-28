@@ -36,7 +36,7 @@ internal data class ScenarioResult(
             is ScenarioOutcome.Completed -> "ALLOWED: ${outcome.detail}"
             is ScenarioOutcome.Denied -> "DENIED: ${outcome.detail}"
             is ScenarioOutcome.PermissionRefused ->
-                "PERMISSION REFUSED: evidence=INFERRED_PERMISSION_FAILURE; ${describeFailure(outcome.cause)}"
+                "PERMISSION REFUSED: evidence=JDK_PERMISSION_DENIAL; ${describeFailure(outcome.cause)}"
             is ScenarioOutcome.InfrastructureFailure ->
                 "INFRASTRUCTURE FAILURE: ${describeFailure(outcome.cause)}"
         }

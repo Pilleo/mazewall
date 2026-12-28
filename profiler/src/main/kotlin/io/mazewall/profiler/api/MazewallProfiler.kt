@@ -27,16 +27,65 @@ import java.util.concurrent.Callable
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 
-public data class ProfileOptions
+public class ProfileOptions
     @JvmOverloads
     constructor(
-    val strategy: ProfileStrategy = ProfileStrategy.AUTO,
-    val captureStacks: Boolean = true,
-    val processWide: Boolean = false,
-    val ioUringDisabled: Boolean? = null,
-    /** Recorded eBPF sidecar log (`kind=uring ...`). Live attach is not implemented. */
-    val ebpfEventLog: Path? = null,
-)
+        public val strategy: ProfileStrategy = ProfileStrategy.AUTO,
+        public val captureStacks: Boolean = true,
+        public val processWide: Boolean = false,
+        public val ioUringDisabled: Boolean? = null,
+        /** Recorded eBPF sidecar log (`kind=uring ...`). Live attach is not implemented. */
+        public val ebpfEventLog: Path? = null,
+    ) {
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (
+                other is ProfileOptions &&
+                    strategy == other.strategy &&
+                    captureStacks == other.captureStacks &&
+                    processWide == other.processWide &&
+                    ioUringDisabled == other.ioUringDisabled &&
+                    ebpfEventLog == other.ebpfEventLog
+            )
+
+    override fun hashCode(): Int = java.util.Objects.hash(strategy, captureStacks, processWide, ioUringDisabled, ebpfEventLog)
+
+    override fun toString(): String =
+        "ProfileOptions(strategy=$strategy, captureStacks=$captureStacks, processWide=$processWide, " +
+            "ioUringDisabled=${ioUringDisabled ?: "auto"}, ebpfEventLog=${ebpfEventLog ?: "none"})"
+
+    public class Builder internal constructor() {
+        private var strategy: ProfileStrategy = ProfileStrategy.AUTO
+        private var captureStacks: Boolean = true
+        private var processWide: Boolean = false
+        private var ioUringDisabled: Boolean? = null
+        private var ebpfEventLog: Path? = null
+
+        public fun strategy(strategy: ProfileStrategy): Builder = apply { this.strategy = strategy }
+
+        public fun captureStacks(captureStacks: Boolean): Builder = apply { this.captureStacks = captureStacks }
+
+        public fun processWide(processWide: Boolean): Builder = apply { this.processWide = processWide }
+
+        public fun ioUringDisabled(disabled: Boolean?): Builder = apply { this.ioUringDisabled = disabled }
+
+        public fun ebpfEventLog(log: Path?): Builder = apply { this.ebpfEventLog = log }
+
+        public fun build(): ProfileOptions =
+            ProfileOptions(
+                strategy = strategy,
+                captureStacks = captureStacks,
+                processWide = processWide,
+                ioUringDisabled = ioUringDisabled,
+                ebpfEventLog = ebpfEventLog,
+            )
+    }
+
+    public companion object {
+        @JvmStatic
+        public fun builder(): Builder = Builder()
+    }
+}
 
 /**
  * Application profiler: lambda workloads and strategy selection.

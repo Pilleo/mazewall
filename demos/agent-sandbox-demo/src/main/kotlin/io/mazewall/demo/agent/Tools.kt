@@ -1,27 +1,27 @@
 package io.mazewall.demo.agent
 
 import dev.langchain4j.agent.tool.Tool
-import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.platform.syscall.Arch
-import io.mazewall.platform.syscall.Syscall
-import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.enforcer.api.ContainmentViolationEvidence
 import io.mazewall.enforcer.api.ContainmentViolationException
+import io.mazewall.enforcer.api.ScopingHandler
+import io.mazewall.enforcer.api.StacktraceScopingPolicy
+import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.DrainReport
-import io.mazewall.enforcer.api.execution.IncompleteDrainException
 import io.mazewall.enforcer.api.execution.InProcessDomain
+import io.mazewall.enforcer.api.execution.IncompleteDrainException
 import io.mazewall.enforcer.api.execution.InvocationHandle
 import io.mazewall.enforcer.api.execution.ManagedRuntime
-import io.mazewall.enforcer.api.StacktraceScopingPolicy
-import io.mazewall.enforcer.api.ScopingHandler
+import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.Syscall
 import java.io.File
 import java.io.IOException
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.time.Duration
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -295,7 +295,7 @@ class AgentTools internal constructor(
             cause = cause,
             errno = errno,
             syscallNr = syscall.numberFor(Arch.current()),
-            evidence = ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL,
+            evidence = ContainmentViolationEvidence.KERNEL_OBSERVED,
         )
 
     private companion object {

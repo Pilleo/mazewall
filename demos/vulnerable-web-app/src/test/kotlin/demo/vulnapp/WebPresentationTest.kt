@@ -26,7 +26,7 @@ class WebPresentationTest {
     @DisplayName("08.2 — The protected service rejects that effect while benign HTTP and upload work")
     fun protectedApplication() {
         actualApplication("protectedBody")
-        println("RESULT: benign HTTP200 and owned ZIP upload; command has actual errno1/13 and no marker; evidence is INFERRED_PERMISSION_FAILURE")
+        println("RESULT: benign HTTP200 and owned ZIP upload; command has actual errno1/13 and no marker; evidence is JDK_PERMISSION_DENIAL")
         println("LIMIT: this compares a prepared service contract; its fixed policy fixture is not profile-backed discovery proof")
     }
 

@@ -1,8 +1,8 @@
 package demo
 
+import io.mazewall.enforcer.api.ContainmentViolationDetector
 import io.mazewall.enforcer.api.ContainmentViolationEvidence
 import io.mazewall.enforcer.api.ContainmentViolationException
-import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
 import java.io.IOException
 import java.net.SocketException
 import java.util.concurrent.CancellationException
@@ -46,16 +46,15 @@ private fun controlledRefusal(failure: Exception, operation: ControlledOperation
         current = current.cause
     }
     return when (failure.evidence) {
-        ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL -> ScenarioOutcome.Denied(failure.evidence.name)
-        ContainmentViolationEvidence.UNKNOWN -> infrastructure
-        ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE -> {
+        ContainmentViolationEvidence.KERNEL_OBSERVED -> ScenarioOutcome.Denied(failure.evidence.name)
+        ContainmentViolationEvidence.JDK_PERMISSION_DENIAL -> {
             val expectedCause = when (operation) {
                 ControlledOperation.PROCESS_LAUNCH -> causes.any {
                     it is IOException && processPermissionErrno.containsMatchIn(it.message.orEmpty())
                 }
                 ControlledOperation.NETWORK_CONNECT -> causes.any {
                     it is SocketException &&
-                        ContainmentViolationDetector.diagnose(it)?.evidence == ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE
+                        ContainmentViolationDetector.diagnose(it)?.evidence == ContainmentViolationEvidence.JDK_PERMISSION_DENIAL
                 }
             }
             if (expectedCause) ScenarioOutcome.PermissionRefused(failure) else infrastructure

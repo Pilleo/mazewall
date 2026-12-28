@@ -32,7 +32,7 @@ public class InstallationRejectedException(
  * Read-only preflight. [installable] is never true because fallback is WARN/SILENT;
  * those modes are reported on [fallback] only.
  */
-public data class InstallationAssessment(
+public class InstallationAssessment internal constructor(
     public val scope: InstallationScope,
     public val installable: Boolean,
     public val fallback: Platform.FallbackBehavior,
@@ -41,22 +41,75 @@ public data class InstallationAssessment(
     public val warnings: List<String>,
     public val blockingReasons: List<String>,
     public val blockedStages: List<InstallationStage>,
-    public val landlockRequired: Boolean,
-    public val landlockAbi: Int,
-    public val userNotifRequired: Boolean,
-    public val tsyncRequired: Boolean,
-    public val virtualThread: Boolean,
-    public val seccompSupported: Boolean,
+    capabilities: Capabilities,
 ) {
+    public val landlockRequired: Boolean = capabilities.landlockRequired
+    public val landlockAbi: Int = capabilities.landlockAbi
+    public val userNotifRequired: Boolean = capabilities.userNotifRequired
+    public val tsyncRequired: Boolean = capabilities.tsyncRequired
+    public val virtualThread: Boolean = capabilities.virtualThread
+    public val seccompSupported: Boolean = capabilities.seccompSupported
+
+    internal data class Capabilities(
+        val landlockRequired: Boolean,
+        val landlockAbi: Int,
+        val userNotifRequired: Boolean,
+        val tsyncRequired: Boolean,
+        val virtualThread: Boolean,
+        val seccompSupported: Boolean,
+    )
+
     public fun requireInstallable(): InstallationAssessment {
         if (!installable) {
             throw InstallationRejectedException(blockedStages, blockingReasons)
         }
         return this
     }
+
+    override fun equals(other: Any?): Boolean = this === other || (other is InstallationAssessment && matchesPolicy(other) && matchesCapabilities(other))
+
+    private fun matchesPolicy(other: InstallationAssessment): Boolean =
+        scope == other.scope &&
+            installable == other.installable &&
+            fallback == other.fallback &&
+            argumentRules == other.argumentRules &&
+            mode == other.mode &&
+            warnings == other.warnings &&
+            blockingReasons == other.blockingReasons &&
+            blockedStages == other.blockedStages
+
+    private fun matchesCapabilities(other: InstallationAssessment): Boolean =
+        landlockRequired == other.landlockRequired &&
+            landlockAbi == other.landlockAbi &&
+            userNotifRequired == other.userNotifRequired &&
+            tsyncRequired == other.tsyncRequired &&
+            virtualThread == other.virtualThread &&
+            seccompSupported == other.seccompSupported
+
+    override fun hashCode(): Int =
+        java.util.Objects.hash(
+            scope,
+            installable,
+            fallback,
+            argumentRules,
+            mode,
+            warnings,
+            blockingReasons,
+            blockedStages,
+            landlockRequired,
+            landlockAbi,
+            userNotifRequired,
+            tsyncRequired,
+            virtualThread,
+            seccompSupported,
+        )
+
+    override fun toString(): String =
+        "InstallationAssessment(scope=$scope, installable=$installable, fallback=$fallback, mode=$mode, " +
+            "landlockRequired=$landlockRequired, landlockAbi=$landlockAbi, blockedStages=$blockedStages)"
 }
 
-public object InstallationAssessor {
+internal object InstallationAssessor {
     public fun assess(
         policy: PolicyDefinition<*>,
         processWide: Boolean,
@@ -127,12 +180,15 @@ public object InstallationAssessor {
             warnings = warnings,
             blockingReasons = blockers.map { it.reason },
             blockedStages = blockers.map { it.stage }.distinct(),
-            landlockRequired = landlockRequired,
-            landlockAbi = matrix.landlockAbiVersion,
-            userNotifRequired = userNotifRequired,
-            tsyncRequired = tsyncRequired,
-            virtualThread = virtualThread,
-            seccompSupported = seccompSupported,
+            capabilities =
+                InstallationAssessment.Capabilities(
+                    landlockRequired = landlockRequired,
+                    landlockAbi = matrix.landlockAbiVersion,
+                    userNotifRequired = userNotifRequired,
+                    tsyncRequired = tsyncRequired,
+                    virtualThread = virtualThread,
+                    seccompSupported = seccompSupported,
+                ),
         )
     }
 

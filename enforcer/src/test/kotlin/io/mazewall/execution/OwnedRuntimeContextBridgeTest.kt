@@ -3,7 +3,6 @@ package io.mazewall.enforcer.api.execution
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
 import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.KernelCapability
-import io.mazewall.enforcer.api.Mazewall
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.OperationAdapter
 import io.mazewall.enforcer.api.OperationBinding
@@ -439,7 +438,7 @@ class OwnedRuntimeContextBridgeTest : OwnedRuntimeTestBase() {
             assertEquals(1, entries.get())
             assertFailsWith<RejectedExecutionException> { runtime.submit(domain, Callable { entries.incrementAndGet() }) }
             assertFailsWith<RejectedExecutionException> {
-                Mazewall.callContained(runtime, domain, Callable { entries.incrementAndGet() })
+                domain.call(Callable { entries.incrementAndGet() })
             }
             assertIs<DrainReport.Incomplete>(runtime.drain(Duration.ofMillis(50)))
             release.countDown()
@@ -488,7 +487,7 @@ class OwnedRuntimeContextBridgeTest : OwnedRuntimeTestBase() {
                 assertTrue(observed === failure)
             }
             assertEquals(0, entries.get())
-            assertEquals(42, Mazewall.callContained(runtime, runtime.prepare(policy(), DomainLimits(1, 1)), Callable { 42 }))
+            assertEquals(42, runtime.prepare(policy(), DomainLimits(1, 1)).call(Callable { 42 }))
         }
     }
 
@@ -499,7 +498,7 @@ class OwnedRuntimeContextBridgeTest : OwnedRuntimeTestBase() {
             val scoping = object : StacktraceScopingPolicy {
                 override val handlers = mapOf<Syscall, ScopingHandler>(Syscall.CONNECT to { _, _, _ -> true })
             }
-            val failure = assertFailsWith<io.mazewall.enforcer.api.ContainmentChildLaunch.Refused> {
+            val failure = assertFailsWith<io.mazewall.enforcer.api.ContainmentChildLaunchRefusedException> {
                 val allowedConnect = WorkerPolicyBuilder.denyList().allow(Syscall.CONNECT).build()
                 val domain = runtime.prepare(allowedConnect, DomainLimits(1, 1), scoping)
                 runtime.submit(domain, Callable { entries.incrementAndGet() })
@@ -561,7 +560,7 @@ class OwnedRuntimeContextBridgeTest : OwnedRuntimeTestBase() {
                                 },
                             )
                             declared.set(mapOf("name" to name))
-                            assertEquals(42, Mazewall.callContained(runtime, domain, inner))
+                            assertEquals(42, domain.call(inner))
                             assertEquals(name, declared.get()["name"])
                             name
                         },
@@ -613,7 +612,7 @@ class OwnedRuntimeContextBridgeTest : OwnedRuntimeTestBase() {
                 next.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
                 assertEquals(1, applied.get())
                 assertEquals(0, calls.get())
-                assertNull(Mazewall.callContained(runtime, domain, Callable { declared.get() }))
+                assertNull(domain.call(Callable { declared.get() }))
             } finally {
                 release.countDown()
                 declared.remove()
@@ -657,7 +656,7 @@ class OwnedRuntimeContextBridgeTest : OwnedRuntimeTestBase() {
                 assertFailsWith<RejectedExecutionException> { runtime.submit(domain, Callable { 0 }) }
                 release.countDown()
                 assertIs<ExecutionEnd.Finished>(handle.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS))
-                assertNull(Mazewall.callContained(runtime, domain, Callable { declared.get() }))
+                assertNull(domain.call(Callable { declared.get() }))
             } finally {
                 release.countDown()
                 declared.remove()
@@ -710,8 +709,12 @@ class OwnedRuntimeContextBridgeTest : OwnedRuntimeTestBase() {
                 domain,
                 Callable {
                     val nested = runtime.captureInvocation(domain, bridge(restore = { throw cleanup }), Callable { 1 })
-                    assertTrue(assertFailsWith<IllegalStateException> { Mazewall.callContained(runtime, domain, nested) } === cleanup)
-                    assertTrue(Mazewall.currentInvocationEvidence()?.observedFailure === cleanup)
+                    assertTrue(assertFailsWith<IllegalStateException> { domain.call(nested) } === cleanup)
+                    assertTrue(
+                        io.mazewall.enforcer.api.execution.InProcessDomain
+                        .currentInvocationEvidence()
+                        ?.observedFailure === cleanup,
+                    )
                     42
                 },
             )
@@ -732,10 +735,10 @@ class OwnedRuntimeContextBridgeTest : OwnedRuntimeTestBase() {
                 domain,
                 Callable {
                     assertFailsWith<ContainmentViolationException> {
-                        Mazewall.callContained(runtime, domain, Callable<Int> { throw ordinary })
+                        domain.call(Callable<Int> { throw ordinary })
                     }
                     try {
-                        Mazewall.callContained(runtime, domain, Callable<Int> { throw fatal })
+                        domain.call(Callable<Int> { throw fatal })
                     } catch (caught: LinkageError) {
                         assertSame(fatal, caught)
                     }
@@ -762,8 +765,12 @@ class OwnedRuntimeContextBridgeTest : OwnedRuntimeTestBase() {
                 domain,
                 Callable {
                     val nested = runtime.captureInvocation(domain, bridge(restore = { restored.incrementAndGet() }), Callable<Int> { throw fatal })
-                    assertTrue(assertFailsWith<LinkageError> { Mazewall.callContained(runtime, domain, nested) } === fatal)
-                    assertTrue(Mazewall.currentInvocationEvidence()?.observedFailure === fatal)
+                    assertTrue(assertFailsWith<LinkageError> { domain.call(nested) } === fatal)
+                    assertTrue(
+                        io.mazewall.enforcer.api.execution.InProcessDomain
+                        .currentInvocationEvidence()
+                        ?.observedFailure === fatal,
+                    )
                     42
                 },
             )
@@ -819,9 +826,13 @@ class OwnedRuntimeContextBridgeTest : OwnedRuntimeTestBase() {
                     },
                 )
                 declared.set(previous)
-                assertTrue(assertFailsWith<LinkageError> { Mazewall.callContained(runtime, domain, inner) } === fatal)
+                assertTrue(assertFailsWith<LinkageError> { domain.call(inner) } === fatal)
                 assertTrue(declared.get() === previous)
-                assertTrue(Mazewall.currentInvocationEvidence()?.observedFailure === fatal)
+                assertTrue(
+                    io.mazewall.enforcer.api.execution.InProcessDomain
+                    .currentInvocationEvidence()
+                    ?.observedFailure === fatal,
+                )
                 throw outerFailure
             }
             val contexts = InvocationContextBridge {
@@ -870,7 +881,7 @@ class OwnedRuntimeContextBridgeTest : OwnedRuntimeTestBase() {
                 val handle = runtime.submit(domain, runtime.captureInvocation(domain, bridge(), Callable<Int> { throw business }))
                 assertTrue(assertFailsWith<java.util.concurrent.ExecutionException> { handle.result().toCompletableFuture().get(5, TimeUnit.SECONDS) }.cause === business)
                 handle.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
-                assertNull(Mazewall.callContained(runtime, domain, Callable { declared.get() }))
+                assertNull(domain.call(Callable { declared.get() }))
                 val captured = runtime.captureInvocation(domain, bridge(), Callable { 1 })
                 assertFailsWith<IllegalStateException> { captured.call() }
                 assertEquals("business", declared.get()["name"])

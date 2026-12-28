@@ -1,7 +1,7 @@
 package io.mazewall.enforcer.internal
 
+import io.mazewall.enforcer.api.ContainmentViolationDetector
 import io.mazewall.enforcer.api.ContainmentViolationException
-import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.FailureBoundary
 
@@ -29,6 +29,9 @@ internal fun containmentFailureForCaller(failure: Throwable): Throwable {
                 errno = structured?.errno,
                 syscallNr = structured?.syscallNr,
                 evidence = diagnostic.evidence,
+                syscall = structured?.syscall,
+                arch = structured?.arch,
+                errnoName = structured?.errnoName,
             )
     }
 }

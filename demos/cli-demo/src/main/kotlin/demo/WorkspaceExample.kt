@@ -46,7 +46,7 @@ internal object WorkspaceExample {
                 check(Files.readString(sibling) == "private sibling")
                 check(readWorkspaceFile(runtime, domain, allowed) == "approved input")
                 println("BOUNDARY: worker sibling read denied; host sibling read and subsequent approved read succeed")
-                println("EVIDENCE: INFERRED_PERMISSION_FAILURE; shared JVM heap and unrelated executors are not isolated")
+                println("EVIDENCE: JDK_PERMISSION_DENIAL; shared JVM heap and unrelated executors are not isolated")
             }
             worker.join(5000)
             check(!worker.isAlive && OwnedDemoRuntime.drainRetained().isEmpty())

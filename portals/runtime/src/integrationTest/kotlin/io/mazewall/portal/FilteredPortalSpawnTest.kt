@@ -41,7 +41,7 @@ class FilteredPortalSpawnTest {
                 val original = ProcessHandle.of(broker.workerPids.single()).orElseThrow()
                 ContainedExecutors.installOnProcess(ProcessPolicyBuilder.denyList().blockProcessCreation().build()).use {
                     ProcessBroker(sockets = sockets, launchProfile = launch).use { filtered ->
-                        val refused = assertFailsWith<ContainmentChildLaunch.Refused> { filtered.start() }
+                        val refused = assertFailsWith<io.mazewall.enforcer.api.ContainmentChildLaunchRefusedException> { filtered.start() }
                         assertTrue(refused.message.orEmpty().contains("mazewall seccomp"))
                     }
                     broker.crashIdleWorkerProcess()

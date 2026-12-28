@@ -152,7 +152,7 @@ class MazewallProcessFreshJvmTest : BaseIntegrationTest() {
                                 val code = p.waitFor()
                                 assertEquals(0, code)
                                 succeededBeforeNoExec.incrementAndGet()
-                            } catch (_: ContainmentChildLaunch.Refused) {
+                            } catch (_: io.mazewall.enforcer.api.ContainmentChildLaunchRefusedException) {
                                 refusedAfterNoExec.incrementAndGet()
                             }
                         }
@@ -168,7 +168,7 @@ class MazewallProcessFreshJvmTest : BaseIntegrationTest() {
                 var threwPostInstall = false
                 try {
                     MazewallProcess.builder(Path.of("/bin/true")).start()
-                } catch (_: ContainmentChildLaunch.Refused) {
+                } catch (_: io.mazewall.enforcer.api.ContainmentChildLaunchRefusedException) {
                     threwPostInstall = true
                 }
                 assertTrue(threwPostInstall, "Post-NO_EXEC MazewallProcess.start must fail fast with Refused")

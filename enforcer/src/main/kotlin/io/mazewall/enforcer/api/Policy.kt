@@ -160,11 +160,3 @@ public fun <S : PolicyScope> Policy<S, Uncompiled>.restrictFurtherWith(other: Po
 public operator fun <S : PolicyScope> Policy<S, Uncompiled>.plus(other: Policy<PolicyScope.ThreadLocalOnly, Uncompiled>): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> {
     return Policy(PolicyDefinition.combineAsThreadLocal(this.definition, other.definition))
 }
-
-/**
- * Installs this policy on the current thread.
- */
-public fun <S : PolicyScope> Policy<S, Uncompiled>.install(): io.mazewall.enforcer.api.InstallationReceipt {
-    return io.mazewall.enforcer.api.ContainedExecutors
-        .installOnCurrentThread(this.definition)
-}

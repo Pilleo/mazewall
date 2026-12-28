@@ -31,7 +31,7 @@ class RequiredInstallationReceiptTest {
         val policy = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
         val receipt = InstallationReceipt(false, policy.definition, installed = true, landlockApplied = false)
 
-        assertFailsWith<IllegalStateException> { receipt.requireInstalled() }
+        assertFailsWith<io.mazewall.platform.MazewallException> { receipt.requireInstalled() }
     }
 
     @Test
@@ -47,7 +47,7 @@ class RequiredInstallationReceiptTest {
         val policy = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
         val receipt = InstallationReceipt(false, policy.definition, installed = false, landlockApplied = true)
 
-        assertFailsWith<IllegalStateException> { receipt.requireInstalled() }
+        assertFailsWith<io.mazewall.platform.MazewallException> { receipt.requireInstalled() }
     }
 
     @Test

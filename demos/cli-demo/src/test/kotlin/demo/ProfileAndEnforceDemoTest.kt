@@ -1,16 +1,16 @@
 package demo
 
+import io.mazewall.enforcer.api.IsolatedProcessTester
+import io.mazewall.profiler.api.BillOfBehavior
+import io.mazewall.profiler.api.IncompleteProfileException
+import io.mazewall.profiler.api.ProfilingResult
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
-import io.mazewall.enforcer.api.IsolatedProcessTester
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import io.mazewall.profiler.api.BillOfBehavior
-import io.mazewall.profiler.api.ProfilingResult
-import io.mazewall.profiler.api.IncompleteProfileException
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class ProfileAndEnforceDemoTest {
     @Test
@@ -83,8 +83,8 @@ class ProfileAndEnforceDemoTest {
                 is ScenarioOutcome.Denied -> assertTrue(result.passed)
                 is ScenarioOutcome.PermissionRefused -> kotlin.test.fail("Profile mode still requires authenticated denial")
                 is ScenarioOutcome.InfrastructureFailure -> {
-                    assertEquals(io.mazewall.enforcer.api.ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE,
-                        io.mazewall.enforcer.diagnostics.ContainmentViolationDetector.diagnose(outcome.cause)?.evidence,
+                    assertEquals(io.mazewall.enforcer.api.ContainmentViolationEvidence.JDK_PERMISSION_DENIAL,
+                        io.mazewall.enforcer.api.ContainmentViolationDetector.diagnose(outcome.cause)?.evidence,
                         report.summary())
                     assertFalse(report.passed, report.summary())
                 }

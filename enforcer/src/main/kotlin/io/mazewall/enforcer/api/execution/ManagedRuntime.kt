@@ -7,6 +7,7 @@ import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.PolicyScope
+import io.mazewall.enforcer.api.ProcessLockdown
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.enforcer.api.Uncompiled
@@ -234,6 +235,26 @@ public class ManagedRuntime internal constructor(
             )
         }
 
+        /** Open during trusted platform-thread bootstrap using a [io.mazewall.enforcer.api.ProcessLockdown.Preset]. */
+        @JvmStatic
+        @JvmOverloads
+        public fun open(
+            preset: ProcessLockdown.Preset,
+            preparationTimeout: Duration = DEFAULT_PREPARATION_TIMEOUT,
+            closeTimeout: Duration = DEFAULT_CLOSE_TIMEOUT,
+        ): ManagedRuntime = open(Policy(ProcessLockdown.builder(preset).buildSeccompPolicy()), preparationTimeout, closeTimeout)
+
+        /** Creates a fluent [Builder] for configuring a [ManagedRuntime] from a baseline policy. */
+        @JvmStatic
+        public fun builder(baseline: Policy<PolicyScope.ProcessWideSafe, Uncompiled>): Builder = Builder(baseline)
+
+        /** Creates a fluent [Builder] for configuring a [ManagedRuntime] from a [ProcessLockdown.Preset]. */
+        @JvmStatic
+        public fun builder(preset: ProcessLockdown.Preset): Builder = Builder(Policy(ProcessLockdown.builder(preset).buildSeccompPolicy()))
+
+        private val DEFAULT_PREPARATION_TIMEOUT: Duration = Duration.ofSeconds(10)
+        private val DEFAULT_CLOSE_TIMEOUT: Duration = Duration.ofSeconds(10)
+
         /** Open during trusted platform-thread bootstrap, before entering a narrower worker domain. */
         @JvmStatic
         public fun open(
@@ -254,6 +275,20 @@ public class ManagedRuntime internal constructor(
                 },
             )
         }
+    }
+
+    /** Fluent builder for opening a [ManagedRuntime] without adjacent bare [Duration] arguments. */
+    public class Builder internal constructor(
+        private val baseline: Policy<PolicyScope.ProcessWideSafe, Uncompiled>,
+    ) {
+        private var preparationTimeout: Duration = DEFAULT_PREPARATION_TIMEOUT
+        private var closeTimeout: Duration = DEFAULT_CLOSE_TIMEOUT
+
+        public fun preparationTimeout(timeout: Duration): Builder = apply { this.preparationTimeout = timeout }
+
+        public fun closeTimeout(timeout: Duration): Builder = apply { this.closeTimeout = timeout }
+
+        public fun open(): ManagedRuntime = ManagedRuntime.open(baseline, preparationTimeout, closeTimeout)
     }
 
     private fun installOrdinaryBaseline(baseline: Policy<PolicyScope.ProcessWideSafe, Uncompiled>) = operations.installInitialBaseline(operationsPermit, baseline)
@@ -748,25 +783,4 @@ public class ManagedRuntime internal constructor(
             is DrainReport.Incomplete -> throw IncompleteDrainException(report)
         }
     }
-}
-
-private fun releaseCarrierHelper(initial: ScopingPreparation.State.Retiring): Pair<ScopingPreparation.State.Retiring, Error?> {
-    if (initial.progress.step != ScopingPreparation.ReleaseStage.RESOURCES || initial.progress.helperStep != ScopingPreparation.ReleaseStep.NotAttempted) {
-        return initial to null
-    }
-    return FailureBoundary.runCatchingAll(
-        action = {
-            initial.helperCapture?.close()
-            initial.copy(progress = initial.progress.copy(helperStep = ScopingPreparation.ReleaseStep.Complete)) to null
-        },
-        onFailure = { failure ->
-            initial.copy(
-                progress = initial.progress.copy(
-                    step = ScopingPreparation.ReleaseStage.RESOURCES_UNKNOWN,
-                    helperStep = ScopingPreparation.ReleaseStep.Unknown,
-                    failure = CleanupFailures.merge(initial.progress.failure, failure),
-                ),
-            ) to (failure as? Error)
-        },
-    )
 }

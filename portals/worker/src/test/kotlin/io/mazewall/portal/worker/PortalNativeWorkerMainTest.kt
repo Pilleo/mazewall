@@ -191,9 +191,24 @@ class PortalNativeWorkerMainTest {
                 Triple(nonFailFallback, true, complete),
                 Triple(io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL, false, complete),
                 Triple(io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL, true, null),
-                Triple(io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL, true, complete.copy(processWide = false)),
-                Triple(io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL, true, complete.copy(seccompApplied = false)),
-                Triple(io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL, true, complete.copy(landlockApplied = false)),
+                Triple(
+                    io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL,
+                    true,
+                    io.mazewall.enforcer.api
+                    .InstallationProgress(processWide = false, landlockApplied = true, seccompApplied = true),
+                ),
+                Triple(
+                    io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL,
+                    true,
+                    io.mazewall.enforcer.api
+                    .InstallationProgress(processWide = true, landlockApplied = true, seccompApplied = false),
+                ),
+                Triple(
+                    io.mazewall.enforcer.api.Platform.FallbackBehavior.FAIL,
+                    true,
+                    io.mazewall.enforcer.api
+                    .InstallationProgress(processWide = true, landlockApplied = false, seccompApplied = true),
+                ),
             )
         for ((fb, pw, prog) in invalidFlags) {
             assertFailsWith<IllegalStateException> {

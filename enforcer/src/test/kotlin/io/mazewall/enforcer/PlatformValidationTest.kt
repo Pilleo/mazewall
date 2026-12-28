@@ -54,7 +54,7 @@ class PlatformValidationTest {
         }
 
         Platform.setProvider(mockProvider)
-        assertFailsWith<UnsupportedOperationException> {
+        assertFailsWith<io.mazewall.enforcer.api.UnsupportedPlatformException> {
             validateLinuxAndNotVirtual()
         }
     }

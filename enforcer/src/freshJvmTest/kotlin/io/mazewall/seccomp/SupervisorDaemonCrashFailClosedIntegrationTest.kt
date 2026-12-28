@@ -2,6 +2,7 @@ package io.mazewall.seccomp
 
 import io.mazewall.enforcer.api.BaseIntegrationTest
 import io.mazewall.enforcer.api.ContainedExecutors
+import io.mazewall.enforcer.api.ContainmentViolationDetector
 import io.mazewall.enforcer.api.ContainmentViolationEvidence
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.NeedsFreshJvm
@@ -11,7 +12,6 @@ import io.mazewall.enforcer.api.ScopingHandler
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.enforcer.api.Supervision
 import io.mazewall.enforcer.api.SupervisorDeathPolicy
-import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
 import io.mazewall.enforcer.diagnostics.DiagnosticEventListener
 import io.mazewall.enforcer.diagnostics.MazewallEvents
 import io.mazewall.enforcer.internal.supervisor.SupervisorDaemonManager
@@ -101,7 +101,7 @@ class SupervisorDaemonCrashFailClosedIntegrationTest : BaseIntegrationTest() {
             val openFailure = requireNotNull(outcome.second) { "File open must fail closed after supervisor daemon exits" }
             assertTrue(openFailure is IOException, "Expected IOException from ENOSYS fallback, got $openFailure")
             val diagnostic = ContainmentViolationDetector.diagnose(openFailure)
-            assertEquals(ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE, diagnostic?.evidence)
+            assertEquals(ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, diagnostic?.evidence)
         } finally {
             MazewallEvents.unregister(listener)
             executor.shutdownNow()

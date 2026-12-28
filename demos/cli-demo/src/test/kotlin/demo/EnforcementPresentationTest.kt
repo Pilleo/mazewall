@@ -78,7 +78,7 @@ class EnforcementPresentationTest {
                 assertIs<ExecutionEnd.Finished>(denied.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS))
                 kotlin.test.assertFalse(fixture.marker.exists())
                 println("RESULT: ordinary work succeeds; shell launch has native errno1/13 and no marker effect")
-                println("EVIDENCE: INFERRED_PERMISSION_FAILURE; the controlled operation is denied, not a universal RCE claim")
+                println("EVIDENCE: JDK_PERMISSION_DENIAL; the controlled operation is denied, not a universal RCE claim")
             }
         }
         println("CLEANUP: owned runtime and marker fixture retired\nNEXT: narrower worker contracts can also remove network access.")
@@ -104,7 +104,7 @@ class EnforcementPresentationTest {
                 assertIs<ContainmentViolationException>(failure.cause)
                 assertIs<ExecutionEnd.Finished>(denied.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS))
                 println("RESULT: calculation = 42; connecting to the reachable destination fails under NO_NETWORK")
-                println("EVIDENCE: ${io.mazewall.enforcer.diagnostics.ContainmentViolationDetector.diagnose(failure)?.evidence}")
+                println("EVIDENCE: ${io.mazewall.enforcer.api.ContainmentViolationDetector.diagnose(failure)?.evidence}")
             }
         }
         assertTrue(OwnedDemoRuntime.drainRetained().isEmpty())

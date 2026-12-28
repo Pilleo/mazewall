@@ -29,7 +29,7 @@ public final class NativeRecordConsumer {
         @Override @MazewallOperation("record-report") @Transactional(transactionManager = "jdbc")
         public Report generate(String mode) {
             worker = Thread.currentThread();
-            check(!worker.isVirtual() && Mazewall.currentInvocationEvidence() != null, "Actual owned platform worker required");
+            check(!worker.isVirtual() && io.mazewall.enforcer.api.execution.InProcessDomain.currentInvocationEvidence() != null, "Actual owned platform worker required");
             jdbc.update("insert into audit values (?)", mode);
             return new Report(1, "é".repeat(32_768), mode.equals("large") ? "x" : null);
         }

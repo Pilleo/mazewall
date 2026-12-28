@@ -49,8 +49,8 @@ class ProfilePresentationTest {
             is ScenarioOutcome.Denied -> println("RESULT: ${attack.render()}")
             is ScenarioOutcome.PermissionRefused -> error("Profile mode still requires authenticated denial")
             is ScenarioOutcome.InfrastructureFailure -> {
-                val evidence = io.mazewall.enforcer.diagnostics.ContainmentViolationDetector.diagnose(outcome.cause)?.evidence
-                assertEquals(io.mazewall.enforcer.api.ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE, evidence)
+                val evidence = io.mazewall.enforcer.api.ContainmentViolationDetector.diagnose(outcome.cause)?.evidence
+                assertEquals(io.mazewall.enforcer.api.ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, evidence)
                 println("RESULT: unprofiled read fails; evidence is inferred permission failure, not authenticated denial")
             }
         }

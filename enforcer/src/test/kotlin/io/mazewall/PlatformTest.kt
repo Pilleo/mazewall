@@ -97,11 +97,11 @@ class PlatformTest {
             override fun isContainer(): Boolean = false
         }
 
-        org.junit.jupiter.api.assertThrows<UnsupportedOperationException> {
+        org.junit.jupiter.api.assertThrows<io.mazewall.enforcer.api.UnsupportedPlatformException> {
             Platform.validateLinux(mockProvider)
         }
 
-        org.junit.jupiter.api.assertThrows<UnsupportedOperationException> {
+        org.junit.jupiter.api.assertThrows<io.mazewall.enforcer.api.UnsupportedPlatformException> {
             Platform.validateSupported(mockProvider)
         }
     }

@@ -1,7 +1,7 @@
 package io.mazewall.enforcer
 
 import io.mazewall.enforcer.api.*
-import io.mazewall.enforcer.diagnostics.ViolationMatcher
+import io.mazewall.enforcer.api.ViolationMatcher
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*

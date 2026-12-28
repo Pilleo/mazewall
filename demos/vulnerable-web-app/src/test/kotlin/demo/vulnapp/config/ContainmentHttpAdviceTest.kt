@@ -16,7 +16,7 @@ class ContainmentHttpAdviceTest {
             val response = advice.refused(ContainmentViolationException("Permission denied", java.io.IOException("Permission denied"), errno = 13, evidence = evidence))
             assertEquals(evidence.name, response.body?.get("evidence"))
             when (evidence) {
-                ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL -> {
+                ContainmentViolationEvidence.KERNEL_OBSERVED -> {
                     assertEquals(HttpStatus.FORBIDDEN, response.statusCode)
                     assertTrue(
                         response.body
@@ -25,18 +25,9 @@ class ContainmentHttpAdviceTest {
                         .contains("EACCES"),
                     )
                 }
-                ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE -> {
+                ContainmentViolationEvidence.JDK_PERMISSION_DENIAL -> {
                     assertEquals(HttpStatus.FORBIDDEN, response.statusCode)
                     assertTrue(
-                        response.body
-                        ?.get("detail")
-                        .orEmpty()
-                        .contains("Permission denied"),
-                    )
-                }
-                ContainmentViolationEvidence.UNKNOWN -> {
-                    assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.statusCode)
-                    assertFalse(
                         response.body
                         ?.get("detail")
                         .orEmpty()

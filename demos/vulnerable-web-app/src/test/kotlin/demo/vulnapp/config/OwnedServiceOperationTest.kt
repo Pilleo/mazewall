@@ -1,5 +1,6 @@
 package demo.vulnapp.config
 
+import io.mazewall.enforcer.api.ContainmentViolationDetector
 import io.mazewall.enforcer.api.ContainmentViolationEvidence
 import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
@@ -7,7 +8,6 @@ import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.ExecutionEnd
 import io.mazewall.enforcer.api.execution.IncompleteDrainException
-import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
 import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Test
 import java.net.InetAddress
@@ -69,7 +69,7 @@ class OwnedServiceOperationTest {
             val failure = assertFailsWith<ContainmentViolationException> { operation.call { Files.readString(secret) } }
             val nativeCause = assertIs<AccessDeniedException>(failure.cause)
             assertEquals(secret.toString(), nativeCause.file)
-            assertEquals(ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE, ContainmentViolationDetector.diagnose(failure)?.evidence)
+            assertEquals(ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, ContainmentViolationDetector.diagnose(failure)?.evidence)
             assertEquals("outside contract", Files.readString(secret), "host remains outside the worker filesystem boundary")
         } finally {
             assertIs<ExecutorDrain.Complete>(owner.stopAdmissionAndDrain())
@@ -99,7 +99,7 @@ class OwnedServiceOperationTest {
                     blocked.call { Socket().use { it.connect(endpoint, 2_000) } }
                 }
                 assertIs<SocketException>(failure.cause)
-                assertEquals(ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE, ContainmentViolationDetector.diagnose(failure)?.evidence)
+                assertEquals(ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, ContainmentViolationDetector.diagnose(failure)?.evidence)
             } finally {
                 assertIs<ExecutorDrain.Complete>(owner.stopAdmissionAndDrain())
             }

@@ -145,7 +145,7 @@ class SupervisorAdmissionTest {
             val poll = arena.allocate(Layouts.POLLFD, 2)
             PollFdSegment.of(poll).setRevents(NativeConstants.POLLIN)
             if (path == "exception") {
-                assertThrows(UnsupportedOperationException::class.java) { reactor.handleActiveListener(poll) }
+                assertThrows(io.mazewall.platform.syscall.UnsupportedArchitectureException::class.java) { reactor.handleActiveListener(poll) }
             } else {
                 reactor.handleActiveListener(poll)
                 assertNull(admission.acquire(Tid(1)))
