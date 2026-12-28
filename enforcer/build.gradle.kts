@@ -118,9 +118,6 @@ fun Test.configureEnforcerSuite(suiteName: String) {
     if (System.getProperty("debug.enableSelfVerify") == "true") {
         jvmArgs("-Dio.mazewall.selfVerify=true")
     }
-    // Temporary scoped opt-out for pre-existing :enforcer integration test pipe-stream GC rescues tracked in:
-    // docs/internals/backlog/issue-20261223-013821-430-close-pre-existing-test-fixture-leaks-in-enforcer-test.md
-    systemProperty("mazewall.leakAudit.gcRescues", "false")
 }
 
 tasks.register<ConfinedLaneFingerprintTask>("confinedLaneFingerprint") {
@@ -542,17 +539,15 @@ tasks.named<Test>("test") {
     systemProperty("junit.jupiter.execution.parallel.mode.default", "same_thread")
     systemProperty("junit.jupiter.execution.parallel.mode.classes.default", "same_thread")
     systemProperty("junit.jupiter.execution.parallel.config.strategy", "fixed")
-    // Temporary scoped opt-out for pre-existing :enforcer:test fixture leaks tracked in:
-    // docs/internals/backlog/issue-20261223-013821-430-close-pre-existing-test-fixture-leaks-in-enforcer-test.md
-    // NativeArena, NativeMapping, and descendant-process leak checks remain hard-fail here and all 6 gates stay hard-fail in other modules.
-    systemProperty("mazewall.leakAudit.threads", "false")
-    systemProperty("mazewall.leakAudit.fds", "false")
-    systemProperty("mazewall.leakAudit.gcRescues", "false")
     jvmArgumentProviders.add(
         objects.newInstance(io.mazewall.build.ProbeParallelismArgumentProvider::class.java).also {
             it.parallelism.set(probeParallelism)
         },
     )
+    // Scoped opt-out for remaining :enforcer:test leaks tracked in issue-430.
+    // gcRescues, NativeArena, NativeMapping, and descendant checks are hard-fail across all suites.
+    systemProperty("mazewall.leakAudit.threads", "false")
+    systemProperty("mazewall.leakAudit.fds", "false")
     jvmArgumentProviders.add(
         objects.newInstance(io.mazewall.build.ManagedFixtureClasspathArgumentProvider::class.java).also { fixtureArgs ->
             fixtureArgs.platformJar.from(resolvedPlatformJar)

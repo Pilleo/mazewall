@@ -609,6 +609,7 @@ internal class LiveDispatcherB7QualificationTest {
         private val stopped = AtomicBoolean(false)
         private val acceptThread: Thread
         private val controlThreads = CopyOnWriteArrayList<Thread>()
+        private val acceptedSockets = CopyOnWriteArrayList<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>>()
 
         init {
             acceptThread = Thread.ofPlatform().name("b7-daemon-accept").daemon(true).start {
@@ -618,6 +619,7 @@ internal class LiveDispatcherB7QualificationTest {
                     } catch (_: RuntimeException) {
                         break
                     }
+                    acceptedSockets.add(accepted)
                     val handlerThread = Thread.ofPlatform().name("b7-daemon-conn").daemon(true).start {
                         handleAccepted(accepted)
                     }
@@ -667,6 +669,9 @@ internal class LiveDispatcherB7QualificationTest {
             liveListeners.forEach { slot ->
                 if (slot.listener.isLiveForIo()) real.fileSystem.close(slot.listener)
                 if (slot.socket.isLiveForIo()) real.fileSystem.close(slot.socket)
+            }
+            acceptedSockets.forEach { socket ->
+                if (socket.isLiveForIo()) real.fileSystem.close(socket)
             }
             acceptThread.join(2000)
             controlThreads.forEach { it.join(2000) }

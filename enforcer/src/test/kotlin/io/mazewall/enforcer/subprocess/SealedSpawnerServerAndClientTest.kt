@@ -290,6 +290,7 @@ internal class SealedSpawnerServerAndClientTest {
             remote.destroy()
             assertTrue(signals.contains(9L to false))
         } finally {
+            remote.close()
             remote.shutdownCleanerForClose()
             epollStop.countDown()
             poller.retire()
@@ -413,7 +414,9 @@ internal class SealedSpawnerServerAndClientTest {
             w2.close(realEngine.fileSystem)
             assertTrue(p2.waitFor(3, TimeUnit.SECONDS))
             assertEquals(-1, p2.exitValue())
+            p1.close()
             p1.shutdownCleanerForClose()
+            p2.close()
             p2.shutdownCleanerForClose()
         } finally {
             poller.retire()

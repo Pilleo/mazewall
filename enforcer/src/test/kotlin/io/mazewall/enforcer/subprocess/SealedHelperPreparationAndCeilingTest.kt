@@ -359,7 +359,7 @@ internal class SealedHelperPreparationAndCeilingTest {
             val proc = client.spawn("job", emptyMap())
             assertNotNull(proc.proxyChannel)
             assertEquals(999L, proc.pid())
-            (proc as RemoteSandboxedProcess).shutdownCleanerForClose()
+            (proc as RemoteSandboxedProcess).use { it.shutdownCleanerForClose() }
 
             // Error code mappings & signal ACK/Error
             for (code in listOf(SpawnerErrorCode.CAPACITY_EXCEEDED, SpawnerErrorCode.INTEGRITY_FAILURE, SpawnerErrorCode.INVALID_STATE, SpawnerErrorCode.SPAWN_FAILED)) {
