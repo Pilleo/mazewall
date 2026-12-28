@@ -271,6 +271,7 @@ internal class WorkerRetirementTracker(
         endpoint: PrivateUnixEndpoint?,
         finalizeAbsent: Boolean,
         scratchDir: Path? = null,
+        nativeLibDir: Path? = null,
         failures: MutableList<BrokerCleanupFailure>? = null,
     ) {
         if (endpointRetired) return
@@ -287,6 +288,7 @@ internal class WorkerRetirementTracker(
                 landlockCanary = landlockCanary,
                 endpoint = endpoint,
                 scratchDir = scratchDir,
+                nativeLibDir = nativeLibDir,
                 failures = failures,
             )
         ) {

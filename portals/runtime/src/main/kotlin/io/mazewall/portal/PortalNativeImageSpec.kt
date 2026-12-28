@@ -1,0 +1,86 @@
+// @ref: docs/architecture/portals.md
+package io.mazewall.portal
+
+import java.nio.file.Path
+import java.time.Duration
+import java.util.Locale
+
+/**
+ * Opt-in specification for launching a dedicated static GraalVM Native Image portal worker
+ * (`PortalNativeWorkerMain`) over an anonymous FD-3 `AF_UNIX` socketpair.
+ *
+ * Security invariants:
+ * - Pre-exec Landlock (`ProcAccess.NONE`) pins the attested binary via `(st_dev, st_ino)`.
+ * - Strict W^X Seccomp (`allowMmapExec = false`) forbids post-`TSYNC` `dlopen` / `PROT_EXEC`.
+ * - No arbitrary caller CLI arguments are accepted; every supported flag is typed.
+ */
+public data class PortalNativeImageSpec
+    @JvmOverloads
+    constructor(
+        public val binaryPath: Path,
+        public val sha256: String,
+        public val isolatePerCall: Boolean = false,
+        public val idleTimeout: Duration = DEFAULT_IDLE_TIMEOUT,
+    ) {
+        public val normalizedSha256: String = normalizeSha256Digest(sha256, "PortalNativeImageSpec.sha256")
+
+        init {
+            require(binaryPath.toString().indexOf('\u0000') < 0) {
+                "PortalNativeImageSpec.binaryPath must not contain NUL bytes"
+            }
+            require(binaryPath.isAbsolute) {
+                "PortalNativeImageSpec.binaryPath must be an absolute path: $binaryPath"
+            }
+            require(!idleTimeout.isZero && !idleTimeout.isNegative) {
+                "PortalNativeImageSpec.idleTimeout must be positive: $idleTimeout"
+            }
+            require(idleTimeout.toMillis() > 0L) {
+                "PortalNativeImageSpec.idleTimeout must be at least 1 ms: $idleTimeout"
+            }
+        }
+
+        public companion object {
+            public val DEFAULT_IDLE_TIMEOUT: Duration = Duration.ofSeconds(30)
+
+            /** Creates a fluent builder for [PortalNativeImageSpec]. */
+            @JvmStatic
+            public fun builder(
+                binaryPath: Path,
+                sha256: String,
+            ): Builder = Builder(binaryPath, sha256)
+        }
+
+        /** Fluent Java/Kotlin builder for [PortalNativeImageSpec]. */
+        public class Builder internal constructor(
+            private val binaryPath: Path,
+            private val sha256: String,
+        ) {
+            private var isolatePerCall: Boolean = false
+            private var idleTimeout: Duration = DEFAULT_IDLE_TIMEOUT
+
+            public fun isolatePerCall(isolatePerCall: Boolean): Builder = apply { this.isolatePerCall = isolatePerCall }
+
+            public fun idleTimeout(idleTimeout: Duration): Builder = apply { this.idleTimeout = idleTimeout }
+
+            public fun build(): PortalNativeImageSpec =
+                PortalNativeImageSpec(
+                    binaryPath = binaryPath,
+                    sha256 = sha256,
+                    isolatePerCall = isolatePerCall,
+                    idleTimeout = idleTimeout,
+                )
+        }
+    }
+
+internal val SHA256_HEX_REGEX: Regex = Regex("^[0-9a-f]{64}$")
+
+internal fun normalizeSha256Digest(
+    raw: String,
+    fieldName: String,
+): String {
+    val normalized = raw.lowercase(Locale.ROOT)
+    require(SHA256_HEX_REGEX.matches(normalized)) {
+        "$fieldName must be a 64-character hex SHA-256 digest"
+    }
+    return normalized
+}

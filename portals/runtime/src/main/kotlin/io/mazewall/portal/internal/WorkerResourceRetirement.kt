@@ -89,6 +89,7 @@ internal object WorkerResourceRetirement {
         landlockCanary: Path?,
         endpoint: PrivateUnixEndpoint?,
         scratchDir: Path? = null,
+        nativeLibDir: Path? = null,
         failures: MutableList<BrokerCleanupFailure>? = null,
     ): Boolean {
         val steps =
@@ -97,6 +98,7 @@ internal object WorkerResourceRetirement {
                 retireOptional(cleanup, "$label audit canary", auditCanary, failures) { val _ = Files.deleteIfExists(it) },
                 retireOptional(cleanup, "$label landlock canary", landlockCanary, failures) { val _ = Files.deleteIfExists(it) },
                 retireOptional(cleanup, "$label scratch dir", scratchDir, failures, PortalScratchDirectory::deleteNoFollow),
+                retireOptional(cleanup, "$label native lib dir", nativeLibDir, failures, PortalNativeLibraryBundle::deleteStagedDir),
                 retireOptional(cleanup, "$label endpoint", endpoint, failures, PrivateUnixEndpoint::retire),
             )
         return steps.all { it }

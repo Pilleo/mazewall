@@ -304,6 +304,7 @@ public class PortalRuntime private constructor(
                             grantIssuer = grantIssuer,
                             replyBytes = replyBytes.group(),
                             logSink = logSink,
+                            nativeLibrary = config.nativeLibrary,
                         ),
                         workerLaunch = PortalWorkerLaunch(config.manifests.filter { it.isolationGroup == manifest.isolationGroup }, config.workerArtifacts.getValue(manifest.workerArtifact)),
                         limits = config.limits.withWorkerBounds(

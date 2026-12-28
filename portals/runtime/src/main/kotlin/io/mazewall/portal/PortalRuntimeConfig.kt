@@ -23,7 +23,21 @@ public class PortalRuntimeConfig(
     public val limits: PortalRuntimeLimits = PortalRuntimeLimits(),
     launchProfiles: Map<String, PortalLaunchProfile>,
     requiredLaunchProfiles: Set<String> = emptySet(),
+    public val nativeLibrary: PortalNativeLibrarySpec? = null,
 ) {
+    /** Retains the original 9-arg constructor and Kotlin default-argument bridge. */
+    public constructor(
+        manifests: List<PortalServiceManifest>,
+        workerArtifacts: Map<String, PortalWorkerArtifact> = emptyMap(),
+        workerBundleCache: Path = defaultCacheDirectory(),
+        workerProfiles: Map<String, PortalWorkerProfile> = emptyMap(),
+        cgroupRoot: Path? = null,
+        grantRoots: PortalGrantRoots = PortalGrantRoots.empty(),
+        limits: PortalRuntimeLimits = PortalRuntimeLimits(),
+        launchProfiles: Map<String, PortalLaunchProfile>,
+        requiredLaunchProfiles: Set<String> = emptySet(),
+    ) : this(manifests, workerArtifacts, workerBundleCache, workerProfiles, cgroupRoot, grantRoots, limits, launchProfiles, requiredLaunchProfiles, null)
+
     /** Retains the original constructor and Kotlin default-argument bridge. */
     public constructor(
         manifests: List<PortalServiceManifest>,
@@ -206,6 +220,7 @@ public class PortalRuntimeConfig(
         private var limits: PortalRuntimeLimits = PortalRuntimeLimits()
         private var launchProfiles: Map<String, PortalLaunchProfile> = emptyMap()
         private var requiredLaunchProfiles: Set<String> = emptySet()
+        private var nativeLibrary: PortalNativeLibrarySpec? = null
 
         public fun manifests(manifests: List<PortalServiceManifest>): Builder = apply { this.manifests = java.util.List.copyOf(manifests) }
 
@@ -225,6 +240,8 @@ public class PortalRuntimeConfig(
 
         public fun requiredLaunchProfiles(requiredLaunchProfiles: Set<String>): Builder = apply { this.requiredLaunchProfiles = java.util.Set.copyOf(requiredLaunchProfiles) }
 
+        public fun nativeLibrary(nativeLibrary: PortalNativeLibrarySpec?): Builder = apply { this.nativeLibrary = nativeLibrary }
+
         public fun build(): PortalRuntimeConfig =
             PortalRuntimeConfig(
                 manifests = manifests,
@@ -236,6 +253,7 @@ public class PortalRuntimeConfig(
                 limits = limits,
                 launchProfiles = launchProfiles,
                 requiredLaunchProfiles = requiredLaunchProfiles,
+                nativeLibrary = nativeLibrary,
             )
     }
 }

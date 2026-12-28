@@ -25,6 +25,8 @@ public data class PortalIsolateConfig
         public val typeAdapters: List<PortalTypeAdapter<*, *>> = emptyList(),
         public val cacheDirectory: Path? = null,
         public val guestJarAllowlist: Set<String> = emptySet(),
+        public val nativeImage: PortalNativeImageSpec? = null,
+        public val nativeLibrary: PortalNativeLibrarySpec? = null,
     ) {
         init {
             require(launchProfile.contract().preparationMode == PortalLaunchPreparationMode.STRICT) {
@@ -32,6 +34,9 @@ public data class PortalIsolateConfig
             }
             require(!grantRoots.isScoped) {
                 "Portals.isolate does not support scoped PortalGrantRoots"
+            }
+            require(nativeImage == null || nativeLibrary == null) {
+                "Portals.isolate cannot combine PortalNativeImageSpec (Path A) with PortalNativeLibrarySpec (Path B)"
             }
         }
 
@@ -59,6 +64,8 @@ public data class PortalIsolateConfig
             private var typeAdapters: List<PortalTypeAdapter<*, *>> = emptyList()
             private var cacheDirectory: Path? = null
             private var guestJarAllowlist: Set<String> = emptySet()
+            private var nativeImage: PortalNativeImageSpec? = null
+            private var nativeLibrary: PortalNativeLibrarySpec? = null
 
             public fun workerClasspath(workerClasspath: List<Path>): Builder = apply { this.workerClasspath = java.util.List.copyOf(workerClasspath) }
 
@@ -84,6 +91,10 @@ public data class PortalIsolateConfig
 
             public fun guestJarAllowlist(guestJarAllowlist: Set<String>): Builder = apply { this.guestJarAllowlist = java.util.Set.copyOf(guestJarAllowlist) }
 
+            public fun nativeImage(nativeImage: PortalNativeImageSpec?): Builder = apply { this.nativeImage = nativeImage }
+
+            public fun nativeLibrary(nativeLibrary: PortalNativeLibrarySpec?): Builder = apply { this.nativeLibrary = nativeLibrary }
+
             public fun build(): PortalIsolateConfig =
                 PortalIsolateConfig(
                     workerClasspath = workerClasspath,
@@ -98,6 +109,8 @@ public data class PortalIsolateConfig
                     typeAdapters = typeAdapters,
                     cacheDirectory = cacheDirectory,
                     guestJarAllowlist = guestJarAllowlist,
+                    nativeImage = nativeImage,
+                    nativeLibrary = nativeLibrary,
                 )
         }
     }

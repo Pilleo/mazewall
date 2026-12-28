@@ -84,25 +84,34 @@ public object Portals {
         require(implementationClassName != contract.name) {
             "Portals.isolate implementationClassName must differ from contract ${contract.name}"
         }
+        val nativeImageSpec = config.nativeImage
         val resolved =
-            PortalClasspath.resolve(
-                contract = contract,
-                configured = config.workerClasspath,
-                containmentPolicy = config.containmentPolicy,
-                cacheDirectory = config.cacheDirectory,
-                guestJarAllowlist = config.guestJarAllowlist,
-            )
-        val modulePath = resolved.modulePath
-        val guestClasspath = resolved.guestClasspath
+            if (nativeImageSpec == null) {
+                PortalClasspath.resolve(
+                    contract = contract,
+                    configured = config.workerClasspath,
+                    containmentPolicy = config.containmentPolicy,
+                    cacheDirectory = config.cacheDirectory,
+                    guestJarAllowlist = config.guestJarAllowlist,
+                )
+            } else {
+                null
+            }
+        val modulePath = resolved?.modulePath.orEmpty()
+        val guestClasspath = resolved?.guestClasspath.orEmpty()
         val stubConstructor = RuntimeCodecClassGenerator.synthesizeStubConstructor(schema)
         val runtimeLaunch =
-            RuntimePortalLaunchSpec(
-                contractClassName = contract.name,
-                implementationClassName = implementationClassName,
-                schemaFingerprint = schema.fingerprint,
-                guestClasspath = guestClasspath,
-                pinnedReadOnlyPaths = resolved.pinnedReadOnlyPaths,
-            )
+            if (nativeImageSpec == null) {
+                RuntimePortalLaunchSpec(
+                    contractClassName = contract.name,
+                    implementationClassName = implementationClassName,
+                    schemaFingerprint = schema.fingerprint,
+                    guestClasspath = guestClasspath,
+                    pinnedReadOnlyPaths = resolved?.pinnedReadOnlyPaths.orEmpty(),
+                )
+            } else {
+                null
+            }
         val hasAuxiliaryParams =
             schema.methods.any { method ->
                 method.parameters.any {
@@ -126,6 +135,8 @@ public object Portals {
                 replyBytes = PortalReplyBudget(config.options.replyGroupBytes, config.options.replyRuntimeBytes).group(),
                 runtimeLaunch = runtimeLaunch,
                 scratchPolicy = config.scratch,
+                nativeImage = nativeImageSpec,
+                nativeLibrary = config.nativeLibrary,
             )
 
         @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [ownership-transfer] Broker is rolled back on startup failure and otherwise owned by IsolatedPortal.

@@ -23,6 +23,7 @@ internal data class DirectWorkerResources(
     val cgroup: PortalCgroupHandle?,
     val audit: PortalAuditSession?,
     val scratchDir: Path? = null,
+    val nativeLibDir: Path? = null,
 )
 
 internal class WorkerSlot(

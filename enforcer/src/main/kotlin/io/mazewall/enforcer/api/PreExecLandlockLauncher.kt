@@ -62,6 +62,24 @@ public class PreExecLandlockLaunchRequest(
     public val extraExecutables: Set<Path> = java.util.Set.copyOf(extraExecutables)
     public val pinnedReadOnlyPaths: Map<Path, PathPin> = java.util.Map.copyOf(pinnedReadOnlyPaths)
     public val environment: Map<String, String> = java.util.Map.copyOf(environment)
+    private var internalReadExecutePaths: Set<Path> = emptySet()
+    public val readExecutePaths: Set<Path>
+        get() = internalReadExecutePaths
+
+    /** Returns a copy granting Landlock read+execute (never write) to immutable [paths]. */
+    public fun withReadExecutePaths(paths: Set<Path>): PreExecLandlockLaunchRequest =
+        PreExecLandlockLaunchRequest(
+            command = command,
+            workingDir = workingDir,
+            readOnlyPaths = readOnlyPaths,
+            environment = environment,
+            redirectErrorStream = redirectErrorStream,
+            logNewExec = logNewExec,
+            readWritePaths = readWritePaths,
+            inheritedFd3 = inheritedFd3,
+            extraExecutables = extraExecutables,
+            pinnedReadOnlyPaths = pinnedReadOnlyPaths,
+        ).also { it.internalReadExecutePaths = java.util.Set.copyOf(paths) }
 
     init {
         require(this.command.isNotEmpty()) { "command must not be empty" }
@@ -92,7 +110,7 @@ public object PreExecLandlockLauncher {
                         val real = path.toRealPath()
                         require(real != real.root) { "Pre-exec Landlock refuses readWritePath at filesystem root: $path" }
                     }
-                    canonicalPins = canonicalizePins(request.pinnedReadOnlyPaths, request.readOnlyPaths)
+                    canonicalPins = canonicalizePins(request.pinnedReadOnlyPaths, request.readOnlyPaths + request.readExecutePaths)
                     ProcessSandboxSpec(
                         command = request.command,
                         workingDir = request.workingDir,
@@ -133,6 +151,7 @@ public object PreExecLandlockLauncher {
                 logNewExec = request.logNewExec,
                 inheritedFd3 = request.inheritedFd3,
                 pinnedPaths = canonicalPins,
+                readExecutePaths = request.readExecutePaths,
             )
         return PreExecLandlockLaunchResult(
             process = outcome.process,

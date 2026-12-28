@@ -304,13 +304,14 @@ internal object SubprocessLauncher {
         logNewExec: Boolean = false,
         inheritedFd3: OwnedUnixSocketFd? = null,
         pinnedPaths: Map<Path, io.mazewall.enforcer.api.PathPin> = emptyMap(),
+        readExecutePaths: Set<Path> = emptySet(),
     ): PreExecLandlockOutcome {
         var unownedFd3: OwnedUnixSocketFd? = inheritedFd3
         var preparedLandlock: SubprocessLandlockRuleset? = null
         return ResourceRetirement.runWithRollback(
             action = {
                 val (landlockAbi, resolvedWorkingDir, linkages) = prepareLandlockOnlyPrerequisites(spec, engine, isLinux, landlockAbiProvider, inheritedFd3)
-                val landlock = SubprocessLandlockComposer.prepare(spec, linkages, landlockAbi, engine, pinnedPaths).also { preparedLandlock = it }
+                val landlock = SubprocessLandlockComposer.prepare(spec, linkages, landlockAbi, engine, pinnedPaths, readExecutePaths).also { preparedLandlock = it }
                 val (stdio, consumedFd3) = prepareLandlockOnlyStdio(spec, engine, inheritedFd3)
                 if (consumedFd3) unownedFd3 = null
                 preparedLandlock = null
