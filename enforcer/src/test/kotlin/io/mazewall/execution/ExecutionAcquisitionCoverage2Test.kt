@@ -11,7 +11,7 @@ import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.ProcAccess
 import io.mazewall.enforcer.api.ProcessDegradedPolicy
 import io.mazewall.enforcer.api.ProcessNetworkPolicy
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.SealedCommandTemplate
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.allowFsExecute
@@ -152,9 +152,9 @@ class ExecutionAcquisitionCoverage2Test : OwnedRuntimeTestBase() {
 
     @Test
     fun `ManagedRuntime covers open, prepare, submit, captureInvocation, diagnostics, drain, and close`() {
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val policy = WorkerPolicyBuilder.denyList().build()
         val bridge = InvocationContextBridge { InvocationContextSnapshot(mapOf("k" to "v")) { _ -> AutoCloseable {} } }
-        val runtime = ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout)
+        val runtime = ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout)
         runtime.use {
             val domain = it.prepare(policy, DomainLimits(1, 2))
             val wrapped = it.captureInvocation(domain, bridge, Callable { 123 })
@@ -179,14 +179,14 @@ class ExecutionAcquisitionCoverage2Test : OwnedRuntimeTestBase() {
     @Test
     fun `ManagedRuntime rejects drained prepare and foreign permit`() {
         val env = InstallationEnvironment.capture(Platform.FallbackBehavior.FAIL)
-        val runtime = ManagedRuntime(RuntimeProfile.HOTSPOT_JIT, env, timeout, timeout)
+        val runtime = ManagedRuntime(true, env, timeout, timeout)
         runtime.use {
             assertEquals(DrainReport.Complete, it.drain(timeout))
             assertFailsWith<RejectedExecutionException> {
-                it.prepare(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build(), DomainLimits(1, 1))
+                it.prepare(WorkerPolicyBuilder.denyList().build(), DomainLimits(1, 1))
             }
         }
-        val other = ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout)
+        val other = ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout)
         other.use {
             assertFailsWith<IllegalStateException> {
                 it.callInlineForTest(RuntimeOperationsPermit(), Callable { 1 })
@@ -607,7 +607,7 @@ class ExecutionAcquisitionCoverage2Test : OwnedRuntimeTestBase() {
         assertNull(firstFatalError(cyclicA))
 
         val policyWithExec = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsExecute("/usr/bin/env")
             .build()
         assertTrue(policyWithExec.definition.enforceLandlock)

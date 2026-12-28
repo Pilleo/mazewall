@@ -2,7 +2,6 @@ package io.mazewall.seccomp
 
 import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
@@ -52,13 +51,13 @@ object SeccompKillProbeChild {
                 "baseline" -> null
                 "allow-control" ->
                     ProcessPolicyBuilder
-                        .denyList(RuntimeProfile.HOTSPOT_JIT)
+                        .denyList()
                         .defaultAction(SeccompAction.ACT_ALLOW)
                         .allow(victimSyscall)
                         .build()
                 "guarded" ->
                     ProcessPolicyBuilder
-                        .denyList(RuntimeProfile.HOTSPOT_JIT)
+                        .denyList()
                         .defaultAction(SeccompAction.ACT_ALLOW)
                         .addAction(SeccompAction.ACT_KILL_THREAD, victimSyscall)
                         .build()

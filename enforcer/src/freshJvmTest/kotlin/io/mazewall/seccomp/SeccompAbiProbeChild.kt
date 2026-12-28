@@ -2,7 +2,6 @@ package io.mazewall.seccomp
 
 import io.mazewall.enforcer.api.CompiledSandbox
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
@@ -18,7 +17,7 @@ object SeccompAbiProbeChild {
         when (args[1]) {
             "baseline" -> Unit
             "guarded" -> {
-                val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+                val policy = ProcessPolicyBuilder.denyList().build()
                 PureJavaBpfEngine.install(CompiledSandbox(policy.definition, BpfFilter.build(Arch.current(), policy.definition)))
                 Files.writeString(Path.of(args[2]), "installed")
             }

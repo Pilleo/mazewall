@@ -95,8 +95,7 @@ class Jsr250RejectionTest {
             var binding = new OperationBinding("jsr250", OperationAdapter.SPRING_METHOD,
                     SpringOperationBinder.classResourceSha256(target.getClass()), "host-only",
                     Map.of("beanName", "operation", "className", target.getClass().getName(), "methodDescriptor", "run()Ljava/lang/String;"));
-            var document = new OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT,
-                    WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()), Set.of(), Map.of());
+            var document = new OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(WorkerPolicyBuilder.denyList().build()), Set.of(), Map.of());
             var artifact = ReviewedOperationArtifact.load(document.toJson(), new TrustedPolicyReview("test-only", document.sha256(), Set.of()), binding);
             var binder = SpringOperationBinder.forTrustedHostCharacterization(beans, host, artifact, guard);
             var factory = new ProxyFactory(target);
@@ -110,7 +109,7 @@ class Jsr250RejectionTest {
             IllegalStateException rejection = null;
             try {
                 binder.bind(new SpringOperationBinder.Approval(artifact, proxy, target.getClass().getClassLoader(),
-                        RuntimeProfile.HOTSPOT_JIT, "host-only", Set.of(SpringOperationBinder.Phase.BODY, SpringOperationBinder.Phase.TRANSACTION_COMPLETION)));
+                        "host-only", Set.of(SpringOperationBinder.Phase.BODY, SpringOperationBinder.Phase.TRANSACTION_COMPLETION)));
                 proxy.run(); // On old source, real DenyAll/PermitAll was ignored and this SQL committed.
             } catch (IllegalStateException unsupported) { rejection = unsupported; }
             IllegalStateException observed = rejection;

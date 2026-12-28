@@ -32,7 +32,7 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 
 // These callbacks run on HotSpot; unsafe prctl remains denied while JIT mappings are allowed.
-internal fun prctlFixturePolicy() = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+internal fun prctlFixturePolicy() = ProcessPolicyBuilder.denyList().build()
 
 class PrctlFixtureSimulationTest {
     companion object {
@@ -89,7 +89,11 @@ class PrctlFixtureSimulationTest {
     @ParameterizedTest
     @MethodSource("architectures")
     fun strictNativeImageDeniesExecutableMappingsButAllowsNonExecutableMappings(arch: Arch) {
-        val strict = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition
+        val strict = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .build()
+            .definition
         for (syscall in listOf(Syscall.MMAP, Syscall.MPROTECT)) {
             assertMapping(arch, strict, syscall, READ_EXECUTE_PROTECTION, NativeConstants.SECCOMP_RET_ERRNO or 1)
             assertMapping(arch, strict, syscall, READ_WRITE_PROTECTION, NativeConstants.SECCOMP_RET_ALLOW)

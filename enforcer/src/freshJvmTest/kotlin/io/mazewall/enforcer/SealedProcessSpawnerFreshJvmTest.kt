@@ -11,7 +11,6 @@ import io.mazewall.enforcer.api.MazewallProcess
 import io.mazewall.enforcer.api.NeedsFreshJvm
 import io.mazewall.enforcer.api.ProcessLockdown
 import io.mazewall.enforcer.api.ProcessNetworkPolicy
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.SealedCommandTemplate
 import io.mazewall.enforcer.api.SealedProcessSpawner
 import io.mazewall.enforcer.subprocess.ImmutablePathVerifier
@@ -98,7 +97,7 @@ class SealedProcessSpawnerFreshJvmTest : BaseIntegrationTest() {
                     ).openWithPolicy(testSecurityPolicy())
 
             try {
-                val installation = ProcessLockdown.install(ProcessLockdown.Preset.MAZEWALL_STRICT, RuntimeProfile.HOTSPOT_JIT)
+                val installation = ProcessLockdown.install(ProcessLockdown.Preset.MAZEWALL)
                 assertTrue(installation.spawnerChannelOpen, "Expected spawnerChannelOpen=true after pre-lockdown open")
 
                 assertThrows<ContainmentChildLaunch.Refused> {
@@ -148,7 +147,7 @@ class SealedProcessSpawnerFreshJvmTest : BaseIntegrationTest() {
         @JvmStatic
         fun main(args: Array<String>) {
             val trueBin = Path.of("/bin/true").toRealPath()
-            val installation = ProcessLockdown.install(ProcessLockdown.Preset.MAZEWALL_STRICT, RuntimeProfile.HOTSPOT_JIT)
+            val installation = ProcessLockdown.install(ProcessLockdown.Preset.MAZEWALL)
             assertFalse(installation.spawnerChannelOpen, "Expected spawnerChannelOpen=false in default hard lock")
 
             val template = SealedCommandTemplate.builder(trueBin).build()

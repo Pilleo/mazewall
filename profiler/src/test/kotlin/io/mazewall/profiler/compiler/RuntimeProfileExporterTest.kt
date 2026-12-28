@@ -1,7 +1,6 @@
 package io.mazewall.profiler.compiler
 
 import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.TcpPortPolicy
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Arch
@@ -333,7 +332,15 @@ class RuntimeProfileExporterTest {
 
         val yaml = merged.toRuntimeProfileYaml("roundtrip")
         val parsed = SbobParser.parseRuntimeProfile(yaml)
-        val projection = SbobParser.project(parsed, Policy.PURE_COMPUTE_UNSAFE, RuntimeProfile.HOTSPOT_JIT)
+        val projection = SbobParser.project(
+            parsed,
+            io.mazewall.enforcer.api.ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build(),
+            denyExecutableMappings = false,
+        )
         assertTrue(projection.policy.isSyscallAllowed(Syscall.OPENAT))
         assertTrue(projection.policy.isSyscallAllowed(Syscall.EXECVE))
         assertTrue(projection.policy.allowedFsReadPaths.any { it.value == dataFile.toRealPath().toString() })

@@ -31,7 +31,7 @@ class PolicyCombinePropertyTest {
         val restrictTcp = Arb.boolean().bind()
         val tcpPorts = Arb.list(Arb.int(0..65_535), 0..3).bind()
 
-        val builder = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE)
+        val builder = WorkerPolicyBuilder.denyList().denyExecutableMappings()
         reads.forEach { builder.allowFsRead(it) }
         writes.forEach { builder.allowFsWrite(it) }
         execs.forEach { builder.allowFsExecute(it) }

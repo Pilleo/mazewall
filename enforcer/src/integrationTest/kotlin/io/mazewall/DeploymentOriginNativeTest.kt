@@ -8,8 +8,8 @@ import io.mazewall.enforcer.api.OperationAdapter
 import io.mazewall.enforcer.api.OperationBinding
 import io.mazewall.enforcer.api.OperationPolicyDocument
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.TrustedPolicyReview
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.ffi.NativeConstants
@@ -232,7 +232,7 @@ object DeploymentNativeProbe {
         arguments: Array<String>,
     ) {
         val deployment = Path.of(arguments[1])
-        val builder = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(deployment)
+        val builder = WorkerPolicyBuilder.denyList().allowFsRead(deployment)
         // The probe's external ordinary loader is fixture infrastructure, not implicit parent widening.
         System
             .getProperty("task8.probe.classpath", "")
@@ -242,16 +242,16 @@ object DeploymentNativeProbe {
         val policy = builder.build()
         val release = CountDownLatch(1)
         DeploymentFixtureBoundary.run(release = { release.countDown() }) {
-            val resources = PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, selected, emptySet())
+            val resources = PreparedOperationResources.resolve(policy, selected, emptySet())
             own { resources.close() }
             val binding = OperationBinding("deployment-native", OperationAdapter.CALLABLE, resources.implementationSha256, resources.resourceGeneration, mapOf("entryPoint" to "call()I"))
-            val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy), emptySet(), emptyMap())
+            val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(policy), emptySet(), emptyMap())
             val reviewed = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("external-fixture-review", document.sha256(), emptySet()), binding)
             val target = selected.getConstructor().newInstance()
             val call = selected.getMethod("call")
             val entered = CountDownLatch(2)
             val timeout = Duration.ofSeconds(10)
-            val runtime = ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout)
+            val runtime = ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout)
             own { runtime.close() }
             val domain = runtime.prepare(reviewed, DomainLimits(2, 2), resources)
             val descriptors = opathOwners(deployment)

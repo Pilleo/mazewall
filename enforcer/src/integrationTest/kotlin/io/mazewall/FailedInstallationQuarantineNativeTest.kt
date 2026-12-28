@@ -37,7 +37,7 @@ class FailedInstallationQuarantineNativeTest : BaseIntegrationTest() {
         LinuxNative.setEngine(object : NativeEngine by actual {
             override val process: NativeProcess = failingVerification
         })
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(Syscall.EXECVE).build()
+        val policy = WorkerPolicyBuilder.denyList().block(Syscall.EXECVE).build()
         val calls = AtomicInteger()
         val worker = Executors.newSingleThreadExecutor()
         val kernelFilterDepth = Callable {

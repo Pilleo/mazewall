@@ -405,9 +405,23 @@ class ProfilerSessionApiTest {
         assertEquals(false, coverage.complete)
         val bob = BobCompiler.compileObservations(observations)
         assertFailsWith<IncompleteProfileException> {
-            bob.toPolicy(Policy.PURE_COMPUTE_UNSAFE, coverage = coverage)
+            bob.toPolicy(
+                io.mazewall.enforcer.api.ProcessPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .build(),
+                coverage = coverage,
+            )
         }
-        val policy = bob.toPolicyAllowingIncomplete(Policy.PURE_COMPUTE_UNSAFE, coverage = coverage)
+        val policy = bob.toPolicyAllowingIncomplete(
+            io.mazewall.enforcer.api.ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build(),
+            coverage = coverage,
+        )
         // PURE_COMPUTE_UNSAFE restricts open/connect/socket, so io_uring_enter stays denied fail-closed.
         assertFalse(policy.isSyscallAllowed(Syscall.IO_URING_ENTER))
     }

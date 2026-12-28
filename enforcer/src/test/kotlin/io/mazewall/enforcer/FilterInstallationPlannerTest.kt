@@ -52,7 +52,8 @@ class FilterInstallationPlannerTest {
     @Test
     fun `identical whitelist does not require another filter`() {
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .defaultAction(SeccompAction.ACT_KILL_PROCESS)
             .allow(Syscall.READ, Syscall.WRITE)
             .build()
@@ -77,7 +78,8 @@ class FilterInstallationPlannerTest {
     @Test
     fun `stricter syscall action creates an installation block`() {
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .defaultAction(SeccompAction.ACT_ALLOW)
             .addAction(SeccompAction.ACT_KILL_PROCESS, Syscall.EXECVE)
             .build()
@@ -108,7 +110,7 @@ class FilterInstallationPlannerTest {
         allowUnsafePrctl: Boolean,
         expectedNewFilter: Boolean,
     ) {
-        val builder = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE)
+        val builder = ProcessPolicyBuilder.denyList().denyExecutableMappings()
         if (allowMmapExec) builder.allowMmapExec()
         if (allowNonThreadClone) builder.allowNonThreadClone()
         if (allowUnsafePrctl) builder.allowUnsafePrctl()
@@ -130,7 +132,8 @@ class FilterInstallationPlannerTest {
     fun `restrictive default re-installs the policy when an existing whitelist is narrowed`() {
         val initialPolicy =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_ERRNO())
                 .allow(Syscall.READ, Syscall.WRITE)
                 .build()
@@ -142,7 +145,8 @@ class FilterInstallationPlannerTest {
 
         val narrowedPolicy =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_ERRNO())
                 .allow(Syscall.READ)
                 .build()
@@ -164,7 +168,8 @@ class FilterInstallationPlannerTest {
     fun `ACT_ERRNO escalates over ACT_TRACE using canonical restrictivenessRank`() {
         val policy =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_ALLOW)
                 .addAction(SeccompAction.ACT_ERRNO(), Syscall.GETPPID)
                 .build()
@@ -247,7 +252,8 @@ class FilterInstallationPlannerTest {
         for ((existing, incoming) in explicitEscalations) {
             val policy =
                 ProcessPolicyBuilder
-                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .denyList()
+                    .denyExecutableMappings()
                     .defaultAction(SeccompAction.ACT_ALLOW)
                     .addAction(incoming, Syscall.GETPPID)
                     .build()
@@ -275,7 +281,8 @@ class FilterInstallationPlannerTest {
         for ((existingDefault, incomingDefault) in defaultEscalations) {
             val policy =
                 ProcessPolicyBuilder
-                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .denyList()
+                    .denyExecutableMappings()
                     .defaultAction(incomingDefault)
                     .build()
                     .definition
@@ -302,7 +309,8 @@ class FilterInstallationPlannerTest {
         for ((existing, incoming) in nonEscalations) {
             val explicitPolicy =
                 ProcessPolicyBuilder
-                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .denyList()
+                    .denyExecutableMappings()
                     .defaultAction(SeccompAction.ACT_ALLOW)
                     .addAction(incoming, Syscall.GETPPID)
                     .build()
@@ -328,7 +336,8 @@ class FilterInstallationPlannerTest {
 
             val defaultPolicy =
                 ProcessPolicyBuilder
-                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .denyList()
+                    .denyExecutableMappings()
                     .defaultAction(incoming)
                     .build()
                     .definition
@@ -400,13 +409,13 @@ class FilterInstallationPlannerTest {
         // 1. Trigger: ProcessPolicyBuilder.allowList(HOTSPOT_JIT).allow(GETPPID) narrowed by removing GETPPID.
         val allowWithGetppid =
             ProcessPolicyBuilder
-                .allowList(RuntimeProfile.HOTSPOT_JIT)
+                .allowList()
                 .allow(Syscall.GETPPID)
                 .build()
                 .definition
         val allowWithoutGetppid =
             ProcessPolicyBuilder
-                .allowList(RuntimeProfile.HOTSPOT_JIT)
+                .allowList()
                 .build()
                 .definition
         val narrowedState =
@@ -424,14 +433,16 @@ class FilterInstallationPlannerTest {
         // 2. LOG-default -> ERRNO-default with identical explicit ALLOW set.
         val logDefault =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_LOG)
                 .allow(Syscall.READ, Syscall.GETPID)
                 .build()
                 .definition
         val errnoDefault =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_ERRNO())
                 .allow(Syscall.READ, Syscall.GETPID)
                 .build()
@@ -449,7 +460,8 @@ class FilterInstallationPlannerTest {
         // 3. ERRNO-default -> KILL_PROCESS-default with identical explicit ALLOW set.
         val killDefault =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_KILL_PROCESS)
                 .allow(Syscall.READ, Syscall.GETPID)
                 .build()
@@ -467,7 +479,8 @@ class FilterInstallationPlannerTest {
         // 4. Permissive non-ALLOW exception (ACT_LOG) removed under restrictive ERRNO default.
         val errnoWithWriteLog =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_ERRNO())
                 .allow(Syscall.READ, Syscall.GETPID)
                 .addAction(SeccompAction.ACT_LOG, Syscall.WRITE)
@@ -475,7 +488,8 @@ class FilterInstallationPlannerTest {
                 .definition
         val errnoWithoutWriteLog =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_ERRNO())
                 .allow(Syscall.READ, Syscall.GETPID)
                 .build()
@@ -508,13 +522,13 @@ class FilterInstallationPlannerTest {
     fun `thread allow-list narrowing against process baseline preserves process baseline and denies removed syscall`() {
         val processPolicy =
             ProcessPolicyBuilder
-                .allowList(RuntimeProfile.HOTSPOT_JIT)
+                .allowList()
                 .allow(Syscall.GETPPID)
                 .build()
                 .definition
         val threadPolicy =
             ProcessPolicyBuilder
-                .allowList(RuntimeProfile.HOTSPOT_JIT)
+                .allowList()
                 .build()
                 .definition
 
@@ -573,7 +587,8 @@ class FilterInstallationPlannerTest {
                 )
             val incomingDefaultPolicy =
                 ProcessPolicyBuilder
-                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .denyList()
+                    .denyExecutableMappings()
                     .defaultAction(incoming)
                     .allow(Syscall.READ)
                     .build()
@@ -595,7 +610,8 @@ class FilterInstallationPlannerTest {
                 )
             val incomingSyscallPolicy =
                 ProcessPolicyBuilder
-                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .denyList()
+                    .denyExecutableMappings()
                     .defaultAction(SeccompAction.ACT_ALLOW)
                     .addAction(incoming, Syscall.GETPPID)
                     .build()
@@ -624,7 +640,8 @@ class FilterInstallationPlannerTest {
                 )
             val incomingDefaultPolicy =
                 ProcessPolicyBuilder
-                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .denyList()
+                    .denyExecutableMappings()
                     .defaultAction(same)
                     .allow(Syscall.READ)
                     .build()
@@ -650,7 +667,8 @@ class FilterInstallationPlannerTest {
                 )
             val incomingSyscallPolicy =
                 ProcessPolicyBuilder
-                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .denyList()
+                    .denyExecutableMappings()
                     .defaultAction(SeccompAction.ACT_ALLOW)
                     .addAction(same, Syscall.GETPPID)
                     .build()

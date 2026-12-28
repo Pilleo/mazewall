@@ -165,8 +165,8 @@ abstract class VerifyJpmsModules : DefaultTask() {
 
             public final class Main {
                 public static void main(String[] args) {
-                    if (Policy.NO_EXEC_HOTSPOT == null) {
-                        throw new AssertionError("Policy.NO_EXEC_HOTSPOT is null");
+                    if (Policy.JVM_FLOOR_SYSCALLS == null) {
+                        throw new AssertionError("Policy.JVM_FLOOR_SYSCALLS is null");
                     }
                     var detector = new ContainmentViolationDetector();
                     if (detector.diagnose(new AccessDeniedException("probe")) == null) {

@@ -64,7 +64,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
             val association = checkNotNull(runtimeState(fixture.runtime).scoping.preparation)
             val original = assertIs<ScopingPreparation.State.Ready>(association.state)
             try {
-                assertFailsWith<IllegalArgumentException> { fixture.runtime.prepare(Policy.NO_EXEC_HOTSPOT, DomainLimits(1, 1), ready.value) }
+                assertFailsWith<IllegalArgumentException> { fixture.runtime.prepare(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), DomainLimits(1, 1), ready.value) }
                 assertSame(original, association.state)
                 fixture.resources.validate()
                 assertEquals(0, recording.retireCalls.get())
@@ -153,7 +153,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
             syscallActions = base.syscallActions + (Syscall.CONNECT to io.mazewall.platform.syscall.SeccompAction.ACT_NOTIFY),
         ),
         )
-        val document = OperationPolicyDocument(fixture.reviewed.document.binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, changed), emptySet(), emptyMap())
+        val document = OperationPolicyDocument(fixture.reviewed.document.binding, CanonicalPolicyArtifact.worker(changed), emptySet(), emptyMap())
         val reviewed = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("operator", document.sha256(), emptySet()), document.binding)
         val recording = RecordingCapture(completeCapture = true)
         val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, reviewed, fixture.resources, recording) {})
@@ -183,7 +183,7 @@ internal class LiveScopingPlanAndClaimTransferTest : ConfinedHelperRuntimeWhiteB
             ),
         )
         val policy = Policy<PolicyScope.ThreadLocalOnly, Uncompiled>(definition)
-        val document = OperationPolicyDocument(fixture.reviewed.document.binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy), emptySet(), emptyMap())
+        val document = OperationPolicyDocument(fixture.reviewed.document.binding, CanonicalPolicyArtifact.worker(policy), emptySet(), emptyMap())
         val reviewed = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("operator", document.sha256(), emptySet()), document.binding)
         val recording = RecordingCapture(completeCapture = true)
         val ready = assertIs<LiveSetup.Ready<PreparedStackScoping>>(captureSynthetic(fixture.runtime, reviewed, fixture.resources, recording) {})

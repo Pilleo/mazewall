@@ -6,7 +6,6 @@ import io.mazewall.enforcer.api.OperationBinding
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.PolicyScope
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.frozenCopy
 import io.mazewall.enforcer.diagnostics.requirePlatformThread
@@ -34,7 +33,7 @@ import kotlin.concurrent.write
  * concurrent sibling writes, agents/redefinition, existing descriptors or mappings.
  */
 public class PreparedOperationResources private constructor(
-    public val runtime: RuntimeProfile,
+    public val allowExecutableMappings: Boolean,
     internal val definition: PolicyDefinition<*>,
     internal val native: RuntimeSnapshot,
     internal val resources: PreparedResourceSet,
@@ -112,7 +111,7 @@ public class PreparedOperationResources private constructor(
         policy: CanonicalPolicyArtifact.Worker,
         abi: Int,
     ) {
-        require(runtime == policy.runtime && policyJson == policy.toJson()) { "Prepared resources do not match reviewed policy/runtime" }
+        require(allowExecutableMappings == policy.allowExecutableMappings && policyJson == policy.toJson()) { "Prepared resources do not match reviewed policy/executableMappings" }
         require(
             binding.implementationSha256 == implementationSha256 && binding.resourceGeneration == resourceGeneration,
         ) { "Reviewed implementation/resource generation does not match actual acquisitions" }
@@ -216,13 +215,11 @@ public class PreparedOperationResources private constructor(
          */
         @JvmStatic
         public fun resolve(
-            runtime: RuntimeProfile,
             policy: Policy<PolicyScope.ThreadLocalOnly, Uncompiled>,
             implementation: Class<*>,
             readOnlyPaths: Set<Path>,
         ): PreparedOperationResources {
             requirePlatformThread()
-            require(policy.allowMmapExec == runtime.allowsExecutableMappings) { "Policy runtime mappings contradict selected runtime" }
             val definition = policy.definition.frozenCopy()
             val native = LinuxNative.snapshot()
             val strictPaths = java.util.Set.copyOf(readOnlyPaths)
@@ -235,14 +232,14 @@ public class PreparedOperationResources private constructor(
                         action = {
                             require(resources.allowsRead(selected.path.resolved)) { "Selected implementation artifact lacks an exact or explicitly reviewed directory read grant" }
                             PreparedOperationResources(
-                                runtime,
+                                definition.allowMmapExec,
                                 definition,
                                 native,
                                 resources,
                                 selected,
                                 slots.toList(),
                                 strictPaths.isNotEmpty(),
-                                CanonicalPolicyArtifact.worker(runtime, policy).toJson(),
+                                CanonicalPolicyArtifact.worker(policy).toJson(),
                             )
                         },
                         rollback = selected::retire,

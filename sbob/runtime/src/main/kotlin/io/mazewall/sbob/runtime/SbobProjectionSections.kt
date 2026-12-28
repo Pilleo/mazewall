@@ -1,11 +1,10 @@
+@file:OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
+
 package io.mazewall.sbob.runtime
 
+import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyDefinition
-import io.mazewall.enforcer.api.PolicyPresets
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.enforcer.api.allowFsExecute
-import io.mazewall.enforcer.api.allowTcpBindPorts
-import io.mazewall.enforcer.api.allowTcpConnectPorts
 import io.mazewall.platform.lifecycle.PathNormalizer
 import io.mazewall.platform.lifecycle.SandboxedPath
 import io.mazewall.platform.syscall.SeccompAction
@@ -85,7 +84,7 @@ internal object SbobProjectionSections {
         sections: BehavioralSections,
         entries: MutableList<SbobFidelityEntry>,
     ): Set<Syscall> {
-        val floorSyscalls = PolicyPresets.JVM_FLOOR_SYSCALLS
+        val floorSyscalls = Policy.JVM_FLOOR_SYSCALLS
         entries +=
             SbobFidelityEntry(
                 category = SbobProjectionCategory.JVM_FLOOR,

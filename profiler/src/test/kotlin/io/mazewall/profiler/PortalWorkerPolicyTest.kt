@@ -1,7 +1,6 @@
 package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.api.PolicyDefinition
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.platform.syscall.Syscall
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,13 +22,13 @@ class PortalWorkerPolicyTest {
             environment = ProfileEnvironment("test", EbpfLoad.Denied("test")),
         )
         val result = ProfilingResult(Unit, BillOfBehavior(), emptyMap(), coverage)
-        for ((runtime, expectedExecutableMappings) in listOf(
-            RuntimeProfile.HOTSPOT_JIT to true,
-            RuntimeProfile.NATIVE_IMAGE to false,
+        for ((denyExecutableMappings, expectedExecutableMappings) in listOf(
+            false to true,
+            true to false,
         )) {
-            val components = result.toDedicatedWorkerPolicies(runtime)
+            val components = result.toDedicatedWorkerPolicies(denyExecutableMappings)
             val combined = PolicyDefinition.intersection(*components.map { it.definition }.toTypedArray())
-            assertEquals(expectedExecutableMappings, combined.allowMmapExec, "runtime=$runtime")
+            assertEquals(expectedExecutableMappings, combined.allowMmapExec, "denyExecutableMappings=$denyExecutableMappings")
             assertFalse(combined.isSyscallAllowed(Syscall.EXECVE))
             assertFalse(combined.isSyscallAllowed(Syscall.CONNECT))
         }
@@ -60,8 +59,10 @@ class PortalWorkerPolicyTest {
         assertTrue(policies.any { policy -> !policy.isSyscallAllowed(Syscall.IO_URING_SETUP) })
         assertTrue(policies.any { policy -> !policy.isSyscallAllowed(Syscall.CONNECT) })
         assertFalse(
-            io.mazewall.enforcer.api.ProcessPolicies
-                .denyProcessCreation(RuntimeProfile.HOTSPOT_JIT)
+            io.mazewall.enforcer.api.ProcessPolicyBuilder
+                .denyList()
+                .blockProcessCreation()
+                .build()
                 .isSyscallAllowed(Syscall.IO_URING_ENTER),
         )
     }

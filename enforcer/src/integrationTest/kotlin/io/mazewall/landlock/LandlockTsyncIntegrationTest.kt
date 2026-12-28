@@ -28,7 +28,7 @@ class LandlockTsyncIntegrationTest : BaseIntegrationTest() {
         fun main(args: Array<String>) {
             val policy =
                 ProcessPolicyBuilder
-                    .denyList(RuntimeProfile.HOTSPOT_JIT)
+                    .denyList()
                     .block(Syscall.OPEN, Syscall.OPENAT, Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER)
                     .build()
 

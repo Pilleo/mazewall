@@ -3,7 +3,7 @@ package demo.vulnapp.config
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.DrainReport
@@ -37,9 +37,9 @@ class ServiceOwnerNativeRetentionTest {
         val worker = AtomicReference<Thread>()
         val runtime = AtomicReference<ManagedRuntime>()
         val failure = AtomicReference<Throwable?>()
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val policy = WorkerPolicyBuilder.denyList().build()
         val owner = ServiceExecutorOwner(Duration.ofMillis(100)) {
-            ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, Duration.ofSeconds(5), Duration.ofSeconds(5)).also { actual ->
+            ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), Duration.ofSeconds(5), Duration.ofSeconds(5)).also { actual ->
                 runtime.set(actual)
                 val domain = actual.prepare(policy, DomainLimits(1, 1))
                 val invocation = actual.submit(domain, Callable { Thread.currentThread() })
@@ -94,7 +94,7 @@ class ServiceOwnerNativeRetentionTest {
         NativeCleanupFault().use { fault ->
             val owner = ServiceExecutorOwner(Duration.ofMillis(250))
             val policy = WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowFsRead(root.toString())
                 .allowJvmClasspath()
                 .build()

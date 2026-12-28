@@ -4,7 +4,7 @@ package io.mazewall.profiler
 
 import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.seccomp.BpfSimulator
 import io.mazewall.platform.syscall.Arch
@@ -43,8 +43,14 @@ class ScopedOfflineHermeticityTest {
         assumeTrue(ScopedProfiler.isSupported(), "ScopedProfiler (Layer 1) unavailable on this host")
         val sbob =
             ScopedProfiler.capture("offline-bpf-compile") {
-                val assessmentNoNet = ContainedExecutors.assessOnProcess(Policy.NO_NETWORK)
-                val assessmentNoExec = ContainedExecutors.assessOnProcess(Policy.NO_EXEC)
+                val assessmentNoNet = ContainedExecutors.assessOnProcess(
+                    ProcessPolicyBuilder
+                    .denyList()
+                    .allowNonThreadClone()
+                    .blockNetwork()
+                    .build(),
+                )
+                val assessmentNoExec = ContainedExecutors.assessOnProcess(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
                 assertTrue(assessmentNoNet.toString().isNotEmpty())
                 assertTrue(assessmentNoExec.toString().isNotEmpty())
                 for (arch in listOf(Arch.AMD64, Arch.AARCH64)) {
@@ -75,7 +81,15 @@ class ScopedOfflineHermeticityTest {
                 val bob2 = bob1 + bob1
                 val yaml = bob2.toRuntimeProfileYaml("offline-hermeticity")
                 val parsed = SbobParser.parseRuntimeProfile(yaml)
-                val projected = SbobParser.project(parsed, Policy.PURE_COMPUTE_UNSAFE, RuntimeProfile.HOTSPOT_JIT)
+                val projected = SbobParser.project(
+                    parsed,
+                    io.mazewall.enforcer.api.ProcessPolicyBuilder
+                    .denyList()
+                    .blockNetwork()
+                    .blockProcessCreation()
+                    .build(),
+                    denyExecutableMappings = false,
+                )
                 assertTrue(projected.policy.isSyscallAllowed(Syscall.OPENAT))
             }
         sbob.assertNoTcp()

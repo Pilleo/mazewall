@@ -466,7 +466,7 @@ internal class LiveScopingObserverFailureTest : ConfinedHelperRuntimeWhiteBoxHar
             val original = assertIs<ScopingPreparation.State.Ready>(association.state)
             val otherWrapper = PreparedStackScoping(original.frozen.bootstrap)
             val policy = (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy
-            val other = ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout)
+            val other = ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout)
             try {
                 assertFailsWith<IllegalArgumentException> { fixture.runtime.prepare(policy, DomainLimits(1, 1), otherWrapper) }
                 assertSame(original, association.state)

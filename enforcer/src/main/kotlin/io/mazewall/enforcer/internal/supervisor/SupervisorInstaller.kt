@@ -17,6 +17,7 @@ import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.seccomp.WxRuntimeGuard
 import java.util.concurrent.ConcurrentHashMap
 import java.util.logging.Logger
 
@@ -145,12 +146,12 @@ internal object SupervisorInstaller {
         native: NativeEngine,
         userNotifSupported: Boolean,
         coordinator: SupervisorSeccompNotifInstaller.UncontainedCoordinator? = null,
-        isSubstrateVm: () -> Boolean = ::isSubstrateVmRuntime,
+        isSubstrateVm: () -> Boolean = WxRuntimeGuard::isSubstrateVm,
     ): SupervisorSession {
         requireReusableInstallations()
         check(installations.get().isEmpty() && liveInstallations.get().isEmpty()) { "Live supervision requires a fresh platform thread" }
         validateNotVirtual()
-        requireExecutableMappingsAllowed(policy, isSubstrateVm)
+        WxRuntimeGuard.requireSupported(policy.allowMmapExec, "SupervisorInstaller.installLiveSupervisedFilterForThread", isSubstrateVm)
         val filter = BpfFilter.build(Arch.current(), policy)
         val lifetime = LiveInstallationLifetime(Thread.currentThread(), native, receipt, activeLiveInstallations::remove)
         activeLiveInstallations.add(lifetime)
@@ -196,7 +197,7 @@ internal object SupervisorInstaller {
         native: NativeEngine,
         userNotifSupported: Boolean,
         coordinator: SupervisorSeccompNotifInstaller.UncontainedCoordinator? = null,
-        isSubstrateVm: () -> Boolean = ::isSubstrateVmRuntime,
+        isSubstrateVm: () -> Boolean = WxRuntimeGuard::isSubstrateVm,
     ): SupervisorSession {
         requireReusableInstallations()
         check(liveInstallations.get().isEmpty()) { "Cannot install Legacy supervision over a Live listener" }
@@ -205,7 +206,7 @@ internal object SupervisorInstaller {
         }
         // Assert not a virtual thread per Loom carrier poisoning rules
         validateNotVirtual()
-        requireExecutableMappingsAllowed(policy, isSubstrateVm)
+        WxRuntimeGuard.requireSupported(policy.allowMmapExec, "SupervisorInstaller.installCapturedSupervisedFilterForThread", isSubstrateVm)
         ValidationListenerPreload.ensureLoaded()
         val context = SupervisorDaemonManager.getInstance().getOrSpawnSharedDaemon(native)
         val arch = Arch.current()
@@ -265,19 +266,5 @@ internal object SupervisorInstaller {
                 attempt(session::retire)
             },
         )
-    }
-
-    private fun isSubstrateVmRuntime(): Boolean =
-        "runtime" == System.getProperty("org.graalvm.nativeimage.imagecode") &&
-            "Substrate VM" == System.getProperty("java.vm.name")
-
-    private fun requireExecutableMappingsAllowed(
-        policy: PolicyDefinition<*>,
-        isSubstrateVm: () -> Boolean,
-    ) {
-        require(policy.allowMmapExec || isSubstrateVm()) {
-            "allowMmapExec=false is not permitted on HotSpot for supervised filters because denying PROT_EXEC " +
-                "mappings can crash the JVM; set allowMmapExec=true or run on GraalVM Substrate VM."
-        }
     }
 }

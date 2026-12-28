@@ -1,7 +1,6 @@
 package io.mazewall.demo.agent
 
 import dev.langchain4j.agent.tool.Tool
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
@@ -49,7 +48,7 @@ class AgentTools internal constructor(
     private var closing = false
 
     // 1. Web Agent Compartment: Allows network connections, but blocks private IPs (SSRF) and blocks process spawning
-    private val networkPolicy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+    private val networkPolicy = WorkerPolicyBuilder.denyList()
         .allowMmapExec()
         .allow(Syscall.CLONE, Syscall.CLONE3, Syscall.EXECVE, Syscall.EXECVEAT)
         .build()
@@ -79,7 +78,7 @@ class AgentTools internal constructor(
     private val webDomain = runtime?.prepare(networkPolicy, DomainLimits(1, 1), webScopingPolicy)
 
     // 2. File Agent Compartment: RESTRICTED read-only filesystem access via Landlock (Path Traversal) and blocks process spawning
-    private val filePolicy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+    private val filePolicy = WorkerPolicyBuilder.denyList()
         .allowMmapExec()
         .block(Syscall.VFORK, Syscall.FORK, Syscall.EXECVE, Syscall.EXECVEAT)
         .allowFsRead(workspaceDir.absolutePath)
@@ -88,7 +87,7 @@ class AgentTools internal constructor(
     private val fileDomain = runtime?.prepare(filePolicy, DomainLimits(1, 1))
 
     // 3. Execution Agent Compartment: Allows execve, but ONLY from the executeDataAnalysis stack (RCE)
-    private val execPolicy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+    private val execPolicy = WorkerPolicyBuilder.denyList()
         .allowMmapExec()
         .allow(Syscall.CLONE, Syscall.CLONE3, Syscall.EXECVE, Syscall.EXECVEAT)
         .build()

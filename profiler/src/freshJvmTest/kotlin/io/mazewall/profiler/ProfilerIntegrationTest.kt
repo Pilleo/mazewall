@@ -3,6 +3,7 @@ package io.mazewall.profiler.api
 import io.mazewall.enforcer.api.BaseIntegrationTest
 import io.mazewall.enforcer.api.NeedsFreshJvm
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.ffi.memory.ConfinedSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.platform.engine.LinuxNative
@@ -116,7 +117,11 @@ class ProfilerIntegrationTest : BaseIntegrationTest() {
         val runtime = ProfilerRuntime.default().copy(native = native)
         val service = ProfilerService(runtime)
         val raw = Executors.newSingleThreadExecutor()
-        val wrapped = service.wrap(raw, false, Policy.PURE_COMPUTE_UNSAFE)
+        val wrapped = service.wrap(
+            raw,
+            false,
+            ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
+        )
         try {
             assertTrue(wrapped.submit(Callable { File("/etc/hostname").readText() }).get(15, TimeUnit.SECONDS).isNotBlank())
             raw.shutdown()
@@ -203,8 +208,15 @@ class ProfilerIntegrationTest : BaseIntegrationTest() {
         assertTrue(result.value.isNotEmpty())
 
         // Let's compile!
-        val compiledPolicy = result.toPolicyAllowingIncomplete(Policy.PURE_COMPUTE_UNSAFE)
-        val dsl = result.toDslAllowingIncomplete("Policy.PURE_COMPUTE_UNSAFE", Policy.PURE_COMPUTE_UNSAFE)
+        val compiledPolicy = result.toPolicyAllowingIncomplete(
+            ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
+        )
+        val dsl =
+            result
+                .toDslAllowingIncomplete(
+                    "ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build()",
+                    ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
+                )
         println("Profiler compiled DSL:\n$dsl")
 
         // The compiled policy should have the open variant unblocked!
@@ -226,7 +238,7 @@ class ProfilerIntegrationTest : BaseIntegrationTest() {
         )
 
         // Verify DSL has the correct builder and allowFsRead
-        assertTrue(dsl.contains("WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)"))
+        assertTrue(dsl.contains("WorkerPolicyBuilder.from("))
         assertTrue(dsl.contains("allowFsRead(\"/etc/hostname\")"))
     }
 
@@ -276,7 +288,11 @@ class ProfilerIntegrationTest : BaseIntegrationTest() {
         file.writeText("content")
         val absolutePath = file.absolutePath
         val pool = Executors.newSingleThreadExecutor()
-        val wrapped = Profiler.wrap(pool, false, Policy.PURE_COMPUTE_UNSAFE)
+        val wrapped = Profiler.wrap(
+            pool,
+            false,
+            ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
+        )
         try {
             wrapped
                 .submit(
@@ -327,7 +343,11 @@ LinuxNative.raw.syscall(
     @Test
     fun `test profiler daemon handles high-frequency concurrent events without stream corruption`() {
         val pool = Executors.newFixedThreadPool(8)
-        val wrapped = Profiler.wrap(pool, false, Policy.PURE_COMPUTE_UNSAFE)
+        val wrapped = Profiler.wrap(
+            pool,
+            false,
+            ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
+        )
         try {
             val taskCount = 200
             val target = File("/etc/hostname")
@@ -358,7 +378,11 @@ LinuxNative.raw.syscall(
     fun `test wrap() executor correctly resolves paths via daemon ptrace`() {
         val targetFile = File("/etc/hostname")
         val pool = Executors.newSingleThreadExecutor()
-        val wrapped = Profiler.wrap(pool, false, Policy.PURE_COMPUTE_UNSAFE)
+        val wrapped = Profiler.wrap(
+            pool,
+            false,
+            ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
+        )
         try {
             val future =
                 wrapped.submit(
@@ -385,7 +409,11 @@ LinuxNative.raw.syscall(
         // Even if Landlock audit was enabled, the sharedPathCache should deduplicate them
         // if they happen within the 500ms window.
         val pool = Executors.newFixedThreadPool(4)
-        val wrapped = Profiler.wrap(pool, false, Policy.PURE_COMPUTE_UNSAFE)
+        val wrapped = Profiler.wrap(
+            pool,
+            false,
+            ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
+        )
         try {
             val target = File("/etc/hostname")
             val tasks =
@@ -416,7 +444,11 @@ LinuxNative.raw.syscall(
     @Test
     fun `wrapped executor records running and queued tail work after shutdown`() {
         val pool = Executors.newSingleThreadExecutor()
-        val wrapped = Profiler.wrap(pool, false, Policy.PURE_COMPUTE_UNSAFE)
+        val wrapped = Profiler.wrap(
+            pool,
+            false,
+            ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
+        )
         val running = CountDownLatch(1)
         val releaseWork = CountDownLatch(1)
         val tailFiles = listOf("running", "queued").map { name ->
@@ -460,7 +492,11 @@ LinuxNative.raw.syscall(
             .createTempFile("profiler-bulk-")
             .toFile()
             .apply { writeText("bulk work") }
-        val wrapped = Profiler.wrap(Executors.newSingleThreadExecutor(), false, Policy.PURE_COMPUTE_UNSAFE)
+        val wrapped = Profiler.wrap(
+            Executors.newSingleThreadExecutor(),
+            false,
+            ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
+        )
         try {
             val tasks = listOf(Callable { input.readText() })
             assertEquals("bulk work", wrapped.invokeAll(tasks, 5, TimeUnit.SECONDS).single().get())
@@ -479,7 +515,10 @@ LinuxNative.raw.syscall(
     fun `test wrap() executor captures stack traces correctly`() {
         val targetFile = File("/etc/hostname")
         val pool = Executors.newSingleThreadExecutor()
-        val wrapped = Profiler.wrap(pool, Policy.PURE_COMPUTE_UNSAFE)
+        val wrapped = Profiler.wrap(
+            pool,
+            ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
+        )
         try {
             wrapped
                 .submit(

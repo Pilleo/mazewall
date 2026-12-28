@@ -1,6 +1,7 @@
 package io.mazewall.seccomp
 
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.seccomp.BpfInstruction
@@ -73,7 +74,14 @@ class BpfVerificationBoundaryTest {
 
     @Test
     fun `native policy rejects x32 syscall aliases and legacy x32 range`() {
-        val program = BpfFilter.build(Arch.AMD64, Policy.NO_EXEC.definition)
+        val program = BpfFilter.build(
+            Arch.AMD64,
+            ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .build()
+            .definition,
+        )
         for (nr in listOf(0x40000000, 0x4000003b, 0x40000208, 512, 521, 547)) {
             assertEquals(Int.MIN_VALUE, BpfSimulator.simulate(program.instructions, nr, Arch.AMD64), "nr=$nr")
         }

@@ -57,13 +57,12 @@ public final class HeldReportLifecycleProbe {
     public static void main(String[] args) throws Exception {
         check(args.length == 2 && !Thread.currentThread().isVirtual(), "measure|verify <fixtureDirectory>");
         Path root = Path.of(args[1]).toRealPath();
-        var profile = RuntimeProfile.HOTSPOT_JIT;
-        var policy = WorkerPolicyBuilder.denyList(profile).allowFsRead(root.resolve("application.jar"), root.resolve("templates/approved.txt")).build();
-        try (var resources = PreparedOperationResources.resolve(profile, policy, HeldReportService.class,
+        var policy = WorkerPolicyBuilder.denyList().allowFsRead(root.resolve("application.jar"), root.resolve("templates/approved.txt")).build();
+        try (var resources = PreparedOperationResources.resolve(policy, HeldReportService.class,
                 Set.of(root.resolve("application.jar"), root.resolve("templates/approved.txt")))) {
             if (args[0].equals("measure")) {
                 System.out.println(new OperationPolicyDocument(binding(resources.getImplementationSha256(), resources.getResourceGeneration()),
-                        CanonicalPolicyArtifact.worker(profile, policy), Set.of(), Map.of()).toJson());
+                        CanonicalPolicyArtifact.worker(policy), Set.of(), Map.of()).toJson());
                 return;
             }
             boolean drainRace = args[0].equals("verify-drain-race");
@@ -93,7 +92,7 @@ public final class HeldReportLifecycleProbe {
                 var binder = new SpringOperationBinder(beans, lifecycle, guard);
                 Reports proxy = binder.createJdbcProxy(Reports.class, target, SpringSecurityMethodAdvice.authorizationAdvisor());
                 beans.registerSingleton("reportService", proxy);
-                binder.bind(new SpringOperationBinder.Approval(artifact, proxy, HeldReportService.class.getClassLoader(), profile,
+                binder.bind(new SpringOperationBinder.Approval(artifact, proxy, HeldReportService.class.getClassLoader(),
                         resources.getResourceGeneration(), Set.of(SpringOperationBinder.Phase.BODY, SpringOperationBinder.Phase.TRANSACTION_COMPLETION)));
                 if (drainRace) {
                     Reports concurrentDrain = (id, template) -> {

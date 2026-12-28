@@ -2,6 +2,7 @@ package io.mazewall.profiler.api
 import io.mazewall.enforcer.api.BaseIntegrationTest
 import io.mazewall.enforcer.api.NeedsFreshJvm
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -29,7 +30,15 @@ class ProfilerStressTest : BaseIntegrationTest() {
             val threadCount = 64
             val iterationsPerThread = 10
             val pool = Executors.newFixedThreadPool(threadCount)
-            val wrapped = Profiler.wrap(pool, false, Policy.PURE_COMPUTE_UNSAFE)
+            val wrapped = Profiler.wrap(
+                pool,
+                false,
+                ProcessPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .build(),
+            )
 
             val successCount = AtomicInteger(0)
             val totalExpected = threadCount * iterationsPerThread
@@ -66,7 +75,15 @@ class ProfilerStressTest : BaseIntegrationTest() {
 
             repeat(lifecycleIterations) {
                 val pool = Executors.newFixedThreadPool(4)
-                val wrapped = Profiler.wrap(pool, false, Policy.PURE_COMPUTE_UNSAFE)
+                val wrapped = Profiler.wrap(
+                    pool,
+                    false,
+                    ProcessPolicyBuilder
+                    .denyList()
+                    .blockNetwork()
+                    .blockProcessCreation()
+                    .build(),
+                )
 
                 try {
                     val futures =

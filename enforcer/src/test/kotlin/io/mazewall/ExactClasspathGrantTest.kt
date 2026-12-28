@@ -27,7 +27,7 @@ class ExactClasspathGrantTest {
                 .toSet()
         assertEquals(setOf(artifact.toString(), resources.toString()), resolved)
 
-        val livePolicy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowJvmClasspath().build()
+        val livePolicy = WorkerPolicyBuilder.denyList().allowJvmClasspath().build()
         assertTrue(livePolicy.definition.allowedFsReadPaths.isNotEmpty())
     }
 }

@@ -29,7 +29,8 @@ import kotlin.test.assertTrue
 class ShutdownRaceConditionTest : BaseIntegrationTest() {
     fun testRegistrySyncOnInterruption() {
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .block(Syscall.OPEN)
             .allowMmapExec()
             .build()

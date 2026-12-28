@@ -29,7 +29,7 @@ class CanonicalPolicyArtifactTest {
         assertTrue(roundTrip.policy.definition.enforceLandlock)
         assertTrue(roundTrip.policy.allowedFsReadPaths.isEmpty())
         assertEquals(SeccompAction.ACT_ERRNO(13), roundTrip.policy.syscallActions[Syscall.CONNECT])
-        assertEquals(RuntimeProfile.HOTSPOT_JIT, roundTrip.runtime)
+        assertTrue(roundTrip.allowExecutableMappings)
         assertTrue(roundTrip.policy.allowMmapExec)
         assertFalse(roundTrip.policy.allowNonThreadClone)
     }
@@ -37,10 +37,10 @@ class CanonicalPolicyArtifactTest {
     @Test
     fun `process artifact retains fixed scope and parameterized actions`() {
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .addAction(SeccompAction.ACT_TRACE(17), Syscall.CONNECT)
             .build()
-        val artifact = CanonicalPolicyArtifact.process(RuntimeProfile.HOTSPOT_JIT, policy)
+        val artifact = CanonicalPolicyArtifact.process(policy)
         val decoded = assertIs<CanonicalPolicyArtifact.Process>(CanonicalPolicyArtifact.fromJson(artifact.toJson()))
         assertEquals(SeccompAction.ACT_TRACE(17), decoded.policy.syscallActions[Syscall.CONNECT])
         assertFalse(decoded.policy.definition.enforceLandlock)
@@ -60,10 +60,10 @@ class CanonicalPolicyArtifactTest {
 
     @Test
     fun `unrestricted and active empty policies remain different artifacts`() {
-        val unrestricted = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
-        val restricted = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
-        val first = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, unrestricted)
-        val second = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, restricted)
+        val unrestricted = WorkerPolicyBuilder.denyList().build()
+        val restricted = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
+        val first = CanonicalPolicyArtifact.worker(unrestricted)
+        val second = CanonicalPolicyArtifact.worker(restricted)
         assertFalse(assertIs<CanonicalPolicyArtifact.Worker>(CanonicalPolicyArtifact.fromJson(first.toJson())).policy.definition.enforceLandlock)
         assertTrue(assertIs<CanonicalPolicyArtifact.Worker>(CanonicalPolicyArtifact.fromJson(second.toJson())).policy.definition.enforceLandlock)
     }
@@ -86,13 +86,13 @@ class CanonicalPolicyArtifactTest {
     @Test
     fun `exact resource grants and diagnostic options round trip without permission widening`() {
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsRead("/tmp/parser.jar")
             .allowFsWrite("/tmp/output")
             .customViolationPhrase("custom marker")
             .customViolationRegex(Regex("secret.*", RegexOption.IGNORE_CASE))
             .build()
-        val artifact = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy)
+        val artifact = CanonicalPolicyArtifact.worker(policy)
         val decodedArtifact = assertIs<CanonicalPolicyArtifact.Worker>(CanonicalPolicyArtifact.fromJson(artifact.toJson()))
         val decoded = decodedArtifact.policy
         assertEquals(setOf("/tmp/parser.jar"), decoded.allowedFsReadPaths.map { it.value }.toSet())
@@ -104,20 +104,20 @@ class CanonicalPolicyArtifactTest {
     @Test
     fun `execute paths and tcp port policies round trip and are rejected on process artifacts`() {
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsExecute("/usr/bin/env")
             .allowTcpConnectPorts(443, 80)
             .tcpBindPolicy(TcpPortPolicy.DENY_ALL)
             .build()
-        val artifact = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy)
+        val artifact = CanonicalPolicyArtifact.worker(policy)
         val decoded = assertIs<CanonicalPolicyArtifact.Worker>(CanonicalPolicyArtifact.fromJson(artifact.toJson())).policy
         assertEquals(setOf("/usr/bin/env"), decoded.allowedFsExecutePaths.map { it.value }.toSet())
         assertEquals(TcpPortPolicy.allow(80, 443), decoded.tcpConnectPolicy)
         assertEquals(TcpPortPolicy.DENY_ALL, decoded.tcpBindPolicy)
         assertTrue(decoded.definition.enforceFilesystemLandlock)
 
-        val tcpOnly = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowTcpConnectPorts(443).build()
-        val decodedTcpOnly = assertIs<CanonicalPolicyArtifact.Worker>(CanonicalPolicyArtifact.fromJson(CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, tcpOnly).toJson())).policy
+        val tcpOnly = WorkerPolicyBuilder.denyList().allowTcpConnectPorts(443).build()
+        val decodedTcpOnly = assertIs<CanonicalPolicyArtifact.Worker>(CanonicalPolicyArtifact.fromJson(CanonicalPolicyArtifact.worker(tcpOnly).toJson())).policy
         assertFalse(decodedTcpOnly.definition.enforceFilesystemLandlock)
         assertEquals(TcpPortPolicy.allow(443), decodedTcpOnly.tcpConnectPolicy)
 
@@ -143,8 +143,7 @@ class CanonicalPolicyArtifactTest {
         val withNet =
             CanonicalPolicyArtifact
                 .worker(
-                    RuntimeProfile.HOTSPOT_JIT,
-                    WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowTcpConnectPorts(443).build(),
+                    WorkerPolicyBuilder.denyList().allowTcpConnectPorts(443).build(),
                 ).toJson()
         assertFailsWith<IllegalArgumentException> {
             CanonicalPolicyArtifact.fromJson(withNet.replace("\"tcpBind\":{\"kind\":\"UNRESTRICTED\"}", "\"tcpBind\":{}"))

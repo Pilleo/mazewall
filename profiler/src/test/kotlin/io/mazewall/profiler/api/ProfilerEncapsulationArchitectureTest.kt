@@ -24,6 +24,7 @@ class ProfilerEncapsulationArchitectureTest {
                     Policy::class.java,
                     Path::class.java,
                     ProfilingCoverage::class.java,
+                    Boolean::class.javaPrimitiveType,
                 ).modifiers
                 .contains(JavaModifier.SYNTHETIC),
             "BillOfBehavior.toPolicyAllowingIncomplete must remain synthetic (hidden from Java source)",
@@ -36,6 +37,7 @@ class ProfilerEncapsulationArchitectureTest {
                     Policy::class.java,
                     Path::class.java,
                     ProfilingCoverage::class.java,
+                    Boolean::class.javaPrimitiveType,
                 ).modifiers
                 .contains(JavaModifier.SYNTHETIC),
             "BillOfBehavior.toDslAllowingIncomplete must remain synthetic (hidden from Java source)",
@@ -46,6 +48,7 @@ class ProfilerEncapsulationArchitectureTest {
                     "toPolicyAllowingIncomplete",
                     Policy::class.java,
                     Path::class.java,
+                    Boolean::class.javaPrimitiveType,
                 ).modifiers
                 .contains(JavaModifier.SYNTHETIC),
             "ProfilingResult.toPolicyAllowingIncomplete must remain synthetic (hidden from Java source)",
@@ -57,6 +60,7 @@ class ProfilerEncapsulationArchitectureTest {
                     String::class.java,
                     Policy::class.java,
                     Path::class.java,
+                    Boolean::class.javaPrimitiveType,
                 ).modifiers
                 .contains(JavaModifier.SYNTHETIC),
             "ProfilingResult.toDslAllowingIncomplete must remain synthetic (hidden from Java source)",

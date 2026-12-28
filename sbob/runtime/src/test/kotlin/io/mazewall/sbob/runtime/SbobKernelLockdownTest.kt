@@ -3,7 +3,6 @@ package io.mazewall.sbob.runtime
 import io.mazewall.enforcer.api.KernelFeatureMatrix
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
@@ -150,7 +149,7 @@ class SbobKernelLockdownTest {
                 ),
                 v8Backend,
             )
-        assertEquals(RuntimeProfile.NATIVE_IMAGE, k0.plan.runtimeProfile)
+        assertEquals(RuntimeKind.GRAALVM_NATIVE, k0.plan.runtimeKind)
         assertFalse(k0.plan.seccompPolicy.allowMmapExec)
         assertTrue(k0.ioUringRestricted)
         assertEquals(listOf("LANDLOCK:tsync=true", "IO_URING_RESTRICT:connect=true", "SECCOMP"), v8Backend.events)

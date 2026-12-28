@@ -105,17 +105,22 @@ class ProfilerJavaApiTest {
     @Test
     void publicConversionOverloadsRequireCoverage() {
         var behavior = new BillOfBehavior();
-        var base = Policy.PURE_COMPUTE_UNSAFE;
+        var base = io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build();
         var cwd = Path.of(".");
         assertThrows(IncompleteProfileException.class, behavior::toPolicy);
         assertThrows(io.mazewall.platform.MazewallException.class, behavior::toPolicy);
-        assertThrows(IncompleteProfileException.class, behavior::toDsl);
+        assertThrows(IncompleteProfileException.class, () -> behavior.toDsl(
+                "ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build()",
+                ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build(),
+                null,
+                ProfilingCoverage.absent()
+        ));
 
         var coverage = ProfilingCoverage.Companion.infer(
                 ProfileStrategy.USER_NOTIF, "test", false, StackAttribution.SKIPPED,
                 0, true, new ProfileEnvironment("test", new EbpfLoad.Denied("test"), null, null));
         assertNotNull(behavior.toPolicy(base, cwd, coverage));
-        assertNotNull(behavior.toDsl("Policy.PURE_COMPUTE_UNSAFE", base, cwd, coverage));
+        assertNotNull(behavior.toDsl("io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build()", base, cwd, coverage));
     }
 
     @Test

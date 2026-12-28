@@ -10,6 +10,7 @@ import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.MazewallProcess
 import io.mazewall.enforcer.api.NeedsFreshJvm
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -159,7 +160,7 @@ class MazewallProcessFreshJvmTest : BaseIntegrationTest() {
                 assertTrue(ready.await(10, TimeUnit.SECONDS))
                 start.countDown()
 
-                ContainedExecutors.installOnProcess(Policy.NO_EXEC_HOTSPOT)
+                ContainedExecutors.installOnProcess(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
 
                 futures.forEach { it.get(30, TimeUnit.SECONDS) }
                 assertEquals(workerCount, succeededBeforeNoExec.get() + refusedAfterNoExec.get())

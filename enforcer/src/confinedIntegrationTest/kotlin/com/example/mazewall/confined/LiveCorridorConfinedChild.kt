@@ -7,7 +7,6 @@ import io.mazewall.enforcer.api.OperationAdapter
 import io.mazewall.enforcer.api.OperationBinding
 import io.mazewall.enforcer.api.OperationPolicyDocument
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.TrustedPolicyReview
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
@@ -36,7 +35,7 @@ object LiveCorridorConfinedChild {
 
         // Confirm untrusted -cp code runs in unnamed module with zero FFM/internal access.
         check(!LiveCorridorConfinedChild::class.java.module.isNamed) { "app child must run in unnamed module" }
-        check(RuntimeProfile::class.java.module.name == "io.mazewall.enforcer") { "enforcer must run in io.mazewall.enforcer module" }
+        check(io.mazewall.enforcer.api.ProcessLockdown::class.java.module.name == "io.mazewall.enforcer") { "enforcer must run in io.mazewall.enforcer module" }
         check(
             io.mazewall.platform.syscall.Arch::class.java.module.name == "io.mazewall.platform",
         ) { "platform must run in io.mazewall.platform module" }
@@ -64,12 +63,12 @@ object LiveCorridorConfinedChild {
                         .toURI(),
                 ).toRealPath()
             val policyBuilder = WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowFsRead(appDir)
                 .allowFsRead(opJar)
             supportPaths.forEach { policyBuilder.allowFsRead(it) }
             val policy = policyBuilder.build()
-            val resources = PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, opClass, emptySet())
+            val resources = PreparedOperationResources.resolve(policy, opClass, emptySet())
             val binding =
                 OperationBinding(
                     "mode-b-confined",
@@ -78,7 +77,7 @@ object LiveCorridorConfinedChild {
                     resources.resourceGeneration,
                     mapOf("entryPoint" to "call()Ljava/lang/Object;"),
                 )
-            val doc = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy), emptySet(), emptyMap())
+            val doc = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(policy), emptySet(), emptyMap())
             val reviewed = ReviewedOperationArtifact.load(doc.toJson(), TrustedPolicyReview("confined-e2e", doc.sha256(), emptySet()), binding)
             val reviewedPlan = LiveCorridorPlan.loadReviewed(Files.readString(planPath), planSha256)
             val limits = DomainLimits(4, 8)

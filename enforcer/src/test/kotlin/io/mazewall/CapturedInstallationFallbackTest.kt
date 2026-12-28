@@ -57,7 +57,7 @@ class CapturedInstallationFallbackTest {
         }
 
         assertFailsWith<io.mazewall.platform.engine.NativeSyscallException> {
-            ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build())
+            ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList().build())
         }
     }
 
@@ -81,7 +81,7 @@ class CapturedInstallationFallbackTest {
             }
         }
 
-        val receipt = ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build())
+        val receipt = ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList().build())
         assertFalse(receipt.installed)
         assertEquals(Platform.FallbackBehavior.SILENT_BYPASS, receipt.fallback)
     }
@@ -98,7 +98,7 @@ class CapturedInstallationFallbackTest {
             LinuxNative.SyscallResult.Success(0L)
         }
 
-        ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()).use { receipt ->
+        ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList().build()).use { receipt ->
             assertEquals(Platform.FallbackBehavior.FAIL, receipt.fallback)
         }
     }
@@ -112,7 +112,7 @@ class CapturedInstallationFallbackTest {
                 return KernelCapability.Unsupported
             }
         })
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
+        val policy = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
 
         assertFailsWith<UnsupportedKernelFeatureException> { ContainedExecutors.installOnCurrentThread(policy) }
     }
@@ -122,7 +122,7 @@ class CapturedInstallationFallbackTest {
         System.setProperty("io.mazewall.fallback", "SILENT_BYPASS")
         // Native application succeeds, then the mandatory filter-mode verification fails.
         engine.process.onPrctl = { LinuxNative.SyscallResult.Success(0L) }
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
+        val policy = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
 
         val receipt = ContainedExecutors.installOnCurrentThread(policy)
 
@@ -140,7 +140,7 @@ class CapturedInstallationFallbackTest {
         Platform.setProvider(object : PlatformProvider by supportedProvider() {
             override fun getLandlockCapability(): KernelCapability<Int> = KernelCapability.Unsupported
         })
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
+        val policy = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
 
         val receipt = ContainedExecutors.installOnCurrentThread(policy)
 
@@ -162,7 +162,7 @@ class CapturedInstallationFallbackTest {
         })
 
         assertFailsWith<UnsupportedOperationException> {
-            ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build())
+            ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList().build())
         }
     }
 
@@ -173,7 +173,7 @@ class CapturedInstallationFallbackTest {
             override fun getOsName(): String = "unsupported-test-platform"
         })
 
-        val receipt = ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build())
+        val receipt = ContainedExecutors.installOnCurrentThread(WorkerPolicyBuilder.denyList().build())
 
         assertEquals(Platform.FallbackBehavior.SILENT_BYPASS, receipt.fallback)
         assertEquals(InstallationProgress(false, landlockApplied = false, seccompApplied = false), receipt.progress)

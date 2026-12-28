@@ -8,8 +8,8 @@ import io.mazewall.enforcer.api.OperationPolicyDocument
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.PlatformProvider
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.TrustedPolicyReview
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionOwner
@@ -324,15 +324,15 @@ internal abstract class ConfinedHelperRuntimeHarness {
                 val loader = URLClassLoader(arrayOf(jar.toUri().toURL()), ClassLoader.getPlatformClassLoader())
                 try {
                     val policy = WorkerPolicyBuilder
-                        .denyList(RuntimeProfile.HOTSPOT_JIT)
+                        .denyList()
                         .allowFsRead(relay.roots[0].requested)
                         .allowFsRead(relay.roots[1].requested)
                         .allowFsRead(jar)
                         .block(Syscall.CONNECT)
                         .build()
-                    val resources = PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("fixture.Operation"), emptySet())
+                    val resources = PreparedOperationResources.resolve(policy, loader.loadClass("fixture.Operation"), emptySet())
                     val binding = OperationBinding("operation", OperationAdapter.CALLABLE, resources.implementationSha256, resources.resourceGeneration, mapOf("entryPoint" to "call()I"))
-                    val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy), emptySet(), emptyMap())
+                    val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(policy), emptySet(), emptyMap())
                     val reviewed = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("operator", document.sha256(), emptySet()), binding)
                     val support = listOf(ReviewedHelperSupport(relay.roots[1].requested, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest("reviewed".toByteArray()))))
                     return HarnessResources(relay, endpoint, loader, resources, reviewed, support)
@@ -398,7 +398,7 @@ internal abstract class ConfinedHelperRuntimeHarness {
         val owner = if (canonical) ManagedRuntimeAcquisitionOwner.create() else null
         val runtime = try {
             owner?.start(preparationTimeout, timeout)
-                ?: ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, preparationTimeout, timeout)
+                ?: ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), preparationTimeout, timeout)
         } finally {
             onSeccompInstall = previousSeccompHook
         }

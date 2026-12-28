@@ -3,7 +3,7 @@ package io.mazewall.spring;
 import static org.junit.jupiter.api.Assertions.*;
 
 import io.mazewall.enforcer.api.Policy;
-import io.mazewall.enforcer.api.RuntimeProfile;
+import io.mazewall.enforcer.api.ProcessPolicyBuilder;
 import io.mazewall.enforcer.api.WorkerPolicyBuilder;
 import io.mazewall.enforcer.api.execution.DomainLimits;
 import io.mazewall.enforcer.api.execution.DrainReport;
@@ -103,7 +103,7 @@ class ManagedRuntimeDispatcherTest {
     @Test void wrongOwnerRejectsBeforeBody() {
         MockManagedRuntimeKt.withMockManagedRuntime(runtime -> {
             var domain = domain(runtime, 1);
-            try (var other = ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, TIMEOUT, TIMEOUT)) {
+            try (var other = ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), TIMEOUT, TIMEOUT)) {
                 var dispatcher = new ManagedRuntimeDispatcher(other, domain);
                 assertThrows(IllegalArgumentException.class,
                         () -> dispatcher.call(() -> { throw new AssertionError("wrong owner entered body"); }));
@@ -176,7 +176,7 @@ class ManagedRuntimeDispatcherTest {
     }
 
     private static InProcessDomain domain(ManagedRuntime runtime, int admissions) {
-        return runtime.prepare(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build(), new DomainLimits(1, admissions));
+        return runtime.prepare(WorkerPolicyBuilder.denyList().build(), new DomainLimits(1, admissions));
     }
 
     @Test void virtualCallerComposesContextBridgesInLifoOrderOnOwnedPlatformWorkerAndCleansUpOnFailure() {
@@ -283,7 +283,7 @@ class ManagedRuntimeDispatcherTest {
 
     @Test void concurrentVirtualCallersDispatchWithoutPinningCarriers() {
         MockManagedRuntimeKt.withMockManagedRuntime(runtime -> {
-            var domain = runtime.prepare(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build(), new DomainLimits(2, 32));
+            var domain = runtime.prepare(WorkerPolicyBuilder.denyList().build(), new DomainLimits(2, 32));
             var context = new ThreadLocal<Integer>();
             InvocationContextBridge bridge = invocation -> {
                 Integer captured = context.get();

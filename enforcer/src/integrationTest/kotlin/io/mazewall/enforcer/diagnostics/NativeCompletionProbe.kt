@@ -2,7 +2,6 @@ package io.mazewall.enforcer.diagnostics
 
 import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeMapping
 import io.mazewall.platform.fd.FileDescriptor
@@ -21,14 +20,18 @@ object NativeCompletionProbe {
     @JvmStatic
     fun main(args: Array<String>) {
         require(args.size == 2)
-        val profile = RuntimeProfile.valueOf(args[0])
-        require(profile == RuntimeProfile.NATIVE_IMAGE || profile == RuntimeProfile.HOTSPOT_JIT)
+        val profile = args[0]
+        require(profile == "NATIVE_IMAGE" || profile == "HOTSPOT_JIT")
         val output = Path.of(args[1])
         val native = LinuxNative.snapshot()
         val slot = CompletionPhaseSlot()
-        val policy = ProcessPolicyBuilder.denyList(profile).build()
+        val policy =
+            ProcessPolicyBuilder
+                .denyList()
+                .apply { if (profile == "NATIVE_IMAGE") denyExecutableMappings() }
+                .build()
         val header =
-            "profile=${profile.name}\npolicy=denyList:${profile.name}:no-explicit-blocks\npid=${ProcessHandle.current().pid()}\n" +
+            "profile=$profile\npolicy=denyList:$profile:no-explicit-blocks\npid=${ProcessHandle.current().pid()}\n" +
                 "worker_name=mazewall-native-completion-probe\n"
         Files.writeString(
             output.resolve("vm.txt"),

@@ -3,7 +3,6 @@ package io.mazewall.ffi.memory
 import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.engine.FilterInstallationPlanner
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
@@ -116,7 +115,7 @@ class ContainmentDesignSpec {
 
         @Test
         fun `a DENY_LIST policy with 127 blocked syscalls produces lt 255 instructions between any two jump targets`() {
-            val builder = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).defaultAction(SeccompAction.ACT_ALLOW)
+            val builder = ProcessPolicyBuilder.denyList().denyExecutableMappings().defaultAction(SeccompAction.ACT_ALLOW)
             Syscall.entries.take(127).forEach {
                 builder.block(it)
             }
@@ -135,8 +134,15 @@ class ContainmentDesignSpec {
         @Test
         fun `total instruction count for PURE_COMPUTE_UNSAFE stays below the 4096 kernel limit`() {
             val filter = io.mazewall.enforcer.internal.seccomp.BpfFilter
-                .build(arch, Policy.PURE_COMPUTE_UNSAFE.definition)
-                .instructions
+                .build(
+                    arch,
+                    ProcessPolicyBuilder
+                    .denyList()
+                    .blockNetwork()
+                    .blockProcessCreation()
+                    .build()
+                    .definition,
+                ).instructions
             assertTrue(filter.size in 0..4095)
         }
     }
@@ -170,7 +176,8 @@ class ContainmentDesignSpec {
             // In a Whitelist policy (default action ACT_ERRNO), all JVM coordination syscalls
             // are explicitly whitelisted and generated in the BpfFilter.
             val whitelistPolicy = ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_ERRNO())
                 .build()
 
@@ -203,7 +210,11 @@ class ContainmentDesignSpec {
 
         @Test
         fun `BpfFilter always emits ENOSYS for clone3 regardless of policy mode`() {
-            val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).defaultAction(SeccompAction.ACT_ALLOW).build()
+            val policy = ProcessPolicyBuilder
+                .denyList()
+                .denyExecutableMappings()
+                .defaultAction(SeccompAction.ACT_ALLOW)
+                .build()
             val filter = io.mazewall.enforcer.internal.seccomp.BpfFilter
                 .build(arch, policy.definition)
                 .instructions
@@ -249,7 +260,7 @@ class ContainmentDesignSpec {
                             Callable {
                                 ContainedExecutors
                                     .installOnCurrentThread(
-                                        ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build(),
+                                        ProcessPolicyBuilder.denyList().build(),
                                     ).use { receipt ->
                                         receipt.requireInstalled()
                                         // JVM future completion can need executable wrappers even when application arithmetic is warm.

@@ -2,7 +2,6 @@ package io.mazewall.ffi.networking
 
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
 import io.mazewall.enforcer.api.MockProcess
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.internal.execution.HelperBinding
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
@@ -109,9 +108,8 @@ class ConfinedHelperControlTest {
             PreparedPath.open(Files.writeString(directory.resolve("support.jar"), "reviewed"), native),
         )
         val policy = CanonicalPolicyArtifact.worker(
-            RuntimeProfile.HOTSPOT_JIT,
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowFsRead(roots[0].requested)
                 .allowFsRead(roots[1].requested)
                 .build(),

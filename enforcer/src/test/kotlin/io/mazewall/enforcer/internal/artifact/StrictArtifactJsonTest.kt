@@ -5,7 +5,6 @@ import io.mazewall.enforcer.api.CoverageFacet
 import io.mazewall.enforcer.api.OperationAdapter
 import io.mazewall.enforcer.api.OperationBinding
 import io.mazewall.enforcer.api.OperationPolicyDocument
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -58,8 +57,7 @@ class StrictArtifactJsonTest {
     @Test
     fun `canonical policy and operation document emit exact byte-stable JSON and sha256`() {
         val policy = CanonicalPolicyArtifact.worker(
-            RuntimeProfile.HOTSPOT_JIT,
-            WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build(),
+            WorkerPolicyBuilder.denyList().build(),
         )
         val expectedPolicyJson =
             """{"formatVersion":1,"scope":"WORKER","runtime":"HOTSPOT_JIT","defaultAction":{"kind":"ALLOW"},"syscalls":[],"arguments":{"executableMappings":true,"nonThreadClone":false,"unsafePrctl":false,"cetLock":false},"filesystem":{"kind":"UNRESTRICTED","read":[],"write":[]},"diagnostics":{"phrases":[],"regexes":[]}}"""

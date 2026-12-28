@@ -2,7 +2,7 @@
 
 package io.mazewall.profiler.jvmtiebpf
 
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessLockdown
 import io.mazewall.enforcer.api.execution.LiveCorridorBootstrap
 import io.mazewall.enforcer.api.execution.LiveCorridorFrame
 import io.mazewall.enforcer.api.execution.PinnedArtifactsManifest
@@ -366,7 +366,7 @@ class LiveCorridorSeedToEnforceIntegrationTest {
         val sources =
             listOf(
                 jarOfClass(Arch::class.java),
-                jarOfClass(RuntimeProfile::class.java),
+                jarOfClass(ProcessLockdown::class.java),
                 jarOfClass(Unit::class.java),
             )
         val modulePathJars =

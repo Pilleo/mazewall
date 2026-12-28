@@ -117,12 +117,12 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
         val jar = root.resolve("operation.jar")
         val timeout = Duration.ofSeconds(5)
         URLClassLoader(arrayOf(jar.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(jar).build()
-            PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("fixture.Operation"), setOf(jar)).use { resources ->
+            val policy = WorkerPolicyBuilder.denyList().allowFsRead(jar).build()
+            PreparedOperationResources.resolve(policy, loader.loadClass("fixture.Operation"), setOf(jar)).use { resources ->
                 val binding = OperationBinding("deadline-operation", OperationAdapter.CALLABLE, resources.implementationSha256, resources.resourceGeneration, mapOf("entryPoint" to "call()I"))
-                val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy), emptySet(), emptyMap())
+                val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(policy), emptySet(), emptyMap())
                 val reviewed = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("review", document.sha256(), emptySet()), binding)
-                ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout).use { runtime ->
+                ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout).use { runtime ->
                     val domain = runtime.prepare(reviewed, DomainLimits(2, 2), resources)
                     val descriptors = resources.resources.grants.map { it.path.descriptor }
                     val rulesets = liveRulesetPaths()
@@ -226,9 +226,9 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
         val timeout = Duration.ofSeconds(5)
         try {
             URLClassLoader(arrayOf(jar.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
-                val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(jar).build()
-                val resources = PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("fixture.Operation"), emptySet())
-                val runtime = ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout)
+                val policy = WorkerPolicyBuilder.denyList().allowFsRead(jar).build()
+                val resources = PreparedOperationResources.resolve(policy, loader.loadClass("fixture.Operation"), emptySet())
+                val runtime = ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout)
                 try {
                     val domain = runtime.prepare(review(resources, policy), DomainLimits(2, 2), resources)
                     val descriptors = resources.resources.grants.map { it.path.descriptor }
@@ -346,10 +346,10 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
         val timeout = Duration.ofSeconds(5)
         try {
             URLClassLoader(arrayOf(jar.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
-                val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(jar).build()
-                PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, loader.loadClass("fixture.Operation"), emptySet()).use { resources ->
+                val policy = WorkerPolicyBuilder.denyList().allowFsRead(jar).build()
+                PreparedOperationResources.resolve(policy, loader.loadClass("fixture.Operation"), emptySet()).use { resources ->
                     val descriptors = resources.resources.grants.map { it.path.descriptor }
-                    ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout).use { runtime ->
+                    ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout).use { runtime ->
                         val failure = assertFailsWith<IllegalStateException> { runtime.prepare(review(resources, policy), DomainLimits(2, 2), resources) }
                         assertTrue(
                             generateSequence<Throwable>(failure) { it.cause }.any { it.message?.contains("errno=1") == true },
@@ -373,7 +373,7 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
         policy: Policy<PolicyScope.ThreadLocalOnly, Uncompiled>,
     ): ReviewedOperationArtifact {
         val binding = OperationBinding("reviewed-operation", OperationAdapter.CALLABLE, resources.implementationSha256, resources.resourceGeneration, mapOf("entryPoint" to "call()I"))
-        val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy), emptySet(), emptyMap())
+        val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(policy), emptySet(), emptyMap())
         return ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("external-review", document.sha256(), emptySet()), binding)
     }
 
@@ -390,17 +390,17 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
             val target = selected.getConstructor().newInstance()
             val call = selected.getMethod("call")
             val policy = WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowFsRead(jar, template)
                 .build()
-            PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, selected, setOf(template)).use { resources ->
+            PreparedOperationResources.resolve(policy, selected, setOf(template)).use { resources ->
                 val binding = OperationBinding("public-direct-operation", OperationAdapter.CALLABLE, resources.implementationSha256, resources.resourceGeneration, mapOf("entryPoint" to "call()I"))
-                val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy), emptySet(), emptyMap())
+                val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(policy), emptySet(), emptyMap())
                 val artifact = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("external-test-review", document.sha256(), emptySet()), binding)
                 val worker = AtomicReference<Thread>()
                 val entered = AtomicBoolean()
                 val completed = AtomicBoolean()
-                ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout).use { runtime ->
+                ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout).use { runtime ->
                     val domain = runtime.prepare(artifact, DomainLimits(1, 1), resources)
                     resources.close()
                     assertEquals(
@@ -444,10 +444,10 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
             val target = selected.getConstructor().newInstance()
             val call = selected.getMethod("call")
             val policy = WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowFsRead(jar, template)
                 .build()
-            PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, selected, setOf(template)).use { resources ->
+            PreparedOperationResources.resolve(policy, selected, setOf(template)).use { resources ->
                 val binding = OperationBinding(
                     "canonical-direct-operation",
                     OperationAdapter.CALLABLE,
@@ -457,7 +457,7 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
                 )
                 val document = OperationPolicyDocument(
                     binding,
-                    CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy),
+                    CanonicalPolicyArtifact.worker(policy),
                     emptySet(),
                     emptyMap(),
                 )
@@ -520,17 +520,17 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
             val target = selected.getConstructor().newInstance()
             val call = selected.getMethod("call")
             val policy = WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowFsRead(jar, template)
                 .allowFsReadWrite(output)
                 .build()
-            PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, selected, setOf(template)).use { resources ->
+            PreparedOperationResources.resolve(policy, selected, setOf(template)).use { resources ->
                 val binding = OperationBinding("actual-operation", OperationAdapter.CALLABLE, resources.implementationSha256, resources.resourceGeneration, mapOf("entryPoint" to "call()I"))
-                val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy), emptySet(), emptyMap())
+                val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(policy), emptySet(), emptyMap())
                 val review = TrustedPolicyReview("external-test-review", document.sha256(), emptySet())
                 val artifact = ReviewedOperationArtifact.load(document.toJson(), review, binding)
                 FileChannel.open(template, StandardOpenOption.WRITE).use { preopened ->
-                    ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout).use { runtime ->
+                    ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout).use { runtime ->
                         val domain = runtime.prepare(artifact, DomainLimits(2, 2), resources)
                         resources.close() // ownership transfer: cannot revoke a live generation
                         assertEquals(

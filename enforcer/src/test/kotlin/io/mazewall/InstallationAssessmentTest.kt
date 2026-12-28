@@ -30,7 +30,11 @@ internal class InstallationAssessmentTest {
 
         val assessment =
             InstallationAssessor.assess(
-                Policy.NO_EXEC_HOTSPOT.definition,
+                ProcessPolicyBuilder
+                    .denyList()
+                    .blockProcessCreation()
+                    .build()
+                    .definition,
                 processWide = true,
                 provider = provider,
                 fallback = bypassFallback,
@@ -84,7 +88,11 @@ internal class InstallationAssessmentTest {
             }
         val assessment =
             InstallationAssessor.assess(
-                Policy.NO_EXEC_HOTSPOT.definition,
+                ProcessPolicyBuilder
+                    .denyList()
+                    .blockProcessCreation()
+                    .build()
+                    .definition,
                 processWide = true,
                 provider = provider,
                 fallback = Platform.FallbackBehavior.FAIL,
@@ -106,7 +114,11 @@ internal class InstallationAssessmentTest {
             }
         val assessment =
             InstallationAssessor.assess(
-                Policy.NO_EXEC_HOTSPOT.definition,
+                ProcessPolicyBuilder
+                    .denyList()
+                    .blockProcessCreation()
+                    .build()
+                    .definition,
                 processWide = false,
                 provider = provider,
                 fallback = Platform.FallbackBehavior.FAIL,
@@ -127,7 +139,8 @@ internal class InstallationAssessmentTest {
                 configureProvider = { mockLandlockAbiVersion = 0 },
                 policy = {
                     WorkerPolicyBuilder
-                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .denyList()
+                        .denyExecutableMappings()
                         .allowFsRead("/tmp")
                         .build()
                         .definition
@@ -141,7 +154,8 @@ internal class InstallationAssessmentTest {
                 configureProvider = { mockLandlockAbiVersion = 5 },
                 policy = {
                     WorkerPolicyBuilder
-                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .denyList()
+                        .denyExecutableMappings()
                         .allowFsRead("/tmp")
                         .build()
                         .definition
@@ -155,7 +169,8 @@ internal class InstallationAssessmentTest {
                 configureProvider = { mockSeccompUserNotifSupported = false },
                 policy = {
                     ProcessPolicyBuilder
-                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .denyList()
+                        .denyExecutableMappings()
                         .addAction(io.mazewall.platform.syscall.SeccompAction.ACT_NOTIFY, Syscall.OPENAT)
                         .build()
                         .definition
@@ -172,7 +187,8 @@ internal class InstallationAssessmentTest {
                 },
                 policy = {
                     ProcessPolicyBuilder
-                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .denyList()
+                        .denyExecutableMappings()
                         .addAction(io.mazewall.platform.syscall.SeccompAction.ACT_NOTIFY, Syscall.OPENAT)
                         .build()
                         .definition
@@ -188,7 +204,13 @@ internal class InstallationAssessmentTest {
                     mockKernelSeccompSupport = false
                     mockLandlockAbiVersion = 0
                 },
-                policy = { Policy.NO_EXEC_HOTSPOT.definition },
+                policy = {
+                    ProcessPolicyBuilder
+                    .denyList()
+                    .blockProcessCreation()
+                    .build()
+                    .definition
+                },
                 expectedStage = InstallationStage.PLATFORM,
                 verifyAssessment = { assertTrue(it.blockingReasons.contains("not Linux")) },
             ),
@@ -198,7 +220,8 @@ internal class InstallationAssessmentTest {
                 configureProvider = { mockCetSupported = false },
                 policy = {
                     ProcessPolicyBuilder
-                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .denyList()
+                        .denyExecutableMappings()
                         .lockIntelCet()
                         .build()
                         .definition
@@ -216,7 +239,8 @@ internal class InstallationAssessmentTest {
                 configureProvider = { mockLandlockAbiVersion = 3 },
                 policy = {
                     WorkerPolicyBuilder
-                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .denyList()
+                        .denyExecutableMappings()
                         .allowTcpConnectPorts(443)
                         .build()
                         .definition

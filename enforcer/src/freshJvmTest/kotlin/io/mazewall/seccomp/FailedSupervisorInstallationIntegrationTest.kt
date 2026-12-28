@@ -70,7 +70,11 @@ class FailedSupervisorInstallationIntegrationTest : BaseIntegrationTest() {
             )
         }
         val executed = AtomicInteger()
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowMmapExec().build()
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .allowMmapExec()
+            .build()
         try {
             Executors.newSingleThreadExecutor().use { worker ->
                 val initial = assertFailsWith<ExecutionException> {

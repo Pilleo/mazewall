@@ -20,7 +20,12 @@ class SecurityBaselineSpecTest {
     @Nested
     @DisplayName("Given PURE_COMPUTE preset")
     inner class PureCompute {
-        private val policy = Policy.PURE_COMPUTE
+        private val policy = WorkerPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .allowJvmClasspath()
+            .build()
 
         @Test
         @DisplayName("It should block all outbound network communication")
@@ -55,7 +60,7 @@ class SecurityBaselineSpecTest {
     @Nested
     @DisplayName("Given NO_EXEC preset")
     inner class NoExec {
-        private val policy = Policy.NO_EXEC
+        private val policy = ProcessPolicyBuilder.denyList().blockProcessCreation().build()
 
         @Test
         @DisplayName("It should block execution but allow network and filesystem")

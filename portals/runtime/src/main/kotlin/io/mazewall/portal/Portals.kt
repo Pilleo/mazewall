@@ -235,7 +235,7 @@ public object Portals {
             mutableListOf<Class<*>>(
                 Portals::class.java,
                 io.mazewall.platform.engine.NativeEngine::class.java,
-                io.mazewall.enforcer.api.ProcessPolicies::class.java,
+                io.mazewall.enforcer.api.ProcessLockdown::class.java,
                 Unit::class.java,
             )
         try {

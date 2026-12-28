@@ -74,7 +74,14 @@ class LandlockExceptionSafetyTest {
         }
         LinuxNative.setEngine(mockEngine)
 
-        val session = LandlockSession(Policy.PURE_COMPUTE_UNSAFE.definition)
+        val session = LandlockSession(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build()
+            .definition,
+        )
         assertFailsWith<NoSuchMethodError> {
             session.applyRuleset()
         }
@@ -98,7 +105,14 @@ class LandlockExceptionSafetyTest {
         }
         LinuxNative.setEngine(mockEngine)
 
-        val session = LandlockSession(Policy.PURE_COMPUTE_UNSAFE.definition)
+        val session = LandlockSession(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build()
+            .definition,
+        )
         assertFailsWith<NoSuchMethodError> {
             session.tryApplyRuleset()
         }

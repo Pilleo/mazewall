@@ -96,6 +96,7 @@ public object Platform {
      * Restores the default RealPlatformProvider.
      */
     @JvmStatic
+    @MazewallInternal
     public fun resetToDefault() {
         synchronized(lock) {
             provider = RealPlatformProvider

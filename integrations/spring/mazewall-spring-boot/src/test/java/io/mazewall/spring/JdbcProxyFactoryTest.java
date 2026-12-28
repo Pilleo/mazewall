@@ -3,7 +3,6 @@ package io.mazewall.spring;
 import static org.junit.jupiter.api.Assertions.*;
 
 import io.mazewall.enforcer.api.ReviewedOperationArtifact;
-import io.mazewall.enforcer.api.RuntimeProfile;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -54,7 +53,7 @@ class JdbcProxyFactoryTest {
             binder = SpringOperationBinder.forTrustedHostCharacterization(beans, dispatch, artifact, guard);
         }
         SpringOperationBinder.Approval approval(Object proxy, ClassLoader loader, String generation) {
-            return new SpringOperationBinder.Approval(artifact, proxy, loader, RuntimeProfile.HOTSPOT_JIT, generation,
+            return new SpringOperationBinder.Approval(artifact, proxy, loader, generation,
                     Set.of(SpringOperationBinder.Phase.BODY, SpringOperationBinder.Phase.TRANSACTION_COMPLETION));
         }
         @Override public void close() { dispatch.close(); jdbc.execute("shutdown"); }

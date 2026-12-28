@@ -52,7 +52,14 @@ class SupervisorInstallTransportTest {
                     native,
                     true,
                     "/unused",
-                    BpfFilter.build(Arch.current(), ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition),
+                    BpfFilter.build(
+                        Arch.current(),
+                        ProcessPolicyBuilder
+                        .denyList()
+                        .denyExecutableMappings()
+                        .build()
+                        .definition,
+                    ),
                     false,
                     onSocketConnected = { _, _ -> error("send never completed") },
                 )
@@ -82,7 +89,14 @@ class SupervisorInstallTransportTest {
                     native,
                     true,
                     "/unused",
-                    BpfFilter.build(Arch.current(), ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition),
+                    BpfFilter.build(
+                        Arch.current(),
+                        ProcessPolicyBuilder
+                        .denyList()
+                        .denyExecutableMappings()
+                        .build()
+                        .definition,
+                    ),
                     false,
                     onSocketConnected = { _, _ -> error("connect denied") },
                 )
@@ -120,7 +134,14 @@ class SupervisorInstallTransportTest {
                 native = native,
                 userNotifSupported = true,
                 socketPath = "/unused",
-                filter = BpfFilter.build(Arch.current(), ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition),
+                filter = BpfFilter.build(
+                    Arch.current(),
+                    ProcessPolicyBuilder
+                    .denyList()
+                    .denyExecutableMappings()
+                    .build()
+                    .definition,
+                ),
                 processWide = false,
                 onSocketConnected = { socket, ready ->
                     native.fileSystem.close(socket)

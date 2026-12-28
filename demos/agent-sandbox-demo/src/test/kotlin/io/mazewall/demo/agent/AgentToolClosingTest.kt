@@ -3,7 +3,6 @@ package io.mazewall.demo.agent
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Supervision
 import io.mazewall.enforcer.api.execution.DrainReport
 import io.mazewall.enforcer.api.execution.ExecutionEnd
@@ -45,10 +44,10 @@ class AgentToolClosingTest {
     fun latePublicationBody() {
         System.setProperty("jdk.lang.Process.launchMechanism", "vfork")
         Supervision.prepareSupervisor()
-        val baseline = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+        val baseline = ProcessPolicyBuilder.denyList()
             .block(Syscall.PTRACE, Syscall.MOUNT, Syscall.UNSHARE, Syscall.CHROOT).build()
         val timeout = Duration.ofSeconds(10)
-        ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, baseline, timeout, timeout).use { runtime ->
+        ManagedRuntime.open(baseline, timeout, timeout).use { runtime ->
             AgentDemoFixture.create().use { fixture ->
                 val publication = HeldPublication(java.util.concurrent.ConcurrentHashMap.newKeySet())
                 AgentTools(runtime, fixture.workspace, publication).use { tools ->

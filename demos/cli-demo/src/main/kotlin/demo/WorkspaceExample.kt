@@ -2,7 +2,7 @@ package demo
 
 import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.InProcessDomain
@@ -29,8 +29,8 @@ internal object WorkspaceExample {
             val sibling = Files.writeString(fixture.root.resolve("sibling.txt"), "private sibling")
             check(Files.readString(sibling) == "private sibling")
             lateinit var worker: Thread
-            OwnedDemoRuntime.run(Policy.NO_EXEC_HOTSPOT) { runtime ->
-                val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+            OwnedDemoRuntime.run(ProcessPolicyBuilder.denyList().blockProcessCreation().build()) { runtime ->
+                val policy = WorkerPolicyBuilder.denyList()
                     .allowJvmClasspath().allowFsRead(workspace).build()
                 val domain = runtime.prepare(policy, DomainLimits(1, 1))
                 worker = OwnedDemoRuntime.await(runtime.submit(domain, Callable { Thread.currentThread() }))

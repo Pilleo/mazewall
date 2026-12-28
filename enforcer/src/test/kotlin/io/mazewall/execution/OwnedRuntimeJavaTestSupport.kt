@@ -32,7 +32,7 @@ internal object OwnedRuntimeJavaTestSupport {
 
             override fun probeCetSupported(): Boolean = false
         })
-        return ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, Duration.ofSeconds(5), Duration.ofSeconds(5))
+        return ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), Duration.ofSeconds(5), Duration.ofSeconds(5))
     }
 
     @JvmStatic

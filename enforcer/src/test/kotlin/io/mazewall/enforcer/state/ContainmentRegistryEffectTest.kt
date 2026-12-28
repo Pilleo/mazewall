@@ -30,7 +30,8 @@ class ContainmentRegistryEffectTest {
         val processState = ContainerState(filterDepth = 4)
         ContainmentStateRegistry.processState = processState
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .block(Syscall.EXECVE)
             .build()
             .definition
@@ -52,7 +53,8 @@ class ContainmentRegistryEffectTest {
         val threadState = ContainerState(filterDepth = 2)
         ContainmentStateRegistry.threadState = threadState
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .allowFsRead("/sandbox")
             .build()
             .definition
@@ -71,7 +73,8 @@ class ContainmentRegistryEffectTest {
         ContainmentStateRegistry.processState = processState
         ContainmentStateRegistry.threadState = ContainerState()
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .block(Syscall.EXECVE)
             .build()
             .definition
@@ -120,7 +123,7 @@ class ContainmentRegistryEffectTest {
     @ValueSource(booleans = [false, true])
     fun `late successful publication cannot erase terminal quarantine`(processWide: Boolean) {
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .block(Syscall.EXECVE)
             .build()
             .definition
@@ -153,7 +156,7 @@ class ContainmentRegistryEffectTest {
 
     @Test
     fun `late publication retains current thread CET proof without promoting process proof`() {
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build().definition
+        val policy = ProcessPolicyBuilder.denyList().build().definition
         val publish = ContainmentRegistryEffectInterpreter.prepare(
             ContainmentRegistryEffect.SeccompInstalled(false, policy),
         )
@@ -179,7 +182,7 @@ class ContainmentRegistryEffectTest {
     fun `thread-scoped delta publication preserves process allow-list exceptions`() {
         val processPolicy =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .defaultAction(SeccompAction.ACT_ERRNO())
                 .allow(Syscall.READ, Syscall.GETPPID)
                 .build()

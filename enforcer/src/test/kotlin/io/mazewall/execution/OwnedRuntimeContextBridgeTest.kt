@@ -12,8 +12,8 @@ import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.PlatformProvider
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.ScopingHandler
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.enforcer.api.TrustedPolicyReview
@@ -105,9 +105,9 @@ abstract class OwnedRuntimeTestBase {
         ContainmentStateRegistry.processState = ContainerState()
     }
 
-    protected fun open(): ManagedRuntime = ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout)
+    protected fun open(): ManagedRuntime = ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout)
 
-    protected fun policy(): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(Syscall.CONNECT).build()
+    protected fun policy(): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> = WorkerPolicyBuilder.denyList().block(Syscall.CONNECT).build()
 
     protected fun compileDirectWorkerJar(directory: Path): Path {
         val source = Files.writeString(
@@ -135,7 +135,7 @@ abstract class OwnedRuntimeTestBase {
             operation.resourceGeneration,
             mapOf("entryPoint" to "call()I"),
         )
-        val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, workerPolicy), emptySet(), emptyMap())
+        val document = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(workerPolicy), emptySet(), emptyMap())
         return ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("operator", document.sha256(), emptySet()), binding)
     }
 
@@ -500,7 +500,7 @@ class OwnedRuntimeContextBridgeTest : OwnedRuntimeTestBase() {
                 override val handlers = mapOf<Syscall, ScopingHandler>(Syscall.CONNECT to { _, _, _ -> true })
             }
             val failure = assertFailsWith<io.mazewall.enforcer.api.ContainmentChildLaunch.Refused> {
-                val allowedConnect = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allow(Syscall.CONNECT).build()
+                val allowedConnect = WorkerPolicyBuilder.denyList().allow(Syscall.CONNECT).build()
                 val domain = runtime.prepare(allowedConnect, DomainLimits(1, 1), scoping)
                 runtime.submit(domain, Callable { entries.incrementAndGet() })
             }
@@ -926,7 +926,7 @@ class OwnedRuntimeContextBridgeTest : OwnedRuntimeTestBase() {
         val root = Files.createTempDirectory("missing-prepared-resource-")
         try {
             open().use { runtime ->
-                val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(root.resolve("missing")).build()
+                val policy = WorkerPolicyBuilder.denyList().allowFsRead(root.resolve("missing")).build()
                 assertFailsWith<java.nio.file.NoSuchFileException> { runtime.prepare(policy, DomainLimits(1, 1)) }
             }
         } finally {
@@ -939,7 +939,7 @@ class OwnedRuntimeContextBridgeTest : OwnedRuntimeTestBase() {
         val root = Files.createTempDirectory("missing-prepared-output-")
         try {
             open().use { runtime ->
-                val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsReadWrite(root.resolve("future-output")).build()
+                val policy = WorkerPolicyBuilder.denyList().allowFsReadWrite(root.resolve("future-output")).build()
                 assertFailsWith<java.nio.file.NoSuchFileException> { runtime.prepare(policy, DomainLimits(1, 1)) }
             }
         } finally {

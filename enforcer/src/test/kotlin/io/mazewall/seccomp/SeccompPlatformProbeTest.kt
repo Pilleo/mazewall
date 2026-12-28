@@ -7,7 +7,6 @@ import io.mazewall.enforcer.api.MockNativeProcess
 import io.mazewall.enforcer.api.MockPlatformProvider
 import io.mazewall.enforcer.api.PolicyCompilationCache
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.compile
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.enforcer.state.ContainmentStateRegistry
@@ -106,7 +105,7 @@ class SeccompPlatformProbeTest {
 
         try {
             val compiled = ProcessPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .build()
                 .definition
                 .compile(Arch.AARCH64)

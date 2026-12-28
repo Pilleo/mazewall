@@ -14,24 +14,30 @@ class InstallationAssessmentMatrixTest {
     enum class PolicyKind(
         val buildDefinition: () -> PolicyDefinition<*>,
     ) {
-        HOTSPOT({ Policy.NO_EXEC_HOTSPOT.definition }),
+        HOTSPOT({
+            ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .build()
+            .definition
+        }),
         LANDLOCK({
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowFsRead("/tmp")
                 .build()
                 .definition
         }),
         USER_NOTIF({
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .addAction(SeccompAction.ACT_NOTIFY, Syscall.OPENAT)
                 .build()
                 .definition
         }),
         INTEL_CET({
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .lockIntelCet()
                 .build()
                 .definition

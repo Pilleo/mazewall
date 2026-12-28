@@ -2,7 +2,6 @@ package demo
 
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.profiler.api.MazewallProfiler
 import io.mazewall.profiler.api.ProfilingResult
@@ -21,7 +20,7 @@ internal class ProfiledFileWorkload(private val configuration: File) {
 }
 
 /** No incomplete-evidence opt-in is available in this demonstration. */
-internal fun compileProfileForDemo(result: ProfilingResult<String>) = result.toPolicy(Policy.PURE_COMPUTE_UNSAFE)
+internal fun compileProfileForDemo(result: ProfilingResult<String>) = result.toPolicy(ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build())
 
 internal fun runProfileAndEnforce(): DemoReport = DemoFixture.create("profile").use { fixture ->
     val configuration = fixture.root.resolve("app_config.json").toFile().apply { writeText("{\"version\":1}") }
@@ -46,7 +45,7 @@ internal fun runProfileAndEnforce(): DemoReport = DemoFixture.create("profile").
     // A content change proves a new read. The profiled path and operation remain identical.
     configuration.writeText("{\"version\":2}")
     // Profile daemon startup precedes this explicit, launch-compatible process baseline.
-    val baseline = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowNonThreadClone().build()
+    val baseline = ProcessPolicyBuilder.denyList().allowNonThreadClone().build()
     OwnedDemoRuntime.run(baseline) { runtime ->
         val domain = runtime.prepare(compiled, DomainLimits(1, 1))
         fun scenario(name: String, expected: ExpectedResult, action: () -> String) {

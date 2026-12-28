@@ -1,7 +1,6 @@
 package consumer;
 
 import io.mazewall.enforcer.api.WorkerPolicyBuilder;
-import io.mazewall.enforcer.api.RuntimeProfile;
 import io.mazewall.enforcer.api.Mazewall;
 import io.mazewall.enforcer.api.MazewallProcess;
 import io.mazewall.enforcer.api.Policy;
@@ -10,6 +9,7 @@ import io.mazewall.enforcer.api.PolicyState;
 import io.mazewall.enforcer.api.ProcAccess;
 import io.mazewall.enforcer.api.ProcessDegradedPolicy;
 import io.mazewall.enforcer.api.ProcessNetworkPolicy;
+import io.mazewall.enforcer.api.ProcessPolicyBuilder;
 import io.mazewall.enforcer.api.ProcessSandboxSpec;
 import io.mazewall.enforcer.api.SandboxedProcess;
 import io.mazewall.enforcer.api.SubprocessChannel;
@@ -39,7 +39,7 @@ public final class JavaApiConsumer {
     }
 
     public static String contextAndCustomPreparation(ManagedRuntime runtime) {
-        var policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build();
+        var policy = WorkerPolicyBuilder.denyList().build();
         var domain = runtime.prepare(policy, new io.mazewall.enforcer.api.execution.DomainLimits(1, 1), () -> java.util.Map.of());
         var contexts = (io.mazewall.enforcer.api.execution.InvocationContextBridge) () ->
             new io.mazewall.enforcer.api.execution.InvocationContextSnapshot(java.util.Map.of("request", "java"), metadata -> () -> {});
@@ -47,18 +47,18 @@ public final class JavaApiConsumer {
     }
 
     public static void main(String[] args) throws IOException {
-        WorkerPolicyBuilder builder = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT);
+        WorkerPolicyBuilder builder = WorkerPolicyBuilder.denyList();
         Policy<PolicyScope.ProcessWideSafe, PolicyState.Uncompiled> baseline =
-            io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build();
+            io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().build();
         if (!baseline.getAllowMmapExec()) throw new AssertionError("Process scope lost its runtime floor");
-        builder.base(Policy.NO_EXEC_HOTSPOT);
+        builder.base(ProcessPolicyBuilder.denyList().blockProcessCreation().build());
         builder.allowFsRead("/tmp/consumer-resource");
         Policy<PolicyScope.ThreadLocalOnly, PolicyState.Uncompiled> policy = builder.build();
         if (policy.getAllowedFsReadPaths().size() != 1
                 || policy.isSyscallAllowed(Syscall.EXECVE)) {
             throw new AssertionError("Packaged Java builder lost requested restrictions");
         }
-        WorkerPolicyBuilder mappings = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowMmapExec(true);
+        WorkerPolicyBuilder mappings = WorkerPolicyBuilder.denyList().allowMmapExec(true);
         Policy<PolicyScope.ThreadLocalOnly, PolicyState.Uncompiled> enabled = mappings.build();
         mappings.allowMmapExec(false);
         if (!enabled.getAllowMmapExec() || mappings.build().getAllowMmapExec()) {

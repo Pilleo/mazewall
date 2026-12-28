@@ -6,7 +6,6 @@ import io.mazewall.enforcer.api.OperationPolicyDocument
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.ScopingHandler
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.enforcer.api.TrustedPolicyReview
@@ -144,7 +143,7 @@ internal class LiveScopingPolicyAndProvenanceTest : ConfinedHelperRuntimeHarness
             }
             val base = (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy.definition
             val changed = Policy<PolicyScope.ThreadLocalOnly, Uncompiled>(base.copy(defaultAction = action, syscallActions = base.syscallActions - Syscall.OPEN))
-            val document = OperationPolicyDocument(fixture.reviewed.document.binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, changed), emptySet(), emptyMap())
+            val document = OperationPolicyDocument(fixture.reviewed.document.binding, CanonicalPolicyArtifact.worker(changed), emptySet(), emptyMap())
             val reviewed = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("operator", document.sha256(), emptySet()), document.binding)
             val calls = AtomicInteger()
             val baselineInstalls = installs.get()
@@ -170,7 +169,7 @@ internal class LiveScopingPolicyAndProvenanceTest : ConfinedHelperRuntimeHarness
                     syscallActions = base.syscallActions + (Syscall.OPEN to SeccompAction.ACT_ALLOW),
                 ),
             )
-            val document = OperationPolicyDocument(fixture.reviewed.document.binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, changed), emptySet(), emptyMap())
+            val document = OperationPolicyDocument(fixture.reviewed.document.binding, CanonicalPolicyArtifact.worker(changed), emptySet(), emptyMap())
             val reviewed = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("operator", document.sha256(), emptySet()), document.binding)
             assertIs<LiveSetup.Refused>(captureWithMissingAgent(fixture.runtime, reviewed, fixture.resources))
             fixture.resources.validate()
@@ -178,10 +177,10 @@ internal class LiveScopingPolicyAndProvenanceTest : ConfinedHelperRuntimeHarness
 
     private fun assertSelectedActionRejected(action: SeccompAction) {
         withRuntime { fixture ->
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).addAction(action, Syscall.OPEN).build()
+            val policy = WorkerPolicyBuilder.denyList().addAction(action, Syscall.OPEN).build()
             val document = OperationPolicyDocument(
                 fixture.reviewed.document.binding,
-                CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy),
+                CanonicalPolicyArtifact.worker(policy),
                 emptySet(),
                 emptyMap(),
             )
@@ -272,8 +271,8 @@ internal class LiveScopingPolicyAndProvenanceTest : ConfinedHelperRuntimeHarness
     @Test
     fun `staticDenyRefusesBeforeNativeBootstrap`() =
         withRuntime { fixture ->
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(Syscall.OPEN).build()
-            val document = OperationPolicyDocument(fixture.reviewed.binding, CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy), emptySet(), emptyMap())
+            val policy = WorkerPolicyBuilder.denyList().block(Syscall.OPEN).build()
+            val document = OperationPolicyDocument(fixture.reviewed.binding, CanonicalPolicyArtifact.worker(policy), emptySet(), emptyMap())
             val denied = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("operator", document.sha256(), emptySet()), fixture.reviewed.binding)
             assertFailsWith<IllegalArgumentException> {
                 captureWithMissingAgent(fixture.runtime, denied, fixture.resources)
@@ -338,8 +337,8 @@ internal class LiveScopingPolicyAndProvenanceTest : ConfinedHelperRuntimeHarness
     @Test
     fun `reviewedRuntimeMismatchRejectsBeforeNativeBootstrap`() =
         withRuntime { fixture ->
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
-            val document = OperationPolicyDocument(fixture.reviewed.binding, CanonicalPolicyArtifact.worker(RuntimeProfile.NATIVE_IMAGE, policy), emptySet(), emptyMap())
+            val policy = WorkerPolicyBuilder.denyList().denyExecutableMappings().build()
+            val document = OperationPolicyDocument(fixture.reviewed.binding, CanonicalPolicyArtifact.worker(policy), emptySet(), emptyMap())
             val other = ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("operator", document.sha256(), emptySet()), fixture.reviewed.binding)
             assertFailsWith<IllegalArgumentException> {
                 captureWithMissingAgent(fixture.runtime, other, fixture.resources)

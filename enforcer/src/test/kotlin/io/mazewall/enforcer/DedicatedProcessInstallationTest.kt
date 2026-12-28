@@ -21,7 +21,13 @@ class DedicatedProcessInstallationTest {
         val outcome = java.util.concurrent.CompletableFuture<Throwable>()
         val thread = Thread.ofVirtual().start {
             try {
-                ContainedExecutors.installOnDedicatedProcess(ProcessPolicies.denyNetwork(RuntimeProfile.HOTSPOT_JIT))
+                ContainedExecutors.installOnDedicatedProcess(
+                    ProcessPolicyBuilder
+                    .denyList()
+                    .allowNonThreadClone()
+                    .blockNetwork()
+                    .build(),
+                )
                 outcome.complete(AssertionError("virtual-thread installation unexpectedly succeeded"))
             } catch (failure: Throwable) {
                 outcome.complete(failure)
@@ -48,11 +54,11 @@ class DedicatedProcessInstallationTest {
             override fun getLandlockCapability(): KernelCapability<Int> = KernelCapability.Available(7)
         })
         val failure = assertThrows(IllegalStateException::class.java) {
-            ContainedExecutors.installOnDedicatedProcess(ProcessPolicies.workerFilesystem(RuntimeProfile.HOTSPOT_JIT))
+            ContainedExecutors.installOnDedicatedProcess(WorkerPolicyBuilder.denyList().allowJvmClasspath().build())
         }
         assertTrue(failure.message.orEmpty().contains("TSYNC"))
         val scopedFailure = assertThrows(IllegalStateException::class.java) {
-            installOnSignalIsolatedDedicatedProcess(ProcessPolicies.workerFilesystem(RuntimeProfile.HOTSPOT_JIT))
+            installOnSignalIsolatedDedicatedProcess(WorkerPolicyBuilder.denyList().allowJvmClasspath().build())
         }
         assertTrue(scopedFailure.message.orEmpty().contains("TSYNC"))
     }
@@ -61,11 +67,17 @@ class DedicatedProcessInstallationTest {
     fun `dedicated worker rejects fallback before installing anything`() {
         System.setProperty("io.mazewall.fallback", "SILENT_BYPASS")
         val failure = assertThrows(IllegalStateException::class.java) {
-            ContainedExecutors.installOnDedicatedProcess(ProcessPolicies.denyNetwork(RuntimeProfile.HOTSPOT_JIT))
+            ContainedExecutors.installOnDedicatedProcess(
+                ProcessPolicyBuilder
+                .denyList()
+                .allowNonThreadClone()
+                .blockNetwork()
+                .build(),
+            )
         }
         assertTrue(failure.message.orEmpty().contains("fallback"))
         val scopedFailure = assertThrows(IllegalStateException::class.java) {
-            installOnSignalIsolatedDedicatedProcess(ProcessPolicies.workerFilesystem(RuntimeProfile.HOTSPOT_JIT))
+            installOnSignalIsolatedDedicatedProcess(WorkerPolicyBuilder.denyList().allowJvmClasspath().build())
         }
         assertTrue(scopedFailure.message.orEmpty().contains("fallback"))
     }

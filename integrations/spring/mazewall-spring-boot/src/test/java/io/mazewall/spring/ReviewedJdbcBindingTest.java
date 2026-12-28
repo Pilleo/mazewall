@@ -61,7 +61,7 @@ class ReviewedJdbcBindingTest {
         return proxy;
     }
     static SpringOperationBinder.Approval approval(ReviewedOperationArtifact artifact, Object proxy) {
-        return new SpringOperationBinder.Approval(artifact, proxy, Outer.class.getClassLoader(), RuntimeProfile.HOTSPOT_JIT,
+        return new SpringOperationBinder.Approval(artifact, proxy, Outer.class.getClassLoader(),
                 "resources-v1", Set.of(SpringOperationBinder.Phase.BODY, SpringOperationBinder.Phase.TRANSACTION_COMPLETION));
     }
 
@@ -75,7 +75,7 @@ class ReviewedJdbcBindingTest {
             beans.registerSingleton("jdbc", new DataSourceTransactionManager(ds));
             var effects = new SpringTransactionEffects();
             var guard = new SpringTransactionGuard(beans, "jdbc", effects);
-            var policy = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build());
+            var policy = CanonicalPolicyArtifact.worker(WorkerPolicyBuilder.denyList().build());
             var outer = new Outer(jdbc);
             var inner = new Inner(jdbc);
             var outerReview = review(outer, "outer", policy, "resources-v1");
@@ -103,8 +103,7 @@ class ReviewedJdbcBindingTest {
             var otherResources = review(inner, "inner", policy, "resources-v2");
             assertThrows(IllegalStateException.class, () -> SpringOperationBinder.forTrustedHostCharacterizationInCommonDomain(
                     beans, dispatch, outerReview, otherResources, guard));
-            var otherPolicy = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT,
-                    WorkerPolicyBuilder.allowList(RuntimeProfile.HOTSPOT_JIT).build());
+            var otherPolicy = CanonicalPolicyArtifact.worker(WorkerPolicyBuilder.allowList().build());
             var otherPermissions = review(inner, "inner", otherPolicy, "resources-v1");
             assertThrows(IllegalStateException.class, () -> SpringOperationBinder.forTrustedHostCharacterizationInCommonDomain(
                     beans, dispatch, outerReview, otherPermissions, guard));

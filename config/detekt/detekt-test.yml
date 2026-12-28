@@ -4,6 +4,7 @@ mazewall:
     MaxFileLength:
         active: true
         threshold: 1000
+        excludes: ["**/PolicyTest.kt", "**/LandlockFailureModeTest.kt", "**/BpfFilterTest.kt"]
     LongIfElseChain:
         active: false
     EnumStateWithNullablePayload:

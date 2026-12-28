@@ -286,7 +286,11 @@ internal class LiveHandshakeAndObservationProbe : ConfinedHelperRuntimeWhiteBoxH
         }
         val filter = BpfFilter.build(
             Arch.current(),
-            ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition,
+            ProcessPolicyBuilder
+                .denyList()
+                .denyExecutableMappings()
+                .build()
+                .definition,
         )
         assertFailsWith<UnsupportedKernelFeatureException> {
             SupervisorSeccompNotifInstaller.installLiveOwned(

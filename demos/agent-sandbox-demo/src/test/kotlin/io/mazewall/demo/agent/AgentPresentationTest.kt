@@ -4,7 +4,6 @@ import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Supervision
 import io.mazewall.enforcer.api.execution.ManagedRuntime
 import io.mazewall.platform.syscall.Syscall
@@ -46,9 +45,9 @@ class AgentPresentationTest {
     private fun openRuntime(): ManagedRuntime {
         System.setProperty("jdk.lang.Process.launchMechanism", "vfork")
         Supervision.prepareSupervisor()
-        val baseline = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+        val baseline = ProcessPolicyBuilder.denyList()
             .allowMmapExec().block(Syscall.PTRACE, Syscall.MOUNT, Syscall.UNSHARE, Syscall.CHROOT).build()
-        return ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, baseline, Duration.ofSeconds(30), Duration.ofSeconds(5))
+        return ManagedRuntime.open(baseline, Duration.ofSeconds(30), Duration.ofSeconds(5))
     }
 
     fun privateNetworkBody() {

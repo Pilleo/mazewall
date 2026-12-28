@@ -2,7 +2,6 @@ package demo
 
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.execution.DrainReport
 import io.mazewall.enforcer.api.execution.IncompleteDrainException
@@ -23,7 +22,7 @@ internal object OwnedDemoRuntime {
     private val timeout = Duration.ofSeconds(10)
 
     fun <T> run(baseline: Policy<PolicyScope.ProcessWideSafe, Uncompiled>, action: (ManagedRuntime) -> T): T {
-        val runtime = ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, baseline, timeout, timeout)
+        val runtime = ManagedRuntime.open(baseline, timeout, timeout)
         retained += runtime
         var primary: Throwable? = null
         try {

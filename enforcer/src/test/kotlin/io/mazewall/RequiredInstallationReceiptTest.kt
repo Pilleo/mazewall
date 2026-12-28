@@ -28,7 +28,7 @@ class RequiredInstallationReceiptTest {
 
     @Test
     fun `installed seccomp alone cannot satisfy requested filesystem restriction`() {
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
+        val policy = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
         val receipt = InstallationReceipt(false, policy.definition, installed = true, landlockApplied = false)
 
         assertFailsWith<IllegalStateException> { receipt.requireInstalled() }
@@ -36,7 +36,7 @@ class RequiredInstallationReceiptTest {
 
     @Test
     fun `requested filesystem restriction and seccomp together satisfy required installation`() {
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
+        val policy = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
         val receipt = InstallationReceipt(false, policy.definition, installed = true, landlockApplied = true)
 
         assertSame(receipt, receipt.requireInstalled())
@@ -44,7 +44,7 @@ class RequiredInstallationReceiptTest {
 
     @Test
     fun `filesystem restriction alone cannot satisfy failed seccomp installation`() {
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
+        val policy = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
         val receipt = InstallationReceipt(false, policy.definition, installed = false, landlockApplied = true)
 
         assertFailsWith<IllegalStateException> { receipt.requireInstalled() }
@@ -54,7 +54,7 @@ class RequiredInstallationReceiptTest {
     fun `partial irreversible progress preserves applied landlock and original failure cause`() {
         val policy =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .filesystem(FileSystemPolicy.DenyAll)
                 .lockIntelCet()
                 .build()
@@ -86,7 +86,7 @@ class RequiredInstallationReceiptTest {
     fun `recorded failure takes precedence over landlock and cet checks in requireInstalled`() {
         val policy =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .filesystem(FileSystemPolicy.DenyAll)
                 .lockIntelCet()
                 .build()
@@ -146,7 +146,7 @@ class RequiredInstallationReceiptTest {
             }
         LinuxNative.setEngine(engine)
 
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/tmp").build()
+        val policy = WorkerPolicyBuilder.denyList().allowFsRead("/tmp").build()
         val receipt = ContainedExecutors.installOnCurrentThread(policy)
 
         assertIs<InstallationReceipt.Outcome.Failed>(receipt.outcome)
@@ -160,7 +160,7 @@ class RequiredInstallationReceiptTest {
     @Test
     fun `bypassed narrower landlock preserves prior irreversible landlock and yields Bypassed outcome`() {
         System.setProperty("io.mazewall.fallback", "WARN_AND_BYPASS")
-        val parentPolicy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/tmp").build()
+        val parentPolicy = WorkerPolicyBuilder.denyList().allowFsRead("/tmp").build()
         ContainmentStateRegistry.threadState = ContainerState().withLandlockPolicy(parentPolicy.definition)
 
         Platform.setProvider(
@@ -178,7 +178,7 @@ class RequiredInstallationReceiptTest {
         )
         LinuxNative.setEngine(MockNativeEngine())
 
-        val narrowerPolicy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
+        val narrowerPolicy = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
         val receipt = ContainedExecutors.installOnCurrentThread(narrowerPolicy)
 
         assertIs<InstallationReceipt.Outcome.Bypassed>(receipt.outcome)

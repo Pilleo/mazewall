@@ -52,7 +52,7 @@ class HighConcurrencyInstallationTest {
     @Test
     fun `high concurrency installation of identical policies`() {
         val executor = Executors.newFixedThreadPool(16)
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val policy = ProcessPolicyBuilder.denyList().build()
         val taskCount = 2000
         val completedCount = AtomicInteger(0)
 
@@ -88,7 +88,7 @@ class HighConcurrencyInstallationTest {
     @Test
     fun `high concurrency installation with exceptions`() {
         val executor = Executors.newFixedThreadPool(16)
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val policy = ProcessPolicyBuilder.denyList().build()
         val taskCount = 1000
         val enteredCount = AtomicInteger()
         val endedCount = AtomicInteger()

@@ -28,7 +28,7 @@ internal object WxRuntimeGuard {
             throw UnsupportedOperationException(
                 "Strict W^X (allowMmapExec = false) is unsupported on HotSpot JVMs ($context): " +
                     "HotSpot requires mmap(PROT_EXEC) for JIT/code-cache allocations and crashes with " +
-                    "VMError::report_and_die on EPERM. Use allowMmapExec = true (RuntimeProfile.HOTSPOT_JIT) " +
+                    "VMError::report_and_die on EPERM. Use allowMmapExec = true (the HotSpot default) " +
                     "or run inside a GraalVM Native Image (Substrate VM).",
             )
         }

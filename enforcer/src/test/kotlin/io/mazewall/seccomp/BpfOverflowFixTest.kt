@@ -40,7 +40,15 @@ class BpfOverflowFixTest {
     @Test
     fun `PURE_COMPUTE_UNSAFE policy builds successfully on current arch`() {
         val arch = Arch.current()
-        val program = BpfFilter.build(arch, Policy.PURE_COMPUTE_UNSAFE.definition)
+        val program = BpfFilter.build(
+            arch,
+            ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build()
+            .definition,
+        )
         val filters = program.instructions
         assertTrue(filters.isNotEmpty())
         println("PURE_COMPUTE_UNSAFE filter size: ${filters.size} instructions")

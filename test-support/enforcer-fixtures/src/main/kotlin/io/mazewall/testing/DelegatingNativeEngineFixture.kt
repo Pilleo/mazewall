@@ -124,6 +124,7 @@ object DelegatingNativeEngineFixture {
 
     @JvmStatic
     @Synchronized
+    @OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
     fun resetAll() {
         installedReal = null
         baselineFdGenerations = emptySet()

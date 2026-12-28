@@ -81,13 +81,13 @@ class LandlockSubsetRealpathTest {
         Files.createSymbolicLink(link, realDir)
 
         ContainedExecutors.installOnCurrentThread(
-            WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(realDir.toString()).build(),
+            WorkerPolicyBuilder.denyList().allowFsRead(realDir.toString()).build(),
         )
 
         // Same dentry spelled through the symlink: must NOT be treated as permission expansion.
         val nested =
             ContainedExecutors.installOnCurrentThread(
-                WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(link.toString()).build(),
+                WorkerPolicyBuilder.denyList().allowFsRead(link.toString()).build(),
             )
         kotlin.test.assertTrue(nested.landlockApplied)
     }
@@ -98,12 +98,12 @@ class LandlockSubsetRealpathTest {
         val allowed = Files.createDirectories(tempDir.resolve("allowed"))
 
         ContainedExecutors.installOnCurrentThread(
-            WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(allowed.toString()).build(),
+            WorkerPolicyBuilder.denyList().allowFsRead(allowed.toString()).build(),
         )
 
         val expansion = assertFailsWith<IllegalStateException> {
             ContainedExecutors.installOnCurrentThread(
-                WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(tempDir.toString()).build(),
+                WorkerPolicyBuilder.denyList().allowFsRead(tempDir.toString()).build(),
             )
         }
         assert(expansion.message!!.contains("Cannot expand"))

@@ -1,7 +1,6 @@
 package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.internal.execution.HelperBinding
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
@@ -172,11 +171,11 @@ class LiveObservationProtocolAndPlanTest {
         val pid = Pid(Math.toIntExact(ProcessHandle.current().pid()))
         val obs = HelperSecurityObservation().observeAncestry(pid, realNative.process.gettid(), HelperSecurityObservation.Lineage.Bootstrap)
         val worker = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsRead(appRoot)
             .allowFsRead(supportFile)
             .build()
-        val artifact = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, worker)
+        val artifact = CanonicalPolicyArtifact.worker(worker)
         val resources = PreparedResourceSet.capture(artifact.definition, realNative)
         try {
             val policyDigest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(artifact.toJson().toByteArray()))

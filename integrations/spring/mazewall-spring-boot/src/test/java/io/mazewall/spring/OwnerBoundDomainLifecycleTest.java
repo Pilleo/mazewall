@@ -64,7 +64,7 @@ class OwnerBoundDomainLifecycleTest {
             out.closeEntry();
         }
         workerLoader = new URLClassLoader(new URL[] { workerJar.toUri().toURL() }, ClassLoader.getPlatformClassLoader());
-        workerPolicy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(workerJar).build();
+        workerPolicy = WorkerPolicyBuilder.denyList().allowFsRead(workerJar).build();
     }
 
     @AfterAll static void closeSharedWorkerLoader() throws Exception {
@@ -164,9 +164,7 @@ class OwnerBoundDomainLifecycleTest {
         final ManagedRuntime runtime;
 
         OwnerScenario(String operationId, Duration drainTimeout) throws Exception {
-            resources = PreparedOperationResources.resolve(
-                    RuntimeProfile.HOTSPOT_JIT,
-                    workerPolicy,
+            resources = PreparedOperationResources.resolve(workerPolicy,
                     workerLoader.loadClass("fixture.DirectWorker"),
                     Set.of());
             var binding = new OperationBinding(
@@ -177,7 +175,7 @@ class OwnerBoundDomainLifecycleTest {
                     Map.of("entryPoint", "call()I"));
             var document = new OperationPolicyDocument(
                     binding,
-                    CanonicalPolicyArtifact.Companion.worker(RuntimeProfile.HOTSPOT_JIT, workerPolicy),
+                    CanonicalPolicyArtifact.Companion.worker(workerPolicy),
                     Set.of(),
                     Map.of());
             reviewed = ReviewedOperationArtifact.load(

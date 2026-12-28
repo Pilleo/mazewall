@@ -3,10 +3,8 @@ package io.mazewall.enforcer
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.PolicyBuilder
 import io.mazewall.enforcer.api.PolicyDefinition
-import io.mazewall.enforcer.api.PolicyPresets
 import io.mazewall.enforcer.api.PolicyScope
-import io.mazewall.enforcer.api.ProcessPolicies
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.engine.JvmFloorPresets
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.platform.syscall.Arch
@@ -21,15 +19,64 @@ import org.junit.jupiter.api.Test
 class SyscallCatalogParityTest {
     @Test
     fun `presets and process policies stay aligned with SyscallGroups`() {
-        val noNetwork = ProcessPolicies.denyNetwork(RuntimeProfile.HOTSPOT_JIT).definition
+        val noNetwork = ProcessPolicyBuilder
+            .denyList()
+            .allowNonThreadClone()
+            .blockNetwork()
+            .build()
+            .definition
         for (sys in SyscallGroups.NETWORK_ALL + SyscallGroups.IO_URING) {
-            assertFalse(PolicyPresets.DEFAULT_SAFE.isSyscallAllowed(sys), "DEFAULT_SAFE must block $sys")
-            assertFalse(PolicyPresets.PURE_COMPUTE_UNSAFE.isSyscallAllowed(sys), "PURE_COMPUTE_UNSAFE must block $sys")
+            assertFalse(
+                ProcessPolicyBuilder
+                .denyList()
+                .blockProcessCreation()
+                .blockNetwork()
+                .blockFilesystemMutations()
+                .build()
+                .definition
+                .isSyscallAllowed(sys),
+                "DEFAULT_SAFE must block $sys",
+            )
+            assertFalse(
+                ProcessPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .build()
+                .definition
+                .isSyscallAllowed(sys),
+                "PURE_COMPUTE_UNSAFE must block $sys",
+            )
             assertFalse(noNetwork.isSyscallAllowed(sys), "ProcessPolicies.denyNetwork must block $sys")
         }
-        assertFalse(PolicyPresets.PURE_COMPUTE_UNSAFE.isSyscallAllowed(Syscall.MEMFD_CREATE))
-        assertFalse(PolicyPresets.NO_NETWORK.isSyscallAllowed(Syscall.RECVMMSG))
-        assertFalse(PolicyPresets.DEFAULT_SAFE.isSyscallAllowed(Syscall.RECVMMSG))
+        assertFalse(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build()
+            .definition
+            .isSyscallAllowed(Syscall.MEMFD_CREATE),
+        )
+        assertFalse(
+            ProcessPolicyBuilder
+            .denyList()
+            .allowNonThreadClone()
+            .blockNetwork()
+            .build()
+            .definition
+            .isSyscallAllowed(Syscall.RECVMMSG),
+        )
+        assertFalse(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .blockNetwork()
+            .blockFilesystemMutations()
+            .build()
+            .definition
+            .isSyscallAllowed(Syscall.RECVMMSG),
+        )
     }
 
     @Test
@@ -152,7 +199,8 @@ class SyscallCatalogParityTest {
             val target = targetDir.toFile()
             val policy =
                 io.mazewall.enforcer.api.WorkerPolicyBuilder
-                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .denyList()
+                    .denyExecutableMappings()
                     .allowFsReadWrite(target)
                     .build()
                     .definition

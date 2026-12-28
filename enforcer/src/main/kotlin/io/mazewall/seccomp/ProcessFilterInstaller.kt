@@ -88,8 +88,23 @@ internal object ProcessFilterInstaller {
             Syscall.IO_URING_REGISTER,
         )
 
-    internal val MAZEWALL_STRICT_BLOCKED_SYSCALLS: Set<Syscall> =
+    internal val MAZEWALL_BLOCKED_SYSCALLS: Set<Syscall> =
         OPENSEARCH_BLOCKED_SYSCALLS + DENY_PROCESS_CREATION_BLOCKED_SYSCALLS + Syscall.CLONE
+
+    internal val IO_URING_SYSCALLS: Set<Syscall> =
+        setOf(Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER, Syscall.IO_URING_REGISTER)
+
+    internal val MEMFD_SYSCALLS: Set<Syscall> =
+        setOf(Syscall.MEMFD_CREATE, Syscall.MEMFD_SECRET)
+
+    internal val NAMESPACE_SYSCALLS: Set<Syscall> =
+        setOf(Syscall.UNSHARE, Syscall.SETNS)
+
+    internal val BPF_AND_USERFAULTFD_SYSCALLS: Set<Syscall> =
+        setOf(Syscall.BPF, Syscall.USERFAULTFD)
+
+    internal val PTRACE_AND_PROCESS_VM_SYSCALLS: Set<Syscall> =
+        setOf(Syscall.PTRACE, Syscall.PROCESS_VM_READV, Syscall.PROCESS_VM_WRITEV, Syscall.PIDFD_GETFD)
 
     internal data class InstalledProcessFilter(
         val filterDepth: Int,
@@ -110,6 +125,25 @@ internal object ProcessFilterInstaller {
     internal fun denyProcessCreationDefinition(allowExecutableMappings: Boolean): PolicyDefinition<PolicyScope.ProcessWideSafe> =
         policyDefinition(DENY_PROCESS_CREATION_BLOCKED_SYSCALLS, allowExecutableMappings)
 
+    internal fun installLocked(
+        policy: PolicyDefinition<PolicyScope.ProcessWideSafe>,
+        native: NativeEngine? = null,
+        cmdlineTokens: List<String>? = null,
+        isSubstrateVm: () -> Boolean = WxRuntimeGuard::isSubstrateVm,
+    ): InstalledProcessFilter {
+        validateInstallPreconditions(policy, cmdlineTokens, isSubstrateVm)
+        return ResourceRetirement.runWithFailureRollback(
+            action = { executeProcessInstall(policy, native, isSubstrateVm) },
+            rollback = { failure ->
+                if (failure !is IncompatiblePolicyException) {
+                    ContainmentRegistryEffectInterpreter.apply(
+                        ContainmentRegistryEffect.InstallationFailed(processWide = true, failure = failure),
+                    )
+                }
+            },
+        )
+    }
+
     internal fun install(
         policy: PolicyDefinition<PolicyScope.ProcessWideSafe>,
         native: NativeEngine? = null,
@@ -117,17 +151,7 @@ internal object ProcessFilterInstaller {
         isSubstrateVm: () -> Boolean = WxRuntimeGuard::isSubstrateVm,
     ): InstalledProcessFilter =
         ContainmentStateRegistry.withProcessWriteLock {
-            validateInstallPreconditions(policy, cmdlineTokens, isSubstrateVm)
-            ResourceRetirement.runWithFailureRollback(
-                action = { executeProcessInstall(policy, native, isSubstrateVm) },
-                rollback = { failure ->
-                    if (failure !is IncompatiblePolicyException) {
-                        ContainmentRegistryEffectInterpreter.apply(
-                            ContainmentRegistryEffect.InstallationFailed(processWide = true, failure = failure),
-                        )
-                    }
-                },
-            )
+            installLocked(policy, native, cmdlineTokens, isSubstrateVm)
         }
 
     private fun validateInstallPreconditions(
@@ -263,8 +287,8 @@ internal object ProcessFilterInstaller {
         val processState = ContainmentStateRegistry.processState
         if (processState.filterDepth > 0 && policy.allowMmapExec && !processState.allowsMmapExec) {
             throw IncompatiblePolicyException(
-                "Cannot apply a policy allowing executable mappings (RuntimeProfile.HOTSPOT_JIT) after " +
-                    "executable mappings were already denied (RuntimeProfile.NATIVE_IMAGE); seccomp filters are irreversible.",
+                "Cannot apply a policy allowing executable mappings after " +
+                    "executable mappings were already denied; seccomp filters are irreversible.",
             )
         }
         when (val decision = FilterInstallationPlanner.plan(policy, processState)) {

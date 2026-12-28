@@ -3,7 +3,6 @@ package io.mazewall.enforcer.diagnostics
 import io.mazewall.enforcer.api.BaseIntegrationTest
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.IsolatedProcessTester
-import io.mazewall.enforcer.api.RuntimeProfile
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
@@ -30,18 +29,18 @@ class NativeCompletionProbeTest : BaseIntegrationTest() {
     @Test
     @EnabledIfLinuxAndSupported
     fun `JVM compatible completion and strict-profile outcomes are recorded in owned children`() {
-        val hot = runProbe(RuntimeProfile.HOTSPOT_JIT, directory.resolve("hot"))
+        val hot = runProbe("HOTSPOT_JIT", directory.resolve("hot"))
         assertTrue(hot.completed)
         assertEquals(0, hot.exitCode)
         assertTrue(Files.readString(hot.journal).contains("phase=WORKER_RETIRED"))
-        val strict = runProbe(RuntimeProfile.NATIVE_IMAGE, directory.resolve("strict"))
+        val strict = runProbe("NATIVE_IMAGE", directory.resolve("strict"))
         assertTrue(Files.readString(strict.journal).contains("profile=NATIVE_IMAGE"))
         assertTrue(strict.exitCode != null)
         if (!strict.completed) assertTrue(strict.fatalReports.isNotEmpty() || Files.size(strict.log) > 0)
     }
 
     private fun runProbe(
-        profile: RuntimeProfile,
+        profile: String,
         output: Path,
     ): ProbeRun {
         Files.createDirectory(output)
@@ -55,7 +54,7 @@ class NativeCompletionProbeTest : BaseIntegrationTest() {
                 "-cp",
                 System.getProperty("java.class.path"),
                 NativeCompletionProbe::class.java.name,
-                profile.name,
+                profile,
                 output.toString(),
             )
         val process =
@@ -76,7 +75,7 @@ class NativeCompletionProbeTest : BaseIntegrationTest() {
         check(finished) { "Owned diagnostic timed out; retain log/owner failure, not a native-crash classification" }
         Files.writeString(
             output.resolve("outcome.json"),
-            """{"profile":"${profile.name}","exit_code":$code,"completed":${code == 0}}""" + "\n",
+            """{"profile":"$profile","exit_code":$code,"completed":${code == 0}}""" + "\n",
         )
         check(Files.exists(output.resolve("journal.txt")) || fatal.isNotEmpty()) {
             "Diagnostic exited without a journal or fatal report; retain $output"
