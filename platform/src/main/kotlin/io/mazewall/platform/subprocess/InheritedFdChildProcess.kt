@@ -234,6 +234,10 @@ public class NativeChildHandle internal constructor(
     override fun retire() {
         closeAllStreams()
     }
+
+    public fun close() {
+        closeAllStreams()
+    }
 }
 
 /**
