@@ -76,6 +76,7 @@ import io.mazewall.enforcer.internal.execution.rethrowScopingFailure
 import io.mazewall.enforcer.internal.execution.runNativeScopingReleaseSteps
 import io.mazewall.enforcer.internal.execution.shouldAwaitScopingDrainRelease
 import io.mazewall.enforcer.internal.execution.submitPreparedScopingClaim
+import io.mazewall.enforcer.internal.execution.submitWithRuntimeAdmission
 import io.mazewall.enforcer.internal.execution.transitionScoping
 import io.mazewall.enforcer.internal.execution.validateConfinedReadConfiguration
 import io.mazewall.enforcer.internal.execution.validateOpenBaseline
@@ -127,6 +128,7 @@ public class ManagedRuntime internal constructor(
         var preparations = 0
         val scoping = RuntimeScopingState()
         val helperDrainFailure = AtomicReference<Throwable?>()
+        val submitPhaser = java.util.concurrent.Phaser(1)
         var nextGeneration = 0L
     }
 
@@ -726,10 +728,7 @@ public class ManagedRuntime internal constructor(
             domain.resource.fail(failure)
             throw failure
         }
-        return synchronized(lock) {
-            requireRuntimeOpen(shared.phase == ManagedRuntimePhase.Open, domain.resource)
-            domain.resource.submit(action)
-        }
+        return submitWithRuntimeAdmission(shared, domain.resource, action)
     }
 
     internal fun diagnostics(domain: InProcessDomain): ExecutionDiagnostics = readDomainDiagnostics(this, shared, domain)

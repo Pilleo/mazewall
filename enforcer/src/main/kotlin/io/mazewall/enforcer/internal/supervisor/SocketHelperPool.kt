@@ -484,11 +484,12 @@ internal class SocketHelperPool private constructor(
         ) {
             outcome.cleanup.attempt {
                 request.retireAfter {
-                    if (synchronized(gate) { cancelled || session.isClosed() }) return@retireAfter
+                    if (session.isClosed() || synchronized(gate) { cancelled }) return@retireAfter
                     val worker = acquireHelper()
+                    val sessionClosed = session.isClosed()
                     val run = synchronized(gate) {
                         helper = worker
-                        !cancelled && !session.isClosed()
+                        !cancelled && !sessionClosed
                     }
                     if (run) outcome.output = request.execute(worker)
                 }
@@ -500,9 +501,10 @@ internal class SocketHelperPool private constructor(
                 outcome.dispose()
                 if (!startupRetained) outcome.cleanup.attempt { retireHelper() }
             }
+            val sessionClosed = session.isClosed()
             val discard = synchronized(gate) {
                 helper = null
-                cancelled || session.isClosed()
+                cancelled || sessionClosed
             }
             if (discard) {
                 if (!startupRetained) outcome.cleanup.attempt { retireHelper() }

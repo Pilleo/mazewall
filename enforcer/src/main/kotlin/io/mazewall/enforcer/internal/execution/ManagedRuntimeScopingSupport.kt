@@ -79,9 +79,9 @@ internal class BoundLiveWorkerAdmission(
     ) {
         synchronized(state.lock) {
             requireLiveWorkerAdmission(preparation, bootstrap, domain)
-            // Live startup cannot reach READY before the unconditional B6 refusal. Audit lock ordering if that guard moves.
-            domain.liveWorkerAdmission.reserve(slot)
         }
+        // Live startup cannot reach READY before the unconditional B6 refusal. Audit lock ordering if that guard moves.
+        domain.liveWorkerAdmission.reserve(slot)
     }
 
     private fun requireLiveWorkerAdmission(

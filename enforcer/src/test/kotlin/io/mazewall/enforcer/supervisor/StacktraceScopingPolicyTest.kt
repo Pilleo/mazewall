@@ -7,7 +7,6 @@ import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
-import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.process.*
 import io.mazewall.platform.socket.*
 import io.mazewall.platform.syscall.*
@@ -42,7 +41,7 @@ class StacktraceScopingPolicyTest {
             StackTraceElement("java.lang.Thread", "run", "Thread.java", 120),
         )
 
-        assertTrue(policy.handlers[Syscall.OPENAT]?.invoke(Tid(1234), listOf("/etc/hosts"), legitStack) ?: true)
-        assertFalse(policy.handlers[Syscall.OPENAT]?.invoke(Tid(1234), listOf("/etc/hosts"), maliciousStack) ?: true)
+        assertTrue(policy.handlers[Syscall.OPENAT]?.invoke(1234, listOf("/etc/hosts"), legitStack) ?: true)
+        assertFalse(policy.handlers[Syscall.OPENAT]?.invoke(1234, listOf("/etc/hosts"), maliciousStack) ?: true)
     }
 }

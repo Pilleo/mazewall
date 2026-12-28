@@ -55,6 +55,8 @@ internal class PortalElasticScaler(
 
     fun maybeScaleOut(requireIdleEmpty: Boolean = true) {
         if (limits.minWorkers >= limits.workers || closed.get()) return
+        val cooldownActive = ownership.isRestartCooldownActive(nanoClock())
+        if (cooldownActive) return
         val shouldSpawn = synchronized(registries.lifecycleGate) { reserveScaleOutSlotLocked(requireIdleEmpty) }
         if (!shouldSpawn) return
         try {
@@ -72,7 +74,6 @@ internal class PortalElasticScaler(
         val maxInFlight = if (requireIdleEmpty) unmetDemand else maxOf(1, waiting)
         val eligible =
             ownership.lifecycle() == ProcessBrokerLifecycle.Running &&
-                !ownership.isRestartCooldownActive(nanoClock()) &&
                 (!requireIdleEmpty || unmetDemand > 0) &&
                 recycleCoordinator.hasWorkerCapacityLocked() &&
                 inFlight < maxInFlight
@@ -94,7 +95,6 @@ internal class PortalElasticScaler(
         val proceed =
             !closed.get() &&
                 ownership.lifecycle() == ProcessBrokerLifecycle.Running &&
-                !ownership.isRestartCooldownActive(nanoClock()) &&
                 hasDemand &&
                 (activeNonStandby + registries.provisionalSlots.size + otherInFlight) < limits.workers
         return SpawnDecision(proceed = proceed, fromZero = recycleCoordinator.isScaledToZeroLocked())
@@ -106,6 +106,7 @@ internal class PortalElasticScaler(
         try {
             var orphan: AcquiredWorker? = null
             try {
+                if (ownership.isRestartCooldownActive(nanoClock())) return
                 val decision = synchronized(registries.lifecycleGate) { shouldProceedWithSpawnLocked(requireIdleEmpty) }
                 if (!decision.proceed) return
                 val spawned = if (decision.fromZero) {

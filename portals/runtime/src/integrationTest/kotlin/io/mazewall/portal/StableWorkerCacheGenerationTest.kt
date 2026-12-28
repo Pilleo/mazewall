@@ -32,7 +32,7 @@ class StableWorkerCacheGenerationTest {
 
         PortalRuntime.open(fixture.config).use { runtime ->
             val failure = assertThrows(PortalWorkerStartupException::class.java) {
-                runtime.warmUp(listOf(fixture.manifest.serviceId))
+                runtime.warmUp(listOf(fixture.manifest.serviceId.value))
             }
             assertInstanceOf(PortalWorkerArtifactUnavailableException::class.java, failure.cause)
             assertEquals(0, preparations.get())

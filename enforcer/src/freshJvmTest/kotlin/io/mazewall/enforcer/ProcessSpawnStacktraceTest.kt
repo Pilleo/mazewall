@@ -35,7 +35,7 @@ class ProcessSpawnStacktraceTest {
         val stackTraceCaptured = java.util.concurrent.atomic
             .AtomicReference<List<StackTraceElement>>()
 
-        val handler: (Tid, List<Any>, List<StackTraceElement>) -> Boolean = { _: Tid, _: List<Any>, stack: List<StackTraceElement> ->
+        val handler: (Int, List<Any>, List<StackTraceElement>) -> Boolean = { _: Int, _: List<Any>, stack: List<StackTraceElement> ->
             System.err.println("DEBUG: EXECVE/EXECVEAT handler called with stack size: ${stack.size}")
             stackTraceCaptured.set(stack)
             execveCalled.set(true)

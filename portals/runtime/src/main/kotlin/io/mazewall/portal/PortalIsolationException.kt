@@ -21,9 +21,9 @@ public class PortalServiceNotFoundException(
 
 public class PortalServiceAmbiguousException(
     contractName: String,
-    candidates: List<PortalServiceId>,
+    candidates: List<String>,
 ) : PortalIsolationException(
-        "portal contract $contractName has multiple bindings: ${candidates.joinToString { it.value }}; select a PortalServiceId explicitly",
+        "portal contract $contractName has multiple bindings: ${candidates.joinToString()}; select a PortalServiceId explicitly",
     )
 
 public class PortalWorkerArtifactUnavailableException(

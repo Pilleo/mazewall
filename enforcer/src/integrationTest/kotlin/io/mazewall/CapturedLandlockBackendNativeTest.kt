@@ -127,7 +127,7 @@ class CapturedLandlockBackendNativeTest : BaseIntegrationTest() {
                 val failure = assertFailsWith<ExecutionException> {
                     val scoping = if (supervised) {
                         object : StacktraceScopingPolicy {
-                            override val handlers = mapOf<io.mazewall.platform.syscall.Syscall, (io.mazewall.platform.lifecycle.Tid, List<Any>, List<StackTraceElement>) -> Boolean>(
+                            override val handlers = mapOf<io.mazewall.platform.syscall.Syscall, (Int, List<Any>, List<StackTraceElement>) -> Boolean>(
                                 io.mazewall.platform.syscall.Syscall.CONNECT to { _, _, _ -> true },
                             )
                         }

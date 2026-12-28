@@ -133,7 +133,7 @@ class PortalWorkerWatchdogAndRecoveryIntegrationTest {
         PortalRuntime.open(config, PortalRestartBudget(maxRestarts = 1, window = Duration.ofSeconds(30))).use { runtime ->
             val service = runtime.get(ValidatedReplyService::class.java, manifest.serviceId)
             var currentPid = runtime
-                .warmUp(listOf(manifest.serviceId))
+                .warmUp(listOf(manifest.serviceId.value))
                 .single()
                 .workerPids
                 .single()

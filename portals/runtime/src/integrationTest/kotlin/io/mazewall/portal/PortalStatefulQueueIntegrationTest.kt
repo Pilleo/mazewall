@@ -27,7 +27,7 @@ class PortalStatefulQueueIntegrationTest {
         )
         val primaryId = fixture.manifest.serviceId
         val worker = PortalRuntime.open(fixture.config).use { runtime ->
-            val health = runtime.warmUp(listOf(primaryId, secondaryId)).single()
+            val health = runtime.warmUp(listOf(primaryId.value, secondaryId.value)).single()
             val pid = health.workerPids.single()
             val primary = runtime.prepare(ValidatedReplyService::class.java, primaryId, ValidatedReplyService::call)
             val secondary = runtime.prepare(SecondaryReplyService::class.java, secondaryId, SecondaryReplyService::call)
@@ -60,7 +60,7 @@ class PortalStatefulQueueIntegrationTest {
         )
         val primaryId = fixture.manifest.serviceId
         val workers = PortalRuntime.open(fixture.config).use { runtime ->
-            val groups = runtime.warmUp(listOf(primaryId, secondaryId)).associateBy { it.isolationGroup }
+            val groups = runtime.warmUp(listOf(primaryId.value, secondaryId.value)).associateBy { it.isolationGroup }
             val primaryPid = groups.getValue(fixture.manifest.isolationGroup).workerPids.single()
             val secondaryPid = groups.getValue("secondary").workerPids.single()
             assertTrue(primaryPid != secondaryPid)
@@ -79,7 +79,7 @@ class PortalStatefulQueueIntegrationTest {
         val fixture = validatedReplyBrokerFixture(directory, limits = PortalRuntimeLimits(workers = 2))
         val id = fixture.manifest.serviceId
         val workers = PortalRuntime.open(fixture.config).use { runtime ->
-            val pids = runtime.warmUp(listOf(id)).single().workerPids
+            val pids = runtime.warmUp(listOf(id.value)).single().workerPids
             assertEquals(2, pids.size)
             val service = runtime.get(ValidatedReplyService::class.java, id)
             assertEquals(pids.map { "pid=$it,calls=1,mode=first" }.toSet(), callBothWorkers(service, "first"))

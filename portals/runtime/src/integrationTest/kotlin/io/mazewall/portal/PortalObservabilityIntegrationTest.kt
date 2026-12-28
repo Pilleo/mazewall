@@ -35,7 +35,7 @@ class PortalObservabilityIntegrationTest {
                 )
             PortalRuntime.open(oneShotFixture.config).use { runtime ->
                 val service = runtime.get(ValidatedReplyService::class.java, oneShotFixture.manifest.serviceId)
-                runtime.warmUp(listOf(oneShotFixture.manifest.serviceId))
+                runtime.warmUp(listOf(oneShotFixture.manifest.serviceId.value))
                 service.call("obs-1")
                 awaitCondition(timeoutMs = 15_000L, description = "standby replenishment") {
                     runtime
@@ -66,7 +66,7 @@ class PortalObservabilityIntegrationTest {
                 )
             PortalRuntime.open(elasticFixture.config).use { runtime ->
                 val service = runtime.get(ValidatedReplyService::class.java, elasticFixture.manifest.serviceId)
-                runtime.warmUp(listOf(elasticFixture.manifest.serviceId))
+                runtime.warmUp(listOf(elasticFixture.manifest.serviceId.value))
                 service.call("wake-obs")
                 awaitCondition(timeoutMs = 15_000L, description = "idle scale-in back to zero") {
                     runtime

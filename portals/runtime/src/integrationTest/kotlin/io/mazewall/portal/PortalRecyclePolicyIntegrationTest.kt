@@ -25,7 +25,7 @@ class PortalRecyclePolicyIntegrationTest {
         )
         PortalRuntime.open(fixture.config, PortalRestartBudget(maxRestarts = 1, window = Duration.ofMinutes(1))).use { runtime ->
             val service = runtime.get(ValidatedReplyService::class.java, fixture.manifest.serviceId)
-            runtime.warmUp(listOf(fixture.manifest.serviceId))
+            runtime.warmUp(listOf(fixture.manifest.serviceId.value))
             val pids = (1..5).map { idx -> parsePid(service.call("oneshot-$idx")) }
             assertEquals(5, pids.toSet().size, "expected 5 distinct worker PIDs under OneShot, got $pids")
             val health = runtime.health().single()

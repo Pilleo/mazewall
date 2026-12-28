@@ -18,8 +18,8 @@ mazewall:
         # Kept false: enabling flags 174 public data classes (including @Serializable DTOs/records across 11 modules).
         # Handle public data-class ABI freezing selectively in dedicated API PRs rather than bulk-breaking Kotlin ergonomics.
         checkPublicDataClasses: false
-        # Kept false pending follow-up PR (4 sites: PortalIsolationException, PortalRuntime, StacktraceScopingPolicy):
-        checkValueClassGenerics: false
+        # Ratcheted Wave 4H toggle:
+        checkValueClassGenerics: true
         # Pre-existing unsigned-type public API pending Tier E unfreeze:
         excludes:
             - "**/ContextId.kt"
@@ -31,8 +31,8 @@ mazewall:
         checkTwoHop: true
     NoBlockingOrNestedSynchronized:
         active: true
-        # Kept false pending follow-up PR (38 two-hop lock-refactor sites across enforcer/platform/portals/profiler):
-        checkTwoHop: false
+        # Ratcheted Wave 4H toggle:
+        checkTwoHop: true
     FatalErrorMustPropagate:
         active: true
         severity: error
@@ -151,7 +151,7 @@ complexity:
         ignoredLabels: []
     LargeClass:
         active: true
-        # Kept at 800 pending follow-up PR (16 classes exceed 550 lines):
+        # Kept at 800 pending sbob PR (7 sbob classes exceed 550 lines; all 9 non-sbob classes are now <= 550):
         allowedLines: 800
     LongMethod:
         active: true

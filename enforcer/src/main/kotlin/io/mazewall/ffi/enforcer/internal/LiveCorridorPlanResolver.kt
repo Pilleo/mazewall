@@ -57,6 +57,7 @@ internal object LiveCorridorPlanResolver {
             "java.util.concurrent.Executors\$RunnableAdapter",
             "io.mazewall.enforcer.internal.execution.OwnedDomain",
             "io.mazewall.enforcer.internal.execution.OwnedDomain\$WorkerRunnable",
+            "io.mazewall.enforcer.internal.execution.OwnedDomainLifecycleOps",
             "io.mazewall.enforcer.internal.execution.OwnedInvocation",
         )
 
