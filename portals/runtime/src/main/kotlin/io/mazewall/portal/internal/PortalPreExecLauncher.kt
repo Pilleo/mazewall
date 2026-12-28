@@ -28,6 +28,7 @@ internal object PortalPreExecLauncher {
     private const val NO_CONTAINER_SUPPORT_FLAG = "-XX:-UseContainerSupport"
     private const val ACTIVE_PROCESSOR_COUNT_PREFIX = "-XX:ActiveProcessorCount="
     private const val JAVA_IO_TMPDIR_PREFIX = "-Djava.io.tmpdir="
+    private const val JAVA_LIBRARY_PATH_PREFIX = "-Djava.library.path="
 
     fun resolvePreExecReadOnlyPaths(
         workerClasspath: String,
@@ -118,6 +119,7 @@ internal object PortalPreExecLauncher {
         scratchDir: Path? = null,
         verifiedAotCache: VerifiedAotCache? = null,
         pinnedClasspathEntries: Map<Path, FileIdentity> = emptyMap(),
+        nativeLibraryBundle: StagedNativeLibraryBundle? = null,
     ): PreExecLandlockLaunchResult {
         require(spec.modulePath.isNotEmpty()) {
             "pre-exec worker requires a valid JPMS modulePath"
@@ -134,10 +136,21 @@ internal object PortalPreExecLauncher {
                     require(real != real.root) { "portal scratch directory must not be filesystem root" }
                 }
             }
+        nativeLibraryBundle?.let { bundle ->
+            PortalNativeLibraryBundle.verifyPinnedStagingDir(bundle.stagingDir)
+        }
         val modulePath = spec.modulePath.joinToString(File.pathSeparator) { it.toString() }
+        // Inject broker-owned -Djava.library.path, --add-modules, and -Djava.io.tmpdir strictly AFTER validateWorkerJvmArgs passes.
         val hardenedArgs =
             buildPreExecJvmArgs(spec.extraJvmArgs, verifiedAotCache = verifiedAotCache) +
-                resolvedScratchDir?.let { listOf("$JAVA_IO_TMPDIR_PREFIX$it") }.orEmpty()
+                resolvedScratchDir?.let { listOf("$JAVA_IO_TMPDIR_PREFIX$it") }.orEmpty() +
+                nativeLibraryBundle
+                    ?.let {
+                    listOf(
+                        "$JAVA_LIBRARY_PATH_PREFIX${it.stagingDir}",
+                        "--add-modules=${it.adapterModule.moduleName}",
+                    )
+                }.orEmpty()
         val hardenedSpec = spec.copy(extraJvmArgs = hardenedArgs)
         val initialCommand = JvmChildProcess.commandLine(hardenedSpec)
         val readOnlyPaths =
@@ -157,6 +170,12 @@ internal object PortalPreExecLauncher {
             val verifiedPath = PortalAotCacheAttestation.verifyPinned(verifiedAotCache)
             pinnedReadOnlyPaths[verifiedPath] = PathPin.Pinned(verifiedAotCache.dev, verifiedAotCache.ino)
         }
+        if (nativeLibraryBundle != null) {
+            val adapter = nativeLibraryBundle.adapterModule
+            val verifiedAdapterPath = PortalClasspath.verifyPinnedFile(adapter.jarPath, adapter.identity)
+            pinnedReadOnlyPaths[verifiedAdapterPath] = adapter.pathPin
+            pinnedReadOnlyPaths.putAll(nativeLibraryBundle.stagedLibraries)
+        }
         return PreExecLandlockLauncher.start(
             PreExecLandlockLaunchRequest(
                 command = context.command,
@@ -167,7 +186,7 @@ internal object PortalPreExecLauncher {
                 redirectErrorStream = true,
                 logNewExec = logNewExec,
                 pinnedReadOnlyPaths = pinnedReadOnlyPaths,
-            ),
+            ).withReadExecutePaths(nativeLibraryBundle?.readExecutePaths.orEmpty()),
         )
     }
 

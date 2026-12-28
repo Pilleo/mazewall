@@ -993,6 +993,24 @@ The [collector setup guide](../../portals/runtime/tools/README.md) lists the
 host prerequisites, account permissions, and recovery steps. The application
 and worker need no audit capabilities.
 
+## Native Library & Static Native Image Backends
+
+To isolate memory-unsafe C/C++ libraries (`ffmpeg`, `libvips`, `sqlite`, `zstd`, `libxml2`), choose between two opt-in fail-closed backends:
+
+### Path A — Static GraalVM Native Image (`PortalNativeImageSpec`)
+
+Configure `PortalIsolateConfig.builder().nativeImage(spec)` with an attested `PortalNativeWorkerMain` ELF binary (`binaryPath`, `sha256`, optional `isolatePerCall`, `idleTimeout`). The broker validates the regular non-symlink binary, ancestor trust chain, TOCTOU-bracketed SHA-256, and ELF64 architecture (`ElfDynamicDependencyParser`), pins `(st_dev, st_ino)` for Landlock read+execute under `ProcAccess.NONE`, spawns over an anonymous FD-3 `AF_UNIX` socketpair, and preserves strict W^X Seccomp (`allowMmapExec = false` — no post-`TSYNC` `dlopen`, no C-level `ForkServer` zygote, no arbitrary `libffi` dispatch).
+
+### Path B — Hardened HotSpot Native Library Bundle (`PortalNativeLibrarySpec`)
+
+Configure `PortalIsolateConfig.builder().nativeLibrary(spec)` (or `PortalRuntimeConfig.builder().nativeLibrary(spec)`) with:
+
+- Exact immutable `.so` artifacts and SHA-256 digests (`PortalNativeLibraryArtifact`).
+- Explicit build-time resolved ELF64 `DT_NEEDED` dependency closure allowlist (`allowedDependencies`), verified directly by the pure-Kotlin `ElfDynamicDependencyParser` (`PT_DYNAMIC` -> `DT_STRTAB` + `DT_NEEDED`).
+- A thin explicit non-open named JPMS adapter module (`adapterModuleName`, `adapterModuleJar`, `adapterModuleSha256`) verified via SHA-256 and `java.lang.module.ModuleDescriptor.read(...)`.
+
+Before launch, the broker stages verified `.so` files in an owner-only immutable `0500` directory, grants `LANDLOCK_ACCESS_FS_EXECUTE` exclusively on that pinned `0500` directory/files (W^X separation: never on writable `EphemeralDir` scratch directories), places only the verified adapter module JAR alongside the 5 trusted Mazewall modules on `--module-path` (`--enable-native-access=io.mazewall.platform,io.mazewall.enforcer,<adapterModuleName>`, never `ALL-UNNAMED`), and injects `-Djava.library.path=<pinned0500Dir>` and `--add-modules=<adapterModuleName>` strictly after `PortalWorkerLaunchSecurity.validateWorkerJvmArgs` passes. Caller-supplied `--enable-native-access`, `-Djava.library.path=`, and `LD_LIBRARY_PATH` remain unconditionally rejected. Untrusted guest JARs remain in the unnamed `--guest-classpath` `URLClassLoader` with zero native access.
+
 ## Inspection
 
 Use `portalCheck` to validate generation and `portalDescribe` to print the

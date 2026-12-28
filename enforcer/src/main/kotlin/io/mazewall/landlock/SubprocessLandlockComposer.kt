@@ -151,6 +151,7 @@ public object SubprocessLandlockComposer {
         abi: Int,
         native: NativeEngine,
         pinnedPaths: Map<Path, PathPin> = emptyMap(),
+        readExecutePaths: Set<Path> = emptySet(),
     ): SubprocessLandlockRuleset {
         if (abi < ABI_MIN_LANDLOCK) {
             return handleMissingLandlock(spec.degradedPolicy)
@@ -159,7 +160,7 @@ public object SubprocessLandlockComposer {
         val accessFs = Landlock.getFullAccessMask(abi)
         val accessNet = netAccessMask(netPorts)
         val ipcScope = if (abi >= ABI_IPC_SCOPING) LandlockIpcScope.SIGNALS_AND_ABSTRACT_UNIX else LandlockIpcScope.NONE
-        val pathGrants = collectPathGrants(spec, executableLinkages, abi, pinnedPaths)
+        val pathGrants = collectPathGrants(spec, executableLinkages, abi, pinnedPaths, readExecutePaths)
 
         return NativeArena.ofConfined().use { arena ->
             with(arena) {
@@ -249,7 +250,7 @@ public object SubprocessLandlockComposer {
         for (spec in config.catalogSpecs) {
             addProcGrants(spec.procAccess, grants)
             addReadOnlyGrants(spec.readOnlyPaths, grants)
-            addReadWriteGrants(spec.readWritePaths, abi, grants)
+            val _ = addReadWriteGrants(spec.readWritePaths, abi, grants)
         }
         return grants
     }
@@ -333,11 +334,12 @@ public object SubprocessLandlockComposer {
             native = native,
         )
 
-    private fun collectPathGrants(
+    internal fun collectPathGrants(
         spec: ProcessSandboxSpec,
         executableLinkages: Map<Path, ElfLinkage>,
         abi: Int,
         pinnedPaths: Map<Path, PathPin> = emptyMap(),
+        readExecutePaths: Set<Path> = emptySet(),
     ): Map<Path, PathGrantMasks> {
         val grants = LinkedHashMap<Path, PathGrantMasks>()
         addExecutableGrants(spec, executableLinkages, grants)
@@ -347,7 +349,8 @@ public object SubprocessLandlockComposer {
         addCharDeviceGrants(abi, grants)
         addProcGrants(spec.procAccess, grants)
         addReadOnlyGrants(spec.readOnlyPaths, grants, pinnedPaths)
-        addReadWriteGrants(spec.readWritePaths, abi, grants)
+        val resolvedRw = addReadWriteGrants(spec.readWritePaths, abi, grants)
+        addReadExecuteGrants(readExecutePaths, resolvedRw, grants, pinnedPaths)
         pinnedPaths.forEach { (path, pin) ->
             if (pin is PathPin.Pinned) {
                 require(grants.containsKey(path)) {
@@ -419,7 +422,7 @@ public object SubprocessLandlockComposer {
         }
     }
 
-    private data class PathGrantMasks(
+    internal data class PathGrantMasks(
         val fileAccess: Long,
         val dirAccess: Long,
         val pin: PathPin,
@@ -445,10 +448,11 @@ public object SubprocessLandlockComposer {
         paths: Set<Path>,
         abi: Int,
         grants: MutableMap<Path, PathGrantMasks>,
-    ) {
+    ): Set<Path> {
         val profile = LandlockAbiProfile(abi)
         val fileRw = profile.subprocessFileRwMask()
         val dirRw = profile.subprocessDirRwMask()
+        val resolvedRw = LinkedHashSet<Path>()
 
         paths.forEach { raw ->
             require(!Files.isSymbolicLink(raw)) {
@@ -458,7 +462,40 @@ public object SubprocessLandlockComposer {
                 "Read-write path does not exist (refusing parent-directory escalation): $raw"
             }
             val resolved = raw.toRealPath(LinkOption.NOFOLLOW_LINKS)
+            resolvedRw.add(resolved)
             mergeGrant(grants, resolved, fileAccess = fileRw, dirAccess = dirRw, pin = PathPin.UnpinnedDirectory)
+        }
+        return resolvedRw
+    }
+
+    /**
+     * Grants read + execute (never write) to immutable broker-pinned native library directories/files.
+     * Enforces W^X separation: rejects any path that overlaps or sits inside a writable grant.
+     */
+    private fun addReadExecuteGrants(
+        paths: Set<Path>,
+        resolvedReadWritePaths: Set<Path>,
+        grants: MutableMap<Path, PathGrantMasks>,
+        pinnedPaths: Map<Path, PathPin> = emptyMap(),
+    ) {
+        val fileAccess = Landlock.LANDLOCK_ACCESS_FS_READ_FILE or Landlock.LANDLOCK_ACCESS_FS_EXECUTE
+        val dirAccess =
+            Landlock.LANDLOCK_ACCESS_FS_READ_FILE or
+                Landlock.LANDLOCK_ACCESS_FS_READ_DIR or
+                Landlock.LANDLOCK_ACCESS_FS_EXECUTE
+        paths.forEach { raw ->
+            require(!Files.isSymbolicLink(raw)) {
+                "Refusing symlink for Landlock read-execute grant: $raw"
+            }
+            require(Files.exists(raw, LinkOption.NOFOLLOW_LINKS)) {
+                "Read-execute path does not exist: $raw"
+            }
+            val resolved = raw.toRealPath(LinkOption.NOFOLLOW_LINKS)
+            require(resolvedReadWritePaths.none { rw -> resolved.startsWith(rw) || rw.startsWith(resolved) }) {
+                "W^X violation: Landlock read-execute path $resolved overlaps writable path"
+            }
+            val pin = pinnedPaths[resolved] ?: PathPin.UnpinnedDirectory
+            mergeGrant(grants, resolved, fileAccess = fileAccess, dirAccess = dirAccess, pin = pin)
         }
     }
 

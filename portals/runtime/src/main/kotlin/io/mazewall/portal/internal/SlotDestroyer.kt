@@ -64,6 +64,7 @@ internal class SlotDestroyer(
                         auditCanary = null,
                         landlockCanary = null,
                         scratchDir = slot.direct?.scratchDir,
+                        nativeLibDir = slot.direct?.nativeLibDir,
                         finalizeAbsent = true,
                         unreapedMessage = "portal worker did not exit after forced termination",
                         unstoppedMessage = "portal worker output pump did not exit",

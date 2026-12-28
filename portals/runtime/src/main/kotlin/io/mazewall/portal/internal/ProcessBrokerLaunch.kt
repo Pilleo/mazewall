@@ -20,6 +20,7 @@ import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.portal.PortalDescriptorIdentity
 import io.mazewall.portal.PortalLaunchProfile
+import io.mazewall.portal.PortalNativeImageSpec
 import io.mazewall.portal.PortalRuntimeLimits
 import io.mazewall.portal.PortalScratchPolicy
 import io.mazewall.portal.PortalSealedSpawner
@@ -108,6 +109,7 @@ private fun attachPreparedProcess(
     when (mode) {
         is LaunchMode.Isolated -> attempt.attachPeer(mode.claim.workerSocket)
         is LaunchMode.SealedSpawnerFd3 -> attempt.attachPeer(mode.claim.workerSocket)
+        is LaunchMode.NativeImageFd3 -> attempt.attachPeer(mode.brokerSocket)
         is LaunchMode.DirectLegacy, is LaunchMode.DirectPreExec -> Unit
     }
     attempt.attachProcess(process)
@@ -126,6 +128,7 @@ private fun acquireWorkerPeer(
     when (mode) {
         is LaunchMode.Isolated -> mode.claim.workerSocket
         is LaunchMode.SealedSpawnerFd3 -> mode.claim.workerSocket
+        is LaunchMode.NativeImageFd3 -> mode.brokerSocket
         is LaunchMode.DirectLegacy, is LaunchMode.DirectPreExec -> {
             val endpoint = checkNotNull(ep) { "portal worker endpoint missing for non-isolated launch" }
             val accepted = context.handshake.acceptWithin(checkNotNull(server), process, endpoint.path, deadline, active)
@@ -143,7 +146,7 @@ private fun acquireWorkerResources(
     active: () -> Boolean,
 ): AcquiredWorker {
     check(active()) { "portal worker acquisition cancelled" }
-    val server = ep?.let { context.sockets.createUnixServer(it.path) }
+    val server = if (context.policy.nativeImage != null) null else ep?.let { context.sockets.createUnixServer(it.path) }
     attempt.attachServer(server)
     check(active()) { "portal worker acquisition cancelled" }
     val instanceId = UUID.randomUUID()
@@ -151,14 +154,15 @@ private fun acquireWorkerResources(
     val auditCanary = attempt.createAuditCanary(context.policy.audit, instanceId)
     val landlockCanary = if (ep != null && context.preparer.usesPreExecLandlock) attempt.createLandlockCanary(instanceId) else null
     val scratchDir = prepareWorkerScratchDir(context, attempt, ep)
-    val canaries = WorkerCanaries(auditCanary, landlockCanary, scratchDir)
+    val nativeLibBundle = PortalNativeLibraryBundle.prepareForSpawn(context, attempt, ep)
+    val canaries = WorkerCanaries(auditCanary, landlockCanary, scratchDir, nativeLibBundle)
     val prepared = context.preparer.prepare(ep, instanceId, parentSession, canaries, deadline, active)
     val mode = prepared.mode
     val process = prepared.process
     attachPreparedProcess(attempt, mode, process)
     val cgroup = when (mode) {
         is LaunchMode.Isolated, is LaunchMode.SealedSpawnerFd3 -> null
-        is LaunchMode.DirectLegacy, is LaunchMode.DirectPreExec ->
+        is LaunchMode.DirectLegacy, is LaunchMode.DirectPreExec, is LaunchMode.NativeImageFd3 ->
             attempt.attachCgroup(context.cgroupController, context.cgroupRoot, process.brokerPid, context.workerProfile)
     }
     check(active()) { "portal worker acquisition cancelled" }
@@ -166,6 +170,7 @@ private fun acquireWorkerResources(
         is LaunchMode.Isolated, is LaunchMode.SealedSpawnerFd3 -> null
         is LaunchMode.DirectLegacy -> mode.audit
         is LaunchMode.DirectPreExec -> mode.audit
+        is LaunchMode.NativeImageFd3 -> mode.audit
     }
     val genStamp = "${prepared.expectedGeneration.inputs}:${prepared.expectedGeneration.manifests}:${prepared.expectedGeneration.runtime}"
     val pump = PortalWorkerOutput(
@@ -192,20 +197,24 @@ private fun acquireWorkerResources(
     } else {
         null
     }
-    context.handshake.authorizeAndAwaitReady(
-        process,
-        channel,
-        prepared.parentSession,
-        prepared.expectedGeneration,
-        preExec,
-        deadline,
-        active,
-        awaitInheritedFdBoot = mode is LaunchMode.SealedSpawnerFd3,
-    )
+    if (mode is LaunchMode.NativeImageFd3) {
+        PortalNativeImageAttestation.awaitStdoutReady(pump, process, deadline, active)
+    } else {
+        context.handshake.authorizeAndAwaitReady(
+            process,
+            channel,
+            prepared.parentSession,
+            prepared.expectedGeneration,
+            preExec,
+            deadline,
+            active,
+            awaitInheritedFdBoot = mode is LaunchMode.SealedSpawnerFd3,
+        )
+    }
     audit?.awaitIdentification(deadline)
     auditRegistration?.canary?.let(Files::deleteIfExists)
     preExec?.landlockCanary?.let(::verifyAndDeleteLandlockCanary)
-    val directResources = attempt.endpoint?.let { DirectWorkerResources(it, cgroup, audit, scratchDir) }
+    val directResources = attempt.endpoint?.let { DirectWorkerResources(it, cgroup, audit, scratchDir, nativeLibBundle?.stagingDir) }
     val slot = WorkerSlot(process, channel, server, pump, directResources)
     attempt.tryTransfer(active) { state.registries.provisionalSlots.add(slot) }
     state.spawned.incrementAndGet()
@@ -234,6 +243,10 @@ private fun verifyPeerAndPreExecMetadata(
                 resolvedClasspath = mode.claim.resolvedModulePath,
                 workerBundle = mode.claim.workerBundle,
             )
+        }
+        is LaunchMode.NativeImageFd3 -> {
+            verifySealedSpawnerPeerCredentials(peer, ProcessHandle.current().pid())
+            mode.preExec
         }
     }
 
@@ -287,6 +300,7 @@ internal data class WorkerCanaries(
     val audit: Path?,
     val landlock: Path?,
     val scratchDir: Path? = null,
+    val nativeLibBundle: StagedNativeLibraryBundle? = null,
 )
 
 internal data class PreExecLaunchMetadata(
@@ -321,6 +335,13 @@ internal sealed interface LaunchMode {
         val preExec: PreExecLaunchMetadata,
         val audit: AuditRegistration?,
     ) : LaunchMode
+
+    data class NativeImageFd3(
+        val process: PortalWorkerLaunchHandle,
+        val brokerSocket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        val preExec: PreExecLaunchMetadata,
+        val audit: AuditRegistration?,
+    ) : LaunchMode
 }
 
 internal data class PreparedWorkerLaunch(
@@ -335,6 +356,7 @@ internal data class PreparedWorkerLaunch(
             is LaunchMode.SealedSpawnerFd3 -> mode.claim.handle
             is LaunchMode.DirectLegacy -> mode.process
             is LaunchMode.DirectPreExec -> mode.process
+            is LaunchMode.NativeImageFd3 -> mode.process
         }
 }
 
@@ -347,10 +369,12 @@ internal class WorkerLaunchPreparer(
     private val limits: PortalRuntimeLimits,
     private val generationCaptures: PortalGenerationCaptures,
     val launcher: ProcessLauncher,
-    private val rawLaunch: RawPortalLaunchSpec? = null,
-    private val runtimeLaunch: RuntimePortalLaunchSpec? = null,
+    private val policy: PortalBrokerPolicy = PortalBrokerPolicy(),
     internal val sealedSpawner: PortalSealedSpawner? = null,
 ) {
+    private val rawLaunch: RawPortalLaunchSpec? get() = policy.rawLaunch
+    private val runtimeLaunch: RuntimePortalLaunchSpec? get() = policy.runtimeLaunch
+    private val nativeImage: PortalNativeImageSpec? get() = policy.nativeImage
     private val launchContract: PortalLaunchContract = launchProfile.contract()
     val usesPreExecLandlock: Boolean
         get() = launcher === RealProcessLauncher && launchProfile.isolatedEndpoint == null && sealedSpawner == null
@@ -363,6 +387,11 @@ internal class WorkerLaunchPreparer(
         deadline: Deadline,
         active: () -> Boolean,
     ): PreparedWorkerLaunch {
+        val nativeLibBundle = canaries.nativeLibBundle
+        val nativeSpec = nativeImage
+        if (nativeSpec != null) {
+            return PortalNativeImageAttestation.prepareLaunch(nativeSpec, limits, endpoint, instanceId, parentSession, canaries, deadline, active)
+        }
         val classpath = requireWorkerClasspath(workerClasspath)
         val moduleSplit = if (canaries.landlock != null || sealedSpawner != null) PortalWorkerModulePath.requireModuleSplit(classpath) else null
         val guestClasspath =
@@ -372,7 +401,7 @@ internal class WorkerLaunchPreparer(
                 emptyList()
             }
         val generation = generationCaptures.measure(deadline, active) { budget ->
-            PortalWorkerModulePath.measureGeneration(classpath, moduleSplit, guestClasspath, rawLaunch, workerLaunch, budget, runtimeLaunch)
+            PortalWorkerModulePath.measureGeneration(classpath, moduleSplit, guestClasspath, rawLaunch, workerLaunch, budget, runtimeLaunch, nativeLibBundle?.adapterModule)
         }
         val group = workerLaunch?.manifests?.firstOrNull()?.isolationGroup
         val mode: LaunchMode
@@ -467,6 +496,7 @@ internal class WorkerLaunchPreparer(
         deadline: Deadline,
         active: () -> Boolean,
     ): Pair<PortalWorkerLaunchHandle, PreExecLaunchMetadata?> {
+        val nativeLibBundle = canaries.nativeLibBundle
         val preExecArgs =
             canaries.landlock
                 ?.let { canary ->
@@ -509,6 +539,7 @@ internal class WorkerLaunchPreparer(
                 classpath = classpath,
                 moduleSplit = moduleSplit,
                 extraJvmArgs = launchProfile.jvmArgs,
+                nativeAdapterModule = nativeLibBundle?.adapterModule,
             )
         val landlockCanary = canaries.landlock ?: return launchLegacyWorker(spec, deadline, active) to null
         return launchPreExecWorker(
@@ -520,6 +551,7 @@ internal class WorkerLaunchPreparer(
             scratchDir = canaries.scratchDir,
             deadline = deadline,
             active = active,
+            nativeLibBundle = nativeLibBundle,
         )
     }
 
@@ -553,6 +585,7 @@ internal class WorkerLaunchPreparer(
         deadline: Deadline,
         active: () -> Boolean,
         verifiedAotCache: VerifiedAotCache? = null,
+        nativeLibBundle: StagedNativeLibraryBundle? = null,
     ): Pair<PortalWorkerLaunchHandle, PreExecLaunchMetadata> {
         val workerBundle = workerLaunch?.artifact?.path
         val resolvedAotCache =
@@ -572,6 +605,7 @@ internal class WorkerLaunchPreparer(
                         scratchDir = scratchDir,
                         verifiedAotCache = resolvedAotCache,
                         pinnedClasspathEntries = runtimeLaunch?.pinnedReadOnlyPaths.orEmpty(),
+                        nativeLibraryBundle = nativeLibBundle,
                     ).also { launchResult = it }
                     .process
             }
@@ -742,6 +776,7 @@ internal class StartupRetirement(
                         auditCanary = attempt.auditCanary,
                         landlockCanary = attempt.landlockCanary,
                         scratchDir = attempt.scratchDir,
+                        nativeLibDir = attempt.nativeLibDir,
                         finalizeAbsent = finalizeAbsent,
                         unreapedMessage = "provisional portal worker did not exit",
                         unstoppedMessage = "provisional portal worker output pump did not exit",

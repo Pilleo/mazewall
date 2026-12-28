@@ -15,6 +15,7 @@ internal data class WorkerRetirementSpec(
     val auditCanary: Path?,
     val landlockCanary: Path?,
     val scratchDir: Path?,
+    val nativeLibDir: Path? = null,
     val finalizeAbsent: Boolean,
     val unreapedMessage: String,
     val unstoppedMessage: String,
@@ -70,6 +71,7 @@ internal object WorkerResourceBundle {
             endpoint = endpoint,
             finalizeAbsent = spec.finalizeAbsent,
             scratchDir = spec.scratchDir,
+            nativeLibDir = spec.nativeLibDir,
             failures = failures,
         )
     }

@@ -1,6 +1,8 @@
 package io.mazewall.portal.internal
 
 import io.mazewall.portal.PortalInstanceMode
+import io.mazewall.portal.PortalNativeImageSpec
+import io.mazewall.portal.PortalNativeLibrarySpec
 import io.mazewall.portal.PortalRestartBudget
 import io.mazewall.portal.PortalScratchPolicy
 import io.mazewall.portal.PortalWorkerLogSink
@@ -20,6 +22,8 @@ internal data class PortalBrokerPolicy(
     val runtimeLaunch: RuntimePortalLaunchSpec? = null,
     val scratchPolicy: PortalScratchPolicy = PortalScratchPolicy.Disabled,
     val logSink: PortalWorkerLogSink? = null,
+    val nativeImage: PortalNativeImageSpec? = null,
+    val nativeLibrary: PortalNativeLibrarySpec? = null,
 ) {
     fun validateLaunchPolicy(
         hasWorkerLaunch: Boolean,
@@ -27,6 +31,19 @@ internal data class PortalBrokerPolicy(
         isStrictLaunch: Boolean,
         hasScopedGrantRoots: Boolean,
     ) {
+        require(nativeImage == null || nativeLibrary == null) {
+            "portal cannot combine PortalNativeImageSpec with PortalNativeLibrarySpec"
+        }
+        if (nativeImage != null) {
+            require(rawLaunch == null && runtimeLaunch == null) {
+                "native image portal cannot be combined with raw or runtime JVM launch"
+            }
+            require(!hasWorkerLaunch) { "native image portal cannot be combined with codegen worker launch" }
+            require(!hasIsolatedEndpoint) { "native image portal does not support isolated launcher endpoints" }
+            require(isStrictLaunch) { "native image portal requires strict launch profile" }
+            require(!hasScopedGrantRoots) { "native image portal does not support service-scoped grant roots" }
+            return
+        }
         val label =
             when {
                 rawLaunch != null -> {

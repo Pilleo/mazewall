@@ -150,6 +150,7 @@ public class ProcessBroker internal constructor(
         require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.minWorkers > 0) { "stateful Portal groups do not support minWorkers == 0" }
         require(workerProfile.maxConcurrencyPerWorker == 1 || limits.recyclePolicy is PortalRecyclePolicy.Reuse) { "maxConcurrencyPerWorker > 1 does not support non-Reuse recyclePolicy" }
         require(workerProfile.maxConcurrencyPerWorker == 1 || limits.minWorkers == limits.workers) { "multiplexed portal workers do not support elastic minWorkers < workers" }
+        require(policy.nativeImage == null || workerProfile.maxConcurrencyPerWorker == 1) { "native image portal workers do not support maxConcurrencyPerWorker > 1" }
         require(!workerProfile.requiresCgroup || cgroupRoot != null || launchProfile.isolatedEndpoint != null) {
             "limited portal worker profile requires a delegated cgroup root"
         }
@@ -259,8 +260,7 @@ public class ProcessBroker internal constructor(
         limits,
         generationCaptures,
         launcher,
-        policy.rawLaunch,
-        policy.runtimeLaunch,
+        policy,
         launchProfile.sealedSpawnerOverride,
     )
     private val spawnContext = BrokerSpawnContext(

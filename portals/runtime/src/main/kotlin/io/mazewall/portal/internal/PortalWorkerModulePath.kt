@@ -120,14 +120,27 @@ internal object PortalWorkerModulePath {
         workerLaunch: PortalWorkerLaunch?,
         budget: PortalMeasurementBudget,
         runtimeLaunch: RuntimePortalLaunchSpec? = null,
+        nativeAdapterModule: VerifiedAdapterModule? = null,
     ): PortalWorkerGeneration =
         when {
             rawLaunch != null -> {
-                val attestedRuntime = moduleSplit?.modulePath?.joinToString(File.pathSeparator) ?: classpath
+                val baseModules = moduleSplit?.modulePath.orEmpty()
+                val attestedRuntime =
+                    if (moduleSplit != null) {
+                        (baseModules + listOfNotNull(nativeAdapterModule?.jarPath)).joinToString(File.pathSeparator)
+                    } else {
+                        classpath
+                    }
                 PortalWorkerGeneration.captureRaw(attestedRuntime, rawLaunch.handlerClassName, rawLaunch.handlerClasspath, budget)
             }
             runtimeLaunch != null -> {
-                val attestedRuntime = moduleSplit?.modulePath?.joinToString(File.pathSeparator) ?: classpath
+                val baseModules = moduleSplit?.modulePath.orEmpty()
+                val attestedRuntime =
+                    if (moduleSplit != null) {
+                        (baseModules + listOfNotNull(nativeAdapterModule?.jarPath)).joinToString(File.pathSeparator)
+                    } else {
+                        classpath
+                    }
                 PortalWorkerGeneration.captureRuntime(
                     attestedRuntime,
                     runtimeLaunch.contractClassName,
@@ -139,7 +152,7 @@ internal object PortalWorkerModulePath {
             }
             moduleSplit != null && (workerLaunch == null || workerLaunch.measurement === PortalGenerationMeasurement.Actual) -> {
                 val receipt = workerLaunch?.let { WorkerBundleMaterializer.verifyLaunch(it.artifact, classpath, budget) }
-                val attestedClasspath = (moduleSplit.modulePath + guestClasspath).joinToString(File.pathSeparator)
+                val attestedClasspath = (moduleSplit.modulePath + listOfNotNull(nativeAdapterModule?.jarPath) + guestClasspath).joinToString(File.pathSeparator)
                 val manifests = workerLaunch?.manifests ?: PortalWorkerGeneration.readManifests(attestedClasspath, budget)
                 PortalWorkerGeneration.capture(
                     classpath = attestedClasspath,
@@ -159,18 +172,39 @@ internal object PortalWorkerModulePath {
         classpath: String,
         moduleSplit: WorkerClasspathSplit?,
         extraJvmArgs: List<String>,
-    ): JvmChildSpec =
-        JvmChildSpec(
+        nativeAdapterModule: VerifiedAdapterModule? = null,
+    ): JvmChildSpec {
+        val effectiveModulePath =
+            if (moduleSplit != null && nativeAdapterModule != null) {
+                moduleSplit.modulePath + listOf(nativeAdapterModule.jarPath)
+            } else {
+                moduleSplit?.modulePath.orEmpty()
+            }
+        val effectiveNativeAccess =
+            if (moduleSplit != null) {
+                if (nativeAdapterModule != null) {
+                    require(nativeAdapterModule.moduleName != "ALL-UNNAMED") {
+                        "native adapter module name must never be ALL-UNNAMED"
+                    }
+                    NATIVE_ACCESS_MODULES + nativeAdapterModule.moduleName
+                } else {
+                    NATIVE_ACCESS_MODULES
+                }
+            } else {
+                emptyList()
+            }
+        return JvmChildSpec(
             mainClass = WORKER_MAIN_CLASS,
             mainArgs = mainArgs,
             maxHeap = maxHeap,
             javaAgents = JavaAgentSelection.None,
             classpath = if (moduleSplit == null) classpath else null,
-            modulePath = moduleSplit?.modulePath.orEmpty(),
-            nativeAccessModules = if (moduleSplit != null) NATIVE_ACCESS_MODULES else emptyList(),
+            modulePath = effectiveModulePath,
+            nativeAccessModules = effectiveNativeAccess,
             mainModule = if (moduleSplit != null) WORKER_MODULE else null,
             extraJvmArgs = extraJvmArgs,
         )
+    }
 
     private fun readExplicitModuleName(entry: Path): String? {
         val isJar =

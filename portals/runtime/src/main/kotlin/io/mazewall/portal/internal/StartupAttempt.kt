@@ -32,6 +32,7 @@ internal class StartupAttempt(
         val auditCanary: Path? = null,
         val landlockCanary: Path? = null,
         val scratchDir: Path? = null,
+        val nativeLibDir: Path? = null,
         val processOutput: java.io.InputStream? = null,
         val diagnosticsPump: PortalWorkerOutput? = null,
     )
@@ -46,6 +47,7 @@ internal class StartupAttempt(
     val auditCanary: Path? get() = resources.auditCanary
     val landlockCanary: Path? get() = resources.landlockCanary
     val scratchDir: Path? get() = resources.scratchDir
+    val nativeLibDir: Path? get() = resources.nativeLibDir
     val processOutput: java.io.InputStream? get() = resources.processOutput
 
     val endpointRetired: Boolean
@@ -83,6 +85,10 @@ internal class StartupAttempt(
 
     fun attachAudit(session: PortalAuditSession) {
         retirementLock.withLock { resources = resources.copy(audit = session) }
+    }
+
+    fun attachNativeLibDir(dir: Path) {
+        retirementLock.withLock { resources = resources.copy(nativeLibDir = dir) }
     }
 
     fun requestRetirement() {
