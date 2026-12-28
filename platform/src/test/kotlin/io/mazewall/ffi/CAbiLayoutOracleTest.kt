@@ -327,6 +327,12 @@ class CAbiLayoutOracleTest {
         assertEquals(NativeConstants.FIOSETOWN.toLong(), actual.getValue("const.FIOSETOWN"))
         assertEquals(NativeConstants.SIOCSPGRP.toLong(), actual.getValue("const.SIOCSPGRP"))
         assertEquals(NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID, actual.getValue("const.SECCOMP_IOCTL_NOTIF_ID_VALID"))
+        actual["const.SECCOMP_FILTER_FLAG_TSYNC"]?.let { tsyncFlag ->
+            assertEquals(NativeConstants.SECCOMP_FILTER_FLAG_TSYNC.toLong(), tsyncFlag)
+        }
+        actual["const.SECCOMP_FILTER_FLAG_LOG"]?.let { logFlag ->
+            assertEquals(NativeConstants.SECCOMP_FILTER_FLAG_LOG.toLong(), logFlag)
+        }
         actual["const.PIDFD_THREAD"]?.let { pidfdThread ->
             assertEquals(NativeConstants.PIDFD_THREAD.toLong(), pidfdThread)
         }

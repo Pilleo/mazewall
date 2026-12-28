@@ -61,6 +61,19 @@ public object PortalWorkerContainment {
         probeCanary: Path?,
         allowScratchFsWrites: Boolean,
         allowMmapExec: Boolean,
+    ): PreExecWorkerContainmentReceipt =
+        installOnPreExecLandlockedDedicatedProcess(
+            probeCanary = probeCanary,
+            allowScratchFsWrites = allowScratchFsWrites,
+            allowMmapExec = allowMmapExec,
+            logSeccompDenials = false,
+        )
+
+    public fun installOnPreExecLandlockedDedicatedProcess(
+        probeCanary: Path?,
+        allowScratchFsWrites: Boolean,
+        allowMmapExec: Boolean,
+        logSeccompDenials: Boolean,
     ): PreExecWorkerContainmentReceipt {
         requirePlatformThread()
         io.mazewall.seccomp.WxRuntimeGuard
@@ -86,6 +99,7 @@ public object PortalWorkerContainment {
             probeCanary = probeCanary,
             allowScratchFsWrites = allowScratchFsWrites,
             allowMmapExec = allowMmapExec,
+            logSeccompDenials = logSeccompDenials,
         )
     }
 
@@ -98,6 +112,7 @@ public object PortalWorkerContainment {
         allowScratchFsWrites: Boolean = false,
         allowMmapExec: Boolean = true,
         isSubstrateVm: () -> Boolean = io.mazewall.seccomp.WxRuntimeGuard::isSubstrateVm,
+        logSeccompDenials: Boolean = false,
     ): PreExecWorkerContainmentReceipt {
         io.mazewall.seccomp.WxRuntimeGuard
             .requireSupported(allowMmapExec, "PortalWorkerContainment.installVerified", isSubstrateVm)
@@ -136,6 +151,7 @@ public object PortalWorkerContainment {
                     isLinux = true,
                     tsyncSupported = true,
                     arch = arch,
+                    logSeccompDenials = logSeccompDenials,
                 ) {
                     publish()
                 }
@@ -159,7 +175,9 @@ public object PortalWorkerContainment {
      * Installs post-exec Landlock ABI 8+ (`LANDLOCK_RESTRICT_SELF_TSYNC` with [LandlockIpcScope.SIGNALS])
      * strictly before compiling/installing [PortalWorkerSeccompComposer] via `SECCOMP_FILTER_FLAG_TSYNC`.
      */
-    public fun installOnPostExecSignalIsolatedDedicatedProcess(): InstallationReceipt {
+    public fun installOnPostExecSignalIsolatedDedicatedProcess(): InstallationReceipt = installOnPostExecSignalIsolatedDedicatedProcess(logSeccompDenials = false)
+
+    public fun installOnPostExecSignalIsolatedDedicatedProcess(logSeccompDenials: Boolean): InstallationReceipt {
         requirePlatformThread()
         check(Platform.isLinux) { "Mazewall requires Linux for kernel-level containment." }
         check(Platform.configuredFallback() == Platform.FallbackBehavior.FAIL) {
@@ -179,6 +197,7 @@ public object PortalWorkerContainment {
             capabilities = capabilities,
             selfPid = ProcessHandle.current().pid().toInt(),
             arch = Arch.current(),
+            logSeccompDenials = logSeccompDenials,
         )
     }
 
@@ -190,6 +209,7 @@ public object PortalWorkerContainment {
         allowScratchFsWrites: Boolean = false,
         allowMmapExec: Boolean = true,
         isSubstrateVm: () -> Boolean = io.mazewall.seccomp.WxRuntimeGuard::isSubstrateVm,
+        logSeccompDenials: Boolean = false,
     ): InstallationReceipt {
         io.mazewall.seccomp.WxRuntimeGuard
             .requireSupported(allowMmapExec, "PortalWorkerContainment.installPostExecVerified", isSubstrateVm)
@@ -252,6 +272,7 @@ public object PortalWorkerContainment {
                 compiled = compiled,
                 native = native,
                 arch = arch,
+                logSeccompDenials = logSeccompDenials,
                 publishSeccomp = publishSeccomp,
             )
             InstallationReceipt
@@ -272,6 +293,7 @@ public object PortalWorkerContainment {
         compiled: CompiledSandbox<*>,
         native: NativeEngine,
         arch: Arch,
+        logSeccompDenials: Boolean = false,
         publishSeccomp: () -> Unit,
     ) {
         try {
@@ -282,6 +304,7 @@ public object PortalWorkerContainment {
                 isLinux = true,
                 tsyncSupported = true,
                 arch = arch,
+                logSeccompDenials = logSeccompDenials,
             ) {
                 publishSeccomp()
             }

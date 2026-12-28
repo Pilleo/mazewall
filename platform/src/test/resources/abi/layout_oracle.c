@@ -355,6 +355,12 @@ int main(void) {
 #ifdef __NR_mq_unlink
     CONST(__NR_mq_unlink);
 #endif
+#ifdef SECCOMP_FILTER_FLAG_TSYNC
+    CONST(SECCOMP_FILTER_FLAG_TSYNC);
+#endif
+#ifdef SECCOMP_FILTER_FLAG_LOG
+    CONST(SECCOMP_FILTER_FLAG_LOG);
+#endif
 #ifdef PIDFD_THREAD
     CONST(PIDFD_THREAD);
 #endif

@@ -40,6 +40,11 @@ public object PortalWorkerMain {
                 }
                 is WorkerLaunchDecision.Ready -> decision.plan
             }
+        val devSocket = plan.devReattachSocket
+        if (devSocket != null) {
+            runDevReattach(devSocket)
+            return
+        }
         when (val preExec = plan.preExec) {
             is PreExecMode.Enabled -> {
                 var preExecReceipt: PreExecWorkerContainmentReceipt? = null
@@ -59,6 +64,8 @@ public object PortalWorkerMain {
                             .installOnPreExecLandlockedDedicatedProcess(
                                 probeCanary = preExec.canary,
                                 allowScratchFsWrites = preExec.allowScratchFsWrites,
+                                allowMmapExec = true,
+                                logSeccompDenials = plan.logSeccompDenials,
                             ).also { receipt ->
                                 preExecReceipt = receipt
                                 if (receipt.signalScopedByLandlock) {
@@ -69,7 +76,15 @@ public object PortalWorkerMain {
                 )
             }
             PreExecMode.Disabled -> {
-                start(plan = plan, requiredPolicy = ::staticWorkerPolicy, installContainment = ::installWorkerContainment)
+                start(
+                    plan = plan,
+                    requiredPolicy = ::staticWorkerPolicy,
+                    installContainment = {
+                        PortalWorkerContainment.installOnPostExecSignalIsolatedDedicatedProcess(
+                            logSeccompDenials = plan.logSeccompDenials,
+                        )
+                    },
+                )
             }
         }
     }
@@ -101,6 +116,8 @@ public object PortalWorkerMain {
         val maxConcurrency: Int = 1,
         val inheritedFd: Int? = null,
         val maxOpenFiles: Int? = null,
+        val logSeccompDenials: Boolean = false,
+        val devReattachSocket: Path? = null,
     )
 
     internal interface WorkerStartupChannel {
@@ -144,11 +161,24 @@ public object PortalWorkerMain {
         if (inheritedFd != null) {
             require(args[0] == "inherited-fd:3") { "Expected socket placeholder 'inherited-fd:3' when --inherited-fd 3 is set" }
         }
+        val logSeccompDenials = PortalWorkerArgs.singleFlag(args, PortalWorkerArgs.LOG_SECCOMP_DENIALS)
+        val devReattachSocket = PortalWorkerDevReattach.parse(args)
+        if (devReattachSocket != null) {
+            require(preExec is PreExecMode.Disabled) { "${PortalWorkerArgs.DEV_REATTACH_SOCKET} cannot be combined with ${PortalWorkerArgs.PRE_EXEC_LANDLOCK}" }
+            require(parentSession == null) { "${PortalWorkerArgs.DEV_REATTACH_SOCKET} cannot be combined with ${PortalWorkerArgs.PARENT_SESSION}" }
+            require(inheritedFd == null) { "${PortalWorkerArgs.DEV_REATTACH_SOCKET} cannot be combined with --inherited-fd" }
+            require(parent.isolatedLaunchId == null) { "${PortalWorkerArgs.DEV_REATTACH_SOCKET} cannot be combined with ${PortalWorkerArgs.ISOLATED_LAUNCH_ID}" }
+        }
+        val effectiveIdleTimeoutMs =
+            io.mazewall.portal.PortalDevReattach.effectiveTimeoutMs(
+                configuredTimeoutMs = idleTimeoutMs,
+                devReattachActive = devReattachSocket != null,
+            )
         return WorkerLaunchDecision.Ready(
             WorkerLaunchPlan(
-                socketPath = args[0],
+                socketPath = devReattachSocket?.toString() ?: args[0],
                 preExec = preExec,
-                idleTimeoutMs = idleTimeoutMs,
+                idleTimeoutMs = effectiveIdleTimeoutMs,
                 rawConfig = rawConfig,
                 parentSession = parentSession,
                 parentTimeoutMs = parent.timeoutMs,
@@ -164,6 +194,8 @@ public object PortalWorkerMain {
                 maxConcurrency = parseMaxConcurrency(args),
                 inheritedFd = inheritedFd,
                 maxOpenFiles = maxOpenFiles,
+                logSeccompDenials = logSeccompDenials,
+                devReattachSocket = devReattachSocket,
             ),
         )
     }
@@ -276,6 +308,14 @@ public object PortalWorkerMain {
             require(raw.isNotEmpty() && !raw.startsWith("--")) { "invalid --audit-canary path" }
             Path.of(raw)
         }
+
+    private fun runDevReattach(devSocket: Path) {
+        io.mazewall.portal.PortalDevReattach
+            .requireAllowed(io.mazewall.portal.PortalContainmentPolicy.CrossPlatformDevOnly)
+        PortalWorkerDevReattach.bindEmitAndAccept(devSocket).use {
+            PortalWorkerBootstrapShell.publishStdoutReady(READY, "portal worker dev reattach")
+        }
+    }
 
     private fun start(
         plan: WorkerLaunchPlan,

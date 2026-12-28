@@ -61,6 +61,7 @@ public object NativeConstants { // Poll events
     public const val SECCOMP_MODE_FILTER: Int = 2
     public const val BPF_MAXINSNS: Int = 4096
     public const val SECCOMP_FILTER_FLAG_TSYNC: Int = 1
+    public const val SECCOMP_FILTER_FLAG_LOG: Int = (1 shl 1)
     public const val SECCOMP_FILTER_FLAG_NEW_LISTENER: Long = (1L shl 3)
     public const val SECCOMP_USER_NOTIF_FLAG_CONTINUE: Long = (1L shl 0)
 

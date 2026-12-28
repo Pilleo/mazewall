@@ -16,7 +16,7 @@ public data class PortalDenialObservation(
     }
 }
 
-public enum class PortalDenialSource { LANDLOCK }
+public enum class PortalDenialSource { LANDLOCK, SECCOMP }
 
 public enum class PortalDenialCoverageFailure { UNVERIFIED, COLLECTOR_LOST, CLOSED }
 
