@@ -6,7 +6,6 @@ import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.sbob.schema.RuntimeProfileCodec
 import io.mazewall.sbob.schema.RuntimeProfileDocument
-import io.mazewall.sbob.schema.SbobFailureException
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files

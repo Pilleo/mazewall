@@ -1,10 +1,6 @@
 package io.mazewall.platform.subprocess
 
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.ffi.memory.ManagedSegment
-import io.mazewall.ffi.memory.NativeArena
-import io.mazewall.ffi.memory.readByte
-import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.fd.FdEpoch
 import io.mazewall.platform.fd.FdOwnership
@@ -14,7 +10,6 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.MazewallInternal
-import io.mazewall.platform.syscall.ErrnoMapping
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException

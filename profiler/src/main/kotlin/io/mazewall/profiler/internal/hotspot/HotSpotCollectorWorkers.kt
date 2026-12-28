@@ -188,7 +188,10 @@ internal class HotSpotCollectorWorkers(
         val thread = Thread.ofPlatform().daemon(true).name("mazewall-hotspot-$role").unstarted {
             try {
                 action()
-            } catch (failure: Throwable) {
+            } catch (failure: Error) {
+                callbacks.event(HotSpotSessionEvent.Failure(failure))
+                throw failure
+            } catch (failure: Exception) {
                 callbacks.event(HotSpotSessionEvent.Failure(failure))
             }
         }

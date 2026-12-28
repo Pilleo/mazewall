@@ -31,32 +31,23 @@ public class TierEFixtureLifecycle(
         var controller: Process? = null
         var primary: Throwable? = null
         try {
-            controller = start()
-            exercise(controller)
-        } catch (
-            @Suppress("TooGenericExceptionCaught")
-            failure: Throwable,
-        ) {
-            // Lifecycle boundary must settle and reclaim containers on any Throwable, including Error.
-            primary = failure
+            primary = io.mazewall.platform.fd.FailureBoundary
+                .captureThrowable {
+                    controller = start()
+                    exercise(controller)
+                }
         } finally {
             var interrupted = Thread.interrupted()
             val failures = mutableListOf<Throwable>()
 
             fun attempt(block: () -> Unit) {
                 interrupted = Thread.interrupted() || interrupted
-                try {
-                    block()
-                } catch (failure: InterruptedException) {
-                    interrupted = true
-                    failures += failure
-                } catch (
-                    @Suppress("TooGenericExceptionCaught")
-                    failure: Throwable,
-                ) {
-                    // Preserve every cleanup Throwable without skipping subsequent lifecycle stages.
-                    failures += failure
-                }
+                io.mazewall.platform.fd.FailureBoundary
+                    .captureThrowable(block)
+                    ?.let { failure ->
+                        if (failure is InterruptedException) interrupted = true
+                        failures += failure
+                    }
             }
             try {
                 var settled = false

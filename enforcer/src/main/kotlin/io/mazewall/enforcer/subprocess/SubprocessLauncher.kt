@@ -46,7 +46,6 @@ import io.mazewall.platform.subprocess.SubprocessReaper
 import io.mazewall.platform.subprocess.SubprocessSocketChannel
 import io.mazewall.platform.subprocess.SubprocessSpawnHelper
 import io.mazewall.platform.subprocess.SubprocessSpawnRequest
-import io.mazewall.platform.subprocess.isFdMissingCloseOnExec
 import io.mazewall.platform.subprocess.normalizeChildStdioFd
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.ErrnoMapping

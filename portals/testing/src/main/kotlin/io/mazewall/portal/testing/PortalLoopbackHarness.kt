@@ -370,7 +370,9 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                             try {
                                 val reply = synthesized.dispatcher.dispatch(impl, methodWire, payload, grants)
                                 LoopbackWorkerResult.Ok(reply)
-                            } catch (failure: Throwable) {
+                            } catch (failure: Error) {
+                                throw failure
+                            } catch (failure: Exception) {
                                 LoopbackWorkerResult.Error(
                                     PortalRemoteFailure(
                                         type = failure.javaClass.name,

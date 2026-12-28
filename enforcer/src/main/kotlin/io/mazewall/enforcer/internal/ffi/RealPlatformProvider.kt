@@ -1,9 +1,11 @@
 package io.mazewall.enforcer.internal.ffi
 
-import io.mazewall.enforcer.api.*
-import io.mazewall.enforcer.diagnostics.*
-import io.mazewall.enforcer.engine.*
-import io.mazewall.enforcer.state.*
+import io.mazewall.enforcer.api.KernelCapability
+import io.mazewall.enforcer.api.Platform
+import io.mazewall.enforcer.api.PlatformProvider
+import io.mazewall.enforcer.api.SeccompMode
+import io.mazewall.enforcer.api.YamaPtraceScope
+import io.mazewall.enforcer.api.availableValueOrZero
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.landlock.LandlockCapabilityProbe
 import io.mazewall.platform.MazewallException

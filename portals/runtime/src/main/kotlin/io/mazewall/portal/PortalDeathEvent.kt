@@ -1,7 +1,6 @@
 // @ref: docs/architecture/portals.md
 package io.mazewall.portal
 
-import io.mazewall.enforcer.api.MazewallExperimental
 import java.time.Instant
 
 /** Broker-authoritative reason for retiring a portal worker slot. */

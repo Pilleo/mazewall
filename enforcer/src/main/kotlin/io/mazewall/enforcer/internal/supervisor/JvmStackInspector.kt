@@ -1,10 +1,5 @@
 package io.mazewall.enforcer.internal.supervisor
 
-import io.mazewall.enforcer.api.*
-import io.mazewall.enforcer.diagnostics.*
-import io.mazewall.enforcer.engine.*
-import io.mazewall.enforcer.state.*
-
 internal sealed interface ScopingValidationState {
     public class SafeToValidate private constructor(
         public val rawStack: Array<StackTraceElement>,

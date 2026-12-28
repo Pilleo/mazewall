@@ -33,18 +33,6 @@ kotlin {
     abiValidation()
 }
 
-afterEvaluate {
-    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-        val cleanArgs =
-            compilerOptions.freeCompilerArgs
-                .get()
-                .toList()
-                .filterNot { it.contains("MazewallInternal") }
-        compilerOptions.freeCompilerArgs.set(cleanArgs)
-        compilerOptions.optIn.set(emptyList())
-    }
-}
-
 tasks.withType<Jar>().configureEach {
     manifest {
         attributes("Automatic-Module-Name" to "io.mazewall.sbob.graalvm")

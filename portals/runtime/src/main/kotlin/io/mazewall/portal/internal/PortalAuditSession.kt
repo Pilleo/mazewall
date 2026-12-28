@@ -35,7 +35,6 @@ internal class PortalAuditMonitor(
     private val verified = mutableSetOf<UUID>()
     private var closed = false
 
-    @Synchronized
     fun watch(
         id: UUID,
         pid: Long,
@@ -43,47 +42,66 @@ internal class PortalAuditMonitor(
         canary: Path,
         startCollector: Boolean = true,
     ): PortalAuditSession {
-        check(!closed)
-        provisional.add(id)
-        refresh(PortalDenialCoverageFailure.UNVERIFIED)
+        val record = synchronized(this) {
+            check(!closed)
+            provisional.add(id)
+            coverageRecordLocked(PortalDenialCoverageFailure.UNVERIFIED)
+        }
+        reader.publish(record)
         return PortalAuditSession(config, id, pid, canary, this, group, startCollector)
     }
 
-    @Synchronized
     fun verified(id: UUID) {
-        if (id in provisional || id in serving) {
-            verified.add(id)
-            refresh(PortalDenialCoverageFailure.UNVERIFIED)
+        val record = synchronized(this) {
+            if (id in provisional || id in serving) {
+                verified.add(id)
+                coverageRecordLocked(PortalDenialCoverageFailure.UNVERIFIED)
+            } else {
+                null
+            }
         }
+        record?.let(reader::publish)
     }
 
-    @Synchronized
     fun publish(id: UUID) {
-        if (provisional.remove(id) || id in serving) {
-            serving.add(id)
-            refresh(PortalDenialCoverageFailure.UNVERIFIED)
+        val record = synchronized(this) {
+            if (provisional.remove(id) || id in serving) {
+                serving.add(id)
+                coverageRecordLocked(PortalDenialCoverageFailure.UNVERIFIED)
+            } else {
+                null
+            }
         }
+        record?.let(reader::publish)
     }
 
-    @Synchronized
     fun observed(denial: WorkerPolicyDenial) {
-        if (denial.workerInstanceId in verified) reader.publish(PortalDenialRecord.Observed(denial))
+        val isVerified = synchronized(this) { denial.workerInstanceId in verified }
+        if (isVerified) reader.publish(PortalDenialRecord.Observed(denial))
     }
 
-    @Synchronized
     fun lost(id: UUID) {
-        if (verified.remove(id)) {
+        val record = synchronized(this) {
+            if (verified.remove(id)) {
+                coverageRecordLocked(PortalDenialCoverageFailure.COLLECTOR_LOST)
+            } else {
+                null
+            }
+        }
+        if (record != null) {
             reader.publish(PortalDenialRecord.Gap(PortalDenialGapReason.SOURCE_LOSS))
-            refresh(PortalDenialCoverageFailure.COLLECTOR_LOST)
+            reader.publish(record)
         }
     }
 
-    @Synchronized
     fun retired(id: UUID) {
-        provisional.remove(id)
-        serving.remove(id)
-        verified.remove(id)
-        refresh(PortalDenialCoverageFailure.UNVERIFIED)
+        val record = synchronized(this) {
+            provisional.remove(id)
+            serving.remove(id)
+            verified.remove(id)
+            coverageRecordLocked(PortalDenialCoverageFailure.UNVERIFIED)
+        }
+        reader.publish(record)
     }
 
     @Synchronized
@@ -94,20 +112,22 @@ internal class PortalAuditMonitor(
         }
     }
 
-    @Synchronized
     fun closed() {
-        closed = true
-        refresh(PortalDenialCoverageFailure.CLOSED)
+        val record = synchronized(this) {
+            closed = true
+            coverageRecordLocked(PortalDenialCoverageFailure.CLOSED)
+        }
+        reader.publish(record)
     }
 
-    private fun refresh(failure: PortalDenialCoverageFailure) {
+    private fun coverageRecordLocked(failure: PortalDenialCoverageFailure): PortalDenialRecord.CoverageChanged {
         val coverage = when {
             closed -> PortalDenialCoverage.Unavailable(PortalDenialCoverageFailure.CLOSED)
             serving.isNotEmpty() && serving.all { it in verified } -> PortalDenialCoverage.Active(PortalDenialSource.LANDLOCK)
             serving.isEmpty() && verified.isNotEmpty() && verified == provisional -> PortalDenialCoverage.Active(PortalDenialSource.LANDLOCK)
             else -> PortalDenialCoverage.Unavailable(failure)
         }
-        reader.publish(PortalDenialRecord.CoverageChanged(coverage))
+        return PortalDenialRecord.CoverageChanged(coverage)
     }
 }
 

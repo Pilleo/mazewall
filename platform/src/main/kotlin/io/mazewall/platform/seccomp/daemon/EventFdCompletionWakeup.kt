@@ -48,7 +48,9 @@ public interface SessionCompletionWakeup :
         try {
             retire()
             SessionRetirement.Complete
-        } catch (failure: Throwable) {
+        } catch (failure: Error) {
+            throw failure
+        } catch (failure: Exception) {
             SessionRetirement.Unknown(failure)
         }
 }
@@ -178,7 +180,10 @@ public class EventFdCompletionWakeup private constructor(
             retirement.finish()
             synchronized(gate) { state = State.Complete }
             SessionRetirement.Complete
-        } catch (problem: Throwable) {
+        } catch (problem: Error) {
+            synchronized(gate) { state = State.Unknown(problem) }
+            throw problem
+        } catch (problem: Exception) {
             synchronized(gate) { state = State.Unknown(problem) }
             SessionRetirement.Unknown(problem)
         }
@@ -186,6 +191,8 @@ public class EventFdCompletionWakeup private constructor(
 
     public companion object {
         private const val COUNTER_BYTES = 8L
+        private const val SYS_EVENTFD2_AMD64 = 290L
+        private const val SYS_EVENTFD2_AARCH64 = 19L
         private const val EFD_NONBLOCK = NativeConstants.O_NONBLOCK
         private const val EFD_CLOEXEC = NativeConstants.O_CLOEXEC
 
@@ -194,8 +201,8 @@ public class EventFdCompletionWakeup private constructor(
             allocateBuffer: (NativeArena) -> ManagedSegment = { it.allocate(COUNTER_BYTES) },
         ): EventFdCompletionWakeup {
             val syscallNumber = when (Arch.current()) {
-                Arch.AMD64 -> 290L
-                Arch.AARCH64 -> 19L
+                Arch.AMD64 -> SYS_EVENTFD2_AMD64
+                Arch.AARCH64 -> SYS_EVENTFD2_AARCH64
             }
             val flags = EFD_NONBLOCK or EFD_CLOEXEC.toLong()
             val result = engine.raw

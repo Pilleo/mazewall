@@ -286,27 +286,31 @@ internal class JdkRuntimeIndex private constructor(
             first: Closeable,
             second: Closeable,
         ) {
-            var failure: Throwable? = null
-            try {
-                first.close()
-            } catch (
-                // SUPPRESSION-RATIONALE: [cleanup-boundary] Always proceed to close second resource and merge failures fatal-first.
-                @Suppress("TooGenericExceptionCaught")
-                caught: Throwable,
-            ) {
-                failure = mergeFailure(failure, caught)
-            }
-            try {
-                second.close()
-            } catch (
-                // SUPPRESSION-RATIONALE: [cleanup-boundary] Merge second close failure fatal-first with any prior failure.
-                @Suppress("TooGenericExceptionCaught")
-                caught: Throwable,
-            ) {
-                failure = mergeFailure(failure, caught)
-            }
+            var failure: Throwable? = closeAndMergeOptional(null, first)
+            failure = closeAndMergeOptional(failure, second)
             failure?.let { throw it }
         }
+
+        private fun closeAndMergeOptional(
+            current: Throwable?,
+            resource: Closeable,
+        ): Throwable? =
+            try {
+                resource.close()
+                current
+            } catch (
+                // SUPPRESSION-RATIONALE: [cleanup-boundary] Always proceed to close remaining resources and merge failures fatal-first.
+                @Suppress("TooGenericExceptionCaught")
+                caught: Error,
+            ) {
+                throw mergeFailure(current, caught)
+            } catch (
+                // SUPPRESSION-RATIONALE: [cleanup-boundary] Always proceed to close remaining resources and merge failures fatal-first.
+                @Suppress("TooGenericExceptionCaught")
+                caught: Exception,
+            ) {
+                mergeFailure(current, caught)
+            }
 
         private fun closeAndMerge(
             primary: Throwable,
@@ -319,7 +323,13 @@ internal class JdkRuntimeIndex private constructor(
             } catch (
                 // SUPPRESSION-RATIONALE: [cleanup-boundary] Merge rollback close failure fatal-first with primary failure.
                 @Suppress("TooGenericExceptionCaught")
-                cleanup: Throwable,
+                cleanup: Error,
+            ) {
+                throw mergeFailure(primary, cleanup)
+            } catch (
+                // SUPPRESSION-RATIONALE: [cleanup-boundary] Merge rollback close failure fatal-first with primary failure.
+                @Suppress("TooGenericExceptionCaught")
+                cleanup: Exception,
             ) {
                 mergeFailure(primary, cleanup)
             }

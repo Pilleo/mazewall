@@ -143,6 +143,7 @@ tasks.register<JavaExec>("cpdCheck") {
         listOf(
             "cpd",
             "--minimum-tokens",
+            // Next remaining hit is 153 tokens (RuntimeProfileDocument DTO field list); lower further in follow-up PR.
             "155",
             "--language",
             "kotlin",

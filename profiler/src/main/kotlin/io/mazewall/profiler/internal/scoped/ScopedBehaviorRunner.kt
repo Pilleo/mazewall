@@ -117,8 +117,9 @@ internal class ScopedBehaviorEngine(
 
     private fun harnessExclusions(): HarnessExclusionDetector.Detection {
         cachedHarness?.let { return it }
+        val detected = HarnessExclusionDetector.detect(sensor)
         return synchronized(this) {
-            cachedHarness ?: HarnessExclusionDetector.detect(sensor).also { cachedHarness = it }
+            cachedHarness ?: detected.also { cachedHarness = it }
         }
     }
 

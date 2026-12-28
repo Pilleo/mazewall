@@ -30,7 +30,7 @@ internal object PortalBrokerWatchdog {
         try {
             channel.stopPollerForHalt()
         } catch (_: Throwable) {
-            // Proceed immediately to halt(1) regardless of cleanup state.
+            Runtime.getRuntime().halt(1)
         } finally {
             Runtime.getRuntime().halt(1)
         }
@@ -45,6 +45,7 @@ internal object PortalBrokerWatchdog {
         try {
             channel.pollPeerDisconnected()
         } catch (_: Throwable) {
+            if (active.get()) Runtime.getRuntime().halt(1)
             active.get()
         }
 

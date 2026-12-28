@@ -9,7 +9,6 @@ import io.mazewall.platform.MazewallException
 import io.mazewall.platform.daemon.DiagnosticLevel
 import io.mazewall.platform.daemon.DiagnosticSink
 import io.mazewall.platform.engine.NativeEngine
-import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor

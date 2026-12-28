@@ -1,7 +1,6 @@
 package io.mazewall.sbob.graalvm
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 // @ref: docs/architecture/proposal-sbob-graalvm-native.md

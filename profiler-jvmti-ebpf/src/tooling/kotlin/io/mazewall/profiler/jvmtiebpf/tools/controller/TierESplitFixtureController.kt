@@ -666,7 +666,9 @@ public object TierESplitFixtureController {
             var paused = false
             var primary: Throwable? = null
             try {
-                Files.createFile(shared.resolve("start"))
+                primary = io.mazewall.platform.fd.FailureBoundary
+                    .captureThrowable {
+                        Files.createFile(shared.resolve("start"))
                 await(Duration.ofSeconds(10), "attached target reuse gate") { Files.isRegularFile(ready) && Files.size(ready) > 0 }
                 check(command(engine("inspect", "-f", "{{.State.Running}}", targetName)).output.trim() == "true") {
                     "Target exited before real-reuse attach gate"
@@ -760,12 +762,7 @@ public object TierESplitFixtureController {
                 command(engine("logs", targetName), Duration.ofSeconds(10), artifacts.resolve("target.log"))
                 command(engine("logs", collectorName), Duration.ofSeconds(10), artifacts.resolve("collector.log"))
                 Files.copy(shared.resolve("definitions/orders.marker-proof"), artifacts.resolve("marker-version-proof.txt"))
-            } catch (
-                @Suppress("TooGenericExceptionCaught")
-                failure: Throwable,
-            ) {
-                // Must unpause collector and shut down probe executor on any Throwable.
-                primary = failure
+                    }
             } finally {
                 if (paused) {
                     primary = unpauseCollector(engine("unpause", collectorName), primary)

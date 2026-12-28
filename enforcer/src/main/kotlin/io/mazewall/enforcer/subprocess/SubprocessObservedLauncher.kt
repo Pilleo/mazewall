@@ -8,7 +8,6 @@ import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.ProcessNetworkPolicy
 import io.mazewall.enforcer.api.ProcessSandboxSpec
 import io.mazewall.enforcer.api.SandboxedProcess
-import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.enforcer.api.UnsupportedPlatformException
 import io.mazewall.enforcer.state.ContainmentStateRegistry
 import io.mazewall.platform.engine.LinuxNative

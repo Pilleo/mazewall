@@ -23,7 +23,6 @@ import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.MazewallInternal
 import java.io.IOException
 import java.lang.foreign.MemorySegment
-import java.lang.foreign.ValueLayout
 
 @MazewallInternal
 public class SeqpacketMessage(

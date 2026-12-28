@@ -16,8 +16,9 @@ fun main(args: Array<String>) {
     System.setProperty("log4j2.enableJndiLookup", "false")
     System.setProperty("log4j2.enableJndiLdap", "false")
     System.setProperty("log4j2.enableJndi", "false")
-    SpringApplication(VulnAppApplication::class.java)
-        .apply {
-        addListeners(MazewallProtectionBootstrap())
-    }.run(*args)
+    val app = SpringApplication(VulnAppApplication::class.java)
+    app.addListeners(MazewallProtectionBootstrap())
+    // SUPPRESSION-RATIONALE: [host-boundary] SpringApplication.run(vararg String) requires array spread at process startup.
+    @Suppress("SpreadOperator")
+    app.run(*args)
 }

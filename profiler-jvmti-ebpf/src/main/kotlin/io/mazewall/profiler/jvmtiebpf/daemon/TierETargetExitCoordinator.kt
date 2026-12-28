@@ -54,7 +54,9 @@ internal class TierETargetExitCoordinator(
                 TierEProcessIdentityCheck.MATCHED -> null
                 TierEProcessIdentityCheck.EXITED, TierEProcessIdentityCheck.REUSED -> TierETargetExit.IdentityChanged
             }
-        } catch (cause: Throwable) {
+        } catch (cause: Error) {
+            throw cause
+        } catch (cause: Exception) {
             TierETargetExit.ObservationFailed(cause)
         }
     }

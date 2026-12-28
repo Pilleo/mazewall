@@ -27,8 +27,6 @@ internal class TraceeAuthorityWorkFactory(
     ): NotificationWork {
         val preRead = replies.validatePreRead(notification.id)
         if (preRead == null) {
-            // SUPPRESSION-RATIONALE: [ownership-transfer] Returned NotificationWork is owned and retired by the session handler.
-            @Suppress("MissingUseCall")
             return object : NotificationWork {
                 context(arena: NativeArena)
                 override fun poll(): NotificationProgress =

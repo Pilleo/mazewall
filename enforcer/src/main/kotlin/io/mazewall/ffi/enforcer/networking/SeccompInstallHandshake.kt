@@ -127,7 +127,10 @@ internal class SeccompInstallHandshake(
             if (!appliedPublished) {
                 try {
                     onFilterApplied()
-                } catch (failure: Throwable) {
+                } catch (failure: Error) {
+                    publicationFailure = failure
+                    throw failure
+                } catch (failure: Exception) {
                     publicationFailure = failure
                 } finally {
                     appliedPublished = true

@@ -1,6 +1,6 @@
 package io.mazewall.ffi.networking
 
-import io.mazewall.platform.fd.*
+import io.mazewall.platform.fd.FdEpoch
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
@@ -46,7 +46,6 @@ public sealed class SeccompConnection(
     private var socketManagerInjected: Boolean = false
 
     @IgnorableReturnValue
-    @Synchronized
     public fun closeWithResult(): CloseResult = closeWithResult { }
 
     /** Owners persist the result before cancellation propagates or interruption is restored. */

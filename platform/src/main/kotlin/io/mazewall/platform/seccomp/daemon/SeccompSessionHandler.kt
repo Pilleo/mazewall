@@ -11,7 +11,6 @@ import io.mazewall.ffi.memory.readByte
 import io.mazewall.ffi.memory.readLong
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
-import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
@@ -120,7 +119,12 @@ public class SeccompSessionHandler(
         }
         val outcome = try {
             completionWakeup.retireWithStatus()
-        } catch (failure: Throwable) {
+        } catch (failure: Error) {
+            synchronized(retirementGate) {
+                retirementState = RetirementState.Terminal(SessionRetirement.Unknown(failure))
+            }
+            throw failure
+        } catch (failure: Exception) {
             SessionRetirement.Unknown(failure)
         }
         synchronized(retirementGate) {
@@ -314,8 +318,6 @@ public class SeccompSessionHandler(
     }
 
     private fun passThroughWork(notificationId: Long): NotificationWork =
-        // SUPPRESSION-RATIONALE: [ownership-transfer] NotificationWork is passed to the worker queue which closes it on completion.
-        @Suppress("MissingUseCall")
         object : NotificationWork {
             context(arena: NativeArena)
             override fun poll(): NotificationProgress =

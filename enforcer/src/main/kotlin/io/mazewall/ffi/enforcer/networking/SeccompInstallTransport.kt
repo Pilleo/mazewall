@@ -10,11 +10,11 @@ import io.mazewall.ffi.networking.SupervisorSocketUtils
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
-import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
 
 /** Private installation IPC only: no imported tracee open-file description is modified. */
 internal class SeccompInstallTransport(

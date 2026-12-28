@@ -8,23 +8,13 @@ import dev.detekt.api.RequiresAnalysisApi
 import dev.detekt.api.Rule
 import dev.detekt.api.config
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
-import org.jetbrains.kotlin.analysis.api.resolution.KaFunctionCall
-import org.jetbrains.kotlin.analysis.api.resolution.resolveSuccessfulCall
-import org.jetbrains.kotlin.analysis.api.resolution.symbol
 import org.jetbrains.kotlin.analysis.api.session.analyze
-import org.jetbrains.kotlin.analysis.api.symbols.KaNamedClassSymbol
-import org.jetbrains.kotlin.analysis.api.types.KaType
-import org.jetbrains.kotlin.analysis.api.types.allSupertypes
-import org.jetbrains.kotlin.analysis.api.types.symbol
 import org.jetbrains.kotlin.psi.KtAnnotated
 import org.jetbrains.kotlin.psi.KtCallExpression
-import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
-import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtPropertyAccessor
-import org.jetbrains.kotlin.psi.KtTreeVisitorVoid
 
 /**
  * Flags nested `synchronized` monitor acquisition and blocking wait calls directly inside
@@ -76,114 +66,34 @@ class NoBlockingOrNestedSynchronized(
         contextLabel: String,
     ) {
         val offenders = analyze(body) {
-            val found = mutableListOf<Pair<KtCallExpression, String>>()
-            val visitedCallees = mutableSetOf<KtNamedFunction>()
-
-            fun walkBody(
-                currentBody: KtElement,
-                depth: Int,
-                reportAnchor: KtCallExpression?,
-                callTrail: String,
-            ) {
-                currentBody.accept(
-                    object : KtTreeVisitorVoid() {
-                        override fun visitLambdaExpression(lambdaExpression: KtLambdaExpression) {
-                            // Do not descend into deferred lambdas created inside the monitor.
-                        }
-
-                        override fun visitNamedFunction(function: KtNamedFunction) {
-                            // Do not descend into nested local functions.
-                        }
-
-                        override fun visitClass(klass: KtClass) {
-                            // Do not descend into nested classes.
-                        }
-
-                        override fun visitObjectDeclaration(declaration: KtObjectDeclaration) {
-                            // Do not descend into anonymous object callbacks.
-                        }
-
-                        override fun visitCallExpression(inner: KtCallExpression) {
-                            val anchor = reportAnchor ?: inner
-                            val innerName = inner.calleeExpression?.text
-                            if (innerName == "synchronized") {
-                                found += anchor to "$callTrail${if (callTrail.isEmpty()) "" else " -> "}nested synchronized(...)"
-                                return
-                            }
-                            val resolved = inner.resolveSuccessfulCall()
-                            val sym = resolved?.symbol
-                            val callableId = sym?.callableId
-                            val method = callableId?.callableName?.asString()
-                            val declaredClass = callableId?.classId?.asFqNameString()
-                            if (method != null) {
-                                val reason =
-                                    when {
-                                        method == "await" && receiverMatches(resolved, LATCH_TYPES) ->
-                                            "CountDownLatch.await()"
-                                        method == "awaitTermination" && receiverMatches(resolved, EXECUTOR_SERVICE_TYPES) ->
-                                            "ExecutorService.awaitTermination()"
-                                        method in FUTURE_WAIT_METHODS && receiverMatches(resolved, FUTURE_TYPES) ->
-                                            "Future.$method()"
-                                        declaredClass == "java.lang.Thread" && method in THREAD_WAIT_METHODS ->
-                                            "Thread.$method()"
-                                        method in SEMAPHORE_WAIT_METHODS && receiverMatches(resolved, SEMAPHORE_TYPES) ->
-                                            "Semaphore.$method()"
-                                        method in BLOCKING_QUEUE_WAIT_METHODS && receiverMatches(resolved, BLOCKING_QUEUE_TYPES) ->
-                                            "BlockingQueue.$method()"
-                                        method == "wait" && declaredClass == "java.lang.Object" ->
-                                            "Object.wait()"
-                                        else -> null
-                                    }
-                                if (reason != null) {
-                                    found += anchor to if (callTrail.isEmpty()) reason else "$callTrail -> $reason"
-                                }
-                            }
-                            if (checkTwoHop && depth < MAX_CALLEE_DEPTH) {
-                                val callee = sym?.psi as? KtNamedFunction
-                                if (callee != null && visitedCallees.add(callee)) {
-                                    val calleeLabel = callee.name ?: innerName ?: "<fn>"
-                                    val nextTrail = if (callTrail.isEmpty()) calleeLabel else "$callTrail -> $calleeLabel"
-                                    if (hasJvmSynchronized(callee)) {
-                                        found += anchor to "$nextTrail (@Synchronized)"
-                                    }
-                                    callee.bodyExpression?.let { calleeBody ->
-                                        walkBody(calleeBody, depth + 1, anchor, nextTrail)
-                                    }
-                                }
-                            }
-                            super.visitCallExpression(inner)
-                        }
-
-                        private fun receiverMatches(
-                            call: KaFunctionCall<*>,
-                            targets: Set<String>,
-                        ): Boolean {
-                            val declared = call.symbol.callableId
-                                ?.classId
-                                ?.asFqNameString()
-                            if (declared != null && declared in targets) return true
-                            val receiver = call.dispatchReceiver?.type
-                                ?: call.extensionReceiver?.type
-                                ?: return false
-                            return typeMatchesAny(receiver, targets)
-                        }
-
-                        private fun typeMatchesAny(
-                            type: KaType,
-                            targets: Set<String>,
-                        ): Boolean {
-                            val directFq = (type.symbol as? KaNamedClassSymbol)?.classId?.asFqNameString()
-                            if (directFq != null && directFq in targets) return true
-                            return type.allSupertypes.any { supertype ->
-                                val superFq = (supertype.symbol as? KaNamedClassSymbol)?.classId?.asFqNameString()
-                                superFq != null && superFq in targets
-                            }
-                        }
-                    },
-                )
-            }
-            walkBody(body, depth = 0, reportAnchor = null, callTrail = "")
-            found
+            walkDirectCalls(
+                bodies = listOf(body),
+                checkTwoHop = checkTwoHop,
+                maxDepth = MAX_CALLEE_DEPTH,
+                synchronizedLabel = "nested synchronized(...)",
+                classifyCall = { resolved, declaredClass, method ->
+                    when {
+                        method == "await" && receiverMatches(resolved, LATCH_TYPES) ->
+                            "CountDownLatch.await()"
+                        method == "awaitTermination" && receiverMatches(resolved, EXECUTOR_SERVICE_TYPES) ->
+                            "ExecutorService.awaitTermination()"
+                        method in FUTURE_WAIT_METHODS && receiverMatches(resolved, FUTURE_TYPES) ->
+                            "Future.$method()"
+                        declaredClass == "java.lang.Thread" && method in THREAD_WAIT_METHODS ->
+                            "Thread.$method()"
+                        method in SEMAPHORE_WAIT_METHODS && receiverMatches(resolved, SEMAPHORE_TYPES) ->
+                            "Semaphore.$method()"
+                        method in BLOCKING_QUEUE_WAIT_METHODS && receiverMatches(resolved, BLOCKING_QUEUE_TYPES) ->
+                            "BlockingQueue.$method()"
+                        method == "wait" && declaredClass == "java.lang.Object" ->
+                            "Object.wait()"
+                        else -> null
+                    }
+                },
+                classifyCallee = { callee, nextTrail ->
+                    if (hasJvmSynchronized(callee)) "$nextTrail (@Synchronized)" else null
+                },
+            )
         }
 
         for ((call, reason) in offenders) {

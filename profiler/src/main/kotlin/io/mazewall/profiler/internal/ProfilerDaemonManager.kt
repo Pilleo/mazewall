@@ -3,7 +3,6 @@ package io.mazewall.profiler.internal
 import io.mazewall.platform.MazewallException
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
-import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.retireAfter
 import io.mazewall.platform.process.ChildProcessResources
 import io.mazewall.platform.process.ChildStartupTransaction

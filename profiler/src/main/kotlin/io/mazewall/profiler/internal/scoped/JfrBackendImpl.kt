@@ -155,20 +155,12 @@ private class JfrBackendImpl : JfrBackend {
             synchronized(lock) {
                 val remaining = activeScopes.decrementAndGet().coerceAtLeast(0)
                 if (remaining == 0) {
-                    // SUPPRESSION-RATIONALE: [ownership-transfer] Returned Recording is stopped and closed in the try/finally immediately below.
-                    @Suppress("MissingUseCall")
                     rotateLocked()
                 } else {
                     null
                 }
             }
-        if (old != null) {
-            try {
-                old.stop()
-            } finally {
-                old.close()
-            }
-        }
+        old?.use { it.stop() }
     }
 
     private fun createPrivateTempJfrFile(tmpDir: Path): Path =

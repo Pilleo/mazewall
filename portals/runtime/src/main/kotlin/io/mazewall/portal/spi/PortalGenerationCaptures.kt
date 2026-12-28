@@ -81,7 +81,10 @@ internal class PortalGenerationCaptures {
                 val outcome =
                     try {
                         Result.success(action())
-                    } catch (cause: Throwable) {
+                    } catch (cause: Error) {
+                        result.complete(Result.failure(cause))
+                        throw cause
+                    } catch (cause: Exception) {
                         Result.failure(cause)
                     }
                 result.complete(outcome)
@@ -98,7 +101,10 @@ internal class PortalGenerationCaptures {
                 // Its callback is physical IO too, never startup/control-plane work.
                 try {
                     thread.interrupt()
-                } catch (cause: Throwable) {
+                } catch (cause: Error) {
+                    cancelFailure.set(cause)
+                    throw cause
+                } catch (cause: Exception) {
                     cancelFailure.set(cause)
                 }
             } finally {

@@ -1,5 +1,4 @@
 package io.mazewall.profiler.internal
-
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.networking.ListenerStartupReporter
 import io.mazewall.ffi.enforcer.networking.SeccompListenerStartup
@@ -7,11 +6,12 @@ import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.NativeMemory
-import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
 import io.mazewall.profiler.api.ConnectResolution
@@ -26,7 +26,6 @@ import java.io.DataInputStream
 import java.io.InputStream
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.logging.Logger
@@ -323,6 +322,7 @@ internal class ProfilerTraceListener(
             )
         } catch (fatalWorkerFailure: Error) {
             primaryFailure = fatalWorkerFailure
+            throw fatalWorkerFailure
         } finally {
             val fatalCleanup = cleanupReaderResources(allocatedArena)
             workerTerminatedLatch.countDown()

@@ -373,7 +373,7 @@ class MazewallJavaApiTest {
         assertNotNull(ArgSlot.token("t", "[a-z]+"));
         assertNotNull(new ArgSlot.Token("t", "[a-z]+"));
         assertNotNull(new ArgSlot.ScopedPath("p", Path.of("/tmp")));
-        assertFalse(io.mazewall.enforcer.diagnostics.ValidationKt.isVirtualOrCarrierThread());
+        assertFalse(Thread.currentThread().isVirtual());
 
         var detector = io.mazewall.enforcer.api.ContainmentViolationDetector.builder()
                 .addPattern("custom_denied_.*")

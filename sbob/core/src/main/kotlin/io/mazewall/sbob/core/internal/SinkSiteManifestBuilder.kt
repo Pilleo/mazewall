@@ -20,7 +20,6 @@ import io.mazewall.sbob.schema.Sha256
 import io.mazewall.sbob.schema.TriggerType
 import java.nio.charset.StandardCharsets
 import java.util.TreeMap
-import java.util.TreeSet
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 // @ref: docs/decisions/ADR-007-library-capability-summaries-over-bytecode-heuristics.md

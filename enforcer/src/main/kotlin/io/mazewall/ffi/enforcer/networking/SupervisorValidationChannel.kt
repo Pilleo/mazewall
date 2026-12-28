@@ -1,10 +1,6 @@
 package io.mazewall.ffi.enforcer.networking
-
-import io.mazewall.enforcer.diagnostics.*
-import io.mazewall.enforcer.engine.*
 import io.mazewall.enforcer.internal.supervisor.JvmVerdict
 import io.mazewall.enforcer.internal.supervisor.SupervisorNotificationRouter
-import io.mazewall.enforcer.state.*
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.enforcer.SupervisorResponseLayout
@@ -13,14 +9,15 @@ import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.PollFdSegment
 import io.mazewall.ffi.memory.readByte
-import io.mazewall.ffi.memory.writeByte
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
-import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
+import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.socket.NonblockingUnixStream
 import java.io.DataInputStream

@@ -1,7 +1,5 @@
 package io.mazewall.portal
 
-import io.mazewall.platform.lifecycle.MazewallInternal
-
 /**
  * Immutable generated description of one service relocated into a portal worker.
  *

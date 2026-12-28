@@ -1,6 +1,5 @@
 package io.mazewall.enforcer.api
 
-import io.mazewall.landlock.SystemTlsCertDiscovery
 import org.jetbrains.annotations.ApiStatus
 import java.lang.ProcessBuilder.Redirect
 import java.nio.file.Files

@@ -2,8 +2,10 @@ package io.mazewall.landlock
 
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
+import io.mazewall.platform.fd.FdState
+import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.FileDescriptorRole
 
 /**
  * Outcome of applying a Landlock ruleset. Callers must unpack this type;

@@ -1,10 +1,7 @@
 package io.mazewall.seccomp
 
-import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
-import io.mazewall.platform.syscall.Arch
-import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
 
 /**

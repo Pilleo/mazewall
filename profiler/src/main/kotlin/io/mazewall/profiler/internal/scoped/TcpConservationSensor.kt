@@ -18,7 +18,6 @@ import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
-import io.mazewall.platform.fd.NativeCloseFailure
 import io.mazewall.platform.fd.use
 import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.SocketIdentity

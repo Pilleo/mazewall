@@ -354,16 +354,18 @@ internal class TierEDaemonService(
         active.boundaryReporter != null && active.outcome != FinalizationOutcome.Collecting ->
             lastFinalizationFailure?.let(::finalizationError) ?: ControlReply.err("STATE").render().trimEnd()
         active.boundaryReadinessFailure != null -> boundaryReadinessError(requireNotNull(active.boundaryReadinessFailure))
-        else -> try {
-            active.boundaryReporter?.invoke()
-            null
-        } catch (interrupted: InterruptedException) {
-            active.boundaryReadinessFailure = interrupted
-            Thread.currentThread().interrupt()
-            boundaryReadinessError(interrupted)
-        } catch (cause: Throwable) {
-            active.boundaryReadinessFailure = cause
-            boundaryReadinessError(cause)
+        else -> {
+            val cause =
+                io.mazewall.platform.fd.FailureBoundary.captureThrowable {
+                    active.boundaryReporter?.invoke()
+                }
+            if (cause == null) {
+                null
+            } else {
+                active.boundaryReadinessFailure = cause
+                if (cause is InterruptedException) Thread.currentThread().interrupt()
+                boundaryReadinessError(cause)
+            }
         }
     }
 
@@ -427,9 +429,20 @@ internal class TierEDaemonService(
             val target = requireNotNull(registeredTargetResolver?.resolve(cmd)) { "marker-version mismatch requires a registered target" }
             reportRejectedAttach(target, "MARKER_VERSION_MISMATCH")
             completeAttachFailure(cmd, versionFailure)
-        } catch (failure: Throwable) {
+        } catch (failure: Error) {
+            throw handleAttachFailureError(cmd, failure, attachmentAcquired)
+        } catch (failure: Exception) {
             handleAttachFailure(cmd, failure, attachmentAcquired)
         }
+    }
+
+    private fun handleAttachFailureError(
+        cmd: ControlCommand.Attach,
+        failure: Error,
+        attachmentAcquired: Boolean,
+    ): Error {
+        handleAttachFailure(cmd, failure, attachmentAcquired)
+        return failure
     }
 
     private fun validatedAttachment(cmd: ControlCommand.Attach): TierEDaemonAttachment {
@@ -510,13 +523,14 @@ internal class TierEDaemonService(
         if (sessionState == ControlSessionState.Terminated) stopRequested.set(activeSession == null)
         val target = runCatching { registeredTargetResolver?.resolve(cmd) }.getOrNull()
         if (!attachmentAcquired && target != null) {
-            try {
-                if (processIdentityVerifier.checkAtTerminal(target) != TierEProcessIdentityCheck.MATCHED) {
-                    reportRejectedAttach(target, "STALE_PROCESS_IDENTITY")
+            io.mazewall.platform.fd.FailureBoundary
+                .captureThrowable {
+                    if (processIdentityVerifier.checkAtTerminal(target) != TierEProcessIdentityCheck.MATCHED) {
+                        reportRejectedAttach(target, "STALE_PROCESS_IDENTITY")
+                    }
+                }?.let { observationOrPublicationFailure ->
+                    failure = recordFinalizationFailure(null, observationOrPublicationFailure, failure)
                 }
-            } catch (observationOrPublicationFailure: Throwable) {
-                failure = recordFinalizationFailure(null, observationOrPublicationFailure, failure)
-            }
         }
         if (failure is Error) throw failure
         return completeAttachFailure(cmd, failure)
@@ -603,12 +617,13 @@ internal class TierEDaemonService(
         val active = activeSession ?: return lastFinalizationFailure
         var finalized: Pair<TierECollectorRuntimeResult?, AgentDefinitionFile.Contents?>? = null
         if (active.outcome == FinalizationOutcome.Collecting) {
-            try {
-                finalized = finalizeCollection(active, waitForTerminalArtifact)
-                active.outcome = FinalizationOutcome.Completed
-            } catch (cause: Throwable) {
-                recordFinalizationFailure(active, cause, active.boundaryReadinessFailure)
-            }
+            io.mazewall.platform.fd.FailureBoundary
+                .captureThrowable {
+                    finalized = finalizeCollection(active, waitForTerminalArtifact)
+                    active.outcome = FinalizationOutcome.Completed
+                }?.let { cause ->
+                    recordFinalizationFailure(active, cause, active.boundaryReadinessFailure)
+                }
             if (active.outcome == FinalizationOutcome.Completed) {
                 active.boundaryReadinessFailure?.let { recordFinalizationFailure(active, it) }
             }
@@ -627,42 +642,39 @@ internal class TierEDaemonService(
         return (active.outcome as? FinalizationOutcome.Failed)?.cause
     }
 
-    @Suppress("TooGenericExceptionCaught") // Watch retirement must not prevent independent resource retirement.
     private fun retireWatch(active: ActiveSession) {
-        try {
-            active.terminalWatch?.close()
-            active.terminalWatch = null
-        } catch (cause: Throwable) {
-            recordFinalizationFailure(active, cause)
-        }
+        io.mazewall.platform.fd.FailureBoundary
+            .captureThrowable {
+                active.terminalWatch?.close()
+                active.terminalWatch = null
+            }?.let { cause -> recordFinalizationFailure(active, cause) }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Keep unsuccessful physical retirement reachable for retry.
     private fun retireResource(active: ActiveSession) {
         if (active.retired) return
-        try {
-            active.resource.close()
-            active.retired = true
-        } catch (cause: Throwable) {
-            recordFinalizationFailure(active, cause)
-        }
+        io.mazewall.platform.fd.FailureBoundary
+            .captureThrowable {
+                active.resource.close()
+                active.retired = true
+            }?.let { cause -> recordFinalizationFailure(active, cause) }
     }
 
-    @Suppress("TooGenericExceptionCaught") // A publication attempt is consumed even when its sink throws.
-    private fun publishTerminal(active: ActiveSession, finalized: Pair<TierECollectorRuntimeResult?, AgentDefinitionFile.Contents?>?) {
+    private fun publishTerminal(
+        active: ActiveSession,
+        finalized: Pair<TierECollectorRuntimeResult?, AgentDefinitionFile.Contents?>?,
+    ) {
         if (active.reportAttempted) return
         active.reportAttempted = true
-        try {
-            when (active.outcome) {
-                FinalizationOutcome.Collecting -> error("collection has not terminated")
-                FinalizationOutcome.Completed -> finalized?.first?.let {
-                    lastTerminalResult = deliverResult(it, active, finalized.second)
+        io.mazewall.platform.fd.FailureBoundary
+            .captureThrowable {
+                when (active.outcome) {
+                    FinalizationOutcome.Collecting -> error("collection has not terminated")
+                    FinalizationOutcome.Completed -> finalized?.first?.let {
+                        lastTerminalResult = deliverResult(it, active, finalized.second)
+                    }
+                    is FinalizationOutcome.Failed -> active.registeredTarget?.let { reportRejectedAttach(it, "FINALIZATION_FAILED") }
                 }
-                is FinalizationOutcome.Failed -> active.registeredTarget?.let { reportRejectedAttach(it, "FINALIZATION_FAILED") }
-            }
-        } catch (cause: Throwable) {
-            recordFinalizationFailure(active, cause)
-        }
+            }?.let { cause -> recordFinalizationFailure(active, cause) }
     }
 
     private fun finalizeCollection(
@@ -735,13 +747,16 @@ internal class TierEDaemonService(
         contents: AgentDefinitionFile.Contents?,
     ): TierECollectorRuntimeResult {
         val target = active.registeredTarget
-        val afterResultDelivery = try {
-            resultSink.accept(result)
-            result
-        } catch (cause: Throwable) {
-            recordFinalizationFailure(active, cause)
-            result.withTerminalDeliveryFailure()
-        }
+        val deliveryFailure =
+            io.mazewall.platform.fd.FailureBoundary
+                .captureThrowable { resultSink.accept(result) }
+        val afterResultDelivery =
+            if (deliveryFailure == null) {
+                result
+            } else {
+                recordFinalizationFailure(active, deliveryFailure)
+                result.withTerminalDeliveryFailure()
+            }
         val report = TierETerminalReport.from(afterResultDelivery, target, contents).let {
             if (active.outcome is FinalizationOutcome.Failed) it.copy(terminalReason = "FINALIZATION_FAILED") else it
         }

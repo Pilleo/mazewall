@@ -14,7 +14,7 @@ class BuildConventionsSmokeFunctionalTest {
     lateinit var projectDir: Path
 
     @Test
-    fun `publishing conventions mark enforcer and profiler coroutines optional under configuration cache`() {
+    fun `publishing conventions omit compileOnly coroutines from enforcer and profiler POMs under configuration cache`() {
         writeBaseGradleProperties()
         Files.writeString(
             projectDir.resolve("settings.gradle.kts"),
@@ -38,7 +38,7 @@ class BuildConventionsSmokeFunctionalTest {
                 id("mazewall.publishing-conventions")
             }
             dependencies {
-                implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0")
+                compileOnly("org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0")
             }
             publishing {
                 publications {
@@ -74,8 +74,7 @@ class BuildConventionsSmokeFunctionalTest {
 
         for (module in listOf("enforcer", "profiler")) {
             val pom = Files.readString(projectDir.resolve("$module/build/publications/mavenJava/pom-default.xml"))
-            assertTrue(pom.contains("<artifactId>kotlinx-coroutines-core-jvm</artifactId>"), "Expected coroutines in $module POM")
-            assertTrue(pom.contains("<optional>true</optional>"), "Expected optional=true in $module POM")
+            assertTrue(!pom.contains("kotlinx-coroutines-core-jvm"), "Expected compileOnly coroutines to be omitted from $module POM")
         }
     }
 

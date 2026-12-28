@@ -23,12 +23,12 @@ import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.RawSyscallOperations
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.engine.recover
-import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.NativeCloseFailure
+import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.socket.RealSocketManager

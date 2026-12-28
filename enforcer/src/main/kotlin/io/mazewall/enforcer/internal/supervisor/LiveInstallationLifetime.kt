@@ -6,7 +6,6 @@ import io.mazewall.enforcer.internal.execution.LiveValidationTransport
 import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.ffi.enforcer.networking.ConfinedHelperChannel
 import io.mazewall.platform.engine.NativeEngine
-import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -172,7 +171,10 @@ internal class LiveInstallationLifetime(
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
             problem = interrupted
-        } catch (caught: Throwable) {
+        } catch (caught: Error) {
+            problem = caught
+            throw caught
+        } catch (caught: Exception) {
             problem = caught
         } finally {
             val cleanup = ResourceRetirement()

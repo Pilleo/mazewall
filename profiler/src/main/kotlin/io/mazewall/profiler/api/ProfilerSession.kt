@@ -1,18 +1,15 @@
 package io.mazewall.profiler.api
-
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.diagnostics.validateNotVirtual
 import io.mazewall.ffi.enforcer.networking.ListenerStartupReporter
 import io.mazewall.ffi.enforcer.networking.SeccompInstallationGate
-import io.mazewall.platform.engine.getFdOrThrow
-import io.mazewall.platform.fd.*
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.daemon.SeccompCleanupOutcome
-import io.mazewall.profiler.api.TraceEvent
 import io.mazewall.profiler.compiler.BobCompiler
 import io.mazewall.profiler.internal.BoundedSessionEvidence
 import io.mazewall.profiler.internal.DaemonContext
@@ -243,6 +240,10 @@ internal class ProfilerSession(
             drainFailure = failure
         } catch (failure: Error) {
             fatalFailure = failure
+            synchronized(cleanupLock) {
+                cleanupOutcome = currentCleanupOutcome(failure)
+            }
+            throw failure
         }
         val (outcome, completedNormal) = synchronized(cleanupLock) {
             if (fatalFailure != null) {
@@ -286,6 +287,7 @@ internal class ProfilerSession(
             recordDrainFailure(firstFailure, failure)
         } catch (failure: Error) {
             recordDrainFailure(firstFailure, failure)
+            throw failure
         }
     }
 

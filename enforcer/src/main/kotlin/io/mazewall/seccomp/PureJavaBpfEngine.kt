@@ -1,10 +1,9 @@
 package io.mazewall.seccomp
 
-import io.mazewall.enforcer.api.*
 import io.mazewall.ffi.enforcer.ScopedBpfProgram
-import io.mazewall.enforcer.state.*
-import io.mazewall.enforcer.diagnostics.*
-import io.mazewall.enforcer.engine.*
+import io.mazewall.enforcer.state.ContainmentRegistryEffect
+import io.mazewall.enforcer.state.ContainmentRegistryEffectInterpreter
+import io.mazewall.enforcer.diagnostics.requirePlatformThread
 
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.fd.ResourceRetirement
@@ -13,13 +12,10 @@ import io.mazewall.platform.engine.NativeSyscallException
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.CompiledSandbox
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
-import io.mazewall.ffi.memory.ConfinedSegment
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.platform.syscall.Arch
-import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.platform.syscall.PrctlCommand
-import io.mazewall.enforcer.state.ContainmentStateRegistry
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.ffi.NativeConstants
 import java.util.logging.Logger

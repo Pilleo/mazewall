@@ -119,6 +119,7 @@ internal object SandboxedProcessSupport {
                 // Stream closed on timeout or teardown after partial drain.
             } catch (fatal: Error) {
                 failureRef.set(fatal)
+                throw fatal
             }
         }
 

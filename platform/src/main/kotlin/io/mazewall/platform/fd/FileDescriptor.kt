@@ -463,14 +463,22 @@ public class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O :
         owner: FileDescriptor<*, FdState.Open, FdOwnership.Owned>,
         native: io.mazewall.platform.engine.NativeFileSystem,
     ): Throwable? {
-        val outcome = try {
-            when (val result = native.close(owner)) {
-                is LinuxNative.SyscallResult.Success -> CloseOutcome.Completed
-                is LinuxNative.SyscallResult.Error -> CloseOutcome.Retired(NativeCloseFailure("close(fd=$value) failed: $result"))
+        var closeOutcome: CloseOutcome = CloseOutcome.Completed
+        val failure =
+            FailureBoundary.captureThrowable {
+                when (val result = native.close(owner)) {
+                    is LinuxNative.SyscallResult.Success -> Unit
+                    is LinuxNative.SyscallResult.Error -> closeOutcome = CloseOutcome.Retired(NativeCloseFailure("close(fd=$value) failed: $result"))
+                }
             }
-        } catch (failure: Throwable) {
-            if (FdEpoch.isOwnedThroughEpoch(value, generation)) CloseOutcome.StillOwned(failure) else CloseOutcome.Retired(failure)
-        }
+        val outcome =
+            if (failure == null) {
+                closeOutcome
+            } else if (FdEpoch.isOwnedThroughEpoch(value, generation)) {
+                CloseOutcome.StillOwned(failure)
+            } else {
+                CloseOutcome.Retired(failure)
+            }
         return when (outcome) {
             CloseOutcome.Completed -> null
             is CloseOutcome.StillOwned -> throw outcome.failure

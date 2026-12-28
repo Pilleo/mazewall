@@ -136,23 +136,14 @@ internal class TierECollectorService(
                     error("Tier E collector worker has not retired")
                 }
             }
-            var cleanupFailure: Throwable? = null
-            try {
-                loop.close()
-            } catch (cause: InterruptedException) {
-                cleanupFailure = cause
-                interrupted = true
-            } catch (cause: Throwable) {
-                cleanupFailure = cause
-            }
+            var cleanupFailure: Throwable? =
+                io.mazewall.platform.fd.FailureBoundary.captureThrowable { loop.close() }?.also { cause ->
+                    if (cause is InterruptedException) interrupted = true
+                }
             interrupted = Thread.interrupted() || interrupted
-            try {
-                closeReceiptClock()
-            } catch (cause: InterruptedException) {
+            io.mazewall.platform.fd.FailureBoundary.captureThrowable { closeReceiptClock() }?.let { cause ->
                 cleanupFailure = CleanupFailures.merge(cleanupFailure, cause)
-                interrupted = true
-            } catch (cause: Throwable) {
-                cleanupFailure = CleanupFailures.merge(cleanupFailure, cause)
+                if (cause is InterruptedException) interrupted = true
             }
             cleanupFailure?.let { throw it }
             retired = true

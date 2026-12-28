@@ -200,17 +200,12 @@ internal class HelperSecurityObservation(
         val gidMap = text(task.resolve("gid_map"), STATUS_LIMIT).also(::validateIdMap)
         val mounts = text(task.resolve("mountinfo"), MOUNT_LIMIT).also(::validateMounts)
         val root = namespaceKey(task.resolve("root")).also(::requireNamespaceKey)
-        val groups = field(status, "Groups").let { if (it.isEmpty()) emptyList() else it.split(WHITESPACE).map(::unsigned) }
         val canonical = buildString {
-            append("uid=").append(ids(field(status, "Uid"))).append('\n')
-            append("gid=").append(ids(field(status, "Gid"))).append('\n')
-            append("groups=").append(groups.distinct().sorted().joinToString(",")).append('\n')
-            listOf("Inh", "Prm", "Eff", "Bnd", "Amb").forEach { suffix -> append("cap$suffix=").append(field(status, "Cap$suffix")).append('\n') }
+            appendCredentialsAndCaps(status)
             append("pidNs=${namespaces[0]}\nmountNs=${namespaces[1]}\nuserNs=${namespaces[2]}\n")
             append("timeNs=${time.current}\ntimeChildNs=${time.forChildren}\nmonotonicOffsetSec=0\nmonotonicOffsetNsec=0\n")
             append("uidMap=${sha256(uidMap)}\ngidMap=${sha256(gidMap)}\nrootKey=$root\nmountViewDigest=${sha256(mounts)}\n")
-            append("noNewPrivs=${field(status, "NoNewPrivs")}\nseccomp=${field(status, "Seccomp")}\nseccompFilters=${field(status, "Seccomp_filters")}\n")
-            append("lineage=${lineage.wire}\n")
+            appendStatusTrailer(status, lineage)
         }
         require(processIdentity(tgid) == identity) { "Helper process incarnation changed during observation" }
         return Observation(identity, HelperAncestry.parse(canonical), time)
@@ -529,18 +524,28 @@ internal class HelperSecurityObservation(
         monotonicSeconds: Long,
         monotonicNanos: Int,
         lineage: Lineage,
-    ): String {
-        val groups = field(status, "Groups").let { if (it.isEmpty()) emptyList() else it.split(WHITESPACE).map(::unsigned) }
-        return buildString {
-            append("uid=").append(ids(field(status, "Uid"))).append('\n')
-            append("gid=").append(ids(field(status, "Gid"))).append('\n')
-            append("groups=").append(groups.distinct().sorted().joinToString(",")).append('\n')
-            listOf("Inh", "Prm", "Eff", "Bnd", "Amb").forEach { suffix -> append("cap$suffix=").append(field(status, "Cap$suffix")).append('\n') }
+    ): String =
+        buildString {
+            appendCredentialsAndCaps(status)
             append("monotonicOffsetSec=$monotonicSeconds\nmonotonicOffsetNsec=$monotonicNanos\n")
             append("uidMap=${sha256(uidMap)}\ngidMap=${sha256(gidMap)}\nmountViewDigest=${sha256(mounts)}\n")
-            append("noNewPrivs=${field(status, "NoNewPrivs")}\nseccomp=${field(status, "Seccomp")}\nseccompFilters=${field(status, "Seccomp_filters")}\n")
-            append("lineage=${lineage.wire}\n")
+            appendStatusTrailer(status, lineage)
         }
+
+    private fun StringBuilder.appendCredentialsAndCaps(status: String) {
+        val groups = field(status, "Groups").let { if (it.isEmpty()) emptyList() else it.split(WHITESPACE).map(::unsigned) }
+        append("uid=").append(ids(field(status, "Uid"))).append('\n')
+        append("gid=").append(ids(field(status, "Gid"))).append('\n')
+        append("groups=").append(groups.distinct().sorted().joinToString(",")).append('\n')
+        listOf("Inh", "Prm", "Eff", "Bnd", "Amb").forEach { suffix -> append("cap$suffix=").append(field(status, "Cap$suffix")).append('\n') }
+    }
+
+    private fun StringBuilder.appendStatusTrailer(
+        status: String,
+        lineage: Lineage,
+    ) {
+        append("noNewPrivs=${field(status, "NoNewPrivs")}\nseccomp=${field(status, "Seccomp")}\nseccompFilters=${field(status, "Seccomp_filters")}\n")
+        append("lineage=${lineage.wire}\n")
     }
 
     fun observeTimeDomain(

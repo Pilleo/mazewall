@@ -1,7 +1,6 @@
 package io.mazewall.enforcer.internal.execution
 
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
-import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.PolicyScope

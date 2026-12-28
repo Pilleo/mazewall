@@ -131,18 +131,19 @@ internal class OwnedInvocation<T>(
             contextFailed(applicationFailure)
             throw applicationFailure
         }
+        var bodyResult: Result<R>? = null
         var restorationFailure: Throwable? = null
-        val outcome = try {
-            Result.success(body.call())
-        } catch (bodyFailure: Throwable) {
-            Result.failure<R>(bodyFailure)
+        try {
+            val capturedFailure =
+                io.mazewall.platform.fd.FailureBoundary.captureThrowable {
+                    bodyResult = Result.success(body.call())
+                }
+            if (capturedFailure != null) bodyResult = Result.failure(capturedFailure)
         } finally {
-            try {
-                restoration.close()
-            } catch (cleanup: Throwable) {
-                restorationFailure = cleanup
-            }
+            restorationFailure = io.mazewall.platform.fd.FailureBoundary
+                .captureThrowable { restoration.close() }
         }
+        val outcome = checkNotNull(bodyResult)
         val settlement = InvocationSettlement.resolve(
             bodyFailure = outcome.exceptionOrNull(),
             restorationFailure = restorationFailure,
@@ -292,12 +293,11 @@ internal class OwnedInvocation<T>(
             val value = RuntimeWorkerContext.withInvocation(this) { action.call() }
             observedFailure.get()?.let { throw it }
             completeDelivery(value)
-        } catch (bodyFailure: Throwable) {
-            failure = containmentFailureForCaller(
-                CleanupFailures.merge(observedFailure.get(), bodyFailure),
-            )
-            if (failure is Error) owner.fail(failure)
-            deliverFailure(failure)
+        } catch (bodyFailure: Error) {
+            failure = recordBodyOutcome(observedFailure.get(), bodyFailure, owner::fail, ::deliverFailure)
+            throw bodyFailure
+        } catch (bodyFailure: Exception) {
+            failure = recordBodyOutcome(observedFailure.get(), bodyFailure, owner::fail, ::deliverFailure)
         } finally {
             synchronized(lock) {
                 phase = Phase.Ended
@@ -306,7 +306,6 @@ internal class OwnedInvocation<T>(
             owner.finished(this)
             completeEnd(ExecutionEnd.Finished(failure))
         }
-        if (failure is Error) throw failure
     }
 
     private class LiveRunState {
@@ -322,7 +321,13 @@ internal class OwnedInvocation<T>(
             refuseUnhealthyInstallation()
             val lease = beginLiveTask(state)
             deliverLiveTask(state, lease)
-        } catch (problem: Throwable) {
+        } catch (problem: Error) {
+            if (wasInterrupted(problem)) state.interrupted = true
+            state.failure = CleanupFailures.merge(state.failure, problem)
+            quarantineLive(state)
+            deliverFailure(checkNotNull(state.failure))
+            throw problem
+        } catch (problem: Exception) {
             if (wasInterrupted(problem)) state.interrupted = true
             state.failure = CleanupFailures.merge(state.failure, problem)
             quarantineLive(state)
@@ -373,7 +378,10 @@ internal class OwnedInvocation<T>(
             RuntimeWorkerContext.enterLiveTask(lease)
             liveTaskEntered = true
             runLiveBody(state)
-        } catch (problem: Throwable) {
+        } catch (problem: Error) {
+            contextFailure = problem
+            throw problem
+        } catch (problem: Exception) {
             contextFailure = problem
         } finally {
             if (liveTaskEntered) RuntimeWorkerContext.exitLiveTask()
@@ -389,7 +397,13 @@ internal class OwnedInvocation<T>(
             val value = action.call()
             observedFailure.get()?.let { throw it }
             completeDelivery(value)
-        } catch (bodyFailure: Throwable) {
+        } catch (bodyFailure: Error) {
+            if (wasInterrupted(bodyFailure)) state.interrupted = true
+            state.failure = containmentFailureForCaller(CleanupFailures.merge(observedFailure.get(), bodyFailure))
+            quarantineLive(state)
+            deliverFailure(checkNotNull(state.failure))
+            throw bodyFailure
+        } catch (bodyFailure: Exception) {
             if (wasInterrupted(bodyFailure)) state.interrupted = true
             state.failure = containmentFailureForCaller(CleanupFailures.merge(observedFailure.get(), bodyFailure))
             if (state.failure is Error) quarantineLive(state)
@@ -402,31 +416,28 @@ internal class OwnedInvocation<T>(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Guarantee at-most-once endLiveTask and merge ending failure into priorFailure.
     private fun endActiveLiveTaskOnce(
         state: LiveRunState,
         priorFailure: Throwable?,
     ): Throwable? {
         val active = liveTaskLease as? LiveTaskLease.Active ?: return priorFailure
-        return try {
-            endLiveTask(checkNotNull(state.slot), active.lease)
-            priorFailure
-        } catch (ending: Throwable) {
-            if (wasInterrupted(ending)) state.interrupted = true
-            CleanupFailures.merge(priorFailure, ending)
-        }
+        val ending =
+            io.mazewall.platform.fd.FailureBoundary.captureThrowable {
+                endLiveTask(checkNotNull(state.slot), active.lease)
+            } ?: return priorFailure
+        if (wasInterrupted(ending)) state.interrupted = true
+        return CleanupFailures.merge(priorFailure, ending)
     }
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Fold quarantine failure into LiveRunState; defer interrupt restore to finishLiveTask.
     private fun quarantineLive(state: LiveRunState) {
         if (state.quarantined) return
         state.quarantined = true
-        try {
-            owner.fail(checkNotNull(state.failure))
-        } catch (cleanup: Throwable) {
-            if (wasInterrupted(cleanup)) state.interrupted = true
-            state.failure = CleanupFailures.merge(state.failure, cleanup)
-        }
+        val cleanup =
+            io.mazewall.platform.fd.FailureBoundary.captureThrowable {
+                owner.fail(checkNotNull(state.failure))
+            } ?: return
+        if (wasInterrupted(cleanup)) state.interrupted = true
+        state.failure = CleanupFailures.merge(state.failure, cleanup)
     }
 
     private fun finishLiveTask(state: LiveRunState) {
@@ -468,7 +479,11 @@ internal class OwnedInvocation<T>(
                 try {
                     owner.liveTaskAdmission.registerLiveCleanup(slot, this, recovered.value)
                     endLiveTask(slot, recovered.value)
-                } catch (ending: Throwable) {
+                } catch (ending: Error) {
+                    restoreLiveInterrupt(ending)
+                    failure = CleanupFailures.merge(original, ending)
+                    throw failure
+                } catch (ending: Exception) {
                     restoreLiveInterrupt(ending)
                     failure = CleanupFailures.merge(original, ending)
                 }
@@ -540,3 +555,15 @@ internal object InvocationSettlement {
 private class LiveTaskEndPending(
     val observation: io.mazewall.platform.engine.LiveCompletion.Pending,
 ) : IllegalStateException("Live task end remains pending: ${observation.reason}")
+
+private fun recordBodyOutcome(
+    observed: Throwable?,
+    bodyFailure: Throwable,
+    onFatal: (Error) -> Unit,
+    deliver: (Throwable) -> Unit,
+): Throwable {
+    val merged = containmentFailureForCaller(CleanupFailures.merge(observed, bodyFailure))
+    if (merged is Error) onFatal(merged)
+    deliver(merged)
+    return merged
+}

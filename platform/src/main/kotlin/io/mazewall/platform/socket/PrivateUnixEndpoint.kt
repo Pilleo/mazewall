@@ -1,6 +1,7 @@
 package io.mazewall.platform.socket
 
-import io.mazewall.platform.fd.*
+import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.process.ProcessLauncher
 import java.nio.charset.StandardCharsets

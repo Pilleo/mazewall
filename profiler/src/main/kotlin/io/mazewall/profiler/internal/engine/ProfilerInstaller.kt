@@ -1,6 +1,5 @@
 package io.mazewall.profiler.internal.engine
 
-import io.mazewall.platform.fd.*
 
 import io.mazewall.profiler.api.TraceEvent
 
@@ -13,9 +12,6 @@ import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
-import io.mazewall.platform.syscall.NativeArg
-import io.mazewall.ffi.NativeConstants
-import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.ffi.enforcer.networking.SupervisorSeccompNotifInstaller
 import io.mazewall.ffi.enforcer.networking.SeccompInstallationGate
 import io.mazewall.ffi.enforcer.networking.ListenerStartupReporter

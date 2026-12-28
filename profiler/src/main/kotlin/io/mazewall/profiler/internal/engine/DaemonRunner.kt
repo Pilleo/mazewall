@@ -297,8 +297,11 @@ internal class RealDaemonRunner(
                 System.err.println("[DAEMON] Main loop channel closed by interrupt: ${e.message ?: e.javaClass.simpleName}")
                 Thread.currentThread().interrupt()
                 1
-            } catch (expectedFatalFailure: Throwable) {
-                System.err.println("[DAEMON] Fatal error in ProfilerDaemon: ${expectedFatalFailure.message ?: expectedFatalFailure.javaClass.simpleName}")
+            } catch (fatalFailure: Error) {
+                System.err.println("[DAEMON] Fatal error in ProfilerDaemon: ${fatalFailure.message ?: fatalFailure.javaClass.simpleName}")
+                throw fatalFailure
+            } catch (fatalFailure: Exception) {
+                System.err.println("[DAEMON] Fatal error in ProfilerDaemon: ${fatalFailure.message ?: fatalFailure.javaClass.simpleName}")
                 1
             } finally {
                 unregisterShutdownHook(hook, removeShutdownHook)

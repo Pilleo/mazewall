@@ -1,7 +1,6 @@
 package io.mazewall.seccomp
 
 import io.mazewall.enforcer.state.ContainerState
-import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.RuntimeSnapshot

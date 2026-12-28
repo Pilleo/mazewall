@@ -1,10 +1,7 @@
 package io.mazewall.seccomp
-import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.api.CompiledSandbox
 import io.mazewall.enforcer.api.PolicyDefinition
-import io.mazewall.enforcer.diagnostics.*
-import io.mazewall.enforcer.engine.*
-import io.mazewall.enforcer.state.*
+import io.mazewall.enforcer.diagnostics.requirePlatformThread
 import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.LinuxNative

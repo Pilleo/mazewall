@@ -3,13 +3,11 @@ package io.mazewall.landlock
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.TcpPortPolicy
-import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.ffi.memory.LandlockNetPortAttrSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.openPath
 import io.mazewall.platform.engine.LinuxNative
-import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.getFdOrThrow
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
@@ -20,7 +18,6 @@ import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.lifecycle.SandboxedPath
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.Syscall
-import java.io.File
 import java.util.TreeMap
 import java.util.logging.Logger
 

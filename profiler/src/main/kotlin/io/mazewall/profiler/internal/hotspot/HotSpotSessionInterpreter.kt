@@ -55,7 +55,9 @@ internal class HotSpotSessionInterpreter(
     val state: HotSpotSessionState get() = current.get()
 
     @Synchronized
-    fun event(event: HotSpotSessionEvent): List<HotSpotSessionEffect> {
+    fun event(event: HotSpotSessionEvent): List<HotSpotSessionEffect> = eventLocked(event)
+
+    private fun eventLocked(event: HotSpotSessionEvent): List<HotSpotSessionEffect> {
         val transition = machine.evaluate(current.get(), event, nanoTime())
         current.set(transition.state)
         return transition.effects
@@ -71,8 +73,8 @@ internal class HotSpotSessionInterpreter(
                 val acc = assembler.begin().apply { attachSession(row.sessionId) }
                 binding = SessionBinding.Active(row.sessionId, acc, binding.discarded)
             }
-            val effects = event(control)
-            if (control is HotSpotSessionEvent.Ready && state is HotSpotSessionState.Ready) effects + event(HotSpotSessionEvent.BeginWork) else effects
+            val effects = eventLocked(control)
+            if (control is HotSpotSessionEvent.Ready && state is HotSpotSessionState.Ready) effects + eventLocked(HotSpotSessionEvent.BeginWork) else effects
         } else {
             val active = binding as? SessionBinding.Active
             if (active == null) {
@@ -90,7 +92,7 @@ internal class HotSpotSessionInterpreter(
         val accumulator = (currentBinding as? SessionBinding.Active)?.accumulator ?: assembler.begin()
         val proof = accumulator.finish(receipt)
         binding = SessionBinding.Finalized(checkNotNull(currentBinding.sessionIdOrNull), proof, currentBinding.discarded)
-        return event(protocol.summaryEvent(proof))
+        return eventLocked(protocol.summaryEvent(proof))
     }
 
     @Synchronized

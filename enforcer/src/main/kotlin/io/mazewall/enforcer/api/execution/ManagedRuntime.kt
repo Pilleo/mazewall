@@ -13,12 +13,75 @@ import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.frozenCopy
 import io.mazewall.enforcer.internal.containmentFailureForCaller
-import io.mazewall.enforcer.internal.execution.*
+import io.mazewall.enforcer.internal.execution.BoundLiveWorkerAdmission
+import io.mazewall.enforcer.internal.execution.CheckedOperations
+import io.mazewall.enforcer.internal.execution.ConfinedHelperConfiguration
+import io.mazewall.enforcer.internal.execution.DomainPreparationContext
+import io.mazewall.enforcer.internal.execution.DomainPreparationRequest
+import io.mazewall.enforcer.internal.execution.DrainBoundary
+import io.mazewall.enforcer.internal.execution.ExecutionTransition
+import io.mazewall.enforcer.internal.execution.FrozenStackScoping
+import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
+import io.mazewall.enforcer.internal.execution.HelperSweepController
+import io.mazewall.enforcer.internal.execution.LiveWorkerSlot
+import io.mazewall.enforcer.internal.execution.ManagedRuntimePhase
+import io.mazewall.enforcer.internal.execution.OwnedDomain
+import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
+import io.mazewall.enforcer.internal.execution.RuntimeOperationsPermit
+import io.mazewall.enforcer.internal.execution.RuntimeOperationsState
+import io.mazewall.enforcer.internal.execution.RuntimeScopingState
+import io.mazewall.enforcer.internal.execution.RuntimeWorkerContext
+import io.mazewall.enforcer.internal.execution.ScopingPreparation
+import io.mazewall.enforcer.internal.execution.ScopingTestEffects
+import io.mazewall.enforcer.internal.execution.abandonScopingPreparationFlow
+import io.mazewall.enforcer.internal.execution.admitScopingPreparationFlow
+import io.mazewall.enforcer.internal.execution.attachCheckedScopingOwnerStep
+import io.mazewall.enforcer.internal.execution.awaitConfinedSweepFlow
+import io.mazewall.enforcer.internal.execution.awaitHelperSweepFlow
+import io.mazewall.enforcer.internal.execution.awaitInvocation
+import io.mazewall.enforcer.internal.execution.awaitPreparation
+import io.mazewall.enforcer.internal.execution.beginScopingWaitFailureLocked
+import io.mazewall.enforcer.internal.execution.captureInvocationFlow
+import io.mazewall.enforcer.internal.execution.closeScopingPreparationFlow
+import io.mazewall.enforcer.internal.execution.defaultScopingEffects
+import io.mazewall.enforcer.internal.execution.drainRuntime
+import io.mazewall.enforcer.internal.execution.executeDrain
+import io.mazewall.enforcer.internal.execution.finishScopingWaitFailureLocked
+import io.mazewall.enforcer.internal.execution.firstFatalError
+import io.mazewall.enforcer.internal.execution.installBaselineOnManager
+import io.mazewall.enforcer.internal.execution.installInitialBaselineFlow
+import io.mazewall.enforcer.internal.execution.mayAwaitHelperSweepOp
+import io.mazewall.enforcer.internal.execution.mayReleaseScopingOp
+import io.mazewall.enforcer.internal.execution.noWaitFailureObserver
+import io.mazewall.enforcer.internal.execution.prepareAndCommitScopingDomain
+import io.mazewall.enforcer.internal.execution.prepareArtifactDomain
+import io.mazewall.enforcer.internal.execution.prepareDomainOnManager
+import io.mazewall.enforcer.internal.execution.prepareDomainSubmissionValidation
+import io.mazewall.enforcer.internal.execution.prepareScopingClaimResources
+import io.mazewall.enforcer.internal.execution.publishScopingPreparationFlow
+import io.mazewall.enforcer.internal.execution.readDomainDiagnostics
+import io.mazewall.enforcer.internal.execution.recordResourcesClaimedLocked
+import io.mazewall.enforcer.internal.execution.rejectTransition
+import io.mazewall.enforcer.internal.execution.releaseCarrierHelper
+import io.mazewall.enforcer.internal.execution.releaseScopingOnManagerFlow
+import io.mazewall.enforcer.internal.execution.requestScopingReleaseFlow
+import io.mazewall.enforcer.internal.execution.requireAdmissionOp
+import io.mazewall.enforcer.internal.execution.requireRuntimeOpen
+import io.mazewall.enforcer.internal.execution.requireUnrestrictedBootstrapState
+import io.mazewall.enforcer.internal.execution.reserveBaselineDispatchOp
+import io.mazewall.enforcer.internal.execution.resolveCallContainedTransition
+import io.mazewall.enforcer.internal.execution.resolveFailedScopingClaimOrigin
+import io.mazewall.enforcer.internal.execution.retainHelperDrainFailure
+import io.mazewall.enforcer.internal.execution.rethrowScopingFailure
+import io.mazewall.enforcer.internal.execution.runNativeScopingReleaseSteps
+import io.mazewall.enforcer.internal.execution.shouldAwaitScopingDrainRelease
+import io.mazewall.enforcer.internal.execution.submitPreparedScopingClaim
+import io.mazewall.enforcer.internal.execution.transitionScoping
+import io.mazewall.enforcer.internal.execution.validateConfinedReadConfiguration
+import io.mazewall.enforcer.internal.execution.validateOpenBaseline
 import io.mazewall.enforcer.internal.supervisor.SupervisorContext
-import io.mazewall.ffi.enforcer.internal.CheckedBootstrapRequest
 import io.mazewall.ffi.enforcer.internal.HelperSecurityObservation
 import io.mazewall.ffi.enforcer.internal.OwnedStackScopingBootstrap
-import io.mazewall.ffi.enforcer.networking.ConfinedDeadline
 import io.mazewall.platform.engine.Enrollment
 import io.mazewall.platform.engine.InstallationOwner
 import io.mazewall.platform.engine.LiveSetup
@@ -711,71 +774,18 @@ public class ManagedRuntime internal constructor(
         executeDrain(shared, Deadline.afterDuration(timeout), { helperSweep.mode }, legacyDrainBoundary::drainConfined) { operations.drainLegacy(operationsPermit, it) }
 
     internal fun awaitHelperSweep(deadline: Deadline): Future<*>? =
-        helperSweep.awaitSweep(deadline, { operations.mayAwaitHelperSweep(operationsPermit) }) { retry, liveRetryEligible ->
-            FutureTask {
-                FailureBoundary
-                    .captureThrowable {
-                    executeConfinedSweep(shared, manager, deadline, retry, liveRetryEligible) { res ->
-                        FailureBoundary
-                            .captureThrowable {
-                            res.retryConfinedRetirement(ConfinedDeadline.mint(environment.native, deadline::remainingNanos))
-                        }?.let { failure ->
-                            if (failure is Error) throw failure
-                            retainHelperDrainFailure(lock, helperDrainFailure, failure)
-                        }
-                    }
-                }?.let { failure ->
-                    retainHelperDrainFailure(lock, helperDrainFailure, failure)
-                    throw failure
-                }
-            }
-        }
+        awaitHelperSweepFlow(shared, manager, lock, helperSweep, helperDrainFailure, deadline, { operations.mayAwaitHelperSweep(operationsPermit) }, ::retainHelperDrainFailure, environment.native)
 
-    private fun releaseScopingOnManager(preparation: ScopingPreparation) {
-        var retiring = claimRetainedForScopingRelease(shared, preparation) { operations.mayReleaseScoping(operationsPermit, preparation) }
-        var fatalFailure: Error? = null
-        try {
-            FailureBoundary
-                .captureThrowable {
-                retiring = runNativeScopingReleaseSteps(retiring)
-                val helperResult = releaseCarrierHelper(retiring)
-                retiring = helperResult.first
-                fatalFailure = helperResult.second
-                if (canReleaseScopingLandlock(retiring)) {
-                    FailureBoundary
-                        .captureThrowable {
-                        retiring.landlock?.retire()
-                        retiring = retiring.copy(progress = retiring.progress.copy(landlockStep = ScopingPreparation.ReleaseStep.Complete))
-                    }?.let { failure ->
-                        retiring = markScopingLandlockUnknown(retiring, failure)
-                        fatalFailure = (failure as? Error) ?: fatalFailure
-                    }
-                }
-                if (retiring.progress.step == ScopingPreparation.ReleaseStage.RESOURCES) {
-                    FailureBoundary
-                        .captureThrowable {
-                        closeRetainedScopingResources(retiring)
-                        retiring = retiring.copy(
-                            progress = retiring.progress.copy(
-                                step = ScopingPreparation.ReleaseStage.SETTLED,
-                                resourceStep = ScopingPreparation.ReleaseStep.Complete,
-                            ),
-                        )
-                    }?.let { failure ->
-                        retiring = markScopingResourceUnknown(retiring, failure)
-                        fatalFailure = (failure as? Error) ?: fatalFailure
-                    }
-                }
-            }?.let { failure ->
-                retiring = markScopingNativeUnknown(retiring, failure)
-                fatalFailure = (failure as? Error) ?: fatalFailure
-            }
-        } finally {
-            val effects = synchronized(lock) { transitionScoping(shared.scoping.preparation, preparation, ScopingPreparation.Event.ReleaseCompleted(retiring)) }
-            check(ScopingPreparation.Effect.Notify in effects)
-        }
-        rethrowScopingFailure(fatalFailure)
-    }
+    private fun releaseScopingOnManager(preparation: ScopingPreparation) =
+        releaseScopingOnManagerFlow(
+            shared,
+            preparation,
+            lock,
+            { operations.mayReleaseScoping(operationsPermit, preparation) },
+            ::runNativeScopingReleaseSteps,
+            ::releaseCarrierHelper,
+            ::rethrowScopingFailure,
+        )
 
     override fun close() {
         when (val report = drain(closeTimeout)) {

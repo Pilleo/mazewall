@@ -6,7 +6,6 @@ import org.gradle.api.tasks.javadoc.Javadoc
 import org.gradle.external.javadoc.StandardJavadocDocletOptions
 import org.gradle.jvm.tasks.Jar
 import org.gradle.plugins.signing.SigningExtension
-import org.w3c.dom.Element
 
 plugins {
     id("mazewall.base-conventions")
@@ -102,23 +101,6 @@ extensions.configure<PublishingExtension> {
                 url.set("https://github.com/Pilleo/mazewall")
                 connection.set("scm:git:https://github.com/Pilleo/mazewall.git")
                 developerConnection.set("scm:git:ssh://git@github.com/Pilleo/mazewall.git")
-            }
-            if (modulePath in setOf(":enforcer", ":profiler")) {
-                withXml {
-                    val root = asElement()
-                    val dependencies = root.getElementsByTagName("dependency")
-                    for (index in 0 until dependencies.length) {
-                        val dependency = dependencies.item(index) as? Element ?: continue
-                        val artifactId = dependency.getElementsByTagName("artifactId").item(0)?.textContent
-                        if (artifactId in setOf("kotlinx-coroutines-core", "kotlinx-coroutines-core-jvm") &&
-                            dependency.getElementsByTagName("optional").length == 0
-                        ) {
-                            val optional = root.ownerDocument.createElement("optional")
-                            optional.textContent = "true"
-                            dependency.appendChild(optional)
-                        }
-                    }
-                }
             }
         }
     }

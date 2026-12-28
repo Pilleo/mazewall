@@ -47,7 +47,10 @@ public object PortalSuspendBridge {
             virtualExecutor.execute {
                 executeCall(future, declaredExceptions, call)
             }
-        } catch (failure: Throwable) {
+        } catch (failure: Error) {
+            future.completeExceptionally(failure)
+            throw failure
+        } catch (failure: Exception) {
             future.completeExceptionally(failure)
         }
         return COROUTINE_SUSPENDED
@@ -63,7 +66,10 @@ public object PortalSuspendBridge {
             future.complete(call())
         } catch (remote: PortalRemoteCallException) {
             completeRemoteFailure(future, remote, declaredExceptions)
-        } catch (failure: Throwable) {
+        } catch (failure: Error) {
+            future.completeExceptionally(failure)
+            throw failure
+        } catch (failure: Exception) {
             future.completeExceptionally(failure)
         }
     }
@@ -80,7 +86,10 @@ public object PortalSuspendBridge {
         }
         try {
             PortalDeclaredExceptionMapper.rethrow(remote, remote.declaredIndex, declaredExceptions)
-        } catch (mapped: Throwable) {
+        } catch (mapped: Error) {
+            future.completeExceptionally(mapped)
+            throw mapped
+        } catch (mapped: Exception) {
             future.completeExceptionally(mapped)
         }
     }

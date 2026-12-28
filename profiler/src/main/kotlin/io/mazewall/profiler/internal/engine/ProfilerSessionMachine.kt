@@ -1,10 +1,6 @@
 package io.mazewall.profiler.internal.engine
-import io.mazewall.profiler.api.PathResolution
-import io.mazewall.profiler.api.PathResolutionCause
-import io.mazewall.profiler.api.PathResolutionFailure
 import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.SyscallEventState
-import io.mazewall.profiler.api.combinePathResolution
 
 internal sealed interface ProfilerSessionEvent {
     data class NotificationReceived(

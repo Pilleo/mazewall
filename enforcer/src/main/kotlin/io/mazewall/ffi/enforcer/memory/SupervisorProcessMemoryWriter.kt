@@ -1,6 +1,5 @@
 package io.mazewall.ffi.enforcer.memory
 
-import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.memory.IovecSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.ffi.memory.unwrap

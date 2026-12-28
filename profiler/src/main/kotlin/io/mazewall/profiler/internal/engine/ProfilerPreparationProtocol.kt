@@ -2,12 +2,8 @@ package io.mazewall.profiler.internal.engine
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.seccomp.SeccompNotification
 import io.mazewall.platform.socket.BoundedWireWriter
-import io.mazewall.profiler.api.PathResolution
-import io.mazewall.profiler.api.PathResolutionCause
-import io.mazewall.profiler.api.PathResolutionFailure
 import io.mazewall.profiler.api.SyscallEvent
 import io.mazewall.profiler.api.SyscallEventState
-import io.mazewall.profiler.api.combinePathResolution
 import io.mazewall.profiler.internal.TraceEventDecodeResult
 import io.mazewall.profiler.internal.TraceEventDecoder
 import io.mazewall.profiler.internal.TraceEventEncoder

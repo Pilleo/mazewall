@@ -58,7 +58,7 @@ internal class ProfilerExecutorDrain(
         val started = System.nanoTime()
         if (!executor.awaitTermination(timeout, unit)) return false
         val remaining = unit.toNanos(timeout).coerceAtLeast(0) - (System.nanoTime() - started)
-        val completion = synchronized(retirementLock) { retirement ?: beginRetirement() }
+        val completion = synchronized(retirementLock) { retirement } ?: beginRetirement()
         return try {
             completion
                 .get(remaining.coerceAtLeast(0), TimeUnit.NANOSECONDS)

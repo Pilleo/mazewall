@@ -1369,17 +1369,15 @@ internal data class TierECollectorPoll(
     val receiptAgesNanos: LongArray = LongArray(0),
 )
 
-@Suppress("TooGenericExceptionCaught") // Attempt independent retirement, preserving fatal identity and interruption.
-private fun retireSessionResources(closeSource: () -> Unit, closeClock: () -> Unit) {
+private fun retireSessionResources(
+    closeSource: () -> Unit,
+    closeClock: () -> Unit,
+) {
     var failure: Throwable? = null
     var interrupted = Thread.interrupted()
     for (release in listOf(closeSource, closeClock)) {
-        try {
-            release()
-        } catch (cause: InterruptedException) {
-            interrupted = true
-            failure = CleanupFailures.merge(failure, cause)
-        } catch (cause: Throwable) {
+        io.mazewall.platform.fd.FailureBoundary.captureThrowable(release)?.let { cause ->
+            if (cause is InterruptedException) interrupted = true
             failure = CleanupFailures.merge(failure, cause)
         }
         interrupted = Thread.interrupted() || interrupted

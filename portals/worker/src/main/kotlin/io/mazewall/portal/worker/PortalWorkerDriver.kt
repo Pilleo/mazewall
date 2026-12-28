@@ -184,7 +184,12 @@ internal class PortalWorkerDriver(
                 }
             }
             true
-        } catch (rejected: Throwable) {
+        } catch (rejected: Error) {
+            permits.release()
+            closeCapabilitiesSafely(received.capabilities, fatalFailure)
+            failMultiplexed(fatalFailure, rejected)
+            throw rejected
+        } catch (rejected: Exception) {
             permits.release()
             closeCapabilitiesSafely(received.capabilities, fatalFailure)
             failMultiplexed(fatalFailure, rejected)
@@ -244,7 +249,11 @@ internal class PortalWorkerDriver(
             capabilitiesClosed = true
             val replyFrame = buildMultiplexedReply(received.frame, outcome, capabilityFailure, fatalFailure) ?: return
             sendMultiplexedReply(replyFrame, fatalFailure)
-        } catch (unexpected: Throwable) {
+        } catch (unexpected: Error) {
+            if (!capabilitiesClosed) closeDispatchResourcesSafely(auxScope, received.capabilities, fatalFailure)
+            failMultiplexed(fatalFailure, unexpected)
+            throw unexpected
+        } catch (unexpected: Exception) {
             if (!capabilitiesClosed) closeDispatchResourcesSafely(auxScope, received.capabilities, fatalFailure)
             failMultiplexed(fatalFailure, unexpected)
         }
@@ -287,7 +296,10 @@ internal class PortalWorkerDriver(
                     transport.send(replyFrame)
                 }
             }
-        } catch (sendFailure: Throwable) {
+        } catch (sendFailure: Error) {
+            failMultiplexed(fatalFailure, sendFailure)
+            throw sendFailure
+        } catch (sendFailure: Exception) {
             failMultiplexed(fatalFailure, sendFailure)
         }
     }
@@ -343,7 +355,13 @@ internal class PortalWorkerDriver(
         }
         try {
             transport.retire()
-        } catch (cleanup: Throwable) {
+        } catch (cleanup: Error) {
+            synchronized(stateLock) {
+                val current = fatalFailure.get()
+                fatalFailure.set(if (current == null) cleanup else CleanupFailures.merge(current, cleanup))
+            }
+            throw cleanup
+        } catch (cleanup: Exception) {
             synchronized(stateLock) {
                 val current = fatalFailure.get()
                 fatalFailure.set(if (current == null) cleanup else CleanupFailures.merge(current, cleanup))

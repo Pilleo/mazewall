@@ -314,12 +314,6 @@ pitest {
         ),
     )
 
-    excludedClasses.set(
-        setOf(
-            "io.mazewall.profiler.internal.ProfilerDaemon*",
-        ),
-    )
-
     targetTests.set(
         setOf(
             "io.mazewall.profiler.compiler.BobCompilerTest",

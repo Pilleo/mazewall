@@ -11,7 +11,7 @@ import io.mazewall.ffi.memory.readInt
 import io.mazewall.ffi.supervisor.JvmVerdictRequestEncoder
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.NativeEngine
-import io.mazewall.platform.fd.*
+import io.mazewall.platform.fd.FailureBoundary
 import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
@@ -19,8 +19,6 @@ import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.socket.SocketIo
 import io.mazewall.platform.socket.SocketManager
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
 
 internal sealed interface JvmExchangeResult {
     val cleanupFailure: Exception? get() = null

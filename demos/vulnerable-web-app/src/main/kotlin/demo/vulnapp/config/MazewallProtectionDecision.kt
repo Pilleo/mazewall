@@ -1,7 +1,6 @@
 package demo.vulnapp.config
 
 import io.mazewall.enforcer.api.ContainedExecutors
-import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import org.springframework.boot.context.event.ApplicationEnvironmentPreparedEvent
 import org.springframework.context.ApplicationListener

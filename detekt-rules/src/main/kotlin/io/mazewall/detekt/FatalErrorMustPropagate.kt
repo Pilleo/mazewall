@@ -1,10 +1,12 @@
 package io.mazewall.detekt
 
 import dev.detekt.api.Config
+import dev.detekt.api.Configuration
 import dev.detekt.api.Entity
 import dev.detekt.api.Finding
 import dev.detekt.api.RequiresAnalysisApi
 import dev.detekt.api.Rule
+import dev.detekt.api.config
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.expressions.expressionType
@@ -37,6 +39,9 @@ class FatalErrorMustPropagate(
         "Fatal Error and Throwable catches must rethrow, terminate with Nothing, call Runtime.halt, or explicitly rethrow Error before recovering.",
     ),
     RequiresAnalysisApi {
+    @Configuration("Specific non-VM Error subtypes allowed at optional native/SPI loading boundaries.")
+    private val ignoredErrorTypes: List<String> by config(emptyList())
+
     override fun visitTryExpression(expression: KtTryExpression) {
         super.visitTryExpression(expression)
         for (clause in expression.catchClauses) {
@@ -53,6 +58,7 @@ class FatalErrorMustPropagate(
         val caughtTypeName = analyze(clause) {
             val type = param.returnType
             val directFq = (type.symbol as? KaNamedClassSymbol)?.classId?.asFqNameString()
+            if (directFq != null && directFq in ignoredErrorTypes) return@analyze null
             val isFatalCatch =
                 directFq in FATAL_ROOT_TYPES ||
                     type.allSupertypes.any { supertype ->

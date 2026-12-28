@@ -439,7 +439,10 @@ internal object TestProfilerRuntime {
                     handshake.tsyncOutcome.set(runRawTsync(native, seccompNr, modeArg, tsyncArg, dummyProgArg))
                 }
             }
-        } catch (t: Throwable) {
+        } catch (t: Error) {
+            handshake.failure.set(t)
+            throw t
+        } catch (t: Exception) {
             handshake.failure.set(t)
         }
     }

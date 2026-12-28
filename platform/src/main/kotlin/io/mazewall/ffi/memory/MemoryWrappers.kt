@@ -3,12 +3,10 @@ package io.mazewall.ffi.memory
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.lifecycle.MazewallInternal
-import io.mazewall.platform.lifecycle.threadLocal
 import io.mazewall.platform.seccomp.BpfInstruction
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
-import java.nio.charset.StandardCharsets
 
 private val JAVA_SHORT_NATIVE = ValueLayout.JAVA_SHORT.withOrder(java.nio.ByteOrder.nativeOrder())
 private val JAVA_INT_NATIVE = ValueLayout.JAVA_INT.withOrder(java.nio.ByteOrder.nativeOrder())

@@ -13,9 +13,7 @@ import java.lang.classfile.instruction.ArrayStoreInstruction
 import java.lang.classfile.instruction.BranchInstruction
 import java.lang.classfile.instruction.ConstantInstruction
 import java.lang.classfile.instruction.ConvertInstruction
-import java.lang.classfile.instruction.ExceptionCatch
 import java.lang.classfile.instruction.FieldInstruction
-import java.lang.classfile.instruction.IncrementInstruction
 import java.lang.classfile.instruction.InvokeDynamicInstruction
 import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.classfile.instruction.LabelTarget

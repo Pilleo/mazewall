@@ -18,7 +18,6 @@ import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.engine.TaskLease
 import io.mazewall.platform.engine.matchLiveArguments
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
 
 /** Unlocked per-notification Live open/openat verifier producing ADDFD+SEND parameters or Deny. */

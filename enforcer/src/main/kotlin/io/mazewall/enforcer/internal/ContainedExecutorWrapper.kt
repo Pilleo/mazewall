@@ -1,8 +1,6 @@
 package io.mazewall.enforcer.internal
 
 import io.mazewall.enforcer.api.ContainedExecutors
-import io.mazewall.enforcer.api.ContainmentViolationDetector
-import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.PolicyDefinition
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.enforcer.state.ContainmentStateRegistry

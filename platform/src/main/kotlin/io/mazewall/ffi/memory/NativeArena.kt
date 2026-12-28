@@ -64,15 +64,20 @@ private class GlobalNativeAllocator(
 
     override fun allocateFrom(value: String): ManagedSegment = SharedSegment(arena.allocateFrom(value))
 
-    override fun allocatePointerArray(elements: List<ManagedSegment>): ManagedSegment {
-        val ptrSize = ValueLayout.ADDRESS.byteSize()
-        val array = arena.allocate(Math.multiplyExact((elements.size + 1).toLong(), ptrSize), ptrSize)
-        elements.forEachIndexed { index, element ->
-            array.set(ValueLayout.ADDRESS, index.toLong() * ptrSize, element.native)
-        }
-        array.set(ValueLayout.ADDRESS, elements.size.toLong() * ptrSize, MemorySegment.NULL)
-        return SharedSegment(array)
+    override fun allocatePointerArray(elements: List<ManagedSegment>): ManagedSegment = SharedSegment(allocateNullTerminatedPointerArray(arena, elements))
+}
+
+private fun allocateNullTerminatedPointerArray(
+    arena: Arena,
+    elements: List<ManagedSegment>,
+): MemorySegment {
+    val ptrSize = ValueLayout.ADDRESS.byteSize()
+    val array = arena.allocate(Math.multiplyExact((elements.size + 1).toLong(), ptrSize), ptrSize)
+    elements.forEachIndexed { index, element ->
+        array.set(ValueLayout.ADDRESS, index.toLong() * ptrSize, element.native)
     }
+    array.set(ValueLayout.ADDRESS, elements.size.toLong() * ptrSize, MemorySegment.NULL)
+    return array
 }
 
 /**
@@ -121,15 +126,7 @@ public class NativeArena internal constructor(
 
     override fun allocateFrom(value: String): ManagedSegment = wrap(arena.allocateFrom(value))
 
-    override fun allocatePointerArray(elements: List<ManagedSegment>): ManagedSegment {
-        val ptrSize = ValueLayout.ADDRESS.byteSize()
-        val array = arena.allocate(Math.multiplyExact((elements.size + 1).toLong(), ptrSize), ptrSize)
-        elements.forEachIndexed { index, element ->
-            array.set(ValueLayout.ADDRESS, index.toLong() * ptrSize, element.native)
-        }
-        array.set(ValueLayout.ADDRESS, elements.size.toLong() * ptrSize, MemorySegment.NULL)
-        return wrap(array)
-    }
+    override fun allocatePointerArray(elements: List<ManagedSegment>): ManagedSegment = wrap(allocateNullTerminatedPointerArray(arena, elements))
 
     @MazewallInternal
     public data class LiveArena(

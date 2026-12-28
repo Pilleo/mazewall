@@ -1,6 +1,5 @@
 package io.mazewall.portal
 
-import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.process.JvmLaunchPreparation
 import io.mazewall.portal.internal.PortalIsolatedLauncherEndpoint
 import io.mazewall.portal.spi.PortalLaunchContract

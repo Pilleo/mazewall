@@ -619,12 +619,11 @@ internal class TierEbpfEngine(
                 lifecycle = Lifecycle.ATTACHED
             }
         } catch (failure: Throwable) {
-            val outcome = try {
-                closeResources(installed)
-                failure
-            } catch (cleanupFailure: Throwable) {
-                CleanupFailures.merge(failure, cleanupFailure)
-            }
+            val outcome =
+                io.mazewall.platform.fd.FailureBoundary
+                    .captureThrowable { closeResources(installed) }
+                    ?.let { cleanupFailure -> CleanupFailures.merge(failure, cleanupFailure) }
+                    ?: failure
             synchronized(lifecycleLock) { lifecycle = Lifecycle.DETACHED }
             throw outcome
         }
@@ -1184,24 +1183,21 @@ internal class TierEbpfEngine(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // close is best-effort across independently owned native resources
     private fun closeResources(installed: Resources) {
-        var cleanupFailure: Throwable? = null
-        try {
-            installed.ringReader?.close()
-            installed.ringReader = null
-        } catch (failure: Throwable) {
-            cleanupFailure = failure
-        }
+        var cleanupFailure: Throwable? =
+            io.mazewall.platform.fd.FailureBoundary.captureThrowable {
+                installed.ringReader?.close()
+                installed.ringReader = null
+            }
 
         fun close(
             fd: BpfFd?,
             clear: () -> Unit,
         ) {
             try {
-                closeOwned(fd)
-            } catch (failure: Throwable) {
-                cleanupFailure = CleanupFailures.merge(cleanupFailure, failure)
+                io.mazewall.platform.fd.FailureBoundary
+                    .captureThrowable { closeOwned(fd) }
+                    ?.let { failure -> cleanupFailure = CleanupFailures.merge(cleanupFailure, failure) }
             } finally {
                 // Never retry close(2): on Linux an error may still mean the
                 // descriptor was released and subsequently reused.
@@ -1379,7 +1375,9 @@ internal class TierEbpfEngine(
             ),
         )
         failure
-    } catch (evidenceFailure: Throwable) {
+    } catch (evidenceFailure: Error) {
+        throw CleanupFailures.merge(failure, evidenceFailure)
+    } catch (evidenceFailure: Exception) {
         CleanupFailures.merge(failure, evidenceFailure)
     }
 

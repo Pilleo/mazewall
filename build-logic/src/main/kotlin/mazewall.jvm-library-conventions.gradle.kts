@@ -13,7 +13,7 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
         freeCompilerArgs.add("-Xjdk-release=${BuildPolicy.RELEASE_VERSION}")
-        if (project.path != ":detekt-rules") {
+        if (project.path != ":detekt-rules" && !project.path.startsWith(":sbob:")) {
             freeCompilerArgs.add("-opt-in=io.mazewall.platform.lifecycle.MazewallInternal")
         }
         if (name == "compileKotlin") {

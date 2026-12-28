@@ -362,6 +362,7 @@ internal class PortalIo(
             SubprocessEpollPoller.closeSharedForHalt()
         } catch (_: Throwable) {
             // Proceed immediately to halt(1).
+            Runtime.getRuntime().halt(1)
         }
     }
 

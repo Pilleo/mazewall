@@ -122,29 +122,46 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
         return awaitReady(entry)
     }
 
-    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Roll back entry on any Throwable and publish exact fatal-first failure to entry.ready joiners.
-    private fun create(entry: Entry<T>, factory: () -> T, start: (T) -> Unit) {
-            try {
-                val resource = factory()
-                synchronized(entry) { entry.resource = resource }
-                assertOpen()
-                start(resource)
-                synchronized(lock) {
-                    if (ownershipState != OwnershipState.Open) throw PortalRuntimeClosedException()
-                    entry.ready.complete(resource)
+    private fun create(
+        entry: Entry<T>,
+        factory: () -> T,
+        start: (T) -> Unit,
+    ) {
+        try {
+            val failure =
+                io.mazewall.platform.fd.FailureBoundary.captureThrowable {
+                    val resource = factory()
+                    synchronized(entry) { entry.resource = resource }
+                    assertOpen()
+                    start(resource)
+                    synchronized(lock) {
+                        if (ownershipState != OwnershipState.Open) throw PortalRuntimeClosedException()
+                        entry.ready.complete(resource)
+                    }
                 }
-            } catch (failure: Throwable) {
-                var primary = failure
-                try {
-                    entry.retire()
-                } catch (cleanup: Throwable) {
-                    primary = CleanupFailures.merge(failure, cleanup)
-                }
-                entry.ready.completeExceptionally(primary)
-                throw primary
-            } finally {
-                entry.acquired.countDown()
-            }
+            if (failure != null) throw retireFailedEntry(entry, failure)
+        } finally {
+            entry.acquired.countDown()
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Preserve primary failure while retiring failed entry.
+    private fun retireFailedEntry(
+        entry: Entry<T>,
+        failure: Throwable,
+    ): Throwable {
+        var primary = failure
+        try {
+            entry.retire()
+        } catch (cleanup: Error) {
+            primary = CleanupFailures.merge(failure, cleanup)
+            entry.ready.completeExceptionally(primary)
+            throw primary
+        } catch (cleanup: Exception) {
+            primary = CleanupFailures.merge(failure, cleanup)
+        }
+        entry.ready.completeExceptionally(primary)
+        return primary
     }
 
     private fun awaitReady(entry: Entry<T>): T {
@@ -174,8 +191,7 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
             }
         }
         if (!closer) {
-            await(cycle.done)
-            cycle.failure?.let { throw it }
+            awaitExistingClose(cycle)
             return
         }
         val owners = synchronized(lock) { entries.values.toList() }
@@ -186,19 +202,24 @@ internal class PortalBrokerOwnership<T : AutoCloseable>(
         try {
             retireAvailable(owners, attempted, failures)
             joinAcquisitions(owners, attempted, failures, deadline)
-        } catch (failure: Throwable) {
+        } catch (failure: Error) {
+            failures.add(failure)
+            throw failure
+        } catch (failure: Exception) {
             failures.add(failure)
         } finally {
             primary = failures.fold<Throwable, Throwable?>(null) { acc, next -> CleanupFailures.merge(acc, next) }
-            try {
-                publishClose(owners, primary)
-            } catch (publishFailure: Throwable) {
-                primary = CleanupFailures.merge(primary, publishFailure)
-            }
+            primary = io.mazewall.platform.fd.FailureBoundary
+                .foldFailure(primary) { publishClose(owners, primary) }
             cycle.failure = primary
             cycle.done.countDown()
         }
         primary?.let { throw it }
+    }
+
+    private fun awaitExistingClose(cycle: CloseCycle) {
+        await(cycle.done)
+        cycle.failure?.let { throw it }
     }
 
     private fun retireAvailable(

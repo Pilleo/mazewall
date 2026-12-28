@@ -1,7 +1,6 @@
 package io.mazewall.enforcer.internal.execution
 
 import io.mazewall.enforcer.api.ContainedExecutors
-import io.mazewall.enforcer.api.ContainmentChildLaunch
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.InstallationReceipt
 import io.mazewall.enforcer.api.PolicyDefinition
@@ -34,7 +33,6 @@ import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 private const val HELPER_TIMEOUT_NANOS = 5_000_000_000L
@@ -220,21 +218,23 @@ internal class OwnedDomain(
         RuntimeWorkerContext.enter(this, scoping)
         try {
             try {
-                if (confined != null || liveHelperContext != null) requireHelperReady(ConfinedDeadline.mint(environment.native) { HELPER_TIMEOUT_NANOS })
-                val validation = when (scoping) {
-                    is FrozenStackScoping.Live -> {
-                        RuntimeWorkerContext.bindLiveWorker(liveWorkers.register(slot, scoping))
-                        liveWorkerAdmission.reserveLiveValidation(slot)
+                io.mazewall.platform.fd.FailureBoundary
+                    .captureThrowable {
+                        if (confined != null || liveHelperContext != null) requireHelperReady(ConfinedDeadline.mint(environment.native) { HELPER_TIMEOUT_NANOS })
+                        receipt =
+                            installOwnedWorkerSlot(
+                                liveHelperContextPresent = liveHelperContext != null,
+                                policy = policy,
+                                scoping = scoping,
+                                environment = environment,
+                                preparedLandlock = preparedLandlock,
+                                liveWorkers = liveWorkers,
+                                liveWorkerAdmission = liveWorkerAdmission,
+                                slot = slot,
+                            )
+                    }?.let { installationFailure ->
+                        terminal = recordSlotInstallFailure(slot, installationFailure, ::fail)
                     }
-                    is FrozenStackScoping.Legacy -> null
-                }
-                if (liveHelperContext == null) requireSupportedScopingStart(scoping)
-                receipt = ContainedExecutors.installOnCurrentThread(policy, scoping, environment, preparedLandlock, validation)
-                val _ = receipt.requireInstalled()
-            } catch (installationFailure: Throwable) {
-                if (slot.registrationReserved && slot.worker == null && slot.registrationFailure == null) slot.registrationFailure = installationFailure
-                terminal = installationFailure
-                fail(installationFailure)
             } finally {
                 startup.countDown()
             }
@@ -242,22 +242,26 @@ internal class OwnedDomain(
             // so the JDK worker is retired rather than stranded before runWorker bookkeeping.
             try {
                 runnable.run()
-            } catch (workerFailure: Throwable) {
+            } catch (workerFailure: Error) {
+                terminal = terminal ?: workerFailure
+                fail(workerFailure)
+                throw workerFailure
+            } catch (workerFailure: Exception) {
                 terminal = terminal ?: workerFailure
                 fail(workerFailure)
             }
         } finally {
             try {
-                receipt?.close()
-            } catch (closeFailure: Throwable) {
-                recordCleanupFailure(cleanupFailure, closeFailure)
-                terminal = CleanupFailures.merge(terminal, closeFailure)
-                fail(closeFailure)
+                io.mazewall.platform.fd.FailureBoundary.captureThrowable { receipt?.close() }?.let { closeFailure ->
+                    recordCleanupFailure(cleanupFailure, closeFailure)
+                    terminal = CleanupFailures.merge(terminal, closeFailure)
+                    fail(closeFailure)
+                }
             } finally {
                 RuntimeWorkerContext.exit()
             }
         }
-        if (terminal is Error) throw terminal
+        rethrowIfFatalError(terminal)
     }
 
     fun <T> submit(action: Callable<T>): InvocationHandle<T> {
@@ -738,4 +742,41 @@ internal class OwnedDomain(
             retirement?.request()
         }
     }
+}
+
+private fun rethrowIfFatalError(terminal: Throwable?) {
+    if (terminal is Error) throw terminal
+}
+
+private fun installOwnedWorkerSlot(
+    liveHelperContextPresent: Boolean,
+    policy: PolicyDefinition<*>,
+    scoping: FrozenStackScoping,
+    environment: InstallationEnvironment,
+    preparedLandlock: PreparedLandlock?,
+    liveWorkers: LiveWorkers,
+    liveWorkerAdmission: LiveWorkerAdmission,
+    slot: LiveWorkerSlot,
+): InstallationReceipt {
+    val validation = when (scoping) {
+        is FrozenStackScoping.Live -> {
+            RuntimeWorkerContext.bindLiveWorker(liveWorkers.register(slot, scoping))
+            liveWorkerAdmission.reserveLiveValidation(slot)
+        }
+        is FrozenStackScoping.Legacy -> null
+    }
+    if (!liveHelperContextPresent) requireSupportedScopingStart(scoping)
+    return ContainedExecutors
+        .installOnCurrentThread(policy, scoping, environment, preparedLandlock, validation)
+        .also { val _ = it.requireInstalled() }
+}
+
+private fun recordSlotInstallFailure(
+    slot: LiveWorkerSlot,
+    installationFailure: Throwable,
+    onFail: (Throwable) -> Unit,
+): Throwable {
+    if (slot.registrationReserved && slot.worker == null && slot.registrationFailure == null) slot.registrationFailure = installationFailure
+    onFail(installationFailure)
+    return installationFailure
 }

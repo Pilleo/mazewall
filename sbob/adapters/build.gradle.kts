@@ -49,18 +49,6 @@ kotlin {
 
 registerKernelSourceSet("integrationTest")
 
-afterEvaluate {
-    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-        val cleanArgs =
-            compilerOptions.freeCompilerArgs
-                .get()
-                .toList()
-                .filterNot { it.contains("MazewallInternal") }
-        compilerOptions.freeCompilerArgs.set(cleanArgs)
-        compilerOptions.optIn.set(emptyList())
-    }
-}
-
 tasks.named<Jar>("jar") {
     manifest {
         attributes("Automatic-Module-Name" to "io.mazewall.sbob.adapters")
@@ -213,7 +201,7 @@ dependencies {
     realMicronautAppRuntime("io.micronaut:micronaut-http-server-netty")
     realMicronautAppRuntime("io.micronaut.serde:micronaut-serde-jackson")
     realMicronautAppRuntime("ch.qos.logback:logback-classic")
-    realMicronautAppRuntime("org.xerial:sqlite-jdbc:3.55.0.0")
+    realMicronautAppRuntime(libs.sqlite.jdbc)
     realMicronautAppRuntime(project(":sbob:annotations"))
     realMicronautAppRuntime(project(":sbob:micronaut"))
 

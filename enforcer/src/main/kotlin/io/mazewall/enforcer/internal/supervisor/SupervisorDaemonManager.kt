@@ -389,22 +389,20 @@ internal class SupervisorDaemonManager
 
     @Suppress("TooGenericExceptionCaught") // SUPPRESSION-RATIONALE: [cleanup-boundary] Isolates ptracer-retire and addSuppressed metadata Throwables while keeping fatal Error precedence.
     private fun retireFailedStartupPtracer(process: Process, startupFailure: Throwable): Nothing {
-        val bookkeepingFailure = try {
-            DaemonPtracer.retire(engine, process)
-            null
-        } catch (failure: InterruptedException) {
-            Thread.currentThread().interrupt()
-            failure
-        } catch (failure: Throwable) {
-            failure
-        }
-        if (bookkeepingFailure == null) throw startupFailure
-        val originalFatal = (startupFailure as? Error) ?: (bookkeepingFailure as? Error)
-        val selected = try {
-            CleanupFailures.merge(startupFailure, bookkeepingFailure)
-        } catch (metadataFailure: Throwable) {
-            originalFatal ?: (metadataFailure as? Error) ?: startupFailure
-        }
+        val bookkeepingFailure = retirePtracerCapturingError(engine, process)
+        val selected =
+            if (bookkeepingFailure == null) {
+                startupFailure
+            } else {
+                val originalFatal = (startupFailure as? Error) ?: (bookkeepingFailure as? Error)
+                try {
+                    CleanupFailures.merge(startupFailure, bookkeepingFailure)
+                } catch (metadataFailure: Error) {
+                    throw (originalFatal ?: metadataFailure)
+                } catch (_: Exception) {
+                    originalFatal ?: startupFailure
+                }
+            }
         throw selected
     }
 
@@ -630,3 +628,11 @@ internal class SupervisorDaemonManager
         }
     }
 }
+
+private fun retirePtracerCapturingError(
+    engine: NativeEngine,
+    process: Process,
+): Throwable? =
+    io.mazewall.platform.fd.FailureBoundary.captureThrowable { DaemonPtracer.retire(engine, process) }?.also { failure ->
+        if (failure is InterruptedException) Thread.currentThread().interrupt()
+    }

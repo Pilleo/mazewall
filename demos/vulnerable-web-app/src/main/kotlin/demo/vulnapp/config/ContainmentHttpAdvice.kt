@@ -22,6 +22,10 @@ internal class ContainmentHttpAdvice {
             ContainmentViolationEvidence.KERNEL_OBSERVED -> "Observed policy denial: ${failure.errno?.let(ErrnoMapping::getSymbolicName).orEmpty()}"
             ContainmentViolationEvidence.JDK_PERMISSION_DENIAL -> failure.cause?.let { "${it.javaClass.simpleName}: ${it.message.orEmpty()}" } ?: "Permission failure was inferred"
         }
-        return ResponseEntity.status(status).body(mapOf("error" to "containment-refused", "evidence" to failure.evidence.name, "detail" to detail.take(512)))
+        return ResponseEntity.status(status).body(mapOf("error" to "containment-refused", "evidence" to failure.evidence.name, "detail" to detail.take(MAX_DETAIL_LENGTH)))
+    }
+
+    private companion object {
+        const val MAX_DETAIL_LENGTH = 512
     }
 }

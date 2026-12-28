@@ -184,7 +184,7 @@ internal class PortalOperationOwner(
             metrics.updateAndGet { it.copy(rejected = it.rejected + 1L) }
             invocation.reject(fatal)
             throw fatal
-        } catch (failure: Throwable) {
+        } catch (failure: Exception) {
             metrics.updateAndGet { it.copy(rejected = it.rejected + 1L) }
             invocation.reject(failure)
         }
