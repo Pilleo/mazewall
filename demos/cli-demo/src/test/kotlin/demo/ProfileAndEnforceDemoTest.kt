@@ -27,7 +27,7 @@ class ProfileAndEnforceDemoTest {
             val result = io.mazewall.profiler.api.MazewallProfiler.open().use { it.profile { workload.readConfiguration() } }
             val policy = compileProfileForDemo(result)
             file.writeText("after")
-            val baseline = io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList(io.mazewall.enforcer.api.RuntimeProfile.HOTSPOT_JIT).allowNonThreadClone().build()
+            val baseline = io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().allowNonThreadClone().build()
             OwnedDemoRuntime.run(baseline) { runtime ->
                 val domain = runtime.prepare(policy, io.mazewall.enforcer.api.execution.DomainLimits(1, 1))
                 val invocation = runtime.submit(domain, java.util.concurrent.Callable { workload.readConfiguration() })

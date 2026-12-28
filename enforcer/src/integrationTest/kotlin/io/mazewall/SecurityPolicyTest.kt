@@ -45,8 +45,16 @@ class SecurityPolicyTest : BaseIntegrationTest() {
         tempFile.writeText("original")
 
         try {
-            ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout).use { runtime ->
-            val domain = runtime.prepare(Policy.PURE_COMPUTE, DomainLimits(1, 1))
+            ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout).use { runtime ->
+            val domain = runtime.prepare(
+                WorkerPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .allowJvmClasspath()
+                .build(),
+                DomainLimits(1, 1),
+            )
             // Test RENAME (Files.move throws IOException on failure)
             val renameFuture =
                 runtime.submit(
@@ -94,8 +102,15 @@ class SecurityPolicyTest : BaseIntegrationTest() {
         val timeout = Duration.ofSeconds(10)
         // Load the JDK's actual socket native library before the strict no-exec-mapping worker.
         Socket().use { it.bind(InetSocketAddress("127.0.0.1", 0)) }
-        ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout).use { runtime ->
-            val domain = runtime.prepare(Policy.NO_NETWORK, DomainLimits(1, 1))
+        ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout).use { runtime ->
+            val domain = runtime.prepare(
+                ProcessPolicyBuilder
+                .denyList()
+                .allowNonThreadClone()
+                .blockNetwork()
+                .build(),
+                DomainLimits(1, 1),
+            )
             val future =
                 runtime.submit(
                     domain,
@@ -124,9 +139,9 @@ class SecurityPolicyTest : BaseIntegrationTest() {
     fun verifyNoExec() {
         val timeout = Duration.ofSeconds(10)
         // The process floor deliberately permits launch; the original worker preset must deny it.
-        val baseline = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowNonThreadClone().build()
-        ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, baseline, timeout, timeout).use { runtime ->
-            val domain = runtime.prepare(Policy.NO_EXEC, DomainLimits(1, 1))
+        val baseline = ProcessPolicyBuilder.denyList().allowNonThreadClone().build()
+        ManagedRuntime.open(baseline, timeout, timeout).use { runtime ->
+            val domain = runtime.prepare(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), DomainLimits(1, 1))
             val future =
                 runtime.submit(
                     domain,

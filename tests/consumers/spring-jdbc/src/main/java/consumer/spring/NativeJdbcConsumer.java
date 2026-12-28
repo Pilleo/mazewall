@@ -28,7 +28,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 /** Real public Maven consumer; installation only in the disposable verify JVM. */
 public final class NativeJdbcConsumer {
-    private static final RuntimeProfile PROFILE = RuntimeProfile.HOTSPOT_JIT;
     private static final Duration BUDGET = Duration.ofSeconds(10);
     private static final String OPERATION = "jdbc-write";
     private static final String DESCRIPTOR = "run(Ljava/lang/String;)Ljava/lang/String;";
@@ -119,15 +118,15 @@ public final class NativeJdbcConsumer {
             check(Path.of(JdbcOperation.class.getClassLoader().getResource(
                     JdbcOperation.class.getName().replace('.', '/') + ".class").toURI()).equals(selected),
                     "Actual selected file resource must agree with CodeSource");
-            var explodedPolicy = WorkerPolicyBuilder.denyList(PROFILE).allowFsRead(jar).build();
-            try (var supported = PreparedOperationResources.resolve(PROFILE, explodedPolicy, JdbcOperation.class, Set.of())) {
+            var explodedPolicy = WorkerPolicyBuilder.denyList().allowFsRead(jar).build();
+            try (var supported = PreparedOperationResources.resolve(explodedPolicy, JdbcOperation.class, Set.of())) {
                 supported.validate();
                 check(supported.getImplementationClass() == JdbcOperation.class, "Actual selected Class retained");
                 System.out.println("ACTUAL_EXPLICIT_EXPLODED_ORIGIN_SUPPORTED root=" + jar + " resource=" + selected
                         + " sha256=" + supported.getImplementationSha256() + " generation=" + supported.getResourceGeneration());
             }
-            var leafOnly = WorkerPolicyBuilder.denyList(PROFILE).allowFsRead(selected).build();
-            try (var ungranted = PreparedOperationResources.resolve(PROFILE, leafOnly, JdbcOperation.class, Set.of())) {
+            var leafOnly = WorkerPolicyBuilder.denyList().allowFsRead(selected).build();
+            try (var ungranted = PreparedOperationResources.resolve(leafOnly, JdbcOperation.class, Set.of())) {
                 throw new AssertionError("Selected-file grant silently authorized exploded directory: " + ungranted);
             } catch (IllegalArgumentException ungranted) {
                 check(ungranted.getMessage().contains("Exploded implementation requires an explicitly reviewed existing directory read grant"),
@@ -137,7 +136,7 @@ public final class NativeJdbcConsumer {
             try (var loader = new java.net.URLClassLoader(new java.net.URL[]{jar.toUri().toURL()}, ClassLoader.getPlatformClassLoader()) {}) {
                 Class<?> unsupportedClass = Class.forName(OtherOperation.class.getName(), false, loader);
                 check(unsupportedClass.getClassLoader() == loader, "Actual unsupported defining loader required");
-                try (var unsupported = PreparedOperationResources.resolve(PROFILE, explodedPolicy, unsupportedClass, Set.of())) {
+                try (var unsupported = PreparedOperationResources.resolve(explodedPolicy, unsupportedClass, Set.of())) {
                     throw new AssertionError("Unsupported loader accepted: " + unsupported);
                 } catch (IllegalArgumentException unsupported) {
                     check(unsupported.getMessage().contains("Implementation classloader is unsupported"),
@@ -159,16 +158,16 @@ public final class NativeJdbcConsumer {
             Class.forName("org.springframework.boot.actuate.endpoint.annotation.Endpoint");
             throw new AssertionError("Normal Spring publications must not force optional Actuator linkage");
         } catch (ClassNotFoundException absent) { System.out.println("PUBLISHED_ACTUATOR_ABSENCE_NO_LINKAGE"); }
-        var policy = WorkerPolicyBuilder.denyList(PROFILE).allowFsRead(jar, root.resolve("template.txt")).build();
+        var policy = WorkerPolicyBuilder.denyList().allowFsRead(jar, root.resolve("template.txt")).build();
         Class<?> foreignClass = Class.forName("consumer.spring.ForeignJdbcOperation");
         check(!foreignClass.getProtectionDomain().getCodeSource().getLocation().equals(
                 JdbcOperation.class.getProtectionDomain().getCodeSource().getLocation()), "Actual second implementation origin required");
-        var resources = PreparedOperationResources.resolve(PROFILE, policy, implementation, Set.of(jar, root.resolve("template.txt")));
+        var resources = PreparedOperationResources.resolve(policy, implementation, Set.of(jar, root.resolve("template.txt")));
         try (resources) { // Resolution/review/binding failures must close unconsumed acquisitions as well.
             if (args[0].equals("measure") || args[0].equals("measure-security")) {
                 try (resources) {
                     var binding = binding(resources.getImplementationSha256(), resources.getResourceGeneration(), implementation, "operation");
-                    var candidate = new OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(PROFILE, policy), Set.of(), Map.of());
+                    var candidate = new OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(policy), Set.of(), Map.of());
                     Files.writeString(root.resolve("candidate.json"), candidate.toJson());
                     Files.writeString(root.resolve("candidate-generation.txt"), resources.getResourceGeneration());
                     var other = new OperationPolicyDocument(binding(resources.getImplementationSha256(), resources.getResourceGeneration(),
@@ -241,7 +240,7 @@ public final class NativeJdbcConsumer {
         var effects = new SpringTransactionEffects();
         var guard = new SpringTransactionGuard(beans, "jdbc", effects);
         // Explicit trusted application bootstrap: never installed by starter/binder/lifecycle.
-        try (var runtime = ManagedRuntime.open(PROFILE, Policy.NO_EXEC_HOTSPOT, BUDGET, BUDGET)) {
+        try (var runtime = ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), BUDGET, BUDGET)) {
             var lifecycle = new DomainLifecycle(runtime, artifact, new DomainLimits(1, 4), resources, Duration.ofMillis(50),
                     security == null ? InvocationContextBridge.none() : security.contexts());
             lifecycle.start();
@@ -284,7 +283,7 @@ public final class NativeJdbcConsumer {
         }
 
     private static SpringOperationBinder.Approval approval(ReviewedOperationArtifact artifact, Object bean) {
-        return new SpringOperationBinder.Approval(artifact, bean, JdbcOperation.class.getClassLoader(), PROFILE,
+        return new SpringOperationBinder.Approval(artifact, bean, JdbcOperation.class.getClassLoader(),
                 artifact.getBinding().getResourceGeneration(), Set.of(SpringOperationBinder.Phase.BODY,
                 SpringOperationBinder.Phase.TRANSACTION_COMPLETION));
     }
@@ -319,8 +318,8 @@ public final class NativeJdbcConsumer {
     private static void verifyUnusedAndFailedOwnerCleanup(Policy<PolicyScope.ThreadLocalOnly, PolicyState.Uncompiled> policy,
             Set<Path> strictPaths, ReviewedOperationArtifact artifact, ReviewedOperationArtifact staleArtifact,
             ReviewedOperationArtifact wrongMemberArtifact, Class<?> implementation) {
-        var unused = PreparedOperationResources.resolve(PROFILE, policy, implementation, strictPaths);
-        try (var runtime = ManagedRuntime.open(PROFILE, Policy.NO_EXEC_HOTSPOT, BUDGET, BUDGET)) {
+        var unused = PreparedOperationResources.resolve(policy, implementation, strictPaths);
+        try (var runtime = ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), BUDGET, BUDGET)) {
             var lifecycle = new DomainLifecycle(runtime, artifact, new DomainLimits(1, 1), unused, BUDGET);
             lifecycle.stop(); // Never claimed: lifecycle closes the genuine acquisitions.
             assertClosed(unused);
@@ -329,8 +328,8 @@ public final class NativeJdbcConsumer {
                     && lifecycle.diagnostics().getRetirementComplete(), "Unused owner diagnostics must follow actual drain");
         } finally { unused.close(); }
         for (var rejected : List.of(staleArtifact, wrongMemberArtifact)) {
-        var failed = PreparedOperationResources.resolve(PROFILE, policy, implementation, strictPaths);
-        try (var runtime = ManagedRuntime.open(PROFILE, Policy.NO_EXEC_HOTSPOT, BUDGET, BUDGET)) {
+        var failed = PreparedOperationResources.resolve(policy, implementation, strictPaths);
+        try (var runtime = ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), BUDGET, BUDGET)) {
             var lifecycle = new DomainLifecycle(runtime, rejected, new DomainLimits(1, 1), failed, BUDGET);
             try { lifecycle.start(); throw new AssertionError("Invalid reviewed implementation/member accepted"); }
             catch (IllegalArgumentException mismatch) {

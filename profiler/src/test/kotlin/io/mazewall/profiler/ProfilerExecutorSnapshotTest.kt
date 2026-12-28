@@ -1,6 +1,5 @@
 package io.mazewall.profiler.api
 import io.mazewall.enforcer.api.MockNativeEngine
-import io.mazewall.enforcer.api.PolicyPresets
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.*
@@ -214,6 +213,6 @@ class ProfilerExecutorSnapshotTest {
             native,
             environmentSupplier,
         )
-        return ProfilerSession(runtime, DaemonContext("unused", Path.of("unused"), ProfilerTest.MockProcess(1), Thread()), PolicyPresets.PURE_COMPUTE_UNSAFE, false, false) {}
+        return ProfilerSession(runtime, DaemonContext("unused", Path.of("unused"), ProfilerTest.MockProcess(1), Thread()), defaultProfilingFloor(), false, false) {}
     }
 }

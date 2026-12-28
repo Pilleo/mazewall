@@ -2,7 +2,6 @@ package io.mazewall.enforcer.internal.supervisor
 
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
 import io.mazewall.enforcer.api.InstallationEnvironment
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.frozenCopy
 import io.mazewall.enforcer.internal.execution.HelperBinding
@@ -100,9 +99,8 @@ class PreparedHelperReadPlanTest {
             }
         }
         val policy = CanonicalPolicyArtifact.worker(
-            RuntimeProfile.HOTSPOT_JIT,
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowFsRead(application)
                 .allowFsRead(support)
                 .build(),
@@ -171,9 +169,8 @@ class PreparedHelperReadPlanTest {
         Fixture().use { f ->
         val alias = Files.createLink(directory.resolve("alias.jar"), f.support)
         val policy = CanonicalPolicyArtifact.worker(
-            RuntimeProfile.HOTSPOT_JIT,
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowFsRead(f.application)
                 .allowFsRead(f.support)
                 .allowFsRead(alias)
@@ -207,9 +204,8 @@ class PreparedHelperReadPlanTest {
             .copy(path = directory.resolve("missing.jar"))
         assertFails { f.capture(support = listOf(missing)) }
         val policy = CanonicalPolicyArtifact.worker(
-            RuntimeProfile.HOTSPOT_JIT,
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowFsRead(f.application)
                 .allowFsRead(f.support)
                 .allowFsWrite(f.support)
@@ -656,7 +652,7 @@ class PreparedHelperReadPlanTest {
     fun `static denial cannot be replaced by helper resource permission`() =
         Fixture().use { f ->
         for (route in listOf(Syscall.OPEN, Syscall.OPENAT)) {
-            val denied = CanonicalPolicyArtifact.Worker(f.policy.runtime, f.policy.definition.copy(syscallActions = f.policy.definition.syscallActions + (route to SeccompAction.ACT_ERRNO(13))))
+            val denied = CanonicalPolicyArtifact.Worker(f.policy.definition.copy(syscallActions = f.policy.definition.syscallActions + (route to SeccompAction.ACT_ERRNO(13))))
             PreparedResourceSet.capture(denied.definition, f.native).retireAfter { resources ->
                 val before = f.closed.size
                 val binding = f.binding.copy(resourceGeneration = resources.generation, policyDigest = sha(denied.toJson().toByteArray()))
@@ -671,7 +667,7 @@ class PreparedHelperReadPlanTest {
     @Test
     fun `automatic runtime directories and outside support do not grant application authority`() =
         Fixture().use { f ->
-        val onlySupport = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(f.support).build())
+        val onlySupport = CanonicalPolicyArtifact.worker(WorkerPolicyBuilder.denyList().allowFsRead(f.support).build())
         PreparedResourceSet.capture(onlySupport.definition, f.native).retireAfter { resources ->
             val binding = f.binding.copy(resourceGeneration = resources.generation, policyDigest = sha(onlySupport.toJson().toByteArray()))
             val failure = assertFails { PreparedHelperReadPlan.capture(onlySupport, resources, binding, f.reviewed, HelperSupportLifetime.NoWriters, f.native, f.observation.ancestry) }
@@ -689,9 +685,8 @@ class PreparedHelperReadPlanTest {
         Fixture().use { f ->
         val ancestor = f.application.parent
         val withAncestor = CanonicalPolicyArtifact.worker(
-            RuntimeProfile.HOTSPOT_JIT,
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowFsWrite(ancestor)
                 .allowFsRead(f.application)
                 .allowFsRead(f.support)

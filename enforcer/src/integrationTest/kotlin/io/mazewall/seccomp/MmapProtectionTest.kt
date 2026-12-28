@@ -254,7 +254,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
         operation: () -> Unit,
     ): ExecutionException {
         val executor = Executors.newSingleThreadExecutor()
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val policy = ProcessPolicyBuilder.denyList().build()
         try {
             return assertFailsWith<ExecutionException> {
                 executor
@@ -358,7 +358,11 @@ class MmapProtectionTest : BaseIntegrationTest() {
     @Test
     @EnabledIfLinuxAndSupported
     fun `mmap with PROT_EXEC is rejected pre-install on HotSpot JVM`() {
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(Syscall.PTRACE).build()
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .block(Syscall.PTRACE)
+            .build()
         val executor = Executors.newSingleThreadExecutor()
         try {
             val failure =
@@ -384,7 +388,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
     @Test
     @EnabledIfLinuxAndSupported
     fun `mprotect with PROT_EXEC is rejected pre-install on HotSpot JVM`() {
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
+        val policy = ProcessPolicyBuilder.denyList().denyExecutableMappings().build()
         val executor = Executors.newSingleThreadExecutor()
         try {
             val failure =
@@ -409,7 +413,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
     @Test
     @EnabledIfLinuxAndSupported
     fun `pkey_mprotect with PROT_EXEC is rejected pre-install on HotSpot JVM`() {
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
+        val policy = ProcessPolicyBuilder.denyList().denyExecutableMappings().build()
         val executor = Executors.newSingleThreadExecutor()
         try {
             val failure =

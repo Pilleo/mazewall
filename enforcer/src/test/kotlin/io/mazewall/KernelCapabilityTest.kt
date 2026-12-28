@@ -68,7 +68,8 @@ class KernelCapabilityTest {
 
         val policy =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .allowFsRead("/tmp")
                 .build()
 
@@ -113,7 +114,11 @@ class KernelCapabilityTest {
                 override fun getLandlockCapability(): KernelCapability<Int> = capability
             },
         )
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead("/tmp").build()
+        val policy = WorkerPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .allowFsRead("/tmp")
+            .build()
         return InstallationAssessor.assess(policy.definition, processWide = false)
     }
 }

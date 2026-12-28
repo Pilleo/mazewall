@@ -264,7 +264,15 @@ class ProfilerTest {
 
         val delegate = Executors.newThreadPerTaskExecutor(Thread.ofPlatform().factory())
         try {
-            val wrapper = service.wrap(delegate, true, Policy.PURE_COMPUTE_UNSAFE)
+            val wrapper = service.wrap(
+                delegate,
+                true,
+                io.mazewall.enforcer.api.ProcessPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .build(),
+            )
 
             val future1 = wrapper.submit(java.util.concurrent.Callable { "task1" })
             assertEquals("task1", future1.get())

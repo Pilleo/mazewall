@@ -401,7 +401,7 @@ internal class OwnedStackScopingBootstrap private constructor(
             val (inputs, contexts) = ResourceRetirement.runWithCleanup(
                 action = {
                     val captured = captureInputs(identity, artifact, limits, resources, owners, methods, corridors, scopingPolicy)
-                    require(resources.runtime == runtime.runtime) { "Resource runtime differs from owner" }
+                    require(resources.allowExecutableMappings == runtime.allowExecutableMappings) { "Resource executableMappings differs from owner" }
                     require(resources.native.engineIdentity === preparation.environment.native.engineIdentity) { "Resources belong to a different native runtime" }
                     captured to identity.bootstrap(agentArtifact, preparation.environment.native).also { delegated = true }
                 },
@@ -444,7 +444,7 @@ internal class OwnedStackScopingBootstrap private constructor(
                 action = {
                     val inputs = captureInputs(request.identity, artifact, limits, resources, owners, methods, corridors, scopingPolicy)
                     capturedInputs = inputs
-                    require(resources.runtime == runtime.runtime) { "Resource runtime differs from owner" }
+                    require(resources.allowExecutableMappings == runtime.allowExecutableMappings) { "Resource executableMappings differs from owner" }
                     require(resources.native.engineIdentity === preparation.environment.native.engineIdentity) { "Resources belong to a different native runtime" }
                     inputs.helperAdmission = checkNotNull(runtime.checkedOperations).helperAdmission()
                     inputs.helperContext = checkNotNull(runtime.checkedOperations).helperContext()
@@ -550,7 +550,7 @@ internal class OwnedStackScopingBootstrap private constructor(
         private fun validateCaptureMembership(captured: CaptureInputs) {
             val worker = captured.artifact.document.policy as? io.mazewall.enforcer.api.CanonicalPolicyArtifact.Worker
                 ?: throw IllegalArgumentException("Live capture requires a worker policy")
-            require(worker.runtime == captured.resources.runtime) { "Reviewed runtime differs from resources" }
+            require(worker.allowExecutableMappings == captured.resources.allowExecutableMappings) { "Reviewed executableMappings differs from resources" }
             require(captured.routes.isNotEmpty()) { "Live capture requires a route" }
             require(captured.owners.isNotEmpty() && captured.owners.size <= MAX_CAPTURE_OWNERS && captured.owners.distinct().size == captured.owners.size) { "Invalid class membership" }
             require(captured.methods.isNotEmpty() && captured.methods.size <= MAX_CAPTURE_METHODS && captured.methods.distinct().size == captured.methods.size) { "Invalid method membership" }

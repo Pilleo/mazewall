@@ -50,7 +50,7 @@ class ProcessSpawnStacktraceTest {
         }
 
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .addAction(SeccompAction.ACT_NOTIFY, Syscall.EXECVE)
             .addAction(SeccompAction.ACT_NOTIFY, Syscall.EXECVEAT)
             .allowMmapExec()

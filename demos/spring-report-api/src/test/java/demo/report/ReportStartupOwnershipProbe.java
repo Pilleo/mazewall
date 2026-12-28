@@ -209,15 +209,14 @@ public final class ReportStartupOwnershipProbe {
         var platform = Class.forName("io.mazewall.enforcer.api.Platform");
         platform.getMethod("setProvider", providerType).invoke(null, provider);
         try {
-            var profile = RuntimeProfile.HOTSPOT_JIT;
-            var policy = WorkerPolicyBuilder.denyList(profile).allowFsRead(root.resolve("application.jar"), root.resolve("templates/approved.txt")).build();
-            try (var resources = PreparedOperationResources.resolve(profile, policy, ReportService.class,
+            var policy = WorkerPolicyBuilder.denyList().allowFsRead(root.resolve("application.jar"), root.resolve("templates/approved.txt")).build();
+            try (var resources = PreparedOperationResources.resolve(policy, ReportService.class,
                     Set.of(root.resolve("application.jar"), root.resolve("templates/approved.txt")))) {
                 var binding = new OperationBinding("render-report", OperationAdapter.SPRING_METHOD,
                         resources.getImplementationSha256(), resources.getResourceGeneration(),
                         Map.of("beanName", "reportService", "className", ReportService.class.getName(),
                                 "methodDescriptor", "generate(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"));
-                var document = new OperationPolicyDocument(binding, CanonicalPolicyArtifact.Companion.worker(profile, policy), Set.of(), Map.of());
+                var document = new OperationPolicyDocument(binding, CanonicalPolicyArtifact.Companion.worker(policy), Set.of(), Map.of());
                 Files.writeString(root.resolve("candidate.json"), document.toJson());
                 var review = new Properties();
                 review.setProperty("reviewer", "synthetic-test-only");

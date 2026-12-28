@@ -1,7 +1,6 @@
 package io.mazewall.profiler.compiler
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.ffi.NativeConstants
@@ -31,7 +30,8 @@ class ProfilerFilterVerdictMappingTest {
     fun `profiling mode maps errno decisions to USER_NOTIF for structural probes`() {
         // NOTE: do not allow READ here — nr==0 is also the structural nr-zero-edge probe.
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .defaultAction(SeccompAction.ACT_ERRNO())
             .allow(Syscall.GETPID)
             .build()
@@ -55,7 +55,8 @@ class ProfilerFilterVerdictMappingTest {
     @Test
     fun `profiling mode force-allows ioctl for the tracer`() {
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .defaultAction(SeccompAction.ACT_ERRNO())
             .block(Syscall.CONNECT)
             .build()

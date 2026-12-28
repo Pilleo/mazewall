@@ -1,10 +1,7 @@
 package io.mazewall.sbob.runtime
 
 import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.PolicyPresets
-import io.mazewall.enforcer.api.ProcessPolicies
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.TcpPortPolicy
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.platform.lifecycle.SandboxedPath
@@ -185,7 +182,7 @@ class SbobProjectorTest {
 
         val allowBase =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .defaultAction(SeccompAction.ACT_ERRNO())
                 .build()
         val appProjection = SbobParser.projectYaml(groupedYaml, base = allowBase, container = "app")
@@ -214,13 +211,13 @@ class SbobProjectorTest {
             """.trimIndent()
         val allowListBase =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .defaultAction(SeccompAction.ACT_ERRNO())
                 .build()
-        val emptyProj = SbobParser.projectYaml(absentSectionsYaml, base = allowListBase, runtime = RuntimeProfile.NATIVE_IMAGE)
+        val emptyProj = SbobParser.projectYaml(absentSectionsYaml, base = allowListBase, denyExecutableMappings = true)
         assertTrue(emptyProj.report.isGoverningDocument)
         assertFalse(emptyProj.policy.definition.allowMmapExec)
-        for (floorSys in PolicyPresets.JVM_FLOOR_SYSCALLS) {
+        for (floorSys in Policy.JVM_FLOOR_SYSCALLS) {
             assertTrue(emptyProj.policy.isSyscallAllowed(floorSys), "Missing JVM floor syscall $floorSys")
         }
         assertEquals(5, emptyProj.report.entries.count { it.category == SbobProjectionCategory.SECTION_ABSENT })
@@ -245,8 +242,13 @@ class SbobProjectorTest {
         val proj =
             SbobParser.projectYaml(
                 syscallYaml,
-                base = Policy.PURE_COMPUTE_UNSAFE,
-                runtime = RuntimeProfile.HOTSPOT_JIT,
+                base = ProcessPolicyBuilder
+                    .denyList()
+                    .blockNetwork()
+                    .blockProcessCreation()
+                    .block(Syscall.OPENAT)
+                    .build(),
+                denyExecutableMappings = false,
             )
         assertTrue(proj.policy.definition.allowMmapExec)
         assertTrue(proj.policy.isSyscallAllowed(Syscall.FSTATAT))
@@ -362,7 +364,7 @@ class SbobProjectorTest {
         assertTrue("/" in withRoot.policy.allowedFsReadPaths.map { it.value })
         assertTrue(withRoot.report.entries.any { it.category == SbobProjectionCategory.OPEN_PATH && "unrestricted" in it.detail })
 
-        val rootBase = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/").build()
+        val rootBase = WorkerPolicyBuilder.denyList().allowFsRead("/").build()
         val alreadyRoot = SbobParser.projectYaml(rootYaml, base = rootBase)
         assertEquals(setOf("/"), alreadyRoot.policy.allowedFsReadPaths.mapTo(linkedSetOf()) { it.value })
     }
@@ -387,7 +389,7 @@ class SbobProjectorTest {
                     args: ["--insecure"]
                   - path: /bin/sh
             """.trimIndent()
-        val base = ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT)
+        val base = ProcessPolicyBuilder.denyList().blockProcessCreation().build()
         val proj = SbobParser.projectYaml(yaml, base = base)
 
         assertTrue(proj.policy.isSyscallAllowed(Syscall.EXECVE))
@@ -517,16 +519,40 @@ class SbobProjectorTest {
                 - openat
             """.trimIndent()
 
-        val stringPolicy = SbobParser.parseToPolicy(yaml, Policy.PURE_COMPUTE_UNSAFE)
+        val stringPolicy = SbobParser.parseToPolicy(
+            yaml,
+            ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build(),
+        )
         assertTrue(stringPolicy.allowedFsReadPaths.any { it.value == "/etc/hosts" })
         assertTrue(stringPolicy.isSyscallAllowed(Syscall.OPENAT))
 
         val yamlFile = tempDir.resolve("dispatch.yaml")
         Files.writeString(yamlFile, yaml, StandardCharsets.UTF_8)
-        assertTrue(SbobParser.parseToPolicy(yamlFile, Policy.PURE_COMPUTE_UNSAFE).isSyscallAllowed(Syscall.OPENAT))
+        assertTrue(
+            SbobParser
+                .parseToPolicy(
+                    yamlFile,
+                    ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build(),
+                ).isSyscallAllowed(Syscall.OPENAT),
+        )
 
         yaml.byteInputStream(StandardCharsets.UTF_8).use { stream ->
-            val streamPolicy = SbobParser.parseToPolicy(stream, Policy.PURE_COMPUTE_UNSAFE)
+            val streamPolicy = SbobParser.parseToPolicy(
+                stream,
+                ProcessPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .build(),
+            )
             assertTrue(streamPolicy.allowedFsReadPaths.any { it.value == "/etc/hosts" })
             assertTrue(streamPolicy.isSyscallAllowed(Syscall.OPENAT))
         }

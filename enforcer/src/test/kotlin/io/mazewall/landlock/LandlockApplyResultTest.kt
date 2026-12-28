@@ -163,7 +163,14 @@ class LandlockApplyResultTest {
         Platform.setProvider(MockPlatformProvider())
         LinuxNative.setEngine(enosysCreateEngine())
 
-        val result = Landlock.tryApplyRuleset(Policy.PURE_COMPUTE_UNSAFE.definition)
+        val result = Landlock.tryApplyRuleset(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build()
+            .definition,
+        )
         val rejected = assertIs<LandlockApplyResult.Rejected>(result)
         assertEquals(NativeConstants.ENOSYS, rejected.errno)
     }
@@ -187,7 +194,7 @@ class LandlockApplyResultTest {
         assertFailsWith<UnsupportedKernelFeatureException> {
             Landlock.applyRuleset(
                 WorkerPolicyBuilder
-                    .denyList(RuntimeProfile.HOTSPOT_JIT)
+                    .denyList()
                     .allowFsRead(dir.toString())
                     .build()
                     .definition,
@@ -200,7 +207,15 @@ class LandlockApplyResultTest {
         System.setProperty("io.mazewall.fallback", "FAIL")
         Platform.setProvider(MockPlatformProvider().apply { mockLandlockAbiVersion = 5 })
 
-        val result = LandlockSession(Policy.PURE_COMPUTE_UNSAFE.definition, processWide = true).tryApplyRuleset()
+        val result = LandlockSession(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build()
+            .definition,
+            processWide = true,
+        ).tryApplyRuleset()
         val rejected = assertIs<LandlockApplyResult.Rejected>(result)
 
         assertContains(rejected.reason, "ABI v8")
@@ -270,7 +285,14 @@ class LandlockApplyResultTest {
         Platform.setProvider(MockPlatformProvider())
         LinuxNative.setEngine(enosysCreateEngine())
 
-        val session = LandlockSession(Policy.PURE_COMPUTE_UNSAFE.definition)
+        val session = LandlockSession(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build()
+            .definition,
+        )
         assertIs<LandlockApplyResult.Rejected>(session.tryApplyRuleset())
 
         val failed = assertIs<LandlockState.Failed>(session.state)
@@ -301,7 +323,7 @@ class LandlockApplyResultTest {
         })
 
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsRead(dir.toString())
             .build()
             .definition
@@ -333,7 +355,14 @@ class LandlockApplyResultTest {
             }
         })
 
-        val session = LandlockSession(Policy.PURE_COMPUTE_UNSAFE.definition)
+        val session = LandlockSession(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build()
+            .definition,
+        )
         assertIs<LandlockApplyResult.Rejected>(session.tryApplyRuleset())
 
         val failed = assertIs<LandlockState.Failed>(session.state)
@@ -371,7 +400,14 @@ class LandlockApplyResultTest {
         }
         LinuxNative.setEngine(engine)
 
-        val session = LandlockSession(Policy.PURE_COMPUTE_UNSAFE.definition)
+        val session = LandlockSession(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build()
+            .definition,
+        )
         val rejected = assertIs<LandlockApplyResult.Rejected>(session.tryApplyRuleset())
 
         assertEquals(NativeConstants.EPERM, rejected.errno)
@@ -395,7 +431,7 @@ class LandlockApplyResultTest {
         Platform.setProvider(MockPlatformProvider())
         LinuxNative.setEngine(enosysCreateEngine())
 
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(dir.toString()).build()
+        val policy = WorkerPolicyBuilder.denyList().allowFsRead(dir.toString()).build()
         val receipt = ContainedExecutors.installOnCurrentThread(policy)
         assertTrue(!receipt.installed)
         assertFailsWith<IllegalStateException> {

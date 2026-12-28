@@ -15,8 +15,8 @@ import kotlin.test.assertFalse
 class InstallationAssessmentIntegrationTest : BaseIntegrationTest() {
     @Test
     fun `assess is stable and does not require a fresh JVM`() {
-        val first = ContainedExecutors.assessOnProcess(Policy.NO_EXEC_HOTSPOT)
-        val second = ContainedExecutors.assessOnProcess(Policy.NO_EXEC_HOTSPOT)
+        val first = ContainedExecutors.assessOnProcess(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
+        val second = ContainedExecutors.assessOnProcess(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
         assertEquals(first.installable, second.installable)
         assertEquals(first.tsyncRequired, second.tsyncRequired)
         assertFalse(first.virtualThread)

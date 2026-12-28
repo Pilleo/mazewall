@@ -30,7 +30,7 @@ class AllowListSpecFloorTest {
     @Test
     fun `allowList seeds the full JVM floor without operator effort`() {
          val policy = ProcessPolicyBuilder
-             .allowList(RuntimeProfile.HOTSPOT_JIT)
+             .allowList()
              .apply {
             allow(Syscall.CONNECT) // operator asks for exactly one thing
          }.build()
@@ -59,7 +59,7 @@ class AllowListSpecFloorTest {
     @Test
     fun `operator allows still hold and unlisted syscalls stay denied`() {
          val policy = ProcessPolicyBuilder
-             .allowList(RuntimeProfile.HOTSPOT_JIT)
+             .allowList()
              .apply {
             allow(Syscall.CONNECT)
          }.build()

@@ -3,7 +3,6 @@ package io.mazewall.sbob.runtime
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.restrictSocketDomains
@@ -19,7 +18,7 @@ import java.nio.file.Path
 
 /** Compiled Stage K0 (`premain` / early binary hook) kernel policy derived from `sbob-jvm.yaml`. */
 public data class StageK0Plan(
-    public val runtimeProfile: RuntimeProfile,
+    public val runtimeKind: RuntimeKind,
     public val writeProfile: WriteProfile,
     public val seccompPolicy: Policy<PolicyScope.ProcessWideSafe, Uncompiled>,
     public val blockedSyscalls: Set<Syscall>,
@@ -32,7 +31,7 @@ public data class StageK0Plan(
 
 /** Compiled Stage K1 (`ApplicationReadyEvent` ratchet) kernel policy derived from `sbob-jvm.yaml`. */
 public data class StageK1Plan(
-    public val runtimeProfile: RuntimeProfile,
+    public val runtimeKind: RuntimeKind,
     public val writeProfile: WriteProfile,
     public val seccompPolicy: Policy<PolicyScope.ProcessWideSafe, Uncompiled>,
     public val droppedSyscalls: Set<Syscall>,
@@ -183,11 +182,11 @@ public object SbobPolicyCompiler {
             Path.of("/dev/stderr"),
         )
 
-    /** Resolves `:enforcer` [RuntimeProfile] (`HOTSPOT_JIT` vs `W^X` locked `NATIVE_IMAGE`). */
-    public fun toEnforcerRuntime(kind: RuntimeKind): RuntimeProfile =
+    /** Returns `true` when [kind] requires strict W^X (`allowMmapExec = false`). */
+    public fun deniesExecutableMappings(kind: RuntimeKind): Boolean =
         when (kind) {
-            RuntimeKind.HOTSPOT_AOT -> RuntimeProfile.HOTSPOT_JIT
-            RuntimeKind.GRAALVM_NATIVE -> RuntimeProfile.NATIVE_IMAGE
+            RuntimeKind.HOTSPOT_AOT -> false
+            RuntimeKind.GRAALVM_NATIVE -> true
         }
 
     /** Compiles Stage K0 (`absentAndDenied`) confinement plan from [profile]. */
@@ -196,14 +195,15 @@ public object SbobPolicyCompiler {
         writableOverridePaths: Set<Path> = emptySet(),
         tempDir: Path = Path.of(System.getProperty("java.io.tmpdir", "/tmp")),
     ): StageK0Plan {
-        val runtime = toEnforcerRuntime(profile.runtimeKind)
+        val denyExecMappings = deniesExecutableMappings(profile.runtimeKind)
         val absent = profile.processEffects.absentAndDenied.toSet()
         val allowedDomains = computeAllowedSocketDomains(absent)
         val writeProfile = profile.processEffects.writeProfile
         val ioUringAbsent = JvmEffect.JVM_EFFECT_IO_URING in absent
         val enosys = if (ioUringAbsent) ioUringSyscalls else emptySet()
         val blocked = collectProcessBlockedSyscalls(absent, enforcePathWriteDeny = writeProfile == WriteProfile.W0 && writableOverridePaths.isEmpty())
-        val builder = ProcessPolicyBuilder.denyList(runtime)
+        val builder = ProcessPolicyBuilder.denyList()
+        if (denyExecMappings) builder.denyExecutableMappings()
         for (syscall in blocked) {
             builder.block(syscall)
         }
@@ -223,7 +223,7 @@ public object SbobPolicyCompiler {
                 }
             }
         return StageK0Plan(
-            runtimeProfile = runtime,
+            runtimeKind = profile.runtimeKind,
             writeProfile = writeProfile,
             seccompPolicy = builder.build(),
             blockedSyscalls = blocked,
@@ -240,14 +240,15 @@ public object SbobPolicyCompiler {
         profile: SbobJvmProfile,
         writableOverridePaths: Set<Path> = emptySet(),
     ): StageK1Plan {
-        val runtime = toEnforcerRuntime(profile.runtimeKind)
+        val denyExecMappings = deniesExecutableMappings(profile.runtimeKind)
         val drops = profile.processEffects.steadyStatePostStartupDrop.toSet()
         val cumulativeDenied = profile.processEffects.absentAndDenied.toSet() + drops
         val writeProfile = profile.processEffects.writeProfile
         val droppedWrite = JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in drops
         val enforcePathWriteDeny = droppedWrite && writableOverridePaths.isEmpty()
         val droppedSyscalls = collectStageK1Syscalls(drops, cumulativeDenied, enforcePathWriteDeny)
-        val builder = ProcessPolicyBuilder.denyList(runtime)
+        val builder = ProcessPolicyBuilder.denyList()
+        if (denyExecMappings) builder.denyExecutableMappings()
         for (syscall in droppedSyscalls) {
             builder.block(syscall)
         }
@@ -266,7 +267,7 @@ public object SbobPolicyCompiler {
             }
         val pathScopedNarrowing = (writeProfile == WriteProfile.W1 || writeProfile == WriteProfile.W2) && writableOverridePaths.isNotEmpty()
         return StageK1Plan(
-            runtimeProfile = runtime,
+            runtimeKind = profile.runtimeKind,
             writeProfile = writeProfile,
             seccompPolicy = builder.build(),
             droppedSyscalls = droppedSyscalls,
@@ -282,13 +283,14 @@ public object SbobPolicyCompiler {
         profile: SbobJvmProfile,
         entrypoint: SbobJvmProfile.ScopedEntrypoint,
     ): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> {
-        val runtime = toEnforcerRuntime(profile.runtimeKind)
+        val denyExecMappings = deniesExecutableMappings(profile.runtimeKind)
         val cumulativeDenied =
             profile.processEffects.absentAndDenied.toSet() +
                 profile.processEffects.steadyStatePostStartupDrop.toSet() +
                 entrypoint.deniedEffects.toSet()
         val blocked = collectWorkerBlockedSyscalls(cumulativeDenied)
-        val builder = WorkerPolicyBuilder.denyList(runtime)
+        val builder = WorkerPolicyBuilder.denyList()
+        if (denyExecMappings) builder.denyExecutableMappings()
         for (syscall in blocked) {
             builder.block(syscall)
         }

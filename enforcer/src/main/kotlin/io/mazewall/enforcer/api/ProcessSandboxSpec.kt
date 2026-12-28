@@ -5,12 +5,40 @@ import java.lang.ProcessBuilder.Redirect
 import java.nio.file.Path
 import java.util.Objects
 
+/**
+ * Optional delegated cgroup v2 resource limits applied to a [MazewallProcess] child.
+ *
+ * Requires [delegatedRoot] to be a real (non-symlink) directory with writable
+ * `cgroup.subtree_control` enabling the controllers needed by configured limits
+ * (`pids` for [pidsMax], `memory` for [memoryMaxBytes]).
+ */
+@ApiStatus.Experimental
+@MazewallExperimental
+public data class ProcessCgroupLimits(
+    public val delegatedRoot: Path,
+    public val pidsMax: Long? = null,
+    public val memoryMaxBytes: Long? = null,
+) {
+    init {
+        require(delegatedRoot.toString().indexOf('\u0000') < 0) { "delegatedRoot must not contain NUL bytes" }
+        require(delegatedRoot.isAbsolute) { "delegatedRoot must be an absolute path: $delegatedRoot" }
+        if (pidsMax != null) {
+            require(pidsMax > 0L) { "pidsMax must be positive: $pidsMax" }
+        }
+        if (memoryMaxBytes != null) {
+            require(memoryMaxBytes > 0L) { "memoryMaxBytes must be positive: $memoryMaxBytes" }
+        }
+    }
+}
+
 @OptIn(MazewallExperimental::class)
 internal data class ProcessPolicyOptions(
     val includeSystemLibraries: Boolean,
     val procAccess: ProcAccess,
     val networkPolicy: ProcessNetworkPolicy,
     val degradedPolicy: ProcessDegradedPolicy,
+    val denyChildProcessFork: Boolean = false,
+    val cgroupLimits: ProcessCgroupLimits? = null,
 )
 
 internal data class ProcessRedirects(
@@ -46,6 +74,8 @@ public class ProcessSandboxSpec internal constructor(
     public val procAccess: ProcAccess = options.procAccess
     public val networkPolicy: ProcessNetworkPolicy = options.networkPolicy
     public val degradedPolicy: ProcessDegradedPolicy = options.degradedPolicy
+    public val denyChildProcessFork: Boolean = options.denyChildProcessFork
+    public val cgroupLimits: ProcessCgroupLimits? = options.cgroupLimits
     public val stdinRedirect: Redirect = redirects.stdinRedirect
     public val stdoutRedirect: Redirect = redirects.stdoutRedirect
     public val stderrRedirect: Redirect = redirects.stderrRedirect
@@ -93,6 +123,8 @@ public class ProcessSandboxSpec internal constructor(
                     procAccess = procAccess,
                     networkPolicy = networkPolicy,
                     degradedPolicy = degradedPolicy,
+                    denyChildProcessFork = denyChildProcessFork,
+                    cgroupLimits = cgroupLimits,
                 ),
             redirects =
                 ProcessRedirects(
@@ -118,6 +150,8 @@ public class ProcessSandboxSpec internal constructor(
             procAccess == other.procAccess &&
             networkPolicy == other.networkPolicy &&
             degradedPolicy == other.degradedPolicy &&
+            denyChildProcessFork == other.denyChildProcessFork &&
+            cgroupLimits == other.cgroupLimits &&
             stdinRedirect == other.stdinRedirect &&
             stdoutRedirect == other.stdoutRedirect &&
             stderrRedirect == other.stderrRedirect &&
@@ -135,6 +169,8 @@ public class ProcessSandboxSpec internal constructor(
             procAccess,
             networkPolicy,
             degradedPolicy,
+            denyChildProcessFork,
+            cgroupLimits,
             stdinRedirect,
             stdoutRedirect,
             stderrRedirect,
@@ -154,6 +190,8 @@ public class ProcessSandboxSpec internal constructor(
             "procAccess=$procAccess, " +
             "networkPolicy=$networkPolicy, " +
             "degradedPolicy=$degradedPolicy, " +
+            "denyChildProcessFork=$denyChildProcessFork, " +
+            "cgroupLimits=${cgroupLimits?.toString() ?: "none"}, " +
             "redirectErrorStream=$redirectErrorStream" +
             ")"
 

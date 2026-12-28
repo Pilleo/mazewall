@@ -3,7 +3,6 @@ package io.mazewall.landlock
 import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.PolicyDefinition
-import io.mazewall.enforcer.api.PolicyPresets
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.enforcer.diagnostics.*
 import io.mazewall.enforcer.engine.*

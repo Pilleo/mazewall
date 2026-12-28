@@ -29,7 +29,8 @@ class SelfVerificationPlanTest {
             BpfFilter.build(
                 arch,
                 ProcessPolicyBuilder
-                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .denyList()
+                    .denyExecutableMappings()
                     .defaultAction(SeccompAction.ACT_ALLOW)
                     .block(Syscall.CONNECT)
                     .build()
@@ -45,7 +46,14 @@ class SelfVerificationPlanTest {
 
     @Test
     fun `merged state drives union-aware denied probes without native execution`() {
-        val program = BpfFilter.build(arch, ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition)
+        val program = BpfFilter.build(
+            arch,
+            ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .build()
+            .definition,
+        )
         val mergedState = ContainerState(
             syscallActions = mapOf(Syscall.CONNECT to SeccompAction.ACT_ERRNO(NativeConstants.EACCES)),
         )
@@ -65,7 +73,8 @@ class SelfVerificationPlanTest {
         for (targetArch in listOf(Arch.AMD64, Arch.AARCH64)) {
             val deltaPolicy =
                 ProcessPolicyBuilder
-                    .denyList(RuntimeProfile.NATIVE_IMAGE)
+                    .denyList()
+                    .denyExecutableMappings()
                     .defaultAction(SeccompAction.ACT_ALLOW)
                     .block(Syscall.GETPPID)
                     .allowUnsafePrctl()

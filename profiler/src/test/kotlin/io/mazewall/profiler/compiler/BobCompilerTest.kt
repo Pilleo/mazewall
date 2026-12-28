@@ -49,7 +49,13 @@ class BobCompilerTest {
         val bob = BobCompiler.compile(events)
 
         // Transpile to Policy
-        val policy = bob.toPolicyAllowingIncomplete(Policy.PURE_COMPUTE_UNSAFE)
+        val policy = bob.toPolicyAllowingIncomplete(
+            io.mazewall.enforcer.api.ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build(),
+        )
 
         // Verify unrestricted syscalls
         // PURE_COMPUTE blocks CONNECT, OPEN, OPENAT. They should be unrestricted now.
@@ -63,18 +69,23 @@ class BobCompilerTest {
         assertTrue(policy.allowedFsWritePaths.any { it.value == "/tmp/new-dir" }, "Should contain write path")
 
         // Compile to DSL
-        val dsl = bob.toDslAllowingIncomplete("Policy.PURE_COMPUTE_UNSAFE", Policy.PURE_COMPUTE_UNSAFE)
+        val dsl =
+            bob
+                .toDslAllowingIncomplete(
+                    "io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build()",
+                    io.mazewall.enforcer.api.ProcessPolicyBuilder
+                        .denyList()
+                        .blockNetwork()
+                        .blockProcessCreation()
+                        .build(),
+                )
         println("Generated DSL:\n$dsl")
 
         val expectedDsl =
             """
-val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
-    .base(Policy.PURE_COMPUTE_UNSAFE)
+val policy = WorkerPolicyBuilder.from(io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build())
     .unblock(
-        Syscall.CONNECT,
-        Syscall.MKDIR,
-        Syscall.OPEN,
-        Syscall.OPENAT
+        Syscall.CONNECT
     )
     .allowFsRead("/etc/hostname")
     .allowFsWrite("/tmp/new-dir")
@@ -88,19 +99,31 @@ val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
     @Test
     fun `test empty events returns unmodified base policy`() {
         val bob = BobCompiler.compile(emptyList())
-        val policy = bob.toPolicyAllowingIncomplete(Policy.PURE_COMPUTE_UNSAFE)
+        val policy = bob.toPolicyAllowingIncomplete(
+            io.mazewall.enforcer.api.ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build(),
+        )
 
         assertFalse(policy.isSyscallAllowed(Syscall.CONNECT))
-        assertFalse(policy.isSyscallAllowed(Syscall.MKDIR))
-        assertFalse(policy.isSyscallAllowed(Syscall.OPEN))
         assertTrue(policy.allowedFsReadPaths.isEmpty())
         assertTrue(policy.allowedFsWritePaths.isEmpty())
 
-        val dsl = bob.toDslAllowingIncomplete("Policy.PURE_COMPUTE_UNSAFE", Policy.PURE_COMPUTE_UNSAFE)
+        val dsl =
+            bob
+                .toDslAllowingIncomplete(
+                    "io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build()",
+                    io.mazewall.enforcer.api.ProcessPolicyBuilder
+                        .denyList()
+                        .blockNetwork()
+                        .blockProcessCreation()
+                        .build(),
+                )
         val expectedDsl =
             """
-val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
-    .base(Policy.PURE_COMPUTE_UNSAFE)
+val policy = WorkerPolicyBuilder.from(io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build())
     .build()
             """.trimIndent()
         assertEquals(expectedDsl.trim(), dsl.trim())
@@ -108,7 +131,7 @@ val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
 
     @Test
     fun `test C-1 bug fix - syscall observed but not restricted by base policy is absent from compiled policy`() {
-        // GETPID is generally not restricted by Policy.PURE_COMPUTE_UNSAFE.
+        // GETPID is generally not restricted by io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build().
         // If we observe GETPID, compiling against PURE_COMPUTE should NOT list it in the unrestricted list of the DSL
         // and should not have any effect.
         val events =
@@ -119,11 +142,19 @@ val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
         val bob = BobCompiler.compile(events)
 
         // Generate DSL - GETPID should not be listed as unrestricted since PURE_COMPUTE does not block it.
-        val dsl = bob.toDslAllowingIncomplete("Policy.PURE_COMPUTE_UNSAFE", Policy.PURE_COMPUTE_UNSAFE)
+        val dsl =
+            bob
+                .toDslAllowingIncomplete(
+                    "io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build()",
+                    io.mazewall.enforcer.api.ProcessPolicyBuilder
+                        .denyList()
+                        .blockNetwork()
+                        .blockProcessCreation()
+                        .build(),
+                )
         val expectedDsl =
             """
-val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
-    .base(Policy.PURE_COMPUTE_UNSAFE)
+val policy = WorkerPolicyBuilder.from(io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build())
     .build()
             """.trimIndent()
 
@@ -367,7 +398,13 @@ val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
         assertFalse(bob.fsWritePaths.contains("/secret/open-path"), "O_PATH observation must not be added to fsWritePaths")
         assertTrue(bob.opens.contains("/readable/path"), "O_RDONLY must be added to opens")
 
-        val policy = bob.toPolicyAllowingIncomplete(Policy.PURE_COMPUTE_UNSAFE)
+        val policy = bob.toPolicyAllowingIncomplete(
+            io.mazewall.enforcer.api.ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build(),
+        )
         assertFalse(policy.allowedFsReadPaths.any { it.value == "/secret/path" })
         assertFalse(policy.allowedFsReadPaths.any { it.value == "/secret/open-path" })
         assertTrue(policy.allowedFsReadPaths.any { it.value == "/readable/path" })

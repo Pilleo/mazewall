@@ -2,7 +2,6 @@ package io.mazewall.sbob.runtime
 
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.restrictFurtherWith
 import io.mazewall.platform.lifecycle.SandboxedPath
@@ -49,7 +48,7 @@ class SbobParserTest {
     fun `a base read root cannot become a write root through pruning`(
         @TempDir root: Path,
     ) {
-        val base = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(root.toString()).build()
+        val base = WorkerPolicyBuilder.denyList().allowFsRead(root.toString()).build()
         val child = root.resolve("learned.txt")
         val yaml =
             profileYaml(
@@ -73,7 +72,7 @@ class SbobParserTest {
         val approved = Files.createDirectory(root.resolve("approved"))
         val outside = Files.writeString(root.resolve("outside.txt"), "owned outside canary")
         val alias = Files.createSymbolicLink(approved.resolve("alias"), outside)
-        val base = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(approved.toString()).build()
+        val base = WorkerPolicyBuilder.denyList().allowFsRead(approved.toString()).build()
         val yaml =
             profileYaml(
                 body =
@@ -97,7 +96,7 @@ class SbobParserTest {
         val missing = root.resolve("explicitly-required.txt")
         val base =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowFsRead(root.toString())
                 .allowFsRead(SandboxedPath.of(missing.toString(), allowNonExistent = true))
                 .build()
@@ -116,7 +115,7 @@ class SbobParserTest {
     ) {
         val base =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowFsRead(root.toString())
                 .allowFsWrite(root.toString())
                 .build()
@@ -160,7 +159,11 @@ class SbobParserTest {
                     """.trimIndent(),
             )
 
-        val base = Policy.PURE_COMPUTE_UNSAFE
+        val base = ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build()
         val policy = SbobParser.parseToPolicy(yaml, base)
 
         assertEquals(SeccompAction.ACT_ALLOW, policy.defaultAction)
@@ -191,7 +194,14 @@ class SbobParserTest {
         val file = tempDir.resolve("sbob.yaml")
         Files.writeString(file, yaml)
 
-        val policy = SbobParser.parseToPolicy(file, Policy.PURE_COMPUTE_UNSAFE)
+        val policy = SbobParser.parseToPolicy(
+            file,
+            ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build(),
+        )
         assertTrue(policy.allowedFsReadPaths.any { it.value == "/etc/hosts" })
         assertTrue(policy.isSyscallAllowed(Syscall.OPENAT))
     }
@@ -210,7 +220,14 @@ class SbobParserTest {
                     """.trimIndent(),
             )
         val stream = ByteArrayInputStream(yaml.toByteArray())
-        val policy = SbobParser.parseToPolicy(stream, Policy.PURE_COMPUTE_UNSAFE)
+        val policy = SbobParser.parseToPolicy(
+            stream,
+            ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build(),
+        )
         assertTrue(policy.allowedFsReadPaths.any { it.value == "/etc/hosts" })
         assertTrue(policy.isSyscallAllowed(Syscall.OPEN))
     }
@@ -228,7 +245,8 @@ class SbobParserTest {
             )
         val base =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_ERRNO())
                 .allow(Syscall.WRITE)
                 .build()
@@ -322,7 +340,14 @@ class SbobParserTest {
                       - open
                     """.trimIndent(),
             )
-        val policy = SbobParser.parseToPolicy(yaml, Policy.PURE_COMPUTE_UNSAFE)
+        val policy = SbobParser.parseToPolicy(
+            yaml,
+            ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build(),
+        )
         assertTrue(policy.isSyscallAllowed(Syscall.OPEN))
     }
 
@@ -330,7 +355,8 @@ class SbobParserTest {
     fun `SBoB removes an observed syscall from an allow-by-default blacklist`() {
         val blacklist =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_ALLOW)
                 .block(Syscall.EXECVE)
                 .build()

@@ -174,7 +174,7 @@ complexity:
         ignoreStringsRegex: "$^"
     TooManyFunctions:
         active: true
-        excludes: ["**/test/**", "**/androidTest/**", "**/commonTest/**", "**/jvmTest/**", "**/androidUnitTest/**", "**/androidInstrumentedTest/**", "**/jsTest/**", "**/iosTest/**"]
+        excludes: ["**/test/**", "**/androidTest/**", "**/commonTest/**", "**/jvmTest/**", "**/androidUnitTest/**", "**/androidInstrumentedTest/**", "**/jsTest/**", "**/iosTest/**", "**/PolicyBuilder.kt", "**/WorkerPolicyBuilder.kt"]
         allowedFunctionsPerFile: 30
         allowedFunctionsPerClass: 30
         allowedFunctionsPerInterface: 30

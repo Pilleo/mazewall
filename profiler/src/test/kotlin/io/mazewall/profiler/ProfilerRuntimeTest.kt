@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
+
 package io.mazewall.profiler.api
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.MockNativeMemory

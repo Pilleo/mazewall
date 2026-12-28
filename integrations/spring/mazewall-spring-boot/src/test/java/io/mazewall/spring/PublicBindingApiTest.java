@@ -29,9 +29,9 @@ class PublicBindingApiTest {
                     public Runnable proxy(SpringOperationBinder binder, org.springframework.aop.Advisor authorization) throws Exception {
                         return binder.createJdbcProxy(Runnable.class, () -> {}, authorization);
                     }
-                    public PreparedOperationResources resolve(RuntimeProfile profile, Policy<PolicyScope.ThreadLocalOnly, PolicyState.Uncompiled> policy,
+                    public PreparedOperationResources resolve(Policy<PolicyScope.ThreadLocalOnly, PolicyState.Uncompiled> policy,
                             Class<?> actualImplementation, java.util.Set<java.nio.file.Path> paths) {
-                        return PreparedOperationResources.resolve(profile, policy, actualImplementation, paths);
+                        return PreparedOperationResources.resolve(policy, actualImplementation, paths);
                     }
                     public InProcessDomain prepare(ManagedRuntime runtime, ReviewedOperationArtifact artifact, DomainLimits limits,
                             PreparedOperationResources resources) {

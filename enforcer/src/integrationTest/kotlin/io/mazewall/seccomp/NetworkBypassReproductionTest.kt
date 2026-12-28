@@ -55,7 +55,14 @@ class NetworkBypassReproductionTest : BaseIntegrationTest() {
     }
 
     private fun verifyMmsgBlockedUnderNoNetwork() {
-        ContainedExecutors.installOnCurrentThread(Policy.NO_NETWORK).use { receipt ->
+        ContainedExecutors
+            .installOnCurrentThread(
+                ProcessPolicyBuilder
+            .denyList()
+            .allowNonThreadClone()
+            .blockNetwork()
+            .build(),
+            ).use { receipt ->
             receipt.requireInstalled()
             runCatching {
                 val osArch = System.getProperty("os.arch")

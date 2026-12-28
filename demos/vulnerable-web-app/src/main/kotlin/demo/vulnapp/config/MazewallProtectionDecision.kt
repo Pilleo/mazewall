@@ -3,7 +3,6 @@ package demo.vulnapp.config
 import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import org.springframework.boot.context.event.ApplicationEnvironmentPreparedEvent
 import org.springframework.context.ApplicationListener
 import org.springframework.core.env.ConfigurableEnvironment
@@ -32,8 +31,8 @@ internal class MazewallProtectionBootstrap(
     private val installBaseline: () -> Unit = {
         ContainedExecutors.installOnProcess(
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
-                .base(Policy.NO_EXEC)
+                .denyList()
+                .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
                 .allowMmapExec()
                 .build(),
         )

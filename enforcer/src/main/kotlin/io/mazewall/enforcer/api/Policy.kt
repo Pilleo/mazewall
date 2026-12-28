@@ -102,50 +102,10 @@ public class Policy<out S : PolicyScope, out State : PolicyState> internal const
 
     public companion object {
         /**
-         * Low-level building block. Blocks all network I/O, process execution, and file opens.
+         * Mandatory Linux syscalls required for JVM coordination (signals, futexes, GC safepoints, memory management).
          */
         @JvmField
-        public val PURE_COMPUTE_UNSAFE: Policy<PolicyScope.ProcessWideSafe, Uncompiled> =
-            Policy(PolicyPresets.PURE_COMPUTE_UNSAFE)
-
-        /**
-         * Blocks process execution and memfd. **Not** the process-wide HotSpot recipe:
-         * hidden `allowMmapExec = false` denies `PROT_EXEC` mappings and can crash JIT.
-         * Use [NO_EXEC_HOTSPOT] with [io.mazewall.enforcer.api.ContainedExecutors.installOnProcess].
-         */
-        @JvmField
-        public val NO_EXEC: Policy<PolicyScope.ProcessWideSafe, Uncompiled> =
-            Policy(PolicyPresets.NO_EXEC)
-
-        /**
-         * Process-wide Tier 1 on HotSpot: no `execve` / `execveat` / `memfd_create`,
-         * but JIT may still create executable mappings.
-         */
-        @JvmField
-        public val NO_EXEC_HOTSPOT: Policy<PolicyScope.ProcessWideSafe, Uncompiled> =
-            Policy(PolicyPresets.NO_EXEC_HOTSPOT)
-
-        /**
-         * Same syscall set as [NO_EXEC]: W^X / Native Image process-wide baseline.
-         * Prefer [ProcessPolicies.denyProcessCreation] with [RuntimeProfile.NATIVE_IMAGE].
-         */
-        @JvmField
-        public val NO_EXEC_NATIVE_IMAGE: Policy<PolicyScope.ProcessWideSafe, Uncompiled> =
-            Policy(PolicyPresets.NO_EXEC_NATIVE_IMAGE)
-
-        /**
-         * Blocks all network-related system calls. Safe for process-wide application.
-         */
-        @JvmField
-        public val NO_NETWORK: Policy<PolicyScope.ProcessWideSafe, Uncompiled> =
-            Policy(PolicyPresets.NO_NETWORK)
-
-        /**
-         * Standard high-level preset for pure computational tasks.
-         */
-        @JvmField
-        public val PURE_COMPUTE: Policy<PolicyScope.ThreadLocalOnly, Uncompiled> =
-            Policy(PolicyPresets.PURE_COMPUTE)
+        public val JVM_FLOOR_SYSCALLS: Set<Syscall> = java.util.Set.copyOf(JvmFloorPresets.fullJvmFloor().toList())
 
         @JvmStatic
         @JvmName("combineProcessWide")

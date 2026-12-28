@@ -9,11 +9,11 @@ import io.mazewall.enforcer.api.MazewallProcess
 import io.mazewall.enforcer.api.ProcAccess
 import io.mazewall.enforcer.api.ProcessDegradedPolicy
 import io.mazewall.enforcer.api.ProcessNetworkPolicy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.ProcessSandboxSpec
 import io.mazewall.enforcer.api.execution.ManagedRuntime
 import io.mazewall.enforcer.api.execution.InProcessDomain
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.platform.syscall.Syscall
 import java.nio.file.Path
 import java.util.concurrent.Callable
@@ -22,7 +22,7 @@ fun callableExample(runtime: ManagedRuntime, domain: InProcessDomain): String =
     Mazewall.callContained(runtime, domain, Callable { "contained" })
 
 fun contextAndCustomPreparation(runtime: ManagedRuntime): String {
-    val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+    val policy = WorkerPolicyBuilder.denyList().build()
     val scoping = object : io.mazewall.enforcer.api.StacktraceScopingPolicy {
         override val handlers = emptyMap<Syscall, io.mazewall.enforcer.api.ScopingHandler>()
     }
@@ -45,15 +45,15 @@ fun buildSubprocessSpecExample(): ProcessSandboxSpec =
 @OptIn(MazewallExperimental::class)
 fun main() {
     val baseline: Policy<PolicyScope.ProcessWideSafe, PolicyState.Uncompiled> =
-        io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().build()
     check(baseline.allowMmapExec)
-    val policy: Policy<PolicyScope.ThreadLocalOnly, PolicyState.Uncompiled> = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).apply {
-        base(Policy.NO_EXEC_HOTSPOT)
+    val policy: Policy<PolicyScope.ThreadLocalOnly, PolicyState.Uncompiled> = WorkerPolicyBuilder.denyList().apply {
+        base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
         allowFsRead("/tmp/consumer-resource")
     }.build()
     check(policy.allowedFsReadPaths.size == 1)
     check(!policy.isSyscallAllowed(Syscall.EXECVE))
-    val mappings = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowMmapExec(true)
+    val mappings = WorkerPolicyBuilder.denyList().allowMmapExec(true)
     val enabled = mappings.build()
     mappings.allowMmapExec(false)
     check(enabled.allowMmapExec)

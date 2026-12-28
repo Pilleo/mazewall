@@ -121,7 +121,7 @@ class CapturedLandlockBackendNativeTest : BaseIntegrationTest() {
         LinuxNative.setEngine(object : NativeEngine by actual {
             override val raw: RawSyscallOperations = selectedRaw
         })
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
+        val policy = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
         try {
             Executors.newSingleThreadExecutor().use { worker ->
                 val failure = assertFailsWith<ExecutionException> {

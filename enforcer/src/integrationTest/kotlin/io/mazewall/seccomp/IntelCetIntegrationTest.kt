@@ -33,7 +33,7 @@ class IntelCetIntegrationTest : BaseIntegrationTest() {
     fun verifyPreenabledThreadLock() {
         System.setProperty("io.mazewall.fallback", "FAIL")
         assertTrue((Platform.queryIntelCetStatus() and 1L) != 0L, "Child runtime must also start with SHSTK enabled")
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).lockIntelCet().build()
+        val policy = WorkerPolicyBuilder.denyList().lockIntelCet().build()
         ContainedExecutors.installOnCurrentThread(policy).use { receipt ->
             receipt.requireInstalled()
             assertEquals(CetOutcome.VERIFIED_CURRENT_THREAD, receipt.cetOutcome)
@@ -59,7 +59,7 @@ class IntelCetIntegrationTest : BaseIntegrationTest() {
     fun verifyInactiveThreadRejection() {
         System.setProperty("io.mazewall.fallback", "WARN_AND_BYPASS")
         val calls = AtomicInteger()
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).lockIntelCet().build()
+        val policy = WorkerPolicyBuilder.denyList().lockIntelCet().build()
         Executors.newSingleThreadExecutor().use { worker ->
             assertEquals(0L, worker.submit(Callable { Platform.queryIntelCetStatus() and 1L }).get(10, TimeUnit.SECONDS))
             assertFailsWith<ExecutionException> {

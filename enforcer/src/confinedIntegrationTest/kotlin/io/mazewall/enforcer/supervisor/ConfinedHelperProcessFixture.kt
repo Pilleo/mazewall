@@ -1,7 +1,6 @@
 package io.mazewall.ffi.networking
 
 import io.mazewall.enforcer.api.CanonicalPolicyArtifact
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.internal.execution.HelperBinding
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
@@ -296,9 +295,9 @@ internal object ConfinedHelperProcessFixture {
         val support = (classpath + mapped + listOf(Path.of(System.getProperty("java.home"), "lib/modules"))).map { it.toRealPath() }.distinct()
         check(support.size in 1..64)
         val reviewed = support.map { ReviewedHelperSupport(it, ConfinedFixtureSupport.digest(it)) }
-        val builder = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(application)
+        val builder = WorkerPolicyBuilder.denyList().allowFsRead(application)
         support.forEach { builder.allowFsRead(it) }
-        val policy = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, builder.build())
+        val policy = CanonicalPolicyArtifact.worker(builder.build())
         println("CASE=$case kernel=${System.getProperty("os.version")} jdk=${System.getProperty("java.runtime.version")} arch=${System.getProperty("os.arch")} fixture=$directory")
         println("ANCESTRY=${ancestry.ancestry.canonical}")
         reviewed.forEach { println("SUPPORT path=${it.path} sha256=${it.sha256} no-writers=test-lifetime") }

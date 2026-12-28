@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test
 class FixedScopeBuilderTest {
     @Test
     fun `imperative filesystem mutations retain the rule on the same worker builder`() {
-        val builder = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+        val builder = WorkerPolicyBuilder.denyList()
         assertSame(builder, builder.allowFsRead("/input"))
         assertSame(builder, builder.allowFsWrite("/output"))
 
@@ -24,13 +24,13 @@ class FixedScopeBuilderTest {
     @Test
     fun `fluent and apply construction have identical effective restrictions`() {
         val fluent = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .block(Syscall.EXECVE)
             .allowFsRead("/input")
             .allowFsWrite("/output")
             .build()
         val imperative = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .apply {
             block(Syscall.EXECVE)
             allowFsRead("/input")
@@ -42,12 +42,12 @@ class FixedScopeBuilderTest {
 
     @Test
     fun `explicit deny all differs from unrestricted and survives template reconstruction`() {
-        val unrestricted = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val unrestricted = WorkerPolicyBuilder.denyList().build()
         val denied = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .filesystem(FileSystemPolicy.DenyAll)
             .build()
-        val rebuilt = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).base(denied).build()
+        val rebuilt = WorkerPolicyBuilder.denyList().base(denied).build()
 
         assertFalse(unrestricted.definition.enforceLandlock)
         assertTrue(denied.definition.enforceLandlock)
@@ -58,7 +58,7 @@ class FixedScopeBuilderTest {
 
     @Test
     fun `filesystem assignment and later mutation cannot alter an earlier snapshot`() {
-        val builder = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/input")
+        val builder = WorkerPolicyBuilder.denyList().allowFsRead("/input")
         val first = builder.build()
         builder.filesystem(FileSystemPolicy.DenyAll)
         val denied = builder.build()
@@ -73,21 +73,21 @@ class FixedScopeBuilderTest {
 
     @Test
     fun `explicit list modes preserve JVM floor and runtime mapping settings`() {
-        val process = ProcessPolicyBuilder.allowList(RuntimeProfile.HOTSPOT_JIT).build()
-        val worker = WorkerPolicyBuilder.allowList(RuntimeProfile.NATIVE_IMAGE).build()
+        val process = ProcessPolicyBuilder.allowList().build()
+        val worker = WorkerPolicyBuilder.allowList().denyExecutableMappings().build()
         assertEquals(PolicyMode.ALLOW_LIST, process.mode)
         assertEquals(PolicyMode.ALLOW_LIST, worker.mode)
         assertTrue(process.isSyscallAllowed(Syscall.PREAD64))
         assertTrue(worker.isSyscallAllowed(Syscall.PREAD64))
         assertTrue(process.allowMmapExec)
         assertFalse(worker.allowMmapExec)
-        assertEquals(PolicyMode.DENY_LIST, ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build().mode)
+        assertEquals(PolicyMode.DENY_LIST, ProcessPolicyBuilder.denyList().build().mode)
     }
 
     @Test
     fun `Boolean argument settings assign state and preserve built snapshots`() {
         val builder = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowMmapExec(true)
             .allowNonThreadClone(true)
             .allowUnsafePrctl(true)
@@ -110,9 +110,9 @@ class FixedScopeBuilderTest {
         val reads = mutableSetOf(SandboxedPath.of("/input", allowNonExistent = true))
         val intent = FileSystemPolicy.AllowResources(reads, emptySet())
         reads.clear()
-        val allowed = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(intent).build()
+        val allowed = WorkerPolicyBuilder.denyList().filesystem(intent).build()
         val empty = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .filesystem(FileSystemPolicy.AllowResources(emptySet(), emptySet()))
             .build()
 

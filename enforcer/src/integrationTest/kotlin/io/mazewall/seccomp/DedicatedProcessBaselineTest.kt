@@ -3,8 +3,6 @@ package io.mazewall.seccomp
 import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.IsolatedProcessTester
-import io.mazewall.enforcer.api.ProcessPolicies
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*
@@ -42,9 +40,13 @@ class DedicatedProcessBaselineTest {
             }?.let { throw it }
         }) {
             val receipt = ContainedExecutors.installOnDedicatedProcess(
-                ProcessPolicies.workerFilesystem(RuntimeProfile.HOTSPOT_JIT),
-                ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT),
-                ProcessPolicies.denyNetwork(RuntimeProfile.HOTSPOT_JIT),
+                WorkerPolicyBuilder.denyList().allowJvmClasspath().build(),
+                ProcessPolicyBuilder.denyList().blockProcessCreation().build(),
+                ProcessPolicyBuilder
+                    .denyList()
+                    .allowNonThreadClone()
+                    .blockNetwork()
+                    .build(),
             )
             check(receipt.processWide && receipt.installed && receipt.landlockApplied)
             check(Files.readAllBytes(Path.of(System.getProperty("java.home"), "release")).isNotEmpty())

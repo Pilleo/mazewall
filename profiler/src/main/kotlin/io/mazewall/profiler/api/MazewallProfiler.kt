@@ -284,7 +284,7 @@ public class MazewallProfiler private constructor(
         val program = BpfFilter
             .build(
             Arch.current(),
-            io.mazewall.enforcer.api.Policy.PURE_COMPUTE_UNSAFE.definition,
+            defaultProfilingFloor(),
             profilingMode = true,
         ).instructions
         return io.mazewall.profiler.compiler.MutationTrapAudit

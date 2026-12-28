@@ -4,7 +4,6 @@ import io.mazewall.enforcer.api.ContainmentViolationEvidence
 import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.IsolatedProcessTester
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.ExecutionEnd
 import io.mazewall.enforcer.api.execution.IncompleteDrainException
@@ -51,7 +50,7 @@ class OwnedServiceOperationTest {
         try {
             val missingFailure = assertFailsWith<NoSuchFileException> {
                 owner
-                    .prepare(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(missing.toString()).build())
+                    .prepare(WorkerPolicyBuilder.denyList().allowFsRead(missing.toString()).build())
                     .call {
                         entries++
                         "must not enter"
@@ -61,7 +60,7 @@ class OwnedServiceOperationTest {
             assertEquals(0, entries)
             val operation = owner.prepare(
                 WorkerPolicyBuilder
-                    .denyList(RuntimeProfile.HOTSPOT_JIT)
+                    .denyList()
                     .allowFsRead(allowed.toString())
                     .allowJvmClasspath()
                     .build(),
@@ -91,7 +90,7 @@ class OwnedServiceOperationTest {
             val endpoint = listener.localSocketAddress
             val owner = ServiceExecutorOwner(Duration.ofSeconds(5))
             try {
-                val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+                val policy = WorkerPolicyBuilder.denyList()
                 owner.prepare(policy.build()).call { Socket().use { it.connect(endpoint, 2_000) } }
                 listener.accept().close()
 
@@ -115,7 +114,7 @@ class OwnedServiceOperationTest {
 
     fun retainedBody() {
         val owner = ServiceExecutorOwner(Duration.ofMillis(40))
-        val operation = owner.prepare(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build())
+        val operation = owner.prepare(WorkerPolicyBuilder.denyList().build())
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val worker = AtomicReference<Thread>()
@@ -164,7 +163,7 @@ class OwnedServiceOperationTest {
     fun identityBody() {
         val owner = ServiceExecutorOwner(Duration.ofSeconds(5))
         try {
-            val operation = owner.prepare(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build())
+            val operation = owner.prepare(WorkerPolicyBuilder.denyList().build())
             assertEquals("materialized", operation.call { "materialized" })
             val failure = java.io.IOException("business failure")
             assertSame(failure, assertFailsWith<java.io.IOException> { operation.call { throw failure } })

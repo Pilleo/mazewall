@@ -44,12 +44,11 @@ public final class NativeRecordConsumer {
         Path root = Path.of(args[1]).toRealPath();
         Path jar = Path.of(Service.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toRealPath();
         check(Files.isRegularFile(jar), "Finished ordinary JAR required");
-        var profile = RuntimeProfile.HOTSPOT_JIT;
-        var policy = WorkerPolicyBuilder.denyList(profile).allowFsRead(jar).build();
-        try (var resources = PreparedOperationResources.resolve(profile, policy, Service.class, Set.of(jar))) {
+        var policy = WorkerPolicyBuilder.denyList().allowFsRead(jar).build();
+        try (var resources = PreparedOperationResources.resolve(policy, Service.class, Set.of(jar))) {
                 if (args[0].equals("measure")) {
                     var document = new OperationPolicyDocument(binding(resources.getImplementationSha256(), resources.getResourceGeneration()),
-                            CanonicalPolicyArtifact.worker(profile, policy), Set.of(), Map.of());
+                            CanonicalPolicyArtifact.worker(policy), Set.of(), Map.of());
                     Files.writeString(root.resolve("candidate.json"), document.toJson(), java.nio.file.StandardOpenOption.CREATE_NEW);
                     Files.writeString(root.resolve("generation.txt"), resources.getResourceGeneration(), java.nio.file.StandardOpenOption.CREATE_NEW);
                     return;
@@ -66,7 +65,7 @@ public final class NativeRecordConsumer {
                 jdbc.execute("create table audit(name varchar(20))");
                 var target = new Service(jdbc);
                 var budget = Duration.ofSeconds(10);
-                try (var runtime = ManagedRuntime.open(profile, Policy.NO_EXEC_HOTSPOT, budget, budget)) {
+                try (var runtime = ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), budget, budget)) {
                     var lifecycle = new DomainLifecycle(runtime, artifact, new DomainLimits(1, 4), resources, Duration.ofMillis(50));
                     lifecycle.start();
                     var beans = new DefaultListableBeanFactory();
@@ -76,7 +75,7 @@ public final class NativeRecordConsumer {
                     var binder = new SpringOperationBinder(beans, lifecycle, guard);
                     Reports reports = binder.createJdbcProxy(Reports.class, target, new DefaultPointcutAdvisor((MethodInterceptor) invocation -> invocation.proceed()));
                     beans.registerSingleton("reports", reports);
-                    binder.bind(new SpringOperationBinder.Approval(artifact, reports, Service.class.getClassLoader(), profile,
+                    binder.bind(new SpringOperationBinder.Approval(artifact, reports, Service.class.getClassLoader(),
                             resources.getResourceGeneration(), Set.of(SpringOperationBinder.Phase.BODY, SpringOperationBinder.Phase.TRANSACTION_COMPLETION)));
                     binder.validateRequiredBindings(List.of("reports"));
                     check(reports.generate("good").title().getBytes(java.nio.charset.StandardCharsets.UTF_8).length == 65_536, "Exact UTF8 bound");

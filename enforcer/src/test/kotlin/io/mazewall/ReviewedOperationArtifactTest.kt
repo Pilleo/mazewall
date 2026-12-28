@@ -11,7 +11,7 @@ class ReviewedOperationArtifactTest {
     ): OperationBinding = OperationBinding("parser", OperationAdapter.CALLABLE, "a".repeat(64), generation, mapOf("entryPoint" to member))
 
     private fun candidate(): OperationPolicyDocument {
-        val policy = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build())
+        val policy = CanonicalPolicyArtifact.worker(WorkerPolicyBuilder.denyList().build())
         return OperationPolicyDocument(binding(), policy, setOf(CoverageFacet.ASYNC_EXECUTION), mapOf(CoverageFacet.ASYNC_EXECUTION to "Materialized nonsuspending operation only"))
     }
 
@@ -46,7 +46,7 @@ class ReviewedOperationArtifactTest {
 
     @Test
     fun `partial evidence cannot omit a specifically reviewed exception`() {
-        val policy = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build())
+        val policy = CanonicalPolicyArtifact.worker(WorkerPolicyBuilder.denyList().build())
         val document = OperationPolicyDocument(binding(), policy, setOf(CoverageFacet.FILE_PATHS), emptyMap())
         assertFailsWith<IllegalArgumentException> {
             ReviewedOperationArtifact.load(document.toJson(), TrustedPolicyReview("review", document.sha256(), setOf(CoverageFacet.FILE_PATHS)), binding())

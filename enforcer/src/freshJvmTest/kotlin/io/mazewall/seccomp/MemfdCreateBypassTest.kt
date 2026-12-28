@@ -31,7 +31,7 @@ class MemfdCreateBypassTest : BaseIntegrationTest() {
         try {
             executor
                 .submit {
-                    ContainedExecutors.installOnCurrentThread(Policy.NO_EXEC)
+                    ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
 
                     val arch = Arch.current()
                     // memfd_create IS blocked by NO_EXEC
@@ -62,7 +62,7 @@ LinuxNative.raw.syscall(
                 .submit {
                     val combined =
                         ProcessPolicyBuilder
-                            .denyList(RuntimeProfile.HOTSPOT_JIT)
+                            .denyList()
                             .block(Syscall.MEMFD_CREATE)
                             .build()
 

@@ -30,6 +30,7 @@ public class InstallationReceipt private constructor(
     internal val outcome: Outcome,
     private var supervisorRegistration: AutoCloseable?,
 ) : AutoCloseable {
+    @MazewallInternal
     public constructor(
         processWide: Boolean,
         requestedPolicy: PolicyDefinition<*>,

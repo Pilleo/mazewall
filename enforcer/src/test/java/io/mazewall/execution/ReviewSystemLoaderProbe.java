@@ -1,6 +1,5 @@
 package io.mazewall.execution;
 
-import io.mazewall.enforcer.api.RuntimeProfile;
 import io.mazewall.enforcer.api.WorkerPolicyBuilder;
 import io.mazewall.enforcer.api.execution.PreparedOperationResources;
 import java.nio.file.Path;
@@ -14,9 +13,9 @@ public final class ReviewSystemLoaderProbe {
         int actual = (Integer) selected.getMethod("call").invoke(selected.getConstructor().newInstance());
         boolean custom = args[0].equals("custom");
         if (actual != (custom ? 99 : 42)) throw new AssertionError("Counterfeit fixture did not define different bytes");
-        var policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+        var policy = WorkerPolicyBuilder.denyList()
             .allowFsRead(Path.of(System.getProperty("task5.original.jar"))).build();
-        try (var resources = PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, selected, Set.of())) {
+        try (var resources = PreparedOperationResources.resolve(policy, selected, Set.of())) {
             if (custom) throw new AssertionError("Custom system classloader accepted counterfeit defined bytes");
             resources.validate();
         } catch (IllegalArgumentException rejected) {

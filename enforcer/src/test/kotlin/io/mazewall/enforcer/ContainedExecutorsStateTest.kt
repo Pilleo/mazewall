@@ -47,8 +47,8 @@ class ContainedExecutorsStateTest {
         }
         Platform.setProvider(mockProvider)
 
-        val p1 = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/tmp").build()
-        val p2 = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/").build()
+        val p1 = WorkerPolicyBuilder.denyList().allowFsRead("/tmp").build()
+        val p2 = WorkerPolicyBuilder.denyList().allowFsRead("/").build()
 
         ContainmentStateRegistry.threadState = ContainmentStateRegistry.threadState.withLandlockPolicy(p1.definition)
         assertFailsWith<IllegalStateException> {
@@ -77,7 +77,7 @@ class ContainedExecutorsStateTest {
         System.setProperty("io.mazewall.fallback", fallback)
 
         val failure = runCatching {
-            ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build())
+            ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList().build())
         }.exceptionOrNull()
 
         if (shouldReject) {
@@ -98,7 +98,7 @@ class ContainedExecutorsStateTest {
         )
         System.setProperty("io.mazewall.fallback", "SILENT_BYPASS")
 
-        val receipt = ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build().definition)
+        val receipt = ContainedExecutors.installOnCurrentThread(ProcessPolicyBuilder.denyList().build().definition)
 
         assertEquals(false, receipt.installed)
         assertEquals(false, receipt.landlockApplied)
@@ -115,8 +115,8 @@ class ContainedExecutorsStateTest {
                 override fun checkSeccompSanity(): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Error(22, -1)
             },
         )
-        val existingPolicy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/tmp").build()
-        val incompatiblePolicy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/").build()
+        val existingPolicy = WorkerPolicyBuilder.denyList().allowFsRead("/tmp").build()
+        val incompatiblePolicy = WorkerPolicyBuilder.denyList().allowFsRead("/").build()
         ContainmentStateRegistry.threadState = ContainmentStateRegistry.threadState.withLandlockPolicy(existingPolicy.definition)
         System.setProperty("io.mazewall.fallback", "WARN_AND_BYPASS")
 
@@ -139,7 +139,7 @@ class ContainedExecutorsStateTest {
         }
         Platform.setProvider(mockProvider)
 
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/tmp").build()
+        val policy = WorkerPolicyBuilder.denyList().allowFsRead("/tmp").build()
 
         // 1. Verify Virtual Thread is rejected
         var virtualException: Throwable? = null
@@ -170,7 +170,7 @@ class ContainedExecutorsStateTest {
         )
         System.setProperty("io.mazewall.fallback", "WARN_AND_BYPASS")
 
-        val policyWithLandlock = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/tmp").build()
+        val policyWithLandlock = WorkerPolicyBuilder.denyList().allowFsRead("/tmp").build()
         ContainmentStateRegistry.threadState = ContainmentStateRegistry.threadState.withLandlockPolicy(policyWithLandlock.definition)
 
         val receipt = ContainedExecutors.installOnCurrentThread(policyWithLandlock.definition)
@@ -179,7 +179,7 @@ class ContainedExecutorsStateTest {
         // Policy with no Landlock on clean state must report landlockApplied=false
         ContainmentStateRegistry.threadState = io.mazewall.enforcer.state
             .ContainerState()
-        val policyWithoutLandlock = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val policyWithoutLandlock = ProcessPolicyBuilder.denyList().build()
         val receiptClean = ContainedExecutors.installOnCurrentThread(policyWithoutLandlock.definition)
         assertEquals(false, receiptClean.landlockApplied, "Policy without Landlock on clean state must report landlockApplied=false")
     }
@@ -429,13 +429,13 @@ class ContainedExecutorsStateTest {
     fun `installOnCurrentThread accepts both process-wide and thread-local policies`() {
         val threadLocalPolicy: Policy<PolicyScope.ThreadLocalOnly, Compiled> =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowFsRead("/tmp")
                 .build()
                 .compile(Arch.current())
         val processWidePolicy: Policy<PolicyScope.ProcessWideSafe, Compiled> =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .build()
                 .compile(Arch.current())
 
@@ -447,24 +447,24 @@ class ContainedExecutorsStateTest {
     fun `nested Landlock subset checks enforce TCP ports and execute path narrowing`() {
         val tcp443And80 =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowFsRead("/tmp")
                 .allowTcpConnectPorts(80, 443)
                 .build()
         val tcp443 = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsRead("/tmp")
             .allowTcpConnectPorts(443)
             .build()
         val tcp8080 = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsRead("/tmp")
             .allowTcpConnectPorts(8080)
             .build()
-        val tcpUnrestricted = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/tmp").build()
+        val tcpUnrestricted = WorkerPolicyBuilder.denyList().allowFsRead("/tmp").build()
         val execSh =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowFsRead("/tmp")
                 .allowFsExecute("/bin/sh")
                 .build()
@@ -479,7 +479,7 @@ class ContainedExecutorsStateTest {
             isLandlockPolicyDifferent(
                 tcpUnrestricted.definition,
                 WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsRead("/tmp")
             .allowTcpConnectPorts(443)
             .build()
@@ -489,12 +489,12 @@ class ContainedExecutorsStateTest {
         assertTrue(
             isLandlockPolicyDifferent(
                 WorkerPolicyBuilder
-                    .denyList(RuntimeProfile.HOTSPOT_JIT)
+                    .denyList()
                     .allowFsRead("/tmp")
                     .build()
                     .definition,
                 WorkerPolicyBuilder
-                    .denyList(RuntimeProfile.HOTSPOT_JIT)
+                    .denyList()
                     .allowFsRead("/tmp")
                     .allowFsExecute("/bin/sh")
                     .build()
@@ -503,7 +503,7 @@ class ContainedExecutorsStateTest {
         )
         val blockedConnect =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowFsRead("/tmp")
                 .block(Syscall.CONNECT)
                 .build()

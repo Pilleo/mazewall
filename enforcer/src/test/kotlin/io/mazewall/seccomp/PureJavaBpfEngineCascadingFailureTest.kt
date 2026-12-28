@@ -53,7 +53,7 @@ class PureJavaBpfEngineCascadingFailureTest {
 
         // 2. Try to install a new policy that ALLOWS prctl.
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allow(Syscall.PRCTL)
             .build()
         val compiled = policy.definition.compile(Arch.current())

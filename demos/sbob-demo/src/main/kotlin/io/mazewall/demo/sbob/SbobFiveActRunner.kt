@@ -1,5 +1,6 @@
 package io.mazewall.demo.sbob
 
+import io.mazewall.enforcer.api.KernelFeatureMatrix
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.Uncompiled
@@ -17,7 +18,6 @@ import io.mazewall.sbob.graalvm.PointsToUniverseData
 import io.mazewall.sbob.graalvm.PointsToUniverseExtractor
 import io.mazewall.sbob.graalvm.RtaVsPointsToBenchmark
 import io.mazewall.sbob.runtime.ContainedThreadEnclaveExecutor
-import io.mazewall.sbob.runtime.KernelCapabilities
 import io.mazewall.sbob.runtime.KernelEnforcementBackend
 import io.mazewall.sbob.runtime.StartupFlagCheckInput
 import io.mazewall.sbob.schema.EscapeKind
@@ -412,14 +412,12 @@ object SbobFiveActRunner {
     private class RecordingDemoBackend : KernelEnforcementBackend {
         val events = mutableListOf<String>()
 
-        override fun probeCapabilities(): KernelCapabilities =
-            KernelCapabilities(
-                isLinux = true,
+        override fun probeCapabilities(): KernelFeatureMatrix =
+            KernelFeatureMatrix(
                 seccompSupported = true,
                 seccompTsyncSupported = true,
-                landlockSupported = true,
+                seccompUserNotifSupported = true,
                 landlockAbiVersion = 8,
-                landlockTsyncSupported = true,
             )
 
         override fun installProcessSeccomp(policy: Policy<PolicyScope.ProcessWideSafe, Uncompiled>) {

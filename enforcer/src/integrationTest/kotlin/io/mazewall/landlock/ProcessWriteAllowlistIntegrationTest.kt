@@ -102,18 +102,22 @@ class ProcessWriteAllowlistIntegrationTest : BaseIntegrationTest() {
             writableSet.add(Path.of("/dev/null"))
         }
 
-        val installation =
-            ProcessLockdown.installWriteAllowlist(
-                ProcessLockdown.WriteAllowlistSpec(
-                    writablePaths = writableSet,
-                    denyExecute = false,
-                    denyTcpBind = supportsNet,
-                    tsync = supportsTsync,
-                ),
-            )
-        assertEquals(abi, installation.abiVersion)
-        assertEquals(supportsTsync, installation.processWide)
-        assertEquals(supportsNet, installation.deniedTcpBind)
+        val receipt =
+            ProcessLockdown
+                .builder(ProcessLockdown.Preset.MAZEWALL)
+                .allowWritesOnlyUnder(writableSet)
+                .apply { if (supportsNet) denyTcpBind() }
+                .landlockScope(
+                    if (supportsTsync) {
+                        ProcessLockdown.LandlockProcessScope.PROCESS_WIDE_TSYNC
+                    } else {
+                        ProcessLockdown.LandlockProcessScope.CALLING_THREAD_ONLY
+                    },
+                ).install()
+        val landlock = checkNotNull(receipt.landlock)
+        assertEquals(abi, landlock.abiVersion)
+        assertEquals(supportsTsync, landlock.processWide)
+        assertEquals(supportsNet, landlock.deniedTcpBind)
         lockdownInstalled.countDown()
 
         preExistingSibling.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS))
@@ -151,11 +155,15 @@ class ProcessWriteAllowlistIntegrationTest : BaseIntegrationTest() {
 
     fun verifyDenyExecuteBlocksExecve(scriptPathArg: String) {
         val supportsTsync = Landlock.getAbiVersion() >= LandlockWriteAllowlist.ABI_TSYNC
-        ProcessLockdown.installWriteAllowlist(
-            ProcessLockdown.WriteAllowlistSpec(
-                writablePaths = emptySet(),
+        LandlockWriteAllowlist.install(
+            ProcessLockdown.LandlockSpec(
                 denyExecute = true,
-                tsync = supportsTsync,
+                scope =
+                    if (supportsTsync) {
+                        ProcessLockdown.LandlockProcessScope.PROCESS_WIDE_TSYNC
+                    } else {
+                        ProcessLockdown.LandlockProcessScope.CALLING_THREAD_ONLY
+                    },
             ),
         )
         val failure =

@@ -214,7 +214,7 @@ class SupervisorProxyIntegrationTest : BaseIntegrationTest() {
             writer.getOutputStream().write(0)
             check(input.read() == 0) // Warm the actual JDK native read before containment.
             val owned = OwnedReadExecutor()
-            val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+            val policy = ProcessPolicyBuilder.denyList().build()
             val entered = CountDownLatch(1)
             val future = owned.executor.submit<Result<Boolean>> {
                 ContainedExecutors.installOnCurrentThread(policy).use { receipt ->
@@ -321,13 +321,13 @@ class SupervisorProxyIntegrationTest : BaseIntegrationTest() {
         val supervisor = manager.getOrSpawnSharedDaemon()
         val timeout = java.time.Duration.ofSeconds(15)
         val runtime = io.mazewall.enforcer.api.execution.ManagedRuntime
-            .open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, timeout, timeout)
+            .open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), timeout, timeout)
         try {
             val handlers = mutableMapOf<Syscall, ScopingHandler>(Syscall.CONNECT to { _, _, _ -> true })
             val supplied = object : StacktraceScopingPolicy {
                 override val handlers: Map<Syscall, ScopingHandler> = handlers
             }
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+            val policy = WorkerPolicyBuilder.denyList().build()
             val domain = runtime.prepare(
                 policy,
                 io.mazewall.enforcer.api.execution
@@ -455,9 +455,15 @@ class SupervisorProxyIntegrationTest : BaseIntegrationTest() {
         }
 
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
-            .base(Policy.PURE_COMPUTE_UNSAFE)
-            .allowMmapExec()
+            .denyList()
+            .base(
+                ProcessPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .block(Syscall.CREAT, Syscall.OPENAT2)
+                .build(),
+            ).allowMmapExec()
             .allow(Syscall.OPEN, Syscall.OPENAT)
             .build()
 
@@ -532,9 +538,15 @@ class SupervisorProxyIntegrationTest : BaseIntegrationTest() {
         }
 
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
-            .base(Policy.PURE_COMPUTE_UNSAFE)
-            .allowMmapExec()
+            .denyList()
+            .base(
+                ProcessPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .block(Syscall.CREAT, Syscall.OPENAT2)
+                .build(),
+            ).allowMmapExec()
             .allow(Syscall.OPEN, Syscall.OPENAT)
             .build()
 

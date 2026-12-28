@@ -5,7 +5,6 @@ import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.OperationAdapter
 import io.mazewall.enforcer.api.OperationBinding
 import io.mazewall.enforcer.api.Platform
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.internal.execution.PreparedResourceSet
 import io.mazewall.ffi.enforcer.internal.PreparedPath
@@ -78,10 +77,9 @@ class PreparedOperationResourcesTest {
         @TempDir dir: Path,
     ) {
         val allowed = Files.writeString(dir.resolve("allowed.txt"), "ok")
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(allowed).build()
+        val policy = WorkerPolicyBuilder.denyList().allowFsRead(allowed).build()
         val failure = assertFailsWith<IllegalArgumentException> {
             PreparedOperationResources.resolve(
-                RuntimeProfile.HOTSPOT_JIT,
                 policy,
                 PreparedOperationResourcesTest::class.java,
                 setOf(allowed),
@@ -103,10 +101,10 @@ class PreparedOperationResourcesTest {
             out.closeEntry()
         }
         val dataFile = Files.writeString(dir.resolve("data.txt"), "payload")
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead(jar, dataFile).build()
+        val policy = WorkerPolicyBuilder.denyList().allowFsRead(jar, dataFile).build()
         URLClassLoader(arrayOf(jar.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
             val cls = loader.loadClass("fix.FixtureOp")
-            val resources = PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, cls, setOf(dataFile))
+            val resources = PreparedOperationResources.resolve(policy, cls, setOf(dataFile))
             try {
                 assertEquals("AVAILABLE", resources.phaseNameForTest())
                 assertEquals(cls, resources.implementationClass)
@@ -117,7 +115,7 @@ class PreparedOperationResourcesTest {
                 } finally {
                     rl.unlock()
                 }
-                val workerPolicy = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT, policy)
+                val workerPolicy = CanonicalPolicyArtifact.worker(policy)
                 val binding = OperationBinding(
                     "fixture-op",
                     OperationAdapter.CALLABLE,
@@ -153,7 +151,7 @@ class PreparedOperationResourcesTest {
         val protectedRoot = Files.createDirectory(dir.resolve("protected"))
         val siblingRoot = Files.createDirectory(dir.resolve("sibling"))
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsRead(protectedRoot, siblingRoot)
             .build()
         val env = InstallationEnvironment.capture(Platform.FallbackBehavior.FAIL)

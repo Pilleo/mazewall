@@ -41,8 +41,8 @@ class LandlockTest : BaseIntegrationTest() {
         file: String,
     ) {
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
-            .base(Policy.NO_EXEC)
+            .denyList()
+            .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
             .allowMmapExec()
             .allowJvmClasspath()
             .allowFsRead(dir)
@@ -67,8 +67,8 @@ class LandlockTest : BaseIntegrationTest() {
 
     fun testReadBlocked(dir: String) {
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
-            .base(Policy.NO_EXEC)
+            .denyList()
+            .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
             .allowMmapExec()
             .allowJvmClasspath()
             .allowFsRead(dir)
@@ -99,8 +99,8 @@ class LandlockTest : BaseIntegrationTest() {
         file: String,
     ) {
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
-            .base(Policy.NO_EXEC)
+            .denyList()
+            .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
             .allowMmapExec()
             .allowJvmClasspath()
             .allowFsWrite(dir)
@@ -126,8 +126,8 @@ class LandlockTest : BaseIntegrationTest() {
         file: String,
     ) {
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
-            .base(Policy.NO_EXEC)
+            .denyList()
+            .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
             .allowMmapExec()
             .allowJvmClasspath()
             .allowFsRead(dir)
@@ -157,8 +157,8 @@ class LandlockTest : BaseIntegrationTest() {
     ) {
         val policy =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
-                .base(Policy.NO_EXEC)
+                .denyList()
+                .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
                 .allowMmapExec()
                 .allowJvmClasspath()
                 .allowFsWrite(file)
@@ -187,8 +187,8 @@ class LandlockTest : BaseIntegrationTest() {
 
     fun testUnconstrained() {
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
-            .base(Policy.NO_EXEC)
+            .denyList()
+            .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
             .allowMmapExec()
             .allowJvmClasspath()
             .build()
@@ -215,8 +215,8 @@ class LandlockTest : BaseIntegrationTest() {
         file: String,
     ) {
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
-            .base(Policy.NO_EXEC)
+            .denyList()
+            .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
             .allowMmapExec()
             .allowJvmClasspath()
             .allowFsRead(dir)
@@ -243,7 +243,7 @@ class LandlockTest : BaseIntegrationTest() {
 
     fun testExecBlocked(dir: String) {
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowJvmClasspath()
             .allowFsRead(dir)
             .build()
@@ -268,8 +268,8 @@ class LandlockTest : BaseIntegrationTest() {
 
     fun testNonExistentFallback(file: String) {
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
-            .base(Policy.NO_EXEC)
+            .denyList()
+            .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
             .allowMmapExec()
             .allowJvmClasspath()
             .allowFsWrite(
@@ -304,8 +304,8 @@ class LandlockTest : BaseIntegrationTest() {
         symlink: String,
     ) {
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
-            .base(Policy.NO_EXEC)
+            .denyList()
+            .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
             .allowMmapExec()
             .allowJvmClasspath()
             .allowFsRead(symlink)
@@ -336,8 +336,8 @@ class LandlockTest : BaseIntegrationTest() {
         file: String,
     ) {
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
-            .base(Policy.NO_EXEC)
+            .denyList()
+            .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
             .allowMmapExec()
             .allowFsRead(dir)
             .build()
@@ -361,8 +361,8 @@ class LandlockTest : BaseIntegrationTest() {
 
     fun testNestedSymlinks(realFile: String) {
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
-            .base(Policy.NO_EXEC)
+            .denyList()
+            .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
             .allowMmapExec()
             .allowJvmClasspath()
             .allowFsRead(realFile)
@@ -387,8 +387,8 @@ class LandlockTest : BaseIntegrationTest() {
 
     fun testDotDotTraversal(allowed: String) {
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
-            .base(Policy.NO_EXEC)
+            .denyList()
+            .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
             .allowMmapExec()
             .allowJvmClasspath()
             .allowFsRead(allowed)
@@ -414,8 +414,8 @@ class LandlockTest : BaseIntegrationTest() {
 
     fun testCircularSymlinks(linkA: String) {
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
-            .base(Policy.NO_EXEC)
+            .denyList()
+            .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
             .allowMmapExec()
             .allowJvmClasspath()
             .allowFsRead(linkA)
@@ -589,7 +589,7 @@ class LandlockTest : BaseIntegrationTest() {
         if (!Landlock.isSupported()) return
         val abi = Landlock.getAbiVersion()
         if (abi >= 2) return
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).unblock(Syscall.RENAME).build()
+        val policy = ProcessPolicyBuilder.denyList().unblock(Syscall.RENAME).build()
         val ex = assertFailsWith<UnsupportedOperationException> { Landlock.applyRuleset(policy.definition) }
         assertTrue(assertNotNull(ex.message).contains("Policy allows rename/link syscalls, but this kernel"))
     }
@@ -599,7 +599,7 @@ class LandlockTest : BaseIntegrationTest() {
         if (!Landlock.isSupported()) return
         val abi = Landlock.getAbiVersion()
         if (abi >= 3) return
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).unblock(Syscall.TRUNCATE).build()
+        val policy = ProcessPolicyBuilder.denyList().unblock(Syscall.TRUNCATE).build()
         val ex = assertFailsWith<UnsupportedOperationException> { Landlock.applyRuleset(policy.definition) }
         assertTrue(assertNotNull(ex.message).contains("Policy allows truncate syscalls, but this kernel"))
     }
@@ -609,7 +609,7 @@ class LandlockTest : BaseIntegrationTest() {
         if (!Landlock.isSupported()) return
         val abi = Landlock.getAbiVersion()
         if (abi >= 5) return
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).unblock(Syscall.IOCTL).build()
+        val policy = ProcessPolicyBuilder.denyList().unblock(Syscall.IOCTL).build()
         val ex = assertFailsWith<UnsupportedOperationException> { Landlock.applyRuleset(policy.definition) }
         assertTrue(assertNotNull(ex.message).contains("Policy allows ioctl, but this kernel"))
     }
@@ -690,7 +690,14 @@ class LandlockTest : BaseIntegrationTest() {
         }
         LinuxNative.setEngine(mockEngine)
         try {
-            val session = LandlockSession(Policy.PURE_COMPUTE_UNSAFE.definition)
+            val session = LandlockSession(
+                ProcessPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .build()
+                .definition,
+            )
             assertTrue(session.state is LandlockState.Uninitialized)
             session.applyRuleset()
             assertTrue(session.state is LandlockState.Applied)
@@ -723,7 +730,14 @@ class LandlockTest : BaseIntegrationTest() {
         }
         LinuxNative.setEngine(mockEngine)
         try {
-            val session = LandlockSession(Policy.PURE_COMPUTE_UNSAFE.definition)
+            val session = LandlockSession(
+                ProcessPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .build()
+                .definition,
+            )
             assertFailsWith<IllegalStateException> {
                 session.applyRuleset()
             }
@@ -739,8 +753,8 @@ class LandlockTest : BaseIntegrationTest() {
         forbiddenDir: String,
     ) {
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
-            .base(Policy.NO_EXEC)
+            .denyList()
+            .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
             .allowMmapExec()
             .allowJvmClasspath()
             .allowFsRead(allowedDir)
@@ -831,8 +845,8 @@ class LandlockTest : BaseIntegrationTest() {
         val loopback = java.net.InetAddress.getLoopbackAddress()
         val policy =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
-                .base(Policy.NO_EXEC_HOTSPOT)
+                .denyList()
+                .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
                 .allowTcpConnectPorts(allowedPort)
                 .build()
         val executor = Executors.newSingleThreadExecutor()

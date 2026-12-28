@@ -3,7 +3,6 @@ package io.mazewall.demo.agent
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Supervision
 import io.mazewall.enforcer.api.execution.ManagedRuntime
 import io.mazewall.platform.syscall.Syscall
@@ -60,12 +59,12 @@ class AgentScenarioFreshJvmTest {
     fun publicConnectBody() {
         System.setProperty("jdk.lang.Process.launchMechanism", "vfork")
         Supervision.prepareSupervisor()
-        val baseline = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+        val baseline = ProcessPolicyBuilder.denyList()
             .allowMmapExec()
             .block(Syscall.PTRACE, Syscall.MOUNT, Syscall.UNSHARE, Syscall.CHROOT)
             .build()
         val timeout = java.time.Duration.ofSeconds(30)
-        ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, baseline, timeout, timeout).use { runtime ->
+        ManagedRuntime.open(baseline, timeout, timeout).use { runtime ->
             AgentDemoFixture.create().use { fixture ->
                 AgentTools(runtime, fixture.workspace).use { tools ->
                     val workers = Thread.getAllStackTraces().keys.filter { it.name.startsWith("mazewall-domain-") }
@@ -101,10 +100,10 @@ class AgentScenarioFreshJvmTest {
     fun cancellationBody() {
         System.setProperty("jdk.lang.Process.launchMechanism", "vfork")
         Supervision.prepareSupervisor()
-        val baseline = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+        val baseline = ProcessPolicyBuilder.denyList()
             .allowMmapExec().block(Syscall.PTRACE, Syscall.MOUNT, Syscall.UNSHARE, Syscall.CHROOT).build()
         val timeout = java.time.Duration.ofSeconds(10)
-        ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, baseline, timeout, timeout).use { runtime ->
+        ManagedRuntime.open(baseline, timeout, timeout).use { runtime ->
             AgentDemoFixture.create().use { fixture ->
                 AgentTools(runtime, fixture.workspace).use { tools ->
                     val callers = java.util.concurrent.Executors.newSingleThreadExecutor()

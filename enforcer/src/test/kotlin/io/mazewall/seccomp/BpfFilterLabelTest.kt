@@ -22,7 +22,8 @@ class BpfFilterLabelTest {
     fun `linear scan filter generation handles multiple syscalls`() {
         val policy =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .block(Syscall.EXECVE, Syscall.OPEN, Syscall.SOCKET)
                 .build()
 
@@ -33,7 +34,11 @@ class BpfFilterLabelTest {
     @Test
     fun `all jump targets land on valid instructions`() {
         val arch = Arch.AMD64
-        val policy = Policy.PURE_COMPUTE_UNSAFE
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build()
         val filter = BpfFilter.build(arch, policy.definition).instructions
 
         for (i in filter.indices) {

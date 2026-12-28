@@ -5,6 +5,7 @@ import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.nio.file.Files
@@ -43,7 +44,14 @@ class ProfilerRoundtripEnforcementIntegrationTest : BaseIntegrationTest() {
                 assertFalse(secretPath in result.behavior.opens, "Unexpected $secretPath in opens")
                 assertFalse(secretPath in result.behavior.fsWritePaths, "Unexpected $secretPath in fsWritePaths")
 
-                val policy = result.behavior.toPolicy(base = Policy.PURE_COMPUTE_UNSAFE, coverage = result.coverage)
+                val policy = result.behavior.toPolicy(
+                    base = ProcessPolicyBuilder
+                    .denyList()
+                    .blockNetwork()
+                    .blockProcessCreation()
+                    .build(),
+                    coverage = result.coverage,
+                )
                 val outcome = CompletableFuture<Unit>()
                 val worker = Thread.ofPlatform().start {
                     try {

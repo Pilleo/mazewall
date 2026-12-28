@@ -1,7 +1,6 @@
 package io.mazewall.profiler.api
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.MockNativeEngine
-import io.mazewall.enforcer.api.PolicyPresets
 import io.mazewall.ffi.networking.SupervisorSocketUtils
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.engine.LinuxNative
@@ -242,7 +241,7 @@ class ProfilerCleanupTest {
         private val runtime = ProfilerRuntime({ manager }, RealProfilerInstaller(native, false), { Tid(73) }, native)
         val service = ProfilerService(runtime)
 
-        fun session(onClosed: (ProfilerSession) -> Unit): ProfilerSession = ProfilerSession(runtime, manager.getOrSpawnSharedDaemon(), PolicyPresets.PURE_COMPUTE_UNSAFE, false, false, onClosed)
+        fun session(onClosed: (ProfilerSession) -> Unit): ProfilerSession = ProfilerSession(runtime, manager.getOrSpawnSharedDaemon(), defaultProfilingFloor(), false, false, onClosed)
 
         fun closeNative(fd: OwnedDescriptor): CloseResult = actual.fileSystem.close(fd)
 

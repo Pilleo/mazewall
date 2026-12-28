@@ -2,7 +2,7 @@ package io.mazewall.sbob.runtime
 
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.sbob.schema.RuntimeProfileCodec
 import io.mazewall.sbob.schema.RuntimeProfileDocument
@@ -85,6 +85,13 @@ public object SbobParser {
      */
     public fun toJson(document: RuntimeProfileDocument): String = RuntimeProfileCodec.toJson(document)
 
+    private fun defaultBasePolicy(): Policy<PolicyScope.ProcessWideSafe, Uncompiled> =
+        ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build()
+
     /**
      * Projects a validated SBOB v0.4.0 [document] onto [base] using best-effort kernel enforcement
      * and returns both the resulting [Policy] and the explicit [SbobFidelityReport].
@@ -92,11 +99,11 @@ public object SbobParser {
     @JvmOverloads
     public fun project(
         document: RuntimeProfileDocument,
-        base: Policy<*, Uncompiled> = Policy.PURE_COMPUTE_UNSAFE,
-        runtime: RuntimeProfile = RuntimeProfile.HOTSPOT_JIT,
+        base: Policy<*, Uncompiled> = defaultBasePolicy(),
+        denyExecutableMappings: Boolean = false,
         container: String? = null,
         baseCwd: Path? = null,
-    ): SbobProjection = SbobProjector.project(document, base, runtime, container, baseCwd)
+    ): SbobProjection = SbobProjector.project(document, base, denyExecutableMappings, container, baseCwd)
 
     /**
      * Parses an SBOB v0.4.0 `RuntimeProfile` YAML or JSON string and projects it onto [base].
@@ -104,11 +111,11 @@ public object SbobParser {
     @JvmOverloads
     public fun projectYaml(
         yaml: String,
-        base: Policy<*, Uncompiled> = Policy.PURE_COMPUTE_UNSAFE,
-        runtime: RuntimeProfile = RuntimeProfile.HOTSPOT_JIT,
+        base: Policy<*, Uncompiled> = defaultBasePolicy(),
+        denyExecutableMappings: Boolean = false,
         container: String? = null,
         baseCwd: Path? = null,
-    ): SbobProjection = project(parseRuntimeProfile(yaml), base, runtime, container, baseCwd)
+    ): SbobProjection = project(parseRuntimeProfile(yaml), base, denyExecutableMappings, container, baseCwd)
 
     /**
      * Parses an SBOB v0.4.0 `RuntimeProfile` YAML or JSON file from [path] and projects it onto [base].
@@ -118,7 +125,7 @@ public object SbobParser {
     @JvmOverloads
     public fun parseToPolicy(
         path: Path,
-        base: Policy<*, Uncompiled> = Policy.PURE_COMPUTE_UNSAFE,
+        base: Policy<*, Uncompiled> = defaultBasePolicy(),
         baseCwd: Path? = null,
     ): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> = parseToPolicy(Files.readString(path, StandardCharsets.UTF_8), base, baseCwd)
 
@@ -130,7 +137,7 @@ public object SbobParser {
     @JvmOverloads
     public fun parseToPolicy(
         stream: InputStream,
-        base: Policy<*, Uncompiled> = Policy.PURE_COMPUTE_UNSAFE,
+        base: Policy<*, Uncompiled> = defaultBasePolicy(),
         baseCwd: Path? = null,
     ): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> {
         val content = stream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
@@ -145,7 +152,7 @@ public object SbobParser {
     @JvmOverloads
     public fun parseToPolicy(
         content: String,
-        base: Policy<*, Uncompiled> = Policy.PURE_COMPUTE_UNSAFE,
+        base: Policy<*, Uncompiled> = defaultBasePolicy(),
         baseCwd: Path? = null,
     ): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> = projectYaml(content, base = base, baseCwd = baseCwd).policy
 }

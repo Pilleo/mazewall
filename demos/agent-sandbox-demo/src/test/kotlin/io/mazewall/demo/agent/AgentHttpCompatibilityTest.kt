@@ -3,7 +3,6 @@ package io.mazewall.demo.agent
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.ScopingHandler
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.enforcer.api.Supervision
@@ -85,7 +84,7 @@ class AgentHttpCompatibilityTest {
     fun protectedHttpBody() {
         Supervision.prepareSupervisor()
         val timeout = java.time.Duration.ofSeconds(10)
-        val baseline = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+        val baseline = ProcessPolicyBuilder.denyList()
             .block(Syscall.PTRACE, Syscall.MOUNT, Syscall.UNSHARE, Syscall.CHROOT).build()
         val allowed = AtomicInteger()
         val denied = AtomicInteger()
@@ -96,8 +95,8 @@ class AgentHttpCompatibilityTest {
                 approved
             })
         }
-        ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, baseline, timeout, timeout).use { runtime ->
-            val domain = runtime.prepare(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build(), DomainLimits(1, 1), scoping)
+        ManagedRuntime.open(baseline, timeout, timeout).use { runtime ->
+            val domain = runtime.prepare(WorkerPolicyBuilder.denyList().build(), DomainLimits(1, 1), scoping)
             val worker = AtomicReference<Thread>()
             val fetch: (String) -> String = { url ->
                 val invocation = runtime.submit(domain, Callable {

@@ -26,14 +26,14 @@ import kotlin.test.assertTrue
 class PolicyTest {
     @Test
     fun `default policy allows everything`() {
-        val p = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
+        val p = ProcessPolicyBuilder.denyList().denyExecutableMappings().build()
         assertEquals(SeccompAction.ACT_ALLOW, p.defaultAction)
         assertTrue(p.isSyscallAllowed(Syscall.OPEN))
     }
 
     @Test
     fun `builder defaults retain the three argument-safety restrictions`() {
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
+        val policy = ProcessPolicyBuilder.denyList().denyExecutableMappings().build()
 
         assertFalse(policy.allowMmapExec)
         assertFalse(policy.allowNonThreadClone)
@@ -57,7 +57,8 @@ class PolicyTest {
 
         val policy =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .allowMmapExec()
                 .allowNonThreadClone()
                 .allowUnsafePrctl()
@@ -76,7 +77,8 @@ class PolicyTest {
     fun `builder block and allow syscalls`() {
         val p =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .block(Syscall.OPEN)
                 .allow(Syscall.CLOSE)
                 .build()
@@ -89,7 +91,8 @@ class PolicyTest {
     fun `builder unblock syscalls`() {
         val p =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .block(Syscall.OPEN)
                 .unblock(Syscall.OPEN)
                 .build()
@@ -107,7 +110,8 @@ class PolicyTest {
             .absolutePath
         val policy =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .allowFsRead(rPath)
                 .allowFsRead(rPath)
                 .build()
@@ -131,7 +135,8 @@ class PolicyTest {
 
         val p1 =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .allowMmapExec()
                 .allowNonThreadClone()
                 .allowUnsafePrctl()
@@ -140,7 +145,7 @@ class PolicyTest {
                 .block(Syscall.CONNECT)
                 .build()
 
-        val p2 = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).base(p1).build()
+        val p2 = WorkerPolicyBuilder.from(p1).build()
 
         assertTrue(p2.allowMmapExec)
         assertTrue(p2.allowNonThreadClone)
@@ -154,13 +159,15 @@ class PolicyTest {
     fun `combine() intersects Landlock paths`() {
         val p1 =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .allowFsRead(SandboxedPath.of("/a", true))
                 .allowFsRead(SandboxedPath.of("/common", true))
                 .build()
         val p2 =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .allowFsRead(SandboxedPath.of("/b", true))
                 .allowFsRead(SandboxedPath.of("/common", true))
                 .build()
@@ -172,8 +179,16 @@ class PolicyTest {
 
     @Test
     fun `combine() hierarchical Landlock paths yield most restrictive`() {
-        val p1 = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead(SandboxedPath.of("/var", true)).build()
-        val p2 = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead(SandboxedPath.of("/var/log", true)).build()
+        val p1 = WorkerPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .allowFsRead(SandboxedPath.of("/var", true))
+            .build()
+        val p2 = WorkerPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .allowFsRead(SandboxedPath.of("/var/log", true))
+            .build()
         val combined = Policy.combine(p1, p2)
 
         assertEquals(setOf("/var/log"), combined.allowedFsReadPaths.map { it.value }.toSet(), "Should yield the more restrictive path")
@@ -183,14 +198,30 @@ class PolicyTest {
     @Test
     fun `combine() path intersection edge cases`() {
         // Test /h1 vs /h2 (should not intersect)
-        val p1 = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead(SandboxedPath.of("/h1", true)).build()
-        val p2 = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead(SandboxedPath.of("/h2", true)).build()
+        val p1 = WorkerPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .allowFsRead(SandboxedPath.of("/h1", true))
+            .build()
+        val p2 = WorkerPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .allowFsRead(SandboxedPath.of("/h2", true))
+            .build()
         val combined = Policy.combine(p1, p2)
         assertTrue(combined.allowedFsReadPaths.isEmpty(), "/h1 should not intersect with /h2")
 
         // Test nested paths
-        val p3 = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead(SandboxedPath.of("/d1", true)).build()
-        val p4 = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead(SandboxedPath.of("/d1/db", true)).build()
+        val p3 = WorkerPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .allowFsRead(SandboxedPath.of("/d1", true))
+            .build()
+        val p4 = WorkerPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .allowFsRead(SandboxedPath.of("/d1/db", true))
+            .build()
         assertEquals(
             setOf("/d1/db"),
             Policy
@@ -203,8 +234,16 @@ class PolicyTest {
 
     @Test
     fun `combine() disjoint Landlock paths forces Landlock`() {
-        val p1 = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead(SandboxedPath.of("/a", true)).build()
-        val p2 = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead(SandboxedPath.of("/b", true)).build()
+        val p1 = WorkerPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .allowFsRead(SandboxedPath.of("/a", true))
+            .build()
+        val p2 = WorkerPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .allowFsRead(SandboxedPath.of("/b", true))
+            .build()
 
         val combined = Policy.combine(p1, p2)
         assertTrue(combined.enforceLandlock)
@@ -213,8 +252,16 @@ class PolicyTest {
 
     @Test
     fun `combine() with no FS paths results in empty set`() {
-        val p1 = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(Syscall.BIND).build()
-        val p2 = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(Syscall.CONNECT).build()
+        val p1 = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .block(Syscall.BIND)
+            .build()
+        val p2 = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .block(Syscall.CONNECT)
+            .build()
         val combined = Policy.combine(p1, p2)
         assertTrue(combined.allowedFsReadPaths.isEmpty())
         assertFalse(combined.enforceLandlock)
@@ -222,8 +269,16 @@ class PolicyTest {
 
     @Test
     fun `combineInternal handles empty read-path intersection`() {
-        val p1 = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead(SandboxedPath.of("/a", true)).build()
-        val p2 = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead(SandboxedPath.of("/b", true)).build()
+        val p1 = WorkerPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .allowFsRead(SandboxedPath.of("/a", true))
+            .build()
+        val p2 = WorkerPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .allowFsRead(SandboxedPath.of("/b", true))
+            .build()
         val combined = Policy.combine(p1, p2)
         assertTrue(combined.allowedFsReadPaths.isEmpty())
         assertTrue(combined.enforceLandlock)
@@ -231,23 +286,96 @@ class PolicyTest {
 
     @Test
     fun `NO_EXEC is JIT-safe by default while NO_EXEC_NATIVE_IMAGE enforces W^X`() {
-        assertTrue(Policy.NO_EXEC.allowMmapExec, "NO_EXEC defaults to allowMmapExec=true for HotSpot safety")
-        assertFalse(Policy.NO_EXEC_NATIVE_IMAGE.allowMmapExec, "NO_EXEC_NATIVE_IMAGE denies PROT_EXEC mmap/mprotect")
-        assertFalse(Policy.NO_EXEC.isSyscallAllowed(Syscall.EXECVE))
-        assertTrue(Policy.NO_EXEC_HOTSPOT.allowMmapExec)
-        assertFalse(Policy.NO_EXEC_HOTSPOT.isSyscallAllowed(Syscall.EXECVE))
-        assertFalse(Policy.NO_EXEC_HOTSPOT.isSyscallAllowed(Syscall.EXECVEAT))
-        assertFalse(Policy.NO_EXEC_HOTSPOT.isSyscallAllowed(Syscall.MEMFD_CREATE))
-        assertFalse(Policy.NO_EXEC.isSyscallAllowed(Syscall.IO_URING_SETUP))
-        assertFalse(Policy.NO_EXEC.isSyscallAllowed(Syscall.IO_URING_ENTER))
-        assertFalse(Policy.NO_EXEC_HOTSPOT.isSyscallAllowed(Syscall.IO_URING_SETUP))
-        assertFalse(Policy.NO_EXEC_HOTSPOT.isSyscallAllowed(Syscall.IO_URING_ENTER))
+        assertTrue(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .build()
+            .allowMmapExec,
+            "NO_EXEC defaults to allowMmapExec=true for HotSpot safety",
+        )
+        assertFalse(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .denyExecutableMappings()
+            .build()
+            .allowMmapExec,
+            "NO_EXEC_NATIVE_IMAGE denies PROT_EXEC mmap/mprotect",
+        )
+        assertFalse(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .build()
+            .isSyscallAllowed(Syscall.EXECVE),
+        )
+        assertTrue(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .build()
+            .allowMmapExec,
+        )
+        assertFalse(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .build()
+            .isSyscallAllowed(Syscall.EXECVE),
+        )
+        assertFalse(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .build()
+            .isSyscallAllowed(Syscall.EXECVEAT),
+        )
+        assertFalse(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .build()
+            .isSyscallAllowed(Syscall.MEMFD_CREATE),
+        )
+        assertFalse(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .build()
+            .isSyscallAllowed(Syscall.IO_URING_SETUP),
+        )
+        assertFalse(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .build()
+            .isSyscallAllowed(Syscall.IO_URING_ENTER),
+        )
+        assertFalse(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .build()
+            .isSyscallAllowed(Syscall.IO_URING_SETUP),
+        )
+        assertFalse(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .build()
+            .isSyscallAllowed(Syscall.IO_URING_ENTER),
+        )
     }
 
     @Test
     fun `ProcessPolicies denyProcessCreation is runtime-aware and inspectable`() {
-        val hotspot = ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT)
-        val native = ProcessPolicies.denyProcessCreation(RuntimeProfile.NATIVE_IMAGE)
+        val hotspot = ProcessPolicyBuilder.denyList().blockProcessCreation().build()
+        val native = ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .denyExecutableMappings()
+            .build()
         assertFalse(hotspot.isSyscallAllowed(Syscall.IO_URING_SETUP))
         assertFalse(hotspot.isSyscallAllowed(Syscall.IO_URING_ENTER))
 
@@ -257,23 +385,49 @@ class PolicyTest {
         assertTrue(hotspot.argumentRules.inspectUnsafePrctl)
         assertFalse(hotspot.isSyscallAllowed(Syscall.EXECVE))
         assertFalse(native.isSyscallAllowed(Syscall.MEMFD_CREATE))
-        assertEquals(Policy.NO_EXEC_NATIVE_IMAGE.allowMmapExec, native.allowMmapExec)
-        assertEquals(Policy.NO_EXEC_HOTSPOT.allowMmapExec, hotspot.allowMmapExec)
+        assertEquals(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .denyExecutableMappings()
+            .build()
+            .allowMmapExec,
+            native.allowMmapExec,
+        )
+        assertEquals(
+            ProcessPolicyBuilder
+            .denyList()
+            .blockProcessCreation()
+            .build()
+            .allowMmapExec,
+            hotspot.allowMmapExec,
+        )
     }
 
     @Test
     fun `denyList and allowList modes are inspectable and compose restrictively`() {
         val denied =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
-                .base(ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT))
-                .base(ProcessPolicies.denyNetwork(RuntimeProfile.HOTSPOT_JIT))
-                .build()
+                .denyList()
+                .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
+                .base(
+                    ProcessPolicyBuilder
+                    .denyList()
+                    .allowNonThreadClone()
+                    .blockNetwork()
+                    .build(),
+                ).build()
         val extra =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
-                .base(ProcessPolicies.denyProcessCreation(RuntimeProfile.NATIVE_IMAGE))
-                .build()
+                .denyList()
+                .denyExecutableMappings()
+                .base(
+                    ProcessPolicyBuilder
+                    .denyList()
+                    .blockProcessCreation()
+                    .denyExecutableMappings()
+                    .build(),
+                ).build()
         assertEquals(PolicyMode.DENY_LIST, denied.mode)
         assertTrue(denied.argumentRules.allowExecutableMappings)
         assertFalse(denied.isSyscallAllowed(Syscall.EXECVE))
@@ -287,14 +441,16 @@ class PolicyTest {
 
         val allowListed =
             ProcessPolicyBuilder
-                .allowList(RuntimeProfile.NATIVE_IMAGE)
+                .allowList()
+                .denyExecutableMappings()
                 .apply {
                 allow(Syscall.READ, Syscall.WRITE)
             }.build()
         assertEquals(PolicyMode.ALLOW_LIST, allowListed.mode)
         val customErrno =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_ERRNO(io.mazewall.ffi.NativeConstants.EACCES))
                 .allow(Syscall.READ)
                 .build()
@@ -309,12 +465,13 @@ class PolicyTest {
     fun `restrictFurtherWith applies default deny to explicit allows on the other policy`() {
         val denyByDefault =
             ProcessPolicyBuilder
-                .allowList(RuntimeProfile.NATIVE_IMAGE)
+                .allowList()
+                .denyExecutableMappings()
                 .apply {
                 allow(Syscall.READ)
             }.build()
         val explicitAllow =
-            ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allow(Syscall.CONNECT).build()
+            ProcessPolicyBuilder.denyList().allow(Syscall.CONNECT).build()
         val restricted = denyByDefault.restrictFurtherWith(explicitAllow)
         assertFalse(restricted.isSyscallAllowed(Syscall.CONNECT))
         assertTrue(restricted.isSyscallAllowed(Syscall.READ))
@@ -323,8 +480,8 @@ class PolicyTest {
     @Test
     fun `worker denyList produces thread-local policy with Landlock paths`() {
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
-            .base(ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT))
+            .denyList()
+            .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
             .allowFsRead("/tmp")
             .build()
         assertTrue(policy.enforceLandlock)
@@ -336,12 +493,14 @@ class PolicyTest {
     fun `Landlock intersection treats empty read grants as deny`() {
         val reads =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .allowFsRead("/secret")
                 .build()
         val writesOnly =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .allowFsWrite("/tmp")
                 .build()
         val combined = Policy.combine(reads, writesOnly)
@@ -353,12 +512,14 @@ class PolicyTest {
     fun `Landlock composition keeps explicit OPEN denials`() {
         val landlock =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .allowFsRead("/secret")
                 .build()
         val denyOpen =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .block(Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2)
                 .build()
         val combined = Policy.combine(landlock, denyOpen)
@@ -371,12 +532,14 @@ class PolicyTest {
     fun `Landlock path intersection is not confused by lexicographic siblings`() {
         val child =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .allowFsRead("/foo/baz")
                 .build()
         val parents =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .allowFsRead("/foo")
                 .allowFsRead("/foo-bar")
                 .build()
@@ -391,12 +554,14 @@ class PolicyTest {
     fun `Landlock path intersection keeps descendants past lexicographic siblings`() {
         val parent =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .allowFsRead("/foo")
                 .build()
         val mixed =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .allowFsRead("/foo-bar")
                 .allowFsRead("/foo/bar")
                 .build()
@@ -414,10 +579,14 @@ class PolicyTest {
     @Test
     fun `direct syscall configuration is applied on denyList and allowList`() {
         val denied =
-            ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(Syscall.PTRACE).build()
+            ProcessPolicyBuilder.denyList().block(Syscall.PTRACE).build()
         assertFalse(denied.isSyscallAllowed(Syscall.PTRACE))
         val allowed =
-            ProcessPolicyBuilder.allowList(RuntimeProfile.NATIVE_IMAGE).allow(Syscall.GETPID).build()
+            ProcessPolicyBuilder
+                .allowList()
+                .denyExecutableMappings()
+                .allow(Syscall.GETPID)
+                .build()
         assertTrue(allowed.isSyscallAllowed(Syscall.GETPID))
     }
 
@@ -425,27 +594,48 @@ class PolicyTest {
     fun `forRuntime NATIVE_IMAGE clears a prior HotSpot mmap exec flag`() {
         val policy =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
-                .forRuntime(RuntimeProfile.HOTSPOT_JIT)
-                .forRuntime(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
+                .allowMmapExec(true)
+                .denyExecutableMappings()
                 .build()
         assertFalse(policy.allowMmapExec)
     }
 
     @Test
     fun `ProcessPolicies denyNetwork does not hide W^X on HotSpot`() {
-        val hotspot = ProcessPolicies.denyNetwork(RuntimeProfile.HOTSPOT_JIT)
-        val native = ProcessPolicies.denyNetwork(RuntimeProfile.NATIVE_IMAGE)
+        val hotspot = ProcessPolicyBuilder
+            .denyList()
+            .allowNonThreadClone()
+            .blockNetwork()
+            .build()
+        val native = ProcessPolicyBuilder
+            .denyList()
+            .allowNonThreadClone()
+            .blockNetwork()
+            .denyExecutableMappings()
+            .build()
         assertTrue(hotspot.argumentRules.allowExecutableMappings)
         assertFalse(native.argumentRules.allowExecutableMappings)
         assertFalse(hotspot.isSyscallAllowed(Syscall.CONNECT))
-        assertTrue(Policy.NO_NETWORK.argumentRules.allowExecutableMappings)
+        assertTrue(
+            ProcessPolicyBuilder
+            .denyList()
+            .allowNonThreadClone()
+            .blockNetwork()
+            .build()
+            .argumentRules.allowExecutableMappings,
+        )
     }
 
     @Test
     fun `ProcessPolicies workerFilesystem is Landlock classpath plus java home only`() {
-        val hotspot = ProcessPolicies.workerFilesystem(RuntimeProfile.HOTSPOT_JIT)
-        val native = ProcessPolicies.workerFilesystem(RuntimeProfile.NATIVE_IMAGE)
+        val hotspot = WorkerPolicyBuilder.denyList().allowJvmClasspath().build()
+        val native = WorkerPolicyBuilder
+            .denyList()
+            .allowJvmClasspath()
+            .denyExecutableMappings()
+            .build()
         val javaHome = System.getProperty("java.home")
         assertTrue(hotspot.enforceLandlock)
         assertTrue(hotspot.allowedFsReadPaths.any { it.value == javaHome })
@@ -456,9 +646,17 @@ class PolicyTest {
 
     @Test
     fun `plus operator works and resolves types correctly`() {
-        val p1 = Policy.NO_EXEC
-        val p2 = Policy.NO_NETWORK
-        val p3 = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowFsRead(SandboxedPath.of("/t1", true)).build()
+        val p1 = ProcessPolicyBuilder.denyList().blockProcessCreation().build()
+        val p2 = ProcessPolicyBuilder
+            .denyList()
+            .allowNonThreadClone()
+            .blockNetwork()
+            .build()
+        val p3 = WorkerPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .allowFsRead(SandboxedPath.of("/t1", true))
+            .build()
 
         // P + P -> P
         val combinedPP: Policy<PolicyScope.ProcessWideSafe, Uncompiled> = p1 + p2
@@ -490,12 +688,14 @@ class PolicyTest {
     @Test
     fun `io_uring_setup blocking is resolved correctly during policy combination`() {
         val p1 = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .block(Syscall.OPEN)
             .allow(Syscall.IO_URING_SETUP)
             .build()
         val p2 = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .allow(Syscall.OPEN)
             .allow(Syscall.IO_URING_SETUP)
             .build()
@@ -511,7 +711,8 @@ class PolicyTest {
         expectedSupervised: Boolean,
     ) {
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .defaultAction(action)
             .build()
         assertEquals(expectedSupervised, policy.definition.hasSupervisedSyscalls)
@@ -520,7 +721,8 @@ class PolicyTest {
     @Test
     fun `hasSupervisedSyscalls is true for explicit ACT_NOTIFY syscall`() {
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .addAction(SeccompAction.ACT_NOTIFY, Syscall.GETPPID)
             .build()
         assertTrue(policy.definition.hasSupervisedSyscalls)
@@ -535,13 +737,15 @@ class PolicyTest {
     ) {
         val pWeaker =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(weaker)
                 .addAction(weaker, Syscall.GETPPID)
                 .build()
         val pStronger =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(stronger)
                 .addAction(stronger, Syscall.GETPPID)
                 .build()
@@ -557,7 +761,8 @@ class PolicyTest {
     @Test
     fun `enforceLandlock is true when Landlock paths are specified`() {
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .allowFsRead("/tmp")
             .build()
         assertTrue(policy.enforceLandlock, "enforceLandlock should be true when Landlock paths are specified")
@@ -565,7 +770,7 @@ class PolicyTest {
 
     @Test
     fun `enforceLandlock is false when no Landlock paths are specified`() {
-        val emptyPolicy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
+        val emptyPolicy = ProcessPolicyBuilder.denyList().denyExecutableMappings().build()
         assertFalse(emptyPolicy.enforceLandlock, "enforceLandlock should be false when no Landlock paths are specified")
     }
 
@@ -573,12 +778,14 @@ class PolicyTest {
     fun `combine prefers block companion ERRNO over TRACE regardless of order`() {
         val deny =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .block(Syscall.OPEN)
                 .build()
         val trace =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .addAction(SeccompAction.ACT_TRACE(1), Syscall.OPEN)
                 .build()
 
@@ -598,12 +805,14 @@ class PolicyTest {
     fun `combine prefers ACT_ERRNO instance over TRACE for defaults`() {
         val errnoDefault =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_ERRNO(io.mazewall.ffi.NativeConstants.EACCES))
                 .build()
         val traceDefault =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_TRACE(1))
                 .build()
 
@@ -624,7 +833,7 @@ class PolicyTest {
         // Process builders cannot acquire filesystem state; packaged compile fixtures enforce
         // that boundary. Worker mutation must preserve previously frozen definitions.
         val rPath = tempDir.resolve("read").toString()
-        val base = WorkerPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE)
+        val base = WorkerPolicyBuilder.denyList().denyExecutableMappings()
         val untouched = base.build()
 
         base.allowFsRead(rPath)
@@ -642,7 +851,8 @@ class PolicyTest {
 
         val promoted: Policy<PolicyScope.ThreadLocalOnly, Uncompiled> =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_ALLOW)
                 .allowFsRead(rPath)
                 .allowFsWrite(wPath)
@@ -656,12 +866,14 @@ class PolicyTest {
     fun `combine and intersection prefer ACT_NOTIFY over ACT_TRACE across explicit and default actions`() {
         val notifyExplicit =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .addAction(SeccompAction.ACT_NOTIFY, Syscall.GETPPID)
                 .build()
         val traceExplicit =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .addAction(SeccompAction.ACT_TRACE(7), Syscall.GETPPID)
                 .build()
 
@@ -687,12 +899,14 @@ class PolicyTest {
 
         val notifyDefault =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_NOTIFY)
                 .build()
         val traceDefault =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(SeccompAction.ACT_TRACE(7))
                 .build()
 
@@ -714,12 +928,14 @@ class PolicyTest {
         // Adjacent action controls remain unchanged.
         val errnoExplicit =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .addAction(SeccompAction.ACT_ERRNO(io.mazewall.ffi.NativeConstants.EACCES), Syscall.GETPPID)
                 .build()
         val logExplicit =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .addAction(SeccompAction.ACT_LOG, Syscall.GETPPID)
                 .build()
         assertEquals(
@@ -744,10 +960,10 @@ class PolicyTest {
         assertEquals(zeroAndMax.hashCode(), TcpPortPolicy.AllowPorts(setOf(65_535, 0)).hashCode())
         assertTrue(zeroAndMax.toString().contains("65535"))
 
-        val web = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowTcpConnectPorts(443, 80).build()
-        val api = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowTcpConnectPorts(443, 8443).build()
-        val alt = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowTcpConnectPorts(8080).build()
-        val unrestrained = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val web = WorkerPolicyBuilder.denyList().allowTcpConnectPorts(443, 80).build()
+        val api = WorkerPolicyBuilder.denyList().allowTcpConnectPorts(443, 8443).build()
+        val alt = WorkerPolicyBuilder.denyList().allowTcpConnectPorts(8080).build()
+        val unrestrained = WorkerPolicyBuilder.denyList().build()
 
         val met = Policy.combine(web, api)
         assertEquals(TcpPortPolicy.allow(443), met.tcpConnectPolicy)
@@ -755,13 +971,13 @@ class PolicyTest {
         assertEquals(TcpPortPolicy.DENY_ALL, Policy.combine(web, alt).tcpConnectPolicy)
 
         val chained = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowTcpConnectPorts(80)
             .allowTcpConnectPorts(443)
             .build()
         assertEquals(TcpPortPolicy.allow(80, 443), chained.tcpConnectPolicy)
 
-        val bound = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowTcpBindPorts(0, 8080).build()
+        val bound = WorkerPolicyBuilder.denyList().allowTcpBindPorts(0, 8080).build()
         assertEquals(TcpPortPolicy.allow(0, 8080), bound.tcpBindPolicy)
     }
 
@@ -769,26 +985,33 @@ class PolicyTest {
     fun `TCP-only and execute path policies decouple FS Landlock from Net Landlock and preserve scope bounds`() {
         val tcpOnly =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
-                .base(Policy.PURE_COMPUTE_UNSAFE)
-                .allowTcpConnectPorts(443)
+                .denyList()
+                .denyExecutableMappings()
+                .base(
+                    ProcessPolicyBuilder
+                    .denyList()
+                    .blockNetwork()
+                    .blockProcessCreation()
+                    .block(Syscall.OPENAT)
+                    .build(),
+                ).allowTcpConnectPorts(443)
                 .build()
         assertFalse(tcpOnly.definition.enforceFilesystemLandlock)
         assertTrue(tcpOnly.definition.enforceLandlock)
         assertFalse(tcpOnly.isSyscallAllowed(Syscall.OPENAT))
 
-        val fsOnly = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsRead("/etc").build()
+        val fsOnly = WorkerPolicyBuilder.denyList().allowFsRead("/etc").build()
         val combined = Policy.combine(fsOnly, tcpOnly)
         assertTrue(combined.definition.enforceFilesystemLandlock)
         assertEquals(setOf("/etc"), combined.allowedFsReadPaths.map { it.value }.toSet())
         assertEquals(TcpPortPolicy.allow(443), combined.tcpConnectPolicy)
 
-        val execPolicy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).allowFsExecute("/usr/bin/env").build()
+        val execPolicy = WorkerPolicyBuilder.denyList().allowFsExecute("/usr/bin/env").build()
         assertTrue(execPolicy.definition.enforceFilesystemLandlock)
         assertEquals(setOf("/usr/bin/env"), execPolicy.allowedFsExecutePaths.map { it.value }.toSet())
 
         val fsResources = FileSystemPolicy.AllowResources(setOf(SandboxedPath.of("/r", true)), setOf(SandboxedPath.of("/w", true)), setOf(SandboxedPath.of("/x", true)))
-        val withResources = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(fsResources).build()
+        val withResources = WorkerPolicyBuilder.denyList().filesystem(fsResources).build()
         assertEquals(setOf("/x"), withResources.allowedFsExecutePaths.map { it.value }.toSet())
 
         val forgedExec =
@@ -800,7 +1023,7 @@ class PolicyTest {
         val forgedBind = PolicyDefinition<PolicyScope.ProcessWideSafe>().copyExtended(tcpBindPolicy = TcpPortPolicy.DENY_ALL)
         for (forged in listOf(forgedExec, forgedTcp, forgedBind)) {
             assertFailsWith<IllegalArgumentException> {
-                ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).base(forged)
+                ProcessPolicyBuilder.denyList().base(forged)
             }
         }
     }
@@ -811,7 +1034,7 @@ class PolicyTest {
         val regex = Regex("foo")
         val base =
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowFsRead("/r")
                 .allowFsWrite("/w")
                 .allowFsExecute("/x")
@@ -859,7 +1082,7 @@ class PolicyTest {
             )
         variants.forEach { variant -> assertTrue(def != variant) }
 
-        val processDef = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build().definition
+        val processDef = ProcessPolicyBuilder.denyList().build().definition
         assertTrue(processDef.copy().isProcessClaimed())
         assertEquals(setOf("/x"), base.allowedFsExecutePaths.map { it.value }.toSet())
         assertEquals(TcpPortPolicy.allow(8080), base.tcpBindPolicy)
@@ -872,7 +1095,8 @@ class PolicyTest {
                 Arguments.of(
                     "open-blocked-no-landlock",
                     ProcessPolicyBuilder
-                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .denyList()
+                        .denyExecutableMappings()
                         .block(Syscall.OPEN)
                         .allow(Syscall.IO_URING_SETUP)
                         .build(),
@@ -882,7 +1106,8 @@ class PolicyTest {
                 Arguments.of(
                     "openat-blocked-no-landlock",
                     ProcessPolicyBuilder
-                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .denyList()
+                        .denyExecutableMappings()
                         .block(Syscall.OPENAT)
                         .allow(Syscall.IO_URING_SETUP)
                         .build(),
@@ -892,7 +1117,8 @@ class PolicyTest {
                 Arguments.of(
                     "open-and-openat-allowed",
                     ProcessPolicyBuilder
-                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .denyList()
+                        .denyExecutableMappings()
                         .allow(Syscall.OPEN)
                         .allow(Syscall.OPENAT)
                         .allow(Syscall.IO_URING_SETUP)
@@ -903,7 +1129,8 @@ class PolicyTest {
                 Arguments.of(
                     "open-blocked-with-landlock",
                     WorkerPolicyBuilder
-                        .denyList(RuntimeProfile.NATIVE_IMAGE)
+                        .denyList()
+                        .denyExecutableMappings()
                         .block(Syscall.OPEN)
                         .allow(Syscall.IO_URING_SETUP)
                         .allowFsRead("/some/path")

@@ -79,14 +79,21 @@ internal class MazewallKernelEnforcementBackend(
             )
         }
         try {
-            val _ = ProcessLockdown.installWriteAllowlist(
-                ProcessLockdown.WriteAllowlistSpec(
-                    writablePaths = writablePaths,
-                    denyExecute = denyExecute,
-                    denyTcpBind = denyTcpBind,
-                    tsync = tsync,
-                ),
-            )
+            val _ =
+                ProcessLockdown
+                    .builder(ProcessLockdown.Preset.MAZEWALL)
+                    .allowWritesOnlyUnder(writablePaths)
+                    .apply {
+                        if (denyExecute) denyExecute()
+                        if (denyTcpBind) denyTcpBind()
+                        landlockScope(
+                            if (tsync) {
+                                ProcessLockdown.LandlockProcessScope.PROCESS_WIDE_TSYNC
+                            } else {
+                                ProcessLockdown.LandlockProcessScope.CALLING_THREAD_ONLY
+                            },
+                        )
+                    }.install()
         } catch (ex: UnsupportedKernelFeatureException) {
             failConfinement("Landlock write-allowlist kernel feature unavailable", ex)
         } catch (ex: MazewallException) {

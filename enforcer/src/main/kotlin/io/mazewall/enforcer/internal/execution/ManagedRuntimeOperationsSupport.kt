@@ -6,7 +6,6 @@ import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.execution.DrainReport
 import io.mazewall.enforcer.api.execution.ExecutionTransitionException
@@ -86,7 +85,7 @@ internal fun checkTransferredHelperRetired(
 internal fun installInitialBaselineFlow(
     shared: ManagedRuntime.RuntimeState,
     opsState: RuntimeOperationsState,
-    runtime: RuntimeProfile,
+    allowExecutableMappings: Boolean,
     preparationTimeout: Duration,
     closeTimeout: Duration,
     baseline: Policy<PolicyScope.ProcessWideSafe, Uncompiled>,
@@ -99,7 +98,7 @@ internal fun installInitialBaselineFlow(
     io.mazewall.seccomp.WxRuntimeGuard
         .requireSupported(baseline.allowMmapExec, "ManagedRuntime.open")
     require(!baseline.definition.hasWorkerFilesystemIntent()) { "The host baseline must have process-safe scope" }
-    require(baseline.allowMmapExec == runtime.allowsExecutableMappings) { "Process mapping floor does not match the declared runtime" }
+    require(baseline.allowMmapExec == allowExecutableMappings) { "Process mapping floor does not match the declared runtime" }
     synchronized(shared.lock) {
         check(shared.phase == ManagedRuntimePhase.Bootstrapping) { "Initial baseline already reserved" }
         opsState.reserveBaseline()

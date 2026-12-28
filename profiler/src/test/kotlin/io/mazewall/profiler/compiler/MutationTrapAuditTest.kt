@@ -1,7 +1,6 @@
 package io.mazewall.profiler.compiler
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.syscall.*
@@ -16,7 +15,13 @@ class MutationTrapAuditTest {
 
     @Test
     fun `PURE_COMPUTE_UNSAFE profiling filter traps all mutation syscalls`() {
-        val program = BpfFilter.build(arch, Policy.PURE_COMPUTE_UNSAFE.definition, profilingMode = true).instructions
+        val program = BpfFilter
+            .build(
+                arch,
+                io.mazewall.profiler.api
+            .defaultProfilingFloor(),
+                profilingMode = true,
+            ).instructions
         assertEquals(emptyList(), MutationTrapAudit.untrapped(program, arch))
     }
 
@@ -27,7 +32,8 @@ class MutationTrapAuditTest {
             .build(
             arch,
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(io.mazewall.platform.syscall.SeccompAction.ACT_ALLOW)
                 .block(io.mazewall.platform.syscall.Syscall.CONNECT)
                 .build()
@@ -42,7 +48,13 @@ class MutationTrapAuditTest {
     @Test
     fun `unmapped mutation nrs are excluded rather than flagged`() {
         // CREAT does not exist on aarch64; the audit must not demand the impossible.
-        val program = BpfFilter.build(Arch.AARCH64, Policy.PURE_COMPUTE_UNSAFE.definition, profilingMode = true).instructions
+        val program = BpfFilter
+            .build(
+                Arch.AARCH64,
+                io.mazewall.profiler.api
+            .defaultProfilingFloor(),
+                profilingMode = true,
+            ).instructions
         val untrapped = MutationTrapAudit.untrapped(program, Arch.AARCH64)
         assertTrue(untrapped.none { it.startsWith("creat(") }, "unmapped creat(nr=-1) must be excluded: $untrapped")
     }

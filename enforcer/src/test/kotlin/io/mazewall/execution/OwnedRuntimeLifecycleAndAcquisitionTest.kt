@@ -7,7 +7,7 @@ import io.mazewall.enforcer.api.Mazewall
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.PartialInstallationException
 import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.internal.execution.FrozenStackScoping
 import io.mazewall.enforcer.internal.execution.OwnedDomain
 import io.mazewall.enforcer.internal.execution.RuntimeWorkerContext
@@ -117,11 +117,20 @@ class OwnedRuntimeLifecycleAndAcquisitionTest : OwnedRuntimeTestBase() {
     }
 
     @Test
-    fun `declared runtime cannot misreport incompatible process mapping floor`() {
+    fun `open fails closed on HotSpot when baseline denies executable mappings`() {
         var opened: ManagedRuntime? = null
         try {
-            assertFailsWith<IllegalArgumentException> {
-                ManagedRuntime.open(RuntimeProfile.NATIVE_IMAGE, Policy.NO_EXEC_HOTSPOT, timeout, timeout).also { opened = it }
+            assertFailsWith<UnsupportedOperationException> {
+                ManagedRuntime
+                    .open(
+                        ProcessPolicyBuilder
+                    .denyList()
+                    .blockProcessCreation()
+                    .denyExecutableMappings()
+                    .build(),
+                        timeout,
+                        timeout,
+                    ).also { opened = it }
             }
         } finally {
             opened?.close()
@@ -189,7 +198,7 @@ class OwnedRuntimeLifecycleAndAcquisitionTest : OwnedRuntimeTestBase() {
 
     @Test
     fun `preparation timeout cancels bootstrap without hiding its live workers`() {
-        ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, Policy.NO_EXEC_HOTSPOT, Duration.ofSeconds(1), timeout).use { runtime ->
+        ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), Duration.ofSeconds(1), timeout).use { runtime ->
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             engine.process.onPrctl = { command ->
@@ -758,11 +767,11 @@ class OwnedRuntimeLifecycleAndAcquisitionTest : OwnedRuntimeTestBase() {
             val secondRuntime = second.start(timeout, timeout)
             marker = ManagedRuntime::class.java
                 .getConstructor(
-                    RuntimeProfile::class.java,
+                    Boolean::class.javaPrimitiveType,
                     Duration::class.java,
                     Duration::class.java,
                     kotlin.jvm.internal.DefaultConstructorMarker::class.java,
-                ).newInstance(RuntimeProfile.HOTSPOT_JIT, timeout, timeout, null)
+                ).newInstance(true, timeout, timeout, null)
             val firstStatus = first.status()
             val secondStatus = second.status()
             val freshStatus = fresh.status()

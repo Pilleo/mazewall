@@ -70,7 +70,7 @@ class FailedInstallationQuarantineTest {
     @EnumSource(Platform.FallbackBehavior::class)
     fun `failed worker cannot enter a later task through another installation`(fallback: Platform.FallbackBehavior) {
         System.setProperty("io.mazewall.fallback", fallback.name)
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val policy = WorkerPolicyBuilder.denyList().build()
         val calls = AtomicInteger()
         val worker = Executors.newSingleThreadExecutor()
         try {
@@ -117,7 +117,7 @@ class FailedInstallationQuarantineTest {
     fun `ordinary task failure does not quarantine a successfully installed worker`() {
         System.setProperty("io.mazewall.fallback", "FAIL")
         reportedMode.set(2L)
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val policy = WorkerPolicyBuilder.denyList().build()
         Executors.newSingleThreadExecutor().use { worker ->
             assertFailsWith<ExecutionException> {
                 worker
@@ -148,7 +148,7 @@ class FailedInstallationQuarantineTest {
     @Test
     fun `thread quarantine does not block a fresh worker from the unaffected manager context`() {
         System.setProperty("io.mazewall.fallback", "FAIL")
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val policy = WorkerPolicyBuilder.denyList().build()
         Executors.newSingleThreadExecutor().use { failedWorker ->
             assertFailsWith<ExecutionException> {
                 failedWorker
@@ -188,7 +188,7 @@ class FailedInstallationQuarantineTest {
         prepareRuntime()
         try {
         System.setProperty("io.mazewall.fallback", "FAIL")
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        val policy = ProcessPolicyBuilder.denyList().build()
         val failure = assertFailsWith<PartialInstallationException> { ContainedExecutors.installOnProcess(policy) }
         assertTrue(failure.progress.processWide)
         assertTrue(failure.progress.seccompApplied)

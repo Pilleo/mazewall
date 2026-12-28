@@ -1,7 +1,6 @@
 package io.mazewall.enforcer.api.execution
 
 import io.mazewall.enforcer.api.ContainedExecutors
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.ScopingHandler
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
@@ -20,7 +19,7 @@ class FrozenStackScopingTest {
         }
         val frozen = FrozenStackScoping.Legacy(scoping)
         handlers.clear()
-        val original = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build().definition
+        val original = WorkerPolicyBuilder.denyList().build().definition
         val augmented = ContainedExecutors.augmentForScoping(original, frozen)
         assertEquals(SeccompAction.ACT_NOTIFY, augmented.syscallActions[Syscall.OPENAT])
         assertEquals(original.argumentRules, augmented.argumentRules)

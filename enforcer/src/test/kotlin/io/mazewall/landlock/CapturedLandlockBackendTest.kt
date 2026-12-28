@@ -78,7 +78,7 @@ class CapturedLandlockBackendTest {
             }
         }
         LinuxNative.setEngine(selected)
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).filesystem(FileSystemPolicy.DenyAll).build()
+        val policy = WorkerPolicyBuilder.denyList().filesystem(FileSystemPolicy.DenyAll).build()
         val session = LandlockSession(policy.definition)
         if (switchAt == SwitchAt.SESSION_CAPTURE) {
             LinuxNative.setEngine(foreign)

@@ -3,7 +3,7 @@ package demo
 import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.DrainReport
@@ -53,8 +53,8 @@ class OwnedRuntimePresentationTest {
         val worker = AtomicReference<Thread>()
         val observed = AtomicReference<String>()
         val failure = AtomicReference<Throwable>()
-        OwnedDemoRuntime.run(Policy.NO_EXEC_HOTSPOT) { runtime ->
-            val domain = runtime.prepare(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build(), DomainLimits(1, 1))
+        OwnedDemoRuntime.run(ProcessPolicyBuilder.denyList().blockProcessCreation().build()) { runtime ->
+            val domain = runtime.prepare(WorkerPolicyBuilder.denyList().build(), DomainLimits(1, 1))
             val caller = Thread.ofVirtual().name("presentation-caller").start {
                 try {
                     assertTrue(Thread.currentThread().isVirtual)
@@ -101,8 +101,8 @@ class OwnedRuntimePresentationTest {
         val neverReleased = CountDownLatch(1)
         val secondEntries = AtomicInteger()
         val worker = AtomicReference<Thread>()
-        OwnedDemoRuntime.run(Policy.NO_EXEC_HOTSPOT) { runtime ->
-            val domain = runtime.prepare(WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build(), DomainLimits(1, 1))
+        OwnedDemoRuntime.run(ProcessPolicyBuilder.denyList().blockProcessCreation().build()) { runtime ->
+            val domain = runtime.prepare(WorkerPolicyBuilder.denyList().build(), DomainLimits(1, 1))
             try {
                 val handle = runtime.submit(domain, Callable {
                     worker.set(Thread.currentThread())

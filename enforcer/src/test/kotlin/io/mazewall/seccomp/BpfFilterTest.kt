@@ -31,7 +31,15 @@ class BpfFilterTest {
 
     @Test
     fun `filter contains arch check`() {
-        val filter = BpfFilter.build(arch, ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition).instructions
+        val filter = BpfFilter
+            .build(
+                arch,
+                ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .build()
+            .definition,
+            ).instructions
 
         // Find LD W ABS 4 (Load architecture audit ID)
         val ldIndex = filter.indexOfFirst { it.code == 0x20.toShort() && it.k == 4 }
@@ -54,7 +62,15 @@ class BpfFilterTest {
 
     @Test
     fun `filter contains syscall nr load`() {
-        val filter = BpfFilter.build(arch, ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition).instructions
+        val filter = BpfFilter
+            .build(
+                arch,
+                ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .build()
+            .definition,
+            ).instructions
         // Load syscall NR (LD W ABS 0)
         val hasSyscallLoad = filter.any { it.code == 0x20.toShort() && it.k == 0 }
         assertTrue(hasSyscallLoad, "Filter should contain instruction to load syscall number")
@@ -62,7 +78,15 @@ class BpfFilterTest {
 
     @Test
     fun `empty policy allows all syscalls`() {
-        val filter = BpfFilter.build(arch, ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build().definition).instructions
+        val filter = BpfFilter
+            .build(
+                arch,
+                ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .build()
+            .definition,
+            ).instructions
         // The last instruction should be RET ALLOW
         val last = filter.last()
         assertEquals(0x06.toShort(), last.code, "Last instruction should be RET")
@@ -72,7 +96,8 @@ class BpfFilterTest {
     @Test
     fun `ALLOW_LIST mode has RET DENY as default`() {
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .defaultAction(
             io.mazewall.platform.syscall.SeccompAction
             .ACT_ERRNO(),
@@ -87,7 +112,8 @@ class BpfFilterTest {
     fun `ALLOW_LIST mode generates RET ALLOW for listed syscalls`() {
         val policy =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .defaultAction(
                     io.mazewall.platform.syscall.SeccompAction
                     .ACT_ERRNO(),
@@ -113,7 +139,8 @@ class BpfFilterTest {
     @Test
     fun `clone3 always returns ENOSYS even in ALLOW_LIST`() {
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .defaultAction(
             io.mazewall.platform.syscall.SeccompAction
             .ACT_ERRNO(),
@@ -137,7 +164,11 @@ class BpfFilterTest {
 
     @Test
     fun `testBpfMmapArgumentInspection`() {
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).unblock(Syscall.MMAP).build() // NO_EXEC by default blocks mmap exec
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .unblock(Syscall.MMAP)
+            .build() // NO_EXEC by default blocks mmap exec
         val filter = BpfFilter.build(arch, policy.definition).instructions
 
         // Find JEQ mmap -> check PROT_EXEC
@@ -159,7 +190,11 @@ class BpfFilterTest {
 
     @Test
     fun `testBpfCloneArgumentInspection`() {
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(Syscall.CLONE).build()
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .block(Syscall.CLONE)
+            .build()
         val filter = BpfFilter.build(arch, policy.definition).instructions
 
         val cloneNr = Syscall.CLONE.numberFor(arch)
@@ -181,7 +216,7 @@ class BpfFilterTest {
 
     @Test
     fun `testBpfPrctlArgumentInspection`() {
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build() // NO_EXEC protects prctl
+        val policy = ProcessPolicyBuilder.denyList().denyExecutableMappings().build() // NO_EXEC protects prctl
         val filter = BpfFilter.build(arch, policy.definition).instructions
 
         val prctlNr = Syscall.PRCTL.numberFor(arch)
@@ -349,7 +384,8 @@ class BpfFilterTest {
         val sys5 = Syscall.GETEGID
 
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .block(sys1, sys2, sys3, sys4, sys5)
             .build()
 
@@ -412,7 +448,11 @@ class BpfFilterTest {
             .getLogger("")
         root.addHandler(handler)
         try {
-            val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowUnsafePrctl().build()
+            val policy = ProcessPolicyBuilder
+                .denyList()
+                .denyExecutableMappings()
+                .allowUnsafePrctl()
+                .build()
             BpfFilter.build(arch, policy.definition)
         } finally {
             root.removeHandler(handler)
@@ -425,7 +465,8 @@ class BpfFilterTest {
         // Regression: classic BPF JA jumps by K. Emitting the offset in jt (with k=0) makes the
         // filter fall through into the next RET block for every syscall.
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .defaultAction(io.mazewall.platform.syscall.SeccompAction.ACT_ALLOW)
             .block(Syscall.CONNECT)
             .build()
@@ -442,7 +483,8 @@ class BpfFilterTest {
     @Test
     fun `blacklist policy compiled with BST contains greater-than comparisons and routes correctly`() {
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .defaultAction(SeccompAction.ACT_ALLOW)
             .block(Syscall.EXECVE, Syscall.EXECVEAT, Syscall.MEMFD_CREATE)
             .build()
@@ -509,7 +551,8 @@ class BpfFilterTest {
     @Test
     fun `test ACT_TRACE dynamic action compilation and evaluation`() {
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .addAction(SeccompAction.ACT_TRACE(1234), Syscall.EXECVE)
             .addAction(SeccompAction.ACT_TRACE(5678), Syscall.MEMFD_CREATE)
             .build()
@@ -525,7 +568,8 @@ class BpfFilterTest {
     @Test
     fun `test ACT_ERRNO dynamic action compilation with custom errno`() {
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .addAction(SeccompAction.ACT_ERRNO(99), Syscall.OPEN)
             .build()
         val filter = BpfFilter.build(arch, policy.definition).instructions
@@ -537,7 +581,8 @@ class BpfFilterTest {
     @Test
     fun `test ioctl is whitelisted in profilingMode`() {
         val policy = ProcessPolicyBuilder
-            .denyList(RuntimeProfile.NATIVE_IMAGE)
+            .denyList()
+            .denyExecutableMappings()
             .block(Syscall.IOCTL)
             .build()
         val filter = BpfFilter.build(arch, policy.definition, profilingMode = true).instructions
@@ -547,7 +592,11 @@ class BpfFilterTest {
     @Test
     fun `test socket address family inspector blocks AF_UNIX under NO_NETWORK unless explicitly opted in`() {
         val eperm = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM
-        val policy = Policy.NO_NETWORK
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .allowNonThreadClone()
+            .blockNetwork()
+            .build()
         val filter = BpfFilter.build(arch, policy.definition).instructions
         val socketNr = Syscall.SOCKET.numberFor(arch)
         assertTrue(socketNr >= 0, "socket syscall number must be valid")
@@ -557,7 +606,8 @@ class BpfFilterTest {
         // With explicit opt-in via restrictSocketDomains(setOf(AF_UNIX)), AF_UNIX is allowed while AF_INET is denied.
         val optInPolicy =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .block(Syscall.SOCKET)
                 .restrictSocketDomains(setOf(1))
                 .build()
@@ -587,14 +637,36 @@ class BpfFilterTest {
         // issue-20260821-113000: creat/truncate/ftruncate must be trapped so USER_NOTIF
         // profiling observes filesystem mutations. CREAT is x86_64-only (85); aarch64 uses
         // openat(O_CREAT), and BpfFilter filters unmapped NRs out of jump tables.
-        val amd64 = BpfFilter.build(Arch.AMD64, io.mazewall.enforcer.api.Policy.PURE_COMPUTE_UNSAFE.definition).instructions
+        val amd64 =
+            BpfFilter
+                .build(
+                    Arch.AMD64,
+                    io.mazewall.enforcer.api.ProcessPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .blockFilesystemMutations()
+                .build()
+                .definition,
+                ).instructions
         assertEquals(
             NativeConstants.SECCOMP_RET_ERRNO or 1,
             evalBpf(amd64, Syscall.CREAT.numberFor(Arch.AMD64)),
             "creat(85) must be denied EPERM in PURE_COMPUTE_UNSAFE",
         )
 
-        val aarch64Program = BpfFilter.build(Arch.AARCH64, io.mazewall.enforcer.api.Policy.PURE_COMPUTE_UNSAFE.definition).instructions
+        val aarch64Program =
+            BpfFilter
+                .build(
+                    Arch.AARCH64,
+                    io.mazewall.enforcer.api.ProcessPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .blockFilesystemMutations()
+                .build()
+                .definition,
+                ).instructions
         assertTrue(aarch64Program.none { it is BpfInstruction.Jmp && it.k == -1 }, "unmapped NRs must be filtered from jump tables")
     }
 
@@ -830,7 +902,7 @@ class BpfFilterTest {
 
             val built =
                 ProcessPolicyBuilder
-                    .denyList(RuntimeProfile.HOTSPOT_JIT)
+                    .denyList()
                     .block(Syscall.RENAMEAT)
                     .build()
                     .definition
@@ -851,7 +923,29 @@ class BpfFilterTest {
     @Test
     fun `compiled filesystem-blocking presets deny renameat on AARCH64 and AMD64`() {
         val eperm = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM
-        val presets = listOf(PolicyPresets.PURE_COMPUTE_UNSAFE, PolicyPresets.NO_EXEC_NO_FS_WRITE, PolicyPresets.DEFAULT_SAFE)
+        val presets =
+            listOf(
+                ProcessPolicyBuilder
+                    .denyList()
+                    .blockNetwork()
+                    .blockProcessCreation()
+                    .blockFilesystemMutations()
+                    .build()
+                    .definition,
+                ProcessPolicyBuilder
+                    .denyList()
+                    .blockProcessCreation()
+                    .blockFilesystemMutations()
+                    .build()
+                    .definition,
+                ProcessPolicyBuilder
+                    .denyList()
+                    .blockProcessCreation()
+                    .blockNetwork()
+                    .blockFilesystemMutations()
+                    .build()
+                    .definition,
+            )
         for (preset in presets) {
             val aarch64Program = BpfFilter.build(Arch.AARCH64, preset).instructions
             assertEquals(eperm, BpfSimulator.simulate(aarch64Program, 38, Arch.AARCH64))
@@ -872,7 +966,8 @@ class BpfFilterTest {
         val eperm = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM
         val policy =
             ProcessPolicyBuilder
-                .denyList(RuntimeProfile.NATIVE_IMAGE)
+                .denyList()
+                .denyExecutableMappings()
                 .allowNonThreadClone()
                 .build()
         val filter = BpfFilter.build(targetArch, policy.definition).instructions
@@ -887,7 +982,7 @@ class BpfFilterTest {
     @MethodSource("targetArchitectures")
     fun `ThreadCloneInspector denies non-thread clone on default-ALLOW when allowNonThreadClone is false`(targetArch: Arch) {
         val eperm = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).build()
+        val policy = ProcessPolicyBuilder.denyList().denyExecutableMappings().build()
         val filter = BpfFilter.build(targetArch, policy.definition).instructions
         val cloneNr = targetArch[Syscall.CLONE]
         assertEquals(
@@ -904,7 +999,11 @@ class BpfFilterTest {
     @MethodSource("targetArchitectures")
     fun `ThreadCloneInspector enforces CLONE_THREAD on default-ALLOW when clone is blocked`(targetArch: Arch) {
         val eperm = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM
-        val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).block(Syscall.CLONE).build()
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .denyExecutableMappings()
+            .block(Syscall.CLONE)
+            .build()
         val filter = BpfFilter.build(targetArch, policy.definition).instructions
         val cloneNr = targetArch[Syscall.CLONE]
         for (allowed in listOf(0x00010000L, 0x003D0F00L)) {
@@ -972,7 +1071,12 @@ class BpfFilterTest {
     @ParameterizedTest(name = "PURE_COMPUTE_UNSAFE bypasses implicit non-thread clone trap only in profilingMode ({0})")
     @MethodSource("targetArchitectures")
     fun `PURE_COMPUTE_UNSAFE bypasses implicit non-thread clone trap only in profilingMode`(targetArch: Arch) {
-        val policy = Policy.PURE_COMPUTE_UNSAFE.definition
+        val policy = ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .build()
+            .definition
         val profileFilter = BpfFilter.build(targetArch, policy, profilingMode = true).instructions
         assertEquals(NativeConstants.SECCOMP_RET_ALLOW, BpfSimulator.simulate(profileFilter, targetArch[Syscall.CLONE], targetArch.audit, LongArray(6)))
         assertEquals(NativeConstants.SECCOMP_RET_USER_NOTIF, BpfSimulator.simulate(profileFilter, targetArch[Syscall.EXECVE], targetArch.audit, LongArray(6)))

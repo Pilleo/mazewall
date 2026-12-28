@@ -460,7 +460,6 @@ class ArchitectureTest {
                 override fun test(input: com.tngtech.archunit.core.domain.JavaClass): Boolean {
                     val name = input.name
                     return (
-                        "SandboxDispatcher" !in name &&
                         name != "io.mazewall.enforcer.internal.supervisor.SupervisorDaemon" &&
                         !name.startsWith("io.mazewall.enforcer.internal.supervisor.SupervisorDaemon$") &&
                         "JvmChildProcess" !in name &&
@@ -512,7 +511,7 @@ class ArchitectureTest {
                 }
             })
             .because(
-                "Direct creation of Thread or standard Executors ignores mazewall's containment states and structured concurrency requirements, leading to context leaks. Use SandboxDispatcher or ContainedExecutors instead.",
+                "Direct creation of Thread or standard Executors ignores mazewall's containment states and structured concurrency requirements, leading to context leaks. Use ContainedExecutors instead.",
             ).check(allClasses)
     }
 

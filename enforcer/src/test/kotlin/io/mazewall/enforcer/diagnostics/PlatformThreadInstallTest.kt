@@ -2,6 +2,7 @@ package io.mazewall.enforcer.diagnostics
 
 import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertIs
@@ -16,7 +17,14 @@ class PlatformThreadInstallTest {
             .name("mazewall-vt-install")
             .start {
             try {
-                ContainedExecutors.installOnCurrentThread(Policy.PURE_COMPUTE)
+                ContainedExecutors.installOnCurrentThread(
+                    WorkerPolicyBuilder
+                    .denyList()
+                    .blockNetwork()
+                    .blockProcessCreation()
+                    .allowJvmClasspath()
+                    .build(),
+                )
             } catch (failure: Throwable) {
                 thrown.set(failure)
             }

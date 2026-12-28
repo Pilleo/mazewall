@@ -5,7 +5,6 @@ import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.ProcessPolicyBuilder
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.ScopingHandler
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.enforcer.api.Supervision
@@ -84,7 +83,7 @@ class OwnedScopingNativeTest : BaseIntegrationTest() {
     fun verifyCapturedScoping() {
         Supervision.prepareSupervisor()
         val timeout = Duration.ofSeconds(10)
-        val baseline = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(Syscall.PTRACE).build()
+        val baseline = ProcessPolicyBuilder.denyList().block(Syscall.PTRACE).build()
         val caller = Thread.currentThread()
         val reads = AtomicInteger()
         val allowed = AtomicInteger()
@@ -104,8 +103,8 @@ class OwnedScopingNativeTest : BaseIntegrationTest() {
                     return handlers
                 }
         }
-        ManagedRuntime.open(RuntimeProfile.HOTSPOT_JIT, baseline, timeout, timeout).use { runtime ->
-            val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build()
+        ManagedRuntime.open(baseline, timeout, timeout).use { runtime ->
+            val policy = WorkerPolicyBuilder.denyList().build()
             val domain = runtime.prepare(policy, DomainLimits(1, 1), scoping)
             handlers[Syscall.CONNECT] = { _, _, _ -> error("caller mutation must never replace captured authority") }
             assertEquals(1, reads.get())

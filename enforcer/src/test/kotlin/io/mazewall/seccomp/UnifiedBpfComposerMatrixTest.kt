@@ -12,11 +12,9 @@ import io.kotest.property.checkAll
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyDefinition
-import io.mazewall.enforcer.api.PolicyPresets
 import io.mazewall.enforcer.api.ProcessDegradedPolicy
 import io.mazewall.enforcer.api.ProcessNetworkPolicy
-import io.mazewall.enforcer.api.ProcessPolicies
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.TcpPortPolicy
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.tcpConnectPolicy
@@ -195,7 +193,7 @@ class UnifiedBpfComposerMatrixTest {
         runBlocking {
             val pathArb = Arb.stringPattern("/[a-z]{1,4}(/[a-z]{1,4})?")
             val policyArb = arbitrary {
-                val builder = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+                val builder = WorkerPolicyBuilder.denyList()
                 Arb.list(pathArb, 0..2).bind().forEach { builder.allowFsRead(it) }
                 Arb.list(pathArb, 0..2).bind().forEach { builder.allowFsWrite(it) }
                 if (Arb.boolean().bind()) {
@@ -293,17 +291,72 @@ class UnifiedBpfComposerMatrixTest {
                 for (arch in listOf(Arch.AMD64, Arch.AARCH64)) {
                     val presets =
                         listOf(
-                            "BpfFilter(NO_EXEC)" to PolicyPresets.NO_EXEC,
-                            "BpfFilter(NO_EXEC_HOTSPOT)" to PolicyPresets.NO_EXEC_HOTSPOT,
-                            "BpfFilter(NO_EXEC_NO_FS_WRITE)" to PolicyPresets.NO_EXEC_NO_FS_WRITE,
-                            "BpfFilter(NO_NETWORK)" to PolicyPresets.NO_NETWORK,
-                            "BpfFilter(DEFAULT_SAFE)" to PolicyPresets.DEFAULT_SAFE,
-                            "BpfFilter(PURE_COMPUTE_UNSAFE)" to PolicyPresets.PURE_COMPUTE_UNSAFE,
-                            "BpfFilter(PURE_COMPUTE)" to PolicyPresets.PURE_COMPUTE,
-                            "BpfFilter(denyProcessCreation HOTSPOT)" to ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT).definition,
-                            "BpfFilter(denyProcessCreation NATIVE)" to ProcessPolicies.denyProcessCreation(RuntimeProfile.NATIVE_IMAGE).definition,
-                            "BpfFilter(denyNetwork HOTSPOT)" to ProcessPolicies.denyNetwork(RuntimeProfile.HOTSPOT_JIT).definition,
-                            "BpfFilter(denyNetwork NATIVE)" to ProcessPolicies.denyNetwork(RuntimeProfile.NATIVE_IMAGE).definition,
+                            "BpfFilter(NO_EXEC)" to ProcessPolicyBuilder
+                                .denyList()
+                                .blockProcessCreation()
+                                .build()
+                                .definition,
+                            "BpfFilter(NO_EXEC_HOTSPOT)" to ProcessPolicyBuilder
+                                .denyList()
+                                .blockProcessCreation()
+                                .build()
+                                .definition,
+                            "BpfFilter(NO_EXEC_NO_FS_WRITE)" to ProcessPolicyBuilder
+                                .denyList()
+                                .blockProcessCreation()
+                                .blockFilesystemMutations()
+                                .build()
+                                .definition,
+                            "BpfFilter(NO_NETWORK)" to ProcessPolicyBuilder
+                                .denyList()
+                                .allowNonThreadClone()
+                                .blockNetwork()
+                                .build()
+                                .definition,
+                            "BpfFilter(DEFAULT_SAFE)" to ProcessPolicyBuilder
+                                .denyList()
+                                .blockProcessCreation()
+                                .blockNetwork()
+                                .blockFilesystemMutations()
+                                .build()
+                                .definition,
+                            "BpfFilter(PURE_COMPUTE_UNSAFE)" to ProcessPolicyBuilder
+                                .denyList()
+                                .blockNetwork()
+                                .blockProcessCreation()
+                                .build()
+                                .definition,
+                            "BpfFilter(PURE_COMPUTE)" to WorkerPolicyBuilder
+                                .denyList()
+                                .blockNetwork()
+                                .blockProcessCreation()
+                                .allowJvmClasspath()
+                                .build()
+                                .definition,
+                            "BpfFilter(denyProcessCreation HOTSPOT)" to ProcessPolicyBuilder
+                                .denyList()
+                                .blockProcessCreation()
+                                .build()
+                                .definition,
+                            "BpfFilter(denyProcessCreation NATIVE)" to ProcessPolicyBuilder
+                                .denyList()
+                                .blockProcessCreation()
+                                .denyExecutableMappings()
+                                .build()
+                                .definition,
+                            "BpfFilter(denyNetwork HOTSPOT)" to ProcessPolicyBuilder
+                                .denyList()
+                                .allowNonThreadClone()
+                                .blockNetwork()
+                                .build()
+                                .definition,
+                            "BpfFilter(denyNetwork NATIVE)" to ProcessPolicyBuilder
+                                .denyList()
+                                .allowNonThreadClone()
+                                .blockNetwork()
+                                .denyExecutableMappings()
+                                .build()
+                                .definition,
                         )
                     presets.forEach { (name, policy) ->
                         add(ComposerCase(name, arch, hardened = false, BpfFilter.build(arch, policy, warnOnUnsafePrctl = false).instructions))

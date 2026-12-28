@@ -5,12 +5,15 @@ package io.mazewall.enforcer.subprocess
 import io.mazewall.enforcer.api.ContainmentChildLaunch
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.Platform
+import io.mazewall.enforcer.api.ProcessCgroupLimits
 import io.mazewall.enforcer.api.ProcessDegradedPolicy
 import io.mazewall.enforcer.api.ProcessSandboxSpec
 import io.mazewall.enforcer.api.SandboxedProcess
 import io.mazewall.enforcer.api.UnsupportedKernelFeatureException
 import io.mazewall.enforcer.api.UnsupportedPlatformException
 import io.mazewall.enforcer.state.ContainmentStateRegistry
+import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.landlock.Landlock
 import io.mazewall.landlock.LandlockApplyResult
 import io.mazewall.landlock.LandlockRestrictOutcome
@@ -22,11 +25,18 @@ import io.mazewall.platform.engine.NativeSyscallException
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.close
+import io.mazewall.platform.seccomp.UserNotifReply
+import io.mazewall.platform.seccomp.UserNotifReplyResult
+import io.mazewall.platform.seccomp.UserNotifValidation
+import io.mazewall.platform.seccomp.daemon.ReceiveOutcome
+import io.mazewall.platform.seccomp.daemon.UserNotifReceive
 import io.mazewall.platform.subprocess.ChildCloseStrategy
 import io.mazewall.platform.subprocess.Dup2Binding
 import io.mazewall.platform.subprocess.ElfInterpreterParser
 import io.mazewall.platform.subprocess.ElfLinkage
+import io.mazewall.platform.subprocess.ExtraChildCloseSink
 import io.mazewall.platform.subprocess.MIN_SAFE_CHILD_FD
+import io.mazewall.platform.subprocess.PollerRegistration
 import io.mazewall.platform.subprocess.PosixSpawnCore
 import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import io.mazewall.platform.subprocess.SubprocessFileActionsPlan
@@ -43,6 +53,7 @@ import io.mazewall.platform.syscall.ErrnoMapping
 import io.mazewall.platform.syscall.PrctlCommand
 import io.mazewall.seccomp.BpfProgram
 import io.mazewall.seccomp.BpfStatus
+import io.mazewall.seccomp.ForkMediationOptions
 import io.mazewall.seccomp.ProtectedProcessTarget
 import io.mazewall.seccomp.PureJavaBpfEngine
 import io.mazewall.seccomp.SeccompComposerPrimitives
@@ -107,6 +118,11 @@ internal data class SpawnExecutionInputs(
     val stdio: PreparedStdio,
     val securityMode: SpawnSecurityMode = SpawnSecurityMode.UnfilteredHost("MazewallProcess"),
     val logNewExec: Boolean = false,
+    val denyChildProcessFork: Boolean = false,
+    val gateInitialExec: Boolean = false,
+    val degradedPolicy: ProcessDegradedPolicy = ProcessDegradedPolicy.STRICT,
+    val fallbackBpfProgram: BpfProgram<BpfStatus.Verified>? = null,
+    val cgroupLimits: ProcessCgroupLimits? = null,
 )
 
 /**
@@ -120,6 +136,7 @@ internal data class SpawnExecutionInputs(
 internal object SubprocessLauncher {
     private const val MIN_LANDLOCK_ABI = 1
     private const val ABI_IPC_SCOPING = 6
+    private const val ERRNO_EBUSY = 16
     private const val INHERITED_CHILD_FD3 = 3
     private const val INHERITED_FD3_MIN_UNRESERVED = 4
     private val PROC_SELF_FD = Path.of("/proc/self/fd")
@@ -164,6 +181,24 @@ internal object SubprocessLauncher {
                 io.mazewall.platform.fd.CleanupFailures::class.java.name,
                 LinuxNative.SyscallResult.Success::class.java.name,
                 LinuxNative.SyscallResult.Error::class.java.name,
+                OneShotForkMediator::class.java.name,
+                OneShotForkMediator.Companion::class.java.name,
+                UserNotifValidation::class.java.name,
+                UserNotifReceive::class.java.name,
+                ReceiveOutcome.Received::class.java.name,
+                ReceiveOutcome.NotReady::class.java.name,
+                ReceiveOutcome.RetryAfterPoll::class.java.name,
+                ReceiveOutcome.Closed::class.java.name,
+                ReceiveOutcome.Failed::class.java.name,
+                UserNotifReply::class.java.name,
+                UserNotifReplyResult.Sent::class.java.name,
+                UserNotifReplyResult.NotificationGone::class.java.name,
+                UserNotifReplyResult.Failed::class.java.name,
+                PollerRegistration.Pipe::class.java.name,
+                FileDescriptorRole.SeccompNotif::class.java.name,
+                ExtraChildCloseSink::class.java.name,
+                Layouts::class.java.name,
+                NativeConstants::class.java.name,
             )
         for (name in names) {
             Class.forName(name)
@@ -201,6 +236,7 @@ internal object SubprocessLauncher {
                         .getpgid(0)
                         .getOrThrow("getpgid(0)")
                         .toInt()
+                val gateInitialExec = spec.denyChildProcessFork && spec.extraExecutables.isEmpty()
                 val bpfProgram =
                     SubprocessSeccompComposer.compile(
                         arch = arch,
@@ -208,7 +244,22 @@ internal object SubprocessLauncher {
                         parentPgid = parentPgid,
                         networkPolicy = spec.networkPolicy,
                         degradedPolicy = spec.degradedPolicy,
+                        denyChildProcessFork = spec.denyChildProcessFork,
+                        forkMediation = ForkMediationOptions(enabled = spec.denyChildProcessFork, gateInitialExec = gateInitialExec),
                     )
+                val fallbackBpfProgram =
+                    if (spec.denyChildProcessFork && spec.degradedPolicy == ProcessDegradedPolicy.BEST_EFFORT_LINUX) {
+                        SubprocessSeccompComposer.compile(
+                            arch = arch,
+                            parentTgid = hostPid,
+                            parentPgid = parentPgid,
+                            networkPolicy = spec.networkPolicy,
+                            degradedPolicy = spec.degradedPolicy,
+                            denyChildProcessFork = true,
+                        )
+                    } else {
+                        null
+                    }
                 val minUnreservedFd = minUnreservedFdFor(spec.networkPolicy)
                 val preparedStdio = prepareStdio(spec, engine, minUnreservedFd)
                 stdio = preparedStdio
@@ -225,6 +276,11 @@ internal object SubprocessLauncher {
                         landlock = landlock,
                         bpfProgram = bpfProgram,
                         stdio = preparedStdio,
+                        denyChildProcessFork = spec.denyChildProcessFork,
+                        gateInitialExec = gateInitialExec,
+                        degradedPolicy = spec.degradedPolicy,
+                        fallbackBpfProgram = fallbackBpfProgram,
+                        cgroupLimits = spec.cgroupLimits,
                     )
                 stdio = null
                 launchAndAwait(inputs)
@@ -423,7 +479,37 @@ internal object SubprocessLauncher {
         minSafeFd: Int = MIN_SAFE_CHILD_FD,
     ): PreparedStdio = SubprocessStdioPreparation.prepareStdio(spec, engine, minSafeFd)
 
-    private fun launchAndAwait(inputs: SpawnExecutionInputs): SandboxedProcess = wrapSpawnedProcess(inputs.engine, inputs.poller, inputs.stdio, launchRawSpawn(inputs))
+    private fun launchAndAwait(inputs: SpawnExecutionInputs): SandboxedProcess {
+        val cgroupScope =
+            inputs.cgroupLimits?.let { limits ->
+                SubprocessCgroupScope.create(limits, spawnCounter.get() + 1L)
+            }
+        val childPid =
+            if (cgroupScope == null) {
+                launchRawSpawn(inputs)
+            } else {
+                ResourceRetirement.runWithRollback(
+                    action = { launchRawSpawn(inputs) },
+                    rollback = { cgroupScope.killAndRelease() },
+                )
+            }
+        if (cgroupScope != null) {
+            ResourceRetirement.runWithRollback(
+                action = { cgroupScope.attach(childPid) },
+                rollback = {
+                    runAllCleanups(
+                        listOf(
+                            { val _ = inputs.engine.process.kill(childPid, NativeConstants.SIGKILL) },
+                            { ProcessHandle.of(childPid.toLong()).ifPresent { it.destroyForcibly() } },
+                            { closeDescriptorsQuietly(inputs.engine, inputs.stdio.parentOwnedFds()) },
+                            { cgroupScope.killAndRelease() },
+                        ),
+                    )
+                },
+            )
+        }
+        return wrapSpawnedProcess(inputs.engine, inputs.poller, inputs.stdio, childPid, cgroupScope)
+    }
 
     internal fun launchRawSpawn(inputs: SpawnExecutionInputs): Int {
         val spawnId = spawnCounter.incrementAndGet()
@@ -473,6 +559,9 @@ internal object SubprocessLauncher {
                     enforcePreparedLandlock(inputs.landlock, inputs.logNewExec)
                 }
             }
+            if (inputs.denyChildProcessFork) {
+                return@withProcessReadLock spawnWithOneShotForkMediator(inputs, request, program)
+            }
             var pid = -1
             SubprocessSeccompComposer.withPreparedProgram(program, inputs.engine) { sockFprog ->
                 pid =
@@ -483,6 +572,85 @@ internal object SubprocessLauncher {
             }
             pid
         }
+
+    private fun spawnWithOneShotForkMediator(
+        inputs: SpawnExecutionInputs,
+        request: SubprocessSpawnRequest,
+        program: BpfProgram<BpfStatus.Verified>,
+    ): Int {
+        val spawnerTid = inputs.engine.process.gettid()
+        var pid = -1
+        val fallbackProgram = inputs.fallbackBpfProgram
+        SubprocessSeccompComposer.withPreparedProgram(program, inputs.engine) { sockFprog ->
+            if (fallbackProgram != null) {
+                SubprocessSeccompComposer.withPreparedProgram(fallbackProgram, inputs.engine) { fallbackSockFprog ->
+                    pid = runSpawnWithForkMediator(inputs, request, spawnerTid, sockFprog, fallbackSockFprog)
+                }
+            } else {
+                pid = runSpawnWithForkMediator(inputs, request, spawnerTid, sockFprog, fallbackSockFprog = null)
+            }
+        }
+        return pid
+    }
+
+    // SUPPRESSION-RATIONALE: [ownership-transfer] Mediator returned by installForkListenerOrFallback is closed in the finally block immediately after posix_spawn returns.
+    @Suppress("MissingUseCall")
+    private fun runSpawnWithForkMediator(
+        inputs: SpawnExecutionInputs,
+        request: SubprocessSpawnRequest,
+        spawnerTid: io.mazewall.platform.lifecycle.Tid,
+        sockFprog: io.mazewall.ffi.memory.ManagedSegment,
+        fallbackSockFprog: io.mazewall.ffi.memory.ManagedSegment?,
+    ): Int {
+        var mediator: OneShotForkMediator? = null
+        try {
+            return SubprocessSpawnHelper.spawnWithCloseSink(request) { extraClose ->
+                enforcePreparedLandlock(inputs.landlock, inputs.logNewExec)
+                PureJavaBpfEngine.lockNoNewPrivileges(inputs.engine)
+                mediator = installForkListenerOrFallback(inputs, spawnerTid, sockFprog, fallbackSockFprog, extraClose)
+            }
+        } finally {
+            mediator?.close()
+        }
+    }
+
+    // SUPPRESSION-RATIONALE: [ownership-transfer] Returned mediator is closed in runSpawnWithForkMediator's finally block immediately after posix_spawn returns.
+    @Suppress("MissingUseCall")
+    private fun installForkListenerOrFallback(
+        inputs: SpawnExecutionInputs,
+        spawnerTid: io.mazewall.platform.lifecycle.Tid,
+        sockFprog: io.mazewall.ffi.memory.ManagedSegment,
+        fallbackSockFprog: io.mazewall.ffi.memory.ManagedSegment?,
+        extraClose: ExtraChildCloseSink,
+    ): OneShotForkMediator? {
+        val notifFd =
+            try {
+                UserNotifValidation.installUserNotifFilter(inputs.engine, inputs.arch, sockFprog)
+            } catch (failure: NativeSyscallException) {
+                if (failure.errno != ERRNO_EBUSY) throw failure
+                if (inputs.degradedPolicy == ProcessDegradedPolicy.BEST_EFFORT_LINUX && fallbackSockFprog != null) {
+                    logger.warning(
+                        "seccomp(NEW_LISTENER) returned EBUSY (outer USER_NOTIF listener active); " +
+                            "degrading denyChildProcessFork to static cBPF under BEST_EFFORT_LINUX",
+                    )
+                    SubprocessSeccompComposer.installPrepared(inputs.arch, fallbackSockFprog, inputs.engine)
+                    return null
+                }
+                throw UnsupportedKernelFeatureException(
+                    "seccomp(NEW_LISTENER) returned EBUSY (an outer USER_NOTIF listener is already active); " +
+                        "refusing to downgrade denyChildProcessFork under STRICT policy",
+                ).apply { initCause(failure) }
+            }
+        extraClose.addExtraClose(notifFd.value)
+        return OneShotForkMediator.register(
+            engine = inputs.engine,
+            poller = inputs.poller,
+            notifFd = notifFd,
+            spawnerTid = spawnerTid,
+            arch = inputs.arch,
+            gateInitialExec = inputs.gateInitialExec,
+        )
+    }
 
     private fun enforcePreparedLandlock(
         landlock: SubprocessLandlockRuleset,
@@ -519,6 +687,7 @@ internal object SubprocessLauncher {
         poller: SubprocessEpollPoller,
         stdio: PreparedStdio,
         childPid: Int,
+        cgroupScope: SubprocessCgroupScope? = null,
     ): SandboxedProcess {
         val reaper =
             ResourceRetirement.runWithFailureRollback(
@@ -554,7 +723,7 @@ internal object SubprocessLauncher {
                 val createdProxy =
                     stdio.parentProxyFd?.let { RealSubprocessChannel(SubprocessSocketChannel(engine, poller, it)) }
                 proxyChannel = createdProxy
-                RealSandboxedProcess(reaper, createdStdin, createdStdout, createdStderr, createdProxy)
+                RealSandboxedProcess(reaper, createdStdin, createdStdout, createdStderr, createdProxy, cgroupScope)
             },
             rollback = {
                 attempt { reaper.destroyForcibly() }

@@ -8,6 +8,7 @@ import io.mazewall.enforcer.state.*
 import io.mazewall.platform.lifecycle.SandboxedPath
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.platform.syscall.SyscallGroups
 
 /**
  * A builder for creating immutable [PolicyDefinition] instances.
@@ -29,6 +30,7 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
     private var defaultAction: SeccompAction = SeccompAction.ACT_ALLOW
     private val syscallActions: MutableMap<Syscall, SeccompAction> = mutableMapOf()
     private var allowMmapExec: Boolean = true
+    private var explicitAllowMmapExec: Boolean? = null
     private var allowNonThreadClone: Boolean = false
 
     /**
@@ -84,17 +86,69 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
     }
 
     @IgnorableReturnValue
+    public fun blockProcessCreation(): PolicyBuilder<S> =
+        apply {
+            blockAll(SyscallGroups.PROCESS_EXEC)
+            block(Syscall.MEMFD_CREATE, Syscall.MEMFD_SECRET)
+            block(Syscall.FORK, Syscall.VFORK, Syscall.UNSHARE, Syscall.SETNS)
+            block(Syscall.USERFAULTFD, Syscall.BPF)
+            blockAll(SyscallGroups.IO_URING)
+        }
+
+    @IgnorableReturnValue
+    public fun blockCrossProcessInspection(): PolicyBuilder<S> =
+        apply {
+            block(Syscall.PTRACE, Syscall.PROCESS_VM_READV, Syscall.PROCESS_VM_WRITEV, Syscall.PIDFD_GETFD)
+        }
+
+    @IgnorableReturnValue
+    public fun blockNetwork(): PolicyBuilder<S> =
+        apply {
+            blockAll(SyscallGroups.NETWORK_ALL)
+            blockAll(SyscallGroups.IO_URING)
+        }
+
+    @IgnorableReturnValue
+    public fun blockFilesystemMutations(): PolicyBuilder<S> =
+        apply {
+            block(Syscall.RENAME, Syscall.RENAMEAT, Syscall.RENAMEAT2)
+            block(Syscall.LINK, Syscall.LINKAT, Syscall.UNLINK, Syscall.UNLINKAT)
+            block(Syscall.SYMLINK, Syscall.SYMLINKAT)
+            block(Syscall.MKDIR, Syscall.MKDIRAT, Syscall.RMDIR)
+            block(Syscall.CREAT, Syscall.TRUNCATE, Syscall.FTRUNCATE)
+            block(Syscall.CHMOD, Syscall.FCHMOD, Syscall.FCHMODAT)
+        }
+
+    @IgnorableReturnValue
+    public fun denyExecutableMappings(): PolicyBuilder<S> = setExecutableMappings(false)
+
+    @IgnorableReturnValue
     public fun base(policy: PolicyDefinition<S>): PolicyBuilder<S> = copyBaseFrom(policy)
 
     @IgnorableReturnValue
-    internal fun copyBaseFrom(policy: PolicyDefinition<*>): PolicyBuilder<S> {
-        this.defaultAction = policy.defaultAction
+    internal fun copyBaseFrom(
+        policy: PolicyDefinition<*>,
+        adoptDefaultAction: Boolean = false,
+    ): PolicyBuilder<S> {
+        if (adoptDefaultAction) {
+            this.defaultAction = policy.defaultAction
+        } else if (this.defaultAction is SeccompAction.ACT_ERRNO) {
+            require(policy.defaultAction is SeccompAction.ACT_ERRNO) {
+                "Cannot copy base policy with defaultAction=${policy.defaultAction} onto an allow-list builder (defaultAction=${this.defaultAction}). " +
+                    "Use from(base) to inherit the base policy's default action."
+            }
+            this.defaultAction = policy.defaultAction
+        } else if (policy.defaultAction is SeccompAction.ACT_ERRNO) {
+            this.defaultAction = policy.defaultAction
+        }
         this.syscallActions.putAll(policy.syscallActions)
-        this.allowMmapExec = policy.allowMmapExec
+        if (explicitAllowMmapExec == null) {
+            this.allowMmapExec = policy.allowMmapExec
+        }
         if (policy.allowNonThreadClone) allowNonThreadClone = true
         if (policy.allowUnsafePrctl) allowUnsafePrctl = true
         if (policy.lockIntelCet) lockIntelCet = true
-        this.allowIoUringWithKernelRestriction = policy.allowIoUringWithKernelRestriction
+        this.allowIoUringWithKernelRestriction = this.allowIoUringWithKernelRestriction || policy.allowIoUringWithKernelRestriction
         allowedFsReadPaths.addAll(policy.allowedFsReadPaths)
         allowedFsWritePaths.addAll(policy.allowedFsWritePaths)
         allowedFsExecutePaths.addAll(policy.allowedFsExecutePaths)
@@ -153,6 +207,7 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
             snapshot.defaultAction = defaultAction
             snapshot.syscallActions.putAll(syscallActions)
             snapshot.allowMmapExec = allowMmapExec
+            snapshot.explicitAllowMmapExec = explicitAllowMmapExec
             snapshot.allowNonThreadClone = allowNonThreadClone
             snapshot.allowUnsafePrctl = allowUnsafePrctl
             snapshot.lockIntelCet = lockIntelCet
@@ -169,8 +224,8 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
         }
 
     /**
-     * Advanced compatibility switch. Prefer [forRuntime] so the JIT vs W^X
-     * choice is named rather than a boolean.
+     * Allows or denies executable memory mappings (`mmap`/`mprotect` with `PROT_EXEC`).
+     * HotSpot JIT requires `true`; use [denyExecutableMappings] for GraalVM Native Image / strict W^X.
      */
     @IgnorableReturnValue
     public fun allowMmapExec(): PolicyBuilder<S> {
@@ -180,6 +235,7 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
     @IgnorableReturnValue
     internal fun setExecutableMappings(allow: Boolean): PolicyBuilder<S> {
         this.allowMmapExec = allow
+        this.explicitAllowMmapExec = allow
         return this
     }
 
@@ -295,3 +351,29 @@ internal class PolicyBuilder<S : PolicyScope> internal constructor() {
 }
 
 internal fun PolicyBuilder<PolicyScope.ThreadLocalOnly>.baseAny(policy: PolicyDefinition<*>): PolicyBuilder<PolicyScope.ThreadLocalOnly> = copyBaseFrom(policy)
+
+internal fun PolicyBuilder<*>.allowFsExecute(path: String): PolicyBuilder<PolicyScope.ThreadLocalOnly> = allowFsExecute(SandboxedPath.of(path, allowNonExistent = true))
+
+internal fun PolicyBuilder<*>.allowFsExecute(path: SandboxedPath): PolicyBuilder<PolicyScope.ThreadLocalOnly> = snapshotAsThreadLocal().apply { allowedFsExecutePaths.add(path) }
+
+internal fun PolicyBuilder<*>.tcpConnectPolicy(policy: TcpPortPolicy): PolicyBuilder<PolicyScope.ThreadLocalOnly> = snapshotAsThreadLocal().apply { tcpConnectPolicy = policy }
+
+internal fun PolicyBuilder<*>.allowTcpConnectPortSet(ports: Set<Int>): PolicyBuilder<PolicyScope.ThreadLocalOnly> =
+    snapshotAsThreadLocal().apply {
+        tcpConnectPolicy =
+            when (val current = tcpConnectPolicy) {
+                TcpPortPolicy.Unrestricted -> TcpPortPolicy.AllowPorts(ports)
+                is TcpPortPolicy.AllowPorts -> TcpPortPolicy.AllowPorts(current.ports + ports)
+            }
+    }
+
+internal fun PolicyBuilder<*>.tcpBindPolicy(policy: TcpPortPolicy): PolicyBuilder<PolicyScope.ThreadLocalOnly> = snapshotAsThreadLocal().apply { tcpBindPolicy = policy }
+
+internal fun PolicyBuilder<*>.allowTcpBindPortSet(ports: Set<Int>): PolicyBuilder<PolicyScope.ThreadLocalOnly> =
+    snapshotAsThreadLocal().apply {
+        tcpBindPolicy =
+            when (val current = tcpBindPolicy) {
+                TcpPortPolicy.Unrestricted -> TcpPortPolicy.AllowPorts(ports)
+                is TcpPortPolicy.AllowPorts -> TcpPortPolicy.AllowPorts(current.ports + ports)
+            }
+    }

@@ -4,8 +4,7 @@ import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.ContainmentChildLaunch
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.IsolatedProcessTester
-import io.mazewall.enforcer.api.ProcessPolicies
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.portal.spi.ProcessBrokerLifecycle
@@ -40,7 +39,7 @@ class FilteredPortalSpawnTest {
                 broker.start()
                 assertEquals("healthy", broker.echo("healthy"))
                 val original = ProcessHandle.of(broker.workerPids.single()).orElseThrow()
-                ContainedExecutors.installOnProcess(ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT)).use {
+                ContainedExecutors.installOnProcess(ProcessPolicyBuilder.denyList().blockProcessCreation().build()).use {
                     ProcessBroker(sockets = sockets, launchProfile = launch).use { filtered ->
                         val refused = assertFailsWith<ContainmentChildLaunch.Refused> { filtered.start() }
                         assertTrue(refused.message.orEmpty().contains("mazewall seccomp"))

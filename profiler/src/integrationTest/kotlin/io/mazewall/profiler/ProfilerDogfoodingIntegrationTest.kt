@@ -7,6 +7,7 @@ import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.MazewallProcess
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.ProcessSandboxSpec
 import io.mazewall.enforcer.state.ContainerState
 import io.mazewall.ffi.NativeConstants
@@ -67,7 +68,11 @@ class ProfilerDogfoodingIntegrationTest : BaseIntegrationTest() {
         val arch = Arch.current()
         val sbob =
             ScopedProfiler.capture("mazewall-policy-assess-offline") {
-                val policy = Policy.NO_NETWORK
+                val policy = ProcessPolicyBuilder
+                    .denyList()
+                    .allowNonThreadClone()
+                    .blockNetwork()
+                    .build()
                 val assessment = ContainedExecutors.assessOnProcess(policy)
                 assertTrue(assessment.toString().isNotEmpty(), "Process assessment must return a summary")
                 val state = ContainerState().withAppliedFilter(policy.definition)

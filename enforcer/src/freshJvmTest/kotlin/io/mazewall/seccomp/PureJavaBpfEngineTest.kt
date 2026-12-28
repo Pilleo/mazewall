@@ -34,8 +34,8 @@ class PureJavaBpfEngineTest : BaseIntegrationTest() {
                         // We allow mmap exec because on cold CI JVM, ProcessBuilder.start()
                         // might trigger JIT compilation which requires executable memory.
                         val policy = ProcessPolicyBuilder
-                            .denyList(RuntimeProfile.HOTSPOT_JIT)
-                            .base(Policy.NO_EXEC)
+                            .denyList()
+                            .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build())
                             .allowMmapExec()
                             .build()
                         PureJavaBpfEngine.install(policy.definition.compile(Arch.current()))
@@ -85,7 +85,7 @@ class PureJavaBpfEngineTest : BaseIntegrationTest() {
                 Syscall.UNSHARE,
                 Syscall.SETNS,
             )
-        val builder = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+        val builder = ProcessPolicyBuilder.denyList()
         // Block a reasonable number of safe syscalls to exercise BPF generation
         safeSyscalls.take(20).forEach { builder.block(it) }
         val policy = builder.build()
@@ -114,7 +114,15 @@ class PureJavaBpfEngineTest : BaseIntegrationTest() {
             }
         // Should throw UnsupportedOperationException as per default impl
         assertFailsWith<UnsupportedOperationException> {
-            engine.installOnProcess(Policy.PURE_COMPUTE_UNSAFE.definition.compile(Arch.current()))
+            engine.installOnProcess(
+                ProcessPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .build()
+                .definition
+                .compile(Arch.current()),
+            )
         }
     }
 
@@ -128,9 +136,14 @@ class PureJavaBpfEngineTest : BaseIntegrationTest() {
                 // We allow mmap exec because on cold CI JVM, any activity here
                 // might trigger JIT compilation which requires executable memory.
                 val policy = ProcessPolicyBuilder
-                    .denyList(RuntimeProfile.HOTSPOT_JIT)
-                    .base(Policy.PURE_COMPUTE_UNSAFE)
-                    .allowMmapExec()
+                    .denyList()
+                    .base(
+                        ProcessPolicyBuilder
+                        .denyList()
+                        .blockNetwork()
+                        .blockProcessCreation()
+                        .build(),
+                    ).allowMmapExec()
                     .build()
                 PureJavaBpfEngine.install(policy.definition.compile(Arch.current()))
                 PureJavaBpfEngine.state

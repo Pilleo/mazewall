@@ -79,7 +79,7 @@ LinuxNative.raw.syscall(
 
                     val policy =
                         ProcessPolicyBuilder
-                            .denyList(RuntimeProfile.HOTSPOT_JIT)
+                            .denyList()
                             .defaultAction(
                                 io.mazewall.platform.syscall.SeccompAction
                                 .ACT_ERRNO(),
@@ -111,7 +111,7 @@ LinuxNative.raw.syscall(
 
                     val policy =
                         ProcessPolicyBuilder
-                            .denyList(RuntimeProfile.HOTSPOT_JIT)
+                            .denyList()
                             .defaultAction(
                                 io.mazewall.platform.syscall.SeccompAction
                                 .ACT_ERRNO(),
@@ -121,7 +121,8 @@ LinuxNative.raw.syscall(
                     // Strict W^X (allowMmapExec = false) must fail closed pre-install on HotSpot.
                     val wxPolicy =
                         ProcessPolicyBuilder
-                            .denyList(RuntimeProfile.NATIVE_IMAGE)
+                            .denyList()
+                            .denyExecutableMappings()
                             .defaultAction(
                                 io.mazewall.platform.syscall.SeccompAction
                                 .ACT_ERRNO(),
@@ -195,12 +196,12 @@ LinuxNative.raw.syscall(
                 .submit {
                     val withGetppid =
                         ProcessPolicyBuilder
-                            .allowList(RuntimeProfile.HOTSPOT_JIT)
+                            .allowList()
                             .allow(Syscall.GETPPID)
                             .build()
                     val withoutGetppid =
                         ProcessPolicyBuilder
-                            .allowList(RuntimeProfile.HOTSPOT_JIT)
+                            .allowList()
                             .build()
                     preWarmNarrowing(withGetppid, withoutGetppid)
 
@@ -262,13 +263,13 @@ LinuxNative.raw.syscall(
                 .submit {
                     val logDefault =
                         ProcessPolicyBuilder
-                            .denyList(RuntimeProfile.HOTSPOT_JIT)
+                            .denyList()
                             .defaultAction(SeccompAction.ACT_LOG)
                             .allow(*jvmFloor())
                             .build()
                     val errnoDefault =
                         ProcessPolicyBuilder
-                            .allowList(RuntimeProfile.HOTSPOT_JIT)
+                            .allowList()
                             .build()
                     preWarmNarrowing(logDefault, errnoDefault)
 

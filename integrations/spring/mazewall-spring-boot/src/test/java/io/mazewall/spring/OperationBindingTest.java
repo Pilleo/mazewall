@@ -57,8 +57,7 @@ class OperationBindingTest {
         var binding = new OperationBinding("write", OperationAdapter.SPRING_METHOD, hash, "resources-v1",
                 Map.of("beanName", beanName, "className", target.getClass().getName(),
                         "methodDescriptor", methodDescriptor));
-        var policy = CanonicalPolicyArtifact.worker(RuntimeProfile.HOTSPOT_JIT,
-                WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build());
+        var policy = CanonicalPolicyArtifact.worker(WorkerPolicyBuilder.denyList().build());
         var document = new OperationPolicyDocument(binding, policy, Set.of(), Map.of());
         return ReviewedOperationArtifact.load(document.toJson(),
                 new TrustedPolicyReview("application reviewer", document.sha256(), Set.of()), binding);
@@ -92,7 +91,7 @@ class OperationBindingTest {
             return binder;
         }
         SpringOperationBinder.Approval approval(Object expected, ClassLoader loader, ReviewedOperationArtifact reviewed) {
-            return new SpringOperationBinder.Approval(reviewed, expected, loader, RuntimeProfile.HOTSPOT_JIT,
+            return new SpringOperationBinder.Approval(reviewed, expected, loader,
                     "resources-v1", Set.of(SpringOperationBinder.Phase.BODY, SpringOperationBinder.Phase.TRANSACTION_COMPLETION));
         }
         @Override public void close() { dispatch.close(); }
@@ -136,7 +135,7 @@ class OperationBindingTest {
             assertThrows(NullPointerException.class, () -> fixture.binder().bind(fixture.approval(
                     fixture.proxy, Bean.class.getClassLoader(), null)));
             var approval = new SpringOperationBinder.Approval(fixture.artifact, fixture.proxy, Bean.class.getClassLoader(),
-                    RuntimeProfile.HOTSPOT_JIT, "resources-v1", Set.of(SpringOperationBinder.Phase.BODY));
+                    "resources-v1", Set.of(SpringOperationBinder.Phase.BODY));
             assertThrows(IllegalStateException.class, () -> fixture.binder().bind(approval));
         }
     }

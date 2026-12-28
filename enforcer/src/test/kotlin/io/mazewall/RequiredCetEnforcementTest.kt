@@ -145,7 +145,7 @@ class RequiredCetEnforcementTest {
     @Test
     fun `pre-enabled shadow stack records verified thread proof and reuses it without masking EPERM`() {
         System.setProperty("io.mazewall.fallback", "FAIL")
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).lockIntelCet().build()
+        val policy = WorkerPolicyBuilder.denyList().lockIntelCet().build()
         ContainedExecutors.installOnCurrentThread(policy).use { first ->
             first.requireInstalled()
             assertEquals(CetOutcome.VERIFIED_CURRENT_THREAD, first.cetOutcome)
@@ -169,7 +169,7 @@ class RequiredCetEnforcementTest {
     fun `successful lock followed by failed status retains progress and quarantines the thread`() {
         System.setProperty("io.mazewall.fallback", "SILENT_BYPASS")
         afterLockStatusError = 13
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).lockIntelCet().build()
+        val policy = WorkerPolicyBuilder.denyList().lockIntelCet().build()
         val receipt = ContainedExecutors.installOnCurrentThread(policy)
         assertFalse(receipt.installed)
         assertEquals(CetOutcome.UNCONFIRMED, receipt.cetOutcome)
@@ -183,7 +183,7 @@ class RequiredCetEnforcementTest {
 
     @Test
     fun `required receipt rejects missing CET proof even with installed seccomp`() {
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).lockIntelCet().build()
+        val policy = WorkerPolicyBuilder.denyList().lockIntelCet().build()
         assertFailsWith<IllegalStateException> { InstallationReceipt(false, policy.definition, installed = true).requireInstalled() }
         assertFailsWith<IllegalStateException> {
             InstallationReceipt(true, policy.definition, installed = true, cetOutcome = CetOutcome.VERIFIED_CURRENT_THREAD).requireInstalled()
@@ -206,7 +206,7 @@ class RequiredCetEnforcementTest {
             }
         }
         afterLockAction = { LinuxNative.setEngine(foreign) }
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).lockIntelCet().build()
+        val policy = WorkerPolicyBuilder.denyList().lockIntelCet().build()
 
         ContainedExecutors.installOnCurrentThread(policy).use { receipt ->
             receipt.requireInstalled()
@@ -224,7 +224,7 @@ class RequiredCetEnforcementTest {
         prepareRuntime()
         try {
             System.setProperty("io.mazewall.fallback", "FAIL")
-            val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).lockIntelCet().build()
+            val policy = ProcessPolicyBuilder.denyList().lockIntelCet().build()
             assertFailsWith<IllegalStateException> { ContainedExecutors.installOnProcess(policy) }
             assertEquals(0, enableCalls)
             assertEquals(0, lockCalls)
@@ -238,7 +238,7 @@ class RequiredCetEnforcementTest {
         System.setProperty("io.mazewall.fallback", fallback.name)
         val calls = java.util.concurrent.atomic
             .AtomicInteger()
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).lockIntelCet().build()
+        val policy = WorkerPolicyBuilder.denyList().lockIntelCet().build()
         Executors.newSingleThreadExecutor().use { worker ->
             assertFailsWith<ExecutionException> {
                 worker

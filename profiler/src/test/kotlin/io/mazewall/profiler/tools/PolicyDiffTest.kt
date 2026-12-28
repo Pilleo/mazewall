@@ -5,7 +5,6 @@ import io.mazewall.enforcer.api.CoverageFacet
 import io.mazewall.enforcer.api.OperationAdapter
 import io.mazewall.enforcer.api.OperationBinding
 import io.mazewall.enforcer.api.OperationPolicyDocument
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -56,8 +55,11 @@ class PolicyDiffTest {
     }
 
     private fun document(changed: Boolean): OperationPolicyDocument {
-        val runtime = if (changed) RuntimeProfile.NATIVE_IMAGE else RuntimeProfile.HOTSPOT_JIT
-        val builder = WorkerPolicyBuilder.denyList(runtime).allowMmapExec(changed).allowFsRead(root.resolve(if (changed) "broader" else "one"))
+        val builder = WorkerPolicyBuilder
+            .denyList()
+            .apply { if (changed) denyExecutableMappings() }
+            .allowMmapExec(changed)
+            .allowFsRead(root.resolve(if (changed) "broader" else "one"))
         if (changed) builder.allowMmapExec().allowFsWrite(root.resolve("new-output")).block(Syscall.SOCKET)
         val binding = OperationBinding(
             "reader",
@@ -68,7 +70,7 @@ class PolicyDiffTest {
         )
         return OperationPolicyDocument(
             binding,
-            CanonicalPolicyArtifact.worker(runtime, builder.build()),
+            CanonicalPolicyArtifact.worker(builder.build()),
             if (changed) setOf(CoverageFacet.FILE_PATHS) else emptySet(),
             if (changed) mapOf(CoverageFacet.FILE_PATHS to "explicit remaining gap") else emptyMap(),
         )

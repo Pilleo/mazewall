@@ -45,7 +45,7 @@ class VerifyJpmsModulesTest {
                     "io/mazewall/enforcer/api/Policy.java" to
                         """
                         package io.mazewall.enforcer.api;
-                        public enum Policy { NO_EXEC_HOTSPOT }
+                        public enum Policy { JVM_FLOOR_SYSCALLS }
                         """.trimIndent() + "\n",
                     "io/mazewall/enforcer/diagnostics/ContainmentViolationDetector.java" to
                         """

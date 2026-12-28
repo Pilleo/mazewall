@@ -2,7 +2,6 @@ package io.mazewall.spring;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import io.mazewall.enforcer.api.RuntimeProfile;
 import io.mazewall.spring.fixture.SharedOperation;
 import java.io.File;
 import java.net.URL;
@@ -101,11 +100,11 @@ class JdbcProxyClassLoaderTest {
                 assertNotSame(proxy, sameTargetProxy);
                 assertSame(proxy.getClass(), sameTargetProxy.getClass());
                 assertThrows(IllegalStateException.class, () -> binder.bind(new SpringOperationBinder.Approval(
-                        artifact, sameTargetProxy, Service.class.getClassLoader(), RuntimeProfile.HOTSPOT_JIT,
+                        artifact, sameTargetProxy, Service.class.getClassLoader(),
                         "resources-v1", phases)));
                 assertEquals(0, target.calls);
                 binder.bind(new SpringOperationBinder.Approval(artifact, proxy, Service.class.getClassLoader(),
-                        RuntimeProfile.HOTSPOT_JIT, "resources-v1", phases));
+                        "resources-v1", phases));
                 binder.validateRequiredBindings(List.of("operation"));
                 assertSame(proxy, beans.getBean("operation"));
                 assertSame(manager, beans.getBean("jdbc"));

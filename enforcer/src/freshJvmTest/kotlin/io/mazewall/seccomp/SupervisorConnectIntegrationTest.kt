@@ -39,7 +39,11 @@ class SupervisorConnectIntegrationTest : BaseIntegrationTest() {
         }
         try {
             Executors.newSingleThreadExecutor().use { raw ->
-                val policy = ProcessPolicyBuilder.denyList(RuntimeProfile.NATIVE_IMAGE).allowMmapExec().build()
+                val policy = ProcessPolicyBuilder
+                    .denyList()
+                    .denyExecutableMappings()
+                    .allowMmapExec()
+                    .build()
                 ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
                     server.soTimeout = 10000
                     Socket().use { socket ->

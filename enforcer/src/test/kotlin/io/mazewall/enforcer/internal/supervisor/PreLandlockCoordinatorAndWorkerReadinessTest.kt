@@ -5,7 +5,6 @@ import io.mazewall.enforcer.api.ContainedExecutors
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.MockPlatformProvider
 import io.mazewall.enforcer.api.Platform
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.ScopingHandler
 import io.mazewall.enforcer.api.StacktraceScopingPolicy
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
@@ -121,7 +120,7 @@ internal class PreLandlockCoordinatorAndWorkerReadinessTest : ConfinedHelperRunt
         }
         LinuxNative.setEngine(mockNative)
         val policy = WorkerPolicyBuilder
-            .denyList(RuntimeProfile.HOTSPOT_JIT)
+            .denyList()
             .allowFsRead(appDir)
             .build()
         var failed = false
@@ -160,9 +159,8 @@ internal class PreLandlockCoordinatorAndWorkerReadinessTest : ConfinedHelperRunt
         val support = Files.writeString(tempDir.resolve("support.jar"), "reviewed-bytes")
         val real = LinuxNative.snapshot()
         val policy = CanonicalPolicyArtifact.worker(
-            RuntimeProfile.HOTSPOT_JIT,
             WorkerPolicyBuilder
-                .denyList(RuntimeProfile.HOTSPOT_JIT)
+                .denyList()
                 .allowFsRead(application)
                 .allowFsRead(support)
                 .build(),

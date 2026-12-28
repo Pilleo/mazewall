@@ -22,7 +22,7 @@ class FreshSelfVerificationNativeTest : BaseIntegrationTest() {
         MazewallEvents.register { event ->
             if (event is MazewallEvents.SelfVerificationResult && event.passed) verified.incrementAndGet()
         }
-        val policy = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).block(io.mazewall.platform.syscall.Syscall.CONNECT).build()
+        val policy = WorkerPolicyBuilder.denyList().block(io.mazewall.platform.syscall.Syscall.CONNECT).build()
         try {
             repeat(2) {
                 Executors.newSingleThreadExecutor().use { worker ->

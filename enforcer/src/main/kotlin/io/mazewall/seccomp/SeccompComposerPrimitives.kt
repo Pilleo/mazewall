@@ -235,6 +235,7 @@ internal object SeccompComposerPrimitives {
     fun protectedTargetSignalCustomRules(
         targets: List<ProtectedProcessTarget>,
         labelPrefix: String,
+        includeSetpgid: Boolean = true,
     ): List<BpfCustomRule> {
         val deniedKillTargets =
             buildSet {
@@ -246,18 +247,26 @@ internal object SeccompComposerPrimitives {
                 }
             }
         val deniedTgkillTargets = targets.mapTo(LinkedHashSet()) { it.tgid }
-        return listOf(
-            BpfCustomRule(syscalls = listOf(Syscall.SETPGID), label = "${labelPrefix}_setpgid") {
-                val denyLabel = nextLabel("${labelPrefix}_setpgid_deny")
-                loadAbsolute(argLo(0))
-                jumpIfEqual(0, jf = denyLabel)
-                loadAbsolute(argLo(1))
-                jumpIfEqual(0, jf = denyLabel)
-                allow()
-                mark(denyLabel)
-                deny(NativeConstants.EPERM)
-            },
-            BpfCustomRule(syscalls = listOf(Syscall.KILL), label = "${labelPrefix}_kill") {
+        val setpgidRule =
+            if (includeSetpgid) {
+                listOf(
+                    BpfCustomRule(syscalls = listOf(Syscall.SETPGID), label = "${labelPrefix}_setpgid") {
+                        val denyLabel = nextLabel("${labelPrefix}_setpgid_deny")
+                        loadAbsolute(argLo(0))
+                        jumpIfEqual(0, jf = denyLabel)
+                        loadAbsolute(argLo(1))
+                        jumpIfEqual(0, jf = denyLabel)
+                        allow()
+                        mark(denyLabel)
+                        deny(NativeConstants.EPERM)
+                    },
+                )
+            } else {
+                emptyList()
+            }
+        return setpgidRule +
+            listOf(
+                BpfCustomRule(syscalls = listOf(Syscall.KILL), label = "${labelPrefix}_kill") {
                 val denyLabel = nextLabel("${labelPrefix}_kill_deny")
                 loadAbsolute(argLo(0))
                 for (target in deniedKillTargets) {

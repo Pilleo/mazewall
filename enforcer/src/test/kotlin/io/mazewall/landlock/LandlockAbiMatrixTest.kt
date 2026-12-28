@@ -2,6 +2,8 @@ package io.mazewall.landlock
 
 import io.mazewall.enforcer.api.Platform
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
+import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.ffi.Layouts
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -35,13 +37,35 @@ class LandlockAbiMatrixTest {
             }
         assertEquals(expectedSize, Landlock.rulesetAttrSize(abi))
 
-        val fsMask = Landlock.getAccessMask(abi, Policy.PURE_COMPUTE.definition, Platform.FallbackBehavior.FAIL)
+        val fsMask =
+            Landlock
+                .getAccessMask(
+                    abi,
+                    WorkerPolicyBuilder
+                        .denyList()
+                        .blockNetwork()
+                        .blockProcessCreation()
+                        .blockFilesystemMutations()
+                        .block(io.mazewall.platform.syscall.Syscall.IOCTL)
+                        .allowJvmClasspath()
+                        .build()
+                        .definition,
+                    Platform.FallbackBehavior.FAIL,
+                )
         assertTrue((fsMask and Landlock.LANDLOCK_ACCESS_FS_READ_FILE) != 0L)
         assertEquals(abi >= LandlockRules.ABI_REFER, (fsMask and Landlock.LANDLOCK_ACCESS_FS_REFER) != 0L)
         assertEquals(abi >= LandlockRules.ABI_TRUNCATE, (fsMask and Landlock.LANDLOCK_ACCESS_FS_TRUNCATE) != 0L)
         assertEquals(abi >= LandlockRules.ABI_IOCTL_DEV, (fsMask and Landlock.LANDLOCK_ACCESS_FS_IOCTL_DEV) != 0L)
 
-        val netMask = Landlock.getNetAccessMask(abi, Policy.NO_NETWORK.definition)
+        val netMask = Landlock.getNetAccessMask(
+            abi,
+            ProcessPolicyBuilder
+            .denyList()
+            .allowNonThreadClone()
+            .blockNetwork()
+            .build()
+            .definition,
+        )
         if (abi >= LandlockRules.ABI_NET) {
             assertTrue((netMask and Landlock.LANDLOCK_ACCESS_NET_BIND_TCP) != 0L)
             assertTrue((netMask and Landlock.LANDLOCK_ACCESS_NET_CONNECT_TCP) != 0L)

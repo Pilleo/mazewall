@@ -99,7 +99,7 @@ internal class LiveScopingClaimGateAndPreAwaitTest : ConfinedHelperRuntimeWhiteB
             val policy = (fixture.reviewed.document.policy as CanonicalPolicyArtifact.Worker).policy
             val foreign = try {
                 LinuxNative.setEngine(otherEngine)
-                PreparedOperationResources.resolve(RuntimeProfile.HOTSPOT_JIT, policy, fixture.resources.implementationClass, emptySet())
+                PreparedOperationResources.resolve(policy, fixture.resources.implementationClass, emptySet())
             } finally {
                 LinuxNative.setEngine(originalEngine)
             }

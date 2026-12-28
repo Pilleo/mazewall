@@ -3,10 +3,9 @@ package io.mazewall.seccomp
 import io.mazewall.enforcer.api.PolicyArgumentRules
 import io.mazewall.enforcer.api.PolicyBuilder
 import io.mazewall.enforcer.api.PolicyDefinition
-import io.mazewall.enforcer.api.PolicyPresets
 import io.mazewall.enforcer.api.PolicyScope
-import io.mazewall.enforcer.api.ProcessPolicies
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
+import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.engine.FilterInstallationPlanner
 import io.mazewall.enforcer.internal.seccomp.BpfFilter
 import io.mazewall.enforcer.state.ContainerState
@@ -124,9 +123,25 @@ class BpfSymbolicDifferentialTest {
     fun `network-denying presets block all three io_uring syscalls while allowing non-thread clone`(arch: Arch) {
         val networkPolicies =
             listOf(
-                "PolicyPresets.NO_NETWORK" to PolicyPresets.NO_NETWORK,
-                "ProcessPolicies.denyNetwork(HOTSPOT_JIT)" to ProcessPolicies.denyNetwork(RuntimeProfile.HOTSPOT_JIT).definition,
-                "ProcessPolicies.denyNetwork(NATIVE_IMAGE)" to ProcessPolicies.denyNetwork(RuntimeProfile.NATIVE_IMAGE).definition,
+                "ProcessPolicyBuilder.denyList().allowNonThreadClone().blockNetwork().build().definition" to ProcessPolicyBuilder
+                    .denyList()
+                    .allowNonThreadClone()
+                    .blockNetwork()
+                    .build()
+                    .definition,
+                "ProcessPolicies.denyNetwork(HOTSPOT_JIT)" to ProcessPolicyBuilder
+                    .denyList()
+                    .allowNonThreadClone()
+                    .blockNetwork()
+                    .build()
+                    .definition,
+                "ProcessPolicies.denyNetwork(NATIVE_IMAGE)" to ProcessPolicyBuilder
+                    .denyList()
+                    .allowNonThreadClone()
+                    .blockNetwork()
+                    .denyExecutableMappings()
+                    .build()
+                    .definition,
             )
         for ((label, policy) in networkPolicies) {
             val program = BpfFilter.build(arch, policy, warnOnUnsafePrctl = false).instructions
@@ -152,11 +167,48 @@ class BpfSymbolicDifferentialTest {
 
     @Test
     fun `PURE_COMPUTE keeps openat allowed for Landlock while PURE_COMPUTE_UNSAFE blocks it and both block io_uring`() {
-        assertTrue(PolicyPresets.PURE_COMPUTE.isSyscallAllowed(Syscall.OPENAT))
-        assertTrue(!PolicyPresets.PURE_COMPUTE_UNSAFE.isSyscallAllowed(Syscall.OPENAT))
+        assertTrue(
+            WorkerPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .allowJvmClasspath()
+            .build()
+            .definition
+            .isSyscallAllowed(Syscall.OPENAT),
+        )
+        assertTrue(
+            !ProcessPolicyBuilder
+            .denyList()
+            .blockNetwork()
+            .blockProcessCreation()
+            .block(Syscall.OPENAT)
+            .build()
+            .definition
+            .isSyscallAllowed(Syscall.OPENAT),
+        )
         for (ioUring in listOf(Syscall.IO_URING_SETUP, Syscall.IO_URING_ENTER, Syscall.IO_URING_REGISTER)) {
-            assertTrue(!PolicyPresets.PURE_COMPUTE.isSyscallAllowed(ioUring), "PURE_COMPUTE must block ${ioUring.linuxName}")
-            assertTrue(!PolicyPresets.PURE_COMPUTE_UNSAFE.isSyscallAllowed(ioUring), "PURE_COMPUTE_UNSAFE must block ${ioUring.linuxName}")
+            assertTrue(
+                !WorkerPolicyBuilder
+                    .denyList()
+                    .blockNetwork()
+                    .blockProcessCreation()
+                    .allowJvmClasspath()
+                    .build()
+                    .definition
+                    .isSyscallAllowed(ioUring),
+                "PURE_COMPUTE must block ${ioUring.linuxName}",
+            )
+            assertTrue(
+                !ProcessPolicyBuilder
+                .denyList()
+                .blockNetwork()
+                .blockProcessCreation()
+                .build()
+                .definition
+                .isSyscallAllowed(ioUring),
+                    "PURE_COMPUTE_UNSAFE must block ${ioUring.linuxName}",
+            )
         }
     }
 
@@ -245,17 +297,72 @@ class BpfSymbolicDifferentialTest {
         fun presetCases(): Stream<Array<Any>> {
             val presets =
                 listOf(
-                    "NO_EXEC" to PolicyPresets.NO_EXEC,
-                    "NO_EXEC_HOTSPOT" to PolicyPresets.NO_EXEC_HOTSPOT,
-                    "NO_EXEC_NO_FS_WRITE" to PolicyPresets.NO_EXEC_NO_FS_WRITE,
-                    "NO_NETWORK" to PolicyPresets.NO_NETWORK,
-                    "DEFAULT_SAFE" to PolicyPresets.DEFAULT_SAFE,
-                    "PURE_COMPUTE_UNSAFE" to PolicyPresets.PURE_COMPUTE_UNSAFE,
-                    "PURE_COMPUTE" to PolicyPresets.PURE_COMPUTE,
-                    "denyProcessCreation(HOTSPOT_JIT)" to ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT).definition,
-                    "denyProcessCreation(NATIVE_IMAGE)" to ProcessPolicies.denyProcessCreation(RuntimeProfile.NATIVE_IMAGE).definition,
-                    "denyNetwork(HOTSPOT_JIT)" to ProcessPolicies.denyNetwork(RuntimeProfile.HOTSPOT_JIT).definition,
-                    "denyNetwork(NATIVE_IMAGE)" to ProcessPolicies.denyNetwork(RuntimeProfile.NATIVE_IMAGE).definition,
+                    "NO_EXEC" to ProcessPolicyBuilder
+                        .denyList()
+                        .blockProcessCreation()
+                        .build()
+                        .definition,
+                    "NO_EXEC_HOTSPOT" to ProcessPolicyBuilder
+                        .denyList()
+                        .blockProcessCreation()
+                        .build()
+                        .definition,
+                    "NO_EXEC_NO_FS_WRITE" to ProcessPolicyBuilder
+                        .denyList()
+                        .blockProcessCreation()
+                        .blockFilesystemMutations()
+                        .build()
+                        .definition,
+                    "NO_NETWORK" to ProcessPolicyBuilder
+                        .denyList()
+                        .allowNonThreadClone()
+                        .blockNetwork()
+                        .build()
+                        .definition,
+                    "DEFAULT_SAFE" to ProcessPolicyBuilder
+                        .denyList()
+                        .blockProcessCreation()
+                        .blockNetwork()
+                        .blockFilesystemMutations()
+                        .build()
+                        .definition,
+                    "PURE_COMPUTE_UNSAFE" to ProcessPolicyBuilder
+                        .denyList()
+                        .blockNetwork()
+                        .blockProcessCreation()
+                        .build()
+                        .definition,
+                    "PURE_COMPUTE" to WorkerPolicyBuilder
+                        .denyList()
+                        .blockNetwork()
+                        .blockProcessCreation()
+                        .allowJvmClasspath()
+                        .build()
+                        .definition,
+                    "denyProcessCreation(HOTSPOT_JIT)" to ProcessPolicyBuilder
+                        .denyList()
+                        .blockProcessCreation()
+                        .build()
+                        .definition,
+                    "denyProcessCreation(NATIVE_IMAGE)" to ProcessPolicyBuilder
+                        .denyList()
+                        .blockProcessCreation()
+                        .denyExecutableMappings()
+                        .build()
+                        .definition,
+                    "denyNetwork(HOTSPOT_JIT)" to ProcessPolicyBuilder
+                        .denyList()
+                        .allowNonThreadClone()
+                        .blockNetwork()
+                        .build()
+                        .definition,
+                    "denyNetwork(NATIVE_IMAGE)" to ProcessPolicyBuilder
+                        .denyList()
+                        .allowNonThreadClone()
+                        .blockNetwork()
+                        .denyExecutableMappings()
+                        .build()
+                        .definition,
                 )
             return presets
                 .flatMap { (name, policy) ->
