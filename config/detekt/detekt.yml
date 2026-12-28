@@ -151,8 +151,8 @@ complexity:
         ignoredLabels: []
     LargeClass:
         active: true
-        # Kept at 800 pending sbob PR (7 sbob classes exceed 550 lines; all 9 non-sbob classes are now <= 550):
-        allowedLines: 800
+        # Ratcheted Wave 4H toggle:
+        allowedLines: 550
     LongMethod:
         active: true
         allowedLines: 100

@@ -4,26 +4,15 @@ import io.mazewall.sbob.core.ClasspathUniverse
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobFailureException
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import org.snakeyaml.engine.v2.api.Load
-import org.snakeyaml.engine.v2.api.LoadSettings
-import org.snakeyaml.engine.v2.exceptions.YamlEngineException
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.xml.sax.InputSource
 import org.xml.sax.SAXException
-import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.StringReader
 import java.nio.charset.StandardCharsets
 import java.util.Locale
-import java.util.Properties
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 import javax.xml.parsers.ParserConfigurationException
@@ -36,14 +25,14 @@ import javax.xml.parsers.ParserConfigurationException
  * `<include>` or `${...}` class injection.
  */
 internal object LoggingConfigAnalyzer {
-    private const val MAX_CONFIG_BYTES = 4 * 1024 * 1024
-    private const val MAX_YAML_ALIASES = 50
-    private const val MAX_WALK_DEPTH = 32
+    internal const val MAX_CONFIG_BYTES = 4 * 1024 * 1024
+    internal const val MAX_YAML_ALIASES = 50
+    internal const val MAX_WALK_DEPTH = 32
     private const val MAX_INCLUDE_DEPTH = 8
     private const val MAX_INCLUDED_FILES = 64
 
-    private val HANDLER_LIST_SEPARATOR = Regex("[,\\s]+")
-    private val json = Json { ignoreUnknownKeys = true }
+    internal val HANDLER_LIST_SEPARATOR = Regex("[,\\s]+")
+    internal val json = Json { ignoreUnknownKeys = true }
 
     private val xmlPaths =
         listOf(
@@ -166,7 +155,7 @@ internal object LoggingConfigAnalyzer {
             if (usesFileAppender) setOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE) else emptySet(),
     )
 
-    private class MutableFindings {
+    internal class MutableFindings {
         val referenced = sortedSetOf<String>()
         val effects = linkedSetOf<JvmEffect>()
 
@@ -238,25 +227,25 @@ internal object LoggingConfigAnalyzer {
         for (jsonPath in log4j2JsonPaths) {
             for (raw in universe.readAllResources(jsonPath)) {
                 enforceMaxSize(raw, jsonPath)
-                inspectJson(String(raw, StandardCharsets.UTF_8), jsonPath, findings)
+                LoggingStructuredConfigInspector.inspectJson(String(raw, StandardCharsets.UTF_8), jsonPath, findings)
             }
         }
         for (yamlPath in log4j2YamlPaths) {
             for (raw in universe.readAllResources(yamlPath)) {
                 enforceMaxSize(raw, yamlPath)
-                inspectYaml(String(raw, StandardCharsets.UTF_8), yamlPath, findings)
+                LoggingStructuredConfigInspector.inspectYaml(String(raw, StandardCharsets.UTF_8), yamlPath, findings)
             }
         }
         for (propsPath in propertiesPaths) {
             for (raw in universe.readAllResources(propsPath)) {
                 enforceMaxSize(raw, propsPath)
-                inspectProperties(raw, propsPath, findings)
+                LoggingStructuredConfigInspector.inspectProperties(raw, propsPath, findings)
             }
         }
         return findings.build()
     }
 
-    private fun enforceMaxSize(
+    internal fun enforceMaxSize(
         raw: ByteArray,
         path: String,
     ) {
@@ -428,234 +417,7 @@ internal object LoggingConfigAnalyzer {
             !normalized.contains('\\') &&
             normalized.split('/').none { it.isEmpty() || it == ".." || it == "." }
 
-    private fun inspectJson(
-        content: String,
-        path: String,
-        findings: MutableFindings,
-    ) {
-        val root =
-            try {
-                json.parseToJsonElement(content)
-            } catch (ex: SerializationException) {
-                throwConfigFailure("Malformed logging JSON '$path'", ex)
-            } catch (ex: IllegalArgumentException) {
-                throwConfigFailure("Malformed logging JSON '$path'", ex)
-            }
-        walkJsonElement(root, path, findings, depth = 0)
-    }
-
-    private fun walkJsonElement(
-        element: JsonElement,
-        path: String,
-        findings: MutableFindings,
-        depth: Int,
-    ) {
-        if (depth > MAX_WALK_DEPTH) {
-            throwConfigFailure("Logging JSON nesting exceeds limit ($MAX_WALK_DEPTH) in '$path'", null)
-        }
-        when (element) {
-            is JsonObject -> walkJsonObject(element, path, findings, depth)
-            is JsonArray -> element.forEach { walkJsonElement(it, path, findings, depth + 1) }
-            is JsonPrimitive -> if (element.isString) rejectJndiLookup(element.contentOrNull.orEmpty(), "JSON value", path)
-        }
-    }
-
-    private fun walkJsonObject(
-        obj: JsonObject,
-        path: String,
-        findings: MutableFindings,
-        depth: Int,
-    ) {
-        val protocol = (obj["protocol"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.trim()
-        for ((key, value) in obj) {
-            inspectJsonEntry(key, value, protocol, path, findings, depth)
-        }
-    }
-
-    private fun inspectJsonEntry(
-        key: String,
-        value: JsonElement,
-        protocol: String?,
-        path: String,
-        findings: MutableFindings,
-        depth: Int,
-    ) {
-        rejectJndiLookup(key, "JSON key", path)
-        rejectJndiTagOrType(key, path)
-        when (value) {
-            is JsonArray -> value.forEach { item -> findings.recordTagOrType(key, extractProtocol(item)) }
-            is JsonObject, is JsonPrimitive -> findings.recordTagOrType(key, extractProtocol(value))
-        }
-        if ((key.equals("type", ignoreCase = true) || key.equals("class", ignoreCase = true)) && value is JsonPrimitive) {
-            recordTypedValue(key, value.contentOrNull.orEmpty(), protocol, "JSON", path, findings)
-        } else {
-            walkJsonElement(value, path, findings, depth + 1)
-        }
-    }
-
-    private fun extractProtocol(element: JsonElement): String? {
-        val raw = (element as? JsonObject)?.get("protocol") as? JsonPrimitive
-        return raw?.takeIf { it.isString }?.contentOrNull?.trim()
-    }
-
-    private fun inspectYaml(
-        content: String,
-        path: String,
-        findings: MutableFindings,
-    ) {
-        val settings =
-            LoadSettings
-                .builder()
-                .setAllowDuplicateKeys(false)
-                .setCodePointLimit(MAX_CONFIG_BYTES)
-                .setMaxAliasesForCollections(MAX_YAML_ALIASES)
-                .build()
-        KubescapeCrdDocumentParser.verifyYamlEventDepth(content, settings, MAX_WALK_DEPTH) { msg, cause ->
-            throwConfigFailure("Logging YAML '$path': $msg", cause)
-        }
-        val root =
-            try {
-                Load(settings).loadFromString(content)
-            } catch (ex: YamlEngineException) {
-                throwConfigFailure("Malformed logging YAML '$path'", ex)
-            } catch (ex: IllegalArgumentException) {
-                throwConfigFailure("Malformed logging YAML '$path'", ex)
-            }
-        walkYamlValue(root, path, findings, depth = 0)
-    }
-
-    private fun walkYamlValue(
-        value: Any?,
-        path: String,
-        findings: MutableFindings,
-        depth: Int,
-    ) {
-        if (depth > MAX_WALK_DEPTH) {
-            throwConfigFailure("Logging YAML nesting exceeds limit ($MAX_WALK_DEPTH) in '$path'", null)
-        }
-        when (value) {
-            is Map<*, *> -> walkYamlMap(value, path, findings, depth)
-            is List<*> -> value.forEach { walkYamlValue(it, path, findings, depth + 1) }
-            is String -> rejectJndiLookup(value, "YAML value", path)
-        }
-    }
-
-    private fun walkYamlMap(
-        map: Map<*, *>,
-        path: String,
-        findings: MutableFindings,
-        depth: Int,
-    ) {
-        val protocol = yamlProtocol(map)
-        for ((k, v) in map) {
-            inspectYamlEntry(k?.toString().orEmpty(), v, protocol, path, findings, depth)
-        }
-    }
-
-    private fun inspectYamlEntry(
-        key: String,
-        value: Any?,
-        protocol: String?,
-        path: String,
-        findings: MutableFindings,
-        depth: Int,
-    ) {
-        rejectJndiLookup(key, "YAML key", path)
-        rejectJndiTagOrType(key, path)
-        when (value) {
-            is List<*> -> value.forEach { item -> findings.recordTagOrType(key, yamlProtocol(item as? Map<*, *>)) }
-            else -> findings.recordTagOrType(key, yamlProtocol(value as? Map<*, *>))
-        }
-        if ((key.equals("type", ignoreCase = true) || key.equals("class", ignoreCase = true)) && value is String) {
-            recordTypedValue(key, value, protocol, "YAML", path, findings)
-        } else {
-            walkYamlValue(value, path, findings, depth + 1)
-        }
-    }
-
-    private fun yamlProtocol(map: Map<*, *>?): String? =
-        map
-            ?.entries
-            ?.firstOrNull { it.key?.toString().equals("protocol", ignoreCase = true) }
-            ?.value
-            ?.toString()
-            ?.trim()
-
-    private fun recordTypedValue(
-        key: String,
-        rawValue: String,
-        protocol: String?,
-        format: String,
-        path: String,
-        findings: MutableFindings,
-    ) {
-        val raw = rawValue.trim()
-        if (raw.isEmpty()) return
-        rejectDynamicPlaceholder(raw, "logging $format '$key'", path)
-        rejectJndiTagOrType(raw, path)
-        if (key.equals("class", ignoreCase = true)) findings.recordClass(raw) else findings.recordTagOrType(raw, protocol)
-    }
-
-    private fun inspectProperties(
-        raw: ByteArray,
-        path: String,
-        findings: MutableFindings,
-    ) {
-        val props = Properties()
-        try {
-            ByteArrayInputStream(raw).use(props::load)
-        } catch (ex: IOException) {
-            throwConfigFailure("Failed reading logging properties '$path'", ex)
-        } catch (ex: IllegalArgumentException) {
-            throwConfigFailure("Malformed logging properties '$path'", ex)
-        }
-        val protocols = HashMap<String, String>()
-        for (name in props.stringPropertyNames()) {
-            if (name.startsWith("appender.") && name.endsWith(".protocol")) {
-                val id = name.removePrefix("appender.").removeSuffix(".protocol")
-                protocols[id] = props.getProperty(name).trim()
-            }
-        }
-        for (name in props.stringPropertyNames()) {
-            inspectPropertyEntry(name, props.getProperty(name).trim(), path, protocols, findings)
-        }
-    }
-
-    private fun inspectPropertyEntry(
-        name: String,
-        value: String,
-        path: String,
-        protocols: Map<String, String>,
-        findings: MutableFindings,
-    ) {
-        if (value.isEmpty()) return
-        rejectJndiLookup(value, "logging property '$name'", path)
-        when {
-            name.startsWith("appender.") && name.endsWith(".type") -> {
-                rejectDynamicPlaceholder(value, "logging property '$name'", path)
-                rejectJndiTagOrType(value, path)
-                val id = name.removePrefix("appender.").removeSuffix(".type")
-                findings.recordTagOrType(value, protocols[id])
-            }
-            name == "handlers" || name.endsWith(".handlers") ->
-                value
-                    .split(HANDLER_LIST_SEPARATOR)
-                    .map(String::trim)
-                    .filter(String::isNotEmpty)
-                    .forEach { handler ->
-                        rejectDynamicPlaceholder(handler, "logging property '$name'", path)
-                        rejectJndiTagOrType(handler, path)
-                        if ('.' in handler) findings.recordClass(handler)
-                    }
-            name.startsWith("handler.") && (name.count { it == '.' } == 1 || name.endsWith(".class")) -> {
-                rejectDynamicPlaceholder(value, "logging property '$name'", path)
-                rejectJndiTagOrType(value, path)
-                if ('.' in value) findings.recordClass(value)
-            }
-        }
-    }
-
-    private fun rejectJndiTagOrType(
+    internal fun rejectJndiTagOrType(
         rawName: String,
         path: String,
     ) {
@@ -670,7 +432,7 @@ internal object LoggingConfigAnalyzer {
         }
     }
 
-    private fun rejectJndiLookup(
+    internal fun rejectJndiLookup(
         value: String,
         label: String,
         path: String,
@@ -683,7 +445,7 @@ internal object LoggingConfigAnalyzer {
         }
     }
 
-    private fun rejectDynamicPlaceholder(
+    internal fun rejectDynamicPlaceholder(
         value: String,
         label: String,
         path: String,
@@ -710,7 +472,7 @@ internal object LoggingConfigAnalyzer {
             throwConfigFailure("Failed reading XML '$path'", ex)
         }
 
-    private fun throwConfigFailure(
+    internal fun throwConfigFailure(
         message: String,
         cause: Throwable?,
     ): Nothing = throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, message, cause = cause)
