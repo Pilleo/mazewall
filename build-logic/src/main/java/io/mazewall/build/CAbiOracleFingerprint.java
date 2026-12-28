@@ -29,7 +29,7 @@ public abstract class CAbiOracleFingerprint implements ValueSource<String, CAbiO
         MessageDigest digest = sha256();
         hashCommandOutput(digest, List.of("cc", "--version"));
         digest.update((byte) '\0');
-        hashCommandOutput(digest, List.of("cc", "-std=c11", "-E", "-I" + includeDir, source));
+        hashCommandOutput(digest, List.of("cc", "-std=c11", "-E", "-P", "-I" + includeDir, source));
         return toHex(digest.digest());
     }
 

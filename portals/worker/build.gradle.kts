@@ -1,4 +1,5 @@
 import io.mazewall.build.FocusedTestTasks
+import io.mazewall.build.PortalNativeWorkerBinaryArgProvider
 import io.mazewall.build.PortalWorkerClasspathArgProvider
 import io.mazewall.build.configureJpmsModule
 import io.mazewall.build.registerKernelSourceSet
@@ -254,6 +255,17 @@ tasks.register<Exec>("nativeWorkerTestImage") {
     }
 }
 
+val portalNativeWorkerBinaryArgProvider =
+    objects.newInstance(PortalNativeWorkerBinaryArgProvider::class.java).apply {
+        workerBinary.set(nativeWorkerBinary)
+        workerTestBinary.set(nativeWorkerTestBinary)
+        existingBinaries.from(
+            fileTree(layout.buildDirectory.dir("native")) {
+                include("portal-native-worker", "portal-native-worker-test")
+            },
+        )
+    }
+
 fun Test.configureWorkerIntegrationSuite() {
     group = "verification"
     description = "Runs Linux Landlock and Seccomp worker isolation kernel tests."
@@ -263,8 +275,7 @@ fun Test.configureWorkerIntegrationSuite() {
     forkEvery = 0
     maxParallelForks = 1
     jvmArgumentProviders.add(portalWorkerCpArgProvider)
-    systemProperty("io.mazewall.portal.native.worker.binary", nativeWorkerBinary.get().asFile.absolutePath)
-    systemProperty("io.mazewall.portal.native.worker.test.binary", nativeWorkerTestBinary.get().asFile.absolutePath)
+    jvmArgumentProviders.add(portalNativeWorkerBinaryArgProvider)
 }
 
 tasks.register<Test>("integrationTest") {

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Adaptive 2-slot local Gradle wrapper with OS priority (nice/ionice) and shared systemd user-slice quota.
-# Keeps concurrent local agent checkouts responsive by reserving CPU headroom and throttling Gradle workers/forks
-# when sibling local builds are active. Never leaks the slot lock FD into spawned Gradle/Kotlin daemons.
+# Keeps concurrent local agent checkouts responsive by reserving CPU headroom and throttling Gradle workers
+# when sibling local builds are active without injecting configuration-cache-invalidating -P properties.
+# Never leaks the slot lock FD into spawned Gradle/Kotlin daemons.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -93,22 +94,10 @@ fi
 TOTAL_QUOTA=$(( HEADROOM_CPUS * 100 ))
 
 has_max_workers=false
-has_unit_forks=false
-has_fresh_forks=false
-is_subbuild=false
 for arg in "$@"; do
   case "$arg" in
     --max-workers|--max-workers=*|-Dorg.gradle.workers.max=*)
       has_max_workers=true
-      ;;
-    -Pmazewall.test.maxParallelForks=*)
-      has_unit_forks=true
-      ;;
-    -Pmazewall.freshJvm.maxParallelForks=*)
-      has_fresh_forks=true
-      ;;
-    -p|--project-dir|--project-dir=*)
-      is_subbuild=true
       ;;
   esac
 done
@@ -127,14 +116,6 @@ if (( OTHER_BUSY >= 1 )); then
   fi
   if [[ "$has_max_workers" == false ]]; then
     INJECTED_ARGS+=("--max-workers=${CONCURRENT_WORKERS}")
-  fi
-  if [[ "$is_subbuild" == false ]]; then
-    if [[ "$has_unit_forks" == false ]]; then
-      INJECTED_ARGS+=("-Pmazewall.test.maxParallelForks=1")
-    fi
-    if [[ "$has_fresh_forks" == false ]]; then
-      INJECTED_ARGS+=("-Pmazewall.freshJvm.maxParallelForks=1")
-    fi
   fi
   if (( ${#INJECTED_ARGS[@]} > 0 )); then
     echo "==> gradlew-polite: slot ${MY_SLOT}/${MAX_SLOTS} (concurrent: ${ACTIVE} active, slice quota ${TOTAL_QUOTA}%, injected: ${INJECTED_ARGS[*]})" >&2

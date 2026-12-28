@@ -103,7 +103,7 @@ dependencies {
     pmdCpd(libs.pmd.java)
 }
 
-val cpdSourceDirs =
+val cpdRelativeSourceDirs =
     listOf(
         "platform/src/main/kotlin",
         "detekt-rules/src/main/kotlin",
@@ -121,38 +121,27 @@ val cpdSourceDirs =
         "sbob/agent/src/main/kotlin",
         "sbob/spring-boot/src/main/kotlin",
         "sbob/adapters/src/main/kotlin",
-    ).map { layout.projectDirectory.dir(it).asFile }.filter { it.isDirectory }
+    ).filter {
+        layout.projectDirectory
+            .dir(it)
+            .asFile.isDirectory
+    }
 val cpdReportFile = layout.buildDirectory.file("reports/cpd/kotlin-cpd.txt")
 
-tasks.register<JavaExec>("cpdCheck") {
+tasks.register<io.mazewall.build.CpdCheckTask>("cpdCheck") {
     group = "verification"
     description = "Runs PMD Copy/Paste Detector (CPD) over active production Kotlin sources."
-    classpath = pmdCpd
-    mainClass.set("net.sourceforge.pmd.cli.PmdCli")
-    isIgnoreExitValue = false
-    cpdSourceDirs.forEach { dir ->
-        inputs.files(fileTree(dir) { include("**/*.kt") }).withPathSensitivity(PathSensitivity.RELATIVE)
-    }
-    outputs.file(cpdReportFile)
-    val reportPath = cpdReportFile.map { it.asFile.absolutePath }.get()
-    val dirArgs = cpdSourceDirs.flatMap { listOf("--dir", it.absolutePath) }
-    args(
-        listOf(
-            "cpd",
-            "--minimum-tokens",
-            // Exact green floor above the 153-token RuntimeProfileDocument DTO field list (next non-DTO hit: 136 tokens in portal codec emitters).
-            "154",
-            "--language",
-            "kotlin",
-            "--format",
-            "text",
-            "--report-file",
-            reportPath,
-        ) + dirArgs,
+    pmdClasspath.from(pmdCpd)
+    // Exact green floor above the 153-token RuntimeProfileDocument DTO field list (next non-DTO hit: 136 tokens in portal codec emitters).
+    minimumTokens.set(154)
+    relativeSourceDirs.set(cpdRelativeSourceDirs)
+    sourceFiles.from(
+        cpdRelativeSourceDirs.map { relDir ->
+            fileTree(layout.projectDirectory.dir(relDir)) { include("**/*.kt") }
+        },
     )
-    doFirst {
-        File(reportPath).parentFile.mkdirs()
-    }
+    repositoryRoot.set(layout.projectDirectory)
+    reportFile.set(cpdReportFile)
 }
 
 tasks.named("unitCheck") {

@@ -436,10 +436,10 @@ RUNNER
   fi
   set +e
   if [[ $mode == docker-force-fresh ]]; then
-    env "${sock_env[@]}" PATH="$test_path" XDG_CACHE_HOME="$case_dir/cache" MAZEWALL_FRESH_KERNEL_EVIDENCE=true \
+    env "${sock_env[@]}" PATH="$test_path" XDG_CACHE_HOME="$case_dir/cache" MAZEWALL_BUILD_SLOTS_DIR="$case_dir/slots" MAZEWALL_FRESH_KERNEL_EVIDENCE=true \
       git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" push "$case_dir/remote.git" main > "$case_dir/commit.log" 2>&1
   else
-    env "${sock_env[@]}" PATH="$test_path" XDG_CACHE_HOME="$case_dir/cache" \
+    env "${sock_env[@]}" PATH="$test_path" XDG_CACHE_HOME="$case_dir/cache" MAZEWALL_BUILD_SLOTS_DIR="$case_dir/slots" \
       git -C "$case_dir/repo" -c core.hooksPath="$case_dir/hooks" push "$case_dir/remote.git" main > "$case_dir/commit.log" 2>&1
   fi
   status=$?
