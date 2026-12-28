@@ -531,12 +531,13 @@ internal class WorkerOwnership(
             return
         }
         val nowNanos = System.nanoTime()
-        if (replacement.lastSpawnWasProbe) {
+        val cooledIfProbe = synchronized(registries.lifecycleGate) {
+            if (!replacement.lastSpawnWasProbe) return@synchronized null
             replacement.lastSpawnWasProbe = false
-            val cooled = synchronized(registries.lifecycleGate) {
-                RestartBudgetWindow.onProbeFailed(budget, replacement.budgetState, nowNanos).also { replacement.budgetState = it }
-            }
-            val until = (cooled.phase as? RestartCircuitPhase.Cooldown)?.untilNanos ?: (nowNanos + budget.windowNanos)
+            RestartBudgetWindow.onProbeFailed(budget, replacement.budgetState, nowNanos).also { replacement.budgetState = it }
+        }
+        if (cooledIfProbe != null) {
+            val until = (cooledIfProbe.phase as? RestartCircuitPhase.Cooldown)?.untilNanos ?: (nowNanos + budget.windowNanos)
             enterCooldown(until, (until - nowNanos).coerceAtLeast(1L))
             return
         }
@@ -607,23 +608,24 @@ internal class WorkerOwnership(
         val budget = policy.restartBudget ?: return ReplacementGateResult.Proceed
         val nowNanos = System.nanoTime()
         val tenantId = PortalTenantContext.currentTenant()
-        val step = synchronized(registries.lifecycleGate) {
-            RestartBudgetWindow.request(budget, replacement.budgetState, RestartCrashKind.CALL, nowNanos, tenantId = tenantId).also {
-                replacement.budgetState = it.state
+        val decision = synchronized(registries.lifecycleGate) {
+            val step = RestartBudgetWindow.request(budget, replacement.budgetState, RestartCrashKind.CALL, nowNanos, tenantId = tenantId)
+            replacement.budgetState = step.state
+            when (val d = step.decision) {
+                is RestartBudgetDecision.Allowed -> {
+                    replacement.lastSpawnWasProbe = d.isHalfOpenProbe
+                    replacement.cooldownUntilNanos = null
+                }
+                is RestartBudgetDecision.CooldownUntil,
+                RestartBudgetDecision.Exhausted,
+                -> replacement.lastSpawnWasProbe = false
             }
+            step.decision
         }
-        return when (val decision = step.decision) {
-            is RestartBudgetDecision.Allowed -> {
-                replacement.lastSpawnWasProbe = decision.isHalfOpenProbe
-                synchronized(registries.lifecycleGate) { replacement.cooldownUntilNanos = null }
-                ReplacementGateResult.Proceed
-            }
-            is RestartBudgetDecision.CooldownUntil -> {
-                replacement.lastSpawnWasProbe = false
-                ReplacementGateResult.Cooldown(decision.untilNanos, (decision.untilNanos - nowNanos).coerceAtLeast(1L))
-            }
+        return when (decision) {
+            is RestartBudgetDecision.Allowed -> ReplacementGateResult.Proceed
+            is RestartBudgetDecision.CooldownUntil -> ReplacementGateResult.Cooldown(decision.untilNanos, (decision.untilNanos - nowNanos).coerceAtLeast(1L))
             RestartBudgetDecision.Exhausted -> {
-                replacement.lastSpawnWasProbe = false
                 stopAdmissionAfterWorkerLoss("Portal worker restart budget exhausted")
                 ReplacementGateResult.Stop
             }

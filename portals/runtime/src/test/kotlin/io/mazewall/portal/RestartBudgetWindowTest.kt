@@ -82,6 +82,15 @@ class RestartBudgetWindowTest {
         // jitterSample = 1.0 -> +20% (still clamped to maxBackoff)
         assertEquals(Duration.ofMillis(120).toNanos(), RestartBudgetWindow.computeBackoffNanos(budget, 1, 1.0))
         assertEquals(Duration.ofMillis(350).toNanos(), RestartBudgetWindow.computeBackoffNanos(budget, 3, 1.0))
+        // Near Long.MAX_VALUE maxBackoff must clamp cleanly instead of overflowing to 1 ns
+        val hugeBudget =
+            PortalRestartBudget
+                .builder(maxRestarts = 1, window = Duration.ofSeconds(1))
+                .initialBackoff(Duration.ofNanos(Long.MAX_VALUE))
+                .maxBackoff(Duration.ofNanos(Long.MAX_VALUE))
+                .jitterRatio(0.5)
+                .build()
+        assertEquals(Long.MAX_VALUE, RestartBudgetWindow.computeBackoffNanos(hugeBudget, 1, 1.0))
     }
 
     @Test
@@ -120,9 +129,10 @@ class RestartBudgetWindowTest {
         val halfOpen = assertIs<RestartCircuitPhase.HalfOpen>(state.phase)
         assertTrue(halfOpen.probeInFlight)
 
-        // Concurrent second caller during HALF_OPEN is rejected
+        // Concurrent second caller during HALF_OPEN is rejected with bounded wait (no Long.MAX_VALUE sentinel)
         val sConcurrent = RestartBudgetWindow.request(budget, state, RestartCrashKind.CALL, nowNanos = probeAt + 1L, jitterSample = 0.5)
-        assertIs<RestartBudgetDecision.CooldownUntil>(sConcurrent.decision)
+        val concurrentCooldown = assertIs<RestartBudgetDecision.CooldownUntil>(sConcurrent.decision)
+        assertEquals(probeAt + 1L + budget.maxBackoffNanos, concurrentCooldown.untilNanos)
 
         // Probe failure re-enters COOLDOWN with escalated backoff
         val escalated = RestartBudgetWindow.onProbeFailed(budget, state, nowNanos = probeAt + 10L, jitterSample = 0.5)

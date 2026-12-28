@@ -129,7 +129,7 @@ internal object RestartBudgetWindow {
             return RestartBudgetStep(state, RestartBudgetDecision.Exhausted)
         }
         return when (val phase = state.phase) {
-            is RestartCircuitPhase.HalfOpen -> handleHalfOpen(state, phase)
+            is RestartCircuitPhase.HalfOpen -> handleHalfOpen(budget, state, phase, nowNanos)
             is RestartCircuitPhase.Cooldown -> handleCooldown(state, phase, nowNanos)
             is RestartCircuitPhase.Backoff -> handleBackoff(budget, state, phase, kind, maxForKind, nowNanos, tenantId, jitterSample)
             RestartCircuitPhase.Closed -> handleClosed(budget, state, kind, maxForKind, nowNanos, tenantId, jitterSample)
@@ -176,16 +176,21 @@ internal object RestartBudgetWindow {
                 }
             }
         val clampedSample = jitterSample.coerceIn(0.0, 1.0)
-        val jitterDelta = (raw * budget.jitterRatio * (clampedSample * 2.0 - 1.0)).toLong()
-        return (raw + jitterDelta).coerceIn(1L, budget.maxBackoffNanos)
+        val rawDouble = raw.toDouble()
+        val jitterDelta = rawDouble * budget.jitterRatio * (clampedSample * 2.0 - 1.0)
+        val adjusted = (rawDouble + jitterDelta).coerceIn(1.0, budget.maxBackoffNanos.toDouble())
+        return adjusted.toLong()
     }
 
     private fun handleHalfOpen(
+        budget: PortalRestartBudget,
         state: RestartBudgetState,
         phase: RestartCircuitPhase.HalfOpen,
+        nowNanos: Long,
     ): RestartBudgetStep {
         if (phase.probeInFlight) {
-            return RestartBudgetStep(state, RestartBudgetDecision.CooldownUntil(Long.MAX_VALUE))
+            val waitNanos = budget.maxBackoffNanos.takeIf { it > 0L } ?: budget.windowNanos
+            return RestartBudgetStep(state, RestartBudgetDecision.CooldownUntil(nowNanos + waitNanos))
         }
         val probing = state.copy(phase = RestartCircuitPhase.HalfOpen(probeInFlight = true))
         return RestartBudgetStep(probing, RestartBudgetDecision.Allowed(state.bootAttempts, isHalfOpenProbe = true))
