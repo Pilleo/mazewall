@@ -64,7 +64,7 @@ class InheritedFdChildProcessTest {
             assertNotNull(exitCode)
             assertEquals(137, exitCode)
         } finally {
-            child.closeAllStreams()
+            child.close()
         }
     }
 
@@ -91,7 +91,7 @@ class InheritedFdChildProcessTest {
             assertNotNull(exitCode)
             assertEquals(137, exitCode)
         } finally {
-            child.closeAllStreams()
+            child.close()
         }
     }
 
