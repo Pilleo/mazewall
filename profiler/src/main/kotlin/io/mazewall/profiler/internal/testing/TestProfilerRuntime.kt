@@ -30,6 +30,8 @@ import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.PrctlCommand
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.OnUnsupportedPlatform
+import io.mazewall.seccomp.BpfProgram
+import io.mazewall.seccomp.BpfStatus
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -119,6 +121,8 @@ internal object TestProfilerRuntime {
     private const val STEP1_FAST_SPIN_MS = 50L
     private const val COMMAND_SYNC_TIMEOUT_SEC = 10L
     private const val ALIGN_8 = 8L
+    private const val PREWARM_SOCKET_ITERS = 50
+    private const val PREWARM_POST_STEP1_ITERS = 300
 
     internal sealed interface SupportProbeResult {
         data object Supported : SupportProbeResult
@@ -393,6 +397,8 @@ internal object TestProfilerRuntime {
         samplerTid: Int,
     ): FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned> {
         sendHello(native, clientFd, inspectorTid, samplerTid)
+        val testFilter = TestProfilerBpfFilter.compile(arch)
+        val dummyAllow = TestProfilerBpfFilter.compileDummyAllow(arch)
         val handshake = TsyncHandshakeState()
         val futexNr = Syscall.FUTEX.numberFor(arch).toLong()
         var committed = false
@@ -406,7 +412,7 @@ internal object TestProfilerRuntime {
                         .daemon(true)
                         .inheritInheritableThreadLocals(false)
                         .name("mazewall-test-tsync-installer")
-                        .start { runTwoStepTsyncInstaller(native, arch, handshake, gateSegment) }
+                        .start { runTwoStepTsyncInstaller(native, arch, handshake, gateSegment, testFilter, dummyAllow) }
                 try {
                     val step1Result = awaitStep1(handshake)
                     val listenerFd = adoptAndNormalizeListener(step1Result, handshake)
@@ -440,14 +446,14 @@ internal object TestProfilerRuntime {
         arch: Arch,
         handshake: TsyncHandshakeState,
         gateSegment: ManagedSegment,
+        testFilter: BpfProgram<BpfStatus.Verified>,
+        dummyAllow: BpfProgram<BpfStatus.Verified>,
     ) {
         try {
             check(!Thread.currentThread().isVirtual) {
                 "Two-step TSYNC seccomp installation must execute on a platform thread"
             }
             NativeArena.ofConfined().use { arena ->
-                val testFilter = TestProfilerBpfFilter.compile(arch)
-                val dummyAllow = TestProfilerBpfFilter.compileDummyAllow(arch)
                 val packedTest = with(arena) { native.memory.newSockFProg(testFilter.instructions) }
                 val packedDummy = with(arena) { native.memory.newSockFProg(dummyAllow.instructions) }
                 val seccompNr = arch.seccompSyscallNumber.toLong()
@@ -496,20 +502,26 @@ internal object TestProfilerRuntime {
         val _ = handshake.tsyncOutcome.get()
         handshake.listenerResult.set(null)
         handshake.tsyncOutcome.set(Long.MIN_VALUE)
-        // Warm the exact descriptor-creating raw.syscall Success path (recordDescriptorAcquisition + NativeDescriptorReceipt).
-        val warmSock =
-            native.raw.syscall(
-                arch[Syscall.SOCKET].toLong(),
-                NativeArg.LongArg(NativeConstants.AF_UNIX.toLong()),
-                NativeArg.LongArg((NativeConstants.SOCK_STREAM or NativeConstants.SOCK_CLOEXEC).toLong()),
-                NativeArg.LongArg(0L),
-            )
-        warmSock.getFdOrThrow("prewarm socket", FileDescriptorRole.UnixSocket).close(native.fileSystem)
-        val _ = native.raw.syscall(seccompNr, modeArg, newListenerArg, NativeArg.NullArg)
-        val _ = native.raw.syscall(seccompNr, modeArg, tsyncArg, NativeArg.NullArg)
-        // Dry-run the handshake futex (returns EAGAIN while word == 0) to warm the 6-arg downcall handle.
+        // Warm the exact descriptor-creating raw.syscall Success path past HotSpot's C1 threshold.
+        val socketNr = arch[Syscall.SOCKET].toLong()
+        val domainArg = NativeArg.LongArg(NativeConstants.AF_UNIX.toLong())
+        val typeArg = NativeArg.LongArg((NativeConstants.SOCK_STREAM or NativeConstants.SOCK_CLOEXEC).toLong())
+        val protoArg = NativeArg.LongArg(0L)
+        repeat(PREWARM_SOCKET_ITERS) {
+            val warmSock = native.raw.syscall(socketNr, domainArg, typeArg, protoArg)
+            warmSock.getFdOrThrow("prewarm socket", FileDescriptorRole.UnixSocket).close(native.fileSystem)
+        }
+        // Warm the exact post-Step-1 call chain past C1 threshold before seccomp(NEW_LISTENER).
         val futexNr = Syscall.FUTEX.numberFor(arch).toLong()
         gateSegment.writeInt(0L, 0)
+        repeat(PREWARM_POST_STEP1_ITERS) {
+            val _ = installRawListener(native, seccompNr, modeArg, newListenerArg, NativeArg.NullArg)
+            val _ = runRawTsync(native, seccompNr, modeArg, tsyncArg, NativeArg.NullArg)
+            val _ = awaitHandshakeGate(native, futexNr, handshake, gateSegment)
+            handshake.listenerResult.set(null)
+            handshake.tsyncOutcome.set(Long.MIN_VALUE)
+        }
+        // Dry-run the handshake futex (returns EAGAIN while word == 0) to warm the 6-arg downcall handle.
         val _ =
             native.raw.syscall(
                 futexNr,
@@ -568,7 +580,7 @@ internal object TestProfilerRuntime {
         seccompNr: Long,
         modeArg: NativeArg.LongArg,
         newListenerArg: NativeArg.LongArg,
-        testProgArg: NativeArg.MemoryArg,
+        testProgArg: NativeArg,
     ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> {
         while (true) {
             val res = native.raw.syscall(seccompNr, modeArg, newListenerArg, testProgArg)
@@ -582,7 +594,7 @@ internal object TestProfilerRuntime {
         seccompNr: Long,
         modeArg: NativeArg.LongArg,
         tsyncArg: NativeArg.LongArg,
-        dummyProgArg: NativeArg.MemoryArg,
+        dummyProgArg: NativeArg,
     ): Long {
         while (true) {
             val res = native.raw.syscall(seccompNr, modeArg, tsyncArg, dummyProgArg)

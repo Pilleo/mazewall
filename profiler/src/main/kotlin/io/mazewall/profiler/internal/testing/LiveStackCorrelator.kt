@@ -1,8 +1,16 @@
 package io.mazewall.profiler.internal.testing
 
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.ManagedSegment
+import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.getFdOrThrow
+import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.close
+import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.syscall.Syscall
 import java.io.IOException
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -70,12 +78,23 @@ internal object LiveStackCorrelator {
 
     private fun readRawTaskComm(tid: Int): String? {
         if (tid <= 0) return null
-        return try {
-            Files.readString(Path.of("/proc/self/task/$tid/comm")).trim().ifEmpty { null }
-        } catch (_: IOException) {
-            null
-        } catch (_: SecurityException) {
-            null
+        val native = LinuxNative.snapshot()
+        return NativeArena.ofConfined().use { arena ->
+            val pathSeg = arena.allocateFrom("/proc/self/task/$tid/comm")
+            val openRes = native.fileSystem.open(pathSeg, OpenFlags(NativeConstants.O_RDONLY or NativeConstants.O_CLOEXEC), 0)
+            if (openRes !is LinuxNative.SyscallResult.Success) return@use null
+            val fd = openRes.getFdOrThrow("open /proc/self/task/$tid/comm", FileDescriptorRole.Generic)
+            try {
+                val buf = arena.allocate(COMM_READ_BYTES)
+                val readRes = native.memory.read(fd, buf, COMM_READ_BYTES)
+                if (readRes !is LinuxNative.SyscallResult.Success || readRes.value <= 0L) return@use null
+                val len = readRes.value.toInt().coerceAtMost(COMM_READ_BYTES.toInt())
+                val bytes = ByteArray(len)
+                ManagedSegment.copy(buf, 0L, bytes, 0, len)
+                String(bytes, StandardCharsets.UTF_8).trim().ifEmpty { null }
+            } finally {
+                if (fd.isLiveForIo()) fd.close(native.fileSystem)
+            }
         }
     }
 
@@ -538,6 +557,7 @@ internal object LiveStackCorrelator {
         )
 
     private const val LINUX_COMM_MAX_LEN = 15
+    private const val COMM_READ_BYTES = 32L
     private const val MIN_THREAD_ENUM_CAPACITY = 32
     private const val THREAD_ENUM_SLACK = 16
     private const val MAX_ENUM_ATTEMPTS = 4
