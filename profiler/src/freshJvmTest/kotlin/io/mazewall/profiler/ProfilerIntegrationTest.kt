@@ -238,7 +238,7 @@ class ProfilerIntegrationTest : BaseIntegrationTest() {
         )
 
         // Verify DSL has the correct builder and allowFsRead
-        assertTrue(dsl.contains("WorkerPolicyBuilder.denyList()"))
+        assertTrue(dsl.contains("WorkerPolicyBuilder.from("))
         assertTrue(dsl.contains("allowFsRead(\"/etc/hostname\")"))
     }
 
