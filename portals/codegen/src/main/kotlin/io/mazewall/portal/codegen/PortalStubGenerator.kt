@@ -328,7 +328,7 @@ internal object PortalStubGenerator {
                 .addModifiers(KModifier.PUBLIC)
                 .addSchemaIdentity(schemaId, hasBlob = schema.hasBlobParameters)
                 .apply {
-                    schema.methods.forEach { addProperty(methodIdProperty(constants.getValue(it.method), it.id)) }
+                    schema.methods.forEach { addProperty(methodIdProperty(constants.getValue(it.method), it.id, visibility = KModifier.PUBLIC)) }
                 }.addProperty(idsProperty)
                 .addFunction(handle.build())
                 .build()
@@ -471,7 +471,8 @@ internal object PortalStubGenerator {
     private fun methodIdProperty(
         name: String,
         id: Int,
-    ): PropertySpec = PropertySpec.builder(name, Int::class, KModifier.PRIVATE, KModifier.CONST).initializer("%L", id).build()
+        visibility: KModifier = KModifier.PRIVATE,
+    ): PropertySpec = PropertySpec.builder(name, Int::class, visibility, KModifier.CONST).initializer("%L", id).build()
 
     internal fun typeName(
         type: Type,

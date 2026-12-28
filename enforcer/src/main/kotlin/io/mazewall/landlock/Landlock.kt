@@ -271,8 +271,8 @@ internal object Landlock {
 
     internal fun getFullNetAccessMask(abi: Int): Long = LandlockAbiProfile(abi).fullNetAccessMask()
 
-    internal fun handleUnsupportedLandlock() {
-        val outcome = handleUnsupportedLandlockOutcome()
+    internal fun handleUnsupportedLandlock(fallback: Platform.FallbackBehavior = Platform.configuredFallback()) {
+        val outcome = handleUnsupportedLandlockOutcome(fallback)
         if (outcome is LandlockApplyResult.Rejected) {
             throw UnsupportedKernelFeatureException(outcome.reason)
         }
@@ -379,11 +379,12 @@ internal object Landlock {
     internal fun addJvmClasspathRules(
         ruleset: LandlockRuleset<RulesetState.Building>,
         accessFlags: Long,
+        environment: LandlockEnvironment = LandlockEnvironment.current(),
     ) {
-        System.getProperty("java.home")?.let { addRuleFollowSymlinks(ruleset, it, accessFlags) }
+        environment.javaHome?.let { addRuleFollowSymlinks(ruleset, it, accessFlags) }
 
         val seen = mutableSetOf<String>()
-        listOfNotNull(System.getProperty("java.class.path"), System.getProperty("jdk.module.path"))
+        listOfNotNull(environment.classpath, environment.modulePath)
             .asSequence()
             .flatMap { it.splitToSequence(File.pathSeparator) }
             .filter(String::isNotBlank)

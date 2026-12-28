@@ -79,7 +79,7 @@ class SupervisorNotificationCancellationTest {
 
     @Test
     fun `invalid notification id aborts immediately with ENOENT and TERMINATE`() {
-        val fixture = SupervisorBoundaryFixture()
+        SupervisorBoundaryFixture().use { fixture ->
         fixture.engine.onIoctl = { _, command, _ ->
             if (command == io.mazewall.ffi.NativeConstants.SECCOMP_IOCTL_NOTIF_ID_VALID) {
                 LinuxNative.SyscallResult.Error(io.mazewall.ffi.NativeConstants.ENOENT, -1L)
@@ -103,11 +103,12 @@ class SupervisorNotificationCancellationTest {
                 }
             }
         }
+        }
     }
 
     @Test
     fun `session wrapper forwards bindCompletionWakeup to delegate work`() {
-        val fixture = SupervisorBoundaryFixture()
+        SupervisorBoundaryFixture().use { fixture ->
         var signalled = false
         fixture.handler().retireAfter { handler ->
             NativeArena.ofConfined().use { arena ->
@@ -127,5 +128,6 @@ class SupervisorNotificationCancellationTest {
             }
         }
         assertEquals(false, signalled)
+        }
     }
 }

@@ -39,7 +39,7 @@ import java.util.concurrent.atomic.AtomicReference
 internal typealias NativeResult = LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>
 
 /** A scripted native boundary: no fake descriptor can reach a real closer or process. */
-internal class SupervisorBoundaryFixture {
+internal class SupervisorBoundaryFixture : AutoCloseable {
     val engine = MockNativeEngine()
     val sockets = MockSocketManager()
     val socket = TestFileDescriptors
@@ -52,7 +52,7 @@ internal class SupervisorBoundaryFixture {
     private val replyThread = AtomicReference<Thread>()
     private val completion = CountDownLatch(1)
     private val sessionClosed = CountDownLatch(1)
-    private val helperPool by lazy {
+    private val helperPoolLazy = lazy {
         SocketHelperPool(1, 64) {
             object : SocketHelper {
                 override fun execute(
@@ -103,6 +103,7 @@ internal class SupervisorBoundaryFixture {
             }
         }
     }
+    private val helperPool by helperPoolLazy
     var replyResult: NativeResult = success(0)
     var injectionResult: NativeResult = success(61)
     var decision = 1
@@ -271,6 +272,10 @@ internal class SupervisorBoundaryFixture {
             ),
             arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
         )
+    }
+
+    override fun close() {
+        if (helperPoolLazy.isInitialized()) helperPool.retire()
     }
 
     companion object {

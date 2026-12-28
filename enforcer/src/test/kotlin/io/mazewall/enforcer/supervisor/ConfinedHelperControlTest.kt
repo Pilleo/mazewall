@@ -443,6 +443,7 @@ class ConfinedHelperControlTest {
                     check(!thread.isAlive)
                     val session = retained.get(2, TimeUnit.SECONDS)
                     session.retire(ConfinedDeadline.mint(f.native) { 5_000_000_000 })
+                    attempts.filter { it.isLiveForIo() }.forEach { it.close(f.native.fileSystem) }
                 }
             }
         }

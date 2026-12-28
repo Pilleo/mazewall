@@ -29,61 +29,66 @@ class SupervisorReplyAllocationTest {
     fun `notification work poll failure propagates and closing handler terminates admission`(): List<DynamicTest> =
         listOf(false, true).map { fatal ->
             DynamicTest.dynamicTest(if (fatal) "fatal poll failure" else "ordinary poll failure") {
-                val fixture = SupervisorBoundaryFixture()
-                val failure: Throwable = if (fatal) OutOfMemoryError("poll failed") else IllegalStateException("poll failed")
-                val faults = AtomicInteger()
-                fixture.engine.memory.onWrite = { _, _, _ ->
-                    faults.incrementAndGet()
-                    throw failure
-                }
-                NativeArena.ofConfined().use { arena ->
-                    with(arena) {
-                        val handler = fixture.handler()
-                        val escaped = try {
-                            handler
-                                .beginNotification(
-                                    fixture.notification(arena, Arch.AMD64[Syscall.CLONE]),
-                                    arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
-                                    fixture.listener,
-                                    fixture.socket,
-                                    Deadline.afterMillis(30_000),
-                                ).retireAfter { work ->
-                                    assertEquals(NotificationProgress.Await, work.poll())
-                                    val waitUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-                                    while (System.nanoTime() < waitUntil) {
-                                        if (work.poll() !is NotificationProgress.Await) error("Expected poll failure before Ready")
-                                        Thread.onSpinWait()
-                                    }
-                                    error("Timed out waiting for poll failure")
-                                }
-                            null
-                        } catch (error: Throwable) {
-                            error
-                        }
-                        handler.retire()
-                        fixture.responseId = 43
-                        val next = fixture.notification(arena, Arch.AMD64[Syscall.CLONE]).also { it.writeLong(0, 43) }
-                        assertThrows(IllegalStateException::class.java) {
-                            handler.beginNotification(
-                                next,
+                verifyPollFailure(fatal)
+            }
+        }
+
+    private fun verifyPollFailure(fatal: Boolean) {
+        SupervisorBoundaryFixture().use { fixture ->
+            val failure: Throwable = if (fatal) OutOfMemoryError("poll failed") else IllegalStateException("poll failed")
+            val faults = AtomicInteger()
+            fixture.engine.memory.onWrite = { _, _, _ ->
+                faults.incrementAndGet()
+                throw failure
+            }
+            NativeArena.ofConfined().use { arena ->
+                with(arena) {
+                    val handler = fixture.handler()
+                    val escaped = try {
+                        handler
+                            .beginNotification(
+                                fixture.notification(arena, Arch.AMD64[Syscall.CLONE]),
                                 arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
                                 fixture.listener,
                                 fixture.socket,
                                 Deadline.afterMillis(30_000),
-                            )
-                        }
-                        assertAll(
-                            { assertSame(failure, escaped) },
-                            { assertEquals(1, faults.get()) },
-                            { assertEquals(emptyList<KernelReply>(), fixture.replies) },
-                            { assertEquals(emptyList<Int>(), fixture.closed) },
-                            { assertEquals(0, fixture.writeCount) },
-                            { assertEquals(1, fixture.sockets.closeCalledCount.get()) },
+                            ).retireAfter { work ->
+                                assertEquals(NotificationProgress.Await, work.poll())
+                                val waitUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                                while (System.nanoTime() < waitUntil) {
+                                    if (work.poll() !is NotificationProgress.Await) error("Expected poll failure before Ready")
+                                    Thread.onSpinWait()
+                                }
+                                error("Timed out waiting for poll failure")
+                            }
+                        null
+                    } catch (error: Throwable) {
+                        error
+                    }
+                    handler.retire()
+                    fixture.responseId = 43
+                    val next = fixture.notification(arena, Arch.AMD64[Syscall.CLONE]).also { it.writeLong(0, 43) }
+                    assertThrows(IllegalStateException::class.java) {
+                        handler.beginNotification(
+                            next,
+                            arena.allocate(Layouts.SECCOMP_NOTIF_RESP),
+                            fixture.listener,
+                            fixture.socket,
+                            Deadline.afterMillis(30_000),
                         )
                     }
+                    assertAll(
+                        { assertSame(failure, escaped) },
+                        { assertEquals(1, faults.get()) },
+                        { assertEquals(emptyList<KernelReply>(), fixture.replies) },
+                        { assertEquals(emptyList<Int>(), fixture.closed) },
+                        { assertEquals(0, fixture.writeCount) },
+                        { assertEquals(1, fixture.sockets.closeCalledCount.get()) },
+                    )
                 }
             }
         }
+    }
 
     @Test
     fun `closing in-flight async route disposes unconsumed effect without emitting a reply`() {

@@ -592,6 +592,7 @@ class LiveAuthorizationFlowTest {
             plan.retire()
             resources.close()
             runtime.drain(Duration.ofSeconds(5))
+            shutdownManager()
             loader.close()
         }
 
@@ -605,7 +606,17 @@ class LiveAuthorizationFlowTest {
             plan.retire()
             resources.close()
             runtime.drain(Duration.ofSeconds(5))
+            shutdownManager()
             loader.close()
+        }
+
+        private fun shutdownManager() {
+            val manager = io.mazewall.enforcer.api.execution.ManagedRuntimeWhiteBox
+                .readField(runtime, "manager") as java.util.concurrent.ThreadPoolExecutor
+            if (!manager.isTerminated) {
+                manager.shutdownNow()
+                manager.awaitTermination(5, TimeUnit.SECONDS)
+            }
         }
 
         private fun unregisterDomainFromRuntime() {
