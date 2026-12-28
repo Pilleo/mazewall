@@ -1,7 +1,7 @@
 package io.mazewall.enforcer.internal.supervisor
 
 /** Reuse the pure supervisor lifecycle for the helper's prepare/decision protocol. */
-internal object TraceeAuthorityDecisionMachine {
+internal object TraceeAuthorityDecisionPolicy {
     fun evaluate(
         prepared: SupervisorRoute,
         decision: SupervisorRoute,

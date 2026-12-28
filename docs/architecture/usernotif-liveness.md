@@ -25,7 +25,7 @@ last_verified: 2026-12-24
 
 - When mediation grants access to a resource (e.g., supervisor broker opening a verified path), use `SECCOMP_IOCTL_NOTIF_ADDFD` with `SECCOMP_ADDFD_FLAG_SEND` so fd installation and syscall completion occur atomically inside the kernel.
 - Never allow tracee-supplied path buffers read before `ID_VALID` re-check to authorize host opens; verify canonical roots (`O_PATH` / `openat2` + `RESOLVE_BENEATH`) before issuing `ADDFD`.
-- All supervised opens flow through `TraceeProcAuthority` -> `TraceeAuthorityExecution` (the legacy unpinned `OpenRouteExecutor` / `authorityRoots = null` fallback has been removed). Non-bypass JVM-authorized opens pin the authorized canonical parent directory via `O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` and execute `openat2` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS` to close symlink-swap TOCTOU races between `prepare()` and `execute()`. `SupervisorOpenPlan` never emits `resolve = 0L`.
+- All supervised opens flow through `TraceeProcAuthority` -> `TraceeAuthorityExecution` (the legacy unpinned `OpenRouteExecutor` / `authorityRoots = null` fallback has been removed). `TraceeProcAuthority.read()` uses kernel-atomic `process_vm_readv` (no non-atomic `/proc/<tid>/maps` pre/post checks and no `FOLL_FORCE` `pread(/proc/<tid>/mem)`), returning `EFAULT` directly on `PROT_NONE` or unmapped pages. Non-bypass JVM-authorized opens pin the authorized canonical parent directory via `O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` and execute `openat2` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS` to close symlink-swap TOCTOU races between `prepare()` and `execute()`. `SupervisorOpenPlan` never emits `resolve = 0L`.
 - Exec supervision (`execve`/`execveat`) via `USER_NOTIF` is unsupported and fails closed with `-EPERM` across all architectures (no dead `O_PATH` open or rewrite exchange); Live stack scoping (`OwnedStackScopingBootstrap`) is explicitly gated to Linux `AMD64`.
 - For Live stack scoping, supervisor-owned `ConfinedHelperControl.LiveAdmission` commits monotonic single-use `(invocation, publication)` consumption only when atomic `SECCOMP_IOCTL_NOTIF_ADDFD | SECCOMP_ADDFD_FLAG_SEND` succeeds (`Sent`), keeping `inFlight` held until reply completion and leaving consumption unadvanced on `NotificationGone` (`ENOENT`) or pre-`ADDFD` `ID_VALID` failure so legitimate `ERESTARTSYS`/`EINTR` retries succeed while replays fail closed with `-EPERM`.
 
@@ -36,7 +36,7 @@ last_verified: 2026-12-24
 
 ## Experimental `connect()` Supervision Caveats
 
-- `SupervisorSessionHandler` also includes experimental `USER_NOTIF` `connect()` mediation intended for outbound IP/CIDR filtering where Landlock TCP port rules alone are too coarse.
+- `SupervisorSessionHandler` also includes experimental `USER_NOTIF` `connect()` mediation intended for outbound IP/CIDR filtering where Landlock TCP port rules alone are too coarse. Authorized `connect()` routes execute through snapshot-copied `sockaddrBytes` on an imported socket FD (`SupervisorRoute.InjectFd`), never `SECCOMP_USER_NOTIF_FLAG_CONTINUE`.
 - **Limitations**: This path is currently unqualified for production Loom or arbitrary carrier-thread pools. Socket address structs in tracee memory remain subject to TOCTOU races if shared across threads; `ID_VALID` catches thread death, not concurrent mutation of tracee stack/heap buffers by a sibling thread unless isolated. Production workloads requiring strict host/network isolation should use `CLONE_NEWNET` or Portal worker boundaries instead.
 
 ## Out-of-Process Daemon Self-Confinement

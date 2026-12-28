@@ -61,8 +61,8 @@ internal class TraceeAuthorityExecution(
         }
         val route = when (kind) {
             is SupervisedKind.Open -> {
-                val openFlags = SupervisorNotificationMachine.extractOpenFlags(notification.nr, notification.args, arguments.openHow, arch)
-                val readOnlyEligible = openFlags != null && SupervisorNotificationMachine.isReadOnlyBypassEligible(openFlags, arch)
+                val openFlags = SupervisorNotificationRouter.extractOpenFlags(notification.nr, notification.args, arguments.openHow, arch)
+                val readOnlyEligible = openFlags != null && SupervisorNotificationRouter.isReadOnlyBypassEligible(openFlags, arch)
                 val matchedRoot = if (resolvedPath != null && readOnlyEligible) bypass.firstOrNull { isUnder(resolvedPath, it) } else null
                 when {
                     resolvedPath == null -> SupervisorRoute.Abort(NativeConstants.EPERM, "unresolved open path")
@@ -210,7 +210,7 @@ internal class TraceeAuthorityExecution(
                 canonicalRoot.relativize(canonicalTarget).toString().ifEmpty { "." }
             }
         return when {
-            !SupervisorNotificationMachine.isReadOnlyBypassEligible(flags, arch) -> SupervisorDescriptorResult.Denied(NativeConstants.EPERM)
+            !SupervisorNotificationRouter.isReadOnlyBypassEligible(flags, arch) -> SupervisorDescriptorResult.Denied(NativeConstants.EPERM)
             pinnedDir == null -> SupervisorDescriptorResult.Denied(NativeConstants.EPERM)
             else -> openRelativeUnderPinnedDir(pinnedDir, relative, flags, mode)
         }

@@ -49,7 +49,7 @@ internal sealed interface SupervisorRoute {
     ) : TerminalSupervisorRoute
 }
 
-internal object SupervisorNotificationMachine {
+internal object SupervisorNotificationRouter {
     fun classify(
         nr: SyscallNumber,
         arch: Arch,

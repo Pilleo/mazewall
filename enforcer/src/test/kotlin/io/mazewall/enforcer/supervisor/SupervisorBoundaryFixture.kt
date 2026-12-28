@@ -63,7 +63,7 @@ internal class SupervisorBoundaryFixture {
                 override fun executeAuthority(job: TraceeAuthorityJob): SupervisorReplyEffect {
                     val notification = job.notification
                     val arch = Arch.fromAudit(notification.arch)
-                    val kind = SupervisorNotificationMachine.classify(SyscallNumber(notification.nr), arch)
+                    val kind = SupervisorNotificationRouter.classify(SyscallNumber(notification.nr), arch)
                     val path = if (kind is io.mazewall.platform.seccomp.SupervisedKind.Open) "/tmp/task8-target" else null
                     val addr = if (kind is io.mazewall.platform.seccomp.SupervisedKind.Connect) byteArrayOf(2, 0, 0, 80, 127, 0, 0, 1) else null
                     val resolved = path?.let {
@@ -77,7 +77,7 @@ internal class SupervisorBoundaryFixture {
                             is BypassPaths.PathResolution.Missing, is BypassPaths.PathResolution.Unsafe -> null
                         }
                     }
-                    val route = SupervisorNotificationMachine.evaluateFastPath(kind, resolved, path, openFlags = 0L, arch = arch)
+                    val route = SupervisorNotificationRouter.evaluateFastPath(kind, resolved, path, openFlags = 0L, arch = arch)
                     job.prepared.complete(TraceeAuthoritySnapshot(0, path, resolved?.toString(), route, addr))
                     val decision = job.decision.join()
                     return when (val decided = decision.route) {

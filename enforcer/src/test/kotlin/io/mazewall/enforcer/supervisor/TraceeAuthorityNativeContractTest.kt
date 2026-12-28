@@ -141,11 +141,11 @@ class TraceeAuthorityNativeContractTest {
             val execution = TraceeAuthorityExecution(LinuxNative, authority, notification(nr, longArrayOf(-1, peer, 0, 0, 0, 0)), emptyList())
             assertEquals(SupervisorRoute.AskJvm, execution.prepare().route)
             for (verdict in listOf(JvmVerdict.Allow, JvmVerdict.InjectFd)) {
-                val decided = TraceeAuthorityDecisionMachine.evaluate(SupervisorRoute.AskJvm, SupervisorNotificationMachine.evaluateJvm(SupervisedKind.Accept, verdict))
+                val decided = TraceeAuthorityDecisionPolicy.evaluate(SupervisorRoute.AskJvm, SupervisorNotificationRouter.evaluateJvm(SupervisedKind.Accept, verdict))
                 assertEquals(SupervisorRoute.Continue, decided)
                 assertEquals(SupervisorReplyEffect.Continue, execution.execute(TraceeAuthorityDecision(decided, null)))
             }
-            val denied = TraceeAuthorityDecisionMachine.evaluate(SupervisorRoute.AskJvm, SupervisorNotificationMachine.evaluateJvm(SupervisedKind.Accept, JvmVerdict.Deny(1)))
+            val denied = TraceeAuthorityDecisionPolicy.evaluate(SupervisorRoute.AskJvm, SupervisorNotificationRouter.evaluateJvm(SupervisedKind.Accept, JvmVerdict.Deny(1)))
             assertEquals(SupervisorReplyEffect.Error(1), execution.execute(TraceeAuthorityDecision(denied, null)))
         }
     }
@@ -162,7 +162,7 @@ class TraceeAuthorityNativeContractTest {
                 SupervisedKind.Unknown to Int.MAX_VALUE,
             )) {
                 val execution = TraceeAuthorityExecution(LinuxNative, authority, notification(nr, LongArray(6)), emptyList())
-                val decided = TraceeAuthorityDecisionMachine.evaluate(SupervisorRoute.AskJvm, SupervisorNotificationMachine.evaluateJvm(kind, JvmVerdict.Allow))
+                val decided = TraceeAuthorityDecisionPolicy.evaluate(SupervisorRoute.AskJvm, SupervisorNotificationRouter.evaluateJvm(kind, JvmVerdict.Allow))
                 assertEquals(SupervisorReplyEffect.Error(), execution.execute(TraceeAuthorityDecision(SupervisorRoute.Continue, null)))
                 assertNotEquals(SupervisorRoute.Continue, decided)
             }
