@@ -146,6 +146,38 @@ class ElfDynamicDependencyParserTest {
         }
     }
 
+    @Test
+    fun `rejects DT_RPATH DT_RUNPATH DT_FILTER and DT_AUXILIARY dynamic tags`(
+        @TempDir tempDir: Path,
+    ) {
+        val forbidden =
+            listOf(
+                15L to "DT_RPATH",
+                29L to "DT_RUNPATH",
+                0x7fffffffL to "DT_FILTER",
+                0x7ffffffdL to "DT_AUXILIARY",
+            )
+        for ((tag, name) in forbidden) {
+            val elf = tempDir.resolve("forbidden-$name.so")
+            Files.write(
+                elf,
+                buildSyntheticElf64(
+                    order = ByteOrder.LITTLE_ENDIAN,
+                    elfType = ElfDynamicDependencyParser.ET_DYN,
+                    machine = ElfDynamicDependencyParser.EM_X86_64,
+                    soname = null,
+                    needed = listOf("libc.so.6"),
+                    extraDynEntries = listOf(tag to 0L),
+                ),
+            )
+            val err =
+                assertFailsWith<IllegalArgumentException>("Expected $name (tag=$tag) to fail closed") {
+                    ElfDynamicDependencyParser.parse(elf, expectedMachine = ElfDynamicDependencyParser.EM_X86_64)
+                }
+            assertTrue(err.message.orEmpty().contains(name), "Error message must mention $name: ${err.message}")
+        }
+    }
+
     private fun buildSyntheticElf64(
         order: ByteOrder,
         elfType: Int,
@@ -154,6 +186,7 @@ class ElfDynamicDependencyParserTest {
         needed: List<String>,
         omitDtNull: Boolean = false,
         unterminatedStrtab: Boolean = false,
+        extraDynEntries: List<Pair<Long, Long>> = emptyList(),
     ): ByteArray {
         val strtabStream = ArrayList<Byte>()
         strtabStream.add(0)
@@ -171,6 +204,7 @@ class ElfDynamicDependencyParserTest {
         val dynEntries = ArrayList<Pair<Long, Long>>()
         neededOffsets.forEach { dynEntries.add(1L to it) } // DT_NEEDED
         sonameOffset?.let { dynEntries.add(14L to it) } // DT_SONAME
+        dynEntries.addAll(extraDynEntries)
         dynEntries.add(5L to 0x2000L) // DT_STRTAB
         dynEntries.add(10L to strtabBytes.size.toLong()) // DT_STRSZ
         if (!omitDtNull) dynEntries.add(0L to 0L) // DT_NULL

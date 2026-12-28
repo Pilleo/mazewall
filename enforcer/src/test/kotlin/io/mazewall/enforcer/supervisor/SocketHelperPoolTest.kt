@@ -312,4 +312,29 @@ class SocketHelperPoolTest {
             assertTrue(secondCloseDone.await(5, TimeUnit.SECONDS))
         }
     }
+
+    @Test
+    fun `isClosedLocked reflects session and pool retirement`() {
+        val pool = SocketHelperPool(1, 1) {
+            object : SocketHelper {
+                override fun execute(
+                    operation: SocketOperation,
+                    socket: SupervisorOwnedFd,
+                ): SocketHelperResult = SocketHelperResult.Connected
+
+                override fun retire() = Unit
+            }
+        }
+        val firstSession = pool.session()
+        val secondSession = pool.session()
+        assertFalse(firstSession.isClosedLocked())
+        assertFalse(secondSession.isClosedLocked())
+
+        firstSession.retire()
+        assertTrue(firstSession.isClosedLocked())
+        assertFalse(secondSession.isClosedLocked())
+
+        pool.retire()
+        assertTrue(secondSession.isClosedLocked())
+    }
 }

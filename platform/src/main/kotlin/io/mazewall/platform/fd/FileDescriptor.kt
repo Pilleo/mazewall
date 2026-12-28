@@ -289,7 +289,9 @@ public class FdLifecycle(
     public val role: FileDescriptorRole,
     public val ownership: FdOwnership,
     @Volatile public var closed: Boolean,
-)
+) {
+    internal var closeRetirementLatch: java.util.concurrent.CountDownLatch? = null
+}
 
 /**
  * Legacy adapter marker for a pre-dispatch failure. Ownership is determined by the
@@ -300,6 +302,19 @@ public class PreDispatchCloseFailure internal constructor(
     message: String,
     cause: Throwable,
 ) : RuntimeException(message, cause)
+
+private fun awaitUninterruptibly(latch: java.util.concurrent.CountDownLatch) {
+    var interrupted = false
+    while (true) {
+        try {
+            latch.await()
+            break
+        } catch (_: InterruptedException) {
+            interrupted = true
+        }
+    }
+    if (interrupted) Thread.currentThread().interrupt()
+}
 
 private sealed interface CloseOutcome {
     data object Completed : CloseOutcome
@@ -438,19 +453,49 @@ public class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O :
         onTerminalFailure: (Throwable) -> Unit = {},
     ) {
         check(owner === this) { "Owner token mismatch during close" }
-        val closeFailure =
+        var isOwner = false
+        var closeFailure: Throwable? = null
+        val latch =
             synchronized(lifecycle) {
-                if (!needsKernelClose()) return
-                val failure = dispatchClose(owner, native)
-                lifecycle.closed = true
-                failure
-            }
-        val _ = FdEpoch.retire(value, lifecycle.generation)
-        val arenaFailure = synchronized(lifecycle) { closeArena(closeFailure) }
-        arenaFailure?.let {
+                if (!needsKernelClose()) {
+                    lifecycle.closeRetirementLatch
+                } else {
+                    closeFailure = dispatchClose(owner, native)
+                    isOwner = true
+                    java.util.concurrent.CountDownLatch(1).also {
+                        lifecycle.closeRetirementLatch = it
+                        lifecycle.closed = true
+                    }
+                }
+            } ?: return
+        if (!isOwner) {
+            awaitUninterruptibly(latch)
+            return
+        }
+        finishTerminalClose(closeFailure, latch)?.let {
             onTerminalFailure(it)
             throw it
         }
+    }
+
+    private fun finishTerminalClose(
+        closeFailure: Throwable?,
+        latch: java.util.concurrent.CountDownLatch,
+    ): Throwable? {
+        var failure = closeFailure
+        try {
+            failure = FailureBoundary.foldFailure(failure) { val _ = FdEpoch.retire(value, lifecycle.generation) }
+        } finally {
+            try {
+                synchronized(lifecycle) { failure = closeArena(failure) }
+            } finally {
+                synchronized(lifecycle) {
+                    if (lifecycle.closeRetirementLatch === latch) lifecycle.closeRetirementLatch = null
+                }
+                latch.countDown()
+            }
+        }
+        return failure
     }
 
     /**

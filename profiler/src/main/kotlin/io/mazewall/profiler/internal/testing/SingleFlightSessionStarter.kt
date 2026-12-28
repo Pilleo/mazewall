@@ -1,5 +1,6 @@
 package io.mazewall.profiler.internal.testing
 
+import io.mazewall.platform.fd.FailureBoundary
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicReference
 
@@ -82,10 +83,14 @@ internal class SingleFlightSessionStarter<T : Any>(
                 }
             }
         if (discard) {
-            onDiscard(result)
             val err = IllegalStateException("TestProfiler.shutdown() was called while the supervisor session was starting.")
-            inFlight.completeExceptionally(err)
-            throw err
+            var finalFailure: Throwable = err
+            try {
+                finalFailure = FailureBoundary.foldFailure(err) { onDiscard(result) } ?: err
+            } finally {
+                inFlight.completeExceptionally(finalFailure)
+            }
+            throw finalFailure
         }
         inFlight.complete(result)
         return result

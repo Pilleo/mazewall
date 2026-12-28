@@ -100,7 +100,8 @@ internal class PortalOperationOwner(
             }
             if (candidate == null) {
                 dispatchPermits.release()
-                return
+                if (synchronized(queueLock) { pendingQueue.isEmpty() }) return
+                continue
             }
             if (candidate.isEnded()) {
                 dispatchPermits.release()
