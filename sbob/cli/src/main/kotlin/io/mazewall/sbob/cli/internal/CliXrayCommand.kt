@@ -1,15 +1,11 @@
 package io.mazewall.sbob.cli.internal
 
-import io.mazewall.sbob.core.DependencyXrayOptions
 import io.mazewall.sbob.core.DependencyXrayScanner
 import io.mazewall.sbob.core.XrayCompleteness
 import io.mazewall.sbob.core.XrayOutputFormat
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
-import java.io.IOException
 import java.io.PrintWriter
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
 
@@ -22,24 +18,9 @@ internal object CliXrayCommand {
         parsed: ParsedCliArgs,
         out: PrintWriter,
     ) {
-        val provided = inputFlags.filter { parsed.optionalSingle(it) != null }
-        if (provided.size != 1) {
-            throw SbobFailureException(
-                ExitCode.ERR_INVALID_CONFIGURATION,
-                "Expected exactly one of --image, --rootfs-dir, --jar, or --dir (got ${provided.map { "--$it" }})",
-            )
-        }
-        val mode = provided.first()
-        val targetPath = Path.of(parsed.requiredSingle(mode))
+        val (mode, targetPath) = CliXrayOptionsSupport.resolveSingleInput(parsed, inputFlags)
         val format = parseFormat(parsed.optionalSingle("format"))
-        val maxWitnesses = parseMaxWitnesses(parsed.optionalSingle("max-witnesses"))
-        val options =
-            DependencyXrayOptions(
-                platform = parsed.optionalSingle("platform"),
-                imageTag = parsed.optionalSingle("image-tag"),
-                maxWitnessesPerCategory = maxWitnesses,
-                targetJdkHome = parsed.optionalSingle("target-jdk-home")?.let(Path::of),
-            )
+        val options = CliXrayOptionsSupport.parseOptions(parsed)
         val report =
             when (mode) {
                 "image" -> DependencyXrayScanner.scanImage(targetPath, options)
@@ -49,7 +30,7 @@ internal object CliXrayCommand {
             }
         val rendered = report.render(format)
         val outputPath = parsed.optionalSingle("output")?.let(Path::of)
-        outputPath?.let { writeOutput(it, rendered) }
+        outputPath?.let { CliXrayOptionsSupport.writeUtf8File(it, rendered, "X-Ray output") }
         if (format == XrayOutputFormat.HTML && outputPath != null) {
             out.println(
                 "SBoB X-Ray: ${report.subjectName} | completeness=${report.completeness.name} | " +
@@ -85,30 +66,5 @@ internal object CliXrayCommand {
                     "Unsupported --format '$raw'; expected text | markdown | json | html",
                 )
         }
-    }
-
-    private fun writeOutput(
-        dest: Path,
-        rendered: String,
-    ) {
-        try {
-            dest.parent?.let { Files.createDirectories(it) }
-            Files.writeString(dest, rendered, StandardCharsets.UTF_8)
-        } catch (ex: IOException) {
-            throw SbobFailureException(
-                ExitCode.ERR_INVALID_CONFIGURATION,
-                "Failed to write X-Ray output to '$dest': ${ex.message.orEmpty()}",
-                cause = ex,
-            )
-        }
-    }
-
-    private fun parseMaxWitnesses(raw: String?): Int {
-        if (raw == null) return DependencyXrayOptions.DEFAULT_MAX_WITNESSES
-        return raw.toIntOrNull()?.takeIf { it >= 1 }
-            ?: throw SbobFailureException(
-                ExitCode.ERR_INVALID_CONFIGURATION,
-                "Invalid --max-witnesses '$raw'; expected positive integer",
-            )
     }
 }

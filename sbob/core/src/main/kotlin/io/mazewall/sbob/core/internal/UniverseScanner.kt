@@ -1,10 +1,6 @@
 package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.core.ClasspathUniverse
-import io.mazewall.sbob.core.LibraryJarOrigin
-import io.mazewall.sbob.core.SnapshotUniverse
-import io.mazewall.sbob.core.UniverseIdentity
-import io.mazewall.sbob.core.UniverseIndex
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.RuntimeKind
@@ -15,8 +11,6 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.IOException
-import java.lang.classfile.Attributes
-import java.lang.classfile.ClassFile
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -30,19 +24,19 @@ import kotlin.io.path.invariantSeparatorsPathString
 
 internal object UniverseScanner {
     private const val BOOT_INF_PREFIX = "BOOT-INF/"
-    private const val BOOT_INF_CLASSES = "BOOT-INF/classes/"
-    private const val BOOT_INF_LIB = "BOOT-INF/lib/"
+    internal const val BOOT_INF_CLASSES = "BOOT-INF/classes/"
+    internal const val BOOT_INF_LIB = "BOOT-INF/lib/"
     private const val BOOT_INF_CLASSPATH_IDX = "BOOT-INF/classpath.idx"
     private const val WEB_INF_PREFIX = "WEB-INF/"
-    private const val WEB_INF_CLASSES = "WEB-INF/classes/"
-    private const val WEB_INF_LIB = "WEB-INF/lib/"
+    internal const val WEB_INF_CLASSES = "WEB-INF/classes/"
+    internal const val WEB_INF_LIB = "WEB-INF/lib/"
     private const val WEB_INF_CLASSPATH_IDX = "WEB-INF/classpath.idx"
-    private const val PLAIN_LIB = "lib/"
-    private const val META_INF_PREFIX = "META-INF/"
-    private const val CLASS_SUFFIX = ".class"
-    private const val MODULE_INFO_CLASS = "module-info.class"
-    private const val JAR_MANIFEST = "META-INF/MANIFEST.MF"
-    private const val VERSIONS_PREFIX = "META-INF/versions/"
+    internal const val PLAIN_LIB = "lib/"
+    internal const val META_INF_PREFIX = "META-INF/"
+    internal const val CLASS_SUFFIX = ".class"
+    internal const val MODULE_INFO_CLASS = "module-info.class"
+    internal const val JAR_MANIFEST = "META-INF/MANIFEST.MF"
+    internal const val VERSIONS_PREFIX = "META-INF/versions/"
     private const val MIN_MULTI_RELEASE_VERSION = 9
     private const val HEX_BUFFER_CAPACITY = 4096
     private val linuxSharedLibraryName = Regex(""".*\.so(\.\d+)*""")
@@ -369,408 +363,6 @@ internal object UniverseScanner {
         digest.update(content)
     }
 
-    private class UniverseBuilder(
-        private val runtimeKind: RuntimeKind,
-        private val packagingLayout: PackagingLayout,
-        private val jarName: String,
-        private val unsealedArchiveSha256: String,
-        private val isSignedOuterJar: Boolean,
-        private val hasNestedRoot: Boolean,
-        private val hasGenuineNestedLauncher: Boolean = false,
-        private val manifestMainClass: String? = null,
-        initialManifest: Map<String, String> = emptyMap(),
-        private val canonicalHashOverride: String? = null,
-    ) {
-        private val canonicalEntries = TreeMap<String, ByteArray>()
-        private val mainAttributes = linkedMapOf<String, String>().apply { putAll(initialManifest) }
-        private val appClasses = sortedSetOf<String>()
-        private val libClasses = sortedSetOf<String>()
-        private val loaderClasses = sortedSetOf<String>()
-        private val classBytesByName = linkedMapOf<String, ByteArray>()
-        private val resourcesByPath = linkedMapOf<String, MutableList<ByteArray>>()
-        private val nativeLibs = mutableListOf<ClasspathUniverse.NativeLibraryEntry>()
-        private val versionedClassBytes = TreeMap<String, MutableMap<Int, ByteArray>>()
-        private val outerVersionedAppClasses = TreeMap<String, MutableMap<Int, ByteArray>>()
-        private val appJarVersionedClasses = TreeMap<String, MutableMap<Int, ByteArray>>()
-        private var outerMultiRelease = false
-        private val libraryJarNames = sortedSetOf<String>()
-        private val libraryOriginsByJar = TreeMap<String, LibraryJarOrigin>()
-        private val classToLibraryJar = LinkedHashMap<String, String>()
-        private val versionedClassJar = LinkedHashMap<String, String>()
-
-        fun ingestTopLevelEntry(
-            name: String,
-            content: ByteArray,
-        ) {
-            canonicalEntries[name] = content
-            if (name == JAR_MANIFEST) {
-                parseManifest(content)
-                outerMultiRelease = isMultiReleaseManifest(content, jarName)
-                return
-            }
-            if (hasNestedRoot) {
-                ingestNestedRootEntry(name, content)
-            } else {
-                ingestFlatEntry(name, content)
-            }
-        }
-
-        private fun ingestNestedRootEntry(
-            name: String,
-            content: ByteArray,
-        ) {
-            when {
-                hasGenuineNestedLauncher && isNestedLoaderClassPath(name, manifestMainClass) -> {
-                    val internal = name.removeSuffix(CLASS_SUFFIX)
-                    loaderClasses.add(internal)
-                    classBytesByName.putIfAbsent(internal, content)
-                }
-                name.startsWith(BOOT_INF_CLASSES) -> ingestAppEntry(BOOT_INF_CLASSES, name.removePrefix(BOOT_INF_CLASSES), content)
-                name.startsWith(WEB_INF_CLASSES) -> ingestAppEntry(WEB_INF_CLASSES, name.removePrefix(WEB_INF_CLASSES), content)
-                (name.startsWith(BOOT_INF_LIB) || name.startsWith(WEB_INF_LIB)) && name.endsWith(".jar") ->
-                    ingestLibraryJar(name, content)
-                !hasGenuineNestedLauncher -> ingestFlatEntry(name, content)
-                else -> ingestGenericResourceOrNative(name, content)
-            }
-        }
-
-        private fun ingestFlatEntry(
-            name: String,
-            content: ByteArray,
-        ) {
-            val overlay = parseVersionedClassEntry(name)
-            when {
-                overlay != null ->
-                    outerVersionedAppClasses.getOrPut(overlay.second) { TreeMap() }.putIfAbsent(overlay.first, content)
-                name.startsWith(PLAIN_LIB) && name.endsWith(".jar") -> ingestLibraryJar(name, content)
-                !name.startsWith(META_INF_PREFIX) && name.endsWith(CLASS_SUFFIX) && name != MODULE_INFO_CLASS -> {
-                    val internal = name.removeSuffix(CLASS_SUFFIX)
-                    if (classBytesByName.putIfAbsent(internal, content) == null) {
-                        appClasses.add(internal)
-                    }
-                }
-                else -> ingestGenericResourceOrNative(name, content)
-            }
-        }
-
-        fun putManifestAttributeIfAbsent(
-            key: String,
-            value: String,
-        ) {
-            if (value.isNotBlank()) {
-                mainAttributes.putIfAbsent(key, value)
-            }
-        }
-
-        fun ingestAppJar(
-            jarEntryPath: String,
-            jarBytes: ByteArray,
-        ) {
-            canonicalEntries.putIfAbsent(jarEntryPath, jarBytes)
-            val (_, nestedEntries) = ZipHygieneScanner.readVerifiedEntries(jarBytes, jarEntryPath, allowDuplicateDirectories = true)
-            val isMr = ingestAppJarManifest(nestedEntries[JAR_MANIFEST], jarEntryPath)
-            val appVersioned = HashMap<String, MutableMap<Int, ByteArray>>()
-            for ((entryName, bytes) in nestedEntries) {
-                ingestAppJarEntry(entryName, bytes, appVersioned)
-            }
-            if (isMr) {
-                mergeAppJarOverlays(appVersioned)
-            }
-        }
-
-        private fun ingestAppJarManifest(
-            manifestBytes: ByteArray?,
-            jarEntryPath: String,
-        ): Boolean {
-            manifestBytes ?: return false
-            val attrs = parseManifestSafe(manifestBytes, jarEntryPath).mainAttributes
-            attrs.getValue("Main-Class")?.trim()?.let { putManifestAttributeIfAbsent("Main-Class", it) }
-            attrs.getValue("Start-Class")?.trim()?.let { putManifestAttributeIfAbsent("Start-Class", it) }
-            return attrs.getValue("Multi-Release")?.trim()?.equals("true", ignoreCase = true) == true
-        }
-
-        private fun ingestAppJarEntry(
-            entryName: String,
-            bytes: ByteArray,
-            appVersioned: MutableMap<String, MutableMap<Int, ByteArray>>,
-        ) {
-            val overlay = parseVersionedClassEntry(entryName)
-            when {
-                entryName == JAR_MANIFEST -> Unit
-                overlay != null -> appVersioned.getOrPut(overlay.second) { TreeMap() }.putIfAbsent(overlay.first, bytes)
-                !entryName.startsWith(META_INF_PREFIX) && entryName.endsWith(CLASS_SUFFIX) && entryName != MODULE_INFO_CLASS -> {
-                    val internal = entryName.removeSuffix(CLASS_SUFFIX)
-                    if (classBytesByName.putIfAbsent(internal, bytes) == null) {
-                        appClasses.add(internal)
-                    }
-                }
-                else -> ingestGenericResourceOrNative(entryName, bytes)
-            }
-        }
-
-        private fun mergeAppJarOverlays(appVersioned: Map<String, Map<Int, ByteArray>>) {
-            for ((internal, byVer) in appVersioned) {
-                val target = appJarVersionedClasses.getOrPut(internal) { TreeMap() }
-                byVer.forEach { (v, b) -> target.putIfAbsent(v, b) }
-            }
-        }
-
-        fun ingestLibraryJar(
-            jarEntryPath: String,
-            jarBytes: ByteArray,
-        ) {
-            canonicalEntries.putIfAbsent(jarEntryPath, jarBytes)
-            val jarName = jarEntryPath.substringAfterLast('/')
-            libraryJarNames.add(jarName)
-            val (_, nestedEntries) = ZipHygieneScanner.readVerifiedEntries(jarBytes, jarEntryPath, allowDuplicateDirectories = true)
-            val canonicalSha = computeCanonicalHash(nestedEntries)
-            val insertedBase = HashSet<String>()
-            val versioned = HashMap<String, MutableMap<Int, ByteArray>>()
-            val jarCoords = TreeMap<String, MutableSet<String>>()
-            val jarManifestModules = sortedSetOf<String>()
-            val jarClasses = sortedSetOf<String>()
-            val embeddedManifestYaml =
-                nestedEntries[SbobSealManifest.PATH_LIBRARY_YAML]?.toString(StandardCharsets.UTF_8)
-            var multiRelease = false
-            for ((entryName, bytes) in nestedEntries) {
-                recordJarMetadata(entryName, bytes, jarCoords, jarManifestModules)
-                if (ingestLibraryJarEntry(entryName, bytes, versioned, insertedBase, jarName, jarClasses)) {
-                    multiRelease = true
-                }
-            }
-            if (multiRelease) {
-                mergeVersionedOverlays(versioned, insertedBase, jarName, jarClasses)
-            }
-            recordLibraryOrigin(jarName, jarCoords, jarManifestModules, jarClasses, embeddedManifestYaml, canonicalSha)
-        }
-
-        private fun ingestLibraryJarEntry(
-            entryName: String,
-            bytes: ByteArray,
-            versioned: MutableMap<String, MutableMap<Int, ByteArray>>,
-            insertedBase: MutableSet<String>,
-            jarName: String,
-            jarClasses: MutableSet<String>,
-        ): Boolean {
-            val overlay = parseVersionedClassEntry(entryName)
-            when {
-                overlay != null -> versioned.getOrPut(overlay.second) { TreeMap() }.putIfAbsent(overlay.first, bytes)
-                entryName == JAR_MANIFEST -> {
-                    val isMr = isMultiReleaseManifest(bytes, jarName)
-                    val _ = ingestLibraryEntry(entryName, bytes)
-                    return isMr
-                }
-                ingestLibraryEntry(entryName, bytes) -> {
-                    val internal = entryName.removeSuffix(CLASS_SUFFIX)
-                    jarClasses.add(internal)
-                    insertedBase.add(internal)
-                    classToLibraryJar.putIfAbsent(internal, jarName)
-                }
-            }
-            return false
-        }
-
-        private fun mergeVersionedOverlays(
-            versioned: Map<String, Map<Int, ByteArray>>,
-            insertedBase: Set<String>,
-            jarName: String,
-            jarClasses: MutableSet<String>,
-        ) {
-            for ((internal, byVersion) in versioned) {
-                val alreadyOverlayed = internal in versionedClassBytes
-                val ownedByThisJar = internal in insertedBase
-                val unclaimed = internal !in classBytesByName && !alreadyOverlayed
-                if ((ownedByThisJar && !alreadyOverlayed) || unclaimed) {
-                    jarClasses.add(internal)
-                    versionedClassBytes.getOrPut(internal) { TreeMap() }.putAll(byVersion)
-                    if (unclaimed) {
-                        versionedClassJar.putIfAbsent(internal, jarName)
-                    }
-                }
-            }
-        }
-
-        private fun recordJarMetadata(
-            entryName: String,
-            bytes: ByteArray,
-            jarCoords: MutableMap<String, MutableSet<String>>,
-            jarManifestModules: MutableSet<String>,
-        ) {
-            when {
-                entryName == JAR_MANIFEST -> ClasspathCoordinateIndex.extractManifestModuleNames(bytes, jarManifestModules)
-                entryName == MODULE_INFO_CLASS || (entryName.startsWith(VERSIONS_PREFIX) && entryName.endsWith("/$MODULE_INFO_CLASS")) ->
-                    extractModuleInfoName(bytes)?.let(jarManifestModules::add)
-                entryName.startsWith("META-INF/maven/") && entryName.endsWith("/pom.properties") ->
-                    ClasspathCoordinateIndex.parsePomProperties(bytes)?.let { (c, v) ->
-                        jarCoords.computeIfAbsent(c) { sortedSetOf() }.add(v)
-                    }
-                entryName.startsWith("META-INF/maven/") && entryName.endsWith("/pom.xml") ->
-                    ClasspathCoordinateIndex.parsePomXmlCoordinate(entryName, bytes)?.let { (c, v) ->
-                        jarCoords.computeIfAbsent(c) { sortedSetOf() }.add(v)
-                    }
-            }
-        }
-
-        // SUPPRESSION-RATIONALE: [jdk-classfile-parse-bounds]
-        @Suppress("TooGenericExceptionCaught")
-        private fun extractModuleInfoName(bytes: ByteArray): String? =
-            try {
-                val model = ClassFile.of().parse(bytes)
-                val attr = model.findAttribute(Attributes.module()).orElse(null)
-                val nameEntry = attr?.moduleName()?.name()
-                nameEntry?.stringValue()
-            } catch (_: IllegalArgumentException) {
-                null
-            } catch (_: IndexOutOfBoundsException) {
-                null
-            }
-
-        private fun recordLibraryOrigin(
-            jarName: String,
-            jarCoords: Map<String, Set<String>>,
-            jarManifestModules: Set<String>,
-            jarClasses: Set<String>,
-            embeddedLibraryManifestYaml: String? = null,
-            canonicalContentSha256: String? = null,
-        ) {
-            val prev = libraryOriginsByJar[jarName]
-            if (prev == null) {
-                libraryOriginsByJar[jarName] =
-                    LibraryJarOrigin(
-                        jarName = jarName,
-                        mavenCoords = jarCoords.mapValues { it.value.toSortedSet() },
-                        manifestModuleNames = jarManifestModules.toSortedSet(),
-                        classNames = jarClasses.toSortedSet(),
-                        embeddedLibraryManifestYaml = embeddedLibraryManifestYaml,
-                        canonicalContentSha256 = canonicalContentSha256,
-                    )
-                return
-            }
-            val mergedCoords = TreeMap<String, MutableSet<String>>()
-            prev.mavenCoords.forEach { (k, v) -> mergedCoords.computeIfAbsent(k) { sortedSetOf() }.addAll(v) }
-            jarCoords.forEach { (k, v) -> mergedCoords.computeIfAbsent(k) { sortedSetOf() }.addAll(v) }
-            libraryOriginsByJar[jarName] =
-                LibraryJarOrigin(
-                    jarName = jarName,
-                    mavenCoords = mergedCoords,
-                    manifestModuleNames = (prev.manifestModuleNames + jarManifestModules).toSortedSet(),
-                    classNames = (prev.classNames + jarClasses).toSortedSet(),
-                    embeddedLibraryManifestYaml = prev.embeddedLibraryManifestYaml ?: embeddedLibraryManifestYaml,
-                    canonicalContentSha256 = prev.canonicalContentSha256 ?: canonicalContentSha256,
-                )
-        }
-
-        fun build(): ClasspathUniverse {
-            val versionedApps = LinkedHashSet<String>()
-            val mergedAppOverlays = if (outerMultiRelease) listOf(outerVersionedAppClasses, appJarVersionedClasses) else listOf(appJarVersionedClasses)
-            val appOverlayVersions = HashMap<String, MutableSet<Int>>()
-            for (overlayMap in mergedAppOverlays) {
-                for ((internal, byVersion) in overlayMap) {
-                    versionedApps.add(internal)
-                    val target = versionedClassBytes.getOrPut(internal) { TreeMap() }
-                    val seen = appOverlayVersions.getOrPut(internal) { HashSet() }
-                    byVersion.forEach { (v, b) -> if (seen.add(v)) target[v] = b }
-                }
-            }
-            return SnapshotUniverse(
-                identity =
-                    UniverseIdentity(
-                        runtimeKind = runtimeKind,
-                        packagingLayout = packagingLayout,
-                        jarName = jarName,
-                        mainAttributes = mainAttributes.toMap(),
-                        canonicalContentSha256 = canonicalHashOverride ?: computeCanonicalHash(canonicalEntries),
-                        unsealedArchiveSha256 = unsealedArchiveSha256,
-                        isSignedOuterJar = isSignedOuterJar,
-                    ),
-                index =
-                    UniverseIndex(
-                        appClassNames = appClasses.toSortedSet(),
-                        libraryClassNames = libClasses.toSortedSet(),
-                        loaderClassNames = loaderClasses.toSortedSet(),
-                        classBytesByName = classBytesByName.toMap(),
-                        resourcesByPath = resourcesByPath.mapValues { it.value.toList() },
-                        nativeLibraryEntries = nativeLibs.sortedWith(compareBy({ it.entryPath }, { it.sha256 })),
-                        versionedClassBytes = versionedClassBytes.mapValues { (_, byVersion) -> byVersion.toSortedMap() },
-                        libraryJarNames = libraryJarNames.toSortedSet(),
-                        libraryOriginsByJar = libraryOriginsByJar.toMap(),
-                        classToLibraryJar = classToLibraryJar.toMap(),
-                        versionedClassJar = versionedClassJar.toMap(),
-                        versionedAppClasses = versionedApps,
-                    ),
-            )
-        }
-
-        private fun parseManifest(bytes: ByteArray) {
-            val manifest = parseManifestSafe(bytes, jarName)
-            for ((k, v) in manifest.mainAttributes) {
-                mainAttributes[k.toString()] = v.toString()
-            }
-        }
-
-        private fun ingestAppEntry(
-            prefix: String,
-            relPath: String,
-            content: ByteArray,
-        ) {
-            if (relPath.endsWith(CLASS_SUFFIX) && !relPath.endsWith(MODULE_INFO_CLASS) && !relPath.startsWith(META_INF_PREFIX)) {
-                val internal = relPath.removeSuffix(CLASS_SUFFIX)
-                appClasses.add(internal)
-                classBytesByName[internal] = content
-            } else {
-                addResource("$prefix$relPath", content)
-                addResource(relPath, content)
-                recordIfNative("$prefix$relPath", content)
-            }
-        }
-
-        /** Ingests one nested library entry; returns true when it supplied the first (winning) bytes of a class. */
-        private fun ingestLibraryEntry(
-            nestedName: String,
-            content: ByteArray,
-        ): Boolean {
-            if (nestedName.endsWith(CLASS_SUFFIX) && !nestedName.endsWith(MODULE_INFO_CLASS)) {
-                if (!nestedName.startsWith(META_INF_PREFIX)) {
-                    val internal = nestedName.removeSuffix(CLASS_SUFFIX)
-                    if (classBytesByName.putIfAbsent(internal, content) == null) {
-                        libClasses.add(internal)
-                        return true
-                    }
-                }
-            } else {
-                addResource(nestedName, content)
-                recordIfNative(nestedName, content)
-            }
-            return false
-        }
-
-        private fun ingestGenericResourceOrNative(
-            name: String,
-            content: ByteArray,
-        ) {
-            if (!name.startsWith(SbobSealManifest.SBOB_PREFIX)) {
-                addResource(name, content)
-                recordIfNative(name, content)
-            }
-        }
-
-        private fun addResource(
-            path: String,
-            content: ByteArray,
-        ) {
-            resourcesByPath.computeIfAbsent(path) { mutableListOf() }.add(content)
-        }
-
-        private fun recordIfNative(
-            path: String,
-            content: ByteArray,
-        ) {
-            if (isLinuxSharedLibrary(path)) {
-                nativeLibs.add(ClasspathUniverse.NativeLibraryEntry(path, Sha256.hex(content)))
-            }
-        }
-    }
-
     /**
      * Returns true only for Linux ELF shared objects (`libx.so`, `libx.so.1.2`). Windows `.dll` and macOS `.dylib`
      * resources in multi-platform JARs are never loadable on the Linux target and are ignored.
@@ -788,7 +380,7 @@ internal object UniverseScanner {
         return if (version >= MIN_MULTI_RELEASE_VERSION && internal.isNotEmpty()) version to internal else null
     }
 
-    private fun isMultiReleaseManifest(
+    internal fun isMultiReleaseManifest(
         bytes: ByteArray,
         label: String,
     ): Boolean =

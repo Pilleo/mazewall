@@ -105,7 +105,7 @@ internal object RuntimeProfileDecoder {
             extra = YamlSupport.extractExtra(map, metadataKeys),
         )
 
-    private data class DecodedProfileBody(
+    private data class DecodedProfileLists(
         val capabilities: List<String>,
         val execs: List<ExecCall>,
         val opens: List<OpenCall>,
@@ -113,6 +113,21 @@ internal object RuntimeProfileDecoder {
         val endpoints: List<Endpoint>,
         val ingress: List<NetworkNeighbor>,
         val egress: List<NetworkNeighbor>,
+    )
+
+    private fun decodeProfileLists(map: Map<String, Any?>): DecodedProfileLists =
+        DecodedProfileLists(
+            capabilities = map.optionalStringList("capabilities"),
+            execs = map.optionalMapList("execs").map(::decodeExec),
+            opens = map.optionalMapList("opens").map(::decodeOpen),
+            syscalls = map.optionalStringList("syscalls"),
+            endpoints = map.optionalMapList("endpoints").map(::decodeEndpoint),
+            ingress = map.optionalMapList("ingress").map(::decodeNeighbor),
+            egress = map.optionalMapList("egress").map(::decodeNeighbor),
+        )
+
+    private data class DecodedProfileBody(
+        val lists: DecodedProfileLists,
         val seccompProfile: JsonElement?,
         val imageID: String?,
         val imageTag: String?,
@@ -123,13 +138,7 @@ internal object RuntimeProfileDecoder {
 
     private fun decodeProfileBody(map: Map<String, Any?>): DecodedProfileBody =
         DecodedProfileBody(
-            capabilities = map.optionalStringList("capabilities"),
-            execs = map.optionalMapList("execs").map(::decodeExec),
-            opens = map.optionalMapList("opens").map(::decodeOpen),
-            syscalls = map.optionalStringList("syscalls"),
-            endpoints = map.optionalMapList("endpoints").map(::decodeEndpoint),
-            ingress = map.optionalMapList("ingress").map(::decodeNeighbor),
-            egress = map.optionalMapList("egress").map(::decodeNeighbor),
+            lists = decodeProfileLists(map),
             seccompProfile = map["seccompProfile"]?.let(YamlSupport::toJsonElement),
             imageID = map.optionalString("imageID"),
             imageTag = map.optionalString("imageTag"),
@@ -142,13 +151,13 @@ internal object RuntimeProfileDecoder {
         val body = decodeProfileBody(map)
         return Spec(
             architectures = map.optionalStringList("architectures"),
-            capabilities = body.capabilities,
-            execs = body.execs,
-            opens = body.opens,
-            syscalls = body.syscalls,
-            endpoints = body.endpoints,
-            ingress = body.ingress,
-            egress = body.egress,
+            capabilities = body.lists.capabilities,
+            execs = body.lists.execs,
+            opens = body.lists.opens,
+            syscalls = body.lists.syscalls,
+            endpoints = body.lists.endpoints,
+            ingress = body.lists.ingress,
+            egress = body.lists.egress,
             seccompProfile = body.seccompProfile,
             imageID = body.imageID,
             imageTag = body.imageTag,
@@ -178,13 +187,13 @@ internal object RuntimeProfileDecoder {
         val body = decodeProfileBody(map)
         return ContainerSpec(
             name = map.requireString("name", "container"),
-            capabilities = body.capabilities,
-            execs = body.execs,
-            opens = body.opens,
-            syscalls = body.syscalls,
-            endpoints = body.endpoints,
-            ingress = body.ingress,
-            egress = body.egress,
+            capabilities = body.lists.capabilities,
+            execs = body.lists.execs,
+            opens = body.lists.opens,
+            syscalls = body.lists.syscalls,
+            endpoints = body.lists.endpoints,
+            ingress = body.lists.ingress,
+            egress = body.lists.egress,
             seccompProfile = body.seccompProfile,
             imageID = body.imageID,
             imageTag = body.imageTag,
@@ -259,17 +268,19 @@ internal object RuntimeProfileDecoder {
         )
     }
 
-    private fun decodeSubtract(map: Map<String, Any?>): Subtract =
-        Subtract(
-            capabilities = map.optionalStringList("capabilities"),
-            execs = map.optionalMapList("execs").map(::decodeExec),
-            opens = map.optionalMapList("opens").map(::decodeOpen),
-            syscalls = map.optionalStringList("syscalls"),
-            endpoints = map.optionalMapList("endpoints").map(::decodeEndpoint),
-            ingress = map.optionalMapList("ingress").map(::decodeNeighbor),
-            egress = map.optionalMapList("egress").map(::decodeNeighbor),
+    private fun decodeSubtract(map: Map<String, Any?>): Subtract {
+        val lists = decodeProfileLists(map)
+        return Subtract(
+            capabilities = lists.capabilities,
+            execs = lists.execs,
+            opens = lists.opens,
+            syscalls = lists.syscalls,
+            endpoints = lists.endpoints,
+            ingress = lists.ingress,
+            egress = lists.egress,
             extra = YamlSupport.extractExtra(map, subtractKeys),
         )
+    }
 
     private fun decodeJsonMap(raw: Map<String, Any?>?): Map<String, JsonElement>? = raw?.mapValues { YamlSupport.toJsonElement(it.value) }
 

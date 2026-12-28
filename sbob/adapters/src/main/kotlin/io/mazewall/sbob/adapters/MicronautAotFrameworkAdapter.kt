@@ -5,8 +5,6 @@ import io.mazewall.sbob.core.FrameworkContribution
 import io.mazewall.sbob.core.GeneratorOptions
 import io.mazewall.sbob.core.ReflectiveLookupWrapper
 import io.mazewall.sbob.core.SbobFrameworkAdapter
-import io.mazewall.sbob.schema.ExitCode
-import io.mazewall.sbob.schema.SbobFailureException
 import java.nio.charset.StandardCharsets
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -28,24 +26,10 @@ public class MicronautAotFrameworkAdapter : SbobFrameworkAdapter {
         universe: ClasspathUniverse,
         options: GeneratorOptions,
     ): FrameworkContribution {
-        val rawEntry =
-            options.entryClass?.takeIf(String::isNotBlank)
-                ?: universe.mainAttributes["Main-Class"]?.takeIf(String::isNotBlank)
-                ?: throw SbobFailureException(
-                    ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT,
-                    "Micronaut archive is missing Main-Class in META-INF/MANIFEST.MF (and no --entry-class provided)",
-                )
-        val entryInternal = rawEntry.replace('.', '/')
-        if (universe.findClassBytes(entryInternal) == null) {
-            throw SbobFailureException(
-                ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT,
-                "Micronaut entrypoint class bytecode not found in archive: $entryInternal",
-            )
-        }
+        val (entryInternal, launcherMain) = AdapterEntrypointSupport.resolve(universe, options, "Micronaut")
         val aotClasses = collectAotDescriptorClasses(universe)
         val generatedGlue = universe.appClassNames.filterTo(sortedSetOf(), ::isMicronautGenerated)
         aotClasses.filterTo(generatedGlue, ::isMicronautGenerated)
-        val launcherMain = universe.mainAttributes["Main-Class"]?.takeIf(String::isNotBlank) ?: rawEntry
         return FrameworkContribution(
             entryClassInternal = entryInternal,
             launcherMainClass = launcherMain,
