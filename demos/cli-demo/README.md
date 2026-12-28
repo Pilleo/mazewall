@@ -4,21 +4,11 @@ This application runs executable positive and negative controls and exits non-ze
 
 ## Start here: an owned workspace read
 
-Use JDK 25 on Linux with Seccomp and Landlock available to the JVM, plus **Clang
-with its BPF backend** for this source build. The CLI module depends on the profiler
-JAR, whose resources compile `profiler/src/main/c/btf/invocation_state.c` using
-`clang -target bpf`. A compiler binary without that backend is not enough. This
-build-time step is required even though the workspace example performs no profiling;
-it is not a native C runtime dependency or a need for profiling permissions.
+Use JDK 25 on Linux with Seccomp and Landlock available to the JVM. No Clang,
+LLVM, or native C toolchain is required to build or run `:demos:cli-demo` or
+`:profiler`.
 
-From the repository root, check the actual source/tool combination without writing
-repository files:
-
-```bash
-clang -target bpf -g -O2 -c profiler/src/main/c/btf/invocation_state.c -o /dev/null
-```
-
-Then run the example below. It launches a fresh JVM because its explicitly
+Run the example below. It launches a fresh JVM because its explicitly
 installed process baseline is permanent:
 
 ```bash

@@ -161,7 +161,7 @@ internal object ProcessFilterInstaller {
     ) {
         check(!Thread.currentThread().isVirtual) {
             "Cannot install process-wide seccomp lockdown from a virtual thread: " +
-                "call Mazewall.installOnProcess from a platform thread (for example, main())."
+                "call ProcessLockdown.install from a platform thread (for example, main())."
         }
         WxRuntimeGuard.requireSupported(policy.allowMmapExec, "ProcessFilterInstaller.install", isSubstrateVm)
         ContainerState.resolveCurrentState().installationFailure?.let { throw it }

@@ -30,7 +30,7 @@ import java.nio.file.Files
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 // @ref: docs/architecture/proposal-sbob-scope-suitability.md
-// @ref: docs/decisions/ADR-006-library-capability-summaries-over-bytecode-heuristics.md
+// @ref: docs/decisions/ADR-007-library-capability-summaries-over-bytecode-heuristics.md
 
 /** Cacheable Gradle task writing an SBoB effect-witness explanation report (`text` or `json`). */
 @CacheableTask

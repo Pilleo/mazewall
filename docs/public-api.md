@@ -4,7 +4,7 @@ See the [stability policy](../STABILITY.md) for compatibility and runtime qualif
 
 ## Preview and legacy APIs
 
-- **Enforcer preview** uses `ProcessLockdown.install(Preset, RuntimeProfile)` with a curated preset and `HOTSPOT_JIT`. The installation reports filter depth, architecture, and `spawnerChannelOpen`. [Enforcer quickstart](../enforcer/README.md#process-wide-lockdown-at-startup)
+- **Enforcer preview** uses `ProcessLockdown.install(Preset)` or `ProcessLockdown.builder(Preset)` with one of the three presets (`MAZEWALL`, `ELASTICSEARCH`, `OPENSEARCH`). The returned `ProcessLockdown.Receipt` reports filter depth, architecture, `landlock`, and `spawnerChannelOpen`. [Enforcer quickstart](../enforcer/README.md#process-wide-lockdown-at-startup)
 - **Profiler preview** uses synchronous `USER_NOTIF` through `MazewallProfiler.open` and `profile`. Inspect coverage and the profile document before using the observations in policy design. [Profiler quickstart](../profiler/README.md#quick-start)
 - **Experimental subprocess confinement (`MazewallProcess`)** exposes `MazewallProcess`, `ProcessSandboxSpec`, `SandboxedProcess`, `ProcessNetworkPolicy`, `ProcAccess`, and `ProcessDegradedPolicy` in `io.mazewall.enforcer.api` under dual opt-in (`@MazewallExperimental` for Kotlin compiler error enforcement and `@ApiStatus.Experimental` for Java IDE/static-analysis inspection). [Subprocess guide](../enforcer/README.md#confining-external-subprocesses-mazewallprocess-experimental)
 - **Experimental pre-lockdown catalog spawner (`SealedProcessSpawner`)** exposes `SealedProcessSpawner`, `SealedCommandTemplate`, `ArgSegment`, and `ArgSlot` (`EnumChoice`, `BoundedInt`, `Token`, `ScopedPath`) in `io.mazewall.enforcer.api` under dual opt-in (`@MazewallExperimental` + `@ApiStatus.Experimental`) so callers can open a fixed command catalog before `ProcessLockdown.install(...)` while recording `spawnerChannelOpen = true` on `ProcessLockdown.Installation`. See [the sealed spawner design](architecture/proposal-sealed-process-spawner.md).
@@ -18,8 +18,7 @@ See the [stability policy](../STABILITY.md) for compatibility and runtime qualif
 
 Supported in-repo experimental contracts across the evaluation modules are limited to:
 
-- `io.mazewall`: configuration, policies, installation assessment and receipts;
-- `io.mazewall.enforcer.api` and `io.mazewall.enforcer.diagnostics`: contained execution, violations and diagnostics;
+- `io.mazewall.enforcer.api` and `io.mazewall.enforcer.api.execution`: `ProcessLockdown`, `InProcessDomain`, `ManagedRuntime`, `SandboxedProcess`, `SealedProcessSpawner`, `ContainmentViolationDetector`, policies, receipts, and diagnostics;
 - `io.mazewall.profiler.api`: profiling options, sessions, results and behavioural evidence;
 - `io.mazewall.portal`: Portal application types and the generated-code bridges below.
 

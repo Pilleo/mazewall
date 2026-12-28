@@ -86,9 +86,7 @@ For architectural details and BPF invariants, see [docs/architecture/enforcer-bp
 ## Source tree
 
 Public entry points live in [the Enforcer API package](src/main/kotlin/io/mazewall/enforcer/api).
-Use `ProcessLockdown` for a process startup baseline and `ManagedRuntime` with
-`Mazewall.callContained` for owned synchronous operations. Advanced manual
-installation uses `ContainedExecutors`. The [engine](src/main/kotlin/io/mazewall/enforcer/engine),
+Use `ProcessLockdown.install` / `ProcessLockdown.builder` for a process startup baseline and `ManagedRuntime` with `InProcessDomain.call` for owned synchronous operations. For external subprocesses, use `MazewallProcess` (`AutoCloseable` `SandboxedProcess`) or pre-lockdown `SealedProcessSpawner` (`ArgSlot.bind`). For classifying blocked operations, use `ContainmentViolationDetector`. Advanced manual installation uses `ContainedExecutors`. The [engine](src/main/kotlin/io/mazewall/enforcer/engine),
 [Seccomp](src/main/kotlin/io/mazewall/seccomp), and [Landlock](src/main/kotlin/io/mazewall/landlock)
 packages implement policy planning and enforcement. Native layouts, downcalls,
 and syscall metadata live in [Platform](../platform).
@@ -110,14 +108,12 @@ Enable native access with `--enable-native-access=ALL-UNNAMED` for classpath use
 
 ```java
 import io.mazewall.enforcer.api.ProcessLockdown;
-import io.mazewall.enforcer.api.RuntimeProfile;
 
-var installation = ProcessLockdown.install(
-    ProcessLockdown.Preset.MAZEWALL,
-    RuntimeProfile.HOTSPOT_JIT
-);
-System.out.println(installation.getFilterDepth());
+var receipt = ProcessLockdown.install(ProcessLockdown.Preset.MAZEWALL);
+System.out.println(receipt.getFilterDepth());
 ```
+
+`ProcessLockdown` provides **3** presets: `Preset.MAZEWALL` (recommended), `Preset.ELASTICSEARCH`, and `Preset.OPENSEARCH`. For custom restrictions (e.g., Landlock filesystem rules, TCP port allowlists, or `blockIoUring()`), use `ProcessLockdown.builder(ProcessLockdown.Preset.MAZEWALL)`.
 
 The presets are `ELASTICSEARCH`, `OPENSEARCH`, `MAZEWALL`, and `MAZEWALL_STRICT`
 (`MAZEWALL_STRICT` also blocks raw `fork`/`vfork`, non-`CLONE_THREAD` or `CLONE_NEW_*`

@@ -26,7 +26,7 @@ import java.util.TreeMap
 import java.util.TreeSet
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
-// @ref: docs/decisions/ADR-006-library-capability-summaries-over-bytecode-heuristics.md
+// @ref: docs/decisions/ADR-007-library-capability-summaries-over-bytecode-heuristics.md
 
 /**
  * Loads built-in, offline-repository (`capability-summary.json`), embedded (`sbob-library.yaml`),

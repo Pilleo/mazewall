@@ -1,4 +1,4 @@
-# ADR-006: Coordinate-Matched Library Capability Summaries Over Bytecode Heuristics
+# ADR-007: Coordinate-Matched Library Capability Summaries Over Bytecode Heuristics
 
 - **Status:** Accepted
 - **Date:** 2026-12-19

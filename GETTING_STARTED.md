@@ -33,7 +33,7 @@ Building and running this repository requires a **JDK 25** toolchain; production
 artifacts compile to **JDK 25** bytecode and stdlib APIs (`--release 25` /
 `-Xjdk-release=25`).
 Kotlin consumers need a compiler compatible with the library's metadata; the
-packaged consumer checks use stable Kotlin **2.4.20** (the producer version is in
+packaged consumer checks use stable Kotlin **2.4.21** (matching
 [the version catalog](gradle/libs.versions.toml)).
 
 ---
@@ -50,9 +50,9 @@ git clone https://github.com/Pilleo/mazewall.git
 cd mazewall
 ```
 
-Building Profiler from source requires Clang with a BPF backend. Run the
-[compiler probe](demos/cli-demo/README.md#start-here-an-owned-workspace-read)
-from the checkout before publishing:
+No Clang, LLVM, or native C toolchain is required to build `:platform`, `:enforcer`,
+`:profiler`, or `:portals:*` (only the opt-in `-PincludeJvmtiEbpfProfiler=true`
+module uses Clang to compile BTF). Publish the artifacts locally:
 
 ```bash
 ./gradlew :platform:publishToMavenLocal :enforcer:publishToMavenLocal :profiler:publishToMavenLocal
@@ -418,7 +418,7 @@ keep that evidence distinct from exception-based inference and preserve causes.
 - **Thread and process isolation**. Thread-scoped restrictions apply to the worker executing the operation. JVM threads share the heap and descriptor table, and other executors run with their own restrictions. Use a JVM-safe process baseline such as `Policy.NO_EXEC_HOTSPOT` for a HotSpot JVM that needs no later child launches. See the [boundary selection guide](README.md#choose-a-boundary-for-your-operation) for operations that require a separate address space.
 - **JIT Compiler Coexistence**: Unrestricted background compiler threads do not prove every executable-mapping request stays off a contained worker. Lazy/native/runtime work and inherited restrictions matter. Select `HOTSPOT_JIT` for HotSpot policies before restrictive composition and validate post-install workloads. `NO_EXEC`/`PURE_COMPUTE` deny executable mappings and are not unconditionally safe even thread-locally on HotSpot.
 - **Platform threads only**: Virtual threads (Loom) are explicitly rejected at runtime. Use platform thread pools for sandboxed work.
-- **Linux only**: macOS and Windows do not have Seccomp-BPF or Landlock. The library will fail to install and throw (configurable via the `IO_MAZEWALL_FALLBACK` env var).
+- **Linux only**: macOS and Windows do not have Seccomp-BPF or Landlock. `ProcessLockdown`, `MazewallProcess`, and `SealedProcessSpawner` fail closed and throw (ignoring `IO_MAZEWALL_FALLBACK`); explicit fallback modes apply only where an operator opts in via the legacy fallback configuration.
 - **Policy coverage is empirical**: The profiler can record only the workload it sees. Re-run policy validation when input classes, error paths, native dependencies, the JVM, kernel, or deployment configuration changes.
 
 ---
