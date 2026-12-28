@@ -3,7 +3,7 @@ import queue
 import time
 import unittest
 
-from landlock_audit_collector import AUDIT_ACCESS, AUDIT_DOMAIN, Collector, ProcessIdentity
+from landlock_audit_collector import AUDIT_ACCESS, AUDIT_DOMAIN, AUDIT_SECCOMP, Collector, ProcessIdentity
 
 
 WORKER = b"32000782-1b01-4481-affa-1c8b7b71de21"
@@ -55,6 +55,24 @@ class CollectorTest(unittest.TestCase):
         self.collector.failed = False
         self.collector.register(WORKER, b"RESUME", self.identity, CANARY, new_subscriber)
         self.assertEqual(new_subscriber.get_nowait(), b"BOUND\n")
+
+    def test_emits_seccomp_denial_record_for_watched_pid(self):
+        self.collector.receive(
+            AUDIT_SECCOMP,
+            b"audit(15.250:99): auid=1000 uid=1000 pid=%d syscall=59 arch=c000003e code=0x50001 ip=0x7f123456"
+            % self.identity.pid,
+        )
+        # Duplicate serial for the same PID is deduplicated.
+        self.collector.receive(
+            AUDIT_SECCOMP,
+            b"audit(15.250:99): auid=1000 uid=1000 pid=%d syscall=59 arch=c000003e code=0x50001 ip=0x7f123456"
+            % self.identity.pid,
+        )
+        self.assertRegex(
+            self.subscriber.get_nowait(),
+            rb"^DENIED_SECCOMP \d+ 15250 15\.250:99 syscall=59 arch=c000003e code=0x50001 ip=0x7f123456\n$",
+        )
+        self.assertTrue(self.subscriber.empty())
 
 
 if __name__ == "__main__":
