@@ -82,7 +82,7 @@ flowchart LR
 | You want to… | Entrypoint | Kernel Requirement | #1 Caveat |
 |---|---|---|---|
 | Stop RCE → shell/binary spawn JVM-wide | `ProcessLockdown.install(...)` | Linux + Seccomp `TSYNC` (`Localhost` profile) | Irreversible; blocks `MazewallProcess` unless `SealedProcessSpawner` opened first |
-| Restrict a sync Java parser to paths/ports | `ManagedRuntime` + `Mazewall.callContained` | Linux + Landlock + Seccomp | Shared heap & open FDs; bypassed by sibling pools without Tier 1; no virtual threads |
+| Restrict a sync Java parser to paths/ports | `ManagedRuntime` + `InProcessDomain.call` | Linux + Landlock + Seccomp | Shared heap & open FDs; bypassed by sibling pools without Tier 1; no virtual threads |
 | Run an untrusted external CLI binary | `MazewallProcess` (or `SealedProcessSpawner`) | Linux x86_64, `glibc >= 2.34`, Landlock v4+ | L4 ports only (no IP/DNS filter without `PreConnectedProxy`); no `#!` scripts |
 | Isolate an untrusted Java/JNI/FFM plugin | `PortalRuntime` or `RawPortal` | Linux 5.13+ (ABI v8 for isolated daemon), cgroup v2 | Shared `STATELESS` worker pool does not isolate tenants across sequential calls |
 | Seal a Spring Boot AOT / GraalVM app | `io.mazewall.sbob` + `:sbob:agent` + `:sbob:spring-boot` | Linux 6.x (K0/W0-W1); ABI v8 for K1 `W2` | Closed-world AOT only; dynamic reflection/native libs need waivers |
