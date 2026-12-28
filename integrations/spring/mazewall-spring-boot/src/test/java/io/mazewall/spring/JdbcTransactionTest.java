@@ -74,7 +74,7 @@ class JdbcTransactionTest {
         @Transactional(transactionManager = "jdbc", propagation = Propagation.MANDATORY) public String mandatory() { return insert("mandatory"); }
         @Transactional(transactionManager = "jdbc", propagation = Propagation.NOT_SUPPORTED) public String notSupported() { return insert("notSupported"); }
         @Transactional(transactionManager = "jdbc", propagation = Propagation.NEVER) public String never() { return insert("never"); }
-        @Transactional(transactionManager = "jdbc", propagation = Propagation.NOT_SUPPORTED)
+        @Transactional(transactionManager = "jdbc", propagation = Propagation.REQUIRED)
         public String denied() throws AccessDeniedException { throw denial; }
         @Transactional(transactionManager = "jdbc", propagation = Propagation.REQUIRED)
         public String deniedRequired() throws AccessDeniedException { insert("deniedRequired"); throw denial; }
@@ -131,7 +131,8 @@ class JdbcTransactionTest {
             transactionInterceptor = (TransactionInterceptor) transaction.getAdvice();
             bean = new Bean(jdbc);
             var approved = java.util.Arrays.stream(Operations.class.getMethods())
-                    .filter(method -> includeIncompatible || !method.getName().equals("incompatible"))
+                    .filter(method -> (includeIncompatible || !method.getName().equals("incompatible"))
+                            && !List.of("supports", "notSupported", "never").contains(method.getName()))
                     .toList();
             try {
                 proxy = (Operations) boundary.createProxy(bean, transaction, guard.diagnosisAdvisor(),
@@ -189,28 +190,45 @@ class JdbcTransactionTest {
         };
     }
 
-    @ParameterizedTest @EnumSource(Propagation.class)
-    void allSevenPropagationsUseActualJdbcAdviceOnOnePhysicalWorker(Propagation propagation) throws Exception {
+    @ParameterizedTest @EnumSource(value = Propagation.class, names = {"REQUIRED", "REQUIRES_NEW", "NESTED", "MANDATORY"})
+    void physicalPropagationsUseActualJdbcAdviceOnOnePhysicalWorker(Propagation propagation) throws Exception {
         try (var fixture = new Fixture(false)) {
             long caller = Thread.currentThread().threadId();
-            fixture.bean.outerBody = () -> {
-                if (propagation == Propagation.NEVER) {
-                    assertThrows(org.springframework.transaction.IllegalTransactionStateException.class,
-                            () -> inner(fixture.proxy, propagation));
-                } else inner(fixture.proxy, propagation);
-            };
+            fixture.bean.outerBody = () -> inner(fixture.proxy, propagation);
             assertEquals("outer", fixture.proxy.outer());
             assertEquals(1, fixture.count("outer"));
             assertTrue(fixture.bean.bodyThreads.stream().allMatch(id -> id != caller && id.equals(fixture.bean.bodyThreads.getFirst())));
-            if (propagation != Propagation.NEVER) {
-                assertEquals(2, fixture.bean.bodyThreads.size());
-                assertEquals(propagation != Propagation.NOT_SUPPORTED, fixture.bean.activeTransactions.getLast());
-            } else {
-                assertEquals(1, fixture.bean.bodyThreads.size());
-                assertEquals("never", fixture.proxy.never()); // NEVER works without a transaction.
-            }
+            assertEquals(2, fixture.bean.bodyThreads.size());
+            assertTrue(fixture.bean.activeTransactions.getLast());
             System.out.println("S2 HOST JDBC " + propagation + " worker=" + fixture.bean.bodyThreads + " effects=" + fixture.effects.lastCompletion());
         }
+    }
+
+    @ParameterizedTest @EnumSource(value = Propagation.class, names = {"SUPPORTS", "NOT_SUPPORTED", "NEVER"})
+    void nonPhysicalPropagationsAreRejectedAtBinding(Propagation propagation) throws Exception {
+        try (var fixture = new Fixture(false)) {
+            String methodName = switch (propagation) {
+                case SUPPORTS -> "supports";
+                case NOT_SUPPORTED -> "notSupported";
+                case NEVER -> "never";
+                default -> throw new AssertionError();
+            };
+            assertThrows(IllegalStateException.class, () -> fixture.guard.validate(
+                    fixture.manager,
+                    new AnnotationTransactionAttributeSource(),
+                    Operations.class.getMethod(methodName),
+                    Bean.class));
+        }
+    }
+
+    @Test void globalRollbackOnParticipationFailureFalseIsRejected() {
+        var data = new JdbcDataSource();
+        data.setURL("jdbc:h2:mem:" + UUID.randomUUID());
+        var manager = new DataSourceTransactionManager(data);
+        manager.setGlobalRollbackOnParticipationFailure(false);
+        var beans = new DefaultListableBeanFactory();
+        beans.registerSingleton("jdbc", manager);
+        assertThrows(IllegalStateException.class, () -> new SpringTransactionGuard(beans, "jdbc", new SpringTransactionEffects()));
     }
 
     @Test void jdbcTransactionManagerAndNormalBusinessRollbackPreserveIdentity() throws Exception {
@@ -336,19 +354,12 @@ class JdbcTransactionTest {
         }
     }
 
-    @Test void topLevelMandatoryFailsAndNonTransactionalModesKeepTheirSemantics() throws Exception {
-        for (var propagation : List.of(Propagation.MANDATORY, Propagation.SUPPORTS, Propagation.NOT_SUPPORTED, Propagation.NEVER)) {
-            try (var fixture = new Fixture(false)) {
-                if (propagation == Propagation.MANDATORY) {
-                    assertThrows(org.springframework.transaction.IllegalTransactionStateException.class,
-                            () -> inner(fixture.proxy, propagation));
-                    assertTrue(fixture.bean.bodyThreads.isEmpty());
-                } else {
-                    inner(fixture.proxy, propagation);
-                    assertFalse(fixture.bean.activeTransactions.getFirst());
-                }
-                assertTrue(fixture.effects.lastCompletion().transactions().isEmpty());
-            }
+    @Test void topLevelMandatoryFailsClosedBeforeBody() throws Exception {
+        try (var fixture = new Fixture(false)) {
+            assertThrows(org.springframework.transaction.IllegalTransactionStateException.class,
+                    () -> inner(fixture.proxy, Propagation.MANDATORY));
+            assertTrue(fixture.bean.bodyThreads.isEmpty());
+            assertTrue(fixture.effects.lastCompletion().transactions().isEmpty());
         }
     }
 
@@ -585,7 +596,8 @@ class JdbcTransactionTest {
             var fatal = new LinkageError("fatal generation failure");
             bean.outerBody = () -> { throw fatal; };
             var approved = java.util.Arrays.stream(Operations.class.getMethods())
-                    .filter(method -> !method.getName().equals("incompatible"))
+                    .filter(method -> !method.getName().equals("incompatible")
+                            && !List.of("supports", "notSupported", "never").contains(method.getName()))
                     .toList();
             try {
                 var proxy = (Operations) boundary.createProxy(

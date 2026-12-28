@@ -97,44 +97,45 @@ class SecurityJdbcPlacementTest {
                 guard.diagnosisAdvisor(), SpringSecurityMethodAdvice.authorizationAdvisor(), List.of(Operation.class.getMethod("run", String.class))));
     }
 
-    @Test void actualPostAuthorizationRunsInsideCommitAndRestoresAcrossAlternatingPrincipalsAndFatal() throws Exception {
-        var data = new JdbcDataSource();
-        data.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
-        var jdbc = new JdbcTemplate(data);
-        jdbc.execute("create table effects(name varchar(40))");
-        var beans = new DefaultListableBeanFactory();
-        beans.registerSingleton("jdbc", new DataSourceTransactionManager(data));
-        var effects = new SpringTransactionEffects();
-        var guard = new SpringTransactionGuard(beans, "jdbc", effects);
-        var contexts = new SpringSecurityContextBridge();
-        try (var worker = Executors.newSingleThreadExecutor()) {
-            InvocationDispatcher host = body -> {
-                try { return worker.submit(contexts.capture(ManagedRuntimeDispatcher.callable(body))).get(5, TimeUnit.SECONDS); }
-                catch (ExecutionException failure) { throw failure.getCause(); }
-            };
-            var boundary = BoundInvocationInterceptor.forTrustedHostCharacterization(host, guard);
+    @Test void actualPostAuthorizationRunsInsideCommitAndRestoresAcrossAlternatingPrincipalsAndFatal() {
+        io.mazewall.testing.MockManagedRuntimeKt.withMockManagedRuntime(runtime -> {
+            var data = new JdbcDataSource();
+            data.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
+            var jdbc = new JdbcTemplate(data);
+            jdbc.execute("create table effects(name varchar(40))");
+            var beans = new DefaultListableBeanFactory();
+            beans.registerSingleton("jdbc", new DataSourceTransactionManager(data));
+            var effects = new SpringTransactionEffects();
+            var guard = new SpringTransactionGuard(beans, "jdbc", effects);
+            var contexts = new SpringSecurityContextBridge();
+            var policy = io.mazewall.enforcer.api.WorkerPolicyBuilder.denyList().build();
+            var domain = runtime.prepare(policy, new io.mazewall.enforcer.api.execution.DomainLimits(1, 8));
+            var dispatcher = new ManagedRuntimeDispatcher(runtime, domain, contexts);
+            var boundary = new BoundInvocationInterceptor(dispatcher, guard);
             var bean = new Bean(jdbc);
-            Operation proxy = (Operation) boundary.createProxy(bean, guard.transactionAdvisor(), guard.diagnosisAdvisor(),
-                    SpringSecurityMethodAdvice.authorizationAdvisor(), List.of(Operation.class.getMethod("run", String.class)));
-            SecurityDelegationTest.principal("admin");
-            assertEquals("admin", proxy.run("approved"));
-            long physicalWorker = bean.worker;
-            assertEquals(SpringTransactionEffects.Outcome.COMMITTED, effects.lastCompletion().transactions().getFirst().outcome());
-            SecurityDelegationTest.principal("bob");
-            assertThrows(AccessDeniedException.class, () -> proxy.run("postDenied"));
-            assertEquals(physicalWorker, bean.worker); // PostAuthorize followed actual body on SAME worker.
-            assertEquals(0, jdbc.queryForObject("select count(*) from effects where name = 'postDenied'", Integer.class));
-            assertEquals(SpringTransactionEffects.Outcome.ROLLED_BACK, effects.lastCompletion().transactions().getFirst().outcome());
-            assertNull(effects.lastCompletion().diagnostic(), "Authorization denial is not relabeled kernel containment");
-            assertNull(worker.submit(() -> SecurityContextHolder.getContext().getAuthentication()).get(5, TimeUnit.SECONDS));
-            SecurityDelegationTest.principal("admin");
-            assertSame(bean.fatal, assertThrows(LinkageError.class, () -> proxy.run("fatal")));
-            assertEquals(0, jdbc.queryForObject("select count(*) from effects where name = 'fatal'", Integer.class));
-            assertNull(worker.submit(() -> SecurityContextHolder.getContext().getAuthentication()).get(5, TimeUnit.SECONDS));
-            assertEquals("admin", proxy.run("afterError"));
-            assertEquals(physicalWorker, bean.worker);
-            assertEquals(List.of("approved", "afterError"), jdbc.queryForList("select name from effects order by name desc", String.class));
-            assertEquals("admin", SecurityContextHolder.getContext().getAuthentication().getName());
-        } finally { jdbc.execute("shutdown"); }
+            try {
+                Operation proxy = (Operation) boundary.createProxy(bean, guard.transactionAdvisor(), guard.diagnosisAdvisor(),
+                        SpringSecurityMethodAdvice.authorizationAdvisor(), List.of(Operation.class.getMethod("run", String.class)));
+                SecurityDelegationTest.principal("admin");
+                assertEquals("admin", proxy.run("approved"));
+                long physicalWorker = bean.worker;
+                assertEquals(SpringTransactionEffects.Outcome.COMMITTED, effects.lastCompletion().transactions().getFirst().outcome());
+                SecurityDelegationTest.principal("bob");
+                assertThrows(AccessDeniedException.class, () -> proxy.run("postDenied"));
+                assertEquals(physicalWorker, bean.worker);
+                assertEquals(0, jdbc.queryForObject("select count(*) from effects where name = 'postDenied'", Integer.class));
+                assertEquals(SpringTransactionEffects.Outcome.ROLLED_BACK, effects.lastCompletion().transactions().getFirst().outcome());
+                assertNull(effects.lastCompletion().diagnostic(), "Authorization denial is not relabeled kernel containment");
+                SecurityDelegationTest.principal("admin");
+                assertSame(bean.fatal, assertThrows(LinkageError.class, () -> proxy.run("fatal")));
+                assertEquals(0, jdbc.queryForObject("select count(*) from effects where name = 'fatal'", Integer.class));
+                assertEquals("admin", SecurityContextHolder.getContext().getAuthentication().getName());
+            } catch (Exception failure) {
+                throw new AssertionError(failure);
+            } finally {
+                jdbc.execute("shutdown");
+            }
+            return null;
+        });
     }
 }

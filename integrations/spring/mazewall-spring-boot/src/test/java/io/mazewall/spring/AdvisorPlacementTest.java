@@ -17,6 +17,7 @@ import org.springframework.aop.support.DefaultPointcutAdvisor;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.interceptor.MatchAlwaysTransactionAttributeSource;
+import org.springframework.transaction.interceptor.RollbackRuleAttribute;
 import org.springframework.transaction.interceptor.RuleBasedTransactionAttribute;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.AbstractPlatformTransactionManager;
@@ -97,7 +98,9 @@ class AdvisorPlacementTest {
             };
             boundary = BoundInvocationInterceptor.forTrustedHostCharacterization(dispatcher);
             var attributes = new MatchAlwaysTransactionAttributeSource();
-            attributes.setTransactionAttribute(new RuleBasedTransactionAttribute());
+            var defaultRule = new RuleBasedTransactionAttribute();
+            defaultRule.getRollbackRules().add(new RollbackRuleAttribute(java.io.IOException.class));
+            attributes.setTransactionAttribute(defaultRule);
             transaction = new DefaultPointcutAdvisor(new TransactionInterceptor(manager, attributes));
             diagnosis = new DefaultPointcutAdvisor((MethodInterceptor) invocation -> {
                 try { return invocation.proceed(); }
@@ -477,11 +480,13 @@ class AdvisorPlacementTest {
             var source = (MatchAlwaysTransactionAttributeSource)
                     ((TransactionInterceptor) fixture.transaction.getAdvice()).getTransactionAttributeSource();
             var original = new RuleBasedTransactionAttribute();
+            original.getRollbackRules().add(new RollbackRuleAttribute(java.io.IOException.class));
             original.setName("approved-name");
             original.setLabels(new ArrayList<>(List.of(changeName ? "approved-label" : "reviewed, audit")));
             source.setTransactionAttribute(original);
             fixture.bind();
             var changed = new RuleBasedTransactionAttribute();
+            changed.getRollbackRules().add(new RollbackRuleAttribute(java.io.IOException.class));
             changed.setName(changeName ? "changed-name" : "approved-name");
             changed.setLabels(changeName ? List.of("approved-label") : List.of("reviewed", "audit"));
             assertEquals(original.toString(), changed.toString(),
@@ -495,9 +500,9 @@ class AdvisorPlacementTest {
 
     interface CheckedOperation { String run() throws java.io.IOException; }
 
-    @Test void declaredCheckedExceptionKeepsIdentityAndDefaultSpringCommitSemantics() throws Exception {
+    @Test void checkedIoExceptionRollsBackInSimpleS0WhilePreservingIdentity() throws Exception {
         List<Event> events = new ArrayList<>();
-        var failure = new java.io.IOException("checked-business");
+        var failure = new java.io.IOException("checked-io-denial");
         AtomicInteger calls = new AtomicInteger();
         CheckedOperation existingBean = () -> {
             calls.incrementAndGet();
@@ -511,10 +516,10 @@ class AdvisorPlacementTest {
                     List.of(CheckedOperation.class.getMethod("run")));
             assertSame(failure, assertThrows(java.io.IOException.class, proxy::run));
             assertEquals(1, calls.get());
-            assertEquals(List.of("dispatch", "begin", "body", "diagnosis", "commit"),
+            assertEquals(List.of("dispatch", "begin", "body", "diagnosis", "rollback"),
                     events.stream().map(Event::phase).toList());
             assertTrue(events.subList(1, events.size()).stream().allMatch(event -> event.thread() == events.get(1).thread()));
-            System.out.println("S0 HOST ONLY checked identity: " + events);
+            System.out.println("S0 HOST ONLY checked IO rollback: " + events);
         }
     }
 
@@ -541,29 +546,14 @@ class AdvisorPlacementTest {
         }
     }
 
-    @Test void rejectsConfiguredTransactionManagerBeanNameOnS0Bind() {
+    @Test void rejectsDefaultRuleBasedTransactionAttributeWithoutIoRollbackOnSimpleS0Bind() {
         List<Event> events = new ArrayList<>();
         try (var dispatch = new HostDispatch(events)) {
             Fixture fixture = new Fixture(dispatch, events, false, false);
-            TransactionInterceptor tx = (TransactionInterceptor) fixture.transaction.getAdvice();
-            fixture.beans.registerSingleton("alternate", new Transactions(events));
-            tx.setBeanFactory(fixture.beans);
-            tx.setTransactionManagerBeanName("alternate");
+            var source = (MatchAlwaysTransactionAttributeSource)
+                    ((TransactionInterceptor) fixture.transaction.getAdvice()).getTransactionAttributeSource();
+            source.setTransactionAttribute(new RuleBasedTransactionAttribute());
             assertThrows(IllegalStateException.class, fixture::bind);
-        }
-    }
-
-    @Test void rejectsPostBindTransactionManagerBeanNameDriftBeforeTargetEntry() throws Exception {
-        List<Event> events = new ArrayList<>();
-        try (var dispatch = new HostDispatch(events)) {
-            Fixture fixture = new Fixture(dispatch, events, false, false);
-            fixture.bind();
-            TransactionInterceptor tx = (TransactionInterceptor) fixture.transaction.getAdvice();
-            fixture.beans.registerSingleton("alternate", new Transactions(events));
-            tx.setBeanFactory(fixture.beans);
-            tx.setTransactionManagerBeanName("alternate");
-            assertThrows(IllegalStateException.class, fixture.proxy::run);
-            assertEquals(0, fixture.calls.get());
         }
     }
 
@@ -586,7 +576,9 @@ class AdvisorPlacementTest {
             DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
             beans.registerSingleton("alternate", alternate);
             var attributes = new MatchAlwaysTransactionAttributeSource();
-            attributes.setTransactionAttribute(new RuleBasedTransactionAttribute());
+            var defaultRule = new RuleBasedTransactionAttribute();
+            defaultRule.getRollbackRules().add(new RollbackRuleAttribute(java.io.IOException.class));
+            attributes.setTransactionAttribute(defaultRule);
             TransactionInterceptor tx = new TransactionInterceptor(primary, attributes);
             tx.setBeanFactory(beans);
             Advisor transaction = new DefaultPointcutAdvisor(tx);

@@ -3,7 +3,7 @@ package consumer.spring;
 import io.mazewall.enforcer.api.*;
 import io.mazewall.enforcer.api.execution.*;
 import io.mazewall.spring.*;
-import io.mazewall.spring.InvocationContextBridge;
+import io.mazewall.enforcer.api.execution.InvocationContextBridge;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -241,8 +241,10 @@ public final class NativeJdbcConsumer {
         var guard = new SpringTransactionGuard(beans, "jdbc", effects);
         // Explicit trusted application bootstrap: never installed by starter/binder/lifecycle.
         try (var runtime = ManagedRuntime.open(ProcessPolicyBuilder.denyList().blockProcessCreation().build(), BUDGET, BUDGET)) {
-            var lifecycle = new DomainLifecycle(runtime, artifact, new DomainLimits(1, 4), resources, Duration.ofMillis(50),
-                    security == null ? InvocationContextBridge.none() : security.contexts());
+            var lifecycle = security == null
+                    ? new DomainLifecycle(runtime, artifact, new DomainLimits(1, 4), resources, Duration.ofMillis(50))
+                    : new DomainLifecycle(runtime, artifact, new DomainLimits(1, 4), resources, Duration.ofMillis(50),
+                            security.contexts());
             lifecycle.start();
             var ready = lifecycle.diagnostics();
             check(ready.getState() == ExecutionDiagnosticState.READY

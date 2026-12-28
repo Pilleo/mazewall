@@ -1,7 +1,9 @@
 package io.mazewall.spring;
 
-import io.mazewall.enforcer.api.ContainmentViolationException;
 import io.mazewall.enforcer.api.ContainmentViolationDetector;
+import io.mazewall.enforcer.api.ContainmentViolationEvidence;
+import io.mazewall.enforcer.api.ContainmentViolationException;
+import java.io.IOException;
 import java.lang.reflect.Method;
 import java.nio.file.AccessDeniedException;
 import java.util.IdentityHashMap;
@@ -17,11 +19,13 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionManager;
+import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.NoRollbackRuleAttribute;
 import org.springframework.transaction.interceptor.RuleBasedTransactionAttribute;
-import org.springframework.transaction.interceptor.TransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 import org.springframework.transaction.interceptor.TransactionAttribute;
+import org.springframework.transaction.interceptor.TransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.AbstractPlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -29,16 +33,14 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 /** One qualified synchronous JDBC manager; diagnosis and evidence checks stay inside its advice. */
 public final class SpringTransactionGuard implements MethodInterceptor {
-    private static final SpringRecordResults.InvalidValue RECORD_INVALID_VALUE_PROBE =
-            new SpringRecordResults.InvalidValue();
-    private static final TransactionalFailureBridge FAILURE_BRIDGE_PROBE =
+    static final TransactionalFailureBridge FAILURE_BRIDGE_PROBE =
             new TransactionalFailureBridge(new IllegalStateException("rollback compatibility probe"), null);
-    private static final Throwable[] PROTECTED_ROLLBACK_PROBES = {
+    static final Throwable[] PROTECTED_ROLLBACK_PROBES = {
         FAILURE_BRIDGE_PROBE,
         new ContainmentViolationException("probe", null, null, null,
-                io.mazewall.enforcer.api.ContainmentViolationEvidence.KERNEL_OBSERVED),
+                ContainmentViolationEvidence.KERNEL_OBSERVED),
         new AccessDeniedException("probe"),
-        new java.io.IOException("probe"),
+        new IOException("probe"),
         new SecurityException("probe")
     };
     private final ConfigurableListableBeanFactory beans;
@@ -46,7 +48,6 @@ public final class SpringTransactionGuard implements MethodInterceptor {
     private final DataSourceTransactionManager manager;
     private final ManagerSnapshot configuration;
     private final SpringTransactionEffects effects;
-    private final ContainmentViolationDetector detector = ContainmentViolationDetector.defaults();
     private final Advisor diagnosis = new DefaultPointcutAdvisor(this);
     private final Advisor transaction;
 
@@ -64,11 +65,49 @@ public final class SpringTransactionGuard implements MethodInterceptor {
         if (configuration.dataSource == null || configuration.synchronization == AbstractPlatformTransactionManager.SYNCHRONIZATION_NEVER) {
             throw rejected("Actual JDBC datasource and transaction synchronization required");
         }
+        if (!configuration.globalRollback) {
+            throw rejected("globalRollbackOnParticipationFailure must be enabled");
+        }
         transaction = new DefaultPointcutAdvisor(new QualifiedJdbcTransactionInterceptor(manager, managerName));
     }
 
     public Advisor diagnosisAdvisor() { return diagnosis; }
     public Advisor transactionAdvisor() { return transaction; }
+
+    static void validateProtectedRollbackRules(RuleBasedTransactionAttribute rules) {
+        if (!rules.rollbackOn(FAILURE_BRIDGE_PROBE)) {
+            throw rejected("Effective rollback rules suppress the protected-failure bridge");
+        }
+        for (var rule : rules.getRollbackRules()) {
+            if (rule instanceof NoRollbackRuleAttribute) {
+                for (Throwable cause : PROTECTED_ROLLBACK_PROBES) {
+                    if (rule.getDepth(cause) >= 0) {
+                        throw rejected("Explicit no-rollback rule is incompatible with diagnosed permission failure");
+                    }
+                }
+            }
+        }
+    }
+
+    static boolean shouldBridgeToRollback(Throwable failure) {
+        if (failure == null) return false;
+        if (ContainmentViolationDetector.diagnose(failure) != null) return true;
+        return failure instanceof AccessDeniedException
+                || failure instanceof IOException
+                || failure instanceof SecurityException
+                || isAuthorizationDenial(failure);
+    }
+
+    static boolean isAuthorizationDenial(Throwable failure) {
+        for (Class<?> current = failure.getClass(); current != null; current = current.getSuperclass()) {
+            String name = current.getName();
+            if ("org.springframework.security.authorization.AuthorizationDeniedException".equals(name)
+                    || "org.springframework.security.access.AccessDeniedException".equals(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     void validate(TransactionManager actual, TransactionAttributeSource attributes, Method method, Class<?> target) {
         if (actual != manager || beans.getBean(managerName) != manager || configuration.dataSource != manager.getDataSource()
@@ -80,30 +119,17 @@ public final class SpringTransactionGuard implements MethodInterceptor {
         }
         var attribute = attributes.getTransactionAttribute(method, target);
         if (attribute == null || attribute.getClass() != RuleBasedTransactionAttribute.class
-                || !managerName.equals(attribute.getQualifier())) throw rejected("Method must select the exact qualified JDBC manager");
+                || !managerName.equals(attribute.getQualifier())) {
+            throw rejected("Method must select the exact qualified JDBC manager");
+        }
         int propagation = attribute.getPropagationBehavior();
-        if (propagation < TransactionDefinition.PROPAGATION_REQUIRED || propagation > TransactionDefinition.PROPAGATION_NESTED) {
-            throw rejected("Unsupported JDBC propagation");
+        if (!SpringDeploymentSupport.isPhysicalTransactionPropagation(propagation)) {
+            throw rejected("Unsupported non-physical JDBC propagation: " + propagation);
         }
         if (propagation == TransactionDefinition.PROPAGATION_NESTED && !manager.isNestedTransactionAllowed()) {
             throw rejected("NESTED requires enabled JDBC savepoints");
         }
-        var rules = (RuleBasedTransactionAttribute) attribute;
-        Method implementation = SpringDeploymentSupport.bridgedSpecificMethod(method, target);
-        if (implementation.getReturnType().isRecord()) {
-            if (!rules.rollbackOn(RECORD_INVALID_VALUE_PROBE)) throw rejected("Record result validation must roll back before commit");
-            if (!SpringDeploymentSupport.isPhysicalTransactionPropagation(propagation)) {
-                throw rejected("Bounded record validation requires a physical JDBC transaction");
-            }
-        }
-        if (!rules.rollbackOn(FAILURE_BRIDGE_PROBE)) throw rejected("Effective rollback rules suppress the protected-failure bridge");
-        for (var rule : rules.getRollbackRules()) {
-            if (rule instanceof NoRollbackRuleAttribute) {
-                for (Throwable cause : PROTECTED_ROLLBACK_PROBES) {
-                    if (rule.getDepth(cause) >= 0) throw rejected("Explicit no-rollback rule is incompatible with diagnosed permission failure");
-                }
-            }
-        }
+        validateProtectedRollbackRules((RuleBasedTransactionAttribute) attribute);
     }
 
     Object execute(InvocationDispatcher.Body body, Long expectedGeneration) throws Throwable {
@@ -126,19 +152,34 @@ public final class SpringTransactionGuard implements MethodInterceptor {
         gate();
         try {
             Object value = invocation.proceed();
-            Method implementation = SpringDeploymentSupport.bridgedSpecificMethod(invocation.getMethod(), invocation.getThis().getClass());
-            SpringRecordResults.validateValue(implementation.getReturnType(), value);
+            if (isCurrentTransactionRollbackOnly()) {
+                scope.record(new IllegalStateException("Transaction marked rollback-only before return"), null);
+            }
             gate();
             return value;
         } catch (TransactionalFailureBridge recorded) {
             throw recorded;
         } catch (Throwable failure) {
             var diagnostic = ContainmentViolationDetector.diagnose(failure);
-            if (diagnostic != null || failure instanceof SpringRecordResults.InvalidValue) {
+            if (diagnostic != null || isAuthorizationDenial(failure)
+                    || failure instanceof AccessDeniedException
+                    || failure instanceof SecurityException) {
                 scope.record(failure, diagnostic);
                 throw new TransactionalFailureBridge(failure, diagnostic);
             }
+            if (isCurrentTransactionRollbackOnly()) {
+                scope.record(failure, null);
+            }
             throw failure; // Ordinary business/checked/fatal semantics remain Spring's responsibility.
+        }
+    }
+
+    private static boolean isCurrentTransactionRollbackOnly() {
+        try {
+            TransactionStatus status = TransactionAspectSupport.currentTransactionStatus();
+            return status.isRollbackOnly();
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 
@@ -152,8 +193,12 @@ public final class SpringTransactionGuard implements MethodInterceptor {
     }
 
     private void trackTransaction(SpringTransactionEffects.Scope scope) {
-        if (!TransactionSynchronizationManager.isActualTransactionActive()) return;
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) throw rejected("Active transaction lacks completion synchronization");
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw rejected("Active physical JDBC transaction required");
+        }
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            throw rejected("Active transaction lacks completion synchronization");
+        }
         for (var synchronization : TransactionSynchronizationManager.getSynchronizations()) {
             if (synchronization instanceof EffectSynchronization existing && existing.scope == scope) return;
         }
@@ -189,9 +234,6 @@ public final class SpringTransactionGuard implements MethodInterceptor {
             transaction.complete(outcome);
             for (var effect : savepoints.values()) {
                 if (effect.outcome != SpringTransactionEffects.Outcome.ROLLED_BACK) {
-                    // A confirmed whole-transaction rollback also undoes savepoint
-                    // work. Commit/uncertainty cannot confirm a failed or unobserved
-                    // savepoint rollback, even if Spring notified its intent.
                     effect.complete(effect.rollbackRequested && outcome != SpringTransactionEffects.Outcome.ROLLED_BACK
                             ? SpringTransactionEffects.Outcome.UNKNOWN : outcome);
                 }
@@ -210,9 +252,6 @@ public final class SpringTransactionGuard implements MethodInterceptor {
         }
     }
 
-    // Spring's standard propagation/commit implementation remains authoritative. Its
-    // qualified BeanFactory lookup is not observable through getTransactionManager(),
-    // so the supported advisor owns this final exact-manager selection point.
     private static final class QualifiedJdbcTransactionInterceptor extends TransactionInterceptor {
         private static final long serialVersionUID = 1L;
         private final DataSourceTransactionManager qualifiedManager;
@@ -236,9 +275,6 @@ public final class SpringTransactionGuard implements MethodInterceptor {
             var attempt = heldSavepointRollback && scope != null ? scope.beginSavepointRollback() : null;
             boolean succeeded = false;
             try {
-                // Keep Spring's actual rollback/rules/callback/exception semantics.
-                // Normal return from this exact manager's held-savepoint rollback
-                // path confirms JDBC success; a callback by itself does not.
                 super.completeTransactionAfterThrowing(info, invocation, failure);
                 succeeded = true;
             } catch (Throwable rollbackFailure) {

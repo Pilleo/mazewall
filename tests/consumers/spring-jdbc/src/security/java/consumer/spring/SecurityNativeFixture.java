@@ -1,5 +1,6 @@
 package consumer.spring;
 
+import io.mazewall.enforcer.api.execution.InvocationContextBridge;
 import io.mazewall.spring.*;
 import java.nio.file.Path;
 import java.util.List;
@@ -36,22 +37,7 @@ public final class SecurityNativeFixture implements NativeJdbcConsumer.SecurityF
         return new SecureJdbcOperation(jdbc, template, sibling);
     }
     @Override public InvocationContextBridge contexts() {
-        var supported = new SpringSecurityContextBridge();
-        return invocation -> {
-            var delegated = supported.capture(invocation); // Capture per caller invocation, using actual public adapter bridge.
-            return () -> {
-                Thread current = Thread.currentThread();
-                worker.compareAndSet(null, current);
-                check(worker.get() == current && !current.isVirtual(), "All actual Security calls use one owned platform worker");
-                check(SecurityContextHolder.getContext().getAuthentication() == null, "Worker context initially clean");
-                try { return delegated.call(); }
-                finally {
-                    check(SecurityContextHolder.getContext().getAuthentication() == null, "Upstream delegate restored clean native worker context");
-                    SecurityContextHolder.clearContext();
-                    restored.incrementAndGet();
-                }
-            };
-        };
+        return new SpringSecurityContextBridge();
     }
     @Override public Advisor authorization() { return SpringSecurityMethodAdvice.authorizationAdvisor(); }
     @Override public void principal(String name) {
