@@ -66,6 +66,17 @@ public object ElfDynamicDependencyParser {
     private const val DT_STRTAB = 5L
     private const val DT_STRSZ = 10L
     private const val DT_SONAME = 14L
+    private const val DT_RPATH = 15L
+    private const val DT_RUNPATH = 29L
+    private const val DT_AUXILIARY = 0x7ffffffdL
+    private const val DT_FILTER = 0x7fffffffL
+    private val FORBIDDEN_DYNAMIC_TAGS: Map<Long, String> =
+        mapOf(
+            DT_RPATH to "DT_RPATH",
+            DT_RUNPATH to "DT_RUNPATH",
+            DT_FILTER to "DT_FILTER",
+            DT_AUXILIARY to "DT_AUXILIARY",
+        )
 
     private const val MAX_PHNUM = 4096
     private const val MAX_DYNAMIC_ENTRIES = 65_536L
@@ -251,6 +262,9 @@ public object ElfDynamicDependencyParser {
             val tag = buf.getLong(pos)
             val value = buf.getLong(pos + 8)
             pos += ELF_DYN_ENTRY_SIZE
+            FORBIDDEN_DYNAMIC_TAGS[tag]?.let { name ->
+                throw IllegalArgumentException("ELF binary $elfFile declares forbidden $name dynamic tag")
+            }
             when (tag) {
                 DT_NULL -> {
                     sawNull = true

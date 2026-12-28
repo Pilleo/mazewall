@@ -144,26 +144,17 @@ internal class RuntimeDeferredCodecEmitter(
     }
 
     private fun emitDecodeDeferredNonNull(kind: Kind): String =
-        when (kind) {
-            is Kind.RecordT -> emitDecodeDeferredRecord(kind)
-            is Kind.AdaptedT -> emitDecodeDeferredAdapted(kind)
-            is Kind.SealedT -> emitDecodeDeferredSealed(kind)
-            is Kind.NullableT -> emitDecodeDeferredFn(kind.element, nullable = true)
-            is Kind.OptionalT -> emitDecodeDeferredOptional(kind)
-            is Kind.ListT -> emitDecodeDeferredList(kind)
-            is Kind.SetT -> emitDecodeDeferredSet(kind)
-            is Kind.MapT -> emitDecodeDeferredMap(kind)
-            Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT, Kind.LongT,
-            Kind.FloatT, Kind.DoubleT, Kind.CharT, Kind.StringT, Kind.BytesT,
-            Kind.UuidT, Kind.InstantT, Kind.BigDecimalT,
-            Kind.LocalDateT, Kind.LocalTimeT, Kind.LocalDateTimeT,
-            Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT,
-            Kind.UriT, Kind.BigIntegerT,
-            Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
-            is Kind.EmptyObjectT, is Kind.EnumT,
-            Kind.ReadFd, Kind.Blob, is Kind.InputSnapshot, Kind.UnitT,
-            -> error("deferred decode requested for non-record kind: $kind")
-        }
+        dispatchDeferredKind(
+            kind = kind,
+            onRecord = ::emitDecodeDeferredRecord,
+            onAdapted = ::emitDecodeDeferredAdapted,
+            onSealed = ::emitDecodeDeferredSealed,
+            onNullable = { emitDecodeDeferredFn(it.element, nullable = true) },
+            onOptional = ::emitDecodeDeferredOptional,
+            onList = ::emitDecodeDeferredList,
+            onSet = ::emitDecodeDeferredSet,
+            onMap = ::emitDecodeDeferredMap,
+        )
 
     private fun emitDecodeDeferredAdapted(kind: Kind.AdaptedT): String {
         val adapterIndex = adapterCtx.indexOf(kind.adapterId)

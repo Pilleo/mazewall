@@ -767,3 +767,33 @@ public object BoundaryTypes {
 private fun Constructor<*>.descriptorString(): String = parameterTypes.joinToString(prefix = "(", postfix = ")V", separator = "") { it.descriptorString() }
 
 private fun Method.descriptorString(): String = parameterTypes.joinToString(prefix = "(", postfix = ")${returnType.descriptorString()}", separator = "") { it.descriptorString() }
+
+@MazewallInternal
+public fun <R> dispatchDeferredKind(
+    kind: BoundaryTypes.Kind,
+    onRecord: (BoundaryTypes.Kind.RecordT) -> R,
+    onAdapted: (BoundaryTypes.Kind.AdaptedT) -> R,
+    onSealed: (BoundaryTypes.Kind.SealedT) -> R,
+    onNullable: (BoundaryTypes.Kind.NullableT) -> R,
+    onOptional: (BoundaryTypes.Kind.OptionalT) -> R,
+    onList: (BoundaryTypes.Kind.ListT) -> R,
+    onSet: (BoundaryTypes.Kind.SetT) -> R,
+    onMap: (BoundaryTypes.Kind.MapT) -> R,
+): R =
+    when (kind) {
+        is BoundaryTypes.Kind.RecordT -> onRecord(kind)
+        is BoundaryTypes.Kind.AdaptedT -> onAdapted(kind)
+        is BoundaryTypes.Kind.SealedT -> onSealed(kind)
+        is BoundaryTypes.Kind.NullableT -> onNullable(kind)
+        is BoundaryTypes.Kind.OptionalT -> onOptional(kind)
+        is BoundaryTypes.Kind.ListT -> onList(kind)
+        is BoundaryTypes.Kind.SetT -> onSet(kind)
+        is BoundaryTypes.Kind.MapT -> onMap(kind)
+        BoundaryTypes.Kind.BooleanT, BoundaryTypes.Kind.ByteT, BoundaryTypes.Kind.ShortT, BoundaryTypes.Kind.IntT, BoundaryTypes.Kind.LongT,
+        BoundaryTypes.Kind.FloatT, BoundaryTypes.Kind.DoubleT, BoundaryTypes.Kind.CharT, BoundaryTypes.Kind.StringT, BoundaryTypes.Kind.BytesT,
+        BoundaryTypes.Kind.UuidT, BoundaryTypes.Kind.InstantT, BoundaryTypes.Kind.BigDecimalT, BoundaryTypes.Kind.UriT, BoundaryTypes.Kind.BigIntegerT,
+        BoundaryTypes.Kind.LocalDateT, BoundaryTypes.Kind.LocalTimeT, BoundaryTypes.Kind.LocalDateTimeT, BoundaryTypes.Kind.OffsetDateTimeT, BoundaryTypes.Kind.ZonedDateTimeT,
+        BoundaryTypes.Kind.DurationT, BoundaryTypes.Kind.PeriodT, BoundaryTypes.Kind.IntArrayT, BoundaryTypes.Kind.LongArrayT, BoundaryTypes.Kind.FloatArrayT, BoundaryTypes.Kind.DoubleArrayT,
+        is BoundaryTypes.Kind.EmptyObjectT, is BoundaryTypes.Kind.EnumT, BoundaryTypes.Kind.ReadFd, BoundaryTypes.Kind.Blob, is BoundaryTypes.Kind.InputSnapshot, BoundaryTypes.Kind.UnitT,
+        -> error("deferred decode requested for non-record portal boundary kind: $kind")
+    }

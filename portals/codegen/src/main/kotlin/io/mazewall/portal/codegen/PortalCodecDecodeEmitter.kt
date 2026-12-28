@@ -77,26 +77,17 @@ internal object PortalCodecDecodeEmitter {
         if (kind is Kind.NullableT) {
             return decodeDeferred(kind.element, reader, nullable = true, kotlinType = resolvedKotlinType, bindings = bindings, names = names)
         }
-        return when (kind) {
-            is Kind.RecordT -> decodeDeferredRecord(kind, reader, resolvedKotlinType, names)
-            is Kind.AdaptedT -> error("PortalTypeAdapter is supported only by Portals.isolate runtime synthesis")
-            is Kind.SealedT -> decodeDeferredSealed(kind, reader, resolvedKotlinType, bindings, names)
-            is Kind.NullableT -> decodeDeferred(kind.element, reader, nullable = true, kotlinType = resolvedKotlinType, bindings = bindings, names = names)
-            is Kind.OptionalT -> decodeDeferredOptional(kind, reader, resolvedKotlinType, bindings, names)
-            is Kind.ListT -> decodeDeferredList(kind, reader, resolvedKotlinType, bindings, names)
-            is Kind.SetT -> decodeDeferredSet(kind, reader, resolvedKotlinType, bindings, names)
-            is Kind.MapT -> decodeDeferredMap(kind, reader, resolvedKotlinType, bindings, names)
-            Kind.BooleanT, Kind.ByteT, Kind.ShortT, Kind.IntT, Kind.LongT,
-            Kind.FloatT, Kind.DoubleT, Kind.CharT, Kind.StringT, Kind.BytesT,
-            Kind.UuidT, Kind.InstantT, Kind.BigDecimalT,
-            Kind.LocalDateT, Kind.LocalTimeT, Kind.LocalDateTimeT,
-            Kind.OffsetDateTimeT, Kind.ZonedDateTimeT, Kind.DurationT, Kind.PeriodT,
-            Kind.UriT, Kind.BigIntegerT,
-            Kind.IntArrayT, Kind.LongArrayT, Kind.FloatArrayT, Kind.DoubleArrayT,
-            is Kind.EmptyObjectT, is Kind.EnumT,
-            Kind.ReadFd, Kind.Blob, is Kind.InputSnapshot, Kind.UnitT,
-            -> error("deferred decode requested for non-record portal boundary kind: $kind")
-        }
+        return io.mazewall.portal.spi.schema.dispatchDeferredKind(
+            kind = kind,
+            onRecord = { decodeDeferredRecord(it, reader, resolvedKotlinType, names) },
+            onAdapted = { error("PortalTypeAdapter is supported only by Portals.isolate runtime synthesis") },
+            onSealed = { decodeDeferredSealed(it, reader, resolvedKotlinType, bindings, names) },
+            onNullable = { decodeDeferred(it.element, reader, nullable = true, kotlinType = resolvedKotlinType, bindings = bindings, names = names) },
+            onOptional = { decodeDeferredOptional(it, reader, resolvedKotlinType, bindings, names) },
+            onList = { decodeDeferredList(it, reader, resolvedKotlinType, bindings, names) },
+            onSet = { decodeDeferredSet(it, reader, resolvedKotlinType, bindings, names) },
+            onMap = { decodeDeferredMap(it, reader, resolvedKotlinType, bindings, names) },
+        )
     }
 
     private fun decodeDeferredList(

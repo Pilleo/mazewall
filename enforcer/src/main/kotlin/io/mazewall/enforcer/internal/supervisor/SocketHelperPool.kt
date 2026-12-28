@@ -416,7 +416,9 @@ internal class SocketHelperPool private constructor(
             return checkNotNull(job.reapingForTest()) { "Expected active reap latch" }
         }
 
-        internal fun isClosed(): Boolean = synchronized(gate) { retired || phase.isClosed }
+        internal fun isClosedLocked(): Boolean = retired || phase.isClosed
+
+        internal fun isClosed(): Boolean = synchronized(gate) { isClosedLocked() }
     }
 
     internal inner class Job(
@@ -484,12 +486,11 @@ internal class SocketHelperPool private constructor(
         ) {
             outcome.cleanup.attempt {
                 request.retireAfter {
-                    if (session.isClosed() || synchronized(gate) { cancelled }) return@retireAfter
+                    if (synchronized(gate) { cancelled || session.isClosedLocked() }) return@retireAfter
                     val worker = acquireHelper()
-                    val sessionClosed = session.isClosed()
                     val run = synchronized(gate) {
                         helper = worker
-                        !cancelled && !sessionClosed
+                        !cancelled && !session.isClosedLocked()
                     }
                     if (run) outcome.output = request.execute(worker)
                 }
@@ -501,10 +502,9 @@ internal class SocketHelperPool private constructor(
                 outcome.dispose()
                 if (!startupRetained) outcome.cleanup.attempt { retireHelper() }
             }
-            val sessionClosed = session.isClosed()
             val discard = synchronized(gate) {
                 helper = null
-                cancelled || sessionClosed
+                cancelled || session.isClosedLocked()
             }
             if (discard) {
                 if (!startupRetained) outcome.cleanup.attempt { retireHelper() }

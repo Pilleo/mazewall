@@ -166,28 +166,24 @@ internal class PortalRecycleCoordinator(
 
     /** Places a freshly spawned replacement worker into `idle` or `standby` without overflowing either queue. */
     fun placeReplacement(acquired: AcquiredWorker): Boolean {
-        val placed =
-            synchronized(registries.lifecycleGate) {
-                if (getLifecycle() != ProcessBrokerLifecycle.Running) return@synchronized false
-                val activeNonStandby = registries.trackedSlots.size - (standby?.size ?: 0)
-                val target =
-                    if (activeNonStandby < limits.workers && registries.idle.remainingCapacity() > 0) {
-                        registries.idle
-                    } else {
-                        standby?.takeIf { it.remainingCapacity() > 0 } ?: return@synchronized false
-                    }
-                check(registries.provisionalSlots.remove(acquired.slot)) { "portal worker was not registered before publication" }
-                registries.trackedSlots.add(acquired.slot)
-                onSlotPublished(acquired.slot)
-                check(target.offer(acquired.slot)) { "portal target queue rejected replacement worker" }
-                true
-            }
-        if (placed) {
-            acquired.slot.direct
-                ?.audit
-                ?.markPublished()
+        acquired.slot.direct
+            ?.audit
+            ?.markPublished()
+        return synchronized(registries.lifecycleGate) {
+            if (getLifecycle() != ProcessBrokerLifecycle.Running) return@synchronized false
+            val activeNonStandby = registries.trackedSlots.size - (standby?.size ?: 0)
+            val target =
+                if (activeNonStandby < limits.workers && registries.idle.remainingCapacity() > 0) {
+                    registries.idle
+                } else {
+                    standby?.takeIf { it.remainingCapacity() > 0 } ?: return@synchronized false
+                }
+            check(registries.provisionalSlots.remove(acquired.slot)) { "portal worker was not registered before publication" }
+            registries.trackedSlots.add(acquired.slot)
+            onSlotPublished(acquired.slot)
+            check(target.offer(acquired.slot)) { "portal target queue rejected replacement worker" }
+            true
         }
-        return placed
     }
 
     fun refillStandby() {
