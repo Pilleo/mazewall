@@ -9,10 +9,7 @@ import io.mazewall.sbob.core.XrayReport
 import io.mazewall.sbob.core.XrayReportDiffer
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
-import java.io.IOException
 import java.io.PrintWriter
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
 
@@ -26,28 +23,13 @@ internal object CliXrayDiffCommand {
         out: PrintWriter,
     ) {
         val baselinePath = Path.of(parsed.requiredSingle("baseline"))
-        val provided = candidateFlags.filter { parsed.optionalSingle(it) != null }
-        if (provided.size != 1) {
-            throw SbobFailureException(
-                ExitCode.ERR_INVALID_CONFIGURATION,
-                "Expected exactly one of --candidate, --image, --rootfs-dir, --jar, or --dir (got ${provided.map { "--$it" }})",
-            )
-        }
-        val mode = provided.first()
-        val candidatePath = Path.of(parsed.requiredSingle(mode))
+        val (mode, candidatePath) = CliXrayOptionsSupport.resolveSingleInput(parsed, candidateFlags)
         val format = parseFormat(parsed.optionalSingle("format"))
-        val maxWitnesses = parseMaxWitnesses(parsed.optionalSingle("max-witnesses"))
-        val options =
-            DependencyXrayOptions(
-                platform = parsed.optionalSingle("platform"),
-                imageTag = parsed.optionalSingle("image-tag"),
-                maxWitnessesPerCategory = maxWitnesses,
-                targetJdkHome = parsed.optionalSingle("target-jdk-home")?.let(Path::of),
-            )
+        val options = CliXrayOptionsSupport.parseOptions(parsed)
         val (candidateReport, diff) = computeDiff(mode, baselinePath, candidatePath, options)
-        parsed.optionalSingle("write-candidate")?.let { dest -> writeFile(Path.of(dest), candidateReport.toJson(), "candidate X-Ray JSON") }
+        parsed.optionalSingle("write-candidate")?.let { dest -> CliXrayOptionsSupport.writeUtf8File(Path.of(dest), candidateReport.toJson(), "candidate X-Ray JSON") }
         val rendered = diff.render(format)
-        parsed.optionalSingle("output")?.let { dest -> writeFile(Path.of(dest), rendered, "X-Ray diff output") }
+        parsed.optionalSingle("output")?.let { dest -> CliXrayOptionsSupport.writeUtf8File(Path.of(dest), rendered, "X-Ray diff output") }
         out.print(rendered)
         if (!rendered.endsWith("\n")) {
             out.println()
@@ -111,32 +93,6 @@ internal object CliXrayDiffCommand {
                     ExitCode.ERR_INVALID_CONFIGURATION,
                     "Unsupported --format '$raw'; expected text | markdown | json | sarif",
                 )
-        }
-    }
-
-    private fun parseMaxWitnesses(raw: String?): Int {
-        if (raw == null) return DependencyXrayOptions.DEFAULT_MAX_WITNESSES
-        return raw.toIntOrNull()?.takeIf { it >= 1 }
-            ?: throw SbobFailureException(
-                ExitCode.ERR_INVALID_CONFIGURATION,
-                "Invalid --max-witnesses '$raw'; expected positive integer",
-            )
-    }
-
-    private fun writeFile(
-        dest: Path,
-        content: String,
-        label: String,
-    ) {
-        try {
-            dest.parent?.let { Files.createDirectories(it) }
-            Files.writeString(dest, content, StandardCharsets.UTF_8)
-        } catch (ex: IOException) {
-            throw SbobFailureException(
-                ExitCode.ERR_INVALID_CONFIGURATION,
-                "Failed to write $label to '$dest': ${ex.message.orEmpty()}",
-                cause = ex,
-            )
         }
     }
 }

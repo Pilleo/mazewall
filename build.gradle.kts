@@ -143,8 +143,8 @@ tasks.register<JavaExec>("cpdCheck") {
         listOf(
             "cpd",
             "--minimum-tokens",
-            // Next remaining hit is 153 tokens (RuntimeProfileDocument DTO field list); lower further in follow-up PR.
-            "155",
+            // Exact green floor above the 153-token RuntimeProfileDocument DTO field list (next non-DTO hit: 136 tokens in portal codec emitters).
+            "154",
             "--language",
             "kotlin",
             "--format",

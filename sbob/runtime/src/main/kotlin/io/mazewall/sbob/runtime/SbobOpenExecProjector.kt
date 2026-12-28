@@ -1,0 +1,434 @@
+@file:OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
+
+package io.mazewall.sbob.runtime
+
+import io.mazewall.enforcer.api.PolicyDefinition
+import io.mazewall.enforcer.api.WorkerPolicyBuilder
+import io.mazewall.platform.lifecycle.PathNormalizer
+import io.mazewall.platform.lifecycle.SandboxedPath
+import io.mazewall.platform.syscall.SeccompAction
+import io.mazewall.platform.syscall.Syscall
+import io.mazewall.sbob.schema.RuntimeProfileDocument.ExecCall
+import io.mazewall.sbob.schema.RuntimeProfileDocument.OpenCall
+import io.mazewall.sbob.schema.SbobPatternRenderer
+import java.nio.file.Path
+
+// @ref: docs/architecture/proposal-sbob-spec-interop.md
+
+internal object SbobOpenExecProjector {
+    private const val ROOT_PATH = "/"
+
+    private class ModePathSets(
+        val reads: Set<String>,
+        val writes: Set<String>,
+    )
+
+    private class OpenProjectionState(
+        val sourcePrefix: String,
+        val base: ModePathSets,
+        val subtracted: ModePathSets,
+        val baseCwd: Path?,
+        val entries: MutableList<SbobFidelityEntry>,
+    ) {
+        val readCandidates: MutableSet<String> = linkedSetOf()
+        val writeCandidates: MutableSet<String> = linkedSetOf()
+        val widenedParents: MutableSet<String> = linkedSetOf()
+    }
+
+    private class ExecProjectionState(
+        val sourcePrefix: String,
+        val baseExecs: Set<String>,
+        val subtractedExecs: Set<String>,
+        val baseCwd: Path?,
+        val entries: MutableList<SbobFidelityEntry>,
+    ) {
+        val execCandidates: MutableSet<String> = linkedSetOf()
+        val widenedParents: MutableSet<String> = linkedSetOf()
+    }
+
+    fun projectOpens(
+        builder: WorkerPolicyBuilder,
+        base: PolicyDefinition<*>,
+        sections: BehavioralSections,
+        baseCwd: Path?,
+        entries: MutableList<SbobFidelityEntry>,
+    ) {
+        if (sections.opens.isEmpty()) {
+            entries +=
+                SbobFidelityEntry(
+                    category = SbobProjectionCategory.SECTION_ABSENT,
+                    disposition = SbobProjectionDisposition.NOT_ENFORCED,
+                    source = "${sections.sourcePrefix}.opens",
+                    detail = "Opens list is empty or absent; base read/write rules preserved.",
+                )
+        }
+        val baseModes = ModePathSets(base.allowedFsReadPaths.map { it.value }.toSet(), base.allowedFsWritePaths.map { it.value }.toSet())
+        val subtractedModes = collectSubtractedOpens(sections, baseCwd, entries)
+        val state = OpenProjectionState(sections.sourcePrefix, baseModes, subtractedModes, baseCwd, entries)
+
+        for (open in sections.opens) {
+            recordOpenConstraints(open, sections.sourcePrefix, entries)
+            val grantsRead = "O_RDONLY" in open.flags || "O_RDWR" in open.flags
+            val grantsWrite = "O_WRONLY" in open.flags || "O_RDWR" in open.flags || "O_CREAT" in open.flags
+            if (!grantsRead && !grantsWrite) {
+                entries +=
+                    SbobFidelityEntry(
+                        category = SbobProjectionCategory.OPEN_PATH,
+                        disposition = SbobProjectionDisposition.NOT_ENFORCED,
+                        source = "${sections.sourcePrefix}.opens[${open.path}]",
+                        detail = "Open entry carries no Landlock read/write flags (${open.flags}); skipped.",
+                    )
+                continue
+            }
+            classifyAndStageOpen(open.path, grantsRead, grantsWrite, state)
+        }
+
+        reportHoleSubtracts(subtractedModes.reads + subtractedModes.writes, state.widenedParents, "${sections.sourcePrefix}.subtract.opens", entries)
+
+        val prunedReads = PathNormalizer.normalizeAndPrune(state.readCandidates + baseModes.reads, baseCwd)
+        val prunedWrites = PathNormalizer.normalizeAndPrune(state.writeCandidates + baseModes.writes, baseCwd)
+        for (path in prunedReads) {
+            builder.allowFsRead(SandboxedPath.of(path, allowNonExistent = true))
+        }
+        for (path in prunedWrites) {
+            builder.allowFsWrite(SandboxedPath.of(path, allowNonExistent = true))
+        }
+    }
+
+    private fun recordOpenConstraints(
+        open: OpenCall,
+        sourcePrefix: String,
+        entries: MutableList<SbobFidelityEntry>,
+    ) {
+        if (open.processes.isNotEmpty()) {
+            entries +=
+                SbobFidelityEntry(
+                    category = SbobProjectionCategory.OPEN_CONSTRAINT,
+                    disposition = SbobProjectionDisposition.WIDENED,
+                    source = "$sourcePrefix.opens[${open.path}]",
+                    detail = "Process qualifier (${open.processes.joinToString()}) is not enforced by Landlock; widened process-wide.",
+                )
+        }
+    }
+
+    private fun collectSubtractedOpens(
+        sections: BehavioralSections,
+        baseCwd: Path?,
+        entries: MutableList<SbobFidelityEntry>,
+    ): ModePathSets {
+        val reads = linkedSetOf<String>()
+        val writes = linkedSetOf<String>()
+        for (sub in sections.subtract?.opens.orEmpty()) {
+            if (sub.processes.isNotEmpty()) {
+                entries +=
+                    SbobFidelityEntry(
+                        category = SbobProjectionCategory.SUBTRACT_UNENFORCED,
+                        disposition = SbobProjectionDisposition.WIDENED,
+                        source = "${sections.sourcePrefix}.subtract.opens[${sub.path}]",
+                        detail = "Process-scoped open subtract cannot be enforced by Landlock; ignored.",
+                    )
+                continue
+            }
+            val classification = SbobPathPattern.classify(sub.path)
+            if (classification !is SbobPathClassification.Literal) {
+                entries +=
+                    SbobFidelityEntry(
+                        category = SbobProjectionCategory.SUBTRACT_UNENFORCED,
+                        disposition = SbobProjectionDisposition.WIDENED,
+                        source = "${sections.sourcePrefix}.subtract.opens[${sub.path}]",
+                        detail = "Non-literal open subtract pattern cannot be expressed in Landlock; ignored.",
+                    )
+                continue
+            }
+            val normalized = PathNormalizer.normalizeAndPrune(setOf(classification.rawPath), baseCwd).single()
+            val allModes = sub.flags.isEmpty()
+            if (allModes || "O_RDONLY" in sub.flags || "O_RDWR" in sub.flags) {
+                reads += normalized
+            }
+            if (allModes || "O_WRONLY" in sub.flags || "O_RDWR" in sub.flags || "O_CREAT" in sub.flags) {
+                writes += normalized
+            }
+        }
+        return ModePathSets(reads, writes)
+    }
+
+    private class PathStagingContext(
+        val section: String,
+        val category: SbobProjectionCategory,
+        val sourcePrefix: String,
+        val baseCwd: Path?,
+        val widenedParents: MutableSet<String>,
+        val entries: MutableList<SbobFidelityEntry>,
+    )
+
+    private fun classifyAndStagePath(
+        rawPath: String,
+        context: PathStagingContext,
+        onLiteral: (String) -> Unit,
+        onWidenedParent: (String) -> Unit,
+        onRoot: () -> Unit,
+    ) {
+        when (val classification = SbobPathPattern.classify(rawPath)) {
+            is SbobPathClassification.DeadPattern ->
+                context.entries +=
+                    SbobFidelityEntry(
+                        category = context.category,
+                        disposition = SbobProjectionDisposition.NOT_ENFORCED,
+                        source = "${context.sourcePrefix}.${context.section}[$rawPath]",
+                        detail = classification.reason,
+                    )
+            is SbobPathClassification.Literal -> {
+                val resolved = PathNormalizer.normalizeAndPrune(setOf(classification.rawPath), context.baseCwd).single()
+                onLiteral(resolved)
+            }
+            is SbobPathClassification.WidenedParent -> {
+                val resolvedParent = PathNormalizer.normalizeAndPrune(setOf(classification.parentPath), context.baseCwd).single()
+                context.widenedParents += resolvedParent
+                onWidenedParent(resolvedParent)
+                context.entries +=
+                    SbobFidelityEntry(
+                        category = context.category,
+                        disposition = SbobProjectionDisposition.WIDENED,
+                        source = "${context.sourcePrefix}.${context.section}[$rawPath]",
+                        detail = classification.reason,
+                    )
+            }
+            is SbobPathClassification.UnrestrictedRoot -> {
+                context.widenedParents += ROOT_PATH
+                onRoot()
+                context.entries +=
+                    SbobFidelityEntry(
+                        category = context.category,
+                        disposition = SbobProjectionDisposition.WIDENED,
+                        source = "${context.sourcePrefix}.${context.section}[$rawPath]",
+                        detail = classification.reason,
+                    )
+            }
+        }
+    }
+
+    private fun classifyAndStageOpen(
+        openPath: String,
+        grantsRead: Boolean,
+        grantsWrite: Boolean,
+        state: OpenProjectionState,
+    ) {
+        classifyAndStagePath(
+            rawPath = openPath,
+            context =
+                PathStagingContext(
+                    section = "opens",
+                    category = SbobProjectionCategory.OPEN_PATH,
+                    sourcePrefix = state.sourcePrefix,
+                    baseCwd = state.baseCwd,
+                    widenedParents = state.widenedParents,
+                    entries = state.entries,
+                ),
+            onLiteral = { resolved -> stageLiteralOpen(openPath, resolved, grantsRead, grantsWrite, state) },
+            onWidenedParent = { resolvedParent ->
+                if (grantsRead) state.readCandidates += resolvedParent
+                if (grantsWrite) state.writeCandidates += resolvedParent
+            },
+            onRoot = {
+                if (grantsRead && ROOT_PATH !in state.base.reads) state.readCandidates += ROOT_PATH
+                if (grantsWrite && ROOT_PATH !in state.base.writes) state.writeCandidates += ROOT_PATH
+            },
+        )
+    }
+
+    private fun stageLiteralOpen(
+        openPath: String,
+        resolved: String,
+        grantsRead: Boolean,
+        grantsWrite: Boolean,
+        state: OpenProjectionState,
+    ) {
+        if (grantsRead) {
+            if (resolved in state.subtracted.reads) {
+                state.entries +=
+                    SbobFidelityEntry(
+                        category = SbobProjectionCategory.OPEN_PATH,
+                        disposition = SbobProjectionDisposition.IGNORED,
+                        source = "${state.sourcePrefix}.opens[$openPath]",
+                        detail = "Literal read grant '$resolved' denied by subtract.opens.",
+                    )
+            } else {
+                state.readCandidates += resolved
+            }
+        }
+        if (grantsWrite) {
+            if (resolved in state.subtracted.writes) {
+                state.entries +=
+                    SbobFidelityEntry(
+                        category = SbobProjectionCategory.OPEN_PATH,
+                        disposition = SbobProjectionDisposition.IGNORED,
+                        source = "${state.sourcePrefix}.opens[$openPath]",
+                        detail = "Literal write grant '$resolved' denied by subtract.opens.",
+                    )
+            } else {
+                state.writeCandidates += resolved
+            }
+        }
+    }
+
+    fun projectExecs(
+        builder: WorkerPolicyBuilder,
+        base: PolicyDefinition<*>,
+        sections: BehavioralSections,
+        subtractedSyscalls: Set<Syscall>,
+        baseCwd: Path?,
+        entries: MutableList<SbobFidelityEntry>,
+    ) {
+        if (sections.execs.isEmpty()) {
+            entries +=
+                SbobFidelityEntry(
+                    category = SbobProjectionCategory.SECTION_ABSENT,
+                    disposition = SbobProjectionDisposition.NOT_ENFORCED,
+                    source = "${sections.sourcePrefix}.execs",
+                    detail = "Execs list is empty or absent; base execute policy preserved.",
+                )
+        }
+        val baseExecs = base.allowedFsExecutePaths.map { it.value }.toSet()
+        val subtractedExecs = collectSubtractedExecs(sections, baseCwd, entries)
+        val state = ExecProjectionState(sections.sourcePrefix, baseExecs, subtractedExecs, baseCwd, entries)
+
+        for (exec in sections.execs) {
+            recordExecConstraints(exec, sections.sourcePrefix, entries)
+            classifyAndStageExec(exec.path, state)
+        }
+
+        reportHoleSubtracts(subtractedExecs, state.widenedParents, "${sections.sourcePrefix}.subtract.execs", entries)
+
+        if (state.execCandidates.isNotEmpty()) {
+            val pruned = PathNormalizer.normalizeAndPrune(state.execCandidates + baseExecs, baseCwd)
+            for (path in pruned) {
+                builder.allowFsExecute(SandboxedPath.of(path, allowNonExistent = true))
+            }
+            allowExecSyscallsIfNotSubtracted(builder, base, subtractedSyscalls)
+        }
+    }
+
+    private fun recordExecConstraints(
+        exec: ExecCall,
+        sourcePrefix: String,
+        entries: MutableList<SbobFidelityEntry>,
+    ) {
+        if (exec.args != null || exec.argsRegex != null || exec.envs.isNotEmpty() || exec.argsRequired == true) {
+            entries +=
+                SbobFidelityEntry(
+                    category = SbobProjectionCategory.EXEC_CONSTRAINT,
+                    disposition = SbobProjectionDisposition.WIDENED,
+                    source = "$sourcePrefix.execs[${exec.path}]",
+                    detail = "Argument/environment constraints are not enforced by kernel policy; widened to path execute grant.",
+                )
+        }
+    }
+
+    private fun collectSubtractedExecs(
+        sections: BehavioralSections,
+        baseCwd: Path?,
+        entries: MutableList<SbobFidelityEntry>,
+    ): Set<String> {
+        val out = linkedSetOf<String>()
+        for (sub in sections.subtract?.execs.orEmpty()) {
+            val isUnconstrainedArgs = sub.args == null || sub.args == listOf(SbobPatternRenderer.ARGV_WILDCARD)
+            val isPathWide = isUnconstrainedArgs && sub.argsRegex == null && sub.argsRequired != true && sub.envs.isEmpty()
+            if (!isPathWide) {
+                entries +=
+                    SbobFidelityEntry(
+                        category = SbobProjectionCategory.SUBTRACT_UNENFORCED,
+                        disposition = SbobProjectionDisposition.WIDENED,
+                        source = "${sections.sourcePrefix}.subtract.execs[${sub.path}]",
+                        detail = "Argument- or env-scoped exec subtract cannot be enforced by Landlock; ignored.",
+                    )
+                continue
+            }
+            val classification = SbobPathPattern.classify(sub.path)
+            if (classification !is SbobPathClassification.Literal) {
+                entries +=
+                    SbobFidelityEntry(
+                        category = SbobProjectionCategory.SUBTRACT_UNENFORCED,
+                        disposition = SbobProjectionDisposition.WIDENED,
+                        source = "${sections.sourcePrefix}.subtract.execs[${sub.path}]",
+                        detail = "Non-literal exec subtract pattern cannot be expressed in Landlock; ignored.",
+                    )
+                continue
+            }
+            out += PathNormalizer.normalizeAndPrune(setOf(classification.rawPath), baseCwd).single()
+        }
+        return out
+    }
+
+    private fun classifyAndStageExec(
+        execPath: String,
+        state: ExecProjectionState,
+    ) {
+        classifyAndStagePath(
+            rawPath = execPath,
+            context =
+                PathStagingContext(
+                    section = "execs",
+                    category = SbobProjectionCategory.EXEC_PATH,
+                    sourcePrefix = state.sourcePrefix,
+                    baseCwd = state.baseCwd,
+                    widenedParents = state.widenedParents,
+                    entries = state.entries,
+                ),
+            onLiteral = { resolved ->
+                if (resolved in state.subtractedExecs) {
+                    state.entries +=
+                        SbobFidelityEntry(
+                            category = SbobProjectionCategory.EXEC_PATH,
+                            disposition = SbobProjectionDisposition.IGNORED,
+                            source = "${state.sourcePrefix}.execs[$execPath]",
+                            detail = "Literal execute grant '$resolved' denied by path-wide subtract.execs.",
+                        )
+                } else {
+                    state.execCandidates += resolved
+                }
+            },
+            onWidenedParent = { resolvedParent -> state.execCandidates += resolvedParent },
+            onRoot = { if (ROOT_PATH !in state.baseExecs) state.execCandidates += ROOT_PATH },
+        )
+    }
+
+    private fun allowExecSyscallsIfNotSubtracted(
+        builder: WorkerPolicyBuilder,
+        base: PolicyDefinition<*>,
+        subtractedSyscalls: Set<Syscall>,
+    ) {
+        val execSyscalls = listOf(Syscall.EXECVE, Syscall.EXECVEAT)
+        for (syscall in execSyscalls) {
+            if (syscall in subtractedSyscalls) continue
+            if (base.defaultAction == SeccompAction.ACT_ALLOW) {
+                if (base.syscallActions.containsKey(syscall)) {
+                    builder.unblock(syscall)
+                }
+            } else {
+                builder.allow(syscall)
+            }
+        }
+    }
+
+    private fun reportHoleSubtracts(
+        subtractedLiterals: Set<String>,
+        widenedParents: Set<String>,
+        source: String,
+        entries: MutableList<SbobFidelityEntry>,
+    ) {
+        if (widenedParents.isEmpty() || subtractedLiterals.isEmpty()) return
+        for (subtracted in subtractedLiterals) {
+            val subPath = Path.of(subtracted)
+            val coveredBy = widenedParents.firstOrNull { parent -> subPath.startsWith(Path.of(parent)) }
+            if (coveredBy != null) {
+                entries +=
+                    SbobFidelityEntry(
+                        category = SbobProjectionCategory.SUBTRACT_UNENFORCED,
+                        disposition = SbobProjectionDisposition.WIDENED,
+                        source = "$source[$subtracted]",
+                        detail = "Cannot punch Landlock hole '$subtracted' inside widened parent grant '$coveredBy'; parent grant kept.",
+                    )
+            }
+        }
+    }
+}

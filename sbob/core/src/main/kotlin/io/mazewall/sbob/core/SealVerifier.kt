@@ -1,6 +1,7 @@
 package io.mazewall.sbob.core
 
 import io.mazewall.sbob.core.internal.Elf64Support
+import io.mazewall.sbob.core.internal.SealVerifierAllowlistSupport
 import io.mazewall.sbob.core.internal.UniverseScanner
 import io.mazewall.sbob.core.internal.ZipHygieneScanner
 import io.mazewall.sbob.schema.ExitCode
@@ -51,10 +52,10 @@ public data class VerifiedSealBundle(
  * and sealed ELF64 `NATIVE_BINARY` executables.
  */
 public object SealVerifier {
-    private const val MAX_ASCII_CTRL = 0x20
-    private const val ASCII_DEL = 0x7F
-    private const val CLASSES_PREFIX = "classes/"
-    private const val RESOURCES_PREFIX = "resources/"
+    internal const val MAX_ASCII_CTRL = 0x20
+    internal const val ASCII_DEL = 0x7F
+    internal const val CLASSES_PREFIX = "classes/"
+    internal const val RESOURCES_PREFIX = "resources/"
     private val requiredCorePaths = listOf(
         SbobSealManifest.PATH_SEAL_YAML,
         SbobSealManifest.PATH_BASE_YAML,
@@ -315,7 +316,7 @@ public object SealVerifier {
         entries: Map<String, ByteArray>,
         allEntryNames: Set<String>,
     ): VerifiedSealBundle {
-        verifyClosedSet(allEntryNames)
+        SealVerifierAllowlistSupport.verifyClosedSet(allEntryNames)
         return verifyBundleWithCanonical(
             layout = layout,
             entries = entries,
@@ -334,7 +335,7 @@ public object SealVerifier {
             if (!layoutOk) {
                 failIntegrity("$layout seal has incompatible allowedPackagingLayouts: $allowedLayouts")
             }
-            val loaderDigests = verifyAndParseLoaderDigests(layout, loaderBytes, entries)
+            val loaderDigests = SealVerifierAllowlistSupport.verifyAndParseLoaderDigests(layout, loaderBytes, entries)
             val archiveProps = readArchiveRuntimeProperties(layout, jvm, entries)
             loaderDigests to archiveProps
         }
@@ -409,9 +410,9 @@ public object SealVerifier {
         val (seal, base, jvm) =
             try {
                 Triple(
-                    SbobSealManifest.fromYaml(decodeStrictUtf8(sealBytes, SbobSealManifest.PATH_SEAL_YAML)),
-                    RuntimeProfileCodec.fromYaml(decodeStrictUtf8(baseBytes, SbobSealManifest.PATH_BASE_YAML)),
-                    SbobJvmProfile.fromYaml(decodeStrictUtf8(jvmBytes, SbobSealManifest.PATH_JVM_YAML)),
+                    SbobSealManifest.fromYaml(SealVerifierAllowlistSupport.decodeStrictUtf8(sealBytes, SbobSealManifest.PATH_SEAL_YAML)),
+                    RuntimeProfileCodec.fromYaml(SealVerifierAllowlistSupport.decodeStrictUtf8(baseBytes, SbobSealManifest.PATH_BASE_YAML)),
+                    SbobJvmProfile.fromYaml(SealVerifierAllowlistSupport.decodeStrictUtf8(jvmBytes, SbobSealManifest.PATH_JVM_YAML)),
                 )
             } catch (ex: SbobFailureException) {
                 failIntegrity("Invalid SBoB YAML metadata: ${ex.message.orEmpty()}", ex)
@@ -437,11 +438,11 @@ public object SealVerifier {
             SbobSealManifest.PATH_LOADER_SHA256 to loaderBytes.size.toLong(),
         )
 
-        verifySealArtifacts(seal, actualHashes, actualSizes)
-        verifyHashLinks(seal, base, jvm, canonicalActual, actualHashes)
+        SealVerifierAllowlistSupport.verifySealArtifacts(seal, actualHashes, actualSizes)
+        SealVerifierAllowlistSupport.verifyHashLinks(seal, base, jvm, canonicalActual, actualHashes)
         val (loaderDigests, archiveProps) = extraVerifier(jvm, loaderBytes)
-        val allowedClasses = parseAllowedClasses(classesBytes)
-        val allowedProxies = parseAllowedProxies(proxiesBytes)
+        val allowedClasses = SealVerifierAllowlistSupport.parseAllowedClasses(classesBytes)
+        val allowedProxies = SealVerifierAllowlistSupport.parseAllowedProxies(proxiesBytes)
         return VerifiedSealBundle(
             layout = layout,
             sealManifest = seal,
@@ -454,194 +455,12 @@ public object SealVerifier {
         )
     }
 
-    private fun decodeStrictUtf8(
-        bytes: ByteArray,
-        label: String,
-    ): String =
-        try {
-            StandardCharsets.UTF_8
-                .newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(bytes))
-                .toString()
-        } catch (ex: CharacterCodingException) {
-            failIntegrity("Invalid UTF-8 encoding in $label", ex)
-        }
-
-    private fun validateAllowlistToken(
-        token: String,
-        label: String,
-    ) {
-        if (token.isEmpty()) {
-            failIntegrity("Blank entry prohibited in $label")
-        }
-        if (token.any { ch -> ch == ',' || ch.isWhitespace() || ch == '\\' || ch.code < MAX_ASCII_CTRL || ch.code == ASCII_DEL }) {
-            failIntegrity("Invalid character in $label entry: '$token'")
-        }
-    }
-
-    private fun parseAllowedClasses(bytes: ByteArray): Set<String> {
-        val text = decodeStrictUtf8(bytes, SbobSealManifest.PATH_CLASSES_ALLOW)
-        if (text.isEmpty()) {
-            return emptySet()
-        }
-        if (text.contains('\r') || text.contains('\u0000')) {
-            failIntegrity("Control character prohibited in ${SbobSealManifest.PATH_CLASSES_ALLOW}")
-        }
-        val lines = text.removeSuffix("\n").split('\n')
-        val result = linkedSetOf<String>()
-        for (line in lines) {
-            validateAllowlistToken(line, SbobSealManifest.PATH_CLASSES_ALLOW)
-            result.add(line)
-        }
-        return result
-    }
-
-    private fun parseAllowedProxies(bytes: ByteArray): Set<List<String>> {
-        val text = decodeStrictUtf8(bytes, SbobSealManifest.PATH_PROXIES_ALLOW)
-        if (text.isEmpty()) {
-            return emptySet()
-        }
-        if (text.contains('\r') || text.contains('\u0000')) {
-            failIntegrity("Control character prohibited in ${SbobSealManifest.PATH_PROXIES_ALLOW}")
-        }
-        val lines = text.removeSuffix("\n").split('\n')
-        val result = linkedSetOf<List<String>>()
-        for (line in lines) {
-            if (line.isEmpty()) {
-                failIntegrity("Blank line prohibited in ${SbobSealManifest.PATH_PROXIES_ALLOW}")
-            }
-            val tuple = line.split(',')
-            for (iface in tuple) {
-                validateAllowlistToken(iface, SbobSealManifest.PATH_PROXIES_ALLOW)
-            }
-            result.add(tuple.sorted())
-        }
-        return result
-    }
-
-    private fun verifyClosedSet(entryNames: Set<String>) {
-        for (name in entryNames) {
-            if (name.startsWith(SbobSealManifest.SBOB_PREFIX) &&
-                name != SbobSealManifest.SBOB_PREFIX &&
-                name !in SbobSealManifest.CLOSED_ENTRY_SET
-            ) {
-                failIntegrity("Unexpected entry inside closed META-INF/sbob/ namespace: $name")
-            }
-        }
-    }
-
-    private fun verifySealArtifacts(
-        seal: SbobSealManifest,
-        actualHashes: Map<String, String>,
-        actualSizes: Map<String, Long>,
-    ) {
-        val byPath = LinkedHashMap<String, SbobSealManifest.ArtifactEntry>()
-        for (artifact in seal.artifacts) {
-            if (byPath.putIfAbsent(artifact.path, artifact) != null) {
-                failIntegrity("Duplicate artifact entry in sbob-seal.yaml: ${artifact.path}")
-            }
-        }
-        if (byPath.keys != actualHashes.keys) {
-            failIntegrity(
-                "sbob-seal.yaml artifact set mismatch: recorded=${byPath.keys.sorted()} expected=${actualHashes.keys.sorted()}",
-            )
-        }
-        for ((path, expectedActual) in actualHashes) {
-            val recorded = byPath.getValue(path)
-            if (recorded.sha256 != expectedActual) {
-                failIntegrity("Digest mismatch for $path: expected ${recorded.sha256}, actual $expectedActual")
-            }
-            val expectedSize = actualSizes.getValue(path)
-            if (recorded.sizeBytes != expectedSize) {
-                failIntegrity("Size mismatch for $path: expected ${recorded.sizeBytes}, actual $expectedSize")
-            }
-        }
-    }
-
-    private fun verifyHashLinks(
-        seal: SbobSealManifest,
-        base: RuntimeProfileDocument,
-        jvm: SbobJvmProfile,
-        canonicalActual: String,
-        actualHashes: Map<String, String>,
-    ) {
-        requireEq(seal.subject.canonicalContentSha256, canonicalActual, "sbob-seal.yaml canonicalContentSha256")
-        requireEq(jvm.subject.canonicalContentSha256, canonicalActual, "sbob-jvm.yaml canonicalContentSha256")
-        val baseCanonical = base.metadata.annotations[RuntimeProfileDocument.ANNOTATION_CANONICAL_JAR_SHA256].orEmpty()
-        requireEq(baseCanonical, canonicalActual, "sbob.base.yaml canonical-jar-sha256 annotation")
-
-        val baseJvmSha = base.metadata.annotations[RuntimeProfileDocument.ANNOTATION_JVM_PROFILE_SHA256].orEmpty()
-        requireEq(baseJvmSha, actualHashes.getValue(SbobSealManifest.PATH_JVM_YAML), "sbob.base.yaml jvm-profile-sha256 annotation")
-        requireEq(jvm.classUniverse.allowlistSha256, actualHashes.getValue(SbobSealManifest.PATH_CLASSES_ALLOW), "sbob-jvm.yaml allowlistSha256")
-        requireEq(jvm.classUniverse.proxyAllowlistSha256, actualHashes.getValue(SbobSealManifest.PATH_PROXIES_ALLOW), "sbob-jvm.yaml proxyAllowlistSha256")
-        requireEq(jvm.classUniverse.loaderDigestSha256, actualHashes.getValue(SbobSealManifest.PATH_LOADER_SHA256), "sbob-jvm.yaml loaderDigestSha256")
-    }
-
-    private fun verifyAndParseLoaderDigests(
-        layout: PackagingLayout,
-        loaderManifestBytes: ByteArray,
-        entries: Map<String, ByteArray>,
-    ): Map<String, String> {
-        val text = decodeStrictUtf8(loaderManifestBytes, SbobSealManifest.PATH_LOADER_SHA256)
-        val digestsByInternalName = linkedMapOf<String, String>()
-        val listedPaths = HashSet<String>()
-        for (rawLine in text.lineSequence()) {
-            val line = rawLine.trim()
-            if (line.isEmpty()) {
-                continue
-            }
-            val (expectedSha, entryPath) = parseLoaderManifestLine(line)
-            if (!listedPaths.add(entryPath)) {
-                failIntegrity("Duplicate entry in sbob-loader.sha256: $entryPath")
-            }
-            val actualBytes =
-                entries[entryPath] ?: failIntegrity("Missing loader class listed in sbob-loader.sha256: $entryPath")
-            requireEq(expectedSha, Sha256.hex(actualBytes), "loader digest for $entryPath")
-            digestsByInternalName[entryPath.removeSuffix(".class")] = expectedSha
-        }
-        val expectedLoaderPaths =
-            if (layout == PackagingLayout.CLASSPATH_DIR || !UniverseScanner.hasNestedClassesRoot(entries.keys)) {
-                emptySet()
-            } else {
-                val manifestMainClass =
-                    try {
-                        UniverseScanner.extractMainClass(entries["META-INF/MANIFEST.MF"])
-                    } catch (ex: IOException) {
-                        failIntegrity("Malformed META-INF/MANIFEST.MF: ${ex.message.orEmpty()}", ex)
-                    }
-                entries.keys.filter { UniverseScanner.isNestedLoaderClassPath(it, manifestMainClass) }.toSet()
-            }
-        if (listedPaths != expectedLoaderPaths) {
-            failIntegrity(
-                "sbob-loader.sha256 set mismatch against archive loader classes: " +
-                    "listed=$listedPaths expected=$expectedLoaderPaths",
-            )
-        }
-        return digestsByInternalName
-    }
-
-    private fun parseLoaderManifestLine(line: String): Pair<String, String> {
-        val spaceParts = line.split("  ", limit = 2)
-        if (spaceParts.size == 2) {
-            return spaceParts[0].trim() to spaceParts[1].trim()
-        }
-        val eqIdx = line.indexOf('=')
-        if (eqIdx > 0) {
-            val path = line.substring(0, eqIdx).trim()
-            val sha = line.substring(eqIdx + 1).trim()
-            return sha to path
-        }
-        failIntegrity("Malformed line in sbob-loader.sha256: '$line'")
-    }
-
-    private fun failIntegrity(
+    internal fun failIntegrity(
         message: String,
         cause: Throwable? = null,
     ): Nothing = throw SbobFailureException(ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED, message, cause = cause)
 
-    private fun requireEq(
+    internal fun requireEq(
         expected: String,
         actual: String,
         label: String,
