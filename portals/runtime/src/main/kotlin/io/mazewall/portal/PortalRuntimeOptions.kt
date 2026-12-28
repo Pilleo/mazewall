@@ -10,11 +10,14 @@ public data class PortalRuntimeOptions
         public val observation: PortalDenialObservation? = null,
         public val replyGroupBytes: Long = DEFAULT_REPLY_GROUP_BYTES,
         public val replyRuntimeBytes: Long = DEFAULT_REPLY_RUNTIME_BYTES,
+        public val logSink: PortalWorkerLogSink? = null,
     ) {
         init {
             require(replyGroupBytes > 0L) { "Portal reply group byte budget must be positive" }
             require(replyRuntimeBytes > 0L) { "Portal reply runtime byte budget must be positive" }
         }
+
+        public fun withLogSink(logSink: PortalWorkerLogSink?): PortalRuntimeOptions = copy(logSink = logSink)
 
         public companion object {
             private const val BYTES_PER_MIB: Long = 1024L * 1024L
@@ -38,6 +41,7 @@ public data class PortalRuntimeOptions
             private var observation: PortalDenialObservation? = null
             private var replyGroupBytes: Long = DEFAULT_REPLY_GROUP_BYTES
             private var replyRuntimeBytes: Long = DEFAULT_REPLY_RUNTIME_BYTES
+            private var logSink: PortalWorkerLogSink? = null
 
             public fun restartBudget(restartBudget: PortalRestartBudget?): Builder = apply { this.restartBudget = restartBudget }
 
@@ -51,6 +55,8 @@ public data class PortalRuntimeOptions
 
             public fun replyRuntimeBytes(replyRuntimeBytes: Long): Builder = apply { this.replyRuntimeBytes = replyRuntimeBytes }
 
+            public fun logSink(logSink: PortalWorkerLogSink?): Builder = apply { this.logSink = logSink }
+
             public fun build(): PortalRuntimeOptions =
                 PortalRuntimeOptions(
                     restartBudget = restartBudget,
@@ -59,6 +65,7 @@ public data class PortalRuntimeOptions
                     observation = observation,
                     replyGroupBytes = replyGroupBytes,
                     replyRuntimeBytes = replyRuntimeBytes,
+                    logSink = logSink,
                 )
         }
     }

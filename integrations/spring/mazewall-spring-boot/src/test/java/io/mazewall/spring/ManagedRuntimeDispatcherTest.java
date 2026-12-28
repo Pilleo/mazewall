@@ -8,6 +8,8 @@ import io.mazewall.enforcer.api.WorkerPolicyBuilder;
 import io.mazewall.enforcer.api.execution.DomainLimits;
 import io.mazewall.enforcer.api.execution.DrainReport;
 import io.mazewall.enforcer.api.execution.InProcessDomain;
+import io.mazewall.enforcer.api.execution.InvocationContextBridge;
+import io.mazewall.enforcer.api.execution.InvocationContextSnapshot;
 import io.mazewall.enforcer.api.execution.ManagedRuntime;
 import io.mazewall.testing.MockManagedRuntimeKt;
 import java.nio.file.Files;
@@ -16,6 +18,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.RejectedExecutionException;
@@ -39,17 +42,18 @@ class ManagedRuntimeDispatcherTest {
             var context = new ThreadLocal<String>();
             var captures = new AtomicInteger();
             var worker = new AtomicReference<Thread>();
-            var dispatcher = new ManagedRuntimeDispatcher(runtime, domain, invocation -> {
+            InvocationContextBridge bridge = () -> {
                 assertSame(caller, Thread.currentThread());
                 captures.incrementAndGet();
                 String captured = context.get();
-                return () -> {
+                Map<String, String> metadata = captured == null ? Map.of() : Map.of("ctx", captured);
+                return new InvocationContextSnapshot(metadata, data -> {
                     assertNull(context.get());
-                    context.set(captured);
-                    try { return invocation.call(); }
-                    finally { context.remove(); }
-                };
-            });
+                    context.set(data.get("ctx"));
+                    return context::remove;
+                });
+            };
+            var dispatcher = new ManagedRuntimeDispatcher(runtime, domain, bridge);
             try {
                 context.set("first");
                 assertEquals("first", dispatcher.call(() -> {
@@ -179,42 +183,31 @@ class ManagedRuntimeDispatcherTest {
         return runtime.prepare(WorkerPolicyBuilder.denyList().build(), new DomainLimits(1, admissions));
     }
 
-    @Test void virtualCallerComposesContextBridgesInLifoOrderOnOwnedPlatformWorkerAndCleansUpOnFailure() {
-        assertThrows(NullPointerException.class, () -> InvocationContextBridge.none().andThen(null));
+    @Test void virtualCallerCapturesContextOnOwnedPlatformWorkerAndCleansUpOnFailure() {
         MockManagedRuntimeKt.withMockManagedRuntime(runtime -> {
             var domain = domain(runtime, 4);
             var trace = new ThreadLocal<String>();
             var tenant = new ThreadLocal<String>();
             var events = Collections.synchronizedList(new ArrayList<String>());
-            InvocationContextBridge outerTrace = invocation -> {
+            InvocationContextBridge bridge = () -> {
                 assertTrue(Thread.currentThread().isVirtual());
-                String captured = trace.get();
-                return () -> {
+                Map<String, String> captured = new java.util.HashMap<>();
+                if (trace.get() != null) captured.put("trace", trace.get());
+                if (tenant.get() != null) captured.put("tenant", tenant.get());
+                return new InvocationContextSnapshot(captured, data -> {
                     assertNull(trace.get());
-                    events.add("enter-trace");
-                    trace.set(captured);
-                    try { return invocation.call(); }
-                    finally {
-                        trace.remove();
-                        events.add("exit-trace");
-                    }
-                };
-            };
-            InvocationContextBridge innerTenant = invocation -> {
-                assertTrue(Thread.currentThread().isVirtual());
-                String captured = tenant.get();
-                return () -> {
                     assertNull(tenant.get());
-                    events.add("enter-tenant");
-                    tenant.set(captured);
-                    try { return invocation.call(); }
-                    finally {
+                    events.add("enter");
+                    trace.set(data.get("trace"));
+                    tenant.set(data.get("tenant"));
+                    return () -> {
                         tenant.remove();
-                        events.add("exit-tenant");
-                    }
-                };
+                        trace.remove();
+                        events.add("exit");
+                    };
+                });
             };
-            var dispatcher = new ManagedRuntimeDispatcher(runtime, domain, outerTrace.andThen(innerTenant));
+            var dispatcher = new ManagedRuntimeDispatcher(runtime, domain, bridge);
 
             try {
                 var success = new CompletableFuture<String>();
@@ -236,7 +229,7 @@ class ManagedRuntimeDispatcherTest {
                 vt1.join(5_000);
                 assertFalse(vt1.isAlive());
                 assertEquals("trace-123|tenant-abc", success.get(5, TimeUnit.SECONDS));
-                assertEquals(List.of("enter-trace", "enter-tenant", "exit-tenant", "exit-trace"), events);
+                assertEquals(List.of("enter", "exit"), events);
 
                 events.clear();
                 var checkedBoom = new Exception("checked-boom");
@@ -260,7 +253,7 @@ class ManagedRuntimeDispatcherTest {
                 vt2.join(5_000);
                 assertFalse(vt2.isAlive());
                 assertSame(checkedBoom, failure.get(5, TimeUnit.SECONDS));
-                assertEquals(List.of("enter-trace", "enter-tenant", "exit-tenant", "exit-trace"), events);
+                assertEquals(List.of("enter", "exit"), events);
 
                 // Confirm next virtual caller observes an unpolluted worker.
                 var clean = new CompletableFuture<String>();
@@ -285,15 +278,15 @@ class ManagedRuntimeDispatcherTest {
         MockManagedRuntimeKt.withMockManagedRuntime(runtime -> {
             var domain = runtime.prepare(WorkerPolicyBuilder.denyList().build(), new DomainLimits(2, 32));
             var context = new ThreadLocal<Integer>();
-            InvocationContextBridge bridge = invocation -> {
+            InvocationContextBridge bridge = () -> {
                 Integer captured = context.get();
-                return () -> {
-                    context.set(captured);
-                    try { return invocation.call(); }
-                    finally { context.remove(); }
-                };
+                return new InvocationContextSnapshot(captured == null ? Map.of() : Map.of("id", captured.toString()), data -> {
+                    String raw = data.get("id");
+                    context.set(raw == null ? null : Integer.valueOf(raw));
+                    return context::remove;
+                });
             };
-            var dispatcher = new ManagedRuntimeDispatcher(runtime, domain, bridge.andThen(InvocationContextBridge.none()));
+            var dispatcher = new ManagedRuntimeDispatcher(runtime, domain, bridge);
             Path jfrFile = null;
             try {
                 jfrFile = Files.createTempFile("mazewall-vt-pin-", ".jfr");
@@ -353,17 +346,16 @@ class ManagedRuntimeDispatcherTest {
             var domain = domain(runtime, 1);
             var context = new ThreadLocal<String>();
             var cleanupDone = new CountDownLatch(1);
-            InvocationContextBridge bridge = invocation -> {
+            InvocationContextBridge bridge = () -> {
                 String captured = context.get();
-                return () -> {
+                return new InvocationContextSnapshot(captured == null ? Map.of() : Map.of("ctx", captured), data -> {
                     assertNull(context.get());
-                    context.set(captured);
-                    try { return invocation.call(); }
-                    finally {
+                    context.set(data.get("ctx"));
+                    return () -> {
                         context.remove();
                         cleanupDone.countDown();
-                    }
-                };
+                    };
+                });
             };
             var dispatcher = new ManagedRuntimeDispatcher(runtime, domain, bridge);
             var entered = new CountDownLatch(1);

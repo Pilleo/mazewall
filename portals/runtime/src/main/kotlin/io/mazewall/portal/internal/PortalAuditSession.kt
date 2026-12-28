@@ -248,7 +248,7 @@ internal class PortalAuditSession(
     }
 
     private fun accept(line: String) {
-        if (line == "LIVE") return
+        if (line == "LIVE" || tryAcceptSeccomp(line)) return
         val match = DENIAL.matchEntire(line) ?: throw IOException("Invalid Portal denial record")
         val sequence = checkNotNull(match.groups["sequence"]).value.toLong()
         if (sequence <= lastEvent) return
@@ -257,6 +257,23 @@ internal class PortalAuditSession(
         val event = checkNotNull(match.groups["event"]).value
         val operation = checkNotNull(match.groups["operation"]).value
         monitor.observed(WorkerPolicyDenial(PortalDenialSource.LANDLOCK, event, timestamp, id, group, operation))
+    }
+
+    private fun tryAcceptSeccomp(line: String): Boolean {
+        val seccomp = SECCOMP_DENIAL.matchEntire(line) ?: return false
+        val sequence = checkNotNull(seccomp.groups["sequence"]).value.toLong()
+        if (sequence > lastEvent) {
+            lastEvent = sequence
+            val timestamp = Instant.ofEpochMilli(checkNotNull(seccomp.groups["timestamp"]).value.toLong())
+            val event = checkNotNull(seccomp.groups["event"]).value
+            val syscall = checkNotNull(seccomp.groups["syscall"]).value
+            val arch = checkNotNull(seccomp.groups["arch"]).value
+            val code = checkNotNull(seccomp.groups["code"]).value
+            val ip = checkNotNull(seccomp.groups["ip"]).value
+            val operation = "seccomp.syscall=$syscall,arch=$arch,code=$code,ip=$ip"
+            monitor.observed(WorkerPolicyDenial(PortalDenialSource.SECCOMP, event, timestamp, id, group, operation))
+        }
+        return true
     }
 
     private class AuditInput(
@@ -298,6 +315,11 @@ internal class PortalAuditSession(
         val DENIAL = Regex(
             """DENIED (?<sequence>[0-9]{1,18}) (?<timestamp>[0-9]{1,18}) (?<event>[0-9]{1,14}\.[0-9]{3}:[0-9]{1,20}) """ +
                 """(?<operation>(?:fs|net|scope|namespace|capability)\.[a-z_]{1,35})""",
+        )
+        val SECCOMP_DENIAL = Regex(
+            """DENIED_SECCOMP (?<sequence>[0-9]{1,18}) (?<timestamp>[0-9]{1,18}) (?<event>[0-9]{1,14}\.[0-9]{3}:[0-9]{1,20}) """ +
+                """syscall=(?<syscall>[0-9]{1,5}) arch=(?<arch>(?:0x)?[0-9a-fA-F]{1,16}) """ +
+                """code=(?<code>(?:0x)?[0-9a-fA-F]{1,16}) ip=(?<ip>(?:0x)?[0-9a-fA-F]{1,16})""",
         )
 
         fun expect(condition: Boolean) {

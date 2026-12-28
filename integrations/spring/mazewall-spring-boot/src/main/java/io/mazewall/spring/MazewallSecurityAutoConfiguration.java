@@ -1,5 +1,6 @@
 package io.mazewall.spring;
 
+import io.mazewall.enforcer.api.execution.InvocationContextBridge;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;

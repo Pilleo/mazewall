@@ -42,6 +42,7 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         val _ = Class.forName(SeccompInstallMode::class.java.name)
         val _ = SeccompInstallMode.ThreadLocal.kernelFlags()
         val _ = SeccompInstallMode.ProcessWideTsync.kernelFlags()
+        val _ = SeccompInstallMode.ProcessWideTsyncWithLog.kernelFlags()
         val _ = SeccompInstallMode.ThreadLocalWithListener.kernelFlags()
         val _ =
             io.mazewall.landlock.LandlockOrderProof
@@ -95,7 +96,7 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         onApplied: () -> Unit = {},
         isSubstrateVm: () -> Boolean = WxRuntimeGuard::isSubstrateVm,
     ) {
-        val useTsync = mode is SeccompInstallMode.ProcessWideTsync
+        val useTsync = mode is SeccompInstallMode.ProcessWideTsync || mode is SeccompInstallMode.ProcessWideTsyncWithLog
         io.mazewall.enforcer.diagnostics.requirePlatformThread()
         WxRuntimeGuard.requireSupported(policy.definition.allowMmapExec, "PureJavaBpfEngine.install", isSubstrateVm)
         // Pre-charge classloading of engine states to prevent deadlocks/failures under active filters
@@ -105,6 +106,7 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
             EngineState.ConfiguredImpl,
             SeccompInstallMode.ThreadLocal,
             SeccompInstallMode.ProcessWideTsync,
+            SeccompInstallMode.ProcessWideTsyncWithLog,
             SeccompInstallMode.ThreadLocalWithListener,
             SeccompInstallationState.Uninitialized,
             SeccompInstallationState.SystemCallApplied,
@@ -162,12 +164,18 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
         tsyncSupported: Boolean = if (processWide) SeccompPlatformProbe.isSeccompTsyncSupported(native) else false,
         arch: Arch = Arch.current(),
         isSubstrateVm: () -> Boolean = WxRuntimeGuard::isSubstrateVm,
+        logSeccompDenials: Boolean = false,
         onApplied: () -> Unit,
     ) {
         if (processWide && !tsyncSupported) {
             throw UnsupportedKernelFeatureException("Process-wide Seccomp synchronization (TSYNC) requires Linux 3.17+.")
         }
-        val mode = if (processWide) SeccompInstallMode.ProcessWideTsync else SeccompInstallMode.ThreadLocal
+        val mode =
+            when {
+                processWide && logSeccompDenials -> SeccompInstallMode.ProcessWideTsyncWithLog
+                processWide -> SeccompInstallMode.ProcessWideTsync
+                else -> SeccompInstallMode.ThreadLocal
+            }
         installInternal(policy, mode, native, isLinux, arch, onApplied, isSubstrateVm)
     }
 
@@ -288,7 +296,7 @@ internal object PureJavaBpfEngine : SeccompEngine<EngineState> {
     ): SeccompInstallationState.FilterApplied {
         val useTsync = when (mode) {
             SeccompInstallMode.ThreadLocal -> false
-            SeccompInstallMode.ProcessWideTsync -> true
+            SeccompInstallMode.ProcessWideTsync, SeccompInstallMode.ProcessWideTsyncWithLog -> true
             SeccompInstallMode.ThreadLocalWithListener ->
                 throw IllegalArgumentException("Listener installation must use SupervisorSeccompNotifInstaller")
         }

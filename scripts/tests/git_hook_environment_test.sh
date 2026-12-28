@@ -269,8 +269,8 @@ GRADLE
   grep -Fq 'Security violation in Other Name.kt' "$case_dir/commit.log"
   grep -Fq 'Staged occurrences: 2, HEAD occurrences: 1' "$case_dir/commit.log"
 
-  # Net-new forbidden SECCOMP_FILTER_FLAG_LOG and combined TSYNC+NEW_LISTENER abort before Gradle.
-  for bad_flag in "SECCOMP_FILTER_FLAG_LOG" "SECCOMP_FILTER_FLAG_TSYNC | SECCOMP_FILTER_FLAG_NEW_LISTENER"; do
+  # Net-new forbidden SECCOMP_FILTER_FLAG_SPEC_ALLOW and combined TSYNC+NEW_LISTENER abort before Gradle.
+  for bad_flag in "SECCOMP_FILTER_FLAG_SPEC_ALLOW" "SECCOMP_FILTER_FLAG_TSYNC | SECCOMP_FILTER_FLAG_NEW_LISTENER"; do
     printf 'val f = %s\n' "$bad_flag" > "$case_dir/repo/BadFlag.kt"
     git -C "$case_dir/repo" add -- BadFlag.kt
     rm -f "$case_dir/repo/gradle-invoked"

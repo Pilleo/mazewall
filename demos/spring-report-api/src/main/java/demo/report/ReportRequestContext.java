@@ -1,12 +1,12 @@
 package demo.report;
 
-import io.mazewall.spring.InvocationContextBridge;
+import io.mazewall.enforcer.api.execution.InvocationContextBridge;
 import io.mazewall.spring.SpringSecurityContextBridge;
 import io.mazewall.spring.SpringTransactionEffects;
 import java.util.UUID;
 import java.util.concurrent.Callable;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Per-request metadata only. No servlet request, connection, credentials or global receipt registry. */
 final class ReportRequestContext {
@@ -35,25 +35,6 @@ final class ReportRequestContext {
         }
     }
     static InvocationContextBridge bridge(SpringTransactionEffects effects, AtomicReference<Thread> worker) {
-        var security = new SpringSecurityContextBridge();
-        return invocation -> {
-            Receipt receipt = current();
-            if (receipt == null) throw new IllegalStateException("Explicit request metadata required before dispatch");
-            var delegated = security.capture(invocation);
-            return () -> {
-                Thread actual = Thread.currentThread();
-                worker.compareAndSet(null, actual);
-                if (worker.get() != actual || actual.isVirtual() || CURRENT.isBound()
-                        || org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication() != null) throw new IllegalStateException("Clean single owned worker required");
-                var before = effects.lastCompletion();
-                try { return with(receipt, delegated); }
-                finally {
-                    var after = effects.lastCompletion();
-                    if (after != null && after != before) receipt.transaction.set(after);
-                    if (CURRENT.isBound() || org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication() != null) throw new IllegalStateException("Worker context was not restored");
-                    cleanContexts.incrementAndGet();
-                }
-            };
-        };
+        return new SpringSecurityContextBridge();
     }
 }

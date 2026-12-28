@@ -20,6 +20,7 @@ import time
 import threading
 from typing import Final
 
+AUDIT_SECCOMP: Final = 1326
 AUDIT_ACCESS: Final = 1423
 AUDIT_DOMAIN: Final = 1424
 NETLINK_AUDIT: Final = 9
@@ -30,6 +31,10 @@ DOMAIN: Final = re.compile(rb"^domain=([a-f0-9]{1,16})(?: |$)")
 OPERATION: Final = re.compile(rb"\bblockers=((?:fs|net|scope|namespace|capability)\.[a-z_]{1,35})(?:[, ]|$)")
 PATH: Final = re.compile(rb'\bpath="([^"\x00]+)"(?: |$)')
 PID: Final = re.compile(rb"\bpid=(\d+)(?: |$)")
+SECCOMP_SYSCALL: Final = re.compile(rb"\bsyscall=(\d+)(?: |$)")
+SECCOMP_ARCH: Final = re.compile(rb"\barch=((?:0x)?[0-9a-fA-F]{1,16})(?: |$)")
+SECCOMP_CODE: Final = re.compile(rb"\bcode=((?:0x)?[0-9a-fA-F]{1,16})(?: |$)")
+SECCOMP_IP: Final = re.compile(rb"\bip=((?:0x)?[0-9a-fA-F]{1,16})(?: |$)")
 LIMIT: Final = 256
 STARTUP_SECONDS: Final = 35
 
@@ -98,6 +103,9 @@ class Collector:
                 self.failed = True
 
     def receive(self, kind: int, line: bytes) -> None:
+        if kind == AUDIT_SECCOMP:
+            self.receive_seccomp(line)
+            return
         if kind not in (AUDIT_ACCESS, AUDIT_DOMAIN):
             return
         event = EVENT.match(line)
@@ -135,6 +143,42 @@ class Collector:
         record = b"DENIED %d %d %s.%s:%s %s\n" % (self.sequence, millis, seconds, fraction, serial, operation[1])
         for watch in self.watches.values():
             if watch.domain == domain and watch.subscriber is not None:
+                self.emit(watch, record)
+
+    def receive_seccomp(self, line: bytes) -> None:
+        event = EVENT.match(line)
+        if event is None:
+            return
+        body = line[event.end():]
+        pid_match = PID.search(body)
+        syscall_match = SECCOMP_SYSCALL.search(body)
+        arch_match = SECCOMP_ARCH.search(body)
+        code_match = SECCOMP_CODE.search(body)
+        ip_match = SECCOMP_IP.search(body)
+        if None in (pid_match, syscall_match, arch_match, code_match, ip_match):
+            return
+        assert pid_match and syscall_match and arch_match and code_match and ip_match
+        pid = int(pid_match[1])
+        seconds, fraction, serial = event.groups()
+        key = (b"seccomp:%d" % pid, event[0])
+        if key in self.recent:
+            return
+        self.remember(self.recent, key, None)
+        self.sequence += 1
+        millis = int(seconds) * 1000 + int(fraction)
+        record = b"DENIED_SECCOMP %d %d %s.%s:%s syscall=%s arch=%s code=%s ip=%s\n" % (
+            self.sequence,
+            millis,
+            seconds,
+            fraction,
+            serial,
+            syscall_match[1],
+            arch_match[1],
+            code_match[1],
+            ip_match[1],
+        )
+        for watch in self.watches.values():
+            if watch.identity.pid == pid and watch.subscriber is not None and self.alive(watch.identity):
                 self.emit(watch, record)
 
     def bind(self, domain: bytes, path: bytes) -> bool:

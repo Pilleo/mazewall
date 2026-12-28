@@ -198,7 +198,19 @@ private fun acquireWorkerResources(
             attempt.attachCgroup(context.cgroupController, context.cgroupRoot, process.brokerPid, context.workerProfile)
     }
     check(active()) { "portal worker acquisition cancelled" }
-    val pump = PortalWorkerOutput(process.output)
+    val auditRegistration = when (mode) {
+        is LaunchMode.Isolated, is LaunchMode.SealedSpawnerFd3 -> null
+        is LaunchMode.DirectLegacy -> mode.audit
+        is LaunchMode.DirectPreExec -> mode.audit
+    }
+    val genStamp = "${prepared.expectedGeneration.inputs}:${prepared.expectedGeneration.manifests}:${prepared.expectedGeneration.runtime}"
+    val pump = PortalWorkerOutput(
+        input = process.output,
+        logSink = context.policy.logSink,
+        group = auditRegistration?.group.orEmpty(),
+        workerPid = process.brokerPid,
+        generation = genStamp,
+    )
     attempt.attachPump(pump)
     val peer = acquireWorkerPeer(context, attempt, server, process, ep, mode, deadline, active)
     check(process.isAlive) { "portal worker exited during handshake" }
@@ -206,11 +218,6 @@ private fun acquireWorkerResources(
     val preExec = verifyPeerAndPreExecMetadata(mode, peer, process.brokerPid)
     val channel = PortalChannel(peer, context.sockets, context.limits.maxRequestBytes, context.limits.maxResponseBytes, context.limits.maxCapabilities)
     attempt.upgradePeerToChannel(channel)
-    val auditRegistration = when (mode) {
-        is LaunchMode.Isolated, is LaunchMode.SealedSpawnerFd3 -> null
-        is LaunchMode.DirectLegacy -> mode.audit
-        is LaunchMode.DirectPreExec -> mode.audit
-    }
     val audit = if (auditRegistration != null) {
         checkNotNull(context.policy.audit)
             .watch(prepared.instanceId, process.brokerPid, auditRegistration.group, auditRegistration.canary)
@@ -530,7 +537,7 @@ internal class WorkerLaunchPreparer(
                     concurrencyArgs +
                     listOf("--parent-session", parentSession, "--parent-timeout-ms", limits.startupTimeoutMs.toString(), "--launch-contract", launchContract.argument()) +
                     generationArgs +
-                    canaries.audit?.let { listOf("--audit-canary", it.toString()) }.orEmpty() +
+                    canaries.audit?.let { listOf(PortalWorkerArgs.AUDIT_CANARY, it.toString(), PortalWorkerArgs.LOG_SECCOMP_DENIALS) }.orEmpty() +
                     preExecArgs +
                     guestArgs +
                     modeArgs,

@@ -48,6 +48,7 @@ public class PortalRuntime private constructor(
     private val grantIssuer = PortalGrantIssuer()
     public val denials: PortalDenialReader = PortalDenialReader(options.observation != null)
     private val audit = options.observation?.let { PortalAuditMonitor(it, denials) }
+    private val logSink: PortalWorkerLogSink? = options.logSink
 
     /** Binds a host mapping to one generated service and its owned process group. */
     @OptIn(ExperimentalStdlibApi::class)
@@ -278,6 +279,7 @@ public class PortalRuntime private constructor(
                             audit = audit,
                             grantIssuer = grantIssuer,
                             replyBytes = replyBytes.group(),
+                            logSink = logSink,
                         ),
                         workerLaunch = PortalWorkerLaunch(config.manifests.filter { it.isolationGroup == manifest.isolationGroup }, config.workerArtifacts.getValue(manifest.workerArtifact)),
                         limits = config.limits.withWorkerBounds(

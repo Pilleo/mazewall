@@ -1,4 +1,6 @@
 package io.mazewall.portal.internal
+import io.mazewall.portal.PortalDevReattach
+import io.mazewall.portal.PortalWorkerLogSink
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.CountDownLatch
@@ -6,6 +8,11 @@ import java.util.concurrent.CountDownLatch
 /** Drains one owned child stream with bounded lines and retention; never writes child data to disk. */
 internal class PortalWorkerOutput(
     input: InputStream,
+    private val logSink: PortalWorkerLogSink? = null,
+    private val group: String = "",
+    private val workerPid: Long = -1L,
+    private val generation: String = "",
+    private val logRateLimiter: WorkerLogRateLimiter = WorkerLogRateLimiter(),
 ) {
     val ready = CountDownLatch(1)
 
@@ -32,7 +39,7 @@ internal class PortalWorkerOutput(
                         truncated = false
                     } else if (line.length < MAX_LINE) {
                         val character = next.toChar()
-                        line.append(if (character.isISOControl() && character != '\r') '?' else character)
+                        line.append(if (character.isISOControl() && character != '\r' && character != '\u001B') '?' else character)
                     } else {
                         truncated = true
                     }
@@ -48,22 +55,37 @@ internal class PortalWorkerOutput(
     @Synchronized
     fun snapshot(): PortalWorkerDiagnostics = PortalWorkerDiagnostics(lines.toList(), droppedLines, truncatedLines, failure)
 
-    @Synchronized
+    fun droppedLogLines(): Long = logRateLimiter.droppedCount()
+
     private fun record(
         line: String,
         truncated: Boolean,
         complete: Boolean,
     ) {
-        if (complete && !truncated && line == READY) {
-            readinessObserved = true
-            ready.countDown()
+        val sanitized = PortalWorkerLogProtocol.stripAnsiAndControl(line)
+        val isReady = complete && !truncated && sanitized == READY
+        synchronized(this) {
+            if (isReady) {
+                readinessObserved = true
+                ready.countDown()
+            }
+            if (lines.size == MAX_LINES) {
+                lines.removeFirst()
+                droppedLines++
+            }
+            lines.addLast(sanitized)
+            if (truncated) truncatedLines++
         }
-        if (lines.size == MAX_LINES) {
-            lines.removeFirst()
-            droppedLines++
+        val sink = logSink ?: return
+        if (isReady || sanitized.startsWith(PortalDevReattach.MARKER_PREFIX)) return
+        val byteCost = sanitized.encodeToByteArray().size
+        when (val decision = logRateLimiter.tryAcquire(byteCost)) {
+            LogRateLimitDecision.Drop -> Unit
+            is LogRateLimitDecision.Emit -> {
+                val entry = PortalWorkerLogProtocol.toEntry(sanitized, group, workerPid, generation, decision.droppedSinceLast)
+                sink.accept(entry)
+            }
         }
-        lines.addLast(line.replace('\r', '?'))
-        if (truncated) truncatedLines++
     }
 
     private companion object {

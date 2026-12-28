@@ -2,6 +2,9 @@ package io.mazewall.spring;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import io.mazewall.enforcer.api.execution.InvocationContextBridge;
+import io.mazewall.enforcer.api.execution.InvocationContextSnapshot;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.FilteredClassLoader;
@@ -33,7 +36,7 @@ class SecurityAutoConfigurationTest {
             assertInstanceOf(SpringSecurityContextBridge.class, context.getBean(InvocationContextBridge.class));
             assertTrue(context.getBeansOfType(DomainLifecycle.class).isEmpty(), "No implicit runtime/domain/baseline creation");
         });
-        var application = InvocationContextBridge.none();
+        InvocationContextBridge application = () -> new InvocationContextSnapshot(Map.of(), ignored -> () -> {});
         contexts.withPropertyValues("mazewall.security.delegate-context=true")
                 .withBean(InvocationContextBridge.class, () -> application).run(context -> {
                     assertNull(context.getStartupFailure());

@@ -98,6 +98,13 @@ internal object PortalWorkerSeccompComposer {
 
     internal fun extraUnconditionalEpermNrs(arch: Arch): List<Int> = SyscallGroups.numbersFor(arch, SyscallGroups.EXTRA_HARDENING_ALL)
 
+    internal fun installFlags(logDenials: Boolean = false): Long =
+        if (logDenials) {
+            SeccompInstallMode.ProcessWideTsyncWithLog.kernelFlags()
+        } else {
+            SeccompInstallMode.ProcessWideTsync.kernelFlags()
+        }
+
     fun compile(
         arch: Arch,
         selfPid: Int,

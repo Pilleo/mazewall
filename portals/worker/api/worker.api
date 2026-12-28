@@ -12,6 +12,21 @@ public final class io/mazewall/portal/worker/PortalWorkerFactory$DefaultImpls {
 	public static fun create (Lio/mazewall/portal/worker/PortalWorkerFactory;Lio/mazewall/portal/PortalServiceManifest;Lio/mazewall/portal/worker/PortalWorkerConstructionContext;)Ljava/lang/Object;
 }
 
+public final class io/mazewall/portal/worker/PortalWorkerLogBridge {
+	public static final field INSTANCE Lio/mazewall/portal/worker/PortalWorkerLogBridge;
+	public final fun formatJsonLine (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public static final fun julHandler ()Ljava/util/logging/Handler;
+	public static final fun julHandler (Ljava/io/PrintStream;)Ljava/util/logging/Handler;
+	public static synthetic fun julHandler$default (Ljava/io/PrintStream;ILjava/lang/Object;)Ljava/util/logging/Handler;
+}
+
+public final class io/mazewall/portal/worker/PortalWorkerLogBridge$JsonSystemLoggerFinder : java/lang/System$LoggerFinder {
+	public fun <init> ()V
+	public fun <init> (Ljava/io/PrintStream;)V
+	public synthetic fun <init> (Ljava/io/PrintStream;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun getLogger (Ljava/lang/String;Ljava/lang/Module;)Ljava/lang/System$Logger;
+}
+
 public final class io/mazewall/portal/worker/PortalWorkerMain {
 	public static final field INSTANCE Lio/mazewall/portal/worker/PortalWorkerMain;
 	public static final field READY Ljava/lang/String;
