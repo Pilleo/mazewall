@@ -30,11 +30,11 @@ class PortalWarmUpIntegrationTest {
         val id = fixture.manifest.serviceId
         val worker = PortalRuntime.open(fixture.config).use { runtime ->
             assertTrue(runtime.warmUp(emptyList()).isEmpty())
-            assertFailsWith<PortalIsolationException> { runtime.warmUp(listOf(id, PortalServiceId("missing"))) }
+            assertFailsWith<PortalIsolationException> { runtime.warmUp(listOf(id.value, "missing")) }
             val before = runtime.health().single()
             assertEquals(PortalWorkerLifecycleState.NOT_STARTED, before.lastWorkerLifecycle.state)
 
-            val warmed = runtime.warmUp(listOf(id, secondId, id)).single()
+            val warmed = runtime.warmUp(listOf(id.value, secondId.value, id.value)).single()
             assertEquals(PortalWorkerLifecycleState.STARTED, warmed.lastWorkerLifecycle.state)
             val pid = warmed.workerPids.single()
             assertEquals(listOf(pid), runtime.warmUp().single().workerPids)
@@ -57,7 +57,7 @@ class PortalWarmUpIntegrationTest {
         val id = fixture.manifest.serviceId
         PortalRuntime.open(fixture.config).use { runtime ->
             Executors.newFixedThreadPool(2).use { threads ->
-                val warmUp = threads.submit(Callable { runtime.warmUp(listOf(id)) })
+                val warmUp = threads.submit(Callable { runtime.warmUp(listOf(id.value)) })
                 var bindingThread: Thread? = null
                 try {
                     assertTrue(launch.entered.await(10, TimeUnit.SECONDS), "second worker did not reach launch preparation")
@@ -98,7 +98,7 @@ class PortalWarmUpIntegrationTest {
                     assertFalse(worker.isAlive)
                     assertTrue(launch.children().isEmpty(), "workers from the rejected group must be reaped")
                     assertTrue(launch.endpointsRetired(), "both startup endpoints must be removed")
-                    assertFailsWith<PortalRuntimeClosedException> { runtime.warmUp(listOf(id)) }
+                    assertFailsWith<PortalRuntimeClosedException> { runtime.warmUp(listOf(id.value)) }
                 } finally {
                     launch.release.countDown()
                     bindingThread?.join(TimeUnit.SECONDS.toMillis(10))

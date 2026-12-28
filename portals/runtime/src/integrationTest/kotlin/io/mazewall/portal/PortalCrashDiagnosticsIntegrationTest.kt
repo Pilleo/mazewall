@@ -80,7 +80,7 @@ internal class PortalCrashDiagnosticsIntegrationTest {
             val service = runtime.get(CrashDiagService::class.java, manifest.serviceId)
             val initialPid =
                 runtime
-                    .warmUp(listOf(manifest.serviceId))
+                    .warmUp(listOf(manifest.serviceId.value))
                     .single()
                     .workerPids
                     .single()

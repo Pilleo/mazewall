@@ -232,6 +232,7 @@ public object FdEpoch {
         return acquireLiveSlots(ordered, 0, descriptors, operation)
     }
 
+    @Suppress("NoBlockingOrNestedSynchronized") // SUPPRESSION-RATIONALE: [concurrency-invariant] Total-order ascending generation lock pins N live FDs deadlock-free.
     private fun <T : Any> acquireLiveSlots(
         ordered: List<Slot>,
         index: Int,
@@ -437,14 +438,18 @@ public class FileDescriptor<out R : FileDescriptorRole, out S : FdState, out O :
         onTerminalFailure: (Throwable) -> Unit = {},
     ) {
         check(owner === this) { "Owner token mismatch during close" }
-        synchronized(lifecycle) {
-            if (!needsKernelClose()) return
-            val closeFailure = dispatchClose(owner, native)
-            markClosed()
-            closeArena(closeFailure)?.let {
-                onTerminalFailure(it)
-                throw it
+        val closeFailure =
+            synchronized(lifecycle) {
+                if (!needsKernelClose()) return
+                val failure = dispatchClose(owner, native)
+                lifecycle.closed = true
+                failure
             }
+        val _ = FdEpoch.retire(value, lifecycle.generation)
+        val arenaFailure = synchronized(lifecycle) { closeArena(closeFailure) }
+        arenaFailure?.let {
+            onTerminalFailure(it)
+            throw it
         }
     }
 

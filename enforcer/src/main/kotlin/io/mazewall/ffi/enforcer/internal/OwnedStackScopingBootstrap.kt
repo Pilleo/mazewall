@@ -300,7 +300,7 @@ internal class OwnedStackScopingBootstrap private constructor(
             listOf(NativeConstants.AT_FDCWD.toLong(), rawPath, openFlags.toLong())
         }
         return try {
-            handler(tid, args, stack)
+            handler(tid.value, args, stack)
         } catch (_: IllegalStateException) {
             false
         } catch (_: IllegalArgumentException) {

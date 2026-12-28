@@ -38,7 +38,7 @@ internal class PortalServiceRegistry(
         return when (candidates.size) {
             0 -> throw PortalServiceNotFoundException(type.name)
             1 -> candidates.single()
-            else -> throw PortalServiceAmbiguousException(type.name, candidates.map { it.serviceId })
+            else -> throw PortalServiceAmbiguousException(type.name, candidates.map { it.serviceId.value })
         }
     }
 

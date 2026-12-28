@@ -130,6 +130,7 @@ internal object TestProfilerRuntime {
     private val lifecycleGate = RuntimeLifecycleGate()
     private val scopeCoordinator = RuntimeScopeCoordinator()
     private val sessionRef = AtomicReference<RuntimeSession?>(null)
+    private val sessionStarter = SingleFlightSessionStarter(lifecycleLock, lifecycleGate, sessionRef) { it.enterPassThroughAndStop() }
     private val requestIds = AtomicLong(1L)
 
     fun isSupported(): Boolean {
@@ -270,26 +271,12 @@ internal object TestProfilerRuntime {
     }
 
     fun shutdown() {
-        val session =
-            synchronized(lifecycleLock) {
-                val existing = sessionRef.getAndSet(null)
-                lifecycleGate.markShutdown(hadSession = existing != null)
-                existing
-            }
+        val session = sessionStarter.beginShutdown()
         session?.enterPassThroughAndStop()
         LiveStackCorrelator.stopSamplerForShutdown()
     }
 
-    private fun ensureStarted(): RuntimeSession {
-        sessionRef.get()?.let { return it }
-        synchronized(lifecycleLock) {
-            lifecycleGate.ensureUsable()
-            sessionRef.get()?.let { return it }
-            val created = startRuntimeSession()
-            sessionRef.set(created)
-            return created
-        }
-    }
+    private fun ensureStarted(): RuntimeSession = sessionStarter.ensureStarted(::startRuntimeSession)
 
     private val NOOP_HANDLER: InspectedNotifHandler =
         object : InspectedNotifHandler {

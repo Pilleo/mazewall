@@ -69,9 +69,9 @@ class AgentTools internal constructor(
                     }
                 }
             },
-            Syscall.VFORK to { tid, args, stack -> authorizeExec(tid, Syscall.VFORK, stack) },
-            Syscall.FORK to { tid, args, stack -> authorizeExec(tid, Syscall.FORK, stack) },
-            Syscall.CLONE to { tid, args, stack -> authorizeExec(tid, Syscall.CLONE, stack) },
+            Syscall.VFORK to { tid, args, stack -> authorizeExec(Tid(tid), Syscall.VFORK, stack) },
+            Syscall.FORK to { tid, args, stack -> authorizeExec(Tid(tid), Syscall.FORK, stack) },
+            Syscall.CLONE to { tid, args, stack -> authorizeExec(Tid(tid), Syscall.CLONE, stack) },
         )
     }
 
@@ -94,9 +94,9 @@ class AgentTools internal constructor(
 
     private val execScopingPolicy = object : StacktraceScopingPolicy {
         override val handlers = mapOf<Syscall, ScopingHandler>(
-            Syscall.VFORK to { tid, args, stack -> authorizeExec(tid, Syscall.VFORK, stack) },
-            Syscall.FORK to { tid, args, stack -> authorizeExec(tid, Syscall.FORK, stack) },
-            Syscall.CLONE to { tid, args, stack -> authorizeExec(tid, Syscall.CLONE, stack) },
+            Syscall.VFORK to { tid, args, stack -> authorizeExec(Tid(tid), Syscall.VFORK, stack) },
+            Syscall.FORK to { tid, args, stack -> authorizeExec(Tid(tid), Syscall.FORK, stack) },
+            Syscall.CLONE to { tid, args, stack -> authorizeExec(Tid(tid), Syscall.CLONE, stack) },
         )
     }
 

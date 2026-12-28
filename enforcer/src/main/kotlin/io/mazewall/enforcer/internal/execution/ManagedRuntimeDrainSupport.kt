@@ -191,7 +191,9 @@ internal fun <T> prepareDomainSubmissionValidation(
     manager: ThreadPoolExecutor,
     domain: InProcessDomain,
     action: Callable<T>,
-): Pair<InvocationHandle<T>?, Future<Unit>?> =
+): Pair<InvocationHandle<T>?, Future<Unit>?> {
+    val submitNow: Boolean
+    val future: Future<Unit>?
     synchronized(shared.lock) {
         val registered = shared.domains[domain.generation]
         require(domain.owner === owner && (registered == null || registered === domain.resource)) { "Domain belongs to a different runtime" }
@@ -201,23 +203,52 @@ internal fun <T> prepareDomainSubmissionValidation(
             throw RejectedExecutionException("Nested dispatch requires an approved execution transition")
         }
         if (!domain.resource.needsResourceValidation) {
-            domain.resource.submit(action) to null
+            shared.submitPhaser.register()
+            submitNow = true
+            future = null
         } else {
-            null to manager.submit(Callable { domain.resource.validateResources() })
+            submitNow = false
+            future = manager.submit(Callable { domain.resource.validateResources() })
         }
     }
+    if (!submitNow) return null to future
+    return try {
+        domain.resource.submit(action) to null
+    } finally {
+        shared.submitPhaser.arriveAndDeregister()
+    }
+}
+
+internal fun <T> submitWithRuntimeAdmission(
+    shared: ManagedRuntime.RuntimeState,
+    domain: OwnedDomain,
+    action: Callable<T>,
+): InvocationHandle<T> {
+    synchronized(shared.lock) {
+        requireRuntimeOpen(shared.phase == ManagedRuntimePhase.Open, domain)
+        shared.submitPhaser.register()
+    }
+    return try {
+        domain.submit(action)
+    } finally {
+        shared.submitPhaser.arriveAndDeregister()
+    }
+}
 
 internal fun readDomainDiagnostics(
     owner: ManagedRuntime,
     shared: ManagedRuntime.RuntimeState,
     domain: InProcessDomain,
-): ExecutionDiagnostics =
-    synchronized(shared.lock) {
-        val registered = shared.domains[domain.generation]
-        // Cleanup-successful retirement drops the map entry. The held domain still reports its snapshot.
-        require(domain.owner === owner && (registered === domain.resource || registered == null)) { "Domain belongs to a different runtime" }
-        domain.resource.diagnostics(shared.phase == ManagedRuntimePhase.Open)
-    }
+): ExecutionDiagnostics {
+    val isOpen =
+        synchronized(shared.lock) {
+            val registered = shared.domains[domain.generation]
+            // Cleanup-successful retirement drops the map entry. The held domain still reports its snapshot.
+            require(domain.owner === owner && (registered === domain.resource || registered == null)) { "Domain belongs to a different runtime" }
+            shared.phase == ManagedRuntimePhase.Open
+        }
+    return domain.resource.diagnostics(isOpen)
+}
 
 internal fun resolveCallContainedTransition(
     owner: ManagedRuntime,
@@ -294,16 +325,19 @@ internal fun executeDrain(
 ): DrainReport {
     check(RuntimeWorkerContext.current == null) { "An owned worker cannot drain itself" }
     var alreadyClosed = false
+    var firstDrain = false
     var useHelper = false
     synchronized(shared.lock) {
         if (shared.phase == ManagedRuntimePhase.Closed) {
             alreadyClosed = true
         } else {
+            firstDrain = shared.phase != ManagedRuntimePhase.Draining
             shared.phase = ManagedRuntimePhase.Draining
             useHelper = helperMode()
         }
     }
     if (alreadyClosed) return closedDrainReport(shared)
+    if (firstDrain) shared.submitPhaser.arriveAndAwaitAdvance()
     val outcome = if (useHelper) drainConfined(deadline) else drainLegacy(deadline)
     return if (outcome != DrainReport.Complete) outcome else finalizeCompleteDrain(shared)
 }

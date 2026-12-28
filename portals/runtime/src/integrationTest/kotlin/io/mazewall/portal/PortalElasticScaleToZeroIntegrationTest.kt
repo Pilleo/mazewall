@@ -28,7 +28,7 @@ class PortalElasticScaleToZeroIntegrationTest {
         val fixture = validatedReplyBrokerFixture(directory = directory, limits = limits)
         PortalRuntime.open(fixture.config).use { runtime ->
             val service = runtime.get(ValidatedReplyService::class.java, fixture.manifest.serviceId)
-            runtime.warmUp(listOf(fixture.manifest.serviceId))
+            runtime.warmUp(listOf(fixture.manifest.serviceId.value))
             assertTrue(
                 runtime
                 .health()

@@ -19,7 +19,7 @@ fun main() {
     val config = JavaDigestConsumer.configuration()
     val counter = PortalServiceId("stateful-counter")
     val dead = PortalRuntime.open(config).use { runtime ->
-        val pid = runtime.warmUp(listOf(counter)).single().workerPids.single()
+        val pid = runtime.warmUp(listOf(counter.value)).single().workerPids.single()
         val worker = ProcessHandle.of(pid).orElseThrow()
         check(worker.parent().orElseThrow().pid() == ProcessHandle.current().pid())
         val increment = runtime.bind(CounterPortalStub.INCREMENT_OPERATION)
@@ -54,7 +54,7 @@ fun main() {
         worker
     }
     val replacement = PortalRuntime.open(config).use { runtime ->
-        val recoveredPid = runtime.warmUp(listOf(counter)).single().workerPids.single()
+        val recoveredPid = runtime.warmUp(listOf(counter.value)).single().workerPids.single()
         check(recoveredPid != dead.pid())
         check(runtime.bind(CounterPortalStub.INCREMENT_OPERATION).submit(Unit).awaitResult() == 1L)
         ProcessHandle.of(recoveredPid).orElseThrow()

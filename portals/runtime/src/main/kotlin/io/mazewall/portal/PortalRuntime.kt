@@ -219,9 +219,9 @@ public class PortalRuntime private constructor(
     public fun warmUp(): List<PortalServiceHealth> = warmUpGroups(config.manifests)
 
     /** Validates every selector before starting the selected groups. Repeated groups share a broker. */
-    public fun warmUp(services: Collection<PortalServiceId>): List<PortalServiceHealth> {
+    public fun warmUp(services: Collection<String>): List<PortalServiceHealth> {
         ensureOpen()
-        return warmUpGroups(services.toList().map(registry::resolve))
+        return warmUpGroups(services.toList().map { registry.resolve(PortalServiceId(it)) })
     }
 
     private fun warmUpGroups(services: List<PortalServiceManifest>): List<PortalServiceHealth> {

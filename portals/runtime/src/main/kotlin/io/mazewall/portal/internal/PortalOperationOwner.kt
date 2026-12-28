@@ -94,13 +94,19 @@ internal class PortalOperationOwner(
 
     private fun drainPendingDispatches() {
         while (true) {
-            val next = synchronized(queueLock) {
-                while (pendingQueue.isNotEmpty() && pendingQueue.first().isEnded()) {
-                    pendingQueue.removeFirst()
-                }
-                if (pendingQueue.isEmpty() || !dispatchPermits.tryAcquire()) return
-                pendingQueue.removeFirst()
+            if (!dispatchPermits.tryAcquire()) return
+            val candidate = synchronized(queueLock) {
+                pendingQueue.removeFirstOrNull()
             }
+            if (candidate == null) {
+                dispatchPermits.release()
+                return
+            }
+            if (candidate.isEnded()) {
+                dispatchPermits.release()
+                continue
+            }
+            val next = candidate
             try {
                 dispatch.execute {
                     try {
@@ -177,9 +183,9 @@ internal class PortalOperationOwner(
             synchronized(lock) {
                 checkOpenForSnapshot(deadline)
                 invocation.setSnapshot(task)
-                executeInvocation(invocation)
                 live.getValue(invocation).snapshotting = false
             }
+            executeInvocation(invocation)
         } catch (fatal: Error) {
             metrics.updateAndGet { it.copy(rejected = it.rejected + 1L) }
             invocation.reject(fatal)

@@ -1,10 +1,9 @@
 package io.mazewall.enforcer.api
 
-import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Syscall
 
 /** Callback used to authorize a supervised syscall from its JVM stack. */
-public typealias ScopingHandler = (tid: Tid, args: List<Any>, stack: List<StackTraceElement>) -> Boolean
+public typealias ScopingHandler = (tid: Int, args: List<Any>, stack: List<StackTraceElement>) -> Boolean
 
 /**
  * Application extension point for stack-trace-scoped containment decisions.

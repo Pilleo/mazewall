@@ -62,7 +62,7 @@ internal class PreparedLandlock private constructor(
         }
 
     fun validate() {
-        synchronized(this) { resources.validate() }
+        resources.validate()
     }
 
     fun apply(onRestrictionApplied: () -> Unit): LandlockApplyResult =

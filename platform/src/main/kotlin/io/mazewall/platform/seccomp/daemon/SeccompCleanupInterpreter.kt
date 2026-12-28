@@ -29,10 +29,9 @@ public object SeccompCleanupInterpreter {
     public fun close(
         connection: SeccompConnection,
         recordOutcome: (SeccompCleanupOutcome) -> Unit,
-    ): SeccompCleanupOutcome =
-        synchronized(connection) {
+    ): SeccompCleanupOutcome {
         val result = connection.closeWithResult { recordOutcome(outcome(connection, it)) }
-        outcome(connection, result)
+        return outcome(connection, result)
     }
 
     private fun outcome(

@@ -150,7 +150,7 @@ internal class SeccompInstallHandshake(
         when (val current = state) {
             is SeccompInstallState.Failed -> throw current.cause
             is SeccompInstallState.Pending -> if (deadline.isExpired(nanoTime())) {
-                fail(timeout)
+                dispatch(SeccompInstallEvent.Failed(timeout))
                 throw timeout
             }
         }

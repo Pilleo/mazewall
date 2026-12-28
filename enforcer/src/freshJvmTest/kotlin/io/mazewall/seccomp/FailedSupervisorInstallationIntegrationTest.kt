@@ -65,7 +65,7 @@ class FailedSupervisorInstallationIntegrationTest : BaseIntegrationTest() {
             }
         })
         val scoping = object : StacktraceScopingPolicy {
-            override val handlers = mapOf<Syscall, (Tid, List<Any>, List<StackTraceElement>) -> Boolean>(
+            override val handlers = mapOf<Syscall, (Int, List<Any>, List<StackTraceElement>) -> Boolean>(
                 Syscall.CONNECT to { _, _, _ -> true },
             )
         }

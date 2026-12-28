@@ -31,7 +31,6 @@ import io.mazewall.platform.seccomp.UserNotifValidation
 import io.mazewall.platform.seccomp.daemon.ReceiveOutcome
 import io.mazewall.platform.seccomp.daemon.UserNotifReceive
 import io.mazewall.platform.subprocess.ChildCloseStrategy
-import io.mazewall.platform.subprocess.Dup2Binding
 import io.mazewall.platform.subprocess.ElfInterpreterParser
 import io.mazewall.platform.subprocess.ElfLinkage
 import io.mazewall.platform.subprocess.ExtraChildCloseSink
@@ -40,13 +39,9 @@ import io.mazewall.platform.subprocess.PollerRegistration
 import io.mazewall.platform.subprocess.PosixSpawnCore
 import io.mazewall.platform.subprocess.SubprocessEpollPoller
 import io.mazewall.platform.subprocess.SubprocessFileActionsPlan
-import io.mazewall.platform.subprocess.SubprocessPipeInputStream
-import io.mazewall.platform.subprocess.SubprocessPipeOutputStream
 import io.mazewall.platform.subprocess.SubprocessReaper
-import io.mazewall.platform.subprocess.SubprocessSocketChannel
 import io.mazewall.platform.subprocess.SubprocessSpawnHelper
 import io.mazewall.platform.subprocess.SubprocessSpawnRequest
-import io.mazewall.platform.subprocess.normalizeChildStdioFd
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.ErrnoMapping
 import io.mazewall.platform.syscall.PrctlCommand
@@ -59,8 +54,6 @@ import io.mazewall.seccomp.SeccompComposerPrimitives
 import io.mazewall.seccomp.SeccompInstallationState
 import io.mazewall.seccomp.SubprocessSeccompComposer
 import java.io.IOException
-import java.io.InputStream
-import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicLong
@@ -133,11 +126,8 @@ internal data class SpawnExecutionInputs(
  */
 @OptIn(MazewallExperimental::class)
 internal object SubprocessLauncher {
-    private const val MIN_LANDLOCK_ABI = 1
     private const val ABI_IPC_SCOPING = 6
     private const val ERRNO_EBUSY = 16
-    private const val INHERITED_CHILD_FD3 = 3
-    private const val INHERITED_FD3_MIN_UNRESERVED = 4
     private val PROC_SELF_FD = Path.of("/proc/self/fd")
 
     internal val logger: Logger = Logger.getLogger(SubprocessLauncher::class.java.name)
@@ -360,68 +350,18 @@ internal object SubprocessLauncher {
         isLinux: Boolean,
         landlockAbiProvider: () -> Int,
         inheritedFd3: OwnedUnixSocketFd?,
-    ): Triple<Int, Path, LinkedHashMap<Path, ElfLinkage>> {
-        if (!isLinux) {
-            throw UnsupportedPlatformException("Portal worker pre-exec Landlock requires Linux.")
-        }
-        if (inheritedFd3 != null) {
-            require(inheritedFd3.isLiveForIo()) { "inheritedFd3 must be an open owned UnixSocket descriptor" }
-            require(spec.networkPolicy !is io.mazewall.enforcer.api.ProcessNetworkPolicy.PreConnectedProxy) {
-                "inheritedFd3 cannot be combined with PreConnectedProxy"
-            }
-        }
-        val landlockAbi = verifyLandlockOnlyPrerequisites(engine, landlockAbiProvider)
-        ContainmentChildLaunch.requireUnfiltered("Portal worker")
-        return Triple(landlockAbi, resolveWorkingDirectory(spec.workingDir), parseExecutableLinkages(spec))
-    }
-
-    private fun landlockOnlyMinUnreservedFd(
-        spec: ProcessSandboxSpec,
-        inheritedFd3: OwnedUnixSocketFd?,
-    ): Int {
-        val base = minUnreservedFdFor(spec.networkPolicy)
-        return if (inheritedFd3 != null) maxOf(base, INHERITED_FD3_MIN_UNRESERVED) else base
-    }
+    ): Triple<Int, Path, LinkedHashMap<Path, ElfLinkage>> = SubprocessLauncherSupport.prepareLandlockOnlyPrerequisites(spec, engine, isLinux, landlockAbiProvider, inheritedFd3)
 
     private fun prepareLandlockOnlyStdio(
         spec: ProcessSandboxSpec,
         engine: NativeEngine,
         inheritedFd3: OwnedUnixSocketFd?,
-    ): Pair<PreparedStdio, Boolean> {
-        val minUnreservedFd = landlockOnlyMinUnreservedFd(spec, inheritedFd3)
-        val baseStdio = prepareStdio(spec, engine, minUnreservedFd)
-        if (inheritedFd3 == null) return baseStdio to false
-        val normalizedFd3 =
-            ResourceRetirement.runWithRollback(
-                action = { normalizeChildStdioFd(engine, inheritedFd3, FileDescriptorRole.UnixSocket, minUnreservedFd) },
-                rollback = { closeDescriptorsQuietly(engine, baseStdio.allOwnedFds()) },
-            )
-        val merged =
-            baseStdio.copy(
-                bindings = baseStdio.bindings + Dup2Binding(normalizedFd3.value, INHERITED_CHILD_FD3),
-                childOwnedFds = baseStdio.childOwnedFds + normalizedFd3,
-            )
-        return merged to true
-    }
+    ): Pair<PreparedStdio, Boolean> = SubprocessLauncherSupport.prepareLandlockOnlyStdio(spec, engine, inheritedFd3)
 
-    private fun verifyLandlockOnlyPrerequisites(
-        engine: NativeEngine,
-        landlockAbiProvider: () -> Int,
-    ): Int {
-        val caps = engine.subprocess.spawnCapabilities()
-        if (!caps.hasAddChdirNp) {
-            throw UnsupportedKernelFeatureException(
-                "posix_spawn_file_actions_addchdir_np is required for Portal worker pre-exec Landlock",
-            )
-        }
-        val landlockAbi = landlockAbiProvider()
-        if (landlockAbi < MIN_LANDLOCK_ABI) {
-            throw UnsupportedKernelFeatureException(
-                "Landlock LSM ABI v1+ is required for Portal worker pre-exec Landlock (current ABI v$landlockAbi)",
-            )
-        }
-        return landlockAbi
-    }
+    private fun landlockOnlyMinUnreservedFd(
+        spec: ProcessSandboxSpec,
+        inheritedFd3: OwnedUnixSocketFd?,
+    ): Int = SubprocessLauncherSupport.landlockOnlyMinUnreservedFd(spec, inheritedFd3)
 
     internal fun verifySpawnCapabilities(
         engine: NativeEngine,
@@ -688,55 +628,7 @@ internal object SubprocessLauncher {
         stdio: PreparedStdio,
         childPid: Int,
         cgroupScope: SubprocessCgroupScope? = null,
-    ): SandboxedProcess {
-        val reaper =
-            ResourceRetirement.runWithFailureRollback(
-                action = { SubprocessReaper.attach(engine, poller, childPid) },
-                rollback = {
-                    attempt {
-                        val _ = engine.process.kill(childPid, io.mazewall.ffi.NativeConstants.SIGKILL)
-                    }
-                    attempt {
-                        ProcessHandle.of(childPid.toLong()).ifPresent { it.destroyForcibly() }
-                    }
-                    attempt { closeDescriptorsQuietly(engine, stdio.parentOwnedFds()) }
-                },
-            )
-        var stdinStream: OutputStream? = null
-        var stdoutStream: InputStream? = null
-        var stderrStream: InputStream? = null
-        var proxyChannel: RealSubprocessChannel? = null
-        return ResourceRetirement.runWithFailureRollback(
-            action = {
-                val createdStdin: OutputStream =
-                    stdio.parentStdinFd?.let { SubprocessPipeOutputStream(engine, poller, it) }
-                        ?: OutputStream.nullOutputStream()
-                stdinStream = createdStdin
-                val createdStdout: InputStream =
-                    stdio.parentStdoutFd?.let { SubprocessPipeInputStream(engine, poller, it) }
-                        ?: InputStream.nullInputStream()
-                stdoutStream = createdStdout
-                val createdStderr: InputStream =
-                    stdio.parentStderrFd?.let { SubprocessPipeInputStream(engine, poller, it) }
-                        ?: InputStream.nullInputStream()
-                stderrStream = createdStderr
-                val createdProxy =
-                    stdio.parentProxyFd?.let { RealSubprocessChannel(SubprocessSocketChannel(engine, poller, it)) }
-                proxyChannel = createdProxy
-                RealSandboxedProcess(reaper, createdStdin, createdStdout, createdStderr, createdProxy, cgroupScope)
-            },
-            rollback = {
-                attempt { reaper.destroyForcibly() }
-                stdinStream?.let { stream -> attempt { stream.close() } }
-                stdoutStream?.let { stream -> attempt { stream.close() } }
-                stderrStream?.let { stream -> attempt { stream.close() } }
-                proxyChannel?.let { channel -> attempt { channel.close() } }
-                stdio.parentOwnedFds().forEach { fd ->
-                    if (fd.isLiveForIo()) attempt { fd.close(engine.fileSystem) }
-                }
-            },
-        )
-    }
+    ): SandboxedProcess = SubprocessLauncherSupport.wrapSpawnedProcess(engine, poller, stdio, childPid, cgroupScope)
 
     private fun closeChildAndRulesetQuietly(inputs: SpawnExecutionInputs) {
         val actions =
@@ -754,29 +646,9 @@ internal object SubprocessLauncher {
     internal fun closeDescriptorsQuietly(
         engine: NativeEngine,
         fds: List<OwnedAnyFd>,
-    ) {
-        runAllCleanups(
-            fds.map { fd ->
-                {
-                    if (fd.isLiveForIo()) {
-                        fd.close(engine.fileSystem)
-                    }
-                }
-            },
-        )
-    }
+    ) = SubprocessLauncherSupport.closeDescriptorsQuietly(engine, fds)
 
-    internal fun runAllCleanups(actions: List<() -> Unit>) {
-        val retirement = ResourceRetirement()
-        actions.forEach(retirement::attempt)
-        retirement.finish()
-    }
+    internal fun runAllCleanups(actions: List<() -> Unit>) = SubprocessLauncherSupport.runAllCleanups(actions)
 
-    internal fun rethrowSpawnFailure(failure: Throwable): Nothing =
-        when (failure) {
-            is IOException -> throw failure
-            is RuntimeException -> throw failure
-            is Error -> throw failure
-            else -> throw IOException("Failed to spawn sandboxed process: ${failure.message ?: failure.javaClass.simpleName}", failure)
-        }
+    internal fun rethrowSpawnFailure(failure: Throwable): Nothing = SubprocessLauncherSupport.rethrowSpawnFailure(failure)
 }

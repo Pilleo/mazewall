@@ -259,7 +259,7 @@ internal class JVMValidationListener(
                     is SupervisorSyscallResolution.Known -> {
                         val authStartMs = System.currentTimeMillis()
                         val handler = scopingPolicy.handlers[syscallResolution.syscall]
-                        val res = handler?.invoke(Tid(pidVal), validationState.argsList, stackTrace) ?: true
+                        val res = handler?.invoke(pidVal, validationState.argsList, stackTrace) ?: true
                         val authMs = System.currentTimeMillis() - authStartMs
                         if (authMs > SLOW_AUTH_THRESHOLD_MS) {
                             logger.warning("[SUPERVISOR-DIAGNOSTIC] scopingPolicy.authorize took ${authMs}ms for syscall ${syscallResolution.syscall}")

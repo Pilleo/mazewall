@@ -29,7 +29,7 @@ public final class JavaUsageSafeguards {
         var manifest = config.getManifests().stream().filter(entry -> entry.getContractName().equals(UsageSafeguards.class.getName()))
             .findFirst().orElseThrow();
         try (var runtime = PortalRuntime.open(config)) {
-            long readyPid = runtime.warmUp(java.util.Set.of(SERVICE)).getFirst().getWorkerPids().getFirst();
+            long readyPid = runtime.warmUp(java.util.Set.of(SERVICE.getValue())).getFirst().getWorkerPids().getFirst();
             var entered = new CountDownLatch(1);
             var release = new CountDownLatch(1);
             var active = KotlinUsageSafeguardsKt.holdUsageDispatch(runtime, entered, release);
