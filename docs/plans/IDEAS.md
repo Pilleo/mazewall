@@ -63,6 +63,11 @@ Summary of deferred and rejected external IPC mechanisms from [2026-12-26-portal
 - **Kubescape upstream `StackFrame` symbol enrichment** — Upstream `kubescape/storage` `StackFrame` currently stores only `{FileID, Lineno, FrameType}` without class/method symbols, so SBoB reconciliation cannot read Java call-stack attribution directly from upstream Kubescape `ApplicationProfile`/`ContainerProfile` CRDs and relies on `mw-kubescape-merge` `EnrichmentDocument` or `mw-ig-enricher` / `ig -o json` streams instead.
 - **`TestProfiler.withFault` negative-`errno` syscall fault injection** — Deferred companion to `TestProfiler` ([proposal-testing-profiler.md](../architecture/proposal-testing-profiler.md)): selectively reply to matched `seccomp_unotify` notifications with negative `errno` (`ECONNRESET`, `ENOSPC`, `ETIMEDOUT`, `EMFILE`) to test native/JDBC retry and failure-handling paths without mocks or production hooks.
 
+## SBoB Static Analysis & Fleet Tooling
+
+- **Multi-target fleet safe-enforcement ranking (`sbob xray-fleet`)** — Deferred from the active backlog until single-target `enforcementReadiness()` is validated against real service reports and multi-service fleet triage is actually needed. Future constraints to keep when revisiting: deterministic lexicographic ranking (with/without `--control`), Shared-Blocker Hotspot Ledger with `soleBlockerTargetCount` (strip `@<location>`/`#<n>` only when `DUPLICATE_COORDINATE_IN_SCAN` is present), explicit `LinkOption.NOFOLLOW_LINKS` symlink rejection before `XrayReportJsonCodec.parse(text)`, caps (`MAX_FLEET_REPORTS = 500`, `MAX_FLEET_TOTAL_BYTES = 256 MiB`, `32 MiB`/file), `TEXT`/`MARKDOWN`/`JSON` formats only, and `ERR_SBOB_INTEGRITY_VERIFICATION_FAILED` (exit code `21`) unless `--allow-partial`.
+- **Go `google/capslock` JSON ingest** — Deferred until JVM enforcement readiness stabilizes and two schema gaps are resolved: `CAPABILITY_FILES` does not distinguish read-only vs. write/mutate, and reports lack container `imageContext` and app-vs-lib separation.
+
 ## Kotlin API Ergonomics (Long-Term)
 
 - **Algebraic policy composition (`Semigroup`/`Monoid`)** — Explore formalizing policy combination laws (`issue-012` at `archive/pre-doc-prune`).
