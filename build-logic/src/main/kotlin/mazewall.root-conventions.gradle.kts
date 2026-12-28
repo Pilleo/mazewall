@@ -1,5 +1,6 @@
 import io.mazewall.build.ArchitectureAtlasPolicy
 import io.mazewall.build.BuildPolicy
+import io.mazewall.build.DETEKT_TEST_TASK_NAMES
 import io.mazewall.build.JacocoCoveragePolicy
 import io.mazewall.build.JpmsModuleDiscoveryPolicy
 import io.mazewall.build.PackageTopologyPolicy
@@ -110,13 +111,7 @@ tasks.register("unitCheck") {
                                         "verifyPitestTargetInventory",
                                     ) ||
                                     (
-                                        it in
-                                            setOf(
-                                                "detektTest",
-                                                "detektIntegrationTest",
-                                                "detektFreshJvmTest",
-                                                "detektConfinedIntegrationTest",
-                                            ) &&
+                                        it in DETEKT_TEST_TASK_NAMES &&
                                             child.path in discoveredPublishedModulePaths
                                     )
                             }.map { child.tasks.named(it) }

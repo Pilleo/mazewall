@@ -44,7 +44,10 @@ internal object PortalBrokerWatchdog {
     ): Boolean =
         try {
             channel.pollPeerDisconnected()
-        } catch (_: Throwable) {
+        } catch (failure: Error) {
+            if (active.get()) Runtime.getRuntime().halt(1)
+            throw failure
+        } catch (_: Exception) {
             if (active.get()) Runtime.getRuntime().halt(1)
             active.get()
         }

@@ -148,10 +148,16 @@ def verify(mode: str, directory: pathlib.Path, since_ns: int | None = None, copy
         counts = {key: int(root.attrib[key]) for key in ("tests", "failures", "errors", "skipped")}
         if counts["tests"] <= 0 or len(cases) != counts["tests"]:
             raise ValueError(f"missing or inconsistent cases: {path.name}")
+        offending = [
+            f"{case.get('classname') or name}#{case.get('name') or ''}"
+            for case in cases
+            if any(case.find(tag) is not None for tag in ("failure", "error", "skipped"))
+        ]
         if any(counts[key] for key in ("failures", "errors", "skipped")):
-            raise ValueError(f"failed or skipped cases: {path.name}")
-        if any(case.find(tag) is not None for case in cases for tag in ("failure", "error", "skipped")):
-            raise ValueError(f"failed or skipped testcase: {path.name}")
+            detail = f" ({', '.join(offending)})" if offending else ""
+            raise ValueError(f"failed or skipped cases: {path.name}{detail}")
+        if offending:
+            raise ValueError(f"failed or skipped testcase: {path.name} ({', '.join(offending)})")
         names = [case.get("name") for case in cases]
         if any(not name for name in names) or len(names) != len(set(names)):
             raise ValueError(f"ambiguous testcase identity: {path.name}")

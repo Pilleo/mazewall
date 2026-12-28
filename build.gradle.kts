@@ -112,7 +112,6 @@ val cpdSourceDirs =
         "portals/runtime/src/main/kotlin",
         "portals/codegen/src/main/kotlin",
         "portals/worker/src/main/kotlin",
-        "portals/processor/src/main/kotlin",
         "portals/testing/src/main/kotlin",
         "sbob/schema/src/main/kotlin",
         "sbob/core/src/main/kotlin",
@@ -122,8 +121,6 @@ val cpdSourceDirs =
         "sbob/agent/src/main/kotlin",
         "sbob/spring-boot/src/main/kotlin",
         "sbob/adapters/src/main/kotlin",
-        "sbob/micronaut/src/main/kotlin",
-        "integrations/spring/src/main/kotlin",
     ).map { layout.projectDirectory.dir(it).asFile }.filter { it.isDirectory }
 val cpdReportFile = layout.buildDirectory.file("reports/cpd/kotlin-cpd.txt")
 

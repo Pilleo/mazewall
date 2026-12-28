@@ -18,13 +18,15 @@ import org.jetbrains.kotlin.analysis.api.symbols.KaNamedClassSymbol
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.allSupertypes
 import org.jetbrains.kotlin.analysis.api.types.symbol
+import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCatchClause
+import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtElement
+import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtIfExpression
 import org.jetbrains.kotlin.psi.KtIsExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
-import org.jetbrains.kotlin.psi.KtTreeVisitorVoid
 import org.jetbrains.kotlin.psi.KtTryExpression
 
 /**
@@ -67,8 +69,8 @@ class FatalErrorMustPropagate(
             if (!isFatalCatch) return@analyze null
 
             if (isNothing(body.expressionType)) return@analyze null
-            if (containsRuntimeHalt(body)) return@analyze null
-            if (containsErrorRethrowGuard(body, paramName)) return@analyze null
+            if (unconditionallyHalts(body)) return@analyze null
+            if (containsTopLevelErrorRethrowGuard(body, paramName)) return@analyze null
 
             directFq ?: type.toString()
         } ?: return
@@ -81,55 +83,62 @@ class FatalErrorMustPropagate(
         )
     }
 
+    /**
+     * Checks whether [element] unconditionally terminates via `Runtime.halt(...)` or a
+     * `Nothing`-typed expression without descending into lambdas, local declarations, or
+     * single-branch conditionals.
+     */
     @OptIn(KaExperimentalApi::class)
     context(_: KaSession)
-    private fun containsRuntimeHalt(body: KtElement): Boolean {
-        var found = false
-        body.accept(
-            object : KtTreeVisitorVoid() {
-                override fun visitCallExpression(expression: KtCallExpression) {
-                    if (found) return
-                    val callableId = expression.resolveSuccessfulCall()?.symbol?.callableId
-                    if (callableId?.callableName?.asString() == "halt" &&
-                        callableId.classId?.asFqNameString() == "java.lang.Runtime"
-                    ) {
-                        found = true
-                        return
-                    }
-                    super.visitCallExpression(expression)
-                }
-            },
-        )
-        return found
+    private fun unconditionallyHalts(element: KtElement): Boolean =
+        when (element) {
+            is KtBlockExpression -> element.statements.any { unconditionallyHalts(it) }
+            is KtDotQualifiedExpression -> element.selectorExpression?.let { unconditionallyHalts(it) } == true
+            is KtCallExpression -> isRuntimeHaltCall(element)
+            is KtIfExpression -> {
+                val thenBranch = element.then
+                val elseBranch = element.`else`
+                thenBranch != null &&
+                    elseBranch != null &&
+                    (isNothing(thenBranch.expressionType) || unconditionallyHalts(thenBranch)) &&
+                    (isNothing(elseBranch.expressionType) || unconditionallyHalts(elseBranch))
+            }
+            is KtExpression -> isNothing(element.expressionType)
+            else -> false
+        }
+
+    @OptIn(KaExperimentalApi::class)
+    context(_: KaSession)
+    private fun isRuntimeHaltCall(expression: KtCallExpression): Boolean {
+        val callableId = expression.resolveSuccessfulCall()?.symbol?.callableId ?: return false
+        return callableId.callableName.asString() == "halt" &&
+            callableId.classId?.asFqNameString() == "java.lang.Runtime"
     }
 
+    /**
+     * Requires an unconditional top-level `if (<paramName> is Error) <rethrow/halt>` guard
+     * dominating exit paths of [body]. Does not descend into lambdas, nested functions/classes/
+     * objects, or conditional branches.
+     */
     context(_: KaSession)
-    private fun containsErrorRethrowGuard(
+    private fun containsTopLevelErrorRethrowGuard(
         body: KtElement,
         paramName: String,
     ): Boolean {
-        var found = false
-        body.accept(
-            object : KtTreeVisitorVoid() {
-                override fun visitIfExpression(expression: KtIfExpression) {
-                    if (found) return
-                    val cond = expression.condition
-                    val thenBranch = expression.then
-                    if (cond is KtIsExpression &&
-                        !cond.isNegated &&
-                        (cond.leftHandSide as? KtNameReferenceExpression)?.getReferencedName() == paramName &&
-                        cond.typeReference?.text in FATAL_ROOT_GUARD_NAMES &&
-                        thenBranch != null &&
-                        (isNothing(thenBranch.expressionType) || containsRuntimeHalt(thenBranch))
-                    ) {
-                        found = true
-                        return
-                    }
-                    super.visitIfExpression(expression)
-                }
-            },
-        )
-        return found
+        val topLevelStatements =
+            when (body) {
+                is KtBlockExpression -> body.statements
+                else -> listOf(body)
+            }
+        return topLevelStatements.any { stmt ->
+            val ifExpr = stmt as? KtIfExpression ?: return@any false
+            val cond = ifExpr.condition as? KtIsExpression ?: return@any false
+            val thenBranch = ifExpr.then ?: return@any false
+            !cond.isNegated &&
+                (cond.leftHandSide as? KtNameReferenceExpression)?.getReferencedName() == paramName &&
+                cond.typeReference?.text in FATAL_ROOT_GUARD_NAMES &&
+                (isNothing(thenBranch.expressionType) || unconditionallyHalts(thenBranch))
+        }
     }
 
     private fun isNothing(type: KaType?): Boolean = (type?.symbol as? KaNamedClassSymbol)?.classId?.asFqNameString() == "kotlin.Nothing"

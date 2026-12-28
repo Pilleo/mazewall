@@ -8,6 +8,7 @@ import dev.detekt.api.RequiresAnalysisApi
 import dev.detekt.api.Rule
 import dev.detekt.api.config
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
+import org.jetbrains.kotlin.analysis.api.resolution.symbol
 import org.jetbrains.kotlin.analysis.api.session.analyze
 import org.jetbrains.kotlin.psi.KtAnnotated
 import org.jetbrains.kotlin.psi.KtCallExpression
@@ -75,6 +76,21 @@ class NoBlockingOrNestedSynchronized(
                     when {
                         method == "await" && receiverMatches(resolved, LATCH_TYPES) ->
                             "CountDownLatch.await()"
+                        method.startsWith("await") && receiverMatches(resolved, CONDITION_TYPES) ->
+                            "Condition.$method()"
+                        method == "await" && receiverMatches(resolved, CYCLIC_BARRIER_TYPES) ->
+                            "CyclicBarrier.await()"
+                        method == "arriveAndAwaitAdvance" && receiverMatches(resolved, PHASER_TYPES) ->
+                            "Phaser.arriveAndAwaitAdvance()"
+                        method == "lockInterruptibly" && receiverMatches(resolved, LOCK_TYPES) ->
+                            "Lock.lockInterruptibly()"
+                        method == "tryLock" && resolved.valueArgumentMapping.size == 2 && receiverMatches(resolved, LOCK_TYPES) ->
+                            "Lock.tryLock(timeout, unit)"
+                        method == "withLock" &&
+                            resolved.symbol.callableId
+                                ?.packageName
+                                ?.asString() == "kotlin.concurrent" ->
+                            "Lock.withLock()"
                         method == "awaitTermination" && receiverMatches(resolved, EXECUTOR_SERVICE_TYPES) ->
                             "ExecutorService.awaitTermination()"
                         method in FUTURE_WAIT_METHODS && receiverMatches(resolved, FUTURE_TYPES) ->
@@ -111,6 +127,10 @@ class NoBlockingOrNestedSynchronized(
     private companion object {
         const val MAX_CALLEE_DEPTH = 2
         val LATCH_TYPES = setOf("java.util.concurrent.CountDownLatch")
+        val CONDITION_TYPES = setOf("java.util.concurrent.locks.Condition")
+        val CYCLIC_BARRIER_TYPES = setOf("java.util.concurrent.CyclicBarrier")
+        val PHASER_TYPES = setOf("java.util.concurrent.Phaser")
+        val LOCK_TYPES = setOf("java.util.concurrent.locks.Lock", "java.util.concurrent.locks.ReentrantLock")
         val EXECUTOR_SERVICE_TYPES = setOf("java.util.concurrent.ExecutorService")
         val FUTURE_TYPES = setOf("java.util.concurrent.Future", "java.util.concurrent.CompletableFuture")
         val FUTURE_WAIT_METHODS = setOf("get", "join")

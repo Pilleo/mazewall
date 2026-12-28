@@ -12,10 +12,13 @@ import org.jetbrains.kotlin.analysis.api.types.symbol
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtElement
+import org.jetbrains.kotlin.psi.KtLambdaArgument
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtTreeVisitorVoid
+import org.jetbrains.kotlin.psi.KtValueArgument
+import org.jetbrains.kotlin.psi.KtValueArgumentList
 
 /**
  * Walks direct calls within [bodies], optionally descending up to [maxDepth] hops into intra-module
@@ -43,7 +46,10 @@ internal fun walkDirectCalls(
         currentBody.accept(
             object : KtTreeVisitorVoid() {
                 override fun visitLambdaExpression(lambdaExpression: KtLambdaExpression) {
-                    // Do not descend into deferred lambdas created inside the guarded region.
+                    if (isSynchronousInlineHofLambda(lambdaExpression)) {
+                        super.visitLambdaExpression(lambdaExpression)
+                    }
+                    // Otherwise skip deferred/escaping lambdas created inside the guarded region.
                 }
 
                 override fun visitNamedFunction(function: KtNamedFunction) {
@@ -113,6 +119,33 @@ internal fun receiverMatches(
         ?: call.extensionReceiver?.type
         ?: return false
     return typeMatchesAny(receiver, targets)
+}
+
+private val SYNC_INLINE_HOF_NAMES =
+    setOf("let", "also", "apply", "run", "with", "use", "forEach", "map", "withLock")
+
+private val SYNC_INLINE_HOF_PACKAGES =
+    setOf("kotlin", "kotlin.io", "kotlin.collections", "kotlin.concurrent")
+
+@OptIn(KaExperimentalApi::class)
+context(_: KaSession)
+private fun isSynchronousInlineHofLambda(lambdaExpression: KtLambdaExpression): Boolean {
+    val call =
+        when (val parent = lambdaExpression.parent) {
+            is KtLambdaArgument -> parent.parent as? KtCallExpression
+            is KtValueArgument -> (parent.parent as? KtValueArgumentList)?.parent as? KtCallExpression
+            else -> null
+        } ?: return false
+    val calleeName = call.calleeExpression?.text ?: return false
+    if (calleeName !in SYNC_INLINE_HOF_NAMES) return false
+    val declaredPkg =
+        call
+            .resolveSuccessfulCall()
+            ?.symbol
+            ?.callableId
+            ?.packageName
+            ?.asString()
+    return declaredPkg == null || declaredPkg in SYNC_INLINE_HOF_PACKAGES
 }
 
 @OptIn(KaExperimentalApi::class)
