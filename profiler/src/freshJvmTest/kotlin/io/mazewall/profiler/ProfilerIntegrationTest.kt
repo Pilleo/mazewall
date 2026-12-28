@@ -120,7 +120,7 @@ class ProfilerIntegrationTest : BaseIntegrationTest() {
         val wrapped = service.wrap(
             raw,
             false,
-            Policy(defaultProfilingFloor()),
+            ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
         )
         try {
             assertTrue(wrapped.submit(Callable { File("/etc/hostname").readText() }).get(15, TimeUnit.SECONDS).isNotBlank())
@@ -209,13 +209,13 @@ class ProfilerIntegrationTest : BaseIntegrationTest() {
 
         // Let's compile!
         val compiledPolicy = result.toPolicyAllowingIncomplete(
-            Policy(defaultProfilingFloor()),
+            ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
         )
         val dsl =
             result
                 .toDslAllowingIncomplete(
-                    "Policy(defaultProfilingFloor())",
-                    Policy(defaultProfilingFloor()),
+                    "ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build()",
+                    ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
                 )
         println("Profiler compiled DSL:\n$dsl")
 
@@ -291,7 +291,7 @@ class ProfilerIntegrationTest : BaseIntegrationTest() {
         val wrapped = Profiler.wrap(
             pool,
             false,
-            Policy(defaultProfilingFloor()),
+            ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
         )
         try {
             wrapped
@@ -346,7 +346,7 @@ LinuxNative.raw.syscall(
         val wrapped = Profiler.wrap(
             pool,
             false,
-            Policy(defaultProfilingFloor()),
+            ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
         )
         try {
             val taskCount = 200
@@ -381,7 +381,7 @@ LinuxNative.raw.syscall(
         val wrapped = Profiler.wrap(
             pool,
             false,
-            Policy(defaultProfilingFloor()),
+            ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
         )
         try {
             val future =
@@ -412,7 +412,7 @@ LinuxNative.raw.syscall(
         val wrapped = Profiler.wrap(
             pool,
             false,
-            Policy(defaultProfilingFloor()),
+            ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
         )
         try {
             val target = File("/etc/hostname")
@@ -447,7 +447,7 @@ LinuxNative.raw.syscall(
         val wrapped = Profiler.wrap(
             pool,
             false,
-            Policy(defaultProfilingFloor()),
+            ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
         )
         val running = CountDownLatch(1)
         val releaseWork = CountDownLatch(1)
@@ -495,7 +495,7 @@ LinuxNative.raw.syscall(
         val wrapped = Profiler.wrap(
             Executors.newSingleThreadExecutor(),
             false,
-            Policy(defaultProfilingFloor()),
+            ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
         )
         try {
             val tasks = listOf(Callable { input.readText() })
@@ -517,7 +517,7 @@ LinuxNative.raw.syscall(
         val pool = Executors.newSingleThreadExecutor()
         val wrapped = Profiler.wrap(
             pool,
-            Policy(defaultProfilingFloor()),
+            ProcessPolicyBuilder.denyList().base(defaultProfilingFloor()).build(),
         )
         try {
             wrapped
