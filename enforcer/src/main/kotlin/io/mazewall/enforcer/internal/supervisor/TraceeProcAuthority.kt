@@ -38,7 +38,6 @@ internal class TraceeProcAuthority private constructor(
     val task: TraceeTaskIdentity,
     val ppid: Int,
 ) : Retireable {
-    private var memory: SupervisorOwnedFd? = null
     private val directories = mutableMapOf<DirectoryKey, SupervisorOwnedFd>()
 
     private sealed interface DirectoryKey {
@@ -78,11 +77,14 @@ internal class TraceeProcAuthority private constructor(
         address: Long,
         length: Int,
     ): ByteArray {
-        readable(address, length)
-        val source = memory ?: openRelative("mem", NativeConstants.O_CLOEXEC).also { memory = it }
-        return when (val result = TraceeProcMemory(engine).read(source.handle, address, length)) {
-            is LinuxNative.SyscallResult.Error -> throw TraceeAuthorityFailure(if (result.errno == NativeConstants.EIO) NativeConstants.EFAULT else result.errno)
-            is LinuxNative.SyscallResult.Success -> result.value.also { readable(address, it.size) }
+        requireValidReadRange(address, length)
+        return when (val result = TraceeProcMemory(engine).read(task.tid, address, length)) {
+            is LinuxNative.SyscallResult.Error ->
+                throw TraceeAuthorityFailure(if (result.errno == NativeConstants.EIO) NativeConstants.EFAULT else result.errno)
+            is LinuxNative.SyscallResult.Success -> {
+                if (result.value.isEmpty()) throw TraceeAuthorityFailure(NativeConstants.EFAULT)
+                result.value
+            }
         }
     }
 
@@ -101,45 +103,12 @@ internal class TraceeProcAuthority private constructor(
         throw TraceeAuthorityFailure(NativeConstants.ENAMETOOLONG)
     }
 
-    /** SUPPRESSION-RATIONALE: Check overflow, permission and range guards before forced reads; concurrent map mutation still is not an atomic snapshot. */
-    context(arena: NativeArena)
-    private fun readable(
-        address: Long,
-        length: Int,
-    ) {
-        requireValidReadRange(address, length)
-        val end = address + length
-        var covered = address
-        val maps = readFile(proc, "maps", MAX_MAPS_BYTES, engine)
-        for (line in maps.lineSequence()) {
-            val next = advanceReadableCoverage(line, covered, end) ?: continue
-            covered = next
-            if (covered == end) return
-        }
-        throw TraceeAuthorityFailure(NativeConstants.EFAULT)
-    }
-
     private fun requireValidReadRange(
         address: Long,
         length: Int,
     ) {
         if (address <= 0 || length <= 0 || address > Long.MAX_VALUE - length) {
             throw TraceeAuthorityFailure(NativeConstants.EFAULT)
-        }
-    }
-
-    private fun advanceReadableCoverage(
-        line: String,
-        covered: Long,
-        end: Long,
-    ): Long? {
-        val range = line.substringBefore(' ').split('-')
-        val first = range.firstOrNull()?.toLongOrNull(16)
-        val last = range.getOrNull(1)?.toLongOrNull(16)
-        return when {
-            first == null || last == null || first > covered || covered >= last -> null
-            !line.substringAfter(' ').trimStart().startsWith('r') -> throw TraceeAuthorityFailure(NativeConstants.EFAULT)
-            else -> minOf(end, last)
         }
     }
 
@@ -152,7 +121,6 @@ internal class TraceeProcAuthority private constructor(
     override fun retire() {
         val cleanup = ResourceRetirement()
         directories.values.forEach { cleanup.attempt(it::retire) }
-        cleanup.attempt { memory?.retire() }
         cleanup.attempt(task::retire)
         cleanup.attempt(proc::retire)
         cleanup.finish()
@@ -160,7 +128,6 @@ internal class TraceeProcAuthority private constructor(
 
     companion object {
         private const val MAX_STATUS_BYTES = 65536
-        private const val MAX_MAPS_BYTES = 4 * 1024 * 1024
         private const val PATH_LIMIT = 4096
         private const val PAGE_BYTES = 4096
         private const val PAGE_MASK = PAGE_BYTES - 1L

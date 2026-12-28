@@ -20,7 +20,7 @@ import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Path
 import java.util.stream.Stream
 
-internal class SupervisorNotificationMachineTest {
+internal class SupervisorNotificationRouterTest {
     private val arch = Arch.AMD64
 
     companion object {
@@ -36,8 +36,8 @@ internal class SupervisorNotificationMachineTest {
 
     @Test
     fun `custom supervised nr is denied before asking the JVM`() {
-        val route = SupervisorNotificationMachine.evaluateFastPath(
-            SupervisorNotificationMachine.classify(
+        val route = SupervisorNotificationRouter.evaluateFastPath(
+            SupervisorNotificationRouter.classify(
                 io.mazewall.platform.lifecycle
                 .SyscallNumber(999_999),
                     arch,
@@ -51,7 +51,7 @@ internal class SupervisorNotificationMachineTest {
     @Test
     fun `open of a bypass path injects the snapshot without resuming tracee pointers`() {
         val javaHome = Path.of(System.getProperty("java.home")).resolve("release")
-        val route = SupervisorNotificationMachine.evaluateFastPath(
+        val route = SupervisorNotificationRouter.evaluateFastPath(
             SupervisedKind.Open,
             resolvedPath = javaHome,
             rawPath = javaHome.toString(),
@@ -78,7 +78,7 @@ internal class SupervisorNotificationMachineTest {
             Arch.AMD64 to null,
         )
         for ((targetArch, flags) in mutatingCases) {
-            val route = SupervisorNotificationMachine.evaluateFastPath(
+            val route = SupervisorNotificationRouter.evaluateFastPath(
                 SupervisedKind.Open,
                 resolvedPath = javaHome,
                 rawPath = javaHome.toString(),
@@ -92,7 +92,7 @@ internal class SupervisorNotificationMachineTest {
     @ParameterizedTest
     @ValueSource(strings = ["Foo.class", "../../secret.jar", "/tmp/attacker/META-INF/secret", "<YAMA_ERROR>.class", "/etc/shadow"])
     fun `unresolved open path cannot acquire authority from a classloading suffix`(path: String) {
-        val route = SupervisorNotificationMachine.evaluateFastPath(
+        val route = SupervisorNotificationRouter.evaluateFastPath(
             SupervisedKind.Open,
             resolvedPath = null,
             rawPath = path,
@@ -139,7 +139,7 @@ internal class SupervisorNotificationMachineTest {
             "InjectFd" -> JvmVerdict.InjectFd
             else -> JvmVerdict.Deny(NativeConstants.EPERM)
         }
-        val route = SupervisorNotificationMachine.evaluateJvm(kind, verdict)
+        val route = SupervisorNotificationRouter.evaluateJvm(kind, verdict)
         if (expectedRouteType == "Unsupported") {
             assertEquals(NativeConstants.EPERM, (route as SupervisorRoute.Abort).errno)
             return
@@ -155,19 +155,19 @@ internal class SupervisorNotificationMachineTest {
 
     @Test
     fun `unknown jvm decision code is deny EPERM`() {
-        assertEquals(JvmVerdict.Deny(NativeConstants.EPERM), SupervisorNotificationMachine.parseJvmVerdict(99, 0))
+        assertEquals(JvmVerdict.Deny(NativeConstants.EPERM), SupervisorNotificationRouter.parseJvmVerdict(99, 0))
     }
 
     @Test
     fun `unknown jvm decision is represented before fail closed conversion`() {
-        assertEquals(JvmVerdictParse.Unknown(99), SupervisorNotificationMachine.decodeJvmVerdict(99, 0))
+        assertEquals(JvmVerdictParse.Unknown(99), SupervisorNotificationRouter.decodeJvmVerdict(99, 0))
     }
 
     @ParameterizedTest(name = "{0} round-trips wire format")
     @MethodSource("jvmVerdictTestCases")
     fun `jvm verdict wire codes round-trip`(testCase: Pair<JvmVerdict, Int>) {
         val (verdict, errno) = testCase
-        assertEquals(verdict, SupervisorNotificationMachine.parseJvmVerdict(verdict.toWire(), errno))
+        assertEquals(verdict, SupervisorNotificationRouter.parseJvmVerdict(verdict.toWire(), errno))
     }
 
     @ParameterizedTest(name = "kind {0} maps to inject target {1}")

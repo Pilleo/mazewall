@@ -42,31 +42,31 @@ internal data class PortalBrokerPolicy(
     }
 }
 
-internal sealed interface PortalReplacementDecision {
+internal sealed interface RestartBudgetDecision {
     data class Allowed(
         val attempts: List<Long>,
-    ) : PortalReplacementDecision
+    ) : RestartBudgetDecision
 
     data class CooldownUntil(
         val untilNanos: Long,
-    ) : PortalReplacementDecision
+    ) : RestartBudgetDecision
 
-    data object Exhausted : PortalReplacementDecision
+    data object Exhausted : RestartBudgetDecision
 }
 
-internal object PortalReplacementMachine {
+internal object RestartBudgetWindow {
     fun request(
         budget: PortalRestartBudget,
         attempts: List<Long>,
         nowNanos: Long,
-    ): PortalReplacementDecision {
-        if (budget.maxRestarts == 0) return PortalReplacementDecision.Exhausted
+    ): RestartBudgetDecision {
+        if (budget.maxRestarts == 0) return RestartBudgetDecision.Exhausted
         val inWindow = attempts.dropWhile { nowNanos - it >= budget.windowNanos }
         return if (inWindow.size < budget.maxRestarts) {
-            PortalReplacementDecision.Allowed(inWindow + nowNanos)
+            RestartBudgetDecision.Allowed(inWindow + nowNanos)
         } else {
             val expiring = inWindow[inWindow.size - budget.maxRestarts]
-            PortalReplacementDecision.CooldownUntil(expiring + budget.windowNanos)
+            RestartBudgetDecision.CooldownUntil(expiring + budget.windowNanos)
         }
     }
 }

@@ -30,24 +30,15 @@ class TraceeAuthorityExecutionTest {
     @Test
     fun `unreadable child exec still validates parent context and retains kernel denial`() {
         val engine = object : NativeEngine by LinuxNative {
-            override val fileSystem = object : NativeFileSystem by LinuxNative.fileSystem {
-                override fun openat(
-                    dirfd: FileDescriptor<*, FdState.Open, FdOwnership>,
-                    path: ManagedSegment,
-                    flags: OpenFlags,
-                ) = openat(dirfd, path, flags, 0)
-
-                override fun openat(
-                    dirfd: FileDescriptor<*, FdState.Open, FdOwnership>,
-                    path: ManagedSegment,
-                    flags: OpenFlags,
-                    mode: Int,
-                ): NativeResult =
-                    if (path.readString(0) == "mem") {
-                        LinuxNative.SyscallResult.Error(NativeConstants.EACCES, -1L)
-                    } else {
-                        LinuxNative.fileSystem.openat(dirfd, path, flags, mode)
-                    }
+            override val memory = object : NativeMemory by LinuxNative.memory {
+                override fun processVmReadv(
+                    pid: Pid,
+                    localIov: ManagedSegment,
+                    liovcnt: Long,
+                    remoteIov: ManagedSegment,
+                    riovcnt: Long,
+                    flags: Long,
+                ): NativeResult = LinuxNative.SyscallResult.Error(NativeConstants.EACCES, -1L)
             }
         }
         NativeArena.ofConfined().use { arena ->

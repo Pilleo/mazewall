@@ -14,8 +14,8 @@ internal object SupervisorJvmVerdictResolver {
         errorNr: Int,
     ): SupervisorRoute? {
         if (responseId != expectedId) return null
-        val kind = SupervisorNotificationMachine.classify(SyscallNumber(nr), arch)
-        val verdict = SupervisorNotificationMachine.parseJvmVerdict(decision, errorNr)
-        return SupervisorNotificationMachine.evaluateJvm(kind, verdict)
+        val kind = SupervisorNotificationRouter.classify(SyscallNumber(nr), arch)
+        val verdict = SupervisorNotificationRouter.parseJvmVerdict(decision, errorNr)
+        return SupervisorNotificationRouter.evaluateJvm(kind, verdict)
     }
 }

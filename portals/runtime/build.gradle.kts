@@ -187,7 +187,7 @@ pitest {
             "io.mazewall.portal.PortalGrantRoots*",
             "io.mazewall.portal.wire.PortalReplyBudget*",
             "io.mazewall.portal.internal.PortalRequestByteBudget*",
-            "io.mazewall.portal.internal.PortalReplacementMachine*",
+            "io.mazewall.portal.internal.RestartBudgetWindow*",
             "io.mazewall.portal.internal.PortalCallAdmission*",
             "io.mazewall.portal.internal.PortalStatefulInvocationGate*",
             "io.mazewall.portal.spi.PosixPathTrust*",

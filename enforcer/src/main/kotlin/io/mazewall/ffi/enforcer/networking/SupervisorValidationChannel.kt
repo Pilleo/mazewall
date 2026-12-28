@@ -3,7 +3,7 @@ package io.mazewall.ffi.enforcer.networking
 import io.mazewall.enforcer.diagnostics.*
 import io.mazewall.enforcer.engine.*
 import io.mazewall.enforcer.internal.supervisor.JvmVerdict
-import io.mazewall.enforcer.internal.supervisor.SupervisorNotificationMachine
+import io.mazewall.enforcer.internal.supervisor.SupervisorNotificationRouter
 import io.mazewall.enforcer.state.*
 import io.mazewall.ffi.Layouts
 import io.mazewall.ffi.NativeConstants
@@ -181,7 +181,7 @@ internal class SupervisorValidationChannel(
     ) {
         sendResponse(
             id,
-            SupervisorNotificationMachine.parseJvmVerdict(decision.toInt(), errorNr),
+            SupervisorNotificationRouter.parseJvmVerdict(decision.toInt(), errorNr),
             path,
         )
     }
