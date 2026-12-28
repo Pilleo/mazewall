@@ -109,7 +109,7 @@ class Jsr250RejectionTest {
             IllegalStateException rejection = null;
             try {
                 binder.bind(new SpringOperationBinder.Approval(artifact, proxy, target.getClass().getClassLoader(),
-                        RuntimeProfile.HOTSPOT_JIT, "host-only", Set.of(SpringOperationBinder.Phase.BODY, SpringOperationBinder.Phase.TRANSACTION_COMPLETION)));
+                        "host-only", Set.of(SpringOperationBinder.Phase.BODY, SpringOperationBinder.Phase.TRANSACTION_COMPLETION)));
                 proxy.run(); // On old source, real DenyAll/PermitAll was ignored and this SQL committed.
             } catch (IllegalStateException unsupported) { rejection = unsupported; }
             IllegalStateException observed = rejection;

@@ -32,12 +32,11 @@ public final class SpringOperationBinder {
 
     /** Review expectations are application configuration, not derived from request or candidate metadata. */
     public record Approval(ReviewedOperationArtifact artifact, Object expectedBean, ClassLoader expectedClassLoader,
-                           RuntimeProfile runtime, String resourceGeneration, Set<Phase> coveredPhases) {
+                           String resourceGeneration, Set<Phase> coveredPhases) {
         public Approval {
             Objects.requireNonNull(artifact);
             Objects.requireNonNull(expectedBean);
             Objects.requireNonNull(expectedClassLoader);
-            Objects.requireNonNull(runtime);
             Objects.requireNonNull(resourceGeneration);
             coveredPhases = Set.copyOf(coveredPhases);
         }
@@ -143,7 +142,6 @@ public final class SpringOperationBinder {
         var binding = artifact.getBinding();
         if (!artifact.getDocument().toJson().equals(preparedArtifact.getDocument().toJson())
                 || binding.getAdapter() != OperationAdapter.SPRING_METHOD
-                || artifact.getDocument().getPolicy().getRuntime() != approval.runtime()
                 || !binding.getResourceGeneration().equals(approval.resourceGeneration())
                 || !approval.coveredPhases().equals(Set.of(Phase.BODY, Phase.TRANSACTION_COMPLETION))) {
             throw rejected("Reviewed artifact/domain/runtime/resource generation/covered phases differ");
@@ -168,7 +166,6 @@ public final class SpringOperationBinder {
             // One selected Class is the reviewed core owner contract. Another actual origin/class
             // cannot be admitted merely because a common-domain document repeats its generation.
             if (resources.getImplementationClass() != type
-                    || resources.getRuntime() != approval.runtime()
                     || !resources.getResourceGeneration().equals(approval.resourceGeneration())) {
                 throw rejected("Actual target is not included in the prepared implementation/resource owner");
             }

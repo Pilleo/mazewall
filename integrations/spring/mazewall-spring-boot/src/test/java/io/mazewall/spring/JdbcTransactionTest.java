@@ -576,7 +576,7 @@ class JdbcTransactionTest {
             var effects = new SpringTransactionEffects();
             var guard = new SpringTransactionGuard(beans, "jdbc", effects);
             var policy = io.mazewall.enforcer.api.WorkerPolicyBuilder
-                    .denyList(io.mazewall.enforcer.api.RuntimeProfile.HOTSPOT_JIT)
+                    .denyList()
                     .build();
             var domain = runtime.prepare(policy, new io.mazewall.enforcer.api.execution.DomainLimits(1, 2));
             var dispatcher = new ManagedRuntimeDispatcher(runtime, domain);

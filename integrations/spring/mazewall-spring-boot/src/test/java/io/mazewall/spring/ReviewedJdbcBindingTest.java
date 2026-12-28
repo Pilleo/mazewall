@@ -61,7 +61,7 @@ class ReviewedJdbcBindingTest {
         return proxy;
     }
     static SpringOperationBinder.Approval approval(ReviewedOperationArtifact artifact, Object proxy) {
-        return new SpringOperationBinder.Approval(artifact, proxy, Outer.class.getClassLoader(), RuntimeProfile.HOTSPOT_JIT,
+        return new SpringOperationBinder.Approval(artifact, proxy, Outer.class.getClassLoader(),
                 "resources-v1", Set.of(SpringOperationBinder.Phase.BODY, SpringOperationBinder.Phase.TRANSACTION_COMPLETION));
     }
 
