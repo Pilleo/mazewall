@@ -129,7 +129,10 @@ internal class MultiplexedPool(
     ) {
         val remainingNanos = deadline.remainingNanos()
         if (remainingNanos <= 0L) {
-            throw PortalCallException("timed out waiting for a multiplexed portal worker slot", PortalInvocationEvidence.NOT_STARTED)
+            throw io.mazewall.portal.PortalTimeoutException(
+                "timed out waiting for a multiplexed portal worker slot",
+                PortalInvocationEvidence.NOT_STARTED,
+            )
         }
         lock.withLock {
             if (!stopped && signalVersion == observedVersion) {

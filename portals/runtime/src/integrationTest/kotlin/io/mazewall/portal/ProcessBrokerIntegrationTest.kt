@@ -129,7 +129,7 @@ class ProcessBrokerIntegrationTest {
     @Test
     fun `configured admission rejects overlap without consuming worker transport`() {
         assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
-        val limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 1, callTimeoutMs = 5_000L)
+        val limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 1, callTimeout = java.time.Duration.ofMillis(5_000L))
         ProcessBroker(limits = limits).use { broker ->
             broker.start()
             val active = CompletableFuture.runAsync { broker.sleep(500) }
@@ -147,7 +147,7 @@ class ProcessBrokerIntegrationTest {
         assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         // Fits one frame-sized empty decoded reply (256 KiB structure charge) but not two concurrently.
         val budget = PortalReplyBudget(groupLimit = 300L * 1024L).group()
-        ProcessBroker(limits = PortalRuntimeLimits(callTimeoutMs = 200L), policy = PortalBrokerPolicy(replyBytes = budget)).use { broker ->
+        ProcessBroker(limits = PortalRuntimeLimits(callTimeout = java.time.Duration.ofMillis(200L)), policy = PortalBrokerPolicy(replyBytes = budget)).use { broker ->
             broker.start()
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
@@ -185,7 +185,7 @@ class ProcessBrokerIntegrationTest {
             instanceMode = PortalInstanceMode.STATEFUL_SINGLETON,
             restartBudget = PortalRestartBudget(3, java.time.Duration.ofMinutes(1)),
         )
-        ProcessBroker(limits = PortalRuntimeLimits(callTimeoutMs = 200), policy = policy).use { broker ->
+        ProcessBroker(limits = PortalRuntimeLimits(callTimeout = java.time.Duration.ofMillis(200L)), policy = policy).use { broker ->
             broker.start()
             val child = ProcessHandle.of(broker.workerPids.single()).orElseThrow()
             val failed = assertThrows(PortalCallException::class.java) { broker.sleep(10_000) }
@@ -223,7 +223,7 @@ class ProcessBrokerIntegrationTest {
     @Test
     fun `timeout kills worker and later call succeeds`() {
         assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
-        ProcessBroker(limits = PortalRuntimeLimits(callTimeoutMs = 800)).use { broker ->
+        ProcessBroker(limits = PortalRuntimeLimits(callTimeout = java.time.Duration.ofMillis(800L))).use { broker ->
             broker.start()
             assertThrows(PortalCallException::class.java) { broker.sleep(10_000) }
             awaitCondition(java.time.Duration.ofSeconds(10), "timed-out worker replacement") { broker.idleSize() == 1 }
@@ -413,7 +413,7 @@ class ProcessBrokerIntegrationTest {
                 return receipts.startProcess(args, redirectErrorStream, preparation)
             }
         }
-        val broker = ProcessBroker(launcher = launcher, limits = PortalRuntimeLimits(closeTimeoutMs = 100))
+        val broker = ProcessBroker(launcher = launcher, limits = PortalRuntimeLimits(closeTimeout = java.time.Duration.ofMillis(100L)))
         var close: CompletableFuture<Throwable?>? = null
         try {
             broker.start()
@@ -486,7 +486,7 @@ class ProcessBrokerIntegrationTest {
                 }
             }
         }
-        val broker = ProcessBroker(launcher = launcher, limits = PortalRuntimeLimits(workers = 2, closeTimeoutMs = closeBudgetMs))
+        val broker = ProcessBroker(launcher = launcher, limits = PortalRuntimeLimits(workers = 2, closeTimeout = java.time.Duration.ofMillis(closeBudgetMs)))
         var close: CompletableFuture<Throwable?>? = null
         try {
             broker.start()
@@ -636,7 +636,7 @@ class ProcessBrokerIntegrationTest {
             sockets = socketReceipts,
             workerClasspath = fixture.brokerClasspath,
             workerLaunch = fixture.workerLaunch,
-            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 2, callTimeoutMs = 10_000),
+            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 2, callTimeout = java.time.Duration.ofMillis(10_000L)),
         ).use { broker ->
             broker.start()
             val originalChild = receipts.children.single()
@@ -751,7 +751,7 @@ class ProcessBrokerIntegrationTest {
             workerClasspath = fixture.brokerClasspath,
             policy = PortalBrokerPolicy(PortalInstanceMode.STATEFUL_SINGLETON),
             workerLaunch = fixture.workerLaunch,
-            limits = PortalRuntimeLimits(workers = 1, callTimeoutMs = 10_000),
+            limits = PortalRuntimeLimits(workers = 1, callTimeout = java.time.Duration.ofMillis(10_000L)),
         ).use { broker ->
             broker.start()
             val singletonChild = receipts.children.single()

@@ -81,12 +81,13 @@ public object Portals {
         implementationClassName: String,
         config: PortalIsolateConfig = PortalIsolateConfig(),
     ): IsolatedPortal<S> {
-        val schema = RuntimeSchemaCompiler.compile(contract)
+        PortalContainmentPolicy.requireAllowed(config.containmentPolicy)
+        val schema = RuntimeSchemaCompiler.compile(contract, config.typeAdapters)
         RuntimePortalProtocol.validateImplementationClassName(implementationClassName)
         require(implementationClassName != contract.name) {
             "Portals.isolate implementationClassName must differ from contract ${contract.name}"
         }
-        val (modulePath, guestClasspath) = resolveClasspaths(contract, config.workerClasspath)
+        val (modulePath, guestClasspath) = resolveClasspaths(contract, config.workerClasspath, config.containmentPolicy)
         val stubConstructor = RuntimeCodecClassGenerator.synthesizeStubConstructor(schema)
         val runtimeLaunch =
             RuntimePortalLaunchSpec(
@@ -180,7 +181,28 @@ public object Portals {
     private fun resolveClasspaths(
         contract: Class<*>,
         configured: List<Path>,
+        policy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict,
     ): Pair<List<Path>, List<Path>> {
+        val (trustedByModule, guestEntries) = partitionRuntimeModules(configured)
+        contractJarOrNull(contract)?.let { contractJar ->
+            val realContractJar = contractJar.toRealPath()
+            if (trustedByModule.values.none { it.toRealPath() == realContractJar } &&
+                guestEntries.none { Files.exists(it) && it.toRealPath() == realContractJar }
+            ) {
+                guestEntries.add(contractJar)
+            }
+        }
+        val validatedModules = RawPortalClasspathValidation.validateWorkerRuntimeClasspath(trustedByModule.values.toList(), policy)
+        val validatedGuests = RawPortalClasspathValidation.validateHandlerClasspath(guestEntries, policy)
+        return validatedModules to validatedGuests
+    }
+
+    internal fun discoverValidatedRuntimeModules(policy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict): List<Path> {
+        val (trustedByModule, _) = partitionRuntimeModules(emptyList())
+        return RawPortalClasspathValidation.validateWorkerRuntimeClasspath(trustedByModule.values.toList(), policy)
+    }
+
+    private fun partitionRuntimeModules(configured: List<Path>): Pair<LinkedHashMap<String, Path>, ArrayList<Path>> {
         val trustedByModule = LinkedHashMap<String, Path>()
         val guestEntries = ArrayList<Path>()
         for (entry in configured) {
@@ -204,17 +226,7 @@ public object Portals {
             "Portals.isolate could not locate required worker runtime module JARs (${missing.sorted().joinToString()}); " +
                 "include them in PortalIsolateConfig.workerClasspath"
         }
-        contractJarOrNull(contract)?.let { contractJar ->
-            val realContractJar = contractJar.toRealPath()
-            if (trustedByModule.values.none { it.toRealPath() == realContractJar } &&
-                guestEntries.none { Files.exists(it) && it.toRealPath() == realContractJar }
-            ) {
-                guestEntries.add(contractJar)
-            }
-        }
-        val validatedModules = RawPortalClasspathValidation.validateWorkerRuntimeClasspath(trustedByModule.values.toList())
-        val validatedGuests = RawPortalClasspathValidation.validateHandlerClasspath(guestEntries)
-        return validatedModules to validatedGuests
+        return trustedByModule to guestEntries
     }
 
     private fun autoDiscoveredRuntimeCandidates(): List<Path> {

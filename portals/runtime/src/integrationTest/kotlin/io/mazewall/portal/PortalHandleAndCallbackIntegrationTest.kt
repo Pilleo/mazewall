@@ -52,7 +52,7 @@ class PortalHandleAndCallbackIntegrationTest {
         val closeCalls = AtomicInteger(0)
 
         ProcessBroker(
-            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 4, callTimeoutMs = 10_000L),
+            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 4, callTimeout = java.time.Duration.ofMillis(10_000L)),
             workerClasspath = fixture.brokerClasspath,
             workerLaunch = fixture.workerLaunch,
         ).use { broker ->
@@ -101,7 +101,7 @@ class PortalHandleAndCallbackIntegrationTest {
         val receivedPayloads = CopyOnWriteArrayList<String>()
 
         ProcessBroker(
-            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 4, callTimeoutMs = 10_000L),
+            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 4, callTimeout = java.time.Duration.ofMillis(10_000L)),
             workerClasspath = fixture.brokerClasspath,
             workerLaunch = fixture.workerLaunch,
         ).use { broker ->
@@ -135,7 +135,7 @@ class PortalHandleAndCallbackIntegrationTest {
         val method = PortalMethod.Generated(HANDLE_CALLBACK_METHOD_ID)
 
         ProcessBroker(
-            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 4, callTimeoutMs = 10_000L),
+            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 4, callTimeout = java.time.Duration.ofMillis(10_000L)),
             workerClasspath = fixture.brokerClasspath,
             workerLaunch = fixture.workerLaunch,
         ).use { broker ->

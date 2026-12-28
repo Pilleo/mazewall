@@ -125,20 +125,30 @@ public class RawPortal private constructor(
     }
 
     public companion object {
+        /**
+         * Creates a builder that auto-discovers and validates the 5 trusted Mazewall worker
+         * runtime module JARs from the current module path, `ProtectionDomain`, or classpath.
+         */
+        @JvmStatic
+        public fun builder(
+            handlerClassName: String,
+            handlerClasspath: List<Path>,
+        ): Builder = Builder(handlerClassName, null, handlerClasspath)
+
         @JvmStatic
         public fun builder(
             handlerClassName: String,
             workerRuntimeClasspath: List<Path>,
             handlerClasspath: List<Path>,
-        ): Builder = Builder(handlerClassName, workerRuntimeClasspath, handlerClasspath)
+        ): Builder = Builder(handlerClassName, java.util.List.copyOf(workerRuntimeClasspath), handlerClasspath)
     }
 
     public class Builder internal constructor(
         private val handlerClassName: String,
-        workerRuntimeClasspath: List<Path>,
+        workerRuntimeClasspath: List<Path>?,
         handlerClasspath: List<Path>,
     ) {
-        private val runtimePaths: List<Path> = java.util.List.copyOf(workerRuntimeClasspath)
+        private val runtimePaths: List<Path>? = workerRuntimeClasspath
         private val handlerPaths: List<Path> = java.util.List.copyOf(handlerClasspath)
         private var limits: PortalRuntimeLimits = PortalRuntimeLimits()
         private var workerProfile: PortalWorkerProfile = PortalWorkerProfile()
@@ -146,12 +156,15 @@ public class RawPortal private constructor(
         private var grantRoots: PortalGrantRoots = PortalGrantRoots.empty()
         private var cgroupRoot: Path? = null
         private var restartBudget: PortalRestartBudget? = null
+        private var containmentPolicy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict
         private var launcher: ProcessLauncher = RealProcessLauncher
 
         init {
             RawPortalProtocol.validateHandlerClassName(handlerClassName)
-            val _ = RawPortalClasspathValidation.validateWorkerRuntimeClasspath(runtimePaths)
-            val _ = RawPortalClasspathValidation.validateHandlerClasspath(handlerPaths)
+            if (runtimePaths != null) {
+                val _ = RawPortalClasspathValidation.validateWorkerRuntimeClasspath(runtimePaths, containmentPolicy)
+            }
+            val _ = RawPortalClasspathValidation.validateHandlerClasspath(handlerPaths, containmentPolicy)
         }
 
         public fun limits(limits: PortalRuntimeLimits): Builder = apply { this.limits = limits }
@@ -176,11 +189,16 @@ public class RawPortal private constructor(
 
         public fun restartBudget(budget: PortalRestartBudget?): Builder = apply { this.restartBudget = budget }
 
+        public fun containmentPolicy(policy: PortalContainmentPolicy): Builder = apply { this.containmentPolicy = policy }
+
         internal fun launcher(launcher: ProcessLauncher): Builder = apply { this.launcher = launcher }
 
         public fun open(): RawPortal {
-            val validatedRuntime = RawPortalClasspathValidation.validateWorkerRuntimeClasspath(runtimePaths)
-            val validatedHandlers = RawPortalClasspathValidation.validateHandlerClasspath(handlerPaths)
+            PortalContainmentPolicy.requireAllowed(containmentPolicy)
+            val validatedRuntime =
+                runtimePaths?.let { RawPortalClasspathValidation.validateWorkerRuntimeClasspath(it, containmentPolicy) }
+                    ?: Portals.discoverValidatedRuntimeModules(containmentPolicy)
+            val validatedHandlers = RawPortalClasspathValidation.validateHandlerClasspath(handlerPaths, containmentPolicy)
             val effectiveLimits = if (grantRoots.isEmpty) limits.copy(maxCapabilities = 0) else limits
             val issuer = PortalGrantIssuer()
             val policy =

@@ -2,15 +2,12 @@ package io.mazewall.portal.codegen
 
 import com.squareup.kotlinpoet.ClassName
 import com.squareup.kotlinpoet.FileSpec
-import com.squareup.kotlinpoet.FunSpec
 import com.squareup.kotlinpoet.KModifier
-import com.squareup.kotlinpoet.ParameterizedTypeName.Companion.parameterizedBy
 import com.squareup.kotlinpoet.PropertySpec
 import com.squareup.kotlinpoet.TypeSpec
 import com.squareup.kotlinpoet.asClassName
-import io.mazewall.portal.PortalGroup
+import io.mazewall.portal.PortalServiceId
 import io.mazewall.portal.PortalServiceManifest
-import io.mazewall.portal.PortalServiceRef
 import io.mazewall.portal.spi.PortalServiceManifestCatalog
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.model.ObjectFactory
@@ -62,37 +59,38 @@ internal class PortalGroupCatalog(
         val serviceNames = identifiers(manifests.map { it.serviceId.value }, "service")
         val catalog = TypeSpec.objectBuilder(CATALOG)
         for ((id, name) in groupNames) {
-            val marker = marker(name)
-            catalog.addType(
-                TypeSpec
-                    .classBuilder(marker.simpleName)
-                    .primaryConstructor(FunSpec.constructorBuilder().addModifiers(KModifier.PRIVATE).build())
-                    .build(),
-            )
             catalog.addProperty(
                 PropertySpec
-                    .builder("GROUP_$name", GROUP.parameterizedBy(marker))
-                    .addAnnotation(JvmField::class)
-                    .initializer("%T(%S)", GROUP, id)
+                    .builder("GROUP_$name", String::class)
+                    .addModifiers(KModifier.CONST)
+                    .initializer("%S", id)
                     .build(),
             )
         }
         manifests.forEach { manifest ->
-            val contract = Class.forName(manifest.contractName, false, loader).asClassName()
+            // Verify contract class is loadable on the supplied classpath without initializing it.
+            val _ = Class.forName(manifest.contractName, false, loader)
             val name = serviceNames.getValue(manifest.serviceId.value)
-            val group = marker(groupNames.getValue(manifest.isolationGroup))
             catalog.addProperty(
                 PropertySpec
-                    .builder("SERVICE_$name", SERVICE.parameterizedBy(group, contract))
-                    .addAnnotation(JvmField::class)
-                    .initializer("%T(%S, %S, %T::class.java)", SERVICE, manifest.isolationGroup, manifest.serviceId.value, contract)
-                    .build(),
+                    .builder("SERVICE_$name", SERVICE_ID)
+                    .getter(
+                        com.squareup.kotlinpoet.FunSpec
+                            .getterBuilder()
+                            .addAnnotation(JvmStatic::class)
+                            .addAnnotation(
+                                com.squareup.kotlinpoet.AnnotationSpec
+                                    .builder(ClassName("kotlin", "OptIn"))
+                                    .addMember("%T::class", ClassName("kotlin", "ExperimentalStdlibApi"))
+                                    .build(),
+                            ).addAnnotation(ClassName("kotlin.jvm", "JvmExposeBoxed"))
+                            .addStatement("return %T(%S)", SERVICE_ID, manifest.serviceId.value)
+                            .build(),
+                    ).build(),
             )
         }
         return FileSpec.builder(packageName, CATALOG).addType(catalog.build()).build()
     }
-
-    private fun marker(name: String): ClassName = ClassName(packageName, CATALOG, "Group_$name")
 
     private fun identifiers(
         values: List<String>,
@@ -111,8 +109,7 @@ internal class PortalGroupCatalog(
 
     private companion object {
         const val CATALOG = "PortalGroups"
-        val GROUP = PortalGroup::class.asClassName()
-        val SERVICE = PortalServiceRef::class.asClassName()
+        val SERVICE_ID: ClassName = PortalServiceId::class.asClassName()
         val INVALID_IDENTIFIER_CHARACTER = Regex("[^A-Z0-9_]")
     }
 }

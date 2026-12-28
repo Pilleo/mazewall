@@ -109,20 +109,6 @@ public class PortalRuntime private constructor(
         return get(type, registry.resolve(type).serviceId)
     }
 
-    /** Resolves a generated service reference within its application-configured group. */
-    public fun <G : Any, S : Any> get(
-        group: PortalGroup<G>,
-        service: PortalServiceRef<G, S>,
-    ): S {
-        ensureOpen()
-        val manifest = registry.resolve(service.contract, service.id)
-        require(group.id == service.groupId && group.id == manifest.isolationGroup) {
-            "portal isolation group mismatch for ${service.id.value}: " +
-                "selected ${group.id}, reference ${service.groupId}, registered ${manifest.isolationGroup}"
-        }
-        return get(service.contract, service.id)
-    }
-
     /** Opens a read-only regular file from a configured root for the selected service group. */
     @OptIn(ExperimentalStdlibApi::class)
     @JvmExposeBoxed
@@ -131,15 +117,6 @@ public class PortalRuntime private constructor(
         rootId: PortalGrantRootId,
         relative: String,
     ): Capability.ReadFd = openGrant(serviceId, rootId, relative, scoped = false)
-
-    /** Opens a grant for a generated operation root under explicit scoped host configuration. */
-    @OptIn(ExperimentalStdlibApi::class)
-    @JvmExposeBoxed
-    public fun <R : Any> openReadOnly(
-        serviceId: PortalServiceId,
-        root: PortalReadRoot<R>,
-        relative: String,
-    ): PortalReadGrant<R> = PortalReadGrant(openGrant(serviceId, root.id, relative, scoped = true))
 
     private fun openGrant(
         serviceId: PortalServiceId,

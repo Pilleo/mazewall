@@ -67,7 +67,16 @@ public final class JavaDigestConsumer {
     static PortalRuntimeConfig configuration() {
         return PortalRuntimeConfig.loadBaseline(
             Digest.class.getClassLoader(), Path.of("worker-cache"),
-            new PortalRuntimeLimits(1, 3, 5_000, 30_000, 15_000, MAX_INPUT_BYTES + 4, 512, 0)
+            PortalRuntimeLimits.builder()
+                .workers(1)
+                .maxAdmissions(3)
+                .callTimeout(java.time.Duration.ofSeconds(5))
+                .startupTimeout(java.time.Duration.ofSeconds(30))
+                .closeTimeout(java.time.Duration.ofSeconds(15))
+                .maxRequestBytes(MAX_INPUT_BYTES + 4)
+                .maxResponseBytes(512)
+                .maxCapabilities(0)
+                .build()
         );
     }
 
@@ -78,7 +87,16 @@ public final class JavaDigestConsumer {
     static PortalRuntimeConfig withGrants(Path directory, Path cache) {
         return PortalRuntimeConfig.loadBaseline(
             Digest.class.getClassLoader(), cache,
-            new PortalRuntimeLimits(1, 3, 5_000, 30_000, 15_000, MAX_INPUT_BYTES + 4, 36, 1),
+            PortalRuntimeLimits.builder()
+                .workers(1)
+                .maxAdmissions(3)
+                .callTimeout(java.time.Duration.ofSeconds(5))
+                .startupTimeout(java.time.Duration.ofSeconds(30))
+                .closeTimeout(java.time.Duration.ofSeconds(15))
+                .maxRequestBytes(MAX_INPUT_BYTES + 4)
+                .maxResponseBytes(36)
+                .maxCapabilities(1)
+                .build(),
             PortalGrantRoots.of(new PortalGrantRoot(INPUTS, directory))
         );
     }

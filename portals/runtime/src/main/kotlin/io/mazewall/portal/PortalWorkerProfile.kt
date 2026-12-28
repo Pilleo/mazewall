@@ -101,11 +101,51 @@ public data class PortalWorkerProfile(
             if (requiresCgroup) add("--require-cgroup")
         }
 
-    internal companion object {
-        const val MINIMUM_HEAP_BYTES: Long = 2L * 1024L * 1024L
-        const val HEAP_ALIGNMENT_BYTES: Long = 1024L
-        const val MINIMUM_NON_HEAP_HEADROOM_BYTES: Long = 32L * 1024L * 1024L
-        const val MAX_CONCURRENCY_PER_WORKER: Int = io.mazewall.portal.spi.PortalWorkerArgs.MAX_CONCURRENCY_PER_WORKER
+    public companion object {
+        internal const val MINIMUM_HEAP_BYTES: Long = 2L * 1024L * 1024L
+        internal const val HEAP_ALIGNMENT_BYTES: Long = 1024L
+        internal const val MINIMUM_NON_HEAP_HEADROOM_BYTES: Long = 32L * 1024L * 1024L
+        internal const val MAX_CONCURRENCY_PER_WORKER: Int = io.mazewall.portal.spi.PortalWorkerArgs.MAX_CONCURRENCY_PER_WORKER
+
+        /** Returns default worker profile with no optional cgroup caps. */
+        @JvmStatic
+        public fun defaults(): PortalWorkerProfile = PortalWorkerProfile()
+
+        /** Creates a fluent builder for [PortalWorkerProfile]. */
+        @JvmStatic
+        public fun builder(): Builder = Builder()
+    }
+
+    /** Fluent Java/Kotlin builder for [PortalWorkerProfile]. */
+    public class Builder internal constructor() {
+        private var maxHeapBytes: Long? = null
+        private var memoryMaxBytes: Long? = null
+        private var cpuLimit: PortalCpuLimit? = null
+        private var maxTasks: Int? = null
+        private var resources: PortalWorkerResourceLimits = PortalWorkerResourceLimits.none
+        private var maxConcurrencyPerWorker: Int = 1
+
+        public fun maxHeapBytes(maxHeapBytes: Long?): Builder = apply { this.maxHeapBytes = maxHeapBytes }
+
+        public fun memoryMaxBytes(memoryMaxBytes: Long?): Builder = apply { this.memoryMaxBytes = memoryMaxBytes }
+
+        public fun cpuLimit(cpuLimit: PortalCpuLimit?): Builder = apply { this.cpuLimit = cpuLimit }
+
+        public fun maxTasks(maxTasks: Int?): Builder = apply { this.maxTasks = maxTasks }
+
+        public fun resources(resources: PortalWorkerResourceLimits): Builder = apply { this.resources = resources }
+
+        public fun maxConcurrencyPerWorker(maxConcurrencyPerWorker: Int): Builder = apply { this.maxConcurrencyPerWorker = maxConcurrencyPerWorker }
+
+        public fun build(): PortalWorkerProfile =
+            PortalWorkerProfile(
+                maxHeapBytes = maxHeapBytes,
+                memoryMaxBytes = memoryMaxBytes,
+                cpuLimit = cpuLimit,
+                maxTasks = maxTasks,
+                resources = resources,
+                maxConcurrencyPerWorker = maxConcurrencyPerWorker,
+            )
     }
 }
 

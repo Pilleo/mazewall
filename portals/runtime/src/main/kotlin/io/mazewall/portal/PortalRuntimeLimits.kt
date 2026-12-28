@@ -4,6 +4,7 @@ import io.mazewall.portal.spi.PortalFrame
 import java.time.Duration
 
 private val DEFAULT_IDLE_KEEP_ALIVE: Duration = Duration.ofMinutes(5)
+private val DEFAULT_TIMEOUT: Duration = Duration.ofSeconds(30)
 
 private data class WorkerLifecycleLimits(
     val recyclePolicy: PortalRecyclePolicy = PortalRecyclePolicy.Reuse,
@@ -16,14 +17,18 @@ private data class WorkerLifecycleLimits(
 public class PortalRuntimeLimits private constructor(
     public val workers: Int,
     public val maxAdmissions: Int,
-    public val callTimeoutMs: Long,
-    public val startupTimeoutMs: Long,
-    public val closeTimeoutMs: Long,
+    public val callTimeout: Duration,
+    public val startupTimeout: Duration,
+    public val closeTimeout: Duration,
     public val maxRequestBytes: Int,
     public val maxResponseBytes: Int,
     public val maxCapabilities: Int,
     private val lifecycle: WorkerLifecycleLimits,
 ) {
+    internal val callTimeoutMs: Long get() = callTimeout.toMillis()
+    internal val startupTimeoutMs: Long get() = startupTimeout.toMillis()
+    internal val closeTimeoutMs: Long get() = closeTimeout.toMillis()
+
     public val recyclePolicy: PortalRecyclePolicy get() = lifecycle.recyclePolicy
     public val standbyWorkers: Int get() = lifecycle.standbyWorkers
     public val minWorkers: Int get() = lifecycle.minWorkers
@@ -32,22 +37,22 @@ public class PortalRuntimeLimits private constructor(
     /** Creates default runtime limits. */
     public constructor() : this(workers = 1)
 
-    /** Creates limits with default [PortalRecyclePolicy.Reuse], zero standby workers, `minWorkers = workers`, and `idleKeepAlive = 5m`. */
+    /** Creates limits with [Duration] deadlines and default lifecycle bounds. */
     public constructor(
         workers: Int = 1,
         maxAdmissions: Int = 64,
-        callTimeoutMs: Long = 30_000L,
-        startupTimeoutMs: Long = 30_000L,
-        closeTimeoutMs: Long = 30_000L,
+        callTimeout: Duration = DEFAULT_TIMEOUT,
+        startupTimeout: Duration = DEFAULT_TIMEOUT,
+        closeTimeout: Duration = DEFAULT_TIMEOUT,
         maxRequestBytes: Int = PortalFrame.MAX_PAYLOAD,
         maxResponseBytes: Int = PortalFrame.MAX_PAYLOAD,
         maxCapabilities: Int = PortalFrame.MAX_FDS,
     ) : this(
         workers = workers,
         maxAdmissions = maxAdmissions,
-        callTimeoutMs = callTimeoutMs,
-        startupTimeoutMs = startupTimeoutMs,
-        closeTimeoutMs = closeTimeoutMs,
+        callTimeout = callTimeout,
+        startupTimeout = startupTimeout,
+        closeTimeout = closeTimeout,
         maxRequestBytes = maxRequestBytes,
         maxResponseBytes = maxResponseBytes,
         maxCapabilities = maxCapabilities,
@@ -56,7 +61,9 @@ public class PortalRuntimeLimits private constructor(
 
     init {
         require(workers > 0 && maxAdmissions > 0) { "Portal capacity must be positive" }
-        require(callTimeoutMs > 0L && startupTimeoutMs > 0L && closeTimeoutMs > 0L) { "Portal deadlines must be positive" }
+        requirePositiveDuration(callTimeout, "callTimeout")
+        requirePositiveDuration(startupTimeout, "startupTimeout")
+        requirePositiveDuration(closeTimeout, "closeTimeout")
         require(maxRequestBytes in 1..PortalFrame.MAX_PAYLOAD && maxResponseBytes in 1..PortalFrame.MAX_PAYLOAD) { "Payload limits exceed protocol bounds" }
         require(maxCapabilities in 0..PortalFrame.MAX_FDS) { "Capability limit exceeds protocol bounds" }
         require(standbyWorkers >= 0) { "Standby worker count must be non-negative" }
@@ -84,9 +91,9 @@ public class PortalRuntimeLimits private constructor(
         PortalRuntimeLimits(
             workers = workers,
             maxAdmissions = maxAdmissions,
-            callTimeoutMs = callTimeoutMs,
-            startupTimeoutMs = startupTimeoutMs,
-            closeTimeoutMs = closeTimeoutMs,
+            callTimeout = callTimeout,
+            startupTimeout = startupTimeout,
+            closeTimeout = closeTimeout,
             maxRequestBytes = maxRequestBytes,
             maxResponseBytes = maxResponseBytes,
             maxCapabilities = maxCapabilities,
@@ -97,9 +104,9 @@ public class PortalRuntimeLimits private constructor(
         PortalRuntimeLimits(
             workers = workers,
             maxAdmissions = maxAdmissions,
-            callTimeoutMs = callTimeoutMs,
-            startupTimeoutMs = startupTimeoutMs,
-            closeTimeoutMs = closeTimeoutMs,
+            callTimeout = callTimeout,
+            startupTimeout = startupTimeout,
+            closeTimeout = closeTimeout,
             maxRequestBytes = maxRequestBytes,
             maxResponseBytes = maxResponseBytes,
             maxCapabilities = maxCapabilities,
@@ -110,11 +117,11 @@ public class PortalRuntimeLimits private constructor(
 
     public operator fun component2(): Int = maxAdmissions
 
-    public operator fun component3(): Long = callTimeoutMs
+    public operator fun component3(): Duration = callTimeout
 
-    public operator fun component4(): Long = startupTimeoutMs
+    public operator fun component4(): Duration = startupTimeout
 
-    public operator fun component5(): Long = closeTimeoutMs
+    public operator fun component5(): Duration = closeTimeout
 
     public operator fun component6(): Int = maxRequestBytes
 
@@ -125,9 +132,9 @@ public class PortalRuntimeLimits private constructor(
     public fun copy(
         workers: Int = this.workers,
         maxAdmissions: Int = this.maxAdmissions,
-        callTimeoutMs: Long = this.callTimeoutMs,
-        startupTimeoutMs: Long = this.startupTimeoutMs,
-        closeTimeoutMs: Long = this.closeTimeoutMs,
+        callTimeout: Duration = this.callTimeout,
+        startupTimeout: Duration = this.startupTimeout,
+        closeTimeout: Duration = this.closeTimeout,
         maxRequestBytes: Int = this.maxRequestBytes,
         maxResponseBytes: Int = this.maxResponseBytes,
         maxCapabilities: Int = this.maxCapabilities,
@@ -135,9 +142,9 @@ public class PortalRuntimeLimits private constructor(
         PortalRuntimeLimits(
             workers = workers,
             maxAdmissions = maxAdmissions,
-            callTimeoutMs = callTimeoutMs,
-            startupTimeoutMs = startupTimeoutMs,
-            closeTimeoutMs = closeTimeoutMs,
+            callTimeout = callTimeout,
+            startupTimeout = startupTimeout,
+            closeTimeout = closeTimeout,
             maxRequestBytes = maxRequestBytes,
             maxResponseBytes = maxResponseBytes,
             maxCapabilities = maxCapabilities,
@@ -150,9 +157,9 @@ public class PortalRuntimeLimits private constructor(
                 other is PortalRuntimeLimits &&
                     workers == other.workers &&
                     maxAdmissions == other.maxAdmissions &&
-                    callTimeoutMs == other.callTimeoutMs &&
-                    startupTimeoutMs == other.startupTimeoutMs &&
-                    closeTimeoutMs == other.closeTimeoutMs &&
+                    callTimeout == other.callTimeout &&
+                    startupTimeout == other.startupTimeout &&
+                    closeTimeout == other.closeTimeout &&
                     maxRequestBytes == other.maxRequestBytes &&
                     maxResponseBytes == other.maxResponseBytes &&
                     maxCapabilities == other.maxCapabilities &&
@@ -162,9 +169,9 @@ public class PortalRuntimeLimits private constructor(
     override fun hashCode(): Int {
         var result = workers
         result = 31 * result + maxAdmissions
-        result = 31 * result + callTimeoutMs.hashCode()
-        result = 31 * result + startupTimeoutMs.hashCode()
-        result = 31 * result + closeTimeoutMs.hashCode()
+        result = 31 * result + callTimeout.hashCode()
+        result = 31 * result + startupTimeout.hashCode()
+        result = 31 * result + closeTimeout.hashCode()
         result = 31 * result + maxRequestBytes
         result = 31 * result + maxResponseBytes
         result = 31 * result + maxCapabilities
@@ -173,8 +180,86 @@ public class PortalRuntimeLimits private constructor(
     }
 
     override fun toString(): String =
-        "PortalRuntimeLimits(workers=$workers, maxAdmissions=$maxAdmissions, callTimeoutMs=$callTimeoutMs, " +
-            "startupTimeoutMs=$startupTimeoutMs, closeTimeoutMs=$closeTimeoutMs, maxRequestBytes=$maxRequestBytes, " +
+        "PortalRuntimeLimits(workers=$workers, maxAdmissions=$maxAdmissions, callTimeout=$callTimeout, " +
+            "startupTimeout=$startupTimeout, closeTimeout=$closeTimeout, maxRequestBytes=$maxRequestBytes, " +
             "maxResponseBytes=$maxResponseBytes, maxCapabilities=$maxCapabilities, recyclePolicy=$recyclePolicy, " +
             "standbyWorkers=$standbyWorkers, minWorkers=$minWorkers, idleKeepAlive=$idleKeepAlive)"
+
+    public companion object {
+        /** Returns default runtime limits. */
+        @JvmStatic
+        public fun defaults(): PortalRuntimeLimits = PortalRuntimeLimits()
+
+        /** Creates a fluent builder for [PortalRuntimeLimits]. */
+        @JvmStatic
+        public fun builder(): Builder = Builder()
+
+        private fun requirePositiveDuration(
+            value: Duration,
+            name: String,
+        ) {
+            require(!value.isZero && !value.isNegative && value.toMillis() > 0L) {
+                "Portal deadline $name must be at least 1ms: $value"
+            }
+        }
+    }
+
+    /** Fluent Java/Kotlin builder for [PortalRuntimeLimits]. */
+    public class Builder internal constructor() {
+        private var workers: Int = 1
+        private var maxAdmissions: Int = 64
+        private var callTimeout: Duration = DEFAULT_TIMEOUT
+        private var startupTimeout: Duration = DEFAULT_TIMEOUT
+        private var closeTimeout: Duration = DEFAULT_TIMEOUT
+        private var maxRequestBytes: Int = PortalFrame.MAX_PAYLOAD
+        private var maxResponseBytes: Int = PortalFrame.MAX_PAYLOAD
+        private var maxCapabilities: Int = PortalFrame.MAX_FDS
+        private var recyclePolicy: PortalRecyclePolicy = PortalRecyclePolicy.Reuse
+        private var standbyWorkers: Int = 0
+        private var minWorkers: Int? = null
+        private var idleKeepAlive: Duration = DEFAULT_IDLE_KEEP_ALIVE
+
+        public fun workers(workers: Int): Builder = apply { this.workers = workers }
+
+        public fun maxAdmissions(maxAdmissions: Int): Builder = apply { this.maxAdmissions = maxAdmissions }
+
+        public fun callTimeout(callTimeout: Duration): Builder = apply { this.callTimeout = callTimeout }
+
+        public fun startupTimeout(startupTimeout: Duration): Builder = apply { this.startupTimeout = startupTimeout }
+
+        public fun closeTimeout(closeTimeout: Duration): Builder = apply { this.closeTimeout = closeTimeout }
+
+        public fun maxRequestBytes(maxRequestBytes: Int): Builder = apply { this.maxRequestBytes = maxRequestBytes }
+
+        public fun maxResponseBytes(maxResponseBytes: Int): Builder = apply { this.maxResponseBytes = maxResponseBytes }
+
+        public fun maxCapabilities(maxCapabilities: Int): Builder = apply { this.maxCapabilities = maxCapabilities }
+
+        public fun recyclePolicy(recyclePolicy: PortalRecyclePolicy): Builder = apply { this.recyclePolicy = recyclePolicy }
+
+        public fun standbyWorkers(standbyWorkers: Int): Builder = apply { this.standbyWorkers = standbyWorkers }
+
+        public fun minWorkers(minWorkers: Int): Builder = apply { this.minWorkers = minWorkers }
+
+        public fun idleKeepAlive(idleKeepAlive: Duration): Builder = apply { this.idleKeepAlive = idleKeepAlive }
+
+        public fun build(): PortalRuntimeLimits =
+            PortalRuntimeLimits(
+                workers = workers,
+                maxAdmissions = maxAdmissions,
+                callTimeout = callTimeout,
+                startupTimeout = startupTimeout,
+                closeTimeout = closeTimeout,
+                maxRequestBytes = maxRequestBytes,
+                maxResponseBytes = maxResponseBytes,
+                maxCapabilities = maxCapabilities,
+                lifecycle =
+                    WorkerLifecycleLimits(
+                        recyclePolicy = recyclePolicy,
+                        standbyWorkers = standbyWorkers,
+                        minWorkers = minWorkers ?: workers,
+                        idleKeepAlive = idleKeepAlive,
+                    ),
+            )
+    }
 }

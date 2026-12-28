@@ -49,7 +49,7 @@ internal object PortalHostDeathFixture {
             workerClasspath = workerClasspath,
             launcher = launcher,
             launchProfile = PortalLaunchProfile.strict(),
-            limits = PortalRuntimeLimits(callTimeoutMs = HOLD_MS),
+            limits = PortalRuntimeLimits(callTimeout = java.time.Duration.ofMillis(HOLD_MS)),
         ).use { broker ->
             broker.start()
             when (scenario) {

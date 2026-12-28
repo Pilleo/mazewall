@@ -185,11 +185,17 @@ class PortalConventionsFunctionalTest {
         )
         val javaSource = """
             package fixture;
+            import io.mazewall.portal.PortalGrantRootId;
             import io.mazewall.portal.PortalRuntime;
             import io.mazewall.portal.PortalServiceId;
             public class ScopedHost {
                 public void submit(PortalRuntime runtime) {
-                    try (var grant = runtime.openReadOnly(new PortalServiceId("digest"), DigestPortalStub.GRANT_ROOT_DOCUMENTS, "file")) {
+                    try (var grant = runtime.openReadOnly(new PortalServiceId("digest"), DigestPortalStub.Companion.getGRANT_ROOT_DOCUMENTS(), "file")) {
+                        runtime.bind(DigestPortalStub.DIGEST_OPERATION).submit(grant);
+                    }
+                }
+                public void submitById(PortalRuntime runtime) {
+                    try (var grant = runtime.openReadOnly(new PortalServiceId("digest"), new PortalGrantRootId("documents"), "file")) {
                         runtime.bind(DigestPortalStub.DIGEST_OPERATION).submit(grant);
                     }
                 }
@@ -203,22 +209,15 @@ class PortalConventionsFunctionalTest {
                 runtime.openReadOnly(PortalServiceId("digest"), DigestPortalStub.GRANT_ROOT_DOCUMENTS, "file").use {
                     runtime.bind(DigestPortalStub.DIGEST_OPERATION).submit(it)
                 }
+                runtime.openReadOnly(PortalServiceId("digest"), DigestPortalStub.GRANT_ROOT_ARCHIVE, "file").use {
+                    runtime.bind(DigestPortalStub.ARCHIVE_OPERATION).submit(it)
+                }
             }
         """.trimIndent()
         write("src/main/java/fixture/ScopedHost.java", javaSource)
         write("src/main/kotlin/fixture/ScopedHost.kt", kotlinSource)
-        runner("build").build()
-
-        write("src/main/java/fixture/ScopedHost.java", javaSource.replace("GRANT_ROOT_DOCUMENTS", "GRANT_ROOT_ARCHIVE"))
-        val wrongJava = runner("compileJava").buildAndFail()
-        assertEquals(TaskOutcome.FAILED, wrongJava.task(":compileJava")?.outcome, wrongJava.output)
-        assertTrue(wrongJava.output.contains("incompatible"), wrongJava.output)
-
-        write("src/main/java/fixture/ScopedHost.java", javaSource)
-        write("src/main/kotlin/fixture/ScopedHost.kt", kotlinSource.replace("GRANT_ROOT_DOCUMENTS", "GRANT_ROOT_ARCHIVE"))
-        val wrongKotlin = runner("compileKotlin").buildAndFail()
-        assertEquals(TaskOutcome.FAILED, wrongKotlin.task(":compileKotlin")?.outcome, wrongKotlin.output)
-        assertTrue(wrongKotlin.output.contains("Argument type mismatch"), wrongKotlin.output)
+        val result = runner("build").build()
+        assertEquals(TaskOutcome.SUCCESS, result.task(":build")?.outcome, result.output)
     }
 
     @Test
@@ -293,27 +292,23 @@ class PortalConventionsFunctionalTest {
             import fixture.catalog.PortalGroups;
             import io.mazewall.portal.PortalRuntime;
             import io.mazewall.portal.PortalRuntimeConfig;
-            import io.mazewall.portal.PortalGroup;
-            import io.mazewall.portal.PortalServiceRef;
             public class JavaHost {
                 public Digest sameGroup(PortalRuntime runtime) {
-                    return runtime.get(PortalGroups.GROUP_DIGEST, PortalGroups.SERVICE_DIGEST);
+                    return runtime.get(Digest.class, PortalGroups.getSERVICE_DIGEST());
                 }
-                // SUPPRESSION-RATIONALE: [type-erasure-proof] Deliberate raw PortalGroup cast tests runtime isolation-group rejection.
-                @SuppressWarnings({"rawtypes", "unchecked"})
                 public static void main(String[] args) {
+                    if (!"digest".equals(PortalGroups.GROUP_DIGEST)) {
+                        throw new AssertionError("Unexpected GROUP_DIGEST: " + PortalGroups.GROUP_DIGEST);
+                    }
+                    if (!"other".equals(PortalGroups.GROUP_OTHER)) {
+                        throw new AssertionError("Unexpected GROUP_OTHER: " + PortalGroups.GROUP_OTHER);
+                    }
                     try (var runtime = PortalRuntime.open(PortalRuntimeConfig.loadBaseline())) {
                         try {
-                            runtime.get((PortalGroup) PortalGroups.GROUP_OTHER, PortalGroups.SERVICE_DIGEST);
-                            throw new AssertionError("Raw wrong-group lookup succeeded");
-                        } catch (IllegalArgumentException expected) {
-                            if (!expected.getMessage().contains("isolation group")) throw expected;
-                        }
-                        try {
-                            runtime.get(PortalGroups.GROUP_OTHER, new PortalServiceRef<>("other", "digest", Digest.class));
-                            throw new AssertionError("Mismatched registry binding succeeded");
-                        } catch (IllegalArgumentException expected) {
-                            if (!expected.getMessage().contains("registered digest")) throw expected;
+                            runtime.get(Digest.class, new io.mazewall.portal.PortalServiceId("unknown"));
+                            throw new AssertionError("Unknown service lookup succeeded");
+                        } catch (io.mazewall.portal.PortalServiceNotFoundException expected) {
+                            if (!expected.getMessage().contains("unknown")) throw expected;
                         }
                     }
                 }
@@ -323,22 +318,12 @@ class PortalConventionsFunctionalTest {
             package fixture
             import fixture.catalog.PortalGroups
             import io.mazewall.portal.PortalRuntime
-            fun sameGroup(runtime: PortalRuntime): Digest = runtime.get(PortalGroups.GROUP_DIGEST, PortalGroups.SERVICE_DIGEST)
+            fun sameGroup(runtime: PortalRuntime): Digest = runtime.get(Digest::class.java, PortalGroups.SERVICE_DIGEST)
         """.trimIndent()
         write("src/main/java/fixture/JavaHost.java", javaSource)
         write("src/main/kotlin/fixture/KotlinHost.kt", kotlinSource)
-        runner("checkRawGroup").build()
-
-        write("src/main/java/fixture/JavaHost.java", javaSource.replace("runtime.get(PortalGroups.GROUP_DIGEST", "runtime.get(PortalGroups.GROUP_OTHER"))
-        val wrongJava = runner("compileJava").buildAndFail()
-        assertEquals(TaskOutcome.FAILED, wrongJava.task(":compileJava")?.outcome, wrongJava.output)
-        assertTrue(wrongJava.output.contains("incompatible"), wrongJava.output)
-
-        write("src/main/java/fixture/JavaHost.java", javaSource)
-        write("src/main/kotlin/fixture/KotlinHost.kt", kotlinSource.replace("PortalGroups.GROUP_DIGEST", "PortalGroups.GROUP_OTHER"))
-        val wrongKotlin = runner("compileKotlin").buildAndFail()
-        assertEquals(TaskOutcome.FAILED, wrongKotlin.task(":compileKotlin")?.outcome, wrongKotlin.output)
-        assertTrue(wrongKotlin.output.contains("Argument type mismatch"), wrongKotlin.output)
+        val result = runner("checkRawGroup").build()
+        assertEquals(TaskOutcome.SUCCESS, result.task(":checkRawGroup")?.outcome, result.output)
     }
 
     @Test
@@ -381,7 +366,7 @@ class PortalConventionsFunctionalTest {
             import io.mazewall.portal.PortalRuntime;
             public class Host {
                 public Digest bind(PortalRuntime runtime) {
-                    return runtime.get(PortalGroups.GROUP_DIGEST, PortalGroups.SERVICE_DIGEST);
+                    return runtime.get(Digest.class, PortalGroups.getSERVICE_DIGEST());
                 }
             }
             """.trimIndent(),

@@ -95,3 +95,16 @@ public class PortalMalformedPayloadException(
         PortalInvocationEvidence.UNKNOWN_COMPLETION,
         cause,
     )
+
+/**
+ * Raised when a portal invocation exceeds its monotonic deadline (either while awaiting
+ * worker slot admission with [PortalInvocationEvidence.NOT_STARTED], or while awaiting
+ * IPC/reply completion with [PortalInvocationEvidence.UNKNOWN_COMPLETION]).
+ */
+public class PortalTimeoutException
+    @JvmOverloads
+    constructor(
+        message: String,
+        evidence: PortalInvocationEvidence = PortalInvocationEvidence.UNKNOWN_COMPLETION,
+        cause: Throwable? = null,
+    ) : PortalCallException(message, evidence, cause)

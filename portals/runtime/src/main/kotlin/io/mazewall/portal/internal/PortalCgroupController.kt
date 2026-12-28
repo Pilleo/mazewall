@@ -159,7 +159,6 @@ internal class LocalPortalCgroupController(
         } catch (failure: CgroupV2UnavailableException) {
             val unavailable = PortalCgroupUnavailableException(failure.message ?: "could not release worker cgroup")
             failure.cause?.let(unavailable::addSuppressed)
-            unavailable.suppressed.forEach { _ -> }
             failure.suppressed.forEach(unavailable::addSuppressed)
             throw unavailable
         }

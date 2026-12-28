@@ -4,6 +4,7 @@ import io.mazewall.enforcer.api.execution.InvocationHandle;
 import io.mazewall.enforcer.api.execution.ExecutionDiagnostics;
 import java.time.Duration;
 import java.util.Objects;
+import java.util.concurrent.ExecutionException;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
@@ -32,6 +33,43 @@ public final class PreparedPortalOperation<A, R> {
             throw new IllegalArgumentException("Portal submission timeout must be at least one millisecond");
         }
         return submitter.apply(arguments, timeout);
+    }
+
+    /** Executes the operation synchronously using the configured runtime call timeout. */
+    public R call(A arguments) {
+        return awaitHandle(submit(arguments));
+    }
+
+    /** Executes the operation synchronously using the shorter of [timeout] and the runtime limit. */
+    public R call(A arguments, Duration timeout) {
+        return awaitHandle(submit(arguments, timeout));
+    }
+
+    private R awaitHandle(InvocationHandle<R> handle) {
+        try {
+            return handle.result().toCompletableFuture().get();
+        } catch (InterruptedException interrupted) {
+            handle.requestCancellation();
+            Thread.currentThread().interrupt();
+            throw new PortalCallException(
+                "interrupted while awaiting portal operation result",
+                PortalInvocationEvidence.UNKNOWN_COMPLETION,
+                interrupted
+            );
+        } catch (ExecutionException failed) {
+            Throwable cause = failed.getCause();
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            throw new PortalCallException(
+                "portal operation failed",
+                PortalInvocationEvidence.UNKNOWN_COMPLETION,
+                cause != null ? cause : failed
+            );
+        }
     }
 
     /** Observes the exact owned broker without submitting work or changing its lifecycle. */

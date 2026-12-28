@@ -50,7 +50,6 @@ internal class PortalScratchDirIntegrationTest {
                         limits = PortalRuntimeLimits(workers = 1),
                         scratch =
                             PortalScratchPolicy.EphemeralDir(
-                                maxBytes = 16L * 1024L * 1024L,
                                 parentDirectory = scratchParent,
                             ),
                     ),
@@ -122,16 +121,13 @@ internal class PortalScratchDirIntegrationTest {
     ) {
         assumeTrue(isLinux())
         assertThrows(IllegalArgumentException::class.java) {
-            PortalScratchPolicy.EphemeralDir(maxBytes = 0L)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            PortalScratchPolicy.EphemeralDir(maxBytes = 1024L, parentDirectory = Path.of("relative/dir"))
+            PortalScratchPolicy.EphemeralDir(parentDirectory = Path.of("relative/dir"))
         }
         assertThrows(IllegalArgumentException::class.java) {
             ProcessBroker(
                 policy =
                     io.mazewall.portal.internal.PortalBrokerPolicy(
-                        scratchPolicy = PortalScratchPolicy.EphemeralDir(maxBytes = 1024L),
+                        scratchPolicy = PortalScratchPolicy.EphemeralDir(),
                     ),
                 launchProfile = PortalLaunchProfile.isolated(tempDir.resolve("launcher.sock")),
             ).close()
@@ -186,7 +182,6 @@ internal class PortalScratchDirIntegrationTest {
                                 limits = PortalRuntimeLimits(workers = 1),
                                 scratch =
                                     PortalScratchPolicy.EphemeralDir(
-                                        maxBytes = 4L * 1024L * 1024L,
                                         parentDirectory = rollbackParent,
                                     ),
                             ),
@@ -238,7 +233,6 @@ internal class PortalScratchDirIntegrationTest {
                                     limits = PortalRuntimeLimits(workers = 1),
                                     scratch =
                                         PortalScratchPolicy.EphemeralDir(
-                                            maxBytes = 4L * 1024L * 1024L,
                                             parentDirectory = badParent,
                                         ),
                                 ),

@@ -297,7 +297,7 @@ class PortalGenerationCaptureTest {
             launcher = launcher,
             workerClasspath = directory.toString(),
             workerLaunch = launch,
-            limits = PortalRuntimeLimits(startupTimeoutMs = if (cancel) 5000 else 1000, closeTimeoutMs = 100),
+            limits = PortalRuntimeLimits(startupTimeout = java.time.Duration.ofMillis(if (cancel) 5000L else 1000L), closeTimeout = java.time.Duration.ofMillis(100L)),
         )
         try {
             val startup = CompletableFuture.supplyAsync { runCatching { broker.start() }.exceptionOrNull() }

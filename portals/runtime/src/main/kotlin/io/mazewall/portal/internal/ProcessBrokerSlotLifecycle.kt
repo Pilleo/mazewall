@@ -338,35 +338,25 @@ internal class SlotDestroyer(
             cleanup.attemptStep("worker crash diagnostics", failures) {
                 PortalSlotCrashReporter.captureBeforeRetirement(slot, cgroupController, logger, deadline, onCrashObserved)
             }
-            slot.retirement.retireChannel(cleanup, "worker RPC channel", sockets, deadline, finalizeAbsent = true, failures = failures)
-            slot.retirement.retireServer(cleanup, "worker listener socket", sockets, finalizeAbsent = true, failures = failures)
-            slot.retirement.retireProcess(
+            WorkerResourceBundle.retireInto(
+                tracker = slot.retirement,
                 cleanup = cleanup,
-                label = "worker process",
+                sockets = sockets,
+                cgroups = cgroupController,
                 deadline = deadline,
-                unreapedMessage = { "portal worker did not exit after forced termination" },
-                finalizeAbsent = true,
-                failures = failures,
-            )
-            slot.retirement.retireCgroup(cleanup, "worker cgroup", cgroupController, finalizeAbsent = true, failures = failures)
-            slot.retirement.retirePump(
-                cleanup = cleanup,
-                label = "worker output",
+                spec =
+                    WorkerRetirementSpec(
+                        labelPrefix = "worker",
+                        auditCanary = null,
+                        landlockCanary = null,
+                        scratchDir = slot.direct?.scratchDir,
+                        finalizeAbsent = true,
+                        unreapedMessage = "portal worker did not exit after forced termination",
+                        unstoppedMessage = "portal worker output pump did not exit",
+                    ),
                 output = slot.process.output,
-                deadline = deadline,
-                unstoppedMessage = { "portal worker output pump did not exit" },
-                finalizeAbsent = true,
-                failures = failures,
-            )
-            slot.retirement.retireEndpoint(
-                cleanup = cleanup,
-                label = "worker",
                 audit = slot.direct?.audit,
-                auditCanary = null,
-                landlockCanary = null,
                 endpoint = slot.direct?.endpoint,
-                finalizeAbsent = true,
-                scratchDir = slot.direct?.scratchDir,
                 failures = failures,
             )
             val attemptFailure = recordCleanupOutcome(slot, cleanup, failures)
@@ -382,7 +372,7 @@ internal class SlotDestroyer(
     ): Throwable? {
         val attemptFailure = cleanup.finishFailure()
         if (attemptFailure != null) slot.retirementFailure = CleanupFailures.merge(slot.retirementFailure, attemptFailure)
-        failures.forEach { failure -> logger.log(Level.WARNING, "failed to release ${failure.resource}", failure.cause) }
+        WorkerResourceBundle.logFailures(logger, failures)
         return attemptFailure
     }
 

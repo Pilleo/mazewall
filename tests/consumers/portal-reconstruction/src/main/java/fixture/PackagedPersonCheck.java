@@ -30,7 +30,16 @@ public final class PackagedPersonCheck {
     public static void main(String[] args) throws Exception {
         requireAbsent("fixture.PersonParserWorker");
         requireAbsent("io.micronaut.json.JsonMapper");
-        var limits = new PortalRuntimeLimits(1, 3, 5_000, 30_000, 15_000, MAX_BODY_BYTES + Integer.BYTES, 512, 0);
+        var limits = PortalRuntimeLimits.builder()
+            .workers(1)
+            .maxAdmissions(3)
+            .callTimeout(java.time.Duration.ofSeconds(5))
+            .startupTimeout(java.time.Duration.ofSeconds(30))
+            .closeTimeout(java.time.Duration.ofSeconds(15))
+            .maxRequestBytes(MAX_BODY_BYTES + Integer.BYTES)
+            .maxResponseBytes(512)
+            .maxCapabilities(0)
+            .build();
         var config = PortalRuntimeConfig.loadBaseline(PersonParser.class.getClassLoader(), Path.of(args[0]), limits);
         ProcessHandle worker;
         try (var runtime = PortalRuntime.open(config)) {

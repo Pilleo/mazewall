@@ -53,13 +53,11 @@ class PortalGroupCatalogTest {
 
         val generated = Files.readString(outputDir.resolve("com/example/generated/PortalGroups.kt"))
         assertTrue(generated.contains("public object PortalGroups"), generated)
-        assertTrue(generated.contains("public class Group_ALPHA_ONE"), generated)
-        assertTrue(generated.contains("public class Group_BETA"), generated)
-        assertTrue(generated.contains("GROUP_ALPHA_ONE"), generated)
-        assertTrue(generated.contains("GROUP_BETA"), generated)
-        assertTrue(generated.contains("SERVICE_GREETER_SVC"), generated)
-        assertTrue(generated.contains("SERVICE_FD_SVC"), generated)
-        assertTrue(generated.contains("@JvmField"), generated)
+        assertTrue(generated.contains("const val GROUP_ALPHA_ONE: String"), generated)
+        assertTrue(generated.contains("const val GROUP_BETA: String"), generated)
+        assertTrue(generated.contains("SERVICE_GREETER_SVC: PortalServiceId"), generated)
+        assertTrue(generated.contains("SERVICE_FD_SVC: PortalServiceId"), generated)
+        assertTrue(generated.contains("@JvmExposeBoxed"), generated)
     }
 
     @ParameterizedTest(name = "rejects colliding identifiers ({0})")

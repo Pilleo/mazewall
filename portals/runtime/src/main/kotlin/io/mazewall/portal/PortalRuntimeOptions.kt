@@ -20,5 +20,45 @@ public data class PortalRuntimeOptions
             private const val BYTES_PER_MIB: Long = 1024L * 1024L
             public const val DEFAULT_REPLY_GROUP_BYTES: Long = 256L * BYTES_PER_MIB
             public const val DEFAULT_REPLY_RUNTIME_BYTES: Long = 512L * BYTES_PER_MIB
+
+            /** Returns default runtime options. */
+            @JvmStatic
+            public fun defaults(): PortalRuntimeOptions = PortalRuntimeOptions()
+
+            /** Creates a fluent builder for [PortalRuntimeOptions]. */
+            @JvmStatic
+            public fun builder(): Builder = Builder()
+        }
+
+        /** Fluent Java/Kotlin builder for [PortalRuntimeOptions]. */
+        public class Builder internal constructor() {
+            private var restartBudget: PortalRestartBudget? = null
+            private var submissionLimits: PortalSubmissionLimits = PortalSubmissionLimits()
+            private var capacityBudget: PortalCapacityBudget? = null
+            private var observation: PortalDenialObservation? = null
+            private var replyGroupBytes: Long = DEFAULT_REPLY_GROUP_BYTES
+            private var replyRuntimeBytes: Long = DEFAULT_REPLY_RUNTIME_BYTES
+
+            public fun restartBudget(restartBudget: PortalRestartBudget?): Builder = apply { this.restartBudget = restartBudget }
+
+            public fun submissionLimits(submissionLimits: PortalSubmissionLimits): Builder = apply { this.submissionLimits = submissionLimits }
+
+            public fun capacityBudget(capacityBudget: PortalCapacityBudget?): Builder = apply { this.capacityBudget = capacityBudget }
+
+            public fun observation(observation: PortalDenialObservation?): Builder = apply { this.observation = observation }
+
+            public fun replyGroupBytes(replyGroupBytes: Long): Builder = apply { this.replyGroupBytes = replyGroupBytes }
+
+            public fun replyRuntimeBytes(replyRuntimeBytes: Long): Builder = apply { this.replyRuntimeBytes = replyRuntimeBytes }
+
+            public fun build(): PortalRuntimeOptions =
+                PortalRuntimeOptions(
+                    restartBudget = restartBudget,
+                    submissionLimits = submissionLimits,
+                    capacityBudget = capacityBudget,
+                    observation = observation,
+                    replyGroupBytes = replyGroupBytes,
+                    replyRuntimeBytes = replyRuntimeBytes,
+                )
         }
     }

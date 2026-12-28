@@ -293,7 +293,11 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
                 workerClasspath = projectDir.toString(),
                 instanceMode = PortalInstanceMode.STATELESS,
                 workerLaunch = PortalWorkerLaunch(emptyList(), PortalWorkerArtifact(dummyBundle, "0".repeat(64)), PortalGenerationMeasurement { _, _, _ -> generation }),
-                limits = PortalRuntimeLimits(startupTimeoutMs = 5_000, callTimeoutMs = 5_000, closeTimeoutMs = 2_000),
+                limits = PortalRuntimeLimits(
+                    startupTimeout = java.time.Duration.ofMillis(5_000L),
+                    callTimeout = java.time.Duration.ofMillis(5_000L),
+                    closeTimeout = java.time.Duration.ofMillis(2_000L),
+                ),
             )
         try {
             broker.start()
@@ -568,7 +572,12 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
                     workerClasspath = projectDir.toString(),
                     instanceMode = PortalInstanceMode.STATEFUL_SINGLETON,
                     workerLaunch = PortalWorkerLaunch(emptyList(), PortalWorkerArtifact(dummyBundle, "0".repeat(64)), PortalGenerationMeasurement { _, _, _ -> generation }),
-                    limits = PortalRuntimeLimits(workers = 1, startupTimeoutMs = 5_000, callTimeoutMs = 5_000, closeTimeoutMs = 2_000),
+                    limits = PortalRuntimeLimits(
+                        workers = 1,
+                        startupTimeout = java.time.Duration.ofMillis(5_000L),
+                        callTimeout = java.time.Duration.ofMillis(5_000L),
+                        closeTimeout = java.time.Duration.ofMillis(2_000L),
+                    ),
                 )
             try {
                 singletonBroker.start()
@@ -850,7 +859,12 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
                 workerClasspath = projectDir.toString(),
                 instanceMode = PortalInstanceMode.STATELESS,
                 workerLaunch = PortalWorkerLaunch(emptyList(), PortalWorkerArtifact(dummyBundle, "0".repeat(64)), PortalGenerationMeasurement { _, _, _ -> generation }),
-                limits = PortalRuntimeLimits(maxRequestBytes = 32, startupTimeoutMs = 5_000, callTimeoutMs = 5_000, closeTimeoutMs = 2_000),
+                limits = PortalRuntimeLimits(
+                    maxRequestBytes = 32,
+                    startupTimeout = java.time.Duration.ofMillis(5_000L),
+                    callTimeout = java.time.Duration.ofMillis(5_000L),
+                    closeTimeout = java.time.Duration.ofMillis(2_000L),
+                ),
             )
         try {
             broker.start()

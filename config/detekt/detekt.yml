@@ -638,7 +638,6 @@ standard-library:
             - "io.mazewall.enforcer.api.execution.PreparedOperationResources"
             - "io.mazewall.portal.Capability.ReadFd"
             - "io.mazewall.portal.PortalInputSnapshot"
-            - "io.mazewall.portal.PortalReadGrant"
             - "io.mazewall.portal.RawPortal"
             - "io.mazewall.profiler.api.HotSpotProfilingSession"
             - "io.mazewall.profiler.api.MazewallProfiler"

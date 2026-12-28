@@ -352,7 +352,7 @@ class RequiredWorkerLaunchProfileTest {
                     sockets = receipts.sockets,
                     workerClasspath = fixture,
                     launchProfile = selectedProfile(),
-                    limits = PortalRuntimeLimits(startupTimeoutMs = if (cancel) 10_000 else 2000, closeTimeoutMs = 5_000),
+                    limits = PortalRuntimeLimits(startupTimeout = java.time.Duration.ofMillis(if (cancel) 10_000L else 2000L), closeTimeout = java.time.Duration.ofMillis(5_000L)),
                 )
             val startup = CompletableFuture.supplyAsync { runCatching { broker.start() }.exceptionOrNull() }
             var primary: Throwable? = null

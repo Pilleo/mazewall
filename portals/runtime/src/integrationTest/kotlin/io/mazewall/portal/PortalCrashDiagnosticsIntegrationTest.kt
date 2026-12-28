@@ -74,7 +74,7 @@ internal class PortalCrashDiagnosticsIntegrationTest {
             workerArtifacts = mapOf("worker" to artifact),
             workerBundleCache = Files.createTempDirectory(directory, "crash-cache-"),
             workerProfiles = mapOf("restricted" to PortalWorkerProfile()),
-            limits = PortalRuntimeLimits(callTimeoutMs = 10_000L),
+            limits = PortalRuntimeLimits(callTimeout = java.time.Duration.ofMillis(10_000L)),
         )
         PortalRuntime.open(config, PortalRestartBudget(maxRestarts = 5, window = Duration.ofMinutes(1))).use { runtime ->
             val service = runtime.get(CrashDiagService::class.java, manifest.serviceId)
@@ -195,7 +195,7 @@ internal class PortalCrashDiagnosticsIntegrationTest {
                         ),
                 ),
             cgroupRoot = Path.of(requireNotNull(delegatedRoot)),
-            limits = PortalRuntimeLimits(callTimeoutMs = 15_000L),
+            limits = PortalRuntimeLimits(callTimeout = java.time.Duration.ofMillis(15_000L)),
         )
         PortalRuntime.open(config, PortalRestartBudget(maxRestarts = 2, window = Duration.ofMinutes(1))).use { runtime ->
             val service = runtime.get(CrashDiagService::class.java, manifest.serviceId)
@@ -221,7 +221,7 @@ internal class PortalCrashDiagnosticsIntegrationTest {
         val handlerJar = compileRawHandlerJar(directory)
         RawPortal
             .builder("test.raw.DiagHandler", runtimeCp, listOf(handlerJar))
-            .limits(PortalRuntimeLimits(workers = 1, callTimeoutMs = 5_000L))
+            .limits(PortalRuntimeLimits(workers = 1, callTimeout = java.time.Duration.ofMillis(5_000L)))
             .open()
             .use { portal ->
                 val warmed = portal.warmUp()

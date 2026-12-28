@@ -8,7 +8,6 @@ import io.mazewall.portal.PortalGrantRoot
 import io.mazewall.portal.PortalGrantRootId
 import io.mazewall.portal.PortalGrantRoots
 import io.mazewall.portal.PortalInvocationEvidence
-import io.mazewall.portal.PortalReadGrant
 import io.mazewall.portal.PortalRuntime
 import io.mazewall.portal.PortalRuntimeConfig
 import io.mazewall.portal.PortalServiceId
@@ -43,13 +42,10 @@ fun main() {
 
             runtime.openReadOnly(secondary, inputs, "input").use { reject(service, it) }
             runtime.openReadOnly(primary, DigestPortalStub.GRANT_ROOT_ARCHIVE, "input").use { wrong ->
-                // SUPPRESSION-RATIONALE: [type-erasure-proof] Intentionally forge wrong grant type parameter to verify runtime rejection.
-                @Suppress("UNCHECKED_CAST")
-                val forged = wrong as PortalReadGrant<DigestPortalStub.GrantRoot_INPUTS>
-                val rejected = operation.submit(forged)
+                val rejected = operation.submit(wrong)
                 val end = rejected.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
                 check(end is ExecutionEnd.NotStarted && end.failure is PortalCallException)
-                check(forged.asReadFd().read(ByteArray(3)) == 3)
+                check(wrong.read(ByteArray(3)) == 3)
             }
             PortalRuntime.open(scoped).use { foreign ->
                 foreign.openReadOnly(primary, inputs, "input").use { reject(service, it) }

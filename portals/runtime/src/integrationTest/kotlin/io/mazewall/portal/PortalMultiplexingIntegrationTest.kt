@@ -42,7 +42,7 @@ class PortalMultiplexingIntegrationTest {
         val concurrency = 8
 
         ProcessBroker(
-            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 16, callTimeoutMs = 10_000L),
+            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 16, callTimeout = java.time.Duration.ofMillis(10_000L)),
             workerClasspath = fixture.brokerClasspath,
             workerProfile = PortalWorkerProfile(maxConcurrencyPerWorker = concurrency),
             workerLaunch = fixture.workerLaunch,
@@ -96,7 +96,7 @@ class PortalMultiplexingIntegrationTest {
         val method = PortalMethod.Generated(MUX_METHOD_ID)
 
         ProcessBroker(
-            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 16, callTimeoutMs = 10_000L),
+            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 16, callTimeout = java.time.Duration.ofMillis(10_000L)),
             workerClasspath = fixture.brokerClasspath,
             workerProfile = PortalWorkerProfile(maxConcurrencyPerWorker = 4),
             workerLaunch = fixture.workerLaunch,
@@ -145,7 +145,7 @@ class PortalMultiplexingIntegrationTest {
         val inFlightCount = 3
 
         ProcessBroker(
-            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 16, callTimeoutMs = 10_000L),
+            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 16, callTimeout = java.time.Duration.ofMillis(10_000L)),
             workerClasspath = fixture.brokerClasspath,
             workerProfile = PortalWorkerProfile(maxConcurrencyPerWorker = 4),
             workerLaunch = fixture.workerLaunch,
@@ -192,7 +192,7 @@ class PortalMultiplexingIntegrationTest {
         val method = PortalMethod.Generated(MUX_METHOD_ID)
 
         ProcessBroker(
-            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 16, callTimeoutMs = 10_000L),
+            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 16, callTimeout = java.time.Duration.ofMillis(10_000L)),
             workerClasspath = fixture.brokerClasspath,
             workerProfile = PortalWorkerProfile(maxConcurrencyPerWorker = 2),
             workerLaunch = fixture.workerLaunch,

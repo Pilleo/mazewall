@@ -205,7 +205,7 @@ class PreparedPortalOperationIntegrationTest {
         val fixture = validatedReplyBrokerFixture(
             dir,
             mode = PortalInstanceMode.STATEFUL_SINGLETON,
-            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 2, callTimeoutMs = 10_000),
+            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 2, callTimeout = java.time.Duration.ofMillis(10_000L)),
         )
         PortalRuntime.open(fixture.config).use { runtime ->
             val prepared = runtime.prepare(
@@ -302,7 +302,7 @@ class PreparedPortalOperationIntegrationTest {
         val fixture = validatedReplyBrokerFixture(
             dir,
             mode = PortalInstanceMode.STATELESS,
-            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 1, callTimeoutMs = 10_000),
+            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 1, callTimeout = java.time.Duration.ofMillis(10_000L)),
         )
         val blockClose = AtomicBoolean()
         val sockets = object : SocketManager by RealSocketManager {
@@ -315,7 +315,7 @@ class PreparedPortalOperationIntegrationTest {
             sockets = sockets,
             workerClasspath = fixture.brokerClasspath,
             workerLaunch = fixture.workerLaunch,
-            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 1, callTimeoutMs = 10_000),
+            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 1, callTimeout = java.time.Duration.ofMillis(10_000L)),
         )
         broker.start()
         val child = ProcessHandle.of(broker.workerPids.single()).orElseThrow()

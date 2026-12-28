@@ -17,7 +17,7 @@ class PortalUsageSafeguardsIntegrationTest {
     ) {
         val fixture = validatedReplyBrokerFixture(
             directory,
-            limits = PortalRuntimeLimits(workers = 2, maxAdmissions = 2, callTimeoutMs = 20_000),
+            limits = PortalRuntimeLimits(workers = 2, maxAdmissions = 2, callTimeout = java.time.Duration.ofMillis(20_000L)),
         )
         val children = PortalRuntime.open(fixture.config).use { runtime ->
             val acquired = runtime
