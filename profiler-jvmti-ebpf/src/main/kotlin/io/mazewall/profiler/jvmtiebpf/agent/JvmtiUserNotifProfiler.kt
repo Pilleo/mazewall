@@ -98,18 +98,17 @@ internal object JvmtiUserNotifProfiler {
         }
     }
 
-    @Suppress("TooGenericExceptionCaught")
     private fun deleteOwnedTempDir(
         ownedDir: Path,
         primaryFailure: Throwable?,
     ) {
-        try {
-            Files.walk(ownedDir).use { paths ->
-                paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
-            }
-        } catch (cleanupFailure: Throwable) {
-            if (primaryFailure == null) throw cleanupFailure
-            primaryFailure.addSuppressed(cleanupFailure)
-        }
+        val cleanupFailure =
+            io.mazewall.platform.fd.FailureBoundary.captureThrowable {
+                Files.walk(ownedDir).use { paths ->
+                    paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+                }
+            } ?: return
+        if (primaryFailure == null) throw cleanupFailure
+        primaryFailure.addSuppressed(cleanupFailure)
     }
 }

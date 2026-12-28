@@ -173,7 +173,6 @@ internal object TierEBpfProgramLoadFailureEvidence {
         Files.delete(temporary)
     }
 
-    @Suppress("TooGenericExceptionCaught") // close errors participate in the same fatal-first evidence contract
     private fun withOwnedChannel(
         channel: FileChannel,
         close: (FileChannel) -> Unit,
@@ -181,13 +180,10 @@ internal object TierEBpfProgramLoadFailureEvidence {
     ) {
         var failure: Throwable? = null
         try {
-            write(channel)
-        } catch (writeFailure: Throwable) {
-            failure = writeFailure
+            failure = io.mazewall.platform.fd.FailureBoundary
+                .captureThrowable { write(channel) }
         } finally {
-            try {
-                close(channel)
-            } catch (closeFailure: Throwable) {
+            io.mazewall.platform.fd.FailureBoundary.captureThrowable { close(channel) }?.let { closeFailure ->
                 failure = CleanupFailures.merge(failure, closeFailure)
             }
         }

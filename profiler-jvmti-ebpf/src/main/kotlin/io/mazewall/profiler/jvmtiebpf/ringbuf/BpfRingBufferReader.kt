@@ -54,11 +54,9 @@ internal class BpfRingBufferReader(
             consumer = MemorySegment.ofAddress(consumerMapping.address).reinterpret(pageSize, arena, null)
             producer = MemorySegment.ofAddress(producerMapping.address).reinterpret(producerMappingSize, arena, null)
         } catch (failure: Throwable) {
-            try {
-                close()
-            } catch (cleanup: Throwable) {
-                failure.addSuppressed(cleanup)
-            }
+            io.mazewall.platform.fd.FailureBoundary
+                .captureThrowable { close() }
+                ?.let(failure::addSuppressed)
             throw failure
         }
     }
@@ -112,33 +110,33 @@ internal class BpfRingBufferReader(
         return records
     }
 
-    @Suppress("TooGenericExceptionCaught") // Each independent native mapping must be attempted and failed ownership retained for retry.
     @Synchronized
     override fun close() {
         var failure: Throwable? = null
         if (producerMapped) {
-            try {
-                producerMapping.close()
-                producerMapped = false
-            } catch (unmapFailure: Throwable) {
-                failure = unmapFailure
-            }
+            failure =
+                io.mazewall.platform.fd.FailureBoundary.captureThrowable {
+                    producerMapping.close()
+                    producerMapped = false
+                }
         }
         if (consumerMapped) {
-            try {
-                consumerMapping.close()
-                consumerMapped = false
-            } catch (unmapFailure: Throwable) {
-                failure?.addSuppressed(unmapFailure) ?: run { failure = unmapFailure }
-            }
+            io.mazewall.platform.fd.FailureBoundary
+                .captureThrowable {
+                    consumerMapping.close()
+                    consumerMapped = false
+                }?.let { unmapFailure ->
+                    failure?.addSuppressed(unmapFailure) ?: run { failure = unmapFailure }
+                }
         }
         if (!producerMapped && !consumerMapped && !arenaClosed) {
-            try {
-                arena.close()
-                arenaClosed = true
-            } catch (arenaFailure: Throwable) {
-                failure?.addSuppressed(arenaFailure) ?: run { failure = arenaFailure }
-            }
+            io.mazewall.platform.fd.FailureBoundary
+                .captureThrowable {
+                    arena.close()
+                    arenaClosed = true
+                }?.let { arenaFailure ->
+                    failure?.addSuppressed(arenaFailure) ?: run { failure = arenaFailure }
+                }
         }
         failure?.let { throw it }
     }
@@ -148,17 +146,14 @@ internal class BpfRingBufferReader(
         return try {
             consumer to NativeMapping.map(native, fd, producerMappingSize, DATA_MAPPING_PROTECTION, pageSize)
         } catch (expectedMappingFailure: Throwable) {
-            try {
-                consumer.close()
-            } catch (expectedCleanupFailure: Throwable) {
-                expectedMappingFailure.addSuppressed(expectedCleanupFailure)
-            }
-            try {
-                arena.close()
-                arenaClosed = true
-            } catch (arenaFailure: Throwable) {
-                expectedMappingFailure.addSuppressed(arenaFailure)
-            }
+            io.mazewall.platform.fd.FailureBoundary
+                .captureThrowable { consumer.close() }
+                ?.let(expectedMappingFailure::addSuppressed)
+            io.mazewall.platform.fd.FailureBoundary
+                .captureThrowable {
+                    arena.close()
+                    arenaClosed = true
+                }?.let(expectedMappingFailure::addSuppressed)
             throw expectedMappingFailure
         }
     }
