@@ -40,4 +40,20 @@ class BuildPolicyTest {
         assertEquals("768m", BuildPolicy.adaptiveTestHeap(isCi = false, totalMemGiB = 62))
         assertEquals(4, BuildPolicy.adaptiveProbeParallelism(isCi = false, cpus = 12))
     }
+
+    @Test
+    fun `enforcer unit forks, kernel concurrency slots, and fresh jvm overrides stay bounded`() {
+        assertEquals(2, BuildPolicy.adaptiveEnforcerUnitTestForks(isCi = true, cpus = 4, totalMemGiB = 12))
+        assertEquals(1, BuildPolicy.adaptiveEnforcerUnitTestForks(isCi = true, cpus = 3, totalMemGiB = 12))
+        assertEquals(1, BuildPolicy.adaptiveEnforcerUnitTestForks(isCi = true, cpus = 4, totalMemGiB = 11))
+        assertEquals(3, BuildPolicy.adaptiveEnforcerUnitTestForks(isCi = false, cpus = 12, totalMemGiB = 62))
+        assertEquals(1, BuildPolicy.adaptiveKernelTestSlots(cpus = 2))
+        assertEquals(2, BuildPolicy.adaptiveKernelTestSlots(cpus = 4))
+        assertEquals(2, BuildPolicy.adaptiveKernelTestSlots(cpus = 16))
+        assertEquals(1, BuildPolicy.resolveFreshJvmForks("1", isCi = true, cpus = 4, totalMemGiB = 16))
+        assertEquals(1, BuildPolicy.resolveFreshJvmForks("0", isCi = true, cpus = 4, totalMemGiB = 16))
+        assertEquals(2, BuildPolicy.resolveFreshJvmForks(null, isCi = true, cpus = 4, totalMemGiB = 16))
+        assertEquals(2, BuildPolicy.resolveFreshJvmForks("  ", isCi = true, cpus = 4, totalMemGiB = 16))
+        assertEquals(1, BuildPolicy.resolveFreshJvmForks("invalid", isCi = true, cpus = 3, totalMemGiB = 16))
+    }
 }

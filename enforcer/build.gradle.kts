@@ -161,13 +161,13 @@ fun Test.configureBaselineLane() {
     description = "Kernel tests that do not install on the JUnit worker JVM"
     forkEvery = 0
     maxParallelForks =
-        io.mazewall.build.BuildPolicy
-            .adaptiveFreshJvmForks(
-                isCi,
-                Runtime.getRuntime().availableProcessors(),
-                io.mazewall.build.BuildPolicy
-                    .hostMemoryGiB(),
-            )
+        io.mazewall.build.BuildPolicy.resolveFreshJvmForks(
+            providers.gradleProperty("mazewall.freshJvm.maxParallelForks").orNull,
+            isCi,
+            Runtime.getRuntime().availableProcessors(),
+            io.mazewall.build.BuildPolicy
+                .hostMemoryGiB(),
+        )
 }
 
 fun Test.configureFreshJvmLane() {
@@ -522,6 +522,17 @@ val managedLayoutFixtureJar =
     }
 
 tasks.named<Test>("test") {
+    maxParallelForks =
+        providers
+            .gradleProperty("mazewall.test.maxParallelForks")
+            .orNull
+            ?.toInt()
+            ?: io.mazewall.build.BuildPolicy.adaptiveEnforcerUnitTestForks(
+                isCi,
+                Runtime.getRuntime().availableProcessors(),
+                io.mazewall.build.BuildPolicy
+                    .hostMemoryGiB(),
+            )
     jvmArgs(
         "--add-opens=java.base/java.lang=ALL-UNNAMED",
         "--add-opens=java.base/java.util=ALL-UNNAMED",

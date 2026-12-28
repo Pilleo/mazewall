@@ -96,7 +96,8 @@ fun Test.configurePortalIntegrationSuite() {
         if (requiresFreshPortalQualification) {
             1
         } else {
-            io.mazewall.build.BuildPolicy.adaptiveFreshJvmForks(
+            io.mazewall.build.BuildPolicy.resolveFreshJvmForks(
+                providers.gradleProperty("mazewall.freshJvm.maxParallelForks").orNull,
                 isCi,
                 Runtime.getRuntime().availableProcessors(),
                 io.mazewall.build.BuildPolicy

@@ -269,6 +269,7 @@ internal object WorkflowValidator {
         if (nativeSteps.values.any { (it["uses"] as? String)?.startsWith("actions/setup-java@") == true }) {
             violations.add("ci.yml: native-and-agentless must not run actions/setup-java (breaks CMake/JNI JDK)")
         }
+        validateNativeGoCacheTrimGuard(nativeSteps, violations)
 
         val baselineSteps = stepsByName(ciJobs["baseline-kernel"])
         val baselineDepsHash = asStringMap(baselineSteps["Compute Container Gradle Cache Key"]?.get("env"))?.get("DEPS_HASH") as? String ?: ""
@@ -359,6 +360,26 @@ internal object WorkflowValidator {
         val shellcheckRun = securitySteps["Lint Shell Scripts with shellcheck"]?.get("run") as? String ?: ""
         if ("shellcheck" !in shellcheckRun) {
             violations.add("ci.yml: security-check must run shellcheck")
+        }
+    }
+
+    internal fun validateNativeGoCacheTrimGuard(
+        nativeSteps: Map<String, Map<String, Any?>>,
+        violations: MutableList<String>,
+    ) {
+        val goGateSteps =
+            listOf(
+                "Run HotSpot Agentless Go Unit and Vulnerability Gates",
+                "Run JVM Enricher Go and eBPF Unit, Vulnerability, and Build Gates",
+                "Run IG Enricher Go Unit, Vulnerability, and Build Gates",
+            )
+        for (stepName in goGateSteps) {
+            val runScript = nativeSteps[stepName]?.get("run") as? String ?: ""
+            if ("\"\$GOCACHE/trim.txt\"" !in runScript) {
+                violations.add(
+                    "ci.yml: native-and-agentless '$stepName' must refresh \"\$GOCACHE/trim.txt\" to prevent Go's 5-day DiskCache.Trim() wipe",
+                )
+            }
         }
     }
 

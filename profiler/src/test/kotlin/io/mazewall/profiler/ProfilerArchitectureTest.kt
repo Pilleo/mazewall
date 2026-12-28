@@ -36,7 +36,9 @@ class ProfilerProductionLocations : LocationProvider {
 @AnalyzeClasses(
     locations = [ProfilerProductionLocations::class],
     importOptions = [ImportOption.DoNotIncludeTests::class, ProfilerCompiledTestOutputs::class],
-    cacheMode = CacheMode.FOREVER,
+    // Sole @AnalyzeClasses suite in :profiler:test; PER_CLASS reuses one import across bundled
+    // ArchTests while releasing the heap graph before the remaining test classes run.
+    cacheMode = CacheMode.PER_CLASS,
 )
 class ProfilerArchitectureTest {
     @ArchTest

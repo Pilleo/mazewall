@@ -175,6 +175,18 @@ tasks.register<Test>("integrationTest") {
     dependsOn(realMicronautCompileSupport)
     dependsOn(tasks.named("jar"))
     dependsOn(":sbob:micronaut:jar")
+    val isCi =
+        providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true) ||
+            providers.environmentVariable("GITHUB_ACTIONS").orNull.equals("true", ignoreCase = true)
+    forkEvery = 0
+    maxParallelForks =
+        io.mazewall.build.BuildPolicy.resolveFreshJvmForks(
+            providers.gradleProperty("mazewall.freshJvm.maxParallelForks").orNull,
+            isCi,
+            Runtime.getRuntime().availableProcessors(),
+            io.mazewall.build.BuildPolicy
+                .hostMemoryGiB(),
+        )
     maxHeapSize = "1536m"
     systemProperty("junit.jupiter.execution.timeout.default", "4 m")
     systemProperty("mazewall.leakAudit.descendants", "false")
