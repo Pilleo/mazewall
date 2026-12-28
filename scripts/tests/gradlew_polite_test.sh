@@ -409,6 +409,7 @@ EXCL_RELEASE_11="$FIXTURE/excl-11.release"
 EXCL_DAEMON_PID_11="$FIXTURE/excl-11.daemon.pid"
 
 (
+  # shellcheck source=scripts/confined_build_lane.sh
   source "$CONFINED_BUILD_LANE"
   MAZEWALL_POLITE_CPUS=12 \
     MAZEWALL_BUILD_SLOTS_DIR="$SLOTS_11" \
