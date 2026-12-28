@@ -337,7 +337,7 @@ internal fun executeDrain(
         }
     }
     if (alreadyClosed) return closedDrainReport(shared)
-    if (firstDrain) shared.submitPhaser.arriveAndAwaitAdvance()
+    if (firstDrain) shared.submitPhaser.arriveAndAwaitAdvance() else shared.submitPhaser.awaitAdvance(0)
     val outcome = if (useHelper) drainConfined(deadline) else drainLegacy(deadline)
     return if (outcome != DrainReport.Complete) outcome else finalizeCompleteDrain(shared)
 }
