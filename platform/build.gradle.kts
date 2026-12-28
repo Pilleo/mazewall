@@ -141,6 +141,7 @@ pitest {
             "io.mazewall.platform.lifecycle.SandboxedPath*",
             "io.mazewall.platform.subprocess.ElfInterpreterParser*",
             "io.mazewall.platform.subprocess.SubprocessFileActionsPlan*",
+            "io.mazewall.ffi.internal.LiveStackProtocolCodec*",
         ),
     )
     // Kotlin inserts this non-null check for AtomicReference.get(); stateRef's
@@ -170,13 +171,15 @@ pitest {
             "io.mazewall.platform.lifecycle.SandboxedPathContainmentTest",
             "io.mazewall.platform.subprocess.ElfInterpreterParserTest",
             "io.mazewall.platform.subprocess.SubprocessFdPlanTest",
+            "io.mazewall.ffi.internal.LiveStackProtocolCodecTest",
+            "io.mazewall.ffi.internal.LiveStackProtocolCodecPitestTest",
         ),
     )
     timeoutConstInMillis.set(2000)
     timeoutFactor.set(BigDecimal.valueOf(1.25))
 
     // Host-unit floor for Zone 0 validators, codecs, path normalizers, and protocol state machines.
-    coverageThreshold.set(89)
-    mutationThreshold.set(78)
-    testStrengthThreshold.set(85)
+    coverageThreshold.set(92)
+    mutationThreshold.set(82)
+    testStrengthThreshold.set(87)
 }
