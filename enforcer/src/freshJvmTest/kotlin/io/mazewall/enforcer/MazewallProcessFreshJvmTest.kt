@@ -71,9 +71,9 @@ class MazewallProcessFreshJvmTest : BaseIntegrationTest() {
                     fail |= 1;
                 }
 
-                // 2. setpgid(0, 0) must fail with ENOSYS (one-shot listener closed after posix_spawn).
+                // 2. setpgid(0, 0) must fail with ENOSYS (one-shot listener closed) or EPERM (outer container/seccomp filter).
                 errno = 0;
-                if (setpgid(0, 0) == 0 || errno != ENOSYS) {
+                if (setpgid(0, 0) == 0 || (errno != ENOSYS && errno != EPERM)) {
                     fprintf(stderr, "setpgid_unexpected errno=%d\n", errno);
                     fail |= 2;
                 }
