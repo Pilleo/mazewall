@@ -9,6 +9,7 @@ import io.mazewall.enforcer.api.PolicyState;
 import io.mazewall.enforcer.api.ProcAccess;
 import io.mazewall.enforcer.api.ProcessDegradedPolicy;
 import io.mazewall.enforcer.api.ProcessNetworkPolicy;
+import io.mazewall.enforcer.api.ProcessPolicyBuilder;
 import io.mazewall.enforcer.api.ProcessSandboxSpec;
 import io.mazewall.enforcer.api.SandboxedProcess;
 import io.mazewall.enforcer.api.SubprocessChannel;

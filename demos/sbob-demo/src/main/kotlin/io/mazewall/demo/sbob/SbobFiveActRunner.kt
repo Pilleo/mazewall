@@ -1,5 +1,6 @@
 package io.mazewall.demo.sbob
 
+import io.mazewall.enforcer.api.KernelFeatureMatrix
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.Uncompiled
@@ -16,7 +17,6 @@ import io.mazewall.sbob.graalvm.PointsToMethodNode
 import io.mazewall.sbob.graalvm.PointsToUniverseData
 import io.mazewall.sbob.graalvm.PointsToUniverseExtractor
 import io.mazewall.sbob.graalvm.RtaVsPointsToBenchmark
-import io.mazewall.enforcer.api.KernelFeatureMatrix
 import io.mazewall.sbob.runtime.ContainedThreadEnclaveExecutor
 import io.mazewall.sbob.runtime.KernelEnforcementBackend
 import io.mazewall.sbob.runtime.StartupFlagCheckInput

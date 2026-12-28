@@ -3,6 +3,7 @@ package demo.vulnapp.config
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.MazewallProfiler
@@ -31,9 +32,14 @@ class ProfilingLifetimeNativeTest {
             raw,
             WorkerPolicyBuilder
                 .denyList()
-                .base(ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build())
-                .allowMmapExec()
-                .build(),
+                .base(
+                    ProcessPolicyBuilder
+                        .denyList()
+                        .blockNetwork()
+                        .blockProcessCreation()
+                        .blockFilesystemMutations()
+                        .build(),
+                ).build(),
         )
         val owner = ServiceExecutorOwner(Duration.ofMillis(80))
         val manager = MazewallProfileManager(owner)

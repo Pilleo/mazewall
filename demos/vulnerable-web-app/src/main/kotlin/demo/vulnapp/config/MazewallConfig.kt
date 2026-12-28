@@ -4,6 +4,7 @@ import demo.vulnapp.service.*
 import io.mazewall.enforcer.api.FileSystemPolicy
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.restrictFurtherWith
@@ -42,8 +43,13 @@ internal class MazewallConfig(
         val realService = DefaultAdminService()
         val basePolicy = WorkerPolicyBuilder
             .denyList()
-            .base(ProcessPolicyBuilder.denyList().allowNonThreadClone().blockNetwork().build() as Policy<PolicyScope.ThreadLocalOnly, *>)
-            .filesystem(FileSystemPolicy.DenyAll)
+            .base(
+                ProcessPolicyBuilder
+                    .denyList()
+                    .allowNonThreadClone()
+                    .blockNetwork()
+                    .build() as Policy<PolicyScope.ThreadLocalOnly, *>,
+            ).filesystem(FileSystemPolicy.DenyAll)
             .allowJvmClasspath()
             .allowMmapExec()
             .build()
@@ -58,8 +64,13 @@ internal class MazewallConfig(
         val realService = DefaultProxyService()
         val basePolicy = WorkerPolicyBuilder
             .denyList()
-            .base(ProcessPolicyBuilder.denyList().allowNonThreadClone().blockNetwork().build() as Policy<PolicyScope.ThreadLocalOnly, *>)
-            .filesystem(FileSystemPolicy.DenyAll)
+            .base(
+                ProcessPolicyBuilder
+                    .denyList()
+                    .allowNonThreadClone()
+                    .blockNetwork()
+                    .build() as Policy<PolicyScope.ThreadLocalOnly, *>,
+            ).filesystem(FileSystemPolicy.DenyAll)
             .allowJvmClasspath()
             .allowMmapExec()
             .build()
@@ -74,8 +85,13 @@ internal class MazewallConfig(
         val realService = DefaultXmlImportService()
         val basePolicy = WorkerPolicyBuilder
             .denyList()
-            .base(ProcessPolicyBuilder.denyList().allowNonThreadClone().blockNetwork().build() as Policy<PolicyScope.ThreadLocalOnly, *>)
-            .allowMmapExec()
+            .base(
+                ProcessPolicyBuilder
+                    .denyList()
+                    .allowNonThreadClone()
+                    .blockNetwork()
+                    .build() as Policy<PolicyScope.ThreadLocalOnly, *>,
+            ).allowMmapExec()
             .allowFsRead(resources.data.toString())
             .allowJvmClasspath()
             .build()
@@ -92,8 +108,13 @@ internal class MazewallConfig(
         val realService = DefaultYamlImportService()
         val basePolicy = WorkerPolicyBuilder
             .denyList()
-            .base(ProcessPolicyBuilder.denyList().allowNonThreadClone().blockNetwork().build() as Policy<PolicyScope.ThreadLocalOnly, *>)
-            .allowMmapExec()
+            .base(
+                ProcessPolicyBuilder
+                    .denyList()
+                    .allowNonThreadClone()
+                    .blockNetwork()
+                    .build() as Policy<PolicyScope.ThreadLocalOnly, *>,
+            ).allowMmapExec()
             .allowFsRead(resources.data.toString())
             .allowJvmClasspath()
             .build()
@@ -108,8 +129,12 @@ internal class MazewallConfig(
         val realService = DefaultFileService(resources.uploads.toFile())
         val basePolicy = WorkerPolicyBuilder
             .denyList()
-            .base(ProcessPolicyBuilder.denyList().blockProcessCreation().build() as Policy<PolicyScope.ThreadLocalOnly, *>)
-            .allowMmapExec()
+            .base(
+                ProcessPolicyBuilder
+                    .denyList()
+                    .blockProcessCreation()
+                    .build() as Policy<PolicyScope.ThreadLocalOnly, *>,
+            ).allowMmapExec()
             .allowFsRead(resources.uploads.toString())
             .allowFsWrite(resources.uploads.toString())
             .allowJvmClasspath()
@@ -127,8 +152,14 @@ internal class MazewallConfig(
         val realService = DefaultDeserializationService()
         val basePolicy = WorkerPolicyBuilder
             .denyList()
-            .base(WorkerPolicyBuilder.denyList().blockNetwork().blockProcessCreation().allowJvmClasspath().build() as Policy<PolicyScope.ThreadLocalOnly, *>)
-            .allowMmapExec()
+            .base(
+                WorkerPolicyBuilder
+                    .denyList()
+                    .blockNetwork()
+                    .blockProcessCreation()
+                    .allowJvmClasspath()
+                    .build() as Policy<PolicyScope.ThreadLocalOnly, *>,
+            ).allowMmapExec()
             .allowFsRead(resources.data.toString())
             .allowJvmClasspath()
             .build()

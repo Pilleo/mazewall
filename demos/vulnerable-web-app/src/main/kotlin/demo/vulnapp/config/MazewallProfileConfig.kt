@@ -2,6 +2,7 @@ package demo.vulnapp.config
 
 import demo.vulnapp.service.*
 import io.mazewall.enforcer.api.Policy
+import io.mazewall.enforcer.api.ProcessPolicyBuilder
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.profiler.api.MazewallProfiler
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -25,9 +26,13 @@ internal class MazewallProfileConfig(
                 raw,
                 WorkerPolicyBuilder
                     .denyList()
-                    .base(ProcessPolicyBuilder.denyList().blockNetwork().blockProcessCreation().build())
-                    .allowMmapExec()
-                    .build(),
+                    .base(
+                        ProcessPolicyBuilder
+                            .denyList()
+                            .blockNetwork()
+                            .blockProcessCreation()
+                            .build(),
+                    ).build(),
             )
         }
     }
