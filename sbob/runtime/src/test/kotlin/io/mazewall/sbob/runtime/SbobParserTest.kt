@@ -400,9 +400,9 @@ class SbobParserTest {
         ],
     )
     fun `legacy private BillOfBehavior JSON is rejected across entry points`(legacyJson: String) {
-        assertThrows(IllegalArgumentException::class.java) { SbobParser.parseToPolicy(legacyJson) }
-        assertThrows(IllegalArgumentException::class.java) { SbobParser.parseRuntimeProfile(legacyJson) }
-        assertThrows(IllegalArgumentException::class.java) { SbobParser.projectYaml(legacyJson) }
+        assertThrows(io.mazewall.sbob.schema.SbobFailureException::class.java) { SbobParser.parseToPolicy(legacyJson) }
+        assertThrows(io.mazewall.sbob.schema.SbobFailureException::class.java) { SbobParser.parseRuntimeProfile(legacyJson) }
+        assertThrows(io.mazewall.sbob.schema.SbobFailureException::class.java) { SbobParser.projectYaml(legacyJson) }
     }
 
     @Test

@@ -100,7 +100,7 @@ class SealedProcessSpawnerFreshJvmTest : BaseIntegrationTest() {
                 val installation = ProcessLockdown.install(ProcessLockdown.Preset.MAZEWALL)
                 assertTrue(installation.spawnerChannelOpen, "Expected spawnerChannelOpen=true after pre-lockdown open")
 
-                assertThrows<ContainmentChildLaunch.Refused> {
+                assertThrows<io.mazewall.enforcer.api.ContainmentChildLaunchRefusedException> {
                     MazewallProcess.builder(trueBin).start()
                 }
 
@@ -151,7 +151,7 @@ class SealedProcessSpawnerFreshJvmTest : BaseIntegrationTest() {
             assertFalse(installation.spawnerChannelOpen, "Expected spawnerChannelOpen=false in default hard lock")
 
             val template = SealedCommandTemplate.builder(trueBin).build()
-            assertThrows<ContainmentChildLaunch.Refused> {
+            assertThrows<io.mazewall.enforcer.api.ContainmentChildLaunchRefusedException> {
                 SealedProcessSpawner.builder().register("true", template).openWithPolicy(testSecurityPolicy())
             }
         }

@@ -14,7 +14,7 @@ import java.util.Objects
  */
 @ApiStatus.Experimental
 @MazewallExperimental
-public data class ProcessCgroupLimits(
+public class ProcessCgroupLimits(
     public val delegatedRoot: Path,
     public val pidsMax: Long? = null,
     public val memoryMaxBytes: Long? = null,
@@ -29,6 +29,19 @@ public data class ProcessCgroupLimits(
             require(memoryMaxBytes > 0L) { "memoryMaxBytes must be positive: $memoryMaxBytes" }
         }
     }
+
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (
+                other is ProcessCgroupLimits &&
+                    delegatedRoot == other.delegatedRoot &&
+                    pidsMax == other.pidsMax &&
+                    memoryMaxBytes == other.memoryMaxBytes
+            )
+
+    override fun hashCode(): Int = Objects.hash(delegatedRoot, pidsMax, memoryMaxBytes)
+
+    override fun toString(): String = "ProcessCgroupLimits(delegatedRoot=$delegatedRoot, pidsMax=${pidsMax ?: "none"}, memoryMaxBytes=${memoryMaxBytes ?: "none"})"
 }
 
 @OptIn(MazewallExperimental::class)

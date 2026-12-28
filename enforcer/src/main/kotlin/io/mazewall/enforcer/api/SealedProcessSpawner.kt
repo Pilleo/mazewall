@@ -33,6 +33,21 @@ public class SealedProcessSpawner internal constructor(
     @Throws(IOException::class)
     public fun spawn(entryId: String): SandboxedProcess = spawn(entryId, emptyMap())
 
+    /** Spawns the pre-sealed [entryId] supplying typed [BoundArg] values bound from [ArgSlot]s. */
+    @Throws(IOException::class)
+    public fun spawn(
+        entryId: String,
+        vararg args: ArgSlot.BoundArg,
+    ): SandboxedProcess {
+        val values = LinkedHashMap<String, String>(args.size)
+        for (arg in args) {
+            require(values.put(arg.slotName, arg.rawValue) == null) {
+                "Duplicate BoundArg for slot '${arg.slotName}'"
+            }
+        }
+        return client.spawn(entryId, values)
+    }
+
     /** Spawns the pre-sealed [entryId] supplying exact runtime [slotValues]. */
     @Throws(IOException::class)
     public fun spawn(

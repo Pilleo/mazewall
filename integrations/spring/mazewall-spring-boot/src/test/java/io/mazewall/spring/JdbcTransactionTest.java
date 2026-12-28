@@ -243,7 +243,7 @@ class JdbcTransactionTest {
             };
             assertSame(fixture.bean.denial, assertThrows(AccessDeniedException.class, fixture.proxy::outer));
             assertEquals(0, fixture.count("outer"));
-            assertEquals(ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE, fixture.effects.lastCompletion().diagnostic().getEvidence());
+            assertEquals(ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, fixture.effects.lastCompletion().diagnostic().getEvidence());
         }
     }
 

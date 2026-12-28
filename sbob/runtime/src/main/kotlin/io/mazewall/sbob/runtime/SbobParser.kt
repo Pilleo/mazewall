@@ -55,12 +55,7 @@ public object SbobParser {
      * Parses and validates an SBOB v0.4.0 `RuntimeProfile` YAML or JSON manifest.
      */
     public fun parseRuntimeProfile(yaml: String): RuntimeProfileDocument {
-        val doc =
-            try {
-                RuntimeProfileCodec.fromYaml(yaml)
-            } catch (ex: SbobFailureException) {
-                throw IllegalArgumentException(ex.message ?: "Invalid RuntimeProfile manifest", ex)
-            }
+        val doc = RuntimeProfileCodec.fromYaml(yaml)
         SbobProjector.validateEnvelope(doc)
         return doc
     }

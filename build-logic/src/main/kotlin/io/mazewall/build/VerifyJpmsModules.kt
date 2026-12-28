@@ -159,8 +159,8 @@ abstract class VerifyJpmsModules : DefaultTask() {
             """
             package test.consumer;
 
+            import io.mazewall.enforcer.api.ContainmentViolationDetector;
             import io.mazewall.enforcer.api.Policy;
-            import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector;
             import java.nio.file.AccessDeniedException;
 
             public final class Main {
@@ -168,8 +168,7 @@ abstract class VerifyJpmsModules : DefaultTask() {
                     if (Policy.JVM_FLOOR_SYSCALLS == null) {
                         throw new AssertionError("Policy.JVM_FLOOR_SYSCALLS is null");
                     }
-                    var detector = new ContainmentViolationDetector();
-                    if (detector.diagnose(new AccessDeniedException("probe")) == null) {
+                    if (ContainmentViolationDetector.diagnose(new AccessDeniedException("probe")) == null) {
                         throw new AssertionError("Expected diagnostic result");
                     }
                     System.out.println("JPMS_OK:" + Main.class.getModule().getName());

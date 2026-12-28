@@ -4,12 +4,28 @@ import io.mazewall.landlock.LandlockIpcScope
 import io.mazewall.platform.MazewallException
 
 /** Newly applied irreversible stages; inherited restrictions and cached CET proof are not included. */
-public data class InstallationProgress(
-    val processWide: Boolean,
-    val landlockApplied: Boolean,
-    val seccompApplied: Boolean,
-    val cetLocked: Boolean = false,
-)
+public class InstallationProgress(
+    public val processWide: Boolean,
+    public val landlockApplied: Boolean,
+    public val seccompApplied: Boolean,
+    public val cetLocked: Boolean = false,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (
+                other is InstallationProgress &&
+                    processWide == other.processWide &&
+                    landlockApplied == other.landlockApplied &&
+                    seccompApplied == other.seccompApplied &&
+                    cetLocked == other.cetLocked
+            )
+
+    override fun hashCode(): Int = java.util.Objects.hash(processWide, landlockApplied, seccompApplied, cetLocked)
+
+    override fun toString(): String =
+        "InstallationProgress(processWide=$processWide, landlockApplied=$landlockApplied, " +
+            "seccompApplied=$seccompApplied, cetLocked=$cetLocked)"
+}
 
 /** Preserves the original failure as cause and explicitly reports partial installation. */
 public class PartialInstallationException(

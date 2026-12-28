@@ -405,9 +405,7 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
                     resources.close()
                     assertEquals(
                         42,
-                        Mazewall.callContained(
-                            runtime,
-                            domain,
+                        domain.call(
                             Callable {
                                 val current = Thread.currentThread()
                                 worker.set(current)
@@ -478,9 +476,7 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
 
                     assertEquals(
                         42,
-                        Mazewall.callContained(
-                            runtime,
-                            domain,
+                        domain.call(
                             Callable {
                                 val current = Thread.currentThread()
                                 worker.set(current)
@@ -535,9 +531,7 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
                         resources.close() // ownership transfer: cannot revoke a live generation
                         assertEquals(
                             42,
-                            Mazewall.callContained(
-                                runtime,
-                                domain,
+                            domain.call(
                                 Callable {
                             assertEquals("template", Files.readString(template))
                             assertFailsWith<AccessDeniedException> { Files.readString(root.resolve("private.txt")) }
@@ -556,7 +550,7 @@ class PreparedOperationNativeTest : BaseIntegrationTest() {
                         },
                             ),
                         )
-                        assertEquals(8, Mazewall.callContained(runtime, domain, Callable { preopened.write(ByteBuffer.wrap("mutated!".toByteArray())) }))
+                        assertEquals(8, domain.call(Callable { preopened.write(ByteBuffer.wrap("mutated!".toByteArray())) }))
                         // Landlock does not revoke preopened write capability; snapshot validation detects its effect.
                         assertEquals("mutated!", Files.readString(template))
                         assertFailsWith<IllegalStateException> { runtime.submit(domain, Callable { error("must not enter stale generation") }) }

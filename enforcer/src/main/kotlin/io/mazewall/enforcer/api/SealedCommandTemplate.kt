@@ -182,23 +182,15 @@ public class SealedCommandTemplate internal constructor(
     @MazewallExperimental
     public class Builder internal constructor(
         private val executable: Path,
-    ) {
+    ) : ProcessSandboxBuilder<Builder>() {
         private val segments = mutableListOf<ArgSegment>()
-        private var workingDir: Path? = null
-        private val readOnlyPaths = LinkedHashSet<Path>()
-        private val readWritePaths = LinkedHashSet<Path>()
-        private val extraExecutables = LinkedHashSet<Path>()
-        private val explicitEnv = LinkedHashMap<String, String>()
-        private var includeSystemLibraries: Boolean = true
-        private var procAccess: ProcAccess = ProcAccess.NONE
-        private var networkPolicy: ProcessNetworkPolicy = ProcessNetworkPolicy.DenyAll
-        private var degradedPolicy: ProcessDegradedPolicy = ProcessDegradedPolicy.STRICT
+        private val degradedPolicy: ProcessDegradedPolicy = ProcessDegradedPolicy.STRICT
         private var stdinRedirect: Redirect = Redirect.PIPE
         private var stdoutRedirect: Redirect = Redirect.PIPE
         private var stderrRedirect: Redirect = Redirect.PIPE
-        private var redirectErrorStream: Boolean = false
         private var maxDuration: Duration = DEFAULT_MAX_DURATION
-        private var denyChildProcessFork: Boolean = false
+
+        override fun self(): Builder = this
 
         init {
             validatePath(executable, "executable")
@@ -219,93 +211,59 @@ public class SealedCommandTemplate internal constructor(
                 segments.add(ArgSegment.Slot(slot))
             }
 
-        public fun workingDir(dir: Path): Builder =
-            apply {
-                validateNonRootPath(dir, "workingDir")
-                this.workingDir = dir
-            }
+        override fun validatePath(
+            path: Path,
+            label: String,
+        ) {
+            super.validatePath(path, label)
+            require(path.normalize() != ROOT_PATH) { "$label cannot be '/': $path" }
+        }
 
-        public fun allowReadOnly(vararg paths: Path): Builder =
-            apply {
-                paths.forEach { path ->
-                    validateNonRootPath(path, "readOnlyPath")
-                    readOnlyPaths.add(path)
-                }
+        override fun validateEnvKey(key: String) {
+            super.validateEnvKey(key)
+            val upper = key.uppercase(java.util.Locale.ROOT)
+            require(FORBIDDEN_ENV_PREFIXES.none(upper::startsWith) && upper !in FORBIDDEN_ENV_KEYS) {
+                "SealedCommandTemplate forbids security-sensitive environment variable: $key"
             }
+        }
 
-        public fun allowReadWrite(vararg paths: Path): Builder =
-            apply {
-                paths.forEach { path ->
-                    validateNonRootPath(path, "readWritePath")
-                    readWritePaths.add(path)
-                }
-            }
+        override fun workingDir(dir: Path): Builder = super.workingDir(dir)
 
-        public fun allowExecutable(vararg binaries: Path): Builder =
-            apply {
-                binaries.forEach { binary ->
-                    validateNonRootPath(binary, "extraExecutable")
-                    extraExecutables.add(binary)
-                }
-            }
+        override fun allowReadOnly(vararg paths: Path): Builder = super.allowReadOnly(*paths)
 
-        public fun allowSystemTlsCerts(): Builder =
-            apply {
-                SystemTlsCertDiscovery.discoverTrustPaths().forEach { path ->
-                    validateNonRootPath(path, "tlsCertPath")
-                    readOnlyPaths.add(path)
-                }
-            }
+        override fun allowReadWrite(vararg paths: Path): Builder = super.allowReadWrite(*paths)
 
-        public fun env(
+        override fun allowExecutable(vararg binaries: Path): Builder = super.allowExecutable(*binaries)
+
+        override fun allowSystemTlsCerts(): Builder = super.allowSystemTlsCerts()
+
+        override fun env(
             key: String,
             value: String,
-        ): Builder =
+        ): Builder = super.env(key, value)
+
+        override fun withoutSystemLibraries(): Builder = super.withoutSystemLibraries()
+
+        override fun procAccess(access: ProcAccess): Builder = super.procAccess(access)
+
+        override fun networkPolicy(policy: ProcessNetworkPolicy): Builder = super.networkPolicy(policy)
+
+        public fun discardStdin(): Builder =
             apply {
-                validateEnvKey(key)
-                requireNoNul(value, "environment value for $key")
-                explicitEnv[key] = value
+                this.stdinRedirect = Redirect.DISCARD
             }
 
-        public fun withoutSystemLibraries(): Builder =
+        public fun discardStdout(): Builder =
             apply {
-                includeSystemLibraries = false
+                this.stdoutRedirect = Redirect.DISCARD
             }
 
-        public fun procAccess(access: ProcAccess): Builder =
+        public fun discardStderr(): Builder =
             apply {
-                this.procAccess = access
+                this.stderrRedirect = Redirect.DISCARD
             }
 
-        public fun networkPolicy(policy: ProcessNetworkPolicy): Builder =
-            apply {
-                this.networkPolicy = policy
-            }
-
-        public fun degradedPolicy(policy: ProcessDegradedPolicy): Builder =
-            apply {
-                this.degradedPolicy = policy
-            }
-
-        public fun redirectInput(source: Redirect): Builder =
-            apply {
-                this.stdinRedirect = source
-            }
-
-        public fun redirectOutput(destination: Redirect): Builder =
-            apply {
-                this.stdoutRedirect = destination
-            }
-
-        public fun redirectError(destination: Redirect): Builder =
-            apply {
-                this.stderrRedirect = destination
-            }
-
-        public fun redirectErrorStream(merge: Boolean): Builder =
-            apply {
-                this.redirectErrorStream = merge
-            }
+        override fun redirectErrorStream(merge: Boolean): Builder = super.redirectErrorStream(merge)
 
         public fun maxDuration(duration: Duration): Builder =
             apply {
@@ -320,10 +278,7 @@ public class SealedCommandTemplate internal constructor(
          * forks with `EPERM`, while permitting `CLONE_THREAD` and `posix_spawn`'s
          * `CLONE_VM | CLONE_VFORK` transition (with Landlock confining permitted executables).
          */
-        public fun denyChildProcessFork(deny: Boolean): Builder =
-            apply {
-                this.denyChildProcessFork = deny
-            }
+        override fun denyChildProcessFork(deny: Boolean): Builder = super.denyChildProcessFork(deny)
 
         public fun build(): SealedCommandTemplate {
             validatePoliciesAndRedirects()

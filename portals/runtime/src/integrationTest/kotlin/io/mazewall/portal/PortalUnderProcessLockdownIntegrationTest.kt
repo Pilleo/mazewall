@@ -137,7 +137,7 @@ internal object PortalLockdownSpawnerProbeMain {
                 try {
                     ContainmentChildLaunch.requireUnfiltered("Portal worker")
                     false
-                } catch (_: ContainmentChildLaunch.Refused) {
+                } catch (_: io.mazewall.enforcer.api.ContainmentChildLaunchRefusedException) {
                     true
                 }
             check(directRefused) { "Expected direct unfiltered portal worker spawn to be refused post-lockdown" }

@@ -1,6 +1,5 @@
 package io.mazewall.spring;
 
-import io.mazewall.enforcer.api.Mazewall;
 import io.mazewall.enforcer.api.execution.InProcessDomain;
 import io.mazewall.enforcer.api.execution.ManagedRuntime;
 import io.mazewall.enforcer.api.execution.ExecutionDiagnostics;
@@ -25,7 +24,7 @@ public final class ManagedRuntimeDispatcher implements InvocationDispatcher {
 
     @Override
     public Object call(Body body) {
-        return Mazewall.callContained(runtime, domain, Objects.requireNonNull(contexts.capture(callable(body))));
+        return domain.requireOwner(runtime).call(Objects.requireNonNull(contexts.capture(callable(body))));
     }
 
     long generation() { return domain.getGeneration(); }

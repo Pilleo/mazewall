@@ -211,7 +211,7 @@ class InstallationReceiptTest {
                 cetOutcome = CetOutcome.VERIFIED_CURRENT_THREAD,
                 supervisorRegistration = AutoCloseable { missingLandlockCloses++ },
             )
-        kotlin.test.assertFailsWith<IllegalStateException> {
+        kotlin.test.assertFailsWith<io.mazewall.platform.MazewallException> {
             missingLandlock.use { it.requireInstalled() }
         }
         assertEquals(1, missingLandlockCloses)
@@ -225,7 +225,7 @@ class InstallationReceiptTest {
                 cetOutcome = CetOutcome.UNCONFIRMED,
                 supervisorRegistration = AutoCloseable { missingCetCloses++ },
             )
-        kotlin.test.assertFailsWith<IllegalStateException> {
+        kotlin.test.assertFailsWith<io.mazewall.platform.MazewallException> {
             missingCet.use { it.requireInstalled() }
         }
         assertEquals(1, missingCetCloses)

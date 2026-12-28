@@ -11,7 +11,7 @@ import java.util.concurrent.TimeoutException
  */
 @ApiStatus.Experimental
 @MazewallExperimental
-public data class CapturedOutput(
+public class CapturedOutput(
     public val exitCode: Int,
     public val stdout: ByteArray,
     public val stderr: ByteArray,

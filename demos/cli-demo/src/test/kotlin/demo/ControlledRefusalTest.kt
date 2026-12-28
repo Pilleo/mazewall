@@ -27,7 +27,7 @@ class ControlledRefusalTest {
             assertEquals(ExpectedResult.PERMISSION_REFUSED, result.expected)
             assertTrue(result.passed, result.render())
             assertSame(failure, assertIs<ScenarioOutcome.PermissionRefused>(result.outcome).cause)
-            assertTrue(result.render().contains("INFERRED_PERMISSION_FAILURE"), result.render())
+            assertTrue(result.render().contains("JDK_PERMISSION_DENIAL"), result.render())
             assertTrue(result.render().contains(message), result.render())
             assertFalse(ScenarioResult("authenticated denial", ExpectedResult.DENIED, result.outcome).passed)
             assertIs<ScenarioOutcome.InfrastructureFailure>(classifyContainmentFailure(failure))
@@ -62,10 +62,12 @@ class ControlledRefusalTest {
     }
 
     @Test
-    fun `unknown structured provenance does not become a controlled refusal`() {
-        val failure = ContainmentViolationException("unknown", SocketException("Operation not permitted"))
+    fun `structured violation defaults to kernel observed denial`() {
+        val failure = ContainmentViolationException("observed", SocketException("Operation not permitted"))
+        val result = observe(ControlledOperation.NETWORK_CONNECT, failure)
 
-        reject(ControlledOperation.NETWORK_CONNECT, failure)
+        assertTrue(result.passed, result.render())
+        assertIs<ScenarioOutcome.Denied>(result.outcome)
     }
 
     @Test
@@ -130,7 +132,7 @@ class ControlledRefusalTest {
         val failure = ContainmentViolationException(
             "observed denial",
             errno = 1,
-            evidence = ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL,
+            evidence = ContainmentViolationEvidence.KERNEL_OBSERVED,
         )
         val result = observe(ControlledOperation.PROCESS_LAUNCH, failure)
 
@@ -141,7 +143,7 @@ class ControlledRefusalTest {
     private fun inferred(cause: Throwable) = ContainmentViolationException(
         "Task reported a containment policy violation",
         cause,
-        evidence = ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE,
+        evidence = ContainmentViolationEvidence.JDK_PERMISSION_DENIAL,
     )
 
     private fun observe(operation: ControlledOperation, failure: Throwable): ScenarioResult =

@@ -16,6 +16,7 @@ import io.mazewall.platform.engine.LinuxNative.SyscallResult
 import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.syscall.Arch
+import io.mazewall.platform.syscall.UnsupportedArchitectureException
 import java.util.logging.Logger
 import kotlin.contracts.ExperimentalContracts
 import kotlin.contracts.contract
@@ -125,7 +126,7 @@ public object Platform {
 
     internal fun validateLinux(selected: PlatformProvider) {
         if (!isLinux(selected)) {
-            throw UnsupportedOperationException("Mazewall requires Linux for kernel-level containment.")
+            throw UnsupportedPlatformException("Mazewall requires Linux for kernel-level containment.")
         }
     }
 
@@ -157,7 +158,7 @@ public object Platform {
 
     internal fun validateSupported(selected: PlatformProvider) {
         if (!isSupported(selected)) {
-            throw UnsupportedOperationException("Platform is not supported.")
+            throw UnsupportedPlatformException("Platform is not supported.")
         }
     }
 
@@ -199,6 +200,9 @@ public object Platform {
         try {
             val _ = Arch.current(osArch)
             true
+        } catch (e: UnsupportedArchitectureException) {
+            logger.warning("Architecture not supported: ${e.message ?: e.javaClass.simpleName}")
+            false
         } catch (e: UnsupportedOperationException) {
             logger.warning("Architecture not supported: ${e.message ?: e.javaClass.simpleName}")
             false
@@ -229,6 +233,8 @@ public object Platform {
             isLinux &&
                 try {
                     Arch.current(provider.getOsArch()) == Arch.AMD64
+                } catch (e: UnsupportedArchitectureException) {
+                    unsupportedCetPlatform(e)
                 } catch (e: UnsupportedOperationException) {
                     unsupportedCetPlatform(e)
                 }
@@ -264,7 +270,7 @@ public object Platform {
         }
     }
 
-    private fun unsupportedCetPlatform(cause: UnsupportedOperationException): Boolean {
+    private fun unsupportedCetPlatform(cause: Throwable): Boolean {
         logger.log(java.util.logging.Level.FINE, "CET is unavailable because the architecture is unsupported", cause)
         return false
     }
@@ -331,20 +337,50 @@ public object Platform {
     }
 
     /**
-     * Data class containing in-app diagnostics.
+     * Immutable snapshot of in-app platform diagnostics.
      */
-    public data class Diagnostics(
-        val osName: String,
-        val osVersion: String,
-        val osArch: String,
-        val isLinux: Boolean,
-        val isArchitectureSupported: Boolean,
-        val isNoNewPrivsEnabled: Boolean,
-        val seccompMode: SeccompMode,
-        val yamaPtraceScope: YamaPtraceScope,
-        val features: KernelFeatureMatrix,
-        val isContainer: Boolean,
+    public class Diagnostics(
+        public val osName: String,
+        public val osVersion: String,
+        public val osArch: String,
+        public val isLinux: Boolean,
+        public val isArchitectureSupported: Boolean,
+        public val isNoNewPrivsEnabled: Boolean,
+        public val seccompMode: SeccompMode,
+        public val yamaPtraceScope: YamaPtraceScope,
+        public val features: KernelFeatureMatrix,
+        public val isContainer: Boolean,
     ) {
+        override fun equals(other: Any?): Boolean =
+            this === other ||
+                (
+                    other is Diagnostics &&
+                        osName == other.osName &&
+                        osVersion == other.osVersion &&
+                        osArch == other.osArch &&
+                        isLinux == other.isLinux &&
+                        isArchitectureSupported == other.isArchitectureSupported &&
+                        isNoNewPrivsEnabled == other.isNoNewPrivsEnabled &&
+                        seccompMode == other.seccompMode &&
+                        yamaPtraceScope == other.yamaPtraceScope &&
+                        features == other.features &&
+                        isContainer == other.isContainer
+                )
+
+        override fun hashCode(): Int =
+            java.util.Objects.hash(
+                osName,
+                osVersion,
+                osArch,
+                isLinux,
+                isArchitectureSupported,
+                isNoNewPrivsEnabled,
+                seccompMode,
+                yamaPtraceScope,
+                features,
+                isContainer,
+            )
+
         override fun toString(): String {
             return """
                 === Mazewall Platform Diagnostics ===

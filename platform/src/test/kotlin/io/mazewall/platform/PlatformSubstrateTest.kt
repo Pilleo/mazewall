@@ -171,9 +171,9 @@ class PlatformSubstrateTest {
 
     @Test
     fun `Arch rejects unknown architectures with UnsupportedOperationException`() {
-        val currentErr = assertFailsWith<UnsupportedOperationException> { Arch.current("riscv64") }
+        val currentErr = assertFailsWith<io.mazewall.platform.syscall.UnsupportedArchitectureException> { Arch.current("riscv64") }
         assertTrue(currentErr.message!!.contains("riscv64"))
-        val auditErr = assertFailsWith<UnsupportedOperationException> { Arch.fromAudit(0) }
+        val auditErr = assertFailsWith<io.mazewall.platform.syscall.UnsupportedArchitectureException> { Arch.fromAudit(0) }
         assertTrue(auditErr.message!!.contains("0"))
     }
 

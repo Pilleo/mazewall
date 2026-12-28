@@ -543,7 +543,7 @@ internal class WorkerOwnership(
             val coordinator = recycleCoordinator
             val fresh = spawnWorkerFn()
             publishReplacement(fresh, reason, coordinator)
-        } catch (refused: ContainmentChildLaunch.Refused) {
+        } catch (refused: io.mazewall.enforcer.api.ContainmentChildLaunchRefusedException) {
             stopAdmissionAfterWorkerLoss(requireNotNull(refused.message))
             logger.log(Level.WARNING, "failed to replenish portal worker", refused)
         } catch (failure: Exception) {

@@ -106,23 +106,25 @@ public class InstallationReceipt private constructor(
      */
     public fun requireInstalled(): InstallationReceipt {
         when (val current = outcome) {
-            is Outcome.Failed -> {
-                current.cause?.let { throw it }
-                error(INCOMPLETE_INSTALLATION_MESSAGE)
-            }
-            is Outcome.Bypassed -> {
-                current.reason?.let { throw it }
-                error(INCOMPLETE_INSTALLATION_MESSAGE)
-            }
+            is Outcome.Failed -> throw current.cause ?: io.mazewall.platform.MazewallException(INCOMPLETE_INSTALLATION_MESSAGE)
+            is Outcome.Bypassed -> throw current.reason ?: io.mazewall.platform.MazewallException(INCOMPLETE_INSTALLATION_MESSAGE)
             is Outcome.Installed -> Unit
         }
-        check(!requestedPolicy.enforceLandlock || landlockApplied) {
-            "Containment installation did not apply the requested filesystem restriction."
-        }
-        check(!requestedPolicy.lockIntelCet || (!processWide && cetOutcome == CetOutcome.VERIFIED_CURRENT_THREAD)) {
-            "Requested current-thread shadow-stack locking was not verified, or process-wide coverage is unsupported."
-        }
+        requireInstalledFlags()
         return this
+    }
+
+    private fun requireInstalledFlags() {
+        if (requestedPolicy.enforceLandlock && !landlockApplied) {
+            throw io.mazewall.platform.MazewallException(
+                "Containment installation did not apply the requested filesystem restriction.",
+            )
+        }
+        if (requestedPolicy.lockIntelCet && (processWide || cetOutcome != CetOutcome.VERIFIED_CURRENT_THREAD)) {
+            throw io.mazewall.platform.MazewallException(
+                "Requested current-thread shadow-stack locking was not verified, or process-wide coverage is unsupported.",
+            )
+        }
     }
 
     public fun isInstalled(): Boolean = installed

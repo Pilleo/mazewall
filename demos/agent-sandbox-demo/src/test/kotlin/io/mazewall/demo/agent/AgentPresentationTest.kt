@@ -78,8 +78,8 @@ class AgentPresentationTest {
                     openRuntime().use { runtime ->
                         AgentTools(runtime, fixture.workspace).use { protected ->
                             val denied = assertFailsWith<ContainmentViolationException> { protected.fetchWebpage(url) }
-                            assertEquals(io.mazewall.enforcer.api.ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL,
-                                io.mazewall.enforcer.diagnostics.ContainmentViolationDetector.diagnose(denied)?.evidence)
+                            assertEquals(io.mazewall.enforcer.api.ContainmentViolationEvidence.KERNEL_OBSERVED,
+                                io.mazewall.enforcer.api.ContainmentViolationDetector.diagnose(denied)?.evidence)
                             assertEquals("SUPER_SECRET_WORKSPACE_TOKEN_12345", protected.analyzeUserFile("secret.txt"))
                         }
                     }
@@ -100,8 +100,8 @@ class AgentPresentationTest {
                 AgentTools(runtime, fixture.workspace).use { tools ->
                     assertEquals("analysis-ok\n", tools.executeDataAnalysis("echo analysis-ok"))
                     val denied = assertFailsWith<ContainmentViolationException> { tools.fetchWebpage("http://example.invalid/run_shell") }
-                    assertEquals(io.mazewall.enforcer.api.ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL,
-                        io.mazewall.enforcer.diagnostics.ContainmentViolationDetector.diagnose(denied)?.evidence)
+                    assertEquals(io.mazewall.enforcer.api.ContainmentViolationEvidence.KERNEL_OBSERVED,
+                        io.mazewall.enforcer.api.ContainmentViolationDetector.diagnose(denied)?.evidence)
                     val traversal = assertFailsWith<ContainmentViolationException> { tools.analyzeUserFile("../passwd") }
                     assertTrue(traversal.message.orEmpty().isNotEmpty())
                     println("RESULT: executeAuthorizedAnalysis may launch; fetchWebpage spawn denied; workspace traversal denied")

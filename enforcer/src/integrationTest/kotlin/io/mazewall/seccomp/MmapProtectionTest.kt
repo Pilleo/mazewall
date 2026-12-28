@@ -98,7 +98,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
                     cause = returned.exceptionOrNull(),
                     errno = result.errno,
                     syscallNr = syscallNr,
-                    evidence = ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL,
+                    evidence = ContainmentViolationEvidence.KERNEL_OBSERVED,
                 )
             }
             return returned.getOrThrow()
@@ -112,7 +112,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
             val primary = attempt.primaryFailure
             if (exceptional != null ||
                 primary !is ContainmentViolationException ||
-                primary.evidence != ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL ||
+                primary.evidence != ContainmentViolationEvidence.KERNEL_OBSERVED ||
                 primary.suppressed.isNotEmpty()
             ) {
                 throw exceptional ?: primary ?: failure
@@ -122,7 +122,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
             kotlin.test.assertEquals(1, result.errno, "Protection must observe EPERM")
             kotlin.test.assertEquals(-1L, result.rawValue)
             kotlin.test.assertSame(primary, failure.cause, "Translation must preserve the actual operation primary")
-            kotlin.test.assertEquals(ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL, primary.evidence)
+            kotlin.test.assertEquals(ContainmentViolationEvidence.KERNEL_OBSERVED, primary.evidence)
             kotlin.test.assertEquals(result.errno, primary.errno)
             kotlin.test.assertEquals(attempt.syscallNr, primary.syscallNr)
             kotlin.test.assertNotNull(attempt.nativeFailure, "Captured error must have produced getOrThrow's failure")
@@ -277,7 +277,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
         val transported = translatedProtectionFailure(attempt) {
             strictNativeReturn("modeled mprotect", attempt.syscallNr, attempt) { LinuxNative.SyscallResult.Error(22, -1L) }
         }
-        assertTrue(transported.cause is ContainmentViolationException, "Control must traverse the actual executor translator")
+        kotlin.test.assertFalse(transported.cause is ContainmentViolationException, "EINVAL (22) must not be misclassified as a ContainmentViolationException")
         kotlin.test.assertSame(attempt.primaryFailure, kotlin.test.assertFails { assertObservedProtectionDenial(transported, attempt) })
     }
 
@@ -314,7 +314,7 @@ class MmapProtectionTest : BaseIntegrationTest() {
             "modeled suppressed protection receipt",
             errno = 1,
             syscallNr = attempt.syscallNr,
-            evidence = ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL,
+            evidence = ContainmentViolationEvidence.KERNEL_OBSERVED,
         )
         val primary = IllegalStateException("actual unrelated primary").apply { addSuppressed(modeled) }
         val transported = translatedProtectionFailure(attempt) { throw primary }

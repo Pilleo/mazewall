@@ -11,9 +11,9 @@ import demo.vulnapp.config.collectorCoverage
 import demo.vulnapp.service.DefaultFileService
 import demo.vulnapp.service.FileService
 import demo.vulnapp.service.ProxyService
+import io.mazewall.enforcer.api.ContainmentViolationDetector
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.IsolatedProcessTester
-import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
 import io.mazewall.profiler.api.BillOfBehavior
 import org.junit.jupiter.api.Test
 import org.springframework.boot.SpringApplication
@@ -245,7 +245,7 @@ class VulnerableWebAppFreshJvmTest {
                     .build()
                 val refused = HttpClient.newHttpClient().use { it.send(request, HttpResponse.BodyHandlers.ofString()) }
                 assertEquals(403, refused.statusCode(), "Actual containment denial must reach HTTP without becoming a generic server error: ${refused.body()}")
-                assertEquals("INFERRED_PERMISSION_FAILURE", ObjectMapper().readTree(refused.body()).path("evidence").asText())
+                assertEquals("JDK_PERMISSION_DENIAL", ObjectMapper().readTree(refused.body()).path("evidence").asText())
                 assertFalse(Files.exists(escape))
                 application.getBean(FileService::class.java).extractZip(
                     org.springframework.mock.web
@@ -261,7 +261,7 @@ class VulnerableWebAppFreshJvmTest {
                 val nativeCause = kotlin.test.assertIs<java.io.IOException>(denied.cause)
                 assertTrue(nativeCause.message.orEmpty().contains("Cannot run program \"sh\""), "denial must be the command launch, not an unrelated resource failure")
                 assertTrue(Regex("\\berror[=:]\\s*(1|13)\\b").containsMatchIn(nativeCause.message.orEmpty()), nativeCause.toString())
-                assertEquals(io.mazewall.enforcer.api.ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE, ContainmentViolationDetector.diagnose(denied)?.evidence)
+                assertEquals(io.mazewall.enforcer.api.ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, ContainmentViolationDetector.diagnose(denied)?.evidence)
                 assertFalse(Files.exists(marker), "protected service command must not create its marker")
             }
             assertEquals(ExecutorDrain.Complete, owner.stopAdmissionAndDrain())

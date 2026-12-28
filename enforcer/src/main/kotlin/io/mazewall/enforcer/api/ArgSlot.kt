@@ -16,6 +16,18 @@ public sealed interface ArgSlot {
     /** Unique slot name within its owning [SealedCommandTemplate]. */
     public val name: String
 
+    /** Binds a runtime value to this slot for typed [SealedProcessSpawner.spawn] invocations. */
+    public class BoundArg internal constructor(
+        public val slotName: String,
+        public val rawValue: String,
+    ) {
+        override fun equals(other: Any?): Boolean = this === other || (other is BoundArg && slotName == other.slotName && rawValue == other.rawValue)
+
+        override fun hashCode(): Int = Objects.hash(slotName, rawValue)
+
+        override fun toString(): String = "BoundArg(slotName=$slotName)"
+    }
+
     /** Restricts the argument value to one of the finite pre-declared literals in [allowed]. */
     @ApiStatus.Experimental
     @MazewallExperimental
@@ -24,6 +36,12 @@ public sealed interface ArgSlot {
         allowed: Set<String>,
     ) : ArgSlot {
         public val allowed: Set<String> = allowed.toSet()
+
+        /** Binds [value] to this enum slot, validating membership eagerly. */
+        public fun bind(value: String): BoundArg {
+            require(value in allowed) { "Value for EnumChoice '$name' is not in allowed set" }
+            return BoundArg(name, value)
+        }
 
         init {
             validateSlotName(name)
@@ -52,6 +70,12 @@ public sealed interface ArgSlot {
         init {
             validateSlotName(name)
             require(min <= max) { "BoundedInt '$name' requires min ($min) <= max ($max)" }
+        }
+
+        /** Binds [value] to this integer slot, validating bounds eagerly. */
+        public fun bind(value: Long): BoundArg {
+            require(value in min..max) { "Value $value for BoundedInt '$name' out of range [$min, $max]" }
+            return BoundArg(name, value.toString())
         }
 
         override fun equals(other: Any?): Boolean = this === other || (other is BoundedInt && name == other.name && min == other.min && max == other.max)
@@ -83,6 +107,13 @@ public sealed interface ArgSlot {
                 "Token '$name' maxLength ($maxLength) must be in 1..$MAX_ALLOWED_LENGTH"
             }
             val _ = Regex(pattern)
+        }
+
+        /** Binds [value] to this token slot. */
+        public fun bind(value: String): BoundArg {
+            require(value.length <= maxLength) { "Value for Token '$name' exceeds maxLength=$maxLength" }
+            requireNoControlOrNul(value, "Token '$name' value")
+            return BoundArg(name, value)
         }
 
         override fun equals(other: Any?): Boolean =
@@ -118,6 +149,13 @@ public sealed interface ArgSlot {
             requireNoControlOrNul(raw, "ScopedPath '$name' root")
             require(root.isAbsolute) { "ScopedPath '$name' root must be absolute: $root" }
             require(root.normalize() != ROOT_PATH) { "ScopedPath '$name' root cannot be '/'" }
+        }
+
+        /** Binds a relative path string to this scoped path slot. */
+        public fun bind(relativePath: String): BoundArg {
+            require(relativePath.isNotEmpty()) { "Relative path for ScopedPath '$name' must not be empty" }
+            requireNoControlOrNul(relativePath, "ScopedPath '$name' value")
+            return BoundArg(name, relativePath)
         }
 
         override fun equals(other: Any?): Boolean =

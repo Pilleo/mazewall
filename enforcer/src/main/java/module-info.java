@@ -16,5 +16,5 @@ module io.mazewall.enforcer {
     exports io.mazewall.landlock to io.mazewall.profiler;
     exports io.mazewall.seccomp to io.mazewall.profiler;
 
-    uses io.mazewall.enforcer.diagnostics.ViolationMatcher;
+    uses io.mazewall.enforcer.api.ViolationMatcher;
 }

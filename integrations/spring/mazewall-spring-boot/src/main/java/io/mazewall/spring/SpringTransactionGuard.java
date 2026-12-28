@@ -1,8 +1,7 @@
 package io.mazewall.spring;
 
 import io.mazewall.enforcer.api.ContainmentViolationException;
-import io.mazewall.enforcer.api.Mazewall;
-import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector;
+import io.mazewall.enforcer.api.ContainmentViolationDetector;
 import java.lang.reflect.Method;
 import java.nio.file.AccessDeniedException;
 import java.util.IdentityHashMap;
@@ -37,7 +36,7 @@ public final class SpringTransactionGuard implements MethodInterceptor {
     private static final Throwable[] PROTECTED_ROLLBACK_PROBES = {
         FAILURE_BRIDGE_PROBE,
         new ContainmentViolationException("probe", null, null, null,
-                io.mazewall.enforcer.api.ContainmentViolationEvidence.UNKNOWN),
+                io.mazewall.enforcer.api.ContainmentViolationEvidence.KERNEL_OBSERVED),
         new AccessDeniedException("probe"),
         new java.io.IOException("probe"),
         new SecurityException("probe")
@@ -47,7 +46,7 @@ public final class SpringTransactionGuard implements MethodInterceptor {
     private final DataSourceTransactionManager manager;
     private final ManagerSnapshot configuration;
     private final SpringTransactionEffects effects;
-    private final ContainmentViolationDetector detector = new ContainmentViolationDetector();
+    private final ContainmentViolationDetector detector = ContainmentViolationDetector.defaults();
     private final Advisor diagnosis = new DefaultPointcutAdvisor(this);
     private final Advisor transaction;
 
@@ -110,7 +109,7 @@ public final class SpringTransactionGuard implements MethodInterceptor {
     Object execute(InvocationDispatcher.Body body, Long expectedGeneration) throws Throwable {
         return effects.execute(() -> {
             if (expectedGeneration != null) {
-                var evidence = Mazewall.currentInvocationEvidence();
+                var evidence = io.mazewall.enforcer.api.execution.InProcessDomain.currentInvocationEvidence();
                 if (evidence == null || evidence.getDomainGeneration() != expectedGeneration) {
                     throw rejected("Missing exact owned runtime/domain evidence before transaction entry");
                 }
@@ -134,7 +133,7 @@ public final class SpringTransactionGuard implements MethodInterceptor {
         } catch (TransactionalFailureBridge recorded) {
             throw recorded;
         } catch (Throwable failure) {
-            var diagnostic = detector.diagnose(failure);
+            var diagnostic = ContainmentViolationDetector.diagnose(failure);
             if (diagnostic != null || failure instanceof SpringRecordResults.InvalidValue) {
                 scope.record(failure, diagnostic);
                 throw new TransactionalFailureBridge(failure, diagnostic);
@@ -145,9 +144,9 @@ public final class SpringTransactionGuard implements MethodInterceptor {
 
     private void gate() {
         SpringTransactionEffects.Scope scope = SpringTransactionEffects.current();
-        var evidence = Mazewall.currentInvocationEvidence();
+        var evidence = io.mazewall.enforcer.api.execution.InProcessDomain.currentInvocationEvidence();
         if (evidence != null && evidence.getObservedFailure() != null) {
-            scope.record(evidence.getObservedFailure(), detector.diagnose(evidence.getObservedFailure()));
+            scope.record(evidence.getObservedFailure(), ContainmentViolationDetector.diagnose(evidence.getObservedFailure()));
         }
         if (scope.recordedFailure != null) throw new TransactionalFailureBridge(scope.recordedFailure, scope.diagnostic);
     }

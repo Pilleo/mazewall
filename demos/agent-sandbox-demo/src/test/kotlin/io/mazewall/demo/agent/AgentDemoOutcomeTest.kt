@@ -1,14 +1,14 @@
 package io.mazewall.demo.agent
 
-import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.ContainmentViolationEvidence
+import io.mazewall.enforcer.api.ContainmentViolationException
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.ExecutionException
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class AgentDemoOutcomeTest {
@@ -19,17 +19,17 @@ class AgentDemoOutcomeTest {
                 ExecutionException(
                     ContainmentViolationException(
                         "blocked",
-                        evidence = ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL,
+                        evidence = ContainmentViolationEvidence.KERNEL_OBSERVED,
                     ),
                 ),
             ),
         )
         val inferred = classifyToolOutcome(Result.failure(IOException("Permission denied")))
-        val unknown = classifyToolOutcome(Result.failure(ContainmentViolationException("blocked")))
+        val structuredDefault = classifyToolOutcome(Result.failure(ContainmentViolationException("blocked")))
 
         assertTrue(denied is AgentOutcome.Denied)
         assertTrue(inferred is AgentOutcome.Inconclusive)
-        assertTrue(unknown is AgentOutcome.Inconclusive)
+        assertTrue(structuredDefault is AgentOutcome.Denied)
     }
 
     @Test
@@ -66,7 +66,7 @@ class AgentDemoOutcomeTest {
             AgentScenarioResult(
                 "ssrf",
                 ExpectedAgentResult.DENIED,
-                AgentOutcome.Inconclusive("INFERRED_PERMISSION_FAILURE"),
+                AgentOutcome.Inconclusive("JDK_PERMISSION_DENIAL"),
             ).render().contains("INFRASTRUCTURE FAILURE"),
         )
     }

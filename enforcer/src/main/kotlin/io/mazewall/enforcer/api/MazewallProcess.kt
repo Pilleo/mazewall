@@ -43,24 +43,16 @@ public object MazewallProcess {
     public class Builder internal constructor(
         private val executable: Path,
         args: List<String>,
-    ) {
+    ) : ProcessSandboxBuilder<Builder>() {
         private val argList: List<String> = args.toList()
-        private var workingDir: Path? = null
-        private val readOnlyPaths = LinkedHashSet<Path>()
-        private val readWritePaths = LinkedHashSet<Path>()
-        private val extraExecutables = LinkedHashSet<Path>()
-        private val explicitEnv = LinkedHashMap<String, String>()
         private val passThroughKeys = LinkedHashSet<String>()
-        private var includeSystemLibraries: Boolean = true
-        private var procAccess: ProcAccess = ProcAccess.NONE
-        private var networkPolicy: ProcessNetworkPolicy = ProcessNetworkPolicy.DenyAll
         private var degradedPolicy: ProcessDegradedPolicy = ProcessDegradedPolicy.STRICT
-        private var denyChildProcessFork: Boolean = false
         private var cgroupLimits: ProcessCgroupLimits? = null
         private var stdinRedirect: Redirect = Redirect.PIPE
         private var stdoutRedirect: Redirect = Redirect.PIPE
         private var stderrRedirect: Redirect = Redirect.PIPE
-        private var redirectErrorStream: Boolean = false
+
+        override fun self(): Builder = this
 
         init {
             validatePath(executable, "executable")
@@ -72,55 +64,25 @@ public object MazewallProcess {
          * Setting `workingDir` changes CWD only (`chdir`); it does NOT implicitly grant
          * Landlock `READ_DIR`, `READ_FILE`, or `WRITE_FILE` on [dir].
          */
-        public fun workingDir(dir: Path): Builder =
-            apply {
-                validatePath(dir, "workingDir")
-                this.workingDir = dir
-            }
+        override fun workingDir(dir: Path): Builder = super.workingDir(dir)
 
         /** Grants read-only filesystem access to [paths] (file read or directory list+read). */
-        public fun allowReadOnly(vararg paths: Path): Builder =
-            apply {
-                paths.forEach { path ->
-                    validatePath(path, "readOnlyPath")
-                    readOnlyPaths.add(path)
-                }
-            }
+        override fun allowReadOnly(vararg paths: Path): Builder = super.allowReadOnly(*paths)
 
         /** Grants read-write filesystem access to [paths] (without execute or device creation rights). */
-        public fun allowReadWrite(vararg paths: Path): Builder =
-            apply {
-                paths.forEach { path ->
-                    validatePath(path, "readWritePath")
-                    readWritePaths.add(path)
-                }
-            }
+        override fun allowReadWrite(vararg paths: Path): Builder = super.allowReadWrite(*paths)
 
         /** Allows executing additional helper binaries explicitly (no shell expansion). */
-        public fun allowExecutable(vararg binaries: Path): Builder =
-            apply {
-                binaries.forEach { binary ->
-                    validatePath(binary, "extraExecutable")
-                    extraExecutables.add(binary)
-                }
-            }
+        override fun allowExecutable(vararg binaries: Path): Builder = super.allowExecutable(*binaries)
 
         /** Discovers and grants read-only access to host TLS CA certificate stores and symlink targets. */
-        public fun allowSystemTlsCerts(): Builder =
-            apply {
-                SystemTlsCertDiscovery.discoverTrustPaths().forEach { readOnlyPaths.add(it) }
-            }
+        override fun allowSystemTlsCerts(): Builder = super.allowSystemTlsCerts()
 
         /** Adds or overrides a scrubbed child environment variable. */
-        public fun env(
+        override fun env(
             key: String,
             value: String,
-        ): Builder =
-            apply {
-                validateEnvKey(key)
-                requireNoNul(value, "environment value for $key")
-                explicitEnv[key] = value
-            }
+        ): Builder = super.env(key, value)
 
         /** Copies specified environment variables from the host process when present. */
         public fun passThroughEnv(vararg keys: String): Builder =
@@ -132,22 +94,13 @@ public object MazewallProcess {
             }
 
         /** Disables default read grants on host `/lib*`, `/usr/lib*`, `/etc/ld.so.cache`, and `PT_INTERP`. */
-        public fun withoutSystemLibraries(): Builder =
-            apply {
-                includeSystemLibraries = false
-            }
+        override fun withoutSystemLibraries(): Builder = super.withoutSystemLibraries()
 
         /** Configures `/proc` visibility (`ProcAccess.NONE` by default). */
-        public fun procAccess(access: ProcAccess): Builder =
-            apply {
-                this.procAccess = access
-            }
+        override fun procAccess(access: ProcAccess): Builder = super.procAccess(access)
 
         /** Configures network socket/connect/bind policy (`ProcessNetworkPolicy.DenyAll` by default). */
-        public fun networkPolicy(policy: ProcessNetworkPolicy): Builder =
-            apply {
-                this.networkPolicy = policy
-            }
+        override fun networkPolicy(policy: ProcessNetworkPolicy): Builder = super.networkPolicy(policy)
 
         /** Configures behavior when optional kernel/glibc features are absent (`STRICT` by default). */
         public fun degradedPolicy(policy: ProcessDegradedPolicy): Builder =
@@ -161,10 +114,9 @@ public object MazewallProcess {
          * initial `execve`/`execveat` when no extra executables are configured) via a one-shot
          * ephemeral `SECCOMP_FILTER_FLAG_NEW_LISTENER` closed immediately when `posix_spawn` returns.
          */
-        public fun denyChildProcessFork(deny: Boolean = true): Builder =
-            apply {
-                this.denyChildProcessFork = deny
-            }
+        public fun denyChildProcessFork(): Builder = super.denyChildProcessFork(true)
+
+        override fun denyChildProcessFork(deny: Boolean): Builder = super.denyChildProcessFork(deny)
 
         /** Configures optional delegated cgroup v2 limits (`pids.max`, `memory.max`, `cgroup.kill`). */
         public fun cgroupLimits(limits: ProcessCgroupLimits): Builder =
@@ -191,10 +143,7 @@ public object MazewallProcess {
             }
 
         /** Merges child stderr into stdout when `true`. */
-        public fun redirectErrorStream(merge: Boolean): Builder =
-            apply {
-                this.redirectErrorStream = merge
-            }
+        override fun redirectErrorStream(merge: Boolean): Builder = super.redirectErrorStream(merge)
 
         /** Inherits host stdin, stdout, and stderr descriptors into the child process. */
         public fun inheritIO(): Builder =
@@ -268,27 +217,6 @@ public object MazewallProcess {
             const val DEFAULT_PATH = "/usr/local/bin:/usr/bin:/bin"
             const val DEFAULT_LANG = "C.UTF-8"
             const val DEFAULT_NONEXISTENT_HOME = "/nonexistent"
-
-            fun validatePath(
-                path: Path,
-                label: String,
-            ) {
-                requireNoNul(path.toString(), label)
-                require(path.isAbsolute) { "$label must be an absolute path: $path" }
-            }
-
-            fun validateEnvKey(key: String) {
-                require(key.isNotEmpty()) { "environment key must not be empty" }
-                require(!key.contains('=')) { "environment key must not contain '=': $key" }
-                requireNoNul(key, "environment key")
-            }
-
-            fun requireNoNul(
-                value: String,
-                label: String,
-            ) {
-                require(value.indexOf('\u0000') < 0) { "$label must not contain NUL bytes" }
-            }
         }
     }
 }

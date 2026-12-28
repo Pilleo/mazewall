@@ -287,7 +287,7 @@ internal class OwnedDomain(
             } catch (replacementRefused: IllegalStateException) {
                 submitted = true
                 liveRejection = recordSubmitFailure(task, replacementRefused)
-            } catch (replacementRefused: ContainmentChildLaunch.Refused) {
+            } catch (replacementRefused: io.mazewall.enforcer.api.ContainmentChildLaunchRefusedException) {
                 submitted = true
                 liveRejection = recordSubmitFailure(task, replacementRefused)
             } finally {

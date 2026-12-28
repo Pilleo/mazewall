@@ -90,9 +90,7 @@ class ExactClasspathGrantNativeTest : BaseIntegrationTest() {
             repeat(2) {
                 assertEquals(
                     "reviewed-bytes",
-                    Mazewall.callContained(
-                        runtime,
-                        domain,
+                    domain.call(
                         Callable {
                     assertFailsWith<AccessDeniedException> { Files.readString(Path.of(sibling)) }
                     Files.readString(path)

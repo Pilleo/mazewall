@@ -118,7 +118,7 @@ internal class PortalElasticScaler(
                     ownership.notifyWorkerStarted(spawned.startedLifecycle)
                     orphan = null
                 }
-            } catch (refused: ContainmentChildLaunch.Refused) {
+            } catch (refused: io.mazewall.enforcer.api.ContainmentChildLaunchRefusedException) {
                 ownership.stopAdmissionAfterWorkerLoss(requireNotNull(refused.message))
                 ownership.logger.log(Level.WARNING, "elastic scale-out worker launch refused", refused)
             } catch (failure: Exception) {

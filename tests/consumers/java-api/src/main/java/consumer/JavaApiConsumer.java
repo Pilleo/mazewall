@@ -1,29 +1,39 @@
 package consumer;
 
-import io.mazewall.enforcer.api.WorkerPolicyBuilder;
-import io.mazewall.enforcer.api.Mazewall;
+import io.mazewall.enforcer.api.ArgSlot;
+import io.mazewall.enforcer.api.ContainmentViolationDetector;
+import io.mazewall.enforcer.api.ContainmentViolationEvidence;
+import io.mazewall.enforcer.api.ContainmentViolationException;
 import io.mazewall.enforcer.api.MazewallProcess;
 import io.mazewall.enforcer.api.Policy;
 import io.mazewall.enforcer.api.PolicyScope;
 import io.mazewall.enforcer.api.PolicyState;
 import io.mazewall.enforcer.api.ProcAccess;
 import io.mazewall.enforcer.api.ProcessDegradedPolicy;
+import io.mazewall.enforcer.api.ProcessLockdown;
 import io.mazewall.enforcer.api.ProcessNetworkPolicy;
 import io.mazewall.enforcer.api.ProcessPolicyBuilder;
 import io.mazewall.enforcer.api.ProcessSandboxSpec;
 import io.mazewall.enforcer.api.SandboxedProcess;
+import io.mazewall.enforcer.api.SealedCommandTemplate;
 import io.mazewall.enforcer.api.SubprocessChannel;
-import io.mazewall.enforcer.api.execution.ManagedRuntime;
+import io.mazewall.enforcer.api.WorkerPolicyBuilder;
+import io.mazewall.enforcer.api.execution.DomainLimits;
 import io.mazewall.enforcer.api.execution.InProcessDomain;
+import io.mazewall.enforcer.api.execution.InvocationContextBridge;
+import io.mazewall.enforcer.api.execution.InvocationContextSnapshot;
+import io.mazewall.enforcer.api.execution.InvocationEvidence;
+import io.mazewall.enforcer.api.execution.ManagedRuntime;
 import io.mazewall.platform.syscall.Syscall;
 import java.io.IOException;
 import java.lang.classfile.Attributes;
 import java.lang.classfile.ClassFile;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.Callable;
 import java.util.concurrent.TimeoutException;
+import java.util.regex.Pattern;
 
 public final class JavaApiConsumer {
     private JavaApiConsumer() {}
@@ -34,22 +44,28 @@ public final class JavaApiConsumer {
         return process.runAndWait(Duration.ofSeconds(5));
     }
 
-    public static String callableExample(ManagedRuntime runtime, InProcessDomain domain) {
-        return Mazewall.callContained(runtime, domain, () -> "contained");
+    public static String callableExample(InProcessDomain domain) {
+        return domain.call(() -> "contained");
     }
 
     public static String contextAndCustomPreparation(ManagedRuntime runtime) {
         var policy = WorkerPolicyBuilder.denyList().build();
-        var domain = runtime.prepare(policy, new io.mazewall.enforcer.api.execution.DomainLimits(1, 1), () -> java.util.Map.of());
-        var contexts = (io.mazewall.enforcer.api.execution.InvocationContextBridge) () ->
-            new io.mazewall.enforcer.api.execution.InvocationContextSnapshot(java.util.Map.of("request", "java"), metadata -> () -> {});
-        return Mazewall.callContained(runtime, domain, runtime.captureInvocation(domain, contexts, () -> "declared"));
+        var domain = runtime.prepare(policy, DomainLimits.workers(1).maxInFlight(1), Map::of);
+        InvocationContextBridge contexts = () ->
+            new InvocationContextSnapshot(Map.of("request", "java"), metadata -> () -> {});
+        return domain.call(domain.captureInvocation(contexts, () -> "declared"));
+    }
+
+    public static ManagedRuntime.Builder runtimeBuilderExample() {
+        return ManagedRuntime.builder(ProcessLockdown.Preset.MAZEWALL)
+            .preparationTimeout(Duration.ofSeconds(5))
+            .closeTimeout(Duration.ofSeconds(5));
     }
 
     public static void main(String[] args) throws IOException {
         WorkerPolicyBuilder builder = WorkerPolicyBuilder.denyList();
         Policy<PolicyScope.ProcessWideSafe, PolicyState.Uncompiled> baseline =
-            io.mazewall.enforcer.api.ProcessPolicyBuilder.denyList().build();
+            ProcessPolicyBuilder.denyList().build();
         if (!baseline.getAllowMmapExec()) throw new AssertionError("Process scope lost its runtime floor");
         builder.base(ProcessPolicyBuilder.denyList().blockProcessCreation().build());
         builder.allowFsRead("/tmp/consumer-resource");
@@ -64,6 +80,47 @@ public final class JavaApiConsumer {
         if (!enabled.getAllowMmapExec() || mappings.build().getAllowMmapExec()) {
             throw new AssertionError("Executable mapping setter lost false or mutated a built policy");
         }
+
+        // Verify DomainLimits step builder invariants
+        DomainLimits limits = DomainLimits.workers(2).maxInFlight(16);
+        if (limits.getWorkers() != 2 || limits.getMaxAdmissions() != 16) {
+            throw new AssertionError("DomainLimits builder lost values");
+        }
+
+        // Verify immutable ContainmentViolationDetector and 2-state evidence
+        var detector = ContainmentViolationDetector.builder()
+            .addPattern(Pattern.compile("custom_block_\\d+"))
+            .build();
+        var structured = new ContainmentViolationException("denied", null, 1, 59, ContainmentViolationEvidence.KERNEL_OBSERVED);
+        if (!ContainmentViolationDetector.isViolation(structured)
+                || !ContainmentViolationDetector.isKernelObservedViolation(structured)
+                || !"EPERM".equals(structured.getErrnoName())) {
+            throw new AssertionError("Structured violation contract broken");
+        }
+        if (ContainmentViolationDetector.isViolation(new IllegalArgumentException("error=22, bad arg"))) {
+            throw new AssertionError("EINVAL false positive leaked");
+        }
+        if (!detector.matchesViolation(new IOException("custom_block_42"))
+                || detector.matchesKernelObservedViolation(new IOException("custom_block_42"))) {
+            throw new AssertionError("Custom pattern detector misclassified evidence");
+        }
+        if (InvocationEvidence.current() != null) {
+            throw new AssertionError("Expected no invocation evidence outside worker");
+        }
+
+        // Verify typed ArgSlot.bind
+        ArgSlot.EnumChoice mode = ArgSlot.enumChoice("mode", Set.of("fast", "safe"));
+        ArgSlot.BoundArg bound = mode.bind("fast");
+        if (!"mode".equals(bound.getSlotName()) || !"fast".equals(bound.getRawValue())) {
+            throw new AssertionError("ArgSlot.bind lost value");
+        }
+
+        // Verify SealedCommandTemplate discard helpers
+        SealedCommandTemplate.builder(Path.of("/bin/true"))
+            .discardStdin()
+            .discardStdout()
+            .discardStderr();
+
         ProcessSandboxSpec denyNetSpec = MazewallProcess.builder(Path.of("/bin/true"))
             .networkPolicy(ProcessNetworkPolicy.denyAll())
             .procAccess(ProcAccess.NONE)

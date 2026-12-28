@@ -184,8 +184,8 @@ class RequiredCetEnforcementTest {
     @Test
     fun `required receipt rejects missing CET proof even with installed seccomp`() {
         val policy = WorkerPolicyBuilder.denyList().lockIntelCet().build()
-        assertFailsWith<IllegalStateException> { InstallationReceipt(false, policy.definition, installed = true).requireInstalled() }
-        assertFailsWith<IllegalStateException> {
+        assertFailsWith<io.mazewall.platform.MazewallException> { InstallationReceipt(false, policy.definition, installed = true).requireInstalled() }
+        assertFailsWith<io.mazewall.platform.MazewallException> {
             InstallationReceipt(true, policy.definition, installed = true, cetOutcome = CetOutcome.VERIFIED_CURRENT_THREAD).requireInstalled()
         }
     }

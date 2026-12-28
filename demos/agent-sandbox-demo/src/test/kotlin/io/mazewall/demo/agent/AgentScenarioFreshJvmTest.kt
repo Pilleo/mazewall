@@ -171,7 +171,7 @@ class AgentScenarioFreshJvmTest {
             AgentScenarioResult(
                 "inconclusive",
                 ExpectedAgentResult.DENIED,
-                AgentOutcome.Inconclusive("INFERRED_PERMISSION_FAILURE"),
+                AgentOutcome.Inconclusive("JDK_PERMISSION_DENIAL"),
             ),
         )
     }

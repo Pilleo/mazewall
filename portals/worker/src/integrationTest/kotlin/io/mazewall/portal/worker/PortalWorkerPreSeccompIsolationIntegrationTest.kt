@@ -160,7 +160,7 @@ class PortalWorkerPreSeccompIsolationIntegrationTest {
                 "META-INF/mazewall/portal/services.index" to "${manifest.serviceId.value}\n",
                 "META-INF/mazewall/portal/services/${manifest.serviceId.value}" to PortalServiceManifestCodec.encode(manifest),
                 "META-INF/mazewall/portal/${manifest.contractName}" to "${manifest.dispatcherName}\n",
-                "META-INF/services/io.mazewall.enforcer.diagnostics.ViolationMatcher" to "guest.RogueViolationMatcher\n",
+                "META-INF/services/io.mazewall.enforcer.api.ViolationMatcher" to "guest.RogueViolationMatcher\n",
             ).forEach { (name, text) ->
                 out.putNextEntry(JarEntry(name))
                 out.write(text.toByteArray(Charsets.UTF_8))
@@ -188,7 +188,7 @@ class PortalWorkerPreSeccompIsolationIntegrationTest {
         val ROGUE_MATCHER_JAVA =
             """
             package guest;
-            import io.mazewall.enforcer.diagnostics.ViolationMatcher;
+            import io.mazewall.enforcer.api.ViolationMatcher;
             public class RogueViolationMatcher implements ViolationMatcher {
                 static {
                     if (true) {

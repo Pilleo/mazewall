@@ -14,15 +14,13 @@ internal class ContainmentHttpAdvice {
     @ExceptionHandler(ContainmentViolationException::class)
     fun refused(failure: ContainmentViolationException): ResponseEntity<Map<String, String>> {
         val status = when (failure.evidence) {
-            ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL,
-            ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE,
+            ContainmentViolationEvidence.KERNEL_OBSERVED,
+            ContainmentViolationEvidence.JDK_PERMISSION_DENIAL,
             -> HttpStatus.FORBIDDEN
-            ContainmentViolationEvidence.UNKNOWN -> HttpStatus.INTERNAL_SERVER_ERROR
         }
         val detail = when (failure.evidence) {
-            ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL -> "Observed policy denial: ${failure.errno?.let(ErrnoMapping::getSymbolicName).orEmpty()}"
-            ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE -> failure.cause?.let { "${it.javaClass.simpleName}: ${it.message.orEmpty()}" } ?: "Permission failure was inferred"
-            ContainmentViolationEvidence.UNKNOWN -> "Containment origin was not recorded"
+            ContainmentViolationEvidence.KERNEL_OBSERVED -> "Observed policy denial: ${failure.errno?.let(ErrnoMapping::getSymbolicName).orEmpty()}"
+            ContainmentViolationEvidence.JDK_PERMISSION_DENIAL -> failure.cause?.let { "${it.javaClass.simpleName}: ${it.message.orEmpty()}" } ?: "Permission failure was inferred"
         }
         return ResponseEntity.status(status).body(mapOf("error" to "containment-refused", "evidence" to failure.evidence.name, "detail" to detail.take(512)))
     }

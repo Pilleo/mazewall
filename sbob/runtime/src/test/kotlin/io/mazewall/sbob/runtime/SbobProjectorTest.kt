@@ -122,7 +122,7 @@ class SbobProjectorTest {
         assertThrows(IllegalArgumentException::class.java) { SbobParser.parseRuntimeProfile(mismatchedSubject) }
 
         val malformedYaml = "apiVersion: [unclosed"
-        assertThrows(IllegalArgumentException::class.java) { SbobParser.parseRuntimeProfile(malformedYaml) }
+        assertThrows(io.mazewall.sbob.schema.SbobFailureException::class.java) { SbobParser.parseRuntimeProfile(malformedYaml) }
 
         val groupedYaml =
             """
@@ -557,7 +557,7 @@ class SbobProjectorTest {
             assertTrue(streamPolicy.isSyscallAllowed(Syscall.OPENAT))
         }
 
-        assertThrows(IllegalArgumentException::class.java) {
+        assertThrows(io.mazewall.sbob.schema.SbobFailureException::class.java) {
             SbobParser.parseToPolicy("""{"opens":["/etc/passwd"]}""")
         }
     }

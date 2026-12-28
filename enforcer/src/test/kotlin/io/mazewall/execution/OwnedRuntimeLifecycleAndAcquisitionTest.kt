@@ -3,7 +3,6 @@ package io.mazewall.enforcer.api.execution
 import io.mazewall.enforcer.api.ContainmentViolationException
 import io.mazewall.enforcer.api.DefaultStacktraceScopingPolicy
 import io.mazewall.enforcer.api.InstallationEnvironment
-import io.mazewall.enforcer.api.Mazewall
 import io.mazewall.enforcer.api.MockNativeEngine
 import io.mazewall.enforcer.api.PartialInstallationException
 import io.mazewall.enforcer.api.Policy
@@ -41,15 +40,14 @@ class OwnedRuntimeLifecycleAndAcquisitionTest : OwnedRuntimeTestBase() {
             val domain = runtime.prepare(policy(), DomainLimits(1, 1))
             assertEquals(
                 42,
-                Mazewall.callContained(
-                    runtime,
-                    domain,
+                domain.call(
                     Callable {
                         val worker = Thread.currentThread()
-                        checkNotNull(Mazewall.currentInvocationEvidence())
-                        Mazewall.callContained(
-                            runtime,
-                            domain,
+                        checkNotNull(
+                            io.mazewall.enforcer.api.execution.InProcessDomain
+                            .currentInvocationEvidence(),
+                        )
+                        domain.call(
                             Callable {
                                 assertTrue(Thread.currentThread() === worker)
                                 42
@@ -58,7 +56,10 @@ class OwnedRuntimeLifecycleAndAcquisitionTest : OwnedRuntimeTestBase() {
                     },
                 ),
             )
-            assertNull(Mazewall.currentInvocationEvidence())
+            assertNull(
+                io.mazewall.enforcer.api.execution.InProcessDomain
+                .currentInvocationEvidence(),
+            )
         }
     }
 
@@ -68,25 +69,29 @@ class OwnedRuntimeLifecycleAndAcquisitionTest : OwnedRuntimeTestBase() {
             // Result delivery precedes admission release; queue the follow-up on the same worker.
             val domain = runtime.prepare(policy(), DomainLimits(1, 2))
             assertFailsWith<ContainmentViolationException> {
-                Mazewall.callContained(
-                    runtime,
-                    domain,
+                domain.call(
                     Callable {
                         assertFailsWith<ContainmentViolationException> {
-                            Mazewall.callContained(runtime, domain, Callable<Int> { throw AccessDeniedException("private-resource") })
+                            domain.call(Callable<Int> { throw AccessDeniedException("private-resource") })
                         }
-                        assertTrue(Mazewall.currentInvocationEvidence()?.observedFailure is ContainmentViolationException)
+                        assertTrue(
+                            io.mazewall.enforcer.api.execution.InProcessDomain
+                            .currentInvocationEvidence()
+                            ?.observedFailure is ContainmentViolationException,
+                        )
                         42
                     },
                 )
             }
             assertEquals(
                 43,
-                Mazewall.callContained(
-                    runtime,
-                    domain,
+                domain.call(
                     Callable {
-                        assertNull(Mazewall.currentInvocationEvidence()?.observedFailure)
+                        assertNull(
+                            io.mazewall.enforcer.api.execution.InProcessDomain
+                            .currentInvocationEvidence()
+                            ?.observedFailure,
+                        )
                         43
                     },
                 ),
@@ -101,12 +106,10 @@ class OwnedRuntimeLifecycleAndAcquisitionTest : OwnedRuntimeTestBase() {
             val second = runtime.prepare(policy(), DomainLimits(1, 1))
             val entered = AtomicInteger()
             assertFailsWith<ExecutionTransitionException> {
-                Mazewall.callContained(
-                    runtime,
-                    first,
+                first.call(
                     Callable {
                         assertFailsWith<ExecutionTransitionException> {
-                            Mazewall.callContained(runtime, second, Callable { entered.incrementAndGet() })
+                            second.call(Callable { entered.incrementAndGet() })
                         }
                         42
                     },
@@ -355,7 +358,7 @@ class OwnedRuntimeLifecycleAndAcquisitionTest : OwnedRuntimeTestBase() {
                     assertEquals(42, value)
                     assertNull(RuntimeWorkerContext.invocation)
                     assertFailsWith<ExecutionTransitionException> {
-                        Mazewall.callContained(runtime, domain, Callable { secondEntries.incrementAndGet() })
+                        domain.call(Callable { secondEntries.incrementAndGet() })
                     }
                     callbackEntered.countDown()
                     check(releaseCallback.await(5, TimeUnit.SECONDS))

@@ -252,7 +252,7 @@ class ArchitectureTest {
             .onlyBeCalled()
             .byMethodsThat(
                 DescribedPredicate.describe("matching name") {
-                    it != null && (it.name.matches(Regex("isContainmentViolation|diagnose|findInferredViolation")))
+                    it != null && (it.name.matches(Regex("isViolation|isKernelObservedViolation|diagnose|findInferredViolation")))
                 },
             ).because("traversal methods correctly handle cause chains which direct checks might skip")
             .check(allClasses)

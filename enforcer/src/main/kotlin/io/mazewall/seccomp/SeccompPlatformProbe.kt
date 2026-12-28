@@ -26,6 +26,8 @@ internal object SeccompPlatformProbe {
         try {
             val _ = Arch.current(osArch)
             true
+        } catch (_: io.mazewall.platform.syscall.UnsupportedArchitectureException) {
+            false
         } catch (_: UnsupportedOperationException) {
             false
         }

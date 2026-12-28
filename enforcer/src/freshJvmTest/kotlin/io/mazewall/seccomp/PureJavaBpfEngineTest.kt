@@ -3,11 +3,11 @@ package io.mazewall.seccomp
 import io.mazewall.enforcer.api.*
 import io.mazewall.enforcer.api.BaseIntegrationTest
 import io.mazewall.enforcer.api.CompiledSandbox
+import io.mazewall.enforcer.api.ContainmentViolationDetector
 import io.mazewall.enforcer.api.EnabledIfLinuxAndSupported
 import io.mazewall.enforcer.api.NeedsFreshJvm
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.compile
-import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
 import io.mazewall.platform.engine.*
 import io.mazewall.platform.fd.*
 import io.mazewall.platform.lifecycle.*

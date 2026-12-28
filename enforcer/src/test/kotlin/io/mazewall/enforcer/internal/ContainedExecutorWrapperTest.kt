@@ -127,7 +127,7 @@ class ContainedExecutorWrapperTest {
             message = "kernel denial",
             errno = 1,
             syscallNr = 59,
-            evidence = ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL,
+            evidence = ContainmentViolationEvidence.KERNEL_OBSERVED,
         )
 
         val ex = assertThrows(java.util.concurrent.ExecutionException::class.java) {
@@ -137,7 +137,7 @@ class ContainedExecutorWrapperTest {
         val propagated = assertInstanceOf(ContainmentViolationException::class.java, ex.cause)
         assertEquals(1, propagated.errno)
         assertEquals(59, propagated.syscallNr)
-        assertEquals(ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL, propagated.evidence)
+        assertEquals(ContainmentViolationEvidence.KERNEL_OBSERVED, propagated.evidence)
 
         delegate.shutdown()
         delegate.awaitTermination(1, TimeUnit.SECONDS)
@@ -151,7 +151,7 @@ class ContainedExecutorWrapperTest {
             message = "kernel denial",
             errno = 13,
             syscallNr = 257,
-            evidence = ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL,
+            evidence = ContainmentViolationEvidence.KERNEL_OBSERVED,
         )
         val outer = IllegalStateException("task context", denial)
 
@@ -162,7 +162,7 @@ class ContainedExecutorWrapperTest {
         val propagated = assertInstanceOf(ContainmentViolationException::class.java, ex.cause)
         assertEquals(13, propagated.errno)
         assertEquals(257, propagated.syscallNr)
-        assertEquals(ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL, propagated.evidence)
+        assertEquals(ContainmentViolationEvidence.KERNEL_OBSERVED, propagated.evidence)
         assertTrue(propagated.cause === outer)
 
         delegate.shutdown()

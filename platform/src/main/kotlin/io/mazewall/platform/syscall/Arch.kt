@@ -1,6 +1,17 @@
 package io.mazewall.platform.syscall
 
+import io.mazewall.platform.MazewallException
 import io.mazewall.platform.lifecycle.MazewallInternal
+
+/**
+ * Thrown when the current or requested Linux CPU architecture is not supported by Mazewall.
+ */
+public class UnsupportedArchitectureException
+    @JvmOverloads
+    constructor(
+        message: String,
+        cause: Throwable? = null,
+    ) : MazewallException(message, cause)
 
 /**
  * Closed Linux architecture selector backed by the unified [Syscall] table.
@@ -85,7 +96,7 @@ public sealed class Arch private constructor(
             when (osArch) {
                 "amd64", "x86_64" -> AMD64
                 "aarch64", "arm64" -> AARCH64
-                else -> throw UnsupportedOperationException("Architecture not supported: $osArch")
+                else -> throw UnsupportedArchitectureException("Architecture not supported: $osArch")
             }
 
         @JvmStatic
@@ -93,7 +104,7 @@ public sealed class Arch private constructor(
             when (audit) {
                 AUDIT_ARCH_X86_64 -> AMD64
                 AUDIT_ARCH_AARCH64 -> AARCH64
-                else -> throw UnsupportedOperationException("Audit architecture not supported: $audit")
+                else -> throw UnsupportedArchitectureException("Audit architecture not supported: $audit")
             }
     }
 }

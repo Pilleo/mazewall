@@ -57,7 +57,7 @@ public final class NativeJdbcConsumer {
             worker = Thread.currentThread();
             check(!worker.isVirtual(), "Target must run on an owned platform worker");
             check(TransactionSynchronizationManager.hasResource(jdbc.getDataSource()), "SQL uses manager's SAME datasource");
-            evidence = Mazewall.currentInvocationEvidence();
+            evidence = io.mazewall.enforcer.api.execution.InProcessDomain.currentInvocationEvidence();
             check(evidence != null, "Actual owned runtime evidence required");
             jdbc.update("insert into effects(name) values (?)", mode);
             switch (mode) {

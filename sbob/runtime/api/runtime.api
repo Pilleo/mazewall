@@ -187,12 +187,6 @@ public final class io/mazewall/sbob/runtime/SbobEnclaveRunner {
 
 public final class io/mazewall/sbob/runtime/SbobFidelityEntry {
 	public fun <init> (Lio/mazewall/sbob/runtime/SbobProjectionCategory;Lio/mazewall/sbob/runtime/SbobProjectionDisposition;Ljava/lang/String;Ljava/lang/String;)V
-	public final fun component1 ()Lio/mazewall/sbob/runtime/SbobProjectionCategory;
-	public final fun component2 ()Lio/mazewall/sbob/runtime/SbobProjectionDisposition;
-	public final fun component3 ()Ljava/lang/String;
-	public final fun component4 ()Ljava/lang/String;
-	public final fun copy (Lio/mazewall/sbob/runtime/SbobProjectionCategory;Lio/mazewall/sbob/runtime/SbobProjectionDisposition;Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/sbob/runtime/SbobFidelityEntry;
-	public static synthetic fun copy$default (Lio/mazewall/sbob/runtime/SbobFidelityEntry;Lio/mazewall/sbob/runtime/SbobProjectionCategory;Lio/mazewall/sbob/runtime/SbobProjectionDisposition;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/sbob/runtime/SbobFidelityEntry;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCategory ()Lio/mazewall/sbob/runtime/SbobProjectionCategory;
 	public final fun getDetail ()Ljava/lang/String;
@@ -204,11 +198,6 @@ public final class io/mazewall/sbob/runtime/SbobFidelityEntry {
 
 public final class io/mazewall/sbob/runtime/SbobFidelityReport {
 	public fun <init> (Ljava/util/List;ZZ)V
-	public final fun component1 ()Ljava/util/List;
-	public final fun component2 ()Z
-	public final fun component3 ()Z
-	public final fun copy (Ljava/util/List;ZZ)Lio/mazewall/sbob/runtime/SbobFidelityReport;
-	public static synthetic fun copy$default (Lio/mazewall/sbob/runtime/SbobFidelityReport;Ljava/util/List;ZZILjava/lang/Object;)Lio/mazewall/sbob/runtime/SbobFidelityReport;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getEntries ()Ljava/util/List;
 	public final fun getHasUnenforcedEntries ()Z
@@ -299,10 +288,6 @@ public final class io/mazewall/sbob/runtime/SbobPolicyCompiler {
 
 public final class io/mazewall/sbob/runtime/SbobProjection {
 	public fun <init> (Lio/mazewall/enforcer/api/Policy;Lio/mazewall/sbob/runtime/SbobFidelityReport;)V
-	public final fun component1 ()Lio/mazewall/enforcer/api/Policy;
-	public final fun component2 ()Lio/mazewall/sbob/runtime/SbobFidelityReport;
-	public final fun copy (Lio/mazewall/enforcer/api/Policy;Lio/mazewall/sbob/runtime/SbobFidelityReport;)Lio/mazewall/sbob/runtime/SbobProjection;
-	public static synthetic fun copy$default (Lio/mazewall/sbob/runtime/SbobProjection;Lio/mazewall/enforcer/api/Policy;Lio/mazewall/sbob/runtime/SbobFidelityReport;ILjava/lang/Object;)Lio/mazewall/sbob/runtime/SbobProjection;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getPolicy ()Lio/mazewall/enforcer/api/Policy;
 	public final fun getReport ()Lio/mazewall/sbob/runtime/SbobFidelityReport;

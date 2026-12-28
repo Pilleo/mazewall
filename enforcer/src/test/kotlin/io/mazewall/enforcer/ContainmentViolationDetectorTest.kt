@@ -1,14 +1,9 @@
 package io.mazewall.enforcer
 
-import io.mazewall.enforcer.api.*
+import io.mazewall.enforcer.api.ContainmentViolationDetector
 import io.mazewall.enforcer.api.ContainmentViolationEvidence
-import io.mazewall.enforcer.diagnostics.ContainmentViolationDetector
-import io.mazewall.platform.engine.*
-import io.mazewall.platform.fd.*
-import io.mazewall.platform.lifecycle.*
-import io.mazewall.platform.process.*
-import io.mazewall.platform.socket.*
-import io.mazewall.platform.syscall.*
+import io.mazewall.enforcer.api.ContainmentViolationException
+import io.mazewall.ffi.NativeConstants
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
@@ -18,12 +13,14 @@ import java.net.SocketException
 import java.nio.file.AccessDeniedException
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ContainmentViolationDetectorTest {
     data class ViolationCase(
         val exception: Throwable,
-        val expected: Boolean,
+        val expectedViolation: Boolean,
+        val expectedKernelObserved: Boolean,
         val description: String,
     )
 
@@ -31,26 +28,35 @@ class ContainmentViolationDetectorTest {
         @JvmStatic
         fun violationCases() =
             listOf(
-                ViolationCase(IOException("Operation not permitted"), false, "unobserved IOException with EPERM"),
-                ViolationCase(IOException("Permission denied"), false, "unobserved IOException with Permission denied"),
-                ViolationCase(SocketException("Permission denied"), false, "unobserved SocketException with Permission denied"),
-                ViolationCase(AccessDeniedException("/some/path"), false, "unobserved AccessDeniedException"),
+                ViolationCase(IOException("Operation not permitted"), true, false, "unobserved IOException with EPERM"),
+                ViolationCase(IOException("Permission denied"), true, false, "unobserved IOException with Permission denied"),
+                ViolationCase(SocketException("Permission denied"), true, false, "unobserved SocketException with Permission denied"),
+                ViolationCase(AccessDeniedException("/some/path"), true, false, "unobserved AccessDeniedException"),
                 ViolationCase(
                     IOException("Cannot run program \"/bin/sh\": IOException: error=1, Operation not permitted"),
+                    true,
                     false,
                     "unobserved JVM exec EPERM",
                 ),
-                ViolationCase(ConnectException("Permission denied"), false, "unobserved ConnectException with Permission denied"),
-                ViolationCase(IOException(null as String?), false, "IOException with null message"),
-                ViolationCase(IOException("Connection reset by peer"), false, "Unrelated IOException"),
-                ViolationCase(IllegalArgumentException("bad argument"), false, "Unrelated RuntimeException"),
+                ViolationCase(ConnectException("Permission denied"), true, false, "unobserved ConnectException with Permission denied"),
+                ViolationCase(IOException(null as String?), false, false, "IOException with null message"),
+                ViolationCase(IOException("Connection reset by peer"), false, false, "Unrelated IOException"),
+                ViolationCase(IllegalArgumentException("bad argument"), false, false, "Unrelated RuntimeException"),
+                ViolationCase(
+                    IllegalArgumentException("error=22, bad argument"),
+                    false,
+                    false,
+                    "EINVAL (22) must NOT trigger violation detection",
+                ),
                 ViolationCase(
                     RuntimeException("Access denied by application rule"),
+                    false,
                     false,
                     "Non-IO exception with 'denied'",
                 ),
                 ViolationCase(
                     IOException("Authentication denied by endpoint"),
+                    false,
                     false,
                     "IOException with unrelated 'denied'",
                 ),
@@ -60,11 +66,8 @@ class ContainmentViolationDetectorTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("violationCases")
     fun `test violation detection`(case: ViolationCase) {
-        if (case.expected) {
-            assertTrue(ContainmentViolationDetector.isContainmentViolation(case.exception), case.description)
-        } else {
-            assertFalse(ContainmentViolationDetector.isContainmentViolation(case.exception), case.description)
-        }
+        assertEquals(case.expectedViolation, ContainmentViolationDetector.isViolation(case.exception), case.description)
+        assertEquals(case.expectedKernelObserved, ContainmentViolationDetector.isKernelObservedViolation(case.exception), case.description)
     }
 
     @Test
@@ -72,7 +75,9 @@ class ContainmentViolationDetectorTest {
         val root = IOException("Operation not permitted")
         val mid = RuntimeException("wrapper", root)
         val top = IllegalStateException("top", mid)
-        assertEquals(ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE, ContainmentViolationDetector.diagnose(top)?.evidence)
+        assertEquals(ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, ContainmentViolationDetector.diagnose(top)?.evidence)
+        assertTrue(ContainmentViolationDetector.isViolation(top))
+        assertFalse(ContainmentViolationDetector.isKernelObservedViolation(top))
     }
 
     @Test
@@ -80,7 +85,7 @@ class ContainmentViolationDetectorTest {
         val primary = RuntimeException("task failed")
         val suppressed = IOException("Operation not permitted")
         primary.addSuppressed(suppressed)
-        assertEquals(ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE, ContainmentViolationDetector.diagnose(primary)?.evidence)
+        assertEquals(ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, ContainmentViolationDetector.diagnose(primary)?.evidence)
     }
 
     @Test
@@ -109,7 +114,7 @@ class ContainmentViolationDetectorTest {
         primary.addSuppressed(suppressedWrapper)
         val found = ContainmentViolationDetector.findViolationCause(primary)
         assertTrue(found === violation, "Expected the nested IOException, got $found")
-        assertEquals(ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE, ContainmentViolationDetector.diagnose(primary)?.evidence)
+        assertEquals(ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, ContainmentViolationDetector.diagnose(primary)?.evidence)
     }
 
     class CyclicCauseException(
@@ -120,22 +125,22 @@ class ContainmentViolationDetectorTest {
     }
 
     @Test
-    fun `isContainmentViolation handles circular references in cause chain`() {
+    fun `isViolation handles circular references in cause chain`() {
         var next: Throwable? = null
         val t1 = CyclicCauseException { next }
         val t2 = CyclicCauseException { t1 }
         next = t2
 
-        assertFalse(ContainmentViolationDetector.isContainmentViolation(t1))
+        assertFalse(ContainmentViolationDetector.isViolation(t1))
 
         val violation = IOException("Operation not permitted")
         val t3 = CyclicCauseException { violation }
         next = t3
-        assertEquals(ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE, ContainmentViolationDetector.diagnose(t1)?.evidence)
+        assertEquals(ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, ContainmentViolationDetector.diagnose(t1)?.evidence)
     }
 
     @Test
-    fun `isContainmentViolation handles mixed cause and suppressed cycles gracefully`() {
+    fun `isViolation handles mixed cause and suppressed cycles gracefully`() {
         var next: Throwable? = null
         val t1 = CyclicCauseException { next }
         val t2 = RuntimeException("t2")
@@ -143,57 +148,54 @@ class ContainmentViolationDetectorTest {
 
         t2.addSuppressed(t1)
 
-        assertFalse(ContainmentViolationDetector.isContainmentViolation(t1))
+        assertFalse(ContainmentViolationDetector.isViolation(t1))
 
         val violation = IOException("Operation not permitted")
         t2.addSuppressed(violation)
-        assertEquals(ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE, ContainmentViolationDetector.diagnose(t1)?.evidence)
+        assertEquals(ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, ContainmentViolationDetector.diagnose(t1)?.evidence)
         val found = ContainmentViolationDetector.findViolationCause(t1)
         assertTrue(found === violation)
     }
 
     @Test
     fun `structured violation matches even with null message and no defaults`() {
-        // issue-20260823-171958: structured type is matched by construction, before any
-        // message heuristic, and regardless of the useDefaults switch.
-        val detector = ContainmentViolationDetector(useDefaults = false, loadServices = false)
-        val v = io.mazewall.enforcer.api.ContainmentViolationException(
-            message = "denied",
-            errno = io.mazewall.ffi.NativeConstants.EPERM,
-            syscallNr = 42,
-            evidence = ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL,
-        )
-        assertTrue(detector.isContainmentViolation(v))
-        assertEquals(io.mazewall.ffi.NativeConstants.EPERM, v.errno)
+        val detector =
+            ContainmentViolationDetector
+                .builder()
+                .useDefaults(false)
+                .loadServices(false)
+                .build()
+        val v =
+            ContainmentViolationException(
+                message = "denied",
+                errno = NativeConstants.EPERM,
+                syscallNr = 42,
+                evidence = ContainmentViolationEvidence.KERNEL_OBSERVED,
+            )
+        assertTrue(detector.isViolation(v))
+        assertTrue(detector.isKernelObservedViolation(v))
+        assertEquals(NativeConstants.EPERM, v.errno)
+        assertEquals("EPERM", v.errnoName)
         assertEquals(42, v.syscallNr)
     }
 
     @Test
-    fun `legacy constructor keeps nullable taxonomy fields`() {
-        val v = io.mazewall.enforcer.api
-            .ContainmentViolationException("legacy")
-        assertEquals(null, v.errno)
-        assertEquals(null, v.syscallNr)
-        assertFalse(ContainmentViolationDetector.isContainmentViolation(v))
-        assertEquals(ContainmentViolationEvidence.UNKNOWN, ContainmentViolationDetector.diagnose(v)?.evidence)
-    }
-
-    @Test
-    fun `generic permission failures are not confirmed containment violations`() {
-        assertFalse(ContainmentViolationDetector.isContainmentViolation(AccessDeniedException("/user-owned-file")))
-        assertFalse(ContainmentViolationDetector.isContainmentViolation(IOException("error=13, Permission denied")))
-        assertFalse(ContainmentViolationDetector.isContainmentViolation(IOException("Cannot run program \"missing-tool\"")))
-        assertFalse(ContainmentViolationDetector.isContainmentViolation(IllegalArgumentException("error=22, bad argument")))
+    fun `generic permission failures are not kernel observed containment violations`() {
+        assertFalse(ContainmentViolationDetector.isKernelObservedViolation(AccessDeniedException("/user-owned-file")))
+        assertFalse(ContainmentViolationDetector.isKernelObservedViolation(IOException("error=13, Permission denied")))
+        assertFalse(ContainmentViolationDetector.isKernelObservedViolation(IOException("Cannot run program \"missing-tool\"")))
+        assertFalse(ContainmentViolationDetector.isViolation(IllegalArgumentException("error=22, bad argument")))
     }
 
     @Test
     fun `structured violation wins over an outer heuristic match`() {
-        val structured = io.mazewall.enforcer.api.ContainmentViolationException(
-            message = "kernel denial",
-            errno = io.mazewall.ffi.NativeConstants.EPERM,
-            syscallNr = 59,
-            evidence = ContainmentViolationEvidence.OBSERVED_POLICY_DENIAL,
-        )
+        val structured =
+            ContainmentViolationException(
+                message = "kernel denial",
+                errno = NativeConstants.EPERM,
+                syscallNr = 59,
+                evidence = ContainmentViolationEvidence.KERNEL_OBSERVED,
+            )
         val outer = IOException("Permission denied", structured)
 
         assertTrue(ContainmentViolationDetector.findViolationCause(outer) === structured)
@@ -217,17 +219,25 @@ class ContainmentViolationDetectorTest {
 
     @Test
     fun `ENOSYS is inferred as containment failure only when supervisor daemon is defunct`() {
-        val aliveDetector = ContainmentViolationDetector(useDefaults = false, loadServices = false).apply {
-            registerDefaultMatchers(isSupervisorDefunct = { false })
-        }
-        val defunctDetector = ContainmentViolationDetector(useDefaults = false, loadServices = false).apply {
-            registerDefaultMatchers(isSupervisorDefunct = { true })
-        }
+        val aliveDetector =
+            ContainmentViolationDetector
+                .builder()
+                .useDefaults(true)
+                .loadServices(false)
+                .supervisorDefunctCheck { false }
+                .build()
+        val defunctDetector =
+            ContainmentViolationDetector
+                .builder()
+                .useDefaults(true)
+                .loadServices(false)
+                .supervisorDefunctCheck { true }
+                .build()
         val enosysPhrase = IOException("Function not implemented")
         val enosysErrno = IOException("syscall failed: errno=38")
-        assertEquals(null, aliveDetector.diagnose(enosysPhrase))
-        assertEquals(null, aliveDetector.diagnose(enosysErrno))
-        assertEquals(ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE, defunctDetector.diagnose(enosysPhrase)?.evidence)
-        assertEquals(ContainmentViolationEvidence.INFERRED_PERMISSION_FAILURE, defunctDetector.diagnose(enosysErrno)?.evidence)
+        assertNull(aliveDetector.diagnose(enosysPhrase))
+        assertNull(aliveDetector.diagnose(enosysErrno))
+        assertEquals(ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, defunctDetector.diagnose(enosysPhrase)?.evidence)
+        assertEquals(ContainmentViolationEvidence.JDK_PERMISSION_DENIAL, defunctDetector.diagnose(enosysErrno)?.evidence)
     }
 }

@@ -74,11 +74,11 @@ On JDK 25 (with `SecurityManager` / `AccessControlException` permanently removed
 
 ### Recommended Catch & Blocking Pattern
 
-1. **Inside managed execution** (`ManagedRuntime`, `ContainedExecutors`, Spring AOP): catch `io.mazewall.enforcer.api.ContainmentViolationException` (subclass of `io.mazewall.platform.MazewallException`). It preserves `evidence` and, when available, structured `errno` / `syscallNr`.
-2. **Outside managed wrappers** (e.g., `installOnProcess` or global HTTP `@RestControllerAdvice` / servlet filters where raw JDK `IOException`s bubble out): catch `ContainmentViolationException` first, then pass fallback `IOException` / `Exception` instances to `ContainmentViolationDetector.diagnose(throwable)`, which walks the full cause and suppressed chain.
+1. **Inside managed execution** (`ManagedRuntime` / `InProcessDomain`, Spring AOP): catch `io.mazewall.enforcer.api.ContainmentViolationException` (subclass of `io.mazewall.platform.MazewallException`). It preserves `evidence` and, when available, structured `errno`, `errnoName`, `syscallNr`, `syscall`, and `arch`. (`ContainedExecutors` preserves underlying exceptions without synthesizing `KERNEL_OBSERVED` evidence.)
+2. **Outside managed wrappers** (e.g., `installOnProcess` or global HTTP `@RestControllerAdvice` / servlet filters where raw JDK `IOException`s bubble out): catch `ContainmentViolationException` first, then pass fallback `IOException` / `Exception` instances to `ContainmentViolationDetector.diagnose(throwable)`, which walks the full cause and suppressed chain. `ContainmentViolationDetector.isViolation(throwable)` returns `true` for any diagnosed violation (`diagnose(throwable) != null`), while `isKernelObservedViolation(throwable)` requires `KERNEL_OBSERVED`.
 3. **Auto-block vs. alert:**
-   - **`OBSERVED_POLICY_DENIAL`** (structured/wrapped `ContainmentViolationException`): high-confidence containment breach signal — safe to trigger automated session/IP blocking, WAF rules, and alerting.
-   - **`INFERRED_PERMISSION_FAILURE`** (raw `AccessDeniedException` / `SocketException` / `IOException` matched heuristically): alert, throttle, or correlate with the active policy boundary before hard-blocking, because ordinary OS file permissions can also produce `EACCES`.
+   - **`KERNEL_OBSERVED`** (structured `ContainmentViolationException` recorded at a Mazewall kernel-facing boundary): high-confidence containment breach signal — safe to trigger automated session/IP blocking, WAF rules, and alerting.
+   - **`JDK_PERMISSION_DENIAL`** (raw `AccessDeniedException` / `SocketException` / `IOException` matched heuristically; `EINVAL`/`22` is excluded): alert, throttle, or correlate with the active policy boundary before hard-blocking, because ordinary OS file permissions can also produce `EACCES`.
 
 ### Preset & Syscall Boundary Hardening
 

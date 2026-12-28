@@ -125,10 +125,10 @@ class OwnedRuntimeNativeTest : BaseIntegrationTest() {
         assertEquals("A", queued.result().toCompletableFuture().get(5, TimeUnit.SECONDS))
         queued.executionEnd().toCompletableFuture().get(5, TimeUnit.SECONDS)
         assertEquals(1, applies.get())
-        assertNull(Mazewall.callContained(runtime, domain, Callable { local.get() }))
+        assertNull(domain.call(Callable { local.get() }))
         local.set(mapOf("name" to "B"))
         assertEquals("B", invokeNestedContext(runtime, domain, bridge, local, worker))
-        assertNull(Mazewall.callContained(runtime, domain, Callable { local.get() }))
+        assertNull(domain.call(Callable { local.get() }))
     }
 
     private fun invokeNestedContext(
@@ -138,9 +138,7 @@ class OwnedRuntimeNativeTest : BaseIntegrationTest() {
         local: ThreadLocal<Map<String, String>>,
         worker: java.util.concurrent.atomic.AtomicReference<Thread>,
     ): String? =
-        Mazewall.callContained(
-            runtime,
-            domain,
+        domain.call(
             runtime.captureInvocation(
                 domain,
                 bridge,
@@ -157,7 +155,7 @@ class OwnedRuntimeNativeTest : BaseIntegrationTest() {
                         },
                     )
                     local.set(mapOf("name" to "B"))
-                    assertEquals("inner", Mazewall.callContained(runtime, domain, inner))
+                    assertEquals("inner", domain.call(inner))
                     assertEquals("B", local.get()["name"])
                     "B"
                 },
@@ -211,9 +209,13 @@ class OwnedRuntimeNativeTest : BaseIntegrationTest() {
                         },
                     )
                     local.set(previous)
-                    assertTrue(assertFailsWith<LinkageError> { Mazewall.callContained(runtime, domain, inner) } === fatal)
+                    assertTrue(assertFailsWith<LinkageError> { domain.call(inner) } === fatal)
                     assertTrue(local.get() === previous)
-                    assertTrue(Mazewall.currentInvocationEvidence()?.observedFailure === fatal)
+                    assertTrue(
+                        io.mazewall.enforcer.api.execution.InProcessDomain
+                        .currentInvocationEvidence()
+                        ?.observedFailure === fatal,
+                    )
                     throw later
                 },
             ),
@@ -268,12 +270,10 @@ class OwnedRuntimeNativeTest : BaseIntegrationTest() {
                 assertIs<ExecutionEnd.Finished>(it.executionEnd().toCompletableFuture().get(10, TimeUnit.SECONDS))
             }
             assertFailsWith<ContainmentViolationException> {
-                Mazewall.callContained(
-                    runtime,
-                    domain,
+                domain.call(
                     Callable {
                     assertFailsWith<ContainmentViolationException> {
-                        Mazewall.callContained(runtime, domain, Callable { Files.readString(Path.of(file)) })
+                        domain.call(Callable { Files.readString(Path.of(file)) })
                     }
                     42
                 },
