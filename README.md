@@ -122,7 +122,7 @@ Try it end-to-end with:
 
 | Boundary / Constraint | Current behavior |
 |---|---|
-| **Tier 1 `NO_EXEC_HOTSPOT` mutual exclusion** | Fails closed once any Mazewall Seccomp filter is installed on the host JVM (`ContainmentChildLaunch.requireUnfiltered`). |
+| **Tier 1 `ProcessLockdown.Preset.MAZEWALL` mutual exclusion** | Fails closed once any Mazewall Seccomp filter is installed on the host JVM (`ContainmentChildLaunch.requireUnfiltered`). |
 | **No `prlimit64` / `setrlimit` resource quotas** | Linux `rlimits` share/affect same-UID state (`RLIMIT_NPROC`) or break runtimes (`RLIMIT_AS`); use outer container/VM limits or delegated cgroup v2. |
 | **L4 port rules only (no L7 SSRF filtering)** | `AllowTcpConnect(ports)` filters TCP ports on Landlock ABI v4+ (Linux 6.7+) and blocks UDP DNS. It does not inspect hostnames or IPs (localhost/IMDS); pair `DenyAll` or an external egress proxy for L7 control. |
 | **Linux / glibc / static `PT_INTERP` bounds** | Linux `x86_64` qualified; `STRICT` requires `glibc >= 2.34` (`posix_spawn_file_actions_addclosefrom_np`) and outer container profiles allowing `close_range`. `#!` shebang scripts are rejected. |
@@ -301,8 +301,7 @@ The filter is applied via Linux `prctl`/`seccomp` — the same mechanism Docker 
 
 <!-- consumer: readme-owned -->
 ```kotlin
-import io.mazewall.enforcer.api.ProcessPolicies
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessLockdown
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.InProcessDomain
@@ -313,14 +312,13 @@ import java.util.concurrent.Callable
 // Trusted platform-thread bootstrap, before application pools start.
 // This application needs no later child processes, including Portal workers.
 fun bootstrapOwnedRuntime(): ManagedRuntime = ManagedRuntime.open(
-    RuntimeProfile.HOTSPOT_JIT,
-    ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT),
+    ProcessLockdown.Preset.MAZEWALL,
     Duration.ofSeconds(10), // preparation deadline
     Duration.ofSeconds(10), // bounded close deadline
 )
 
 fun prepareOwnedDomain(runtime: ManagedRuntime): InProcessDomain = runtime.prepare(
-    WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build(),
+    WorkerPolicyBuilder.denyList().build(),
     DomainLimits(workers = 4, maxAdmissions = 64),
 )
 
@@ -355,17 +353,16 @@ The `:profiler` module observes your workload during a test run and **generates 
 
 <!-- consumer: readme-profile -->
 ```kotlin
-import io.mazewall.enforcer.api.Policy
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.profiler.api.MazewallProfiler
 
 fun discoverCandidate(workload: () -> Unit) {
     MazewallProfiler.open().use { session ->
         val result = session.profile { workload() }
-        val base = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
-            .base(Policy.PURE_COMPUTE_UNSAFE)
-            .forRuntime(RuntimeProfile.HOTSPOT_JIT)
+        val base = WorkerPolicyBuilder.denyList()
+            .blockProcessCreation()
+            .blockNetwork()
+            .blockFilesystemMutations()
             .build()
         println(result.toRuntimeProfileYaml("workload")) // SBOB v0.4.0 RuntimeProfile YAML
         println(result.toProfileDocumentJson()) // behavior AND measured coverage
@@ -393,7 +390,7 @@ mazewall operates in two tiers. Think of it as the difference between the buildi
 │  │                                                                │ │
 │  │  ┌─────────── JVM Process ────────────────────────────────┐   │ │
 │  │  │                                                         │   │ │
-│  │  │  [Tier 1] installOnProcess(NO_EXEC_HOTSPOT)            │   │ │
+│  │  │  [Tier 1] ProcessLockdown.install(Preset.MAZEWALL)       │   │ │
 │  │  │  Nothing in this JVM ever spawns a shell               │   │ │
 │  │  │                                                         │   │ │
 │  │  │  ┌─ HTTP Thread Pool ──┐  ┌─ YAML Import Pool ───────┐ │   │ │
@@ -412,7 +409,7 @@ mazewall operates in two tiers. Think of it as the difference between the buildi
 
 | Tier | API | Scope | Purpose |
 |---|---|---|---|
-| **Tier 1** | `ContainedExecutors.installOnProcess(Policy.NO_EXEC_HOTSPOT)` | Entire JVM | Global backstop — no `execve`/`execveat`/`memfd_create`/`io_uring_*`; HotSpot JIT may still create executable mappings |
+| **Tier 1** | `ProcessLockdown.install(ProcessLockdown.Preset.MAZEWALL)` | Entire JVM | Global backstop — no `execve`/`execveat`/`memfd_create`/`io_uring_*`; HotSpot JIT may still create executable mappings |
 | **Tier 2** | `ManagedRuntime.prepare` + `InProcessDomain.call` | Owned platform workers | Required installation before synchronous body entry; finite admission and owned retirement |
 
 > [!IMPORTANT]
@@ -456,15 +453,15 @@ Never swallow, downgrade, or silently bypass `EPERM` or `EACCES` in production e
 
 ---
 
-## Built-In Policies
+## Built-In Presets & Policy Builders
 
-| Policy | Blocks | Plain English | Typical use |
+| API | Blocks | Plain English | Typical use |
 |---|---|---|---|
-| `Policy.NO_EXEC_HOTSPOT` | `execve`, `execveat`, `memfd_create`, `io_uring_setup`, `io_uring_enter` (JIT `mmap(PROT_EXEC)` allowed) | No shell / memfd / io_uring; HotSpot can still compile | Process-wide startup on a JIT JVM — install this first |
-| `Policy.NO_EXEC` | Same syscalls **plus** `PROT_EXEC` mmap/mprotect denies | W^X-style; can fatal HotSpot if installed process-wide | AOT / no further code generation only |
-| `Policy.NO_NETWORK` | `connect`, `socket`, `sendmsg`, `io_uring_*` | Denies creation and connection of new sockets on the contained thread | XML/YAML/CSV parsers, file format processors |
-| `Policy.PURE_COMPUTE` | Exec + network + filesystem writes + `mmap(PROT_EXEC)`, with JVM classpath auto-whitelisted | Reads code, touches nothing else | Image processing, crypto, ML inference |
-| `Policy.PURE_COMPUTE_UNSAFE` | Same as above, without the JVM classpath whitelist | Strictest possible — may crash on lazy classloading | Pre-warmed, fully initialized workers only |
+| `ProcessLockdown.Preset.MAZEWALL` | `execve`, `execveat`, `memfd_create`, `io_uring_*`, cross-process inspection (JIT `mmap(PROT_EXEC)` allowed) | No shell / memfd / io_uring; HotSpot can still compile | Process-wide startup on a JIT JVM — install this first |
+| `ProcessLockdown.Preset.ELASTICSEARCH` | Upstream Elasticsearch-compatible syscall denylist | Compatibility baseline mirroring ES's bootstrap filter | Migrations from Elasticsearch's syscall filter |
+| `ProcessLockdown.Preset.OPENSEARCH` | Upstream OpenSearch-compatible syscall denylist | Compatibility baseline mirroring OpenSearch's bootstrap filter | Migrations from OpenSearch's syscall filter |
+| `ProcessPolicyBuilder.denyList()` | Configurable via `.blockProcessCreation()`, `.blockNetwork()`, `.blockFilesystemMutations()`, `.denyExecutableMappings()` | Custom process-wide baseline (no Landlock filesystem mutators) | Specialized Tier 1 baselines passed to `ManagedRuntime.open(...)` or `ProcessLockdown.builder(...).withPolicy(...)` |
+| `WorkerPolicyBuilder.denyList()` | Configurable via `.blockProcessCreation()`, `.blockNetwork()`, `.blockFilesystemMutations()`, `.denyExecutableMappings()`, `.filesystem(...)` | Custom thread-scoped policy with optional Landlock rules | Owned `InProcessDomain` workers (XML/YAML/CSV parsers, compute) |
 
 Policies are composable via a builder — see [GETTING_STARTED.md](GETTING_STARTED.md#building-a-custom-policy).
 
@@ -520,7 +517,7 @@ and regression checks.
 
 ---
 
-The library is actively developed. Core sandboxing (`NO_EXEC`, `NO_NETWORK`, `PURE_COMPUTE`) and the profiler workflow have automated test coverage, but APIs and behavior can change. Before evaluating it in an application, reproduce the relevant demonstrations, use dedicated platform-thread pools, install the process-wide baseline first, and review the [threat model](docs/architecture/security-model.md) and [backlog](docs/internals/backlog/).
+The library is actively developed. Core sandboxing (`ProcessLockdown.Preset.*`, `ProcessPolicyBuilder`, `WorkerPolicyBuilder`) and the profiler workflow have automated test coverage, but APIs and behavior can change. Before evaluating it in an application, reproduce the relevant demonstrations, use dedicated platform-thread pools, install the process-wide baseline first, and review the [threat model](docs/architecture/security-model.md) and [backlog](docs/internals/backlog/).
 
 ---
 

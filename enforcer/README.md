@@ -28,14 +28,12 @@ including when its return value is ignored:
 
 <!-- consumer: enforcer-policy -->
 ```kotlin
-import io.mazewall.enforcer.api.ProcessPolicies
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 
 fun operationPolicy() = run {
-    val worker = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
-    worker.base(ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT))
-    worker.base(ProcessPolicies.denyNetwork(RuntimeProfile.HOTSPOT_JIT))
+    val worker = WorkerPolicyBuilder.denyList()
+    worker.blockProcessCreation()
+    worker.blockNetwork()
     worker.allowFsRead("/app/input")
     worker.allowFsWrite("/app/output")
     worker.build()
@@ -53,10 +51,9 @@ Worker filesystem intent can also be assigned explicitly:
 <!-- consumer: enforcer-deny-all -->
 ```kotlin
 import io.mazewall.enforcer.api.FileSystemPolicy
-import io.mazewall.enforcer.api.RuntimeProfile
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 
-fun denyAllFilesystem() = WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT)
+fun denyAllFilesystem() = WorkerPolicyBuilder.denyList()
     .filesystem(FileSystemPolicy.DenyAll)
     .build()
 ```
@@ -139,7 +136,7 @@ process reaping use non-pinning `epoll`/`pidfd` channels.
   streams and any `proxyChannel` (plus `RemoteSandboxedProcess` cleaner teardown).
   Use `captureOutput(timeout, maxBytes = SandboxedProcess.DEFAULT_CAPTURE_CAP)` to
   drain stdout and stderr concurrently without 64 KiB pipe buffer deadlocks.
-- **Mutually exclusive with Tier 1 `NO_EXEC`:** `MazewallProcess.start` fails
+- **Mutually exclusive with Tier 1 `ProcessLockdown.Preset.MAZEWALL`:** `MazewallProcess.start` fails
   closed once any Mazewall Seccomp filter is installed on the host JVM.
 - **One-shot ephemeral fork mediation (`denyChildProcessFork`):** Enabling
   `denyChildProcessFork(true)` on `MazewallProcess.Builder` blocks `fork`,
@@ -236,9 +233,7 @@ installation before readiness. Worker count and logical admission are finite.
 
 <!-- consumer: enforcer-owned -->
 ```kotlin
-import io.mazewall.enforcer.api.Mazewall
-import io.mazewall.enforcer.api.ProcessPolicies
-import io.mazewall.enforcer.api.RuntimeProfile
+import io.mazewall.enforcer.api.ProcessLockdown
 import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.InProcessDomain
@@ -247,22 +242,20 @@ import java.time.Duration
 import java.util.concurrent.Callable
 
 fun bootstrapContainedRuntime(): ManagedRuntime = ManagedRuntime.open(
-    RuntimeProfile.HOTSPOT_JIT,
-    ProcessPolicies.denyProcessCreation(RuntimeProfile.HOTSPOT_JIT),
+    ProcessLockdown.Preset.MAZEWALL,
     Duration.ofSeconds(10), // required preparation deadline
     Duration.ofSeconds(10), // bounded close deadline
 )
 
 fun prepareContainedDomain(runtime: ManagedRuntime): InProcessDomain = runtime.prepare(
-    WorkerPolicyBuilder.denyList(RuntimeProfile.HOTSPOT_JIT).build(),
+    WorkerPolicyBuilder.denyList().build(),
     DomainLimits(workers = 4, maxAdmissions = 64),
 )
 
 fun containedValue(
-    runtime: ManagedRuntime,
     domain: InProcessDomain,
     workload: Callable<Int>,
-): Int = Mazewall.callContained(runtime, domain, workload)
+): Int = domain.call(workload)
 ```
 
 The application lifecycle owner retains the returned runtime before preparing a
@@ -315,7 +308,7 @@ results and unrelated helper executors are outside that contract. Nested asynchr
 dispatch is rejected. Canonical synchronous calls nest inline only in the exact
 active domain; different or unknown scopes are rejected before entry. Library-observed
 nested containment/transition failure remains unsuccessful even if caught by business
-code. `Mazewall.currentInvocationEvidence()` exposes read-only current evidence and
+code. `InProcessDomain.currentInvocationEvidence()` exposes read-only current evidence and
 does not claim detection of unobserved/swallowed kernel errors. Thread-scoped workers
 share JVM memory/descriptors and are not a complete ACE boundary. A process baseline
 that forbids child launch also prevents later Portal or supervisor startup; establish
@@ -339,8 +332,8 @@ original cause and observed/inferred category. Unobserved swallowed errors canno
 be recovered by `currentInvocationEvidence()`.
 
 HotSpot background compiler threads do not establish that every executable mapping
-occurs outside the worker. Select `HOTSPOT_JIT` before restrictive composition;
-raw `NO_EXEC`/`PURE_COMPUTE` mapping denial is not unconditionally thread-local safe.
+occurs outside the worker. Keep executable mappings enabled (`allowMmapExec()`) before restrictive composition;
+raw `denyExecutableMappings()` denial is not unconditionally thread-local safe on HotSpot.
 
 ---
 
