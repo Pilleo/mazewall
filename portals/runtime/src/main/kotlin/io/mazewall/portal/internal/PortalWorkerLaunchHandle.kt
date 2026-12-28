@@ -31,6 +31,9 @@ internal interface PortalWorkerLaunchHandle {
         timeout: Long,
         unit: TimeUnit,
     ): Boolean
+
+    /** Registers a best-effort asynchronous callback invoked when the worker OS process exits. */
+    fun onExit(callback: (Int?) -> Unit) {}
 }
 
 internal class DirectPortalWorkerLaunch(
@@ -75,6 +78,18 @@ internal class DirectPortalWorkerLaunch(
         timeout: Long,
         unit: TimeUnit,
     ): Boolean = child.waitFor(timeout, unit)
+
+    override fun onExit(callback: (Int?) -> Unit) {
+        val _ = child.onExit().thenAccept { proc ->
+            val code =
+                try {
+                    proc.exitValue()
+                } catch (_: IllegalThreadStateException) {
+                    null
+                }
+            callback(code)
+        }
+    }
 }
 
 internal class IsolatedPortalWorkerLaunch(
@@ -110,4 +125,8 @@ internal class IsolatedPortalWorkerLaunch(
         } catch (_: TimeoutException) {
             false
         }
+
+    override fun onExit(callback: (Int?) -> Unit) {
+        val _ = process.onExit().thenAccept { _ -> callback(null) }
+    }
 }

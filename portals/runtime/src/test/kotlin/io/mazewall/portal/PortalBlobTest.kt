@@ -40,7 +40,7 @@ class PortalBlobTest {
     @Test
     fun `fromBytes round-trips read-only buffer and stream and enforces immutability seals`() {
         assumeTrue(isLinux)
-        val payload = ByteArray(100_000) { (it * 31 + 7).toByte() }
+        val payload = ByteArray(PortalBlob.INLINE_THRESHOLD_BYTES + 100) { (it * 31 + 7).toByte() }
         val requiredSeals =
             NativeConstants.F_SEAL_SEAL or
                 NativeConstants.F_SEAL_SHRINK or
@@ -87,12 +87,13 @@ class PortalBlobTest {
     }
 
     @Test
-    fun `empty blob skips mmap and returns empty read-only buffer and EOF stream`() {
+    fun `empty blob stays inline with zero memfd and mmap syscalls`() {
         assumeTrue(isLinux)
         val recorder = RecordingEngine()
 
         PortalBlob.fromBytes(ByteArray(0), recorder).use { blob ->
             assertEquals(0L, blob.sizeBytes)
+            assertTrue(blob.isInline)
             val buffer = blob.asReadOnlyByteBuffer()
             assertTrue(buffer.isReadOnly)
             assertEquals(0, buffer.remaining())
@@ -103,7 +104,7 @@ class PortalBlobTest {
                 assertEquals(-1, stream.read(ByteArray(4), 0, 4))
             }
         }
-        assertEquals(1, recorder.closeCount)
+        assertEquals(0, recorder.closeCount)
     }
 
     @Test
@@ -113,15 +114,16 @@ class PortalBlobTest {
 
         PortalBlob.fromStream(ByteArrayInputStream(ByteArray(0)), 0L, recorder).use { empty ->
             assertEquals(0L, empty.sizeBytes)
+            assertTrue(empty.isInline)
         }
-        assertEquals(1, recorder.closeCount)
+        assertEquals(0, recorder.closeCount)
 
         val failure =
             assertFailsWith<PortalCallException> {
                 PortalBlob.fromStream(ByteArrayInputStream(byteArrayOf(1)), 0L, recorder)
             }
         assertEquals(PortalInvocationEvidence.NOT_STARTED, failure.evidence)
-        assertEquals(2, recorder.closeCount)
+        assertEquals(0, recorder.closeCount)
     }
 
     @Test
@@ -133,9 +135,10 @@ class PortalBlobTest {
             PortalBlob.fromStream(ByteArrayInputStream(ByteArray(0)), -1L, recorder)
         }
 
-        val data = "portal-memfd-stream".encodeToByteArray()
+        val data = ByteArray(PortalBlob.INLINE_THRESHOLD_BYTES + 16) { (it * 7 + 3).toByte() }
         val source = ZeroReadCloseTrackingStream(data)
         PortalBlob.fromStream(source, data.size.toLong(), recorder).use { blob ->
+            assertFalse(blob.isInline)
             assertEquals(data.size.toLong(), blob.sizeBytes)
             assertContentEquals(data, blob.asInputStream().use { it.readBytes() })
             assertFalse(source.closed)
@@ -183,10 +186,11 @@ class PortalBlobTest {
         assumeTrue(isLinux)
         val baseline = NativeMapping.snapshotLive().map { it.id }.toSet()
         val recorder = RecordingEngine()
-        val blob = PortalBlob.fromBytes(byteArrayOf(10, 20, 30, 40), recorder)
+        val payload = ByteArray(PortalBlob.INLINE_THRESHOLD_BYTES + 4) { (it + 10).toByte() }
+        val blob = PortalBlob.fromBytes(payload, recorder)
 
         val buffer = blob.asReadOnlyByteBuffer()
-        assertEquals(10, buffer.get(0))
+        assertEquals(payload[0], buffer.get(0))
         val stream = blob.asInputStream()
 
         blob.close()

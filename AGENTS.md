@@ -44,7 +44,7 @@ Read the nearest module instructions before changing code:
 - [platform/AGENTS.md](platform/AGENTS.md): FFM layouts, syscall metadata, native-engine isolation.
 - [enforcer/AGENTS.md](enforcer/AGENTS.md): containment, JVM floor, Loom, Landlock, and native safety.
 - [profiler/AGENTS.md](profiler/AGENTS.md): USER_NOTIF, ptrace/Yama, and profiler protocol.
-- [portals/runtime/AGENTS.md](portals/runtime/AGENTS.md), [portals/codegen/AGENTS.md](portals/codegen/AGENTS.md), [portals/worker/AGENTS.md](portals/worker/AGENTS.md), and [portals/processor/AGENTS.md](portals/processor/AGENTS.md): broker/worker process isolation.
+- [portals/runtime/AGENTS.md](portals/runtime/AGENTS.md), [portals/codegen/AGENTS.md](portals/codegen/AGENTS.md), [portals/worker/AGENTS.md](portals/worker/AGENTS.md), [portals/processor/AGENTS.md](portals/processor/AGENTS.md), and [portals/testing/AGENTS.md](portals/testing/AGENTS.md): broker/worker process isolation.
 - [sbob/AGENTS.md](sbob/AGENTS.md): static SBoB analysis, X-Ray scanning, AOT/GraalVM sealing, and runtime agent enforcement.
 
 Skills live in `.agents/skills/` and are loaded when their task applies; do not inline their procedures here. Follow [the code-quality standards](.agents/CODE_QUALITY.md) for design and implementation.

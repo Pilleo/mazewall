@@ -33,6 +33,7 @@ import io.mazewall.portal.internal.MultiplexedPool
 import io.mazewall.portal.internal.PortalBrokerPolicy
 import io.mazewall.portal.internal.PortalCallAdmission
 import io.mazewall.portal.internal.PortalCgroupController
+import io.mazewall.portal.internal.PortalDeathDispatcher
 import io.mazewall.portal.internal.PortalElasticScaler
 import io.mazewall.portal.internal.PortalInvocationRetirement
 import io.mazewall.portal.internal.PortalLifecycleCounters
@@ -53,6 +54,7 @@ import io.mazewall.portal.internal.awaitBrokerStartup
 import io.mazewall.portal.internal.awaitMaintenance
 import io.mazewall.portal.internal.callAdmittedFlow
 import io.mazewall.portal.internal.invokeEncodedWithAuxiliary
+import io.mazewall.portal.internal.markSlotProtocolViolation
 import io.mazewall.portal.internal.newBrokerCallContext
 import io.mazewall.portal.internal.raiseBrokerFailure
 import io.mazewall.portal.internal.resolveBrokerIsolationGroup
@@ -212,6 +214,7 @@ public class ProcessBroker internal constructor(
         lifecycleGate = Any(),
     )
     private val isolationGroup = resolveBrokerIsolationGroup(workerLaunch, policy)
+    private val deathDispatcher = PortalDeathDispatcher(logger)
     private val lifecycleCounters = PortalLifecycleCounters()
     private val startupRetirement = StartupRetirement(sockets, cgroupController, logger)
     private val slotDestroyer = SlotDestroyer(
@@ -222,6 +225,7 @@ public class ProcessBroker internal constructor(
         { lifecycle -> observationRef.updateAndGet { it.copy(workerLifecycle = lifecycle, retirementCount = it.retirementCount + 1L) } },
         { report -> observationRef.updateAndGet { it.copy(crashCount = it.crashCount + 1L, oomKillCount = if (report.oomKilled) it.oomKillCount + 1L else it.oomKillCount, lastCrash = report) } },
         isolationGroup,
+        onDeathObserved = deathDispatcher::publish,
     )
     private val workerOwnership = WorkerOwnership(
         policy = policy,
@@ -235,6 +239,8 @@ public class ProcessBroker internal constructor(
             multiplexedPool?.signalAvailable()
         },
         logger = logger,
+        isolationGroup = isolationGroup,
+        onDeathObserved = deathDispatcher::publish,
     )
     private val startupHandshake = StartupHandshake(
         workerProfile = workerProfile,
@@ -291,6 +297,10 @@ public class ProcessBroker internal constructor(
             observationRef.updateAndGet { it.copy(invocation = timing) }
         }.withReleaseAfterCall(recycleCoordinator::releaseAfterCall)
             .withIsolationGroup(isolationGroup)
+            .withProtocolViolationHandler { slot, reason ->
+                markSlotProtocolViolation(slot, reason)
+                val _ = observationRef.updateAndGet { it.copy(protocolViolationCount = it.protocolViolationCount + 1L) }
+            }
 
     private val observationRef = AtomicReference(BrokerObservation())
 
@@ -486,7 +496,10 @@ public class ProcessBroker internal constructor(
             .copy(cgroupUsage = cgroupUsage, lastWorkerLifecycle = obs.workerLifecycle, workerPids = pids, lastInvocation = obs.invocation)
             .withLifecycleDiagnostics(spawned.get().toLong(), obs.retirementCount, obs.oomKillCount, obs.crashCount, obs.lastCrash)
             .withLifecycleCounters(cnt.standbyHitCount, cnt.standbyMissCount, cnt.scaleFromZeroSpawnCount, cnt.deterministicRecycleCounts)
+            .withProtocolViolationCount(obs.protocolViolationCount)
     }
+
+    internal fun registerDeathListener(listener: java.util.function.Consumer<PortalDeathEvent>): AutoCloseable = deathDispatcher.register(listener)
 
     internal fun asHandle(): PortalBrokerHandle = PortalBrokerHandle(this)
 
@@ -748,6 +761,7 @@ public class ProcessBroker internal constructor(
         val operationsStopped = operations.await(deadline)
         var capturesStopped = false
         cleanup.attemptStep("generation capture ownership", failures) { capturesStopped = generationCaptures.retire(deadline) }
+        cleanup.attemptStep("death notification dispatcher shutdown", failures) { deathDispatcher.shutdown() }
         return capturesStopped && operationsStopped && maintenanceStopped && startupStopped && workerOwnership.allOwnedResourcesRetired(cleanup)
     }
 

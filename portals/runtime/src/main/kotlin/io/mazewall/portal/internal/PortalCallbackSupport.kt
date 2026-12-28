@@ -5,6 +5,7 @@ import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
+import io.mazewall.portal.PortalMalformedPayloadException
 import io.mazewall.portal.PortalRemoteCallException
 import io.mazewall.portal.ProcessBroker
 import io.mazewall.portal.spi.PortalFrame
@@ -90,6 +91,8 @@ internal class CallbackExchange<T>(
     val replyLease: PortalReplyBudget.ReplyLease?,
     val hooks: CallAttemptHooks,
     val callbackHandler: PortalCallbackHandler,
+    val slot: WorkerSlot? = null,
+    val onProtocolViolation: ((WorkerSlot, String) -> Unit)? = null,
 )
 
 internal fun <T> exchangeWithCallbacks(
@@ -120,6 +123,8 @@ internal fun <T> exchangeWithCallbacks(
             replyLease = replyLease,
             hooks = hooks,
             callbackHandler = callbackHandler,
+            slot = slot,
+            onProtocolViolation = context.onProtocolViolation,
         ),
     )
 }
@@ -209,18 +214,28 @@ private fun <T> serviceCallbackYield(
     exchange: CallbackExchange<T>,
     payload: PortalPayload,
 ) {
+    val violationSlot = exchange.slot
+    val violationHook = exchange.onProtocolViolation
+    val frame =
+        if (violationSlot != null && violationHook != null) {
+            PortalProtocolViolationContext.ActiveFrame(violationSlot, violationSlot.workerEpoch) { reason ->
+                violationHook(violationSlot, reason)
+            }
+        } else {
+            null
+        }
     val replyBytes =
         try {
             PortalCallbackContext.withoutHandler {
-                exchange.callbackHandler.handle(payload.unsafeBytes())
+                val invoke: () -> ByteArray = { exchange.callbackHandler.handle(payload.unsafeBytes()) }
+                if (frame != null) PortalProtocolViolationContext.withFrame(frame, invoke) else invoke()
             }
         } catch (failure: PortalCallException) {
-            throw PortalCallException(
-                "portal callback failed: ${failure.message ?: "callback call exception"}",
-                PortalInvocationEvidence.UNKNOWN_COMPLETION,
-                failure,
-            )
+            throwCallbackFailure(frame, failure)
         }
+    frame?.reportedReason?.get()?.let { reported ->
+        throw PortalMalformedPayloadException(reported)
+    }
     val replyFrame =
         PortalFrame(
             PortalKind.CallbackReply,
@@ -230,6 +245,20 @@ private fun <T> serviceCallbackYield(
             0,
         )
     exchange.wire.sendReply(replyFrame)
+}
+
+private fun throwCallbackFailure(
+    frame: PortalProtocolViolationContext.ActiveFrame?,
+    failure: PortalCallException,
+): Nothing {
+    frame?.reportedReason?.get()?.let { reported ->
+        throw PortalMalformedPayloadException(reported, cause = failure)
+    }
+    throw PortalCallException(
+        "portal callback failed: ${failure.message ?: "callback call exception"}",
+        PortalInvocationEvidence.UNKNOWN_COMPLETION,
+        failure,
+    )
 }
 
 private fun <T> finishCallbackWithPayload(
@@ -243,4 +272,6 @@ private fun <T> finishCallbackWithPayload(
         currentState = exchange.hooks.currentState,
         onStateChange = exchange.hooks.onStateChange,
         releaseWorker = exchange.hooks.releaseWorker,
+        slot = exchange.slot,
+        onProtocolViolation = exchange.onProtocolViolation,
     )

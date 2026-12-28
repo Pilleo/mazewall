@@ -34,6 +34,7 @@ internal data class BrokerObservation(
     val oomKillCount: Long = 0L,
     val crashCount: Long = 0L,
     val lastCrash: io.mazewall.portal.PortalWorkerCrashReport? = null,
+    val protocolViolationCount: Long = 0L,
 )
 
 internal data class BrokerRuntimeState(

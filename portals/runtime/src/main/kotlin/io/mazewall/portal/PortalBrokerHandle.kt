@@ -24,4 +24,7 @@ internal class PortalBrokerHandle(
     fun diagnostics(): ExecutionDiagnostics = delegate.diagnostics()
 
     fun currentDeadline(): Deadline? = PortalInvocationRetirement.deadline(delegate)
+
+    @OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+    fun registerDeathListener(listener: java.util.function.Consumer<PortalDeathEvent>): AutoCloseable = delegate.registerDeathListener(listener)
 }

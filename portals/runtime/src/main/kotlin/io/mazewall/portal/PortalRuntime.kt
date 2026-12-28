@@ -1,4 +1,5 @@
 @file:Suppress("ForbiddenImport") // SUPPRESSION-RATIONALE: [reflection-boundary] Host service stubs require java.lang.reflect.Proxy/Method/InvocationTargetException.
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
 
 package io.mazewall.portal
 
@@ -49,6 +50,8 @@ public class PortalRuntime private constructor(
     public val denials: PortalDenialReader = PortalDenialReader(options.observation != null)
     private val audit = options.observation?.let { PortalAuditMonitor(it, denials) }
     private val logSink: PortalWorkerLogSink? = options.logSink
+    private val deathListeners = java.util.concurrent.CopyOnWriteArrayList<java.util.function.Consumer<PortalDeathEvent>>()
+    private val brokerDeathRegistrations = ConcurrentHashMap<ProcessBroker, MutableList<AutoCloseable>>()
 
     /** Binds a host mapping to one generated service and its owned process group. */
     @OptIn(ExperimentalStdlibApi::class)
@@ -236,6 +239,27 @@ public class PortalRuntime private constructor(
             }.also { ensureOpen() }
     }
 
+    /**
+     * Registers a push listener notified asynchronously whenever a worker process dies or is
+     * retired across any isolation group in this runtime. Closing the returned handle unregisters it.
+     */
+    @io.mazewall.enforcer.api.MazewallExperimental
+    public fun registerDeathListener(listener: java.util.function.Consumer<PortalDeathEvent>): AutoCloseable {
+        deathListeners.add(listener)
+        val regs = ArrayList<AutoCloseable>()
+        for (manifest in config.manifests.distinctBy { it.isolationGroup }) {
+            brokers.ready(manifest.isolationGroup)?.let { broker ->
+                val reg = broker.registerDeathListener(listener)
+                regs.add(reg)
+                brokerDeathRegistrations.computeIfAbsent(broker) { java.util.Collections.synchronizedList(ArrayList()) }.add(reg)
+            }
+        }
+        return AutoCloseable {
+            deathListeners.remove(listener)
+            regs.forEach(AutoCloseable::close)
+        }
+    }
+
     /** Returns local group health without contacting or controlling a worker. */
     public fun health(): List<PortalServiceHealth> =
         config.manifests
@@ -287,7 +311,13 @@ public class PortalRuntime private constructor(
                             minWorkers = config.minWorkerProcesses(manifest),
                         ),
                     )
-                }) { it.start() }
+                }) { broker ->
+                    deathListeners.forEach { listener ->
+                        val reg = broker.registerDeathListener(listener)
+                        brokerDeathRegistrations.computeIfAbsent(broker) { java.util.Collections.synchronizedList(ArrayList()) }.add(reg)
+                    }
+                    broker.start()
+                }
             },
             onFailure = { failure ->
                 if (failure is PortalRuntimeClosedException) throw failure
@@ -299,6 +329,11 @@ public class PortalRuntime private constructor(
         val retirement = io.mazewall.platform.fd
             .ResourceRetirement()
         retirement.attempt { audit?.closed() }
+        retirement.attempt {
+            deathListeners.clear()
+            brokerDeathRegistrations.values.forEach { regs -> regs.forEach(AutoCloseable::close) }
+            brokerDeathRegistrations.clear()
+        }
         retirement.attempt { brokers.retire() }
         retirement.attempt { proxies.clear() }
         retirement.finish()

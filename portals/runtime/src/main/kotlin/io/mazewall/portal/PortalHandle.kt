@@ -1,4 +1,5 @@
 @file:Suppress("ForbiddenImport") // SUPPRESSION-RATIONALE: [reflection-boundary] Pinned remote @PortalHandle proxies require java.lang.reflect.Proxy/Method.
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
 
 package io.mazewall.portal
 
@@ -130,6 +131,20 @@ public object PortalHandles {
             }
         return contract.cast(proxy)
     }
+
+    /** Registers a broker-authoritative worker death listener on a [PortalRuntime]. */
+    @JvmStatic
+    public fun onDeath(
+        runtime: PortalRuntime,
+        listener: java.util.function.Consumer<PortalDeathEvent>,
+    ): AutoCloseable = runtime.registerDeathListener(listener)
+
+    /** Registers a broker-authoritative worker death listener on an [IsolatedPortal]. */
+    @JvmStatic
+    public fun onDeath(
+        portal: IsolatedPortal<*>,
+        listener: java.util.function.Consumer<PortalDeathEvent>,
+    ): AutoCloseable = portal.registerDeathListener(listener)
 
     // SUPPRESSION-RATIONALE: [kotlin-variance] Array.orEmpty() returns Array<out Any?> which is incompatible with Array<Any?> callback signature.
     @Suppress("UseOrEmpty")

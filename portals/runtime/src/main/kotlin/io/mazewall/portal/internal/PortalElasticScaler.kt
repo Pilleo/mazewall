@@ -3,6 +3,7 @@ package io.mazewall.portal.internal
 import io.mazewall.enforcer.api.ContainmentChildLaunch
 import io.mazewall.portal.PortalRecycleReason
 import io.mazewall.portal.PortalRuntimeLimits
+import io.mazewall.portal.SlotRetirementReason
 import io.mazewall.portal.spi.ProcessBrokerLifecycle
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledFuture

@@ -25,7 +25,7 @@ configure<KtlintExtension> {
 tasks.register("test") {
     group = "verification"
     description = "Runs host tests for every portal-family module"
-    dependsOn(":portals:runtime:test", ":portals:codegen:test", ":portals:worker:test", ":portals:processor:test")
+    dependsOn(":portals:runtime:test", ":portals:codegen:test", ":portals:worker:test", ":portals:processor:test", ":portals:testing:test")
 }
 
 tasks.register("integrationTest") {
@@ -35,11 +35,11 @@ tasks.register("integrationTest") {
 }
 
 tasks.named("build") {
-    dependsOn(":portals:runtime:build", ":portals:codegen:build", ":portals:worker:build", ":portals:processor:build")
+    dependsOn(":portals:runtime:build", ":portals:codegen:build", ":portals:worker:build", ":portals:processor:build", ":portals:testing:build")
 }
 
 tasks.named("check") {
     group = "verification"
     description = "Runs all portal-family verification tasks"
-    dependsOn(":portals:runtime:check", ":portals:codegen:check", ":portals:worker:check", ":portals:processor:check", ":portals:integrationTest")
+    dependsOn(":portals:runtime:check", ":portals:codegen:check", ":portals:worker:check", ":portals:processor:check", ":portals:testing:check", ":portals:integrationTest")
 }

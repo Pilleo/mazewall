@@ -1,3 +1,5 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
 package io.mazewall.portal.internal
 import io.mazewall.enforcer.api.ContainmentChildLaunch
 import io.mazewall.platform.fd.CleanupFailures
@@ -12,10 +14,13 @@ import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.portal.PortalCallException
+import io.mazewall.portal.PortalDeathEvent
 import io.mazewall.portal.PortalInstanceMode
+import io.mazewall.portal.PortalTenantContext
 import io.mazewall.portal.PortalWorkerCrashReport
 import io.mazewall.portal.PortalWorkerLifecycle
 import io.mazewall.portal.PortalWorkerLifecycleState
+import io.mazewall.portal.SlotRetirementReason
 import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.ProcessBrokerLifecycle
 import io.mazewall.portal.spi.ProcessBrokerLifecycleEvent
@@ -300,107 +305,10 @@ internal class BrokerRegistries(
     val retiringSlots: MutableSet<WorkerSlot> = Collections.newSetFromMap(ConcurrentHashMap()),
 )
 
-internal class SlotDestroyer(
-    private val sockets: SocketManager,
-    private val cgroupController: PortalCgroupController,
-    private val registries: BrokerRegistries,
-    private val logger: Logger,
-    private val onRetiredLifecycle: (PortalWorkerLifecycle) -> Unit,
-    private val onCrashObserved: (PortalWorkerCrashReport) -> Unit = {},
-    private val isolationGroup: String = "default",
-) {
-    @Volatile private var onSlotRetired: ((WorkerSlot) -> Unit)? = null
-
-    fun attachOnSlotRetired(callback: (WorkerSlot) -> Unit) {
-        onSlotRetired = callback
-    }
-
-    fun captureCrashReport(
-        slot: WorkerSlot,
-        deadline: Deadline? = null,
-    ) {
-        val _ = slot.retirementLock.withRetirementDeadlineOrInterrupted(deadline) {
-            if (slot.fullyRetired) return@withRetirementDeadlineOrInterrupted
-            PortalSlotCrashReporter.captureBeforeRetirement(slot, cgroupController, logger, deadline, onCrashObserved)
-        }
-    }
-
-    @IgnorableReturnValue
-    fun destroySlot(
-        slot: WorkerSlot,
-        deadline: Deadline? = null,
-    ): Boolean =
-        slot.retirementLock.withRetirementDeadlineOrInterrupted(deadline) {
-            if (slot.fullyRetired) return@withRetirementDeadlineOrInterrupted true
-            val cleanup = ResourceRetirement()
-            val failures = mutableListOf<BrokerCleanupFailure>()
-            // Sample cgroup, exit status, and buffered output strictly before tearing down cgroup or pump.
-            cleanup.attemptStep("worker crash diagnostics", failures) {
-                PortalSlotCrashReporter.captureBeforeRetirement(slot, cgroupController, logger, deadline, onCrashObserved)
-            }
-            WorkerResourceBundle.retireInto(
-                tracker = slot.retirement,
-                cleanup = cleanup,
-                sockets = sockets,
-                cgroups = cgroupController,
-                deadline = deadline,
-                spec =
-                    WorkerRetirementSpec(
-                        labelPrefix = "worker",
-                        auditCanary = null,
-                        landlockCanary = null,
-                        scratchDir = slot.direct?.scratchDir,
-                        finalizeAbsent = true,
-                        unreapedMessage = "portal worker did not exit after forced termination",
-                        unstoppedMessage = "portal worker output pump did not exit",
-                    ),
-                output = slot.process.output,
-                audit = slot.direct?.audit,
-                endpoint = slot.direct?.endpoint,
-                failures = failures,
-            )
-            val attemptFailure = recordCleanupOutcome(slot, cleanup, failures)
-            if (slot.fullyRetired) finalizeRetiredSlot(slot)
-            attemptFailure?.let(::raiseBrokerFailure)
-            slot.fullyRetired
-        } ?: false
-
-    private fun recordCleanupOutcome(
-        slot: WorkerSlot,
-        cleanup: ResourceRetirement,
-        failures: List<BrokerCleanupFailure>,
-    ): Throwable? {
-        val attemptFailure = cleanup.finishFailure()
-        if (attemptFailure != null) slot.retirementFailure = CleanupFailures.merge(slot.retirementFailure, attemptFailure)
-        WorkerResourceBundle.logFailures(logger, failures)
-        return attemptFailure
-    }
-
-    private fun finalizeRetiredSlot(slot: WorkerSlot) {
-        val retiredLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.RETIRED, slot.process.brokerPid)
-        synchronized(registries.lifecycleGate) {
-            onRetiredLifecycle(retiredLifecycle)
-            registries.trackedSlots.remove(slot)
-            registries.retiringSlots.remove(slot)
-            registries.provisionalSlots.remove(slot)
-        }
-        val report = slot.crash.report.get()
-        PortalJfrBridge.sink.recordRetire(
-            isolationGroup = isolationGroup,
-            pid = slot.process.brokerPid,
-            reason = slot.crash.retirementReason.name,
-            crashed = report != null,
-            oomKilled = report?.oomKilled == true,
-            exitCode = report?.exitCode ?: slot.process.exitCodeOrNull() ?: -1,
-        )
-        onSlotRetired?.invoke(slot)
-        val retirementFailure = slot.retirementFailure
-        if (retirementFailure == null) slot.retired.complete(Unit) else slot.retired.completeExceptionally(retirementFailure)
-    }
-}
-
 internal enum class RecycleReason { CALLER_TIMEOUT, WORKER_FAILURE, DETERMINISTIC_RECYCLE }
 
+// SUPPRESSION-RATIONALE: [legacy-owner] Pre-existing WorkerOwnership coordinator plus ReplacementState holder guarded by lifecycleGate / serial maintenance executor.
+@Suppress("ConcurrentMutableStateBudget")
 internal class WorkerOwnership(
     private val policy: PortalBrokerPolicy,
     private val registries: BrokerRegistries,
@@ -410,6 +318,8 @@ internal class WorkerOwnership(
     private val setLifecycle: (ProcessBrokerLifecycle) -> Unit,
     private val onStartedLifecycle: (PortalWorkerLifecycle) -> Unit,
     internal val logger: Logger,
+    private val isolationGroup: String = "default",
+    private val onDeathObserved: (PortalDeathEvent) -> Unit = {},
 ) {
     private sealed interface ReplacementGateResult {
         data object Proceed : ReplacementGateResult
@@ -429,8 +339,7 @@ internal class WorkerOwnership(
     internal val inFlightSpawns = AtomicInteger(0)
 
     @Volatile private var recycleCoordinator: PortalRecycleCoordinator? = null
-    private var replacementAttempts = emptyList<Long>() // Owned by the serial maintenance executor.
-    private var cooldownUntilNanos: Long? = null // Guarded by registries.lifecycleGate.
+    private val replacement = ReplacementState() // budgetState/cooldownUntilNanos guarded by registries.lifecycleGate.
     private val scheduledRecycles = WeakHashMap<WorkerSlot, Unit>() // Guarded by registries.lifecycleGate.
 
     fun attachRecycleCoordinator(coordinator: PortalRecycleCoordinator) {
@@ -450,7 +359,9 @@ internal class WorkerOwnership(
         dead: WorkerSlot,
         reason: RecycleReason = RecycleReason.WORKER_FAILURE,
     ) {
-        if (dead.crash.retirementReason != SlotRetirementReason.WORKER_FAILURE) {
+        if (dead.crash.retirementReason != SlotRetirementReason.WORKER_FAILURE &&
+            dead.crash.retirementReason != SlotRetirementReason.PROTOCOL_VIOLATION
+        ) {
             dead.crash.retirementReason = when (reason) {
                 RecycleReason.WORKER_FAILURE -> SlotRetirementReason.WORKER_FAILURE
                 RecycleReason.CALLER_TIMEOUT -> SlotRetirementReason.CALLER_TIMEOUT
@@ -620,7 +531,20 @@ internal class WorkerOwnership(
             return
         }
         val nowNanos = System.nanoTime()
-        when (val decision = RestartBudgetWindow.request(budget, replacementAttempts, nowNanos)) {
+        val cooledIfProbe = synchronized(registries.lifecycleGate) {
+            if (!replacement.lastSpawnWasProbe) return@synchronized null
+            replacement.lastSpawnWasProbe = false
+            RestartBudgetWindow.onProbeFailed(budget, replacement.budgetState, nowNanos).also { replacement.budgetState = it }
+        }
+        if (cooledIfProbe != null) {
+            val until = (cooledIfProbe.phase as? RestartCircuitPhase.Cooldown)?.untilNanos ?: (nowNanos + budget.windowNanos)
+            enterCooldown(until, (until - nowNanos).coerceAtLeast(1L))
+            return
+        }
+        val step = synchronized(registries.lifecycleGate) {
+            RestartBudgetWindow.request(budget, replacement.budgetState, RestartCrashKind.CALL, nowNanos).also { replacement.budgetState = it.state }
+        }
+        when (val decision = step.decision) {
             is RestartBudgetDecision.CooldownUntil ->
                 enterCooldown(decision.untilNanos, (decision.untilNanos - nowNanos).coerceAtLeast(1L))
             RestartBudgetDecision.Exhausted ->
@@ -636,8 +560,8 @@ internal class WorkerOwnership(
     ) {
         val shouldSchedule = synchronized(registries.lifecycleGate) {
             if (getLifecycle() != ProcessBrokerLifecycle.Running) return
-            val previous = cooldownUntilNanos
-            cooldownUntilNanos = untilNanos
+            val previous = replacement.cooldownUntilNanos
+            replacement.cooldownUntilNanos = untilNanos
             previous != untilNanos
         }
         if (shouldSchedule) scheduleAfterCooldown(delayNanos)
@@ -645,11 +569,11 @@ internal class WorkerOwnership(
 
     fun isRestartCooldownActive(nowNanos: Long = System.nanoTime()): Boolean =
         synchronized(registries.lifecycleGate) {
-            val until = cooldownUntilNanos ?: return false
+            val until = replacement.cooldownUntilNanos ?: return false
             if (until - nowNanos > 0L) {
                 true
             } else {
-                cooldownUntilNanos = null
+                replacement.cooldownUntilNanos = null
                 false
             }
         }
@@ -663,9 +587,9 @@ internal class WorkerOwnership(
             if (!registries.idle.isEmpty() || registries.trackedSlots.isNotEmpty() || registries.provisionalSlots.isNotEmpty()) {
                 return false
             }
-            val until = cooldownUntilNanos ?: return false
+            val until = replacement.cooldownUntilNanos ?: return false
             if (until - nowNanos <= 0L) {
-                cooldownUntilNanos = null
+                replacement.cooldownUntilNanos = null
                 return false
             }
             until - deadline.nanoTime >= 0L
@@ -683,15 +607,24 @@ internal class WorkerOwnership(
         if (reason == RecycleReason.CALLER_TIMEOUT || reason == RecycleReason.DETERMINISTIC_RECYCLE) return ReplacementGateResult.Proceed
         val budget = policy.restartBudget ?: return ReplacementGateResult.Proceed
         val nowNanos = System.nanoTime()
-        return when (val decision = RestartBudgetWindow.request(budget, replacementAttempts, nowNanos)) {
-            is RestartBudgetDecision.Allowed -> {
-                replacementAttempts = decision.attempts
-                synchronized(registries.lifecycleGate) { cooldownUntilNanos = null }
-                ReplacementGateResult.Proceed
+        val tenantId = PortalTenantContext.currentTenant()
+        val decision = synchronized(registries.lifecycleGate) {
+            val step = RestartBudgetWindow.request(budget, replacement.budgetState, RestartCrashKind.CALL, nowNanos, tenantId = tenantId)
+            replacement.budgetState = step.state
+            when (val d = step.decision) {
+                is RestartBudgetDecision.Allowed -> {
+                    replacement.lastSpawnWasProbe = d.isHalfOpenProbe
+                    replacement.cooldownUntilNanos = null
+                }
+                is RestartBudgetDecision.CooldownUntil,
+                RestartBudgetDecision.Exhausted,
+                -> replacement.lastSpawnWasProbe = false
             }
-            is RestartBudgetDecision.CooldownUntil -> {
-                ReplacementGateResult.Cooldown(decision.untilNanos, (decision.untilNanos - nowNanos).coerceAtLeast(1L))
-            }
+            step.decision
+        }
+        return when (decision) {
+            is RestartBudgetDecision.Allowed -> ReplacementGateResult.Proceed
+            is RestartBudgetDecision.CooldownUntil -> ReplacementGateResult.Cooldown(decision.untilNanos, (decision.untilNanos - nowNanos).coerceAtLeast(1L))
             RestartBudgetDecision.Exhausted -> {
                 stopAdmissionAfterWorkerLoss("Portal worker restart budget exhausted")
                 ReplacementGateResult.Stop
@@ -701,7 +634,7 @@ internal class WorkerOwnership(
 
     internal fun stopAdmissionAfterWorkerLoss(reason: String) {
         synchronized(registries.lifecycleGate) {
-            cooldownUntilNanos = null
+            replacement.cooldownUntilNanos = null
             val current = getLifecycle()
             if (current == ProcessBrokerLifecycle.Running) {
                 setLifecycle(ProcessBrokerLifecycleMachine.evaluate(current, ProcessBrokerLifecycleEvent.WorkerLost(reason)).state)
@@ -712,7 +645,9 @@ internal class WorkerOwnership(
     /** Moves a ready slot into the live pool while the caller holds the lifecycle gate. */
     fun publishSlot(acquired: AcquiredWorker): Boolean {
         if (registries.idle.remainingCapacity() == 0) return false
-        cooldownUntilNanos = null
+        replacement.cooldownUntilNanos = null
+        replacement.budgetState = RestartBudgetWindow.onWorkerReady(replacement.budgetState)
+        replacement.lastSpawnWasProbe = false
         registries.trackedSlots.add(acquired.slot)
         check(registries.provisionalSlots.remove(acquired.slot)) { "portal worker was not registered before publication" }
         acquired.slot.direct
@@ -720,6 +655,19 @@ internal class WorkerOwnership(
             ?.markPublished()
         recycleCoordinator?.onSlotPublished(acquired.slot)
         check(registries.idle.offer(acquired.slot)) { "portal idle queue unexpectedly full during publication" }
+        acquired.slot.process.onExit { exitCode ->
+            val current = getLifecycle()
+            if (current == ProcessBrokerLifecycle.Running &&
+                acquired.slot.crash.retirementReason == SlotRetirementReason.SHUTDOWN
+            ) {
+                acquired.slot.crash.retirementReason = SlotRetirementReason.WORKER_FAILURE
+            }
+            if (acquired.slot.crash.deathNotified
+                .compareAndSet(false, true)
+            ) {
+                onDeathObserved(PortalSlotCrashReporter.buildDeathEvent(isolationGroup, acquired.slot, exitCodeOverride = exitCode))
+            }
+        }
         onStartedLifecycle(acquired.startedLifecycle)
         return true
     }
