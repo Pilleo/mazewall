@@ -8,6 +8,7 @@ internal data class RuntimePortalLaunchSpec(
     val implementationClassName: String,
     val schemaFingerprint: String,
     val guestClasspath: List<Path>,
+    val pinnedReadOnlyPaths: Map<Path, FileIdentity> = emptyMap(),
 )
 
 /** Shared CLI arguments and strict validation rules for `Portals.isolate` runtime workers. */
