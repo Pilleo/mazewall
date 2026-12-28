@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit
 class SupervisorSessionHandlerTest {
     @Test
     fun `reactor adapter yields across control IO and leaves reply to the terminal lease`() {
-        val fixture = SupervisorBoundaryFixture()
+        SupervisorBoundaryFixture().use { fixture ->
         NativeArena.ofConfined().use { arena ->
             with(arena) {
                 fixture.handler().retireAfter { handler ->
@@ -55,11 +55,12 @@ class SupervisorSessionHandlerTest {
                 }
             }
         }
+        }
     }
 
     @Test
     fun `notification receive retries EINTR and sends exactly one confirmed reply`() {
-        val fixture = SupervisorBoundaryFixture()
+        SupervisorBoundaryFixture().use { fixture ->
         var receives = 0
         val replies = fixture.engine.onIoctl
         fixture.engine.onIoctl = { fd, command, buffer ->
@@ -95,11 +96,12 @@ class SupervisorSessionHandlerTest {
         }
         assertEquals(2, receives)
         assertEquals(listOf(KernelReply(42, 0, 1, false)), fixture.replies)
+        }
     }
 
     @Test
     fun `native send failure terminates instead of falling through into a second reply`() {
-        val fixture = SupervisorBoundaryFixture()
+        SupervisorBoundaryFixture().use { fixture ->
         fixture.replyResult = SupervisorBoundaryFixture.failure(13)
         NativeArena.ofConfined().use { arena ->
             with(arena) {
@@ -125,11 +127,12 @@ class SupervisorSessionHandlerTest {
         }
         assertEquals(1, fixture.replies.size)
         assertEquals(1, fixture.sockets.closeCalledCount.get())
+        }
     }
 
     @Test
     fun `request write failure surfaces ControlSocketFailure without emitting a reply`() {
-        val fixture = SupervisorBoundaryFixture()
+        SupervisorBoundaryFixture().use { fixture ->
         fixture.engine.memory.onWrite = { _, _, _ -> SupervisorBoundaryFixture.failure(13) }
         NativeArena.ofConfined().use { arena ->
             with(arena) {
@@ -150,11 +153,12 @@ class SupervisorSessionHandlerTest {
             }
         }
         assertEquals(0, fixture.replies.size)
+        }
     }
 
     @Test
     fun `VM errors propagate without being mistaken for policy denials`() {
-        val fixture = SupervisorBoundaryFixture()
+        SupervisorBoundaryFixture().use { fixture ->
         fixture.engine.memory.onWrite = { _, _, _ -> throw OutOfMemoryError("test heap exhaustion") }
         NativeArena.ofConfined().use { arena ->
             with(arena) {
@@ -174,11 +178,12 @@ class SupervisorSessionHandlerTest {
             }
         }
         assertEquals(0, fixture.replies.size)
+        }
     }
 
     @Test
     fun `post-terminal poll cannot emit another reply`() {
-        val fixture = SupervisorBoundaryFixture()
+        SupervisorBoundaryFixture().use { fixture ->
         NativeArena.ofConfined().use { arena ->
             with(arena) {
                 fixture.handler().retireAfter { handler ->
@@ -202,6 +207,7 @@ class SupervisorSessionHandlerTest {
             }
         }
         assertEquals(1, fixture.replies.size)
+        }
     }
 
     context(arena: NativeArena)

@@ -322,11 +322,19 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
         import io.mazewall.portal.codegen.testapi.StrictContractService
         import io.mazewall.portal.codegen.testapi.StrictContractServicePortalDispatcher
         import io.mazewall.portal.codegen.testapi.StrictDto
-        private fun idFor(name: String): PortalMethod.Generated {
-            val method = StrictContractService::class.java.methods.single { it.name == name }
-            val key = StrictContractService::class.java.name + "#" + method.name + "#" + method.parameterTypes.joinToString(",") { it.name }
-            return PortalMethod.Generated((key.hashCode() and Int.MAX_VALUE) % 1_000_000_000 + 1_000)
-        }
+        private fun idFor(name: String): PortalMethod.Generated =
+            when (name) {
+                "unitOp" -> PortalMethod.Generated(StrictContractServicePortalDispatcher.UNITOP_METHOD_ID)
+                "echoInt" -> PortalMethod.Generated(StrictContractServicePortalDispatcher.ECHOINT_METHOD_ID)
+                "echoBool" -> PortalMethod.Generated(StrictContractServicePortalDispatcher.ECHOBOOL_METHOD_ID)
+                "echoString" -> PortalMethod.Generated(StrictContractServicePortalDispatcher.ECHOSTRING_METHOD_ID)
+                "echoMap" -> PortalMethod.Generated(StrictContractServicePortalDispatcher.ECHOMAP_METHOD_ID)
+                "buildDto" -> PortalMethod.Generated(StrictContractServicePortalDispatcher.BUILDDTO_METHOD_ID)
+                "acceptDto" -> PortalMethod.Generated(StrictContractServicePortalDispatcher.ACCEPTDTO_METHOD_ID)
+                "acceptPair" -> PortalMethod.Generated(StrictContractServicePortalDispatcher.ACCEPTPAIR_METHOD_ID)
+                "readGrant" -> PortalMethod.Generated(StrictContractServicePortalDispatcher.READGRANT_METHOD_ID)
+                else -> error("unknown method: " + name)
+            }
         private fun expectMalformed(block: () -> Unit) {
             try {
                 block()
@@ -698,11 +706,15 @@ class PortalCodegenFunctionalTest : PortalCodegenFunctionalTestBase() {
         import io.mazewall.portal.PortalInvocationEvidence
         import io.mazewall.portal.wire.PortalMethod
         import io.mazewall.portal.wire.PortalRequestWriter
-        private fun idFor(name: String): PortalMethod.Generated {
-            val method = BoundedEncodeService::class.java.methods.single { it.name == name }
-            val key = BoundedEncodeService::class.java.name + "#" + method.name + "#" + method.parameterTypes.joinToString(",") { it.name }
-            return PortalMethod.Generated((key.hashCode() and Int.MAX_VALUE) % 1_000_000_000 + 1_000)
-        }
+        private fun idFor(name: String): PortalMethod.Generated =
+            when (name) {
+                "listInts" -> PortalMethod.Generated(BoundedEncodeServicePortalDispatcher.LISTINTS_METHOD_ID)
+                "echoString" -> PortalMethod.Generated(BoundedEncodeServicePortalDispatcher.ECHOSTRING_METHOD_ID)
+                "echoStrings" -> PortalMethod.Generated(BoundedEncodeServicePortalDispatcher.ECHOSTRINGS_METHOD_ID)
+                "sendLists" -> PortalMethod.Generated(BoundedEncodeServicePortalDispatcher.SENDLISTS_METHOD_ID)
+                "sendThrowingPojo" -> PortalMethod.Generated(BoundedEncodeServicePortalDispatcher.SENDTHROWINGPOJO_METHOD_ID)
+                else -> error("unknown method: " + name)
+            }
         fun main() {
             var elementReads = 0
             val counting16385 = object : java.util.AbstractList<Int>() {

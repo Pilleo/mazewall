@@ -544,10 +544,6 @@ tasks.named<Test>("test") {
             it.parallelism.set(probeParallelism)
         },
     )
-    // Scoped opt-out for remaining :enforcer:test leaks tracked in issue-430.
-    // gcRescues, NativeArena, NativeMapping, and descendant checks are hard-fail across all suites.
-    systemProperty("mazewall.leakAudit.threads", "false")
-    systemProperty("mazewall.leakAudit.fds", "false")
     jvmArgumentProviders.add(
         objects.newInstance(io.mazewall.build.ManagedFixtureClasspathArgumentProvider::class.java).also { fixtureArgs ->
             fixtureArgs.platformJar.from(resolvedPlatformJar)

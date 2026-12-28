@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test
 class SupervisorPostReplyFailureTest {
     @Test
     fun `unresolved synchronous path is denied before descriptor allocation`() {
-        val fixture = SupervisorBoundaryFixture()
+        SupervisorBoundaryFixture().use { fixture ->
         val fatal = LinkageError("fatal opened-source cleanup")
         fixture.engine.fileSystem.onClose = { fd ->
             fixture.closed += fd.value
@@ -53,6 +53,7 @@ class SupervisorPostReplyFailureTest {
                         }
                 }
             }
+        }
         }
     }
 }

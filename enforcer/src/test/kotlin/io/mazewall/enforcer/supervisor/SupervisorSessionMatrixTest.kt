@@ -61,7 +61,7 @@ class SupervisorSessionMatrixTest {
             Case("injection failure", Arch.AMD64[Syscall.OPEN], { it.injectionResult = SupervisorBoundaryFixture.failure(1) }, expectedError = -1),
         ).map { case ->
             DynamicTest.dynamicTest(case.name) {
-                val fixture = SupervisorBoundaryFixture()
+                SupervisorBoundaryFixture().use { fixture ->
                 case.configure(fixture)
                 NativeArena.ofConfined().use { arena ->
                     with(arena) {
@@ -98,6 +98,7 @@ class SupervisorSessionMatrixTest {
                                 }
                         }
                     }
+                }
                 }
             }
         }
