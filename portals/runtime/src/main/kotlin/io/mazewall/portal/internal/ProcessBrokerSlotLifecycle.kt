@@ -620,12 +620,12 @@ internal class WorkerOwnership(
             return
         }
         val nowNanos = System.nanoTime()
-        when (val decision = PortalReplacementMachine.request(budget, replacementAttempts, nowNanos)) {
-            is PortalReplacementDecision.CooldownUntil ->
+        when (val decision = RestartBudgetWindow.request(budget, replacementAttempts, nowNanos)) {
+            is RestartBudgetDecision.CooldownUntil ->
                 enterCooldown(decision.untilNanos, (decision.untilNanos - nowNanos).coerceAtLeast(1L))
-            PortalReplacementDecision.Exhausted ->
+            RestartBudgetDecision.Exhausted ->
                 stopAdmissionAfterWorkerLoss("Portal worker restart budget exhausted")
-            is PortalReplacementDecision.Allowed ->
+            is RestartBudgetDecision.Allowed ->
                 stopAdmissionAfterWorkerLoss(reason)
         }
     }
@@ -683,16 +683,16 @@ internal class WorkerOwnership(
         if (reason == RecycleReason.CALLER_TIMEOUT || reason == RecycleReason.DETERMINISTIC_RECYCLE) return ReplacementGateResult.Proceed
         val budget = policy.restartBudget ?: return ReplacementGateResult.Proceed
         val nowNanos = System.nanoTime()
-        return when (val decision = PortalReplacementMachine.request(budget, replacementAttempts, nowNanos)) {
-            is PortalReplacementDecision.Allowed -> {
+        return when (val decision = RestartBudgetWindow.request(budget, replacementAttempts, nowNanos)) {
+            is RestartBudgetDecision.Allowed -> {
                 replacementAttempts = decision.attempts
                 synchronized(registries.lifecycleGate) { cooldownUntilNanos = null }
                 ReplacementGateResult.Proceed
             }
-            is PortalReplacementDecision.CooldownUntil -> {
+            is RestartBudgetDecision.CooldownUntil -> {
                 ReplacementGateResult.Cooldown(decision.untilNanos, (decision.untilNanos - nowNanos).coerceAtLeast(1L))
             }
-            PortalReplacementDecision.Exhausted -> {
+            RestartBudgetDecision.Exhausted -> {
                 stopAdmissionAfterWorkerLoss("Portal worker restart budget exhausted")
                 ReplacementGateResult.Stop
             }

@@ -32,7 +32,7 @@ internal sealed interface SupervisorInjectionPlan {
             args: LongArray,
             extracted: SyscallArguments,
         ): SupervisorInjectionPlan =
-            when (injectTarget(SupervisorNotificationMachine.classify(SyscallNumber(nr), arch))) {
+            when (injectTarget(SupervisorNotificationRouter.classify(SyscallNumber(nr), arch))) {
                 is InjectTarget.Open ->
                     when (val how = extracted.openHow) {
                         is OpenHowDecode.Rejected -> Deny(how.errno)

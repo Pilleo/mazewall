@@ -72,7 +72,7 @@ internal object ValidationListenerPreload {
             ContainmentViolationException::class.java.name,
             requireNotNull(ContainmentViolationException::class.java.superclass).name,
             SupervisorSessionHandler::class.java.name,
-            SupervisorNotificationMachine::class.java.name,
+            SupervisorNotificationRouter::class.java.name,
             JvmVerdict::class.java.name,
             JvmVerdict.Deny::class.java.name,
             JvmVerdict.Allow::class.java.name,

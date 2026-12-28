@@ -14,7 +14,7 @@ import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.enforcer.api.restrictFurtherWith
 import io.mazewall.enforcer.internal.supervisor.JvmVerdict
 import io.mazewall.enforcer.internal.supervisor.JvmVerdictParse
-import io.mazewall.enforcer.internal.supervisor.SupervisorNotificationMachine
+import io.mazewall.enforcer.internal.supervisor.SupervisorNotificationRouter
 import io.mazewall.enforcer.internal.supervisor.SupervisorRoute
 import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.seccomp.SupervisedKind
@@ -137,11 +137,11 @@ class StateMachineMatrixAndPropertyTest {
 
     @ParameterizedTest(name = "SupervisorNotification[{0} x {1}]")
     @MethodSource("supervisorMatrix")
-    internal fun `SupervisorNotificationMachine evaluates full kind x verdict matrix`(
+    internal fun `SupervisorNotificationRouter evaluates full kind x verdict matrix`(
         kind: SupervisedKind,
         verdict: JvmVerdict,
     ) {
-        val route = SupervisorNotificationMachine.evaluateJvm(kind, verdict)
+        val route = SupervisorNotificationRouter.evaluateJvm(kind, verdict)
         when (verdict) {
             is JvmVerdict.Deny -> {
                 val abort = assertIs<SupervisorRoute.Abort>(route)
@@ -171,11 +171,11 @@ class StateMachineMatrixAndPropertyTest {
     }
 
     @Test
-    fun `SupervisorNotificationMachine fails closed on unknown wire verdicts`() {
+    fun `SupervisorNotificationRouter fails closed on unknown wire verdicts`() {
         runBlocking<Unit> {
             checkAll(100, Arb.element(-99, -1, 3, 42, Int.MAX_VALUE)) { raw ->
-                assertIs<JvmVerdictParse.Unknown>(SupervisorNotificationMachine.decodeJvmVerdict(raw, 0))
-                val parsed = SupervisorNotificationMachine.parseJvmVerdict(raw, 0)
+                assertIs<JvmVerdictParse.Unknown>(SupervisorNotificationRouter.decodeJvmVerdict(raw, 0))
+                val parsed = SupervisorNotificationRouter.parseJvmVerdict(raw, 0)
                 assertEquals(JvmVerdict.Deny(NativeConstants.EPERM), parsed)
             }
         }
