@@ -210,8 +210,10 @@ public class NativeArenaSuiteLeakListener : LauncherSessionListener {
             )
         }
         val gcRescues = SubprocessPipeCleaner.drainGcRescues()
+        val gcRescueTests = SubprocessPipeCleaner.drainGcRescueTestNames()
         if (gcRescues > 0L) {
-            val report = "NativeArenaSuiteLeakListener detected $gcRescues unclosed descriptor(s) rescued by SubprocessPipeCleaner GC fallback"
+            val attribution = if (gcRescueTests.isNotEmpty()) " (tests: ${gcRescueTests.sorted().joinToString(", ")})" else ""
+            val report = "NativeArenaSuiteLeakListener detected $gcRescues unclosed descriptor(s) rescued by SubprocessPipeCleaner GC fallback$attribution"
             if (!System.getProperty("mazewall.leakAudit.gcRescues").equals("false", ignoreCase = true)) {
                 failures.add(report)
             } else {

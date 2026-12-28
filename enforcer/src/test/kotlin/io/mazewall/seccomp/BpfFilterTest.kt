@@ -30,108 +30,47 @@ class BpfFilterTest {
     private val arch = Arch.AMD64
 
     @Test
-    fun `filter contains arch check`() {
+    fun `filter rejects wrong arch and allows default syscalls on matching arch`() {
         val filter = BpfFilter
             .build(
                 arch,
                 ProcessPolicyBuilder
-            .denyList()
-            .denyExecutableMappings()
-            .build()
-            .definition,
+                    .denyList()
+                    .denyExecutableMappings()
+                    .build()
+                    .definition,
             ).instructions
 
-        // Find LD W ABS 4 (Load architecture audit ID)
-        val ldIndex = filter.indexOfFirst { it.code == 0x20.toShort() && it.k == 4 }
-        assertTrue(ldIndex >= 0, "Filter should contain instruction to load architecture audit ID")
-
-        // Next instruction must be the JEQ audit arch check
-        val jmpIndex = ldIndex + 1
-        val jmpIns = filter[jmpIndex]
-        assertEquals(0x15.toShort(), jmpIns.code, "Next instruction should be JEQ check")
-        assertEquals(Arch.AUDIT_ARCH_X86_64, jmpIns.k, "Filter should check for X86_64 architecture")
-        assertEquals(1, jmpIns.jt, "jt jump offset should be 1 to skip the kill instruction on success")
-        assertEquals(0, jmpIns.jf, "jf jump offset should be 0 to fall through to the kill instruction on failure")
-
-        // If mismatch, fall through to the strict RET SECCOMP_RET_KILL_PROCESS
-        val killIndex = jmpIndex + 1
-        val killIns = filter[killIndex]
-        assertEquals(0x06.toShort(), killIns.code, "Instruction after JEQ should be RET")
-        assertEquals(NativeConstants.SECCOMP_RET_KILL_PROCESS, killIns.k, "Architecture check mismatch should strictly return SECCOMP_RET_KILL_PROCESS")
+        assertEquals(
+            NativeConstants.SECCOMP_RET_KILL_PROCESS,
+            BpfSimulator.simulate(filter, arch[Syscall.READ], Arch.AARCH64.audit),
+            "Architecture mismatch must return SECCOMP_RET_KILL_PROCESS",
+        )
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ALLOW,
+            BpfSimulator.simulate(filter, arch[Syscall.READ], arch.audit),
+            "Empty deny-list policy must allow ordinary syscalls on matching arch",
+        )
     }
 
     @Test
-    fun `filter contains syscall nr load`() {
-        val filter = BpfFilter
-            .build(
-                arch,
-                ProcessPolicyBuilder
-            .denyList()
-            .denyExecutableMappings()
-            .build()
-            .definition,
-            ).instructions
-        // Load syscall NR (LD W ABS 0)
-        val hasSyscallLoad = filter.any { it.code == 0x20.toShort() && it.k == 0 }
-        assertTrue(hasSyscallLoad, "Filter should contain instruction to load syscall number")
-    }
-
-    @Test
-    fun `empty policy allows all syscalls`() {
-        val filter = BpfFilter
-            .build(
-                arch,
-                ProcessPolicyBuilder
-            .denyList()
-            .denyExecutableMappings()
-            .build()
-            .definition,
-            ).instructions
-        // The last instruction should be RET ALLOW
-        val last = filter.last()
-        assertEquals(0x06.toShort(), last.code, "Last instruction should be RET")
-        assertEquals(NativeConstants.SECCOMP_RET_ALLOW, last.k, "Last instruction should return ALLOW")
-    }
-
-    @Test
-    fun `ALLOW_LIST mode has RET DENY as default`() {
+    fun `ALLOW_LIST mode returns default errno for unlisted and ALLOW for listed syscalls`() {
         val policy = ProcessPolicyBuilder
             .denyList()
             .denyExecutableMappings()
-            .defaultAction(
-            io.mazewall.platform.syscall.SeccompAction
-            .ACT_ERRNO(),
-        ).build()
-        val filter = BpfFilter.build(arch, policy.definition).instructions
-        val last = filter.last()
-        assertEquals(0x06.toShort(), last.code)
-        assertEquals(NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM, last.k)
-    }
-
-    @Test
-    fun `ALLOW_LIST mode generates RET ALLOW for listed syscalls`() {
-        val policy =
-            ProcessPolicyBuilder
-                .denyList()
-                .denyExecutableMappings()
-                .defaultAction(
-                    io.mazewall.platform.syscall.SeccompAction
-                    .ACT_ERRNO(),
-                ).allow(Syscall.READ)
-                .build()
+            .defaultAction(SeccompAction.ACT_ERRNO())
+            .allow(Syscall.READ)
+            .build()
         val filter = BpfFilter.build(arch, policy.definition).instructions
 
-        // Simulate the filter for READ: an allow-list policy must return ALLOW (not fall through
-        // to the default errno action, and not match any other NR).
         assertEquals(
             NativeConstants.SECCOMP_RET_ALLOW,
-            evalBpf(filter, Syscall.READ.numberFor(arch)),
+            BpfSimulator.simulate(filter, arch[Syscall.READ], arch.audit),
             "Filter should return ALLOW for listed syscall in ALLOW_LIST mode",
         )
-        // Guard against accidental nr==0 aliasing: a different syscall must get the default action.
         assertEquals(
-            327681, // SECCOMP_RET_ERRNO | EPERM(1)
-            evalBpf(filter, Syscall.CONNECT.numberFor(arch)),
+            NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM,
+            BpfSimulator.simulate(filter, arch[Syscall.CONNECT], arch.audit),
             "Unlisted syscall must receive the default errno action",
         )
     }
@@ -141,237 +80,119 @@ class BpfFilterTest {
         val policy = ProcessPolicyBuilder
             .denyList()
             .denyExecutableMappings()
-            .defaultAction(
-            io.mazewall.platform.syscall.SeccompAction
-            .ACT_ERRNO(),
-        ).build()
+            .defaultAction(SeccompAction.ACT_ERRNO())
+            .build()
         val filter = BpfFilter.build(arch, policy.definition).instructions
 
-        val clone3Nr = arch[Syscall.CLONE3]
-        var found = false
-        for (i in filter.indices) {
-            val f = filter[i]
-            if (f.code == 0x15.toShort() && f.k == clone3Nr) {
-                val next = filter[i + 1]
-                if (next.code == 0x06.toShort() && next.k == (NativeConstants.SECCOMP_RET_ERRNO or 38)) {
-                    found = true
-                    break
-                }
-            }
-        }
-        assertTrue(found, "clone3 should always return ENOSYS")
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.ENOSYS,
+            BpfSimulator.simulate(filter, arch[Syscall.CLONE3], arch.audit),
+            "clone3 should always return ENOSYS",
+        )
     }
 
     @Test
-    fun `testBpfMmapArgumentInspection`() {
-        val policy = ProcessPolicyBuilder
+    fun `mmap, clone, and prctl argument inspections enforce verdicts via BpfSimulator`() {
+        val mmapPolicy = ProcessPolicyBuilder
             .denyList()
             .denyExecutableMappings()
             .unblock(Syscall.MMAP)
-            .build() // NO_EXEC by default blocks mmap exec
-        val filter = BpfFilter.build(arch, policy.definition).instructions
+            .build()
+        val mmapFilter = BpfFilter.build(arch, mmapPolicy.definition).instructions
+        val protExec = 0x4L
+        val protRead = 0x1L
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ALLOW,
+            BpfSimulator.simulate(mmapFilter, arch[Syscall.MMAP], arch.audit, longArrayOf(0L, 4096L, protRead, 0x22L, -1L, 0L)),
+        )
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM,
+            BpfSimulator.simulate(mmapFilter, arch[Syscall.MMAP], arch.audit, longArrayOf(0L, 4096L, protExec, 0x22L, -1L, 0L)),
+        )
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM,
+            BpfSimulator.simulate(mmapFilter, arch[Syscall.MMAP], arch.audit, longArrayOf(0L, 4096L, (1L shl 32) or protRead, 0x22L, -1L, 0L)),
+        )
 
-        // Find JEQ mmap -> check PROT_EXEC
-        val mmapNr = Syscall.MMAP.numberFor(arch)
-        var foundInspection = false
-        for (i in filter.indices) {
-            val f = filter[i]
-            if (f.code == 0x15.toShort() && f.k == mmapNr) {
-                // Loads args[2] HI (offset 32 + 4) and enforces argHi == 0 directly (no vacuous AND 0).
-                val ldArgs = filter[i + 1]
-                val jeqIns = filter[i + 2]
-                if (ldArgs.code == 0x20.toShort() && ldArgs.k == 36 && jeqIns.code == 0x15.toShort() && jeqIns.k == 0) {
-                    foundInspection = true
-                }
-            }
-        }
-        assertTrue(foundInspection, "Filter should inspect mmap arguments for PROT_EXEC with non-vacuous argHi == 0 check")
-    }
-
-    @Test
-    fun `testBpfCloneArgumentInspection`() {
-        val policy = ProcessPolicyBuilder
+        val clonePolicy = ProcessPolicyBuilder
             .denyList()
             .denyExecutableMappings()
             .block(Syscall.CLONE)
             .build()
-        val filter = BpfFilter.build(arch, policy.definition).instructions
-
-        val cloneNr = Syscall.CLONE.numberFor(arch)
-        var foundInspection = false
-        for (i in filter.indices) {
-            val f = filter[i]
-            if (f.code == 0x15.toShort() && f.k == cloneNr) {
-                // Loads args[0] HI (offset 16 + 4) and enforces argHi == 0 directly (no vacuous AND 0),
-                // preventing upper-32-bit flags such as CLONE_INTO_CGROUP (1L << 33) from bypassing the check.
-                val ldArgs = filter[i + 1]
-                val jeqIns = filter[i + 2]
-                if (ldArgs.code == 0x20.toShort() && ldArgs.k == 20 && jeqIns.code == 0x15.toShort() && jeqIns.k == 0) {
-                    foundInspection = true
-                }
-            }
-        }
-        assertTrue(foundInspection, "Filter should inspect clone arguments for CLONE_THREAD with non-vacuous argHi == 0 check")
-    }
-
-    @Test
-    fun `testBpfPrctlArgumentInspection`() {
-        val policy = ProcessPolicyBuilder.denyList().denyExecutableMappings().build() // NO_EXEC protects prctl
-        val filter = BpfFilter.build(arch, policy.definition).instructions
-
-        val prctlNr = Syscall.PRCTL.numberFor(arch)
-        var foundInspection = false
-        for (i in filter.indices) {
-            val f = filter[i]
-            if (f.code == 0x15.toShort() && f.k == prctlNr) {
-                // EqualsAny32 (int ABI): loads ONLY args[0] LO (offset 16); high word ignored
-                val ldArgs = filter[i + 1]
-                if (ldArgs.code == 0x20.toShort() && ldArgs.k == 16) {
-                    foundInspection = true
-                }
-            }
-        }
-        assertTrue(foundInspection, "Filter should inspect prctl arguments")
-    }
-
-    @Test
-    fun `testBpfMaskEquals zero and non-zero`() {
-        val inspections = listOf(
-            SyscallInspection(
-                syscallNumber = 100,
-                argument = SyscallArgument.SECOND,
-                check = ArgCheck.MaskEquals(0x04L, 0x00L),
-                ifMatched = SeccompAction.ACT_ALLOW,
-                ifNotMatched = SeccompAction.ACT_ERRNO(),
-            ),
-            SyscallInspection(
-                syscallNumber = 101,
-                argument = SyscallArgument.THIRD,
-                check = ArgCheck.MaskEquals(0x04L, 0x04L),
-                ifMatched = SeccompAction.ACT_ALLOW,
-                ifNotMatched = SeccompAction.ACT_ERRNO(),
-            ),
+        val cloneFilter = BpfFilter.build(arch, clonePolicy.definition).instructions
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ALLOW,
+            BpfSimulator.simulate(cloneFilter, arch[Syscall.CLONE], arch.audit, longArrayOf(0x00010000L)),
         )
-        val builder = BpfProgram
-            .builder()
-            .checkArch(arch)
-            .loadSyscallNr()
-        val handled = mutableSetOf<Int>()
-        BpfFilter.emitInspections(builder, inspections, false, handled)
-        val instructions = builder.allow().build().instructions
-        assertTrue(handled.contains(100))
-        assertTrue(handled.contains(101))
-
-        // Find JEQ 100
-        val has100 = instructions.any { it.code == 0x15.toShort() && it.k == 100 }
-        assertTrue(has100)
-        // Find JEQ 101
-        val has101 = instructions.any { it.code == 0x15.toShort() && it.k == 101 }
-        assertTrue(has101)
-    }
-
-    @Test
-    fun `testBpfEqualsAny options size variety`() {
-        val inspections = listOf(
-            SyscallInspection(
-                syscallNumber = 200,
-                argument = SyscallArgument.FIRST,
-                check = ArgCheck.EqualsAny(listOf(5L)),
-                ifMatched = SeccompAction.ACT_ALLOW,
-                ifNotMatched = SeccompAction.ACT_ERRNO(),
-            ),
-            SyscallInspection(
-                syscallNumber = 201,
-                argument = SyscallArgument.FIRST,
-                check = ArgCheck.EqualsAny(listOf(10L, 20L)),
-                ifMatched = SeccompAction.ACT_ALLOW,
-                ifNotMatched = SeccompAction.ACT_ERRNO(),
-            ),
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM,
+            BpfSimulator.simulate(cloneFilter, arch[Syscall.CLONE], arch.audit, longArrayOf(1L shl 33)),
         )
-        val builder = BpfProgram
-            .builder()
-            .checkArch(arch)
-            .loadSyscallNr()
-        val handled = mutableSetOf<Int>()
-        BpfFilter.emitInspections(builder, inspections, false, handled)
-        val instructions = builder.allow().build().instructions
-        assertTrue(handled.contains(200))
-        assertTrue(handled.contains(201))
 
-        // Ensure instruction jumps check correct expected values
-        val valuesChecked = instructions.filter { it.code == 0x15.toShort() }.map { it.k }
-        assertTrue(valuesChecked.contains(200))
-        assertTrue(valuesChecked.contains(201))
-        assertTrue(valuesChecked.contains(5))
-        assertTrue(valuesChecked.contains(10))
-        assertTrue(valuesChecked.contains(20))
+        val prctlPolicy = ProcessPolicyBuilder.denyList().denyExecutableMappings().build()
+        val prctlFilter = BpfFilter.build(arch, prctlPolicy.definition).instructions
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ALLOW,
+            BpfSimulator.simulate(prctlFilter, arch[Syscall.PRCTL], arch.audit, longArrayOf(NativeConstants.PR_SET_NAME.toLong())),
+        )
+        assertEquals(
+            NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM,
+            BpfSimulator.simulate(prctlFilter, arch[Syscall.PRCTL], arch.audit, longArrayOf(4L)), // PR_SET_DUMPABLE
+        )
     }
 
     @Test
-    fun `testBpfMaskEquals handles 64-bit values accurately across HI and LO words`() {
-        // e.g. clone() checking CLONE_NEWNET (0x40000000L) and something in HI like 0x0000000100000000L
+    fun `MaskEquals and EqualsAny inspections evaluate 32-bit and 64-bit verdicts accurately`() {
+        val deny = NativeConstants.SECCOMP_RET_ERRNO or NativeConstants.EPERM
+        val allow = NativeConstants.SECCOMP_RET_ALLOW
         val maskVal = 0x0000000140000000L
-        val inspections = listOf(
-            SyscallInspection(
-                syscallNumber = 300,
-                argument = SyscallArgument.FIRST,
-                check = ArgCheck.MaskEquals(maskVal, maskVal),
-                ifMatched = SeccompAction.ACT_ALLOW,
-                ifNotMatched = SeccompAction.ACT_ERRNO(),
-            ),
-        )
-        val builder = BpfProgram
-            .builder()
-            .checkArch(arch)
-            .loadSyscallNr()
-        val handled = mutableSetOf<Int>()
-        BpfFilter.emitInspections(builder, inspections, false, handled)
-        val instructions = builder.allow().build().instructions
-
-        // Check if we find the correct operations on hi and lo bounds:
-        val maskHi = (maskVal ushr 32).toInt() // 1
-        val maskLo = maskVal.toInt() // 0x40000000
-
-        val hasHiMask = instructions.any { it.code == 0x54.toShort() && it.k == maskHi }
-        val hasLoMask = instructions.any { it.code == 0x54.toShort() && it.k == maskLo }
-
-        assertTrue(hasHiMask, "Filter should contain the bitwise AND instruction for the HI half")
-        assertTrue(hasLoMask, "Filter should contain the bitwise AND instruction for the LO half")
-    }
-
-    @Test
-    fun `testBpfEqualsAny handles 64-bit values accurately across HI and LO words`() {
         val largeVal1 = 0x1122334455667788L
         val largeVal2 = -0x778899aabbccddefL
+
         val inspections = listOf(
-            SyscallInspection(
-                syscallNumber = 400,
-                argument = SyscallArgument.FIRST,
-                check = ArgCheck.EqualsAny(listOf(largeVal1, largeVal2)),
-                ifMatched = SeccompAction.ACT_ALLOW,
-                ifNotMatched = SeccompAction.ACT_ERRNO(),
-            ),
+            SyscallInspection(100, SyscallArgument.SECOND, ArgCheck.MaskEquals(0x04L, 0x00L), SeccompAction.ACT_ALLOW, SeccompAction.ACT_ERRNO()),
+            SyscallInspection(101, SyscallArgument.THIRD, ArgCheck.MaskEquals(0x04L, 0x04L), SeccompAction.ACT_ALLOW, SeccompAction.ACT_ERRNO()),
+            SyscallInspection(200, SyscallArgument.FIRST, ArgCheck.EqualsAny(listOf(5L)), SeccompAction.ACT_ALLOW, SeccompAction.ACT_ERRNO()),
+            SyscallInspection(201, SyscallArgument.FIRST, ArgCheck.EqualsAny(listOf(10L, 20L)), SeccompAction.ACT_ALLOW, SeccompAction.ACT_ERRNO()),
+            SyscallInspection(300, SyscallArgument.FIRST, ArgCheck.MaskEquals(maskVal, maskVal), SeccompAction.ACT_ALLOW, SeccompAction.ACT_ERRNO()),
+            SyscallInspection(400, SyscallArgument.FIRST, ArgCheck.EqualsAny(listOf(largeVal1, largeVal2)), SeccompAction.ACT_ALLOW, SeccompAction.ACT_ERRNO()),
         )
-        val builder = BpfProgram
-            .builder()
-            .checkArch(arch)
-            .loadSyscallNr()
+        val builder = BpfProgram.builder().checkArch(arch).loadSyscallNr()
         val handled = mutableSetOf<Int>()
         BpfFilter.emitInspections(builder, inspections, false, handled)
         val instructions = builder.allow().build().instructions
+        assertEquals(setOf(100, 101, 200, 201, 300, 400), handled)
 
-        val hi1 = (largeVal1 ushr 32).toInt()
-        val lo1 = largeVal1.toInt()
-        val hi2 = ((largeVal2 ushr 32)).toInt()
-        val lo2 = largeVal2.toInt()
-
-        // Ensure instruction jumps check correct expected values
-        val valuesChecked = instructions.filter { it.code == 0x15.toShort() }.map { it.k }
-        assertTrue(valuesChecked.contains(400), "Syscall check should be present")
-        assertTrue(valuesChecked.contains(hi1), "HI 1 check should be present")
-        assertTrue(valuesChecked.contains(lo1), "LO 1 check should be present")
-        assertTrue(valuesChecked.contains(hi2), "HI 2 check should be present")
-        assertTrue(valuesChecked.contains(lo2), "LO 2 check should be present")
+        data class Case(
+            val nr: Int,
+            val args: LongArray,
+            val expected: Int,
+        )
+        val cases = listOf(
+            Case(100, longArrayOf(0L, 0x00L, 0L), allow),
+            Case(100, longArrayOf(0L, 0x04L, 0L), deny),
+            Case(101, longArrayOf(0L, 0L, 0x04L), allow),
+            Case(101, longArrayOf(0L, 0L, 0x00L), deny),
+            Case(200, longArrayOf(5L), allow),
+            Case(200, longArrayOf(6L), deny),
+            Case(201, longArrayOf(10L), allow),
+            Case(201, longArrayOf(20L), allow),
+            Case(201, longArrayOf(15L), deny),
+            Case(300, longArrayOf(maskVal or 0xFFL), allow),
+            Case(300, longArrayOf(0x0000000040000000L), deny),
+            Case(300, longArrayOf(0x0000000100000000L), deny),
+            Case(400, longArrayOf(largeVal1), allow),
+            Case(400, longArrayOf(largeVal2), allow),
+            Case(400, longArrayOf(largeVal1 xor 1L), deny),
+            Case(400, longArrayOf(largeVal2 xor (1L shl 32)), deny),
+        )
+        for (case in cases) {
+            assertEquals(
+                case.expected,
+                BpfSimulator.simulate(instructions, case.nr, arch.audit, case.args),
+                "Unexpected verdict for nr=${case.nr} args=${case.args.toList()}",
+            )
+        }
     }
 
     @Test
