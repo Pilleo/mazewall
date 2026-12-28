@@ -6,6 +6,7 @@ import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.RealSocketManager
+import io.mazewall.portal.SlotRetirementReason
 import io.mazewall.portal.internal.BrokerRegistries
 import io.mazewall.portal.internal.DirectWorkerResources
 import io.mazewall.portal.internal.PortalCgroupController
@@ -14,7 +15,6 @@ import io.mazewall.portal.internal.PortalSlotCrashReporter
 import io.mazewall.portal.internal.PortalWorkerLaunchHandle
 import io.mazewall.portal.internal.PortalWorkerOutput
 import io.mazewall.portal.internal.SlotDestroyer
-import io.mazewall.portal.internal.SlotRetirementReason
 import io.mazewall.portal.internal.WorkerSlot
 import io.mazewall.portal.internal.isPeerDeathTransportFailure
 import io.mazewall.portal.spi.PortalChannel

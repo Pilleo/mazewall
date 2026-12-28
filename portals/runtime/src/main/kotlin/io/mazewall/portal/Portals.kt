@@ -50,6 +50,13 @@ public class IsolatedPortal<S : Any> internal constructor(
             ),
         )
 
+    /**
+     * Registers a push listener notified asynchronously whenever a worker process dies or is
+     * retired. Closing the returned handle unregisters it.
+     */
+    @io.mazewall.enforcer.api.MazewallExperimental
+    public fun registerDeathListener(listener: java.util.function.Consumer<PortalDeathEvent>): AutoCloseable = broker.registerDeathListener(listener)
+
     /** Retires the worker process pool and closes the underlying IPC broker. */
     public override fun close() {
         closed.set(true)

@@ -193,6 +193,7 @@ class ArchitectureAtlasTest {
                 ":portals:codegen",
                 ":portals:worker",
                 ":portals:processor",
+                ":portals:testing",
                 ":sbob:annotations",
                 ":sbob:schema",
                 ":sbob:core",

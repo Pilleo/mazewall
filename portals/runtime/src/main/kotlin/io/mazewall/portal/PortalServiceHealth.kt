@@ -67,6 +67,7 @@ public class PortalServiceHealth private constructor(
     public val standbyMissCount: Long get() = snapshot.details.standbyMissCount
     public val scaleFromZeroSpawnCount: Long get() = snapshot.details.scaleFromZeroSpawnCount
     public val deterministicRecycleCounts: Map<PortalRecycleReason, Long> get() = snapshot.details.deterministicRecycleCounts
+    public val protocolViolationCount: Long get() = snapshot.details.protocolViolationCount
 
     public operator fun component1(): String = isolationGroup
 
@@ -163,6 +164,15 @@ public class PortalServiceHealth private constructor(
             ),
         )
 
+    /** Returns a copy with updated semantic protocol violation quarantine count. */
+    public fun withProtocolViolationCount(protocolViolationCount: Long): PortalServiceHealth =
+        PortalServiceHealth(
+            HealthSnapshot.of(
+                state,
+                snapshot.details.copy(protocolViolationCount = protocolViolationCount),
+            ),
+        )
+
     override fun equals(other: Any?): Boolean = other is PortalServiceHealth && other.snapshot == snapshot
 
     override fun hashCode(): Int = snapshot.hashCode()
@@ -193,6 +203,7 @@ public class PortalServiceHealth private constructor(
         val standbyMissCount: Long = 0L,
         val scaleFromZeroSpawnCount: Long = 0L,
         val deterministicRecycleCounts: Map<PortalRecycleReason, Long> = emptyMap(),
+        val protocolViolationCount: Long = 0L,
     )
 
     private sealed interface HealthSnapshot {
@@ -218,6 +229,7 @@ public class PortalServiceHealth private constructor(
                 require(details.standbyHitCount >= 0L) { "portal health standbyHitCount must be non-negative" }
                 require(details.standbyMissCount >= 0L) { "portal health standbyMissCount must be non-negative" }
                 require(details.scaleFromZeroSpawnCount >= 0L) { "portal health scaleFromZeroSpawnCount must be non-negative" }
+                require(details.protocolViolationCount >= 0L) { "portal health protocolViolationCount must be non-negative" }
                 for ((reason, count) in details.deterministicRecycleCounts) {
                     require(count >= 0L) { "portal health deterministicRecycleCounts[$reason] must be non-negative" }
                 }

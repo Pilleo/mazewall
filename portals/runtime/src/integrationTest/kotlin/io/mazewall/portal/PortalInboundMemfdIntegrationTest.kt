@@ -104,7 +104,7 @@ internal class PortalInboundMemfdIntegrationTest {
         @TempDir tempDir: Path,
     ) {
         assumeTrue(isLinux)
-        val payload = patternedBytes(256 * 1024, seed = 99)
+        val payload = patternedBytes(256 * 1024 + 1, seed = 99)
         val sockPath = tempDir.resolve("memfd-scm.sock").toString()
         val server = RealSocketManager.createUnixServer(sockPath)
         try {

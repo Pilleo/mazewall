@@ -11,10 +11,12 @@ module io.mazewall.portal.runtime {
 
     exports io.mazewall.portal.spi to
         io.mazewall.portal.worker,
-        io.mazewall.portal.codegen;
+        io.mazewall.portal.codegen,
+        io.mazewall.portal.testing;
 
     exports io.mazewall.portal.spi.schema to
         io.mazewall.portal.worker,
         io.mazewall.portal.codegen,
-        io.mazewall.portal.processor;
+        io.mazewall.portal.processor,
+        io.mazewall.portal.testing;
 }

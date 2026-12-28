@@ -79,7 +79,7 @@ class PortalInboundMemfdTest {
     fun `reserving mandatory PortalBlob slots prevents preceding large snapshot from starving blob`() {
         assumeTrue(isLinux)
         val largeStreamBytes = ByteArray(PortalRequestWriter.INLINE_SNAPSHOT_THRESHOLD_BYTES + 128) { (it * 5 + 1).toByte() }
-        val blobBytes = ByteArray(16) { (it + 10).toByte() }
+        val blobBytes = ByteArray(PortalBlob.INLINE_THRESHOLD_BYTES + 16) { (it + 10).toByte() }
         PortalBlob.fromBytes(blobBytes).use { blob ->
             // With budget = 1 and 1 reserved mandatory Blob slot, the preceding > 64 KiB snapshot stays inline.
             val tightWriter = PortalRequestWriter().withAuxiliaryFdBudget(1).reserveBlobSlots(1)
@@ -130,16 +130,16 @@ class PortalInboundMemfdTest {
         val closedFailure = assertFailsWith<PortalCallException> { closedWriter.blob(closedBlob) }
         assertEquals(PortalInvocationEvidence.NOT_STARTED, closedFailure.evidence)
 
-        val liveBlob = PortalBlob.fromBytes(byteArrayOf(4, 5, 6))
+        val oversizedBlob = PortalBlob.fromBytes(ByteArray(PortalCodec.MAX_PAYLOAD_BYTES + 1) { 4 })
         try {
             val noBudget = PortalRequestWriter().withAuxiliaryFdBudget(0)
-            val budgetFailure = assertFailsWith<PortalCallException> { noBudget.blob(liveBlob) }
+            val budgetFailure = assertFailsWith<PortalCallException> { noBudget.blob(oversizedBlob) }
             assertEquals(PortalInvocationEvidence.NOT_STARTED, budgetFailure.evidence)
         } finally {
-            liveBlob.close()
+            oversizedBlob.close()
         }
 
-        val ownedTemp = PortalBlob.fromBytes(byteArrayOf(9))
+        val ownedTemp = PortalBlob.fromBytes(ByteArray(PortalBlob.INLINE_THRESHOLD_BYTES + 1) { 9 })
         val primary = IllegalStateException("primary")
         PortalAuxiliaryDescriptors.closeTemporarySafely(listOf(PortalAuxiliaryEntry(ownedTemp, owned = true)), primary)
         assertTrue(ownedTemp.isClosed)
@@ -224,11 +224,16 @@ class PortalInboundMemfdTest {
             val badIndex =
                 PortalRequestWriter()
                     .apply {
+                        byte(1)
                         varint(1)
                         long(3L)
                     }.toByteArray()
             assertFailsWith<PortalMalformedPayloadException> {
                 PortalCodec.Reader(badIndex).withAuxiliaryDescriptors(listOf(cap), 0).portalBlob()
+            }
+            // Invalid PortalBlob mode tag
+            assertFailsWith<PortalMalformedPayloadException> {
+                PortalCodec.Reader(byteArrayOf(2)).portalBlob()
             }
             // Trailing unconsumed auxiliary descriptor
             assertFailsWith<PortalMalformedPayloadException> {
@@ -249,6 +254,7 @@ class PortalInboundMemfdTest {
             val validBlobPayload =
                 PortalRequestWriter()
                     .apply {
+                        byte(1)
                         varint(0)
                         long(3L)
                     }.toByteArray()
@@ -364,14 +370,81 @@ class PortalInboundMemfdTest {
     }
 
     private fun openSealedCap(bytes: ByteArray): Capability.ReadFd {
-        PortalBlob.fromBytes(bytes).use { blob ->
-            return blob.borrowUntil(
-                io.mazewall.platform.lifecycle.Deadline
-                    .afterMillis(1_000),
-                { false },
-            ) { fd ->
-                val dup = LinuxNative.raw.fcntl(fd, NativeConstants.F_DUPFD_CLOEXEC, 0).getFdOrThrow("dup", FileDescriptorRole.Granted)
-                Capability.readFd(dup)
+        val fd =
+            LinuxNative.fileSystem
+                .memfdCreate("mazewall-test-cap", NativeConstants.MFD_CLOEXEC or NativeConstants.MFD_ALLOW_SEALING)
+                .getFdOrThrow("memfd_create", FileDescriptorRole.Memfd)
+        return fd.use(LinuxNative.fileSystem) { memfd ->
+            NativeArena.ofConfined().use { arena ->
+                val seg = arena.allocate(maxOf(bytes.size, 1).toLong())
+                if (bytes.isNotEmpty()) {
+                    io.mazewall.ffi.memory.ManagedSegment
+                        .copy(bytes, 0, seg, 0L, bytes.size)
+                    LinuxNative.memory.write(memfd, seg, bytes.size.toLong()).getOrThrow("write test memfd")
+                }
+            }
+            val requiredSeals =
+                NativeConstants.F_SEAL_SEAL or
+                    NativeConstants.F_SEAL_SHRINK or
+                    NativeConstants.F_SEAL_GROW or
+                    NativeConstants.F_SEAL_WRITE
+            LinuxNative.fileSystem.fcntlAddSeals(memfd, requiredSeals).getOrThrow("seal test memfd")
+            val dup = LinuxNative.raw.fcntl(memfd, NativeConstants.F_DUPFD_CLOEXEC, 0).getFdOrThrow("dup", FileDescriptorRole.Granted)
+            Capability.readFd(dup)
+        }
+    }
+
+    @Test
+    fun `BigBuffer PortalBlob stays inline at or below 256 KiB and non-Linux, spills above threshold on Linux`() {
+        val inlinePayload = ByteArray(PortalBlob.INLINE_THRESHOLD_BYTES) { (it * 31 + 7).toByte() }
+        PortalBlob.fromBytes(inlinePayload).use { blob ->
+            assertTrue(blob.isInline)
+            assertEquals(inlinePayload.size.toLong(), blob.sizeBytes)
+            assertContentEquals(inlinePayload, blob.asInputStream().use { it.readBytes() })
+            val buf = blob.asReadOnlyByteBuffer()
+            assertTrue(buf.isReadOnly)
+            val copy = ByteArray(buf.remaining())
+            buf.get(copy)
+            assertContentEquals(inlinePayload, copy)
+
+            val writer = PortalRequestWriter().withAuxiliaryFdBudget(1).reserveBlobSlots(1)
+            writer.blob(blob)
+            assertTrue(writer.drainAuxiliaryDescriptors().isEmpty())
+            val wire = writer.toByteArray()
+            assertEquals(PortalRequestWriter.BLOB_MODE_INLINE, wire[0])
+            val reader = PortalCodec.Reader(wire)
+            reader.portalBlob().use { decoded ->
+                assertTrue(decoded.isInline)
+                assertContentEquals(inlinePayload, decoded.asInputStream().use { it.readBytes() })
+            }
+            reader.requireExhausted()
+        }
+
+        // CrossPlatformDevOnly (non-Linux): even > 256 KiB stays inline with zero memfd syscalls.
+        val largeNonLinux = ByteArray(PortalBlob.INLINE_THRESHOLD_BYTES + 1024) { (it * 3 + 1).toByte() }
+        PortalBlob.fromBytes(largeNonLinux, LinuxNative, isLinux = false).use { blob ->
+            assertTrue(blob.isInline)
+            assertEquals(largeNonLinux.size.toLong(), blob.sizeBytes)
+            assertContentEquals(largeNonLinux, blob.asInputStream().use { it.readBytes() })
+        }
+
+        // Stream probing stays inline within threshold and on non-Linux.
+        PortalBlob.fromStream(ByteArrayInputStream(inlinePayload), (inlinePayload.size + 64).toLong(), LinuxNative, isLinux = false).use { blob ->
+            assertTrue(blob.isInline)
+            assertContentEquals(inlinePayload, blob.asInputStream().use { it.readBytes() })
+        }
+
+        if (isLinux) {
+            val largeLinux = ByteArray(PortalBlob.INLINE_THRESHOLD_BYTES + 1) { (it * 17 + 9).toByte() }
+            PortalBlob.fromBytes(largeLinux).use { blob ->
+                assertFalse(blob.isInline)
+                assertEquals(largeLinux.size.toLong(), blob.sizeBytes)
+                assertContentEquals(largeLinux, blob.asInputStream().use { it.readBytes() })
+            }
+            PortalBlob.fromStream(ByteArrayInputStream(largeLinux), (largeLinux.size + 64).toLong()).use { blob ->
+                assertFalse(blob.isInline)
+                assertEquals(largeLinux.size.toLong(), blob.sizeBytes)
+                assertContentEquals(largeLinux, blob.asInputStream().use { it.readBytes() })
             }
         }
     }

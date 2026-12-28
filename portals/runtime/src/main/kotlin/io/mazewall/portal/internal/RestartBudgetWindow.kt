@@ -44,9 +44,45 @@ internal data class PortalBrokerPolicy(
     }
 }
 
+internal enum class RestartCrashKind {
+    BOOT,
+    CALL,
+}
+
+internal sealed interface RestartCircuitPhase {
+    data object Closed : RestartCircuitPhase
+
+    data class Backoff(
+        val untilNanos: Long,
+    ) : RestartCircuitPhase
+
+    data class Cooldown(
+        val untilNanos: Long,
+    ) : RestartCircuitPhase
+
+    data class HalfOpen(
+        val probeInFlight: Boolean,
+    ) : RestartCircuitPhase
+}
+
+internal class ReplacementState {
+    var budgetState = RestartBudgetState()
+    var lastSpawnWasProbe = false
+    var cooldownUntilNanos: Long? = null
+}
+
+internal data class RestartBudgetState(
+    val bootAttempts: List<Long> = emptyList(),
+    val callAttempts: List<Long> = emptyList(),
+    val tenantCallAttempts: Map<String, List<Long>> = emptyMap(),
+    val consecutiveFailures: Int = 0,
+    val phase: RestartCircuitPhase = RestartCircuitPhase.Closed,
+)
+
 internal sealed interface RestartBudgetDecision {
     data class Allowed(
         val attempts: List<Long>,
+        val isHalfOpenProbe: Boolean = false,
     ) : RestartBudgetDecision
 
     data class CooldownUntil(
@@ -55,6 +91,11 @@ internal sealed interface RestartBudgetDecision {
 
     data object Exhausted : RestartBudgetDecision
 }
+
+internal data class RestartBudgetStep(
+    val state: RestartBudgetState,
+    val decision: RestartBudgetDecision,
+)
 
 internal object RestartBudgetWindow {
     fun request(
@@ -71,4 +112,167 @@ internal object RestartBudgetWindow {
             RestartBudgetDecision.CooldownUntil(expiring + budget.windowNanos)
         }
     }
+
+    fun request(
+        budget: PortalRestartBudget,
+        state: RestartBudgetState,
+        kind: RestartCrashKind,
+        nowNanos: Long,
+        tenantId: String? = null,
+        jitterSample: Double = 0.5,
+    ): RestartBudgetStep {
+        val maxForKind = when (kind) {
+            RestartCrashKind.BOOT -> budget.maxBootRestarts
+            RestartCrashKind.CALL -> budget.maxCallRestarts
+        }
+        if (maxForKind == 0) {
+            return RestartBudgetStep(state, RestartBudgetDecision.Exhausted)
+        }
+        return when (val phase = state.phase) {
+            is RestartCircuitPhase.HalfOpen -> handleHalfOpen(state, phase)
+            is RestartCircuitPhase.Cooldown -> handleCooldown(state, phase, nowNanos)
+            is RestartCircuitPhase.Backoff -> handleBackoff(budget, state, phase, kind, maxForKind, nowNanos, tenantId, jitterSample)
+            RestartCircuitPhase.Closed -> handleClosed(budget, state, kind, maxForKind, nowNanos, tenantId, jitterSample)
+        }
+    }
+
+    fun onWorkerReady(state: RestartBudgetState): RestartBudgetState =
+        state.copy(
+            consecutiveFailures = 0,
+            phase = RestartCircuitPhase.Closed,
+        )
+
+    fun onProbeFailed(
+        budget: PortalRestartBudget,
+        state: RestartBudgetState,
+        nowNanos: Long,
+        jitterSample: Double = 0.5,
+    ): RestartBudgetState {
+        val nextFailures = state.consecutiveFailures + 1
+        val backoffNanos = computeBackoffNanos(budget, nextFailures, jitterSample)
+        val cooldownDuration = if (backoffNanos > 0L) backoffNanos else budget.windowNanos
+        return state.copy(
+            consecutiveFailures = nextFailures,
+            phase = RestartCircuitPhase.Cooldown(nowNanos + cooldownDuration),
+        )
+    }
+
+    internal fun computeBackoffNanos(
+        budget: PortalRestartBudget,
+        failureCount: Int,
+        jitterSample: Double,
+    ): Long {
+        if (budget.initialBackoffNanos <= 0L || failureCount <= 0) return 0L
+        val shift = (failureCount - 1).coerceAtMost(Long.SIZE_BITS - 2)
+        val raw =
+            if (shift == 0) {
+                budget.initialBackoffNanos
+            } else {
+                val multiplier = 1L shl shift
+                if (budget.initialBackoffNanos > budget.maxBackoffNanos / multiplier) {
+                    budget.maxBackoffNanos
+                } else {
+                    (budget.initialBackoffNanos * multiplier).coerceAtMost(budget.maxBackoffNanos)
+                }
+            }
+        val clampedSample = jitterSample.coerceIn(0.0, 1.0)
+        val jitterDelta = (raw * budget.jitterRatio * (clampedSample * 2.0 - 1.0)).toLong()
+        return (raw + jitterDelta).coerceIn(1L, budget.maxBackoffNanos)
+    }
+
+    private fun handleHalfOpen(
+        state: RestartBudgetState,
+        phase: RestartCircuitPhase.HalfOpen,
+    ): RestartBudgetStep {
+        if (phase.probeInFlight) {
+            return RestartBudgetStep(state, RestartBudgetDecision.CooldownUntil(Long.MAX_VALUE))
+        }
+        val probing = state.copy(phase = RestartCircuitPhase.HalfOpen(probeInFlight = true))
+        return RestartBudgetStep(probing, RestartBudgetDecision.Allowed(state.bootAttempts, isHalfOpenProbe = true))
+    }
+
+    private fun handleCooldown(
+        state: RestartBudgetState,
+        phase: RestartCircuitPhase.Cooldown,
+        nowNanos: Long,
+    ): RestartBudgetStep {
+        if (nowNanos - phase.untilNanos < 0L) {
+            return RestartBudgetStep(state, RestartBudgetDecision.CooldownUntil(phase.untilNanos))
+        }
+        val probing = state.copy(phase = RestartCircuitPhase.HalfOpen(probeInFlight = true))
+        return RestartBudgetStep(probing, RestartBudgetDecision.Allowed(state.bootAttempts, isHalfOpenProbe = true))
+    }
+
+    private fun handleBackoff(
+        budget: PortalRestartBudget,
+        state: RestartBudgetState,
+        phase: RestartCircuitPhase.Backoff,
+        kind: RestartCrashKind,
+        maxForKind: Int,
+        nowNanos: Long,
+        tenantId: String?,
+        jitterSample: Double,
+    ): RestartBudgetStep {
+        if (nowNanos - phase.untilNanos < 0L) {
+            return RestartBudgetStep(state, RestartBudgetDecision.CooldownUntil(phase.untilNanos))
+        }
+        return handleClosed(budget, state.copy(phase = RestartCircuitPhase.Closed), kind, maxForKind, nowNanos, tenantId, jitterSample)
+    }
+
+    private fun handleClosed(
+        budget: PortalRestartBudget,
+        state: RestartBudgetState,
+        kind: RestartCrashKind,
+        maxForKind: Int,
+        nowNanos: Long,
+        tenantId: String?,
+        jitterSample: Double,
+    ): RestartBudgetStep {
+        val attempts =
+            when {
+                kind == RestartCrashKind.BOOT -> state.bootAttempts
+                tenantId != null -> state.tenantCallAttempts[tenantId].orEmpty()
+                else -> state.callAttempts
+            }
+        val inWindow = attempts.dropWhile { nowNanos - it >= budget.windowNanos }
+        if (inWindow.size < maxForKind) {
+            val updatedAttempts = inWindow + nowNanos
+            val nextFailures = state.consecutiveFailures + 1
+            val backoffNanos = computeBackoffNanos(budget, nextFailures, jitterSample)
+            val nextState =
+                updateAttempts(state, kind, tenantId, updatedAttempts).copy(
+                    consecutiveFailures = nextFailures,
+                    phase = if (backoffNanos > 0L) RestartCircuitPhase.Backoff(nowNanos + backoffNanos) else RestartCircuitPhase.Closed,
+                )
+            return RestartBudgetStep(nextState, RestartBudgetDecision.Allowed(updatedAttempts))
+        }
+        val expiring = inWindow[inWindow.size - maxForKind]
+        val windowCooldownUntil = expiring + budget.windowNanos
+        val nextFailures = state.consecutiveFailures + 1
+        val backoffNanos = computeBackoffNanos(budget, nextFailures, jitterSample)
+        val cooldownUntil =
+            if (backoffNanos > 0L && (nowNanos + backoffNanos) - windowCooldownUntil > 0L) {
+                nowNanos + backoffNanos
+            } else {
+                windowCooldownUntil
+            }
+        val cooled =
+            updateAttempts(state, kind, tenantId, inWindow).copy(
+                consecutiveFailures = nextFailures,
+                phase = RestartCircuitPhase.Cooldown(cooldownUntil),
+            )
+        return RestartBudgetStep(cooled, RestartBudgetDecision.CooldownUntil(cooldownUntil))
+    }
+
+    private fun updateAttempts(
+        state: RestartBudgetState,
+        kind: RestartCrashKind,
+        tenantId: String?,
+        updated: List<Long>,
+    ): RestartBudgetState =
+        when {
+            kind == RestartCrashKind.BOOT -> state.copy(bootAttempts = updated)
+            tenantId != null -> state.copy(tenantCallAttempts = state.tenantCallAttempts + (tenantId to updated))
+            else -> state.copy(callAttempts = updated)
+        }
 }

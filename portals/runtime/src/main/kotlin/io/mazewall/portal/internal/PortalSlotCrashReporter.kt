@@ -1,24 +1,24 @@
 package io.mazewall.portal.internal
 
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.diagnostics.MazewallEvents
 import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.portal.PortalDeathEvent
 import io.mazewall.portal.PortalWorkerCrashReport
+import io.mazewall.portal.SlotRetirementReason
 import io.mazewall.portal.spi.retirementWaitMillis
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.logging.Level
 import java.util.logging.Logger
 
-internal enum class SlotRetirementReason {
-    WORKER_FAILURE,
-    CALLER_TIMEOUT,
-    SHUTDOWN,
-}
-
+@OptIn(MazewallExperimental::class)
 internal class SlotCrashState {
     val report = AtomicReference<PortalWorkerCrashReport?>()
     val recorded = AtomicBoolean(false)
+    val deathNotified = AtomicBoolean(false)
 
     @Volatile var retirementReason: SlotRetirementReason = SlotRetirementReason.SHUTDOWN
 
@@ -27,10 +27,33 @@ internal class SlotCrashState {
     @Volatile var awaitGracefulExit: Boolean = false
 }
 
+@OptIn(MazewallExperimental::class)
 internal object PortalSlotCrashReporter {
     private const val CRASH_EXIT_GRACE_MS = 1_000L
     private const val PUMP_DRAIN_GRACE_MS = 200L
     private const val OOM_KILL_EVENT = "oom_kill"
+
+    fun buildDeathEvent(
+        isolationGroup: String,
+        slot: WorkerSlot,
+        exitCodeOverride: Int? = null,
+    ): PortalDeathEvent {
+        val report = slot.crash.report.get()
+        val exitCode = exitCodeOverride ?: report?.exitCode ?: slot.process.exitCodeOrNull()
+        val signal = report?.signal ?: PortalWorkerCrashReport.signalFromExitCode(exitCode)
+        val oomKilled = report?.oomKilled == true
+        return PortalDeathEvent(
+            isolationGroup = isolationGroup,
+            workerPid = slot.process.brokerPid,
+            workerEpoch = slot.workerEpoch,
+            reason = slot.crash.retirementReason,
+            exitCode = exitCode,
+            signal = signal,
+            oomKilled = oomKilled,
+            crashReport = report,
+            timestamp = Instant.now(),
+        )
+    }
 
     fun captureBeforeRetirement(
         slot: WorkerSlot,
@@ -40,7 +63,15 @@ internal object PortalSlotCrashReporter {
         onCrashObserved: (PortalWorkerCrashReport) -> Unit,
     ) {
         if (slot.crash.recorded.get()) return
-        val failureRetirement = slot.crash.retirementReason == SlotRetirementReason.WORKER_FAILURE
+        val failureRetirement =
+            when (slot.crash.retirementReason) {
+                SlotRetirementReason.WORKER_FAILURE,
+                SlotRetirementReason.PROTOCOL_VIOLATION,
+                -> true
+                SlotRetirementReason.CALLER_TIMEOUT,
+                SlotRetirementReason.SHUTDOWN,
+                -> false
+            }
         if (failureRetirement && slot.crash.awaitGracefulExit && slot.process.exitCodeOrNull() == null) {
             awaitDyingProcess(slot.process, deadline)
         }

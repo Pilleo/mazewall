@@ -9,6 +9,7 @@ import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalInvocationTiming
 import io.mazewall.portal.PortalRemoteCallException
 import io.mazewall.portal.PortalWorkerCrashReport
+import io.mazewall.portal.SlotRetirementReason
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalGrantTransfer
 import io.mazewall.portal.spi.PortalKind
@@ -208,10 +209,14 @@ internal class MultiplexedPool(
         cause: Throwable,
     ) {
         if (reason == RecycleReason.WORKER_FAILURE) {
-            recordWorkerFailureMetadata(dead, cause)
+            if (dead.crash.retirementReason != SlotRetirementReason.PROTOCOL_VIOLATION) {
+                recordWorkerFailureMetadata(dead, cause)
+            }
             captureCrashAndScheduleRecycle(dead, reason, cause, captureCrashReportNow, scheduleRecycle)
         } else {
-            if (dead.crash.retirementReason != SlotRetirementReason.WORKER_FAILURE) {
+            if (dead.crash.retirementReason != SlotRetirementReason.WORKER_FAILURE &&
+                dead.crash.retirementReason != SlotRetirementReason.PROTOCOL_VIOLATION
+            ) {
                 dead.crash.retirementReason = SlotRetirementReason.CALLER_TIMEOUT
             }
             scheduleRecycle(dead, reason)
@@ -531,10 +536,12 @@ internal fun <T> callMultiplexedFlow(
     val outcome = try {
         val reply = exchangeMultiplexedFrame(context, slot, mux, permit, fds, dispatch, call, deadline) { callState = it }
         evaluateMultiplexedReply(
+            slot = slot,
             reply = reply,
             decodeReply = decodeReply,
             replyLease = replyLease,
             dispatch = dispatch,
+            onProtocolViolation = context.onProtocolViolation,
             currentState = { callState },
             onStateChange = { callState = it },
             onHealthyOutcome = { healthyOutcome = true },
@@ -573,10 +580,12 @@ internal fun <T> callMultiplexedFlow(
 }
 
 private fun <T> evaluateMultiplexedReply(
+    slot: WorkerSlot,
     reply: PortalFrame,
     decodeReply: (ByteArray) -> T,
     replyLease: PortalReplyBudget.ReplyLease?,
     dispatch: AuxiliaryDispatch,
+    onProtocolViolation: (WorkerSlot, String) -> Unit,
     currentState: () -> PortalBrokerCallState,
     onStateChange: (PortalBrokerCallState) -> Unit,
     onHealthyOutcome: () -> Unit,
@@ -593,6 +602,8 @@ private fun <T> evaluateMultiplexedReply(
                 currentState = currentState,
                 onStateChange = onStateChange,
                 releaseWorker = onHealthyOutcome,
+                slot = slot,
+                onProtocolViolation = onProtocolViolation,
             )
         },
         onRemoteError = { failure ->
@@ -671,7 +682,9 @@ private fun retireFatalMuxSlot(
     destroySlotNow: (WorkerSlot) -> Boolean,
 ): Nothing {
     if (healthyOutcome) raiseBrokerFailure(fatal)
-    slot.crash.retirementReason = SlotRetirementReason.WORKER_FAILURE
+    if (slot.crash.retirementReason != SlotRetirementReason.PROTOCOL_VIOLATION) {
+        slot.crash.retirementReason = SlotRetirementReason.WORKER_FAILURE
+    }
     if (slot.crash.failureReason == null) {
         slot.crash.failureReason = (fatal.message ?: fatal.javaClass.simpleName).take(MAX_CRASH_REASON_CHARS)
     }

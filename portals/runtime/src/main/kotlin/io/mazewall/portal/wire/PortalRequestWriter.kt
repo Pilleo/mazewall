@@ -418,6 +418,8 @@ public class PortalRequestWriter
         public const val INLINE_SNAPSHOT_THRESHOLD_BYTES: Int = 64 * 1024
         internal const val SNAPSHOT_MODE_INLINE: Byte = 0
         internal const val SNAPSHOT_MODE_MEMFD: Byte = 1
+        internal const val BLOB_MODE_INLINE: Byte = 0
+        internal const val BLOB_MODE_MEMFD: Byte = 1
         private const val DEFAULT_INITIAL_CAPACITY: Int = 256
         private const val SNAPSHOT_SCRATCH_BYTES: Int = 8_192
         private const val SHORT_BYTES: Int = 2

@@ -286,7 +286,7 @@ tasks.register<ShrinkTestReflectionRatchet>("shrinkTestReflectionRatchet") {
 }
 
 val discoveredJpmsModulePaths = JpmsModuleDiscoveryPolicy.discoverJpmsModulePaths(layout.projectDirectory.asFile.toPath())
-val rootClasspathJpmsModulePaths = setOf(":platform", ":sbob:schema", ":enforcer", ":profiler", ":portals:runtime", ":portals:worker", ":portals:processor")
+val rootClasspathJpmsModulePaths = setOf(":platform", ":sbob:schema", ":enforcer", ":profiler", ":portals:runtime", ":portals:worker", ":portals:processor", ":portals:testing")
 val coreJpmsModulePaths = discoveredJpmsModulePaths.filterTo(linkedSetOf()) { it in rootClasspathJpmsModulePaths }
 val sbobJpmsModulePaths = discoveredJpmsModulePaths.filterTo(linkedSetOf()) { it !in rootClasspathJpmsModulePaths }
 val sbobJpmsModules =
@@ -363,6 +363,7 @@ val verifyJpmsModules =
                 "io.mazewall.portal.runtime" to setOf("io.mazewall.portal", "io.mazewall.portal.wire"),
                 "io.mazewall.portal.worker" to setOf("io.mazewall.portal.worker"),
                 "io.mazewall.portal.processor" to setOf("io.mazewall.portal.processor"),
+                "io.mazewall.portal.testing" to setOf("io.mazewall.portal.testing"),
                 "io.mazewall.sbob.annotations" to setOf("io.mazewall.sbob.annotations"),
                 "io.mazewall.sbob.schema" to setOf("io.mazewall.sbob.schema"),
                 "io.mazewall.sbob.core" to setOf("io.mazewall.sbob.core"),

@@ -12,7 +12,7 @@ Auto-generated L1 boundary atlas (structural topology only). Regenerate with `./
 
 | Metric | Count | Details |
 |---|---|---|
-| Published modules | 18 | Listed in the module table below |
+| Published modules | 19 | Listed in the module table below |
 | Production `main()` entrypoints | 11 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 2 | `BpfFilter.kt`, `BpfRuleCompiler.kt` |
 | Landlock appliers | 7 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `ProfilerPreparationMain.kt` |
@@ -29,6 +29,7 @@ Auto-generated L1 boundary atlas (structural topology only). Regenerate with `./
 | `:portals:codegen` | automatic | `:platform`, `:portals:runtime`, `:portals:worker` |
 | `:portals:worker` | 1 public | `:enforcer`, `:platform`, `:portals:runtime` |
 | `:portals:processor` | 1 public | `:portals:runtime` |
+| `:portals:testing` | 1 public | `:portals:runtime` |
 | `:sbob:annotations` | 1 public | — |
 | `:sbob:schema` | 1 public | — |
 | `:sbob:core` | 1 public, 1 qualified | `:sbob:annotations`, `:sbob:schema` |
@@ -52,6 +53,7 @@ flowchart LR
     portals_codegen[":portals:codegen"]
     portals_worker[":portals:worker"]
     portals_processor[":portals:processor"]
+    portals_testing[":portals:testing"]
     sbob_annotations[":sbob:annotations"]
     sbob_schema[":sbob:schema"]
     sbob_core[":sbob:core"]
@@ -76,6 +78,7 @@ flowchart LR
     portals_worker --> platform
     portals_worker --> portals_runtime
     portals_processor --> portals_runtime
+    portals_testing --> portals_runtime
     sbob_core --> sbob_annotations
     sbob_core --> sbob_schema
     sbob_graalvm_feature --> sbob_annotations

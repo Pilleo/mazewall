@@ -9,9 +9,11 @@ import io.mazewall.portal.PortalBlob
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalInvocationTiming
+import io.mazewall.portal.PortalMalformedPayloadException
 import io.mazewall.portal.PortalRemoteCallException
 import io.mazewall.portal.PortalWorkerCrashReport
 import io.mazewall.portal.ProcessBroker
+import io.mazewall.portal.SlotRetirementReason
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalGrantTransfer
 import io.mazewall.portal.spi.PortalIncompleteFrameException
@@ -56,10 +58,22 @@ internal data class BrokerCallContext(
     val multiplexedPool: MultiplexedPool? = null,
     val releaseAfterCall: (WorkerSlot) -> Unit = returnToPoolOrDestroy,
     val isolationGroup: String = "default",
+    val onProtocolViolation: (WorkerSlot, String) -> Unit = ::markSlotProtocolViolation,
 ) {
     fun withReleaseAfterCall(release: (WorkerSlot) -> Unit): BrokerCallContext = copy(releaseAfterCall = release)
 
     fun withIsolationGroup(group: String): BrokerCallContext = copy(isolationGroup = group)
+
+    fun withProtocolViolationHandler(handler: (WorkerSlot, String) -> Unit): BrokerCallContext = copy(onProtocolViolation = handler)
+}
+
+@OptIn(MazewallExperimental::class)
+internal fun markSlotProtocolViolation(
+    slot: WorkerSlot,
+    reason: String,
+) {
+    slot.crash.retirementReason = SlotRetirementReason.PROTOCOL_VIOLATION
+    slot.crash.failureReason = reason.take(MAX_CRASH_REASON_CHARS)
 }
 
 @OptIn(MazewallExperimental::class)
@@ -245,9 +259,11 @@ private fun <T> executeCheckedOutRpc(
         transition.effect,
         onValidatePayload = { payloadBytes ->
             validateCheckedOutReply(
+                slot = slot,
                 payloadBytes = payloadBytes,
                 decodeReply = decodeReply,
                 replyLease = replyLease,
+                onProtocolViolation = context.onProtocolViolation,
                 currentState = hooks.currentState,
                 onStateChange = hooks.onStateChange,
                 releaseWorker = hooks.releaseWorker,
@@ -273,10 +289,14 @@ private fun retireUnreturnedSlot(
     PortalInvocationRetirement.retain(slot.retired, cause)
     val reason = recycleReasonFor(slot.process.isAlive, cause)
     if (reason == RecycleReason.WORKER_FAILURE) {
-        recordWorkerFailureMetadata(slot, cause)
+        if (slot.crash.retirementReason != SlotRetirementReason.PROTOCOL_VIOLATION) {
+            recordWorkerFailureMetadata(slot, cause)
+        }
         captureCrashAndScheduleRecycle(slot, reason, cause, captureCrashReportNow, scheduleRecycle)
     } else {
-        if (slot.crash.retirementReason != SlotRetirementReason.WORKER_FAILURE) {
+        if (slot.crash.retirementReason != SlotRetirementReason.WORKER_FAILURE &&
+            slot.crash.retirementReason != SlotRetirementReason.PROTOCOL_VIOLATION
+        ) {
             slot.crash.retirementReason = SlotRetirementReason.CALLER_TIMEOUT
         }
         scheduleRecycle(slot, reason)
@@ -359,7 +379,9 @@ private fun retireFatalUnreturnedSlot(
     scheduleRecycle: (WorkerSlot, RecycleReason) -> Unit,
 ): Nothing {
     if (returnedToPool) raiseBrokerFailure(fatal)
-    slot.crash.retirementReason = SlotRetirementReason.WORKER_FAILURE
+    if (slot.crash.retirementReason != SlotRetirementReason.PROTOCOL_VIOLATION) {
+        slot.crash.retirementReason = SlotRetirementReason.WORKER_FAILURE
+    }
     if (slot.crash.failureReason == null) {
         slot.crash.failureReason = (fatal.message ?: fatal.javaClass.simpleName).take(MAX_CRASH_REASON_CHARS)
     }
@@ -381,16 +403,38 @@ internal fun <T> validateCheckedOutReply(
     currentState: () -> PortalBrokerCallState,
     onStateChange: (PortalBrokerCallState) -> Unit,
     releaseWorker: () -> Unit,
+    slot: WorkerSlot? = null,
+    onProtocolViolation: ((WorkerSlot, String) -> Unit)? = null,
 ): BrokerCallOutcome<T> {
+    val frame =
+        if (slot != null && onProtocolViolation != null) {
+            PortalProtocolViolationContext.ActiveFrame(slot, slot.workerEpoch) { reason ->
+                onProtocolViolation(slot, reason)
+            }
+        } else {
+            null
+        }
+    val invokeDecode: () -> T = {
+        val action: () -> T = { replyLease?.runWithMeter { decodeReply(payloadBytes) } ?: decodeReply(payloadBytes) }
+        if (frame != null) PortalProtocolViolationContext.withFrame(frame, action) else action()
+    }
     val outcome = try {
-        val value = replyLease?.runWithMeter { decodeReply(payloadBytes) } ?: decodeReply(payloadBytes)
+        val value = invokeDecode()
         BrokerCallOutcome.Value(value)
     } catch (protocolFailure: PortalCallException) {
-        failReplyValidation(currentState(), protocolFailure.message ?: "malformed portal reply", protocolFailure, onStateChange)
+        val reported = frame?.reportedReason?.get()
+        failReplyValidation(currentState(), reported ?: protocolFailure.message ?: "malformed portal reply", protocolFailure, onStateChange)
     } catch (interrupted: InterruptedException) {
         failReplyValidation(currentState(), "portal reply validation interrupted", interrupted, onStateChange)
     } catch (hostFailure: Exception) {
+        frame?.reportedReason?.get()?.let { reported ->
+            val violation = PortalMalformedPayloadException(reported, cause = hostFailure)
+            failReplyValidation(currentState(), reported, violation, onStateChange)
+        }
         BrokerCallOutcome.HostFailure(hostFailure)
+    }
+    frame?.reportedReason?.get()?.let { reported ->
+        failReplyValidation(currentState(), reported, PortalMalformedPayloadException(reported), onStateChange)
     }
     if (Thread.currentThread().isInterrupted) {
         val interrupted = InterruptedException("portal reply validation interrupted")

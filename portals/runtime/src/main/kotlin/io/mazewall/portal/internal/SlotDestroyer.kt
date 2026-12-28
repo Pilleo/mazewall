@@ -1,0 +1,117 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.portal.internal
+
+import io.mazewall.platform.fd.CleanupFailures
+import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.lifecycle.Deadline
+import io.mazewall.platform.socket.SocketManager
+import io.mazewall.portal.PortalDeathEvent
+import io.mazewall.portal.PortalWorkerCrashReport
+import io.mazewall.portal.PortalWorkerLifecycle
+import io.mazewall.portal.PortalWorkerLifecycleState
+import java.util.concurrent.locks.ReentrantLock
+import java.util.logging.Logger
+
+internal class SlotDestroyer(
+    private val sockets: SocketManager,
+    private val cgroupController: PortalCgroupController,
+    private val registries: BrokerRegistries,
+    private val logger: Logger,
+    private val onRetiredLifecycle: (PortalWorkerLifecycle) -> Unit,
+    private val onCrashObserved: (PortalWorkerCrashReport) -> Unit = {},
+    private val isolationGroup: String = "default",
+    private val onDeathObserved: (PortalDeathEvent) -> Unit = {},
+) {
+    @Volatile private var onSlotRetired: ((WorkerSlot) -> Unit)? = null
+
+    fun attachOnSlotRetired(callback: (WorkerSlot) -> Unit) {
+        onSlotRetired = callback
+    }
+
+    fun captureCrashReport(
+        slot: WorkerSlot,
+        deadline: Deadline? = null,
+    ) {
+        val _ = slot.retirementLock.withRetirementDeadlineOrInterrupted(deadline) {
+            if (slot.fullyRetired) return@withRetirementDeadlineOrInterrupted
+            PortalSlotCrashReporter.captureBeforeRetirement(slot, cgroupController, logger, deadline, onCrashObserved)
+        }
+    }
+
+    @IgnorableReturnValue
+    fun destroySlot(
+        slot: WorkerSlot,
+        deadline: Deadline? = null,
+    ): Boolean =
+        slot.retirementLock.withRetirementDeadlineOrInterrupted(deadline) {
+            if (slot.fullyRetired) return@withRetirementDeadlineOrInterrupted true
+            val cleanup = ResourceRetirement()
+            val failures = mutableListOf<BrokerCleanupFailure>()
+            // Sample cgroup, exit status, and buffered output strictly before tearing down cgroup or pump.
+            cleanup.attemptStep("worker crash diagnostics", failures) {
+                PortalSlotCrashReporter.captureBeforeRetirement(slot, cgroupController, logger, deadline, onCrashObserved)
+            }
+            WorkerResourceBundle.retireInto(
+                tracker = slot.retirement,
+                cleanup = cleanup,
+                sockets = sockets,
+                cgroups = cgroupController,
+                deadline = deadline,
+                spec =
+                    WorkerRetirementSpec(
+                        labelPrefix = "worker",
+                        auditCanary = null,
+                        landlockCanary = null,
+                        scratchDir = slot.direct?.scratchDir,
+                        finalizeAbsent = true,
+                        unreapedMessage = "portal worker did not exit after forced termination",
+                        unstoppedMessage = "portal worker output pump did not exit",
+                    ),
+                output = slot.process.output,
+                audit = slot.direct?.audit,
+                endpoint = slot.direct?.endpoint,
+                failures = failures,
+            )
+            val attemptFailure = recordCleanupOutcome(slot, cleanup, failures)
+            if (slot.fullyRetired) finalizeRetiredSlot(slot)
+            attemptFailure?.let(::raiseBrokerFailure)
+            slot.fullyRetired
+        } ?: false
+
+    private fun recordCleanupOutcome(
+        slot: WorkerSlot,
+        cleanup: ResourceRetirement,
+        failures: List<BrokerCleanupFailure>,
+    ): Throwable? {
+        val attemptFailure = cleanup.finishFailure()
+        if (attemptFailure != null) slot.retirementFailure = CleanupFailures.merge(slot.retirementFailure, attemptFailure)
+        WorkerResourceBundle.logFailures(logger, failures)
+        return attemptFailure
+    }
+
+    private fun finalizeRetiredSlot(slot: WorkerSlot) {
+        val retiredLifecycle = PortalWorkerLifecycle(PortalWorkerLifecycleState.RETIRED, slot.process.brokerPid)
+        synchronized(registries.lifecycleGate) {
+            onRetiredLifecycle(retiredLifecycle)
+            registries.trackedSlots.remove(slot)
+            registries.retiringSlots.remove(slot)
+            registries.provisionalSlots.remove(slot)
+        }
+        val report = slot.crash.report.get()
+        PortalJfrBridge.sink.recordRetire(
+            isolationGroup = isolationGroup,
+            pid = slot.process.brokerPid,
+            reason = slot.crash.retirementReason.name,
+            crashed = report != null,
+            oomKilled = report?.oomKilled == true,
+            exitCode = report?.exitCode ?: slot.process.exitCodeOrNull() ?: -1,
+        )
+        onSlotRetired?.invoke(slot)
+        if (slot.crash.deathNotified.compareAndSet(false, true)) {
+            onDeathObserved(PortalSlotCrashReporter.buildDeathEvent(isolationGroup, slot))
+        }
+        val retirementFailure = slot.retirementFailure
+        if (retirementFailure == null) slot.retired.complete(Unit) else slot.retired.completeExceptionally(retirementFailure)
+    }
+}

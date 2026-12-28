@@ -171,8 +171,8 @@ internal class PortalReplyBudget(
     companion object {
         private const val KIB = 1024L
         private const val MIB = 1024L * KIB
-        private const val DEFAULT_GROUP_BYTES = 256L * MIB
-        private const val DEFAULT_RUNTIME_BYTES = 512L * MIB
+        internal const val DEFAULT_GROUP_BYTES = 256L * MIB
+        internal const val DEFAULT_RUNTIME_BYTES = 512L * MIB
         private const val WIRE_COPIES = 4L
         private const val DECODE_COPIES = 8L
         private const val STRUCTURE_BYTES = 256L * KIB

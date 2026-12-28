@@ -123,15 +123,23 @@ public fun PortalCodec.Reader.withAuxiliaryDescriptors(
     return this
 }
 
+// SUPPRESSION-RATIONALE: [ownership-transfer] Inline PortalBlob owns no FD/mmap; memfd PortalBlob is registered in WorkerScope or reader.auxiliaryState.
+@Suppress("MissingUseCall")
 @MazewallInternal
 @MazewallExperimental
-public fun PortalCodec.Reader.portalBlob(): PortalBlob {
-    val fdIndex = varint()
-    val sizeBytes = long()
-    if (sizeBytes < 0L) throw malformed("negative portal blob sizeBytes: $sizeBytes")
-    val cap = auxiliaryState.consume(this, fdIndex)
-    return openTrackedBlob(this, cap, sizeBytes)
-}
+public fun PortalCodec.Reader.portalBlob(): PortalBlob =
+    when (val mode = byte()) {
+        PortalRequestWriter.BLOB_MODE_INLINE ->
+            PortalBlob.fromInlineBytes(readBytes(PortalCodec.MAX_PAYLOAD_BYTES, PortalCodec.PayloadShape.BYTES))
+        PortalRequestWriter.BLOB_MODE_MEMFD -> {
+            val fdIndex = varint()
+            val sizeBytes = long()
+            if (sizeBytes < 0L) throw malformed("negative portal blob sizeBytes: $sizeBytes")
+            val cap = auxiliaryState.consume(this, fdIndex)
+            openTrackedBlob(this, cap, sizeBytes)
+        }
+        else -> throw malformed("invalid portal blob mode tag: $mode")
+    }
 
 @MazewallInternal
 @OptIn(MazewallExperimental::class)
@@ -190,7 +198,15 @@ public fun PortalRequestWriter.blob(value: PortalBlob) {
     if (value.isClosed) {
         throw PortalCallException("portal blob is closed", PortalInvocationEvidence.NOT_STARTED)
     }
+    if (value.isInline || auxiliaryState.budget == 0) {
+        val inlineBytes = value.inlineBytesCopy()
+        byte(PortalRequestWriter.BLOB_MODE_INLINE)
+        bytes(inlineBytes)
+        if (auxiliaryState.reservedBlobs > 0) auxiliaryState.reservedBlobs--
+        return
+    }
     val fdIndex = auxiliaryState.register(value, owned = false)
+    byte(PortalRequestWriter.BLOB_MODE_MEMFD)
     varint(fdIndex)
     long(value.sizeBytes)
 }
