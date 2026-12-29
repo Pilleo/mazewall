@@ -54,6 +54,20 @@ internal object TestSyscallCatalog {
             Syscall.FSTATAT to TestSyscallCategory.FILESYSTEM,
             Syscall.UNLINK to TestSyscallCategory.FILESYSTEM,
             Syscall.UNLINKAT to TestSyscallCategory.FILESYSTEM,
+            Syscall.SENDFILE to TestSyscallCategory.FILESYSTEM,
+            Syscall.COPY_FILE_RANGE to TestSyscallCategory.FILESYSTEM,
+            Syscall.SPLICE to TestSyscallCategory.FILESYSTEM,
+            Syscall.VMSPLICE to TestSyscallCategory.FILESYSTEM,
+            Syscall.RENAME to TestSyscallCategory.FILESYSTEM,
+            Syscall.RENAMEAT to TestSyscallCategory.FILESYSTEM,
+            Syscall.RENAMEAT2 to TestSyscallCategory.FILESYSTEM,
+            Syscall.MKDIR to TestSyscallCategory.FILESYSTEM,
+            Syscall.MKDIRAT to TestSyscallCategory.FILESYSTEM,
+            Syscall.RMDIR to TestSyscallCategory.FILESYSTEM,
+            Syscall.TRUNCATE to TestSyscallCategory.FILESYSTEM,
+            Syscall.FTRUNCATE to TestSyscallCategory.FILESYSTEM,
+            Syscall.FALLOCATE to TestSyscallCategory.FILESYSTEM,
+            Syscall.GETDENTS64 to TestSyscallCategory.FILESYSTEM,
             Syscall.MMAP to TestSyscallCategory.FILESYSTEM,
             // io_uring blind-spot detection
             Syscall.IO_URING_SETUP to TestSyscallCategory.IO_URING,
@@ -80,6 +94,12 @@ internal object TestSyscallCatalog {
             Syscall.SENDTO,
             Syscall.SENDMSG,
             Syscall.SENDMMSG,
+            Syscall.SENDFILE,
+            Syscall.COPY_FILE_RANGE,
+            Syscall.SPLICE,
+            Syscall.VMSPLICE,
+            Syscall.FTRUNCATE,
+            Syscall.FALLOCATE,
         )
 
     private val READ_LIKE: Set<Syscall> =

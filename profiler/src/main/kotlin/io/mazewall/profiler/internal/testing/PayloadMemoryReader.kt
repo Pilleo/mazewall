@@ -36,8 +36,20 @@ internal class PayloadMemoryReader(
         tid: Tid,
         syscall: Syscall,
         args: LongArray,
+    ): String? = readStringAtPointer(tid, pathOperandPointer(syscall, args))
+
+    context(arena: NativeArena)
+    fun readSecondaryPathOperand(
+        tid: Tid,
+        syscall: Syscall,
+        args: LongArray,
+    ): String? = readStringAtPointer(tid, secondaryPathOperandPointer(syscall, args))
+
+    context(arena: NativeArena)
+    private fun readStringAtPointer(
+        tid: Tid,
+        ptr: Long,
     ): String? {
-        val ptr = pathOperandPointer(syscall, args)
         if (ptr == 0L) return null
         return try {
             memoryReader.readString(tid, ptr)
@@ -121,13 +133,32 @@ internal class PayloadMemoryReader(
             Syscall.OPEN,
             Syscall.CREAT,
             Syscall.UNLINK,
+            Syscall.RENAME,
+            Syscall.MKDIR,
+            Syscall.RMDIR,
+            Syscall.TRUNCATE,
             -> args.getOrElse(0) { 0L }
             Syscall.OPENAT,
             Syscall.OPENAT2,
             Syscall.STATX,
             Syscall.FSTATAT,
             Syscall.UNLINKAT,
+            Syscall.RENAMEAT,
+            Syscall.RENAMEAT2,
+            Syscall.MKDIRAT,
             -> args.getOrElse(1) { 0L }
+            else -> 0L
+        }
+
+    private fun secondaryPathOperandPointer(
+        syscall: Syscall,
+        args: LongArray,
+    ): Long =
+        when (syscall) {
+            Syscall.RENAME -> args.getOrElse(1) { 0L }
+            Syscall.RENAMEAT,
+            Syscall.RENAMEAT2,
+            -> args.getOrElse(RENAMEAT_NEWPATH_ARG_INDEX) { 0L }
             else -> 0L
         }
 
@@ -330,6 +361,13 @@ internal class PayloadMemoryReader(
             Syscall.CREAT,
             Syscall.UNLINK,
             Syscall.UNLINKAT,
+            Syscall.RENAME,
+            Syscall.RENAMEAT,
+            Syscall.RENAMEAT2,
+            Syscall.MKDIR,
+            Syscall.MKDIRAT,
+            Syscall.RMDIR,
+            Syscall.TRUNCATE,
             -> true
             Syscall.OPEN -> isWriteFlags(args.getOrElse(1) { 0L }, arch, failClosed)
             Syscall.OPENAT -> isWriteFlags(args.getOrElse(2) { 0L }, arch, failClosed)
@@ -374,6 +412,7 @@ internal class PayloadMemoryReader(
         private const val BITS_PER_BYTE = 8
         private const val OPENAT2_HOW_ARG_INDEX = 2
         private const val OPENAT2_SIZE_ARG_INDEX = 3
+        private const val RENAMEAT_NEWPATH_ARG_INDEX = 3
         private const val HARD_MAX_PAYLOAD_BYTES = 4096
         private const val MAX_IOV_SEGMENTS = 64
         private const val MIN_SOCKADDR_LEN = 2

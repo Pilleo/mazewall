@@ -5,6 +5,7 @@ import io.mazewall.ffi.memory.ManagedSegment
 import io.mazewall.ffi.memory.NativeArena
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.getFdOrThrow
+import io.mazewall.platform.fd.FailureBoundary
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.OpenFlags
@@ -13,9 +14,10 @@ import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
@@ -27,9 +29,11 @@ import java.util.concurrent.TimeoutException
  */
 internal object LiveStackCorrelator {
     private const val DEFAULT_CAPTURE_TIMEOUT_MS = 50L
+    private const val SAMPLE_QUEUE_CAPACITY = 256
+    private const val SAMPLER_THREAD_NAME = "mazewall-test-stack-sampler"
     private const val CARRIER_MARKER = "/runnable@"
     private const val MAX_CARRIER_STOP_CHARS = " ,"
-    private val queue = LinkedBlockingQueue<SampleRequest>()
+    private val queue = ArrayBlockingQueue<SampleRequest>(SAMPLE_QUEUE_CAPACITY)
     private val lifecycleLock = Any()
     private val bypassedHousekeepingTids: MutableSet<Int> =
         java.util.concurrent.ConcurrentHashMap
@@ -38,19 +42,25 @@ internal object LiveStackCorrelator {
         Regex(
             "^(G1.*|GC Thread.*|ZGC.*|Shenandoah.*|C1 Compiler.*|C2 Compiler.*|VM Thread.*|" +
                 "Service Thread.*|Monitor Deflat.*|JFR.*|Reference Handl.*|Finalizer|Common-Cleaner.*|" +
-                "Signal Dispatch.*|Notification Th.*|Attach Listener.*|MasterPoller|Read-Poller|Write-Poller|" +
+                "Signal Dispatch.*|Notification Th.*|Attach Listener.*|MasterPoller|Read-Poller(-[0-9]+)?|Write-Poller(-[0-9]+)?|" +
                 "mazewall-subpro.*|mazewall-test-d.*)$",
         )
 
-    @Volatile
-    private var samplerThread: Thread? = null
+    private var state: SamplerState = SamplerState.Idle
 
-    @Volatile
-    private var samplerTid: Int = -1
+    internal fun isHousekeepingComm(comm: String): Boolean = jvmHousekeepingCommRegex.matches(comm)
+
+    internal fun samplerQueueSize(): Int = queue.size
+
+    internal fun currentSamplerTidForTest(): Int = synchronized(lifecycleLock) { (state as? SamplerState.Running)?.tid ?: -1 }
+
+    internal fun resetForTest() {
+        stopSamplerForShutdown()
+    }
 
     fun readOsThreadComm(tid: Int): String? {
         val comm = readRawTaskComm(tid)
-        if (comm != null && jvmHousekeepingCommRegex.matches(comm) && bypassedHousekeepingTids.add(tid)) {
+        if (comm != null && isHousekeepingComm(comm) && bypassedHousekeepingTids.add(tid)) {
             TestProfilerRuntime.registerBypassTid(tid, enabled = true)
         }
         return comm
@@ -63,7 +73,7 @@ internal object LiveStackCorrelator {
                 entries.forEach { entry ->
                     val tid = entry.fileName?.toString()?.toIntOrNull() ?: return@forEach
                     val comm = readRawTaskComm(tid) ?: return@forEach
-                    if (jvmHousekeepingCommRegex.matches(comm)) {
+                    if (isHousekeepingComm(comm)) {
                         bypassedHousekeepingTids.add(tid)
                         discovered.add(tid)
                     }
@@ -75,28 +85,6 @@ internal object LiveStackCorrelator {
             return discovered
         }
         return discovered
-    }
-
-    private fun readRawTaskComm(tid: Int): String? {
-        if (tid <= 0) return null
-        val native = LinuxNative.snapshot()
-        return NativeArena.ofConfined().use { arena ->
-            val pathSeg = arena.allocateFrom("/proc/self/task/$tid/comm")
-            val openRes = native.fileSystem.open(pathSeg, OpenFlags(NativeConstants.O_RDONLY or NativeConstants.O_CLOEXEC), 0)
-            if (openRes !is LinuxNative.SyscallResult.Success) return@use null
-            val fd = openRes.getFdOrThrow("open /proc/self/task/$tid/comm", FileDescriptorRole.Generic)
-            try {
-                val buf = arena.allocate(COMM_READ_BYTES)
-                val readRes = native.memory.read(fd, buf, COMM_READ_BYTES)
-                if (readRes !is LinuxNative.SyscallResult.Success || readRes.value <= 0L) return@use null
-                val len = readRes.value.toInt().coerceAtMost(COMM_READ_BYTES.toInt())
-                val bytes = ByteArray(len)
-                ManagedSegment.copy(buf, 0L, bytes, 0, len)
-                String(bytes, StandardCharsets.UTF_8).trim().ifEmpty { null }
-            } finally {
-                if (fd.isLiveForIo()) fd.close(native.fileSystem)
-            }
-        }
     }
 
     /** Extracts the carrier platform thread name from HotSpot's `VirtualThread.toString()` when mounted. */
@@ -111,54 +99,49 @@ internal object LiveStackCorrelator {
         return if (end > start) virtualThreadToString.substring(start, end) else null
     }
 
-    fun ensureSamplerStarted(): Int {
-        val readyToAwait: CompletableFuture<Int>
-        val cached =
-            synchronized(lifecycleLock) {
-                val existing = samplerThread
-                if (existing != null && existing.isAlive && samplerTid > 0) {
-                    return samplerTid
-                }
-                val ready = CompletableFuture<Int>()
-                val thread =
-                    Thread
-                        .ofPlatform()
-                        .daemon(true)
-                        .inheritInheritableThreadLocals(false)
-                        .name("mazewall-test-stack-sampler")
-                        .start { runSamplerLoop(ready) }
-                samplerThread = thread
-                readyToAwait = ready
-                -1
-            }
-        if (cached > 0) return cached
-        val tid = readyToAwait.get(SAMPLER_START_TIMEOUT_SEC, TimeUnit.SECONDS)
-        samplerTid = tid
-        return tid
-    }
+    fun ensureSamplerStarted(): Int =
+        startSamplerInternal(
+            tidProvider = {
+                LinuxNative
+                    .snapshot()
+                    .process
+                    .gettid()
+                    .value
+            },
+            onBeforeTake = null,
+        )
+
+    internal fun startSamplerWithTidProvider(tidProvider: () -> Int): Int = startSamplerInternal(tidProvider, onBeforeTake = null)
+
+    internal fun startSamplerForTest(
+        tidProvider: () -> Int,
+        onBeforeTake: (() -> Unit)? = null,
+    ): Int = startSamplerInternal(tidProvider, onBeforeTake)
 
     fun captureStackTrace(
         target: Thread?,
         timeoutMs: Long = DEFAULT_CAPTURE_TIMEOUT_MS,
     ): List<StackTraceElement> {
         if (target == null) return emptyList()
-        val activeSampler = samplerThread
-        if (activeSampler == null || !activeSampler.isAlive) {
-            return target.stackTrace.toList()
-        }
         val req = SampleRequest(target, CompletableFuture())
-        queue.offer(req)
-        return try {
-            req.result.get(timeoutMs, TimeUnit.MILLISECONDS)
-        } catch (_: TimeoutException) {
-            req.result.cancel(false)
-            emptyList()
-        } catch (_: InterruptedException) {
-            req.result.cancel(false)
-            Thread.currentThread().interrupt()
-            emptyList()
-        } catch (_: ExecutionException) {
-            emptyList()
+        val outcome =
+            synchronized(lifecycleLock) {
+                when (val current = state) {
+                    is SamplerState.ShuttingDown -> EnqueueOutcome.DROP
+                    SamplerState.Idle -> EnqueueOutcome.FALLBACK_DIRECT
+                    is SamplerState.Starting -> EnqueueOutcome.FALLBACK_DIRECT
+                    is SamplerState.Running ->
+                        when {
+                            !current.thread.isAlive || current.tid <= 0 -> EnqueueOutcome.FALLBACK_DIRECT
+                            queue.offer(req) -> EnqueueOutcome.QUEUED
+                            else -> EnqueueOutcome.DROP
+                        }
+                }
+            }
+        return when (outcome) {
+            EnqueueOutcome.FALLBACK_DIRECT -> target.stackTrace.toList()
+            EnqueueOutcome.DROP -> emptyList()
+            EnqueueOutcome.QUEUED -> awaitSampleResult(queue, req, timeoutMs)
         }
     }
 
@@ -285,31 +268,12 @@ internal object LiveStackCorrelator {
     internal fun isThreadStateEligible(
         state: Thread.State,
         trappedSyscall: Syscall? = null,
-    ): Boolean =
-        when (state) {
-            Thread.State.RUNNABLE -> true
-            Thread.State.TIMED_WAITING -> trappedSyscall in SLEEP_SYSCALLS || trappedSyscall in FUTEX_SYSCALLS
-            Thread.State.WAITING,
-            Thread.State.BLOCKED,
-            -> trappedSyscall in FUTEX_SYSCALLS
-            Thread.State.NEW,
-            Thread.State.TERMINATED,
-            -> false
-        }
+    ): Boolean = checkThreadStateEligible(state, trappedSyscall)
 
     internal fun isIdlePlatformWaitFrame(
         top: StackTraceElement,
         trappedSyscall: Syscall? = null,
-    ): Boolean {
-        val frameKey = top.className to top.methodName
-        return when {
-            frameKey in ALWAYS_IDLE_SELECTOR_FRAMES -> true
-            frameKey in FUTEX_WAIT_FRAMES -> trappedSyscall !in FUTEX_SYSCALLS
-            frameKey in THREAD_SLEEP_FRAMES -> trappedSyscall !in SLEEP_SYSCALLS
-            frameKey in NET_POLL_FRAMES -> trappedSyscall !in POLL_SYSCALLS
-            else -> false
-        }
-    }
+    ): Boolean = checkIdlePlatformWaitFrame(top, trappedSyscall)
 
     internal fun selectUniqueActiveCandidate(
         candidates: List<ResolvedUnregisteredThread>,
@@ -334,235 +298,501 @@ internal object LiveStackCorrelator {
 
     fun stopSamplerForShutdown() {
         val toJoin: Thread?
+        val inFlightFuture: CompletableFuture<Int>?
+        val drained: List<SampleRequest>
+        val shutdownToken: SamplerState.ShuttingDown
+        var existingShutdown: CompletableFuture<Unit>? = null
         synchronized(lifecycleLock) {
-            toJoin = samplerThread
-            samplerThread = null
-            samplerTid = -1
-        }
-        if (toJoin != null) {
-            toJoin.interrupt()
-            try {
-                toJoin.join(SAMPLER_JOIN_TIMEOUT_MS)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
+            val current = state
+            if (current is SamplerState.ShuttingDown) {
+                existingShutdown = current.done
+                toJoin = null
+                inFlightFuture = null
+                shutdownToken = current
+                drained = emptyList()
+            } else {
+                toJoin = (current as? SamplerState.Starting)?.thread ?: (current as? SamplerState.Running)?.thread
+                inFlightFuture = (current as? SamplerState.Starting)?.ready
+                shutdownToken = SamplerState.ShuttingDown()
+                state = shutdownToken
+                drained = drainQueueLocked(queue)
             }
         }
-        bypassedHousekeepingTids.clear()
-        queue.clear()
-    }
-
-    private fun findUniquePlatformThreadByExactName(
-        fullName: String,
-        excludedThreads: Set<Thread>,
-        excludedThreadNames: Set<String>,
-        trappedSyscall: Syscall?,
-    ): Thread? {
-        val root = rootThreadGroup() ?: return null
-        val threads = snapshotPlatformThreads(root)
-        var matched: Thread? = null
-        var duplicate = false
-        for (candidate in threads) {
-            if (matchesExactNameCandidate(candidate, fullName, excludedThreads, excludedThreadNames, trappedSyscall)) {
-                if (matched != null && matched !== candidate) {
-                    duplicate = true
-                    break
-                }
-                matched = candidate
-            }
+        if (existingShutdown != null) {
+            awaitShutdownQuietly(existingShutdown)
+            return
         }
-        return if (duplicate) null else matched
-    }
-
-    private fun resolveTruncatedCommPlatformThread(
-        osThreadName: String,
-        excludedThreads: Set<Thread>,
-        excludedThreadNames: Set<String>,
-        captureStack: Boolean,
-        trappedSyscall: Syscall?,
-    ): ResolvedUnregisteredThread? {
-        val root = rootThreadGroup() ?: return null
-        val threads = snapshotPlatformThreads(root)
-        val candidates = ArrayList<Thread>()
-        for (candidate in threads) {
-            if (candidate != null &&
-                isEligibleUnregisteredPlatformThread(candidate, excludedThreads, excludedThreadNames) &&
-                candidate.name.startsWith(osThreadName) &&
-                (trappedSyscall == null || isThreadStateEligible(candidate.state, trappedSyscall))
-            ) {
-                candidates += candidate
-            }
-        }
-        return when {
-            candidates.isEmpty() -> null
-            candidates.size == 1 -> {
-                val single = candidates[0]
-                val stack = if (captureStack) captureStackTrace(single) else emptyList()
-                ResolvedUnregisteredThread(single, stack)
-            }
-            !captureStack -> null
-            else -> disambiguateActivePlatformThread(candidates, trappedSyscall)
-        }
-    }
-
-    private fun disambiguateActivePlatformThread(
-        candidates: List<Thread>,
-        trappedSyscall: Syscall?,
-    ): ResolvedUnregisteredThread? {
-        val eligible = ArrayList<ResolvedUnregisteredThread>()
-        for (candidate in candidates) {
-            if (!isThreadStateEligible(candidate.state, trappedSyscall)) continue
-            val stack = captureStackTrace(candidate)
-            val top = stack.firstOrNull()
-            if (top != null && !isIdlePlatformWaitFrame(top, trappedSyscall)) {
-                eligible += ResolvedUnregisteredThread(candidate, stack)
-            }
-        }
-        return selectUniqueActiveCandidate(eligible, trappedSyscall)
-    }
-
-    private fun matchesExactNameCandidate(
-        candidate: Thread?,
-        osThreadName: String,
-        excludedThreads: Set<Thread>,
-        excludedThreadNames: Set<String>,
-        trappedSyscall: Syscall?,
-    ): Boolean =
-        candidate != null &&
-            isEligibleUnregisteredPlatformThread(candidate, excludedThreads, excludedThreadNames) &&
-            candidate.name == osThreadName &&
-            (trappedSyscall == null || isThreadStateEligible(candidate.state, trappedSyscall))
-
-    private fun matchesSyscallNativeFamily(
-        top: StackTraceElement,
-        trappedSyscall: Syscall?,
-    ): Boolean {
-        if (!top.isNativeMethod || trappedSyscall == null) return false
-        val frameKey = top.className to top.methodName
-        return when {
-            trappedSyscall in SLEEP_SYSCALLS -> frameKey in THREAD_SLEEP_FRAMES
-            trappedSyscall in POLL_SYSCALLS -> frameKey in NET_POLL_FRAMES
-            trappedSyscall in FUTEX_SYSCALLS -> frameKey in FUTEX_WAIT_FRAMES
-            else -> false
-        }
-    }
-
-    private fun isEligibleUnregisteredPlatformThread(
-        candidate: Thread,
-        excludedThreads: Set<Thread>,
-        excludedThreadNames: Set<String>,
-    ): Boolean =
-        !candidate.isVirtual &&
-            candidate.isAlive &&
-            candidate !in excludedThreads &&
-            candidate.name !in excludedThreadNames
-
-    private fun rootThreadGroup(): ThreadGroup? {
-        var group: ThreadGroup = Thread.currentThread().threadGroup ?: return null
-        while (true) {
-            group = group.parent ?: break
-        }
-        return group
-    }
-
-    private fun snapshotPlatformThreads(root: ThreadGroup): Array<Thread?> {
-        var capacity = (root.activeCount() + THREAD_ENUM_SLACK).coerceAtLeast(MIN_THREAD_ENUM_CAPACITY)
-        var threads = arrayOfNulls<Thread>(capacity)
-        var count = root.enumerate(threads, true)
-        var attempt = 1
-        while (count >= threads.size && attempt < MAX_ENUM_ATTEMPTS) {
-            capacity *= 2
-            threads = arrayOfNulls(capacity)
-            count = root.enumerate(threads, true)
-            attempt++
-        }
-        return if (count < threads.size) threads.copyOf(count) else emptyArray()
-    }
-
-    private fun runSamplerLoop(ready: CompletableFuture<Int>) {
-        val tid =
-            LinuxNative
-                .snapshot()
-                .process
-                .gettid()
-                .value
-        ready.complete(tid)
-        while (!Thread.currentThread().isInterrupted) {
-            val req =
+        inFlightFuture?.cancel(false)
+        cancelRequests(drained)
+        try {
+            if (toJoin != null) {
+                toJoin.interrupt()
                 try {
-                    queue.take()
+                    toJoin.join(SAMPLER_JOIN_TIMEOUT_MS)
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
-                    break
                 }
-            if (!req.result.isDone) {
-                req.result.complete(req.target.stackTrace.toList())
             }
+        } finally {
+            val trailing: List<SampleRequest>
+            synchronized(lifecycleLock) {
+                trailing = drainQueueLocked(queue)
+                bypassedHousekeepingTids.clear()
+                if (state === shutdownToken) {
+                    state = SamplerState.Idle
+                }
+            }
+            cancelRequests(trailing)
+            shutdownToken.done.complete(Unit)
         }
     }
 
-    private class SampleRequest(
-        val target: Thread,
-        val result: CompletableFuture<List<StackTraceElement>>,
-    )
+    private fun startSamplerInternal(
+        tidProvider: () -> Int,
+        onBeforeTake: (() -> Unit)?,
+    ): Int {
+        val readyToAwait: CompletableFuture<Int> =
+            synchronized(lifecycleLock) {
+                when (val current = state) {
+                    is SamplerState.ShuttingDown -> error("LiveStackCorrelator sampler is shutting down")
+                    is SamplerState.Running ->
+                        if (current.thread.isAlive && current.tid > 0) {
+                            return current.tid
+                        } else {
+                            spawnSamplerLocked(tidProvider, onBeforeTake)
+                        }
+                    is SamplerState.Starting ->
+                        if (current.thread.isAlive) {
+                            current.ready
+                        } else {
+                            spawnSamplerLocked(tidProvider, onBeforeTake)
+                        }
+                    SamplerState.Idle -> spawnSamplerLocked(tidProvider, onBeforeTake)
+                }
+            }
+        return awaitSamplerReady(readyToAwait)
+    }
 
-    private val SLEEP_SYSCALLS =
-        setOf(
-            Syscall.NANOSLEEP,
-            Syscall.CLOCK_NANOSLEEP,
-        )
+    private fun spawnSamplerLocked(
+        tidProvider: () -> Int,
+        onBeforeTake: (() -> Unit)?,
+    ): CompletableFuture<Int> {
+        val ready = CompletableFuture<Int>()
+        val thread =
+            Thread
+                .ofPlatform()
+                .daemon(true)
+                .inheritInheritableThreadLocals(false)
+                .name(SAMPLER_THREAD_NAME)
+                .unstarted { runSamplerLoop(ready, tidProvider, onBeforeTake) }
+        state = SamplerState.Starting(thread, ready)
+        var started = false
+        try {
+            thread.start()
+            started = true
+        } finally {
+            if (!started) {
+                val _ = clearAttemptLocked(ready)
+            }
+        }
+        return ready
+    }
 
-    private val POLL_SYSCALLS =
-        setOf(
-            Syscall.POLL,
-            Syscall.PPOLL,
-            Syscall.SELECT,
-            Syscall.PSELECT6,
-        )
+    private fun awaitSamplerReady(readyToAwait: CompletableFuture<Int>): Int =
+        try {
+            readyToAwait.get(SAMPLER_START_TIMEOUT_SEC, TimeUnit.SECONDS)
+        } catch (t: TimeoutException) {
+            clearFailedAttempt(readyToAwait, interruptThread = true)
+            throw t
+        } catch (t: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw t
+        } catch (t: ExecutionException) {
+            clearFailedAttempt(readyToAwait, interruptThread = false)
+            throw t
+        } catch (t: CancellationException) {
+            clearFailedAttempt(readyToAwait, interruptThread = false)
+            throw t
+        }
 
-    private val FUTEX_SYSCALLS =
-        setOf(
-            Syscall.FUTEX,
-            Syscall.FUTEX_WAITV,
-        )
+    private fun clearAttemptLocked(failedFuture: CompletableFuture<Int>): Pair<Thread, List<SampleRequest>>? {
+        val current = state
+        return if (current is SamplerState.Starting && current.ready === failedFuture) {
+            state = SamplerState.Idle
+            current.thread to drainQueueLocked(queue)
+        } else {
+            null
+        }
+    }
 
-    private val ALWAYS_IDLE_SELECTOR_FRAMES =
-        setOf(
-            "sun.nio.ch.EPoll" to "wait",
-            "io.netty.channel.epoll.Native" to "epollWait",
-            "io.netty.channel.epoll.Native" to "epollWait0",
-            "io.netty.channel.epoll.Native" to "epollWaitNow",
-            "io.netty.channel.epoll.Native" to "epollBusyWait0",
-            "io.netty.channel.kqueue.Native" to "keventWait",
-            "io.netty.channel.kqueue.Native" to "kevent",
-            "sun.nio.ch.KQueue" to "poll",
-        )
+    private fun clearFailedAttempt(
+        failedFuture: CompletableFuture<Int>,
+        interruptThread: Boolean,
+    ) {
+        val cleared = synchronized(lifecycleLock) { clearAttemptLocked(failedFuture) }
+        if (cleared != null) {
+            if (interruptThread) cleared.first.interrupt()
+            cancelRequests(cleared.second)
+        }
+    }
 
-    private val FUTEX_WAIT_FRAMES =
-        setOf(
-            "jdk.internal.misc.Unsafe" to "park",
-            "java.lang.Object" to "wait0",
-            "java.lang.Object" to "wait",
-        )
+    private fun runSamplerLoop(
+        ready: CompletableFuture<Int>,
+        tidProvider: () -> Int,
+        onBeforeTake: (() -> Unit)?,
+    ) {
+        val current = Thread.currentThread()
+        try {
+            val tid = resolveSamplerTidOrFail(ready, tidProvider) ?: return
+            if (!transitionToRunning(current, ready, tid)) {
+                ready.cancel(false)
+                return
+            }
+            ready.complete(tid)
+            drainSamplerQueue(queue, onBeforeTake)
+        } finally {
+            cancelRequests(releaseSamplerOwnership(current))
+        }
+    }
 
-    private val THREAD_SLEEP_FRAMES =
-        setOf(
-            "java.lang.Thread" to "sleep0",
-            "java.lang.Thread" to "sleepNanos0",
-        )
+    private fun resolveSamplerTidOrFail(
+        ready: CompletableFuture<Int>,
+        tidProvider: () -> Int,
+    ): Int? {
+        var tid = -1
+        val failure = FailureBoundary.captureThrowable { tid = tidProvider() }
+        if (failure != null) {
+            clearFailedAttempt(ready, interruptThread = false)
+            ready.completeExceptionally(failure)
+            if (failure is Error) throw failure
+            return null
+        }
+        if (tid <= 0) {
+            clearFailedAttempt(ready, interruptThread = false)
+            ready.completeExceptionally(IllegalStateException("Invalid sampler tid: $tid"))
+            return null
+        }
+        return tid
+    }
 
-    private val NET_POLL_FRAMES =
-        setOf(
-            "sun.nio.ch.Net" to "poll",
-            "sun.nio.ch.Net" to "poll0",
-            "sun.nio.ch.Net" to "pollConnect",
-            "sun.nio.ch.PollSelectorImpl" to "poll",
-        )
+    private fun transitionToRunning(
+        current: Thread,
+        ready: CompletableFuture<Int>,
+        tid: Int,
+    ): Boolean =
+        synchronized(lifecycleLock) {
+            val cur = state
+            if (cur is SamplerState.Starting && cur.thread === current && cur.ready === ready) {
+                state = SamplerState.Running(current, tid)
+                true
+            } else {
+                false
+            }
+        }
 
-    private const val LINUX_COMM_MAX_LEN = 15
-    private const val COMM_READ_BYTES = 32L
-    private const val MIN_THREAD_ENUM_CAPACITY = 32
-    private const val THREAD_ENUM_SLACK = 16
-    private const val MAX_ENUM_ATTEMPTS = 4
-    private const val SAMPLER_START_TIMEOUT_SEC = 5L
-    private const val SAMPLER_JOIN_TIMEOUT_MS = 1_000L
+    private fun releaseSamplerOwnership(current: Thread): List<SampleRequest> =
+        synchronized(lifecycleLock) {
+            val owner =
+                when (val cur = state) {
+                    is SamplerState.Starting -> cur.thread
+                    is SamplerState.Running -> cur.thread
+                    SamplerState.Idle, is SamplerState.ShuttingDown -> null
+                }
+            if (owner === current) {
+                state = SamplerState.Idle
+                drainQueueLocked(queue)
+            } else {
+                emptyList()
+            }
+        }
 }
+
+private fun awaitShutdownQuietly(done: CompletableFuture<Unit>) {
+    try {
+        done.get(SAMPLER_JOIN_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+    } catch (_: TimeoutException) {
+        // Bounded wait; do not clobber the owning shutdown caller's state.
+    } catch (_: ExecutionException) {
+        // Primary shutdown caller already observed its own failure.
+    }
+}
+
+private fun drainQueueLocked(queue: ArrayBlockingQueue<SampleRequest>): List<SampleRequest> {
+    if (queue.isEmpty()) return emptyList()
+    val drained = ArrayList<SampleRequest>(queue.size)
+    queue.drainTo(drained)
+    return drained
+}
+
+private fun cancelRequests(requests: List<SampleRequest>) {
+    for (pending in requests) pending.result.cancel(false)
+}
+
+private fun awaitSampleResult(
+    queue: ArrayBlockingQueue<SampleRequest>,
+    req: SampleRequest,
+    timeoutMs: Long,
+): List<StackTraceElement> =
+    try {
+        req.result.get(timeoutMs, TimeUnit.MILLISECONDS)
+    } catch (_: TimeoutException) {
+        queue.remove(req)
+        req.result.cancel(false)
+        emptyList()
+    } catch (_: InterruptedException) {
+        queue.remove(req)
+        req.result.cancel(false)
+        Thread.currentThread().interrupt()
+        emptyList()
+    } catch (_: CancellationException) {
+        emptyList()
+    } catch (_: ExecutionException) {
+        emptyList()
+    }
+
+private fun drainSamplerQueue(
+    queue: ArrayBlockingQueue<SampleRequest>,
+    onBeforeTake: (() -> Unit)?,
+) {
+    while (!Thread.currentThread().isInterrupted) {
+        val req =
+            try {
+                onBeforeTake?.invoke()
+                if (Thread.currentThread().isInterrupted) break
+                queue.take()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            }
+        if (!req.result.isDone) req.result.complete(req.target.stackTrace.toList())
+    }
+}
+
+private sealed interface SamplerState {
+    data object Idle : SamplerState
+
+    class ShuttingDown(
+        val done: CompletableFuture<Unit> = CompletableFuture(),
+    ) : SamplerState
+
+    class Starting(
+        val thread: Thread,
+        val ready: CompletableFuture<Int>,
+    ) : SamplerState
+
+    class Running(
+        val thread: Thread,
+        val tid: Int,
+    ) : SamplerState
+}
+
+private enum class EnqueueOutcome { FALLBACK_DIRECT, QUEUED, DROP }
+
+private class SampleRequest(
+    val target: Thread,
+    val result: CompletableFuture<List<StackTraceElement>>,
+)
+
+private fun readRawTaskComm(tid: Int): String? {
+    if (tid <= 0) return null
+    val native = LinuxNative.snapshot()
+    return NativeArena.ofConfined().use { arena ->
+        val pathSeg = arena.allocateFrom("/proc/self/task/$tid/comm")
+        val openRes = native.fileSystem.open(pathSeg, OpenFlags(NativeConstants.O_RDONLY or NativeConstants.O_CLOEXEC), 0)
+        if (openRes !is LinuxNative.SyscallResult.Success) return@use null
+        val fd = openRes.getFdOrThrow("open /proc/self/task/$tid/comm", FileDescriptorRole.Generic)
+        try {
+            val buf = arena.allocate(COMM_READ_BYTES)
+            val readRes = native.memory.read(fd, buf, COMM_READ_BYTES)
+            if (readRes !is LinuxNative.SyscallResult.Success || readRes.value <= 0L) return@use null
+            val len = readRes.value.toInt().coerceAtMost(COMM_READ_BYTES.toInt())
+            val bytes = ByteArray(len)
+            ManagedSegment.copy(buf, 0L, bytes, 0, len)
+            String(bytes, StandardCharsets.UTF_8).trim().ifEmpty { null }
+        } finally {
+            if (fd.isLiveForIo()) fd.close(native.fileSystem)
+        }
+    }
+}
+
+private fun checkThreadStateEligible(
+    state: Thread.State,
+    trappedSyscall: Syscall?,
+): Boolean =
+    when (state) {
+        Thread.State.RUNNABLE -> true
+        Thread.State.TIMED_WAITING -> trappedSyscall in SLEEP_SYSCALLS || trappedSyscall in FUTEX_SYSCALLS
+        Thread.State.WAITING, Thread.State.BLOCKED -> trappedSyscall in FUTEX_SYSCALLS
+        Thread.State.NEW, Thread.State.TERMINATED -> false
+    }
+
+private fun checkIdlePlatformWaitFrame(
+    top: StackTraceElement,
+    trappedSyscall: Syscall?,
+): Boolean {
+    val frameKey = top.className to top.methodName
+    return when {
+        frameKey in ALWAYS_IDLE_SELECTOR_FRAMES -> true
+        frameKey in FUTEX_WAIT_FRAMES -> trappedSyscall !in FUTEX_SYSCALLS
+        frameKey in THREAD_SLEEP_FRAMES -> trappedSyscall !in SLEEP_SYSCALLS
+        frameKey in NET_POLL_FRAMES -> trappedSyscall !in POLL_SYSCALLS
+        else -> false
+    }
+}
+
+private fun findUniquePlatformThreadByExactName(
+    fullName: String,
+    excludedThreads: Set<Thread>,
+    excludedThreadNames: Set<String>,
+    trappedSyscall: Syscall?,
+): Thread? {
+    val root = rootThreadGroup() ?: return null
+    val threads = snapshotPlatformThreads(root)
+    var matched: Thread? = null
+    var duplicate = false
+    for (candidate in threads) {
+        if (matchesExactNameCandidate(candidate, fullName, excludedThreads, excludedThreadNames, trappedSyscall)) {
+            if (matched != null && matched !== candidate) {
+                duplicate = true
+                break
+            }
+            matched = candidate
+        }
+    }
+    return if (duplicate) null else matched
+}
+
+private fun resolveTruncatedCommPlatformThread(
+    osThreadName: String,
+    excludedThreads: Set<Thread>,
+    excludedThreadNames: Set<String>,
+    captureStack: Boolean,
+    trappedSyscall: Syscall?,
+): LiveStackCorrelator.ResolvedUnregisteredThread? {
+    val root = rootThreadGroup() ?: return null
+    val threads = snapshotPlatformThreads(root)
+    val candidates = ArrayList<Thread>()
+    for (candidate in threads) {
+        if (candidate != null &&
+            isEligibleUnregisteredPlatformThread(candidate, excludedThreads, excludedThreadNames) &&
+            candidate.name.startsWith(osThreadName) &&
+            (trappedSyscall == null || checkThreadStateEligible(candidate.state, trappedSyscall))
+        ) {
+            candidates += candidate
+        }
+    }
+    return when {
+        candidates.isEmpty() -> null
+        candidates.size == 1 -> {
+            val single = candidates[0]
+            val stack = if (captureStack) LiveStackCorrelator.captureStackTrace(single) else emptyList()
+            LiveStackCorrelator.ResolvedUnregisteredThread(single, stack)
+        }
+        !captureStack -> null
+        else -> disambiguateActivePlatformThread(candidates, trappedSyscall)
+    }
+}
+
+private fun disambiguateActivePlatformThread(
+    candidates: List<Thread>,
+    trappedSyscall: Syscall?,
+): LiveStackCorrelator.ResolvedUnregisteredThread? {
+    val eligible = ArrayList<LiveStackCorrelator.ResolvedUnregisteredThread>()
+    for (candidate in candidates) {
+        if (!checkThreadStateEligible(candidate.state, trappedSyscall)) continue
+        val stack = LiveStackCorrelator.captureStackTrace(candidate)
+        val top = stack.firstOrNull()
+        if (top != null && !checkIdlePlatformWaitFrame(top, trappedSyscall)) {
+            eligible += LiveStackCorrelator.ResolvedUnregisteredThread(candidate, stack)
+        }
+    }
+    return LiveStackCorrelator.selectUniqueActiveCandidate(eligible, trappedSyscall)
+}
+
+private fun matchesExactNameCandidate(
+    candidate: Thread?,
+    osThreadName: String,
+    excludedThreads: Set<Thread>,
+    excludedThreadNames: Set<String>,
+    trappedSyscall: Syscall?,
+): Boolean =
+    candidate != null &&
+        isEligibleUnregisteredPlatformThread(candidate, excludedThreads, excludedThreadNames) &&
+        candidate.name == osThreadName &&
+        (trappedSyscall == null || checkThreadStateEligible(candidate.state, trappedSyscall))
+
+private fun matchesSyscallNativeFamily(
+    top: StackTraceElement,
+    trappedSyscall: Syscall?,
+): Boolean {
+    if (!top.isNativeMethod || trappedSyscall == null) return false
+    val frameKey = top.className to top.methodName
+    return when {
+        trappedSyscall in SLEEP_SYSCALLS -> frameKey in THREAD_SLEEP_FRAMES
+        trappedSyscall in POLL_SYSCALLS -> frameKey in NET_POLL_FRAMES
+        trappedSyscall in FUTEX_SYSCALLS -> frameKey in FUTEX_WAIT_FRAMES
+        else -> false
+    }
+}
+
+private fun isEligibleUnregisteredPlatformThread(
+    candidate: Thread,
+    excludedThreads: Set<Thread>,
+    excludedThreadNames: Set<String>,
+): Boolean =
+    !candidate.isVirtual &&
+        candidate.isAlive &&
+        candidate !in excludedThreads &&
+        candidate.name !in excludedThreadNames
+
+private fun rootThreadGroup(): ThreadGroup? {
+    var group: ThreadGroup = Thread.currentThread().threadGroup ?: return null
+    while (true) {
+        group = group.parent ?: break
+    }
+    return group
+}
+
+private fun snapshotPlatformThreads(root: ThreadGroup): Array<Thread?> {
+    var capacity = (root.activeCount() + THREAD_ENUM_SLACK).coerceAtLeast(MIN_THREAD_ENUM_CAPACITY)
+    var threads = arrayOfNulls<Thread>(capacity)
+    var count = root.enumerate(threads, true)
+    var attempt = 1
+    while (count >= threads.size && attempt < MAX_ENUM_ATTEMPTS) {
+        capacity *= 2
+        threads = arrayOfNulls(capacity)
+        count = root.enumerate(threads, true)
+        attempt++
+    }
+    return if (count < threads.size) threads.copyOf(count) else emptyArray()
+}
+
+private val SLEEP_SYSCALLS = setOf(Syscall.NANOSLEEP, Syscall.CLOCK_NANOSLEEP)
+private val POLL_SYSCALLS = setOf(Syscall.POLL, Syscall.PPOLL, Syscall.SELECT, Syscall.PSELECT6)
+private val FUTEX_SYSCALLS = setOf(Syscall.FUTEX, Syscall.FUTEX_WAITV)
+
+private val ALWAYS_IDLE_SELECTOR_FRAMES =
+    setOf(
+        "sun.nio.ch.EPoll" to "wait",
+        "io.netty.channel.epoll.Native" to "epollWait",
+        "io.netty.channel.epoll.Native" to "epollWait0",
+        "io.netty.channel.epoll.Native" to "epollWaitNow",
+        "io.netty.channel.epoll.Native" to "epollBusyWait0",
+        "io.netty.channel.kqueue.Native" to "keventWait",
+        "io.netty.channel.kqueue.Native" to "kevent",
+        "sun.nio.ch.KQueue" to "poll",
+    )
+private val FUTEX_WAIT_FRAMES = setOf("jdk.internal.misc.Unsafe" to "park", "java.lang.Object" to "wait0", "java.lang.Object" to "wait")
+private val THREAD_SLEEP_FRAMES = setOf("java.lang.Thread" to "sleep0", "java.lang.Thread" to "sleepNanos0")
+private val NET_POLL_FRAMES =
+    setOf("sun.nio.ch.Net" to "poll", "sun.nio.ch.Net" to "poll0", "sun.nio.ch.Net" to "pollConnect", "sun.nio.ch.PollSelectorImpl" to "poll")
+
+private const val LINUX_COMM_MAX_LEN = 15
+private const val COMM_READ_BYTES = 32L
+private const val MIN_THREAD_ENUM_CAPACITY = 32
+private const val THREAD_ENUM_SLACK = 16
+private const val MAX_ENUM_ATTEMPTS = 4
+private const val SAMPLER_START_TIMEOUT_SEC = 5L
+private const val SAMPLER_JOIN_TIMEOUT_MS = 1_000L

@@ -21,7 +21,7 @@ public final class io/mazewall/profiler/api/BarrierReleaseOrder : java/lang/Enum
 	public static fun values ()[Lio/mazewall/profiler/api/BarrierReleaseOrder;
 }
 
-public final class io/mazewall/profiler/api/BarrierTimeoutException : java/lang/AssertionError {
+public final class io/mazewall/profiler/api/BarrierTimeoutException : io/mazewall/profiler/api/ProfilerAssertionError {
 	public final fun getArrivals ()Ljava/util/List;
 	public final fun getArrivedParties ()I
 	public final fun getElapsedMillis ()J
@@ -380,7 +380,7 @@ public final class io/mazewall/profiler/api/KernelViolation {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class io/mazewall/profiler/api/MazewallAssertionError : java/lang/AssertionError {
+public final class io/mazewall/profiler/api/MazewallAssertionError : io/mazewall/profiler/api/ProfilerAssertionError {
 	public final fun getPrimaryViolation ()Lio/mazewall/profiler/api/KernelViolation;
 	public final fun getScopeName ()Ljava/lang/String;
 	public final fun getViolations ()Ljava/util/List;
@@ -746,6 +746,10 @@ public final class io/mazewall/profiler/api/ProfiledExecutor : java/lang/AutoClo
 	public fun submit (Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Future;
 }
 
+public abstract class io/mazewall/profiler/api/ProfilerAssertionError : java/lang/AssertionError {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
 public final class io/mazewall/profiler/api/ProfilingCoverage {
 	public static final field Companion Lio/mazewall/profiler/api/ProfilingCoverage$Companion;
 	public static final fun absent ()Lio/mazewall/profiler/api/ProfilingCoverage;
@@ -827,7 +831,7 @@ public final class io/mazewall/profiler/api/SandboxedProcessOutcome {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class io/mazewall/profiler/api/SbobAssertionError : java/lang/AssertionError {
+public final class io/mazewall/profiler/api/SbobAssertionError : io/mazewall/profiler/api/ProfilerAssertionError {
 	public fun <init> (Ljava/lang/String;)V
 }
 

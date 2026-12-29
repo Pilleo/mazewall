@@ -41,7 +41,7 @@ public object SyscallTaxonomy {
             -> SyscallFamily.NETWORK_CONTROL
             Syscall.SENDTO, Syscall.SENDMSG, Syscall.RECVFROM, Syscall.RECVMSG, Syscall.SENDMMSG, Syscall.RECVMMSG -> SyscallFamily.NETWORK_DATA
             Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2 -> SyscallFamily.FS_OPEN
-            Syscall.FSTAT, Syscall.FSTATAT, Syscall.STATX, Syscall.READLINK, Syscall.READLINKAT, Syscall.GETCWD -> SyscallFamily.FS_READ_METADATA
+            Syscall.FSTAT, Syscall.FSTATAT, Syscall.STATX, Syscall.READLINK, Syscall.READLINKAT, Syscall.GETCWD, Syscall.GETDENTS64 -> SyscallFamily.FS_READ_METADATA
             Syscall.CREAT, Syscall.TRUNCATE, Syscall.MKDIR, Syscall.MKDIRAT, Syscall.RMDIR,
             Syscall.RENAME, Syscall.RENAMEAT, Syscall.RENAMEAT2, Syscall.LINK, Syscall.LINKAT,
             Syscall.UNLINK, Syscall.UNLINKAT, Syscall.SYMLINK, Syscall.SYMLINKAT, Syscall.CHOWN,
@@ -80,7 +80,8 @@ public object SyscallTaxonomy {
             Syscall.RT_SIGRETURN, Syscall.GETTID, Syscall.CLOSE, Syscall.ARCH_PRCTL,
             -> SyscallFamily.COORDINATION
             Syscall.IOCTL, Syscall.PRCTL, Syscall.READ, Syscall.WRITE, Syscall.READV, Syscall.WRITEV,
-            Syscall.SPLICE, Syscall.TEE, Syscall.VMSPLICE, Syscall.LSEEK,
+            Syscall.SPLICE, Syscall.TEE, Syscall.VMSPLICE, Syscall.SENDFILE, Syscall.COPY_FILE_RANGE,
+            Syscall.FALLOCATE, Syscall.LSEEK,
             Syscall.PREAD64, Syscall.PWRITE64, Syscall.PREADV, Syscall.PWRITEV, Syscall.PREADV2, Syscall.PWRITEV2,
             Syscall.FCNTL, Syscall.FLOCK, Syscall.GETRANDOM, Syscall.CLOCK_GETTIME,
             Syscall.EXIT, Syscall.EXIT_GROUP, Syscall.GETPID, Syscall.GETPPID, Syscall.GETUID,

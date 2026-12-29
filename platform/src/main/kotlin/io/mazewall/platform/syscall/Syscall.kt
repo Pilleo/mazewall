@@ -203,6 +203,10 @@ public enum class Syscall private constructor(
     SPLICE(275, 76),
     TEE(276, 77),
     VMSPLICE(278, 75),
+    SENDFILE(40, 71),
+    COPY_FILE_RANGE(326, 285),
+    FALLOCATE(285, 47),
+    GETDENTS64(217, 61),
 
     // Unified from ObservedTestSyscall (TestProfiler I/O & blocking-sync observation)
     RECVMSG(47, 212),

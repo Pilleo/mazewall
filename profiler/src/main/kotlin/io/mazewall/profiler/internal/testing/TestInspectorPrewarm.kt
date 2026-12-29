@@ -31,6 +31,7 @@ import io.mazewall.profiler.api.MazewallAssertionError
 import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.api.NonBlockingSpec
 import io.mazewall.profiler.api.ObservedFdMetadata
+import io.mazewall.profiler.api.ProfilerAssertionError
 import io.mazewall.profiler.api.SyscallMatchContext
 import io.mazewall.profiler.api.ViolationRule
 import io.mazewall.profiler.api.ViolationThread
@@ -41,6 +42,7 @@ import java.io.File
 import java.io.IOException
 import java.net.URISyntaxException
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
@@ -53,10 +55,13 @@ private const val TLS_PREWARM_BYTES = 5
 private const val PREWARM_PATH_BYTES = 16L
 private const val PREWARM_TIMESPEC_BYTES = 16L
 private const val PREWARM_SOCKADDR_BYTES = 16
+private const val PREWARM_SOCKADDR6_BYTES = 28
 private const val SIN_PORT_HI_OFFSET = 2
 private const val SIN_PORT_LO_OFFSET = 3
 private const val SIN_ADDR_FIRST_OFFSET = 4
 private const val SIN_ADDR_LAST_OFFSET = 7
+private const val SIN6_ADDR_LAST_OFFSET = 23
+private const val SIN6_SCOPE_OFFSET = 24
 private const val LOOPBACK_PORT_HI: Byte = 0x15
 private const val LOOPBACK_PORT_LO: Byte = 0x38
 private const val LOOPBACK_OCTET_127: Byte = 127
@@ -64,6 +69,9 @@ private const val LOOPBACK_OCTET_1: Byte = 1
 private const val PREWARM_DB_PORT = 5432
 private const val PREWARM_EPOLL_EVENT_CAPACITY = 4
 private const val PREWARM_ALIGN_8 = 8L
+private const val PREWARM_MMAP_SHARED = 0x1
+private const val PREWARM_MMAP_WRITE = 0x2
+private const val PREWARM_MMAP_READ = 0x1
 private const val ERRNO_EBUSY = 16
 
 private val PRELOAD_PACKAGE_PREFIXES =
@@ -82,9 +90,12 @@ internal fun prewarmInspectorRuntime(
     preloadPackageClasses()
     val _ = LiveStackCorrelator.readOsThreadComm(selfTid)
     val _ = ActiveTaskRegistry.resolveAtFreeze(selfTid, captureStack = false)
+    ActiveTaskRegistry.prewarmCarrierMigrationScoring()
+    val _ = LiveStackCorrelator.parseCarrierName("VirtualThread[#1,prewarm]/runnable@ForkJoinPool-1-worker-1")
+    val _ = LiveStackCorrelator.isHousekeepingComm("Read-Poller-0")
     val _ = InternalSnapshotGuard.isActive(0L, -1)
     val _ = FdDescriptorTable.classifyFilePath("/dev/null")
-    val _ = BlindSpotRules.isExemptMmap("/dev/null", 0, 0)
+    prewarmBlindSpotRules()
     val _ = fdTable.inspect(0, FdClassifierConfig())
     val _ = PayloadMemoryReader.looksLikeTlsAppData(ByteArray(TLS_PREWARM_BYTES))
     val _ = LiveStackCorrelator.captureStackTrace(Thread.currentThread())
@@ -217,10 +228,15 @@ private fun preloadSingleClass(
     loader: ClassLoader,
 ) {
     val binaryName = resourcePath.removeSuffix(".class").replace('/', '.')
+    val shouldInitialize =
+        binaryName.startsWith("io.mazewall.profiler.internal.testing.") ||
+            binaryName.startsWith("io.mazewall.profiler.api.")
     try {
-        val _ = Class.forName(binaryName, false, loader)
+        val _ = Class.forName(binaryName, shouldInitialize, loader)
     } catch (_: ClassNotFoundException) {
         // Optional or stripped class; safe to skip during preload.
+    } catch (e: ExceptionInInitializerError) {
+        throw e
     } catch (_: LinkageError) {
         // Optional dependency not on classpath; safe to skip during preload.
     }
@@ -329,6 +345,36 @@ private fun prewarmSocketAndMemoryPaths(
     loopbackSockaddr[SIN_ADDR_FIRST_OFFSET] = LOOPBACK_OCTET_127
     loopbackSockaddr[SIN_ADDR_LAST_OFFSET] = LOOPBACK_OCTET_1
     val _ = SockaddrDecoder.decode(loopbackSockaddr)
+    val loopbackSockaddr6 = ByteArray(PREWARM_SOCKADDR6_BYTES)
+    ByteBuffer.wrap(loopbackSockaddr6).order(ByteOrder.nativeOrder()).putShort(0, NativeConstants.AF_INET6.toShort())
+    loopbackSockaddr6[SIN_PORT_HI_OFFSET] = LOOPBACK_PORT_HI
+    loopbackSockaddr6[SIN_PORT_LO_OFFSET] = LOOPBACK_PORT_LO
+    loopbackSockaddr6[SIN6_ADDR_LAST_OFFSET] = LOOPBACK_OCTET_1
+    val _ = SockaddrDecoder.decode(loopbackSockaddr6)
+    loopbackSockaddr6[SIN6_SCOPE_OFFSET] = LOOPBACK_OCTET_1
+    val _ = SockaddrDecoder.decode(loopbackSockaddr6)
+    val unixPath = "/tmp/p\u0000".toByteArray(StandardCharsets.UTF_8)
+    val unixSockaddr = ByteArray(Short.SIZE_BYTES + unixPath.size)
+    ByteBuffer.wrap(unixSockaddr).order(ByteOrder.nativeOrder()).putShort(0, NativeConstants.AF_UNIX.toShort())
+    unixPath.copyInto(unixSockaddr, destinationOffset = Short.SIZE_BYTES)
+    val _ = SockaddrDecoder.decode(unixSockaddr)
+    val abstractUnixSockaddr = byteArrayOf(0, 0, 0, 'p'.code.toByte())
+    ByteBuffer.wrap(abstractUnixSockaddr).order(ByteOrder.nativeOrder()).putShort(0, NativeConstants.AF_UNIX.toShort())
+    val _ = SockaddrDecoder.decode(abstractUnixSockaddr)
+}
+
+private fun prewarmBlindSpotRules() {
+    val emptyArgs = LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT)
+    val submitArgs = longArrayOf(0L, 1L, 0L, 0L, 0L, 0L)
+    val _ = BlindSpotRules.fdArgFor(Syscall.MMAP, emptyArgs)
+    val _ = BlindSpotRules.fdArgFor(Syscall.READ, emptyArgs)
+    val _ = BlindSpotRules.isIoUringSubmission(Syscall.IO_URING_SETUP, emptyArgs)
+    val _ = BlindSpotRules.isIoUringSubmission(Syscall.IO_URING_ENTER, submitArgs)
+    val _ = BlindSpotRules.mmapProt(emptyArgs)
+    val _ = BlindSpotRules.mmapFlags(emptyArgs)
+    val _ = BlindSpotRules.isExemptMmap("/dev/null", 0, 0)
+    val _ = BlindSpotRules.isExemptMmap("${System.getProperty("java.home")}/lib/modules", 0, PREWARM_MMAP_READ)
+    val _ = BlindSpotRules.isExemptMmap("/tmp/prewarm.dat", PREWARM_MMAP_SHARED, PREWARM_MMAP_WRITE)
 }
 
 private fun prewarmIoEvaluatorPaths() {
@@ -367,6 +413,22 @@ private fun prewarmIoEvaluatorPaths() {
     evaluator.evaluateSyscall(obs)
     evaluator.onCommit(1L, valid = true)
     val _ = evaluator.totalDbRoundtrips()
+    prewarmIoSocketRotation()
+}
+
+private fun prewarmIoSocketRotation() {
+    val state = IoSocketState()
+    val _ = state.enterInFlightAndCheckSharing(1L, "t1", 1, checkSharing = true, trackInFlight = true) { false }
+    state.decrementInFlight()
+    state.commitAccess(1L, "t1", isWriteLike = true, isReadLike = false) { false }
+    val _ = state.enterInFlightAndCheckSharing(1L, "t1", 1, checkSharing = true, trackInFlight = true) { false }
+    state.decrementInFlight()
+    state.commitAccess(1L, "t1", isWriteLike = false, isReadLike = true) { false }
+    val _ = state.enterInFlightAndCheckSharing(2L, "t2", 1, checkSharing = true, trackInFlight = true) { false }
+    state.decrementInFlight()
+    state.commitAccess(2L, "t2", isWriteLike = true, isReadLike = false) { false }
+    val _ = state.snapshotRoundtrips()
+    val _ = PendingDbCommit(1L, 1L, "t1", isWriteLike = true, isReadLike = false, trackedInFlight = true)
 }
 
 private val PREWARM_NONBLOCKING_SYSCALLS: List<Syscall> =
@@ -397,6 +459,7 @@ private val PREWARM_CLASSES: List<Class<*>> =
         ViolationThread::class.java,
         ViolationTiming::class.java,
         KernelViolation::class.java,
+        ProfilerAssertionError::class.java,
         MazewallAssertionError::class.java,
         BarrierArrival::class.java,
         BarrierTimeoutDiagnostics::class.java,
@@ -415,6 +478,9 @@ private val PREWARM_CLASSES: List<Class<*>> =
         SupervisorEvent.InspectionExpired::class.java,
         LiveStackCorrelator.ResolvedUnregisteredThread::class.java,
         IoBoundaryEvaluator::class.java,
+        IoSocketState::class.java,
+        PendingDbCommit::class.java,
+        BlindSpotRules::class.java,
         IoSyscallObservation::class.java,
         IoEventMeta::class.java,
         NonBlockingPurityEvaluator::class.java,

@@ -23,5 +23,7 @@ open_questions: false
 - Identify the blocking frame on `mazewall-test-inspector`, `mazewall-test-stack-sampler`, `main`, and the virtual thread / carrier, and fix the root cause without weakening the 5 s fail-closed expiry.
 - **Acceptance criteria:** 0 `INSPECTION_TIMEOUT` occurrences across 200 standalone runs of `D_LC1_vt_carrier_switch_fp` and 3 consecutive full multi-track matrix runs.
 
+**Status:** PR #973 ships the eager `<clinit>` + carrier-migration scoring prewarm mitigation (`TestInspectorPrewarm`, `ActiveTaskRegistry.prewarmCarrierMigrationScoring()`) and `TestProfilerVtCarrierSwitchStressKernelTest` (with `-Dmazewall.vtStressIterations` forwarding and a 4 s stack-dump watchdog). Kept open because the PR #973 devbox kernel lacks Landlock ABI v1+/Yama; remains open until 200 live `D_LC1` HikariCP/H2 TCP runs and 3 consecutive multi-track matrix runs confirm 0 `INSPECTION_TIMEOUT`.
+
 ---
 <!-- id: issue-20261229-023930-174-testprofiler-rare-5-s-inspection-stall-in-vt-carrier-swi  file: issue-20261229-023930-174-testprofiler-rare-5-s-inspection-stall-in-vt-carrier-swi.md -->

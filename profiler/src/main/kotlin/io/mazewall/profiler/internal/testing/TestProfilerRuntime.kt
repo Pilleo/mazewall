@@ -69,7 +69,7 @@ internal interface InspectedNotifHandler {
         valid: Boolean,
     ) {}
 
-    fun onInspectionExpired(notifId: Long) {}
+    fun onInspectionExpired(notifId: Long)
 }
 
 internal object InternalSnapshotGuard {
@@ -357,6 +357,8 @@ internal object TestProfilerRuntime {
     private val NOOP_HANDLER: InspectedNotifHandler =
         object : InspectedNotifHandler {
             override fun handle(ctx: InspectedNotifContext): NotifDecision = NotifDecision.ContinueUnstaged
+
+            override fun onInspectionExpired(notifId: Long) = Unit
         }
 
     private fun startRuntimeSession(): RuntimeSession {
@@ -375,13 +377,13 @@ internal object TestProfilerRuntime {
                 fd
             } finally {
                 if (!tsyncInstalled) {
-                    inspector.stopAndJoin()
+                    val _ = inspector.stopAndJoin()
                     supervisor.retire()
                 }
             }
+        TestSupervisorLauncher.detachShutdownHook(supervisor.shutdownHook)
         return ResourceRetirement.runWithRollback(
             action = {
-                TestSupervisorLauncher.detachShutdownHook(supervisor.shutdownHook)
                 val session = RuntimeSession(supervisor, inspector, clientFd)
                 for (tid in LiveStackCorrelator.discoverJvmHousekeepingTids()) {
                     session.enqueueCommand(SupervisorCommand.RegisterBypassTid(tid, enabled = true))
@@ -390,9 +392,10 @@ internal object TestProfilerRuntime {
                 session
             },
             rollback = {
-                inspector.stopAndJoin()
-                if (clientFd.isLiveForIo()) clientFd.close(native.fileSystem)
-                supervisor.retire()
+                val stopped = inspector.stopAndJoin()
+                if (stopped && clientFd.isLiveForIo()) clientFd.close(native.fileSystem)
+                // Keep daemon alive via ParentPidfd after TSYNC install so listenerFd never closes (avoids ENOSYS).
+                val _ = supervisor
             },
         )
     }
@@ -443,39 +446,43 @@ private fun installTwoStepFilterAndHandshake(
     val handshake = TsyncHandshakeState()
     val futexNr = Syscall.FUTEX.numberFor(arch).toLong()
     var committed = false
+
+    // SUPPRESSION-RATIONALE: [lifecycle-safety] Intentionally leak the 4-byte arena if the installer thread remains alive on gateSegment/futex.
+    @Suppress("MissingUseCall")
+    val gateArena = NativeArena.ofShared()
+    var installer: Thread? = null
     try {
-        NativeArena.ofShared().use { gateArena ->
-            val gateSegment = gateArena.allocate(Int.SIZE_BYTES.toLong(), Int.SIZE_BYTES.toLong())
-            gateSegment.writeInt(0L, 0)
-            val installer =
-                Thread
-                    .ofPlatform()
-                    .daemon(true)
-                    .inheritInheritableThreadLocals(false)
-                    .name("mazewall-test-tsync-installer")
-                    .start { runTwoStepTsyncInstaller(native, arch, handshake, gateSegment, testFilter, dummyAllow) }
-            try {
-                val step1Result = awaitStep1(handshake)
-                val listenerFd = adoptAndNormalizeListener(step1Result, handshake, onListenerUnavailable)
-                transferListenerAndAwaitAck(native, clientFd, listenerFd, handshake)
-                wakeHandshakeGate(native, futexNr, handshake, gateSegment, TSYNC_CMD_PROCEED)
-                installer.join(HANDSHAKE_TIMEOUT_MS)
-                check(!installer.isAlive) { "Timed out waiting for Step 2 TSYNC installer exit" }
-                handshake.failure.get()?.let { throw IllegalStateException("Step 2 TSYNC failed", it) }
-                val tsyncRes = handshake.tsyncOutcome.get()
-                check(tsyncRes == TSYNC_OUTCOME_OK) { "Two-step TSYNC installer did not complete cleanly (outcome=$tsyncRes)" }
-                committed = true
-                return clientFd
-            } finally {
-                if (!committed) {
-                    wakeHandshakeGate(native, futexNr, handshake, gateSegment, TSYNC_CMD_ABORT)
-                }
-                installer.join(HANDSHAKE_TIMEOUT_MS)
-            }
+        val gateSegment = gateArena.allocate(Int.SIZE_BYTES.toLong(), Int.SIZE_BYTES.toLong())
+        gateSegment.writeInt(0L, 0)
+        val startedInstaller =
+            Thread
+                .ofPlatform()
+                .daemon(true)
+                .inheritInheritableThreadLocals(false)
+                .name("mazewall-test-tsync-installer")
+                .start { runTwoStepTsyncInstaller(native, arch, handshake, gateSegment, testFilter, dummyAllow) }
+        installer = startedInstaller
+        try {
+            val step1Result = awaitStep1(handshake)
+            val listenerFd = adoptAndNormalizeListener(step1Result, handshake, onListenerUnavailable)
+            transferListenerAndAwaitAck(native, clientFd, listenerFd, handshake)
+            wakeHandshakeGate(native, futexNr, handshake, gateSegment, TSYNC_CMD_PROCEED)
+            startedInstaller.join(HANDSHAKE_TIMEOUT_MS)
+            check(!startedInstaller.isAlive) { "Timed out waiting for Step 2 TSYNC installer exit" }
+            handshake.failure.get()?.let { throw IllegalStateException("Step 2 TSYNC failed", it) }
+            val tsyncRes = handshake.tsyncOutcome.get()
+            check(tsyncRes == TSYNC_OUTCOME_OK) { "Two-step TSYNC installer did not complete cleanly (outcome=$tsyncRes)" }
+            committed = true
+            return clientFd
+        } finally {
+            if (!committed) wakeHandshakeGate(native, futexNr, handshake, gateSegment, TSYNC_CMD_ABORT)
+            startedInstaller.join(HANDSHAKE_TIMEOUT_MS)
         }
     } finally {
-        if (!committed && clientFd.isLiveForIo()) {
-            clientFd.close(native.fileSystem)
+        try {
+            if (installer?.isAlive != true) gateArena.close()
+        } finally {
+            if (!committed && clientFd.isLiveForIo()) clientFd.close(native.fileSystem)
         }
     }
 }
@@ -776,10 +783,8 @@ private class RuntimeSession(
 
     fun enterPassThroughAndStop() {
         inspector.enqueueCommand(SupervisorCommand.EnterPassThrough)
-        inspector.stopAndJoin()
-        if (clientFd.isLiveForIo()) {
-            clientFd.close(LinuxNative.snapshot().fileSystem)
-        }
+        val stopped = inspector.stopAndJoin()
+        if (stopped && clientFd.isLiveForIo()) clientFd.close(LinuxNative.snapshot().fileSystem)
         // Keep daemon alive via ParentPidfd until JVM exits so TSYNC filter never sees ENOSYS.
         val _ = supervisor
     }

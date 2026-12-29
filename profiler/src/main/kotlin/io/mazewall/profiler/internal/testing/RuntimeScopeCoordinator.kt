@@ -240,4 +240,10 @@ private class CompositeInspectedNotifHandler(
             handler.onCommit(notifId, valid)
         }
     }
+
+    override fun onInspectionExpired(notifId: Long) {
+        for (handler in handlers) {
+            handler.onInspectionExpired(notifId)
+        }
+    }
 }

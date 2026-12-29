@@ -176,14 +176,16 @@ internal object SubprocessProfileRunner {
 
         val collection = ctx.collectionRef.get() ?: SubprocessCollectionResult(emptyList(), 0, false, 0, false, emptyList())
         val exitCode = if (timedOut || process.isAlive) null else process.exitValue()
+        val stdoutSnapshot = ctx.stdoutState.snapshot()
+        val stderrSnapshot = ctx.stderrState.snapshot()
         val outcome =
             SandboxedProcessOutcome(
                 exitCode = exitCode,
                 timedOut = timedOut,
-                stdout = ctx.stdoutState.bytes(),
-                stderr = ctx.stderrState.bytes(),
-                stdoutTruncated = ctx.stdoutState.truncated,
-                stderrTruncated = ctx.stderrState.truncated,
+                stdout = stdoutSnapshot.bytes,
+                stderr = stderrSnapshot.bytes,
+                stdoutTruncated = stdoutSnapshot.truncated,
+                stderrTruncated = stderrSnapshot.truncated,
             )
         return buildResult(outcome, options, collection, timedOut, drainGraceExpired)
     }
@@ -435,13 +437,16 @@ internal object SubprocessProfileRunner {
         )
     }
 
-    private class StreamCaptureState {
+    internal class StreamCaptureSnapshot(
+        val bytes: ByteArray,
+        val truncated: Boolean,
+    )
+
+    internal class StreamCaptureState {
         private val out = ByteArrayOutputStream()
+        private var truncated: Boolean = false
 
-        @Volatile
-        var truncated: Boolean = false
-            private set
-
+        @Synchronized
         fun append(
             chunk: ByteArray,
             len: Int,
@@ -457,6 +462,7 @@ internal object SubprocessProfileRunner {
             }
         }
 
-        fun bytes(): ByteArray = out.toByteArray()
+        @Synchronized
+        fun snapshot(): StreamCaptureSnapshot = StreamCaptureSnapshot(out.toByteArray(), truncated)
     }
 }

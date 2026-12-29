@@ -30,6 +30,8 @@ internal class IoEventMeta(
     val stackProvider: (() -> List<StackTraceElement>)? = null,
     val mmapFlags: Int = 0,
     val mmapProt: Int = 0,
+    val secondaryPathOperand: String? = null,
+    val zeroCopyFds: ZeroCopyFdMetadata? = null,
 )
 
 internal class IoSyscallObservation(
@@ -43,7 +45,10 @@ internal class IoSyscallObservation(
     val concurrentInFlight: Int = 1,
     val isScopeAffiliated: Boolean = true,
     val eventMeta: IoEventMeta = IoEventMeta(),
-)
+) {
+    val secondaryPathOperand: String? get() = eventMeta.secondaryPathOperand
+    val zeroCopyFds: ZeroCopyFdMetadata? get() = eventMeta.zeroCopyFds
+}
 
 /**
  * Pure decision engine for Features 1 & 2 (`assertIoBoundary`): DB `WRITE -> READ` roundtrips,
@@ -60,27 +65,44 @@ internal class IoBoundaryEvaluator(
     private val violations = CopyOnWriteArrayList<KernelViolation>()
 
     fun evaluateSyscall(obs: IoSyscallObservation) {
-        val fdKey = obs.fdMeta?.let(::socketIdentityKey)
+        val roles = resolvedFdRoles(obs)
+        val fdKeys = roles.map { socketIdentityKey(it.meta) }
         if (obs.afterScopeClose) {
-            evaluateOrphan(obs, fdKey)
+            evaluateOrphan(obs, roles, fdKeys)
             return
         }
         if (!obs.isScopeAffiliated) return
-        if (fdKey != null) {
+        if (fdKeys.isNotEmpty()) {
             if (obs.eventMeta.notifId > 0L) {
-                pendingState(obs.eventMeta.notifId).touchedFdKey = fdKey
+                pendingState(obs.eventMeta.notifId).touchedFdKeys.addAll(fdKeys)
             } else {
-                touchedFds.add(fdKey)
+                touchedFds.addAll(fdKeys)
             }
         }
-        evaluateDns(obs)
-        evaluateExternalNetwork(obs)
-        evaluateDiskIo(obs)
+        evaluateDns(obs, roles)
+        evaluateExternalNetwork(obs, roles)
+        evaluateDiskIo(obs, roles)
         evaluateMmap(obs)
-        if (obs.fdMeta?.kind == FdKind.DB_SOCKET && fdKey != null) {
-            evaluateDbSocket(obs, fdKey)
+        for (role in roles) {
+            if (role.meta.kind == FdKind.DB_SOCKET) {
+                evaluateDbSocket(obs, role, socketIdentityKey(role.meta))
+            }
         }
     }
+
+    private fun resolvedFdRoles(obs: IoSyscallObservation): List<ResolvedFdRole> =
+        obs.zeroCopyFds
+            ?.toRoles()
+            ?: obs.fdMeta
+                ?.let { meta ->
+                    listOf(
+                        ResolvedFdRole(
+                            meta = meta,
+                            isReadRole = TestSyscallCatalog.isReadLike(obs.syscall),
+                            isWriteRole = isObsWriteLike(obs),
+                        ),
+                    )
+                }.orEmpty()
 
     private fun evaluateMmap(obs: IoSyscallObservation) {
         if (obs.syscall != Syscall.MMAP || spec.allowFileBackedMmap) return
@@ -94,12 +116,31 @@ internal class IoBoundaryEvaluator(
     }
 
     private fun recordIoUringBypass(obs: IoSyscallObservation) {
-        if (spec.allowIoUring) return
-        recordViolation(
-            obs,
-            ViolationRule.UNOBSERVABLE_IO_URING_BYPASS,
-            "io_uring submission syscall ${obs.syscall.linuxName} bypasses seccomp_unotify inspection",
-        )
+        if (spec.allowIoUring) {
+            if (obs.afterScopeClose && spec.forbidOrphanedAsyncIo) {
+                recordViolation(
+                    obs,
+                    ViolationRule.ORPHANED_ASYNC_IO,
+                    "Unobservable io_uring submission syscall ${obs.syscall.linuxName} issued after scope '${spec.scopeName}' closed",
+                )
+            }
+            return
+        }
+        val detail =
+            if (obs.afterScopeClose) {
+                "io_uring submission syscall ${obs.syscall.linuxName} during orphan window after scope '${spec.scopeName}' closed bypasses seccomp_unotify inspection"
+            } else {
+                "io_uring submission syscall ${obs.syscall.linuxName} bypasses seccomp_unotify inspection"
+            }
+        recordViolation(obs, ViolationRule.UNOBSERVABLE_IO_URING_BYPASS, detail)
+    }
+
+    internal fun recordPreExistingIoUringFds(fds: List<Int>) {
+        recordPreExistingIoUringViolations(fds.map(ZeroCopySyscallInspector::preExistingIoUringViolation))
+    }
+
+    internal fun recordPreExistingIoUringViolations(found: List<KernelViolation>) {
+        violations.addAll(found)
     }
 
     fun onCommit(
@@ -107,7 +148,7 @@ internal class IoBoundaryEvaluator(
         valid: Boolean,
     ) {
         val staged = pendingByNotif.remove(notifId) ?: return
-        staged.dbCommit?.let { commit ->
+        for (commit in staged.dbCommits.values) {
             val state = socketStates.computeIfAbsent(commit.fdKey) { IoSocketState() }
             if (commit.trackedInFlight) {
                 state.decrementInFlight()
@@ -124,14 +165,14 @@ internal class IoBoundaryEvaluator(
             }
         }
         if (valid) {
-            staged.touchedFdKey?.let { touchedFds.add(it) }
+            touchedFds.addAll(staged.touchedFdKeys)
             violations.addAll(staged.violations)
         }
     }
 
     fun onInspectionExpired(notifId: Long) {
         val staged = pendingByNotif.remove(notifId)
-        staged?.dbCommit?.let { commit ->
+        staged?.dbCommits?.values?.forEach { commit ->
             if (commit.trackedInFlight) {
                 socketStates[commit.fdKey]?.decrementInFlight()
             }
@@ -185,31 +226,55 @@ internal class IoBoundaryEvaluator(
 
     private fun evaluateOrphan(
         obs: IoSyscallObservation,
-        fdKey: Long?,
+        roles: List<ResolvedFdRole>,
+        fdKeys: List<Long>,
     ) {
         if (!spec.forbidOrphanedAsyncIo) return
-        val related = obs.isScopeAffiliated || (fdKey != null && fdKey in touchedFds)
+        val related = obs.isScopeAffiliated || fdKeys.any { it in touchedFds }
         if (!related) return
-        if (isNetworkOrAppDisk(obs)) {
-            val target = ViolationDiagnostics.formatFdTarget(obs.fdMeta, obs.pathOperand)
+        val offending = findOrphanOffendingFd(obs, roles)
+        val pathHit = offending == null && hasOrphanPathTarget(obs)
+        if (offending != null || pathHit) {
+            val writeLike = isObsWriteLike(obs)
+            val path =
+                when {
+                    offending != null -> obs.pathOperand ?: obs.secondaryPathOperand
+                    isNetworkOrAppDiskKind(FdDescriptorTable.classifyFilePath(obs.pathOperand), writeLike) -> obs.pathOperand
+                    else -> obs.secondaryPathOperand ?: obs.pathOperand
+                }
+            val target = ViolationDiagnostics.formatFdTarget(offending ?: obs.fdMeta, path)
             val detail =
                 if (target != null) {
                     "I/O issued after scope '${spec.scopeName}' closed ($target)"
                 } else {
                     "I/O issued after scope '${spec.scopeName}' closed"
                 }
-            recordViolation(obs, ViolationRule.ORPHANED_ASYNC_IO, detail)
+            recordViolation(obs, ViolationRule.ORPHANED_ASYNC_IO, detail, offending ?: obs.fdMeta)
         }
     }
 
-    private fun isNetworkOrAppDisk(obs: IoSyscallObservation): Boolean {
-        val kind =
-            when {
-                obs.fdMeta != null -> obs.fdMeta.kind
-                obs.syscall in PATH_DISK_SYSCALLS || obs.pathOperand != null -> FdDescriptorTable.classifyFilePath(obs.pathOperand)
-                else -> null
-            }
-        return when (kind) {
+    private fun findOrphanOffendingFd(
+        obs: IoSyscallObservation,
+        roles: List<ResolvedFdRole>,
+    ): ObservedFdMetadata? =
+        roles
+            .firstOrNull { role ->
+                isNetworkOrAppDiskKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, role.meta), role.isWriteRole)
+            }?.meta
+
+    private fun hasOrphanPathTarget(obs: IoSyscallObservation): Boolean {
+        val isPath = obs.syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS || obs.pathOperand != null
+        if (!isPath) return false
+        val writeLike = isObsWriteLike(obs)
+        return isNetworkOrAppDiskKind(FdDescriptorTable.classifyFilePath(obs.pathOperand), writeLike) ||
+            (obs.secondaryPathOperand != null && isNetworkOrAppDiskKind(FdDescriptorTable.classifyFilePath(obs.secondaryPathOperand), writeLike))
+    }
+
+    private fun isNetworkOrAppDiskKind(
+        kind: FdKind?,
+        isWriteLike: Boolean,
+    ): Boolean =
+        when (kind) {
             FdKind.DB_SOCKET,
             FdKind.DNS_SOCKET,
             FdKind.EXTERNAL_NETWORK_SOCKET,
@@ -217,85 +282,118 @@ internal class IoBoundaryEvaluator(
             FdKind.REGULAR_FILE_APP,
             FdKind.REGULAR_FILE_ETC_RESOLVER,
             -> true
-            FdKind.REGULAR_FILE_CLASSPATH -> !spec.ignoreClasspathJars || isDiskWriteLike(obs)
+            FdKind.REGULAR_FILE_CLASSPATH -> !spec.ignoreClasspathJars || isWriteLike
             FdKind.EVENT_LOOP_SELECTOR, FdKind.OTHER, null -> false
         }
-    }
 
-    private fun evaluateDns(obs: IoSyscallObservation) {
+    private fun evaluateDns(
+        obs: IoSyscallObservation,
+        roles: List<ResolvedFdRole>,
+    ) {
         if (!spec.forbidDnsLookups) return
-        val metaKind = obs.fdMeta?.kind
-        val pathKind = if (obs.pathOperand != null) FdDescriptorTable.classifyFilePath(obs.pathOperand) else null
-        val isDns =
-            metaKind == FdKind.DNS_SOCKET ||
-                metaKind == FdKind.REGULAR_FILE_ETC_RESOLVER ||
-                pathKind == FdKind.REGULAR_FILE_ETC_RESOLVER
-        if (isDns) {
-            val target = obs.pathOperand ?: obs.fdMeta?.peer?.toString() ?: obs.fdMeta?.path.orEmpty()
-            recordViolation(obs, ViolationRule.FORBID_DNS_LOOKUP, "DNS lookup via $target")
+        val dnsFd =
+            roles
+                .firstOrNull { role ->
+                    role.meta.kind == FdKind.DNS_SOCKET || role.meta.kind == FdKind.REGULAR_FILE_ETC_RESOLVER
+                }?.meta
+        val primaryDns = obs.pathOperand?.takeIf { FdDescriptorTable.classifyFilePath(it) == FdKind.REGULAR_FILE_ETC_RESOLVER }
+        val secondaryDns = obs.secondaryPathOperand?.takeIf { FdDescriptorTable.classifyFilePath(it) == FdKind.REGULAR_FILE_ETC_RESOLVER }
+        if (dnsFd != null || primaryDns != null || secondaryDns != null) {
+            val target = primaryDns ?: secondaryDns ?: dnsFd?.peer?.toString() ?: dnsFd?.path.orEmpty()
+            recordViolation(obs, ViolationRule.FORBID_DNS_LOOKUP, "DNS lookup via $target", dnsFd ?: obs.fdMeta)
         }
     }
 
-    private fun evaluateExternalNetwork(obs: IoSyscallObservation) {
-        if (!spec.forbidExternalNetwork) return
-        if (obs.fdMeta?.kind == FdKind.EXTERNAL_NETWORK_SOCKET && obs.syscall in NETWORK_IO_SYSCALLS) {
-            val peer = obs.fdMeta.peer?.toString() ?: "unconnected"
-            recordViolation(obs, ViolationRule.FORBID_EXTERNAL_NETWORK, "External network access to $peer")
+    private fun evaluateExternalNetwork(
+        obs: IoSyscallObservation,
+        roles: List<ResolvedFdRole>,
+    ) {
+        if (!spec.forbidExternalNetwork || obs.syscall !in ZeroCopySyscallInspector.BASE_NETWORK_IO_SYSCALLS) return
+        for (role in roles) {
+            if (role.meta.kind == FdKind.EXTERNAL_NETWORK_SOCKET) {
+                val peer = role.meta.peer?.toString() ?: "unconnected"
+                recordViolation(obs, ViolationRule.FORBID_EXTERNAL_NETWORK, "External network access to $peer", role.meta)
+            }
         }
     }
 
-    private fun evaluateDiskIo(obs: IoSyscallObservation) {
+    private fun evaluateDiskIo(
+        obs: IoSyscallObservation,
+        roles: List<ResolvedFdRole>,
+    ) {
         if (!spec.forbidDiskIo) return
-        val kind =
-            when {
-                obs.syscall in PATH_DISK_SYSCALLS -> FdDescriptorTable.classifyFilePath(obs.pathOperand)
-                obs.syscall in FD_DISK_SYSCALLS -> obs.fdMeta?.kind
-                else -> null
+        if (obs.syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS) {
+            val writeLike = isObsWriteLike(obs)
+            val forbiddenPath =
+                when {
+                    isForbiddenDiskKind(FdDescriptorTable.classifyFilePath(obs.pathOperand), writeLike) -> obs.pathOperand ?: "<unreadable-path>"
+                    obs.secondaryPathOperand != null && isForbiddenDiskKind(FdDescriptorTable.classifyFilePath(obs.secondaryPathOperand), writeLike) ->
+                        obs.secondaryPathOperand
+                    else -> null
+                }
+            if (forbiddenPath != null) {
+                recordViolation(obs, ViolationRule.FORBID_DISK_IO, "Disk I/O on $forbiddenPath")
             }
-        val forbidden =
-            when (kind) {
-                FdKind.REGULAR_FILE_APP, FdKind.REGULAR_FILE_TEMP -> true
-                FdKind.REGULAR_FILE_CLASSPATH -> !spec.ignoreClasspathJars || isDiskWriteLike(obs)
-                FdKind.DB_SOCKET,
-                FdKind.DNS_SOCKET,
-                FdKind.EXTERNAL_NETWORK_SOCKET,
-                FdKind.REGULAR_FILE_ETC_RESOLVER,
-                FdKind.EVENT_LOOP_SELECTOR,
-                FdKind.OTHER,
-                null,
-                -> false
+        } else if (obs.syscall in ZeroCopySyscallInspector.FD_DISK_SYSCALLS) {
+            val offending =
+                roles.firstOrNull { role ->
+                    isForbiddenDiskKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, role.meta), role.isWriteRole)
+                }
+            if (offending != null) {
+                val path = offending.meta.path ?: obs.pathOperand ?: "<unreadable-path>"
+                recordViolation(obs, ViolationRule.FORBID_DISK_IO, "Disk I/O on $path", offending.meta)
             }
-        if (forbidden) {
-            val path = obs.pathOperand ?: obs.fdMeta?.path ?: "<unreadable-path>"
-            recordViolation(obs, ViolationRule.FORBID_DISK_IO, "Disk I/O on $path")
         }
     }
 
-    private fun isDiskWriteLike(obs: IoSyscallObservation): Boolean = obs.eventMeta.hasPathWriteIntent || obs.syscall in DISK_WRITE_SYSCALLS
+    private fun isForbiddenDiskKind(
+        kind: FdKind?,
+        isWriteLike: Boolean,
+    ): Boolean =
+        when (kind) {
+            FdKind.REGULAR_FILE_APP, FdKind.REGULAR_FILE_TEMP -> true
+            FdKind.REGULAR_FILE_CLASSPATH -> !spec.ignoreClasspathJars || isWriteLike
+            FdKind.DB_SOCKET,
+            FdKind.DNS_SOCKET,
+            FdKind.EXTERNAL_NETWORK_SOCKET,
+            FdKind.REGULAR_FILE_ETC_RESOLVER,
+            FdKind.EVENT_LOOP_SELECTOR,
+            FdKind.OTHER,
+            null,
+            -> false
+        }
+
+    private fun isObsWriteLike(obs: IoSyscallObservation): Boolean =
+        obs.eventMeta.hasPathWriteIntent ||
+            TestSyscallCatalog.isWriteLike(obs.syscall) ||
+            obs.syscall in ZeroCopySyscallInspector.DISK_WRITE_SYSCALLS
 
     private fun evaluateDbSocket(
         obs: IoSyscallObservation,
+        role: ResolvedFdRole,
         fdKey: Long,
     ) {
         val state = socketStates.computeIfAbsent(fdKey) { IoSocketState() }
         val notifId = obs.eventMeta.notifId
-        val isWriteLike = TestSyscallCatalog.isWriteLike(obs.syscall)
-        val isReadLike = TestSyscallCatalog.isReadLike(obs.syscall)
+        val isWriteLike = role.isWriteRole
+        val isReadLike = role.isReadRole
         val socketLimit = spec.maxActiveDbSockets
         if (socketLimit != null && fdKey !in committedDbSocketKeys && committedDbSocketKeys.size >= socketLimit) {
             recordViolation(
                 obs,
                 ViolationRule.MAX_ACTIVE_DB_SOCKETS_EXCEEDED,
                 "Observed distinct DB socket #${committedDbSocketKeys.size + 1} (limit=$socketLimit)",
+                role.meta,
             )
         }
         val sharingViolation =
             if (notifId > 0L) {
                 val staged = pendingState(notifId)
-                val shouldTrack = staged.dbCommit == null
-                if (shouldTrack) {
-                    staged.dbCommit =
-                        PendingDbCommit(
+                val existing = staged.dbCommits[fdKey]
+                val shouldTrack = existing == null
+                staged.dbCommits[fdKey] =
+                    existing?.mergeRoles(isWriteLike, isReadLike)
+                        ?: PendingDbCommit(
                             fdKey = fdKey,
                             logicalThreadId = obs.correlation.logicalThreadId,
                             threadName = obs.correlation.threadName,
@@ -303,7 +401,6 @@ internal class IoBoundaryEvaluator(
                             isReadLike = isReadLike,
                             trackedInFlight = true,
                         )
-                }
                 state.enterInFlightAndCheckSharing(
                     logicalThreadId = obs.correlation.logicalThreadId,
                     threadName = obs.correlation.threadName,
@@ -326,7 +423,7 @@ internal class IoBoundaryEvaluator(
                 )
             }
         if (sharingViolation != null) {
-            recordViolation(obs, ViolationRule.CONCURRENT_FD_SHARING, sharingViolation)
+            recordViolation(obs, ViolationRule.CONCURRENT_FD_SHARING, sharingViolation, role.meta)
         }
     }
 
@@ -345,6 +442,7 @@ internal class IoBoundaryEvaluator(
         obs: IoSyscallObservation,
         rule: ViolationRule,
         detail: String,
+        fdMetaOverride: ObservedFdMetadata? = obs.fdMeta,
     ) {
         val violation =
             KernelViolation(
@@ -359,7 +457,7 @@ internal class IoBoundaryEvaluator(
                         isVirtualThread = obs.correlation.isVirtual,
                     ),
                 timing = ViolationTiming(obs.offsetMillis, obs.afterScopeClose),
-                fdMetadata = obs.fdMeta,
+                fdMetadata = fdMetaOverride,
                 detail = detail,
                 stackTrace = obs.eventMeta.stackProvider?.invoke() ?: obs.correlation.stackTrace,
             )
@@ -398,8 +496,8 @@ internal class IoBoundaryEvaluator(
 
     private class PendingNotifState(
         val violations: MutableList<KernelViolation> = CopyOnWriteArrayList(),
-        var touchedFdKey: Long? = null,
-        var dbCommit: PendingDbCommit? = null,
+        val touchedFdKeys: MutableSet<Long> = ConcurrentHashMap.newKeySet(),
+        val dbCommits: MutableMap<Long, PendingDbCommit> = ConcurrentHashMap(),
     )
 
     internal companion object {
@@ -409,66 +507,8 @@ internal class IoBoundaryEvaluator(
                 syscall == Syscall.SENDMSG ||
                 syscall == Syscall.SENDMMSG
 
-        private val NETWORK_IO_SYSCALLS =
-            setOf(
-                Syscall.CONNECT,
-                Syscall.ACCEPT,
-                Syscall.ACCEPT4,
-                Syscall.SENDTO,
-                Syscall.RECVFROM,
-                Syscall.SENDMSG,
-                Syscall.RECVMSG,
-                Syscall.SENDMMSG,
-                Syscall.RECVMMSG,
-                Syscall.READ,
-                Syscall.WRITE,
-                Syscall.READV,
-                Syscall.WRITEV,
-            )
-
-        private val PATH_DISK_SYSCALLS =
-            setOf(
-                Syscall.OPEN,
-                Syscall.OPENAT,
-                Syscall.OPENAT2,
-                Syscall.CREAT,
-                Syscall.STATX,
-                Syscall.FSTATAT,
-                Syscall.UNLINK,
-                Syscall.UNLINKAT,
-            )
-
-        private val FD_DISK_SYSCALLS =
-            setOf(
-                Syscall.READ,
-                Syscall.WRITE,
-                Syscall.READV,
-                Syscall.WRITEV,
-                Syscall.PREAD64,
-                Syscall.PWRITE64,
-                Syscall.PREADV,
-                Syscall.PWRITEV,
-                Syscall.PREADV2,
-                Syscall.PWRITEV2,
-                Syscall.FSYNC,
-                Syscall.FDATASYNC,
-            )
-
-        private val DISK_WRITE_SYSCALLS =
-            setOf(
-                Syscall.WRITE,
-                Syscall.WRITEV,
-                Syscall.PWRITE64,
-                Syscall.PWRITEV,
-                Syscall.PWRITEV2,
-                Syscall.FSYNC,
-                Syscall.FDATASYNC,
-                Syscall.CREAT,
-                Syscall.UNLINK,
-                Syscall.UNLINKAT,
-            )
-
-        private val FD_ARG_SYSCALLS = NETWORK_IO_SYSCALLS + FD_DISK_SYSCALLS
+        private val FD_ARG_SYSCALLS =
+            ZeroCopySyscallInspector.BASE_NETWORK_IO_SYSCALLS + ZeroCopySyscallInspector.FD_DISK_SYSCALLS
 
         fun <T> execute(
             spec: IoBoundarySpec,
@@ -483,6 +523,9 @@ internal class IoBoundaryEvaluator(
                     IoBoundaryEvaluator(spec) { ownerId ->
                         ActiveTaskRegistry.isLogicalThreadActiveInScope(scopeId, ownerId)
                     }
+                if (!spec.allowIoUring) {
+                    evaluator.recordPreExistingIoUringViolations(ZeroCopySyscallInspector.scanPreExistingIoUringViolations())
+                }
                 val layer1Handle = openLayer1HandleIfNeeded(spec)
                 val handler = createHandler(scopeId, classifierConfig, evaluator, spec, startNanos, afterClose, closeNanos)
                 try {
@@ -629,42 +672,17 @@ internal class IoBoundaryEvaluator(
                     trappedSyscall = ctx.syscall,
                 )
             if (InternalSnapshotGuard.isActive(initialCorr.logicalThreadId, ctx.tid)) return
-            if (!afterClose && BlindSpotRules.isIoUringSubmission(ctx.syscall, ctx.args)) {
-                val lazyStack = lazyStackProvider(ctx, spec, initialCorr)
-                evaluator.recordIoUringBypass(
-                    IoSyscallObservation(
-                        syscall = ctx.syscall,
-                        syscallNumber = ctx.syscallNumber,
-                        fdMeta = null,
-                        pathOperand = null,
-                        correlation = initialCorr,
-                        offsetMillis = computeOffsetMillis(startNanos, closeNanos, afterClose),
-                        afterScopeClose = false,
-                        isScopeAffiliated = true,
-                        eventMeta = IoEventMeta(tid = ctx.tid, notifId = ctx.notifId, stackProvider = lazyStack),
-                    ),
-                )
+            val isAffiliated = resolveAffiliation(scopeId, ctx.tid, initialCorr, afterClose)
+            val offsetMillis = computeOffsetMillis(startNanos, closeNanos, afterClose)
+            if (BlindSpotRules.isIoUringSubmission(ctx.syscall, ctx.args)) {
+                recordIoUringIfApplicable(ctx, initialCorr, evaluator, spec, offsetMillis, afterClose, isAffiliated)
                 return
             }
-            val isAffiliated =
-                if (afterClose) {
-                    ActiveTaskRegistry.isScopeAffiliated(scopeId, initialCorr.logicalThreadId, ctx.tid)
-                } else {
-                    initialCorr.isTaskActive && ActiveTaskRegistry.isWithinScope(initialCorr.scopeId, scopeId)
-                }
-            val fdMeta = inspectFdForNotif(ctx, classifierConfig)
-            if (!isAffiliated && !(afterClose && evaluator.isTouchedFd(fdMeta))) return
-            val lazyStack = lazyStackProvider(ctx, spec, initialCorr)
-            var path: String? = null
-            var pathWriteIntent = false
-            if (ctx.syscall in PATH_DISK_SYSCALLS) {
-                NativeArena.ofConfined().use { arena ->
-                    with(arena) {
-                        path = ctx.payloadReader.readPathOperand(Tid(ctx.tid), ctx.syscall, ctx.args)
-                        pathWriteIntent = ctx.payloadReader.hasFailClosedPathWriteIntent(Tid(ctx.tid), ctx.syscall, ctx.args)
-                    }
-                }
-            }
+            val zeroCopyFds = ZeroCopySyscallInspector.inspectZeroCopyIfApplicable(ctx, classifierConfig)
+            val fdMeta = zeroCopyFds?.primaryMeta() ?: inspectFdForNotif(ctx, classifierConfig)
+            val touchedInOrphan = afterClose && (zeroCopyFds?.toUniqueList()?.any { evaluator.isTouchedFd(it) } ?: evaluator.isTouchedFd(fdMeta))
+            if (!isAffiliated && !touchedInOrphan) return
+            val (path, secondaryPath, pathWriteIntent) = ZeroCopySyscallInspector.readPathOperandsIfNeeded(ctx)
             val isMmap = ctx.syscall == Syscall.MMAP
             evaluator.evaluateSyscall(
                 IoSyscallObservation(
@@ -673,7 +691,7 @@ internal class IoBoundaryEvaluator(
                     fdMeta = fdMeta,
                     pathOperand = path,
                     correlation = initialCorr,
-                    offsetMillis = computeOffsetMillis(startNanos, closeNanos, afterClose),
+                    offsetMillis = offsetMillis,
                     afterScopeClose = afterClose,
                     isScopeAffiliated = isAffiliated,
                     eventMeta =
@@ -681,10 +699,49 @@ internal class IoBoundaryEvaluator(
                             tid = ctx.tid,
                             notifId = ctx.notifId,
                             hasPathWriteIntent = pathWriteIntent,
-                            stackProvider = lazyStack,
+                            stackProvider = lazyStackProvider(ctx, spec, initialCorr),
                             mmapFlags = if (isMmap) BlindSpotRules.mmapFlags(ctx.args) else 0,
                             mmapProt = if (isMmap) BlindSpotRules.mmapProt(ctx.args) else 0,
+                            secondaryPathOperand = secondaryPath,
+                            zeroCopyFds = zeroCopyFds,
                         ),
+                ),
+            )
+        }
+
+        private fun resolveAffiliation(
+            scopeId: Long,
+            tid: Int,
+            initialCorr: TaskCorrelation,
+            afterClose: Boolean,
+        ): Boolean =
+            if (afterClose) {
+                ActiveTaskRegistry.isScopeAffiliated(scopeId, initialCorr.logicalThreadId, tid)
+            } else {
+                initialCorr.isTaskActive && ActiveTaskRegistry.isWithinScope(initialCorr.scopeId, scopeId)
+            }
+
+        private fun recordIoUringIfApplicable(
+            ctx: InspectedNotifContext,
+            initialCorr: TaskCorrelation,
+            evaluator: IoBoundaryEvaluator,
+            spec: IoBoundarySpec,
+            offsetMillis: Double,
+            afterClose: Boolean,
+            isAffiliated: Boolean,
+        ) {
+            if (afterClose && (!isAffiliated || (!spec.forbidOrphanedAsyncIo && spec.allowIoUring))) return
+            evaluator.recordIoUringBypass(
+                IoSyscallObservation(
+                    syscall = ctx.syscall,
+                    syscallNumber = ctx.syscallNumber,
+                    fdMeta = null,
+                    pathOperand = null,
+                    correlation = initialCorr,
+                    offsetMillis = offsetMillis,
+                    afterScopeClose = afterClose,
+                    isScopeAffiliated = if (afterClose) isAffiliated else true,
+                    eventMeta = IoEventMeta(tid = ctx.tid, notifId = ctx.notifId, stackProvider = lazyStackProvider(ctx, spec, initialCorr)),
                 ),
             )
         }

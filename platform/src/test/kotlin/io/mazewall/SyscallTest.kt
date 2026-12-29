@@ -246,6 +246,10 @@ class SyscallTest {
                 Triple(Syscall.EPOLL_WAIT, 232, -1),
                 Triple(Syscall.EPOLL_PWAIT, 281, 22),
                 Triple(Syscall.EPOLL_PWAIT2, 441, 441),
+                Triple(Syscall.SENDFILE, 40, 71),
+                Triple(Syscall.COPY_FILE_RANGE, 326, 285),
+                Triple(Syscall.FALLOCATE, 285, 47),
+                Triple(Syscall.GETDENTS64, 217, 61),
             )
         return entries.associate { (syscall, amd64, aarch64) ->
             syscall to if (arch == Arch.AMD64) amd64 else aarch64

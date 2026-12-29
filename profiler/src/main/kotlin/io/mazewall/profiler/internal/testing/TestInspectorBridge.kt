@@ -94,20 +94,22 @@ internal class TestInspectorBridge(
         return future
     }
 
-    fun stopAndJoin() {
+    fun stopAndJoin(): Boolean {
         val transitioned = loopState.compareAndSet(InspectorLoopState.Running, InspectorLoopState.Stopped)
         val t = thread
         if (transitioned && t != null && t.isAlive && Thread.currentThread() !== t) {
             writeWakeupFd()
         }
         loopStart.countDown()
+        var stopped = true
         if (t != null) {
             try {
                 t.join(INSPECTOR_JOIN_MS)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
-            if (!t.isAlive) {
+            stopped = !t.isAlive
+            if (stopped) {
                 closePollerFds()
             }
         } else {
@@ -115,6 +117,7 @@ internal class TestInspectorBridge(
         }
         pendingQueries.values.forEach { it.complete(emptyMap()) }
         pendingQueries.clear()
+        return stopped
     }
 
     internal fun failLoopStateForTest(cause: Throwable) {
@@ -166,6 +169,7 @@ internal class TestInspectorBridge(
         failPendingQueries(cause)
         val clientFd = socketRef.get()
         if (clientFd != null && clientFd.isLiveForIo()) {
+            outbound.clear()
             outbound.offer(TestSupervisorProtocol.encodeCommand(SupervisorCommand.EnterPassThrough))
             NativeArena.ofConfined().use { arena ->
                 val writeBuf = arena.allocate(IO_BUFFER_BYTES, ALIGN_8)
@@ -420,10 +424,11 @@ internal class TestInspectorBridge(
         writeBuf: ManagedSegment,
         writePfd: ManagedSegment,
         allowWhenStopped: Boolean = false,
+        deadlineNanos: Long? = if (allowWhenStopped) System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(STOPPED_DRAIN_TIMEOUT_MS) else null,
     ) {
-        while (allowWhenStopped || isRunning()) {
+        while ((allowWhenStopped || isRunning()) && (deadlineNanos == null || System.nanoTime() - deadlineNanos < 0L)) {
             val frame = outbound.poll() ?: return
-            if (!writeFrame(clientFd, writeBuf, writePfd, frame, allowWhenStopped)) return
+            if (!writeFrame(clientFd, writeBuf, writePfd, frame, allowWhenStopped, deadlineNanos)) return
         }
     }
 
@@ -433,42 +438,69 @@ internal class TestInspectorBridge(
         writePfd: ManagedSegment,
         frame: ByteArray,
         allowWhenStopped: Boolean,
+        deadlineNanos: Long? = null,
     ): Boolean {
         var offset = 0
         while (offset < frame.size && (allowWhenStopped || isRunning())) {
+            if (deadlineNanos != null && System.nanoTime() - deadlineNanos >= 0L) return false
             val len = (frame.size - offset).coerceAtMost(writeBuf.byteSize().toInt())
             ManagedSegment.copy(frame, offset, writeBuf, 0L, len)
-            val res = native.memory.write(clientFd, writeBuf, len.toLong())
-            when (res) {
-                is LinuxNative.SyscallResult.Success ->
-                    if (res.value > 0L) {
-                        offset += res.value.toInt()
-                    } else {
-                        requestStop()
-                        return false
-                    }
-                is LinuxNative.SyscallResult.Error ->
-                    when (res.errno) {
-                        NativeConstants.EINTR -> Thread.onSpinWait()
-                        NativeConstants.EAGAIN -> awaitPollOut(clientFd, writePfd)
-                        else -> {
-                            requestStop()
-                            return false
-                        }
-                    }
-            }
+            val advanced = handleWriteOutcome(native.memory.write(clientFd, writeBuf, len.toLong()), clientFd, writePfd, deadlineNanos)
+            if (advanced < 0) return false
+            offset += advanced
         }
         return offset >= frame.size
     }
 
+    private fun handleWriteOutcome(
+        res: LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled>,
+        clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        writePfd: ManagedSegment,
+        deadlineNanos: Long?,
+    ): Int =
+        when (res) {
+            is LinuxNative.SyscallResult.Success ->
+                if (res.value > 0L) {
+                    res.value.toInt()
+                } else {
+                    requestStop()
+                    -1
+                }
+            is LinuxNative.SyscallResult.Error ->
+                when (res.errno) {
+                    NativeConstants.EINTR -> {
+                        Thread.onSpinWait()
+                        0
+                    }
+                    NativeConstants.EAGAIN -> if (awaitPollOut(clientFd, writePfd, deadlineNanos)) 0 else -1
+                    else -> {
+                        requestStop()
+                        -1
+                    }
+                }
+        }
+
     private fun awaitPollOut(
         clientFd: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
         writePfd: ManagedSegment,
-    ) {
+        deadlineNanos: Long?,
+    ): Boolean {
+        val timeoutMs =
+            if (deadlineNanos == null) {
+                INSPECTOR_POLL_MS
+            } else {
+                val remainingNanos = deadlineNanos - System.nanoTime()
+                if (remainingNanos <= 0L) return false
+                TimeUnit.NANOSECONDS
+                    .toMillis(remainingNanos)
+                    .coerceIn(1L, INSPECTOR_POLL_MS.toLong())
+                    .toInt()
+            }
         writePfd.writeInt(Layouts.POLLFD_FD_OFFSET, clientFd.value)
         writePfd.writeShort(Layouts.POLLFD_EVENTS_OFFSET, NativeConstants.POLLOUT)
         writePfd.writeShort(Layouts.POLLFD_REVENTS_OFFSET, 0)
-        val _ = native.raw.poll(writePfd, 1L, INSPECTOR_POLL_MS)
+        val _ = native.raw.poll(writePfd, 1L, timeoutMs)
+        return true
     }
 
     private class PollerState {
@@ -494,6 +526,7 @@ internal class TestInspectorBridge(
     private companion object {
         private const val STARTUP_READY_TIMEOUT_SEC = 30L
         private const val INSPECTOR_POLL_MS = 2
+        private const val STOPPED_DRAIN_TIMEOUT_MS = 500L
         private const val INSPECTOR_EPOLL_WAIT_MS = 500
         private const val EPOLL_EVENT_CAPACITY = 4
         private const val EPOLL_TOKEN_CLIENT = 1L

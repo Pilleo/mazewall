@@ -663,6 +663,13 @@ internal class TestSupervisorDaemonMode(
                 Syscall.CREAT,
                 Syscall.UNLINK,
                 Syscall.UNLINKAT,
+                Syscall.RENAME,
+                Syscall.RENAMEAT,
+                Syscall.RENAMEAT2,
+                Syscall.MKDIR,
+                Syscall.MKDIRAT,
+                Syscall.RMDIR,
+                Syscall.TRUNCATE,
             )
 
         private fun buildForwardRuleMaskByNr(arch: Arch): Map<Int, Int> {

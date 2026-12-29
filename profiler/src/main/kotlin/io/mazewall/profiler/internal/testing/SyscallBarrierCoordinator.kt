@@ -317,6 +317,12 @@ internal class SyscallBarrierCoordinator(
                 Syscall.PWRITE64,
                 Syscall.PWRITEV,
                 Syscall.PWRITEV2,
+                Syscall.SENDFILE,
+                Syscall.COPY_FILE_RANGE,
+                Syscall.SPLICE,
+                Syscall.VMSPLICE,
+                Syscall.FTRUNCATE,
+                Syscall.FALLOCATE,
             )
 
         private val PATH_SYSCALLS =
@@ -329,6 +335,13 @@ internal class SyscallBarrierCoordinator(
                 Syscall.FSTATAT,
                 Syscall.UNLINK,
                 Syscall.UNLINKAT,
+                Syscall.RENAME,
+                Syscall.RENAMEAT,
+                Syscall.RENAMEAT2,
+                Syscall.MKDIR,
+                Syscall.MKDIRAT,
+                Syscall.RMDIR,
+                Syscall.TRUNCATE,
             )
 
         private val FD_ARG_SYSCALLS =
@@ -352,6 +365,12 @@ internal class SyscallBarrierCoordinator(
                 Syscall.PWRITEV,
                 Syscall.PREADV2,
                 Syscall.PWRITEV2,
+                Syscall.SENDFILE,
+                Syscall.COPY_FILE_RANGE,
+                Syscall.SPLICE,
+                Syscall.VMSPLICE,
+                Syscall.FTRUNCATE,
+                Syscall.FALLOCATE,
                 Syscall.FSYNC,
                 Syscall.FDATASYNC,
             )
