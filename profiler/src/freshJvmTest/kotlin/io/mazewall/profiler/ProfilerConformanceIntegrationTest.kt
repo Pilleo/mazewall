@@ -4,8 +4,10 @@ package io.mazewall.profiler
 
 import io.mazewall.enforcer.api.MazewallProcess
 import io.mazewall.enforcer.api.execution.LiveCorridorFrame
+import io.mazewall.enforcer.api.execution.LiveCorridorPlan
 import io.mazewall.enforcer.api.execution.LiveCorridorRoute
 import io.mazewall.profiler.api.ConnectResolution
+import io.mazewall.profiler.api.LiveCorridorCli
 import io.mazewall.profiler.api.MazewallProfiler
 import io.mazewall.profiler.api.ProfileDocument
 import io.mazewall.profiler.api.ProfileOptions
@@ -36,11 +38,16 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.PrintStream
 import java.net.URLClassLoader
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -487,6 +494,163 @@ class ProfilerConformanceIntegrationTest {
             }
         }
         recordMatrix("S4b", ProfilerFlavourContract.UserNotifInProcess, evidence = "overload-nodebug failed closed on export")
+    }
+
+    @Test
+    @Tag("conformance:arch_b_stack_slot")
+    fun `LiveCorridorCli runs complete zero-eBPF lock-seed-plan-seal pipeline in profiler`() {
+        val agentSo = requireOrAssumeAgent()
+        val workloadJar = requireWorkloadJar()
+        val workDir = Files.createDirectories(tempDir.resolve("cli-pipeline")).toRealPath()
+        val dataDir = Files.createDirectories(workDir.resolve("data"))
+        val allowedFile = Files.writeString(dataDir.resolve("allowed.txt"), "pipeline-ok")
+        val liveDir = workDir.resolve("live")
+        val platformJar = writeStubJar(workDir.resolve("mazewall-platform.jar"))
+        val enforcerJar = writeStubJar(workDir.resolve("mazewall-enforcer.jar"))
+        val stdlibJar = writeStubJar(workDir.resolve("kotlin-stdlib.jar"))
+        val targetAgent = Files.writeString(workDir.resolve("libmazewall_live_stack.so"), "stub-live-agent")
+        val probeAgent = Files.writeString(workDir.resolve("libmazewall_manifest_probe.so"), "stub-probe-agent")
+        val manifestPath = workDir.resolve("pinned-artifacts.json")
+        val profilePath = workDir.resolve("profile.json")
+        val planPath = workDir.resolve("live-corridors.json")
+
+        val lockExit =
+            runCli(
+                "artifacts-lock",
+                "--entry",
+                CanonicalScenarioCatalog.CORE_ENTRY_SPEC,
+                "--read-root",
+                dataDir.toString(),
+                "--live-dir",
+                liveDir.toString(),
+                "--module-jar",
+                "platform=$platformJar",
+                "--module-jar",
+                "enforcer=$enforcerJar",
+                "--module-jar",
+                "kotlin_stdlib=$stdlibJar",
+                "--class-jar",
+                "app=$workloadJar",
+                "--out",
+                manifestPath.toString(),
+            ).first
+        assertEquals(0, lockExit)
+
+        val (seedExit, seedStdout) =
+            runCli(
+                "corridor-seed",
+                "--agent",
+                agentSo.toString(),
+                "--artifacts",
+                manifestPath.toString(),
+                "--working-dir",
+                dataDir.toString(),
+                "--out",
+                profilePath.toString(),
+                "--",
+                javaBinary(),
+                "--enable-native-access=ALL-UNNAMED",
+                "-cp",
+                workloadJar.toString(),
+                CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS,
+                CanonicalScenarioCatalog.MODE_CORE,
+                allowedFile.toString(),
+                dataDir.toString(),
+            )
+        assertEquals(0, seedExit, "corridor-seed failed: $seedStdout")
+        assertTrue(seedStdout.contains("SEEDED profile=$profilePath"))
+
+        val profileDoc = ProfileDocument.fromJson(Files.readString(profilePath))
+        verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, profileDoc)
+        assertTrue(
+            profileDoc.behavior.stackProfile.keys
+                .any { allowedFile.toString() in it.paths },
+            "expected $allowedFile in seeded stackProfile=${profileDoc.behavior.stackProfile.keys.map { it.paths }}",
+        )
+
+        val (planExit, planStdout) =
+            runCli(
+                "corridor-plan",
+                "--profile",
+                profilePath.toString(),
+                "--artifacts",
+                manifestPath.toString(),
+                "--out",
+                planPath.toString(),
+            )
+        assertEquals(0, planExit, "corridor-plan failed: $planStdout")
+        val reviewSha =
+            planStdout
+                .lineSequence()
+                .firstOrNull { it.startsWith("review_sha256=") }
+                ?.removePrefix("review_sha256=")
+                ?.trim()
+                ?: error("missing review_sha256= in corridor-plan stdout:\n$planStdout")
+
+        val plan = LiveCorridorPlan.fromJson(Files.readString(planPath))
+        assertTrue(
+            plan.corridors.any { it.route == LiveCorridorRoute.OPEN0 },
+            "expected OPEN0 corridor in exported plan",
+        )
+        assertTrue(
+            plan.corridors.any { it.route == LiveCorridorRoute.OPENAT0 },
+            "expected OPENAT0 corridor in exported plan",
+        )
+
+        val (verifyExit, verifyStdout) =
+            runCli(
+                "corridor-plan",
+                "--verify",
+                planPath.toString(),
+                "--artifacts",
+                manifestPath.toString(),
+                "--verify-review",
+            )
+        assertEquals(0, verifyExit, "corridor-plan --verify failed: $verifyStdout")
+
+        val (sealExit, sealStdout) =
+            runCli(
+                "corridor-seal",
+                "--artifacts",
+                manifestPath.toString(),
+                "--plan",
+                planPath.toString(),
+                "--approve-review",
+                reviewSha.take(12),
+                "--target-main",
+                CanonicalScenarioCatalog.WORKLOAD_MAIN_CLASS,
+                "--target-agent",
+                targetAgent.toString(),
+                "--probe-agent",
+                probeAgent.toString(),
+                "--dry-run",
+            )
+        assertEquals(0, sealExit, "corridor-seal --dry-run failed: $sealStdout")
+        assertTrue(sealStdout.contains("corridor_plan=$planPath"))
+        assertTrue(sealStdout.contains("=== CANONICAL PRODUCTION LAUNCH COMMAND ==="))
+        recordMatrix("CLI-pipeline", ProfilerFlavourContract.ArchBStackSlot, authorizationSha256(plan), "zero-eBPF lock-seed-plan-seal dry-run")
+    }
+
+    private fun runCli(vararg args: String): Pair<Int, String> {
+        val stdout = ByteArrayOutputStream()
+        val stderr = ByteArrayOutputStream()
+        val exit =
+            LiveCorridorCli.run(
+                args = arrayOf(*args),
+                stdout = PrintStream(stdout, true, StandardCharsets.UTF_8),
+                stderr = PrintStream(stderr, true, StandardCharsets.UTF_8),
+            )
+        val combined = stdout.toString(StandardCharsets.UTF_8) + stderr.toString(StandardCharsets.UTF_8)
+        return exit to combined
+    }
+
+    private fun writeStubJar(jarPath: Path): Path {
+        JarOutputStream(Files.newOutputStream(jarPath)).use { jar ->
+            jar.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            jar.write("Manifest-Version: 1.0\n".toByteArray(StandardCharsets.UTF_8))
+            jar.closeEntry()
+        }
+        return jarPath
     }
 
     private fun runArchBMode(
