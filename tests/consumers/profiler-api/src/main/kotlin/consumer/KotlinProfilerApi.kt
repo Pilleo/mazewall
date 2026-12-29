@@ -86,17 +86,37 @@ internal fun probeBarrierAndFault(): Boolean {
             .builder()
             .matcher(SyscallMatchers.fileWriteFromStack("consumer.KotlinProfilerApi", "probeBarrierAndFault"))
             .errno(KernelFaultErrno.ENOSPC)
+            .skipOccurrences(1)
             .maxInjections(1)
+            .requireMatched(true)
+            .includeUnboundThreads(true)
+            .ignoreJvmAndClasspathReads(true)
+            .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
             .build()
+    val rawFault =
+        SyscallFault
+            .builder()
+            .matcher(SyscallMatchers.openFromStack("consumer.KotlinProfilerApi"))
+            .rawPositiveErrno(KernelFaultErrno.EMFILE.errno)
+            .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
+            .build()
+    val parsedErrno = KernelFaultErrno.fromErrno(KernelFaultErrno.ENOSPC.errno) ?: KernelFaultErrno.EMFILE
     val openFault =
         SyscallFault.create(
             matcher = SyscallMatchers.openFromStack("consumer.KotlinProfilerApi"),
-            errno = KernelFaultErrno.EMFILE,
+            errno = parsedErrno,
+            onUnsupportedPlatform = OnUnsupportedPlatform.SKIP_ALWAYS,
         )
     val result: FaultInjectionResult<String>? = TestProfiler.withFault(fileFault) { "ok" }
+    val destructured = result?.let { (value, injected) -> value.isNotEmpty() && injected.isNotEmpty() } ?: false
+    val rawArrivals: List<FaultInjectionArrival>? = TestProfiler.withFaultVoid(rawFault) {}
     val arrivals: List<FaultInjectionArrival>? = TestProfiler.withFaultVoid(openFault) {}
-    return barrierValue != null && result != null && arrivals != null
+    return barrierValue != null && result != null && destructured && rawArrivals != null && arrivals != null
 }
+
+@OptIn(MazewallExperimental::class)
+internal fun describeFaultMiss(error: FaultNotTriggeredException): String =
+    "${error.skippedOccurrences}:${error.staleDrops}"
 
 @OptIn(MazewallExperimental::class)
 internal fun probeContentionAndWrappers(
@@ -114,6 +134,7 @@ internal fun probeContentionAndWrappers(
             .warmupIterations(1)
             .measuredIterations(1)
             .maxFutexWaits(2L)
+            .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
             .build()
     val r1: ContentionBudgetResult? = TestProfiler.assertContentionBudget(spec) { _ -> }
     val r2: ContentionBudgetResult? =

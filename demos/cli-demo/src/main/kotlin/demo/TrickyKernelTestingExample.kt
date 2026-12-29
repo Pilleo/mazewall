@@ -161,6 +161,7 @@ private class LoopbackDrainServer(
 ) : AutoCloseable {
     private val server: ServerSocketChannel = ServerSocketChannel.open().bind(InetSocketAddress(bindAddress, 0))
     private val acceptThread: Thread
+    private val readerThreads: MutableList<Thread> = java.util.Collections.synchronizedList(mutableListOf())
     val port: Int get() = (server.localAddress as InetSocketAddress).port
 
     init {
@@ -180,11 +181,13 @@ private class LoopbackDrainServer(
                 } catch (_: IOException) {
                     break
                 }
-            Thread
-                .ofPlatform()
-                .daemon(true)
-                .name("demo-drain-reader")
-                .start { drainClient(client) }
+            val reader =
+                Thread
+                    .ofPlatform()
+                    .daemon(true)
+                    .name("demo-drain-reader")
+                    .start { drainClient(client) }
+            readerThreads.add(reader)
         }
     }
 
@@ -200,6 +203,12 @@ private class LoopbackDrainServer(
     override fun close() {
         server.close()
         acceptThread.join(THREAD_JOIN_MILLIS)
+        check(!acceptThread.isAlive) { "LoopbackDrainServer acceptThread did not exit in time" }
+        val readers = synchronized(readerThreads) { readerThreads.toList() }
+        for (reader in readers) {
+            reader.join(THREAD_JOIN_MILLIS)
+            check(!reader.isAlive) { "LoopbackDrainServer reader thread '${reader.name}' did not exit in time" }
+        }
     }
 }
 
@@ -351,7 +360,13 @@ private fun runOnUnboundEventLoopThread(tempFile: Path) {
                     failure.set(ex)
                 }
             }
-    worker.join(THREAD_JOIN_MILLIS)
+    try {
+        worker.join(THREAD_JOIN_MILLIS)
+    } finally {
+        if (worker.isAlive) {
+            worker.join(THREAD_JOIN_MILLIS)
+        }
+    }
     check(!worker.isAlive) { "Thread '$UNBOUND_EVENT_LOOP_NAME' did not exit in time" }
     failure.get()?.let { throw it }
 }
@@ -362,6 +377,7 @@ private fun runNativeMutexContentionDemo(): ContentionDemoResult =
         var sharedInitialized = false
         val workerMutexes = List(CONTENTION_WORKERS) { arena.allocate(PTHREAD_MUTEX_BYTES, PTHREAD_MUTEX_ALIGN) }
         val workerInitialized = BooleanArray(CONTENTION_WORKERS)
+        var primaryCompleted = false
         try {
             PosixMutexApi.init(sharedMutex)
             sharedInitialized = true
@@ -405,6 +421,7 @@ private fun runNativeMutexContentionDemo(): ContentionDemoResult =
             check(cleanResult.futexWaitCount <= CONTENTION_MAX_FUTEX_WAITS) {
                 "Expected uncontended per-worker mutex waits <= $CONTENTION_MAX_FUTEX_WAITS, got ${cleanResult.futexWaitCount}"
             }
+            primaryCompleted = true
             return ContentionDemoResult(
                 contendedFutexWaits = futexWaits,
                 contendedHasToolingHint = hasToolingHint,
@@ -412,13 +429,25 @@ private fun runNativeMutexContentionDemo(): ContentionDemoResult =
                 uncontendedFutexWaits = cleanResult.futexWaitCount,
             )
         } finally {
+            var destroyError: IllegalStateException? = null
             for (idx in workerMutexes.indices) {
                 if (workerInitialized[idx]) {
-                    PosixMutexApi.destroy(workerMutexes[idx])
+                    try {
+                        PosixMutexApi.destroy(workerMutexes[idx])
+                    } catch (ex: IllegalStateException) {
+                        if (destroyError == null) destroyError = ex else destroyError.addSuppressed(ex)
+                    }
                 }
             }
             if (sharedInitialized) {
-                PosixMutexApi.destroy(sharedMutex)
+                try {
+                    PosixMutexApi.destroy(sharedMutex)
+                } catch (ex: IllegalStateException) {
+                    if (destroyError == null) destroyError = ex else destroyError.addSuppressed(ex)
+                }
+            }
+            if (destroyError != null) {
+                if (primaryCompleted) throw destroyError else System.err.println("WARNING: mutex cleanup failed: ${destroyError.message}")
             }
         }
     }
@@ -483,10 +512,10 @@ private fun runZeroCopyAndMmapDemo(): ZeroCopyAndMmapResult {
                 .map { it.rule }
                 .toSet()
         check(
-            ViolationRule.FORBID_EXTERNAL_NETWORK in sendfileRules ||
+            ViolationRule.FORBID_EXTERNAL_NETWORK in sendfileRules &&
                 ViolationRule.FORBID_DISK_IO in sendfileRules,
         ) {
-            "Expected sendfile violation (FORBID_EXTERNAL_NETWORK/FORBID_DISK_IO) in ${sendfileErr.message}"
+            "Expected sendfile violations (FORBID_EXTERNAL_NETWORK and FORBID_DISK_IO) in ${sendfileErr.message}"
         }
 
         val mmapSpec =

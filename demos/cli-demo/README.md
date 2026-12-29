@@ -99,9 +99,9 @@ and `process_vm_readv` permitted; see [Testing with Mazewall](../../docs/guides/
   (`runTrickyKernelTestingExample`): demonstrates four subtle OS-boundary checks —
   unbound 15-char event-loop blocking (`reactor-http-ep`) with `allowBlockingCallsInside`,
   FFM `pthread_mutex_lock` contention under `assertContentionBudget` (contrasted with
-  uncontended per-worker mutexes), zero-copy `sendfile` + default fail-closed file-backed
-  `mmap` blind-spot guards (`Tooling:` hints), and atomic `.tmp` writer crash consistency
-  under injected `KernelFaultErrno.ENOSPC`.
+  uncontended per-worker mutexes), zero-copy `sendfile` enforcement plus default fail-closed
+  file-backed `mmap` blind-spot guard (`Tooling:` hint), and atomic `.tmp` writer crash
+  consistency under injected `KernelFaultErrno.ENOSPC`.
 
 For executable JUnit presentation assertions covering both stage `09.1`
 (`ConcurrencyRaceExample`) and stage `09.2` (`TrickyKernelTestingExample`), run

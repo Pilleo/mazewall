@@ -11,7 +11,7 @@ For design specs, liveness proofs, and runnable tour sources, see [proposal-test
 | Dimension | Layer 1: `ScopedProfiler` | Layer 2: `TestProfiler` |
 | --- | --- | --- |
 | **Mechanism** | `/proc/self/fd` + `SO_COOKIE` + 216-byte `TCP_INFO` byte conservation (optional `jdk.jfr` on transfer) | Install-once Two-Step `TSYNC` `seccomp_unotify` + out-of-process `--test-supervisor --fd3` daemon (pre-exec read-only Landlock ABI v1+ over inherited FD 3) |
-| **Docker/K8s `RuntimeDefault`** | **Compatible** (zero `seccomp(2)` / `ptrace(2)` / `process_vm_readv`) | **Typically blocked in unprivileged containers** (modern Docker `moby`, `containerd >= 1.6`, and CRI-O/Podman defaults allow `seccomp(2)`, `landlock_*`, and `close_range`; blocks usually come from `CAP_SYS_PTRACE`-gated `process_vm_readv`, outer `USER_NOTIF` `EBUSY` on `NEW_LISTENER`, or hardened K8s profiles) |
+| **Docker/K8s `RuntimeDefault`** | **Compatible** (zero `seccomp(2)` / `ptrace(2)` / `process_vm_readv`) | **Typically blocked in unprivileged containers** (modern Docker `moby`, `containerd >= 1.6`, and CRI-O/Podman defaults allow `seccomp(2)`, `landlock_*`, and `close_range`; separately, `TestProfiler` in unprivileged containers can be blocked by `CAP_SYS_PTRACE`-gated `process_vm_readv`, outer `USER_NOTIF` `EBUSY` on `NEW_LISTENER`, or hardened K8s profiles) |
 | **Overhead** | Microseconds per window; zero JFR temp dumps on clean zero-delta scopes | One-time daemon + filter install per JVM fork; idle notifications fast-path `CONTINUE` |
 | **Bug classes caught** | Mid-TX HTTP/gRPC leaks, cache-miss TCP regressions, `REQUIRES_NEW` 2nd-socket checkouts, pre-existing `io_uring` FDs | External network/DNS/disk leaks, DB roundtrip/byte/socket budgets, FD leaks, cross-thread FD sharing, orphaned async I/O, JNI/FFM carrier/event-loop blocking, deterministic I/O races, native `futex` contention, deterministic syscall fault injection |
 | **Non-Linux behavior** | Guard with `ScopedProfiler.isSupported()` | Configurable via `OnUnsupportedPlatform` (default `SKIP_NON_LINUX_FAIL_LINUX`) |
@@ -310,7 +310,7 @@ If skipped on an unsupported platform without `org.opentest4j` on the classpath 
 
 ### Capability 6 — Deterministic Syscall Fault Injection (`withFault` / `SyscallFault`)
 
-Selectively reply to matched `seccomp_unotify` notifications with negative Linux `errno` values (`KernelFaultErrno`: `EIO`, `EAGAIN`, `EACCES`, `EBUSY`, `EMFILE`, `ENOSPC`, `EPIPE`, `ECONNRESET`, `ETIMEDOUT`, `ECONNREFUSED`, or `rawPositiveErrno(1..4095)` excluding `ENOSYS = 38`) to verify retry, rollback, and crash-consistency paths without mocks or production hooks.
+Selectively reply to matched `seccomp_unotify` notifications with negative Linux `errno` values (`KernelFaultErrno`: `EIO`, `EAGAIN`, `EACCES`, `EBUSY`, `EMFILE`, `ENOSPC`, `EPIPE`, `ECONNRESET`, `ETIMEDOUT`, `ECONNREFUSED`) or `SyscallFault.Builder.rawPositiveErrno(1..4095)` (excluding `ENOSYS = 38`) to verify retry, rollback, and crash-consistency paths without mocks or production hooks.
 
 Key options on `SyscallFault.builder()`:
 
@@ -322,7 +322,7 @@ Key options on `SyscallFault.builder()`:
 
 **(a) Mid-transaction `KernelFaultErrno.ECONNRESET` retry + zero-FD-leak check (Java 25):**
 
-Pre-warm the connection pool so `ECONNRESET` hits the transactional write syscall instead of TCP connect/handshake:
+Pre-warm the connection pool so `ECONNRESET` hits the transactional write syscall instead of TCP connect/handshake. Note that enabling `forbidFdLeaks(true)` under `ECONNRESET` can surface real JDBC driver socket-close omissions (for example, `h2-2.4.240`'s `org.h2.engine.SessionRemote.removeServer` drops faulted `Transfer` sockets without calling `Socket.close()`).
 
 ```java
 IoBoundarySpec ioSpec = IoBoundarySpec.builder()
@@ -343,7 +343,7 @@ SyscallFault fault = SyscallFault.builder()
 TestProfiler.assertIoBoundary(ioSpec, () -> {
     FaultInjectionResult<Boolean> result = TestProfiler.withFault(fault, () -> {
         try {
-            return walletService.withdraw(1L, 80); // Attempt 1 fails with IOException / DataAccessException
+            return walletService.withdraw(1L, 80); // Attempt 1 fails with RuntimeException / DataAccessException
         } catch (RuntimeException firstFailure) {
             return walletService.withdraw(1L, 80); // Attempt 2 succeeds cleanly
         }
@@ -393,7 +393,7 @@ All assertion failures from Layer 1 and Layer 2 extend `sealed class ProfilerAss
 ```kotlin
 fun describeFailure(err: ProfilerAssertionError): String = when (err) {
     is SbobAssertionError -> "Layer 1 TCP violation: ${err.message}"
-    is MazewallAssertionError -> "Layer 2 boundary violation: ${err.primaryViolation.rule}"
+    is MazewallAssertionError -> "Layer 2 boundary violation: ${err.primaryViolation?.rule}"
     is BarrierTimeoutException -> "Barrier timed out: ${err.arrivedParties}/${err.expectedParties}"
     is FaultNotTriggeredException -> "Fault missed (skipped=${err.skippedOccurrences}, stale=${err.staleDrops})"
 }
@@ -402,7 +402,10 @@ fun describeFailure(err: ProfilerAssertionError): String = when (err) {
 ```java
 String summary = switch (err) {
     case SbobAssertionError e -> "Layer 1 TCP violation: " + e.getMessage();
-    case MazewallAssertionError e -> "Layer 2 boundary violation: " + e.getPrimaryViolation().getRule();
+    case MazewallAssertionError e -> {
+        KernelViolation primary = e.getPrimaryViolation();
+        yield "Layer 2 boundary violation: " + (primary != null ? primary.getRule() : e.getMessage());
+    }
     case BarrierTimeoutException e -> "Barrier timed out: " + e.getArrivedParties() + "/" + e.getExpectedParties();
     case FaultNotTriggeredException e -> "Fault missed (skipped=" + e.getSkippedOccurrences() + ", stale=" + e.getStaleDrops() + ")";
 };
@@ -426,7 +429,7 @@ Verified on Linux `6.18.65 x86_64` with OpenJDK `25.0.5.1` against unmodified up
 | Environment | Layer 1 (`ScopedProfiler`) | Layer 2 (`TestProfiler`) | Notes |
 | --- | --- | --- | --- |
 | **Linux `x86_64` host / GHA `ubuntu-latest` (+ Testcontainers)** | Supported | Supported | Works with zero `--privileged` when `process_vm_readv` is allowed |
-| **Docker / K8s `RuntimeDefault` seccomp container** | Supported | Often blocked (unprivileged) | Modern Docker `moby`, `containerd >= 1.6`, and CRI-O/Podman default seccomp profiles permit `seccomp(2)`, `landlock_*`, and `close_range`; unprivileged containers instead typically block `TestProfiler` via `process_vm_readv` (`CAP_SYS_PTRACE`-gated), outer `USER_NOTIF` `EBUSY` on `NEW_LISTENER`, or hardened K8s profiles — use Layer 1 or grant required privileges |
+| **Docker / K8s `RuntimeDefault` seccomp container** | Supported | Often blocked (unprivileged) | Modern Docker `moby`, `containerd >= 1.6`, and CRI-O/Podman default seccomp profiles permit `seccomp(2)`, `landlock_*`, and `close_range`; separately, `TestProfiler` in unprivileged containers can be blocked by `process_vm_readv` (`CAP_SYS_PTRACE`-gated), outer `USER_NOTIF` `EBUSY` on `NEW_LISTENER`, or hardened K8s profiles — use Layer 1 or grant required privileges |
 | **Custom seccomp / privileged Linux `x86_64` container** | Supported | Supported | Requires Linux 5.13+ (`x86_64` + JDK 25+; Landlock ABI v1+, `SECCOMP_RET_USER_NOTIF`, and glibc `addchdir_np`) |
 | **macOS / Windows developer machines** | Auto-skip via `assumeTrue(isSupported())` | Auto-skip (default) | Default `OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX` throws `TestAbortedException` (or returns `null` from `assertContentionBudget` / `withBarrier` / `withFault` / `withFaultVoid` / `*Value` if `org.opentest4j` is absent) |
 | **Linux `aarch64`** | Not yet CI-qualified | Not yet CI-qualified | Qualified envelope is currently Linux `x86_64` + JDK 25+ |

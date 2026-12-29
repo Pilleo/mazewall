@@ -138,18 +138,40 @@ final class JavaProfilerApi {
         SyscallFault fileFault = SyscallFault.builder()
                 .matcher(SyscallMatchers.fileWriteFromStack("consumer.JavaProfilerApi", "probeBarrierAndFault"))
                 .errno(KernelFaultErrno.ENOSPC)
+                .skipOccurrences(1)
                 .maxInjections(1)
+                .requireMatched(true)
+                .includeUnboundThreads(true)
+                .ignoreJvmAndClasspathReads(true)
+                .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
                 .build();
+        SyscallFault rawFault = SyscallFault.builder()
+                .matcher(SyscallMatchers.openFromStack("consumer.JavaProfilerApi"))
+                .rawPositiveErrno(KernelFaultErrno.EMFILE.getErrno())
+                .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
+                .build();
+        KernelFaultErrno parsed = KernelFaultErrno.fromErrno(KernelFaultErrno.ENOSPC.getErrno());
         SyscallFault openFault = SyscallFault.create(
                 SyscallMatchers.openFromStack("consumer.JavaProfilerApi"),
-                KernelFaultErrno.EMFILE);
+                parsed != null ? parsed : KernelFaultErrno.EMFILE,
+                0,
+                1,
+                true,
+                true,
+                true,
+                OnUnsupportedPlatform.SKIP_ALWAYS);
         FaultInjectionResult<String> result = TestProfiler.withFault(fileFault, () -> "ok");
+        List<FaultInjectionArrival> rawArrivals = TestProfiler.withFaultVoid(rawFault, () -> {});
         List<FaultInjectionArrival> arrivals = TestProfiler.withFaultVoid(openFault, () -> {
             if (Boolean.FALSE) {
                 throw new IOException("checked");
             }
         });
-        return barrierValue != null && result != null && arrivals != null;
+        return barrierValue != null && result != null && rawArrivals != null && arrivals != null;
+    }
+
+    static String describeFaultMiss(FaultNotTriggeredException error) {
+        return error.getSkippedOccurrences() + ":" + error.getStaleDrops();
     }
 
     static boolean probeContentionAndWrappers(
@@ -164,6 +186,7 @@ final class JavaProfilerApi {
                 .warmupIterations(1)
                 .measuredIterations(1)
                 .maxFutexWaits(2L)
+                .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
                 .build();
         ContentionBudgetResult r1 = TestProfiler.assertContentionBudget(spec, workerIndex -> {
             if (workerIndex < 0) {

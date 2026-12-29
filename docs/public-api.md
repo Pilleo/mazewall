@@ -40,7 +40,7 @@ Snapshot: [profiler.api](/profiler/api/profiler.api) (all Layer 1/Layer 2 testin
 
 | Area | Key public types / entrypoints | Module |
 | --- | --- | --- |
-| **Layer 1 (`ScopedProfiler`)** | `ScopedProfiler`, `ScopeHandle`, `ScopeOptions`, `ScopedBillOfBehavior`, `ScopedCaptureResult`, `SbobEffect`, `VanishedSocketPolicy`, `CallAttribution`, `SocketIdentity`, `IoUringActivityKind` | `:profiler` |
+| **Layer 1 (`ScopedProfiler`)** | `ScopedProfiler`, `ScopeHandle`, `ScopeOptions`, `ScopedBillOfBehavior`, `ScopedCaptureResult`, `SbobEffect`, `VanishedSocketPolicy`, `CallAttribution`, `SocketIdentity`, `NetworkEndpoint`, `IoUringActivityKind` | `:profiler` |
 | **Layer 2 (`TestProfiler`)** | `TestProfiler`, `IoBoundarySpec`, `NonBlockingSpec`, `ContentionBudgetSpec`, `ContentionBudgetResult`, `SyscallBarrier`, `SyscallMatcher`, `SyscallMatchers`, `SyscallMatchContext`, `BarrierReleaseOrder`, `BarrierArrival`, `ObservedFdMetadata`, `FdKind`, `ViolationRule`, `KernelViolation`, `OnUnsupportedPlatform`, `TestProfiler.coroutineContext` (`TestProfilerCoroutinesKt`) | `:profiler` |
 | **Fault injection** | `SyscallFault`, `KernelFaultErrno`, `FaultInjectionArrival`, `FaultInjectionResult` | `:profiler` |
 | **Sealed assertion errors** | `ProfilerAssertionError` (`SbobAssertionError`, `MazewallAssertionError`, `BarrierTimeoutException`, `FaultNotTriggeredException`) | `:profiler` |

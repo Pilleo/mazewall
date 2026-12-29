@@ -59,7 +59,8 @@ import kotlin.test.assertTrue
  * - Clean sequential HikariCP pool reuse (`D_LC7`) with zero false positives.
  * - Protocol-agnostic [SyscallMatchers.socketWriteFromStack] barriers with [BarrierReleaseOrder.FIFO_STAGGERED]
  *   for deterministic 5/5 lost updates and `maximumPoolSize = 1` starvation diagnostics.
- * - Mid-transaction `-ECONNRESET` fault injection nested inside `assertIoBoundary` with zero-leak retry proof.
+ * - Mid-transaction `-ECONNRESET` fault injection nested inside `assertIoBoundary` with retry durability proof
+ *   (and documents the real `h2-2.4.240` `SessionRemote.removeServer` socket-close omission).
  *
  * Runs inside an isolated child JVM via [IsolatedProcessTester] so `Two-Step TSYNC` does not
  * contaminate sibling tests in `:demos:vulnerable-web-app:test`.
@@ -120,19 +121,22 @@ class JdbcTestProfilerExampleTest {
             // 2B: HikariCP maximumPoolSize=1 starvation trips BarrierTimeoutException with pool diagnostic.
             verifyPoolStarvationTimeout(dbPort, singleTxTemplate, singleJdbc, racePool)
 
-            // 3A: Mid-transaction -ECONNRESET fault injection nested inside assertIoBoundary with zero-leak retry proof.
-            verifyMidTxEconnresetRetry(dbPort, jdbcUrl, jdbc)
+            // 3A: Mid-transaction -ECONNRESET fault injection nested inside assertIoBoundary with retry durability proof.
+            verifyMidTxEconnresetRetry(dbPort, txRequired, jdbc)
         } finally {
-            TestProfiler.shutdown()
-            shutdownExecutor(asyncPool)
-            shutdownExecutor(sequentialPool)
-            shutdownExecutor(racePool)
-            runCatching { singleConnPool.close() }
-            runCatching { hikari.close() }
-            runCatching { httpClient.close() }
-            runCatching { httpServer.stop(0) }
-            runCatching { h2Server.stop() }
-            Files.deleteIfExists(orphanFile)
+            try {
+                shutdownExecutor(asyncPool)
+                shutdownExecutor(sequentialPool)
+                shutdownExecutor(racePool)
+                closeIgnoringException { singleConnPool.close() }
+                closeIgnoringException { hikari.close() }
+                closeIgnoringException { httpClient.close() }
+                closeIgnoringException { httpServer.stop(0) }
+                closeIgnoringException { h2Server.stop() }
+                closeIgnoringException { Files.deleteIfExists(orphanFile) }
+            } finally {
+                TestProfiler.shutdown()
+            }
         }
     }
 
@@ -234,8 +238,11 @@ class JdbcTestProfilerExampleTest {
                             }
                         val childThread = virtualThreadFactory.newThread(childTask)
                         childThread.start()
-                        assertTrue(childTask.get(5L, TimeUnit.SECONDS))
-                        childThread.join(TimeUnit.SECONDS.toMillis(5L))
+                        try {
+                            assertTrue(childTask.get(5L, TimeUnit.SECONDS))
+                        } finally {
+                            childThread.join(TimeUnit.SECONDS.toMillis(5L))
+                        }
                     }
                 }
             }
@@ -327,7 +334,8 @@ class JdbcTestProfilerExampleTest {
     ) {
         // Protocol-agnostic stack matching works uniformly across H2 UTF-16BE, TLS/HTTPS, and binary wire protocols.
         // Target writeWalletBalance (not withdrawWallet) so both callers pass SET AUTOCOMMIT FALSE and SELECT balance
-        // before holding at the UPDATE write; FIFO_STAGGERED then commits the two stale writes cleanly 5/5 times.
+        // before holding at H2's CommandRemote statement prepare/execute write (SESSION_PREPARE_READ_PARAMS2 or
+        // COMMAND_EXECUTE_UPDATE); FIFO_STAGGERED then commits the two stale writes cleanly 5/5 times.
         val runs = 5
         var lostUpdateHits = 0
         repeat(runs) {
@@ -387,19 +395,24 @@ class JdbcTestProfilerExampleTest {
 
     private fun verifyMidTxEconnresetRetry(
         dbPort: Int,
-        jdbcUrl: String,
-        verificationJdbc: JdbcTemplate,
+        txRequired: TransactionTemplate,
+        jdbc: JdbcTemplate,
     ) {
-        verificationJdbc.update("UPDATE wallets SET balance = ? WHERE id = 1", 100)
-        // Use a scope-owned pool (minimumIdle=0) closed before assertIoBoundary exits so HikariCP's evicted-socket
-        // replacement does not stay open in after-before FD snapshots; orphanWindow gives the in-process H2 server
-        // time to observe TCP FIN and close its accepted socket descriptors.
+        jdbc.update("UPDATE wallets SET balance = ? WHERE id = 1", 100)
+        // Reuse the suite-level hikari pool (maxPoolSize=4, minIdle=2) with forbidFdLeaks(false):
+        // Bytecode of h2-2.4.240 (org.h2.engine.SessionRemote.removeServer) removes a faulted Transfer from
+        // transferList on IOException without calling Transfer.close() (and JdbcConnection.abort is a no-op),
+        // leaving the dead loopback TCP socket open until GC/Cleaner. Keeping forbidFdLeaks(false) avoids flaky
+        // GC-dependent FD_LEAK_DETECTED while still enforcing DB boundary, network, DNS, disk, and orphan checks.
         val ioSpec =
             IoBoundarySpec
                 .builder()
                 .scopeName("jdbc-econnreset-retry")
                 .dbPorts(setOf(dbPort))
-                .forbidFdLeaks(true)
+                .forbidExternalNetwork(true)
+                .forbidDnsLookups(true)
+                .forbidDiskIo(enabled = true, ignoreClasspathJars = true)
+                .forbidFdLeaks(false)
                 .forbidOrphanedAsyncIo(true)
                 .orphanWindow(Duration.ofMillis(200L))
                 .build()
@@ -411,26 +424,23 @@ class JdbcTestProfilerExampleTest {
                 .maxInjections(1)
                 .build()
         TestProfiler.assertIoBoundary(ioSpec) {
-            createPool(jdbcUrl, maxPoolSize = 2, minIdle = 0).use { retryPool ->
-                val retryJdbc = JdbcTemplate(retryPool)
-                val retryTx = txTemplate(DataSourceTransactionManager(retryPool), TransactionDefinition.PROPAGATION_REQUIRED)
-                // Pre-warm HikariCP with a SELECT so -ECONNRESET faults the transactional UPDATE write, not TCP connect/handshake.
-                assertEquals(100, retryJdbc.queryForObject("SELECT balance FROM wallets WHERE id = 1", Int::class.java))
-                val faultResult =
-                    TestProfiler.withFault(fault) {
-                        executeWithdrawWithSingleRetry(retryTx, retryJdbc, amount = 30)
-                    } ?: error("Expected live Linux seccomp_unotify support")
-                assertTrue(faultResult.value, "Expected retry attempt to succeed after transient ECONNRESET")
-                assertEquals(1, faultResult.injected.size, "Expected exactly 1 injected ECONNRESET: $faultResult")
-                val arrival = faultResult.injected.single()
-                assertEquals(KernelFaultErrno.ECONNRESET.errno, arrival.errno)
-                assertEquals("ECONNRESET", arrival.errnoName)
-                assertTrue(arrival.syscallName in TCP_WRITE_SYSCALLS, "Unexpected TCP write syscall: ${arrival.syscallName}")
-                assertTrue(!arrival.matchedFrame.isNullOrBlank(), "Expected non-blank matchedFrame in $arrival")
-            }
+            // Confirm pooled connection is warm so -ECONNRESET faults writeWalletBalance's CommandRemote write
+            // (SESSION_PREPARE_READ_PARAMS2 / COMMAND_EXECUTE_UPDATE), not TCP connect/handshake.
+            assertEquals(100, jdbc.queryForObject("SELECT balance FROM wallets WHERE id = 1", Int::class.java))
+            val faultResult =
+                TestProfiler.withFault(fault) {
+                    executeWithdrawWithSingleRetry(txRequired, jdbc, amount = 30)
+                } ?: error("Expected live Linux seccomp_unotify support")
+            assertTrue(faultResult.value, "Expected retry attempt to succeed after transient ECONNRESET")
+            assertEquals(1, faultResult.injected.size, "Expected exactly 1 injected ECONNRESET: $faultResult")
+            val arrival = faultResult.injected.single()
+            assertEquals(KernelFaultErrno.ECONNRESET.errno, arrival.errno)
+            assertEquals("ECONNRESET", arrival.errnoName)
+            assertTrue(arrival.syscallName in TCP_WRITE_SYSCALLS, "Unexpected TCP write syscall: ${arrival.syscallName}")
+            assertTrue(!arrival.matchedFrame.isNullOrBlank(), "Expected non-blank matchedFrame in $arrival")
         }
-        // Verify from a separate pool that the retry durably committed and attempt 1 did not double-withdraw.
-        assertEquals(70, verificationJdbc.queryForObject("SELECT balance FROM wallets WHERE id = 1", Int::class.java))
+        // Verify that the retry durably committed and attempt 1 did not double-withdraw.
+        assertEquals(70, jdbc.queryForObject("SELECT balance FROM wallets WHERE id = 1", Int::class.java))
     }
 
     private fun executeWithdrawWithSingleRetry(
@@ -472,7 +482,8 @@ class JdbcTestProfilerExampleTest {
             }
         } ?: false
 
-    // Kept as a dedicated non-inline method so socketWriteFromStack matches only the UPDATE write, after SELECT balance.
+    // Kept as a dedicated non-inline method so socketWriteFromStack matches only H2's CommandRemote statement
+    // prepare/execute write (SESSION_PREPARE_READ_PARAMS2 / COMMAND_EXECUTE_UPDATE), after SELECT balance.
     private fun writeWalletBalance(
         jdbc: JdbcTemplate,
         newBalance: Int,
@@ -574,9 +585,23 @@ private fun createPool(
         },
     )
 
+private fun closeIgnoringException(closeAction: () -> Unit) {
+    try {
+        closeAction()
+    } catch (_: Exception) {
+        // Best-effort teardown so remaining resources still close; java.lang.Error propagates.
+    }
+}
+
 private fun shutdownExecutor(executor: ExecutorService) {
     executor.shutdownNow()
-    executor.awaitTermination(5L, TimeUnit.SECONDS)
+    try {
+        if (!executor.awaitTermination(5L, TimeUnit.SECONDS)) {
+            System.err.println("WARNING: executor $executor did not terminate within 5s")
+        }
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+    }
 }
 
 private fun callHttp(
