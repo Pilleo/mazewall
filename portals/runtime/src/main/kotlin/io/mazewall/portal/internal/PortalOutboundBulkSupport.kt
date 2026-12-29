@@ -22,11 +22,15 @@ import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalBlob
 import io.mazewall.portal.PortalCallException
+import io.mazewall.portal.PortalContainmentPolicy
 import io.mazewall.portal.PortalInvocationEvidence
 import io.mazewall.portal.PortalMalformedPayloadException
+import io.mazewall.portal.PortalRuntimeLimits
+import io.mazewall.portal.wire.PortalAuxiliaryDescriptors
 import io.mazewall.portal.wire.PortalCodec
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalReplyBudget
+import io.mazewall.portal.wire.PortalRequestWriter
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicReference
 
@@ -61,6 +65,7 @@ internal fun callWithOutboundMemfd(
     replyLease: PortalReplyBudget.ReplyLease? = null,
     engine: NativeEngine = LinuxNative,
     decodeBytesWritten: (ByteArray) -> Long = ::decodeOutboundBytesWritten,
+    auxiliaryBlobs: List<PortalBlob> = emptyList(),
 ): PortalBlob {
     require(maxBulkOutputBytes >= 0L) { "maxBulkOutputBytes must not be negative: $maxBulkOutputBytes" }
     val masterFd = PortalBlob.createOutboundMemfd(engine)
@@ -81,7 +86,7 @@ internal fun callWithOutboundMemfd(
             },
             deadline = deadline,
             replyLease = replyLease,
-            dispatch = AuxiliaryDispatch(fds = listOf(masterFd), holdPermitThroughReplyValidation = true),
+            dispatch = AuxiliaryDispatch(blobs = auxiliaryBlobs, fds = listOf(masterFd), holdPermitThroughReplyValidation = true),
         ).also { returned = true }
     } catch (failure: Throwable) {
         primaryFailure = failure
@@ -91,6 +96,85 @@ internal fun callWithOutboundMemfd(
             closeUnreturnedMemfd(sealedBlob, masterFd, engine, primaryFailure)
         }
     }
+}
+
+internal class OutboundBlobRequest(
+    val method: PortalMethod,
+    val granted: Array<out Capability.ReadFd>,
+    val encode: ((PortalRequestWriter) -> Unit)?,
+    val maxBulkOutputBytes: Long,
+)
+
+// SUPPRESSION-RATIONALE: [ownership-transfer] Returned PortalBlob transfers ownership to the caller.
+@Suppress("MissingUseCall")
+internal fun invokeOutboundBlobFlow(
+    callContext: BrokerCallContext,
+    policy: PortalBrokerPolicy,
+    limits: PortalRuntimeLimits,
+    admission: PortalCallAdmission,
+    ownedWireCopies: Long,
+    newRequestWriter: () -> PortalRequestWriter,
+    isBrokerRunning: () -> Boolean,
+    request: OutboundBlobRequest,
+): PortalBlob {
+    require(request.maxBulkOutputBytes >= 0L) { "maxBulkOutputBytes must not be negative: ${request.maxBulkOutputBytes}" }
+    val deadline = PortalInvocationRetirement.deadline(callContext.broker)
+    val useLinuxMemfd =
+        when (policy.containmentPolicy) {
+            PortalContainmentPolicy.LinuxKernelStrict,
+            PortalContainmentPolicy.LinuxContainerSeccompOnly,
+            -> PortalAuxiliaryDescriptors.isLinuxHost
+            PortalContainmentPolicy.CrossPlatformDevOnly -> false
+        }
+    val env =
+        EncodedCallEnv(
+            admission = admission,
+            requestBytes = policy.requestBytes,
+            ownedWireCopies = ownedWireCopies,
+            maxCapabilities = limits.maxCapabilities,
+            newWriter = newRequestWriter,
+            allowAuxiliaryFds = useLinuxMemfd,
+            extraReservedFds = if (useLinuxMemfd) 1 else 0,
+            isBrokerRunning = isBrokerRunning,
+        )
+    return invokeEncodedWithAuxiliary(
+        env = env,
+        granted = request.granted,
+        ownedDeadline = deadline,
+        encode = request.encode ?: {},
+        callAdmitted = { payload, fds, auxBlobs, callDeadline, replyLease ->
+            if (useLinuxMemfd) {
+                callWithOutboundMemfd(
+                    context = callContext,
+                    method = request.method,
+                    payload = payload,
+                    deadline = callDeadline,
+                    fds = fds,
+                    maxBulkOutputBytes = request.maxBulkOutputBytes,
+                    replyLease = replyLease,
+                    auxiliaryBlobs = auxBlobs,
+                )
+            } else {
+                callAdmittedFlow(
+                    context = callContext,
+                    method = request.method,
+                    payload = payload,
+                    fds = fds,
+                    decodeReply = { replyBytes ->
+                        if (replyBytes.size.toLong() > request.maxBulkOutputBytes) {
+                            throw PortalMalformedPayloadException(
+                                "outbound portal blob size ${replyBytes.size} exceeds maxBulkOutputBytes ${request.maxBulkOutputBytes}",
+                            )
+                        }
+                        PortalBlob.fromInlineBytes(replyBytes)
+                    },
+                    deadline = callDeadline,
+                    replyLease = replyLease,
+                )
+            }
+        },
+        finish = { it },
+    )
 }
 
 private fun closeUnreturnedMemfd(

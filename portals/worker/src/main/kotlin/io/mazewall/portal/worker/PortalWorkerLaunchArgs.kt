@@ -1,5 +1,6 @@
 package io.mazewall.portal.worker
 
+import io.mazewall.portal.PortalContainmentPolicy
 import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.spi.RuntimePortalProtocol
 import java.nio.file.Path
@@ -15,10 +16,24 @@ internal object PortalWorkerLaunchArgs {
         }
         val maxOpenFiles = PortalWorkerOpenFiles.parse(args)
         val preExec = parsePreExecArgs(args)
+        val seccompOnly = PortalWorkerArgs.singleFlag(args, PortalWorkerArgs.SECCOMP_ONLY)
+        val devUncontainedSocket = parseDevUncontainedSocket(args)
+        val containmentPolicy =
+            when {
+                devUncontainedSocket != null -> PortalContainmentPolicy.CrossPlatformDevOnly
+                seccompOnly -> PortalContainmentPolicy.LinuxContainerSeccompOnly
+                else -> PortalContainmentPolicy.LinuxKernelStrict
+            }
         val idleTimeoutMs = parseIdleTimeoutMs(property("io.mazewall.portal.worker.idleTimeoutMs"))
-        val rawConfig = RawPortalWorkerBootstrap.parse(args, property("io.mazewall.portal.worker.dispatchers"))
+        val rawConfig = RawPortalWorkerBootstrap.parse(args, property("io.mazewall.portal.worker.dispatchers"), containmentPolicy)
         val guestClasspath = PortalWorkerGuestClasspath.parse(args)
-        val runtimeConfig = RuntimePortalWorkerBootstrap.parse(args, property("io.mazewall.portal.worker.dispatchers"), guestClasspath)
+        val runtimeConfig =
+            RuntimePortalWorkerBootstrap.parse(
+                args,
+                property("io.mazewall.portal.worker.dispatchers"),
+                guestClasspath,
+                containmentPolicy,
+            )
         require(guestClasspath.isEmpty() || rawConfig == null) { "raw portal worker cannot be combined with ${PortalWorkerArgs.GUEST_CLASSPATH}" }
         require(rawConfig == null || runtimeConfig == null) { "raw portal worker cannot be combined with runtime portal worker" }
         val parentSession =
@@ -30,25 +45,12 @@ internal object PortalWorkerLaunchArgs {
             require(args[0] == "inherited-fd:3") { "Expected socket placeholder 'inherited-fd:3' when --inherited-fd 3 is set" }
         }
         val logSeccompDenials = PortalWorkerArgs.singleFlag(args, PortalWorkerArgs.LOG_SECCOMP_DENIALS)
-        val devReattachSocket = PortalWorkerDevReattach.parse(args)
-        if (devReattachSocket != null) {
-            require(preExec is PortalWorkerMain.PreExecMode.Disabled) {
-                "${PortalWorkerArgs.DEV_REATTACH_SOCKET} cannot be combined with ${PortalWorkerArgs.PRE_EXEC_LANDLOCK}"
-            }
-            require(parentSession == null) { "${PortalWorkerArgs.DEV_REATTACH_SOCKET} cannot be combined with ${PortalWorkerArgs.PARENT_SESSION}" }
-            require(inheritedFd == null) { "${PortalWorkerArgs.DEV_REATTACH_SOCKET} cannot be combined with --inherited-fd" }
-            require(parent.isolatedLaunchId == null) { "${PortalWorkerArgs.DEV_REATTACH_SOCKET} cannot be combined with ${PortalWorkerArgs.ISOLATED_LAUNCH_ID}" }
-        }
-        val effectiveIdleTimeoutMs =
-            io.mazewall.portal.PortalDevReattach.effectiveTimeoutMs(
-                configuredTimeoutMs = idleTimeoutMs,
-                devReattachActive = devReattachSocket != null,
-            )
-        return PortalWorkerMain.WorkerLaunchDecision.Ready(
+        val auditCanary = parseAuditCanary(args)
+        val plan =
             PortalWorkerMain.WorkerLaunchPlan(
-                socketPath = devReattachSocket?.toString() ?: args[0],
+                socketPath = devUncontainedSocket?.toString() ?: args[0],
                 preExec = preExec,
-                idleTimeoutMs = effectiveIdleTimeoutMs,
+                idleTimeoutMs = idleTimeoutMs,
                 rawConfig = rawConfig,
                 parentSession = parentSession,
                 parentTimeoutMs = parent.timeoutMs,
@@ -58,16 +60,69 @@ internal object PortalWorkerLaunchArgs {
                 group = group,
                 bundle = bundle,
                 expectedGeneration = parent.expectedGeneration,
-                auditCanary = parseAuditCanary(args),
+                auditCanary = auditCanary,
                 guestClasspath = guestClasspath,
                 runtimeConfig = runtimeConfig,
                 maxConcurrency = PortalWorkerArgs.parseMaxConcurrency(args),
                 inheritedFd = inheritedFd,
                 maxOpenFiles = maxOpenFiles,
                 logSeccompDenials = logSeccompDenials,
-                devReattachSocket = devReattachSocket,
-            ),
-        )
+                seccompOnly = seccompOnly,
+                devUncontainedSocket = devUncontainedSocket,
+            )
+        validateContainmentFlags(args, plan)
+        return PortalWorkerMain.WorkerLaunchDecision.Ready(plan)
+    }
+
+    private fun parseDevUncontainedSocket(args: Array<String>): Path? {
+        val raw =
+            PortalWorkerArgs.optionalValue(
+                args = args,
+                flag = PortalWorkerArgs.DEV_UNCONTAINED_SOCKET,
+                duplicateMessage = "duplicate ${PortalWorkerArgs.DEV_UNCONTAINED_SOCKET} flag",
+                missingMessage = "missing value for ${PortalWorkerArgs.DEV_UNCONTAINED_SOCKET}",
+            ) ?: return null
+        require(raw.isNotBlank() && !raw.startsWith("--")) {
+            "invalid ${PortalWorkerArgs.DEV_UNCONTAINED_SOCKET} path"
+        }
+        return Path.of(raw)
+    }
+
+    private fun validateContainmentFlags(
+        args: Array<String>,
+        plan: PortalWorkerMain.WorkerLaunchPlan,
+    ) {
+        val hasIsolatedLaunchFlag = plan.isolatedLaunchId != null || PortalWorkerArgs.ISOLATED_LAUNCH_ID in args
+        val hasRequireCgroupFlag = plan.requireCgroup || PortalWorkerArgs.REQUIRE_CGROUP in args
+        val hasMaxOpenFilesFlag = plan.maxOpenFiles != null || PortalWorkerArgs.WORKER_MAX_OPEN_FILES in args
+        val hasInheritedFdFlag = plan.inheritedFd != null || "--inherited-fd" in args
+        if (plan.devUncontainedSocket != null) {
+            require(plan.preExec is PortalWorkerMain.PreExecMode.Disabled) {
+                "${PortalWorkerArgs.DEV_UNCONTAINED_SOCKET} cannot be combined with ${PortalWorkerArgs.PRE_EXEC_LANDLOCK}"
+            }
+            require(!plan.seccompOnly) { "${PortalWorkerArgs.DEV_UNCONTAINED_SOCKET} cannot be combined with ${PortalWorkerArgs.SECCOMP_ONLY}" }
+            require(!hasInheritedFdFlag) { "${PortalWorkerArgs.DEV_UNCONTAINED_SOCKET} cannot be combined with --inherited-fd" }
+            require(!hasIsolatedLaunchFlag) {
+                "${PortalWorkerArgs.DEV_UNCONTAINED_SOCKET} cannot be combined with ${PortalWorkerArgs.ISOLATED_LAUNCH_ID}"
+            }
+            require(!hasRequireCgroupFlag) { "${PortalWorkerArgs.DEV_UNCONTAINED_SOCKET} cannot be combined with ${PortalWorkerArgs.REQUIRE_CGROUP}" }
+            require(!hasMaxOpenFilesFlag) { "${PortalWorkerArgs.DEV_UNCONTAINED_SOCKET} cannot be combined with ${PortalWorkerArgs.WORKER_MAX_OPEN_FILES}" }
+            require(plan.auditCanary == null && !plan.logSeccompDenials) {
+                "${PortalWorkerArgs.DEV_UNCONTAINED_SOCKET} cannot be combined with Seccomp denial observation flags"
+            }
+        }
+        if (plan.seccompOnly) {
+            require(plan.preExec is PortalWorkerMain.PreExecMode.Disabled) {
+                "${PortalWorkerArgs.SECCOMP_ONLY} cannot be combined with ${PortalWorkerArgs.PRE_EXEC_LANDLOCK}"
+            }
+            require(!hasInheritedFdFlag) { "${PortalWorkerArgs.SECCOMP_ONLY} cannot be combined with --inherited-fd" }
+            require(!hasIsolatedLaunchFlag) {
+                "${PortalWorkerArgs.SECCOMP_ONLY} cannot be combined with ${PortalWorkerArgs.ISOLATED_LAUNCH_ID}"
+            }
+            require(plan.auditCanary == null) {
+                "${PortalWorkerArgs.SECCOMP_ONLY} cannot be combined with ${PortalWorkerArgs.AUDIT_CANARY}"
+            }
+        }
     }
 
     fun parseParentLaunchOptions(

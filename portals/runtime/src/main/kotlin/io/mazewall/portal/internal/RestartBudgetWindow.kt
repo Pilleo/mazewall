@@ -1,5 +1,6 @@
 package io.mazewall.portal.internal
 
+import io.mazewall.portal.PortalContainmentPolicy
 import io.mazewall.portal.PortalInstanceMode
 import io.mazewall.portal.PortalNativeImageSpec
 import io.mazewall.portal.PortalNativeLibrarySpec
@@ -25,13 +26,26 @@ internal data class PortalBrokerPolicy(
     val logSink: PortalWorkerLogSink? = null,
     val nativeImage: PortalNativeImageSpec? = null,
     val nativeLibrary: PortalNativeLibrarySpec? = null,
+    val containmentPolicy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict,
 ) {
     fun validateLaunchPolicy(
         hasWorkerLaunch: Boolean,
         hasIsolatedEndpoint: Boolean,
         isStrictLaunch: Boolean,
         hasScopedGrantRoots: Boolean,
+        hasSealedSpawner: Boolean = false,
+        hasCgroup: Boolean = false,
+        hasGrantRoots: Boolean = false,
+        hasOpenFileLimit: Boolean = false,
     ) {
+        PortalContainmentPolicy.requireAllowed(containmentPolicy)
+        validateContainmentPolicyCompatibility(
+            hasIsolatedEndpoint = hasIsolatedEndpoint,
+            hasSealedSpawner = hasSealedSpawner,
+            hasCgroup = hasCgroup,
+            hasGrantRoots = hasGrantRoots,
+            hasOpenFileLimit = hasOpenFileLimit,
+        )
         require(nativeImage == null || nativeLibrary == null) {
             "portal cannot combine PortalNativeImageSpec with PortalNativeLibrarySpec"
         }
@@ -59,6 +73,67 @@ internal data class PortalBrokerPolicy(
         require(isStrictLaunch) { "$label requires strict launch profile" }
         requireNotNull(grantIssuer) { "$label requires a dedicated grant issuer" }
         require(!hasScopedGrantRoots) { "$label does not support service-scoped grant roots" }
+    }
+
+    private fun validateContainmentPolicyCompatibility(
+        hasIsolatedEndpoint: Boolean,
+        hasSealedSpawner: Boolean,
+        hasCgroup: Boolean,
+        hasGrantRoots: Boolean,
+        hasOpenFileLimit: Boolean,
+    ) {
+        when (containmentPolicy) {
+            PortalContainmentPolicy.LinuxKernelStrict -> Unit
+            PortalContainmentPolicy.LinuxContainerSeccompOnly -> {
+                require(nativeImage == null) {
+                    "PortalContainmentPolicy.LinuxContainerSeccompOnly does not support PortalNativeImageSpec"
+                }
+                require(nativeLibrary == null) {
+                    "PortalContainmentPolicy.LinuxContainerSeccompOnly does not support PortalNativeLibrarySpec"
+                }
+                require(audit == null) {
+                    "PortalContainmentPolicy.LinuxContainerSeccompOnly does not support PortalDenialObservation"
+                }
+                require(scratchPolicy is PortalScratchPolicy.Disabled) {
+                    "PortalContainmentPolicy.LinuxContainerSeccompOnly does not support ephemeral scratch directories"
+                }
+                require(!hasIsolatedEndpoint) {
+                    "PortalContainmentPolicy.LinuxContainerSeccompOnly does not support PortalLaunchProfile.isolated"
+                }
+                require(!hasSealedSpawner) {
+                    "PortalContainmentPolicy.LinuxContainerSeccompOnly does not support PortalSealedSpawner"
+                }
+            }
+            PortalContainmentPolicy.CrossPlatformDevOnly -> {
+                require(!hasGrantRoots) {
+                    "PortalContainmentPolicy.CrossPlatformDevOnly does not support Capability.ReadFd or non-empty PortalGrantRoots"
+                }
+                require(nativeImage == null) {
+                    "PortalContainmentPolicy.CrossPlatformDevOnly does not support PortalNativeImageSpec"
+                }
+                require(nativeLibrary == null) {
+                    "PortalContainmentPolicy.CrossPlatformDevOnly does not support PortalNativeLibrarySpec"
+                }
+                require(audit == null) {
+                    "PortalContainmentPolicy.CrossPlatformDevOnly does not support PortalDenialObservation"
+                }
+                require(scratchPolicy is PortalScratchPolicy.Disabled) {
+                    "PortalContainmentPolicy.CrossPlatformDevOnly does not support ephemeral scratch directories"
+                }
+                require(!hasIsolatedEndpoint) {
+                    "PortalContainmentPolicy.CrossPlatformDevOnly does not support PortalLaunchProfile.isolated"
+                }
+                require(!hasSealedSpawner) {
+                    "PortalContainmentPolicy.CrossPlatformDevOnly does not support PortalSealedSpawner"
+                }
+                require(!hasCgroup) {
+                    "PortalContainmentPolicy.CrossPlatformDevOnly does not support Linux cgroups"
+                }
+                require(!hasOpenFileLimit) {
+                    "PortalContainmentPolicy.CrossPlatformDevOnly does not support RLIMIT_NOFILE worker resource limits"
+                }
+            }
+        }
     }
 }
 

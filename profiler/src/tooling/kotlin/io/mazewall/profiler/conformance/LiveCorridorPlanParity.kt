@@ -3,6 +3,7 @@
 package io.mazewall.profiler.conformance
 
 import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.enforcer.api.execution.LiveCorridorEntry
 import io.mazewall.enforcer.api.execution.LiveCorridorPlan
 import io.mazewall.enforcer.api.execution.LiveCorridorProvenance
 import io.mazewall.enforcer.api.execution.PinnedPlanArtifact
@@ -28,12 +29,19 @@ public fun canonicalAuthorizationJson(plan: LiveCorridorPlan): String {
                     canonicalPath = null,
                 )
             }
+    val normalizedCorridors =
+        plan.corridors.sortedWith(
+            compareBy<LiveCorridorEntry> { it.route.name }
+                .thenBy { entry ->
+                    entry.frames.joinToString("->") { "${it.owner}#${it.name}${it.descriptor}" }
+                },
+        )
     val normalizedPlan =
         LiveCorridorPlan(
             provenance = LiveCorridorProvenance(NORMALIZED_PROVENANCE_TOKEN, NORMALIZED_PROVENANCE_TOKEN),
             entry = plan.entry,
             pinnedArtifacts = normalizedArtifacts,
-            corridors = plan.corridors,
+            corridors = normalizedCorridors,
         )
     return normalizedPlan.toJson()
 }

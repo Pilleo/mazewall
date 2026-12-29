@@ -7,6 +7,7 @@ import io.mazewall.portal.PortalRestartBudget
 import io.mazewall.portal.PortalRuntime
 import io.mazewall.portal.PortalRuntimeConfig
 import io.mazewall.portal.PortalRuntimeLimits
+import io.mazewall.portal.PortalRuntimeOptions
 import io.mazewall.portal.PortalServiceId
 import java.io.IOException
 import java.lang.ref.Reference
@@ -42,7 +43,11 @@ fun main(args: Array<String>) {
         }
     }
     val workers = linkedSetOf<ProcessHandle>()
-    PortalRuntime.open(config, PortalRestartBudget(1, Duration.ofMinutes(1))).use { runtime ->
+    PortalRuntime
+        .open(
+            config,
+            PortalRuntimeOptions(restartBudget = PortalRestartBudget(1, Duration.ofMinutes(1))),
+        ).use { runtime ->
         workers += activeWorkers(runtime)
         check(workers.size == workersPerGroup * groups)
         val digest = runtime.bind(DigestPortalStub.SHA256_OPERATION, primary)

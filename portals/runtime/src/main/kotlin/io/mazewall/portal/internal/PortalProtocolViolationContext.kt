@@ -11,7 +11,7 @@ import io.mazewall.portal.spi.PortalProtocolViolationScope
 internal object PortalProtocolViolationContext {
     internal class ActiveFrame(
         val slot: WorkerSlot,
-        workerEpoch: Long,
+        workerEpoch: Int,
         quarantineHook: (String) -> Unit,
     ) : PortalProtocolViolationScope.Frame(workerEpoch, quarantineHook)
 

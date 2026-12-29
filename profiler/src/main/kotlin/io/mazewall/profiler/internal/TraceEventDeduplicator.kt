@@ -10,6 +10,14 @@ import io.mazewall.profiler.compiler.OpenAccessMode
 import java.util.logging.Logger
 
 private const val DEDUPLICATION_WINDOW_MS = 500L
+private const val FNV1A_64_OFFSET_BASIS = -0x340d631b7bdddcdbL
+private const val FNV1A_64_PRIME = 0x100000001b3L
+private const val HEX_RADIX = 16
+private const val BYTE_MASK = 0xff
+private const val NULL_STRING_MARKER = 0xffL
+private const val SHIFT_BYTE_1 = 8
+private const val SHIFT_BYTE_2 = 16
+private const val SHIFT_BYTE_3 = 24
 
 internal fun shouldDeduplicateTraceEvent(
     event: TraceEvent,
@@ -58,7 +66,68 @@ private fun buildDeduplicationKey(event: TraceEvent): String? {
             append(':')
             append(path)
         }
+        val stack = event.jvmStackTrace
+        if (stack != null) {
+            appendStackFingerprint(this, stack)
+        }
     }
+}
+
+private fun appendStackFingerprint(
+    builder: StringBuilder,
+    stack: Array<StackTraceElement>,
+) {
+    var hash = FNV1A_64_OFFSET_BASIS
+    for (frame in stack) {
+        hash = fnv1aString(hash, frame.className)
+        hash = fnv1aString(hash, frame.methodName)
+        hash = fnv1aString(hash, frame.fileName)
+        hash = fnv1aInt(hash, frame.lineNumber)
+    }
+    builder.append(":stack:")
+    builder.append(stack.size)
+    builder.append(':')
+    builder.append(java.lang.Long.toUnsignedString(hash, HEX_RADIX))
+    val top = stack.firstOrNull()
+    if (top != null) {
+        builder.append(':')
+        builder.append(top.className.length)
+        builder.append(':')
+        builder.append(top.className)
+        builder.append(':')
+        builder.append(top.methodName.length)
+        builder.append(':')
+        builder.append(top.methodName)
+    }
+}
+
+private fun fnv1aString(
+    initial: Long,
+    value: String?,
+): Long {
+    var hash = initial
+    if (value == null) {
+        return (hash xor NULL_STRING_MARKER) * FNV1A_64_PRIME
+    }
+    hash = fnv1aInt(hash, value.length)
+    for (i in 0 until value.length) {
+        val ch = value[i].code
+        hash = (hash xor (ch and BYTE_MASK).toLong()) * FNV1A_64_PRIME
+        hash = (hash xor ((ch ushr SHIFT_BYTE_1) and BYTE_MASK).toLong()) * FNV1A_64_PRIME
+    }
+    return hash
+}
+
+private fun fnv1aInt(
+    initial: Long,
+    value: Int,
+): Long {
+    var hash = initial
+    hash = (hash xor (value and BYTE_MASK).toLong()) * FNV1A_64_PRIME
+    hash = (hash xor ((value ushr SHIFT_BYTE_1) and BYTE_MASK).toLong()) * FNV1A_64_PRIME
+    hash = (hash xor ((value ushr SHIFT_BYTE_2) and BYTE_MASK).toLong()) * FNV1A_64_PRIME
+    hash = (hash xor ((value ushr SHIFT_BYTE_3) and BYTE_MASK).toLong()) * FNV1A_64_PRIME
+    return hash
 }
 
 private fun openModeKey(event: TraceEvent.Open): String? =

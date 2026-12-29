@@ -36,15 +36,28 @@ internal object PortalWorkerStartupAuth {
         inheritedFd: Int?,
         hooks: PortalWorkerMain.StartupHooks,
         resolveGeneration: () -> PortalWorkerGeneration,
+        devUncontained: Boolean = false,
     ): PortalWorkerMain.RequiredStartup {
         val deadline = Deadline.afterMillis(requireNotNull(parent.timeoutMs))
         hooks.publishPending()
         val launch = PortalLaunchContract.fromArgument(requireNotNull(parent.launchContractArg))
         val pid = hooks.currentPid()
-        hooks.checkLaunch(launch, pid, preExecLandlock)
+        if (devUncontained) {
+            launch.checkMarkers()
+        } else {
+            hooks.checkLaunch(launch, pid, preExecLandlock)
+        }
         PortalWorkerInheritedFd.publishBootReadyIfInherited(inheritedFd, channel, session, pid, deadline)
         val authorization = channel.receiveControl(deadline)
-        val resources = hooks.measureResources(pid, parent.requireCgroup, maxOpenFiles, preExecLandlock)
+        val resources =
+            if (devUncontained) {
+                require(!parent.requireCgroup && maxOpenFiles == null) {
+                    "dev uncontained worker does not support cgroups or RLIMIT_NOFILE"
+                }
+                "none"
+            } else {
+                hooks.measureResources(pid, parent.requireCgroup, maxOpenFiles, preExecLandlock)
+            }
         val permit =
             if (parent.isolatedLaunchId == null) {
                 PortalParentAuthorization.accept(authorization, session, pid, launch.identity, resources)
@@ -56,7 +69,7 @@ internal object PortalWorkerStartupAuth {
             receivePayloadLimit = permit.maxRequestBytes,
             capabilityLimit = permit.maxCapabilities,
         )
-        if (!preExecLandlock) {
+        if (!preExecLandlock && !devUncontained) {
             channel.checkStartupDescriptors(launch)
         }
         channel.sendControl(permit.acknowledgement(), deadline)

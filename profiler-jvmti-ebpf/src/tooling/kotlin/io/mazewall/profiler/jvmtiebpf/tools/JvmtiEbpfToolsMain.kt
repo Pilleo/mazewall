@@ -11,11 +11,18 @@ import io.mazewall.testing.containers.ContainerEndpointDiscovery
 import io.mazewall.testing.containers.ContainerEngine
 import io.mazewall.testing.containers.EndpointConfig
 import io.mazewall.testing.containers.EndpointSelection
+import kotlinx.serialization.SerializationException
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.util.Locale
 import kotlin.system.exitProcess
+
+private const val EXIT_INVALID_ARGUMENT = 2
+private const val EXIT_IO_ERROR = 3
+private const val EXIT_SERIALIZATION_ERROR = 4
+private const val EXIT_ILLEGAL_STATE = 5
 
 private const val USAGE: String =
     "usage: artifacts-lock --entry <owner#name(desc)ret> [--read-root <dir>] [--live-dir <dir>] " +
@@ -26,11 +33,13 @@ private const val USAGE: String =
         "(--artifacts <pinned-artifacts.json> | --entry <owner#name(desc)ret> --pin-jar <[label=]jar>... [--read-root <dir>]) " +
         "[--no-canonical-path] --out <plan.json>" +
         " | corridor-plan --verify <plan.json> " +
-        "(--artifacts <pinned-artifacts.json> [--sha256 <hex> | --sha256-file <path>] | --sha256 <hex> --pin-jar <[label=]jar>...) " +
-        "[--review-file <path>] [--verify-review]" +
+        "(--artifacts <pinned-artifacts.json> [--sha256 <hex> | --sha256-file <abs>] " +
+        "| (--sha256 <hex> | --sha256-file <abs>) --pin-jar <[label=]jar>...) " +
+        "[--no-canonical-path] [--review-file <abs>] [--verify-review]" +
         " | corridor-seal --artifacts <pinned-artifacts.json> --plan <plan.json> --approve-review <hex-prefix-min-12> " +
         "--target-main <Main> --target-agent <abs-so> --probe-agent <abs-so> [--out-dir <abs>] [--source <label>] " +
-        "[--target-arg <arg>]... [--witness <cls=role>]... [--java <abs>] [--review-file <abs>] [--dry-run]" +
+        "[--target-arg <arg>]... [--witness <cls=role>]... [--java <abs>] [--review-file <abs>] " +
+        "[--sha256-file <abs>] [--dry-run]" +
         " | version" +
         " | fixture-run-env <repo> <out-dir>"
 
@@ -49,17 +58,30 @@ public fun main(args: Array<String>) {
     }
 }
 
-private fun runArtifactsLockCommand(args: List<String>) {
+private fun runCliAction(action: () -> Int) {
     try {
-        exitProcess(ArtifactsLockCommand.execute(args))
+        exitProcess(action())
+    } catch (failure: SerializationException) {
+        System.err.println(conciseErrorMessage(failure))
+        exitProcess(EXIT_SERIALIZATION_ERROR)
     } catch (failure: IllegalArgumentException) {
-        System.err.println(failure.message)
-        exitProcess(2)
+        System.err.println(conciseErrorMessage(failure))
+        exitProcess(EXIT_INVALID_ARGUMENT)
+    } catch (failure: IOException) {
+        System.err.println(conciseErrorMessage(failure))
+        exitProcess(EXIT_IO_ERROR)
+    } catch (failure: IllegalStateException) {
+        System.err.println(conciseErrorMessage(failure))
+        exitProcess(EXIT_ILLEGAL_STATE)
     }
 }
 
-private fun runAgentCommand(args: List<String>) {
-    try {
+private fun conciseErrorMessage(failure: Throwable): String = failure.message?.takeIf { it.isNotBlank() } ?: failure.javaClass.simpleName
+
+private fun runArtifactsLockCommand(args: List<String>) = runCliAction { ArtifactsLockCommand.execute(args) }
+
+private fun runAgentCommand(args: List<String>) =
+    runCliAction {
         val request = parseAgentRunArgs(args)
         val result =
             JvmtiEbpfProfiler
@@ -73,30 +95,12 @@ private fun runAgentCommand(args: List<String>) {
                     ),
                 ).use { it.profileCommand(request.command) }
         writeAgentDocument(request.output, result.toProfileDocumentJson())
-        exitProcess(result.value)
-    } catch (failure: IllegalArgumentException) {
-        System.err.println(failure.message)
-        exitProcess(2)
+        result.value
     }
-}
 
-private fun runCorridorPlanCommand(args: List<String>) {
-    try {
-        exitProcess(CorridorPlanCommand.execute(args))
-    } catch (failure: IllegalArgumentException) {
-        System.err.println(failure.message)
-        exitProcess(2)
-    }
-}
+private fun runCorridorPlanCommand(args: List<String>) = runCliAction { CorridorPlanCommand.execute(args) }
 
-private fun runCorridorSealCommand(args: List<String>) {
-    try {
-        exitProcess(CorridorSealCommand.execute(args))
-    } catch (failure: IllegalArgumentException) {
-        System.err.println(failure.message)
-        exitProcess(2)
-    }
-}
+private fun runCorridorSealCommand(args: List<String>) = runCliAction { CorridorSealCommand.execute(args) }
 
 private fun runFixtureEnv(args: Array<String>) {
     if (args.size != 3) failUsage()

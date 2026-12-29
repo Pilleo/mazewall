@@ -95,6 +95,9 @@ internal object RuntimeClassfileDescs {
     val MTD_BROKER_VALIDATED: MethodTypeDesc = MethodTypeDesc.of(CD_OBJECT, CD_METHOD, CD_BYTE_ARRAY, CD_READ_FD_ARRAY, CD_FUNCTION1)
     val MTD_BROKER_ENCODED: MethodTypeDesc = MethodTypeDesc.of(CD_OBJECT, CD_METHOD, CD_READ_FD_ARRAY, CD_FUNCTION1, CD_FUNCTION1)
     val MTD_BROKER_RECONSTRUCTED: MethodTypeDesc = MethodTypeDesc.of(CD_OBJECT, CD_METHOD, CD_READ_FD_ARRAY, CD_FUNCTION1, CD_FUNCTION1)
+    val MTD_BROKER_OUTBOUND_BLOB: MethodTypeDesc = MethodTypeDesc.of(CD_PORTAL_BLOB, CD_METHOD, CD_READ_FD_ARRAY, CD_FUNCTION1, CD_LONG)
+    val MTD_CONSUME_OUTBOUND_BLOB_SLOT: MethodTypeDesc = MethodTypeDesc.of(CD_READ_FD, CD_READER)
+    val MTD_ENCODE_OUTBOUND_BLOB: MethodTypeDesc = MethodTypeDesc.of(CD_BYTE_ARRAY, CD_READ_FD, CD_PORTAL_BLOB)
 
     val BSM_LAMBDA: DirectMethodHandleDesc =
         MethodHandleDesc.ofMethod(

@@ -1,9 +1,5 @@
 package io.mazewall.portal.internal
 
-import io.mazewall.platform.fd.FdOwnership
-import io.mazewall.platform.fd.FdState
-import io.mazewall.platform.fd.FileDescriptor
-import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
@@ -32,11 +28,11 @@ internal object WorkerResourceRetirement {
         cleanup: ResourceRetirement,
         resource: String,
         sockets: SocketManager,
-        server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>,
+        server: BrokerServerTarget,
         failures: MutableList<BrokerCleanupFailure>? = null,
         markRetired: () -> Unit,
     ) {
-        cleanup.attemptStep(resource, failures) { terminalClose({ sockets.close(server) }, markRetired) }
+        cleanup.attemptStep(resource, failures) { terminalClose({ server.close(sockets) }, markRetired) }
     }
 
     fun retireCgroup(
@@ -90,6 +86,7 @@ internal object WorkerResourceRetirement {
         endpoint: PrivateUnixEndpoint?,
         scratchDir: Path? = null,
         nativeLibDir: Path? = null,
+        devEndpoint: Retireable? = null,
         failures: MutableList<BrokerCleanupFailure>? = null,
     ): Boolean {
         val steps =
@@ -100,6 +97,7 @@ internal object WorkerResourceRetirement {
                 retireOptional(cleanup, "$label scratch dir", scratchDir, failures, PortalScratchDirectory::deleteNoFollow),
                 retireOptional(cleanup, "$label native lib dir", nativeLibDir, failures, PortalNativeLibraryBundle::deleteStagedDir),
                 retireOptional(cleanup, "$label endpoint", endpoint, failures, PrivateUnixEndpoint::retire),
+                retireOptional(cleanup, "$label dev endpoint", devEndpoint, failures, Retireable::retire),
             )
         return steps.all { it }
     }

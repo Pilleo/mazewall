@@ -4,10 +4,13 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <sys/syscall.h>
+#include <unistd.h>
 #include <vector>
 
 using mazewall::profiler::BoundaryEventKind;
@@ -55,9 +58,17 @@ std::vector<unsigned char> read_all(const std::filesystem::path& path) {
 } // namespace
 
 int main() {
-    const auto temp_dir = std::filesystem::temp_directory_path() / "mzbe-unit-test";
-    std::filesystem::remove_all(temp_dir);
-    std::filesystem::create_directories(temp_dir);
+    char dir_pattern[] = "/tmp/mzbe-unit-test-XXXXXX";
+    const char* created = ::mkdtemp(dir_pattern);
+    assert(created != nullptr);
+    const std::filesystem::path temp_dir(created);
+    struct ScopedTempDir {
+        std::filesystem::path path;
+        ~ScopedTempDir() {
+            std::error_code ec;
+            std::filesystem::remove_all(path, ec);
+        }
+    } cleanup{temp_dir};
 
     {
         BoundaryEventRecorder recorder(8, fake_clock, fake_tid, fake_reader);

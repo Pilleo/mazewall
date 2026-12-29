@@ -19,6 +19,11 @@ public sealed interface NativeIsolateOutcome {
     public data class Unsupported(
         public val reason: String,
     ) : NativeIsolateOutcome
+
+    @MazewallInternal
+    public data class UnknownMethod(
+        public val methodWire: Int,
+    ) : NativeIsolateOutcome
 }
 
 /**

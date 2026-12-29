@@ -1,6 +1,7 @@
 package io.mazewall.portal
 
 import java.time.Duration
+import java.util.function.Supplier
 
 /**
  * Deterministic worker recycling policy for stateless portal worker pools.
@@ -53,14 +54,36 @@ public object PortalTenantContext {
     private val currentTenantValue: ScopedValue<String> = ScopedValue.newInstance()
 
     /** Returns the tenant bound to the current dynamic scope, or `null` if none is bound. */
+    @JvmStatic
     public fun currentTenant(): String? = if (currentTenantValue.isBound) currentTenantValue.get() else null
 
     /** Executes [block] with [tenantId] bound as the current tenant. */
+    @JvmSynthetic
     public fun <T> withTenant(
         tenantId: String,
         block: () -> T,
     ): T {
         require(tenantId.isNotBlank()) { "tenantId must not be blank" }
         return ScopedValue.where(currentTenantValue, tenantId).call<T, Throwable>(block)
+    }
+
+    /** Executes [supplier] with [tenantId] bound as the current tenant. */
+    @JvmStatic
+    public fun <T> withTenant(
+        tenantId: String,
+        supplier: Supplier<T>,
+    ): T {
+        require(tenantId.isNotBlank()) { "tenantId must not be blank" }
+        return ScopedValue.where(currentTenantValue, tenantId).call<T, RuntimeException> { supplier.get() }
+    }
+
+    /** Executes [action] with [tenantId] bound as the current tenant. */
+    @JvmStatic
+    public fun withTenant(
+        tenantId: String,
+        action: Runnable,
+    ) {
+        require(tenantId.isNotBlank()) { "tenantId must not be blank" }
+        ScopedValue.where(currentTenantValue, tenantId).run(action)
     }
 }

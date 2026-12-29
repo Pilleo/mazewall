@@ -1,3 +1,4 @@
+#include "../include/live_binding_manifest.hpp"
 #include "../src/private_sha256.hpp"
 
 #include <algorithm>
@@ -43,6 +44,8 @@ struct Spec {
     std::string target_main;
     std::string live_dir = "/etc/mazewall/live";
     bool has_live_dir = false;
+    std::string corridor_plan;
+    bool has_corridor_plan = false;
     std::vector<std::string> target_args;
     std::vector<std::pair<std::string, std::string>> witnesses;
     std::map<std::size_t, std::string> mp_roles;
@@ -155,6 +158,87 @@ bool sha256_file(const std::string& path, std::string& out_hex) {
     if (!sha.finish(digest)) return false;
     out_hex = bytes_to_hex(digest.data(), digest.size());
     return true;
+}
+
+bool sha256_regular_file_nofollow(const std::string& path, std::string& out_hex, std::string& err) {
+    if (!valid_live_dir_path(path)) {
+        err = "invalid corridor_plan path: " + path;
+        return false;
+    }
+    int dir_fd = ::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (dir_fd < 0) {
+        err = "cannot open root directory for corridor_plan verification";
+        return false;
+    }
+    std::size_t start = 1;
+    while (true) {
+        const auto slash = path.find('/', start);
+        const bool last = slash == std::string::npos;
+        const auto part = path.substr(start, last ? std::string::npos : slash - start);
+        const int flags = last ? (O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+                               : (O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        const int next = ::openat(dir_fd, part.c_str(), flags);
+        const int open_err = next < 0 ? errno : 0;
+        const int close_err = ::close(dir_fd) == 0 ? 0 : errno;
+        if (open_err != 0 || close_err != 0) {
+            if (next >= 0) (void)::close(next);
+            err = "cannot open corridor_plan without following symlinks: " + path;
+            return false;
+        }
+        if (!last) {
+            dir_fd = next;
+            start = slash + 1;
+            continue;
+        }
+        struct stat before{};
+        if (::fstat(next, &before) != 0 || !S_ISREG(before.st_mode)
+                || before.st_size < 0 || static_cast<std::uint64_t>(before.st_size) > (std::uint64_t{1} << 30)) {
+            (void)::close(next);
+            err = "corridor_plan must be a regular file within size limit: " + path;
+            return false;
+        }
+        mazewall::profiler::integrity::Sha256 sha;
+        std::array<std::uint8_t, 65536> buf{};
+        std::uint64_t total = 0;
+        bool ok = true;
+        while (true) {
+            const ssize_t n = ::read(next, buf.data(), buf.size());
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                ok = false;
+                break;
+            }
+            if (n == 0) break;
+            if (static_cast<std::uint64_t>(n) > (std::uint64_t{1} << 30) - total
+                    || !sha.update(buf.data(), static_cast<std::size_t>(n))) {
+                ok = false;
+                break;
+            }
+            total += static_cast<std::uint64_t>(n);
+        }
+        struct stat after{};
+        if (ok && (::fstat(next, &after) != 0 || total != static_cast<std::uint64_t>(before.st_size)
+                || before.st_dev != after.st_dev || before.st_ino != after.st_ino
+                || before.st_size != after.st_size
+                || before.st_mtim.tv_sec != after.st_mtim.tv_sec
+                || before.st_mtim.tv_nsec != after.st_mtim.tv_nsec
+                || before.st_ctim.tv_sec != after.st_ctim.tv_sec
+                || before.st_ctim.tv_nsec != after.st_ctim.tv_nsec)) {
+            ok = false;
+        }
+        const bool closed = ::close(next) == 0;
+        if (!ok || !closed) {
+            err = "failed reading stable corridor_plan file: " + path;
+            return false;
+        }
+        std::array<std::uint8_t, 32> digest{};
+        if (!sha.finish(digest)) {
+            err = "failed finalizing sha256 for corridor_plan: " + path;
+            return false;
+        }
+        out_hex = bytes_to_hex(digest.data(), digest.size());
+        return true;
+    }
 }
 
 bool read_elf_build_id_from_file(const std::string& path, std::string& out_hex) {
@@ -389,6 +473,18 @@ bool find_got_slot(
     return scan_table(jmprel, jmprel_sz) || scan_table(rela, rela_sz);
 }
 
+bool valid_role_name(std::string_view s) noexcept {
+    if (s.empty() || s.size() > 48) return false;
+    return std::all_of(s.begin(), s.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+            || c == '_' || c == '+' || c == '.' || c == '-';
+    });
+}
+
+bool is_reserved_role(std::string_view s) noexcept {
+    return s == "agent" || s == "release" || s == "modules" || s == "corridor_plan";
+}
+
 bool parse_spec(const std::string& path, Spec& spec, std::string& err) {
     std::ifstream in(path);
     if (!in) { err = "cannot open spec file: " + path; return false; }
@@ -420,12 +516,25 @@ bool parse_spec(const std::string& path, Spec& spec, std::string& err) {
             }
             spec.live_dir = val;
             spec.has_live_dir = true;
+        } else if (key == "corridor_plan") {
+            if (spec.has_corridor_plan) {
+                err = "duplicate corridor_plan spec key";
+                return false;
+            }
+            if (!valid_live_dir_path(val)) {
+                err = "invalid corridor_plan path: " + val;
+                return false;
+            }
+            spec.corridor_plan = val;
+            spec.has_corridor_plan = true;
         } else if (key == "target_arg") {
             spec.target_args.push_back(val);
         } else if (key == "witness") {
             const auto colon = val.find(':');
             if (colon == std::string::npos) { err = "invalid witness spec: " + val; return false; }
-            spec.witnesses.emplace_back(val.substr(0, colon), val.substr(colon + 1));
+            const std::string role = val.substr(colon + 1);
+            if (!valid_role_name(role)) { err = "invalid witness role name: " + role; return false; }
+            spec.witnesses.emplace_back(val.substr(0, colon), role);
         } else if (key == "mp_role") {
             const auto colon = val.find(':');
             if (colon == std::string::npos) { err = "invalid mp_role spec: " + val; return false; }
@@ -436,7 +545,12 @@ bool parse_spec(const std::string& path, Spec& spec, std::string& err) {
                 err = "invalid mp_role index: " + val;
                 return false;
             }
-            spec.mp_roles[idx] = val.substr(colon + 1);
+            const std::string role = val.substr(colon + 1);
+            if (!valid_role_name(role) || is_reserved_role(role)) {
+                err = "invalid or reserved mp_role name: " + role;
+                return false;
+            }
+            spec.mp_roles[idx] = role;
         } else if (key == "cp_role") {
             const auto colon = val.find(':');
             if (colon == std::string::npos) { err = "invalid cp_role spec: " + val; return false; }
@@ -447,7 +561,12 @@ bool parse_spec(const std::string& path, Spec& spec, std::string& err) {
                 err = "invalid cp_role index: " + val;
                 return false;
             }
-            spec.cp_roles[idx] = val.substr(colon + 1);
+            const std::string role = val.substr(colon + 1);
+            if (!valid_role_name(role) || is_reserved_role(role)) {
+                err = "invalid or reserved cp_role name: " + role;
+                return false;
+            }
+            spec.cp_roles[idx] = role;
         } else {
             err = "unknown spec key: " + key;
             return false;
@@ -461,19 +580,45 @@ bool parse_spec(const std::string& path, Spec& spec, std::string& err) {
 }
 
 bool write_file_all(const std::string& path, const std::string& content) {
-    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) return false;
+    const auto slash = path.find_last_of('/');
+    const std::string dir_path = slash == std::string::npos ? "." : (slash == 0 ? "/" : path.substr(0, slash));
+    const std::string base_name = slash == std::string::npos ? path : path.substr(slash + 1);
+    if (base_name.empty() || base_name == "." || base_name == "..") return false;
+    const std::string tmp_name = base_name + ".tmp." + std::to_string(static_cast<long long>(::getpid()));
+
+    const int dir_fd = ::open(dir_path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (dir_fd < 0) return false;
+    const int fd = ::openat(dir_fd, tmp_name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        (void)::close(dir_fd);
+        return false;
+    }
+    bool ok = (::fchmod(fd, 0644) == 0);
     std::size_t off = 0;
-    while (off < content.size()) {
+    while (ok && off < content.size()) {
         const ssize_t n = ::write(fd, content.data() + off, content.size() - off);
         if (n < 0) {
             if (errno == EINTR) continue;
-            ::close(fd);
-            return false;
+            ok = false;
+            break;
         }
         off += static_cast<std::size_t>(n);
     }
-    return ::close(fd) == 0;
+    if (ok && ::fsync(fd) != 0) ok = false;
+    if (::close(fd) != 0) ok = false;
+    if (!ok) {
+        (void)::unlinkat(dir_fd, tmp_name.c_str(), 0);
+        (void)::close(dir_fd);
+        return false;
+    }
+    if (::renameat(dir_fd, tmp_name.c_str(), dir_fd, base_name.c_str()) != 0) {
+        (void)::unlinkat(dir_fd, tmp_name.c_str(), 0);
+        (void)::close(dir_fd);
+        return false;
+    }
+    const bool dir_synced = ::fsync(dir_fd) == 0;
+    const bool dir_closed = ::close(dir_fd) == 0;
+    return dir_synced && dir_closed;
 }
 
 std::string get_system_property(JNIEnv* env, const char* key) {
@@ -609,7 +754,10 @@ int collect_elf_cb(dl_phdr_info* info, std::size_t, void* data) {
         return 0;
     }
     std::string sha;
-    if (!sha256_file(path, sha)) return 0;
+    if (!sha256_file(path, sha)) {
+        ctx.error = "cannot hash mapped ELF: " + path;
+        return 1;
+    }
     MappedElf elf;
     elf.role = sanitize_role(path, is_exe, *ctx.used_roles);
     elf.path = path;
@@ -924,7 +1072,7 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
         for (const auto& targ : spec.target_args) proc_args.push_back(targ);
     }
 
-    std::set<std::string> used_roles{"agent", "release", "modules"};
+    std::set<std::string> used_roles{"agent", "release", "modules", "corridor_plan"};
     std::set<std::string> seen_paths{spec.target_agent};
     std::vector<MappedElf> elfs;
     PhdrContext ctx{&elfs, &used_roles, &seen_paths, "", ""};
@@ -1012,6 +1160,13 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
         const MappedElf* target = find_target_elf(target_addr);
         if (!target) {
             err = "resolved GOT target for " + names.front() + " not in any mapped ELF exec range (is lazy PLT unresolved?)";
+            return false;
+        }
+        const std::string_view expected_role =
+            names.front() == "JNU_NewObjectByName" ? "libjava" : "libc";
+        if (target->role != expected_role) {
+            err = "resolved GOT target for " + names.front() + " resolved to role '" + target->role
+                + "', expected '" + std::string(expected_role) + "' (is lazy PLT unresolved?)";
             return false;
         }
         deps.push_back(DepRow{"libnio", slot_off, target->role, target_addr - target->base});
@@ -1295,6 +1450,20 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
             << base64url_encode(cp_paths[i]) << "\t" << fsha << "\tsha256:" << fsha
             << "\t" << base64url_encode(spec.source) << "\n";
     }
+    // Optional pinned corridor plan
+    if (spec.has_corridor_plan) {
+        if (!seen_paths.insert(spec.corridor_plan).second) {
+            err = "corridor_plan path duplicates another manifest artifact: " + spec.corridor_plan;
+            return false;
+        }
+        std::string plan_sha;
+        if (!sha256_regular_file_nofollow(spec.corridor_plan, plan_sha, err)) {
+            return false;
+        }
+        out << "ARTIFACT\t" << art_idx++ << "\tcorridor_plan\tfile\t"
+            << base64url_encode(spec.corridor_plan) << "\t" << plan_sha << "\tsha256:" << plan_sha
+            << "\t" << base64url_encode(spec.source) << "\n";
+    }
     for (std::size_t i = 0; i < mp_role_names.size(); ++i) {
         out << "MODULEPATH\t" << i << "\t" << mp_role_names[i] << "\n";
     }
@@ -1305,10 +1474,10 @@ bool dump_manifest(JNIEnv* env, std::string& err) {
         out << "WITNESS\t" << i << "\t" << base64url_encode(effective_witnesses[i].first)
             << "\t" << effective_witnesses[i].second << "\n";
     }
-    out << "ROUTE\t0\t2\n";
-    out << "ROUTE\t1\t257\n";
-    out << "BINDING\t0\t1\tlibnio\t" << to_hex_lower(open0_off) << "\n";
-    out << "BINDING\t1\t2\tlibnio\t" << to_hex_lower(openat0_off) << "\n";
+    out << "ROUTE\t0\t" << mazewall::live::kRouteX86_64Open << "\n";
+    out << "ROUTE\t1\t" << mazewall::live::kRouteX86_64Openat << "\n";
+    out << "BINDING\t0\t" << mazewall::live::kBindingOpen0 << "\tlibnio\t" << to_hex_lower(open0_off) << "\n";
+    out << "BINDING\t1\t" << mazewall::live::kBindingOpenat0 << "\tlibnio\t" << to_hex_lower(openat0_off) << "\n";
     out << "DISPATCH\t0\tjni\tlibjvm\t" << to_hex_lower(jni_off) << "\n";
     out << "DISPATCH\t1\tjvmti\tlibjvm\t" << to_hex_lower(jvmti_off) << "\n";
     for (std::size_t i = 0; i < deps.size(); ++i) {
@@ -1348,10 +1517,16 @@ void JNICALL on_vm_init(jvmtiEnv*, JNIEnv* env, jthread) noexcept {
     try {
         Spec spec;
         std::string err;
-        const std::string dump_class = parse_spec(g_spec_path, spec, err) ? spec.dump_class : "LiveManifestProbeDriver";
-        jclass cls = env->FindClass(dump_class.c_str());
-        if (!cls) {
-            env->ExceptionClear();
+        if (!parse_spec(g_spec_path, spec, err)) {
+            const std::string msg = "mazewall_manifest_probe: failed to parse spec: " + err;
+            if (env) env->FatalError(msg.c_str());
+            return;
+        }
+        jclass cls = env->FindClass(spec.dump_class.c_str());
+        if (!cls || env->ExceptionCheck()) {
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            const std::string msg = "mazewall_manifest_probe: dump_class not found: " + spec.dump_class;
+            env->FatalError(msg.c_str());
             return;
         }
         static JNINativeMethod method = {
@@ -1359,10 +1534,16 @@ void JNICALL on_vm_init(jvmtiEnv*, JNIEnv* env, jthread) noexcept {
             const_cast<char*>("()V"),
             reinterpret_cast<void*>(&native_dump),
         };
-        env->RegisterNatives(cls, &method, 1);
+        if (env->RegisterNatives(cls, &method, 1) != JNI_OK || env->ExceptionCheck()) {
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            env->DeleteLocalRef(cls);
+            const std::string msg = "mazewall_manifest_probe: RegisterNatives failed for " + spec.dump_class;
+            env->FatalError(msg.c_str());
+            return;
+        }
         env->DeleteLocalRef(cls);
     } catch (...) {
-        if (env && env->ExceptionCheck()) env->ExceptionClear();
+        if (env) env->FatalError("mazewall_manifest_probe: unexpected exception in VMInit");
     }
 }
 

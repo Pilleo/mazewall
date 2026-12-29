@@ -54,8 +54,7 @@ internal class SlotDestroyer(
             WorkerResourceBundle.retireInto(
                 tracker = slot.retirement,
                 cleanup = cleanup,
-                sockets = sockets,
-                cgroups = cgroupController,
+                services = WorkerRetirementServices(sockets, cgroupController),
                 deadline = deadline,
                 spec =
                     WorkerRetirementSpec(
@@ -71,6 +70,7 @@ internal class SlotDestroyer(
                 output = slot.process.output,
                 audit = slot.direct?.audit,
                 endpoint = slot.direct?.endpoint,
+                devEndpoint = slot.direct?.devEndpoint,
                 failures = failures,
             )
             val attemptFailure = recordCleanupOutcome(slot, cleanup, failures)

@@ -1,6 +1,7 @@
 package io.mazewall.portal.worker
 
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.portal.PortalContainmentPolicy
 import io.mazewall.portal.PortalMalformedPayloadException
 import io.mazewall.portal.PortalTypeAdapter
 import io.mazewall.portal.spi.PortalFrame
@@ -36,6 +37,7 @@ internal object RuntimePortalWorkerBootstrap {
         args: Array<String>,
         dispatchersProperty: String? = null,
         guestClasspath: List<Path> = emptyList(),
+        containmentPolicy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict,
     ): RuntimePortalWorkerConfig? {
         val contractCount = args.count { it == RuntimePortalProtocol.RUNTIME_CONTRACT_ARG }
         val implCount = args.count { it == RuntimePortalProtocol.RUNTIME_IMPL_ARG }
@@ -69,7 +71,7 @@ internal object RuntimePortalWorkerBootstrap {
         require(guestClasspath.isNotEmpty()) {
             "runtime portal worker requires non-empty ${PortalWorkerArgs.GUEST_CLASSPATH}"
         }
-        val validatedGuests = RawPortalClasspathValidation.validateHandlerClasspathForWorker(guestClasspath)
+        val validatedGuests = RawPortalClasspathValidation.validateHandlerClasspathForWorker(guestClasspath, containmentPolicy)
         return RuntimePortalWorkerConfig(
             contractClassName = contractClassName,
             implementationClassName = implementationClassName,

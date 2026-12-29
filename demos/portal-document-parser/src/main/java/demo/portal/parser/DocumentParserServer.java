@@ -75,7 +75,7 @@ public final class DocumentParserServer implements AutoCloseable {
                         .build();
         PortalRuntimeOptions options =
                 PortalRuntimeOptions.builder()
-                        .restartBudget(new PortalRestartBudget(10, Duration.ofMinutes(1)))
+                        .restartBudget(PortalRestartBudget.builder(10, Duration.ofMinutes(1)).build())
                         .build();
         PortalIsolateConfig config =
                 PortalIsolateConfig.builder()

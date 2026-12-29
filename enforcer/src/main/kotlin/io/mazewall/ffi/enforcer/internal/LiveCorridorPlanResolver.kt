@@ -8,10 +8,14 @@ import io.mazewall.enforcer.api.execution.ReviewedLiveCorridorPlan
 import io.mazewall.enforcer.internal.execution.OwnedDomain
 import io.mazewall.enforcer.internal.execution.OwnedDomainLifecycleOps
 import io.mazewall.enforcer.internal.execution.OwnedInvocation
+import java.io.ByteArrayInputStream
+import java.io.InputStream
 import java.lang.classfile.ClassFile
+import java.lang.classfile.Opcode
 import java.lang.classfile.instruction.InvokeDynamicInstruction
 import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.invoke.MethodType
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -19,6 +23,9 @@ import java.util.HexFormat
 import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
 import java.util.concurrent.ThreadPoolExecutor
+import java.util.jar.Attributes
+import java.util.jar.Manifest
+import java.util.zip.ZipInputStream
 
 internal data class ResolvedLiveCorridorEnrollment(
     val owners: List<Class<*>>,
@@ -32,6 +39,13 @@ internal data class ResolvedLiveCorridorEnrollment(
  * auto-enrolls the pinned JDK 25 + `:enforcer` worker call tail.
  */
 internal object LiveCorridorPlanResolver {
+    private const val MAX_JAR_BYTES: Int = 128 * 1024 * 1024
+    private const val MAX_CLASSFILE_BYTES: Int = 16 * 1024 * 1024
+    private const val MAX_MANIFEST_BYTES: Int = 1024 * 1024
+    private const val MR_VERSIONS_PREFIX: String = "META-INF/versions/"
+    private const val MANIFEST_ENTRY_NAME: String = "META-INF/MANIFEST.MF"
+    private const val MIN_MR_JAR_VERSION: Int = 9
+
     private val FORBIDDEN_OWNER_PREFIXES =
         listOf(
             "java.lang.invoke.",
@@ -84,7 +98,10 @@ internal object LiveCorridorPlanResolver {
             "Plan entry owner ${plan.entry.owner} does not match implementation class ${implementationClass.name}"
         }
         val artifactsBySha = plan.pinnedArtifacts.associateBy { it.sha256 }
-        val shaCache = HashMap<Path, String>()
+        require(artifactsBySha.size == plan.pinnedArtifacts.size) {
+            "Duplicate pinned artifact SHA-256 in LiveCorridorPlan"
+        }
+        val verifiedJarBytesByPath = HashMap<Path, ByteArray>()
         val loadedClasses = HashMap<String, Class<*>>()
 
         val resolvedCorridors = ArrayList<List<java.lang.reflect.Executable>>(plan.corridors.size)
@@ -95,11 +112,23 @@ internal object LiveCorridorPlanResolver {
             val resolvedFrames = ArrayList<java.lang.reflect.Executable>(corridor.frames.size)
             for (frameIndex in corridor.frames.indices) {
                 val frame = corridor.frames[frameIndex]
-                val cls = loadAndVerifyClass(frame.owner, classLoader, artifactsBySha, shaCache, loadedClasses)
+                val cls = loadAndVerifyClass(frame.owner, classLoader, artifactsBySha, verifiedJarBytesByPath, loadedClasses)
                 val executable = resolveExecutable(cls, frame, frameIndex)
                 if (executable is java.lang.reflect.Method && executable.isBridge) {
+                    require(executable.isSynthetic) {
+                        "Bridge method must be synthetic in LiveCorridorPlan: $frame"
+                    }
                     require(frameIndex > 0) { "Bridge method cannot serve as native boundary: $frame" }
-                    verifySingleTargetBridge(cls, frame, corridor.frames[frameIndex - 1], classLoader)
+                    verifySingleTargetBridge(
+                        cls = cls,
+                        bridgeFrame = frame,
+                        expectedCallee = corridor.frames[frameIndex - 1],
+                        expectedCalleeExecutable = resolvedFrames[frameIndex - 1],
+                        classLoader = classLoader,
+                        artifactsBySha = artifactsBySha,
+                        verifiedJarBytesByPath = verifiedJarBytesByPath,
+                        loadedClasses = loadedClasses,
+                    )
                 } else {
                     require(!executable.isSynthetic) {
                         "Synthetic non-bridge frame forbidden in LiveCorridorPlan: $frame"
@@ -108,6 +137,10 @@ internal object LiveCorridorPlanResolver {
                 ownerSet.add(cls)
                 methodSet.add(executable)
                 resolvedFrames.add(executable)
+            }
+            require(resolvedFrames.last().declaringClass === implementationClass) {
+                "Resolved corridor entry declaring class ${resolvedFrames.last().declaringClass.name} " +
+                    "does not match implementation class ${implementationClass.name}"
             }
             resolvedCorridors.add(java.util.List.copyOf(resolvedFrames))
         }
@@ -140,19 +173,24 @@ internal object LiveCorridorPlanResolver {
         owner: String,
         classLoader: ClassLoader,
         artifactsBySha: Map<String, PinnedPlanArtifact>,
-        shaCache: MutableMap<Path, String>,
+        verifiedJarBytesByPath: MutableMap<Path, ByteArray>,
         loadedClasses: MutableMap<String, Class<*>>,
     ): Class<*> {
         rejectForbiddenOwnerName(owner)
         val cached = loadedClasses[owner]
         if (cached != null) return cached
-        val cls = Class.forName(owner, false, classLoader)
+        val cls =
+            try {
+                Class.forName(owner, false, classLoader)
+            } catch (missing: ClassNotFoundException) {
+                throw IllegalArgumentException("Class not found in LiveCorridorPlan: $owner", missing)
+            }
         require(!cls.isHidden && !cls.isArray && !cls.isPrimitive) { "Forbidden runtime class kind: $owner" }
         require(
             !java.lang.reflect.Proxy
                 .isProxyClass(cls),
         ) { "Proxy class forbidden in LiveCorridorPlan: $owner" }
-        verifyClassOrigin(cls, artifactsBySha, shaCache)
+        verifyClassOrigin(cls, artifactsBySha, verifiedJarBytesByPath)
         loadedClasses[owner] = cls
         return cls
     }
@@ -169,7 +207,7 @@ internal object LiveCorridorPlanResolver {
     private fun verifyClassOrigin(
         cls: Class<*>,
         artifactsBySha: Map<String, PinnedPlanArtifact>,
-        shaCache: MutableMap<Path, String>,
+        verifiedJarBytesByPath: MutableMap<Path, ByteArray>,
     ) {
         if (cls.classLoader == null) {
             require(cls.module === JAVA_BASE_MODULE) {
@@ -177,14 +215,12 @@ internal object LiveCorridorPlanResolver {
             }
             return
         }
-        val protectionDomain = requireNotNull(cls.protectionDomain) { "Missing ProtectionDomain for class ${cls.name}" }
-        val codeSource = requireNotNull(protectionDomain.codeSource) { "Missing CodeSource for class ${cls.name}" }
-        val location = requireNotNull(codeSource.location) { "Missing CodeSource location for class ${cls.name}" }
-        val jarPath = Path.of(location.toURI()).toRealPath()
-        require(Files.isRegularFile(jarPath)) {
-            "Pinned artifact must be a regular JAR file for class ${cls.name}: $jarPath"
-        }
-        val actualSha = shaCache.getOrPut(jarPath) { sha256File(jarPath) }
+        val jarPath = resolveJarPath(cls, "class ${cls.name}")
+        val jarBytes =
+            verifiedJarBytesByPath.getOrPut(jarPath) {
+                readBoundedBytes(jarPath, MAX_JAR_BYTES, "pinned JAR $jarPath")
+            }
+        val actualSha = sha256Bytes(jarBytes)
         val pinned =
             requireNotNull(artifactsBySha[actualSha]) {
                 "Unpinned artifact SHA-256 for class ${cls.name}: $jarPath"
@@ -201,6 +237,20 @@ internal object LiveCorridorPlanResolver {
                 "Pinned artifact path mismatch for class ${cls.name}: $jarPath != $expectedPath"
             }
         }
+    }
+
+    private fun resolveJarPath(
+        cls: Class<*>,
+        context: String,
+    ): Path {
+        val protectionDomain = requireNotNull(cls.protectionDomain) { "Missing ProtectionDomain for $context" }
+        val codeSource = requireNotNull(protectionDomain.codeSource) { "Missing CodeSource for $context" }
+        val location = requireNotNull(codeSource.location) { "Missing CodeSource location for $context" }
+        val jarPath = Path.of(location.toURI()).toRealPath()
+        require(Files.isRegularFile(jarPath)) {
+            "Pinned artifact must be a regular JAR file for $context: $jarPath"
+        }
+        return jarPath
     }
 
     private fun resolveExecutable(
@@ -263,37 +313,23 @@ internal object LiveCorridorPlanResolver {
         cls: Class<*>,
         bridgeFrame: LiveCorridorFrame,
         expectedCallee: LiveCorridorFrame,
+        expectedCalleeExecutable: java.lang.reflect.Executable,
         classLoader: ClassLoader,
+        artifactsBySha: Map<String, PinnedPlanArtifact>,
+        verifiedJarBytesByPath: MutableMap<Path, ByteArray>,
+        loadedClasses: MutableMap<String, Class<*>>,
     ) {
         val resourcePath = cls.name.replace('.', '/') + ".class"
         val bytes =
             if (cls.classLoader == null) {
-                val stream =
-                    requireNotNull(ClassLoader.getSystemResourceAsStream(resourcePath)) {
-                        "Cannot read classfile bytes for bridge verification: ${cls.name}"
-                    }
-                stream.use { it.readAllBytes() }
+                readJavaBaseClassBytes(resourcePath)
             } else {
-                val protectionDomain =
-                    requireNotNull(cls.protectionDomain) {
-                        "Missing ProtectionDomain for bridge verification: ${cls.name}"
+                val jarPath = resolveJarPath(cls, "bridge verification: ${cls.name}")
+                val jarBytes =
+                    requireNotNull(verifiedJarBytesByPath[jarPath]) {
+                        "Verified JAR bytes missing for bridge verification: $jarPath"
                     }
-                val codeSource =
-                    requireNotNull(protectionDomain.codeSource) {
-                        "Missing CodeSource for bridge verification: ${cls.name}"
-                    }
-                val location =
-                    requireNotNull(codeSource.location) {
-                        "Missing CodeSource location for bridge verification: ${cls.name}"
-                    }
-                val jarPath = Path.of(location.toURI()).toRealPath()
-                java.util.jar.JarFile(jarPath.toFile()).use { jar ->
-                    val entry =
-                        requireNotNull(jar.getJarEntry(resourcePath)) {
-                            "Bridge classfile entry missing from pinned JAR $jarPath: $resourcePath"
-                        }
-                    jar.getInputStream(entry).use { it.readAllBytes() }
-                }
+                readClassBytesFromVerifiedJar(jarBytes, jarPath, resourcePath)
             }
         val classModel = ClassFile.of().parse(bytes)
         val methodModel =
@@ -319,24 +355,109 @@ internal object LiveCorridorPlanResolver {
         val targetOwner = invoke.owner().asInternalName().replace('/', '.')
         val targetName = invoke.name().stringValue()
         val targetDesc = invoke.type().stringValue()
-        val targetMatches =
-            targetName == expectedCallee.name &&
-                targetDesc == expectedCallee.descriptor &&
-                isSameOrSupertype(targetOwner, expectedCallee.owner, classLoader)
-        require(targetMatches) {
+        require(targetName == expectedCallee.name && targetDesc == expectedCallee.descriptor) {
             "Single-target bridge $bridgeFrame dispatches to $targetOwner.$targetName$targetDesc instead of $expectedCallee"
+        }
+        val calleeIsStatic =
+            java.lang.reflect.Modifier
+                .isStatic(expectedCalleeExecutable.modifiers)
+        when (invoke.opcode()) {
+            Opcode.INVOKESTATIC -> {
+                require(calleeIsStatic) {
+                    "Single-target bridge $bridgeFrame uses INVOKESTATIC for non-static callee $expectedCallee"
+                }
+                require(targetOwner == expectedCallee.owner) {
+                    "Single-target bridge $bridgeFrame INVOKESTATIC targets $targetOwner instead of ${expectedCallee.owner}"
+                }
+            }
+            Opcode.INVOKESPECIAL -> {
+                require(!calleeIsStatic) {
+                    "Single-target bridge $bridgeFrame uses ${invoke.opcode()} for static callee $expectedCallee"
+                }
+                require(targetOwner == expectedCallee.owner) {
+                    "Single-target bridge $bridgeFrame INVOKESPECIAL targets $targetOwner instead of ${expectedCallee.owner}"
+                }
+            }
+            Opcode.INVOKEVIRTUAL,
+            Opcode.INVOKEINTERFACE,
+            -> {
+                require(!calleeIsStatic) {
+                    "Single-target bridge $bridgeFrame uses ${invoke.opcode()} for static callee $expectedCallee"
+                }
+                val targetClass = loadAndVerifyClass(targetOwner, classLoader, artifactsBySha, verifiedJarBytesByPath, loadedClasses)
+                val calleeClass = loadAndVerifyClass(expectedCallee.owner, classLoader, artifactsBySha, verifiedJarBytesByPath, loadedClasses)
+                require(targetClass.isAssignableFrom(calleeClass)) {
+                    "Single-target bridge $bridgeFrame dispatches to $targetOwner which is not a supertype of ${expectedCallee.owner}"
+                }
+            }
+            else -> {
+                throw IllegalArgumentException("Unsupported invoke opcode ${invoke.opcode()} in bridge $bridgeFrame")
+            }
         }
     }
 
-    private fun isSameOrSupertype(
-        targetOwner: String,
-        calleeOwner: String,
-        classLoader: ClassLoader,
-    ): Boolean {
-        if (targetOwner == calleeOwner) return true
-        val targetClass = Class.forName(targetOwner, false, classLoader)
-        val calleeClass = Class.forName(calleeOwner, false, classLoader)
-        return targetClass.isAssignableFrom(calleeClass)
+    private fun readJavaBaseClassBytes(resourcePath: String): ByteArray {
+        val jrtFs =
+            java.nio.file.FileSystems
+                .getFileSystem(URI.create("jrt:/"))
+        val path = jrtFs.getPath("/modules/java.base", resourcePath)
+        require(Files.isRegularFile(path)) {
+            "Cannot read classfile bytes from jrt:/modules/java.base for bridge verification: $resourcePath"
+        }
+        return readBoundedBytes(path, MAX_CLASSFILE_BYTES, "java.base classfile $resourcePath")
+    }
+
+    private fun readClassBytesFromVerifiedJar(
+        jarBytes: ByteArray,
+        jarPath: Path,
+        resourcePath: String,
+    ): ByteArray {
+        val runtimeFeature = Runtime.version().feature()
+        var seenManifest = false
+        var isMultiRelease = false
+        var baseBytes: ByteArray? = null
+        var bestVersion = -1
+        var bestVersionBytes: ByteArray? = null
+        val seenClassEntries = HashSet<String>()
+        ZipInputStream(ByteArrayInputStream(jarBytes)).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                val name = entry.name
+                when {
+                    name.equals(MANIFEST_ENTRY_NAME, ignoreCase = true) -> {
+                        require(!seenManifest) {
+                            "Duplicate manifest entry in pinned JAR $jarPath: $name"
+                        }
+                        seenManifest = true
+                        val manifestBytes = readBoundedBytes(zip, MAX_MANIFEST_BYTES, "manifest in $jarPath")
+                        val manifest = Manifest(ByteArrayInputStream(manifestBytes))
+                        isMultiRelease = manifest.mainAttributes.getValue(Attributes.Name.MULTI_RELEASE)?.toBooleanStrictOrNull() == true
+                    }
+                    name == resourcePath -> {
+                        require(seenClassEntries.add(name)) {
+                            "Duplicate classfile entry in pinned JAR $jarPath: $name"
+                        }
+                        baseBytes = readBoundedBytes(zip, MAX_CLASSFILE_BYTES, "classfile $resourcePath in $jarPath")
+                    }
+                    name.startsWith(MR_VERSIONS_PREFIX) && name.endsWith("/$resourcePath") -> {
+                        require(seenClassEntries.add(name)) {
+                            "Duplicate versioned classfile entry in pinned JAR $jarPath: $name"
+                        }
+                        val versionSegment = name.removePrefix(MR_VERSIONS_PREFIX).removeSuffix("/$resourcePath")
+                        val version = versionSegment.toIntOrNull()
+                        if (version != null && version in MIN_MR_JAR_VERSION..runtimeFeature && version > bestVersion) {
+                            bestVersion = version
+                            bestVersionBytes = readBoundedBytes(zip, MAX_CLASSFILE_BYTES, "classfile $name in $jarPath")
+                        }
+                    }
+                }
+                zip.closeEntry()
+            }
+        }
+        val selected = if (isMultiRelease && bestVersionBytes != null) bestVersionBytes else baseBytes
+        return requireNotNull(selected) {
+            "Bridge classfile entry missing from pinned JAR $jarPath: $resourcePath"
+        }
     }
 
     private fun descriptorOf(
@@ -344,16 +465,21 @@ internal object LiveCorridorPlanResolver {
         parameterTypes: Array<Class<*>>,
     ): String = MethodType.methodType(returnType, parameterTypes.toList()).toMethodDescriptorString()
 
-    private fun sha256File(path: Path): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        Files.newInputStream(path).use { input ->
-            val buffer = ByteArray(8192)
-            while (true) {
-                val read = input.read(buffer)
-                if (read <= 0) break
-                digest.update(buffer, 0, read)
-            }
-        }
-        return HexFormat.of().formatHex(digest.digest())
+    private fun readBoundedBytes(
+        path: Path,
+        maxBytes: Int,
+        label: String,
+    ): ByteArray = Files.newInputStream(path).use { input -> readBoundedBytes(input, maxBytes, label) }
+
+    private fun readBoundedBytes(
+        input: InputStream,
+        maxBytes: Int,
+        label: String,
+    ): ByteArray {
+        val bytes = input.readNBytes(maxBytes + 1)
+        require(bytes.size <= maxBytes) { "$label exceeds maximum allowed size of $maxBytes bytes" }
+        return bytes
     }
+
+    private fun sha256Bytes(bytes: ByteArray): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 }

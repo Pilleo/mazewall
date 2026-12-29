@@ -23,7 +23,13 @@ internal object PortalStartupDescriptors {
 
     fun check(socket: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>) {
         require(socket.isLiveForIo() && socket.value >= FIRST_EXTRA_DESCRIPTOR) { "strict worker control socket is unavailable" }
-        val bootstrapFiles = bootstrapFiles(System.getProperty("java.class.path"))
+        val combinedPath =
+            listOfNotNull(
+                System.getProperty("java.class.path"),
+                System.getProperty("jdk.module.path"),
+            ).filter(String::isNotEmpty)
+                .joinToString(File.pathSeparator)
+        val bootstrapFiles = bootstrapFiles(combinedPath)
         // Close the directory stream before resolving its entries so its own handles cannot be counted.
         val numbers = Files.newDirectoryStream(descriptors).use { entries -> entries.map { it.fileName.toString().toInt() } }
         require(socket.value in numbers) { "strict worker control socket is absent" }

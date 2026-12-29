@@ -1,6 +1,7 @@
 package io.mazewall.portal.worker
 
 import io.mazewall.portal.Capability
+import io.mazewall.portal.PortalContainmentPolicy
 import io.mazewall.portal.PortalMalformedPayloadException
 import io.mazewall.portal.RawPortalHandler
 import io.mazewall.portal.spi.PortalFrame
@@ -38,6 +39,7 @@ internal object RawPortalWorkerBootstrap {
     fun parse(
         args: Array<String>,
         dispatchersProperty: String? = null,
+        containmentPolicy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict,
     ): RawPortalWorkerConfig? {
         val handlerCount = args.count { it == RawPortalProtocol.RAW_HANDLER_ARG }
         val classpathCount = args.count { it == RawPortalProtocol.RAW_CLASSPATH_ARG }
@@ -74,7 +76,7 @@ internal object RawPortalWorkerBootstrap {
                     missingMessage = "missing or invalid value for ${RawPortalProtocol.RAW_CLASSPATH_ARG}",
                 )?.takeIf { it.isNotEmpty() && !it.startsWith("--") }
                 ?: throw IllegalArgumentException("missing or invalid value for ${RawPortalProtocol.RAW_CLASSPATH_ARG}")
-        val handlerPaths = parseHandlerClasspath(rawClasspath)
+        val handlerPaths = parseHandlerClasspath(rawClasspath, containmentPolicy)
         return RawPortalWorkerConfig(handlerClassName, handlerPaths)
     }
 
@@ -114,7 +116,10 @@ internal object RawPortalWorkerBootstrap {
         )
     }
 
-    private fun parseHandlerClasspath(rawClasspath: String): List<Path> {
+    private fun parseHandlerClasspath(
+        rawClasspath: String,
+        containmentPolicy: PortalContainmentPolicy,
+    ): List<Path> {
         require(rawClasspath.isNotBlank() && rawClasspath.length <= PortalMeasurementBudget.MAX_CLASSPATH_CHARS) {
             "raw portal handler classpath exceeds bounds"
         }
@@ -129,7 +134,7 @@ internal object RawPortalWorkerBootstrap {
                 }
                 Path.of(entry)
             }
-        return RawPortalClasspathValidation.validateHandlerClasspathForWorker(paths)
+        return RawPortalClasspathValidation.validateHandlerClasspathForWorker(paths, containmentPolicy)
     }
 
     private fun loadAndInstantiateHandler(

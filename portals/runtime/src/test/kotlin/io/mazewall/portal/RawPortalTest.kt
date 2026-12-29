@@ -122,39 +122,39 @@ internal class RawPortalTest {
         val handlerJar = writeEmptyJar(tempDir.resolve("handler.jar"))
 
         assertThrows(IllegalArgumentException::class.java) {
-            RawPortal.builder("com.example.Handler", emptyList(), listOf(handlerJar))
+            RawPortal.builder("com.example.Handler", emptyList(), listOf(handlerJar)).open()
         }
         assertThrows(IllegalArgumentException::class.java) {
-            RawPortal.builder("com.example.Handler", listOf(runtimeJar), emptyList())
+            RawPortal.builder("com.example.Handler", listOf(runtimeJar), emptyList()).open()
         }
         assertThrows(IllegalArgumentException::class.java) {
-            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(tempDir))
+            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(tempDir)).open()
         }
         val nonJar = Files.writeString(tempDir.resolve("handler.zip"), "not-jar")
         assertThrows(IllegalArgumentException::class.java) {
-            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(nonJar))
+            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(nonJar)).open()
         }
         assertThrows(IllegalArgumentException::class.java) {
-            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(tempDir.resolve("missing.jar")))
+            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(tempDir.resolve("missing.jar"))).open()
         }
         assertThrows(IllegalArgumentException::class.java) {
-            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(handlerJar, handlerJar))
+            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(handlerJar, handlerJar)).open()
         }
         assertThrows(IllegalArgumentException::class.java) {
-            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(Path.of("$tempDir/*")))
+            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(Path.of("$tempDir/*"))).open()
         }
         assertThrows(IllegalArgumentException::class.java) {
-            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(Path.of("${handlerJar}${File.pathSeparator}extra.jar")))
+            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(Path.of("${handlerJar}${File.pathSeparator}extra.jar"))).open()
         }
 
         val symlinkJar = Files.createSymbolicLink(tempDir.resolve("link.jar"), handlerJar)
         assertThrows(IllegalArgumentException::class.java) {
-            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(symlinkJar))
+            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(symlinkJar)).open()
         }
         val symlinkDir = Files.createSymbolicLink(tempDir.resolve("linkdir"), Files.createDirectory(tempDir.resolve("realdir")))
         val nestedJar = writeEmptyJar(tempDir.resolve("realdir").resolve("nested.jar"))
         assertThrows(IllegalArgumentException::class.java) {
-            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(symlinkDir.resolve(nestedJar.fileName)))
+            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(symlinkDir.resolve(nestedJar.fileName))).open()
         }
 
         val groupWritableJar = writeEmptyJar(tempDir.resolve("group-writable.jar"))
@@ -163,22 +163,37 @@ internal class RawPortalTest {
             .currentProcess()
             .isSingleMemberUpg
         ) {
-            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(groupWritableJar))
+            io.mazewall.portal.spi.RawPortalClasspathValidation
+                .validateHandlerClasspath(listOf(groupWritableJar))
         } else {
             assertThrows(IllegalArgumentException::class.java) {
-                RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(groupWritableJar))
+                RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(groupWritableJar)).open()
             }
         }
         val setgidGroupWritableJar = writeEmptyJar(tempDir.resolve("setgid-group-writable.jar"))
         Files.setAttribute(setgidGroupWritableJar, "unix:mode", 0b010_110_110_100)
         assertThrows(IllegalArgumentException::class.java) {
-            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(setgidGroupWritableJar))
+            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(setgidGroupWritableJar)).open()
         }
         val worldWritableJar = writeEmptyJar(tempDir.resolve("world-writable.jar"))
         Files.setPosixFilePermissions(worldWritableJar, PosixFilePermissions.fromString("rw-r--rw-"))
         assertThrows(IllegalArgumentException::class.java) {
-            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(worldWritableJar))
+            RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(worldWritableJar)).open()
         }
+
+        // Deferred classpath validation lets callers configure CrossPlatformDevOnly after builder(...) with exploded runtime dirs.
+        val explodedRuntimeDir = Files.createDirectory(tempDir.resolve("exploded-runtime"))
+        assertThrows(IllegalArgumentException::class.java) {
+            RawPortal.builder("com.example.Handler", listOf(explodedRuntimeDir), listOf(handlerJar)).open()
+        }
+        RawPortal
+            .builder("com.example.Handler", listOf(explodedRuntimeDir), listOf(handlerJar))
+            .containmentPolicy(PortalContainmentPolicy.CrossPlatformDevOnly)
+        assertEquals(
+            listOf(explodedRuntimeDir.toRealPath()),
+            io.mazewall.portal.spi.RawPortalClasspathValidation
+                .validateWorkerRuntimeClasspath(listOf(explodedRuntimeDir), PortalContainmentPolicy.CrossPlatformDevOnly),
+        )
 
         val builder = RawPortal.builder("com.example.Handler", listOf(runtimeJar), listOf(handlerJar))
         assertThrows(IllegalArgumentException::class.java) {

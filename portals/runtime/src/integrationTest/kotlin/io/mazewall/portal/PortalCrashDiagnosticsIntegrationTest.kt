@@ -76,7 +76,11 @@ internal class PortalCrashDiagnosticsIntegrationTest {
             workerProfiles = mapOf("restricted" to PortalWorkerProfile()),
             limits = PortalRuntimeLimits(callTimeout = java.time.Duration.ofMillis(10_000L)),
         )
-        PortalRuntime.open(config, PortalRestartBudget(maxRestarts = 5, window = Duration.ofMinutes(1))).use { runtime ->
+        PortalRuntime
+            .open(
+                config,
+                PortalRuntimeOptions(restartBudget = PortalRestartBudget(maxRestarts = 5, window = Duration.ofMinutes(1))),
+            ).use { runtime ->
             val service = runtime.get(CrashDiagService::class.java, manifest.serviceId)
             val initialPid =
                 runtime
@@ -197,7 +201,11 @@ internal class PortalCrashDiagnosticsIntegrationTest {
             cgroupRoot = Path.of(requireNotNull(delegatedRoot)),
             limits = PortalRuntimeLimits(callTimeout = java.time.Duration.ofMillis(15_000L)),
         )
-        PortalRuntime.open(config, PortalRestartBudget(maxRestarts = 2, window = Duration.ofMinutes(1))).use { runtime ->
+        PortalRuntime
+            .open(
+                config,
+                PortalRuntimeOptions(restartBudget = PortalRestartBudget(maxRestarts = 2, window = Duration.ofMinutes(1))),
+            ).use { runtime ->
             val service = runtime.get(CrashDiagService::class.java, manifest.serviceId)
             val failure = assertThrows(PortalCallException::class.java) {
                 service.call("cgroup-oom")

@@ -2,6 +2,14 @@
 
 This guide walks through the end-to-end 4-step operator CLI workflow for **Live Corridor** using a single pinned-JAR manifest (`pinned-artifacts.json`, schema `mazewall-artifacts/v1`). It pairs unprivileged **Architecture B** observation (`libmazewall_stack_slot.so` + `USER_NOTIF`) with offline `ADR-008` verification, review-receipt approval, and fail-closed Live Corridor enforcement (`libmazewall_live_stack.so`).
 
+The zero-eBPF corridor CLI (`artifacts-lock`, `corridor-plan`, `corridor-seal`, `version`) is published directly in `:profiler` as `io.mazewall.profiler.api.LiveCorridorCli` — no `-PincludeJvmtiEbpfProfiler=true` build flag is required:
+
+```bash
+java -cp /path/to/profiler-and-runtime-jars io.mazewall.profiler.api.LiveCorridorCli <subcommand> [options]
+```
+
+If you also use `agent-run` from the optional `:profiler-jvmti-ebpf` distribution (`jvmti-ebpf-tools`), it delegates the same `artifacts-lock`, `corridor-plan`, and `corridor-seal` subcommands to `:profiler`.
+
 For architecture and threat-model details, see:
 - [jvmti-ebpf-and-live-corridor.md](../architecture/jvmti-ebpf-and-live-corridor.md)
 - [proposal-jvmti-usernotif-hybrid.md](../architecture/proposal-jvmti-usernotif-hybrid.md)
@@ -12,7 +20,7 @@ For architecture and threat-model details, see:
 Pin the entry point, data root, live directory, and SHA-256 digests of every module-path and classpath JAR into a single canonical `pinned-artifacts.json` (`mazewall-artifacts/v1`). `artifacts-lock` resolves symlinks with `toRealPath()`, rejects duplicate roles or non-regular files, and verifies the `--entry` method exists in the pinned `class_path` via offline `LiveCorridorClassIndex` bytecode inspection:
 
 ```bash
-jvmti-ebpf-tools artifacts-lock \
+java -cp /path/to/profiler-and-runtime-jars io.mazewall.profiler.api.LiveCorridorCli artifacts-lock \
   --entry "com.example.App#handle(Ljava/lang/String;)V" \
   --read-root /srv/app/data \
   --live-dir /etc/mazewall/live \
@@ -68,7 +76,7 @@ Syscall arguments, `dirfd`, and paths are kernel-authoritative (`USER_NOTIF` + `
 Compile the observational profile into a canonical, operator-reviewable `LiveCorridorPlan` v1 JSON using offline JDK 25 `java.lang.classfile` verification against the exact SHA-256-pinned JARs in `pinned-artifacts.json`:
 
 ```bash
-jvmti-ebpf-tools corridor-plan \
+java -cp /path/to/profiler-and-runtime-jars io.mazewall.profiler.api.LiveCorridorCli corridor-plan \
   --profile /abs/path/to/profile.json \
   --artifacts /abs/path/to/pinned-artifacts.json \
   --out /abs/path/to/live-corridors.json
@@ -85,11 +93,13 @@ This step:
 To re-verify an existing plan and its review receipt against the current `pinned-artifacts.json` without regenerating:
 
 ```bash
-jvmti-ebpf-tools corridor-plan \
+java -cp /path/to/profiler-and-runtime-jars io.mazewall.profiler.api.LiveCorridorCli corridor-plan \
   --verify /abs/path/to/live-corridors.json \
   --artifacts /abs/path/to/pinned-artifacts.json \
   --verify-review
 ```
+
+Both `corridor-plan` and `corridor-plan --verify` accept `--no-canonical-path`; `--verify` also accepts `--sha256-file <abs>` with or without `--artifacts`.
 
 ## 4. Seal & Launch (`corridor-seal`)
 
@@ -104,7 +114,7 @@ The staged artifacts live under `enforcer/build/distributions/live-corridor-nati
 Approve the inspected review report by passing at least the first 12 lowercase hex characters of `review_sha256` to `corridor-seal`. Use `--dry-run` first to inspect the rendered `spec.conf` and canonical launch command without launching the probe JVM:
 
 ```bash
-jvmti-ebpf-tools corridor-seal \
+java -cp /path/to/profiler-and-runtime-jars io.mazewall.profiler.api.LiveCorridorCli corridor-seal \
   --artifacts /abs/path/to/pinned-artifacts.json \
   --plan /abs/path/to/live-corridors.json \
   --approve-review <first-12-or-more-hex-of-review_sha256> \
@@ -114,7 +124,7 @@ jvmti-ebpf-tools corridor-seal \
   --dry-run
 ```
 
-Re-run without `--dry-run` to execute the probe JVM (`io.mazewall.enforcer.api.execution.LiveCorridorProbeMain`) with `-agentpath:<probe-agent>=<spec.conf>`, emit `distribution.v1` (`MAZEWALL-MANIFEST 2`) and `startup-binding.v1` into `live_dir`, and print the exact canonical closed-grammar production launch command:
+Re-run without `--dry-run` to execute the probe JVM (`io.mazewall.enforcer.api.execution.LiveCorridorProbeMain`) with `-agentpath:<probe-agent>=<spec.conf>`, emit `distribution.v1` (`MAZEWALL-MANIFEST 2`, including the pinned `ARTIFACT file corridor_plan` row binding `live-corridors.json` under the same trust root as the code) and `startup-binding.v1` into `live_dir`, verify the emitted `corridor_plan` SHA-256 matches `--plan`, and print the exact canonical closed-grammar production launch command:
 
 ```bash
 /abs/path/to/java \

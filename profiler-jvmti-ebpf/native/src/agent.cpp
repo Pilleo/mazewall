@@ -39,6 +39,7 @@
 #include "boundary_event_recorder.hpp"
 #include "open_boundary_recorder.hpp"
 #include "marker_version_proof.hpp"
+#include "secure_atomic_io.hpp"
 #include "symbolization_generation.hpp"
 #include "tier_e_usdt_marker.hpp"
 
@@ -197,83 +198,14 @@ bool write_file_atomic_secure(
     bool simulate_close_error = false,
     unsigned* rename_attempts = nullptr,
     bool noreplace = false) noexcept {
-    if (destination.empty()) return false;
-    const auto slash = destination.rfind('/');
-    const std::string dir_path = (slash == std::string::npos) ? "." : (slash == 0 ? "/" : destination.substr(0, slash));
-    const std::string base_name = (slash == std::string::npos) ? destination : destination.substr(slash + 1);
-    if (base_name.empty()) return false;
-    const std::string tmp_name =
-        base_name + "." + std::to_string(::getpid()) + "." +
-        std::to_string(static_cast<long>(::syscall(SYS_gettid))) + ".tmp";
-
-    const int dir_fd = ::open(dir_path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (dir_fd < 0) return false;
-    struct stat st{};
-    if (::fstat(dir_fd, &st) != 0) {
-        const int saved = errno;
-        (void)::close(dir_fd);
-        errno = saved;
-        return false;
-    }
-    if (!S_ISDIR(st.st_mode) || st.st_uid != ::geteuid() || (st.st_mode & 0022) != 0) {
-        (void)::close(dir_fd);
-        errno = EPERM;
-        return false;
-    }
-    const int fd = ::openat(dir_fd, tmp_name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-    if (fd < 0) {
-        const int saved = errno;
-        (void)::close(dir_fd);
-        errno = saved;
-        return false;
-    }
-    bool ok = true;
-    std::size_t written = 0;
-    while (written < size) {
-        const auto count = ::write(fd, data + written, size - written);
-        if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) {
-            if (count == 0) errno = EIO;
-            ok = false;
-            break;
-        }
-        written += static_cast<std::size_t>(count);
-    }
-    if (ok && ::fsync(fd) != 0) ok = false;
-    const int write_errno = errno;
-    if ((::close(fd) != 0 || simulate_close_error) && ok) {
-        const int close_errno = simulate_close_error ? EIO : errno;
-        if (unlink_on_error) (void)::unlinkat(dir_fd, tmp_name.c_str(), 0);
-        (void)::close(dir_fd);
-        errno = close_errno;
-        return false;
-    }
-    if (!ok) {
-        if (unlink_on_error) (void)::unlinkat(dir_fd, tmp_name.c_str(), 0);
-        (void)::close(dir_fd);
-        errno = write_errno;
-        return false;
-    }
-    if (rename_attempts != nullptr) ++(*rename_attempts);
-    const int rename_rc = noreplace
-        ? static_cast<int>(::syscall(
-              SYS_renameat2,
-              dir_fd,
-              tmp_name.c_str(),
-              dir_fd,
-              base_name.c_str(),
-              static_cast<unsigned int>(RENAME_NOREPLACE)))
-        : ::renameat(dir_fd, tmp_name.c_str(), dir_fd, base_name.c_str());
-    if (rename_rc != 0) {
-        const int rename_errno = errno;
-        if (unlink_on_error) (void)::unlinkat(dir_fd, tmp_name.c_str(), 0);
-        (void)::close(dir_fd);
-        errno = rename_errno;
-        return false;
-    }
-    (void)::fsync(dir_fd);
-    (void)::close(dir_fd);
-    return true;
+    return mazewall::profiler::secure_io::write_file_atomic_secure(
+        destination,
+        data,
+        size,
+        unlink_on_error,
+        simulate_close_error,
+        rename_attempts,
+        noreplace);
 }
 std::atomic<std::uint64_t> live_publication_requests{0};
 std::atomic<bool> live_publication_notified{false};

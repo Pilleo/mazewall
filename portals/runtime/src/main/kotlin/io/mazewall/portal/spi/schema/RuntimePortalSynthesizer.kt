@@ -1,6 +1,15 @@
 package io.mazewall.portal.spi.schema
 
 import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.getFdOrThrow
+import io.mazewall.platform.fd.FdOwnership
+import io.mazewall.platform.fd.FdState
+import io.mazewall.platform.fd.FileDescriptor
+import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.Capability
@@ -8,6 +17,7 @@ import io.mazewall.portal.PortalBlob
 import io.mazewall.portal.PortalMalformedPayloadException
 import io.mazewall.portal.PortalTypeAdapter
 import io.mazewall.portal.spi.PortalProtocolViolationScope
+import io.mazewall.portal.wire.PortalCodec
 import io.mazewall.portal.wire.PortalReplyBudget
 import io.mazewall.portal.wire.PortalWireBroker
 import java.lang.invoke.MethodHandle
@@ -90,7 +100,7 @@ public object RuntimePortalSynthesizer {
     // SUPPRESSION-RATIONALE: [host-boundary] Isolate host decode Exceptions so PortalProtocolViolation.report() always escalates to PortalMalformedPayloadException while ordinary host exceptions propagate.
     @Suppress("TooGenericExceptionCaught")
     public fun <T> withProtocolViolationFrame(
-        workerEpoch: Long,
+        workerEpoch: Int,
         onViolation: (String) -> Unit,
         action: () -> T,
     ): T {
@@ -110,6 +120,70 @@ public object RuntimePortalSynthesizer {
 
     @OptIn(MazewallExperimental::class)
     public fun duplicateBlobForLoopback(blob: PortalBlob): Capability.ReadFd = blob.duplicateAsGrantedReadFd()
+
+    @MazewallInternal
+    @MazewallExperimental
+    public class LoopbackOutboundMemfd internal constructor(
+        private val masterFd: FileDescriptor<FileDescriptorRole.Memfd, FdState.Open, FdOwnership.Owned>,
+        private val engine: NativeEngine,
+    ) : AutoCloseable {
+        private var transferred = false
+        private var closed = false
+
+        // SUPPRESSION-RATIONALE: [ownership-transfer] Returned Capability.ReadFd owns the duplicated FD and is closed by the caller.
+        @Suppress("MissingUseCall")
+        public fun duplicateWorkerSlot(): Capability.ReadFd {
+            val duplicate =
+                engine.raw
+                    .fcntl(masterFd, NativeConstants.F_DUPFD_CLOEXEC, 0)
+                    .getFdOrThrow("duplicate loopback outbound memfd", FileDescriptorRole.Granted)
+            return Capability.readFd(duplicate)
+        }
+
+        // SUPPRESSION-RATIONALE: [ownership-transfer] Ownership of masterFd transfers to the returned PortalBlob on success; close() cleans up otherwise.
+        @Suppress("MissingUseCall")
+        public fun seal(
+            replyBytes: ByteArray,
+            maxBulkOutputBytes: Long,
+        ): PortalBlob {
+            if (replyBytes.size != Long.SIZE_BYTES) {
+                throw PortalMalformedPayloadException("expected 8-byte outbound memfd byte count, got ${replyBytes.size}")
+            }
+            val reader = PortalCodec.Reader(replyBytes)
+            val bytesWritten = reader.long().also { reader.requireExhausted() }
+            val blob = PortalBlob.sealOutboundMemfd(masterFd, bytesWritten, maxBulkOutputBytes, engine)
+            transferred = true
+            return blob
+        }
+
+        public override fun close() {
+            if (!transferred && !closed) {
+                closed = true
+                masterFd.close(engine.fileSystem)
+            }
+        }
+    }
+
+    // SUPPRESSION-RATIONALE: [ownership-transfer] Returned LoopbackOutboundMemfd is closed by caller or transferred via seal().
+    @Suppress("MissingUseCall")
+    @MazewallExperimental
+    public fun openOutboundMemfdForLoopback(): LoopbackOutboundMemfd {
+        val engine = LinuxNative.snapshot()
+        return LoopbackOutboundMemfd(PortalBlob.createOutboundMemfd(engine), engine)
+    }
+
+    // SUPPRESSION-RATIONALE: [ownership-transfer] Returned PortalBlob transfers ownership to the caller.
+    @Suppress("MissingUseCall")
+    @MazewallExperimental
+    public fun wrapInlineBlobForLoopback(
+        replyBytes: ByteArray,
+        maxBulkOutputBytes: Long,
+    ): PortalBlob {
+        if (replyBytes.size.toLong() > maxBulkOutputBytes) {
+            throw PortalMalformedPayloadException("outbound portal blob size ${replyBytes.size} exceeds maxBulkOutputBytes $maxBulkOutputBytes")
+        }
+        return PortalBlob.fromInlineBytes(replyBytes)
+    }
 
     public fun duplicateReadFdForLoopback(
         readFd: Capability.ReadFd,

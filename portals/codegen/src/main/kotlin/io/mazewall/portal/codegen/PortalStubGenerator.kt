@@ -49,7 +49,6 @@ internal object PortalStubGenerator {
     private val portalMethod = ClassName("io.mazewall.portal.wire", "PortalMethod")
     private val generatedPortalMethod = portalMethod.nestedClass("Generated")
     private val portalCodec = ClassName("io.mazewall.portal.wire", "PortalCodec")
-    private val requestWriter = ClassName("io.mazewall.portal.wire", "PortalRequestWriter")
     private val capability = ClassName("io.mazewall.portal", "Capability")
     private val readFd = capability.nestedClass("ReadFd")
     private val codecReader = portalCodec.nestedClass("Reader")
@@ -112,7 +111,7 @@ internal object PortalStubGenerator {
         schema.methods.forEach { method ->
             companion.addProperty(methodIdProperty(constants.getValue(method.method), method.id))
             type.addFunction(hostMethod(schema.service, method, brokerName, constants.getValue(method.method), companionClass))
-            if (method.request.parameters.none { it.kind is Kind.InputSnapshot || it.kind is Kind.Blob }) {
+            if (method.request.parameters.none { it.kind is Kind.InputSnapshot || it.kind is Kind.Blob } && method.reply.kind !is Kind.Blob) {
                 val operationName = constants.getValue(method.method).removeSuffix("_METHOD_ID") + "_OPERATION"
                 companion.addProperty(PortalOperationGenerator.property(schema.service, method, operationName, schemaId, type))
             }
@@ -154,35 +153,19 @@ internal object PortalStubGenerator {
                 .filter { it.kind is Kind.ReadFd }
                 .map { CodeBlock.of("%N", parameterNames.getValue(it)) }
         val invocation = CodeBlock.builder()
+        if (method.reply.kind is Kind.Blob) {
+            invocation.add("return this.%N.invokeOutboundBlob(%T.Generated(%T.%N)", brokerName, portalMethod, companionClass, constantName)
+            granted.forEach { invocation.add(", %L", it) }
+            appendEncodeLambda(invocation, method, encodedParameters, parameterNames, names)
+            invocation.add(")\n")
+            spec.addCode(invocation.build())
+            return spec.build()
+        }
         val entry = HostEntryPoint.select(spec, reconstruct = PortalCodecEmitter.containsRecord(method.reply.kind), hasEncodedParameters = encodedParameters.isNotEmpty())
         invocation.add("this.%N.%L(%T.Generated(%T.%N)", brokerName, entry.methodName, portalMethod, companionClass, constantName)
         if (entry == HostEntryPoint.VALIDATED) invocation.add(", ByteArray(0)")
         granted.forEach { invocation.add(", %L", it) }
-        if (encodedParameters.isNotEmpty()) {
-            val writerName = names.newName("writer", HostLocal.Writer)
-            invocation.add(", encode = { %N ->\n", writerName).indent()
-            if (method.request.blobCount > 0 && encodedParameters.any { it.kind is Kind.InputSnapshot }) {
-                invocation.addStatement(
-                    "%N.%M(%L)",
-                    writerName,
-                    com.squareup.kotlinpoet.MemberName("io.mazewall.portal.wire", "reserveBlobSlots"),
-                    method.request.blobCount,
-                )
-            }
-            encodedParameters.forEach { parameter ->
-                invocation.add(
-                    PortalCodecEmitter.writeEncoded(
-                        kind = parameter.kind,
-                        writer = CodeBlock.of("%N", writerName),
-                        expression = CodeBlock.of("%N", parameterNames.getValue(parameter)),
-                        nullable = parameter.nullable,
-                        names = names,
-                        isLocalVariable = true,
-                    ),
-                )
-            }
-            invocation.unindent().add("}")
-        }
+        appendEncodeLambda(invocation, method, encodedParameters, parameterNames, names)
         val invocationHeader = invocation.add(") { %N ->\n", resultName).build()
         addHostInvocationBody(
             spec = spec,
@@ -222,6 +205,7 @@ internal object PortalStubGenerator {
                         .build()
                 spec.addCode(block)
             }
+            Kind.Blob -> error("outbound PortalBlob uses invokeOutboundBlob")
             is Kind.Value ->
                 if (PortalCodecEmitter.containsRecord(kind)) {
                     val returnTypeName = typeName(method.reply.type, kotlinTypes.returnType, kotlinTypes.bindings)
@@ -383,34 +367,31 @@ internal object PortalStubGenerator {
                     }
             }
         }.joinToCode()
+        val outboundSlotName =
+            if (method.reply.kind is Kind.Blob) {
+                names.newName("outboundSlot", DispatcherLocal.OutboundSlot).also { slotName ->
+                    handle.addStatement(
+                        "val %N = %N.%M()",
+                        slotName,
+                        readerName,
+                        com.squareup.kotlinpoet.MemberName("io.mazewall.portal.wire", "consumeOutboundBlobSlot"),
+                    )
+                }
+            } else {
+                null
+            }
         handle.addStatement("%N.requireExhausted()", readerName)
-        if (method.reply.kind is Kind.UnitT) {
-            handle.addStatement("%N.%N(%L)", implName, method.method.name, arguments)
-            handle.addStatement("return ByteArray(0)")
-        } else {
-            val replyWriterName = names.newName("writer", DispatcherLocal.Writer)
-            handle.addStatement(
-                "val %N: %T = %N.%N(%L)",
-                returnName,
-                typeName(method.reply.type, kotlinTypes.returnType, kotlinTypes.bindings).copy(nullable = method.reply.nullable),
-                implName,
-                method.method.name,
-                arguments,
-            )
-            handle.addStatement("val %N = %T.forReply()", replyWriterName, requestWriter)
-            handle.addCode(
-                PortalCodecEmitter.writeEncoded(
-                    kind = method.reply.kind,
-                    writer = CodeBlock.of("%N", replyWriterName),
-                    expression = CodeBlock.of("%N", returnName),
-                    nullable = method.reply.nullable,
-                    names = names,
-                    isLocalVariable = true,
-                ),
-            )
-            handle.addStatement("return %N.toByteArray()", replyWriterName)
-        }
-        if (method.request.hasAuxiliaryDescriptors) {
+        emitDispatcherReply(
+            handle = handle,
+            method = method,
+            returnTypeName = typeName(method.reply.type, kotlinTypes.returnType, kotlinTypes.bindings).copy(nullable = method.reply.nullable),
+            implName = implName,
+            arguments = arguments,
+            returnName = returnName,
+            outboundSlotName = outboundSlotName,
+            names = names,
+        )
+        if (method.hasAuxiliaryDescriptors) {
             handle.nextControlFlow("finally")
             handle.addStatement(
                 "%N.%M()",
@@ -430,7 +411,7 @@ internal object PortalStubGenerator {
         grantedName: String,
         methodContext: String,
     ) {
-        if (method.request.hasAuxiliaryDescriptors) {
+        if (method.hasAuxiliaryDescriptors) {
             handle.addStatement(
                 "%T.requireMinCapabilityCount(%N.size, %L, %S)",
                 portalCodec,
@@ -602,12 +583,103 @@ internal object PortalStubGenerator {
             }
         }
     }
+}
 
-    private enum class HostLocal { Result, Reader, Decoded, Writer }
+private enum class HostLocal { Result, Reader, Decoded, Writer }
 
-    private enum class DispatcherOuter { Impl, Method, Payload, Granted }
+private enum class DispatcherOuter { Impl, Method, Payload, Granted }
 
-    private enum class DispatcherLocal { Reader, Return, Writer }
+private enum class DispatcherLocal { Reader, Return, Writer, OutboundSlot }
+
+private fun appendEncodeLambda(
+    invocation: CodeBlock.Builder,
+    method: PortalMethodSchema,
+    encodedParameters: List<PortalParameterSchema>,
+    parameterNames: Map<PortalParameterSchema, String>,
+    names: NameAllocator,
+) {
+    if (encodedParameters.isEmpty()) return
+    val writerName = names.newName("writer", HostLocal.Writer)
+    invocation.add(", encode = { %N ->\n", writerName).indent()
+    if (method.request.blobCount > 0 && encodedParameters.any { it.kind is Kind.InputSnapshot }) {
+        invocation.addStatement(
+            "%N.%M(%L)",
+            writerName,
+            com.squareup.kotlinpoet.MemberName("io.mazewall.portal.wire", "reserveBlobSlots"),
+            method.request.blobCount,
+        )
+    }
+    encodedParameters.forEach { parameter ->
+        invocation.add(
+            PortalCodecEmitter.writeEncoded(
+                kind = parameter.kind,
+                writer = CodeBlock.of("%N", writerName),
+                expression = CodeBlock.of("%N", parameterNames.getValue(parameter)),
+                nullable = parameter.nullable,
+                names = names,
+                isLocalVariable = true,
+            ),
+        )
+    }
+    invocation.unindent().add("}")
+}
+
+private fun emitDispatcherReply(
+    handle: FunSpec.Builder,
+    method: PortalMethodSchema,
+    returnTypeName: TypeName,
+    implName: String,
+    arguments: CodeBlock,
+    returnName: String,
+    outboundSlotName: String?,
+    names: NameAllocator,
+) {
+    val requestWriter = ClassName("io.mazewall.portal.wire", "PortalRequestWriter")
+    when (val replyKind = method.reply.kind) {
+        Kind.UnitT -> {
+            handle.addStatement("%N.%N(%L)", implName, method.method.name, arguments)
+            handle.addStatement("return ByteArray(0)")
+        }
+        Kind.Blob -> {
+            handle.addStatement(
+                "val %N: %T = %N.%N(%L)",
+                returnName,
+                returnTypeName,
+                implName,
+                method.method.name,
+                arguments,
+            )
+            handle.addStatement(
+                "return %M(%N, %N)",
+                com.squareup.kotlinpoet.MemberName("io.mazewall.portal.wire", "encodeOutboundBlob"),
+                checkNotNull(outboundSlotName),
+                returnName,
+            )
+        }
+        is Kind.Value -> {
+            val replyWriterName = names.newName("writer", DispatcherLocal.Writer)
+            handle.addStatement(
+                "val %N: %T = %N.%N(%L)",
+                returnName,
+                returnTypeName,
+                implName,
+                method.method.name,
+                arguments,
+            )
+            handle.addStatement("val %N = %T.forReply()", replyWriterName, requestWriter)
+            handle.addCode(
+                PortalCodecEmitter.writeEncoded(
+                    kind = replyKind,
+                    writer = CodeBlock.of("%N", replyWriterName),
+                    expression = CodeBlock.of("%N", returnName),
+                    nullable = method.reply.nullable,
+                    names = names,
+                    isLocalVariable = true,
+                ),
+            )
+            handle.addStatement("return %N.toByteArray()", replyWriterName)
+        }
+    }
 }
 
 private fun TypeSpec.Builder.addSchemaIdentity(

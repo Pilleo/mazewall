@@ -2,27 +2,24 @@
 
 package io.mazewall.enforcer.api.execution
 
-import io.mazewall.enforcer.api.InstallationEnvironment
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyState
 import io.mazewall.enforcer.api.ReviewedOperationArtifact
 import io.mazewall.enforcer.internal.execution.HelperSupportLifetime
+import io.mazewall.enforcer.internal.execution.LiveCorridorRuntimeWarmup
 import io.mazewall.enforcer.internal.execution.ReviewedHelperSupport
 import io.mazewall.ffi.enforcer.internal.LiveCorridorPlanResolver
 import io.mazewall.ffi.enforcer.internal.TrustedHelperSupport
 import io.mazewall.ffi.enforcer.internal.newCheckedRuntimeOwner
 import io.mazewall.ffi.enforcer.internal.prepareOwnedStackScoping
 import io.mazewall.ffi.internal.LiveDeploymentHandle
-import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.engine.LiveSetup
 import org.jetbrains.annotations.ApiStatus
 import java.io.File
-import java.lang.management.ManagementFactory
-import java.net.StandardProtocolFamily
-import java.nio.channels.SocketChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.time.Duration
 
@@ -43,6 +40,8 @@ public class ProtectedLiveOwner internal constructor(
     ): ManagedRuntime = owner.start(preparationTimeout, closeTimeout)
 
     public fun retire(timeout: Duration): ManagedRuntimeAcquisitionStatus = owner.retire(timeout)
+
+    internal fun pinnedCorridorPlan(): LiveDeploymentHandle.PinnedCorridorPlan? = handle.pinnedCorridorPlan()
 
     public fun prepareDomain(
         runtime: ManagedRuntime,
@@ -92,6 +91,7 @@ public object LiveCorridorBootstrap {
         targetArgs: List<String>,
         witnesses: List<Pair<String, String>>,
         outDir: Path? = null,
+        corridorPlanPath: Path? = null,
     ): String {
         manifest.verifyFilesOnDisk()
         require(targetAgent.isAbsolute && Files.isRegularFile(targetAgent)) {
@@ -99,6 +99,12 @@ public object LiveCorridorBootstrap {
         }
         val targetAgentStr = targetAgent.toString()
         requireNoSpecControlChars(targetAgentStr, "targetAgent")
+        if (corridorPlanPath != null) {
+            require(corridorPlanPath.isAbsolute && Files.isRegularFile(corridorPlanPath, LinkOption.NOFOLLOW_LINKS)) {
+                "corridorPlanPath must be an existing absolute regular file (not a symlink): $corridorPlanPath"
+            }
+            requireNoSpecControlChars(corridorPlanPath.toString(), "corridorPlanPath")
+        }
         require(source.isNotBlank()) { "probe spec source must not be blank" }
         requireNoSpecControlChars(source, "source")
         require(dumpClass.isNotBlank()) { "probe spec dumpClass must not be blank" }
@@ -119,13 +125,40 @@ public object LiveCorridorBootstrap {
         val effectiveOutDirStr = effectiveOutDir.toString()
         require(effectiveOutDir.isAbsolute) { "probe spec outDir must be absolute: $effectiveOutDir" }
         requireNoSpecControlChars(effectiveOutDirStr, "outDir")
-        return buildString {
+        return formatProbeSpecBody(
+            manifest = manifest,
+            effectiveOutDirStr = effectiveOutDirStr,
+            targetAgentStr = targetAgentStr,
+            corridorPlanPath = corridorPlanPath,
+            source = source,
+            dumpClass = dumpClass,
+            targetMain = targetMain,
+            targetArgs = targetArgs,
+            witnesses = witnesses,
+        )
+    }
+
+    private fun formatProbeSpecBody(
+        manifest: PinnedArtifactsManifest,
+        effectiveOutDirStr: String,
+        targetAgentStr: String,
+        corridorPlanPath: Path?,
+        source: String,
+        dumpClass: String,
+        targetMain: String,
+        targetArgs: List<String>,
+        witnesses: List<Pair<String, String>>,
+    ): String =
+        buildString {
             append("out_dir=").append(effectiveOutDirStr).append('\n')
             val liveDir = manifest.liveDir
             if (liveDir != null) {
                 append("live_dir=").append(liveDir).append('\n')
             }
             append("target_agent=").append(targetAgentStr).append('\n')
+            if (corridorPlanPath != null) {
+                append("corridor_plan=").append(corridorPlanPath).append('\n')
+            }
             append("source=").append(source).append('\n')
             append("dump_class=").append(dumpClass).append('\n')
             append("target_main=").append(targetMain).append('\n')
@@ -154,6 +187,31 @@ public object LiveCorridorBootstrap {
                     .append('\n')
             }
         }
+
+    @JvmStatic
+    public fun loadPinnedReviewedPlan(owner: ProtectedLiveOwner): ReviewedLiveCorridorPlan {
+        val pinned =
+            owner.pinnedCorridorPlan()
+                ?: error("Live Corridor manifest does not pin a corridor_plan artifact")
+        return loadPinnedReviewedPlan(pinned.path, pinned.sha256)
+    }
+
+    internal fun loadPinnedReviewedPlan(
+        planPath: Path,
+        expectedSha256: String,
+    ): ReviewedLiveCorridorPlan {
+        require(planPath.isAbsolute && Files.isRegularFile(planPath, LinkOption.NOFOLLOW_LINKS)) {
+            "Pinned corridor plan must be an existing absolute regular file (not a symlink): $planPath"
+        }
+        require(isLowercaseSha256Hex(expectedSha256)) {
+            "Pinned corridor plan SHA-256 must be 64 lowercase hex characters: $expectedSha256"
+        }
+        val planBytes =
+            Files.newInputStream(planPath, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(LiveCorridorPlan.MAX_JSON_BYTES + 1) }
+        require(planBytes.size <= LiveCorridorPlan.MAX_JSON_BYTES) {
+            "LiveCorridorPlan file exceeds ${LiveCorridorPlan.MAX_JSON_BYTES} bytes: $planPath"
+        }
+        return LiveCorridorPlan.loadReviewed(String(planBytes, StandardCharsets.UTF_8), expectedSha256)
     }
 
     @JvmStatic
@@ -212,11 +270,7 @@ public object LiveCorridorBootstrap {
     public fun collectRuntimeSupportPaths(agent: Path): List<Path> {
         val canonicalAgent = agent.toRealPath()
         // Warm native libraries mapped by SocketHelperMain so /proc/self/maps captures the full runtime closure.
-        val _ = LinuxNative.snapshot()
-        ProcessHandle.current().pid()
-        ManagementFactory.getRuntimeMXBean().inputArguments
-        SocketChannel.open(StandardProtocolFamily.UNIX).close()
-        val _ = InstallationEnvironment.capture()
+        LiveCorridorRuntimeWarmup.warmAll()
 
         val codePaths =
             buildList {

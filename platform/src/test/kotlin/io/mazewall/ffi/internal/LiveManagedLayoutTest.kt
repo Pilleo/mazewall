@@ -66,12 +66,46 @@ class LiveManagedLayoutTest {
     }
 
     @Test
-    fun `deploymentInputs refuses retired v1 and managed identities`() {
-        assertThrows(UnsupportedOperationException::class.java) {
-            LiveStackBootstrap.deploymentInputs(identity(), 0)
+    fun `routeBindingMask decouples kernel syscall routes from JNI binding bits and rejects gated routes`() {
+        assertEquals(OPEN0_BINDING, RealNativeStackContexts.routeBindingMask(listOf(OPEN_ROUTE)))
+        assertEquals(OPENAT0_BINDING, RealNativeStackContexts.routeBindingMask(listOf(OPENAT_ROUTE)))
+        assertEquals(ALL_BINDINGS, RealNativeStackContexts.routeBindingMask(listOf(OPEN_ROUTE, OPENAT_ROUTE)))
+        // JNI binding ID (1) and gated aarch64 SYS_openat (56) must not be conflated with x86_64 routes.
+        assertThrows(NativeRefusal::class.java) {
+            RealNativeStackContexts.routeBindingMask(listOf(OPEN0_BINDING))
         }
-        assertThrows(UnsupportedOperationException::class.java) {
-            LiveStackBootstrap.deploymentInputs(identity(roles = listOf("agent", "helper")), 0)
+        assertThrows(NativeRefusal::class.java) {
+            RealNativeStackContexts.routeBindingMask(listOf(56))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LiveStackBootstrap.LiveDeploymentIdentity(
+                LiveStackBootstrap.Profile.CLOSED_V1,
+                LiveStackBootstrap.Variant.ONLY,
+                "source",
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                "helper",
+                emptyList(),
+                emptyList(),
+                listOf(56),
+                Optional.empty(),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LiveStackBootstrap.LiveDeploymentIdentity(
+                LiveStackBootstrap.Profile.CLOSED_V1,
+                LiveStackBootstrap.Variant.ONLY,
+                "source",
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                "helper",
+                emptyList(),
+                emptyList(),
+                listOf(OPEN_ROUTE),
+                Optional.of(LiveStackBootstrap.RetransformFixture("j", "i", "c", "t")),
+            )
         }
     }
 

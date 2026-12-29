@@ -14,6 +14,7 @@ import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.SocketManager
+import io.mazewall.portal.PortalContainmentPolicy
 import io.mazewall.portal.PortalLaunchProfile
 import io.mazewall.portal.PortalNativeImageSpec
 import io.mazewall.portal.PortalRuntimeLimits
@@ -22,7 +23,7 @@ import io.mazewall.portal.PortalSealedSpawnerLaunchClaim
 import io.mazewall.portal.PortalWorkerLifecycle
 import io.mazewall.portal.PortalWorkerLifecycleState
 import io.mazewall.portal.PortalWorkerProfile
-import io.mazewall.portal.spi.PortalChannel
+import io.mazewall.portal.spi.JdkUnixDomainPortalChannel
 import io.mazewall.portal.spi.PortalGenerationCaptures
 import io.mazewall.portal.spi.PortalLaunchContract
 import io.mazewall.portal.spi.PortalMeasurementBudget
@@ -73,33 +74,55 @@ internal fun spawnWorkerFlow(
     deadline: Deadline,
     active: () -> Boolean,
 ): AcquiredWorker {
-    if (context.launchProfile.isolatedEndpoint == null && context.sealedSpawner == null) {
-        ContainmentChildLaunch.requireUnfiltered("Portal worker")
-    }
-    val ep =
-        if (context.launchProfile.isolatedEndpoint == null && context.sealedSpawner == null) {
-            PrivateUnixEndpoint.create(context.preparer.launcher, "mazewall-portal-", "portal.sock")
-        } else {
-            null
+    PortalContainmentPolicy.requireAllowed(context.policy.containmentPolicy)
+    var ep: PrivateUnixEndpoint? = null
+    var devEndpoint: CrossPlatformDevEndpoint? = null
+    when (context.policy.containmentPolicy) {
+        PortalContainmentPolicy.CrossPlatformDevOnly -> {
+            devEndpoint = CrossPlatformDevEndpoint.create()
         }
-    val attempt = StartupAttempt(ep)
+        PortalContainmentPolicy.LinuxKernelStrict,
+        PortalContainmentPolicy.LinuxContainerSeccompOnly,
+        -> {
+            if (context.launchProfile.isolatedEndpoint == null && context.sealedSpawner == null) {
+                ContainmentChildLaunch.requireUnfiltered("Portal worker")
+                ep = PrivateUnixEndpoint.create(context.preparer.launcher, "mazewall-portal-", "portal.sock")
+            }
+        }
+    }
+    val attempt = StartupAttempt(ep, devEndpoint)
     state.registries.provisionalAttempts.add(attempt)
     return ResourceRetirement.runWithFailureRollback(
-        action = { acquireWorkerResources(context, state, attempt, ep, deadline, active) },
+        action = { acquireWorkerResources(context, state, attempt, ep, devEndpoint, deadline, active) },
         rollback = { failure -> rollbackSpawnFailure(context, state, attempt, failure) },
     )
 }
+
+// SUPPRESSION-RATIONALE: [ownership-transfer] Opened server socket ownership transfers immediately to StartupAttempt / WorkerSlot.
+@Suppress("MissingUseCall")
+private fun openBrokerServerTarget(
+    context: BrokerSpawnContext,
+    ep: PrivateUnixEndpoint?,
+    devEndpoint: CrossPlatformDevEndpoint?,
+): BrokerServerTarget? =
+    when {
+        devEndpoint != null -> BrokerServerTarget.JdkUnixDev(JdkUnixDomainPortalChannel.openServer(devEndpoint.socketPath))
+        context.policy.nativeImage != null -> null
+        ep != null -> BrokerServerTarget.LinuxFfm(context.sockets.createUnixServer(ep.path))
+        else -> null
+    }
 
 private fun acquireWorkerResources(
     context: BrokerSpawnContext,
     state: BrokerSpawnState,
     attempt: StartupAttempt,
     ep: PrivateUnixEndpoint?,
+    devEndpoint: CrossPlatformDevEndpoint?,
     deadline: Deadline,
     active: () -> Boolean,
 ): AcquiredWorker {
     check(active()) { "portal worker acquisition cancelled" }
-    val server = if (context.policy.nativeImage != null) null else ep?.let { context.sockets.createUnixServer(it.path) }
+    val server = openBrokerServerTarget(context, ep, devEndpoint)
     attempt.attachServer(server)
     check(active()) { "portal worker acquisition cancelled" }
     val instanceId = UUID.randomUUID()
@@ -109,7 +132,7 @@ private fun acquireWorkerResources(
     val scratchDir = prepareWorkerScratchDir(context, attempt, ep)
     val nativeLibBundle = PortalNativeLibraryBundle.prepareForSpawn(context, attempt, ep)
     val canaries = WorkerCanaries(auditCanary, landlockCanary, scratchDir, nativeLibBundle)
-    val prepared = context.preparer.prepare(ep, instanceId, parentSession, canaries, deadline, active)
+    val prepared = context.preparer.prepare(ep, instanceId, parentSession, canaries, deadline, active, devEndpoint)
     val mode = prepared.mode
     val process = prepared.process
     attachPreparedProcess(attempt, mode, process)
@@ -125,19 +148,19 @@ private fun acquireWorkerResources(
         generation = genStamp,
     )
     attempt.attachPump(pump)
-    val peer = acquireWorkerPeer(context, attempt, server, process, ep, mode, deadline, active)
-    check(process.isAlive) { "portal worker exited during handshake" }
-    check(active()) { "portal worker acquisition cancelled" }
-    val preExec = verifyPeerAndPreExecMetadata(mode, peer, process.brokerPid)
-    val channel = PortalChannel(peer, context.sockets, context.limits.maxRequestBytes, context.limits.maxResponseBytes, context.limits.maxCapabilities)
-    attempt.upgradePeerToChannel(channel)
+    val (transport, preExec) = acquireWorkerTransport(context, attempt, server, process, ep, mode, deadline, active)
     val audit = startAuditWatchIfRegistered(context, attempt, prepared.instanceId, process.brokerPid, auditRegistration, deadline)
-    awaitWorkerReady(context, mode, pump, process, channel, prepared, preExec, deadline, active)
+    awaitWorkerReady(context, mode, pump, process, transport, prepared, preExec, deadline, active)
     audit?.awaitIdentification(deadline)
     auditRegistration?.canary?.let(Files::deleteIfExists)
     preExec?.landlockCanary?.let(::verifyAndDeleteLandlockCanary)
-    val directResources = attempt.endpoint?.let { DirectWorkerResources(it, cgroup, audit, scratchDir, nativeLibBundle?.stagingDir) }
-    val slot = WorkerSlot(process, channel, server, pump, directResources)
+    val directResources =
+        if (attempt.endpoint != null || attempt.devEndpoint != null) {
+            DirectWorkerResources(attempt.endpoint, cgroup, audit, scratchDir, nativeLibBundle?.stagingDir, attempt.devEndpoint)
+        } else {
+            null
+        }
+    val slot = WorkerSlot(process, transport, server, pump, directResources)
     attempt.tryTransfer(active) { state.registries.provisionalSlots.add(slot) }
     state.spawned.incrementAndGet()
     val gen = prepared.expectedGeneration
@@ -164,7 +187,11 @@ internal class WorkerLaunchPreparer(
     private val nativeImage: PortalNativeImageSpec? get() = policy.nativeImage
     private val launchContract: PortalLaunchContract = launchProfile.contract()
     val usesPreExecLandlock: Boolean
-        get() = launcher === RealProcessLauncher && launchProfile.isolatedEndpoint == null && sealedSpawner == null
+        get() =
+            launcher === RealProcessLauncher &&
+                launchProfile.isolatedEndpoint == null &&
+                sealedSpawner == null &&
+                policy.containmentPolicy == PortalContainmentPolicy.LinuxKernelStrict
 
     fun prepare(
         endpoint: PrivateUnixEndpoint?,
@@ -173,6 +200,7 @@ internal class WorkerLaunchPreparer(
         canaries: WorkerCanaries,
         deadline: Deadline,
         active: () -> Boolean,
+        devEndpoint: CrossPlatformDevEndpoint? = null,
     ): PreparedWorkerLaunch {
         val nativeSpec = nativeImage
         if (nativeSpec != null) {
@@ -190,13 +218,13 @@ internal class WorkerLaunchPreparer(
             )
         }
         val classpath = requireWorkerClasspath(workerClasspath)
-        val moduleSplit = if (canaries.landlock != null || sealedSpawner != null) PortalWorkerModulePath.requireModuleSplit(classpath) else null
+        val moduleSplit = resolveModuleSplit(classpath, canaries)
         val guestClasspath = resolveGuestClasspath(moduleSplit)
         val generation = generationCaptures.measure(deadline, active) { budget ->
             PortalWorkerModulePath.measureGeneration(classpath, moduleSplit, guestClasspath, rawLaunch, workerLaunch, budget, runtimeLaunch, canaries.nativeLibBundle?.adapterModule)
         }
         val (mode, expectedGeneration) =
-            prepareLaunchMode(endpoint, classpath, moduleSplit, guestClasspath, generation, canaries, parentSession, deadline, active)
+            prepareLaunchMode(endpoint, devEndpoint, classpath, moduleSplit, guestClasspath, generation, canaries, parentSession, deadline, active)
         return PreparedWorkerLaunch(
             instanceId = instanceId,
             parentSession = parentSession,
@@ -205,15 +233,33 @@ internal class WorkerLaunchPreparer(
         )
     }
 
+    private fun resolveModuleSplit(
+        classpath: String,
+        canaries: WorkerCanaries,
+    ): WorkerClasspathSplit? =
+        when (policy.containmentPolicy) {
+            PortalContainmentPolicy.LinuxKernelStrict ->
+                if (canaries.landlock != null || sealedSpawner != null) PortalWorkerModulePath.requireModuleSplit(classpath) else null
+            PortalContainmentPolicy.LinuxContainerSeccompOnly ->
+                if (launcher === RealProcessLauncher) {
+                    PortalWorkerModulePath.requireModuleSplit(classpath)
+                } else {
+                    PortalWorkerModulePath.partitionOrNull(classpath.split(File.pathSeparatorChar).filter(String::isNotBlank).map(Path::of))
+                }
+            PortalContainmentPolicy.CrossPlatformDevOnly ->
+                PortalWorkerModulePath.partitionOrNull(classpath.split(File.pathSeparatorChar).filter(String::isNotBlank).map(Path::of))
+        }
+
     private fun resolveGuestClasspath(moduleSplit: WorkerClasspathSplit?): List<Path> =
-        if (moduleSplit != null && rawLaunch == null) {
-            runtimeLaunch?.guestClasspath ?: moduleSplit.guestClasspath
+        if (rawLaunch == null) {
+            runtimeLaunch?.guestClasspath ?: moduleSplit?.guestClasspath.orEmpty()
         } else {
             emptyList()
         }
 
     private fun prepareLaunchMode(
         endpoint: PrivateUnixEndpoint?,
+        devEndpoint: CrossPlatformDevEndpoint?,
         classpath: String,
         moduleSplit: WorkerClasspathSplit?,
         guestClasspath: List<Path>,
@@ -235,7 +281,14 @@ internal class WorkerLaunchPreparer(
                 val claim = acquireSealedSpawnerLaunch(spawner, group, generation, parentSession, deadline, active)
                 LaunchMode.SealedSpawnerFd3(claim) to generation
             }
-            else -> prepareDirectLaunchMode(endpoint, classpath, moduleSplit, guestClasspath, generation, group, canaries, parentSession, deadline, active)
+            else ->
+                prepareDirectLaunchMode(
+                    endpoint = endpoint,
+                    devEndpoint = devEndpoint,
+                    inputs = DirectLaunchInputs(classpath, moduleSplit, guestClasspath, generation, group, canaries, parentSession),
+                    deadline = deadline,
+                    active = active,
+                )
         }
     }
 
@@ -258,34 +311,109 @@ internal class WorkerLaunchPreparer(
         )
     }
 
+    private class DirectLaunchInputs(
+        val classpath: String,
+        val moduleSplit: WorkerClasspathSplit?,
+        val guestClasspath: List<Path>,
+        val generation: PortalWorkerGeneration,
+        val group: String?,
+        val canaries: WorkerCanaries,
+        val parentSession: String,
+    )
+
     private fun prepareDirectLaunchMode(
         endpoint: PrivateUnixEndpoint?,
-        classpath: String,
-        moduleSplit: WorkerClasspathSplit?,
-        guestClasspath: List<Path>,
-        generation: PortalWorkerGeneration,
-        group: String?,
-        canaries: WorkerCanaries,
-        parentSession: String,
+        devEndpoint: CrossPlatformDevEndpoint?,
+        inputs: DirectLaunchInputs,
         deadline: Deadline,
         active: () -> Boolean,
     ): Pair<LaunchMode, PortalWorkerGeneration> {
-        val auditGroup = group ?: runtimeLaunch?.contractClassName ?: rawLaunch?.let { RawPortalProtocol.RAW_SERVICE_ID.value }
-        val audit = canaries.audit?.let { canary -> AuditRegistration(requireNotNull(auditGroup) { "portal audit registration requires a worker group" }, canary) }
-        val (process, preExec) = startDirectWorker(
-            checkNotNull(endpoint),
-            classpath,
-            moduleSplit,
-            guestClasspath,
-            generation,
-            group,
-            canaries,
-            parentSession,
-            deadline,
-            active,
+        val auditGroup = inputs.group ?: runtimeLaunch?.contractClassName ?: rawLaunch?.let { RawPortalProtocol.RAW_SERVICE_ID.value }
+        val audit = inputs.canaries.audit?.let { canary -> AuditRegistration(requireNotNull(auditGroup) { "portal audit registration requires a worker group" }, canary) }
+        return when (policy.containmentPolicy) {
+            PortalContainmentPolicy.CrossPlatformDevOnly -> {
+                val spec =
+                    buildWorkerChildSpec(
+                        socketArgs = listOf(PortalWorkerArgs.DEV_UNCONTAINED_SOCKET, checkNotNull(devEndpoint).socketPath.toString()),
+                        includeResourceArgs = false,
+                        extraModeArgs = emptyList(),
+                        inputs = inputs,
+                        grantNativeAccess = false,
+                    )
+                val process = CrossPlatformDevLaunch.startDevUncontainedWorker(spec, launcher, launchProfile, deadline, active)
+                LaunchMode.DirectDevUncontained(process) to inputs.generation
+            }
+            PortalContainmentPolicy.LinuxContainerSeccompOnly -> {
+                val spec =
+                    buildWorkerChildSpec(
+                        socketArgs = listOf(checkNotNull(endpoint).path),
+                        includeResourceArgs = true,
+                        extraModeArgs = listOf(PortalWorkerArgs.SECCOMP_ONLY),
+                        inputs = inputs,
+                        grantNativeAccess = true,
+                    )
+                val process = CrossPlatformDevLaunch.startSeccompOnlyWorker(spec, launcher, launchProfile, deadline, active)
+                LaunchMode.DirectSeccompOnly(process, audit) to inputs.generation
+            }
+            PortalContainmentPolicy.LinuxKernelStrict -> {
+                val (process, preExec) = startDirectWorker(
+                    checkNotNull(endpoint),
+                    inputs.classpath,
+                    inputs.moduleSplit,
+                    inputs.guestClasspath,
+                    inputs.generation,
+                    inputs.group,
+                    inputs.canaries,
+                    inputs.parentSession,
+                    deadline,
+                    active,
+                )
+                val mode = if (preExec == null) LaunchMode.DirectLegacy(process, audit) else LaunchMode.DirectPreExec(process, preExec, audit)
+                mode to inputs.generation
+            }
+        }
+    }
+
+    private fun buildWorkerChildSpec(
+        socketArgs: List<String>,
+        includeResourceArgs: Boolean,
+        extraModeArgs: List<String>,
+        inputs: DirectLaunchInputs,
+        grantNativeAccess: Boolean,
+    ): JvmChildSpec {
+        val guestArgs = PortalWorkerModulePath.guestClasspathArgs(inputs.guestClasspath)
+        val modeArgs = PortalWorkerModulePath.launchModeArgs(rawLaunch, runtimeLaunch)
+        val generationArgs =
+            listOf("--worker-generation", "${inputs.generation.inputs}:${inputs.generation.manifests}:${inputs.generation.runtime}") +
+                inputs.group?.let { listOf("--worker-group", it) }.orEmpty() +
+                workerLaunch
+                    ?.artifact
+                    ?.path
+                    ?.let { listOf("--worker-bundle", it.toString()) }
+                    .orEmpty()
+        val concurrencyArgs =
+            if (workerProfile.maxConcurrencyPerWorker > 1) {
+                listOf(PortalWorkerArgs.WORKER_MAX_CONCURRENCY, workerProfile.maxConcurrencyPerWorker.toString())
+            } else {
+                emptyList()
+            }
+        val resourceArgs = if (includeResourceArgs) workerProfile.resourceArguments() else emptyList()
+        return PortalWorkerModulePath.childSpec(
+            mainArgs = socketArgs +
+                resourceArgs +
+                concurrencyArgs +
+                listOf("--parent-session", inputs.parentSession, "--parent-timeout-ms", limits.startupTimeoutMs.toString(), "--launch-contract", launchContract.argument()) +
+                generationArgs +
+                extraModeArgs +
+                guestArgs +
+                modeArgs,
+            maxHeap = workerProfile.maxHeapBytes?.toString() ?: "64m",
+            classpath = inputs.classpath,
+            moduleSplit = inputs.moduleSplit,
+            extraJvmArgs = launchProfile.jvmArgs,
+            nativeAdapterModule = inputs.canaries.nativeLibBundle?.adapterModule,
+            grantNativeAccess = grantNativeAccess,
         )
-        val mode = if (preExec == null) LaunchMode.DirectLegacy(process, audit) else LaunchMode.DirectPreExec(process, preExec, audit)
-        return mode to generation
     }
 
     private fun acquireIsolatedLaunch(

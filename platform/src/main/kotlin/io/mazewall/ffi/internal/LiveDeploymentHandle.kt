@@ -18,6 +18,11 @@ public class LiveDeploymentHandle internal constructor(
         val canonicalPath: String,
     )
 
+    public data class PinnedCorridorPlan(
+        val path: Path,
+        val sha256: String,
+    )
+
     public val isClosedOnlyNoRetransform: Boolean get() =
             raw.profile() == LiveStackBootstrap.Profile.CLOSED_V1 &&
                 raw.variant() == LiveStackBootstrap.Variant.ONLY &&
@@ -32,6 +37,8 @@ public class LiveDeploymentHandle internal constructor(
     public val agentArtifact: Path get() = Path.of(raw.artifacts().single { it.role() == "agent" }.canonicalPath())
 
     public fun isSameRawIdentity(other: LiveDeploymentHandle): Boolean = raw === other.raw
+
+    public fun pinnedCorridorPlan(): PinnedCorridorPlan? = LiveDeploymentHandles.pinnedCorridorPlan().orElse(null)
 
     public fun contextsFor(
         checked: RealNativeStackContexts.BootstrapResult.Checked,

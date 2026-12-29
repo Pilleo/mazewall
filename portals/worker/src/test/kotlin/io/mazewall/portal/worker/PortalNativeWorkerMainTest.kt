@@ -313,4 +313,45 @@ class PortalNativeWorkerMainTest {
             }
         }
     }
+
+    @Test
+    fun `PortalNativeWorker adaptDispatcher dispatches Generated methods statically and preserves Echo`() {
+        var seenMethodId = -1
+        var seenCapCount = -1
+        val nativeDispatcher =
+            PortalNativeDispatcher { methodId, payload, capabilities ->
+                seenMethodId = methodId
+                seenCapCount = capabilities.size
+                when (methodId) {
+                    2_048 -> ("static:" + payload.decodeToString()).encodeToByteArray()
+                    else -> throw IllegalArgumentException("unsupported methodId=$methodId")
+                }
+            }
+        val dispatcher =
+            PortalNativeWorkerMain.createDispatcher(
+                maxResponseBytes = PortalFrame.MAX_PAYLOAD,
+                engine = LinuxNative.snapshot(),
+                extraBuiltinDispatch = PortalNativeWorker.adaptDispatcher(nativeDispatcher),
+            )
+
+        assertContentEquals(
+            "static:hello".encodeToByteArray(),
+            dispatcher.dispatch(PortalMethod.Generated(2_048), "hello".encodeToByteArray(), emptyList()),
+        )
+        assertEquals(2_048, seenMethodId)
+        assertEquals(0, seenCapCount)
+
+        // Built-in Echo remains available alongside static Generated methods.
+        assertContentEquals(
+            "echo-ok".encodeToByteArray(),
+            dispatcher.dispatch(PortalMethod.Echo, "echo-ok".encodeToByteArray(), emptyList()),
+        )
+
+        // Unknown Generated method propagates cleanly from static dispatcher.
+        val unknown =
+            assertFailsWith<IllegalArgumentException> {
+                dispatcher.dispatch(PortalMethod.Generated(9_999), ByteArray(0), emptyList())
+            }
+        assertTrue(unknown.message.orEmpty().contains("9999"))
+    }
 }

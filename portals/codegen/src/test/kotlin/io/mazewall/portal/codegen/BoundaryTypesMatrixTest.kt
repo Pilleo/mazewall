@@ -216,13 +216,12 @@ class BoundaryTypesMatrixTest {
 
     @OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
     @Test
-    fun `accepts PortalBlob only as direct inbound parameter`() {
+    fun `accepts PortalBlob as direct parameter or return type and rejects nested value usage`() {
         val ctx = PathContext.parameter("Svc", "upload", "blob")
+        val resultCtx = PathContext.returnType("Svc", "download")
         assertEquals(Kind.Blob, BoundaryTypes.kindOfParameter(io.mazewall.portal.PortalBlob::class.java, ctx))
         assertEquals(Kind.Blob, BoundaryTypes.kindOf(io.mazewall.portal.PortalBlob::class.java))
-        assertFailsWith<IllegalArgumentException> {
-            BoundaryTypes.kindOfResult(io.mazewall.portal.PortalBlob::class.java, ctx)
-        }
+        assertEquals(Kind.Blob, BoundaryTypes.kindOfResult(io.mazewall.portal.PortalBlob::class.java, resultCtx))
         assertFailsWith<IllegalArgumentException> {
             BoundaryTypes.kindOfValue(io.mazewall.portal.PortalBlob::class.java, ctx)
         }

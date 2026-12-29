@@ -21,7 +21,8 @@ public object PortalWorkerArgs {
     public const val GUEST_CLASSPATH: String = "--guest-classpath"
     public const val AUDIT_CANARY: String = "--audit-canary"
     public const val LOG_SECCOMP_DENIALS: String = "--log-seccomp-denials"
-    public const val DEV_REATTACH_SOCKET: String = "--dev-reattach-socket"
+    public const val SECCOMP_ONLY: String = "--seccomp-only"
+    public const val DEV_UNCONTAINED_SOCKET: String = "--dev-uncontained-socket"
     public const val WORKER_MAX_OPEN_FILES: String = PortalOpenFileLimit.ARGUMENT
     public const val WORKER_MAX_CONCURRENCY: String = "--worker-max-concurrency"
 

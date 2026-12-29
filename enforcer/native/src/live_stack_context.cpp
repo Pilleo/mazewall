@@ -68,12 +68,24 @@ uint64_t phase_of(uint64_t control) noexcept { return control & 7; }
 struct Gate {
     std::atomic_flag held = ATOMIC_FLAG_INIT;
     bool acquire() noexcept { return !held.test_and_set(std::memory_order_acquire); }
+    bool acquire_bounded(unsigned attempts) noexcept {
+        for (unsigned i = 0; i < attempts; ++i) {
+            if (!held.test_and_set(std::memory_order_acquire)) return true;
+#if defined(__x86_64__) || defined(_M_X64)
+            __builtin_ia32_pause();
+#elif defined(__aarch64__)
+            __asm__ __volatile__("yield" ::: "memory");
+#endif
+        }
+        return false;
+    }
     void release() noexcept { held.clear(std::memory_order_release); }
 };
 struct Lock {
     Gate& gate;
     bool locked;
     explicit Lock(Gate& g) noexcept : gate(g), locked(g.acquire()) {}
+    Lock(Gate& g, unsigned attempts) noexcept : gate(g), locked(g.acquire_bounded(attempts)) {}
     ~Lock() { if (locked) gate.release(); }
 };
 struct Installation {
@@ -602,7 +614,8 @@ void publish(uint32_t binding, const mw_live_frame_v1* frames, uint32_t count, R
     payload.invocation_id = invocation; payload.publication_id = publication;
     payload.tgid = q.tgid; payload.tid = q.tid; payload.binding = binding; payload.frame_count = count;
     std::memcpy(payload.frames, frames, count * sizeof(*frames));
-    Lock lock(w.gate);
+    constexpr unsigned kPublishGateSpinAttempts = 256;
+    Lock lock(w.gate, kPublishGateSpinAttempts);
     if (!lock.locked) { w.unavailable.store(Reason::NoActiveInvocation); return; }
     POINT(PublishLocked);
     if (w.control.load() != word(q.worker_id, WorkerPhase::Registered) || w.task.load() != current.task ||

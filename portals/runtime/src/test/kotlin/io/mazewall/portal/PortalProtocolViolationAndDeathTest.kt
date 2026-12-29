@@ -329,7 +329,7 @@ class PortalProtocolViolationAndDeathTest {
                 PortalDeathEvent(
                     isolationGroup = "grp",
                     workerPid = 1234L,
-                    workerEpoch = 5L,
+                    workerEpoch = 5,
                     reason = SlotRetirementReason.WORKER_FAILURE,
                     exitCode = 137,
                     signal = 9,
@@ -337,6 +337,8 @@ class PortalProtocolViolationAndDeathTest {
                     crashReport = null,
                     timestamp = Instant.now(),
                 )
+            assertEquals(event, event.copy())
+            assertEquals(7, event.copy(workerEpoch = 7).workerEpoch)
             dispatcher.publish(event)
             assertTrue(latch.await(2, TimeUnit.SECONDS))
             assertEquals(listOf(event), received.toList())
@@ -344,16 +346,12 @@ class PortalProtocolViolationAndDeathTest {
             goodReg.close()
             badReg.close()
             dispatcher.publish(
-                PortalDeathEvent(
-                    isolationGroup = "grp",
+                event.copy(
                     workerPid = 5678L,
-                    workerEpoch = 6L,
+                    workerEpoch = 6,
                     reason = SlotRetirementReason.SHUTDOWN,
                     exitCode = 0,
                     signal = null,
-                    oomKilled = false,
-                    crashReport = null,
-                    timestamp = Instant.now(),
                 ),
             )
             Thread.sleep(100)

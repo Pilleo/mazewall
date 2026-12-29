@@ -334,9 +334,12 @@ private fun runOneShotBenchmarks(
         Triple("oneshot_standby2", 2, 2_000L),
     )) {
         val limits =
-            PortalRuntimeLimits(workers = 1)
-                .withRecyclePolicy(PortalRecyclePolicy.OneShot)
-                .withStandbyWorkers(standby)
+            PortalRuntimeLimits
+                .builder()
+                .workers(1)
+                .recyclePolicy(PortalRecyclePolicy.OneShot)
+                .standbyWorkers(standby)
+                .build()
         val config =
             PortalIsolateConfig(
                 workerClasspath = runtimeCp + listOf(contractJar, implJar),

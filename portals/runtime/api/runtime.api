@@ -67,14 +67,7 @@ public class io/mazewall/portal/PortalCallException : io/mazewall/platform/Mazew
 	public final fun getWorkerCrash ()Lio/mazewall/portal/PortalWorkerCrashReport;
 }
 
-public final class io/mazewall/portal/PortalCallbacks {
-	public static final field INSTANCE Lio/mazewall/portal/PortalCallbacks;
-	public final fun withHandler (ILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
-	public static synthetic fun withHandler$default (Lio/mazewall/portal/PortalCallbacks;ILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Ljava/lang/Object;
-}
-
 public final class io/mazewall/portal/PortalCapacityBudget {
-	public fun <init> (I)V
 	public fun <init> (ILjava/lang/Long;)V
 	public synthetic fun <init> (ILjava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()I
@@ -198,7 +191,9 @@ public final class io/mazewall/portal/PortalCpuLimit {
 }
 
 public final class io/mazewall/portal/PortalDeathEvent {
-	public fun <init> (Ljava/lang/String;JJLio/mazewall/portal/SlotRetirementReason;Ljava/lang/Integer;Ljava/lang/Integer;ZLio/mazewall/portal/PortalWorkerCrashReport;Ljava/time/Instant;)V
+	public fun <init> (Ljava/lang/String;JILio/mazewall/portal/SlotRetirementReason;Ljava/lang/Integer;Ljava/lang/Integer;ZLio/mazewall/portal/PortalWorkerCrashReport;Ljava/time/Instant;)V
+	public final fun copy (Ljava/lang/String;JILio/mazewall/portal/SlotRetirementReason;Ljava/lang/Integer;Ljava/lang/Integer;ZLio/mazewall/portal/PortalWorkerCrashReport;Ljava/time/Instant;)Lio/mazewall/portal/PortalDeathEvent;
+	public static synthetic fun copy$default (Lio/mazewall/portal/PortalDeathEvent;Ljava/lang/String;JILio/mazewall/portal/SlotRetirementReason;Ljava/lang/Integer;Ljava/lang/Integer;ZLio/mazewall/portal/PortalWorkerCrashReport;Ljava/time/Instant;ILjava/lang/Object;)Lio/mazewall/portal/PortalDeathEvent;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCrashReport ()Lio/mazewall/portal/PortalWorkerCrashReport;
 	public final fun getExitCode ()Ljava/lang/Integer;
@@ -207,7 +202,7 @@ public final class io/mazewall/portal/PortalDeathEvent {
 	public final fun getReason ()Lio/mazewall/portal/SlotRetirementReason;
 	public final fun getSignal ()Ljava/lang/Integer;
 	public final fun getTimestamp ()Ljava/time/Instant;
-	public final fun getWorkerEpoch ()J
+	public final fun getWorkerEpoch ()I
 	public final fun getWorkerPid ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -365,36 +360,6 @@ public final class io/mazewall/portal/PortalDescriptorIdentity$Companion {
 	public final fun measure (Ljava/nio/file/Path;)Lio/mazewall/portal/PortalDescriptorIdentity;
 }
 
-public final class io/mazewall/portal/PortalDevReattach {
-	public static final field Companion Lio/mazewall/portal/PortalDevReattach$Companion;
-	public static final field MARKER_PREFIX Ljava/lang/String;
-	public static final fun effectiveTimeoutMs (JZ)J
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getNonce ()Ljava/lang/String;
-	public final fun getSocketPath ()Ljava/nio/file/Path;
-	public fun hashCode ()I
-	public static final fun of (Ljava/nio/file/Path;Ljava/lang/String;Lio/mazewall/portal/PortalContainmentPolicy;)Lio/mazewall/portal/PortalDevReattach;
-	public static final fun of (Ljava/nio/file/Path;Ljava/lang/String;Lio/mazewall/portal/PortalContainmentPolicy;Lkotlin/jvm/functions/Function1;)Lio/mazewall/portal/PortalDevReattach;
-	public static final fun parseMarker (Ljava/lang/String;Lio/mazewall/portal/PortalContainmentPolicy;)Lio/mazewall/portal/PortalDevReattach;
-	public static final fun parseMarker (Ljava/lang/String;Lio/mazewall/portal/PortalContainmentPolicy;Lkotlin/jvm/functions/Function1;)Lio/mazewall/portal/PortalDevReattach;
-	public static final fun requireAllowed (Lio/mazewall/portal/PortalContainmentPolicy;)V
-	public static final fun requireAllowed (Lio/mazewall/portal/PortalContainmentPolicy;Lkotlin/jvm/functions/Function1;)V
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class io/mazewall/portal/PortalDevReattach$Companion {
-	public final fun effectiveTimeoutMs (JZ)J
-	public final fun of (Ljava/nio/file/Path;Ljava/lang/String;Lio/mazewall/portal/PortalContainmentPolicy;)Lio/mazewall/portal/PortalDevReattach;
-	public final fun of (Ljava/nio/file/Path;Ljava/lang/String;Lio/mazewall/portal/PortalContainmentPolicy;Lkotlin/jvm/functions/Function1;)Lio/mazewall/portal/PortalDevReattach;
-	public static synthetic fun of$default (Lio/mazewall/portal/PortalDevReattach$Companion;Ljava/nio/file/Path;Ljava/lang/String;Lio/mazewall/portal/PortalContainmentPolicy;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/mazewall/portal/PortalDevReattach;
-	public final fun parseMarker (Ljava/lang/String;Lio/mazewall/portal/PortalContainmentPolicy;)Lio/mazewall/portal/PortalDevReattach;
-	public final fun parseMarker (Ljava/lang/String;Lio/mazewall/portal/PortalContainmentPolicy;Lkotlin/jvm/functions/Function1;)Lio/mazewall/portal/PortalDevReattach;
-	public static synthetic fun parseMarker$default (Lio/mazewall/portal/PortalDevReattach$Companion;Ljava/lang/String;Lio/mazewall/portal/PortalContainmentPolicy;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/mazewall/portal/PortalDevReattach;
-	public final fun requireAllowed (Lio/mazewall/portal/PortalContainmentPolicy;)V
-	public final fun requireAllowed (Lio/mazewall/portal/PortalContainmentPolicy;Lkotlin/jvm/functions/Function1;)V
-	public static synthetic fun requireAllowed$default (Lio/mazewall/portal/PortalDevReattach$Companion;Lio/mazewall/portal/PortalContainmentPolicy;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
-}
-
 public abstract interface annotation class io/mazewall/portal/PortalGrantFrom : java/lang/annotation/Annotation {
 	public abstract fun root ()Ljava/lang/String;
 }
@@ -461,43 +426,6 @@ public final class io/mazewall/portal/PortalGrantRoots$Companion {
 	public final fun empty ()Lio/mazewall/portal/PortalGrantRoots;
 	public final fun of ([Lio/mazewall/portal/PortalGrantRoot;)Lio/mazewall/portal/PortalGrantRoots;
 	public final fun scoped (Ljava/util/List;Ljava/util/List;)Lio/mazewall/portal/PortalGrantRoots;
-}
-
-public abstract interface annotation class io/mazewall/portal/PortalHandle : java/lang/annotation/Annotation {
-}
-
-public final class io/mazewall/portal/PortalHandlePin : java/lang/AutoCloseable {
-	public fun <init> (Lio/mazewall/portal/PortalHandleToken;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)V
-	public fun close ()V
-	public final fun getToken ()Lio/mazewall/portal/PortalHandleToken;
-	public final fun isClosed ()Z
-	public final fun requireLive ()Lio/mazewall/portal/PortalHandleToken;
-}
-
-public final class io/mazewall/portal/PortalHandleToken {
-	public static final field Companion Lio/mazewall/portal/PortalHandleToken$Companion;
-	public fun <init> (J)V
-	public fun equals (Ljava/lang/Object;)Z
-	public static final fun fromRaw (J)Lio/mazewall/portal/PortalHandleToken;
-	public final fun getRaw ()J
-	public final fun getSlotId ()I
-	public final fun getWorkerEpoch ()I
-	public fun hashCode ()I
-	public final fun isSameEpoch (I)Z
-	public static final fun pack (II)Lio/mazewall/portal/PortalHandleToken;
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class io/mazewall/portal/PortalHandleToken$Companion {
-	public final fun fromRaw (J)Lio/mazewall/portal/PortalHandleToken;
-	public final fun pack (II)Lio/mazewall/portal/PortalHandleToken;
-}
-
-public final class io/mazewall/portal/PortalHandles {
-	public static final field INSTANCE Lio/mazewall/portal/PortalHandles;
-	public static final fun createProxy (Ljava/lang/Class;Lio/mazewall/portal/PortalHandlePin;Lkotlin/jvm/functions/Function3;)Ljava/lang/AutoCloseable;
-	public static final fun onDeath (Lio/mazewall/portal/IsolatedPortal;Ljava/util/function/Consumer;)Ljava/lang/AutoCloseable;
-	public static final fun onDeath (Lio/mazewall/portal/PortalRuntime;Ljava/util/function/Consumer;)Ljava/lang/AutoCloseable;
 }
 
 public final class io/mazewall/portal/PortalInputSnapshot : java/lang/AutoCloseable {
@@ -569,20 +497,6 @@ public final class io/mazewall/portal/PortalInvocationTiming {
 public final class io/mazewall/portal/PortalIsolateConfig {
 	public static final field Companion Lio/mazewall/portal/PortalIsolateConfig$Companion;
 	public fun <init> ()V
-	public fun <init> (Ljava/util/List;)V
-	public fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;)V
-	public fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;)V
-	public fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;)V
-	public fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;)V
-	public fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;)V
-	public fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;)V
-	public fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;)V
-	public fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;Lio/mazewall/portal/PortalContainmentPolicy;)V
-	public fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/util/List;)V
-	public fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/util/List;Ljava/nio/file/Path;)V
-	public fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/util/List;Ljava/nio/file/Path;Ljava/util/Set;)V
-	public fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/util/List;Ljava/nio/file/Path;Ljava/util/Set;Lio/mazewall/portal/PortalNativeImageSpec;)V
-	public fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/util/List;Ljava/nio/file/Path;Ljava/util/Set;Lio/mazewall/portal/PortalNativeImageSpec;Lio/mazewall/portal/PortalNativeLibrarySpec;)V
 	public fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/util/List;Ljava/nio/file/Path;Ljava/util/Set;Lio/mazewall/portal/PortalNativeImageSpec;Lio/mazewall/portal/PortalNativeLibrarySpec;Lio/mazewall/portal/PortalInstanceMode;)V
 	public synthetic fun <init> (Ljava/util/List;Lio/mazewall/portal/PortalWorkerProfile;Lio/mazewall/portal/PortalLaunchProfile;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Lio/mazewall/portal/PortalRuntimeOptions;Ljava/nio/file/Path;Lio/mazewall/portal/PortalScratchPolicy;Lio/mazewall/portal/PortalContainmentPolicy;Ljava/util/List;Ljava/nio/file/Path;Ljava/util/Set;Lio/mazewall/portal/PortalNativeImageSpec;Lio/mazewall/portal/PortalNativeLibrarySpec;Lio/mazewall/portal/PortalInstanceMode;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public static final fun builder ()Lio/mazewall/portal/PortalIsolateConfig$Builder;
@@ -708,8 +622,6 @@ public final class io/mazewall/portal/PortalMalformedPayloadException : io/mazew
 
 public final class io/mazewall/portal/PortalNativeImageSpec {
 	public static final field Companion Lio/mazewall/portal/PortalNativeImageSpec$Companion;
-	public fun <init> (Ljava/nio/file/Path;Ljava/lang/String;)V
-	public fun <init> (Ljava/nio/file/Path;Ljava/lang/String;Z)V
 	public fun <init> (Ljava/nio/file/Path;Ljava/lang/String;ZLjava/time/Duration;)V
 	public synthetic fun <init> (Ljava/nio/file/Path;Ljava/lang/String;ZLjava/time/Duration;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public static final fun builder (Ljava/nio/file/Path;Ljava/lang/String;)Lio/mazewall/portal/PortalNativeImageSpec$Builder;
@@ -761,12 +673,6 @@ public final class io/mazewall/portal/PortalNativeLibrarySpec {
 	public fun <init> (Ljava/util/List;Ljava/util/Set;Ljava/lang/String;Ljava/nio/file/Path;Ljava/lang/String;Ljava/nio/file/Path;)V
 	public synthetic fun <init> (Ljava/util/List;Ljava/util/Set;Ljava/lang/String;Ljava/nio/file/Path;Ljava/lang/String;Ljava/nio/file/Path;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public static final fun builder (Ljava/lang/String;Ljava/nio/file/Path;Ljava/lang/String;)Lio/mazewall/portal/PortalNativeLibrarySpec$Builder;
-	public final fun component1 ()Ljava/util/List;
-	public final fun component2 ()Ljava/util/Set;
-	public final fun component3 ()Ljava/lang/String;
-	public final fun component4 ()Ljava/nio/file/Path;
-	public final fun component5 ()Ljava/lang/String;
-	public final fun component6 ()Ljava/nio/file/Path;
 	public final fun copy (Ljava/util/List;Ljava/util/Set;Ljava/lang/String;Ljava/nio/file/Path;Ljava/lang/String;Ljava/nio/file/Path;)Lio/mazewall/portal/PortalNativeLibrarySpec;
 	public static synthetic fun copy$default (Lio/mazewall/portal/PortalNativeLibrarySpec;Ljava/util/List;Ljava/util/Set;Ljava/lang/String;Ljava/nio/file/Path;Ljava/lang/String;Ljava/nio/file/Path;ILjava/lang/Object;)Lio/mazewall/portal/PortalNativeLibrarySpec;
 	public fun equals (Ljava/lang/Object;)Z
@@ -774,10 +680,7 @@ public final class io/mazewall/portal/PortalNativeLibrarySpec {
 	public final fun getAdapterModuleName ()Ljava/lang/String;
 	public final fun getAdapterModuleSha256 ()Ljava/lang/String;
 	public final fun getAllowedDependencies ()Ljava/util/Set;
-	public final fun getImmutableAllowedDependencies ()Ljava/util/Set;
-	public final fun getImmutableLibraries ()Ljava/util/List;
 	public final fun getLibraries ()Ljava/util/List;
-	public final fun getNormalizedAdapterModuleSha256 ()Ljava/lang/String;
 	public final fun getStagingParentDirectory ()Ljava/nio/file/Path;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -887,11 +790,6 @@ public final class io/mazewall/portal/PortalRemoteCallException$Companion {
 
 public final class io/mazewall/portal/PortalRestartBudget {
 	public static final field Companion Lio/mazewall/portal/PortalRestartBudget$Companion;
-	public fun <init> (ILjava/time/Duration;)V
-	public fun <init> (ILjava/time/Duration;Ljava/time/Duration;)V
-	public fun <init> (ILjava/time/Duration;Ljava/time/Duration;Ljava/time/Duration;)V
-	public fun <init> (ILjava/time/Duration;Ljava/time/Duration;Ljava/time/Duration;D)V
-	public fun <init> (ILjava/time/Duration;Ljava/time/Duration;Ljava/time/Duration;DI)V
 	public fun <init> (ILjava/time/Duration;Ljava/time/Duration;Ljava/time/Duration;DII)V
 	public synthetic fun <init> (ILjava/time/Duration;Ljava/time/Duration;Ljava/time/Duration;DIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public static final fun builder (ILjava/time/Duration;)Lio/mazewall/portal/PortalRestartBudget$Builder;
@@ -917,7 +815,6 @@ public final class io/mazewall/portal/PortalRestartBudget {
 }
 
 public final class io/mazewall/portal/PortalRestartBudget$Builder {
-	public fun <init> (ILjava/time/Duration;)V
 	public final fun build ()Lio/mazewall/portal/PortalRestartBudget;
 	public final fun initialBackoff (Ljava/time/Duration;)Lio/mazewall/portal/PortalRestartBudget$Builder;
 	public final fun jitterRatio (D)Lio/mazewall/portal/PortalRestartBudget$Builder;
@@ -942,11 +839,7 @@ public final class io/mazewall/portal/PortalRuntime : java/lang/AutoCloseable {
 	public final fun getDenials ()Lio/mazewall/portal/PortalDenialReader;
 	public final fun health ()Ljava/util/List;
 	public static final fun open (Lio/mazewall/portal/PortalRuntimeConfig;)Lio/mazewall/portal/PortalRuntime;
-	public static final fun open (Lio/mazewall/portal/PortalRuntimeConfig;Lio/mazewall/portal/PortalCapacityBudget;)Lio/mazewall/portal/PortalRuntime;
-	public static final fun open (Lio/mazewall/portal/PortalRuntimeConfig;Lio/mazewall/portal/PortalDenialObservation;)Lio/mazewall/portal/PortalRuntime;
-	public static final fun open (Lio/mazewall/portal/PortalRuntimeConfig;Lio/mazewall/portal/PortalRestartBudget;)Lio/mazewall/portal/PortalRuntime;
 	public static final fun open (Lio/mazewall/portal/PortalRuntimeConfig;Lio/mazewall/portal/PortalRuntimeOptions;)Lio/mazewall/portal/PortalRuntime;
-	public static final fun open (Lio/mazewall/portal/PortalRuntimeConfig;Lio/mazewall/portal/PortalSubmissionLimits;)Lio/mazewall/portal/PortalRuntime;
 	public final fun openReadOnly (Lio/mazewall/portal/PortalServiceId;Lio/mazewall/portal/PortalGrantRootId;Ljava/lang/String;)Lio/mazewall/portal/Capability$ReadFd;
 	public final fun openReadOnly-SikzMpM (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/portal/Capability$ReadFd;
 	public final fun prepare (Ljava/lang/Class;Lio/mazewall/portal/PortalServiceId;Lio/mazewall/portal/PortalOperationCall;)Lio/mazewall/portal/PreparedPortalOperation;
@@ -959,11 +852,7 @@ public final class io/mazewall/portal/PortalRuntime : java/lang/AutoCloseable {
 
 public final class io/mazewall/portal/PortalRuntime$Companion {
 	public final fun open (Lio/mazewall/portal/PortalRuntimeConfig;)Lio/mazewall/portal/PortalRuntime;
-	public final fun open (Lio/mazewall/portal/PortalRuntimeConfig;Lio/mazewall/portal/PortalCapacityBudget;)Lio/mazewall/portal/PortalRuntime;
-	public final fun open (Lio/mazewall/portal/PortalRuntimeConfig;Lio/mazewall/portal/PortalDenialObservation;)Lio/mazewall/portal/PortalRuntime;
-	public final fun open (Lio/mazewall/portal/PortalRuntimeConfig;Lio/mazewall/portal/PortalRestartBudget;)Lio/mazewall/portal/PortalRuntime;
 	public final fun open (Lio/mazewall/portal/PortalRuntimeConfig;Lio/mazewall/portal/PortalRuntimeOptions;)Lio/mazewall/portal/PortalRuntime;
-	public final fun open (Lio/mazewall/portal/PortalRuntimeConfig;Lio/mazewall/portal/PortalSubmissionLimits;)Lio/mazewall/portal/PortalRuntime;
 	public static synthetic fun open$default (Lio/mazewall/portal/PortalRuntime$Companion;Lio/mazewall/portal/PortalRuntimeConfig;ILjava/lang/Object;)Lio/mazewall/portal/PortalRuntime;
 }
 
@@ -978,6 +867,7 @@ public final class io/mazewall/portal/PortalRuntimeConfig {
 	public static final fun builder ()Lio/mazewall/portal/PortalRuntimeConfig$Builder;
 	public final fun capacityPlan ()Lio/mazewall/portal/PortalCapacityPlan;
 	public final fun getCgroupRoot ()Ljava/nio/file/Path;
+	public final fun getContainmentPolicy ()Lio/mazewall/portal/PortalContainmentPolicy;
 	public final fun getGrantRoots ()Lio/mazewall/portal/PortalGrantRoots;
 	public final fun getLaunchProfiles ()Ljava/util/Map;
 	public final fun getLimits ()Lio/mazewall/portal/PortalRuntimeLimits;
@@ -988,7 +878,6 @@ public final class io/mazewall/portal/PortalRuntimeConfig {
 	public final fun getWorkerArtifacts ()Ljava/util/Map;
 	public final fun getWorkerBundleCache ()Ljava/nio/file/Path;
 	public final fun getWorkerProfiles ()Ljava/util/Map;
-	public static final fun load (Ljava/lang/ClassLoader;Ljava/util/Map;Ljava/nio/file/Path;Ljava/util/Map;Ljava/nio/file/Path;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;)Lio/mazewall/portal/PortalRuntimeConfig;
 	public static final fun load (Ljava/lang/ClassLoader;Ljava/util/Map;Ljava/nio/file/Path;Ljava/util/Map;Ljava/nio/file/Path;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Ljava/util/Map;Ljava/util/Set;)Lio/mazewall/portal/PortalRuntimeConfig;
 	public static final fun loadBaseline ()Lio/mazewall/portal/PortalRuntimeConfig;
 	public static final fun loadBaseline (Ljava/lang/ClassLoader;)Lio/mazewall/portal/PortalRuntimeConfig;
@@ -1001,6 +890,7 @@ public final class io/mazewall/portal/PortalRuntimeConfig {
 public final class io/mazewall/portal/PortalRuntimeConfig$Builder {
 	public final fun build ()Lio/mazewall/portal/PortalRuntimeConfig;
 	public final fun cgroupRoot (Ljava/nio/file/Path;)Lio/mazewall/portal/PortalRuntimeConfig$Builder;
+	public final fun containmentPolicy (Lio/mazewall/portal/PortalContainmentPolicy;)Lio/mazewall/portal/PortalRuntimeConfig$Builder;
 	public final fun grantRoots (Lio/mazewall/portal/PortalGrantRoots;)Lio/mazewall/portal/PortalRuntimeConfig$Builder;
 	public final fun launchProfiles (Ljava/util/Map;)Lio/mazewall/portal/PortalRuntimeConfig$Builder;
 	public final fun limits (Lio/mazewall/portal/PortalRuntimeLimits;)Lio/mazewall/portal/PortalRuntimeConfig$Builder;
@@ -1016,9 +906,7 @@ public final class io/mazewall/portal/PortalRuntimeConfig$Builder {
 
 public final class io/mazewall/portal/PortalRuntimeConfig$Companion {
 	public final fun builder ()Lio/mazewall/portal/PortalRuntimeConfig$Builder;
-	public final fun load (Ljava/lang/ClassLoader;Ljava/util/Map;Ljava/nio/file/Path;Ljava/util/Map;Ljava/nio/file/Path;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;)Lio/mazewall/portal/PortalRuntimeConfig;
 	public final fun load (Ljava/lang/ClassLoader;Ljava/util/Map;Ljava/nio/file/Path;Ljava/util/Map;Ljava/nio/file/Path;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Ljava/util/Map;Ljava/util/Set;)Lio/mazewall/portal/PortalRuntimeConfig;
-	public static synthetic fun load$default (Lio/mazewall/portal/PortalRuntimeConfig$Companion;Ljava/lang/ClassLoader;Ljava/util/Map;Ljava/nio/file/Path;Ljava/util/Map;Ljava/nio/file/Path;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;ILjava/lang/Object;)Lio/mazewall/portal/PortalRuntimeConfig;
 	public static synthetic fun load$default (Lio/mazewall/portal/PortalRuntimeConfig$Companion;Ljava/lang/ClassLoader;Ljava/util/Map;Ljava/nio/file/Path;Ljava/util/Map;Ljava/nio/file/Path;Lio/mazewall/portal/PortalGrantRoots;Lio/mazewall/portal/PortalRuntimeLimits;Ljava/util/Map;Ljava/util/Set;ILjava/lang/Object;)Lio/mazewall/portal/PortalRuntimeConfig;
 	public final fun loadBaseline ()Lio/mazewall/portal/PortalRuntimeConfig;
 	public final fun loadBaseline (Ljava/lang/ClassLoader;)Lio/mazewall/portal/PortalRuntimeConfig;
@@ -1034,14 +922,6 @@ public final class io/mazewall/portal/PortalRuntimeLimits {
 	public fun <init> (IILjava/time/Duration;Ljava/time/Duration;Ljava/time/Duration;III)V
 	public synthetic fun <init> (IILjava/time/Duration;Ljava/time/Duration;Ljava/time/Duration;IIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public static final fun builder ()Lio/mazewall/portal/PortalRuntimeLimits$Builder;
-	public final fun component1 ()I
-	public final fun component2 ()I
-	public final fun component3 ()Ljava/time/Duration;
-	public final fun component4 ()Ljava/time/Duration;
-	public final fun component5 ()Ljava/time/Duration;
-	public final fun component6 ()I
-	public final fun component7 ()I
-	public final fun component8 ()I
 	public final fun copy (IILjava/time/Duration;Ljava/time/Duration;Ljava/time/Duration;III)Lio/mazewall/portal/PortalRuntimeLimits;
 	public static synthetic fun copy$default (Lio/mazewall/portal/PortalRuntimeLimits;IILjava/time/Duration;Ljava/time/Duration;Ljava/time/Duration;IIIILjava/lang/Object;)Lio/mazewall/portal/PortalRuntimeLimits;
 	public static final fun defaults ()Lio/mazewall/portal/PortalRuntimeLimits;
@@ -1059,11 +939,8 @@ public final class io/mazewall/portal/PortalRuntimeLimits {
 	public final fun getStartupTimeout ()Ljava/time/Duration;
 	public final fun getWorkers ()I
 	public fun hashCode ()I
+	public final fun toBuilder ()Lio/mazewall/portal/PortalRuntimeLimits$Builder;
 	public fun toString ()Ljava/lang/String;
-	public final fun withIdleKeepAlive (Ljava/time/Duration;)Lio/mazewall/portal/PortalRuntimeLimits;
-	public final fun withMinWorkers (I)Lio/mazewall/portal/PortalRuntimeLimits;
-	public final fun withRecyclePolicy (Lio/mazewall/portal/PortalRecyclePolicy;)Lio/mazewall/portal/PortalRuntimeLimits;
-	public final fun withStandbyWorkers (I)Lio/mazewall/portal/PortalRuntimeLimits;
 }
 
 public final class io/mazewall/portal/PortalRuntimeLimits$Builder {
@@ -1104,6 +981,7 @@ public final class io/mazewall/portal/PortalRuntimeOptions {
 	public final fun component7 ()Lio/mazewall/portal/PortalWorkerLogSink;
 	public final fun copy (Lio/mazewall/portal/PortalRestartBudget;Lio/mazewall/portal/PortalSubmissionLimits;Lio/mazewall/portal/PortalCapacityBudget;Lio/mazewall/portal/PortalDenialObservation;JJLio/mazewall/portal/PortalWorkerLogSink;)Lio/mazewall/portal/PortalRuntimeOptions;
 	public static synthetic fun copy$default (Lio/mazewall/portal/PortalRuntimeOptions;Lio/mazewall/portal/PortalRestartBudget;Lio/mazewall/portal/PortalSubmissionLimits;Lio/mazewall/portal/PortalCapacityBudget;Lio/mazewall/portal/PortalDenialObservation;JJLio/mazewall/portal/PortalWorkerLogSink;ILjava/lang/Object;)Lio/mazewall/portal/PortalRuntimeOptions;
+	public static final fun defaults ()Lio/mazewall/portal/PortalRuntimeOptions;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCapacityBudget ()Lio/mazewall/portal/PortalCapacityBudget;
 	public final fun getLogSink ()Lio/mazewall/portal/PortalWorkerLogSink;
@@ -1129,6 +1007,7 @@ public final class io/mazewall/portal/PortalRuntimeOptions$Builder {
 
 public final class io/mazewall/portal/PortalRuntimeOptions$Companion {
 	public final fun builder ()Lio/mazewall/portal/PortalRuntimeOptions$Builder;
+	public final fun defaults ()Lio/mazewall/portal/PortalRuntimeOptions;
 }
 
 public abstract interface class io/mazewall/portal/PortalScratchPolicy {
@@ -1198,20 +1077,6 @@ public final class io/mazewall/portal/PortalServiceAmbiguousException : io/mazew
 public final class io/mazewall/portal/PortalServiceHealth {
 	public fun <init> (Ljava/lang/String;Lio/mazewall/portal/PortalInstanceMode;Lio/mazewall/portal/PortalServiceHealthState;Ljava/lang/String;Lio/mazewall/portal/PortalWorkerProfile;Ljava/util/List;Lio/mazewall/portal/PortalWorkerLifecycle;Ljava/util/List;Lio/mazewall/portal/PortalInvocationTiming;)V
 	public synthetic fun <init> (Ljava/lang/String;Lio/mazewall/portal/PortalInstanceMode;Lio/mazewall/portal/PortalServiceHealthState;Ljava/lang/String;Lio/mazewall/portal/PortalWorkerProfile;Ljava/util/List;Lio/mazewall/portal/PortalWorkerLifecycle;Ljava/util/List;Lio/mazewall/portal/PortalInvocationTiming;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun component10 ()J
-	public final fun component11 ()J
-	public final fun component12 ()J
-	public final fun component13 ()J
-	public final fun component14 ()Lio/mazewall/portal/PortalWorkerCrashReport;
-	public final fun component2 ()Lio/mazewall/portal/PortalInstanceMode;
-	public final fun component3 ()Lio/mazewall/portal/PortalServiceHealthState;
-	public final fun component4 ()Ljava/lang/String;
-	public final fun component5 ()Lio/mazewall/portal/PortalWorkerProfile;
-	public final fun component6 ()Ljava/util/List;
-	public final fun component7 ()Lio/mazewall/portal/PortalWorkerLifecycle;
-	public final fun component8 ()Ljava/util/List;
-	public final fun component9 ()Lio/mazewall/portal/PortalInvocationTiming;
 	public final fun copy (Ljava/lang/String;Lio/mazewall/portal/PortalInstanceMode;Lio/mazewall/portal/PortalServiceHealthState;Ljava/lang/String;Lio/mazewall/portal/PortalWorkerProfile;Ljava/util/List;Lio/mazewall/portal/PortalWorkerLifecycle;Ljava/util/List;Lio/mazewall/portal/PortalInvocationTiming;)Lio/mazewall/portal/PortalServiceHealth;
 	public static synthetic fun copy$default (Lio/mazewall/portal/PortalServiceHealth;Ljava/lang/String;Lio/mazewall/portal/PortalInstanceMode;Lio/mazewall/portal/PortalServiceHealthState;Ljava/lang/String;Lio/mazewall/portal/PortalWorkerProfile;Ljava/util/List;Lio/mazewall/portal/PortalWorkerLifecycle;Ljava/util/List;Lio/mazewall/portal/PortalInvocationTiming;ILjava/lang/Object;)Lio/mazewall/portal/PortalServiceHealth;
 	public fun equals (Ljava/lang/Object;)Z
@@ -1236,11 +1101,6 @@ public final class io/mazewall/portal/PortalServiceHealth {
 	public final fun getWorkerProfile ()Lio/mazewall/portal/PortalWorkerProfile;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
-	public final fun withLifecycleCounters (JJJLjava/util/Map;)Lio/mazewall/portal/PortalServiceHealth;
-	public static synthetic fun withLifecycleCounters$default (Lio/mazewall/portal/PortalServiceHealth;JJJLjava/util/Map;ILjava/lang/Object;)Lio/mazewall/portal/PortalServiceHealth;
-	public final fun withLifecycleDiagnostics (JJJJLio/mazewall/portal/PortalWorkerCrashReport;)Lio/mazewall/portal/PortalServiceHealth;
-	public static synthetic fun withLifecycleDiagnostics$default (Lio/mazewall/portal/PortalServiceHealth;JJJJLio/mazewall/portal/PortalWorkerCrashReport;ILjava/lang/Object;)Lio/mazewall/portal/PortalServiceHealth;
-	public final fun withProtocolViolationCount (J)Lio/mazewall/portal/PortalServiceHealth;
 }
 
 public final class io/mazewall/portal/PortalServiceHealthState : java/lang/Enum {
@@ -1308,7 +1168,6 @@ public final class io/mazewall/portal/PortalStateLostException : io/mazewall/por
 
 public final class io/mazewall/portal/PortalSubmissionLimits {
 	public fun <init> ()V
-	public fun <init> (J)V
 	public fun <init> (JJ)V
 	public synthetic fun <init> (JJILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()J
@@ -1324,8 +1183,10 @@ public final class io/mazewall/portal/PortalSubmissionLimits {
 
 public final class io/mazewall/portal/PortalTenantContext {
 	public static final field INSTANCE Lio/mazewall/portal/PortalTenantContext;
-	public final fun currentTenant ()Ljava/lang/String;
-	public final fun withTenant (Ljava/lang/String;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public static final fun currentTenant ()Ljava/lang/String;
+	public static final fun withTenant (Ljava/lang/String;Ljava/lang/Runnable;)V
+	public static final fun withTenant (Ljava/lang/String;Ljava/util/function/Supplier;)Ljava/lang/Object;
+	public final synthetic fun withTenant (Ljava/lang/String;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 }
 
 public final class io/mazewall/portal/PortalTimeoutException : io/mazewall/portal/PortalCallException {
@@ -1391,9 +1252,6 @@ public final class io/mazewall/portal/PortalWorkerCrashReport {
 public final class io/mazewall/portal/PortalWorkerLifecycle {
 	public fun <init> (Lio/mazewall/portal/PortalWorkerLifecycleState;Ljava/lang/Long;Ljava/lang/String;)V
 	public synthetic fun <init> (Lio/mazewall/portal/PortalWorkerLifecycleState;Ljava/lang/Long;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()Lio/mazewall/portal/PortalWorkerLifecycleState;
-	public final fun component2 ()Ljava/lang/Long;
-	public final fun component3 ()Ljava/lang/String;
 	public final fun copy (Lio/mazewall/portal/PortalWorkerLifecycleState;Ljava/lang/Long;Ljava/lang/String;)Lio/mazewall/portal/PortalWorkerLifecycle;
 	public static synthetic fun copy$default (Lio/mazewall/portal/PortalWorkerLifecycle;Lio/mazewall/portal/PortalWorkerLifecycleState;Ljava/lang/Long;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/portal/PortalWorkerLifecycle;
 	public fun equals (Ljava/lang/Object;)Z
@@ -1466,14 +1324,8 @@ public final class io/mazewall/portal/PortalWorkerMemoryTotal$Unbounded : io/maz
 public final class io/mazewall/portal/PortalWorkerProfile {
 	public static final field Companion Lio/mazewall/portal/PortalWorkerProfile$Companion;
 	public fun <init> ()V
-	public fun <init> (Ljava/lang/Long;Ljava/lang/Long;Lio/mazewall/portal/PortalCpuLimit;)V
-	public synthetic fun <init> (Ljava/lang/Long;Ljava/lang/Long;Lio/mazewall/portal/PortalCpuLimit;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun <init> (Ljava/lang/Long;Ljava/lang/Long;Lio/mazewall/portal/PortalCpuLimit;Ljava/lang/Integer;)V
-	public synthetic fun <init> (Ljava/lang/Long;Ljava/lang/Long;Lio/mazewall/portal/PortalCpuLimit;Ljava/lang/Integer;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun <init> (Ljava/lang/Long;Ljava/lang/Long;Lio/mazewall/portal/PortalCpuLimit;Ljava/lang/Integer;Lio/mazewall/portal/PortalWorkerResourceLimits;)V
 	public fun <init> (Ljava/lang/Long;Ljava/lang/Long;Lio/mazewall/portal/PortalCpuLimit;Ljava/lang/Integer;Lio/mazewall/portal/PortalWorkerResourceLimits;I)V
 	public synthetic fun <init> (Ljava/lang/Long;Ljava/lang/Long;Lio/mazewall/portal/PortalCpuLimit;Ljava/lang/Integer;Lio/mazewall/portal/PortalWorkerResourceLimits;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Ljava/lang/Long;Ljava/lang/Long;Lio/mazewall/portal/PortalCpuLimit;Ljava/lang/Integer;Lio/mazewall/portal/PortalWorkerResourceLimits;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public static final fun builder ()Lio/mazewall/portal/PortalWorkerProfile$Builder;
 	public final fun component1 ()Ljava/lang/Long;
 	public final fun component2 ()Ljava/lang/Long;
@@ -1481,14 +1333,8 @@ public final class io/mazewall/portal/PortalWorkerProfile {
 	public final fun component4 ()Ljava/lang/Integer;
 	public final fun component5 ()Lio/mazewall/portal/PortalWorkerResourceLimits;
 	public final fun component6 ()I
-	public final fun copy (Ljava/lang/Long;Ljava/lang/Long;Lio/mazewall/portal/PortalCpuLimit;)Lio/mazewall/portal/PortalWorkerProfile;
-	public final fun copy (Ljava/lang/Long;Ljava/lang/Long;Lio/mazewall/portal/PortalCpuLimit;Ljava/lang/Integer;)Lio/mazewall/portal/PortalWorkerProfile;
-	public final fun copy (Ljava/lang/Long;Ljava/lang/Long;Lio/mazewall/portal/PortalCpuLimit;Ljava/lang/Integer;Lio/mazewall/portal/PortalWorkerResourceLimits;)Lio/mazewall/portal/PortalWorkerProfile;
 	public final fun copy (Ljava/lang/Long;Ljava/lang/Long;Lio/mazewall/portal/PortalCpuLimit;Ljava/lang/Integer;Lio/mazewall/portal/PortalWorkerResourceLimits;I)Lio/mazewall/portal/PortalWorkerProfile;
-	public static synthetic fun copy$default (Lio/mazewall/portal/PortalWorkerProfile;Ljava/lang/Long;Ljava/lang/Long;Lio/mazewall/portal/PortalCpuLimit;ILjava/lang/Object;)Lio/mazewall/portal/PortalWorkerProfile;
-	public static synthetic fun copy$default (Lio/mazewall/portal/PortalWorkerProfile;Ljava/lang/Long;Ljava/lang/Long;Lio/mazewall/portal/PortalCpuLimit;Ljava/lang/Integer;ILjava/lang/Object;)Lio/mazewall/portal/PortalWorkerProfile;
 	public static synthetic fun copy$default (Lio/mazewall/portal/PortalWorkerProfile;Ljava/lang/Long;Ljava/lang/Long;Lio/mazewall/portal/PortalCpuLimit;Ljava/lang/Integer;Lio/mazewall/portal/PortalWorkerResourceLimits;IILjava/lang/Object;)Lio/mazewall/portal/PortalWorkerProfile;
-	public static synthetic fun copy$default (Lio/mazewall/portal/PortalWorkerProfile;Ljava/lang/Long;Ljava/lang/Long;Lio/mazewall/portal/PortalCpuLimit;Ljava/lang/Integer;Lio/mazewall/portal/PortalWorkerResourceLimits;ILjava/lang/Object;)Lio/mazewall/portal/PortalWorkerProfile;
 	public static final fun defaults ()Lio/mazewall/portal/PortalWorkerProfile;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCpuLimit ()Lio/mazewall/portal/PortalCpuLimit;

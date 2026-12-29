@@ -10,25 +10,23 @@ import java.nio.file.Path
  * 5 trusted Mazewall runtime module JARs are resolved automatically from the host module path,
  * `ProtectionDomain`, or classpath) or the combined runtime + guest JAR list.
  */
-public data class PortalIsolateConfig
-    @JvmOverloads
-    constructor(
-        public val workerClasspath: List<Path> = emptyList(),
-        public val workerProfile: PortalWorkerProfile = PortalWorkerProfile(),
-        public val launchProfile: PortalLaunchProfile = PortalLaunchProfile.strict(),
-        public val grantRoots: PortalGrantRoots = PortalGrantRoots.empty(),
-        public val limits: PortalRuntimeLimits = PortalRuntimeLimits(),
-        public val options: PortalRuntimeOptions = PortalRuntimeOptions(),
-        public val cgroupRoot: Path? = null,
-        public val scratch: PortalScratchPolicy = PortalScratchPolicy.Disabled,
-        public val containmentPolicy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict,
-        public val typeAdapters: List<PortalTypeAdapter<*, *>> = emptyList(),
-        public val cacheDirectory: Path? = null,
-        public val guestJarAllowlist: Set<String> = emptySet(),
-        public val nativeImage: PortalNativeImageSpec? = null,
-        public val nativeLibrary: PortalNativeLibrarySpec? = null,
-        public val instanceMode: PortalInstanceMode = PortalInstanceMode.STATELESS,
-    ) {
+public data class PortalIsolateConfig(
+    public val workerClasspath: List<Path> = emptyList(),
+    public val workerProfile: PortalWorkerProfile = PortalWorkerProfile(),
+    public val launchProfile: PortalLaunchProfile = PortalLaunchProfile.strict(),
+    public val grantRoots: PortalGrantRoots = PortalGrantRoots.empty(),
+    public val limits: PortalRuntimeLimits = PortalRuntimeLimits(),
+    public val options: PortalRuntimeOptions = PortalRuntimeOptions(),
+    public val cgroupRoot: Path? = null,
+    public val scratch: PortalScratchPolicy = PortalScratchPolicy.Disabled,
+    public val containmentPolicy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict,
+    public val typeAdapters: List<PortalTypeAdapter<*, *>> = emptyList(),
+    public val cacheDirectory: Path? = null,
+    public val guestJarAllowlist: Set<String> = emptySet(),
+    public val nativeImage: PortalNativeImageSpec? = null,
+    public val nativeLibrary: PortalNativeLibrarySpec? = null,
+    public val instanceMode: PortalInstanceMode = PortalInstanceMode.STATELESS,
+) {
         init {
             require(launchProfile.contract().preparationMode == PortalLaunchPreparationMode.STRICT) {
                 "Portals.isolate requires PortalLaunchProfile.strict()"

@@ -126,6 +126,47 @@ class PortalNativeIsolateDispatchTest {
         assertEquals("wire=1,len=3", reply.toString(Charsets.UTF_8))
     }
 
+    @Test
+    fun `isolate-per-call fails closed on UnknownMethod for Generated RPC without falling back to outer dispatcher`() {
+        var outerFallbackInvoked = false
+        val isolateDispatch =
+            PortalNativeIsolateDispatch(
+                fakeExecutor(available = true) { wire, _, _, _ ->
+                    NativeIsolateOutcome.UnknownMethod(wire)
+                },
+            )
+        val outerDispatcher =
+            PortalNativeWorker.adaptDispatcher { _, _, _ ->
+                outerFallbackInvoked = true
+                byteArrayOf(42)
+            }
+        val dispatcher =
+            PortalNativeWorkerMain.createDispatcher(
+                maxResponseBytes = PortalFrame.MAX_PAYLOAD,
+                engine = LinuxNative.snapshot(),
+                isolateDispatch = isolateDispatch,
+                extraBuiltinDispatch = outerDispatcher,
+            )
+
+        val failure =
+            assertFailsWith<UnsupportedOperationException> {
+                dispatcher.dispatch(PortalMethod.Generated(4_321), ByteArray(0), emptyList())
+            }
+        assertTrue(
+            failure.message.orEmpty().contains("--isolate-per-call"),
+            "Expected --isolate-per-call diagnostic, got: ${failure.message}",
+        )
+        assertTrue(
+            failure.message.orEmpty().contains("4321"),
+            "Expected generated method ID in diagnostic, got: ${failure.message}",
+        )
+        assertTrue(
+            failure.message.orEmpty().contains("NativeIsolateExecutor"),
+            "Expected NativeIsolateExecutor guidance in diagnostic, got: ${failure.message}",
+        )
+        assertEquals(false, outerFallbackInvoked, "Outer-isolate PortalNativeDispatcher must never run under --isolate-per-call")
+    }
+
     private fun fakeExecutor(
         available: Boolean,
         handler: (Int, ByteArray, IntArray, Int) -> NativeIsolateOutcome = { _, payload, _, _ ->

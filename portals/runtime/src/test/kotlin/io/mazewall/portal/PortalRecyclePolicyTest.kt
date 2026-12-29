@@ -75,14 +75,18 @@ class PortalRecyclePolicyTest {
     }
 
     @Test
-    fun `runtime limits preserve recycle policy and standby workers across copy equality and string`() {
+    fun `runtime limits preserve recycle policy standby workers and shrink minWorkers safely across copy`() {
         val base = PortalRuntimeLimits(workers = 2)
         assertEquals(PortalRecyclePolicy.Reuse, base.recyclePolicy)
         assertEquals(0, base.standbyWorkers)
+        assertEquals(2, base.minWorkers)
 
-        val configured = base
-            .withRecyclePolicy(PortalRecyclePolicy.MaxCalls(4))
-            .withStandbyWorkers(3)
+        val configured =
+            base
+                .toBuilder()
+                .recyclePolicy(PortalRecyclePolicy.MaxCalls(4))
+                .standbyWorkers(3)
+                .build()
         assertEquals(PortalRecyclePolicy.MaxCalls(4), configured.recyclePolicy)
         assertEquals(3, configured.standbyWorkers)
 
@@ -91,21 +95,49 @@ class PortalRecyclePolicyTest {
         assertEquals(3, copied.standbyWorkers)
         assertNotEquals(configured, copied)
 
-        val duplicate = PortalRuntimeLimits(workers = 2)
-            .withRecyclePolicy(PortalRecyclePolicy.MaxCalls(4))
-            .withStandbyWorkers(3)
+        val shrunk = base.copy(workers = 1)
+        assertEquals(1, shrunk.workers)
+        assertEquals(1, shrunk.minWorkers)
+
+        val elasticPreserved = PortalRuntimeLimits
+            .builder()
+            .workers(4)
+            .minWorkers(1)
+            .build()
+            .copy(workers = 2)
+        assertEquals(2, elasticPreserved.workers)
+        assertEquals(1, elasticPreserved.minWorkers)
+
+        val duplicate =
+            PortalRuntimeLimits
+                .builder()
+                .workers(2)
+                .recyclePolicy(PortalRecyclePolicy.MaxCalls(4))
+                .standbyWorkers(3)
+                .build()
         assertEquals(configured, duplicate)
         assertEquals(configured.hashCode(), duplicate.hashCode())
         assertTrue(configured.toString().contains("MaxCalls(maxCalls=4)"))
         assertTrue(configured.toString().contains("standbyWorkers=3"))
 
-        assertFailsWith<IllegalArgumentException> { base.withStandbyWorkers(-1) }
+        assertFailsWith<IllegalArgumentException> { base.toBuilder().standbyWorkers(-1).build() }
+        assertFailsWith<IllegalArgumentException> {
+            base
+            .toBuilder()
+            .workers(1)
+            .minWorkers(2)
+            .build()
+        }
     }
 
     @Test
     fun `tenant lease checkout fails closed when no tenant is bound`() {
-        val limits = PortalRuntimeLimits(workers = 1)
-            .withRecyclePolicy(PortalRecyclePolicy.TenantLease(Duration.ofSeconds(10)))
+        val limits =
+            PortalRuntimeLimits
+                .builder()
+                .workers(1)
+                .recyclePolicy(PortalRecyclePolicy.TenantLease(Duration.ofSeconds(10)))
+                .build()
         val registries = BrokerRegistries(
             idle = ArrayBlockingQueue<WorkerSlot>(1),
             trackedSlots = Collections.newSetFromMap(ConcurrentHashMap()),

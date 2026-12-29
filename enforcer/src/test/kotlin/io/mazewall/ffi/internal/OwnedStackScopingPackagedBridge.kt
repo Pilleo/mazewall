@@ -208,11 +208,7 @@ internal object OwnedStackScopingPackagedBridge {
     private fun runManagedLayoutCheck(mode: String) {
         val (identity, classpath) = buildManagedLayoutIdentity(mode)
         try {
-            if (mode == "production") {
-                LiveStackBootstrap.deploymentInputs(identity, 0)
-            } else {
-                ManagedLayoutTestVerifier.checkManagedLayout(identity, identity.artifacts().associateBy { it.role() }, classpath)
-            }
+            ManagedLayoutTestVerifier.checkManagedLayout(identity, identity.artifacts().associateBy { it.role() }, classpath)
             check(mode == "valid") { "expected a managed component refusal" }
             println("MANAGED_COMPONENT_VALID")
         } catch (failure: UnsupportedOperationException) {

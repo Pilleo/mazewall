@@ -289,20 +289,35 @@ public object Portals {
     private fun resolveEffectiveLimits(
         schema: io.mazewall.portal.spi.schema.RuntimeServiceSchema,
         config: PortalIsolateConfig,
-    ): PortalRuntimeLimits {
-        val hasAuxiliaryParams =
-            schema.methods.any { method ->
-                method.parameters.any {
-                    it.kind is BoundaryTypes.Kind.Blob ||
-                        it.kind is BoundaryTypes.Kind.InputSnapshot
+    ): PortalRuntimeLimits =
+        when (config.containmentPolicy) {
+            PortalContainmentPolicy.CrossPlatformDevOnly -> {
+                require(config.grantRoots.isEmpty) {
+                    "PortalContainmentPolicy.CrossPlatformDevOnly does not support non-empty PortalGrantRoots"
+                }
+                require(schema.methods.none { method -> method.parameters.any { it.kind is BoundaryTypes.Kind.ReadFd } }) {
+                    "PortalContainmentPolicy.CrossPlatformDevOnly does not support Capability.ReadFd contract parameters"
+                }
+                config.limits.copy(maxCapabilities = 0)
+            }
+            PortalContainmentPolicy.LinuxKernelStrict,
+            PortalContainmentPolicy.LinuxContainerSeccompOnly,
+            -> {
+                val hasAuxiliaryParams =
+                    schema.methods.any { method ->
+                        method.replyKind is BoundaryTypes.Kind.Blob ||
+                            method.parameters.any {
+                                it.kind is BoundaryTypes.Kind.Blob ||
+                                    it.kind is BoundaryTypes.Kind.InputSnapshot
+                            }
+                    }
+                if (config.grantRoots.isEmpty && !hasAuxiliaryParams) {
+                    config.limits.copy(maxCapabilities = 0)
+                } else {
+                    config.limits
                 }
             }
-        return if (config.grantRoots.isEmpty && !hasAuxiliaryParams) {
-            config.limits.copy(maxCapabilities = 0)
-        } else {
-            config.limits
         }
-    }
 
     private fun scopedSlotsByMethodId(schema: io.mazewall.portal.spi.schema.RuntimeServiceSchema): Map<Int, List<PortalGrantRootId?>> =
         schema.methods.associate { method ->
@@ -337,6 +352,7 @@ public object Portals {
                 logSink = config.options.logSink,
                 nativeImage = config.nativeImage,
                 nativeLibrary = config.nativeLibrary,
+                containmentPolicy = config.containmentPolicy,
             )
         val modulePathString = resolved?.modulePath.orEmpty().joinToString(File.pathSeparator) { it.toString() }
         return IsolatedBrokerOwner(
@@ -397,6 +413,19 @@ public object Portals {
         ): T =
             withCallScope(method) { broker ->
                 broker.invokeReconstructed(method, *granted, encode = encode, decodeReply = decodeReply)
+            }
+
+        // SUPPRESSION-RATIONALE: [ownership-transfer] Returned PortalBlob transfers ownership to the caller.
+        @Suppress("MissingUseCall")
+        @io.mazewall.enforcer.api.MazewallExperimental
+        override fun invokeOutboundBlob(
+            method: PortalMethod,
+            vararg granted: Capability.ReadFd,
+            encode: ((PortalRequestWriter) -> Unit)?,
+            maxBulkOutputBytes: Long,
+        ): PortalBlob =
+            withCallScope(method) { broker ->
+                broker.invokeOutboundBlob(method, *granted, encode = encode, maxBulkOutputBytes = maxBulkOutputBytes)
             }
 
         private inline fun <T> withCallScope(

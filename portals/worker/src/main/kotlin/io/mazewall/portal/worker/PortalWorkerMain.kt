@@ -8,6 +8,8 @@ import io.mazewall.enforcer.api.PortalWorkerContainment
 import io.mazewall.enforcer.api.PreExecWorkerContainmentReceipt
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.platform.socket.RealSocketManager
+import io.mazewall.portal.PortalContainmentPolicy
+import io.mazewall.portal.spi.JdkUnixDomainPortalChannel
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.spi.PortalWorkerReady
@@ -39,9 +41,25 @@ public object PortalWorkerMain {
                 }
                 is WorkerLaunchDecision.Ready -> decision.plan
             }
-        val devSocket = plan.devReattachSocket
-        if (devSocket != null) {
-            runDevReattach(devSocket)
+        val devUncontainedSocket = plan.devUncontainedSocket
+        if (devUncontainedSocket != null) {
+            startDevUncontained(plan, devUncontainedSocket)
+            return
+        }
+        if (plan.seccompOnly) {
+            start(
+                plan = plan,
+                preExecLandlock = false,
+                requiredPolicy = ::staticWorkerPolicy,
+                requireLandlock = false,
+                requireLandlockSignalScope = false,
+                policyBaselineProvider = { PortalWorkerReady.BASELINE_SECCOMP_ONLY },
+                installContainment = {
+                    PortalWorkerContainment.installSeccompOnlyOnDedicatedProcess(
+                        logSeccompDenials = plan.logSeccompDenials,
+                    )
+                },
+            )
             return
         }
         when (val preExec = plan.preExec) {
@@ -116,7 +134,8 @@ public object PortalWorkerMain {
         val inheritedFd: Int? = null,
         val maxOpenFiles: Int? = null,
         val logSeccompDenials: Boolean = false,
-        val devReattachSocket: Path? = null,
+        val seccompOnly: Boolean = false,
+        val devUncontainedSocket: Path? = null,
     )
 
     internal interface WorkerStartupChannel {
@@ -176,11 +195,66 @@ public object PortalWorkerMain {
 
     internal fun parseAuditCanary(args: Array<String>): Path? = PortalWorkerLaunchArgs.parseAuditCanary(args)
 
-    private fun runDevReattach(devSocket: Path) {
-        io.mazewall.portal.PortalDevReattach
-            .requireAllowed(io.mazewall.portal.PortalContainmentPolicy.CrossPlatformDevOnly)
-        PortalWorkerDevReattach.bindEmitAndAccept(devSocket).use {
-            PortalWorkerBootstrapShell.publishStdoutReady(READY, "portal worker dev reattach")
+    private fun startDevUncontained(
+        plan: WorkerLaunchPlan,
+        socketPath: Path,
+    ) {
+        PortalWorkerBootstrapShell.runWithHalt("portal worker failed") { _ ->
+            PortalContainmentPolicy.requireAllowed(PortalContainmentPolicy.CrossPlatformDevOnly)
+            JdkUnixDomainPortalChannel.connect(socketPath).use { channel ->
+                val startupChannel = JdkUnixStartupChannel(channel)
+                val transport = JdkUnixWorkerTransport(channel, plan.idleTimeoutMs)
+                var rawHandle: RawPortalDispatcherHandle? = null
+                var guestLoader: URLClassLoader? = null
+                io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
+                    action = {
+                        val driver =
+                            io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+                                action = {
+                                    val startup =
+                                        authorizeRequiredStartup(
+                                            plan = plan,
+                                            channel = startupChannel,
+                                            preExecLandlock = false,
+                                            devUncontained = true,
+                                        )
+                                    val dispatcher =
+                                        createWorkerDispatcher(
+                                            rawConfig = plan.rawConfig,
+                                            group = plan.group,
+                                            auditCanary = null,
+                                            maxResponseBytes = startup?.maxResponseBytes ?: PortalFrame.MAX_PAYLOAD,
+                                            guestClasspath = plan.guestClasspath,
+                                            onGuestLoader = { guestLoader = it },
+                                            runtimeConfig = plan.runtimeConfig,
+                                        ) { rawHandle = it }
+                                    val initialized = PortalWorkerDriver(transport, dispatcher, maxConcurrency = plan.maxConcurrency)
+                                    if (plan.parentSession != null) {
+                                        val checked = requireNotNull(startup)
+                                        channel.sendControl(
+                                            checked.toReady(PortalWorkerReady.BASELINE_DEV_UNCONTAINED).frame(),
+                                            checked.deadline,
+                                        )
+                                    } else {
+                                        PortalWorkerBootstrapShell.publishStdoutReady(READY, "portal worker")
+                                    }
+                                    initialized
+                                },
+                                rollback = { failure ->
+                                    attempt {
+                                        PortalWorkerBootstrapShell.writeBestEffortError("portal worker startup rejected", failure)
+                                    }
+                                    attempt { transport.retire() }
+                                },
+                            )
+                        driver.run()
+                    },
+                    cleanup = {
+                        attempt { rawHandle?.closeable?.close() }
+                        attempt { guestLoader?.close() }
+                    },
+                )
+            }
         }
     }
 
@@ -188,6 +262,7 @@ public object PortalWorkerMain {
         plan: WorkerLaunchPlan,
         preExecLandlock: Boolean = false,
         requiredPolicy: () -> PolicyDefinition<*>? = { null },
+        requireLandlock: Boolean = true,
         requireLandlockSignalScope: Boolean = true,
         policyBaselineProvider: () -> String = { PortalWorkerReady.BASELINE },
         installContainment: () -> InstallationReceipt,
@@ -222,6 +297,7 @@ public object PortalWorkerMain {
                         },
                         installContainment = installContainment,
                         requiredPolicy = requiredPolicy,
+                        requireLandlock = requireLandlock,
                         requireLandlockSignalScope = requireLandlockSignalScope,
                         createDispatcher = {
                             watchdog = PortalBrokerWatchdog.start(channel, watchdogActive)
@@ -366,6 +442,7 @@ public object PortalWorkerMain {
         channel: WorkerStartupChannel,
         preExecLandlock: Boolean,
         hooks: StartupHooks = StartupHooks(),
+        devUncontained: Boolean = false,
     ): RequiredStartup? {
         require(plan.guestClasspath.isEmpty() || plan.rawConfig == null) {
             "raw portal worker cannot be combined with ${PortalWorkerArgs.GUEST_CLASSPATH}"
@@ -398,6 +475,7 @@ public object PortalWorkerMain {
                         captureRequiredGenerationForPlan(plan)
                     }
             },
+            devUncontained = devUncontained,
         )
     }
 
@@ -462,6 +540,7 @@ public object PortalWorkerMain {
         authorizeParent: () -> Unit = {},
         requiredPolicy: () -> io.mazewall.enforcer.api.PolicyDefinition<*>? = { null },
         receiptLifetime: PortalWorkerReceiptLifetime = PortalWorkerReceiptLifetime.Execution,
+        requireLandlock: Boolean = true,
         requireLandlockSignalScope: Boolean = true,
         maxConcurrency: Int = 1,
     ) {
@@ -478,6 +557,7 @@ public object PortalWorkerMain {
                         roleLabel = "worker",
                         expectedPolicy = requiredPolicy(),
                         requireLandlockSignalScope = requireLandlockSignalScope,
+                        requireLandlock = requireLandlock,
                     )
                     val initialized = PortalWorkerDriver(transport, createDispatcher(), maxConcurrency = maxConcurrency)
                     publishReady(current)

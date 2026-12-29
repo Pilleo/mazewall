@@ -595,4 +595,141 @@ class ProfilerTraceListenerTest {
         assertEquals(listener.eventQueue.droppedCount.toInt(), listener.droppedEvents)
         listener.retire()
     }
+
+    @Test
+    fun `distinct stacks opening same path within 500ms are not deduplicated when captureStackTraces is true`() {
+        val stackA = arrayOf(
+            StackTraceElement("sun.nio.fs.UnixNativeDispatcher", "open0", "UnixNativeDispatcher.java", -2),
+            StackTraceElement("com.example.CallerA", "readAllowed", "CallerA.java", 12),
+        )
+        val stackB = arrayOf(
+            StackTraceElement("sun.nio.fs.UnixNativeDispatcher", "openat0", "UnixNativeDispatcher.java", -2),
+            StackTraceElement("com.example.CallerB", "readViaSecureDirectoryStream", "CallerB.java", 24),
+        )
+        val native = MockNativeEngine(
+            memory = object : MockNativeMemory() {
+                override fun write(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    buf: ManagedSegment,
+                    count: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(count)
+            },
+        )
+        val evidence = BoundedSessionEvidence(captureStackTraces = true)
+        val listener = ProfilerTraceListener(
+            socketFd = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(320),
+            accumulatedLogs = mutableListOf(),
+            stackTracesMap = null,
+            pathCache = mutableMapOf(),
+            threadFor = { tid ->
+                when (tid.value) {
+                    1 -> fakeThread(stackA)
+                    2 -> fakeThread(stackB)
+                    else -> null
+                }
+            },
+            native = native,
+            evidence = evidence,
+        )
+        val first = TraceEvent.fromSyscallEvent(openAtEvent("/tmp/shared-allowed.txt", flags = 0L, tid = 1))
+        val second = TraceEvent.fromSyscallEvent(openAtEvent("/tmp/shared-allowed.txt", flags = 0L, tid = 2))
+        listener.processEvent(first, null)
+        listener.processEvent(second, null)
+        listener.eventQueue.close()
+
+        val queued = drainQueue(listener.eventQueue)
+        assertEquals(2, queued.size, "Two distinct stacks opening the same path must both be retained")
+        assertTrue(queued[0].jvmStackTrace.contentEquals(stackA))
+        assertTrue(queued[1].jvmStackTrace.contentEquals(stackB))
+        listener.retire()
+    }
+
+    @Test
+    fun `identical stacks opening same path within 500ms are deduplicated when captureStackTraces is true`() {
+        val stackA = arrayOf(
+            StackTraceElement("sun.nio.fs.UnixNativeDispatcher", "open0", "UnixNativeDispatcher.java", -2),
+            StackTraceElement("com.example.CallerA", "readAllowed", "CallerA.java", 12),
+        )
+        val native = MockNativeEngine(
+            memory = object : MockNativeMemory() {
+                override fun write(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    buf: ManagedSegment,
+                    count: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(count)
+            },
+        )
+        val evidence = BoundedSessionEvidence(captureStackTraces = true)
+        val listener = ProfilerTraceListener(
+            socketFd = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(321),
+            accumulatedLogs = mutableListOf(),
+            stackTracesMap = null,
+            pathCache = mutableMapOf(),
+            threadFor = { tid ->
+                when (tid.value) {
+                    1 -> fakeThread(stackA)
+                    2 -> fakeThread(stackA.copyOf())
+                    else -> null
+                }
+            },
+            native = native,
+            evidence = evidence,
+        )
+        listener.processEvent(TraceEvent.fromSyscallEvent(openAtEvent("/tmp/shared-allowed.txt", flags = 0L, tid = 1)), null)
+        listener.processEvent(TraceEvent.fromSyscallEvent(openAtEvent("/tmp/shared-allowed.txt", flags = 0L, tid = 2)), null)
+        listener.eventQueue.close()
+
+        val queued = drainQueue(listener.eventQueue)
+        assertEquals(1, queued.size, "Identical stacks opening the same path within 500ms must deduplicate")
+        assertTrue(queued[0].jvmStackTrace.contentEquals(stackA))
+        listener.retire()
+    }
+
+    @Test
+    fun `path-only deduplication runs without stack capture when captureStackTraces is false`() {
+        val stackLookups = AtomicInteger(0)
+        val native = MockNativeEngine(
+            memory = object : MockNativeMemory() {
+                override fun write(
+                    fd: FileDescriptor<*, FdState.Open, FdOwnership>,
+                    buf: ManagedSegment,
+                    count: Long,
+                ): LinuxNative.SyscallResult<Long, LinuxNative.SyscallHandledState.Unhandled> = LinuxNative.SyscallResult.Success(count)
+            },
+        )
+        val evidence = BoundedSessionEvidence(captureStackTraces = false)
+        val listener = ProfilerTraceListener(
+            socketFd = TestFileDescriptors.replace<FileDescriptorRole.UnixSocket>(322),
+            accumulatedLogs = mutableListOf(),
+            stackTracesMap = null,
+            pathCache = mutableMapOf(),
+            threadFor = {
+                stackLookups.incrementAndGet()
+                null
+            },
+            native = native,
+            evidence = evidence,
+        )
+        listener.processEvent(TraceEvent.fromSyscallEvent(openAtEvent("/tmp/shared-allowed.txt", flags = 0L, tid = 1)), null)
+        listener.processEvent(TraceEvent.fromSyscallEvent(openAtEvent("/tmp/shared-allowed.txt", flags = 0L, tid = 2)), null)
+        listener.eventQueue.close()
+
+        val queued = drainQueue(listener.eventQueue)
+        assertEquals(1, queued.size, "Path-only dedup must suppress second event when captureStackTraces=false")
+        assertEquals(0, stackLookups.get(), "Stack capture must not run when captureStackTraces=false")
+        listener.retire()
+    }
+
+    private fun fakeThread(frames: Array<StackTraceElement>): Thread =
+        object : Thread() {
+            override fun getStackTrace(): Array<StackTraceElement> = frames
+        }
+
+    private fun drainQueue(queue: TraceEventQueue): List<TraceEvent> {
+        val result = mutableListOf<TraceEvent>()
+        while (true) {
+            result.add(queue.takeOrNull() ?: break)
+        }
+        return result
+    }
 }

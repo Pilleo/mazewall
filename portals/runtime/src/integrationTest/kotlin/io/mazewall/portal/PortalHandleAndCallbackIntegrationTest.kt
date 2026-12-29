@@ -1,6 +1,7 @@
 package io.mazewall.portal
 
 import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.internal.PortalCallbackContext
 import io.mazewall.portal.internal.PortalCallbackHandler
 import io.mazewall.portal.spi.PortalServiceManifestCodec
@@ -34,7 +35,7 @@ import java.util.jar.JarOutputStream
 import java.util.zip.ZipOutputStream
 import javax.tools.ToolProvider
 
-@OptIn(MazewallExperimental::class)
+@OptIn(MazewallExperimental::class, MazewallInternal::class)
 @Execution(ExecutionMode.SAME_THREAD)
 class PortalHandleAndCallbackIntegrationTest {
     @PortalHandle

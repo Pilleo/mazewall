@@ -67,6 +67,24 @@ public class ReaderAuxiliaryState internal constructor() {
         retirement.finish()
     }
 
+    internal fun consumeOutboundSlot(reader: PortalCodec.Reader): Capability.ReadFd? {
+        val supportsFdTransfer = PortalAuxiliaryDescriptors.currentScopeOrNull()?.supportsFdTransfer ?: PortalAuxiliaryDescriptors.isLinuxHost
+        val remaining = descriptors.size - nextIndex
+        if (!supportsFdTransfer) {
+            if (remaining != 0) {
+                throw reader.malformed("unexpected auxiliary descriptors ($remaining) on descriptor-free transport")
+            }
+            return null
+        }
+        if (remaining != 1) {
+            throw reader.malformed("expected exactly 1 outbound PortalBlob descriptor, got $remaining")
+        }
+        val slot = descriptors[nextIndex]
+        nextIndex++
+        PortalAuxiliaryDescriptors.currentScopeOrNull()?.bindOutboundSlot(slot)
+        return slot
+    }
+
     internal fun requireAllConsumed(reader: PortalCodec.Reader) {
         if (nextIndex != descriptors.size) {
             throw reader.malformed("unconsumed auxiliary descriptors (${descriptors.size - nextIndex} remaining)")
@@ -166,6 +184,57 @@ public fun PortalCodec.Reader.inputSnapshot(maximumBytes: Int): InputStream {
 @MazewallInternal
 public fun PortalCodec.Reader.closeAuxiliaryBlobs() {
     auxiliaryState.closeAll()
+}
+
+@MazewallInternal
+public fun PortalCodec.Reader.consumeOutboundBlobSlot(): Capability.ReadFd? = auxiliaryState.consumeOutboundSlot(this)
+
+// SUPPRESSION-RATIONALE: [cleanup-boundary] Close returned worker PortalBlob in finally while preserving primary Throwable.
+@Suppress("TooGenericExceptionCaught")
+@MazewallInternal
+@MazewallExperimental
+public fun encodeOutboundBlob(
+    outboundSlot: Capability.ReadFd?,
+    blob: PortalBlob,
+): ByteArray {
+    var primaryFailure: Throwable? = null
+    return try {
+        check(!blob.isClosed) { "portal blob is closed" }
+        if (outboundSlot != null) {
+            val bytesWritten =
+                if (blob.isOutboundWrittenTo(outboundSlot)) {
+                    blob.sizeBytes
+                } else {
+                    check(PortalAuxiliaryDescriptors.currentScopeOrNull()?.wasOutboundSlotClaimed() != true) {
+                        "outbound PortalBlob slot was already written by a different unreturned PortalBlob"
+                    }
+                    blob.writeToOutboundSlot(outboundSlot)
+                }
+            PortalRequestWriter.forReply().apply { long(bytesWritten) }.toByteArray()
+        } else {
+            val limit = PortalRequestWriter.currentReplyByteLimit()
+            if (blob.sizeBytes > limit.toLong()) {
+                throw io.mazewall.portal.PortalMalformedPayloadException(
+                    "outbound PortalBlob size ${blob.sizeBytes} exceeds configured inline reply limit ($limit)",
+                )
+            }
+            blob.inlineBytesCopy()
+        }
+    } catch (failure: Throwable) {
+        primaryFailure = failure
+        throw failure
+    } finally {
+        val active = primaryFailure
+        if (active == null) {
+            blob.close()
+        } else {
+            val retirement = ResourceRetirement()
+            retirement.attempt { blob.close() }
+            retirement.finishFailure()?.let { secondary ->
+                if (secondary !== active) active.addSuppressed(secondary)
+            }
+        }
+    }
 }
 
 @MazewallInternal

@@ -163,11 +163,21 @@ void JNICALL on_native_method_bind(
         mazewall::live::jni::BindingUpdate update(env, jvmti, method, owner, selected);
         if (update.admitted() && address != nullptr) {
             if (selected == 1u && address != reinterpret_cast<void*>(proxy_unix_open0)) {
-                original_unix_open0.store(reinterpret_cast<UnixOpen0>(address), std::memory_order_release);
-                *new_address = reinterpret_cast<void*>(proxy_unix_open0);
+                UnixOpen0 expected = nullptr;
+                if (original_unix_open0.compare_exchange_strong(
+                        expected, reinterpret_cast<UnixOpen0>(address), std::memory_order_acq_rel)) {
+                    *new_address = reinterpret_cast<void*>(proxy_unix_open0);
+                } else {
+                    env->FatalError("mazewall-live-stack: duplicate NativeMethodBind for open0 rejected");
+                }
             } else if (selected == 2u && address != reinterpret_cast<void*>(proxy_unix_openat0)) {
-                original_unix_openat0.store(reinterpret_cast<UnixOpenAt0>(address), std::memory_order_release);
-                *new_address = reinterpret_cast<void*>(proxy_unix_openat0);
+                UnixOpenAt0 expected = nullptr;
+                if (original_unix_openat0.compare_exchange_strong(
+                        expected, reinterpret_cast<UnixOpenAt0>(address), std::memory_order_acq_rel)) {
+                    *new_address = reinterpret_cast<void*>(proxy_unix_openat0);
+                } else {
+                    env->FatalError("mazewall-live-stack: duplicate NativeMethodBind for openat0 rejected");
+                }
             }
         }
     }
@@ -354,6 +364,12 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void*)
         std::fprintf(stderr, "mazewall-live-stack: protected startup binding rejected (%d)\n", capture.error);
         return JNI_ERR;
     }
+#ifndef MAZEWALL_LIVE_JNI_TEST
+    if (capture.disposition == mazewall::profiler::integrity::CaptureDisposition::Absent) {
+        std::fprintf(stderr, "mazewall-live-stack: protected startup binding absent\n");
+        return JNI_ERR;
+    }
+#endif
     if (capture.disposition == mazewall::profiler::integrity::CaptureDisposition::Ready) {
         try {
             mazewall::profiler::integrity::install_startup_snapshot(std::move(snapshot));

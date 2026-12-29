@@ -206,19 +206,21 @@ class PortalCrashDiagnosticsTest {
                 isolationGroup = "grp",
                 instanceMode = PortalInstanceMode.STATELESS,
                 state = PortalServiceHealthState.AVAILABLE,
-            ).withLifecycleDiagnostics(
-                spawnCount = 3L,
-                retirementCount = 2L,
-                oomKillCount = 0L,
-                crashCount = 1L,
-                lastCrash = crash,
+            ).withMetrics(
+                PortalHealthMetrics(
+                    spawnCount = 3L,
+                    retirementCount = 2L,
+                    oomKillCount = 0L,
+                    crashCount = 1L,
+                    lastCrash = crash,
+                ),
             )
-        assertEquals(3L, health.component10())
-        assertEquals(2L, health.component11())
-        assertEquals(0L, health.component12())
-        assertEquals(1L, health.component13())
-        assertEquals(crash, health.component14())
-        assertEquals(crash, health.withLifecycleDiagnostics(spawnCount = 4L).lastCrash)
+        assertEquals(3L, health.spawnCount)
+        assertEquals(2L, health.retirementCount)
+        assertEquals(0L, health.oomKillCount)
+        assertEquals(1L, health.crashCount)
+        assertEquals(crash, health.lastCrash)
+        assertEquals(crash, health.withMetrics(PortalHealthMetrics(spawnCount = 4L, lastCrash = crash)).lastCrash)
         assertEquals(crash, health.copy(isolationGroup = "grp-2").lastCrash)
         assertTrue(health.toString().contains("crashCount=1"))
     }

@@ -109,6 +109,10 @@ internal class SidecarConfinementWitnessTest {
                     EntrypointClassification.NonSidecarEntrypoint(
                         "Unprivileged -Xint portal worker spawner locked with PR_SET_DUMPABLE=0, PR_SET_NO_NEW_PRIVS=1, pinned host pidfd, and PreExecLandlockLauncher",
                     ),
+                "io.mazewall.profiler.api.LiveCorridorCli" to
+                    EntrypointClassification.NonSidecarEntrypoint(
+                        "Operator CLI tool for live-corridor artifact locking, plan export, and sealing",
+                    ),
                 "io.mazewall.sbob.core.internal.JdkSinkCatalogGeneratorMain" to
                     EntrypointClassification.NonSidecarEntrypoint("Build-time offline JDK sink catalog generator"),
                 "io.mazewall.sbob.cli.SbobCli" to

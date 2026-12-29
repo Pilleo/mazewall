@@ -20,6 +20,9 @@ import io.mazewall.platform.lifecycle.MmapProt
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.portal.wire.PortalAuxiliaryDescriptors
+import io.mazewall.portal.wire.PortalCodec
+import io.mazewall.portal.wire.encodeOutboundBlob
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
@@ -105,6 +108,64 @@ class PortalBlobTest {
             }
         }
         assertEquals(0, recorder.closeCount)
+    }
+
+    @OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
+    @Test
+    fun `fromStream inside supportsFdTransfer=false WorkerScope rejects exact MAX_PAYLOAD_BYTES + 1 bytes`() {
+        val overByOne = ByteArray(PortalCodec.MAX_PAYLOAD_BYTES + 1)
+        val scope = PortalAuxiliaryDescriptors.openWorkerScope(supportsFdTransfer = false)
+        try {
+            PortalAuxiliaryDescriptors.withScope(scope) {
+                val failure =
+                    assertFailsWith<PortalCallException> {
+                        PortalBlob
+                            .fromStream(
+                                ByteArrayInputStream(overByOne),
+                                maxBytes = PortalCodec.MAX_PAYLOAD_BYTES.toLong() + 1_024L,
+                            ).close()
+                    }
+                assertEquals(PortalInvocationEvidence.NOT_STARTED, failure.evidence)
+                assertTrue(failure.message.orEmpty().contains("${PortalCodec.MAX_PAYLOAD_BYTES}"))
+            }
+        } finally {
+            scope.close()
+        }
+    }
+
+    @OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
+    @Test
+    fun `encodeOutboundBlob fails closed on already-closed OutboundWritten PortalBlob`() {
+        assumeTrue(isLinux)
+        val payload = ByteArray(PortalBlob.INLINE_THRESHOLD_BYTES + 16) { it.toByte() }
+        val masterFd = PortalBlob.createOutboundMemfd()
+        try {
+            val workerSlot =
+                LinuxNative.raw
+                    .fcntl(masterFd, NativeConstants.F_DUPFD_CLOEXEC, 0)
+                    .getFdOrThrow("dup outbound memfd slot", FileDescriptorRole.Granted)
+                    .let(Capability::readFd)
+            workerSlot.use { slot ->
+                val scope = PortalAuxiliaryDescriptors.openWorkerScope(supportsFdTransfer = true)
+                try {
+                    scope.bindOutboundSlot(slot)
+                    PortalAuxiliaryDescriptors.withScope(scope) {
+                        val blob = PortalBlob.fromStream(ByteArrayInputStream(payload), payload.size.toLong())
+                        assertTrue(blob.isOutboundWrittenTo(slot))
+                        blob.close()
+                        val failure =
+                            assertFailsWith<IllegalStateException> {
+                                encodeOutboundBlob(slot, blob)
+                            }
+                        assertTrue(failure.message.orEmpty().contains("closed"))
+                    }
+                } finally {
+                    scope.close()
+                }
+            }
+        } finally {
+            LinuxNative.fileSystem.close(masterFd)
+        }
     }
 
     @Test

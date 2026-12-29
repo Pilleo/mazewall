@@ -260,6 +260,7 @@ int main(void) {
     OFFSET(stat, st_dev);
     OFFSET(stat, st_ino);
     OFFSET(stat, st_mode);
+    OFFSET(stat, st_uid);
     OFFSET(stat, st_size);
     CONST(PROT_READ);
     CONST(PROT_WRITE);

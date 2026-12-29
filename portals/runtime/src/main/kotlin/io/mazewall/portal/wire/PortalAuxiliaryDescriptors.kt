@@ -4,6 +4,7 @@ package io.mazewall.portal.wire
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.lifecycle.MazewallInternal
+import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalBlob
 import java.util.Locale
 
@@ -29,15 +30,36 @@ public object PortalAuxiliaryDescriptors {
         System.getProperty("os.name").lowercase(Locale.ROOT).contains("linux")
 
     @MazewallInternal
-    public class WorkerScope internal constructor() {
+    public class WorkerScope internal constructor(
+        internal val supportsFdTransfer: Boolean = true,
+    ) {
         private val lock = Any()
         private val opened = ArrayList<PortalBlob>()
+        private var outboundSlot: Capability.ReadFd? = null
+        private var outboundClaimed: Boolean = false
 
         internal fun register(blob: PortalBlob) {
             synchronized(lock) {
                 opened.add(blob)
             }
         }
+
+        internal fun bindOutboundSlot(slot: Capability.ReadFd) {
+            synchronized(lock) {
+                check(outboundSlot == null) { "outbound PortalBlob slot already bound for this dispatch" }
+                outboundSlot = slot
+            }
+        }
+
+        internal fun tryClaimOutboundSlot(): Capability.ReadFd? =
+            synchronized(lock) {
+                val slot = outboundSlot ?: return null
+                if (outboundClaimed) return null
+                outboundClaimed = true
+                slot
+            }
+
+        internal fun wasOutboundSlotClaimed(): Boolean = synchronized(lock) { outboundClaimed }
 
         /** Closes every tracked [PortalBlob] and returns any merged failure without throwing. */
         public fun closeOutcome(): Throwable? {
@@ -58,7 +80,13 @@ public object PortalAuxiliaryDescriptors {
         }
     }
 
-    public fun openWorkerScope(): WorkerScope = WorkerScope()
+    public fun openWorkerScope(): WorkerScope = WorkerScope(supportsFdTransfer = true)
+
+    public fun openWorkerScope(supportsFdTransfer: Boolean): WorkerScope = WorkerScope(supportsFdTransfer = supportsFdTransfer)
+
+    internal fun isInsideWorkerScope(): Boolean = activeScope.isBound
+
+    internal fun currentScopeOrNull(): WorkerScope? = if (activeScope.isBound) activeScope.get() else null
 
     public fun <T> withScope(
         scope: WorkerScope,

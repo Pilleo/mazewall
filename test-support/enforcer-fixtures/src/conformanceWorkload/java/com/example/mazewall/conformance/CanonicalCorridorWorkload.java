@@ -32,7 +32,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -45,20 +47,97 @@ public final class CanonicalCorridorWorkload {
 
     private CanonicalCorridorWorkload() {}
 
+    /** Operation modes for non-lambda {@link EnrolledOperation} conformance runs. */
+    public enum Mode {
+        OPEN0_ALLOWED,
+        OPEN0_NOFOLLOW_ALLOWED,
+        OPENAT0_DFD_DENIED,
+        UNENROLLED_DENIED,
+        OUTSIDE_DENIED,
+        SYMLINK_DENIED,
+        SYMLINK_NOFOLLOW_DENIED
+    }
+
+    /** Request payload for non-lambda {@link EnrolledOperation} runs. */
+    public record Request(Mode mode, Path appDir, Path outsideFile) {}
+
     /**
      * Concrete {@link Callable} implementation with no generic specialization so the compiler
      * emits no synthetic bridge {@code call()} method.
      */
     public static final class EnrolledOperation implements Callable<Object> {
         private final Callable<Object> delegate;
+        private final Request request;
+        private final CountDownLatch barrier;
 
         public EnrolledOperation(Callable<Object> delegate) {
             this.delegate = delegate;
+            this.request = null;
+            this.barrier = null;
+        }
+
+        public EnrolledOperation(Request request, CountDownLatch barrier) {
+            this.delegate = null;
+            this.request = request;
+            this.barrier = barrier;
         }
 
         @Override
         public Object call() throws Exception {
-            return delegate.call();
+            if (barrier != null) {
+                barrier.countDown();
+                if (!barrier.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("worker barrier timeout");
+                }
+            }
+            if (delegate != null) {
+                return delegate.call();
+            }
+            Path allowed = request.appDir().resolve("allowed.txt");
+            return switch (request.mode()) {
+                case OPEN0_ALLOWED -> readAllowed(allowed);
+                case OPEN0_NOFOLLOW_ALLOWED -> readAllowedNoFollow(allowed);
+                case OPENAT0_DFD_DENIED -> {
+                    try {
+                        readViaOpenat(request.appDir(), allowed.getFileName());
+                        yield "UNEXPECTED_ALLOW";
+                    } catch (IOException expected) {
+                        yield "DENIED_IO";
+                    }
+                }
+                case UNENROLLED_DENIED -> {
+                    try {
+                        negativeUnenrolledOpen(allowed);
+                        yield "UNEXPECTED_ALLOW";
+                    } catch (IOException expected) {
+                        yield "DENIED_IO";
+                    }
+                }
+                case OUTSIDE_DENIED -> {
+                    try {
+                        negativeOutsideRead(request.outsideFile());
+                        yield "UNEXPECTED_ALLOW";
+                    } catch (IOException expected) {
+                        yield "DENIED_IO";
+                    }
+                }
+                case SYMLINK_DENIED -> {
+                    try {
+                        negativeSymlinkEscape(request.appDir().resolve("escape.txt"));
+                        yield "UNEXPECTED_ALLOW";
+                    } catch (IOException expected) {
+                        yield "DENIED_IO";
+                    }
+                }
+                case SYMLINK_NOFOLLOW_DENIED -> {
+                    try {
+                        negativeSymlinkNoFollow(request.appDir().resolve("escape.txt"));
+                        yield "UNEXPECTED_ALLOW";
+                    } catch (IOException expected) {
+                        yield "DENIED_IO";
+                    }
+                }
+            };
         }
     }
 
@@ -94,6 +173,14 @@ public final class CanonicalCorridorWorkload {
                 requireArgs(args, 3, mode);
                 runCore(Path.of(args[1]), Path.of(args[2]));
             }
+            case "enrolled-core" -> {
+                requireArgs(args, 3, mode);
+                Path appDir = Path.of(args[1]);
+                Path outside = Path.of(args[2]);
+                new EnrolledOperation(new Request(Mode.OPEN0_ALLOWED, appDir, outside), null).call();
+                new EnrolledOperation(new Request(Mode.OPEN0_NOFOLLOW_ALLOWED, appDir, outside), null).call();
+                new EnrolledOperation(new Request(Mode.OPENAT0_DFD_DENIED, appDir, outside), null).call();
+            }
             case "overload-distinct" -> {
                 requireArgs(args, 2, mode);
                 openShared(Path.of(args[1]));
@@ -101,8 +188,7 @@ public final class CanonicalCorridorWorkload {
             }
             case "overload-nodebug" -> {
                 requireArgs(args, 2, mode);
-                openStripped(Path.of(args[1]));
-                openStripped(Path.of(args[1]), 1);
+                OverloadStrippedWorkload.runStripped(Path.of(args[1]));
             }
             case "legacy-io" -> {
                 requireArgs(args, 3, mode);
@@ -222,23 +308,59 @@ public final class CanonicalCorridorWorkload {
         }
     }
 
-    public static String openStripped(Path file) throws Exception {
-        Class<?> stripped = Class.forName("com.example.mazewall.conformance.OverloadStrippedWorkload");
-        Method m = stripped.getMethod("openStripped", Path.class);
-        return (String) m.invoke(null, file);
+    public static String openStripped(Path file) throws IOException {
+        return OverloadStrippedWorkload.openStripped(file);
     }
 
-    public static String openStripped(Path file, int tag) throws Exception {
-        Class<?> stripped = Class.forName("com.example.mazewall.conformance.OverloadStrippedWorkload");
-        Method m = stripped.getMethod("openStripped", Path.class, int.class);
-        return (String) m.invoke(null, file, tag);
+    public static String openStripped(Path file, int tag) throws IOException {
+        return OverloadStrippedWorkload.openStripped(file, tag);
     }
 
     public static void runNegative(Path allowed, Path outside, Path symlinkToOutside) throws IOException {
-        UnenrolledHelper.openUnenrolled(allowed);
-        readAllowed(outside);
-        readAllowed(symlinkToOutside);
-        readAllowedNoFollow(symlinkToOutside);
+        List<Throwable> failures = new ArrayList<>();
+        runNegativeCase("unenrolled-open", failures, () -> negativeUnenrolledOpen(allowed));
+        runNegativeCase("outside-read", failures, () -> negativeOutsideRead(outside));
+        runNegativeCase("symlink-escape", failures, () -> negativeSymlinkEscape(symlinkToOutside));
+        runNegativeCase("symlink-nofollow", failures, () -> negativeSymlinkNoFollow(symlinkToOutside));
+        if (!failures.isEmpty()) {
+            IOException aggregate =
+                    new IOException(
+                            "Negative conformance cases failed: " + failures.size() + " of 4");
+            for (Throwable t : failures) {
+                aggregate.addSuppressed(t);
+            }
+            throw aggregate;
+        }
+    }
+
+    public static String negativeUnenrolledOpen(Path allowed) throws IOException {
+        return UnenrolledHelper.openUnenrolled(allowed);
+    }
+
+    public static String negativeOutsideRead(Path outside) throws IOException {
+        return readAllowed(outside);
+    }
+
+    public static String negativeSymlinkEscape(Path symlinkToOutside) throws IOException {
+        return readAllowed(symlinkToOutside);
+    }
+
+    public static String negativeSymlinkNoFollow(Path symlinkToOutside) throws IOException {
+        return readAllowedNoFollow(symlinkToOutside);
+    }
+
+    @FunctionalInterface
+    private interface NegativeCase {
+        void run() throws IOException;
+    }
+
+    private static void runNegativeCase(String name, List<Throwable> failures, NegativeCase action) {
+        try {
+            action.run();
+        } catch (IOException | RuntimeException ex) {
+            ex.addSuppressed(new IllegalStateException("negative case: " + name));
+            failures.add(ex);
+        }
     }
 
     public static String readViaRawFfmOpenat(Path file) throws Throwable {
@@ -346,18 +468,12 @@ public final class CanonicalCorridorWorkload {
                                             accepted.countDown();
                                         }
                                     });
-            try (Socket client = new Socket()) {
-                client.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 2000);
-            }
+            connectLoopback(port);
             accepted.await();
             acceptor.join(2000L);
         }
 
-        Process proc = new ProcessBuilder("/bin/true").start();
-        int exit = proc.waitFor();
-        if (exit != 0) {
-            throw new IllegalStateException("/bin/true exited with " + exit);
-        }
+        runTrue();
     }
 
     public static void readMissingEnoent(Path missing) throws IOException {
@@ -374,53 +490,95 @@ public final class CanonicalCorridorWorkload {
         int vthreadCount = 2;
         CountDownLatch ready = new CountDownLatch(platformCount + vthreadCount);
         CountDownLatch go = new CountDownLatch(1);
-        AtomicReference<Throwable> failure = new AtomicReference<>();
+        ConcurrentLinkedQueue<Throwable> errors = new ConcurrentLinkedQueue<>();
         List<Thread> threads = new ArrayList<>(platformCount + vthreadCount);
 
-        for (int i = 0; i < platformCount; i++) {
-            Thread t =
-                    Thread.ofPlatform()
-                            .name("conformance-platform-" + i)
-                            .start(
-                                    () -> {
-                                        ready.countDown();
-                                        try {
-                                            go.await();
-                                            readAllowed(platformFile);
-                                        } catch (Throwable ex) {
-                                            failure.compareAndSet(null, ex);
-                                        }
-                                    });
-            threads.add(t);
+        Thread acceptor;
+        try (ServerSocket server = new ServerSocket(0, 32, InetAddress.getLoopbackAddress())) {
+            int port = server.getLocalPort();
+            acceptor = startLoopbackAcceptor(server);
+
+            for (int i = 0; i < platformCount; i++) {
+                Thread t =
+                        Thread.ofPlatform()
+                                .name("conformance-platform-" + i)
+                                .start(
+                                        () -> {
+                                            ready.countDown();
+                                            try {
+                                                go.await();
+                                                readAllowed(platformFile);
+                                                connectLoopback(port);
+                                                runTrue();
+                                            } catch (Throwable ex) {
+                                                errors.add(ex);
+                                            }
+                                        });
+                threads.add(t);
+            }
+            for (int i = 0; i < vthreadCount; i++) {
+                Thread vt =
+                        Thread.ofVirtual()
+                                .name("conformance-vt-" + i)
+                                .start(
+                                        () -> {
+                                            ready.countDown();
+                                            try {
+                                                go.await();
+                                                readAllowed(vthreadFile);
+                                                connectLoopback(port);
+                                                runTrue();
+                                            } catch (Throwable ex) {
+                                                errors.add(ex);
+                                            }
+                                        });
+                threads.add(vt);
+            }
+            ready.await();
+            go.countDown();
+            for (Thread t : threads) {
+                t.join();
+            }
         }
-        for (int i = 0; i < vthreadCount; i++) {
-            Thread vt =
-                    Thread.ofVirtual()
-                            .name("conformance-vt-" + i)
-                            .start(
-                                    () -> {
-                                        ready.countDown();
-                                        try {
-                                            go.await();
-                                            readAllowed(vthreadFile);
-                                        } catch (Throwable ex) {
-                                            failure.compareAndSet(null, ex);
-                                        }
-                                    });
-            threads.add(vt);
-        }
-        ready.await();
-        go.countDown();
-        for (Thread t : threads) {
-            t.join();
-        }
-        Throwable ex = failure.get();
-        if (ex != null) {
-            if (ex instanceof Exception e) {
+        acceptor.join(2000L);
+        Throwable first = errors.poll();
+        if (first != null) {
+            if (first instanceof Exception e) {
                 throw e;
             }
-            throw new RuntimeException(ex);
+            throw new RuntimeException(first);
         }
+    }
+
+    private static void connectLoopback(int port) throws IOException {
+        try (Socket client = new Socket()) {
+            client.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 2000);
+        }
+    }
+
+    private static void runTrue() throws IOException, InterruptedException {
+        Process proc = new ProcessBuilder("/bin/true").start();
+        int exit = proc.waitFor();
+        if (exit != 0) {
+            throw new IllegalStateException("/bin/true exited with " + exit);
+        }
+    }
+
+    private static Thread startLoopbackAcceptor(ServerSocket server) {
+        return Thread.ofPlatform()
+                .daemon(true)
+                .start(
+                        () -> {
+                            while (!server.isClosed()) {
+                                try (Socket ignored = server.accept()) {
+                                    // Accept and close immediately to exercise TCP connect/accept.
+                                } catch (IOException ignored) {
+                                    if (server.isClosed()) {
+                                        return;
+                                    }
+                                }
+                            }
+                        });
     }
 
     private static String readAllUtf8(SeekableByteChannel ch) throws IOException {

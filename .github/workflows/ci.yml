@@ -188,6 +188,7 @@ jobs:
                       :profiler-jvmti-ebpf:detektRootfulContainerTest \
                       :profiler:distStackSlotNative \
                       :profiler:stackSlotIntegrationTest \
+                      :profiler-jvmti-ebpf:conformanceDifferentialTest \
                       --max-workers=2 --build-cache --configuration-cache --console=plain
             - name: Run Demo Checks
               if: github.event_name == 'pull_request' && needs.prepare-ci-tool.outputs.integrations_demos == 'true'

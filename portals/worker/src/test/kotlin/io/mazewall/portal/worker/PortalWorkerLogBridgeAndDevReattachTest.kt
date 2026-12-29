@@ -1,23 +1,12 @@
 package io.mazewall.portal.worker
 
-import io.mazewall.portal.PortalContainmentPolicy
-import io.mazewall.portal.PortalIsolationException
 import io.mazewall.portal.spi.PortalWorkerArgs
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
-import java.net.StandardProtocolFamily
-import java.net.UnixDomainSocketAddress
-import java.nio.ByteBuffer
-import java.nio.channels.SocketChannel
-import java.nio.file.Path
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.TimeUnit
 import java.util.logging.Level
 import java.util.logging.LogRecord
 
@@ -50,47 +39,6 @@ class PortalWorkerLogBridgeAndDevReattachTest {
                 arrayOf("/tmp/worker.sock", PortalWorkerArgs.LOG_SECCOMP_DENIALS),
             ) as PortalWorkerMain.WorkerLaunchDecision.Ready
         assertTrue(decision.plan.logSeccompDenials)
-        assertFalse(decision.plan.devReattachSocket != null)
-    }
-
-    @Test
-    fun `PortalWorkerDevReattach refuses when MAZEWALL_REQUIRE_KERNEL_CONTAINMENT is true`() {
-        assertThrows(PortalIsolationException::class.java) {
-            PortalWorkerDevReattach.parse(
-                arrayOf(PortalWorkerArgs.DEV_REATTACH_SOCKET, "/tmp/dev.sock"),
-                env = { if (it == PortalContainmentPolicy.REQUIRE_KERNEL_CONTAINMENT_ENV) "true" else null },
-            )
-        }
-    }
-
-    @Test
-    fun `PortalWorkerDevReattach emits marker and validates nonce over Unix socket`(
-        @TempDir tempDir: Path,
-    ) {
-        val socketPath = tempDir.resolve("reattach.sock")
-        val markerOut = ByteArrayOutputStream()
-        val serverReady = CompletableFuture<String>()
-        val serverResult =
-            CompletableFuture.supplyAsync {
-                val stream =
-                    object : PrintStream(markerOut, true) {
-                        override fun println(x: String?) {
-                            super.println(x)
-                            if (x != null) serverReady.complete(x)
-                        }
-                    }
-                PortalWorkerDevReattach.bindEmitAndAccept(socketPath, out = stream, env = { null }).use {
-                    true
-                }
-            }
-
-        val marker = serverReady.get(5, TimeUnit.SECONDS)
-        val nonce = marker.substringAfterLast(':')
-        SocketChannel.open(StandardProtocolFamily.UNIX).use { client ->
-            client.connect(UnixDomainSocketAddress.of(socketPath))
-            client.write(ByteBuffer.wrap("$nonce\n".encodeToByteArray()))
-        }
-        assertTrue(serverResult.get(5, TimeUnit.SECONDS))
     }
 
     @Test
@@ -136,44 +84,5 @@ class PortalWorkerLogBridgeAndDevReattachTest {
         assertTrue(PortalWorkerLogBridge.formatJsonLine("DEBUG", "l", "m").contains("\"DEBUG\""))
         assertTrue(PortalWorkerLogBridge.formatJsonLine("TRACE", "l", "m").contains("\"TRACE\""))
         assertTrue(PortalWorkerLogBridge.formatJsonLine("OTHER", "l", "m").contains("\"INFO\""))
-    }
-
-    @Test
-    fun `PortalWorkerDevReattach rejects bad nonce and incompatible CLI flags`(
-        @TempDir tempDir: Path,
-    ) {
-        val socketPath = tempDir.resolve("bad-nonce.sock")
-        val serverReady = CompletableFuture<Unit>()
-        val serverResult =
-            CompletableFuture.supplyAsync {
-                val stream =
-                    object : PrintStream(ByteArrayOutputStream(), true) {
-                        override fun println(x: String?) {
-                            super.println(x)
-                            serverReady.complete(Unit)
-                        }
-                    }
-                assertThrows(PortalIsolationException::class.java) {
-                    PortalWorkerDevReattach.bindEmitAndAccept(socketPath, out = stream, env = { null })
-                }
-                true
-            }
-        serverReady.get(5, TimeUnit.SECONDS)
-        SocketChannel.open(StandardProtocolFamily.UNIX).use { client ->
-            client.connect(UnixDomainSocketAddress.of(socketPath))
-            client.write(ByteBuffer.wrap("00000000000000000000000000000000\n".encodeToByteArray()))
-        }
-        assertTrue(serverResult.get(5, TimeUnit.SECONDS))
-
-        assertThrows(IllegalArgumentException::class.java) {
-            PortalWorkerMain.parseWorkerLaunchPlan(
-                arrayOf("/tmp/w.sock", PortalWorkerArgs.DEV_REATTACH_SOCKET, "relative.sock"),
-            )
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            PortalWorkerMain.parseWorkerLaunchPlan(
-                arrayOf("/tmp/w.sock", PortalWorkerArgs.DEV_REATTACH_SOCKET, "/tmp/d.sock", PortalWorkerArgs.PRE_EXEC_LANDLOCK),
-            )
-        }
     }
 }

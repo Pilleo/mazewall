@@ -193,8 +193,12 @@ void serialized_layout_and_maximum() {
     struct stat st{}; assert(::stat((directory + "/maximum").c_str(), &st) == 0);
     assert((st.st_mode & 0777) == 0600);
     assert(!recorder.write(directory + "/maximum", 0x4d5a, true));
-    assert(::access((directory + "/maximum.tmp").c_str(), F_OK) != 0);
-    assert(::symlink((directory + "/maximum").c_str(), (directory + "/symlink.tmp").c_str()) == 0);
+    const std::string max_tmp = directory + "/maximum." + std::to_string(::getpid()) + "." +
+        std::to_string(static_cast<long>(::syscall(SYS_gettid))) + ".tmp";
+    assert(::access(max_tmp.c_str(), F_OK) != 0);
+    const std::string symlink_tmp = directory + "/symlink." + std::to_string(::getpid()) + "." +
+        std::to_string(static_cast<long>(::syscall(SYS_gettid))) + ".tmp";
+    assert(::symlink((directory + "/maximum").c_str(), symlink_tmp.c_str()) == 0);
     assert(!recorder.write(directory + "/symlink", 0x4d5a, true));
     assert(::access((directory + "/symlink").c_str(), F_OK) != 0);
     assert(::stat((directory + "/maximum").c_str(), &st) == 0 && st.st_size == 393344);

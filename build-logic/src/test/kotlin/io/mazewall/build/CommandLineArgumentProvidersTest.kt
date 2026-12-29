@@ -252,6 +252,38 @@ class CommandLineArgumentProvidersTest {
             ),
             stackSlotProvider.asArguments().toList(),
         )
+        val workloadJar = touch(tempDir.resolve("conformance-workload.jar"))
+        val retransformAgentJar = touch(tempDir.resolve("conformance-retransform-agent.jar"))
+        val minimalConformance =
+            objects.newInstance(ConformanceFixturesArgumentProvider::class.java).apply {
+                this.workloadJar.from(workloadJar.toFile())
+                this.retransformAgentJar.from(retransformAgentJar.toFile())
+                this.requiredFlavours.set("   ")
+                this.matrixOut.set("")
+            }
+        assertEquals(
+            listOf(
+                "-Dmazewall.conformance.workloadJar=${workloadJar.toFile().absolutePath}",
+                "-Dmazewall.conformance.retransformAgentJar=${retransformAgentJar.toFile().absolutePath}",
+            ),
+            minimalConformance.asArguments().toList(),
+        )
+        val fullConformance =
+            objects.newInstance(ConformanceFixturesArgumentProvider::class.java).apply {
+                this.workloadJar.from(workloadJar.toFile())
+                this.retransformAgentJar.from(retransformAgentJar.toFile())
+                this.requiredFlavours.set("user_notif_in_process,arch_b_stack_slot")
+                this.matrixOut.set(tempDir.resolve("matrix.jsonl").toFile().absolutePath)
+            }
+        assertEquals(
+            listOf(
+                "-Dmazewall.conformance.workloadJar=${workloadJar.toFile().absolutePath}",
+                "-Dmazewall.conformance.retransformAgentJar=${retransformAgentJar.toFile().absolutePath}",
+                "-Dmazewall.conformance.requiredFlavours=user_notif_in_process,arch_b_stack_slot",
+                "-Dmazewall.conformance.matrixOut=${tempDir.resolve("matrix.jsonl").toFile().absolutePath}",
+            ),
+            fullConformance.asArguments().toList(),
+        )
         val expectedTestKitDir =
             System.getenv("XDG_CACHE_HOME")?.takeIf(String::isNotBlank)?.let { Path.of(it, "mazewall/test-kit") }
                 ?: System.getenv("HOME")?.takeIf(String::isNotBlank)?.let { Path.of(it, ".cache/mazewall/test-kit") }
@@ -274,6 +306,7 @@ class CommandLineArgumentProvidersTest {
             listOf(
                 ConfinedFixtureClasspathArgumentProvider::class.java,
                 ConfinedLiveStackNativeArgumentProvider::class.java,
+                ConformanceFixturesArgumentProvider::class.java,
                 ManagedFixtureClasspathArgumentProvider::class.java,
                 ConsumerCheckArgumentProvider::class.java,
                 PortalCodegenFixtureArguments::class.java,
