@@ -71,6 +71,7 @@ internal object CorridorPlanCommand {
                 pinnedJars = pinJars,
                 readRoot = readRoot,
             )
+        val stackSlotDiagnostics = formatStackSlotDiagnostics(document)
         return when (val result = LiveCorridorPlanExporter.export(document, options)) {
             is LiveCorridorExportResult.Success -> {
                 writePlanExact(request.outputPath, result.planJson)
@@ -78,13 +79,24 @@ internal object CorridorPlanCommand {
                     writeSha256Sidecar(request.outputPath, result.planSha256)
                 }
                 stdout.print(result.review.formatReviewReport(result.planSha256))
+                if (stackSlotDiagnostics != null) {
+                    stdout.println(stackSlotDiagnostics)
+                }
                 0
             }
             is LiveCorridorExportResult.NoEligibleCorridors -> {
                 stderr.print(result.review.formatReviewReport(planSha256 = null))
+                if (stackSlotDiagnostics != null) {
+                    stderr.println(stackSlotDiagnostics)
+                }
                 2
             }
         }
+    }
+
+    private fun formatStackSlotDiagnostics(document: ProfileDocument): String? {
+        val originLine = document.coverage.warnings.firstOrNull { it.startsWith("stack_origin_counts=") } ?: return null
+        return "stack_slot_diagnostics: ${originLine.removePrefix("stack_origin_counts=")}"
     }
 
     private fun executeVerify(

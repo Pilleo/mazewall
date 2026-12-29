@@ -45,6 +45,7 @@ internal object JvmtiUserNotifProfiler {
         return result.withValue(result.value.exitCode ?: -1)
     }
 
+    // SUPPRESSION-RATIONALE: Captures primary failure (including Error) to attach temp-dir cleanup failures as suppressed before rethrowing.
     @Suppress("TooGenericExceptionCaught")
     internal fun runProcess(
         agentLibrary: Path,

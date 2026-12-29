@@ -159,7 +159,7 @@ jobs:
               if: needs.prepare-ci-tool.outputs.integrations_tier_e == 'true'
               run: |
                   set -euo pipefail
-                  if ! command -v clang >/dev/null 2>&1; then
+                  if ! command -v clang >/dev/null 2>&1 || ! command -v clang++ >/dev/null 2>&1; then
                       sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang
                   fi
                   ./gradlew -PincludeJvmtiEbpfProfiler=true \
@@ -173,6 +173,10 @@ jobs:
                       :profiler-jvmti-ebpf:ktlintCheck \
                       :profiler-jvmti-ebpf:detektMain \
                       :profiler-jvmti-ebpf:detektTooling \
+                      :profiler-jvmti-ebpf:detektTest \
+                      :profiler-jvmti-ebpf:detektFreshJvmTest \
+                      :profiler-jvmti-ebpf:distStackSlotNative \
+                      :profiler-jvmti-ebpf:stackSlotIntegrationTest \
                       --max-workers=2 --build-cache --configuration-cache --console=plain
             - name: Run Demo Checks
               if: github.event_name == 'pull_request' && needs.prepare-ci-tool.outputs.integrations_demos == 'true'

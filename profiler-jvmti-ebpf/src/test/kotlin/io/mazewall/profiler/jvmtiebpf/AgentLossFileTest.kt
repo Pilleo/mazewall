@@ -29,7 +29,7 @@ class AgentLossFileTest {
         val found = agentLibrary()
         val foundClasses = found?.parent?.resolve("agent-test-classes")
         assumeTrue(found != null && foundClasses != null && Files.isDirectory(foundClasses)) {
-            "built mazewall_jvmti_ebpf_profiler is required"
+            "built mazewall_jvmti_ebpf_profiler_test_faults is required"
         }
         val library = checkNotNull(found)
         val classes = checkNotNull(foundClasses)
@@ -77,7 +77,7 @@ class AgentLossFileTest {
 private fun agentLibrary(): Path? {
     var dir = Path.of("").absolute()
     repeat(4) {
-        for (name in listOf("native/build/libmazewall_jvmti_ebpf_profiler.so", "profiler-jvmti-ebpf/native/build/libmazewall_jvmti_ebpf_profiler.so")) {
+        for (name in listOf("native/build/libmazewall_jvmti_ebpf_profiler_test_faults.so", "profiler-jvmti-ebpf/native/build/libmazewall_jvmti_ebpf_profiler_test_faults.so")) {
             val candidate = dir.resolve(name)
             if (Files.isRegularFile(candidate)) return candidate
         }

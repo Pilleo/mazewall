@@ -16,6 +16,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
+import java.util.concurrent.TimeUnit
 
 /**
  * Unprivileged pure-JVMTI child-JVM collector using `MZOB` (`open-boundary=`) joined strictly by
@@ -29,6 +31,8 @@ internal object JvmtiOnlyProfiler {
     private const val SESSION_HEX_RADIX: Int = 16
     private const val AT_FDCWD: Long = -100L
     private const val DEFAULT_CAPTURE_PROFILE: String = "jdk25-unix-openat0"
+    private const val TERMINATE_GRACE_SECONDS: Long = 5L
+    internal val DEFAULT_RUN_TIMEOUT: Duration = Duration.ofMinutes(5)
 
     internal fun defaultCaptureProfile(): TierECaptureProfile = TierECaptureProfile.fromProperty(DEFAULT_CAPTURE_PROFILE)
 
@@ -80,8 +84,10 @@ internal object JvmtiOnlyProfiler {
         definitions: Path,
         command: List<String>,
         captureProfile: TierECaptureProfile = defaultCaptureProfile(),
+        timeout: Duration = DEFAULT_RUN_TIMEOUT,
     ): AgentRunOutcome {
         require(command.isNotEmpty()) { "agent command must be non-empty" }
+        require(!timeout.isNegative && !timeout.isZero) { "timeout must be positive: $timeout" }
         require(Files.isRegularFile(agentLibrary)) { "agent library must be an existing file" }
         require(definitions.parent != null && Files.isDirectory(definitions.parent)) { "definitions directory must exist" }
         require(!Files.exists(definitions)) { "definitions file already exists" }
@@ -98,7 +104,7 @@ internal object JvmtiOnlyProfiler {
         val argument = agentPathArgument(agentLibrary, definitions, openBoundary, captureProfile, boundaryEvents)
         val argv = listOf(command.first(), argument) + command.drop(1)
         val process = ProcessBuilder(argv).inheritIO().start()
-        val exitCode = process.waitFor()
+        val exitCode = awaitProcess(process, timeout)
         if (!Files.isRegularFile(definitions)) {
             error("JVMTI-only child exited ($exitCode) without writing definitions file $definitions")
         }
@@ -117,6 +123,40 @@ internal object JvmtiOnlyProfiler {
                 arch = Arch.current(),
             )
         return AgentRunOutcome(exitCode, collection)
+    }
+
+    // SUPPRESSION-RATIONALE: Ensures child process is forcibly terminated on any interruption, timeout, or fatal Error before rethrowing.
+    @Suppress("TooGenericExceptionCaught")
+    internal fun awaitProcess(
+        process: Process,
+        timeout: Duration,
+    ): Int {
+        require(!timeout.isNegative && !timeout.isZero) { "timeout must be positive: $timeout" }
+        try {
+            if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+                terminateProcess(process)
+                error("JVMTI-only child timed out after $timeout and was forcibly terminated")
+            }
+            return process.exitValue()
+        } catch (interrupted: InterruptedException) {
+            terminateProcess(process)
+            Thread.currentThread().interrupt()
+            throw interrupted
+        } catch (failure: Throwable) {
+            if (process.isAlive) {
+                terminateProcess(process)
+            }
+            throw failure
+        }
+    }
+
+    private fun terminateProcess(process: Process) {
+        process.destroyForcibly()
+        try {
+            process.waitFor(TERMINATE_GRACE_SECONDS, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
     }
 
     /**

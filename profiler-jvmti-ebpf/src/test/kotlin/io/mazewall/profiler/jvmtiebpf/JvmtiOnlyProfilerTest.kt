@@ -33,6 +33,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import javax.tools.ToolProvider
@@ -387,6 +392,52 @@ class JvmtiOnlyProfilerTest {
             },
             "expected exec event for /bin/true with MultiBoundaryApp.doExec",
         )
+    }
+
+    @Test
+    fun `awaitProcess terminates child on timeout and throws`() {
+        val process = ProcessBuilder("/bin/sh", "-c", "sleep 60").start()
+        try {
+            val failure =
+                assertThrows(IllegalStateException::class.java) {
+                    JvmtiOnlyProfiler.awaitProcess(process, Duration.ofMillis(100))
+                }
+            assertTrue(failure.message.orEmpty().contains("timed out"))
+            assertFalse(process.isAlive, "timed-out child process must be forcibly terminated")
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+        }
+    }
+
+    @Test
+    fun `awaitProcess terminates child and preserves interrupt flag when interrupted`() {
+        val process = ProcessBuilder("/bin/sh", "-c", "sleep 60").start()
+        val started = CountDownLatch(1)
+        val caught = AtomicReference<Throwable?>()
+        val interruptedAfterCatch = AtomicBoolean(false)
+        val waiter =
+            Thread {
+                started.countDown()
+                try {
+                    JvmtiOnlyProfiler.awaitProcess(process, Duration.ofSeconds(30))
+                } catch (t: Throwable) {
+                    caught.set(t)
+                    interruptedAfterCatch.set(Thread.currentThread().isInterrupted)
+                }
+            }
+        try {
+            waiter.start()
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            Thread.sleep(50)
+            waiter.interrupt()
+            waiter.join(5_000)
+            assertFalse(waiter.isAlive, "waiter thread should have exited promptly after interrupt")
+            assertTrue(caught.get() is InterruptedException, "expected InterruptedException, got ${caught.get()}")
+            assertTrue(interruptedAfterCatch.get(), "interrupt flag must be preserved after InterruptedException")
+            assertFalse(process.isAlive, "interrupted child process must be forcibly terminated")
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+        }
     }
 }
 

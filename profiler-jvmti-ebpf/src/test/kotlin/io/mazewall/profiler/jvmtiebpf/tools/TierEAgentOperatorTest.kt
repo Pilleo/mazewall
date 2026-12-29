@@ -291,6 +291,79 @@ class TierEAgentOperatorTest {
         assertEquals(AgentCollectionMode.JVMTI_EBPF, explicitEbpf.collectionMode)
         assertEquals("full", explicitEbpf.captureProfile)
         assertEquals(listOf(jarPath), explicitEbpf.classpathEntries)
+
+        val autoStackSlot =
+            parseAgentRunArgs(
+                listOf(
+                    "--agent",
+                    "/opt/libmazewall_stack_slot.so",
+                    "--artifacts",
+                    manifestFile.toString(),
+                    "--out",
+                    "/tmp/report.json",
+                    "--",
+                    "java",
+                    "com.example.Main",
+                ),
+            )
+        assertEquals(AgentCollectionMode.JVMTI_USER_NOTIF, autoStackSlot.collectionMode)
+    }
+
+    @Test
+    fun `parseAgentRunArgs rejects mismatched known agent library and mode`() {
+        val stackSlotWithEbpf =
+            assertThrows(IllegalArgumentException::class.java) {
+                parseAgentRunArgs(
+                    listOf(
+                        "--agent",
+                        "/opt/libmazewall_stack_slot.so",
+                        "--mode",
+                        "ebpf",
+                        "--out",
+                        "/tmp/report.json",
+                        "--",
+                        "java",
+                        "-version",
+                    ),
+                )
+            }
+        assertTrue(stackSlotWithEbpf.message!!.contains("jvmti-usernotif"))
+
+        val stackSlotWithOnly =
+            assertThrows(IllegalArgumentException::class.java) {
+                parseAgentRunArgs(
+                    listOf(
+                        "--agent",
+                        "/opt/libmazewall_stack_slot.so",
+                        "--mode",
+                        "jvmti-only",
+                        "--out",
+                        "/tmp/report.json",
+                        "--",
+                        "java",
+                        "-version",
+                    ),
+                )
+            }
+        assertTrue(stackSlotWithOnly.message!!.contains("jvmti-usernotif"))
+
+        val ebpfWithUserNotif =
+            assertThrows(IllegalArgumentException::class.java) {
+                parseAgentRunArgs(
+                    listOf(
+                        "--agent",
+                        "/opt/libmazewall_jvmti_ebpf_profiler.so",
+                        "--mode",
+                        "jvmti-usernotif",
+                        "--out",
+                        "/tmp/report.json",
+                        "--",
+                        "java",
+                        "-version",
+                    ),
+                )
+            }
+        assertTrue(ebpfWithUserNotif.message!!.contains("libmazewall_stack_slot.so"))
     }
 
     @Test

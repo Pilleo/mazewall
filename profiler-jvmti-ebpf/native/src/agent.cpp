@@ -16,6 +16,7 @@
 #include <sched.h>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <thread>
@@ -35,10 +36,59 @@
 #include "invocation_registry.hpp"
 #include "boundary_event_recorder.hpp"
 #include "open_boundary_recorder.hpp"
-#include "lifecycle_barrier.hpp"
 #include "marker_version_proof.hpp"
 #include "symbolization_generation.hpp"
 #include "tier_e_usdt_marker.hpp"
+
+#ifdef MAZEWALL_ENABLE_TEST_FAULTS
+#include "../tests/agent_fault_hooks.hpp"
+#else
+namespace mazewall::profiler::test_faults {
+
+inline constexpr const char* FAIL_ALLOC_STACK_PUBLISH = "";
+inline constexpr const char* FAIL_ALLOC_FRAME_RESERVE = "";
+inline constexpr const char* FAIL_ALLOC_EXECUTION_INSERT = "";
+inline constexpr const char* FAIL_ALLOC_INVOCATION_PUBLISH = "";
+inline constexpr const char* FAIL_ALLOC_CANONICAL_INSERT = "";
+inline constexpr const char* FAIL_ALLOC_METADATA_INSERT = "";
+
+inline void take_alloc_fault(const char*) noexcept {}
+
+inline bool handle_fault_option(const std::string&, bool& handled) noexcept {
+    handled = false;
+    return true;
+}
+
+inline bool maybe_force_capture_failure_once(mazewall::profiler::BindingKind) noexcept {
+    return false;
+}
+
+inline void maybe_wait_lifecycle_barrier(
+    mazewall::profiler::BindingKind,
+    std::atomic<std::uint64_t>&) noexcept {}
+
+inline void maybe_force_exec_once(
+    mazewall::profiler::BindingKind,
+    std::atomic<std::uint64_t>&) noexcept {}
+
+template<typename ClearFn, typename SuppressFn>
+inline void maybe_invoke_callback_suppression_probe(
+    mazewall::profiler::BindingKind,
+    JNIEnv*,
+    std::atomic<std::uint64_t>&,
+    ClearFn&&,
+    SuppressFn&&) noexcept {}
+
+inline void configure_fault_callbacks(jvmtiEventCallbacks&) noexcept {}
+
+inline bool enable_fault_events(jvmtiEnv*) noexcept {
+    return true;
+}
+
+inline void cleanup_fault_state(JNIEnv*) noexcept {}
+
+} // namespace mazewall::profiler::test_faults
+#endif
 
 extern "C" __attribute__((noinline, visibility("default"))) void mazewall_stack_marker(
     std::uint64_t invocation_id,
@@ -106,6 +156,7 @@ std::atomic<bool> live_definitions{false};
 std::atomic<bool> session_bound_definitions{false};
 std::atomic<bool> live_publisher_stop{false};
 std::atomic<std::uint64_t> live_publication_requests{0};
+std::atomic<bool> live_publication_notified{false};
 std::atomic<std::uint64_t> next_publication_id{1};
 std::uint32_t session_tag = 1;
 std::atomic<bool> marker_version_v2{false};
@@ -261,40 +312,10 @@ void capture_boundary_byte_array_path(
 std::string invocation_fd_path;
 std::mutex invocation_fd_mutex;
 std::unique_ptr<mazewall::profiler::InvocationFdRecorder> invocation_fd_recorder;
-std::unique_ptr<mazewall::profiler::LifecycleBarrier> lifecycle_barrier;
-std::string lifecycle_barrier_gate_path;
-// Benchmark-only fault injection. The marker has already been cleared before
-// this can run, so the original native call continues without stale exact state.
-std::atomic<bool> force_capture_failure_once{false};
-constexpr const char* FAIL_ALLOC_STACK_PUBLISH = "stack-publish";
-constexpr const char* FAIL_ALLOC_FRAME_RESERVE = "frame-reserve";
-constexpr const char* FAIL_ALLOC_EXECUTION_INSERT = "execution-insert";
-constexpr const char* FAIL_ALLOC_INVOCATION_PUBLISH = "invocation-publish";
-constexpr const char* FAIL_ALLOC_CANONICAL_INSERT = "canonical-insert";
-constexpr const char* FAIL_ALLOC_METADATA_INSERT = "metadata-insert";
-std::atomic<const char*> fail_alloc_site{nullptr};
-
-[[noreturn]] void throw_alloc_fault(const char* site) {
-    std::fprintf(stderr, "mazewall-jvmti-ebpf-profiler: fail-alloc=contained site=%s\n", site);
-    throw std::bad_alloc();
-}
-
-void take_alloc_fault(const char* site) {
-    const char* expected = site;
-    if (fail_alloc_site.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel)) throw_alloc_fault(site);
-}
-std::string capture_failure_gate_path;
-std::atomic<bool> force_exec_once{false};
 mazewall::profiler::CaptureProfile capture_profile = mazewall::profiler::CaptureProfile::full();
 std::atomic<bool> capture_profile_admitted{true};
 std::array<std::atomic<std::uint64_t>, mazewall::profiler::BindingManifest::supported_bindings.size()> capture_profile_admitted_counts{};
 std::array<std::atomic<std::uint64_t>, mazewall::profiler::BindingManifest::supported_bindings.size()> capture_profile_excluded_counts{};
-std::atomic<bool> callback_suppression_probe_enabled{false};
-std::atomic<bool> callback_suppression_probe_fired{false};
-std::atomic<jclass> callback_suppression_probe_class{nullptr};
-std::atomic<jmethodID> callback_suppression_probe_method{nullptr};
-std::atomic<bool> callback_suppression_probe_ready{false};
-std::string callback_suppression_probe_gate_path;
 bool benchmark_phases = false;
 
 std::uint64_t elapsed_nanos(std::chrono::steady_clock::time_point started) noexcept;
@@ -883,7 +904,8 @@ bool resolve_frame_cached(
         bool was_inserted = false;
         const auto emplaced = mazewall::profiler::contain_allocation(
             [&] {
-                take_alloc_fault(FAIL_ALLOC_METADATA_INSERT);
+                mazewall::profiler::test_faults::take_alloc_fault(
+                    mazewall::profiler::test_faults::FAIL_ALLOC_METADATA_INSERT);
                 const auto [it, ok] =
                     metadata_cache.emplace(key, CachedFrameMetadata{resolved, cache_guard, retained_bytes});
                 inserted = it;
@@ -918,7 +940,8 @@ std::uint32_t intern_stack(std::vector<LogicalFrame> frames, bool truncated, std
     if (!reservation.reserved()) return 0;
     const auto published = mazewall::profiler::contain_allocation(
         [&] {
-            take_alloc_fault(FAIL_ALLOC_STACK_PUBLISH);
+            mazewall::profiler::test_faults::take_alloc_fault(
+                mazewall::profiler::test_faults::FAIL_ALLOC_STACK_PUBLISH);
             logical_stacks.push_back(std::make_shared<LogicalStack>(LogicalStack{id, std::move(frames), truncated, symbol_epoch}));
             logical_stack_index.emplace(hash, id);
         },
@@ -938,7 +961,8 @@ bool record_invocation(InvocationDefinition definition) {
         if (!reservation.reserved()) return false;
         if (!mazewall::profiler::contain_allocation(
                 [&] {
-                    take_alloc_fault(FAIL_ALLOC_INVOCATION_PUBLISH);
+                    mazewall::profiler::test_faults::take_alloc_fault(
+                        mazewall::profiler::test_faults::FAIL_ALLOC_INVOCATION_PUBLISH);
                     invocation_definitions.push_back(definition);
                 },
                 [] {})) return false;
@@ -989,7 +1013,8 @@ ExecutionContext execution_context(JNIEnv* env, jthread thread) noexcept {
     if (guard == nullptr) return {};
     const auto published = mazewall::profiler::contain_allocation(
         [&] {
-            take_alloc_fault(FAIL_ALLOC_EXECUTION_INSERT);
+            mazewall::profiler::test_faults::take_alloc_fault(
+                mazewall::profiler::test_faults::FAIL_ALLOC_EXECUTION_INSERT);
             executions_by_java_thread_id.emplace(id, ExecutionEntry{context, guard});
             execution_definitions.push_back(ExecutionDefinition{execution_id, kind});
         },
@@ -1064,7 +1089,8 @@ void remember_canonical_context(JNIEnv* env, RawStack stack, std::uint32_t stack
     CanonicalContext owned{stack_id, std::move(guards), retained_bytes};
     const auto published = mazewall::profiler::contain_allocation(
         [&] {
-            take_alloc_fault(FAIL_ALLOC_CANONICAL_INSERT);
+            mazewall::profiler::test_faults::take_alloc_fault(
+                mazewall::profiler::test_faults::FAIL_ALLOC_CANONICAL_INSERT);
             canonical_contexts.emplace(std::move(stack), std::move(owned));
         },
         [&] { release_guards(env, owned.class_guards); });
@@ -1261,22 +1287,17 @@ private:
             flags_,
             MarkerTransition::exact_set,
             captured_stack_id);
-        invoke_callback_suppression_probe();
-        if (binding_kind_ == mazewall::profiler::BindingKind::unix_openat0 && lifecycle_barrier != nullptr &&
-            !lifecycle_barrier_gate_path.empty() && std::ifstream(lifecycle_barrier_gate_path).good() &&
-            !lifecycle_barrier->wait_once()) {
-            scope_failures.fetch_add(1, std::memory_order_relaxed);
-        }
-        // Test-only lifecycle fault injection. The barrier makes the captured definition
-        // observable before replacing the JVM image; exec only returns on failure, in which
-        // case the original native operation remains available to continue normally.
-        if (binding_kind_ == mazewall::profiler::BindingKind::unix_openat0 &&
-            !lifecycle_barrier_gate_path.empty() && std::ifstream(lifecycle_barrier_gate_path).good() &&
-            force_exec_once.exchange(false, std::memory_order_acq_rel)) {
-            const char* const arguments[] = {"sh", "-c", "for i in 1 2 3; do :; done; sleep 1", nullptr};
-            ::execv("/bin/sh", const_cast<char* const*>(arguments));
-            scope_failures.fetch_add(1, std::memory_order_relaxed);
-        }
+        mazewall::profiler::test_faults::maybe_invoke_callback_suppression_probe(
+            binding_kind_,
+            current_env_,
+            scope_failures,
+            [this]() noexcept { publish_stack_marker(0, 0, MarkerTransition::admission_clear); },
+            [this]() noexcept {
+                invocation_registry.suppress();
+                scope_ = {};
+            });
+        mazewall::profiler::test_faults::maybe_wait_lifecycle_barrier(binding_kind_, scope_failures);
+        mazewall::profiler::test_faults::maybe_force_exec_once(binding_kind_, scope_failures);
     }
 
 public:
@@ -1353,48 +1374,8 @@ private:
         virtual_pinned_nanos.fetch_add(static_cast<std::uint64_t>(nanos > 0 ? nanos : 0), std::memory_order_relaxed);
     }
 
-    void invoke_callback_suppression_probe() noexcept {
-        if (binding_kind_ != mazewall::profiler::BindingKind::unix_openat0 ||
-            !callback_suppression_probe_enabled.load(std::memory_order_acquire) ||
-            !callback_suppression_probe_ready.load(std::memory_order_acquire) ||
-            callback_suppression_probe_gate_path.empty()) {
-            return;
-        }
-
-        // This test-only path models a supported native wrapper calling back into Java. The
-        // outer marker and nesting state must be inactive before gate I/O or arbitrary callback
-        // JVM work. A nested proxy may establish its own exact boundary, but this outer scope is
-        // never restored implicitly after the callback returns.
-        publish_stack_marker(0, 0, MarkerTransition::admission_clear);
-        invocation_registry.suppress();
-        scope_ = {};
-        if (!std::ifstream(callback_suppression_probe_gate_path).good() ||
-            callback_suppression_probe_fired.exchange(true, std::memory_order_acq_rel)) {
-            return;
-        }
-        const auto callback_class = callback_suppression_probe_class.load(std::memory_order_acquire);
-        const auto callback = callback_suppression_probe_method.load(std::memory_order_acquire);
-        if (callback_class == nullptr || callback == nullptr) {
-            scope_failures.fetch_add(1, std::memory_order_relaxed);
-            return;
-        }
-        current_env_->CallStaticVoidMethod(callback_class, callback);
-        if (current_env_->ExceptionCheck()) {
-            // A callback exception belongs to application code and must remain pending.
-            scope_failures.fetch_add(1, std::memory_order_relaxed);
-            return;
-        }
-        // A deterministic unsupported syscall for the rootful callback fixture. The marker and
-        // registry remain suppressed, so this must be observed as inactive rather than inherit
-        // the outer native invocation.
-        (void)::syscall(SYS_getpid);
-    }
-
     Capture capture_stack(JNIEnv* env, std::uint64_t proposed_context_id) noexcept {
-        if (binding_kind_ == mazewall::profiler::BindingKind::unix_openat0 &&
-            force_capture_failure_once.load(std::memory_order_acquire) &&
-            (capture_failure_gate_path.empty() || std::ifstream(capture_failure_gate_path).good()) &&
-            force_capture_failure_once.exchange(false, std::memory_order_acq_rel)) {
+        if (mazewall::profiler::test_faults::maybe_force_capture_failure_once(binding_kind_)) {
             stack_capture_failures.fetch_add(1, std::memory_order_relaxed);
             return {};
         }
@@ -1462,7 +1443,8 @@ private:
         Capture outcome{};
         bool have_outcome = false;
         const auto allocated = mazewall::profiler::contain_allocation([&] {
-            take_alloc_fault(FAIL_ALLOC_FRAME_RESERVE);
+            mazewall::profiler::test_faults::take_alloc_fault(
+                mazewall::profiler::test_faults::FAIL_ALLOC_FRAME_RESERVE);
             logical.reserve(retained);
             if (emission_mode == EmissionMode::unique_stack_syscall) class_guards.reserve(retained);
             const auto logical_metadata_started = benchmark_started();
@@ -2245,41 +2227,6 @@ void JNICALL on_class_file_load(
     }
 }
 
-void JNICALL on_class_prepare(jvmtiEnv* jvmti, JNIEnv* env, jthread, jclass klass) noexcept {
-    // An unrelated ClassPrepare must not close an owned retransformation.
-    if (!callback_suppression_probe_enabled.load(std::memory_order_acquire) ||
-        callback_suppression_probe_class.load(std::memory_order_acquire) != nullptr) {
-        return;
-    }
-    char* signature = nullptr;
-    if (jvmti == nullptr || jvmti->GetClassSignature(klass, &signature, nullptr) != JVMTI_ERROR_NONE || signature == nullptr) {
-        return;
-    }
-    const bool is_probe_class = std::strcmp(
-        signature,
-        "Lio/mazewall/profiler/jvmtiebpf/stress/TierESharedOpenatOracleWorkload;") == 0;
-    (void)jvmti->Deallocate(reinterpret_cast<unsigned char*>(signature));
-    if (!is_probe_class) return;
-    const auto method = env->GetStaticMethodID(klass, "callbackSuppressionProbe", "()V");
-    if (method == nullptr) {
-        // Method lookup belongs wholly to this optional test fixture.
-        if (env->ExceptionCheck()) env->ExceptionClear();
-        return;
-    }
-    const auto global_class = static_cast<jclass>(env->NewGlobalRef(klass));
-    if (global_class == nullptr) {
-        if (env->ExceptionCheck()) env->ExceptionClear();
-        return;
-    }
-    jclass expected = nullptr;
-    if (callback_suppression_probe_class.compare_exchange_strong(expected, global_class, std::memory_order_acq_rel)) {
-        callback_suppression_probe_method.store(method, std::memory_order_release);
-        callback_suppression_probe_ready.store(true, std::memory_order_release);
-    } else {
-        env->DeleteGlobalRef(global_class);
-    }
-}
-
 void JNICALL on_vm_init(jvmtiEnv* jvmti, JNIEnv* env, jthread) noexcept {
     (void)jvmti;
     if (capture_profile.is_full()) return;
@@ -2303,7 +2250,7 @@ bool configure_native_bind_events(jvmtiEnv* jvmti) noexcept {
     jvmtiEventCallbacks callbacks{};
     callbacks.NativeMethodBind = on_native_method_bind;
     callbacks.ClassFileLoadHook = on_class_file_load;
-    callbacks.ClassPrepare = on_class_prepare;
+    mazewall::profiler::test_faults::configure_fault_callbacks(callbacks);
     callbacks.VMInit = on_vm_init;
     callbacks.VirtualThreadEnd = on_virtual_thread_end;
     if (jvmti->SetEventCallbacks(&callbacks, sizeof(callbacks)) != JVMTI_ERROR_NONE) {
@@ -2313,7 +2260,7 @@ bool configure_native_bind_events(jvmtiEnv* jvmti) noexcept {
     return jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_VM_INIT, nullptr) == JVMTI_ERROR_NONE &&
         jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_CLASS_FILE_LOAD_HOOK, nullptr) == JVMTI_ERROR_NONE &&
         jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_NATIVE_METHOD_BIND, nullptr) == JVMTI_ERROR_NONE &&
-        jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_CLASS_PREPARE, nullptr) == JVMTI_ERROR_NONE &&
+        mazewall::profiler::test_faults::enable_fault_events(jvmti) &&
         jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_VIRTUAL_THREAD_END, nullptr) == JVMTI_ERROR_NONE;
 }
 
@@ -2570,7 +2517,9 @@ bool write_definitions(bool producer_closed) noexcept {
 }
 
 void request_live_publication() noexcept {
-    live_publication_requests.fetch_add(1, std::memory_order_release);
+    live_publication_requests.fetch_add(1, std::memory_order_seq_cst);
+    if (live_publication_notified.exchange(true, std::memory_order_seq_cst)) return;
+    { std::lock_guard lock(live_publisher_wait_mutex); }
     live_publisher_wakeup.notify_one();
 }
 
@@ -2578,18 +2527,19 @@ void run_live_publisher() noexcept {
     std::uint64_t observed_requests = 0;
     std::unique_lock lock(live_publisher_wait_mutex);
     while (!live_publisher_stop.load(std::memory_order_acquire)) {
+        live_publication_notified.store(false, std::memory_order_seq_cst);
         live_publisher_wakeup.wait(lock, [&] {
             return live_publisher_stop.load(std::memory_order_acquire) ||
-                live_publication_requests.load(std::memory_order_acquire) != observed_requests;
+                live_publication_requests.load(std::memory_order_seq_cst) != observed_requests;
         });
         if (live_publisher_stop.load(std::memory_order_acquire)) return;
+        live_publication_notified.store(true, std::memory_order_seq_cst);
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
-        while (!live_publisher_stop.load(std::memory_order_acquire) &&
-            std::chrono::steady_clock::now() < deadline) {
-            live_publisher_wakeup.wait_until(lock, deadline);
-        }
+        live_publisher_wakeup.wait_until(lock, deadline, [&] {
+            return live_publisher_stop.load(std::memory_order_acquire);
+        });
         if (live_publisher_stop.load(std::memory_order_acquire)) return;
-        const auto requested = live_publication_requests.load(std::memory_order_acquire);
+        const auto requested = live_publication_requests.load(std::memory_order_seq_cst);
         if (requested > observed_requests + 1 && benchmark_phases) {
             benchmark_coalesced_publications.fetch_add(requested - observed_requests - 1, std::memory_order_relaxed);
         }
@@ -2600,14 +2550,24 @@ void run_live_publisher() noexcept {
     }
 }
 
-void start_live_publisher() {
-    if (!live_definitions.load(std::memory_order_acquire) || live_publisher.joinable()) return;
+bool start_live_publisher() noexcept {
+    if (!live_definitions.load(std::memory_order_acquire) || live_publisher.joinable()) return true;
     live_publisher_stop.store(false, std::memory_order_release);
-    live_publisher = std::thread(run_live_publisher);
+    live_publication_notified.store(false, std::memory_order_seq_cst);
+    try {
+        live_publisher = std::thread(run_live_publisher);
+        return true;
+    } catch (const std::system_error& error) {
+        std::fprintf(stderr, "mazewall-jvmti-ebpf-profiler: failed to start live publisher: %s\n", error.what());
+        return false;
+    }
 }
 
 void stop_live_publisher() noexcept {
-    live_publisher_stop.store(true, std::memory_order_release);
+    {
+        std::lock_guard lock(live_publisher_wait_mutex);
+        live_publisher_stop.store(true, std::memory_order_release);
+    }
     live_publisher_wakeup.notify_one();
     if (live_publisher.joinable()) live_publisher.join();
 }
@@ -2670,43 +2630,6 @@ bool apply_options(const char* options) {
             if (!invocation_fd_path.empty()) return false;
             invocation_fd_path = option.substr(std::strlen("invocation-fd="));
             if (invocation_fd_path.empty() || invocation_fd_path.front() != '/') return false;
-        } else if (option.starts_with("lifecycle-barrier=")) {
-            const auto path = option.substr(std::strlen("lifecycle-barrier="));
-            if (path.empty()) return false;
-            try {
-                lifecycle_barrier = std::make_unique<mazewall::profiler::LifecycleBarrier>(
-                    path,
-                    std::chrono::seconds(10));
-            } catch (...) {
-                return false;
-            }
-        } else if (option.starts_with("lifecycle-gate=")) {
-            lifecycle_barrier_gate_path = option.substr(std::strlen("lifecycle-gate="));
-            if (lifecycle_barrier_gate_path.empty()) return false;
-        } else if (option == "force-capture-failure-once") {
-            force_capture_failure_once.store(true, std::memory_order_release);
-        } else if (option.starts_with("fail-alloc=")) {
-            const auto site = option.substr(std::strlen("fail-alloc="));
-            const char* known = nullptr;
-            if (site == FAIL_ALLOC_STACK_PUBLISH) known = FAIL_ALLOC_STACK_PUBLISH;
-            else if (site == FAIL_ALLOC_FRAME_RESERVE) known = FAIL_ALLOC_FRAME_RESERVE;
-            else if (site == FAIL_ALLOC_EXECUTION_INSERT) known = FAIL_ALLOC_EXECUTION_INSERT;
-            else if (site == FAIL_ALLOC_INVOCATION_PUBLISH) known = FAIL_ALLOC_INVOCATION_PUBLISH;
-            else if (site == FAIL_ALLOC_CANONICAL_INSERT) known = FAIL_ALLOC_CANONICAL_INSERT;
-            else if (site == FAIL_ALLOC_METADATA_INSERT) known = FAIL_ALLOC_METADATA_INSERT;
-            else return false;
-            const char* empty = nullptr;
-            if (!fail_alloc_site.compare_exchange_strong(empty, known, std::memory_order_acq_rel)) return false;
-        } else if (option.starts_with("capture-failure-gate=")) {
-            capture_failure_gate_path = option.substr(std::strlen("capture-failure-gate="));
-            if (capture_failure_gate_path.empty()) return false;
-        } else if (option == "force-exec-once") {
-            force_exec_once.store(true, std::memory_order_release);
-        } else if (option == "callback-suppression-probe") {
-            callback_suppression_probe_enabled.store(true, std::memory_order_release);
-        } else if (option.starts_with("callback-suppression-gate=")) {
-            callback_suppression_probe_gate_path = option.substr(std::strlen("callback-suppression-gate="));
-            if (callback_suppression_probe_gate_path.empty()) return false;
         } else if (option.starts_with("session=")) {
             const auto session_value = option.substr(std::strlen("session="));
             boundary_session = !session_value.empty() && session_value.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos;
@@ -2765,7 +2688,9 @@ bool apply_options(const char* options) {
         } else if (option == "session-bound-definitions") {
             session_bound_definitions.store(true, std::memory_order_release);
         } else {
-            return false;
+            bool fault_handled = false;
+            if (!mazewall::profiler::test_faults::handle_fault_option(option, fault_handled)) return false;
+            if (!fault_handled) return false;
         }
         if (end == std::string::npos) break;
         start = end + 1;
@@ -2847,12 +2772,12 @@ bool wait_for_ready_gate(const std::string& path) {
 
 } // namespace
 
-extern "C" void mazewall_symbolization_replacement_begin() noexcept {
+extern "C" __attribute__((visibility("default"))) void mazewall_symbolization_replacement_begin() noexcept {
     // A failed acquisition must not own the in-progress replacement.
     cooperative_replacement = symbolization_generation.begin_cooperative_replacement();
 }
 
-extern "C" void mazewall_symbolization_replacement_end() noexcept {
+extern "C" __attribute__((visibility("default"))) void mazewall_symbolization_replacement_end() noexcept {
     if (!cooperative_replacement) return;
     cooperative_replacement = false;
     (void)symbolization_generation.end_cooperative_replacement();
@@ -2899,7 +2824,9 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void*)
             return JNI_ERR;
         }
     }
-    start_live_publisher();
+    if (!start_live_publisher()) {
+        return JNI_ERR;
+    }
     return JNI_OK;
 }
 
@@ -3015,12 +2942,7 @@ extern "C" JNIEXPORT void JNICALL Agent_OnUnload(JavaVM* vm) {
     }
     JNIEnv* env = nullptr;
     if (vm != nullptr && vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_8) == JNI_OK) {
-        if (const auto callback_class = callback_suppression_probe_class.exchange(nullptr, std::memory_order_acq_rel);
-            callback_class != nullptr) {
-            env->DeleteGlobalRef(callback_class);
-        }
-        callback_suppression_probe_ready.store(false, std::memory_order_release);
-        callback_suppression_probe_method.store(nullptr, std::memory_order_release);
+        mazewall::profiler::test_faults::cleanup_fault_state(env);
         clear_symbolization_caches(env);
     }
 }

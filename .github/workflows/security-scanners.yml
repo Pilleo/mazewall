@@ -74,7 +74,7 @@ jobs:
                       -j"$(nproc)"
                   cmake -S profiler-jvmti-ebpf/native -B "$RUNNER_TEMP/codeql-jvmti-ebpf-native-build"
                   cmake --build "$RUNNER_TEMP/codeql-jvmti-ebpf-native-build" \
-                      --target mazewall_jvmti_ebpf_profiler \
+                      --target mazewall_jvmti_ebpf_profiler mazewall_stack_slot \
                       -j"$(nproc)"
             - name: Perform CodeQL Analysis
               uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7

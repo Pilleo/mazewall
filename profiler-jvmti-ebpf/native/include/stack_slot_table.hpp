@@ -20,6 +20,28 @@
 
 namespace mazewall::stack_slot {
 
+inline constexpr uint32_t kMaxNestingDepth = 16u;
+
+enum class EnterAction : uint8_t {
+    Capture = 0u,
+    SkipSelfReentrant = 1u,
+    DepthExceeded = 2u,
+};
+
+struct SlotSnapshot {
+    uint64_t invocation_id{0u};
+    uint64_t symbol_generation{0u};
+    uint32_t flags{0u};
+    uint32_t binding_kind{MW_BINDING_UNKNOWN};
+    uint32_t depth{0u};
+    mw_stack_slot_frame_v1 frames[kMaxFrames];
+};
+
+struct SlotNestingMeta {
+    uint32_t nesting_depth{0u};
+    bool in_enter_boundary{false};
+};
+
 [[nodiscard]] inline int32_t current_tid() noexcept {
     return static_cast<int32_t>(::syscall(SYS_gettid));
 }
@@ -211,6 +233,28 @@ public:
         return nullptr;
     }
 
+    [[nodiscard]] SlotNestingMeta* meta_for_slot(mw_stack_slot_v1* slot) noexcept {
+        if (slot == nullptr || slot < slots_ || slot >= slots_ + kMaxSlots) {
+            return nullptr;
+        }
+        return &slot_meta_[static_cast<std::size_t>(slot - slots_)];
+    }
+
+    static void snapshot_slot(const mw_stack_slot_v1& slot, SlotSnapshot& out) noexcept {
+        out.flags = slot.flags;
+        out.invocation_id = slot.invocation_id;
+        out.symbol_generation = slot.symbol_generation;
+        out.binding_kind = slot.binding_kind;
+        const uint32_t clamped_depth = (slot.depth > kMaxFrames) ? kMaxFrames : slot.depth;
+        out.depth = clamped_depth;
+        if (clamped_depth > 0u) {
+            std::memcpy(
+                out.frames,
+                slot.frames,
+                static_cast<std::size_t>(clamped_depth) * sizeof(mw_stack_slot_frame_v1));
+        }
+    }
+
     [[nodiscard]] mw_stack_slot_v1* acquire_slot(int32_t tid) noexcept {
         if (tid <= 0) {
             return nullptr;
@@ -227,6 +271,7 @@ public:
                     tid,
                     std::memory_order_acq_rel,
                     std::memory_order_relaxed)) {
+                slot_meta_[i] = {};
                 clear_slot(slots_[i]);
                 return &slots_[i];
             }
@@ -239,6 +284,9 @@ public:
             return;
         }
         if (mw_stack_slot_v1* slot = find_slot(tid); slot != nullptr) {
+            if (SlotNestingMeta* meta = meta_for_slot(slot); meta != nullptr) {
+                *meta = {};
+            }
             clear_slot(*slot);
             slot->tid.store(0, std::memory_order_release);
         }
@@ -359,33 +407,168 @@ public:
         }
     }
 
-    // RAII scope guard that clears MW_SLOT_FLAG_ACTIVE (flags=0, depth=0, even seq) on exit.
-    // Preserves caller errno across slot clear.
+    // RAII guard for SlotNestingMeta::in_enter_boundary (resets to false on every return path).
+    class InBoundaryGuard final {
+    public:
+        explicit InBoundaryGuard(SlotNestingMeta* meta) noexcept : meta_(meta) {
+            if (meta_ != nullptr) {
+                meta_->in_enter_boundary = true;
+            }
+        }
+        ~InBoundaryGuard() noexcept {
+            if (meta_ != nullptr) {
+                meta_->in_enter_boundary = false;
+            }
+        }
+
+        InBoundaryGuard(const InBoundaryGuard&) = delete;
+        InBoundaryGuard& operator=(const InBoundaryGuard&) = delete;
+        InBoundaryGuard(InBoundaryGuard&&) = delete;
+        InBoundaryGuard& operator=(InBoundaryGuard&&) = delete;
+
+    private:
+        SlotNestingMeta* meta_;
+    };
+
+    // RAII scope guard supporting nested reentrant save/restore (zero heap/TLS allocs)
+    // as well as legacy 1-arg clear-only mode. Preserves caller errno on all paths.
     class SlotScope final {
     public:
-        explicit SlotScope(mw_stack_slot_v1* slot) noexcept : slot_(slot) {}
-        ~SlotScope() noexcept { clear(); }
+        SlotScope() noexcept = default;
+
+        explicit SlotScope(mw_stack_slot_v1* slot) noexcept
+            : slot_(slot), simple_mode_(true) {}
+
+        SlotScope(
+            StackSlotTable* table,
+            mw_stack_slot_v1* slot,
+            const std::atomic<bool>* shutting_down) noexcept
+            : table_(table), slot_(slot), shutting_down_(shutting_down) {}
+
+        ~SlotScope() noexcept { exit(); }
 
         SlotScope(const SlotScope&) = delete;
         SlotScope& operator=(const SlotScope&) = delete;
         SlotScope(SlotScope&&) = delete;
         SlotScope& operator=(SlotScope&&) = delete;
 
-        void clear() noexcept {
-            if (slot_ != nullptr) {
-                const int saved_errno = errno;
-                clear_slot(*slot_);
-                slot_ = nullptr;
-                errno = saved_errno;
+        void bind(
+            StackSlotTable* table,
+            mw_stack_slot_v1* slot,
+            const std::atomic<bool>* shutting_down) noexcept {
+            if (slot_ != nullptr || entered_) {
+                exit();
             }
+            table_ = table;
+            slot_ = slot;
+            shutting_down_ = shutting_down;
+            simple_mode_ = false;
+            has_saved_ = false;
+            entered_ = false;
         }
 
+        [[nodiscard]] EnterAction enter() noexcept {
+            if (table_ == nullptr || slot_ == nullptr || simple_mode_ || entered_) {
+                return EnterAction::SkipSelfReentrant;
+            }
+            SlotNestingMeta* meta = table_->meta_for_slot(slot_);
+            if (meta == nullptr || meta->in_enter_boundary) {
+                return EnterAction::SkipSelfReentrant;
+            }
+
+            const int saved_errno = errno;
+            InBoundaryGuard guard(meta);
+
+            if (meta->nesting_depth > 0u) {
+                if ((slot_->flags & MW_SLOT_FLAG_ACTIVE) != 0u) {
+                    snapshot_slot(*slot_, saved_);
+                    has_saved_ = true;
+                }
+                clear_slot(*slot_);
+            }
+
+            const bool exceeded = (meta->nesting_depth >= kMaxNestingDepth);
+            ++meta->nesting_depth;
+            entered_ = true;
+
+            errno = saved_errno;
+            return exceeded ? EnterAction::DepthExceeded : EnterAction::Capture;
+        }
+
+        void exit() noexcept {
+            if (slot_ == nullptr) {
+                return;
+            }
+            const int saved_errno = errno;
+            if (simple_mode_) {
+                clear_slot(*slot_);
+                slot_ = nullptr;
+                simple_mode_ = false;
+                errno = saved_errno;
+                return;
+            }
+            if (!entered_) {
+                slot_ = nullptr;
+                table_ = nullptr;
+                shutting_down_ = nullptr;
+                errno = saved_errno;
+                return;
+            }
+
+            SlotNestingMeta* meta = (table_ != nullptr) ? table_->meta_for_slot(slot_) : nullptr;
+            if (meta != nullptr && meta->nesting_depth > 0u) {
+                --meta->nesting_depth;
+            }
+
+            if (has_saved_) {
+                if (shutting_down_ != nullptr && shutting_down_->load(std::memory_order_acquire)) {
+                    clear_slot(*slot_);
+                } else {
+                    const uint64_t current_gen =
+                        (table_ != nullptr) ? table_->current_symbol_generation() : saved_.symbol_generation;
+                    uint32_t restored_flags = saved_.flags;
+                    if ((restored_flags & MW_SLOT_FLAG_VIRTUAL_THREAD) == 0u &&
+                        saved_.depth > 0u &&
+                        current_gen != saved_.symbol_generation) {
+                        restored_flags |= MW_SLOT_FLAG_GENERATION_INVALID;
+                    }
+                    publish_slot(
+                        *slot_,
+                        restored_flags,
+                        saved_.invocation_id,
+                        current_gen,
+                        saved_.binding_kind,
+                        saved_.frames,
+                        saved_.depth);
+                }
+            } else if (meta == nullptr || meta->nesting_depth == 0u) {
+                clear_slot(*slot_);
+            }
+
+            has_saved_ = false;
+            entered_ = false;
+            slot_ = nullptr;
+            table_ = nullptr;
+            shutting_down_ = nullptr;
+            errno = saved_errno;
+        }
+
+        void clear() noexcept { exit(); }
+
     private:
-        mw_stack_slot_v1* slot_;
+        StackSlotTable* table_{nullptr};
+        mw_stack_slot_v1* slot_{nullptr};
+        const std::atomic<bool>* shutting_down_{nullptr};
+        bool has_saved_{false};
+        bool entered_{false};
+        bool simple_mode_{false};
+        SlotSnapshot saved_;
     };
 
 private:
     alignas(64) mw_stack_slot_v1 slots_[kMaxSlots]{};
+    // Process-private sidecar outside slots_[] (invisible to process_vm_readv).
+    SlotNestingMeta slot_meta_[kMaxSlots]{};
     mw_stack_dict_v1 dict_{};
     std::atomic<uint64_t> invocation_counter_{0u};
     std::atomic<uint64_t> symbol_generation_{1u};
