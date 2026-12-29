@@ -167,6 +167,7 @@ tasks.register<Test>("integrationTest") {
 dependencies {
     api(project(":sbob:runtime"))
     api(project(":sbob:agent"))
+    implementation(project(":sbob:adapters"))
     api(platform(libs.spring.boot4.bom))
     api("org.springframework:spring-context")
     compileOnly("org.springframework.boot:spring-boot")

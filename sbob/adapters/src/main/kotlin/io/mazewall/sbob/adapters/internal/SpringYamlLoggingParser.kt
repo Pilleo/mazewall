@@ -1,4 +1,4 @@
-package io.mazewall.sbob.spring.internal
+package io.mazewall.sbob.adapters.internal
 
 import io.mazewall.sbob.core.internal.BoundedYamlConfigLoader
 
@@ -8,8 +8,8 @@ import io.mazewall.sbob.core.internal.BoundedYamlConfigLoader
  * Thin wrapper delegating Spring `application.yml` / `application.yaml` parsing to `:sbob:core`'s
  * bounded `snakeyaml-engine` loader ([BoundedYamlConfigLoader]).
  */
-internal object SpringYamlLoggingParser {
-    fun parseDocuments(
+public object SpringYamlLoggingParser {
+    public fun parseDocuments(
         rawYaml: String,
         sourcePath: String,
     ): List<Any?> =

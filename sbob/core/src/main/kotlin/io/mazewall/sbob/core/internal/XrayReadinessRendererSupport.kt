@@ -86,6 +86,8 @@ internal object XrayReadinessRendererSupport {
             put("tier", status.tier.name)
             put("rank", status.tier.rank)
             put("blockingArtifacts", strArr(status.blockingArtifacts))
+            put("appReachableBlockingArtifacts", strArr(status.appReachableBlockingArtifacts))
+            put("jarOnlyBlockingArtifacts", strArr(status.jarOnlyBlockingArtifacts))
             put("clinitBlockerCount", status.clinitBlockerCount)
             put("nonClinitBlockerCount", status.nonClinitBlockerCount)
             put("caveats", strArr(status.caveats))
@@ -117,8 +119,10 @@ internal object XrayReadinessRendererSupport {
         val rootSuffix = readiness.runsAsRootAdvisory?.let { " (advisory: runsAsRoot=$it)" }.orEmpty()
         sb.appendLine("ENFORCEMENT READINESS$rootSuffix")
         for (status in readiness.controls) {
+            val reachSuffix = formatReachabilityBreakdown(status)
             sb.appendLine(
-                "  ${status.control.name}: ${status.tier.name} (rank=${status.tier.rank}) — ${MarkdownSanitizer.sanitizeTerminal(status.rationale)}",
+                "  ${status.control.name}: ${status.tier.name} (rank=${status.tier.rank}) — " +
+                    "${MarkdownSanitizer.sanitizeTerminal(status.rationale)}$reachSuffix",
             )
         }
     }
@@ -134,11 +138,16 @@ internal object XrayReadinessRendererSupport {
         sb.appendLine("| Control | Tier | Rank | Blockers (`<clinit>`/other) | Rationale |")
         sb.appendLine("|---|---|---|---|---|")
         for (status in readiness.controls) {
-            val counts = "${status.blockingArtifacts.size} (${status.clinitBlockerCount}/${status.nonClinitBlockerCount})"
+            val counts = "${status.blockingArtifacts.size} (${status.clinitBlockerCount}/${status.nonClinitBlockerCount})${formatReachabilityBreakdown(status)}"
             sb.appendLine(
                 "| `${status.control.name}` | `${status.tier.name}` | `${status.tier.rank}` | $counts | ${MarkdownSanitizer.sanitizeMd(status.rationale)} |",
             )
         }
+    }
+
+    private fun formatReachabilityBreakdown(status: ControlReadinessStatus): String {
+        if (status.appReachableBlockingArtifacts.isEmpty() && status.jarOnlyBlockingArtifacts.isEmpty()) return ""
+        return " (appReachable=${status.appReachableBlockingArtifacts.size}, jarOnly=${status.jarOnlyBlockingArtifacts.size})"
     }
 
     fun appendTextReadinessDiffs(

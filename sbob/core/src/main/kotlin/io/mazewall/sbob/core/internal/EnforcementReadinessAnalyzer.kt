@@ -38,9 +38,13 @@ internal object EnforcementReadinessAnalyzer {
             JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD,
         )
 
-    private class ControlAccumulator {
+    private class ControlAccumulator(
+        val trackReachability: Boolean,
+    ) {
         var tier: ControlReadinessTier = ControlReadinessTier.STATICALLY_CLEAN
         val blockingArtifacts = TreeSet<String>()
+        val appReachableBlockingArtifacts = TreeSet<String>()
+        val jarOnlyBlockingArtifacts = TreeSet<String>()
         var clinitBlockerCount = 0
         var nonClinitBlockerCount = 0
         val caveats = TreeSet<String>()
@@ -50,19 +54,37 @@ internal object EnforcementReadinessAnalyzer {
                 tier = candidate
             }
         }
+
+        fun recordPostureBlocker(id: String) {
+            if (blockingArtifacts.add(id)) {
+                nonClinitBlockerCount++
+            }
+            if (trackReachability) {
+                appReachableBlockingArtifacts.add(id)
+            }
+        }
     }
 
-    fun analyze(report: XrayReport): XrayEnforcementReadiness =
-        XrayEnforcementReadiness(
-            controls = EnforcementControl.entries.map { control -> evaluateControl(report, control) },
+    fun analyze(report: XrayReport): XrayEnforcementReadiness {
+        val trackReachability = hasReachabilityData(report)
+        return XrayEnforcementReadiness(
+            controls = EnforcementControl.entries.map { control -> evaluateControl(report, control, trackReachability) },
             runsAsRootAdvisory = report.imageContext?.runsAsRoot,
         )
+    }
+
+    private fun hasReachabilityData(report: XrayReport): Boolean =
+        report.appPackagePrefixes.isNotEmpty() ||
+            report.artifacts.any { art ->
+                art.appReachableEffects.isNotEmpty() || art.witnesses.any { w -> w.reachability != null }
+            }
 
     private fun evaluateControl(
         report: XrayReport,
         control: EnforcementControl,
+        trackReachability: Boolean,
     ): ControlReadinessStatus {
-        val acc = ControlAccumulator()
+        val acc = ControlAccumulator(trackReachability)
         if (report.completeness == XrayCompleteness.PARTIAL_UNVERIFIED) {
             acc.raiseTier(ControlReadinessTier.INCOMPLETE_SCAN)
             acc.caveats.add("PARTIAL_UNVERIFIED")
@@ -75,9 +97,7 @@ internal object EnforcementReadinessAnalyzer {
             evaluateArtifact(artifact, control, acc)
         }
         if (control == EnforcementControl.NO_EXEC && report.imageContext?.shellWrappedEntrypoint == true) {
-            if (acc.blockingArtifacts.add("<image>:shell-entrypoint")) {
-                acc.nonClinitBlockerCount++
-            }
+            acc.recordPostureBlocker("<image>:shell-entrypoint")
             acc.raiseTier(ControlReadinessTier.APP_OR_POSTURE_BLOCKED)
         }
         for (gap in report.guaranteeGaps) {
@@ -93,6 +113,8 @@ internal object EnforcementReadinessAnalyzer {
             nonClinitBlockerCount = acc.nonClinitBlockerCount,
             caveats = caveats,
             rationale = buildRationale(acc.tier, blockers, acc.clinitBlockerCount, acc.nonClinitBlockerCount, caveats),
+            appReachableBlockingArtifacts = acc.appReachableBlockingArtifacts.toList(),
+            jarOnlyBlockingArtifacts = acc.jarOnlyBlockingArtifacts.toList(),
         )
     }
 
@@ -102,15 +124,45 @@ internal object EnforcementReadinessAnalyzer {
         acc: ControlAccumulator,
     ) {
         if (!blocksControl(artifact, control)) return
+        val clinitBlocked = hasClinitBlocker(artifact, control)
         if (acc.blockingArtifacts.add(artifact.id)) {
-            if (hasClinitBlocker(artifact, control)) {
+            if (clinitBlocked) {
                 acc.clinitBlockerCount++
             } else {
                 acc.nonClinitBlockerCount++
             }
         }
+        if (acc.trackReachability) {
+            val isReachableOrProcessWide =
+                clinitBlocked ||
+                    hasAppReachableControlEffect(artifact, control) ||
+                    hasProcessWideNativeBlocker(artifact, control)
+            if (isReachableOrProcessWide) {
+                acc.appReachableBlockingArtifacts.add(artifact.id)
+            } else {
+                acc.jarOnlyBlockingArtifacts.add(artifact.id)
+            }
+        }
         acc.raiseTier(blockerTierFor(artifact))
     }
+
+    private fun hasAppReachableControlEffect(
+        artifact: XrayArtifactReport,
+        control: EnforcementControl,
+    ): Boolean =
+        when (control) {
+            EnforcementControl.NO_EXEC -> JvmEffect.JVM_EFFECT_PROCESS_EXEC in artifact.appReachableEffects
+            EnforcementControl.NO_NETWORK -> artifact.appReachableEffects.any { it in networkEffects }
+            EnforcementControl.READ_ONLY_FS -> JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in artifact.appReachableEffects
+            EnforcementControl.NO_NATIVE_FFI -> artifact.appReachableEffects.any { it in nativeEffects }
+        }
+
+    private fun hasProcessWideNativeBlocker(
+        artifact: XrayArtifactReport,
+        control: EnforcementControl,
+    ): Boolean =
+        control == EnforcementControl.NO_NATIVE_FFI &&
+            (XrayRiskFlag.NATIVE_OR_FFI_CODE in artifact.riskFlags || artifact.requiresNativeAccess || artifact.bundledNativeLibraries.isNotEmpty())
 
     private fun blocksControl(
         artifact: XrayArtifactReport,
@@ -200,9 +252,7 @@ internal object EnforcementReadinessAnalyzer {
     ) {
         if (isNativeAgentGap(gap)) {
             if (control == EnforcementControl.NO_NATIVE_FFI) {
-                if (acc.blockingArtifacts.add(gap.subject)) {
-                    acc.nonClinitBlockerCount++
-                }
+                acc.recordPostureBlocker(gap.subject)
                 acc.raiseTier(ControlReadinessTier.APP_OR_POSTURE_BLOCKED)
             } else {
                 acc.caveats.add("${gap.code.name}:${gap.subject}")

@@ -48,7 +48,30 @@ public data class ControlReadinessStatus(
     public val nonClinitBlockerCount: Int = 0,
     public val caveats: List<String> = emptyList(),
     public val rationale: String,
-)
+    public val appReachableBlockingArtifacts: List<String> = emptyList(),
+    public val jarOnlyBlockingArtifacts: List<String> = emptyList(),
+) {
+    /** Binary-compatible 7-argument constructor omitting reachability breakdown lists. */
+    public constructor(
+        control: EnforcementControl,
+        tier: ControlReadinessTier,
+        blockingArtifacts: List<String>,
+        clinitBlockerCount: Int,
+        nonClinitBlockerCount: Int,
+        caveats: List<String>,
+        rationale: String,
+    ) : this(
+        control = control,
+        tier = tier,
+        blockingArtifacts = blockingArtifacts,
+        clinitBlockerCount = clinitBlockerCount,
+        nonClinitBlockerCount = nonClinitBlockerCount,
+        caveats = caveats,
+        rationale = rationale,
+        appReachableBlockingArtifacts = emptyList(),
+        jarOnlyBlockingArtifacts = emptyList(),
+    )
+}
 
 /** Derived per-process enforcement readiness summary across all [EnforcementControl] values. */
 public data class XrayEnforcementReadiness(

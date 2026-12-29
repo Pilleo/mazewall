@@ -11,8 +11,13 @@ import kotlinx.serialization.json.put
 
 // @ref: docs/architecture/proposal-sbob-dependency-xray.md
 
-/** Deterministic, reflection-free renderers for [XrayComparisonReport] (`text`, `markdown`, `json`). */
+/** Deterministic, reflection-free renderers for [XrayComparisonReport] (`text`, `markdown`, `json`, and offline HTML). */
 internal object XrayComparisonRenderer {
+    private const val HTML_TEMPLATE_PATH = "/io/mazewall/sbob/core/xray-compare-report.html"
+    private const val HTML_DATA_PLACEHOLDER = "/*__SBOB_XRAY_COMPARE_JSON__*/"
+
+    fun renderHtml(report: XrayComparisonReport): String = XrayHtmlTemplateSupport.renderInlineJsonHtml(HTML_TEMPLATE_PATH, HTML_DATA_PLACEHOLDER, renderJson(report))
+
     fun renderText(report: XrayComparisonReport): String =
         buildString {
             appendLine("SBoB X-Ray Comparison (${report.candidates.size} candidates)")

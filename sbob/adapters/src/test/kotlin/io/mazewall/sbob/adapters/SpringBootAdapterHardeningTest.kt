@@ -1,5 +1,7 @@
-package io.mazewall.sbob.spring
+package io.mazewall.sbob.adapters
 
+import io.mazewall.sbob.adapters.internal.SpringLoggingConfigAnalyzer
+import io.mazewall.sbob.adapters.internal.SpringPropertiesMergeSupport
 import io.mazewall.sbob.core.AttributionRootKind
 import io.mazewall.sbob.core.FatJarUniverse
 import io.mazewall.sbob.core.JarSealer
@@ -9,8 +11,6 @@ import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.TriggerType
-import io.mazewall.sbob.spring.internal.SpringLoggingConfigAnalyzer
-import io.mazewall.sbob.spring.internal.SpringPropertiesMergeSupport
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -416,7 +416,7 @@ class SpringBootAdapterHardeningTest {
             logging: { <<: *base, 'file': { "name": "/var/log/ok.log" } }
             """.trimIndent()
         val docs =
-            io.mazewall.sbob.spring.internal.SpringYamlLoggingParser
+            io.mazewall.sbob.adapters.internal.SpringYamlLoggingParser
                 .parseDocuments(richFlow, "application.yml")
         assertTrue(docs.isNotEmpty())
 
@@ -435,7 +435,7 @@ class SpringBootAdapterHardeningTest {
         for (bad in malformedSamples) {
             val ex =
                 assertThrows<SbobFailureException> {
-                    io.mazewall.sbob.spring.internal.SpringYamlLoggingParser
+                    io.mazewall.sbob.adapters.internal.SpringYamlLoggingParser
                         .parseDocuments(bad, "bad.yml")
                 }
             assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, ex.exitCode)

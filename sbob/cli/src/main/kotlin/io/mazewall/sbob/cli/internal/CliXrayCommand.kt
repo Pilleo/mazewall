@@ -11,7 +11,7 @@ import java.util.Locale
 // @ref: docs/architecture/proposal-sbob-dependency-xray.md
 
 internal object CliXrayCommand {
-    private val inputFlags = listOf("image", "rootfs-dir", "jar", "dir")
+    private val inputFlags = listOf("image", "rootfs-dir", "jar", "dir", "gav")
     private val multiOutputSpecs =
         listOf(
             "json-out" to XrayOutputFormat.JSON,
@@ -24,7 +24,8 @@ internal object CliXrayCommand {
         parsed: ParsedCliArgs,
         out: PrintWriter,
     ) {
-        val (mode, targetPath) = CliXrayOptionsSupport.resolveSingleInput(parsed, inputFlags)
+        val (mode, targetRaw) = resolveTarget(parsed)
+        CliXrayTargetSupport.validateGavSupportFlags(parsed, hasGav = mode == "gav")
         val format = parseFormat(parsed.optionalSingle("format"))
         val options = CliXrayOptionsSupport.parseOptions(parsed)
         val outputPath = parsed.optionalSingle("output")?.let(Path::of)
@@ -41,7 +42,12 @@ internal object CliXrayCommand {
             targets,
             options.extraSinksPaths.map { "--extra-sinks" to it },
         )
-        val report = CliXrayOptionsSupport.scanTarget(mode, targetPath, options)
+        val report =
+            if (mode == "gav") {
+                CliXrayTargetSupport.scanGav(targetRaw, parsed, options)
+            } else {
+                CliXrayOptionsSupport.scanTarget(mode, Path.of(targetRaw), options)
+            }
         val renderedByFormat = mutableMapOf<XrayOutputFormat, String>()
         for ((_, fmt, dest) in multiOutputs) {
             val content = renderedByFormat.getOrPut(fmt) { report.render(fmt) }
@@ -50,6 +56,35 @@ internal object CliXrayCommand {
         val rendered = renderedByFormat.getOrPut(format) { report.render(format) }
         outputPath?.let { CliXrayOptionsSupport.writeUtf8File(it, rendered, "X-Ray output") }
         val htmlSummaryPath = outputPath ?: multiOutputs.firstOrNull { (_, fmt, _) -> fmt == XrayOutputFormat.HTML }?.third
+        emitStdout(out, report, format, htmlSummaryPath, rendered)
+        if (report.completeness == XrayCompleteness.PARTIAL_UNVERIFIED && !parsed.hasFlag("allow-partial")) {
+            throw SbobFailureException(
+                ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                "X-Ray scan for '${report.subjectName}' is PARTIAL_UNVERIFIED " +
+                    "(${report.unanalyzedArtifactCount} unanalyzed artifact(s), " +
+                    "${report.guaranteeGaps.size} gap(s)); pass --allow-partial to accept incomplete results",
+            )
+        }
+    }
+
+    private fun resolveTarget(parsed: ParsedCliArgs): Pair<String, String> {
+        CliXrayTargetSupport.rejectMixedPositionalFlags(parsed, inputFlags)
+        return if (parsed.positionals.isNotEmpty()) {
+            val (posMode, posPath) =
+                CliXrayTargetSupport.classifyPositionalTarget(parsed.positionals.single(), allowJsonReport = false)
+            posMode to posPath.toString()
+        } else {
+            CliXrayTargetSupport.resolveSingleRawInput(parsed, inputFlags)
+        }
+    }
+
+    private fun emitStdout(
+        out: PrintWriter,
+        report: io.mazewall.sbob.core.XrayReport,
+        format: XrayOutputFormat,
+        htmlSummaryPath: Path?,
+        rendered: String,
+    ) {
         if (format == XrayOutputFormat.HTML && htmlSummaryPath != null) {
             val safeSubject = CliXrayOptionsSupport.sanitizeInline(report.subjectName)
             val safeHtmlPath = CliXrayOptionsSupport.sanitizeInline(htmlSummaryPath.toString())
@@ -63,14 +98,6 @@ internal object CliXrayCommand {
             if (!rendered.endsWith("\n")) {
                 out.println()
             }
-        }
-        if (report.completeness == XrayCompleteness.PARTIAL_UNVERIFIED && !parsed.hasFlag("allow-partial")) {
-            throw SbobFailureException(
-                ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
-                "X-Ray scan for '${report.subjectName}' is PARTIAL_UNVERIFIED " +
-                    "(${report.unanalyzedArtifactCount} unanalyzed artifact(s), " +
-                    "${report.guaranteeGaps.size} gap(s)); pass --allow-partial to accept incomplete results",
-            )
         }
     }
 

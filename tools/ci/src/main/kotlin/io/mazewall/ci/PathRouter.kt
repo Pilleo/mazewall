@@ -199,6 +199,7 @@ internal object PathRouter {
 
     private val PUBLISH_ONLY_EXACT = setOf(
         ".github/workflows/_publish-preview.yml",
+        ".github/workflows/_release-sbob-cli.yml",
     )
 
     private val NATIVE_TRIGGER_PREFIXES = listOf(
@@ -275,6 +276,7 @@ internal object PathRouter {
         "SECURITY.md",
         "AGENTS.md",
         "CLAUDE.md",
+        "jbang-catalog.json",
     )
 
     fun classify(diff: PrDiffResult): RoutingDecision =

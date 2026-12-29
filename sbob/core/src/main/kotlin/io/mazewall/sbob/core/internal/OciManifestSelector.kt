@@ -29,6 +29,8 @@ internal object OciManifestSelector {
             "application/vnd.oci.image.index.v1+json",
             "application/vnd.docker.distribution.manifest.list.v2+json",
         )
+    private val supportedLayerSuffixes = listOf(".tar", ".tar+gzip", ".tar.gzip", ".tar+zstd", ".tar.zstd")
+    private val supportedPlainTarMediaTypes = setOf("application/tar", "application/x-tar")
 
     internal interface ArchiveBlobSource {
         fun exists(normalizedPath: String): Boolean
@@ -50,6 +52,7 @@ internal object OciManifestSelector {
         val configJson: String,
         val layerPaths: List<String>,
         val layerDigests: List<String?> = emptyList(),
+        val layerMediaTypes: List<String?> = emptyList(),
     )
 
     fun selectManifest(
@@ -168,11 +171,15 @@ internal object OciManifestSelector {
             abortPackaging("Requested --platform '$requestedPlatform' does not match OCI config platform '${configPlatform ?: "<unspecified>"}'")
         }
         val layersArr = manifestObj["layers"] as? JsonArray ?: abortPackaging("OCI manifest missing 'layers'")
-        val layerDigests =
-            layersArr.map { layer ->
-                strField(layer as? JsonObject, "digest")
-                    ?: abortPackaging("Invalid OCI manifest layer entry missing digest")
-            }
+        val layerDigests = ArrayList<String>(layersArr.size)
+        val layerMediaTypes = ArrayList<String?>(layersArr.size)
+        for (layer in layersArr) {
+            val layerObj = layer as? JsonObject ?: abortPackaging("Invalid OCI manifest layer entry missing digest")
+            layerDigests.add(strField(layerObj, "digest") ?: abortPackaging("Invalid OCI manifest layer entry missing digest"))
+            val layerMediaType = strField(layerObj, "mediaType")
+            validateLayerMediaType(layerMediaType, digest)
+            layerMediaTypes.add(layerMediaType)
+        }
         val layerPaths = layerDigests.map(::digestToBlobPath)
         return SelectedManifest(
             imageFormat = "oci-layout",
@@ -181,7 +188,20 @@ internal object OciManifestSelector {
             configJson = configJson,
             layerPaths = layerPaths,
             layerDigests = layerDigests,
+            layerMediaTypes = layerMediaTypes,
         )
+    }
+
+    private fun validateLayerMediaType(
+        mediaType: String?,
+        manifestDigest: String,
+    ) {
+        if (mediaType.isNullOrBlank()) return
+        val normalized = mediaType.substringBefore(';').trim().lowercase(Locale.ROOT)
+        val supported = normalized in supportedPlainTarMediaTypes || supportedLayerSuffixes.any { normalized.endsWith(it) }
+        if (!supported) {
+            abortPackaging("Unsupported OCI layer mediaType '$mediaType' in manifest '$manifestDigest'")
+        }
     }
 
     private fun readVerifiedBlobText(
@@ -306,6 +326,7 @@ internal object OciManifestSelector {
             configJson = configJson,
             layerPaths = layers,
             layerDigests = List(layers.size) { null },
+            layerMediaTypes = List(layers.size) { null },
         )
     }
 

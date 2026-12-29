@@ -22,6 +22,8 @@ class PathRouterTest {
             "LICENSE",
             ".github/dependabot.yml",
             ".github/workflows/_publish-preview.yml",
+            ".github/workflows/_release-sbob-cli.yml",
+            "jbang-catalog.json",
             ".gitignore",
             ".gitattributes",
             ".editorconfig",
@@ -454,6 +456,8 @@ class PathRouterTest {
                 "profiler/hotspot-agentless/main.go",
                 "profiler-jvmti-ebpf/README.md",
                 ".github/workflows/_publish-preview.yml",
+                ".github/workflows/_release-sbob-cli.yml",
+                "jbang-catalog.json",
             ),
         )
         assertEquals(

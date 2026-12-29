@@ -11,6 +11,7 @@ public enum class XrayDiffFormat {
     MARKDOWN,
     JSON,
     SARIF,
+    HTML,
 }
 
 /** Classification of a single artifact across baseline and candidate [XrayReport] snapshots. */
@@ -258,6 +259,7 @@ public data class XrayDiffReport(
             XrayDiffFormat.MARKDOWN -> toMarkdown()
             XrayDiffFormat.JSON -> toJson()
             XrayDiffFormat.SARIF -> toSarif()
+            XrayDiffFormat.HTML -> toHtml()
         }
 
     /** Renders a terminal-friendly diff summary keeping static guarantee disclaimers visible. */
@@ -271,4 +273,7 @@ public data class XrayDiffReport(
 
     /** Renders a SARIF 2.1.0 code-scanning report covering detected escalations. */
     public fun toSarif(): String = XrayDiffRenderer.renderSarif(this)
+
+    /** Renders a self-contained offline interactive HTML diff report. */
+    public fun toHtml(): String = XrayDiffRenderer.renderHtml(this)
 }

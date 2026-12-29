@@ -1,7 +1,12 @@
+import io.mazewall.build.BuildPolicy
+import io.mazewall.build.configureJvmRelease
+
 plugins {
     id("mazewall.java-quality-conventions")
     id("mazewall.publishing-conventions")
 }
+
+configureJvmRelease(BuildPolicy.COMPAT_JAVA_RELEASE)
 
 description = "Zero-dependency CLASS-retention annotations for SBoB static reachability binding"
 

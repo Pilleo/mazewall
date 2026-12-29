@@ -11,8 +11,8 @@ kotlin {
 
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
-        freeCompilerArgs.add("-Xjdk-release=${BuildPolicy.RELEASE_VERSION}")
+        jvmTarget.convention(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
+        freeCompilerArgs.addAll(jvmTarget.map { listOf("-Xjdk-release=${it.target}") })
         if (project.path != ":detekt-rules" && !project.path.startsWith(":sbob:")) {
             freeCompilerArgs.add("-opt-in=io.mazewall.platform.lifecycle.MazewallInternal")
         }

@@ -1,0 +1,265 @@
+name: Release SBoB CLI
+
+on:
+    workflow_call:
+
+permissions: {}
+
+jobs:
+    build-cli-distributions:
+        name: Build CLI (${{ matrix.platform }})
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 30
+        permissions:
+            contents: read
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - os: ubuntu-26.04
+                      platform: linux-x64
+                      archive_ext: tar.gz
+                    - os: macos-15
+                      platform: darwin-aarch64
+                      archive_ext: tar.gz
+                    - os: windows-2025
+                      platform: windows-x64
+                      archive_ext: zip
+        steps:
+            - name: Checkout Code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+            - name: Validate Release Tag
+              id: release
+              shell: bash
+              env:
+                  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+              run: |
+                  set -euo pipefail
+                  if [[ -z "${GITHUB_REF_NAME:-}" || -z "${GITHUB_SHA:-}" || -z "${DEFAULT_BRANCH:-}" ]]; then
+                      echo "Missing required ref, commit, or default branch context" >&2
+                      exit 1
+                  fi
+                  if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
+                      echo "Invalid release tag: $GITHUB_REF_NAME" >&2
+                      exit 1
+                  fi
+                  git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/$DEFAULT_BRANCH"
+                  printf 'version=%s\n' "${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            - name: Set up JDK 25
+              uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+              with:
+                  java-version: "25"
+                  distribution: temurin
+            - name: Build CLI Bundle and jlink Archive
+              shell: bash
+              env:
+                  RELEASE_VERSION: ${{ steps.release.outputs.version }}
+                  DIST_PLATFORM: ${{ matrix.platform }}
+              run: |
+                  set -euo pipefail
+                  ./gradlew \
+                      -PmazewallPublishVersion="$RELEASE_VERSION" \
+                      -Psbob.dist.platform="$DIST_PLATFORM" \
+                      :sbob:cli:cliBundleJar \
+                      :sbob:cli:cliJlinkArchive \
+                      --no-build-cache --no-configuration-cache --no-daemon --console=plain
+            - name: Smoke Test and Stage Distribution Assets
+              shell: bash
+              env:
+                  RELEASE_VERSION: ${{ steps.release.outputs.version }}
+                  DIST_PLATFORM: ${{ matrix.platform }}
+                  ARCHIVE_EXT: ${{ matrix.archive_ext }}
+              run: |
+                  set -euo pipefail
+                  sha256_of() {
+                      if command -v sha256sum >/dev/null 2>&1; then
+                          sha256sum "$1" | awk '{print $1}'
+                      else
+                          shasum -a 256 "$1" | awk '{print $1}'
+                      fi
+                  }
+                  write_sidecar() {
+                      local file_path="$1"
+                      local base_name
+                      base_name="$(basename "$file_path")"
+                      printf '%s  %s\n' "$(sha256_of "$file_path")" "$base_name" > "${file_path}.sha256"
+                  }
+
+                  base_dir="sbob-cli-${RELEASE_VERSION}-${DIST_PLATFORM}"
+                  archive_name="${base_dir}.${ARCHIVE_EXT}"
+                  archive_src="sbob/cli/build/distributions/${archive_name}"
+                  test -s "$archive_src"
+
+                  smoke_dir="${RUNNER_TEMP}/sbob-smoke-${DIST_PLATFORM}"
+                  rm -rf "$smoke_dir"
+                  mkdir -p "$smoke_dir"
+                  if [[ "$ARCHIVE_EXT" == "zip" ]]; then
+                      unzip -q "$archive_src" -d "$smoke_dir"
+                      win_bat="$(cygpath -w "${smoke_dir}/${base_dir}/bin/sbob.bat")"
+                      ver_out="$(cmd.exe //c "$win_bat" --version)"
+                      cmd.exe //c "$win_bat" xray --help >/dev/null
+                  else
+                      tar -xzf "$archive_src" -C "$smoke_dir"
+                      ver_out="$("${smoke_dir}/${base_dir}/bin/sbob" --version)"
+                      "${smoke_dir}/${base_dir}/bin/sbob" xray --help >/dev/null
+                  fi
+                  echo "Smoke test version output: $ver_out"
+                  if [[ "$ver_out" != *"sbob ${RELEASE_VERSION}"* ]]; then
+                      echo "Unexpected --version output: $ver_out (expected sbob ${RELEASE_VERSION})" >&2
+                      exit 1
+                  fi
+
+                  stage_dir="${RUNNER_TEMP}/sbob-dist-out"
+                  rm -rf "$stage_dir"
+                  mkdir -p "$stage_dir"
+                  cp "$archive_src" "${stage_dir}/${archive_name}"
+                  write_sidecar "${stage_dir}/${archive_name}"
+
+                  if [[ "$DIST_PLATFORM" == "linux-x64" ]]; then
+                      versioned_jar="sbob-cli-${RELEASE_VERSION}-all.jar"
+                      jar_src="sbob/cli/build/libs/${versioned_jar}"
+                      test -s "$jar_src"
+                      cp "$jar_src" "${stage_dir}/${versioned_jar}"
+                      write_sidecar "${stage_dir}/${versioned_jar}"
+                      cp "$jar_src" "${stage_dir}/sbob-cli-all.jar"
+                      write_sidecar "${stage_dir}/sbob-cli-all.jar"
+                  fi
+            - name: Upload Distribution Artifact
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: sbob-cli-dist-${{ matrix.platform }}
+                  path: ${{ runner.temp }}/sbob-dist-out
+                  retention-days: 1
+                  if-no-files-found: error
+
+    publish-github-release:
+        name: Publish GitHub Release Assets
+        needs: [build-cli-distributions]
+        runs-on: ubuntu-26.04
+        timeout-minutes: 15
+        concurrency:
+            group: release-sbob-cli-${{ github.ref }}
+            cancel-in-progress: false
+        permissions:
+            contents: write
+        steps:
+            - name: Download Distribution Artifacts
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: sbob-cli-dist-*
+                  merge-multiple: true
+                  path: ${{ runner.temp }}/release-assets
+            - name: Verify Checksums and Publish Release
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  GH_REPO: ${{ github.repository }}
+                  TAG: ${{ github.ref_name }}
+              run: |
+                  set -euo pipefail
+                  if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
+                      echo "Invalid release tag: $TAG" >&2
+                      exit 1
+                  fi
+                  release_version="${TAG#v}"
+                  assets_dir="${RUNNER_TEMP}/release-assets"
+                  cd "$assets_dir" || exit 1
+                  shopt -s nullglob
+                  sidecars=(*.sha256)
+                  if [[ ${#sidecars[@]} -eq 0 ]]; then
+                      echo "No .sha256 sidecar files found in $assets_dir" >&2
+                      exit 1
+                  fi
+                  for sidecar in "${sidecars[@]}"; do
+                      sha256sum -c "$sidecar"
+                  done
+                  expected_files=(
+                      "sbob-cli-all.jar"
+                      "sbob-cli-${release_version}-all.jar"
+                      "sbob-cli-${release_version}-linux-x64.tar.gz"
+                      "sbob-cli-${release_version}-darwin-aarch64.tar.gz"
+                      "sbob-cli-${release_version}-windows-x64.zip"
+                  )
+                  for f in "${expected_files[@]}"; do
+                      test -s "$f"
+                      test -s "${f}.sha256"
+                  done
+                  LC_ALL=C sha256sum "${expected_files[@]}" | LC_ALL=C sort -k2 > SHA256SUMS.txt
+                  upload_files=("${expected_files[@]}" SHA256SUMS.txt)
+                  for f in "${expected_files[@]}"; do
+                      upload_files+=("${f}.sha256")
+                  done
+                  if gh release view "$TAG" >/dev/null 2>&1; then
+                      gh release upload "$TAG" --clobber "${upload_files[@]}"
+                  else
+                      create_args=("$TAG" --verify-tag --generate-notes)
+                      if [[ "$TAG" =~ -(alpha|beta|rc)\.[0-9]+$ ]]; then
+                          create_args+=(--prerelease)
+                      fi
+                      gh release create "${create_args[@]}" "${upload_files[@]}"
+                  fi
+
+    publish-ghcr-image:
+        name: Publish Distroless GHCR Image
+        needs: [build-cli-distributions]
+        runs-on: ubuntu-26.04
+        timeout-minutes: 20
+        concurrency:
+            group: release-sbob-cli-ghcr-${{ github.ref }}
+            cancel-in-progress: false
+        permissions:
+            contents: read
+            packages: write
+        steps:
+            - name: Checkout Code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Download Linux CLI Bundle
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: sbob-cli-dist-linux-x64
+                  path: ${{ runner.temp }}/ghcr-jar
+            - name: Build, Smoke Test, and Push GHCR Image
+              env:
+                  GHCR_ACTOR: ${{ github.actor }}
+                  GHCR_TOKEN: ${{ github.token }}
+                  GITHUB_REPO: ${{ github.repository }}
+                  TAG: ${{ github.ref_name }}
+              run: |
+                  set -euo pipefail
+                  if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
+                      echo "Invalid release tag: $TAG" >&2
+                      exit 1
+                  fi
+                  release_version="${TAG#v}"
+                  jar_dir="${RUNNER_TEMP}/ghcr-jar"
+                  (cd "$jar_dir" && sha256sum -c sbob-cli-all.jar.sha256)
+
+                  docker_ctx="${RUNNER_TEMP}/sbob-docker-ctx"
+                  rm -rf "$docker_ctx"
+                  mkdir -p "$docker_ctx"
+                  cp "${jar_dir}/sbob-cli-all.jar" "${docker_ctx}/sbob-cli-all.jar"
+
+                  image_repo="$(printf '%s' "$GITHUB_REPO" | tr '[:upper:]' '[:lower:]')"
+                  image_base="ghcr.io/${image_repo}/sbob"
+                  version_tag="${image_base}:${release_version}"
+
+                  docker build -f sbob/cli/Dockerfile -t "$version_tag" "$docker_ctx"
+                  smoke_out="$(docker run --rm "$version_tag" --version)"
+                  echo "Container smoke test version output: $smoke_out"
+                  if [[ "$smoke_out" != *"sbob ${release_version}"* ]]; then
+                      echo "Unexpected container --version output: $smoke_out (expected sbob ${release_version})" >&2
+                      exit 1
+                  fi
+
+                  printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
+                  trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+                  docker push "$version_tag"
+                  if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                      docker tag "$version_tag" "${image_base}:latest"
+                      docker push "${image_base}:latest"
+                  fi

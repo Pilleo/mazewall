@@ -64,11 +64,28 @@ public data class XrayCapabilityMatrixRow(
     public val uniqueToCandidateIndex: Int?,
 )
 
+/** Output format for [XrayComparisonReport.render]. */
+public enum class XrayComparisonFormat {
+    TEXT,
+    MARKDOWN,
+    JSON,
+    HTML,
+}
+
 /** Side-by-side comparison report across two or more candidate [XrayReport] snapshots. */
 public data class XrayComparisonReport(
     public val candidates: List<XrayComparisonCandidate>,
     public val matrix: List<XrayCapabilityMatrixRow>,
 ) {
+    /** Renders this comparison report in the requested [format]. */
+    public fun render(format: XrayComparisonFormat): String =
+        when (format) {
+            XrayComparisonFormat.TEXT -> toText()
+            XrayComparisonFormat.MARKDOWN -> toMarkdown()
+            XrayComparisonFormat.JSON -> toJson()
+            XrayComparisonFormat.HTML -> toHtml()
+        }
+
     /** Renders a terminal-friendly comparison summary with sanitized untrusted strings. */
     public fun toText(): String = XrayComparisonRenderer.renderText(this)
 
@@ -77,6 +94,9 @@ public data class XrayComparisonReport(
 
     /** Renders a deterministic reflection-free JSON comparison payload. */
     public fun toJson(): String = XrayComparisonRenderer.renderJson(this)
+
+    /** Renders a self-contained offline interactive HTML comparison report. */
+    public fun toHtml(): String = XrayComparisonRenderer.renderHtml(this)
 }
 
 /** Computes side-by-side capability and readiness comparisons across candidate [XrayReport] instances. */

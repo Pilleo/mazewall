@@ -82,8 +82,13 @@ private data class ResolvedLocation(
     val witnessKey: String?,
 )
 
-/** Deterministic renderers for [XrayDiffReport] (`text`, `markdown`, `json`, and SARIF 2.1.0). */
+/** Deterministic renderers for [XrayDiffReport] (`text`, `markdown`, `json`, SARIF 2.1.0, and offline HTML). */
 internal object XrayDiffRenderer {
+    private const val HTML_TEMPLATE_PATH = "/io/mazewall/sbob/core/xray-diff-report.html"
+    private const val HTML_DATA_PLACEHOLDER = "/*__SBOB_XRAY_DIFF_JSON__*/"
+
+    fun renderHtml(diff: XrayDiffReport): String = XrayHtmlTemplateSupport.renderInlineJsonHtml(HTML_TEMPLATE_PATH, HTML_DATA_PLACEHOLDER, renderJson(diff))
+
     fun renderText(diff: XrayDiffReport): String =
         buildString {
             val status = if (diff.hasEscalation) "ESCALATION DETECTED" else "NO ESCALATION DETECTED"

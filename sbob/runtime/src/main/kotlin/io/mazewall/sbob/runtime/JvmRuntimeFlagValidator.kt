@@ -1,5 +1,6 @@
 package io.mazewall.sbob.runtime
 
+import io.mazewall.sbob.core.internal.LoggingConfigAnalyzer
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.ProfilePolicy
 import io.mazewall.sbob.schema.RuntimeKind
@@ -38,17 +39,6 @@ public object JvmRuntimeFlagValidator {
     private const val MAX_SPRING_JSON_DEPTH = 32
     private const val MAX_SPRING_JSON_LENGTH = 1024 * 1024
     private const val SPRING_APP_JSON_NORMALIZED_KEY = "springapplicationjson"
-    private val normalizedLoggingOverrideKeys =
-        setOf(
-            "loggingfilename",
-            "loggingfilepath",
-            "loggerconfig",
-            "loggingconfig",
-            "logbackconfigurationfile",
-            "log4j2configurationfile",
-            "log4jconfigurationfile",
-            "javautilloggingconfigfile",
-        )
 
     private val externalLoaderProperties = setOf("loader.path", "loader.home", "loader.config.location")
     private val implicitJvmEnvOptionsKeys = setOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
@@ -56,7 +46,7 @@ public object JvmRuntimeFlagValidator {
 
     /** Returns true when [key] matches a known file-logging override after stripping `.`, `_`, and `-`. */
     @JvmStatic
-    public fun isLoggingOverrideKey(key: String): Boolean = normalizePropertyKey(key) in normalizedLoggingOverrideKeys
+    public fun isLoggingOverrideKey(key: String): Boolean = LoggingConfigAnalyzer.isLoggingOverrideKey(key)
 
     /** Validates Stage K0 startup JVM arguments, system properties, and sealed archive runtime properties. */
     public fun validateStartup(
@@ -245,25 +235,13 @@ public object JvmRuntimeFlagValidator {
         }
     }
 
-    private fun normalizePropertyKey(raw: String): String {
-        val lowered = raw.trim().lowercase(Locale.ROOT)
-        val out = StringBuilder(lowered.length)
-        for (ch in lowered) {
-            if (ch != '.' && ch != '_' && ch != '-') {
-                out.append(ch)
-            }
-        }
-        return out.toString()
-    }
-
     private fun findLoggingOverride(source: Map<String, String>): String? {
         for ((key, value) in source) {
             if (value.isBlank()) continue
-            val normalized = normalizePropertyKey(key)
-            if (normalized in normalizedLoggingOverrideKeys) {
+            if (isLoggingOverrideKey(key)) {
                 return key
             }
-            if (normalized == SPRING_APP_JSON_NORMALIZED_KEY) {
+            if (LoggingConfigAnalyzer.normalizePropertyKey(key) == SPRING_APP_JSON_NORMALIZED_KEY) {
                 findLoggingOverrideInJson(key, value)?.let { return it }
             }
         }

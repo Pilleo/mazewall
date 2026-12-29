@@ -19,12 +19,13 @@ import java.util.Locale
 // @ref: docs/architecture/proposal-sbob-xray-diff.md
 
 internal object CliXrayDiffCommand {
-    private val candidateFlags = listOf("candidate", "image", "rootfs-dir", "jar", "dir")
+    private val candidateFlags = listOf("candidate", "image", "rootfs-dir", "jar", "dir", "gav")
     private val multiOutputSpecs =
         listOf(
             "json-out" to XrayDiffFormat.JSON,
             "markdown-out" to XrayDiffFormat.MARKDOWN,
             "sarif-out" to XrayDiffFormat.SARIF,
+            "html-out" to XrayDiffFormat.HTML,
             "text-out" to XrayDiffFormat.TEXT,
         )
 
@@ -34,15 +35,24 @@ internal object CliXrayDiffCommand {
         val writeCandidatePath: Path?,
         val githubSummaryPath: Path?,
         val multiOutputs: List<Triple<String, XrayDiffFormat, Path>>,
+    ) {
+        fun htmlSummaryPath(): Path? = outputPath ?: multiOutputs.firstOrNull { (_, fmt, _) -> fmt == XrayDiffFormat.HTML }?.third
+    }
+
+    private data class ResolvedBaseline(
+        val mode: String,
+        val path: Path,
+        val validatedAbs: Path?,
     )
 
     private data class DiffContext(
+        val parsed: ParsedCliArgs,
         val mode: String,
-        val candidatePath: Path,
+        val candidateRaw: String,
+        val candidatePath: Path?,
         val options: DependencyXrayOptions,
         val policy: XrayPolicy?,
-        val baselinePath: Path,
-        val baselineAbs: Path,
+        val baseline: ResolvedBaseline,
         val outputs: OutputRequest,
     )
 
@@ -55,43 +65,90 @@ internal object CliXrayDiffCommand {
         if (updateBaseline && failOnEscalation) {
             CliFileIoSupport.failConfig("Conflicting flags: --update-baseline cannot be combined with --fail-on-escalation")
         }
-        val baselinePath = Path.of(parsed.requiredSingle("baseline"))
-        val (mode, candidatePath) = CliXrayOptionsSupport.resolveSingleInput(parsed, candidateFlags)
+        val (baseline, candMode, candRaw) = resolveTargets(parsed, updateBaseline)
+        CliXrayTargetSupport.validateGavSupportFlags(parsed, hasGav = candMode == "gav")
         val outputs = parseOutputRequest(parsed)
         val options = CliXrayOptionsSupport.parseOptions(parsed)
-        val baselineAbs = CliFileIoSupport.validateAtomicOutputTarget(baselinePath, "X-Ray baseline")
-        val resolvedCandidate =
-            if (mode == "candidate") {
-                CliFileIoSupport.validateReadableNoSymlink(candidatePath, "X-Ray candidate")
-            } else {
-                candidatePath
-            }
+        val resolvedCandidatePath = resolveCandidatePath(candMode, candRaw)
         val policyPath =
             parsed.optionalSingle("policy")?.let { raw ->
                 CliFileIoSupport.validateReadableNoSymlink(Path.of(raw), "X-Ray policy")
             }
         validateAllOutputs(
             outputs = outputs,
-            baselinePath = baselinePath,
-            candidateNorm = if (mode == "candidate") resolvedCandidate else null,
+            baseline = baseline,
+            candidateNorm = if (candMode == "candidate") resolvedCandidatePath else null,
             policyNorm = policyPath,
             extraSinksNorms = options.extraSinksPaths,
         )
         val policy = policyPath?.let(XrayPolicy::readYaml)
-        val ctx = DiffContext(mode, resolvedCandidate, options, policy, baselinePath, baselineAbs, outputs)
-        if (updateBaseline && !Files.exists(baselineAbs, LinkOption.NOFOLLOW_LINKS)) {
-            executeBootstrap(parsed, out, ctx)
+        val ctx = DiffContext(parsed, candMode, candRaw, resolvedCandidatePath, options, policy, baseline, outputs)
+        val baselineAbs = baseline.validatedAbs
+        if (updateBaseline && baseline.mode == "json" && baselineAbs != null && !Files.exists(baselineAbs, LinkOption.NOFOLLOW_LINKS)) {
+            executeBootstrap(parsed, out, ctx, baselineAbs)
         } else {
             executeDiffAndMaybeUpdate(parsed, out, ctx, updateBaseline)
         }
     }
 
+    private fun resolveTargets(
+        parsed: ParsedCliArgs,
+        updateBaseline: Boolean,
+    ): Triple<ResolvedBaseline, String, String> =
+        when (parsed.positionals.size) {
+            2 -> resolveTwoPositionalTargets(parsed, updateBaseline)
+            1 -> resolveOnePositionalTarget(parsed)
+            else -> resolveExplicitTargets(parsed)
+        }
+
+    private fun resolveTwoPositionalTargets(
+        parsed: ParsedCliArgs,
+        updateBaseline: Boolean,
+    ): Triple<ResolvedBaseline, String, String> {
+        CliXrayTargetSupport.rejectMixedPositionalFlags(parsed, listOf("baseline") + candidateFlags)
+        val (baseMode, basePath) = CliXrayTargetSupport.classifyPositionalTarget(parsed.positionals[0], allowJsonReport = true)
+        if (updateBaseline && baseMode != "json") {
+            CliFileIoSupport.failConfig("--update-baseline requires a JSON baseline report (got '${parsed.positionals[0]}')")
+        }
+        val (rawCandMode, candPath) = CliXrayTargetSupport.classifyPositionalTarget(parsed.positionals[1], allowJsonReport = true)
+        val baselineAbs = if (baseMode == "json") CliFileIoSupport.validateAtomicOutputTarget(basePath, "X-Ray baseline") else null
+        val candMode = if (rawCandMode == "json") "candidate" else rawCandMode
+        return Triple(ResolvedBaseline(baseMode, basePath, baselineAbs), candMode, candPath.toString())
+    }
+
+    private fun resolveOnePositionalTarget(parsed: ParsedCliArgs): Triple<ResolvedBaseline, String, String> {
+        CliXrayTargetSupport.rejectMixedPositionalFlags(parsed, candidateFlags)
+        val baselinePath = Path.of(parsed.requiredSingle("baseline"))
+        val baselineAbs = CliFileIoSupport.validateAtomicOutputTarget(baselinePath, "X-Ray baseline")
+        val (rawCandMode, candPath) = CliXrayTargetSupport.classifyPositionalTarget(parsed.positionals[0], allowJsonReport = true)
+        val candMode = if (rawCandMode == "json") "candidate" else rawCandMode
+        return Triple(ResolvedBaseline("json", baselinePath, baselineAbs), candMode, candPath.toString())
+    }
+
+    private fun resolveExplicitTargets(parsed: ParsedCliArgs): Triple<ResolvedBaseline, String, String> {
+        val baselinePath = Path.of(parsed.requiredSingle("baseline"))
+        val baselineAbs = CliFileIoSupport.validateAtomicOutputTarget(baselinePath, "X-Ray baseline")
+        val (candMode, candRaw) = CliXrayTargetSupport.resolveSingleRawInput(parsed, candidateFlags)
+        return Triple(ResolvedBaseline("json", baselinePath, baselineAbs), candMode, candRaw)
+    }
+
+    private fun resolveCandidatePath(
+        mode: String,
+        candidateRaw: String,
+    ): Path? =
+        when (mode) {
+            "gav" -> null
+            "candidate" -> CliFileIoSupport.validateReadableNoSymlink(Path.of(candidateRaw), "X-Ray candidate")
+            else -> Path.of(candidateRaw)
+        }
+
     private fun executeBootstrap(
         parsed: ParsedCliArgs,
         out: PrintWriter,
         ctx: DiffContext,
+        baselineAbs: Path,
     ) {
-        val candidateReport = loadCandidate(ctx.mode, ctx.candidatePath, ctx.options)
+        val candidateReport = loadCandidate(ctx)
         val diff = XrayReportDiffer.diff(candidateReport, candidateReport, policy = ctx.policy)
         val partialRejected =
             candidateReport.completeness == XrayCompleteness.PARTIAL_UNVERIFIED && !parsed.hasFlag("allow-partial")
@@ -100,10 +157,10 @@ internal object CliXrayDiffCommand {
                 candidateReport,
                 diff,
                 ctx.outputs,
-                bootstrappedPath = if (partialRejected) null else ctx.baselinePath,
+                bootstrappedPath = if (partialRejected) null else ctx.baseline.path,
             )
         if (partialRejected) {
-            writeWithTrailingNewline(out, rendered)
+            writeDiffStdout(out, diff, ctx.outputs, rendered)
             val incompleteGaps = candidateReport.guaranteeGaps.count { it.severity == XrayGuaranteeGapSeverity.INCOMPLETE }
             throw SbobFailureException(
                 ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
@@ -112,8 +169,8 @@ internal object CliXrayDiffCommand {
                     "baseline was not created; pass --allow-partial to accept incomplete results",
             )
         }
-        CliXrayOptionsSupport.writeUtf8File(ctx.baselineAbs, candidateReport.toJson(), "X-Ray baseline")
-        writeBootstrapStdout(out, ctx.outputs.format, ctx.baselinePath, candidateReport, rendered)
+        CliXrayOptionsSupport.writeUtf8File(baselineAbs, candidateReport.toJson(), "X-Ray baseline")
+        writeBootstrapStdout(out, ctx.outputs, ctx.baseline.path, candidateReport, diff, rendered)
     }
 
     private fun executeDiffAndMaybeUpdate(
@@ -122,12 +179,13 @@ internal object CliXrayDiffCommand {
         ctx: DiffContext,
         updateBaseline: Boolean,
     ) {
-        val baseline = CliXrayOptionsSupport.readXrayJsonNoSymlink(ctx.baselineAbs, "X-Ray baseline")
-        val candidateReport = loadCandidate(ctx.mode, ctx.candidatePath, ctx.options)
-        val diff = XrayReportDiffer.diff(baseline, candidateReport, policy = ctx.policy)
+        val baselineReport = loadBaseline(ctx)
+        val candidateReport = loadCandidate(ctx)
+        val diff = XrayReportDiffer.diff(baselineReport, candidateReport, policy = ctx.policy)
         val rendered = writeOutputs(candidateReport, diff, ctx.outputs, bootstrappedPath = null)
-        writeWithTrailingNewline(out, rendered)
+        writeDiffStdout(out, diff, ctx.outputs, rendered)
         if (updateBaseline) {
+            val baselineAbs = checkNotNull(ctx.baseline.validatedAbs)
             if (diff.candidateCompleteness == XrayCompleteness.PARTIAL_UNVERIFIED && !parsed.hasFlag("allow-partial")) {
                 val incompleteGaps = diff.candidateGuaranteeGaps.count { it.severity == XrayGuaranteeGapSeverity.INCOMPLETE }
                 throw SbobFailureException(
@@ -137,12 +195,20 @@ internal object CliXrayDiffCommand {
                         "baseline was not updated; pass --allow-partial to accept incomplete results",
                 )
             }
-            CliXrayOptionsSupport.writeUtf8File(ctx.baselineAbs, candidateReport.toJson(), "X-Ray baseline")
-            writeUpdateNotice(out, ctx.outputs.format, ctx.baselinePath, candidateReport, diff)
+            CliXrayOptionsSupport.writeUtf8File(baselineAbs, candidateReport.toJson(), "X-Ray baseline")
+            writeUpdateNotice(out, ctx.outputs.format, ctx.baseline.path, candidateReport, diff)
         } else {
             enforceGates(parsed, diff)
         }
     }
+
+    private fun loadBaseline(ctx: DiffContext): XrayReport =
+        if (ctx.baseline.mode == "json") {
+            val baselineAbs = checkNotNull(ctx.baseline.validatedAbs)
+            CliXrayOptionsSupport.readXrayJsonNoSymlink(baselineAbs, "X-Ray baseline")
+        } else {
+            CliXrayOptionsSupport.scanTarget(ctx.baseline.mode, ctx.baseline.path, ctx.options)
+        }
 
     private fun parseOutputRequest(parsed: ParsedCliArgs): OutputRequest =
         OutputRequest(
@@ -155,14 +221,16 @@ internal object CliXrayDiffCommand {
 
     private fun validateAllOutputs(
         outputs: OutputRequest,
-        baselinePath: Path,
+        baseline: ResolvedBaseline,
         candidateNorm: Path?,
         policyNorm: Path?,
         extraSinksNorms: List<Path>,
     ) {
         val targets =
             buildList {
-                add(Triple("baseline", baselinePath, "X-Ray baseline"))
+                if (baseline.mode == "json") {
+                    add(Triple("baseline", baseline.path, "X-Ray baseline"))
+                }
                 outputs.writeCandidatePath?.let { add(Triple("write-candidate", it, "candidate X-Ray JSON")) }
                 outputs.outputPath?.let { add(Triple("output", it, "X-Ray diff output")) }
                 outputs.githubSummaryPath?.let { add(Triple("github-summary", it, "X-Ray diff GitHub summary")) }
@@ -173,6 +241,7 @@ internal object CliXrayDiffCommand {
         CliXrayOptionsSupport.validateOutputTargets(targets)
         val inputs =
             buildList {
+                if (baseline.mode != "json") add("baseline" to baseline.path)
                 candidateNorm?.let { add("--candidate" to it) }
                 policyNorm?.let { add("--policy" to it) }
                 extraSinksNorms.forEach { add("--extra-sinks" to it) }
@@ -203,16 +272,37 @@ internal object CliXrayDiffCommand {
         return rendered
     }
 
+    private fun writeDiffStdout(
+        out: PrintWriter,
+        diff: XrayDiffReport,
+        outputs: OutputRequest,
+        rendered: String,
+    ) {
+        val htmlSummaryPath = outputs.htmlSummaryPath()
+        if (outputs.format == XrayDiffFormat.HTML && htmlSummaryPath != null) {
+            val safeBase = CliXrayOptionsSupport.sanitizeInline(diff.baselineSubject)
+            val safeCand = CliXrayOptionsSupport.sanitizeInline(diff.candidateSubject)
+            val safeHtmlPath = CliXrayOptionsSupport.sanitizeInline(htmlSummaryPath.toString())
+            out.println(
+                "SBoB X-Ray Diff: $safeBase -> $safeCand | completeness=${diff.candidateCompleteness.name} | " +
+                    "escalated=${diff.escalatedArtifactCount} | hasEscalation=${diff.hasEscalation} | html=$safeHtmlPath",
+            )
+        } else {
+            writeWithTrailingNewline(out, rendered)
+        }
+    }
+
     private fun writeBootstrapStdout(
         out: PrintWriter,
-        format: XrayDiffFormat,
+        outputs: OutputRequest,
         baselinePath: Path,
         candidateReport: XrayReport,
+        diff: XrayDiffReport,
         rendered: String,
     ) {
         val safeSubject = CliXrayOptionsSupport.sanitizeInline(candidateReport.subjectName)
         val safePath = CliXrayOptionsSupport.sanitizeInline(baselinePath.toString())
-        when (format) {
+        when (outputs.format) {
             XrayDiffFormat.TEXT ->
                 out.println(
                     "Bootstrapped X-Ray baseline: $safePath (subject=$safeSubject, " +
@@ -228,6 +318,7 @@ internal object CliXrayDiffCommand {
                         "- **Artifacts:** `${candidateReport.artifacts.size}` (`${candidateReport.unanalyzedArtifactCount}` unanalyzed)",
                 )
             XrayDiffFormat.JSON, XrayDiffFormat.SARIF -> writeWithTrailingNewline(out, rendered)
+            XrayDiffFormat.HTML -> writeDiffStdout(out, diff, outputs, rendered)
         }
     }
 
@@ -251,7 +342,7 @@ internal object CliXrayDiffCommand {
                         "(artifacts=`${candidateReport.artifacts.size}`, " +
                         "completeness=`${candidateReport.completeness.name}`, escalated=`${diff.escalatedArtifactCount}`)",
                 )
-            XrayDiffFormat.JSON, XrayDiffFormat.SARIF -> Unit
+            XrayDiffFormat.JSON, XrayDiffFormat.SARIF, XrayDiffFormat.HTML -> Unit
         }
     }
 
@@ -265,15 +356,11 @@ internal object CliXrayDiffCommand {
         }
     }
 
-    private fun loadCandidate(
-        mode: String,
-        candidatePath: Path,
-        options: DependencyXrayOptions,
-    ): XrayReport =
-        if (mode == "candidate") {
-            CliXrayOptionsSupport.readXrayJsonNoSymlink(candidatePath, "X-Ray candidate")
-        } else {
-            CliXrayOptionsSupport.scanTarget(mode, candidatePath, options)
+    private fun loadCandidate(ctx: DiffContext): XrayReport =
+        when (ctx.mode) {
+            "gav" -> CliXrayTargetSupport.scanGav(ctx.candidateRaw, ctx.parsed, ctx.options)
+            "candidate" -> CliXrayOptionsSupport.readXrayJsonNoSymlink(checkNotNull(ctx.candidatePath), "X-Ray candidate")
+            else -> CliXrayOptionsSupport.scanTarget(ctx.mode, checkNotNull(ctx.candidatePath), ctx.options)
         }
 
     private fun enforceGates(
@@ -309,10 +396,11 @@ internal object CliXrayDiffCommand {
             "markdown", "md" -> XrayDiffFormat.MARKDOWN
             "json" -> XrayDiffFormat.JSON
             "sarif" -> XrayDiffFormat.SARIF
+            "html" -> XrayDiffFormat.HTML
             else ->
                 throw SbobFailureException(
                     ExitCode.ERR_INVALID_CONFIGURATION,
-                    "Unsupported --format '$raw'; expected text | markdown | json | sarif",
+                    "Unsupported --format '$raw'; expected text | markdown | json | sarif | html",
                 )
         }
     }

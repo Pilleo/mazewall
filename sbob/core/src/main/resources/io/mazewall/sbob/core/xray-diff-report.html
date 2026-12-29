@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none';">
+  <title>SBoB X-Ray Diff Report</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-alt: #162032;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --green: #22c55e;
+      --green-bg: #052e16;
+      --amber: #f59e0b;
+      --amber-bg: #422006;
+      --red: #ef4444;
+      --red-bg: #450a0a;
+      --blue: #38bdf8;
+      --blue-bg: #082f49;
+      --chip: #273549;
+      --chip-active: #0ea5e9;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    main { max-width: 1120px; margin: 0 auto; padding: 24px 16px 48px; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: flex-start; margin-bottom: 18px; }
+    h1 { margin: 0; font-size: 1.4rem; word-break: break-word; }
+    h2 { margin: 0 0 10px; font-size: 1.02rem; letter-spacing: 0.02em; }
+    .sub { color: var(--muted); font-size: 0.88rem; margin-top: 4px; }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .badge { display: inline-block; padding: 4px 11px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.03em; }
+    .badge-ok { background: var(--green-bg); color: #86efac; border: 1px solid var(--green); }
+    .badge-esc { background: var(--red-bg); color: #fca5a5; border: 1px solid var(--red); }
+    .badge-warn { background: var(--amber-bg); color: #fcd34d; border: 1px solid var(--amber); }
+    .banner { background: var(--amber-bg); border: 1px solid var(--amber); border-radius: 10px; padding: 12px 16px; margin-bottom: 14px; font-size: 0.86rem; }
+    .banner.partial { background: var(--red-bg); border-color: var(--red); }
+    .banner.info { background: var(--blue-bg); border-color: var(--blue); }
+    .callout { margin-top: 8px; color: #fde68a; font-size: 0.83rem; }
+    .readiness-strip { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 14px; }
+    .readiness-pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; font-size: 0.76rem; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px solid var(--border); background: var(--panel); color: var(--text); cursor: pointer; }
+    .readiness-pill.active { outline: 2px solid var(--blue); outline-offset: 1px; box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.25); }
+    .readiness-tier-0 { background: var(--green-bg); border-color: var(--green); color: #86efac; }
+    .readiness-tier-1 { background: var(--blue-bg); border-color: var(--blue); color: #bae6fd; }
+    .readiness-tier-2 { background: #1e293b; border-color: #94a3b8; color: #cbd5e1; }
+    .readiness-tier-3, .readiness-tier-4 { background: var(--amber-bg); border-color: var(--amber); color: #fcd34d; }
+    .readiness-tier-5, .readiness-tier-6 { background: var(--red-bg); border-color: var(--red); color: #fca5a5; }
+    .posture { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; font-size: 0.85rem; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .controls { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 14px; }
+    .search { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 0.92rem; }
+    .filter-group { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .filter-title { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; margin-right: 4px; }
+    .chip { background: var(--chip); border: 1px solid var(--border); color: var(--text); border-radius: 999px; padding: 3px 9px; font-size: 0.76rem; cursor: pointer; }
+    .chip.active { background: var(--chip-active); color: #082f49; border-color: var(--blue); font-weight: 700; }
+    details.artifact { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; margin-bottom: 10px; overflow: hidden; }
+    details.artifact.escalated { border-color: rgba(239, 68, 68, 0.55); }
+    details.artifact summary { list-style: none; padding: 12px 14px; cursor: pointer; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; }
+    details.artifact summary::-webkit-details-marker { display: none; }
+    .art-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; font-size: 0.9rem; word-break: break-all; }
+    .art-body { border-top: 1px solid var(--border); background: var(--panel-alt); padding: 12px 14px; font-size: 0.85rem; }
+    .kv-row { margin: 5px 0; word-break: break-word; }
+    .kv-key { color: var(--muted); font-weight: 600; margin-right: 6px; }
+    .delta-add { color: #fca5a5; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.81rem; }
+    .delta-rem { color: #86efac; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.81rem; }
+    .witness { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin-top: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; word-break: break-all; }
+    .tag { display: inline-block; padding: 2px 7px; border-radius: 5px; font-size: 0.72rem; margin: 1px 4px 1px 0; background: var(--chip); border: 1px solid var(--border); }
+    .tag-add { background: var(--red-bg); border-color: var(--red); color: #fca5a5; }
+    .tag-rem { background: var(--green-bg); border-color: var(--green); color: #86efac; }
+    .tag-warn { background: var(--amber-bg); border-color: var(--amber); color: #fcd34d; }
+    .tag-fx { background: var(--blue-bg); border-color: var(--blue); color: #bae6fd; }
+    .gap-item { background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; padding: 8px 10px; margin-top: 6px; }
+    .empty { color: var(--muted); padding: 18px; text-align: center; background: var(--panel); border: 1px dashed var(--border); border-radius: 10px; }
+  </style>
+</head>
+<body>
+  <main id="app"></main>
+  <script id="sbob-xray-diff-data" type="application/json">/*__SBOB_XRAY_DIFF_JSON__*/</script>
+  <script>
+    (function () {
+      const dataEl = document.getElementById("sbob-xray-diff-data");
+      const diff = JSON.parse(dataEl.textContent || "{}");
+      const root = document.getElementById("app");
+      const state = { query: "", status: "", readinessControl: "" };
+      const readinessMap = new Map();
+      (diff.readinessDiffs || []).forEach(function (d) {
+        readinessMap.set(d.control, d);
+      });
+
+      function el(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined && text !== null) node.textContent = String(text);
+        return node;
+      }
+
+      function renderHeader() {
+        const hdr = el("header");
+        const left = el("div");
+        left.appendChild(el("h1", "", "SBoB X-Ray Diff: " + (diff.baselineSubject || "") + " -> " + (diff.candidateSubject || "")));
+        const meta = "Completeness: " + (diff.baselineCompleteness || "UNKNOWN") + " -> " + (diff.candidateCompleteness || "UNKNOWN") +
+          " | unanalyzed: " + (diff.baselineUnanalyzedCount || 0) + " -> " + (diff.candidateUnanalyzedCount || 0) +
+          " | escalated=" + (diff.escalatedArtifactCount || 0) + ", unchanged=" + (diff.unchangedArtifactCount || 0);
+        left.appendChild(el("div", "sub", meta));
+        if ((diff.appPackagePrefixes || []).length) {
+          left.appendChild(el("div", "sub", "appPackages=" + diff.appPackagePrefixes.join(", ")));
+        }
+        const badges = el("div", "badges");
+        if (diff.hasEscalation) {
+          badges.appendChild(el("span", "badge badge-esc", "ESCALATION DETECTED"));
+        } else {
+          badges.appendChild(el("span", "badge badge-ok", "NO ESCALATION"));
+        }
+        if (diff.candidateCompleteness === "PARTIAL_UNVERIFIED") {
+          badges.appendChild(el("span", "badge badge-esc", "PARTIAL_UNVERIFIED"));
+        }
+        if (diff.nonJvmFileCountEscalated) {
+          badges.appendChild(el("span", "badge badge-warn", "NON-JVM 0 -> >0"));
+        }
+        hdr.appendChild(left);
+        hdr.appendChild(badges);
+        return hdr;
+      }
+
+      function renderBanners() {
+        const frag = document.createDocumentFragment();
+        const lim = diff.guaranteeLimitations || {};
+        const limBanner = el("section", diff.candidateCompleteness === "PARTIAL_UNVERIFIED" ? "banner partial" : "banner");
+        limBanner.appendChild(el("h2", "", "Guarantee Limitations (NO ESCALATION != GUARANTEED SAFE)"));
+        const counts = "Candidate active gaps: INCOMPLETE=" + (lim.incompleteCount || 0) +
+          ", WARNING=" + (lim.warningCount || 0) + ", LIMITATION=" + (lim.limitationCount || 0);
+        limBanner.appendChild(el("div", "", counts));
+        if (lim.disclaimer) limBanner.appendChild(el("div", "sub", lim.disclaimer));
+        if (lim.confinementNote) limBanner.appendChild(el("div", "callout", lim.confinementNote));
+        frag.appendChild(limBanner);
+
+        const audit = diff.policyAudit;
+        if (audit && ((audit.suppressedCount || 0) > 0 || (audit.omittedWitnessCount || 0) > 0)) {
+          const ab = el("section", "banner info");
+          ab.appendChild(el("h2", "", "Advisory Policy Audit"));
+          ab.appendChild(el("div", "", "Suppressed=" + (audit.suppressedCount || 0) + ", omittedWitnesses=" + (audit.omittedWitnessCount || 0)));
+          (audit.suppressedEntries || []).forEach(function (entry) {
+            ab.appendChild(el("div", "gap-item", entry.artifactId + " [" + entry.capability + "]: " + entry.reason));
+          });
+          frag.appendChild(ab);
+        }
+
+        const prov = diff.provenanceDiff;
+        if (prov && prov.hasDrift) {
+          const pb = el("section", "banner info");
+          pb.appendChild(el("h2", "", "Analyzer / Catalog Provenance Drift (non-escalating)"));
+          if (prov.baselineAnalyzerVersion !== prov.candidateAnalyzerVersion) {
+            pb.appendChild(el("div", "", "analyzerVersion: " + (prov.baselineAnalyzerVersion || "<unknown>") + " -> " + (prov.candidateAnalyzerVersion || "<unknown>")));
+          }
+          if (prov.baselineCatalogSha256 !== prov.candidateCatalogSha256) {
+            const bSha = prov.baselineCatalogSha256 ? String(prov.baselineCatalogSha256).slice(0, 12) : "<unknown>";
+            const cSha = prov.candidateCatalogSha256 ? String(prov.candidateCatalogSha256).slice(0, 12) : "<unknown>";
+            pb.appendChild(el("div", "", "catalogSha256: " + bSha + " -> " + cSha));
+          }
+          frag.appendChild(pb);
+        }
+
+        if ((diff.addedGlobalGaps || []).length > 0) {
+          const gb = el("section", "banner partial");
+          gb.appendChild(el("h2", "", "Added Global Gaps (" + diff.addedGlobalGaps.length + ")"));
+          diff.addedGlobalGaps.forEach(function (g) {
+            const item = el("div", "gap-item");
+            item.appendChild(el("div", "", "[" + g.severity + "] " + g.code + " (" + g.subject + ")"));
+            item.appendChild(el("div", "sub", g.why));
+            gb.appendChild(item);
+          });
+          frag.appendChild(gb);
+        }
+        return frag;
+      }
+
+      function renderReadinessDiffStrip() {
+        const list = diff.readinessDiffs || [];
+        if (list.length === 0) return null;
+        const strip = el("section", "readiness-strip");
+        strip.setAttribute("aria-label", "Enforcement Readiness Transitions");
+        list.forEach(function (d) {
+          const isActive = state.readinessControl === d.control;
+          const label = d.control + ": R" + d.baselineRank + " -> R" + d.candidateRank + (d.regressed ? " (REGRESSED)" : "");
+          const pill = el("button", "readiness-pill readiness-tier-" + d.candidateRank + (isActive ? " active" : ""), label);
+          pill.type = "button";
+          pill.setAttribute("aria-pressed", isActive ? "true" : "false");
+          const addedCount = (d.addedBlockers || []).length;
+          const removedCount = (d.removedBlockers || []).length;
+          pill.title = d.baselineTier + " -> " + d.candidateTier + " | +blockers=" + addedCount + ", -blockers=" + removedCount;
+          pill.addEventListener("click", function () {
+            state.readinessControl = state.readinessControl === d.control ? "" : d.control;
+            rerender();
+          });
+          strip.appendChild(pill);
+        });
+        return strip;
+      }
+
+      function renderPostureTable() {
+        const p = diff.imagePostureDiff;
+        if (!p) return null;
+        const rows = [];
+        function addRow(attr, value, escalated) {
+          rows.push({ attr: attr, value: value, escalated: escalated });
+        }
+        if (p.runsAsRootEscalated) addRow("runsAsRoot", "false -> true (escalated)", true);
+        if (p.shellWrappedEntrypointEscalated) addRow("shellWrappedEntrypoint", "false -> true (escalated)", true);
+        if (p.baselineUser !== p.candidateUser) addRow("user", (p.baselineUser || "<none>") + " -> " + (p.candidateUser || "<none>"), false);
+        if (p.baselineJdkFeature !== p.candidateJdkFeature) addRow("jdkFeature", (p.baselineJdkFeature || "<none>") + " -> " + (p.candidateJdkFeature || "<none>"), false);
+        if ((p.addedJvmFlags || []).length) addRow("+jvmFlags", p.addedJvmFlags.join(" "), true);
+        if ((p.removedJvmFlags || []).length) addRow("-jvmFlags", p.removedJvmFlags.join(" "), false);
+        if ((p.addedEnvVarNames || []).length) addRow("+envVarNames", p.addedEnvVarNames.join(", "), false);
+        if (p.entrypointChanged) addRow("entrypoint", "changed", false);
+        if (p.cmdChanged) addRow("cmd", "changed", false);
+        if (rows.length === 0) return null;
+
+        const panel = el("section", "posture");
+        panel.appendChild(el("h2", "", "Container Image Posture Diff"));
+        const table = el("table");
+        const thead = el("thead");
+        const htr = el("tr");
+        htr.appendChild(el("th", "", "Attribute"));
+        htr.appendChild(el("th", "", "Change"));
+        thead.appendChild(htr);
+        table.appendChild(thead);
+        const tbody = el("tbody");
+        rows.forEach(function (r) {
+          const tr = el("tr");
+          tr.appendChild(el("td", "", r.attr));
+          tr.appendChild(el("td", r.escalated ? "delta-add" : "", r.value));
+          tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        panel.appendChild(table);
+        return panel;
+      }
+
+      function statusMatches(art, statusKey) {
+        if (!statusKey) return true;
+        if (statusKey === "ESCALATED") return art.status === "ESCALATED" || art.isEscalated === true;
+        return art.status === statusKey;
+      }
+
+      function matches(art) {
+        if (!statusMatches(art, state.status)) return false;
+        if (state.readinessControl) {
+          const d = readinessMap.get(state.readinessControl);
+          const added = new Set((d && d.addedBlockers) || []);
+          if (!added.has(art.id)) return false;
+        }
+        if (state.query) {
+          const q = state.query.toLowerCase();
+          const hay = [
+            art.id,
+            art.status,
+            art.baselineVersion || "",
+            art.candidateVersion || "",
+            art.location || "",
+          ].concat(
+            art.addedEffects || [],
+            art.removedEffects || [],
+            art.addedClinitEffects || [],
+            art.addedRiskFlags || [],
+            art.addedRoles || [],
+            art.addedEnvVars || [],
+            art.addedNativeLibraries || [],
+            art.addedGapCodes || []
+          ).join(" ").toLowerCase();
+          if (hay.indexOf(q) < 0) return false;
+        }
+        return true;
+      }
+
+      function versionText(art) {
+        if (art.baselineVersion && art.candidateVersion && art.baselineVersion !== art.candidateVersion) {
+          return " (" + art.baselineVersion + " -> " + art.candidateVersion + ")";
+        }
+        if (art.candidateVersion) return " (" + art.candidateVersion + ")";
+        if (art.baselineVersion) return " (" + art.baselineVersion + ")";
+        return "";
+      }
+
+      function renderArtifactCard(art) {
+        const d = el("details", art.isEscalated ? "artifact escalated" : "artifact");
+        if (art.isEscalated) d.open = true;
+        const sum = el("summary");
+        const left = el("div");
+        left.appendChild(el("span", "art-id", art.id + versionText(art)));
+        const right = el("div");
+        right.appendChild(el("span", art.isEscalated ? "tag tag-add" : "tag", art.status));
+        (art.addedRiskFlags || []).forEach(function (f) { right.appendChild(el("span", "tag tag-add", "+" + f)); });
+        (art.removedRiskFlags || []).forEach(function (f) { right.appendChild(el("span", "tag tag-rem", "-" + f)); });
+        (art.addedEffects || []).slice(0, 4).forEach(function (fx) { right.appendChild(el("span", "tag tag-fx", "+" + fx)); });
+        if ((art.addedEffects || []).length > 4) {
+          right.appendChild(el("span", "tag tag-fx", "+" + (art.addedEffects.length - 4) + " more"));
+        }
+        sum.appendChild(left);
+        sum.appendChild(right);
+        d.appendChild(sum);
+
+        const body = el("div", "art-body");
+        function kv(k, v, cls) {
+          const r = el("div", "kv-row");
+          r.appendChild(el("span", "kv-key", k + ":"));
+          r.appendChild(el("span", cls || "", v));
+          body.appendChild(r);
+        }
+        kv("Location", art.location);
+        if ((art.addedRoles || []).length) kv("+ Roles", art.addedRoles.join(", "), "delta-add");
+        if ((art.addedEffects || []).length) kv("+ Effects", art.addedEffects.join(", "), "delta-add");
+        if ((art.removedEffects || []).length) kv("- Effects", art.removedEffects.join(", "), "delta-rem");
+        if ((art.addedClinitEffects || []).length) kv("+ <clinit> Effects", art.addedClinitEffects.join(", "), "delta-add");
+        if ((art.removedClinitEffects || []).length) kv("- <clinit> Effects", art.removedClinitEffects.join(", "), "delta-rem");
+        const envAdds = (art.addedEnvVars || []).slice();
+        if (art.readsFullEnvEscalated) envAdds.push("<System.getenv()>");
+        if (art.hasDynamicEnvEscalated) envAdds.push("<dynamic>");
+        if (envAdds.length) kv("+ Env Reads", envAdds.join(", "), "delta-add");
+        if ((art.removedEnvVars || []).length) kv("- Env Reads", art.removedEnvVars.join(", "), "delta-rem");
+        if ((art.addedSystemProperties || []).length) kv("+ System Properties", art.addedSystemProperties.join(", "), "delta-add");
+        if (art.requiresNativeAccessEscalated) kv("+ Native Access", "Requires --enable-native-access", "delta-add");
+        if ((art.addedNativeLibraries || []).length) kv("+ Native Libraries", art.addedNativeLibraries.join(", "), "delta-add");
+        if ((art.removedNativeLibraries || []).length) kv("- Native Libraries", art.removedNativeLibraries.join(", "), "delta-rem");
+        if ((art.addedHighImpactRefs || []).length) kv("+ High-Impact Refs", art.addedHighImpactRefs.join(", "), "delta-add");
+        if ((art.addedGapCodes || []).length) kv("+ Guarantee Gaps", art.addedGapCodes.join(", "), "delta-add");
+
+        (art.newWitnesses || []).forEach(function (w) {
+          const wb = el("div", "witness");
+          const head = el("div");
+          if (w.reachability === "APP_REACHABLE") {
+            head.appendChild(el("span", "tag tag-warn", "[app-reachable]"));
+          } else if (w.reachability === "PRESENT_IN_JAR_ONLY") {
+            head.appendChild(el("span", "tag", "[jar-only]"));
+          }
+          const loc = w.sourceFile && w.lineNumber > 0 ? " (" + w.sourceFile + ":" + w.lineNumber + ")" : (w.sourceFile ? " (" + w.sourceFile + ")" : "");
+          head.appendChild(el("span", "", "[" + w.category + "] " + w.caller + loc + " — " + w.detail));
+          wb.appendChild(head);
+          if ((w.callChain || []).length) {
+            const locs = Array.isArray(w.callChainLocations) && w.callChainLocations.length === w.callChain.length ? w.callChainLocations : null;
+            const chainText = w.callChain.map(function (frame, idx) {
+              return locs && locs[idx] ? frame + " (" + locs[idx] + ")" : frame;
+            }).join(" -> ");
+            wb.appendChild(el("div", "sub", "chain: " + chainText));
+          }
+          body.appendChild(wb);
+        });
+        d.appendChild(body);
+        return d;
+      }
+
+      const readinessHost = el("div");
+      const controls = el("section", "controls");
+      const searchInput = el("input", "search");
+      searchInput.type = "search";
+      searchInput.placeholder = "Filter artifact diffs by coordinate, version, effect, risk flag, env var, or gap...";
+      const chipHost = el("div", "filter-group");
+      controls.appendChild(searchInput);
+      controls.appendChild(chipHost);
+      const listContainer = el("section");
+
+      function renderStatusChips() {
+        chipHost.textContent = "";
+        chipHost.appendChild(el("span", "filter-title", "Status"));
+        ["ESCALATED", "ADDED", "CHANGED_NO_ESCALATION", "REMOVED"].forEach(function (key) {
+          const count = (diff.artifactDiffs || []).filter(function (a) { return statusMatches(a, key); }).length;
+          const chip = el("button", state.status === key ? "chip active" : "chip", key + " (" + count + ")");
+          chip.type = "button";
+          chip.addEventListener("click", function () {
+            state.status = state.status === key ? "" : key;
+            rerender();
+          });
+          chipHost.appendChild(chip);
+        });
+      }
+
+      function rerender() {
+        readinessHost.textContent = "";
+        const rs = renderReadinessDiffStrip();
+        if (rs) readinessHost.appendChild(rs);
+        renderStatusChips();
+
+        listContainer.textContent = "";
+        const filtered = (diff.artifactDiffs || []).filter(matches);
+        if (filtered.length === 0) {
+          let msg = (diff.artifactDiffs || []).length === 0 ? "No artifact changes detected." : "No artifact diffs match the active filters.";
+          if (state.readinessControl) {
+            const rd = readinessMap.get(state.readinessControl);
+            if (!rd || (rd.addedBlockers || []).length === 0) {
+              msg = "0 artifact diffs are new blockers for " + state.readinessControl + ".";
+            }
+          }
+          listContainer.appendChild(el("div", "empty", msg));
+        } else {
+          filtered.forEach(function (art) { listContainer.appendChild(renderArtifactCard(art)); });
+        }
+      }
+
+      searchInput.addEventListener("input", function () {
+        state.query = searchInput.value.trim();
+        rerender();
+      });
+
+      root.appendChild(renderHeader());
+      root.appendChild(renderBanners());
+      root.appendChild(readinessHost);
+      const posture = renderPostureTable();
+      if (posture) root.appendChild(posture);
+      root.appendChild(controls);
+      root.appendChild(listContainer);
+      rerender();
+    })();
+  </script>
+</body>
+</html>

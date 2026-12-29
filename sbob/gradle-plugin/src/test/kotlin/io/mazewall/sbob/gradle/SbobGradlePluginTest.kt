@@ -209,7 +209,7 @@ class SbobGradlePluginTest {
         assertEquals("sample-raw.jar", seal.subject.jarName)
         ZipFile(sealedJar.toFile()).use { zf ->
             assertTrue(zf.getEntry("META-INF/sbob/sbob-seal.yaml") != null)
-            assertTrue(zf.getEntry("BOOT-INF/classes/spring.properties") == null)
+            assertTrue(zf.getEntry("BOOT-INF/classes/spring.properties") != null)
         }
         assertFalse(Files.exists(projectDir.resolve("build/resources/main/spring.properties")))
 
