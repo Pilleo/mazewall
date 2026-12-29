@@ -163,13 +163,24 @@ class PortalConcurrencyAndLoomPinningTest {
     fun `32 concurrent virtual-thread RPCs emit zero VirtualThreadPinned events in PortalIo`() {
         val jfrFile = Files.createTempFile("portal-loom-pin-", ".jfr")
         val payload = ByteArray(1024) { (it and 0x7f).toByte() }
-        // Warm up one RPC and TimeoutException.<clinit> inside a discarded recording so cold VM
-        // class initialization (incl. JFR ThrowableTracer and TimeoutException) is excluded before 0ms capture.
+        // Warm up concurrent virtual-thread RPCs, ConcurrentHashMap$CounterCell under contention,
+        // and TimeoutException.<clinit> inside a discarded recording so cold VM class loading
+        // (incl. JFR ThrowableTracer, TimeoutException, and CounterCell) is excluded before 0ms capture.
         assertTrue(TimeoutException("warmup").message != null)
         Recording().use { warmup ->
             warmup.enable("jdk.VirtualThreadPinned").withThreshold(Duration.ofMillis(0))
             warmup.start()
-            runEchoRoundTrip(0, payload)
+            val scratchMap = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+            Executors.newVirtualThreadPerTaskExecutor().use { warmupExec ->
+                val tasks =
+                    (0 until 8).map { worker ->
+                        warmupExec.submit {
+                            repeat(64) { step -> scratchMap[worker * 64 + step] = step }
+                            if (worker < 4) runEchoRoundTrip(worker, payload)
+                        }
+                    }
+                tasks.forEach { it.get(15, TimeUnit.SECONDS) }
+            }
             warmup.stop()
         }
         val pairs = (0 until 32).map { createSocketPair() }

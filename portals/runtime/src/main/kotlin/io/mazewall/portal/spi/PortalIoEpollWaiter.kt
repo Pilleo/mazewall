@@ -15,6 +15,8 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * Manages lazy registration, independent full-duplex read/write `EPOLLONESHOT` waiters,
@@ -25,7 +27,7 @@ internal class PortalIoEpollWaiter(
     private val closing: () -> Boolean,
     private val pollSliceMs: Int,
 ) {
-    private val epollLock = Any()
+    private val epollLock = ReentrantLock()
     private var epollState: EpollState = EpollState.Idle
 
     private sealed interface EpollState {
@@ -46,7 +48,7 @@ internal class PortalIoEpollWaiter(
         var writeWaiter: PendingWait? = null
         var failedRead: PendingWait? = null
         var failedWrite: PendingWait? = null
-        synchronized(epollLock) {
+        epollLock.withLock {
             val current = epollState
             if (current is EpollState.Registered) {
                 val wakeRead = current.pendingRead != null && (revents and (EPOLL_READ_EVENTS or EPOLL_ERROR_HUP_EVENTS)) != 0
@@ -89,7 +91,7 @@ internal class PortalIoEpollWaiter(
     }
 
     fun cancelWait() {
-        val (readWaiter, writeWaiter) = synchronized(epollLock) {
+        val (readWaiter, writeWaiter) = epollLock.withLock {
             val current = epollState
             if (current is EpollState.Registered && (current.pendingRead != null || current.pendingWrite != null)) {
                 epollState = current.copy(pendingRead = null, pendingWrite = null)
@@ -103,7 +105,7 @@ internal class PortalIoEpollWaiter(
     }
 
     fun unregister() {
-        val previous = synchronized(epollLock) {
+        val previous = epollLock.withLock {
             epollState.also { epollState = EpollState.Retired }
         }
         when (previous) {
@@ -123,7 +125,7 @@ internal class PortalIoEpollWaiter(
         val waiter = PendingWait()
         val initialMask = events or NativeConstants.EPOLLONESHOT
         val resolvedPoller = resolveActivePoller() ?: SubprocessEpollPoller.shared()
-        synchronized(epollLock) {
+        epollLock.withLock {
             if (closing()) throw IOException("portal channel is closing")
             when (val current = epollState) {
                 EpollState.Retired -> throw IOException("portal channel is closing")
@@ -135,7 +137,7 @@ internal class PortalIoEpollWaiter(
     }
 
     private fun resolveActivePoller(): SubprocessEpollPoller? =
-        synchronized(epollLock) {
+        epollLock.withLock {
             if (closing()) throw IOException("portal channel is closing")
             when (val current = epollState) {
                 EpollState.Retired -> throw IOException("portal channel is closing")
@@ -184,7 +186,7 @@ internal class PortalIoEpollWaiter(
     ) {
         var failedRead: PendingWait? = null
         var failedWrite: PendingWait? = null
-        synchronized(epollLock) {
+        epollLock.withLock {
             val current = epollState as? EpollState.Registered
             val updated = current?.let { removeMatchingWaiter(it, waiter, isWrite) }
             if (updated != null) {

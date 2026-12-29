@@ -23,6 +23,8 @@ import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 @MazewallInternal
 public sealed interface PollerRegistration {
@@ -57,7 +59,7 @@ public class SubprocessEpollPoller public constructor(
     private val nextToken = AtomicLong(FIRST_USER_TOKEN)
     private val stopped = AtomicBoolean(false)
 
-    private val epollLock = Any()
+    private val epollLock = ReentrantLock()
     private var controlArenaClosed = false
     private val controlArena: NativeArena
     private val controlEvent: EpollEventSegment
@@ -129,7 +131,7 @@ public class SubprocessEpollPoller public constructor(
         fd: FileDescriptor<*, FdState.Open, *>,
         events: Int,
     ): Boolean =
-        synchronized(epollLock) {
+        epollLock.withLock {
             if (controlArenaClosed || !epfd.isLiveForIo()) return false
             controlEvent.setEvents(events)
             controlEvent.setData(token)
@@ -178,7 +180,7 @@ public class SubprocessEpollPoller public constructor(
         events: Int,
         token: Long,
     ) {
-        synchronized(epollLock) {
+        epollLock.withLock {
             check(!controlArenaClosed) { "SubprocessEpollPoller is closed" }
             controlEvent.setEvents(events)
             controlEvent.setData(token)
@@ -387,7 +389,7 @@ public class SubprocessEpollPoller public constructor(
     }
 
     private fun closeControlArenaSafely() {
-        synchronized(epollLock) {
+        epollLock.withLock {
             if (!controlArenaClosed) {
                 controlArenaClosed = true
                 controlArena.close()
