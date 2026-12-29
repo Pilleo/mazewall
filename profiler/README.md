@@ -107,9 +107,20 @@ For multi-window CI tests that verify TCP OS-boundary atomicity (catching leaked
 - **Optional slow-path JFR (`requires static jdk.jfr`):** In-memory `Recording` (`isToDisk = false`, rotated when idle) fenced by `io.mazewall.ScopeFence`. Clean zero-delta scopes with default options perform zero JFR `/tmp` dumps; `dumpScope()` writes and deletes a temp `.jfr` file in `java.io.tmpdir` only when TCP transfers occur, `JFR_DISAMBIGUATED` sees a vanished socket, or `detectEphemeralViaJfr(true)` is enabled.
 - **`VanishedSocketPolicy`:** `FAIL_CLOSED` by default (emits `VanishedSocket`); opt-in `JFR_DISAMBIGUATED` sums matching `jdk.SocketWrite` events and fails closed if the `PHASE_BEGIN` fence was evicted or `jdk.DataLoss` occurred.
 - **Assertions:** `assertNoTcp()`, `assertOnly(predicate)`, `assertNone(predicate)`, `assertOnlyTcpTo(host, port)`, and `assertMaxActiveSockets(port, max = 1)`.
-- **Caveats:** JVM-wide capture (serialize parallel tests with `@ResourceLock`); async/buffered writes flushing after `end()` escape the window. For full OS-level test assertions (DNS, disk I/O, orphaned async writes, native carrier stalls, deterministic `SyscallBarrier` race stretching, and `futex` contention budgets), use experimental Layer 2 `TestProfiler` — see [Testing with Mazewall](../docs/guides/testing-with-mazewall.md) and [proposal-testing-profiler.md](../docs/architecture/proposal-testing-profiler.md).
+- **Caveats:** JVM-wide capture (serialize parallel tests with `@ResourceLock("mazewall-profiler")`); async/buffered writes flushing after `end()` escape the window.
 
 See [docs/architecture/scoped-sbob-profiling.md](../docs/architecture/scoped-sbob-profiling.md) for architecture details and the Spring `TransactionExecutionListener` recipe.
+
+---
+
+## Layer 2 Kernel-Level Testing (`TestProfiler`, experimental)
+
+For full OS-boundary test assertions beyond Layer 1 TCP conservation (requiring Linux 5.13+ `x86_64`, JDK 25+, Landlock ABI v1+, `SECCOMP_RET_USER_NOTIF`, `SECCOMP_FILTER_FLAG_TSYNC`, and `process_vm_readv`), use `TestProfiler` (`@MazewallExperimental` / `@ApiStatus.Experimental`):
+
+- **Six capabilities:** `assertIoBoundary` (external network/DNS/disk, zero-copy & FS mutations, DB roundtrip/byte/`maxActiveDbSockets` budgets, FD leaks, fail-closed `io_uring`/file-backed `mmap` defaults), `forbidConcurrentFdSharing` / `forbidOrphanedAsyncIo` (with `wrap`, `wrapThreadFactory`, `coroutineContext`), `assertNonBlockingThreads` (including unbound 15-char event-loop threads & `allowBlockingCallsInside`), `withBarrier` / `SyscallBarrier` (protocol-agnostic `socketWriteFromStack` & `BarrierTimeoutException`), `assertContentionBudget` (BPF-filtered `futex` waits), and `withFault` / `SyscallFault` (selective negative-`errno` fault injection).
+- **Errors & lifecycle:** Assertions throw subclasses of `sealed class ProfilerAssertionError` (`SbobAssertionError`, `MazewallAssertionError`, `BarrierTimeoutException`, `FaultNotTriggeredException`). Serialize tests with `@ResourceLock("mazewall-profiler")`, install once per JVM fork, and call `TestProfiler.shutdown()` once in `@AfterAll`.
+
+See [Testing with Mazewall](../docs/guides/testing-with-mazewall.md) for recipes and [proposal-testing-profiler.md](../docs/architecture/proposal-testing-profiler.md) for protocol and liveness invariants.
 
 ---
 
@@ -195,6 +206,7 @@ For detailed design and lifecycle rules, see [docs/architecture/profiler-usernot
 - **`ProfilerTraceListener`**: Bridge between the daemon and the JVM — receives `TraceEvent`s and correlates them with JVM stack traces via `ThreadRegistry`.
 - **`MazewallProfiler`**: Owned session, strategy selection, coverage on the result. eBPF fails closed until a collector exists.
 - **`ScopedProfiler`**: Experimental low-overhead Layer 1 `TCP_INFO` transaction I/O verification (`ScopedProfiler.capture("tx") { ... }`). Works under container `RuntimeDefault` seccomp without `seccomp(2)` or `ptrace(2)`. See [scoped-sbob-profiling.md](../docs/architecture/scoped-sbob-profiling.md).
+- **`TestProfiler`**: Experimental Layer 2 OS-boundary testing profiler multiplexed over an out-of-process `--test-supervisor --fd3` mode (`TestSupervisorDaemonMode`) with pre-exec read-only Landlock ABI v1+, `IoBoundaryEvaluator`, `NonBlockingPurityEvaluator`, `SyscallBarrierCoordinator`, `ContentionBudgetRunner`, and `SyscallFaultCoordinator`. See [proposal-testing-profiler.md](../docs/architecture/proposal-testing-profiler.md).
 - **`DescendantStrace` / `StraceCollector`**: Internal child-JVM `strace -f` tooling (`src/tooling`) for floor dumps (traces `file,network,io_uring_setup,io_uring_enter,io_uring_register` with streaming parsing). Not part of the runtime JAR or operator API.
 - **`BobCompiler` / `BillOfBehavior`**: Deduplicates raw high-frequency syscall streams and compiles the structured behavioral contract.
 
@@ -209,9 +221,13 @@ For the critical ACK loop architecture and deadlock prevention rules, see [docs/
 ```
 profiler/src/
 ├── main/kotlin/io/mazewall/profiler/
-│   ├── api/                 # MazewallProfiler, BillOfBehavior, ProfilingResult, ProfilingCoverage, ProfileCollectorKind, experimental HotSpot*/StructuredProfile*
+│   ├── api/                 # MazewallProfiler, BillOfBehavior, ProfilingResult, ScopedProfiler, TestProfiler, ProfilerAssertionError, SyscallFault, SyscallBarrier, IoBoundarySpec, NonBlockingSpec, ContentionBudgetSpec
 │   ├── compiler/            # BobCompiler, StraceLogParser, SubprocessSpecCompiler, RuntimeProfileExporter
-│   ├── internal/            # TraceEventQueue (intrinsic monitor, no kotlinx-coroutines), ProfilerTraceListener, engine/
+│   ├── internal/
+│   │   ├── engine/          # USER_NOTIF daemon & session handlers
+│   │   ├── scoped/          # Layer 1 TCP_INFO conservation & optional JFR fencing
+│   │   ├── testing/         # Layer 2 TestProfiler runtime, --test-supervisor, barriers, fault injection
+│   │   └── ...              # TraceEventQueue (intrinsic monitor, no kotlinx-coroutines), ProfilerTraceListener
 │   └── triage/              # Internal diagnostic tooling
 └── tooling/kotlin/io/mazewall/profiler/
     ├── api/TraceableWorkload.kt
@@ -228,6 +244,9 @@ profiler/src/
 # Unit tests (no kernel interaction)
 ./gradlew :profiler:test
 
-# Full integration suite (requires Podman, Linux 5.0+)
+# Full integration suite (requires Podman/container, Linux 5.0+)
 ./scripts/run_containerized_tests.sh :profiler:integrationTest
+
+# Isolated fresh-JVM suites (includes TestProfiler — Linux 5.13+ with Landlock ABI v1+ & SECCOMP_RET_USER_NOTIF)
+./gradlew :profiler:freshJvmTest
 ```

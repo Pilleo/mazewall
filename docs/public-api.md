@@ -34,6 +34,18 @@ The checked-in Kotlin ABI dumps in `enforcer/api`, `profiler/api`, `platform/api
 
 These are in-repository baselines for experimental artifacts under the [stability policy](../STABILITY.md). The [packaged upgrade check](../tests/consumers/portal-plugin/README.md#compiled-consumer-upgrade-check) runs preserved Java and Kotlin binaries against a candidate host runtime.
 
+### Profiler (`:profiler`) experimental public API
+
+Snapshot: [profiler.api](/profiler/api/profiler.api) (all Layer 1/Layer 2 testing symbols carry `@MazewallExperimental` and `@ApiStatus.Experimental`).
+
+| Area | Key public types / entrypoints | Module |
+| --- | --- | --- |
+| **Layer 1 (`ScopedProfiler`)** | `ScopedProfiler`, `ScopeHandle`, `ScopeOptions`, `ScopedBillOfBehavior`, `ScopedCaptureResult`, `SbobEffect`, `VanishedSocketPolicy`, `CallAttribution`, `SocketIdentity`, `NetworkEndpoint`, `IoUringActivityKind` | `:profiler` |
+| **Layer 2 (`TestProfiler`)** | `TestProfiler`, `IoBoundarySpec`, `NonBlockingSpec`, `ContentionBudgetSpec`, `ContentionBudgetResult`, `SyscallBarrier`, `SyscallMatcher`, `SyscallMatchers`, `SyscallMatchContext`, `BarrierReleaseOrder`, `BarrierArrival`, `ObservedFdMetadata`, `FdKind`, `ViolationRule`, `KernelViolation`, `OnUnsupportedPlatform`, `TestProfiler.coroutineContext` (`TestProfilerCoroutinesKt`) | `:profiler` |
+| **Fault injection** | `SyscallFault`, `KernelFaultErrno`, `FaultInjectionArrival`, `FaultInjectionResult` | `:profiler` |
+| **Sealed assertion errors** | `ProfilerAssertionError` (`SbobAssertionError`, `MazewallAssertionError`, `BarrierTimeoutException`, `FaultNotTriggeredException`) | `:profiler` |
+| **Functional interfaces** | `io.mazewall.profiler.api.IntThrowingConsumer` (`:profiler`), `io.mazewall.platform.function.ThrowingRunnable` (`:platform`) | `:profiler` / `:platform` |
+
 ## Migration from native and platform APIs
 
 Direct imports of `platform`, `core`, `ffi`, syscall, BPF, daemon, attribution,
@@ -68,8 +80,8 @@ Kotlin ABI snapshots), rather than Kotlin friend access (`-Xfriend-paths`).
 Only the frozen `:profiler-jvmti-ebpf` module retains legacy friend access.
 Published consumers never receive internal visibility. Enforcer, Profiler, and
 Portal Runtime expose `platform` on the consumer compile classpath because
-supported signatures refer to its value types. The supported platform types are
-`Syscall`, `SeccompAction`, `Arch`, `SandboxedPath`, and `Pid`. Portal's
+supported signatures refer to its value types. The supported platform types are `MazewallException`, `ThrowingRunnable`, `Pid`,
+`SandboxedPath`, `Tid`, `Arch`, `SeccompAction`, and `Syscall`. Portal's
 existing operator launch-profile constructor also links to
 `JvmLaunchPreparation`. Native engines, raw descriptor owners, and the rest of
 the platform packages remain implementation details.

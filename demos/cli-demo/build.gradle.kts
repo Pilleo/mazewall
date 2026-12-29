@@ -58,3 +58,13 @@ tasks.register<JavaExec>("runConcurrencyRaceExample") {
     mainClass.set("demo.ConcurrencyRaceExample")
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
+
+tasks.register<JavaExec>("runTrickyKernelTestingExample") {
+    group = "application"
+    description = "Demonstrate TestProfiler catching unbound event-loop stalls, FFM pthread_mutex contention, sendfile/mmap blind spots, and ENOSPC crash-consistency bugs."
+    dependsOn(tasks.jar)
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+    classpath = files(tasks.named<Jar>("jar").flatMap { it.archiveFile }, configurations.named("runtimeClasspath"))
+    mainClass.set("demo.TrickyKernelTestingExample")
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+}

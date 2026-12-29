@@ -5,6 +5,7 @@ package demo
 import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.Platform
+import io.mazewall.profiler.api.TestProfiler
 import io.mazewall.profiler.api.ViolationRule
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
@@ -22,6 +23,13 @@ class TestingProfilerPresentationTest {
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "showcaseBody")
     }
 
+    @Test
+    @DisplayName("09.2 — Catch unbound 15-char event-loop stalls, FFM pthread_mutex futex contention, sendfile/mmap blind spots, and ENOSPC crash-consistency bugs")
+    fun trickyKernelTestingShowcase() {
+        check(Platform.isSupported()) { "Linux seccomp_unotify support is required for this presentation case" }
+        IsolatedProcessTester.runIsolatedMethod(javaClass.name, "showcaseTrickyBody")
+    }
+
     fun showcaseBody() {
         val outcome = runConcurrencyRaceDemo()
         assertEquals(outcome.barrierRuns, outcome.barrierLostUpdateHits)
@@ -34,5 +42,40 @@ class TestingProfilerPresentationTest {
         println("RESULT: caught ${outcome.nativeSleepRuleCaught} (appFrame=${outcome.nativeSleepHasAppFrame})")
         println("RESULT: caught ${outcome.txViolationRules} (appFrame=${outcome.txHasAppFrame})")
         println("CLEANUP: TestProfiler daemon transitioned to pass-through; temp fixtures removed")
+    }
+
+    fun showcaseTrickyBody() {
+        val outcome =
+            try {
+                runTrickyKernelTestingDemo()
+            } finally {
+                TestProfiler.shutdown()
+            }
+        assertEquals(ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD, outcome.unboundRuleCaught)
+        assertTrue(outcome.unboundThreadName == "reactor-http-ep-1" || outcome.unboundHasAppFrame)
+        assertTrue(outcome.unboundAllowlistPassed)
+        assertTrue(outcome.contendedFutexWaits > 2L)
+        assertTrue(outcome.contendedHasToolingHint)
+        assertTrue(outcome.uncontendedFutexWaits <= 2L)
+        assertTrue(ViolationRule.FORBID_EXTERNAL_NETWORK in outcome.sendfileRulesCaught)
+        assertEquals(ViolationRule.UNOBSERVABLE_FILE_BACKED_MMAP, outcome.mmapRuleCaught)
+        assertTrue(outcome.mmapHasToolingHint)
+        assertTrue(ViolationRule.FD_LEAK_DETECTED in outcome.buggyWriterRulesCaught)
+        assertTrue(outcome.buggyTmpLeftBehind)
+        assertTrue(outcome.safeWriterPassed)
+        assertTrue(outcome.safeTmpDeleted)
+        assertTrue(outcome.safeTargetIntact)
+        println("RESULT: unbound thread=${outcome.unboundThreadName} rule=${outcome.unboundRuleCaught} allowlistPassed=${outcome.unboundAllowlistPassed}")
+        println(
+            "RESULT: pthread_mutex futexWaits=${outcome.contendedFutexWaits} " +
+                "jfrJavaMonitorEvents=${outcome.contendedJfrMonitorEvents ?: "unavailable"} " +
+                "uncontended=${outcome.uncontendedFutexWaits}",
+        )
+        println("RESULT: sendfile=${outcome.sendfileRulesCaught} mmap=${outcome.mmapRuleCaught} toolingHint=${outcome.mmapHasToolingHint}")
+        println(
+            "RESULT: ENOSPC buggy=${outcome.buggyWriterRulesCaught} tmpLeft=${outcome.buggyTmpLeftBehind} " +
+                "safePassed=${outcome.safeWriterPassed} syscall=${outcome.safeFaultSyscall}",
+        )
+        println("CLEANUP: TestProfiler daemon transitioned to pass-through; temp fixtures and mutexes removed")
     }
 }
