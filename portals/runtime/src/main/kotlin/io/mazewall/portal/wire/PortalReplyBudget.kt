@@ -123,10 +123,10 @@ internal class PortalReplyBudget(
         ): Reservation {
             val cost = computeCost(payloadBytes, profile)
             if (cost.totalBytes > groupLimit || cost.totalBytes > runtimeLimit) {
-                exhausted(evidence)
+                exhausted(evidence, payloadBytes, cost.totalBytes, profile, groupInUse = null, runtimeInUse = null)
             }
             lock.withLock {
-                awaitCapacityLocked(cost.totalBytes, deadline, evidence, aborted)
+                awaitCapacityLocked(payloadBytes, cost.totalBytes, profile, deadline, evidence, aborted)
                 groupBytes += cost.totalBytes
                 runtimeBytes += cost.totalBytes
                 return Reservation(this, cost.totalBytes, cost.decodeBytes)
@@ -134,7 +134,9 @@ internal class PortalReplyBudget(
         }
 
         private fun awaitCapacityLocked(
+            payloadBytes: Int,
             totalBytes: Long,
+            profile: ReplyBudgetProfile,
             deadline: Deadline?,
             evidence: PortalInvocationEvidence,
             aborted: () -> Boolean,
@@ -147,7 +149,9 @@ internal class PortalReplyBudget(
                     throw PortalCallException("portal channel is closing", evidence)
                 }
                 val remainingNanos = deadline?.remainingNanos() ?: 0L
-                if (remainingNanos <= 0L) exhausted(evidence)
+                if (remainingNanos <= 0L) {
+                    exhausted(evidence, payloadBytes, totalBytes, profile, groupInUse = groupBytes, runtimeInUse = runtimeBytes)
+                }
                 awaitSlice(remainingNanos, evidence)
             }
         }
@@ -164,7 +168,30 @@ internal class PortalReplyBudget(
             }
         }
 
-        private fun exhausted(evidence: PortalInvocationEvidence): Nothing = throw PortalCallException("Portal reply decode budget exhausted", evidence)
+        private fun exhausted(
+            evidence: PortalInvocationEvidence,
+            payloadBytes: Int,
+            requiredBytes: Long,
+            profile: ReplyBudgetProfile,
+            groupInUse: Long?,
+            runtimeInUse: Long?,
+        ): Nothing {
+            val usageDetail =
+                if (groupInUse != null && runtimeInUse != null) {
+                    " (groupInUse=$groupInUse, runtimeInUse=$runtimeInUse)"
+                } else {
+                    ""
+                }
+            val exception =
+                PortalCallException(
+                    "Portal reply decode budget exhausted: payloadBytes=$payloadBytes, " +
+                        "requiredBytes=$requiredBytes (profile=$profile), " +
+                        "replyGroupBytes=$groupLimit, replyRuntimeBytes=$runtimeLimit$usageDetail",
+                    evidence,
+                )
+            exception.isHostBudgetDenial = true
+            throw exception
+        }
 
         fun <T> withReservation(
             maxResponseBytes: Int,

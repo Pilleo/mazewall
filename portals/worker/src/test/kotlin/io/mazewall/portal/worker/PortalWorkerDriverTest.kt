@@ -34,6 +34,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
+import java.io.UncheckedIOException
 import java.lang.reflect.InvocationTargetException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -599,6 +600,77 @@ class PortalWorkerDriverTest {
             decoded.message.isEmpty() || !Character.isHighSurrogate(decoded.message.last()),
             "expected no dangling high surrogate",
         )
+    }
+
+    @Test
+    fun `containment ExceptionInInitializerError and follow-up NoClassDefFoundError marshal as Error frame and keep worker alive`() {
+        val recordedInitError =
+            ExceptionInInitializerError(IOException("Operation not permitted")).apply {
+                stackTrace = arrayOf(StackTraceElement("com.example.FakeContainmentNet", "<clinit>", "FakeContainmentNet.java", 12))
+            }
+        val cachedHotspotFollowUp =
+            NoClassDefFoundError("Could not initialize class com.example.FakeContainmentNet").apply {
+                initCause(ExceptionInInitializerError("Exception java.lang.ExceptionInInitializerError [in thread \"main\"]"))
+            }
+        val cases: List<Throwable> =
+            listOf(
+                recordedInitError,
+                cachedHotspotFollowUp,
+                ExceptionInInitializerError(UncheckedIOException(IOException("socket EPERM"))),
+                ExceptionInInitializerError(SecurityException("seccomp denied")),
+                NoClassDefFoundError("Could not initialize class sun.nio.ch.Net").apply {
+                    initCause(ExceptionInInitializerError(IOException("Operation not permitted")))
+                },
+            )
+        for (failure in cases) {
+            val transport =
+                FakeTransport(
+                    listOf(
+                        PortalWorkerReceive.Frame(PortalFrame(PortalKind.Request, 1, PortalMethod.Echo, PortalPayload(ByteArray(0)), 0)),
+                        PortalWorkerReceive.Frame(PortalFrame(PortalKind.Request, 2, PortalMethod.Echo, PortalPayload(ByteArray(0)), 0)),
+                        PortalWorkerReceive.PeerClosed,
+                    ),
+                )
+            var calls = 0
+            val driver =
+                PortalWorkerDriver(transport) { _, _, _ ->
+                    calls++
+                    if (calls == 1) throw InvocationTargetException(failure)
+                    byteArrayOf(7)
+                }
+            driver.run()
+            assertEquals(2, calls, "worker must survive $failure and serve next request")
+            assertEquals(2, transport.sent.size)
+            assertEquals(PortalKind.Error, transport.sent[0].kind)
+            val decoded = PortalRemoteFailureCodec.decode(transport.sent[0].payload.copyToByteArray())
+            assertEquals(failure::class.java.name, decoded.type)
+            assertTrue(decoded.message.isNotBlank(), "expected non-blank remote message for $failure")
+            assertEquals(PortalKind.Response, transport.sent[1].kind)
+            assertArrayEquals(byteArrayOf(7), transport.sent[1].payload.copyToByteArray())
+        }
+    }
+
+    @Test
+    fun `genuine VM errors and non-containment init errors still propagate fatally`() {
+        val fatals: List<Error> =
+            listOf(
+                OutOfMemoryError("oom"),
+                StackOverflowError("stack"),
+                AssertionError("bug"),
+                ExceptionInInitializerError(),
+                ExceptionInInitializerError(IllegalStateException("bad static init")),
+                ExceptionInInitializerError(OutOfMemoryError("oom in clinit")),
+                NoClassDefFoundError("com/example/MissingClass"),
+                NoClassDefFoundError("Could not initialize class com.example.UnrecordedFatalInit"),
+            )
+        for (fatal in fatals) {
+            val transport = FakeTransport(listOf(PortalWorkerReceive.Frame(request()), PortalWorkerReceive.PeerClosed))
+            val driver = PortalWorkerDriver(transport) { _, _, _ -> throw InvocationTargetException(fatal) }
+            val thrown = assertThrows(Error::class.java) { driver.run() }
+            assertSame(fatal, thrown, "genuine fatal error must propagate unchanged: $fatal")
+            assertEquals(0, transport.sendAttempts, "must not send error frame for fatal $fatal")
+            assertEquals(PortalWorkerState.Stopped, driver.state)
+        }
     }
 
     private fun request(capabilities: List<Capability.ReadFd> = emptyList()) = PortalFrame(PortalKind.Request, 7, PortalMethod.Echo, PortalPayload(ByteArray(0)), capabilities.size)

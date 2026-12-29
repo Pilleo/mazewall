@@ -182,6 +182,14 @@ public object LayoutValidator {
             assertOffset("st_mode", STAT_AARCH64_MODE_OFFSET)
             assertOffset("st_size", STAT_SIZE_OFFSET)
         }
+
+        validateLayout(
+            Layouts.STATVFS,
+            expectedSize = STATVFS_BYTES,
+            expectedAlignment = ALIGN_8,
+        ) {
+            assertOffset("f_flag", STATVFS_FLAG_OFFSET)
+        }
     }
 
     private const val OFFSET_ZERO: Long = 0L
@@ -209,6 +217,8 @@ public object LayoutValidator {
     private const val STAT_X86_64_MODE_OFFSET: Long = 24L
     private const val STAT_AARCH64_MODE_OFFSET: Long = 16L
     private const val STAT_SIZE_OFFSET: Long = 48L
+    private const val STATVFS_BYTES: Long = 112L
+    private const val STATVFS_FLAG_OFFSET: Long = 72L
 
     public fun validateLayout(
         layout: StructLayout,

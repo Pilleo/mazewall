@@ -47,6 +47,11 @@ public data class PortalNativeLibraryArtifact(
  * - `-Djava.library.path=<pinned0500Dir>` is injected strictly **after** `validateWorkerJvmArgs`.
  * - W^X separation is mandatory: `LANDLOCK_ACCESS_FS_EXECUTE` is granted only on the immutable
  *   `0500` pinned directory/files, never on writable `EphemeralDir` scratch directories.
+ *   Because `LANDLOCK_ACCESS_FS_EXECUTE` governs `execve(2)` only and does not block
+ *   `dlopen(3)`/`mmap(PROT_EXEC)` under HotSpot W^X, combining [PortalNativeLibrarySpec] with
+ *   [PortalScratchPolicy.EphemeralDir] fails closed with [PortalIsolationException] unless the
+ *   scratch directory resides on a `noexec` mount (`ST_NOEXEC` verified via `fstatvfs(3)` on a
+ *   TOCTOU-free `O_RDONLY | O_DIRECTORY | O_NOFOLLOW` descriptor).
  */
 public class PortalNativeLibrarySpec(
     libraries: List<PortalNativeLibraryArtifact>,

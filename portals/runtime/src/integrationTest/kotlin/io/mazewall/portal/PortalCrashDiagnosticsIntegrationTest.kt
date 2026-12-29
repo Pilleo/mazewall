@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.parallel.Execution
 import org.junit.jupiter.api.parallel.ExecutionMode
+import test.mismatch.EchoService
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -23,6 +24,7 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.jar.JarEntry
@@ -246,11 +248,167 @@ internal class PortalCrashDiagnosticsIntegrationTest {
                 }
                 assertTrue(remote.stackSummary.any { it.contains("test.raw.DiagHandler.failNested(") }, remote.stackSummary.toString())
 
-                val timedOut = assertThrows(PortalCallException::class.java) {
+                val timedOut = assertThrows(PortalTimeoutException::class.java) {
                     portal.invoke("slow", ByteArray(0), Duration.ofMillis(200))
                 }
                 assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, timedOut.evidence)
             }
+    }
+
+    @Test
+    @OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+    fun `sequential timeout throws PortalTimeoutException, socket EPERM keeps worker alive, and SIGSYS death event has crashReport`() {
+        assumeTrue(isLinux())
+        val manifest = PortalServiceManifest(
+            PortalServiceId("v41-p0-diag"),
+            CrashDiagService::class.java.name,
+            "fixture.CrashDiagImpl",
+            "fixture.CrashDiagPortalDispatcher",
+            "crash-diag-fixture",
+            "v41-p0-diag",
+            PortalInstanceMode.STATELESS,
+            "restricted",
+            "worker",
+        )
+        val artifact = buildCrashWorkerBundle(directory, manifest)
+        val profile = PortalWorkerProfile()
+        assertEquals(1, profile.maxConcurrencyPerWorker)
+        val config = PortalRuntimeConfig(
+            manifests = listOf(manifest),
+            workerArtifacts = mapOf("worker" to artifact),
+            workerBundleCache = Files.createTempDirectory(directory, "v41-p0-cache-"),
+            workerProfiles = mapOf("restricted" to profile),
+            limits = PortalRuntimeLimits(workers = 1, callTimeout = Duration.ofMillis(600L)),
+        )
+        PortalRuntime
+            .open(
+                config,
+                PortalRuntimeOptions(restartBudget = PortalRestartBudget(maxRestarts = 5, window = Duration.ofMinutes(1))),
+            ).use { runtime ->
+                val service = runtime.get(CrashDiagService::class.java, manifest.serviceId)
+                val initialPid =
+                    runtime
+                        .warmUp(listOf(manifest.serviceId.value))
+                        .single()
+                        .workerPids
+                        .single()
+
+                // (1) Outbound TCP socket under Seccomp EPERM must marshal as PortalRemoteCallException(COMPLETED)
+                //     and keep the exact same worker JVM alive across repeated calls (crashCount == 0, spawnCount == 1).
+                val socketFailure1 = assertThrows(PortalRemoteCallException::class.java) {
+                    service.call("socket")
+                }
+                assertEquals(PortalInvocationEvidence.COMPLETED, socketFailure1.evidence)
+                val socketFailure2 = assertThrows(PortalRemoteCallException::class.java) {
+                    service.call("socket")
+                }
+                assertEquals(PortalInvocationEvidence.COMPLETED, socketFailure2.evidence)
+                assertEquals("ok:$initialPid", service.call("ping"))
+                val afterSocketHealth = runtime.health().single()
+                assertEquals(0L, afterSocketHealth.crashCount, "socket EPERM must not crash worker: $afterSocketHealth")
+                assertEquals(1L, afterSocketHealth.spawnCount, "socket EPERM must not respawn worker: $afterSocketHealth")
+                assertEquals(listOf(initialPid), afterSocketHealth.workerPids)
+
+                // (2) Sequential RPC call timeout (maxConcurrencyPerWorker = 1) throws public PortalTimeoutException.
+                val timeout = assertThrows(PortalTimeoutException::class.java) {
+                    service.call("slow")
+                }
+                assertEquals(PortalInvocationEvidence.UNKNOWN_COMPLETION, timeout.evidence)
+                val pidAfterTimeout = awaitReplacementWorkerPid(runtime, initialPid)
+                assertEquals("ok:$pidAfterTimeout", service.call("ping"))
+
+                // (3) Unexpected SIGSYS worker death dispatches PortalDeathEvent with non-null crashReport.
+                val deaths = CopyOnWriteArrayList<PortalDeathEvent>()
+                val deathLatch = CountDownLatch(1)
+                runtime
+                    .registerDeathListener { event ->
+                        if (event.workerPid == pidAfterTimeout) {
+                            deaths.add(event)
+                            deathLatch.countDown()
+                        }
+                    }.use {
+                    service.call("prime-sigsys-stderr")
+                    val entered = CountDownLatch(1)
+                    val killer =
+                        Thread.ofPlatform().daemon().start {
+                            assertTrue(entered.await(5L, TimeUnit.SECONDS))
+                            CountDownLatch(1).await(150L, TimeUnit.MILLISECONDS)
+                            assertTrue(LinuxNative.process.kill(pidAfterTimeout.toInt(), SIGSYS_SIGNAL) is LinuxNative.SyscallResult.Success)
+                        }
+                    assertThrows(PortalCallException::class.java) {
+                        entered.countDown()
+                        service.call("await-sigsys")
+                    }
+                    killer.join(2_000L)
+                    assertTrue(deathLatch.await(5L, TimeUnit.SECONDS), "expected PortalDeathEvent for pid=$pidAfterTimeout")
+                }
+                val death = deaths.single()
+                assertEquals(SlotRetirementReason.WORKER_FAILURE, death.reason)
+                assertEquals(SIGSYS_EXIT_CODE, death.exitCode)
+                assertEquals(SIGSYS_SIGNAL, death.signal)
+                val deathCrash = assertNotNull(death.crashReport, "PortalDeathEvent.crashReport must not be null on crash")
+                assertEquals(SIGSYS_EXIT_CODE, deathCrash.exitCode)
+                assertEquals(SIGSYS_SIGNAL, deathCrash.signal)
+            }
+    }
+
+    @Test
+    fun `missing guest class at worker startup throws PortalWorkerStartupException with root cause and allowlist hint`() {
+        assumeTrue(isLinux())
+        val runtimeCp = workerRuntimeClasspath()
+        val contractJar = compileEchoContractJar(directory)
+        val missingImpl =
+            assertThrows(PortalWorkerStartupException::class.java) {
+                Portals
+                    .isolate(
+                        contract = EchoService::class.java,
+                        implementationClassName = "test.mismatch.DoesNotExistImpl",
+                        config =
+                            PortalIsolateConfig(
+                                workerClasspath = runtimeCp + listOf(contractJar),
+                                limits = PortalRuntimeLimits(workers = 1),
+                            ),
+                    ).use { it.warmUp() }
+            }
+        val msg = missingImpl.message.orEmpty()
+        assertTrue("ClassNotFoundException" in msg && "test.mismatch.DoesNotExistImpl" in msg, msg)
+        assertTrue("guestJarAllowlist" in msg && "META-INF/mazewall/worker-deps.txt" in msg, msg)
+    }
+
+    private fun compileEchoContractJar(root: Path): Path {
+        val work = Files.createTempDirectory(root, "echo-contract-")
+        val srcFile = work.resolve("test/mismatch/EchoService.java")
+        Files.createDirectories(srcFile.parent)
+        Files.writeString(
+            srcFile,
+            """
+            package test.mismatch;
+            public interface EchoService {
+                String echo(String value);
+            }
+            """.trimIndent(),
+        )
+        val outDir = Files.createDirectory(work.resolve("out"))
+        val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler())
+        compiler.getStandardFileManager(null, null, null).use { fm ->
+            val ok =
+                compiler
+                    .getTask(null, fm, null, listOf("-d", outDir.toString()), null, fm.getJavaFileObjectsFromPaths(listOf(srcFile)))
+                    .call()
+            assertTrue(ok, "echo contract compilation failed")
+        }
+        val jar = root.resolve("echo-contract-only.jar")
+        JarOutputStream(Files.newOutputStream(jar)).use { out ->
+            Files.walk(outDir).use { stream ->
+                stream.filter { Files.isRegularFile(it) }.sorted().forEach { file ->
+                    out.putNextEntry(JarEntry(outDir.relativize(file).toString().replace(File.separatorChar, '/')))
+                    Files.copy(file, out)
+                    out.closeEntry()
+                }
+            }
+        }
+        Files.setPosixFilePermissions(jar, PosixFilePermissions.fromString("rw-r--r--"))
+        return jar
     }
 
     private fun awaitReplacementWorkerPid(
@@ -321,6 +479,22 @@ internal class PortalCrashDiagnosticsIntegrationTest {
                         }
                         if ("throw".equals(mode)) {
                             throwNested("boom-trace");
+                        }
+                        if ("slow".equals(mode)) {
+                            try {
+                                new CountDownLatch(1).await(5L, TimeUnit.SECONDS);
+                            } catch (InterruptedException ignored) {
+                                Thread.currentThread().interrupt();
+                            }
+                            return "slow-done";
+                        }
+                        if ("socket".equals(mode)) {
+                            try (java.net.Socket s = new java.net.Socket()) {
+                                s.connect(new java.net.InetSocketAddress("127.0.0.1", 80), 250);
+                                return "unexpected-connect";
+                            } catch (java.io.IOException e) {
+                                throw new java.io.UncheckedIOException(e);
+                            }
                         }
                         return "ok:" + ProcessHandle.current().pid();
                     }

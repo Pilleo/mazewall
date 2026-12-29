@@ -232,8 +232,6 @@ public class ProcessBroker internal constructor(
             multiplexedPool?.signalAvailable()
         },
         logger = logger,
-        isolationGroup = isolationGroup,
-        onDeathObserved = deathDispatcher::publish,
     )
     private val startupHandshake = StartupHandshake(
         workerProfile = workerProfile,

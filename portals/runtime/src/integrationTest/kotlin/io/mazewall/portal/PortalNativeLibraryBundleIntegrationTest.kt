@@ -1,6 +1,14 @@
 package io.mazewall.portal
 
 import com.example.mazewall.api.NativeMathService
+import io.mazewall.ffi.Layouts
+import io.mazewall.ffi.NativeConstants
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.ffi.memory.readLong
+import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.getFdOrThrow
+import io.mazewall.platform.fd.use
+import io.mazewall.platform.lifecycle.OpenFlags
 import io.mazewall.platform.subprocess.ElfDynamicDependencyParser
 import io.mazewall.portal.internal.PortalNativeImageAttestation
 import io.mazewall.portal.internal.PortalNativeLibraryBundle
@@ -11,6 +19,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.EnumSet
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -164,6 +173,80 @@ class PortalNativeLibraryBundleIntegrationTest {
             PortalNativeLibraryBundle.deleteStagedDir(staged.stagingDir)
         }
         assertFalse(Files.exists(staged.stagingDir))
+    }
+
+    @Test
+    fun `combining PortalNativeLibrarySpec with EphemeralDir on exec-capable scratch mount fails closed before worker spawn`(
+        @TempDir tempDir: Path,
+    ) {
+        assumeTrue(System.getProperty("os.name").lowercase(Locale.ROOT).contains("linux"))
+        val gcc = findExecutable("gcc")
+        assumeTrue(gcc != null, "gcc not installed on host")
+
+        val scratchParent =
+            Files.createDirectory(
+                tempDir.resolve("exec-scratch-parent"),
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
+            )
+        val scratchParentExecCapable =
+            NativeArena.ofConfined().use { arena ->
+                val fd =
+                    LinuxNative.fileSystem
+                        .open(
+                            arena.allocateFrom(scratchParent.toAbsolutePath().toString()),
+                            OpenFlags(
+                                NativeConstants.O_RDONLY or
+                                    NativeConstants.O_DIRECTORY or
+                                    NativeConstants.O_NOFOLLOW or
+                                    NativeConstants.O_CLOEXEC,
+                            ),
+                        ).getFdOrThrow("open(scratchParent)")
+                fd.use(LinuxNative.fileSystem) { openFd ->
+                    val buf = arena.allocate(Layouts.STATVFS)
+                    LinuxNative.fileSystem.fstatvfs(openFd, buf).getOrThrow("fstatvfs(scratchParent)")
+                    (buf.readLong(Layouts.STATVFS_FLAG_OFFSET) and NativeConstants.ST_NOEXEC) == 0L
+                }
+            }
+        assumeTrue(scratchParentExecCapable, "test temp filesystem is already mounted noexec")
+
+        val soFile = compileTestSharedLibrary(checkNotNull(gcc), tempDir)
+        val elfDeps = ElfDynamicDependencyParser.parse(soFile)
+        val soSha = PortalNativeImageAttestation.computeSha256(soFile)
+        val adapterModuleName = "com.example.mazewall.testadapter"
+        val adapterJar = compileAdapterModule(tempDir, adapterModuleName)
+        val adapterSha = PortalNativeImageAttestation.computeSha256(adapterJar)
+        val guestJar = compileGuestServiceJar(tempDir, adapterJar)
+
+        val nativeSpec =
+            PortalNativeLibrarySpec
+                .builder(adapterModuleName, adapterJar, adapterSha)
+                .addLibrary(PortalNativeLibraryArtifact("libmazewall_test_math.so", soFile, soSha))
+                .allowedDependencies(elfDeps.needed)
+                .build()
+
+        val config =
+            PortalIsolateConfig
+                .builder()
+                .workerClasspath(listOf(guestJar))
+                .nativeLibrary(nativeSpec)
+                .scratch(PortalScratchPolicy.EphemeralDir(parentDirectory = scratchParent))
+                .build()
+
+        val failure =
+            assertFailsWith<PortalIsolationException> {
+                Portals.isolate(NativeMathService::class.java, "com.example.mazewall.guest.NativeMathServiceImpl", config).use { portal ->
+                    portal.warmUp()
+                }
+            }
+        val msg = failure.message.orEmpty()
+        assertTrue("ST_NOEXEC" in msg && "noexec" in msg, msg)
+        assertTrue("LANDLOCK_ACCESS_FS_EXECUTE" in msg, msg)
+        assertTrue("PortalScratchPolicy.Disabled" in msg, msg)
+        assertTrue("PortalNativeImageSpec" in msg, msg)
+        assertTrue(
+            Files.list(scratchParent).use { it.toList().isEmpty() },
+            "created scratch directory must be cleaned up after ST_NOEXEC rejection",
+        )
     }
 
     private fun compileTestSharedLibrary(

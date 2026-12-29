@@ -197,7 +197,9 @@ Treat every reply byte, frame length, enum ordinal, and remote error from a work
   - `STRUCTURED` (DTOs, `String`, `BigDecimal`/`BigInteger`, collections, maps, sealed hierarchies,
     adapted types): `12× payloadLen + 256 KiB` total (`4×` wire + `8× + 256 KiB` decode).
   - Default schema bounds: `8 MiB` payloads, `16,384` collection elements, `32` nesting depth, and
-    `4,096` decimal bytes with quadratic cost metering.
+    `4,096` decimal bytes with quadratic cost metering. Reply-budget exhaustion surfaces actual
+    payload/required bytes plus `replyGroupBytes` / `replyRuntimeBytes` limits and recycles a live
+    worker without logging a crash warning or consuming crash restart budget.
 
 ## Entrypoints: `Portals.isolate`, `RawPortal`, Native Workers & Leyden AOT
 
@@ -241,7 +243,12 @@ Treat every reply byte, frame length, enum ordinal, and remote error from a work
     `PortalRuntimeConfig` or on `PortalIsolateConfig`). Copy-first -> seal (`0500` `.so`, `0400`
     explicit non-open JPMS adapter JAR) -> verify SHA-256 + ELF64 `DT_NEEDED` closure + Multi-Release
     `module-info.class`; grants `LANDLOCK_ACCESS_FS_EXECUTE` exclusively on the `0500` staging dir
-    and scopes `--enable-native-access` to `<adapterModuleName>` (never `ALL-UNNAMED`).
+    and scopes `--enable-native-access` to `<adapterModuleName>` (never `ALL-UNNAMED`). When
+    combined with `PortalScratchPolicy.EphemeralDir`, `PortalScratchDirectory` opens the created
+    `0700` scratch dir (`O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`) and checks `fstatvfs(2)`
+    for `ST_NOEXEC`, failing closed (`PortalIsolationException`, removing the scratch dir) if the
+    mount allows execution because `LANDLOCK_ACCESS_FS_EXECUTE` does not block `dlopen`/
+    `mmap(PROT_EXEC)` under HotSpot W^X.
 - **JDK 25 Leyden Tier A (`-XX:AOTCache`):** `PortalAotCacheAttestation` pins optional `0400`
   owner-owned `worker.aot` + `.attest` sidecars (`nlink == 1`, `(bundleSha256, javaVmVersion, dev, ino)`,
   `PathPin.Pinned` `fstat(2)` check, rejecting `jdk.internal.vm.ci` or conflicting env module flags).
@@ -258,11 +265,21 @@ Treat every reply byte, frame length, enum ordinal, and remote error from a work
 - **Quarantine, crash reports, logs & telemetry:** `PortalProtocolViolation.report(...)` runs inside
   a broker-owned `ScopedValue` frame across `validateCheckedOutReply` and deferred `invokeReconstructed`
   constructors strictly before `ReleaseWorker`, retiring compromised workers with
-  `PROTOCOL_VIOLATION`. `SlotDestroyer` samples cgroup peak/usage, exit/signal, and output lines
-  before teardown to populate `PortalWorkerCrashReport` and push immutable broker-authoritative
-  `PortalDeathEvent` (`workerEpoch: Int`) via `registerDeathListener`. `PortalWorkerLogSink` drains
-  rate-limited (`64` lines/s, `64 KiB`/s) sanitized worker JSON logs (`PortalWorkerLogBridge`) with
-  group stamping and exception isolation. `PortalDenialObservation` streams Landlock and
+  `PROTOCOL_VIOLATION`. `SlotDestroyer` (including `process.onExit` routed through `onProcessExited`
+  under `slot.retirementLock`) samples cgroup peak/usage, exit/signal, and output lines before
+  winning `deathNotified` CAS so `PortalWorkerCrashReport` is always populated on immutable
+  broker-authoritative `PortalDeathEvent` (`workerEpoch: Int`) via `registerDeathListener`.
+  `PortalWorkerOutput` retains a bounded 64-line head+tail view (pinning up to 32 lines from HotSpot
+  `# A fatal error` headers alongside the last 32 lines) and strips internal startup markers
+  (`MAZEWALL_PORTAL_WORKER_READY`, `MAZEWALL_PORTAL_PARENT_AUTH_PENDING`) before `PortalWorkerLogSink`
+  drains rate-limited (`64` lines/s, `64 KiB`/s) sanitized worker JSON logs (`PortalWorkerLogBridge`).
+  Sequential and multiplexed RPC timeouts throw `PortalTimeoutException(UNKNOWN_COMPLETION)`; worker
+  startup failures wrap in `PortalWorkerStartupException` hoisting worker diagnostic lines (with
+  `guestJarAllowlist` / `META-INF/mazewall/worker-deps.txt` hints on missing classes); and worker
+  `PortalWorkerFailureEncoder` marshals containment-triggered `ExceptionInInitializerError`
+  (`IOException` / `SecurityException` cause chain, e.g. `Net.<clinit>` Seccomp `EPERM`) as a
+  `COMPLETED` remote failure so the worker survives while genuine VM `Error`s still propagate
+  fatally. `PortalDenialObservation` streams Landlock and
   `SECCOMP_FILTER_FLAG_LOG` (`PortalDenialSource.SECCOMP`) audit denials. Optional `requires static
   jdk.jfr` emits `WorkerSpawn`, `WorkerRetire`, and `@Threshold("10 ms")` `Rpc` events.
 - **Deferred internal building blocks (not public API):** `@PortalHandle`, `PortalHandleToken`,

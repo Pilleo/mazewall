@@ -85,7 +85,8 @@ class StableWorkerCacheGenerationTest {
         }
         val differentSchema = manifest.copy(schemaId = "different-wire-schema")
         ProcessBroker(workerClasspath = cp, workerLaunch = PortalWorkerLaunch(listOf(differentSchema), artifact)).use { broker ->
-            assertThrows(PortalPeerClosedException::class.java) { broker.start() }
+            val failure = assertThrows(PortalWorkerStartupException::class.java) { broker.start() }
+            assertInstanceOf(PortalPeerClosedException::class.java, failure.cause)
             assertEquals(0, broker.trackedWorkers())
             assertEquals(0, broker.provisionalWorkers())
             assertEquals(io.mazewall.enforcer.api.execution.ExecutionGeneration.Unavailable, broker.diagnostics().generation)

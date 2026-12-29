@@ -581,7 +581,7 @@ internal fun <T> callMultiplexedFlow(
         val transportFailure = PortalBrokerCallMachine.evaluate(callState, PortalBrokerCallEvent.TransportFailed)
         check(transportFailure.state == PortalBrokerCallState.Failed)
         if (!healthyOutcome) failMuxSlot(slot, mux, expectedRpcFailure)
-        throw PortalCallException("portal RPC failed", PortalInvocationEvidence.UNKNOWN_COMPLETION, expectedRpcFailure, slot.crash.report.get())
+        throw buildRpcTransportException(expectedRpcFailure, slot.crash.report.get())
     } catch (fatal: Error) {
         retireFatalMuxSlot(healthyOutcome, slot, mux, fatal, context.destroySlotNow)
     } finally {

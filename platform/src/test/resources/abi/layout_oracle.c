@@ -23,6 +23,7 @@
 #include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/un.h>
@@ -262,6 +263,13 @@ int main(void) {
     OFFSET(stat, st_mode);
     OFFSET(stat, st_uid);
     OFFSET(stat, st_size);
+    SIZE(statvfs);
+    ALIGN(statvfs);
+    OFFSET(statvfs, f_flag);
+    CONST(ST_RDONLY);
+    CONST(ST_NOSUID);
+    CONST(ST_NODEV);
+    CONST(ST_NOEXEC);
     CONST(PROT_READ);
     CONST(PROT_WRITE);
     CONST(MAP_PRIVATE);
