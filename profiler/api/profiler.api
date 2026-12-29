@@ -188,6 +188,39 @@ public final class io/mazewall/profiler/api/EbpfLoad$UserNamespaceRoot : io/maze
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class io/mazewall/profiler/api/FaultInjectionArrival {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getElapsedMillis ()J
+	public final fun getErrno ()I
+	public final fun getErrnoName ()Ljava/lang/String;
+	public final fun getInjectionIndex ()I
+	public final fun getMatchedFrame ()Ljava/lang/String;
+	public final fun getSyscallName ()Ljava/lang/String;
+	public final fun getTarget ()Ljava/lang/String;
+	public final fun getThreadName ()Ljava/lang/String;
+	public final fun getTid ()I
+	public fun hashCode ()I
+	public final fun isVirtualThread ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/profiler/api/FaultInjectionResult {
+	public final fun component1 ()Ljava/lang/Object;
+	public final fun component2 ()Ljava/util/List;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getInjected ()Ljava/util/List;
+	public final fun getSkippedOccurrences ()I
+	public final fun getStaleDrops ()I
+	public final fun getValue ()Ljava/lang/Object;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/profiler/api/FaultNotTriggeredException : io/mazewall/profiler/api/ProfilerAssertionError {
+	public final fun getSkippedOccurrences ()I
+	public final fun getStaleDrops ()I
+}
+
 public final class io/mazewall/profiler/api/FdKind : java/lang/Enum {
 	public static final field DB_SOCKET Lio/mazewall/profiler/api/FdKind;
 	public static final field DNS_SOCKET Lio/mazewall/profiler/api/FdKind;
@@ -358,6 +391,29 @@ public final class io/mazewall/profiler/api/IoUringVisibility : java/lang/Enum {
 public final class io/mazewall/profiler/api/JvmBaselineProfiles {
 	public static final field INSTANCE Lio/mazewall/profiler/api/JvmBaselineProfiles;
 	public final fun jvmBootstrapNoise ()Lio/mazewall/profiler/api/BaselinePathProfile;
+}
+
+public final class io/mazewall/profiler/api/KernelFaultErrno : java/lang/Enum {
+	public static final field Companion Lio/mazewall/profiler/api/KernelFaultErrno$Companion;
+	public static final field EACCES Lio/mazewall/profiler/api/KernelFaultErrno;
+	public static final field EAGAIN Lio/mazewall/profiler/api/KernelFaultErrno;
+	public static final field EBUSY Lio/mazewall/profiler/api/KernelFaultErrno;
+	public static final field ECONNREFUSED Lio/mazewall/profiler/api/KernelFaultErrno;
+	public static final field ECONNRESET Lio/mazewall/profiler/api/KernelFaultErrno;
+	public static final field EIO Lio/mazewall/profiler/api/KernelFaultErrno;
+	public static final field EMFILE Lio/mazewall/profiler/api/KernelFaultErrno;
+	public static final field ENOSPC Lio/mazewall/profiler/api/KernelFaultErrno;
+	public static final field EPIPE Lio/mazewall/profiler/api/KernelFaultErrno;
+	public static final field ETIMEDOUT Lio/mazewall/profiler/api/KernelFaultErrno;
+	public static final fun fromErrno (I)Lio/mazewall/profiler/api/KernelFaultErrno;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getErrno ()I
+	public static fun valueOf (Ljava/lang/String;)Lio/mazewall/profiler/api/KernelFaultErrno;
+	public static fun values ()[Lio/mazewall/profiler/api/KernelFaultErrno;
+}
+
+public final class io/mazewall/profiler/api/KernelFaultErrno$Companion {
+	public final fun fromErrno (I)Lio/mazewall/profiler/api/KernelFaultErrno;
 }
 
 public final class io/mazewall/profiler/api/KernelViolation {
@@ -1142,6 +1198,58 @@ public final class io/mazewall/profiler/api/SyscallBarrier$Companion {
 	public static synthetic fun create-f6PB7jA$default (Lio/mazewall/profiler/api/SyscallBarrier$Companion;IJLio/mazewall/profiler/api/SyscallMatcher;Lio/mazewall/profiler/api/BarrierReleaseOrder;JLio/mazewall/profiler/api/OnUnsupportedPlatform;ILjava/lang/Object;)Lio/mazewall/profiler/api/SyscallBarrier;
 }
 
+public final class io/mazewall/profiler/api/SyscallFault {
+	public static final field Companion Lio/mazewall/profiler/api/SyscallFault$Companion;
+	public static final fun builder ()Lio/mazewall/profiler/api/SyscallFault$Builder;
+	public static final fun create (Lio/mazewall/profiler/api/SyscallMatcher;Lio/mazewall/profiler/api/KernelFaultErrno;)Lio/mazewall/profiler/api/SyscallFault;
+	public static final fun create (Lio/mazewall/profiler/api/SyscallMatcher;Lio/mazewall/profiler/api/KernelFaultErrno;I)Lio/mazewall/profiler/api/SyscallFault;
+	public static final fun create (Lio/mazewall/profiler/api/SyscallMatcher;Lio/mazewall/profiler/api/KernelFaultErrno;II)Lio/mazewall/profiler/api/SyscallFault;
+	public static final fun create (Lio/mazewall/profiler/api/SyscallMatcher;Lio/mazewall/profiler/api/KernelFaultErrno;IIZ)Lio/mazewall/profiler/api/SyscallFault;
+	public static final fun create (Lio/mazewall/profiler/api/SyscallMatcher;Lio/mazewall/profiler/api/KernelFaultErrno;IIZZ)Lio/mazewall/profiler/api/SyscallFault;
+	public static final fun create (Lio/mazewall/profiler/api/SyscallMatcher;Lio/mazewall/profiler/api/KernelFaultErrno;IIZZZ)Lio/mazewall/profiler/api/SyscallFault;
+	public static final fun create (Lio/mazewall/profiler/api/SyscallMatcher;Lio/mazewall/profiler/api/KernelFaultErrno;IIZZZLio/mazewall/profiler/api/OnUnsupportedPlatform;)Lio/mazewall/profiler/api/SyscallFault;
+	public final fun getErrno ()I
+	public final fun getErrnoName ()Ljava/lang/String;
+	public final fun getIgnoreJvmAndClasspathReads ()Z
+	public final fun getMatcher ()Lio/mazewall/profiler/api/SyscallMatcher;
+	public final fun getMaxInjections ()I
+	public final fun getOnUnsupportedPlatform ()Lio/mazewall/profiler/api/OnUnsupportedPlatform;
+	public final fun getOnlyWithinScopeTasks ()Z
+	public final fun getRequireMatched ()Z
+	public final fun getSkipOccurrences ()I
+}
+
+public final class io/mazewall/profiler/api/SyscallFault$Builder {
+	public final fun build ()Lio/mazewall/profiler/api/SyscallFault;
+	public final fun errno (Lio/mazewall/profiler/api/KernelFaultErrno;)Lio/mazewall/profiler/api/SyscallFault$Builder;
+	public final fun ignoreJvmAndClasspathReads ()Lio/mazewall/profiler/api/SyscallFault$Builder;
+	public final fun ignoreJvmAndClasspathReads (Z)Lio/mazewall/profiler/api/SyscallFault$Builder;
+	public static synthetic fun ignoreJvmAndClasspathReads$default (Lio/mazewall/profiler/api/SyscallFault$Builder;ZILjava/lang/Object;)Lio/mazewall/profiler/api/SyscallFault$Builder;
+	public final fun includeUnboundThreads ()Lio/mazewall/profiler/api/SyscallFault$Builder;
+	public final fun includeUnboundThreads (Z)Lio/mazewall/profiler/api/SyscallFault$Builder;
+	public static synthetic fun includeUnboundThreads$default (Lio/mazewall/profiler/api/SyscallFault$Builder;ZILjava/lang/Object;)Lio/mazewall/profiler/api/SyscallFault$Builder;
+	public final fun matcher (Lio/mazewall/profiler/api/SyscallMatcher;)Lio/mazewall/profiler/api/SyscallFault$Builder;
+	public final fun maxInjections (I)Lio/mazewall/profiler/api/SyscallFault$Builder;
+	public final fun onUnsupportedPlatform (Lio/mazewall/profiler/api/OnUnsupportedPlatform;)Lio/mazewall/profiler/api/SyscallFault$Builder;
+	public final fun rawPositiveErrno (I)Lio/mazewall/profiler/api/SyscallFault$Builder;
+	public final fun requireMatched ()Lio/mazewall/profiler/api/SyscallFault$Builder;
+	public final fun requireMatched (Z)Lio/mazewall/profiler/api/SyscallFault$Builder;
+	public static synthetic fun requireMatched$default (Lio/mazewall/profiler/api/SyscallFault$Builder;ZILjava/lang/Object;)Lio/mazewall/profiler/api/SyscallFault$Builder;
+	public final fun skipOccurrences (I)Lio/mazewall/profiler/api/SyscallFault$Builder;
+}
+
+public final class io/mazewall/profiler/api/SyscallFault$Companion {
+	public final fun builder ()Lio/mazewall/profiler/api/SyscallFault$Builder;
+	public final fun create (Lio/mazewall/profiler/api/SyscallMatcher;Lio/mazewall/profiler/api/KernelFaultErrno;)Lio/mazewall/profiler/api/SyscallFault;
+	public final fun create (Lio/mazewall/profiler/api/SyscallMatcher;Lio/mazewall/profiler/api/KernelFaultErrno;I)Lio/mazewall/profiler/api/SyscallFault;
+	public final fun create (Lio/mazewall/profiler/api/SyscallMatcher;Lio/mazewall/profiler/api/KernelFaultErrno;II)Lio/mazewall/profiler/api/SyscallFault;
+	public final fun create (Lio/mazewall/profiler/api/SyscallMatcher;Lio/mazewall/profiler/api/KernelFaultErrno;IIZ)Lio/mazewall/profiler/api/SyscallFault;
+	public final fun create (Lio/mazewall/profiler/api/SyscallMatcher;Lio/mazewall/profiler/api/KernelFaultErrno;IIZZ)Lio/mazewall/profiler/api/SyscallFault;
+	public final fun create (Lio/mazewall/profiler/api/SyscallMatcher;Lio/mazewall/profiler/api/KernelFaultErrno;IIZZZ)Lio/mazewall/profiler/api/SyscallFault;
+	public final fun create (Lio/mazewall/profiler/api/SyscallMatcher;Lio/mazewall/profiler/api/KernelFaultErrno;IIZZZLio/mazewall/profiler/api/OnUnsupportedPlatform;)Lio/mazewall/profiler/api/SyscallFault;
+	public static synthetic fun create$default (Lio/mazewall/profiler/api/SyscallFault$Companion;Lio/mazewall/profiler/api/SyscallMatcher;Lio/mazewall/profiler/api/KernelFaultErrno;IIZZZLio/mazewall/profiler/api/OnUnsupportedPlatform;ILjava/lang/Object;)Lio/mazewall/profiler/api/SyscallFault;
+}
+
 public final class io/mazewall/profiler/api/SyscallMatchContext {
 	public final fun getFdMetadata ()Lio/mazewall/profiler/api/ObservedFdMetadata;
 	public final fun getLooksLikeTlsAppData ()Z
@@ -1158,7 +1266,13 @@ public abstract interface class io/mazewall/profiler/api/SyscallMatcher {
 
 public final class io/mazewall/profiler/api/SyscallMatchers {
 	public static final field INSTANCE Lio/mazewall/profiler/api/SyscallMatchers;
+	public static final fun fileWriteFromStack (Ljava/lang/String;)Lio/mazewall/profiler/api/SyscallMatcher;
+	public static final fun fileWriteFromStack (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/profiler/api/SyscallMatcher;
+	public static synthetic fun fileWriteFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/profiler/api/SyscallMatcher;
 	public static final fun fileWritePathContaining (Ljava/lang/String;)Lio/mazewall/profiler/api/SyscallMatcher;
+	public static final fun openFromStack (Ljava/lang/String;)Lio/mazewall/profiler/api/SyscallMatcher;
+	public static final fun openFromStack (Ljava/lang/String;Ljava/lang/String;)Lio/mazewall/profiler/api/SyscallMatcher;
+	public static synthetic fun openFromStack$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/mazewall/profiler/api/SyscallMatcher;
 	public static final fun socketWriteContaining (ILjava/lang/String;)Lio/mazewall/profiler/api/SyscallMatcher;
 	public static final fun socketWriteFromStack (ILjava/lang/String;)Lio/mazewall/profiler/api/SyscallMatcher;
 	public static final fun socketWriteFromStack (ILjava/lang/String;Ljava/lang/String;)Lio/mazewall/profiler/api/SyscallMatcher;
@@ -1195,6 +1309,8 @@ public final class io/mazewall/profiler/api/TestProfiler {
 	public static final fun shutdown ()V
 	public static final fun withBarrier (Lio/mazewall/profiler/api/SyscallBarrier;Ljava/util/concurrent/Callable;)Ljava/lang/Object;
 	public static final fun withBarrierVoid (Lio/mazewall/profiler/api/SyscallBarrier;Lio/mazewall/platform/function/ThrowingRunnable;)V
+	public static final fun withFault (Lio/mazewall/profiler/api/SyscallFault;Ljava/util/concurrent/Callable;)Lio/mazewall/profiler/api/FaultInjectionResult;
+	public static final fun withFaultVoid (Lio/mazewall/profiler/api/SyscallFault;Lio/mazewall/platform/function/ThrowingRunnable;)Ljava/util/List;
 	public static final fun wrap (Ljava/util/concurrent/Executor;)Ljava/util/concurrent/Executor;
 	public static final fun wrap (Ljava/util/concurrent/Executor;J)Ljava/util/concurrent/Executor;
 	public static final fun wrap (Ljava/util/concurrent/ExecutorService;)Ljava/util/concurrent/ExecutorService;

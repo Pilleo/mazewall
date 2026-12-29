@@ -1,0 +1,467 @@
+@file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+
+package io.mazewall.profiler.internal.testing
+
+import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.syscall.Syscall
+import io.mazewall.profiler.api.FaultInjectionArrival
+import io.mazewall.profiler.api.FaultInjectionResult
+import io.mazewall.profiler.api.FaultNotTriggeredException
+import io.mazewall.profiler.api.FdKind
+import io.mazewall.profiler.api.ObservedFdMetadata
+import io.mazewall.profiler.api.PathOpenSyscallMatcher
+import io.mazewall.profiler.api.StackAwareSyscallMatcher
+import io.mazewall.profiler.api.SyscallFault
+import io.mazewall.profiler.api.SyscallMatchContext
+import io.mazewall.profiler.api.SyscallMatcher
+import io.mazewall.profiler.api.WriteOnlySyscallMatcher
+import java.nio.charset.StandardCharsets
+
+// @ref: docs/architecture/proposal-testing-profiler.md
+
+internal class PendingFaultCandidate(
+    val tid: Int,
+    val threadName: String,
+    val isVirtualThread: Boolean,
+    val syscallName: String,
+    val target: String?,
+    val matchedFrame: String?,
+)
+
+/**
+ * Coordinates atomic injection budgets, TOCTOU rollbacks, and pure-ASCII miss diagnostics
+ * for negative-`errno` syscall fault injection (`TestProfiler.withFault`).
+ */
+internal class SyscallFaultCoordinator(
+    private val fault: SyscallFault,
+    private val clockNanos: () -> Long = System::nanoTime,
+) {
+    private val lock = Any()
+    private val startNanos: Long = clockNanos()
+    private val stagedPending = HashMap<Long, PendingFaultCandidate>()
+    private val injectedArrivals = ArrayList<FaultInjectionArrival>()
+    private var telemetry: FaultTelemetry = FaultTelemetry()
+
+    fun recordCandidateSyscall() {
+        synchronized(lock) {
+            telemetry = telemetry.copy(observedCandidateSyscalls = telemetry.observedCandidateSyscalls + 1)
+        }
+    }
+
+    fun recordIoUringSubmission() {
+        synchronized(lock) {
+            telemetry = telemetry.copy(ioUringSubmissionsObserved = telemetry.ioUringSubmissionsObserved + 1)
+        }
+    }
+
+    fun recordNearMiss(
+        preview: String?,
+        origin: String?,
+    ) {
+        synchronized(lock) {
+            telemetry =
+                telemetry.copy(
+                    nonMatchingNearMisses = telemetry.nonMatchingNearMisses + 1,
+                    lastNearMissPreview = preview ?: telemetry.lastNearMissPreview,
+                    lastNearMissOrigin = origin ?: telemetry.lastNearMissOrigin,
+                )
+        }
+    }
+
+    fun tryReserveInjection(
+        notifId: Long,
+        candidate: PendingFaultCandidate,
+    ): Boolean =
+        synchronized(lock) {
+            when {
+                telemetry.skippedOccurrences < fault.skipOccurrences -> {
+                    telemetry = telemetry.copy(skippedOccurrences = telemetry.skippedOccurrences + 1)
+                    false
+                }
+                injectedArrivals.size + telemetry.reservedInjections >= fault.maxInjections -> false
+                else -> {
+                    telemetry = telemetry.copy(reservedInjections = telemetry.reservedInjections + 1)
+                    stagedPending[notifId] = candidate
+                    true
+                }
+            }
+        }
+
+    fun onCommit(
+        notifId: Long,
+        valid: Boolean,
+        abortedByFault: Boolean,
+    ) {
+        synchronized(lock) {
+            val candidate = stagedPending.remove(notifId) ?: return
+            val nextReserved = (telemetry.reservedInjections - 1).coerceAtLeast(0)
+            if (valid && abortedByFault) {
+                injectedArrivals +=
+                    FaultInjectionArrival(
+                        injectionIndex = injectedArrivals.size + 1,
+                        elapsedMillis = ((clockNanos() - startNanos).coerceAtLeast(0L)) / NANOS_PER_MILLI,
+                        tid = candidate.tid,
+                        threadName = candidate.threadName,
+                        isVirtualThread = candidate.isVirtualThread,
+                        syscallName = candidate.syscallName,
+                        errno = fault.errno,
+                        errnoName = fault.errnoName,
+                        target = candidate.target,
+                        matchedFrame = candidate.matchedFrame,
+                    )
+                telemetry = telemetry.copy(reservedInjections = nextReserved)
+            } else {
+                telemetry =
+                    telemetry.copy(
+                        reservedInjections = nextReserved,
+                        staleDrops = if (!valid) telemetry.staleDrops + 1 else telemetry.staleDrops,
+                    )
+            }
+        }
+    }
+
+    fun onInspectionExpired(notifId: Long) {
+        synchronized(lock) {
+            val hadStaged = stagedPending.remove(notifId) != null
+            val nextReserved = if (hadStaged) (telemetry.reservedInjections - 1).coerceAtLeast(0) else telemetry.reservedInjections
+            telemetry =
+                telemetry.copy(
+                    reservedInjections = nextReserved,
+                    inspectionExpiredCount = telemetry.inspectionExpiredCount + 1,
+                )
+        }
+    }
+
+    fun <T> resultOrThrow(value: T): FaultInjectionResult<T> {
+        val (arrivals, snapshot) = synchronized(lock) { injectedArrivals.toList() to telemetry }
+        if (snapshot.inspectionExpiredCount > 0) {
+            throw buildInspectionTimeoutAssertion("withFault", snapshot.inspectionExpiredCount)
+        }
+        if (fault.requireMatched && arrivals.isEmpty()) {
+            throw FaultNotTriggeredException(
+                skippedOccurrences = snapshot.skippedOccurrences,
+                staleDrops = snapshot.staleDrops,
+                message = formatNotTriggeredMessage(snapshot),
+            )
+        }
+        return FaultInjectionResult(
+            value = value,
+            injected = arrivals,
+            skippedOccurrences = snapshot.skippedOccurrences,
+            staleDrops = snapshot.staleDrops,
+        )
+    }
+
+    private fun formatNotTriggeredMessage(snapshot: FaultTelemetry): String =
+        buildString {
+            append("FaultNotTriggeredException: fault ")
+            append(fault.errnoName)
+            append(" (errno=")
+            append(fault.errno)
+            append(") was never injected before the scoped block returned.\n")
+            append("Matcher: ").append(ViolationDiagnostics.describeBarrierMatcher(fault.matcher)).append('\n')
+            append("Budget: skipOccurrences=").append(fault.skipOccurrences)
+            append(", maxInjections=").append(fault.maxInjections).append('\n')
+            append("Observed: candidates=").append(snapshot.observedCandidateSyscalls)
+            append(", skipped=").append(snapshot.skippedOccurrences)
+            append(", staleDrops=").append(snapshot.staleDrops)
+            append(", nearMisses=").append(snapshot.nonMatchingNearMisses).append('\n')
+            snapshot.lastNearMissPreview?.let { append("Last near miss: ").append(it).append('\n') }
+            snapshot.lastNearMissOrigin?.let { append("Last origin: ").append(it).append('\n') }
+            append(diagnoseNotTriggered(snapshot))
+        }.trimEnd()
+
+    private fun diagnoseNotTriggered(snapshot: FaultTelemetry): String =
+        when {
+            snapshot.ioUringSubmissionsObserved > 0 ->
+                "Diagnosis: Observed ${snapshot.ioUringSubmissionsObserved} io_uring submission syscall(s); " +
+                    "seccomp_unotify cannot fault io_uring SQE/CQE ring entries. Switch transport to epoll/NIO."
+            snapshot.staleDrops > 0 ->
+                "Diagnosis: ${snapshot.staleDrops} matched candidate(s) became stale (CommitStale) or failed reply before kernel delivery."
+            snapshot.skippedOccurrences > 0 ->
+                "Diagnosis: Skipped ${snapshot.skippedOccurrences} matched occurrence(s) (skipOccurrences=${fault.skipOccurrences}) " +
+                    "before block returned; ensure the scoped block invokes the target syscall more than skipOccurrences times."
+            snapshot.observedCandidateSyscalls == 0 ->
+                "Diagnosis: Observed 0 candidate syscalls in scope " +
+                    "(check onlyWithinScopeTasks=${fault.onlyWithinScopeTasks}, TestProfiler.wrap(...), and whether work reached the kernel)."
+            else ->
+                "Diagnosis: No candidate syscall satisfied the matcher predicate " +
+                    "(ignoreJvmAndClasspathReads=${fault.ignoreJvmAndClasspathReads}); inspect near-miss details above."
+        }
+
+    private data class FaultTelemetry(
+        val skippedOccurrences: Int = 0,
+        val reservedInjections: Int = 0,
+        val staleDrops: Int = 0,
+        val observedCandidateSyscalls: Int = 0,
+        val nonMatchingNearMisses: Int = 0,
+        val lastNearMissPreview: String? = null,
+        val lastNearMissOrigin: String? = null,
+        val ioUringSubmissionsObserved: Int = 0,
+        val inspectionExpiredCount: Int = 0,
+    )
+
+    internal companion object {
+        private const val NANOS_PER_MILLI = 1_000_000L
+
+        private val FD_ARG_SYSCALLS: Set<Syscall> =
+            ZeroCopySyscallInspector.BASE_NETWORK_IO_SYSCALLS + ZeroCopySyscallInspector.FD_DISK_SYSCALLS
+
+        private val OPEN_LIKE_SYSCALLS: Set<Syscall> =
+            setOf(Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2, Syscall.CREAT, Syscall.SOCKET)
+
+        fun <T> execute(
+            fault: SyscallFault,
+            block: () -> T,
+        ): FaultInjectionResult<T> =
+            ActiveTaskRegistry.runInScope { scopeId ->
+                val coordinator = SyscallFaultCoordinator(fault)
+                val handler = createHandler(fault, coordinator, scopeId, FdClassifierConfig())
+                val value =
+                    TestProfilerRuntime.withActiveHandler(
+                        ruleMask = TestProfilerRuntime.RULE_IO_BOUNDARY,
+                        forwardFutex = false,
+                        resetFutexCounts = false,
+                        handler = handler,
+                        block = block,
+                    )
+                coordinator.resultOrThrow(value)
+            }
+
+        internal fun createHandler(
+            fault: SyscallFault,
+            coordinator: SyscallFaultCoordinator,
+            scopeId: Long,
+            config: FdClassifierConfig,
+        ): InspectedNotifHandler =
+            object : InspectedNotifHandler {
+                override fun handle(ctx: InspectedNotifContext): NotifDecision = inspectAndDecide(ctx, fault, coordinator, scopeId, config)
+
+                override fun onCommit(
+                    notifId: Long,
+                    valid: Boolean,
+                ) {
+                    onCommit(notifId, valid, abortedByFault = false)
+                }
+
+                override fun onCommit(
+                    notifId: Long,
+                    valid: Boolean,
+                    abortedByFault: Boolean,
+                ) {
+                    coordinator.onCommit(notifId, valid, abortedByFault)
+                }
+
+                override fun onInspectionExpired(notifId: Long) {
+                    coordinator.onInspectionExpired(notifId)
+                }
+            }
+
+        internal fun shouldInspectSyscall(
+            matcher: SyscallMatcher,
+            syscall: Syscall,
+        ): Boolean =
+            when (matcher) {
+                is WriteOnlySyscallMatcher -> TestSyscallCatalog.isWriteLike(syscall)
+                is PathOpenSyscallMatcher ->
+                    TestSyscallCatalog.isWriteLike(syscall) ||
+                        syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS ||
+                        syscall in ZeroCopySyscallInspector.DISK_WRITE_SYSCALLS ||
+                        syscall in OPEN_LIKE_SYSCALLS
+                else -> true
+            }
+
+        internal fun isIgnoredJvmOrClasspathRead(
+            isWriteIntent: Boolean,
+            fdMeta: ObservedFdMetadata?,
+            path: String?,
+        ): Boolean {
+            if (isWriteIntent) return false
+            val candidatePath = path ?: fdMeta?.path
+            val fdKind = fdMeta?.kind ?: candidatePath?.let(FdDescriptorTable::classifyFilePath)
+            return fdKind == FdKind.REGULAR_FILE_CLASSPATH ||
+                (candidatePath != null && BlindSpotRules.isExemptMmap(candidatePath, flags = 0, prot = 0))
+        }
+
+        internal fun inspectAndDecide(
+            ctx: InspectedNotifContext,
+            fault: SyscallFault,
+            coordinator: SyscallFaultCoordinator,
+            scopeId: Long,
+            config: FdClassifierConfig,
+        ): NotifDecision {
+            val resolveUnregistered = !fault.onlyWithinScopeTasks
+            val initialCorr =
+                ActiveTaskRegistry.resolveAtFreeze(
+                    tid = ctx.tid,
+                    captureStack = false,
+                    resolveUnregisteredPlatform = resolveUnregistered,
+                    trappedSyscall = ctx.syscall,
+                )
+            val excludedByGuardOrScope =
+                InternalSnapshotGuard.isActive(initialCorr.logicalThreadId, ctx.tid) ||
+                    (
+                        fault.onlyWithinScopeTasks &&
+                            (!initialCorr.isTaskActive || !ActiveTaskRegistry.isWithinScope(initialCorr.scopeId, scopeId))
+                    )
+            return if (excludedByGuardOrScope) {
+                NotifDecision.ContinueUnstaged
+            } else {
+                inspectScopedSyscall(ctx, fault, coordinator, config, initialCorr, resolveUnregistered)
+            }
+        }
+
+        private fun inspectScopedSyscall(
+            ctx: InspectedNotifContext,
+            fault: SyscallFault,
+            coordinator: SyscallFaultCoordinator,
+            config: FdClassifierConfig,
+            initialCorr: TaskCorrelation,
+            resolveUnregistered: Boolean,
+        ): NotifDecision {
+            if (BlindSpotRules.isIoUringSubmission(ctx.syscall, ctx.args)) {
+                coordinator.recordIoUringSubmission()
+            }
+            if (!shouldInspectSyscall(fault.matcher, ctx.syscall)) return NotifDecision.ContinueUnstaged
+            coordinator.recordCandidateSyscall()
+            val (path, secondaryPath, pathWriteIntent) = ZeroCopySyscallInspector.readPathOperandsIfNeeded(ctx)
+            val isWritePayload = TestSyscallCatalog.isWriteLike(ctx.syscall)
+            val isWriteIntent = isWritePayload || pathWriteIntent || ctx.syscall in ZeroCopySyscallInspector.DISK_WRITE_SYSCALLS
+            val zeroCopyFds = ZeroCopySyscallInspector.inspectZeroCopyIfApplicable(ctx, config)
+            val fdMeta = zeroCopyFds?.primaryMeta() ?: inspectFdMetadata(ctx, config)
+            val effectivePath = path ?: secondaryPath
+            if (fault.ignoreJvmAndClasspathReads && isIgnoredJvmOrClasspathRead(isWriteIntent, fdMeta, effectivePath)) {
+                return NotifDecision.ContinueUnstaged
+            }
+            return decideWithStackCache(
+                ctx,
+                fault,
+                coordinator,
+                initialCorr,
+                fdMeta,
+                effectivePath,
+                isWritePayload,
+                isWriteIntent,
+                resolveUnregistered,
+            )
+        }
+
+        private fun decideWithStackCache(
+            ctx: InspectedNotifContext,
+            fault: SyscallFault,
+            coordinator: SyscallFaultCoordinator,
+            initialCorr: TaskCorrelation,
+            fdMeta: ObservedFdMetadata?,
+            effectivePath: String?,
+            isWritePayload: Boolean,
+            isWriteIntent: Boolean,
+            resolveUnregistered: Boolean,
+        ): NotifDecision {
+            var cachedStackCorr: TaskCorrelation? = null
+            val resolveWithStack: () -> TaskCorrelation = {
+                cachedStackCorr
+                    ?: ActiveTaskRegistry
+                        .resolveAtFreeze(
+                            tid = ctx.tid,
+                            osThreadNameOverride = initialCorr.osThreadName,
+                            captureStack = true,
+                            resolveUnregisteredPlatform = resolveUnregistered,
+                            trappedSyscall = ctx.syscall,
+                        ).also { cachedStackCorr = it }
+            }
+            val payload = readPayloadIfWrite(ctx, isWritePayload)
+            val matchCtx =
+                SyscallMatchContext(
+                    syscallName = ctx.syscall.linuxName,
+                    isWriteLike = isWriteIntent,
+                    fdMetadata = fdMeta,
+                    pathOperand = effectivePath,
+                    payloadPreview = payload?.previewBytes?.let { String(it, StandardCharsets.ISO_8859_1) }.orEmpty(),
+                    looksLikeTlsAppData = payload?.looksLikeTlsAppData == true,
+                    stackProvider = { resolveWithStack().stackTrace },
+                )
+            return evaluateMatch(ctx, fault, coordinator, initialCorr, fdMeta, effectivePath, payload, matchCtx) {
+                cachedStackCorr ?: initialCorr
+            }
+        }
+
+        private fun evaluateMatch(
+            ctx: InspectedNotifContext,
+            fault: SyscallFault,
+            coordinator: SyscallFaultCoordinator,
+            initialCorr: TaskCorrelation,
+            fdMeta: ObservedFdMetadata?,
+            path: String?,
+            payload: PayloadSample?,
+            matchCtx: SyscallMatchContext,
+            matchedCorrelation: () -> TaskCorrelation,
+        ): NotifDecision {
+            val matcher = fault.matcher
+            if (!matcher.matches(matchCtx)) {
+                val preview =
+                    payload?.previewBytes?.takeIf { it.isNotEmpty() }?.let(ViolationDiagnostics::formatNearMissPreview)
+                        ?: path?.let { "path=$it" }
+                        ?: fdMeta?.let { ViolationDiagnostics.formatFdTarget(it, null) }
+                val origin =
+                    if (matcher is StackAwareSyscallMatcher) {
+                        StackTraceFormatter.firstUserFrame(matchCtx.stackTrace)?.let(StackTraceFormatter::formatFrame)
+                    } else {
+                        null
+                    }
+                coordinator.recordNearMiss(preview, origin)
+                return NotifDecision.ContinueUnstaged
+            }
+            val matchedCorr = if (matcher is StackAwareSyscallMatcher) matchedCorrelation() else initialCorr
+            val matchedFrame =
+                if (matcher is StackAwareSyscallMatcher) {
+                    matcher.findMatchingFrame(matchCtx.stackTrace)?.let(StackTraceFormatter::formatFrame)
+                } else {
+                    null
+                }
+            val candidate =
+                PendingFaultCandidate(
+                    tid = ctx.tid,
+                    threadName = matchedCorr.threadName,
+                    isVirtualThread = matchedCorr.isVirtual,
+                    syscallName = ctx.syscall.linuxName,
+                    target = ViolationDiagnostics.formatFdTarget(fdMeta, path),
+                    matchedFrame = matchedFrame,
+                )
+            return if (coordinator.tryReserveInjection(ctx.notifId, candidate)) {
+                NotifDecision.FailWithErrno(fault.errno)
+            } else {
+                NotifDecision.ContinueUnstaged
+            }
+        }
+
+        private fun inspectFdMetadata(
+            ctx: InspectedNotifContext,
+            config: FdClassifierConfig,
+        ): ObservedFdMetadata? {
+            if (ctx.syscall != Syscall.MMAP && ctx.syscall !in FD_ARG_SYSCALLS) return null
+            val fd = BlindSpotRules.fdArgFor(ctx.syscall, ctx.args)
+            val connectTarget =
+                if (IoBoundaryEvaluator.shouldReadConnectTarget(ctx.syscall)) {
+                    NativeArena.ofConfined().use { arena ->
+                        with(arena) { ctx.payloadReader.readSocketTarget(Tid(ctx.tid), ctx.syscall, ctx.args) }
+                    }
+                } else {
+                    null
+                }
+            return ctx.fdTable.inspectMetadata(fd, config, connectTarget)
+        }
+
+        private fun readPayloadIfWrite(
+            ctx: InspectedNotifContext,
+            isWritePayload: Boolean,
+        ): PayloadSample? =
+            if (isWritePayload) {
+                NativeArena.ofConfined().use { arena ->
+                    with(arena) { ctx.payloadReader.readWritePayload(Tid(ctx.tid), ctx.syscall, ctx.args) }
+                }
+            } else {
+                null
+            }
+    }
+}

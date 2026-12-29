@@ -506,7 +506,15 @@ internal class SyscallBarrierCoordinator(
                     notifId: Long,
                     valid: Boolean,
                 ) {
-                    coordinator.onCommit(notifId, valid)
+                    onCommit(notifId, valid, abortedByFault = false)
+                }
+
+                override fun onCommit(
+                    notifId: Long,
+                    valid: Boolean,
+                    abortedByFault: Boolean,
+                ) {
+                    coordinator.onCommit(notifId, valid = valid && !abortedByFault)
                 }
 
                 override fun onInspectionExpired(notifId: Long) {

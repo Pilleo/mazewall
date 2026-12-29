@@ -16,6 +16,7 @@ internal enum class CommitDecision(
     CONTINUE(TestSupervisorProtocol.DECISION_CONTINUE),
     HOLD_BARRIER(TestSupervisorProtocol.DECISION_HOLD_BARRIER),
     CONTINUE_NO_ACK(TestSupervisorProtocol.DECISION_CONTINUE_NO_ACK),
+    FAIL_ERRNO(TestSupervisorProtocol.DECISION_FAIL_ERRNO),
     ;
 
     companion object {
@@ -24,6 +25,7 @@ internal enum class CommitDecision(
                 CONTINUE.wireByte -> CONTINUE
                 HOLD_BARRIER.wireByte -> HOLD_BARRIER
                 CONTINUE_NO_ACK.wireByte -> CONTINUE_NO_ACK
+                FAIL_ERRNO.wireByte -> FAIL_ERRNO
                 else -> throw IllegalArgumentException("Unknown TestSupervisor commit decision byte: $byte")
             }
     }
@@ -41,6 +43,7 @@ internal sealed interface SupervisorCommand {
         val enabled: Boolean,
     ) : SupervisorCommand
 
+    /** Carries positive Linux `errno` in [timeoutMs] when [decision] is [CommitDecision.FAIL_ERRNO]. */
     class ValidateAndCommit(
         val notifId: Long,
         val decision: CommitDecision,
@@ -111,6 +114,10 @@ internal object TestSupervisorProtocol {
     const val DECISION_CONTINUE: Byte = 0
     const val DECISION_HOLD_BARRIER: Byte = 1
     const val DECISION_CONTINUE_NO_ACK: Byte = 2
+    const val DECISION_FAIL_ERRNO: Byte = 4
+
+    const val MIN_FAULT_ERRNO: Int = 1
+    const val MAX_FAULT_ERRNO: Int = 4095
 
     const val MAX_FRAME_PAYLOAD_BYTES: Int = 1 shl 20
     const val SYSCALL_ARGS_COUNT: Int = 6

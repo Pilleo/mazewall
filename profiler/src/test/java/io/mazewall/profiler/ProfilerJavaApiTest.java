@@ -446,4 +446,92 @@ class ProfilerJavaApiTest {
         long timeoutElapsed = timeout.getElapsedMillis();
         boolean timedOut = timeout.getTimedOut();
     }
+
+    @Test
+    void testProfilerJavaFaultApiBuildersMatchersAndSealedErrors() throws Exception {
+        assertEquals(104, KernelFaultErrno.ECONNRESET.getErrno());
+        assertEquals(28, KernelFaultErrno.ENOSPC.getErrno());
+        assertEquals(24, KernelFaultErrno.EMFILE.getErrno());
+        assertSame(KernelFaultErrno.ECONNRESET, KernelFaultErrno.fromErrno(104));
+        assertNull(KernelFaultErrno.fromErrno(9999));
+
+        SyscallMatcher fileWriteMatcher = SyscallMatchers.fileWriteFromStack("com.acme.", "flush");
+        SyscallMatcher fileWriteClassOnly = SyscallMatchers.fileWriteFromStack("com.acme.");
+        SyscallMatcher openMatcher = SyscallMatchers.openFromStack("com.acme.", "openStore");
+        SyscallMatcher openClassOnly = SyscallMatchers.openFromStack("com.acme.");
+        assertNotNull(fileWriteClassOnly);
+        assertNotNull(openClassOnly);
+        assertThrows(IllegalArgumentException.class, () -> SyscallMatchers.fileWriteFromStack("   "));
+        assertThrows(IllegalArgumentException.class, () -> SyscallMatchers.openFromStack("com.acme.", "   "));
+
+        SyscallFault built = SyscallFault.builder()
+                .matcher(fileWriteMatcher)
+                .errno(KernelFaultErrno.ENOSPC)
+                .skipOccurrences(1)
+                .maxInjections(2)
+                .requireMatched(true)
+                .includeUnboundThreads(false)
+                .ignoreJvmAndClasspathReads(true)
+                .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
+                .build();
+        assertEquals(28, built.getErrno());
+        assertEquals("ENOSPC", built.getErrnoName());
+        assertEquals(1, built.getSkipOccurrences());
+        assertEquals(2, built.getMaxInjections());
+        assertTrue(built.getRequireMatched());
+        assertTrue(built.getOnlyWithinScopeTasks());
+        assertTrue(built.getIgnoreJvmAndClasspathReads());
+        assertEquals(OnUnsupportedPlatform.SKIP_ALWAYS, built.getOnUnsupportedPlatform());
+
+        SyscallFault raw = SyscallFault.builder()
+                .matcher(openMatcher)
+                .rawPositiveErrno(5)
+                .includeUnboundThreads(true)
+                .build();
+        assertEquals(5, raw.getErrno());
+        assertEquals("EIO", raw.getErrnoName());
+        assertFalse(raw.getOnlyWithinScopeTasks());
+
+        SyscallFault created = SyscallFault.create(openMatcher, KernelFaultErrno.EMFILE);
+        assertEquals(24, created.getErrno());
+        assertEquals("EMFILE", created.getErrnoName());
+    }
+
+    @SuppressWarnings("unused")
+    private String verifyFaultAndSealedAssertionErrorsCompile(
+            SyscallFault fault,
+            FaultInjectionResult<String> result,
+            FaultInjectionArrival arrival,
+            ProfilerAssertionError error
+    ) throws Exception {
+        FaultInjectionResult<String> callRes = TestProfiler.withFault(fault, () -> "ok");
+        List<FaultInjectionArrival> voidRes = TestProfiler.withFaultVoid(fault, () -> {
+            if (Boolean.FALSE) {
+                throw new java.io.IOException("checked void fault lambda");
+            }
+        });
+        String value = result.getValue();
+        List<FaultInjectionArrival> injected = result.getInjected();
+        int skipped = result.getSkippedOccurrences();
+        int stale = result.getStaleDrops();
+        int index = arrival.getInjectionIndex();
+        long elapsed = arrival.getElapsedMillis();
+        int tid = arrival.getTid();
+        String threadName = arrival.getThreadName();
+        boolean virtualThread = arrival.isVirtualThread();
+        String syscallName = arrival.getSyscallName();
+        int errno = arrival.getErrno();
+        String errnoName = arrival.getErrnoName();
+        String target = arrival.getTarget();
+        String matchedFrame = arrival.getMatchedFrame();
+
+        // Java 25 exhaustive pattern switch over sealed ProfilerAssertionError hierarchy.
+        return switch (error) {
+            case SbobAssertionError sbob -> sbob.getMessage();
+            case MazewallAssertionError mazewall -> mazewall.getScopeName();
+            case BarrierTimeoutException timeout -> String.valueOf(timeout.getArrivedParties());
+            case FaultNotTriggeredException notTriggered ->
+                notTriggered.getSkippedOccurrences() + ":" + notTriggered.getStaleDrops();
+        };
+    }
 }

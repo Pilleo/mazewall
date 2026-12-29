@@ -209,6 +209,62 @@ public object SyscallMatchers {
         }
     }
 
+    /**
+     * Protocol-agnostic matcher matching regular-file write-like syscalls (including write-intent
+     * `open*`, `rename*`, `unlink*`, `truncate`, and writes to regular-file descriptors) whose live
+     * Java stack trace contains a frame whose class name starts with [classNamePrefix] (and, when
+     * [methodName] is non-null, whose method name equals [methodName]).
+     *
+     * Descriptors classified as sockets or event-loop selectors are excluded.
+     */
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    @JvmStatic
+    @JvmOverloads
+    public fun fileWriteFromStack(
+        classNamePrefix: String,
+        methodName: String? = null,
+    ): SyscallMatcher {
+        validateStackFilter(classNamePrefix, methodName)
+        return object : PathOpenSyscallMatcher, StackAwareSyscallMatcher {
+            override fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement? = findStackFrame(stack, classNamePrefix, methodName)
+
+            override fun matches(context: SyscallMatchContext): Boolean =
+                context.isWriteLike &&
+                    isRegularFileTarget(context) &&
+                    findMatchingFrame(context.stackTrace) != null
+
+            override fun describeForDiagnostics(): String = formatStackMatcher("fileWriteFromStack", classNamePrefix, methodName)
+        }
+    }
+
+    /**
+     * Protocol-agnostic matcher matching descriptor-creation syscalls (`open`, `openat`, `openat2`,
+     * `creat`, `socket`) whose live Java stack trace contains a frame whose class name starts with
+     * [classNamePrefix] (and, when [methodName] is non-null, whose method name equals [methodName]).
+     *
+     * Primarily intended for [SyscallFault] injection (such as `EMFILE` or `EACCES`).
+     */
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    @JvmStatic
+    @JvmOverloads
+    public fun openFromStack(
+        classNamePrefix: String,
+        methodName: String? = null,
+    ): SyscallMatcher {
+        validateStackFilter(classNamePrefix, methodName)
+        return object : PathOpenSyscallMatcher, StackAwareSyscallMatcher {
+            override fun findMatchingFrame(stack: List<StackTraceElement>): StackTraceElement? = findStackFrame(stack, classNamePrefix, methodName)
+
+            override fun matches(context: SyscallMatchContext): Boolean =
+                context.syscallName in OPEN_LIKE_SYSCALL_NAMES &&
+                    findMatchingFrame(context.stackTrace) != null
+
+            override fun describeForDiagnostics(): String = formatStackMatcher("openFromStack", classNamePrefix, methodName)
+        }
+    }
+
     /** Matches syscalls invoked from a stack frame matching [classNamePrefix] and [methodName]. */
     @JvmStatic
     public fun stackFrameMatching(
@@ -226,6 +282,41 @@ public object SyscallMatchers {
         }
     }
 
+    private fun validateStackFilter(
+        classNamePrefix: String,
+        methodName: String?,
+    ) {
+        require(classNamePrefix.isNotBlank()) { "classNamePrefix must not be blank" }
+        require(methodName == null || methodName.isNotBlank()) { "methodName must not be blank when provided" }
+    }
+
+    private fun isRegularFileTarget(context: SyscallMatchContext): Boolean {
+        val meta = context.fdMetadata
+        return if (meta != null) {
+            meta.kind in REGULAR_FILE_KINDS
+        } else {
+            context.pathOperand != null
+        }
+    }
+
+    private fun formatStackMatcher(
+        factoryName: String,
+        classNamePrefix: String,
+        methodName: String?,
+    ): String =
+        buildString {
+            append(factoryName)
+            append("(classPrefix=\"")
+            append(classNamePrefix)
+            append('"')
+            if (methodName != null) {
+                append(", method=\"")
+                append(methodName)
+                append('"')
+            }
+            append(')')
+        }
+
     private fun findStackFrame(
         stack: List<StackTraceElement>,
         classNamePrefix: String,
@@ -235,6 +326,23 @@ public object SyscallMatchers {
             frame.className.startsWith(classNamePrefix) &&
                 (methodName == null || frame.methodName == methodName)
         }
+
+    private val REGULAR_FILE_KINDS: Set<FdKind> =
+        setOf(
+            FdKind.REGULAR_FILE_APP,
+            FdKind.REGULAR_FILE_TEMP,
+            FdKind.REGULAR_FILE_CLASSPATH,
+            FdKind.REGULAR_FILE_ETC_RESOLVER,
+        )
+
+    private val OPEN_LIKE_SYSCALL_NAMES: Set<String> =
+        setOf(
+            "open",
+            "openat",
+            "openat2",
+            "creat",
+            "socket",
+        )
 
     private const val MIN_PORT = 1
     private const val MAX_PORT = 65_535

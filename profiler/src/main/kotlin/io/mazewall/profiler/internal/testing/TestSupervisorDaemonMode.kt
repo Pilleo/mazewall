@@ -18,6 +18,7 @@ import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
 import io.mazewall.platform.seccomp.NotifValidated
 import io.mazewall.platform.seccomp.UserNotifReply
+import io.mazewall.platform.seccomp.UserNotifReplyResult
 import io.mazewall.platform.seccomp.UserNotifValidation
 import io.mazewall.platform.seccomp.daemon.ReceiveOutcome
 import io.mazewall.platform.seccomp.daemon.UserNotifReceive
@@ -299,10 +300,42 @@ internal class TestSupervisorDaemonMode(
                 val _ = ctx.ledger.remove(command.notifId)
                 sendContinue(ctx, command.notifId)
             }
+            CommitDecision.FAIL_ERRNO -> {
+                val _ = ctx.ledger.remove(command.notifId)
+                if (!sendFailErrno(ctx, command.notifId, command.timeoutMs)) {
+                    ctx.io.enqueue(TestSupervisorProtocol.encodeEvent(SupervisorEvent.CommitStale(command.notifId)))
+                    flushWrites(ctx)
+                    return
+                }
+            }
             CommitDecision.CONTINUE_NO_ACK -> error("unreachable")
         }
         ctx.io.enqueue(TestSupervisorProtocol.encodeEvent(SupervisorEvent.CommitOk(command.notifId)))
         flushWrites(ctx)
+    }
+
+    private fun sendFailErrno(
+        ctx: LoopContext,
+        id: Long,
+        errno: Int,
+    ): Boolean {
+        if (errno !in TestSupervisorProtocol.MIN_FAULT_ERRNO..TestSupervisorProtocol.MAX_FAULT_ERRNO ||
+            errno == NativeConstants.ENOSYS
+        ) {
+            System.err.println("[TEST-SUPERVISOR] rejected invalid fault errno=$errno for notifId=$id; continuing")
+            sendContinue(ctx, id)
+            return false
+        }
+        UserNotifReply.encodeError(ctx.buffers.respBuf, id, errno)
+        val outcome = UserNotifReply.send(native.raw, ctx.listenerFd, ctx.buffers.respBuf)
+        return when (outcome) {
+            UserNotifReplyResult.Sent -> true
+            UserNotifReplyResult.NotificationGone -> false
+            is UserNotifReplyResult.Failed -> {
+                System.err.println("[TEST-SUPERVISOR] fault reply failed errno=${outcome.errno} for notifId=$id")
+                false
+            }
+        }
     }
 
     private fun releaseSpecific(

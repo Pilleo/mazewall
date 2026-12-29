@@ -48,6 +48,7 @@ internal class TestInspectorBridge(
     private val loopState = AtomicReference<InspectorLoopState>(InspectorLoopState.Running)
     private val socketRef = AtomicReference<FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?>(null)
     private val pollerState = PollerState()
+    private val faultInjectedNotifs = ConcurrentHashMap.newKeySet<Long>()
 
     @Volatile
     private var thread: Thread? = null
@@ -117,6 +118,7 @@ internal class TestInspectorBridge(
         }
         pendingQueries.values.forEach { it.complete(emptyMap()) }
         pendingQueries.clear()
+        faultInjectedNotifs.clear()
         return stopped
     }
 
@@ -167,6 +169,7 @@ internal class TestInspectorBridge(
         tidReady.completeExceptionally(cause)
         System.err.println("mazewall-test-inspector failed: ${cause.javaClass.simpleName}: ${cause.message.orEmpty()}")
         failPendingQueries(cause)
+        faultInjectedNotifs.clear()
         val clientFd = socketRef.get()
         if (clientFd != null && clientFd.isLiveForIo()) {
             outbound.clear()
@@ -375,9 +378,18 @@ internal class TestInspectorBridge(
             when (val event = TestSupervisorProtocol.decodeEvent(frame.type, frame.payload)) {
                 is SupervisorEvent.Notification -> handleNotificationEvent(event)
                 is SupervisorEvent.FutexCounts -> pendingQueries.remove(event.requestId)?.complete(event.counts)
-                is SupervisorEvent.CommitOk -> activeHandler.get()?.onCommit(event.notifId, valid = true)
-                is SupervisorEvent.CommitStale -> activeHandler.get()?.onCommit(event.notifId, valid = false)
-                is SupervisorEvent.InspectionExpired -> activeHandler.get()?.onInspectionExpired(event.notifId)
+                is SupervisorEvent.CommitOk -> {
+                    val aborted = faultInjectedNotifs.remove(event.notifId)
+                    activeHandler.get()?.onCommit(event.notifId, valid = true, abortedByFault = aborted)
+                }
+                is SupervisorEvent.CommitStale -> {
+                    faultInjectedNotifs.remove(event.notifId)
+                    activeHandler.get()?.onCommit(event.notifId, valid = false, abortedByFault = false)
+                }
+                is SupervisorEvent.InspectionExpired -> {
+                    faultInjectedNotifs.remove(event.notifId)
+                    activeHandler.get()?.onInspectionExpired(event.notifId)
+                }
             }
         }
     }
@@ -415,6 +427,10 @@ internal class TestInspectorBridge(
                 NotifDecision.Continue -> SupervisorCommand.ValidateAndCommit(event.notifId, CommitDecision.CONTINUE, 0)
                 NotifDecision.ContinueUnstaged -> SupervisorCommand.ValidateAndCommit(event.notifId, CommitDecision.CONTINUE_NO_ACK, 0)
                 is NotifDecision.HoldBarrier -> SupervisorCommand.ValidateAndCommit(event.notifId, CommitDecision.HOLD_BARRIER, decision.timeoutMs)
+                is NotifDecision.FailWithErrno -> {
+                    faultInjectedNotifs.add(event.notifId)
+                    SupervisorCommand.ValidateAndCommit(event.notifId, CommitDecision.FAIL_ERRNO, decision.errno)
+                }
             }
         enqueueCommand(commitCmd)
     }
