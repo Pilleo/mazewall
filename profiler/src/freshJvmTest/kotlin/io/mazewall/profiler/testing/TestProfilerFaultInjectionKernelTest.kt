@@ -91,6 +91,11 @@ class TestProfilerFaultInjectionKernelTest : BaseIntegrationTest() {
         assertEquals(1, result.injected.size)
         assertEquals(KernelFaultErrno.ECONNRESET.errno, result.injected[0].errno)
         assertEquals("ECONNRESET", result.injected[0].errnoName)
+        assertTrue(
+            result.injected[0].syscallName in setOf("write", "writev", "sendto", "sendmsg", "sendmmsg"),
+            "Unexpected TCP write syscall: ${result.injected[0].syscallName}",
+        )
+        assertTrue(!result.injected[0].matchedFrame.isNullOrBlank(), "Expected non-blank matchedFrame")
     }
 
     private fun verifyFileWriteAndForceOnEnospc(target: Path) {
@@ -102,16 +107,29 @@ class TestProfilerFaultInjectionKernelTest : BaseIntegrationTest() {
                 .maxInjections(1)
                 .build()
         val arrivals =
-            TestProfiler.withFaultVoid(fault) {
-                val failure = assertThrows<IOException> { DiskWriter.writeAndForce(target, "fault-payload") }
-                assertTrue(
-                    failure.message.orEmpty().contains("space", ignoreCase = true) ||
-                        failure.message.orEmpty().contains("ENOSPC", ignoreCase = true),
-                    "Unexpected ENOSPC IOException message: ${failure.message}",
-                )
-            } ?: error("Expected live Linux seccomp_unotify support")
+            FileChannel
+                .open(
+                    target,
+                    StandardOpenOption.CREATE,
+                    StandardOpenOption.WRITE,
+                    StandardOpenOption.TRUNCATE_EXISTING,
+                ).use { channel ->
+                    TestProfiler.withFaultVoid(fault) {
+                        val failure = assertThrows<IOException> { DiskWriter.writeAndForce(channel, "fault-payload") }
+                        assertTrue(
+                            failure.message.orEmpty().contains("space", ignoreCase = true) ||
+                                failure.message.orEmpty().contains("ENOSPC", ignoreCase = true),
+                            "Unexpected ENOSPC IOException message: ${failure.message}",
+                        )
+                    } ?: error("Expected live Linux seccomp_unotify support")
+                }
         assertEquals(1, arrivals.size)
         assertEquals(KernelFaultErrno.ENOSPC.errno, arrivals[0].errno)
+        assertTrue(
+            arrivals[0].syscallName in setOf("write", "writev", "pwrite64", "pwritev", "pwritev2", "fsync", "fdatasync"),
+            "Expected write/fsync syscall (not openat), got: ${arrivals[0].syscallName}",
+        )
+        assertTrue(!arrivals[0].matchedFrame.isNullOrBlank(), "Expected non-blank matchedFrame")
     }
 
     private fun verifyOpenFaultIgnoresLazyClassload(openTarget: Path) {
@@ -125,19 +143,16 @@ class TestProfilerFaultInjectionKernelTest : BaseIntegrationTest() {
                 .build()
         val result =
             TestProfiler.withFault(fault) {
-                // Trigger lazy classloading while EMFILE fault injection is active.
-                val loaded = LazyClassloadProbe().token()
-                val failure = assertThrows<IOException> { ResourceOpener.openForWrite(openTarget) }
-                assertTrue(
-                    failure.message.orEmpty().contains("Too many open files", ignoreCase = true) ||
-                        failure.message.orEmpty().contains("EMFILE", ignoreCase = true),
-                    "Unexpected EMFILE IOException message: ${failure.message}",
-                )
-                loaded
+                ResourceOpener.loadAndOpenForWrite(openTarget)
             } ?: error("Expected live Linux seccomp_unotify support")
         assertEquals("loaded-ok", result.value)
         assertEquals(1, result.injected.size)
         assertEquals(KernelFaultErrno.EMFILE.errno, result.injected[0].errno)
+        assertTrue(
+            result.injected[0].syscallName in setOf("open", "openat", "openat2", "creat"),
+            "Expected open-like syscall, got: ${result.injected[0].syscallName}",
+        )
+        assertTrue(!result.injected[0].matchedFrame.isNullOrBlank(), "Expected non-blank matchedFrame")
     }
 
     private fun verifyUnmatchedThrowsFaultNotTriggered() {
@@ -178,10 +193,22 @@ class TestProfilerFaultInjectionKernelTest : BaseIntegrationTest() {
                 .build()
         TestProfiler.assertIoBoundary(ioSpec) {
             val arrivals =
-                TestProfiler.withFaultVoid(fault) {
-                    assertThrows<IOException> { DiskWriter.writeAndForce(target, "nested-recovery") }
-                } ?: error("Expected live Linux seccomp_unotify support")
+                FileChannel
+                    .open(
+                        target,
+                        StandardOpenOption.CREATE,
+                        StandardOpenOption.WRITE,
+                        StandardOpenOption.TRUNCATE_EXISTING,
+                    ).use { channel ->
+                        TestProfiler.withFaultVoid(fault) {
+                            assertThrows<IOException> { DiskWriter.writeAndForce(channel, "nested-recovery") }
+                        } ?: error("Expected live Linux seccomp_unotify support")
+                    }
             assertEquals(1, arrivals.size)
+            assertTrue(
+                arrivals[0].syscallName in setOf("write", "writev", "pwrite64", "pwritev", "pwritev2", "fsync", "fdatasync"),
+                "Expected write/fsync syscall (not openat), got: ${arrivals[0].syscallName}",
+            )
         }
     }
 
@@ -205,28 +232,31 @@ class TestProfilerFaultInjectionKernelTest : BaseIntegrationTest() {
 
     private object DiskWriter {
         fun writeAndForce(
-            path: Path,
+            channel: FileChannel,
             text: String,
         ) {
             val bytes = text.toByteArray(StandardCharsets.UTF_8)
-            FileChannel
-                .open(
-                    path,
-                    StandardOpenOption.CREATE,
-                    StandardOpenOption.WRITE,
-                    StandardOpenOption.TRUNCATE_EXISTING,
-                ).use { channel ->
-                    channel.write(ByteBuffer.wrap(bytes))
-                    channel.force(true)
-                }
+            channel.write(ByteBuffer.wrap(bytes))
+            channel.force(true)
         }
     }
 
     private object ResourceOpener {
-        fun openForWrite(path: Path) {
-            Files.newOutputStream(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { out ->
-                out.write(1)
-            }
+        fun loadAndOpenForWrite(path: Path): String {
+            // Trigger lazy classloading on the matched ResourceOpener stack before opening the target file.
+            val loaded = LazyClassloadProbe().token()
+            val failure =
+                assertThrows<IOException> {
+                    Files.newOutputStream(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { out ->
+                        out.write(1)
+                    }
+                }
+            assertTrue(
+                failure.message.orEmpty().contains("Too many open files", ignoreCase = true) ||
+                    failure.message.orEmpty().contains("EMFILE", ignoreCase = true),
+                "Unexpected EMFILE IOException message: ${failure.message}",
+            )
+            return loaded
         }
     }
 
@@ -238,6 +268,7 @@ class TestProfilerFaultInjectionKernelTest : BaseIntegrationTest() {
         addr: InetAddress,
     ) : AutoCloseable {
         private val server = ServerSocket(0, 16, addr)
+        private val clients = java.util.concurrent.CopyOnWriteArrayList<Thread>()
         private val worker: Thread
 
         val port: Int get() = server.localPort
@@ -255,7 +286,7 @@ class TestProfilerFaultInjectionKernelTest : BaseIntegrationTest() {
                                 } catch (_: IOException) {
                                     break
                                 }
-                            Thread.ofPlatform().daemon(true).start { handle(client) }
+                            clients += Thread.ofPlatform().daemon(true).start { handle(client) }
                         }
                     }
         }
@@ -280,6 +311,7 @@ class TestProfilerFaultInjectionKernelTest : BaseIntegrationTest() {
         override fun close() {
             server.close()
             worker.join(2_000L)
+            clients.forEach { it.join(2_000L) }
         }
     }
 }

@@ -1,6 +1,7 @@
 package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.api.MazewallExperimental
+import io.mazewall.profiler.internal.testing.ViolationDiagnostics
 import org.jetbrains.annotations.ApiStatus
 import java.util.Objects
 
@@ -203,7 +204,7 @@ public class FaultInjectionArrival internal constructor(
             append("ms, tid=")
             append(tid)
             append(", thread=")
-            append(threadName)
+            append(ViolationDiagnostics.sanitizeAsciiText(threadName))
             append(if (isVirtualThread) " [virtual]" else " [platform]")
             append(", syscall=")
             append(syscallName)
@@ -212,8 +213,8 @@ public class FaultInjectionArrival internal constructor(
             append('(')
             append(errno)
             append(')')
-            target?.let { append(", ").append(it) }
-            matchedFrame?.let { append(", frame=").append(it) }
+            target?.let { append(", ").append(ViolationDiagnostics.sanitizeAsciiText(it)) }
+            matchedFrame?.let { append(", frame=").append(ViolationDiagnostics.sanitizeAsciiText(it)) }
             append(')')
         }
 }

@@ -15,6 +15,7 @@ import io.mazewall.ffi.memory.writeShort
 import io.mazewall.platform.engine.LinuxNative
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.profiler.api.FaultInjectionArrival
 import io.mazewall.profiler.api.FaultNotTriggeredException
 import io.mazewall.profiler.api.FdKind
 import io.mazewall.profiler.api.IoBoundarySpec
@@ -35,6 +36,7 @@ import io.mazewall.profiler.internal.testing.NotifDecision
 import io.mazewall.profiler.internal.testing.PayloadMemoryReader
 import io.mazewall.profiler.internal.testing.PendingFaultCandidate
 import io.mazewall.profiler.internal.testing.RuntimeScopeCoordinator
+import io.mazewall.profiler.internal.testing.SyscallBarrierCoordinator
 import io.mazewall.profiler.internal.testing.SyscallFaultCoordinator
 import io.mazewall.profiler.internal.testing.TestProfilerRuntime
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -324,12 +326,12 @@ class SyscallFaultCoordinatorTest {
                             activeHandler!!.onCommit(53L, valid = true, abortedByFault = false)
                             assertEquals(1, evaluator.totalDbRoundtrips())
 
-                            // Forbidden external CONNECT aborted by fault still commits FORBID_EXTERNAL_NETWORK.
+                            // Forbidden external CONNECT aborted by fault still commits FORBID_EXTERNAL_NETWORK through activeHandler.
                             val extAddr = ipv4Sockaddr(arena, byteArrayOf(93.toByte(), 184.toByte(), 216.toByte(), 34), 443)
-                            ioHandler.handle(
+                            activeHandler!!.handle(
                                 makeCtx(54L, selfTid, Syscall.CONNECT, longArrayOf(41L, extAddr.address(), 16L), fds.table, payloadReader),
                             )
-                            ioHandler.onCommit(54L, valid = true, abortedByFault = true)
+                            activeHandler!!.onCommit(54L, valid = true, abortedByFault = true)
                         }
                     }
                 }
@@ -494,6 +496,95 @@ class SyscallFaultCoordinatorTest {
         val err = assertThrows<MazewallAssertionError> { coordinator.resultOrThrow("ok") }
         assertInstanceOf(MazewallAssertionError::class.java, err)
         assertEquals(listOf(ViolationRule.INSPECTION_TIMEOUT), err.violations.map { it.rule })
+    }
+
+    @Test
+    fun `routes generic matchers to RULE_NON_BLOCKING and forwards socket, fsync, fdatasync in barrier`() {
+        val stackOnly = SyscallMatchers.stackFrameMatching(this::class.java.name, "any")
+        val openMatcher = SyscallMatchers.openFromStack(this::class.java.name)
+        val fileMatcher = SyscallMatchers.fileWriteFromStack(this::class.java.name)
+        val writeMatcher = SyscallMatchers.socketWriteToPort(5432)
+        assertEquals(
+            TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING,
+            SyscallFaultCoordinator.ruleMaskFor(stackOnly),
+        )
+        assertEquals(TestProfilerRuntime.RULE_IO_BOUNDARY, SyscallFaultCoordinator.ruleMaskFor(openMatcher))
+        assertEquals(TestProfilerRuntime.RULE_IO_BOUNDARY, SyscallFaultCoordinator.ruleMaskFor(fileMatcher))
+        assertEquals(TestProfilerRuntime.RULE_IO_BOUNDARY, SyscallFaultCoordinator.ruleMaskFor(writeMatcher))
+        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(openMatcher, Syscall.SOCKET))
+        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(fileMatcher, Syscall.FSYNC))
+        assertTrue(SyscallBarrierCoordinator.shouldInspectSyscall(fileMatcher, Syscall.FDATASYNC))
+    }
+
+    @Test
+    fun `hardens ignoreJvmAndClasspathReads against shared-write mmap, anon mmap, traversal, and fake so names`() {
+        val javaHomeModules = "${System.getProperty("java.home")}/lib/modules"
+        val mapShared = 0x1
+        val mapPrivate = 0x2
+        val mapAnon = 0x20
+        val protRead = 0x1
+        val protWrite = 0x2
+        val roMeta = ObservedFdMetadata(10, FdKind.REGULAR_FILE_CLASSPATH, false, javaHomeModules, null, 0L, 1L, 10L)
+
+        assertTrue(SyscallFaultCoordinator.isIgnoredJvmOrClasspathRead(false, roMeta, javaHomeModules, mapPrivate, protRead, isMmap = true))
+        assertFalse(SyscallFaultCoordinator.isIgnoredJvmOrClasspathRead(false, roMeta, javaHomeModules, mapShared, protRead or protWrite, isMmap = true))
+        assertFalse(SyscallFaultCoordinator.isIgnoredJvmOrClasspathRead(false, null, null, mapAnon, protRead or protWrite, isMmap = true))
+        assertFalse(SyscallFaultCoordinator.isIgnoredJvmOrClasspathRead(false, null, "${System.getProperty("java.home")}/../../etc/passwd"))
+        assertFalse(SyscallFaultCoordinator.isIgnoredJvmOrClasspathRead(false, null, "/tmp/users.so.bak"))
+        assertFalse(SyscallFaultCoordinator.isIgnoredJvmOrClasspathRead(false, null, "/opt/app/dir.so.1/secret.dat"))
+        assertTrue(SyscallFaultCoordinator.isIgnoredJvmOrClasspathRead(false, null, "/lib/x86_64-linux-gnu/libc.so.6"))
+        assertTrue(SyscallFaultCoordinator.isIgnoredJvmOrClasspathRead(false, null, "/usr/lib/libcustom.so"))
+    }
+
+    @Test
+    fun `handles zero-copy missing outFdMeta, fsync, fdatasync, and socket openFromStack accurately`() {
+        ActiveTaskRegistry.clearForTest()
+        val realNative = LinuxNative.snapshot()
+        val selfTid = realNative.process.gettid().value
+        val payloadReader = PayloadMemoryReader(TraceeMemoryReader.captured(realNative))
+        val fds = FaultTestFdHarness().apply { setFile(fd = 60, ino = 600L, path = "/tmp/zc-source.dat") }
+        val config = FdClassifierConfig()
+        val fileFault = SyscallFault.create(SyscallMatchers.fileWriteFromStack(this::class.java.name), KernelFaultErrno.ENOSPC, maxInjections = 4)
+        val openFault = SyscallFault.create(SyscallMatchers.openFromStack(this::class.java.name), KernelFaultErrno.EMFILE, maxInjections = 2)
+
+        try {
+            ActiveTaskRegistry.runInScope { scopeId ->
+                val fileCoord = SyscallFaultCoordinator(fileFault)
+                // sendfile(out_fd=99 [missing], in_fd=60 [regular file]): must NOT fall back to inFdMeta.
+                val sendfileCtx = makeCtx(90L, selfTid, Syscall.SENDFILE, longArrayOf(99L, 60L, 0L, 8L), fds.table, payloadReader)
+                assertEquals(NotifDecision.ContinueUnstaged, SyscallFaultCoordinator.inspectAndDecide(sendfileCtx, fileFault, fileCoord, scopeId, config))
+                // copy_file_range(in_fd=60, ..., out_fd=99 [missing]): must NOT fall back to inFdMeta.
+                val cfrCtx = makeCtx(91L, selfTid, Syscall.COPY_FILE_RANGE, longArrayOf(60L, 0L, 99L, 0L, 8L, 0L), fds.table, payloadReader)
+                assertEquals(NotifDecision.ContinueUnstaged, SyscallFaultCoordinator.inspectAndDecide(cfrCtx, fileFault, fileCoord, scopeId, config))
+                // fsync and fdatasync on regular file fd=60 match fileWriteFromStack.
+                val fsyncCtx = makeCtx(92L, selfTid, Syscall.FSYNC, longArrayOf(60L), fds.table, payloadReader)
+                assertFailErrno(KernelFaultErrno.ENOSPC.errno, SyscallFaultCoordinator.inspectAndDecide(fsyncCtx, fileFault, fileCoord, scopeId, config))
+                val fdatasyncCtx = makeCtx(93L, selfTid, Syscall.FDATASYNC, longArrayOf(60L), fds.table, payloadReader)
+                assertFailErrno(KernelFaultErrno.ENOSPC.errno, SyscallFaultCoordinator.inspectAndDecide(fdatasyncCtx, fileFault, fileCoord, scopeId, config))
+                // socket(AF_INET, SOCK_STREAM, 0) matches openFromStack.
+                val openCoord = SyscallFaultCoordinator(openFault)
+                val sockCtx = makeCtx(94L, selfTid, Syscall.SOCKET, longArrayOf(2L, 1L, 0L), fds.table, payloadReader)
+                assertFailErrno(KernelFaultErrno.EMFILE.errno, SyscallFaultCoordinator.inspectAndDecide(sockCtx, openFault, openCoord, scopeId, config))
+            }
+        } finally {
+            ActiveTaskRegistry.clearForTest()
+        }
+    }
+
+    @Test
+    fun `sanitizes non-ASCII fields in FaultNotTriggeredException and FaultInjectionArrival toString`() {
+        val fault =
+            SyscallFault
+                .builder()
+                .matcher(SyscallMatchers.socketWriteContaining(5432, "hi\u00e9"))
+                .errno(KernelFaultErrno.EIO)
+                .build()
+        val coord = SyscallFaultCoordinator(fault)
+        coord.recordNearMiss("path=/tmp/\u00e9\u0007bad", "com.acme.Foo\u00e9.bar(Foo.kt:1)")
+        val ex = assertThrows<FaultNotTriggeredException> { coord.resultOrThrow("ok") }
+        assertTrue(ex.message.orEmpty().all { ch -> ch == '\n' || ch.code in 0x20..0x7E })
+        val arrival = FaultInjectionArrival(1, 2L, 3, "w\u00e9", false, "write", 5, "EIO", "p=\u00e9", "f\u00e9")
+        assertTrue(arrival.toString().all { ch -> ch.code in 0x20..0x7E })
     }
 
     private fun assertFailErrno(

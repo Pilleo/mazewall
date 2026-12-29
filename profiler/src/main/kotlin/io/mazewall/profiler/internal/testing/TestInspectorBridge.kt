@@ -112,13 +112,14 @@ internal class TestInspectorBridge(
             stopped = !t.isAlive
             if (stopped) {
                 closePollerFds()
+                faultInjectedNotifs.clear()
             }
         } else {
             closePollerFds()
+            faultInjectedNotifs.clear()
         }
         pendingQueries.values.forEach { it.complete(emptyMap()) }
         pendingQueries.clear()
-        faultInjectedNotifs.clear()
         return stopped
     }
 

@@ -160,15 +160,15 @@ internal class SyscallFaultCoordinator(
             append(" (errno=")
             append(fault.errno)
             append(") was never injected before the scoped block returned.\n")
-            append("Matcher: ").append(ViolationDiagnostics.describeBarrierMatcher(fault.matcher)).append('\n')
+            append("Matcher: ").append(ViolationDiagnostics.sanitizeAsciiText(ViolationDiagnostics.describeBarrierMatcher(fault.matcher))).append('\n')
             append("Budget: skipOccurrences=").append(fault.skipOccurrences)
             append(", maxInjections=").append(fault.maxInjections).append('\n')
             append("Observed: candidates=").append(snapshot.observedCandidateSyscalls)
             append(", skipped=").append(snapshot.skippedOccurrences)
             append(", staleDrops=").append(snapshot.staleDrops)
             append(", nearMisses=").append(snapshot.nonMatchingNearMisses).append('\n')
-            snapshot.lastNearMissPreview?.let { append("Last near miss: ").append(it).append('\n') }
-            snapshot.lastNearMissOrigin?.let { append("Last origin: ").append(it).append('\n') }
+            snapshot.lastNearMissPreview?.let { append("Last near miss: ").append(ViolationDiagnostics.sanitizeAsciiText(it)).append('\n') }
+            snapshot.lastNearMissOrigin?.let { append("Last origin: ").append(ViolationDiagnostics.sanitizeAsciiText(it)).append('\n') }
             append(diagnoseNotTriggered(snapshot))
         }.trimEnd()
 
@@ -211,6 +211,12 @@ internal class SyscallFaultCoordinator(
         private val OPEN_LIKE_SYSCALLS: Set<Syscall> =
             setOf(Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2, Syscall.CREAT, Syscall.SOCKET)
 
+        internal fun ruleMaskFor(matcher: SyscallMatcher): Int =
+            when (matcher) {
+                is WriteOnlySyscallMatcher, is PathOpenSyscallMatcher -> TestProfilerRuntime.RULE_IO_BOUNDARY
+                else -> TestProfilerRuntime.RULE_IO_BOUNDARY or TestProfilerRuntime.RULE_NON_BLOCKING
+            }
+
         fun <T> execute(
             fault: SyscallFault,
             block: () -> T,
@@ -220,7 +226,7 @@ internal class SyscallFaultCoordinator(
                 val handler = createHandler(fault, coordinator, scopeId, FdClassifierConfig())
                 val value =
                     TestProfilerRuntime.withActiveHandler(
-                        ruleMask = TestProfilerRuntime.RULE_IO_BOUNDARY,
+                        ruleMask = ruleMaskFor(fault.matcher),
                         forwardFutex = false,
                         resetFutexCounts = false,
                         handler = handler,
@@ -276,13 +282,46 @@ internal class SyscallFaultCoordinator(
             isWriteIntent: Boolean,
             fdMeta: ObservedFdMetadata?,
             path: String?,
+            mmapFlags: Int = 0,
+            mmapProt: Int = 0,
+            isMmap: Boolean = false,
         ): Boolean {
-            if (isWriteIntent) return false
+            if (isWriteIntent || (isMmap && BlindSpotRules.isSharedWriteMmap(mmapFlags, mmapProt))) return false
             val candidatePath = path ?: fdMeta?.path
+            if (candidatePath != null && hasParentTraversal(candidatePath)) return false
             val fdKind = fdMeta?.kind ?: candidatePath?.let(FdDescriptorTable::classifyFilePath)
-            return fdKind == FdKind.REGULAR_FILE_CLASSPATH ||
-                (candidatePath != null && BlindSpotRules.isExemptMmap(candidatePath, flags = 0, prot = 0))
+            val runtimeExempt = candidatePath != null && isSafeExemptRuntimeRead(candidatePath, mmapFlags, mmapProt, isMmap)
+            return fdKind == FdKind.REGULAR_FILE_CLASSPATH || runtimeExempt
         }
+
+        private fun isSafeExemptRuntimeRead(
+            path: String,
+            mmapFlags: Int,
+            mmapProt: Int,
+            isMmap: Boolean,
+        ): Boolean {
+            val exempt =
+                if (isMmap) {
+                    BlindSpotRules.isExemptMmap(path, flags = mmapFlags, prot = mmapProt)
+                } else {
+                    BlindSpotRules.isExemptMmap(path, flags = 0, prot = 0)
+                }
+            if (!exempt) return false
+            val base = path.substringAfterLast('/')
+            return if (".so." in path && !path.endsWith(".so")) {
+                isVersionedSharedLibraryBasename(base)
+            } else {
+                true
+            }
+        }
+
+        private fun isVersionedSharedLibraryBasename(base: String): Boolean {
+            if (".so." !in base) return false
+            val suffix = base.substringAfter(".so.")
+            return suffix.isNotEmpty() && !suffix.endsWith('.') && suffix.all { it.isDigit() || it == '.' }
+        }
+
+        private fun hasParentTraversal(path: String): Boolean = path == ".." || path.startsWith("../") || path.endsWith("/..") || "/../" in path
 
         internal fun inspectAndDecide(
             ctx: InspectedNotifContext,
@@ -326,12 +365,23 @@ internal class SyscallFaultCoordinator(
             if (!shouldInspectSyscall(fault.matcher, ctx.syscall)) return NotifDecision.ContinueUnstaged
             coordinator.recordCandidateSyscall()
             val (path, secondaryPath, pathWriteIntent) = ZeroCopySyscallInspector.readPathOperandsIfNeeded(ctx)
+            val isMmap = ctx.syscall == Syscall.MMAP
+            val mmapFlags = if (isMmap) BlindSpotRules.mmapFlags(ctx.args) else 0
+            val mmapProt = if (isMmap) BlindSpotRules.mmapProt(ctx.args) else 0
             val isWritePayload = TestSyscallCatalog.isWriteLike(ctx.syscall)
-            val isWriteIntent = isWritePayload || pathWriteIntent || ctx.syscall in ZeroCopySyscallInspector.DISK_WRITE_SYSCALLS
+            val isWriteIntent =
+                isWritePayload ||
+                    pathWriteIntent ||
+                    ctx.syscall in ZeroCopySyscallInspector.DISK_WRITE_SYSCALLS ||
+                    (isMmap && BlindSpotRules.isSharedWriteMmap(mmapFlags, mmapProt))
             val zeroCopyFds = ZeroCopySyscallInspector.inspectZeroCopyIfApplicable(ctx, config)
-            val fdMeta = zeroCopyFds?.primaryMeta() ?: inspectFdMetadata(ctx, config)
+            // For zero-copy dual-FD writes, inspect outFdMeta directly so an unresolved destination never falls back to inFdMeta.
+            val fdMeta = if (zeroCopyFds != null) zeroCopyFds.outFdMeta else inspectFdMetadata(ctx, config)
             val effectivePath = path ?: secondaryPath
-            if (fault.ignoreJvmAndClasspathReads && isIgnoredJvmOrClasspathRead(isWriteIntent, fdMeta, effectivePath)) {
+            if (
+                fault.ignoreJvmAndClasspathReads &&
+                isIgnoredJvmOrClasspathRead(isWriteIntent, fdMeta, effectivePath, mmapFlags, mmapProt, isMmap)
+            ) {
                 return NotifDecision.ContinueUnstaged
             }
             return decideWithStackCache(
@@ -381,7 +431,7 @@ internal class SyscallFaultCoordinator(
                     looksLikeTlsAppData = payload?.looksLikeTlsAppData == true,
                     stackProvider = { resolveWithStack().stackTrace },
                 )
-            return evaluateMatch(ctx, fault, coordinator, initialCorr, fdMeta, effectivePath, payload, matchCtx) {
+            return evaluateMatch(ctx, fault, coordinator, initialCorr, fdMeta, effectivePath, payload, matchCtx, { cachedStackCorr }) {
                 cachedStackCorr ?: initialCorr
             }
         }
@@ -395,6 +445,7 @@ internal class SyscallFaultCoordinator(
             path: String?,
             payload: PayloadSample?,
             matchCtx: SyscallMatchContext,
+            cachedCorrelationOrNull: () -> TaskCorrelation?,
             matchedCorrelation: () -> TaskCorrelation,
         ): NotifDecision {
             val matcher = fault.matcher
@@ -403,22 +454,23 @@ internal class SyscallFaultCoordinator(
                     payload?.previewBytes?.takeIf { it.isNotEmpty() }?.let(ViolationDiagnostics::formatNearMissPreview)
                         ?: path?.let { "path=$it" }
                         ?: fdMeta?.let { ViolationDiagnostics.formatFdTarget(it, null) }
+                // Only extract origin when matcher.matches actually walked the stack (short-circuited syscalls stay zero-cost).
                 val origin =
                     if (matcher is StackAwareSyscallMatcher) {
-                        StackTraceFormatter.firstUserFrame(matchCtx.stackTrace)?.let(StackTraceFormatter::formatFrame)
+                        cachedCorrelationOrNull()?.stackTrace?.let(StackTraceFormatter::firstUserFrame)?.let(StackTraceFormatter::formatFrame)
                     } else {
                         null
                     }
                 coordinator.recordNearMiss(preview, origin)
                 return NotifDecision.ContinueUnstaged
             }
-            val matchedCorr = if (matcher is StackAwareSyscallMatcher) matchedCorrelation() else initialCorr
             val matchedFrame =
                 if (matcher is StackAwareSyscallMatcher) {
                     matcher.findMatchingFrame(matchCtx.stackTrace)?.let(StackTraceFormatter::formatFrame)
                 } else {
                     null
                 }
+            val matchedCorr = if (matcher is StackAwareSyscallMatcher) matchedCorrelation() else initialCorr
             val candidate =
                 PendingFaultCandidate(
                     tid = ctx.tid,

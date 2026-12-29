@@ -332,7 +332,8 @@ internal class TestSupervisorDaemonMode(
             UserNotifReplyResult.Sent -> true
             UserNotifReplyResult.NotificationGone -> false
             is UserNotifReplyResult.Failed -> {
-                System.err.println("[TEST-SUPERVISOR] fault reply failed errno=${outcome.errno} for notifId=$id")
+                System.err.println("[TEST-SUPERVISOR] fault reply failed errno=${outcome.errno} for notifId=$id; continuing")
+                sendContinue(ctx, id)
                 false
             }
         }
@@ -703,6 +704,9 @@ internal class TestSupervisorDaemonMode(
                 Syscall.MKDIRAT,
                 Syscall.RMDIR,
                 Syscall.TRUNCATE,
+                Syscall.SOCKET,
+                Syscall.FSYNC,
+                Syscall.FDATASYNC,
             )
 
         private fun buildForwardRuleMaskByNr(arch: Arch): Map<Int, Int> {
