@@ -109,7 +109,8 @@ public final class LiveStackContextWorkload {
                     body = "@Deprecated private static native boolean probe0(); static final class LiveDeploymentIdentity {} "
                         + "private static native long[] checkDeployment0(LiveDeploymentIdentity id); "
                         + "private static native long[] enroll0(long id, Class<?>[] owners, java.lang.reflect.Executable[] methods); "
-                        + "private static native void prepareWorker0(); private static native void checkSeal0(long id, long generation);";
+                        + "private static native void prepareWorker0(); private static native void checkSeal0(long id, long generation); "
+                        + "private static native String[] pinnedPlan0();";
                 }
                 Files.writeString(source, "package io.mazewall.ffi.internal; final class LiveStackBootstrap { " + body + " }");
                 int result = ToolProvider.getSystemJavaCompiler().run(null, null, null,
@@ -157,6 +158,8 @@ public final class LiveStackContextWorkload {
             method.setAccessible(true);
             if (method.getName().equals("probe0")) {
                 require(Boolean.FALSE.equals(method.invoke(null)), "T1 probe must refuse");
+            } else if (method.getName().equals("pinnedPlan0")) {
+                require(method.invoke(null) == null, "unpinned corridor_plan must return null");
             } else {
                 Object[] values = new Object[method.getParameterCount()];
                 for (int i = 0; i < values.length; i++) if (method.getParameterTypes()[i] == long.class) values[i] = 0L;
@@ -164,7 +167,7 @@ public final class LiveStackContextWorkload {
                 catch (InvocationTargetException e) { require(e.getCause() instanceof UnsupportedOperationException, "explicit Unsupported: " + e); }
             }
         }
-        require(natives == 5, "exact five registered natives");
+        require(natives == 6, "exact six registered natives");
         checkIdentityValues();
     }
 

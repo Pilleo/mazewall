@@ -33,7 +33,7 @@ jclass helper_class = nullptr;
 std::atomic<jclass> published_helper{nullptr};
 jobject helper_loader = nullptr;
 jobject helper_module = nullptr;
-std::array<jmethodID, 5> helper_methods{};
+std::array<jmethodID, 6> helper_methods{};
 JavaVM* vm = nullptr;
 jvmtiEnv* tooling = nullptr;
 jmethodID deployment_inputs = nullptr;
@@ -872,6 +872,48 @@ void JNICALL seal(JNIEnv* env, jclass, jlong installation, jlong generation) noe
     } catch (const Refusal& refusal) { fail(env, refusal.message.c_str()); }
       catch (...) { fail(env, "live Seal: native inspection failure"); }
 }
+jobjectArray JNICALL pinned_plan(JNIEnv* env, jclass) noexcept {
+    if (env->ExceptionCheck()) return nullptr;
+    try {
+        const auto* snapshot = mazewall::profiler::integrity::startup_snapshot();
+        if (!snapshot || !snapshot->pinned_plan.has_value()) return nullptr;
+        std::lock_guard setup(preparation_mutex);
+        std::lock_guard lock(binding_mutex);
+        if (preparation_phase != PreparationPhase::Checked || !checked) {
+            fail(env, "live pinnedPlan0: deployment not yet verified");
+            return nullptr;
+        }
+        const auto string_class = env->FindClass("java/lang/String");
+        if (!string_class || env->ExceptionCheck()) return nullptr;
+        const auto pair = env->NewObjectArray(2, string_class, nullptr);
+        env->DeleteLocalRef(string_class);
+        if (!pair || env->ExceptionCheck()) return nullptr;
+        const auto path_str = env->NewStringUTF(snapshot->pinned_plan->path.c_str());
+        if (!path_str || env->ExceptionCheck()) {
+            if (path_str) env->DeleteLocalRef(path_str);
+            env->DeleteLocalRef(pair);
+            return nullptr;
+        }
+        env->SetObjectArrayElement(pair, 0, path_str);
+        env->DeleteLocalRef(path_str);
+        if (env->ExceptionCheck()) { env->DeleteLocalRef(pair); return nullptr; }
+        const auto sha_str = env->NewStringUTF(snapshot->pinned_plan->sha256.c_str());
+        if (!sha_str || env->ExceptionCheck()) {
+            if (sha_str) env->DeleteLocalRef(sha_str);
+            env->DeleteLocalRef(pair);
+            return nullptr;
+        }
+        env->SetObjectArrayElement(pair, 1, sha_str);
+        env->DeleteLocalRef(sha_str);
+        if (env->ExceptionCheck()) { env->DeleteLocalRef(pair); return nullptr; }
+        return pair;
+    } catch (const std::bad_alloc&) {
+        out_of_memory(env);
+    } catch (...) {
+        fail(env, "live pinnedPlan0: native inspection failure");
+    }
+    return nullptr;
+}
 #ifdef MAZEWALL_LIVE_JNI_TEST
 jboolean JNICALL test_replaced_probe(JNIEnv*, jclass) noexcept { return JNI_FALSE; }
 jlong JNICALL test_control(JNIEnv* env, jclass, jint operation, jlong value, jobject object) noexcept {
@@ -1170,9 +1212,10 @@ bool vm_init(JNIEnv* env, jvmtiEnv* jvmti) noexcept {
         {const_cast<char*>("checkDeployment0"), const_cast<char*>("(Lio/mazewall/ffi/internal/LiveStackBootstrap$LiveDeploymentIdentity;)[J"), reinterpret_cast<void*>(deployment)},
         {const_cast<char*>("enroll0"), const_cast<char*>("(J[Ljava/lang/Class;[Ljava/lang/reflect/Executable;)[J"), reinterpret_cast<void*>(enroll)},
         {const_cast<char*>("prepareWorker0"), const_cast<char*>("()V"), reinterpret_cast<void*>(worker)},
-        {const_cast<char*>("checkSeal0"), const_cast<char*>("(JJ)V"), reinterpret_cast<void*>(seal)}
+        {const_cast<char*>("checkSeal0"), const_cast<char*>("(JJ)V"), reinterpret_cast<void*>(seal)},
+        {const_cast<char*>("pinnedPlan0"), const_cast<char*>("()[Ljava/lang/String;"), reinterpret_cast<void*>(pinned_plan)}
     };
-    std::array<jmethodID, 5> identities{};
+    std::array<jmethodID, 6> identities{};
     for (std::size_t i = 0; i < identities.size(); ++i) {
         // GetStaticMethodID initializes the actual helper before admission.
         identities[i] = env->GetStaticMethodID(helper, methods[i].name, methods[i].signature);
@@ -1205,7 +1248,7 @@ bool vm_init(JNIEnv* env, jvmtiEnv* jvmti) noexcept {
     if (helper_loader == nullptr || env->ExceptionCheck()) return refuse("loader pin failed");
     helper_module = env->NewGlobalRef(module);
     if (helper_module == nullptr || env->ExceptionCheck()) return refuse("module pin failed");
-    if (env->RegisterNatives(helper_class, methods, 5) != JNI_OK || env->ExceptionCheck()) return refuse("RegisterNatives failed");
+    if (env->RegisterNatives(helper_class, methods, 6) != JNI_OK || env->ExceptionCheck()) return refuse("RegisterNatives failed");
     helper_methods = identities;
     deployment_inputs = env->GetStaticMethodID(helper_class, "deploymentInputs", "(Lio/mazewall/ffi/internal/LiveStackBootstrap$LiveDeploymentIdentity;I)[Ljava/lang/String;");
     // Negative helper fixtures intentionally omit this preparation implementation.

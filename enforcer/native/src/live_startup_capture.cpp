@@ -598,6 +598,13 @@ CaptureResult capture_startup(StartupSnapshot& result, std::string_view live_dir
     }
     if (args != candidate.manifest.process_args || !supports_protected_launch(candidate.manifest, live_dir, explicit_live_dir))
         return {CaptureDisposition::Invalid, EINVAL};
+    for (const auto& artifact : candidate.manifest.artifacts) {
+        if (artifact.role_name != "corridor_plan") continue;
+        if (artifact.is_elf || candidate.pinned_plan.has_value()) {
+            return {CaptureDisposition::Invalid, EINVAL};
+        }
+        candidate.pinned_plan = PinnedCorridorPlan{artifact.path, artifact.sha256};
+    }
     result = std::move(candidate);
     return {CaptureDisposition::Ready, 0};
 }

@@ -189,7 +189,6 @@ class LiveCorridorSeedToEnforceIntegrationTest {
         val cProbe = containerWork.resolve(stagedProbe.fileName)
         val cAppDir = containerWork.resolve("app")
         val cOutside = containerWork.resolve("outside.txt")
-        val cPlan = containerWork.resolve("live-corridors.json")
         val cClasspath = listOf(containerWork.resolve("app_fixture.jar"), containerWork.resolve("workload_fixture.jar")).joinToString(File.pathSeparator)
         val cMpString = staged.modulePathJars.joinToString(File.pathSeparator) { containerWork.resolve(it.fileName).toString() }
         val cSpecConf = containerWork.resolve("spec.conf")
@@ -205,7 +204,6 @@ class LiveCorridorSeedToEnforceIntegrationTest {
                 cAgent = cAgent,
                 cAppDir = cAppDir,
                 cOutside = cOutside,
-                cPlan = cPlan,
             )
 
         val validRun =
@@ -222,8 +220,6 @@ class LiveCorridorSeedToEnforceIntegrationTest {
                 specConf = cSpecConf,
                 appDir = cAppDir,
                 outsideFile = cOutside,
-                planFile = cPlan,
-                planSha256 = sealed.planSha256,
             )
         assertEquals(0, validRun.exitCode, "Confined Live Corridor run failed:\n${validRun.output}")
         assertTrue(validRun.output.contains("MODE_B_JPMS_FFM_BOUNDARY_OK"), validRun.output)
@@ -247,8 +243,6 @@ class LiveCorridorSeedToEnforceIntegrationTest {
                 specConf = cSpecConf,
                 appDir = cAppDir,
                 outsideFile = cOutside,
-                planFile = cPlan,
-                planSha256 = sealed.planSha256,
             )
         assertNotEquals(0, tamperedRun.exitCode, "Tampered LiveCorridorPlan must be refused:\n${tamperedRun.output}")
     }
@@ -256,7 +250,6 @@ class LiveCorridorSeedToEnforceIntegrationTest {
     private data class SealedCliArtifacts(
         val planFile: Path,
         val planJson: String,
-        val planSha256: String,
     )
 
     private fun runCliLockPlanSeal(
@@ -269,7 +262,6 @@ class LiveCorridorSeedToEnforceIntegrationTest {
         cAgent: Path,
         cAppDir: Path,
         cOutside: Path,
-        cPlan: Path,
     ): SealedCliArtifacts {
         val artifactsFile = work.resolve("pinned-artifacts.json")
         val lockOut = ByteArrayOutputStream()
@@ -316,7 +308,6 @@ class LiveCorridorSeedToEnforceIntegrationTest {
         assertTrue(Files.isRegularFile(planShaFile), "corridor-plan --artifacts did not write .sha256 sidecar")
         assertTrue(Files.isRegularFile(planReviewFile), "corridor-plan --artifacts did not write .review.txt receipt")
         val planJson = Files.readString(planFile)
-        val planSha256 = sha256Hex(planFile)
         val reviewSha256 =
             Files
                 .readAllLines(planReviewFile)
@@ -361,7 +352,7 @@ class LiveCorridorSeedToEnforceIntegrationTest {
                 add(LIVE_DIR)
                 add("--source")
                 add("confined:seed-to-enforce-e2e")
-                listOf(cAgent.toString(), cAppDir.toString(), cOutside.toString(), cPlan.toString(), planSha256).forEach { arg ->
+                listOf(cAgent.toString(), cAppDir.toString(), cOutside.toString()).forEach { arg ->
                     add("--target-arg")
                     add(arg)
                 }
@@ -383,8 +374,12 @@ class LiveCorridorSeedToEnforceIntegrationTest {
             renderedSpec.contains("dump_class=io/mazewall/enforcer/api/execution/LiveCorridorProbeMain"),
             "corridor-seal spec.conf must target LiveCorridorProbeMain:\n$renderedSpec",
         )
+        assertTrue(
+            renderedSpec.contains("corridor_plan=$planFile"),
+            "corridor-seal spec.conf must pin corridor_plan:\n$renderedSpec",
+        )
         Files.writeString(work.resolve("spec.conf"), renderedSpec.replace(work.toString(), containerWork.toString()))
-        return SealedCliArtifacts(planFile, planJson, planSha256)
+        return SealedCliArtifacts(planFile, planJson)
     }
 
     private fun verifyFourWaySeedParity(
@@ -556,8 +551,6 @@ class LiveCorridorSeedToEnforceIntegrationTest {
         specConf: Path,
         appDir: Path,
         outsideFile: Path,
-        planFile: Path,
-        planSha256: String,
     ): ContainerCommandResult {
         val uid = currentNumericId("-u")
         val gid = currentNumericId("-g")
@@ -585,7 +578,7 @@ class LiveCorridorSeedToEnforceIntegrationTest {
                 "/opt/java/openjdk/bin/java $vmArgs -agentpath:$stagedProbe=$specConf -cp $cpString " +
                 "io.mazewall.enforcer.api.execution.LiveCorridorProbeMain $witnesses; " +
                 "/opt/java/openjdk/bin/java $vmArgs -agentpath:$stagedAgent=live-stack=only -cp $cpString " +
-                "com.example.mazewall.confined.LiveCorridorConfinedChild $stagedAgent $appDir $outsideFile $planFile $planSha256"
+                "com.example.mazewall.confined.LiveCorridorConfinedChild $stagedAgent $appDir $outsideFile"
         val outerScript =
             "set -eu; " +
                 "exec setpriv --reuid=$uid --regid=$gid --clear-groups " +

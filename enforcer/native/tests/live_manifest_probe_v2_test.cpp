@@ -13,13 +13,26 @@ std::string read_all(const std::string& path) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2 && !(argc == 4 && std::string_view(argv[2]) == "--live-dir")) {
-        std::cerr << "usage: live_manifest_probe_v2_test <out_dir> [--live-dir <abs>]\n";
+    std::string_view live_dir = mazewall::profiler::integrity::kDefaultLiveDir;
+    bool explicit_live_dir = false;
+    std::string_view expected_plan_path;
+    if (argc < 2) {
+        std::cerr << "usage: live_manifest_probe_v2_test <out_dir> [--live-dir <abs>] [--expect-corridor-plan <abs>]\n";
         return 2;
     }
     const std::string out_dir = argv[1];
-    const bool explicit_live_dir = argc == 4;
-    const std::string_view live_dir = explicit_live_dir ? std::string_view(argv[3]) : mazewall::profiler::integrity::kDefaultLiveDir;
+    for (int i = 2; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        if (arg == "--live-dir" && i + 1 < argc) {
+            explicit_live_dir = true;
+            live_dir = argv[++i];
+        } else if (arg == "--expect-corridor-plan" && i + 1 < argc) {
+            expected_plan_path = argv[++i];
+        } else {
+            std::cerr << "unknown or incomplete argument: " << arg << "\n";
+            return 2;
+        }
+    }
     const std::string binding_bytes = read_all(out_dir + "/startup-binding.v1");
     const std::string manifest_bytes = read_all(out_dir + "/distribution.v1");
     if (binding_bytes.empty() || manifest_bytes.empty()) {
@@ -43,6 +56,22 @@ int main(int argc, char** argv) {
     if (manifest.modulepath_indices.size() < 2 || manifest.classpath_indices.empty()) {
         std::cerr << "expected >=2 modulepath and >=1 classpath entries\n";
         return 1;
+    }
+    if (!expected_plan_path.empty()) {
+        bool found = false;
+        for (const auto& art : manifest.artifacts) {
+            if (art.role_name == "corridor_plan") {
+                if (art.is_elf || art.path != expected_plan_path || art.sha256.size() != 64) {
+                    std::cerr << "invalid corridor_plan artifact row\n";
+                    return 1;
+                }
+                found = true;
+            }
+        }
+        if (!found) {
+            std::cerr << "missing expected corridor_plan artifact row\n";
+            return 1;
+        }
     }
     if (!mazewall::profiler::integrity::supports_protected_launch(manifest, live_dir, explicit_live_dir)) {
         std::cerr << "supports_protected_launch failed\n";

@@ -52,6 +52,15 @@ public object CorridorSealCommand {
     private const val MAX_CLASS_PATH_ENTRIES = 512
     private const val MAX_PROCESS_ARGS = 128
     private const val MAX_PROBE_STDERR_BYTES = 256 * 1024
+    private const val MAX_MANIFEST_BYTES = 1024 * 1024
+    private const val MANIFEST_FILE_NAME = "distribution.v1"
+    private const val MANIFEST_ARTIFACT_ROW_FIELDS = 8
+    private const val MANIFEST_ROLE_FIELD = 2
+    private const val MANIFEST_KIND_FIELD = 3
+    private const val MANIFEST_SHA256_FIELD = 5
+    private const val MANIFEST_DIGEST_FIELD = 6
+    private const val CORRIDOR_PLAN_ROLE = "corridor_plan"
+    private const val CORRIDOR_PLAN_KIND = "file"
     private const val STDERR_READ_CHUNK_BYTES = 4096
     private const val PROBE_TIMEOUT_SECONDS = 60L
     private const val PROBE_KILL_WAIT_SECONDS = 5L
@@ -161,6 +170,7 @@ public object CorridorSealCommand {
                 targetArgs = request.targetArgs,
                 witnesses = request.witnesses,
                 outDir = effectiveOutDir,
+                corridorPlanPath = request.planPath,
             )
         val javaExe = request.javaExecutable ?: Path.of(System.getProperty("java.home"), "bin", "java")
         val launchCommand = buildProductionLaunchCommand(javaExe, manifest, request)
@@ -187,10 +197,59 @@ public object CorridorSealCommand {
             stderr.println("corridor-seal probe JVM failed with exit code $probeExit")
             probeExit
         } else {
-            stdout.println("SEALED live_dir=$effectiveOutDir plan_sha256=$expectedPlanSha review_sha256=$reviewSha")
-            stdout.println("=== CANONICAL PRODUCTION LAUNCH COMMAND ===")
-            stdout.println(formattedLaunchCommand)
-            0
+            val manifestError = verifyManifestCorridorPlan(effectiveOutDir.resolve(MANIFEST_FILE_NAME), expectedPlanSha)
+            if (manifestError != null) {
+                stderr.println("corridor-seal emitted manifest verification failed: $manifestError")
+                EXIT_INVALID
+            } else {
+                stdout.println("SEALED live_dir=$effectiveOutDir plan_sha256=$expectedPlanSha review_sha256=$reviewSha")
+                stdout.println("=== CANONICAL PRODUCTION LAUNCH COMMAND ===")
+                stdout.println(formattedLaunchCommand)
+                0
+            }
+        }
+    }
+
+    internal fun verifyManifestCorridorPlan(
+        manifestPath: Path,
+        expectedPlanSha: String,
+    ): String? {
+        val error: String? =
+            if (!manifestPath.isAbsolute || !Files.isRegularFile(manifestPath, LinkOption.NOFOLLOW_LINKS)) {
+                "manifest file missing or not a regular file: $manifestPath"
+            } else {
+                val manifestText =
+                    CorridorCliFiles.decodeStrictUtf8(
+                        CorridorCliFiles.readBoundedRegularFile(manifestPath, MAX_MANIFEST_BYTES, "Manifest"),
+                        "Manifest",
+                    )
+                validateCorridorPlanRow(manifestPath, manifestText, expectedPlanSha)
+            }
+        return error
+    }
+
+    private fun validateCorridorPlanRow(
+        manifestPath: Path,
+        manifestText: String,
+        expectedPlanSha: String,
+    ): String? {
+        val matchingRows =
+            manifestText
+                .lineSequence()
+                .map { it.split('\t') }
+                .filter { fields -> fields[0] == "ARTIFACT" && fields.getOrNull(MANIFEST_ROLE_FIELD) == CORRIDOR_PLAN_ROLE }
+                .toList()
+        val row = matchingRows.singleOrNull()
+        return when {
+            row == null -> "expected exactly 1 ARTIFACT $CORRIDOR_PLAN_ROLE row in $manifestPath, found ${matchingRows.size}"
+            row.size != MANIFEST_ARTIFACT_ROW_FIELDS ->
+                "malformed ARTIFACT $CORRIDOR_PLAN_ROLE row in $manifestPath: expected $MANIFEST_ARTIFACT_ROW_FIELDS fields, found ${row.size}"
+            row[MANIFEST_KIND_FIELD] != CORRIDOR_PLAN_KIND ->
+                "expected ARTIFACT $CORRIDOR_PLAN_ROLE kind '$CORRIDOR_PLAN_KIND', found '${row[MANIFEST_KIND_FIELD]}'"
+            row[MANIFEST_SHA256_FIELD] != expectedPlanSha || row[MANIFEST_DIGEST_FIELD] != "sha256:$expectedPlanSha" ->
+                "ARTIFACT $CORRIDOR_PLAN_ROLE sha256 mismatch: expected $expectedPlanSha, " +
+                    "found ${row[MANIFEST_SHA256_FIELD]} (${row[MANIFEST_DIGEST_FIELD]})"
+            else -> null
         }
     }
 

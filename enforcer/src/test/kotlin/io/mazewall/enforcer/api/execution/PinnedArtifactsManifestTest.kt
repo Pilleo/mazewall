@@ -209,6 +209,48 @@ class PinnedArtifactsManifestTest {
             spec,
         )
 
+        val planFile = createFile("live-corridors.json", "{}")
+        val specWithPlan =
+            LiveCorridorBootstrap.renderProbeSpec(
+                manifest = manifest,
+                targetAgent = agentSo,
+                source = "probe:test",
+                dumpClass = "LiveManifestProbeDriver",
+                targetMain = "com.example.App",
+                targetArgs = emptyList(),
+                witnesses = emptyList(),
+                outDir = tempDir.resolve("out"),
+                corridorPlanPath = planFile,
+            )
+        assertTrue(specWithPlan.contains("target_agent=$agentSo\ncorridor_plan=$planFile\nsource=probe:test\n"))
+
+        val planSymlink = tempDir.resolve("live-corridors-link.json").toAbsolutePath().normalize()
+        Files.createSymbolicLink(planSymlink, planFile)
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorBootstrap.renderProbeSpec(
+                manifest = manifest,
+                targetAgent = agentSo,
+                source = "probe:test",
+                dumpClass = "LiveManifestProbeDriver",
+                targetMain = "com.example.App",
+                targetArgs = emptyList(),
+                witnesses = emptyList(),
+                corridorPlanPath = planSymlink,
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorBootstrap.renderProbeSpec(
+                manifest = manifest,
+                targetAgent = agentSo,
+                source = "probe:test",
+                dumpClass = "LiveManifestProbeDriver",
+                targetMain = "com.example.App",
+                targetArgs = emptyList(),
+                witnesses = emptyList(),
+                corridorPlanPath = Path.of("relative-plan.json"),
+            )
+        }
+
         assertFailsWith<IllegalArgumentException> {
             LiveCorridorBootstrap.renderProbeSpec(
                 manifest = manifest,
@@ -268,6 +310,48 @@ class PinnedArtifactsManifestTest {
 
         val wrongSha = createFile("wrong.sha256", "${"0".repeat(64)}\n")
         assertFailsWith<IllegalArgumentException> { LiveCorridorBootstrap.loadReviewedPlan(planFile, wrongSha) }
+    }
+
+    @Test
+    fun `loadPinnedReviewedPlan validates nofollow regular file and exact manifest sha256`() {
+        val plan =
+            LiveCorridorPlan(
+                provenance = LiveCorridorProvenance("test", "operator reviewed"),
+                entry = LiveCorridorFrame.parse("com.example.App#run()V"),
+                pinnedArtifacts = listOf(PinnedPlanArtifact("app", "a".repeat(64))),
+                corridors =
+                    listOf(
+                        LiveCorridorEntry(
+                            LiveCorridorRoute.OPEN0,
+                            listOf(
+                                LiveCorridorRoute.OPEN0.boundaryFrame(),
+                                LiveCorridorFrame.parse("com.example.App#run()V"),
+                            ),
+                        ),
+                    ),
+            )
+        val planFile = createFile("pinned-plan.json", plan.toJson())
+        val expectedSha = plan.sha256()
+
+        assertEquals(expectedSha, LiveCorridorBootstrap.loadPinnedReviewedPlan(planFile, expectedSha).documentSha256)
+
+        val symlink = tempDir.resolve("pinned-plan-link.json").toAbsolutePath().normalize()
+        Files.createSymbolicLink(symlink, planFile)
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorBootstrap.loadPinnedReviewedPlan(symlink, expectedSha)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorBootstrap.loadPinnedReviewedPlan(tempDir.resolve("missing.json"), expectedSha)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorBootstrap.loadPinnedReviewedPlan(Path.of("relative.json"), expectedSha)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorBootstrap.loadPinnedReviewedPlan(planFile, "not-a-sha256")
+        }
+        assertFailsWith<IllegalArgumentException> {
+            LiveCorridorBootstrap.loadPinnedReviewedPlan(planFile, "0".repeat(64))
+        }
     }
 
     private fun createFile(

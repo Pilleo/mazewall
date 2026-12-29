@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -70,7 +71,15 @@ struct Manifest final {
     bool has_dispatch = false;
     std::vector<DependencyEntry> dependencies;
 };
-struct StartupSnapshot final { Binding binding; Manifest manifest; };
+struct PinnedCorridorPlan final {
+    std::string path;
+    std::string sha256;
+};
+struct StartupSnapshot final {
+    Binding binding;
+    Manifest manifest;
+    std::optional<PinnedCorridorPlan> pinned_plan;
+};
 enum class CaptureDisposition { Absent, Invalid, Ready };
 struct CaptureResult final { CaptureDisposition disposition; int error; };
 bool valid_live_dir_path(std::string_view path) noexcept;

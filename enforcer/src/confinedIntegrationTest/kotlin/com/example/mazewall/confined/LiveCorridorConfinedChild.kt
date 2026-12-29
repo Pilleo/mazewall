@@ -13,7 +13,6 @@ import io.mazewall.enforcer.api.WorkerPolicyBuilder
 import io.mazewall.enforcer.api.execution.DomainLimits
 import io.mazewall.enforcer.api.execution.DrainReport
 import io.mazewall.enforcer.api.execution.LiveCorridorBootstrap
-import io.mazewall.enforcer.api.execution.LiveCorridorPlan
 import io.mazewall.enforcer.api.execution.ManagedRuntimeAcquisitionStatus
 import io.mazewall.enforcer.api.execution.PreparedOperationResources
 import java.lang.foreign.FunctionDescriptor
@@ -28,12 +27,10 @@ import java.util.concurrent.TimeUnit
 object LiveCorridorConfinedChild {
     @JvmStatic
     fun main(args: Array<String>) {
-        check(args.size == 5) { "expected <agentPath> <appDir> <outsideFile> <planPath> <planSha256>" }
+        check(args.size == 3) { "expected <agentPath> <appDir> <outsideFile>" }
         val agent = Path.of(args[0]).toRealPath()
         val appDir = Path.of(args[1]).toRealPath()
         val outsideFile = Path.of(args[2]).toRealPath()
-        val planPath = Path.of(args[3]).toRealPath()
-        val planSha256 = args[4]
         val allowedFile = appDir.resolve("allowed.txt").toRealPath()
 
         // Confirm untrusted -cp code runs in unnamed module with zero FFM/internal access.
@@ -82,7 +79,7 @@ object LiveCorridorConfinedChild {
                 )
             val doc = OperationPolicyDocument(binding, CanonicalPolicyArtifact.worker(policy), emptySet(), emptyMap())
             val reviewed = ReviewedOperationArtifact.load(doc.toJson(), TrustedPolicyReview("confined-e2e", doc.sha256(), emptySet()), binding)
-            val reviewedPlan = LiveCorridorPlan.loadReviewed(Files.readString(planPath), planSha256)
+            val reviewedPlan = LiveCorridorBootstrap.loadPinnedReviewedPlan(owner)
             val limits = DomainLimits(4, 8)
             val domain = owner.prepareDomain(runtime, policy, reviewed, limits, resources, reviewedPlan)
 

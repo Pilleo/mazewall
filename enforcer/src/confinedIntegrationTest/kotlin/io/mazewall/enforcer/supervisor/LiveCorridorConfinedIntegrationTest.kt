@@ -92,14 +92,13 @@ class LiveCorridorConfinedIntegrationTest {
                 buildList {
                     add("out_dir=$liveDir")
                     add("target_agent=$stagedAgent")
+                    add("corridor_plan=$planFile")
                     add("source=confined:mode-b-e2e")
                     add("dump_class=io/mazewall/enforcer/api/execution/LiveCorridorProbeMain")
                     add("target_main=com.example.mazewall.confined.LiveCorridorConfinedChild")
                     add("target_arg=$stagedAgent")
                     add("target_arg=$appDir")
                     add("target_arg=$outsideFile")
-                    add("target_arg=$planFile")
-                    add("target_arg=$planSha256")
                     mpRoles.forEachIndexed { idx, role -> add("mp_role=$idx:$role") }
                     add("cp_role=0:app_fixture")
                     add("cp_role=1:workload_fixture")
@@ -121,6 +120,13 @@ class LiveCorridorConfinedIntegrationTest {
             assertEquals(0, probeResult.exitCode, "probe JVM failed: ${probeResult.output}")
             assertTrue(Files.isRegularFile(manifestFile), "distribution.v1 was not generated")
             assertTrue(Files.isRegularFile(bindingFile), "startup-binding.v1 was not generated")
+            assertTrue(
+                Files.readAllLines(manifestFile).any { line ->
+                    val cols = line.split('\t')
+                    cols.size == 8 && cols[0] == "ARTIFACT" && cols[2] == "corridor_plan" && cols[3] == "file" && cols[5] == planSha256
+                },
+                "distribution.v1 must pin corridor_plan artifact with sha256=$planSha256",
+            )
 
             // 1. Happy path: Manifest v2, JPMS isolation, FFM denial, LiveCorridorPlan v1, O_NOFOLLOW, 4 workers, ADDFD_SEND, denials, and clean drain.
             val targetCmd =
@@ -134,8 +140,6 @@ class LiveCorridorConfinedIntegrationTest {
                     add(stagedAgent.toString())
                     add(appDir.toString())
                     add(outsideFile.toString())
-                    add(planFile.toString())
-                    add(planSha256)
                 }
             val validResult = runChild(targetCmd, work)
             assertEquals(0, validResult.exitCode, "Live Corridor child failed: ${validResult.output}")
@@ -214,14 +218,13 @@ class LiveCorridorConfinedIntegrationTest {
                 add("out_dir=$customLiveDir")
                 add("live_dir=$customLiveDir")
                 add("target_agent=$stagedAgent")
+                add("corridor_plan=$planFile")
                 add("source=confined:mode-b-custom-live-dir")
                 add("dump_class=io/mazewall/enforcer/api/execution/LiveCorridorProbeMain")
                 add("target_main=com.example.mazewall.confined.LiveCorridorConfinedChild")
                 add("target_arg=$stagedAgent")
                 add("target_arg=$appDir")
                 add("target_arg=$outsideFile")
-                add("target_arg=$planFile")
-                add("target_arg=$planSha256")
             }
         Files.write(specConf, specLines)
 
@@ -241,6 +244,13 @@ class LiveCorridorConfinedIntegrationTest {
         val customBinding = customLiveDir.resolve("startup-binding.v1")
         assertTrue(Files.isRegularFile(customManifest), "custom distribution.v1 was not generated")
         assertTrue(Files.isRegularFile(customBinding), "custom startup-binding.v1 was not generated")
+        assertTrue(
+            Files.readAllLines(customManifest).any { line ->
+                val cols = line.split('\t')
+                cols.size == 8 && cols[0] == "ARTIFACT" && cols[2] == "corridor_plan" && cols[3] == "file" && cols[5] == planSha256
+            },
+            "custom distribution.v1 must pin corridor_plan artifact with sha256=$planSha256",
+        )
         assertFalse(Files.exists(manifestFile), "default distribution.v1 should not be created")
         assertFalse(Files.exists(bindingFile), "default startup-binding.v1 should not be created")
         Files.setPosixFilePermissions(customManifest, PosixFilePermissions.fromString("rw-r--r--"))
@@ -257,8 +267,6 @@ class LiveCorridorConfinedIntegrationTest {
                 add(stagedAgent.toString())
                 add(appDir.toString())
                 add(outsideFile.toString())
-                add(planFile.toString())
-                add(planSha256)
             }
 
         // Happy path with custom live-dir.
