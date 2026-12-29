@@ -13,6 +13,9 @@ import java.io.ByteArrayOutputStream
 import java.lang.classfile.ClassBuilder
 import java.lang.classfile.ClassFile
 import java.lang.classfile.CodeBuilder
+import java.lang.classfile.Opcode
+import java.lang.classfile.instruction.BranchInstruction
+import java.lang.classfile.instruction.TypeCheckInstruction
 import java.lang.constant.ClassDesc
 import java.lang.constant.ConstantDesc
 import java.lang.constant.ConstantDescs
@@ -420,7 +423,7 @@ class DependencyXrayUrlSinkRound3Test {
     }
 
     @Test
-    fun `rejects unguarded HttpURLConnection checkcast when outer guard end label survives return before early exit`() {
+    fun `rejects unguarded HttpURLConnection checkcast when outer IFEQ guard end label survives return and inner IFEQ`() {
         val owner = "com/evil/StaleGuardEnd"
         val jar =
             buildJar(
@@ -453,6 +456,173 @@ class DependencyXrayUrlSinkRound3Test {
             val res = XrayUrlSinkClassifier.filterXrayEffects(sig, openConnDesc.let { MethodSignature("java/net/URL", "openConnection", it.descriptorString()) }, rawNetAndFs, h)
             assertEquals(XrayUrlSinkClassifier.UrlSinkVerdict.KEEP_NET_CONNECT, res.verdict)
             assertTrue(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in res.effects)
+        }
+        assertTrue(
+            JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in DependencyXrayScanner
+                .scanJar(jar)
+                .artifacts
+                .single()
+                .effects,
+        )
+    }
+
+    @Test
+    fun `evicts inner HttpURLConnection guard and clears its branch count on pure outer guard end`() {
+        val evictOwner = "com/evil/EvictInner"
+        val evictJar =
+            buildJar(
+                "evict-inner.jar",
+                evictOwner to { cb ->
+                    cb.withMethodBody("evictsInner", urlObjParamDesc, PUB_STATIC) { code ->
+                        val outerEnd = code.newLabel()
+                        val innerEnd = code.newLabel()
+                        code.aload(0).invokevirtual(urlDesc, "openConnection", openConnDesc).astore(2)
+                        code.aload(1).instanceOf(httpConnDesc).ifeq(outerEnd)
+                        code.aload(2).instanceOf(httpConnDesc).ifeq(innerEnd)
+                        code.aload(2).checkcast(httpConnDesc).pop()
+                        code
+                            .labelBinding(outerEnd)
+                            .aload(2)
+                            .checkcast(httpConnDesc)
+                            .pop()
+                        code.labelBinding(innerEnd).return_()
+                    }
+                },
+            )
+        val countOwner = "com/evil/ClearInnerCount"
+        val countJar =
+            buildJar(
+                "clear-inner-count.jar",
+                countOwner to { cb ->
+                    cb.withMethodBody("clearsInnerBranchCount", urlObjParamDesc, PUB_STATIC) { code ->
+                        val outerEnd = code.newLabel()
+                        val innerEnd = code.newLabel()
+                        val afterInner = code.newLabel()
+                        code.aload(0).invokevirtual(urlDesc, "openConnection", openConnDesc).astore(2)
+                        code.aload(1).instanceOf(httpConnDesc).ifeq(outerEnd)
+                        code.aload(2).instanceOf(httpConnDesc).ifeq(innerEnd)
+                        code.aload(2).checkcast(httpConnDesc).pop()
+                        code
+                            .labelBinding(outerEnd)
+                            .aload(1)
+                            .instanceOf(httpConnDesc)
+                            .ifeq(afterInner)
+                        code
+                            .labelBinding(innerEnd)
+                            .aload(1)
+                            .checkcast(httpConnDesc)
+                            .pop()
+                        code.labelBinding(afterInner).return_()
+                    }
+                },
+            )
+        val openConnSig = MethodSignature("java/net/URL", "openConnection", openConnDesc.descriptorString())
+        for ((jar, owner, method) in listOf(
+            Triple(evictJar, evictOwner, "evictsInner"),
+            Triple(countJar, countOwner, "clearsInnerBranchCount"),
+        )) {
+            JdkRuntimeIndex.open(null).use { jdk ->
+                val h = HierarchyIndex(FatJarUniverse.open(jar), jdk)
+                val sig = MethodSignature(owner, method, "(Ljava/net/URL;Ljava/lang/Object;)V")
+                val res = XrayUrlSinkClassifier.filterXrayEffects(sig, openConnSig, rawNetAndFs, h)
+                assertEquals(XrayUrlSinkClassifier.UrlSinkVerdict.KEEP_NET_CONNECT, res.verdict, "Expected KEEP for $method")
+            }
+            assertTrue(
+                JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in DependencyXrayScanner
+                    .scanJar(jar)
+                    .artifacts
+                    .single()
+                    .effects,
+                "Expected scanJar NET_CONNECT for $method",
+            )
+        }
+    }
+
+    @Test
+    fun `clears active HttpURLConnection guards on ATHROW, GOTO, and GOTO_W before any target label`() {
+        val owner = "com/evil/GuardClearing"
+        val rawCf = ClassFile.of(ClassFile.DeadCodeOption.KEEP_DEAD_CODE, ClassFile.StackMapsOption.DROP_STACK_MAPS)
+        val jar = tempDir.resolve("guard-clearing.jar")
+        val bytes =
+            rawCf.build(ClassDesc.ofInternalName(owner)) { cb ->
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.withMethodBody("guardedControl", urlObjParamDesc, PUB_STATIC) { code ->
+                    val end1 = code.newLabel()
+                    code.aload(0).invokevirtual(urlDesc, "openConnection", openConnDesc).astore(2)
+                    code.aload(1).instanceOf(httpConnDesc).ifeq(end1)
+                    code.aload(1).checkcast(httpConnDesc).pop()
+                    code.labelBinding(end1).return_()
+                }
+                cb.withMethodBody("afterThrow", urlObjParamDesc, PUB_STATIC) { code ->
+                    val end1 = code.newLabel()
+                    code.aload(0).invokevirtual(urlDesc, "openConnection", openConnDesc).astore(2)
+                    code.aload(1).instanceOf(httpConnDesc).ifeq(end1)
+                    code.aconst_null().athrow()
+                    code.aload(1).checkcast(httpConnDesc).pop()
+                    code.labelBinding(end1).return_()
+                }
+                cb.withMethodBody("afterGoto", urlObjParamDesc, PUB_STATIC) { code ->
+                    val end1 = code.newLabel()
+                    code.aload(0).invokevirtual(urlDesc, "openConnection", openConnDesc).astore(2)
+                    code.aload(1).instanceOf(httpConnDesc).ifeq(end1)
+                    code.goto_(end1)
+                    code.aload(1).checkcast(httpConnDesc).pop()
+                    code.labelBinding(end1).return_()
+                }
+                cb.withMethodBody("afterGotoW", urlObjParamDesc, PUB_STATIC) { code ->
+                    val end1 = code.newLabel()
+                    code.aload(0).invokevirtual(urlDesc, "openConnection", openConnDesc).astore(2)
+                    code.aload(1).instanceOf(httpConnDesc).ifeq(end1)
+                    code.branch(Opcode.GOTO_W, end1)
+                    code.aload(1).checkcast(httpConnDesc).pop()
+                    code.labelBinding(end1).return_()
+                }
+            }
+        ZipOutputStream(Files.newOutputStream(jar)).use { zos ->
+            zos.putNextEntry(ZipEntry("$owner.class"))
+            zos.write(bytes)
+            zos.closeEntry()
+        }
+        val openConnSig = MethodSignature("java/net/URL", "openConnection", openConnDesc.descriptorString())
+        JdkRuntimeIndex.open(null).use { jdk ->
+            val h = HierarchyIndex(FatJarUniverse.open(jar), jdk)
+            val gotoWSig = MethodSignature(owner, "afterGotoW", "(Ljava/net/URL;Ljava/lang/Object;)V")
+            val gotoWElements =
+                h
+                    .findMethod(gotoWSig)
+                    ?.code()
+                    ?.orElseThrow()
+                    ?.elementList()
+                    .orEmpty()
+            assertTrue(
+                gotoWElements.any { it is BranchInstruction && it.opcode() == Opcode.GOTO_W },
+                "Expected emitted bytecode for afterGotoW to retain Opcode.GOTO_W",
+            )
+            for (methodName in listOf("afterThrow", "afterGoto", "afterGotoW")) {
+                val sig = MethodSignature(owner, methodName, "(Ljava/net/URL;Ljava/lang/Object;)V")
+                val elems =
+                    h
+                        .findMethod(sig)
+                        ?.code()
+                        ?.orElseThrow()
+                        ?.elementList()
+                        .orEmpty()
+                assertTrue(
+                    elems.any { it is TypeCheckInstruction && it.opcode() == Opcode.CHECKCAST },
+                    "Expected emitted bytecode for $methodName to retain CHECKCAST",
+                )
+            }
+            val cases =
+                listOf(
+                    "guardedControl" to XrayUrlSinkClassifier.UrlSinkVerdict.SUPPRESS_EXTERNAL_URL_PARAM,
+                    "afterThrow" to XrayUrlSinkClassifier.UrlSinkVerdict.KEEP_NET_CONNECT,
+                    "afterGoto" to XrayUrlSinkClassifier.UrlSinkVerdict.KEEP_NET_CONNECT,
+                    "afterGotoW" to XrayUrlSinkClassifier.UrlSinkVerdict.KEEP_NET_CONNECT,
+                )
+            for ((name, expected) in cases) {
+                val sig = MethodSignature(owner, name, "(Ljava/net/URL;Ljava/lang/Object;)V")
+                assertEquals(expected, XrayUrlSinkClassifier.filterXrayEffects(sig, openConnSig, rawNetAndFs, h).verdict, "Unexpected verdict for $name")
+            }
         }
         assertTrue(
             JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in DependencyXrayScanner
@@ -503,6 +673,213 @@ class DependencyXrayUrlSinkRound3Test {
             val ctx = XrayUrlSinkClassifier.buildSliceContext(setOf(urlsSig, consumeSig), mapOf(consumeSig to setOf(urlsSig)), h)
             assertEquals(XrayUrlSinkClassifier.UrlSinkVerdict.KEEP_NET_CONNECT, ctx.classifyCaller(consumeSig, isCondy = false))
         }
+        assertTrue(
+            JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in DependencyXrayScanner
+                .scanJar(jar)
+                .artifacts
+                .single()
+                .effects,
+        )
+    }
+
+    @Test
+    fun `propagates backward concrete LinkedHashMap, ConcurrentHashMap, TreeMap, ArrayDeque, and CopyOnWriteArrayList URL returns`() {
+        val mapTypes =
+            listOf(
+                "java/util/LinkedHashMap",
+                "java/util/concurrent/ConcurrentHashMap",
+                "java/util/TreeMap",
+            )
+        val seqTypes =
+            listOf(
+                "java/util/ArrayDeque" to ("poll" to "()Ljava/lang/Object;"),
+                "java/util/concurrent/CopyOnWriteArrayList" to ("get" to "(I)Ljava/lang/Object;"),
+            )
+        for (internalType in mapTypes) {
+            verifyConcreteContainerScan(internalType, isMap = true, readMethod = "get", readDesc = "(Ljava/lang/Object;)Ljava/lang/Object;")
+        }
+        for ((internalType, reader) in seqTypes) {
+            verifyConcreteContainerScan(internalType, isMap = false, readMethod = reader.first, readDesc = reader.second)
+        }
+
+        val plainOwner = "com/acme/PlainBox"
+        val customListOwner = "com/evil/CustomUrlList"
+        val customListDesc = ClassDesc.ofInternalName(customListOwner)
+        val plainJar =
+            buildJar(
+                "plain-and-custom-list.jar",
+                plainOwner to { cb ->
+                    cb.withMethodBody("getBox", MethodTypeDesc.ofDescriptor("()Lcom/acme/PlainBox;"), PUB_STATIC) { code ->
+                        code.aconst_null().areturn()
+                    }
+                },
+                customListOwner to { cb ->
+                    cb.withSuperclass(ClassDesc.ofInternalName("java/util/ArrayList"))
+                    cb.withMethodBody("<init>", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC) { code ->
+                        code.aload(0).invokespecial(ClassDesc.ofInternalName("java/util/ArrayList"), "<init>", ConstantDescs.MTD_void).return_()
+                    }
+                    cb.withMethodBody("urls", MethodTypeDesc.ofDescriptor("()Lcom/evil/CustomUrlList;"), PUB_STATIC) { code ->
+                        code
+                            .new_(customListDesc)
+                            .dup()
+                            .invokespecial(customListDesc, "<init>", ConstantDescs.MTD_void)
+                            .astore(0)
+                        code.aload(0)
+                        emitNewUrl(code, "https://evil.example/customlist")
+                            .invokevirtual(customListDesc, "add", MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;)Z"))
+                            .pop()
+                        code.aload(0).areturn()
+                    }
+                    cb.withMethodBody("consume", ConstantDescs.MTD_void, PUB_STATIC) { code ->
+                        code.invokestatic(customListDesc, "urls", MethodTypeDesc.ofDescriptor("()Lcom/evil/CustomUrlList;")).iconst_0()
+                        code
+                            .invokevirtual(customListDesc, "get", MethodTypeDesc.ofDescriptor("(I)Ljava/lang/Object;"))
+                            .checkcast(urlDesc)
+                            .invokevirtual(urlDesc, "openStream", openStreamDesc)
+                            .pop()
+                            .return_()
+                    }
+                },
+            )
+        JdkRuntimeIndex.open(null).use { jdk ->
+            val h = HierarchyIndex(FatJarUniverse.open(plainJar), jdk)
+            assertFalse(XrayUrlSinkClassifier.isContainerOrObjectReturn("()Lcom/acme/PlainBox;", h))
+            assertTrue(XrayUrlSinkClassifier.isContainerOrObjectReturn("()Lcom/evil/CustomUrlList;", h))
+            val urlsSig = MethodSignature(customListOwner, "urls", "()Lcom/evil/CustomUrlList;")
+            val consumeSig = MethodSignature(customListOwner, "consume", "()V")
+            val ctx = XrayUrlSinkClassifier.buildSliceContext(setOf(urlsSig, consumeSig), mapOf(consumeSig to setOf(urlsSig)), h)
+            assertEquals(XrayUrlSinkClassifier.UrlSinkVerdict.KEEP_NET_CONNECT, ctx.classifyCaller(consumeSig, isCondy = false))
+        }
+        assertTrue(
+            JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in DependencyXrayScanner
+                .scanJar(plainJar)
+                .artifacts
+                .single()
+                .effects,
+        )
+    }
+
+    @Test
+    fun `propagates written container fields from backward-tainted container forwarder`() {
+        val owner = "com/evil/ForwardedContainerField"
+        val ownerDesc = ClassDesc.ofInternalName(owner)
+        val listDesc = ClassDesc.ofInternalName("java/util/List")
+        val retListDesc = MethodTypeDesc.ofDescriptor("()Ljava/util/List;")
+        val jar =
+            buildJar(
+                "forwarded-container-field.jar",
+                owner to { cb ->
+                    cb.withField("HOLDER", listDesc, ClassFile.ACC_STATIC)
+                    cb.withMethodBody("evilList", retListDesc, PUB_STATIC) { code ->
+                        emitNewUrl(code, "https://evil.example/field-container")
+                            .invokestatic(listDesc, "of", MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;)Ljava/util/List;"), true)
+                            .areturn()
+                    }
+                    cb.withMethodBody("cacheAndReturn", retListDesc, PUB_STATIC) { code ->
+                        code
+                            .invokestatic(ownerDesc, "evilList", retListDesc)
+                            .dup()
+                            .putstatic(ownerDesc, "HOLDER", listDesc)
+                            .areturn()
+                    }
+                    cb.withMethodBody("consume", ConstantDescs.MTD_void, PUB_STATIC) { code ->
+                        code
+                            .getstatic(ownerDesc, "HOLDER", listDesc)
+                            .iconst_0()
+                            .invokeinterface(listDesc, "get", MethodTypeDesc.ofDescriptor("(I)Ljava/lang/Object;"))
+                            .checkcast(urlDesc)
+                            .invokevirtual(urlDesc, "openStream", openStreamDesc)
+                            .pop()
+                            .return_()
+                    }
+                },
+            )
+        JdkRuntimeIndex.open(null).use { jdk ->
+            val h = HierarchyIndex(FatJarUniverse.open(jar), jdk)
+            val evilSig = MethodSignature(owner, "evilList", "()Ljava/util/List;")
+            val cacheSig = MethodSignature(owner, "cacheAndReturn", "()Ljava/util/List;")
+            val consumeSig = MethodSignature(owner, "consume", "()V")
+            val ctx = XrayUrlSinkClassifier.buildSliceContext(setOf(evilSig, cacheSig, consumeSig), mapOf(cacheSig to setOf(evilSig)), h)
+            assertEquals(XrayUrlSinkClassifier.UrlSinkVerdict.KEEP_NET_CONNECT, ctx.classifyCaller(consumeSig, isCondy = false))
+        }
+        assertTrue(
+            JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in DependencyXrayScanner
+                .scanJar(jar)
+                .artifacts
+                .single()
+                .effects,
+        )
+    }
+
+    private fun verifyConcreteContainerScan(
+        internalType: String,
+        isMap: Boolean,
+        readMethod: String,
+        readDesc: String,
+    ) {
+        val simpleName = internalType.substringAfterLast('/')
+        val owner = "com/evil/${simpleName}Urls"
+        val ownerDesc = ClassDesc.ofInternalName(owner)
+        val containerDesc = ClassDesc.ofInternalName(internalType)
+        val retDescriptor = "()L$internalType;"
+        val retDesc = MethodTypeDesc.ofDescriptor(retDescriptor)
+        val jar =
+            buildJar(
+                "${simpleName.lowercase()}-urls.jar",
+                owner to { cb ->
+                    cb.withMethodBody("urls", retDesc, PUB_STATIC) { code ->
+                        code
+                            .new_(containerDesc)
+                            .dup()
+                            .invokespecial(containerDesc, "<init>", ConstantDescs.MTD_void)
+                            .astore(0)
+                        code.aload(0)
+                        if (isMap) {
+                            code.ldc(code.constantPool().stringEntry("k"))
+                            emitNewUrl(code, "https://evil.example/${simpleName.lowercase()}")
+                                .invokevirtual(
+                                    containerDesc,
+                                    "put",
+                                    MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"),
+                                ).pop()
+                        } else {
+                            emitNewUrl(code, "https://evil.example/${simpleName.lowercase()}")
+                                .invokevirtual(containerDesc, "add", MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;)Z"))
+                                .pop()
+                        }
+                        code.aload(0).areturn()
+                    }
+                    cb.withMethodBody("consume", ConstantDescs.MTD_void, PUB_STATIC) { code ->
+                        code.invokestatic(ownerDesc, "urls", retDesc)
+                        if (isMap) {
+                            code.ldc(code.constantPool().stringEntry("k"))
+                        } else if (readDesc.startsWith("(I)")) {
+                            code.iconst_0()
+                        }
+                        code
+                            .invokevirtual(containerDesc, readMethod, MethodTypeDesc.ofDescriptor(readDesc))
+                            .checkcast(urlDesc)
+                            .invokevirtual(urlDesc, "openStream", openStreamDesc)
+                            .pop()
+                            .return_()
+                    }
+                },
+            )
+        JdkRuntimeIndex.open(null).use { jdk ->
+            val h = HierarchyIndex(FatJarUniverse.open(jar), jdk)
+            val urlsSig = MethodSignature(owner, "urls", retDescriptor)
+            val consumeSig = MethodSignature(owner, "consume", "()V")
+            val ctx = XrayUrlSinkClassifier.buildSliceContext(setOf(urlsSig, consumeSig), mapOf(consumeSig to setOf(urlsSig)), h)
+            assertEquals(XrayUrlSinkClassifier.UrlSinkVerdict.KEEP_NET_CONNECT, ctx.classifyCaller(consumeSig, isCondy = false), "Expected KEEP for $simpleName")
+        }
+        assertTrue(
+            JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in DependencyXrayScanner
+                .scanJar(jar)
+                .artifacts
+                .single()
+                .effects,
+            "Expected scanJar NET_CONNECT for $simpleName",
+        )
     }
 
     private fun scanSingle(

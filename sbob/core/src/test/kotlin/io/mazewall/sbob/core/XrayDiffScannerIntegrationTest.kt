@@ -182,4 +182,51 @@ class XrayDiffScannerIntegrationTest {
         }
         Files.write(dest, out.toByteArray())
     }
+
+    @Test
+    fun `diffAgainstFiles handles jars class dirs dedup missing paths divergence escalation and provenance drift`() {
+        val jar1 = tempDir.resolve("a-1.0.jar")
+        val jar2 = tempDir.resolve("b-1.0.jar")
+        writeJar(
+            jar1,
+            mapOf(
+                "META-INF/maven/com.f/a/pom.properties" to "groupId=com.f\nartifactId=a\nversion=1.0\n".toByteArray(),
+                "com/f/Shared.class" to buildBenignClass("com/f/Shared"),
+            ),
+        )
+        writeJar(
+            jar2,
+            mapOf(
+                "META-INF/maven/com.f/b/pom.properties" to "groupId=com.f\nartifactId=b\nversion=1.0\n".toByteArray(),
+                "com/f/Shared.class" to buildClinitExecAndEnvClass("com/f/Shared"),
+            ),
+        )
+        val classesDir = Files.createDirectories(tempDir.resolve("cls/com/c"))
+        Files.write(classesDir.resolve("Extra.class"), buildBenignClass("com/c/Extra"))
+
+        val baseReport = DependencyXrayScanner.scanFiles(listOf(jar1, tempDir.resolve("cls")), "files-base")
+        assertFalse(baseReport.analyzerVersion.isNullOrBlank())
+        assertEquals(64, baseReport.catalogSha256?.length)
+        val baseFile = tempDir.resolve("files-base.json")
+        Files.writeString(baseFile, baseReport.toJson(), StandardCharsets.UTF_8)
+
+        val (sameCand, sameDiff) = XrayReportDiffer.diffAgainstFiles(baseFile, listOf(jar1, jar1, tempDir.resolve("cls")), "files-base")
+        assertFalse(sameDiff.hasEscalation)
+        assertEquals(2, sameCand.artifacts.size)
+
+        val driftBaseFile = tempDir.resolve("drift-base.json")
+        Files.writeString(driftBaseFile, baseReport.copy(analyzerVersion = "0.0.1-old").toJson(), StandardCharsets.UTF_8)
+        val (_, driftDiff) = XrayReportDiffer.diffAgainstFiles(driftBaseFile, listOf(jar1, tempDir.resolve("cls")), "files-base")
+        assertFalse(driftDiff.hasEscalation)
+        assertTrue(driftDiff.provenanceDiff?.hasDrift == true)
+
+        val (divCand, divDiff) = XrayReportDiffer.diffAgainstFiles(baseFile, listOf(jar1, jar2, tempDir.resolve("cls")), "files-div")
+        assertTrue(divCand.guaranteeGaps.any { it.code == XrayGuaranteeGapCode.DUPLICATE_CLASS_BYTECODE_DIVERGENCE })
+        assertTrue(divDiff.hasEscalation)
+        assertTrue(divDiff.addedGlobalGaps.any { it.code == XrayGuaranteeGapCode.DUPLICATE_CLASS_BYTECODE_DIVERGENCE })
+
+        val (missingCand, missingDiff) = XrayReportDiffer.diffAgainstFiles(baseFile, listOf(jar1, tempDir.resolve("missing.jar")), "files-miss")
+        assertEquals(XrayCompleteness.PARTIAL_UNVERIFIED, missingCand.completeness)
+        assertTrue(missingDiff.hasEscalation)
+    }
 }

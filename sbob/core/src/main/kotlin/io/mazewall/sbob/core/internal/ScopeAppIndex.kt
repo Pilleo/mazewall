@@ -3,7 +3,6 @@ package io.mazewall.sbob.core.internal
 import io.mazewall.sbob.core.ClasspathUniverse
 import io.mazewall.sbob.core.MethodSignature
 import io.mazewall.sbob.core.SnapshotUniverse
-import java.lang.classfile.Attributes
 import java.lang.classfile.CodeElement
 import java.lang.classfile.Instruction
 import java.lang.classfile.Label
@@ -245,12 +244,7 @@ internal class ScopeAppIndex(
 
     fun loopCallSitesFor(target: MethodSignature): List<MethodCallWitness> = loopCallSitesByTarget[target].orEmpty()
 
-    fun sourceFileOf(internalClassName: String): String? =
-        hierarchy
-            .modelOf(internalClassName)
-            ?.findAttribute(Attributes.sourceFile())
-            ?.map { it.sourceFile().stringValue() }
-            ?.orElse(null)
+    fun sourceFileOf(internalClassName: String): String? = hierarchy.sourceFileOf(internalClassName)
 
     companion object {
         private const val MAX_CONST_DESC_DEPTH = 8

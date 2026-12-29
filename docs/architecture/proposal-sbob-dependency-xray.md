@@ -1,7 +1,7 @@
 ---
 status: proposal
-owner_packages: ["io.mazewall.sbob.core", "io.mazewall.sbob.cli"]
-last_verified: 2026-12-26
+owner_packages: ["io.mazewall.sbob.core", "io.mazewall.sbob.cli", "io.mazewall.sbob.gradle"]
+last_verified: 2026-12-29
 ---
 
 # SBoB Offline Dependency & Container Image X-Ray (`sbob xray`) — Design Specification
@@ -9,7 +9,7 @@ last_verified: 2026-12-26
 * **Document ID:** `docs/architecture/proposal-sbob-dependency-xray.md`
 * **Status:** Approved
 * **Related Specs & ADRs:** [proposal-sbob-static-generator.md](proposal-sbob-static-generator.md), [proposal-sbob-scope-suitability.md](proposal-sbob-scope-suitability.md), [security-model.md](security-model.md)
-* **Touched Modules:** `:sbob:core`, `:sbob:cli`
+* **Touched Modules:** `:sbob:core`, `:sbob:cli`, `:sbob:gradle-plugin`
 
 ---
 
@@ -53,8 +53,8 @@ Pointing `sbob xray` at any ready Docker/OCI container image, unpacked rootfs, f
    - `html`: Self-contained zero-CDN offline single-file interactive X-Ray Card (classpath template `sbob/core/src/main/resources/io/mazewall/sbob/core/xray-report.html` embedding safely escaped JSON + strict CSP + `document.createElement`/`textContent`-only DOM rendering, zero `innerHTML`, filterable by risk flag, OS effect, guarantee gap, role, and text search, with expandable `Class#method -> Sink` witnesses).
 
 ### Non-Goals
-- No lockfile YAML format, baseline diffing, or Renovate escalation gates in v1 (deferred to the follow-on Lockfile & PR Guard project once X-Ray has been battle-tested on real images and JARs).
-- No `:sbob:schema` or `:sbob:gradle-plugin` changes in v1 (keeps surface minimal and avoids premature ABI/YAML schema lock-in).
+- No lockfile YAML format, baseline diffing, or Renovate escalation gates in v1 (subsequently layered via `sbob xray-diff` / `xrayDiffSbob`; see [proposal-sbob-xray-diff.md](proposal-sbob-xray-diff.md)).
+- No `:sbob:schema` changes (`SbobJvmProfile.SCHEMA_VERSION` stays `"1.7.0"`).
 - No persistent disk cache, remote cache, or daemon.
 - No online Maven Central / Docker registry fetching (`--maven` / `--docker-pull`); strictly 100% offline.
 - No third-party `zstd` or `commons-compress` dependency (pure `java.base` tar + `GZIPInputStream`).
@@ -70,8 +70,8 @@ Pointing `sbob xray` at any ready Docker/OCI container image, unpacked rootfs, f
 
 ## 3. Constraints
 
-- **Zero new dependencies:** `:sbob:core` and `:sbob:cli` stay strictly on JDK 25 `java.base`, existing `snakeyaml-engine`, and `kotlinx-serialization-json`.
-- **Module & ABI discipline (*engineering call*):** `:sbob:schema` and `:sbob:gradle-plugin` are untouched (`SbobJvmProfile.SCHEMA_VERSION` stays `"1.7.0"`). Public X-Ray data models and `DependencyXrayScanner` live in `io.mazewall.sbob.core` (ABI dump `sbob/core/api/core.api` updated via `updateKotlinAbi`, zero breaking changes to existing APIs).
+- **Zero new dependencies:** `:sbob:core`, `:sbob:cli`, and `:sbob:gradle-plugin` stay strictly on JDK 25 `java.base`, existing `snakeyaml-engine`, and `kotlinx-serialization-json`.
+- **Module & ABI discipline (*engineering call*):** `:sbob:schema` is untouched (`SbobJvmProfile.SCHEMA_VERSION` stays `"1.7.0"`). Public X-Ray data models and `DependencyXrayScanner` live in `io.mazewall.sbob.core` (additive `sbob/core/api/core.api` updates with binary-compatible secondary constructors); `:sbob:gradle-plugin` exposes additive `XraySpec`, `XraySbobTask`, `XrayDiffSbobTask`, and `SbobExtension.xray` in `sbob/gradle-plugin/api/gradle-plugin.api`.
 - **Zero reflection & deterministic output:** Uses `java.lang.classfile` and manual/kotlinx JSON serialization; all artifact lists, effects, witnesses, and guarantee gaps are canonically sorted across runs and OSes.
 - **Security & PITest hygiene:** Archive/image readers (`PosixTarReader`, `OciImageReader`) enforce strict size/entry/path-traversal bounds and are added to `:sbob:core`'s PITest mutation targets alongside `ZipHygieneScanner`.
 
@@ -84,7 +84,7 @@ Pointing `sbob xray` at any ready Docker/OCI container image, unpacked rootfs, f
    - *Trade-off:* Slightly smaller diff, but lacks a visually playable, filterable, screenshot-ready artifact for demonstrating and promoting MazeWall.
 2. **Approach 2 (Selected): Approach 1 + Self-Contained Static HTML X-Ray Card (`--format html`).**
    - Adds a ~25-line Kotlin renderer around a single classpath template (`xray-report.html`) that embeds the already-serialized deterministic JSON payload safely and renders interactive filters/witness chains using pure `textContent` DOM nodes.
-   - *Trade-off:* Minimal extra code (~25 lines Kotlin + one static HTML template, zero dependencies, zero server), dramatically higher playability and shareability while keeping `:sbob:schema` and `:sbob:gradle-plugin` completely untouched.
+   - *Trade-off:* Minimal extra code (~25 lines Kotlin + one static HTML template, zero dependencies, zero server), dramatically higher playability and shareability while keeping `:sbob:schema` completely untouched (and adding opt-in `:sbob:gradle-plugin` tasks in §5.6).
 3. **Approach 3 (Rejected): Approach 1 + Online Maven/Docker Fetcher.**
    - Shells out to `docker`/`skopeo` or fetches Maven Central over HTTP.
    - *Trade-off:* Violates SBoB's 100%-offline / zero-network-trust architecture and pulls in auth/TLS/proxy/binary-dependency complexity.
@@ -115,6 +115,7 @@ Pointing `sbob xray` at any ready Docker/OCI container image, unpacked rootfs, f
   - `ZIP_HYGIENE_FALLBACK` (`WARNING`): Artifact failed strict `ZipHygieneScanner` contiguous/duplicate-entry checks (common in signed third-party JARs) and fell back to bounded `ZipFile` reading; parser-differential hidden entries cannot be ruled out.
   - `SHADED_OR_UNIDENTIFIED_ARTIFACT` (`WARNING`): JAR contains >1 distinct `META-INF/maven/*/*/pom.properties` (shaded uber-JAR, listing embedded coordinates) or lacks Maven/JPMS coordinate metadata (fell back to path-based ID).
   - `DUPLICATE_COORDINATE_IN_SCAN` (`WARNING`): Multiple distinct JARs in the scan resolved to the same `group:artifact` coordinate (disambiguated by location; classpath shadowing risk).
+  - `DUPLICATE_CLASS_BYTECODE_DIVERGENCE` (`WARNING`): Cross-artifact duplicate classes with divergent bytecode SHA-256 digests ("Maven-Hijack" / shadowing risk), evaluated by `XrayDuplicateClassChecker` per effective Java feature target (`pinnedTarget` when pinned, `{8} ∪ allMrVersions` when hybrid Multi-Release; `module-info.class` excluded). Flags only when `distinctSha256.size > 1` (identical copies do not trigger), attaches the gap code to colliding units, emits a `<scan>` warning with up to 5 sample witnesses (`internalName: idA(sha8) != idB(sha8)`) plus an unrelocated-shading note when `embeddedCoordinates.size > 1`, and maps to Rank 1 `CANDIDATE_WITH_STATIC_CAVEATS` in `EnforcementReadinessAnalyzer`.
   - `UNANALYZED_ARTIFACT` (`INCOMPLETE`): Corrupt, encrypted, truncated, oversized JAR/WAR, or broken/escaping symlink targeting a JVM artifact (`*.jar`, `*.war`, `*.class`, or `-javaagent`/`-Xbootclasspath` target). Recorded **only** in `XrayReport.guaranteeGaps` (never as a fake empty stub in `XrayReport.artifacts`, keeping `artifacts` strictly to parsed artifacts with valid digests — *engineering call*).
   - `UNANALYZED_CLASSFILE` (`INCOMPLETE`): One or more `.class` files failed bytecode parsing (corrupt bytecode, or classfile major > host JDK supported version on an active/applicable class or Multi-Release overlay that could execute on the target JVM).
 - **`XrayGuaranteeGap`:** `code`, `severity`, `subject`, `why`, `whatCannotBeGuaranteed`, `sampleWitnesses: List<String> = emptyList()`.
@@ -128,7 +129,7 @@ Pointing `sbob xray` at any ready Docker/OCI container image, unpacked rootfs, f
   - `detectedJvmFlags: List<String>` (sanitized `-javaagent:<path>`, `-agentlib:<name>`, `-Xbootclasspath*:<path>`, `--enable-native-access=...`, `-XX:+EnableDynamicAgentLoading`)
   - `skippedJdkRoots: List<String>`
   - `nonJvmFileCount: Int`
-- **`XrayWitness`:** `category: String` (effect name or risk flag name), `caller: String`, `detail: String`, `callChain: List<String>`.
+- **`XrayWitness`:** `category: String` (effect name or risk flag name), `caller: String`, `detail: String`, `callChain: List<String>` (bare `MethodSignature` strings), optional `sourceFile: String? = null`, `lineNumber: Int? = null` (with 4-arg binary-compat secondary constructor). `sourceFile` comes from cached `HierarchyIndex.sourceFileOf(internalName)` (reading `Attributes.sourceFile()` via `java.lang.classfile` and rejecting blank, `.`, `/`, `\`, `..`, control, or BiDi characters; also delegated by `ScopeAppIndex.sourceFileOf` and propagated onto `EffectWitness` and `SinkSite`).
 - **`XrayArtifactReport`:**
   - `id: String` (stable identity: `group:artifact`, `module:<name>`, `jar:<stem>`, or `app:<path>`; disambiguated with `@<normalized-location>` only on collision)
   - `version: String?`, `sha256: String`, `location: String`
@@ -147,8 +148,11 @@ Pointing `sbob xray` at any ready Docker/OCI container image, unpacked rootfs, f
   - `artifacts: List<XrayArtifactReport>` (parsed artifacts only, sorted by `id`)
   - `unanalyzedArtifactCount: Int` (derived count of `UNANALYZED_ARTIFACT` gaps for header summaries)
   - `guaranteeGaps: List<XrayGuaranteeGap>` (sorted by severity descending: `INCOMPLETE` -> `WARNING` -> `LIMITATION`, then `code`, `subject`)
+  - `analyzerVersion: String? = null`, `catalogSha256: String? = null` (with 6-arg binary-compat secondary constructor; sourced from build-time `io/mazewall/sbob/core/sbob-core-version.properties` via `SbobAnalyzerVersion`, fallback `implementationVersion` -> `"unknown"`, and `SinkCatalog.catalogSha256` over raw `jdk-sink-catalog.tsv` bytes)
   - `render(format: XrayOutputFormat): String` (`toText()`, `toMarkdown()`, `toJson()`, `toHtml()`)
   - `enforcementReadiness(): XrayEnforcementReadiness` (pure derived, zero cached mutable state)
+- **Multi-path scanning (`DependencyXrayScanner.scanFiles` / `XrayArtifactLoader.loadFromPaths`):** Accepts an explicit `Collection<Path>` of JAR/WAR files and loose class directories (e.g., Gradle classpaths) in deterministic sorted order with canonical deduplication and symlink/ZIP hygiene checks, without temp-dir copying.
+- **Sanitization hardening (`MarkdownSanitizer`):** Strips ANSI OSC/CSI/ESC sequences *before* `sanitizeInlineText` / `sanitizeMd` / `mdCode` / `sanitizeTerminal` and removes Unicode BiDi controls (`U+061C`, `U+200E..U+200F`, `U+202A..U+202E`, `U+2066..U+2069`) while mapping C0/DEL/C1 to `' '`. Applied across X-Ray text/Markdown, `SbobExplanation.toText()`, `SbobIoSurface.appendText()`, and SARIF messages.
 - **Per-Process Enforcement Readiness (`io.mazewall.sbob.core.EnforcementReadinessModels.kt`, `internal object EnforcementReadinessAnalyzer`):**
   - Closed `EnforcementControl`: `NO_EXEC`, `NO_NETWORK` (all 5 `JVM_EFFECT_NET_*` effects), `READ_ONLY_FS` (`JVM_EFFECT_FS_WRITE_MUTATE`), and `NO_NATIVE_FFI` (`FFI_DOWNCALL`, `NATIVE_LIB_LOAD`, `NATIVE_OR_FFI_CODE`, `requiresNativeAccess`, `bundledNativeLibraries`).
   - Ordered 7-tier fail-closed `ControlReadinessTier(rank)`: `STATICALLY_CLEAN (0)`, `CANDIDATE_WITH_STATIC_CAVEATS (1)`, `OPAQUE_NATIVE_UNVERIFIED (2)`, `LIBRARY_ONLY_BLOCKED (3)`, `SHADED_OR_UNATTRIBUTED_BLOCKED (4)`, `APP_OR_POSTURE_BLOCKED (5)`, `INCOMPLETE_SCAN (6)`.
@@ -226,26 +230,36 @@ Pointing `sbob xray` at any ready Docker/OCI container image, unpacked rootfs, f
 - Kotlin renderer (`XrayHtmlRenderer.render(report: XrayReport)`) serializes `report.toJson()`, escapes `<`, `>`, `&`, `\u2028`, `\u2029` to `\uXXXX` sequences, and substitutes a single placeholder inside `<script id="sbob-xray-data" type="application/json">`.
 - Template includes strict `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">`, zero external links/fonts/CDNs, and renders all dynamic strings exclusively via `document.createElement` + `textContent` (never `innerHTML`).
 - UI layout (top to bottom):
-  1. **Header & Completeness Badge** (`COMPLETE_WITH_STATIC_LIMITATIONS` amber badge or `PARTIAL_UNVERIFIED` red badge + analyzed/unanalyzed counts + container posture pills like `USER root`, `Shell ENTRYPOINT`, `-javaagent`).
+  1. **Header & Completeness Badge** (`COMPLETE_WITH_STATIC_LIMITATIONS` amber badge or `PARTIAL_UNVERIFIED` red badge + optional `analyzerVersion` / 12-char `catalogSha256` provenance + analyzed/unanalyzed counts + container posture pills like `USER root`, `Shell ENTRYPOINT`, `-javaagent`).
   2. **Prominent "What This X-Ray Cannot Guarantee" Banner** (expanded by default, grouped by `INCOMPLETE` -> `WARNING` -> `LIMITATION`, always visible even when `artifacts` is empty, with MazeWall runtime confinement callout).
   3. **Risk Highlights Strip** (clickable filter cards for `CLINIT_OS_SINK`, `ENV_AND_NET_EXFIL_PAIR`, `BUILD_OR_AGENT_OS_HOOK`, `NATIVE_OR_FFI_CODE`, `DYNAMIC_CLASS_DEFINE`).
-  4. **Interactive Artifact Explorer** (search box + filter chips for Risk Flag / OS Effect / Role / Guarantee Gap + expandable per-artifact cards displaying effects, `<clinit>` effects, env vars, native libs, cross-JAR high-impact refs, and `Class#method -> Sink` witness call chains).
+  4. **Interactive Artifact Explorer** (search box + filter chips for Risk Flag / OS Effect / Role / Guarantee Gap + expandable per-artifact cards displaying effects, `<clinit>` effects, env vars, native libs, cross-JAR high-impact refs, and `Class#method -> Sink` witness call chains with optional `SourceFile:line` provenance via XSS-safe `textContent`).
+- Text and Markdown renderers (`XrayReportRenderer`) likewise display optional `analyzerVersion` / 12-char `catalogSha256` header metadata, optional witness `SourceFile:line` (or `SourceFile`-only / `:line`-only), and `mdCode`-sanitized `callChain` hops in Markdown.
 
 ### 5.5 CLI Integration (`:sbob:cli`)
 
-Add one subcommand `xray` to `SbobCli` / `CliCommandExecutor` / `CliArgsParser`:
+Add subcommand `xray` to `SbobCli` / `CliCommandExecutor` / `CliArgsParser`:
 ```text
 sbob xray (--image <tar|tar.gz|oci-dir> | --rootfs-dir <dir> | --jar <path> | --dir <dir>)
           [--platform <os/arch>] [--image-tag <repo:tag>]
           [--format text|markdown|json|html] [--output <file>]
+          [--json-out <file>] [--markdown-out <file>] [--html-out <file>] [--text-out <file>]
           [--max-witnesses <n>] [--allow-partial] [--target-jdk-home <dir>]
 ```
+- **Multi-output flags:** `--json-out`, `--markdown-out`, `--html-out`, `--text-out`, and `--output` are validated up front (rejecting duplicate normalized paths, symlinks, directories, or parent-symlink traversal with exit `18`), rendered at most once per format, and written atomically via `CliFileIoSupport.writeTextAtomicallyNoSymlink` before enforcing the partial-scan exit gate (`21`).
 - Exit codes:
   - `0`: Scan completed with `COMPLETE_WITH_STATIC_LIMITATIONS` (or `PARTIAL_UNVERIFIED` when `--allow-partial` is passed).
-  - `ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT`: Invalid/ambiguous image layout, unsupported layer compression (`zstd`), or staging/tar budget overflow — never bypassed by `--allow-partial`.
-  - `ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED`: `PARTIAL_UNVERIFIED` without `--allow-partial` (always writes `--output` and prints report/summary to stdout first so the operator sees every failure reason).
-  - `ExitCode.ERR_INVALID_CONFIGURATION`: Missing/conflicting input flags or invalid `--format` / `--max-witnesses`.
-- When `--format html` is paired with `--output <file>`, print a brief summary line (including `Completeness`, analyzed/unanalyzed counts, guarantee-gap count, and written path) to stdout instead of dumping raw HTML into the terminal; if `--output` is omitted, write HTML to stdout so piping works cleanly.
+  - `ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT (23)`: Invalid/ambiguous image layout, unsupported layer compression (`zstd`), or staging/tar budget overflow — never bypassed by `--allow-partial`.
+  - `ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED (21)`: `PARTIAL_UNVERIFIED` without `--allow-partial` (always writes all requested outputs and prints report/summary to stdout first so the operator sees every failure reason).
+  - `ExitCode.ERR_INVALID_CONFIGURATION (18)`: Missing/conflicting input flags, duplicate/unsafe output targets, or invalid `--format` / `--max-witnesses`.
+- When `--format html` is paired with `--output <file>` or `--html-out <file>`, print a sanitized brief summary line (including `Completeness`, analyzed/unanalyzed counts, guarantee-gap count, and written path) to stdout instead of dumping raw HTML into the terminal; if neither is set, write HTML to stdout so piping works cleanly.
+
+### 5.6 Gradle Plugin Integration (`:sbob:gradle-plugin`)
+
+`io.mazewall.sbob` exposes `sbob.xray { ... }` (`XraySpec` on `SbobExtension`) and registers `@CacheableTask` `xraySbob` (`XraySbobTask`, group `verification`) alongside `xrayDiffSbob` ([proposal-sbob-xray-diff.md](proposal-sbob-xray-diff.md#41-gradle-task-contract-sbobgradle-plugin)):
+- **Classpath & explicit inputs:** Under `plugins.withId("java")`, conditionally and lazily wires `runtimeClasspath` to `xraySbob.classpath` / `xrayDiffSbob.classpath` (`@Classpath`, sorted deterministically inside `@TaskAction`) plus Configuration-Cache-safe boolean toggles `includeAnnotationProcessors` and `includeCompileClasspath` (default `false`; optional configurations are bound outside `flatMap`) **only when no explicit input property** (`inputJar`, `scanDir`, `rootfsDir`, `imageArchive`, `ociLayoutDir`, or `candidateFile` on `xrayDiffSbob`) is set. `targetJdkHome` is `@Internal` and fingerprinted via its `release` file SHA-256 and runtime layout markers (`lib/modules`, `jmods`, `jre/lib/rt.jar`) rather than snapshotting the entire JDK tree. Note: Gradle's `@InputDirectory` snapshotting on `rootfsDir` can fail on broken OS symlinks (e.g., `/etc/mtab -> /proc/mounts`) that the scanner itself intentionally ignores (§5.2).
+- **Multi-format outputs:** `jsonReportFile` and `markdownReportFile` default under `build/reports/sbob/xray/`; `htmlReportFile` and `textReportFile` are optional. Call `clearDefaultReports()` to emit only explicitly configured files. All configured output targets are validated up front (distinctness, symlinks, directories, symlinked parents, and `..` traversal) before scanning or writing any file, then written atomically (`writeTextAtomicallyNoSymlink`) before throwing `SbobFailureException` on `PARTIAL_UNVERIFIED` (unless `allowPartial = true`).
+- **Configuration Cache compatibility:** Input/output annotations live strictly on task classes (`XraySbobTask` / `XrayDiffSbobTask`), not on `XraySpec`, keeping both tasks Configuration-Cache-safe (`XrayConfigurationCacheFunctionalTest`).
 
 ---
 

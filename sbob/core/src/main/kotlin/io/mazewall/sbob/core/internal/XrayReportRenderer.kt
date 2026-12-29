@@ -20,6 +20,7 @@ internal object XrayReportRenderer {
     private const val HTML_TEMPLATE_PATH = "/io/mazewall/sbob/core/xray-report.html"
     private const val HTML_DATA_PLACEHOLDER = "/*__SBOB_XRAY_JSON__*/"
     private const val MAX_INLINE_EFFECTS_MD = 6
+    internal const val SHORT_CATALOG_SHA_LEN = 12
 
     fun renderText(report: XrayReport): String =
         buildString {
@@ -28,12 +29,25 @@ internal object XrayReportRenderer {
                 "Completeness: ${report.completeness.name} " +
                     "(${report.artifacts.size} JVM artifacts analyzed, ${report.unanalyzedArtifactCount} unanalyzed)",
             )
+            formatProvenanceLine(report, ::term)?.let { appendLine("Analyzer: $it") }
             report.imageContext?.let { appendTextImageContext(this, it) }
             XrayReadinessRendererSupport.appendTextReadiness(this, report.enforcementReadiness())
             appendTextGuaranteeBanner(this, report.guaranteeGaps)
             appendTextHighSignalFindings(this, report.artifacts)
             appendTextArtifacts(this, report.artifacts)
         }
+
+    private fun formatProvenanceLine(
+        report: XrayReport,
+        formatValue: (String) -> String,
+    ): String? {
+        val parts =
+            buildList {
+                report.analyzerVersion?.let { add("version=${formatValue(it)}") }
+                report.catalogSha256?.let { add("catalogSha256=${formatValue(it.take(SHORT_CATALOG_SHA_LEN))}") }
+            }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" | ")
+    }
 
     private fun appendTextGuaranteeBanner(
         sb: StringBuilder,
@@ -108,6 +122,7 @@ internal object XrayReportRenderer {
                 "**Completeness:** `${report.completeness.name}` " +
                     "(${report.artifacts.size} analyzed, ${report.unanalyzedArtifactCount} unanalyzed)",
             )
+            formatProvenanceLine(report, ::mdCode)?.let { appendLine("**Analyzer:** $it") }
             report.imageContext?.let { appendMarkdownImageContext(this, it) }
             XrayReadinessRendererSupport.appendMarkdownReadiness(this, report.enforcementReadiness())
             appendMarkdownGuaranteeBanner(this, report.guaranteeGaps)
@@ -194,10 +209,45 @@ internal object XrayReportRenderer {
             sb.appendLine()
             sb.appendLine("### ${mdCode(art.id)}")
             art.witnesses.forEach { w ->
-                sb.appendLine("- **${mdCode(w.category)}** ${mdCode(w.caller)} — ${MarkdownSanitizer.sanitizeMd(w.detail)}")
+                val locSuffix = formatWitnessLocation(w.sourceFile, w.lineNumber, markdown = true)
+                val chainSuffix = formatWitnessChain(w.callChain, markdown = true)
+                sb.appendLine("- **${mdCode(w.category)}** ${mdCode(w.caller)}$locSuffix — ${MarkdownSanitizer.sanitizeMd(w.detail)}$chainSuffix")
             }
         }
     }
+
+    internal fun isSafeSourceFileName(name: String): Boolean =
+        name.isNotBlank() &&
+            name != "." &&
+            '/' !in name &&
+            '\\' !in name &&
+            ".." !in name &&
+            name.none(MarkdownSanitizer::isControlOrBidiChar)
+
+    internal fun formatWitnessLocation(
+        sourceFile: String?,
+        lineNumber: Int?,
+        markdown: Boolean,
+    ): String =
+        when {
+            sourceFile != null && lineNumber != null ->
+                if (markdown) " (${mdCode("$sourceFile:$lineNumber")})" else " (${term(sourceFile)}:$lineNumber)"
+            sourceFile != null ->
+                if (markdown) " (${mdCode(sourceFile)})" else " (${term(sourceFile)})"
+            lineNumber != null -> " (:$lineNumber)"
+            else -> ""
+        }
+
+    internal fun formatWitnessChain(
+        callChain: List<String>,
+        markdown: Boolean,
+    ): String =
+        if (callChain.isEmpty()) {
+            ""
+        } else {
+            val formatted = callChain.joinToString(" -> ") { if (markdown) mdCode(it) else term(it) }
+            " [chain: $formatted]"
+        }
 
     private fun formatUserDisplay(ctx: XrayImageContext): String = ctx.user ?: if (ctx.imageFormat == "rootfs-dir") "<unknown (rootfs-dir)>" else "<default/root>"
 
@@ -210,6 +260,8 @@ internal object XrayReportRenderer {
         buildJsonObject {
             put("subjectName", report.subjectName)
             put("completeness", report.completeness.name)
+            report.analyzerVersion?.let { put("analyzerVersion", it) }
+            report.catalogSha256?.let { put("catalogSha256", it) }
             put("analyzedArtifactCount", report.artifacts.size)
             put("unanalyzedArtifactCount", report.unanalyzedArtifactCount)
             report.imageContext?.let { put("imageContext", imageContextJson(it)) }
@@ -284,8 +336,9 @@ internal object XrayReportRenderer {
         appendCsvLine(sb, "refsHighImpact", art.referencedHighImpactArtifacts)
         appendCsvLine(sb, "gaps", art.guaranteeGapCodes.map { it.name })
         art.witnesses.forEach { w ->
-            val chainSuffix = if (w.callChain.isNotEmpty()) " [chain: ${w.callChain.joinToString(" -> ", transform = ::term)}]" else ""
-            sb.appendLine("    witness [${term(w.category)}] ${term(w.caller)} — ${term(w.detail)}$chainSuffix")
+            val locSuffix = formatWitnessLocation(w.sourceFile, w.lineNumber, markdown = false)
+            val chainSuffix = formatWitnessChain(w.callChain, markdown = false)
+            sb.appendLine("    witness [${term(w.category)}] ${term(w.caller)}$locSuffix — ${term(w.detail)}$chainSuffix")
         }
     }
 
@@ -318,7 +371,7 @@ internal object XrayReportRenderer {
             put("nonJvmFileCount", ctx.nonJvmFileCount)
         }
 
-    private fun guaranteeGapJson(gap: XrayGuaranteeGap): JsonObject =
+    internal fun guaranteeGapJson(gap: XrayGuaranteeGap): JsonObject =
         buildJsonObject {
             put("code", gap.code.name)
             put("severity", gap.severity.name)
@@ -352,13 +405,15 @@ internal object XrayReportRenderer {
             put("witnesses", buildJsonArray { art.witnesses.forEach { add(witnessJson(it)) } })
         }
 
-    private fun witnessJson(w: XrayWitness): JsonObject =
+    internal fun witnessJson(w: XrayWitness): JsonObject =
         buildJsonObject {
             put("category", w.category)
             put("caller", w.caller)
             put("detail", w.detail)
             put("callChain", stringArray(w.callChain))
+            w.sourceFile?.let { put("sourceFile", it) }
+            w.lineNumber?.let { put("lineNumber", it) }
         }
 
-    private fun stringArray(values: List<String>): JsonArray = buildJsonArray { values.forEach { add(JsonPrimitive(it)) } }
+    internal fun stringArray(values: List<String>): JsonArray = buildJsonArray { values.forEach { add(JsonPrimitive(it)) } }
 }

@@ -111,6 +111,12 @@
         const left = el("div");
         left.appendChild(el("h1", "", "SBoB X-Ray: " + (report.subjectName || "")));
         left.appendChild(el("div", "sub", (report.analyzedArtifactCount || 0) + " JVM artifact(s) analyzed, " + (report.unanalyzedArtifactCount || 0) + " unanalyzed"));
+        const provParts = [];
+        if (report.analyzerVersion) provParts.push("analyzer=" + report.analyzerVersion);
+        if (report.catalogSha256) provParts.push("catalog=" + String(report.catalogSha256).slice(0, 12));
+        if (provParts.length) {
+          left.appendChild(el("div", "sub", provParts.join(" | ")));
+        }
         if (report.imageContext) {
           const ctx = report.imageContext;
           const pills = el("div", "pill-row");
@@ -289,9 +295,15 @@
         if ((art.bundledNativeLibraries || []).length) kv("Native Libraries", art.bundledNativeLibraries.join(", "));
         if ((art.referencedHighImpactArtifacts || []).length) kv("Cross-JAR High-Impact Refs", art.referencedHighImpactArtifacts.join(", "));
         if ((art.guaranteeGapCodes || []).length) kv("Guarantee Gaps", art.guaranteeGapCodes.join(", "));
+        function formatWitnessLocation(w) {
+          if (w.sourceFile && w.lineNumber > 0) return " (" + w.sourceFile + ":" + w.lineNumber + ")";
+          if (w.sourceFile) return " (" + w.sourceFile + ")";
+          if (w.lineNumber > 0) return " (:" + w.lineNumber + ")";
+          return "";
+        }
         (art.witnesses || []).forEach(function (w) {
           const wb = el("div", "witness");
-          wb.appendChild(el("div", "", "[" + w.category + "] " + w.caller + " — " + w.detail));
+          wb.appendChild(el("div", "", "[" + w.category + "] " + w.caller + formatWitnessLocation(w) + " — " + w.detail));
           if ((w.callChain || []).length) wb.appendChild(el("div", "sub", "chain: " + w.callChain.join(" -> ")));
           body.appendChild(wb);
         });

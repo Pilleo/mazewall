@@ -85,6 +85,7 @@ internal object SinkSiteManifestBuilder {
                 librarySummaries = librarySummaries,
                 rootsByRawKey = rootsAndMappings.rootsByRawKey,
                 callGraph = outcome.callGraph,
+                hierarchy = outcome.classHierarchy,
             )
 
         val boundarySites =
@@ -100,6 +101,7 @@ internal object SinkSiteManifestBuilder {
                     classToJar = classToJar,
                     librarySummaries = librarySummaries,
                     syntheticGlueClasses = appGraph.syntheticGlueClasses,
+                    hierarchy = outcome.classHierarchy,
                 ),
             )
         recordBoundaryRoots(boundarySites, outcome.appToLibraryEdges, rootsAndMappings)
@@ -138,6 +140,7 @@ internal object SinkSiteManifestBuilder {
         librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
         rootsByRawKey: Map<String, MutableSet<String>>,
         callGraph: RtaCallGraphEngine.RtaCallGraphView,
+        hierarchy: HierarchyIndex,
     ): AssembledSites {
         val appSites = mutableListOf<SinkSite>()
         val libSites = mutableListOf<SinkSite>()
@@ -167,6 +170,7 @@ internal object SinkSiteManifestBuilder {
                     reachableFromRoots = rootsForSite,
                     witnessChain = callGraph.witnessPath(raw.caller),
                     argumentHint = raw.argumentHint,
+                    sourceFile = hierarchy.sourceFileOf(raw.caller.owner),
                 )
             if (tier == SinkSiteTier.APPLICATION) {
                 appSites.add(site)
@@ -201,6 +205,7 @@ internal object SinkSiteManifestBuilder {
         val classToJar: Map<String, String>,
         val librarySummaries: LibraryCapabilityResolver.ResolvedLibrarySummaries,
         val syntheticGlueClasses: Set<String>,
+        val hierarchy: HierarchyIndex,
     )
 
     private fun collectRootSpecs(
@@ -358,6 +363,7 @@ internal object SinkSiteManifestBuilder {
                             effects = reached.sortedBy { it.ordinal },
                             reachableFromRoots = roots,
                             witnessChain = req.callGraph.witnessPath(edge.appCaller) + edge.libraryCallee.toString(),
+                            sourceFile = req.hierarchy.sourceFileOf(edge.appCaller.owner),
                         ),
                     )
                 }

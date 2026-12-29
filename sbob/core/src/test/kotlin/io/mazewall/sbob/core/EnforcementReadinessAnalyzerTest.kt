@@ -593,4 +593,30 @@ class EnforcementReadinessAnalyzerTest {
             riskFlags = riskFlags,
             guaranteeGapCodes = guaranteeGapCodes,
         )
+
+    @Test
+    fun `treats DUPLICATE_CLASS_BYTECODE_DIVERGENCE as rank 1 static caveat`() {
+        val report =
+            XrayReport(
+                subjectName = "dup-bytecode",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                artifacts = listOf(artifact(id = "com.dup:a", guaranteeGapCodes = listOf(XrayGuaranteeGapCode.DUPLICATE_CLASS_BYTECODE_DIVERGENCE))),
+                guaranteeGaps =
+                    listOf(
+                        XrayGuaranteeGap(
+                            XrayGuaranteeGapCode.DUPLICATE_CLASS_BYTECODE_DIVERGENCE,
+                            XrayGuaranteeGapSeverity.WARNING,
+                            "<scan>",
+                            "1 divergent class",
+                            "classpath order",
+                        ),
+                    ),
+            )
+        val readiness = report.enforcementReadiness()
+        for (control in EnforcementControl.entries) {
+            val status = readiness.statusFor(control)
+            assertEquals(ControlReadinessTier.CANDIDATE_WITH_STATIC_CAVEATS, status.tier)
+            assertTrue("DUPLICATE_CLASS_BYTECODE_DIVERGENCE" in status.caveats)
+        }
+    }
 }

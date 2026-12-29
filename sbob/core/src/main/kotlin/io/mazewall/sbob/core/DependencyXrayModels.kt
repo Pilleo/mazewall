@@ -63,6 +63,7 @@ public enum class XrayGuaranteeGapCode {
     ZIP_HYGIENE_FALLBACK,
     SHADED_OR_UNIDENTIFIED_ARTIFACT,
     DUPLICATE_COORDINATE_IN_SCAN,
+    DUPLICATE_CLASS_BYTECODE_DIVERGENCE,
     UNANALYZED_ARTIFACT,
     UNANALYZED_CLASSFILE,
 }
@@ -100,7 +101,24 @@ public data class XrayWitness(
     public val caller: String,
     public val detail: String,
     public val callChain: List<String> = emptyList(),
-)
+    public val sourceFile: String? = null,
+    public val lineNumber: Int? = null,
+) {
+    /** Binary-compatible 4-argument constructor omitting source provenance fields. */
+    public constructor(
+        category: String,
+        caller: String,
+        detail: String,
+        callChain: List<String>,
+    ) : this(
+        category = category,
+        caller = caller,
+        detail = detail,
+        callChain = callChain,
+        sourceFile = null,
+        lineNumber = null,
+    )
+}
 
 /** Per-artifact capability nutrition label for a single parsed JAR, WAR, or loose class root. */
 public data class XrayArtifactReport(
@@ -134,7 +152,28 @@ public data class XrayReport(
     public val artifacts: List<XrayArtifactReport> = emptyList(),
     public val unanalyzedArtifactCount: Int = 0,
     public val guaranteeGaps: List<XrayGuaranteeGap> = emptyList(),
+    public val analyzerVersion: String? = null,
+    public val catalogSha256: String? = null,
 ) {
+    /** Binary-compatible 6-argument constructor omitting analyzer version and catalog digest provenance. */
+    public constructor(
+        subjectName: String,
+        completeness: XrayCompleteness,
+        imageContext: XrayImageContext?,
+        artifacts: List<XrayArtifactReport>,
+        unanalyzedArtifactCount: Int,
+        guaranteeGaps: List<XrayGuaranteeGap>,
+    ) : this(
+        subjectName = subjectName,
+        completeness = completeness,
+        imageContext = imageContext,
+        artifacts = artifacts,
+        unanalyzedArtifactCount = unanalyzedArtifactCount,
+        guaranteeGaps = guaranteeGaps,
+        analyzerVersion = null,
+        catalogSha256 = null,
+    )
+
     /** Renders this report in the requested [format]. */
     public fun render(format: XrayOutputFormat): String =
         when (format) {

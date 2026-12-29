@@ -123,16 +123,27 @@ internal object XrayArtifactAnalyzer {
             detail: String,
             callChain: List<String>,
             tagPrefix: String = "",
+            sourceFile: String? = null,
+            lineNumber: Int? = null,
         ) {
             val list = witnessesByCategory.computeIfAbsent(category) { mutableListOf() }
             if (list.size >= maxWitnessesPerCategory) return
             if (seenWitnessKeys.add("$category|$caller|$detail")) {
-                list.add(XrayWitness(category = category, caller = caller, detail = "$tagPrefix$detail", callChain = callChain))
+                list.add(
+                    XrayWitness(
+                        category = category,
+                        caller = caller,
+                        detail = "$tagPrefix$detail",
+                        callChain = callChain,
+                        sourceFile = sourceFile,
+                        lineNumber = lineNumber?.takeIf { it > 0 },
+                    ),
+                )
             }
         }
     }
 
-    private data class AnalyzedEntry(
+    internal data class AnalyzedEntry(
         val report: XrayArtifactReport,
         val ownedClasses: Set<String>,
         val externalRefs: Set<String>,
@@ -155,7 +166,9 @@ internal object XrayArtifactAnalyzer {
             }
         val allGaps = mutableListOf<XrayGuaranteeGap>().apply { addAll(loadResult.globalGaps) }
         val analyzed = loadResult.units.map { analyzeUnit(it, pinnedTarget, options.maxWitnessesPerCategory, jdkIndex, allGaps) }
-        val finalizedReports = applyCrossJarPass(analyzed, allGaps)
+        val divergence = XrayDuplicateClassChecker.check(loadResult.units, pinnedTarget)
+        divergence.gap?.let(allGaps::add)
+        val finalizedReports = applyCrossJarPass(analyzed, divergence.collidingUnitIds, allGaps)
         if (imageContext != null) {
             val shellNote = if (imageContext.shellWrappedEntrypoint) " and shell-wrapped ENTRYPOINT/CMD" else ""
             allGaps.add(
@@ -171,7 +184,16 @@ internal object XrayArtifactAnalyzer {
         val sortedGaps = allGaps.sortedWith(compareByDescending<XrayGuaranteeGap> { it.severity.ordinal }.thenBy { it.code.name }.thenBy { it.subject }.thenBy { it.why })
         val unanalyzedCount = sortedGaps.count { it.code == XrayGuaranteeGapCode.UNANALYZED_ARTIFACT }
         val completeness = if (sortedGaps.any { it.severity == XrayGuaranteeGapSeverity.INCOMPLETE }) XrayCompleteness.PARTIAL_UNVERIFIED else XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS
-        return XrayReport(subjectName, completeness, imageContext, finalizedReports.sortedBy { it.id }, unanalyzedCount, sortedGaps)
+        return XrayReport(
+            subjectName = subjectName,
+            completeness = completeness,
+            imageContext = imageContext,
+            artifacts = finalizedReports.sortedBy { it.id },
+            unanalyzedArtifactCount = unanalyzedCount,
+            guaranteeGaps = sortedGaps,
+            analyzerVersion = SbobAnalyzerVersion.version,
+            catalogSha256 = SinkCatalog.catalogSha256,
+        )
     }
 
     private fun analyzeUnit(
@@ -348,7 +370,14 @@ internal object XrayArtifactAnalyzer {
     ) {
         outcome.callGraph.nativeMethods.forEach { nativeSig ->
             acc.nativeWitnesses.add(nativeSig.toString())
-            acc.addWitness(XrayRiskFlag.NATIVE_OR_FFI_CODE.name, nativeSig.toString(), "Non-JDK ACC_NATIVE method", listOf(nativeSig.toString()), prefix)
+            acc.addWitness(
+                category = XrayRiskFlag.NATIVE_OR_FFI_CODE.name,
+                caller = nativeSig.toString(),
+                detail = "Non-JDK ACC_NATIVE method",
+                callChain = listOf(nativeSig.toString()),
+                tagPrefix = prefix,
+                sourceFile = outcome.classHierarchy.sourceFileOf(nativeSig.owner),
+            )
         }
         val rawSiteEffects = HashSet<JvmEffect>()
         outcome.phaseASinkSites.forEach { site ->
@@ -368,7 +397,10 @@ internal object XrayArtifactAnalyzer {
             val filtered = result.effects
             acc.effects.addAll(filtered)
             val chain = outcome.callGraph.witnessPath(site.caller)
-            filtered.forEach { fx -> acc.addWitness(fx.name, site.caller.toString(), site.callee.toString(), chain, prefix) }
+            val sourceFile = outcome.classHierarchy.sourceFileOf(site.caller.owner)
+            filtered.forEach { fx ->
+                acc.addWitness(fx.name, site.caller.toString(), site.callee.toString(), chain, prefix, sourceFile, site.lineNumber)
+            }
         }
         outcome.phaseAEffects.filterTo(acc.effects) { it !in rawSiteEffects }
         outcome.escapeFindings.forEach { finding -> recordEscapeFinding(finding, outcome, prefix, acc) }
@@ -380,11 +412,19 @@ internal object XrayArtifactAnalyzer {
         prefix: String,
         acc: ArtifactAccumulator,
     ) {
+        val sourceFile = outcome.classHierarchy.sourceFileOf(finding.caller.owner)
         when (finding.type) {
             RtaCallGraphEngine.EscapeType.DYNAMIC_DEFINE_CLASS -> {
                 acc.hasDynamicDefine = true
                 acc.reflectionWitnesses.add("${finding.type.name}: ${finding.caller}")
-                acc.addWitness(XrayRiskFlag.DYNAMIC_CLASS_DEFINE.name, finding.caller.toString(), finding.detail, outcome.callGraph.witnessPath(finding.caller), prefix)
+                acc.addWitness(
+                    category = XrayRiskFlag.DYNAMIC_CLASS_DEFINE.name,
+                    caller = finding.caller.toString(),
+                    detail = finding.detail,
+                    callChain = outcome.callGraph.witnessPath(finding.caller),
+                    tagPrefix = prefix,
+                    sourceFile = sourceFile,
+                )
             }
             RtaCallGraphEngine.EscapeType.DYNAMIC_CLASS_FOR_NAME,
             RtaCallGraphEngine.EscapeType.DYNAMIC_METHOD_HANDLE_LOOKUP,
@@ -393,7 +433,14 @@ internal object XrayArtifactAnalyzer {
             -> acc.reflectionWitnesses.add("${finding.type.name}: ${finding.caller}")
             RtaCallGraphEngine.EscapeType.FFI_DOWNCALL -> {
                 acc.nativeWitnesses.add("FFI_DOWNCALL: ${finding.caller}")
-                acc.addWitness(XrayRiskFlag.NATIVE_OR_FFI_CODE.name, finding.caller.toString(), finding.detail, outcome.callGraph.witnessPath(finding.caller), prefix)
+                acc.addWitness(
+                    category = XrayRiskFlag.NATIVE_OR_FFI_CODE.name,
+                    caller = finding.caller.toString(),
+                    detail = finding.detail,
+                    callChain = outcome.callGraph.witnessPath(finding.caller),
+                    tagPrefix = prefix,
+                    sourceFile = sourceFile,
+                )
             }
             RtaCallGraphEngine.EscapeType.UNMODELED_NATIVE -> {
                 if (finding.caller.toString() !in acc.nativeWitnesses) {
@@ -401,109 +448,6 @@ internal object XrayArtifactAnalyzer {
                 }
             }
         }
-    }
-
-    private fun collectClinitEffects(
-        clinitOutput: RtaPassOutput?,
-        hierarchy: HierarchyIndex,
-        prefix: String,
-        acc: ArtifactAccumulator,
-        sliceUrlContext: XrayUrlSinkClassifier.SliceUrlContext,
-    ) {
-        if (clinitOutput == null) return
-        val filteredMethodEffects = filterClinitMethodEffects(clinitOutput, hierarchy, acc, sliceUrlContext)
-        val parents = HashMap<MethodSignature, MethodSignature?>()
-        val queue = ArrayDeque<MethodSignature>()
-        clinitOutput.visitedMethods
-            .filter { it.name == "<clinit>" && it.descriptor == "()V" }
-            .forEach { clinit ->
-                parents[clinit] = null
-                queue.addLast(clinit)
-            }
-        while (queue.isNotEmpty()) {
-            val cur = queue.removeFirst()
-            recordClinitMethodEffects(cur, filteredMethodEffects, parents, prefix, acc)
-            for (callee in clinitOutput.callEdges[cur].orEmpty()) {
-                if (!parents.containsKey(callee)) {
-                    parents[callee] = cur
-                    queue.addLast(callee)
-                }
-            }
-        }
-        // Fallback for methods enqueued with caller = null during <clinit> pass (e.g., JBoss Logging companions).
-        for (sig in filteredMethodEffects.keys) {
-            if (!parents.containsKey(sig)) {
-                recordClinitMethodEffects(sig, filteredMethodEffects, parents, prefix, acc)
-            }
-        }
-    }
-
-    private fun filterClinitMethodEffects(
-        clinitOutput: RtaPassOutput,
-        hierarchy: HierarchyIndex,
-        acc: ArtifactAccumulator,
-        sliceUrlContext: XrayUrlSinkClassifier.SliceUrlContext,
-    ): Map<MethodSignature, Set<JvmEffect>> {
-        val rawByCaller = HashMap<MethodSignature, MutableSet<JvmEffect>>()
-        val filteredByCaller = HashMap<MethodSignature, MutableSet<JvmEffect>>()
-        for (site in clinitOutput.rawSinkSites) {
-            rawByCaller.computeIfAbsent(site.caller) { HashSet() }.addAll(site.effectiveEffects)
-            val result =
-                XrayUrlSinkClassifier.filterXrayEffects(
-                    caller = site.caller,
-                    sinkCallee = site.callee,
-                    rawEffects = site.effectiveEffects,
-                    hierarchy = hierarchy,
-                    sliceContext = sliceUrlContext,
-                    isCondy = site.originKind == SinkOriginKind.JDK_METHOD_HANDLE,
-                )
-            if (result.verdict == XrayUrlSinkClassifier.UrlSinkVerdict.SUPPRESS_EXTERNAL_URL_PARAM) {
-                acc.ambiguousExternalUrlWitnesses.add("${site.caller} -> ${site.callee}")
-            }
-            val filtered = result.effects
-            if (filtered.isNotEmpty()) {
-                filteredByCaller.computeIfAbsent(site.caller) { sortedSetOf() }.addAll(filtered)
-            }
-        }
-        for ((caller, effects) in clinitOutput.methodEffects) {
-            val rawSiteEffects = rawByCaller[caller].orEmpty()
-            val nonSite = effects.filter { it !in rawSiteEffects }
-            if (nonSite.isNotEmpty()) {
-                filteredByCaller.computeIfAbsent(caller) { sortedSetOf() }.addAll(nonSite)
-            }
-        }
-        return filteredByCaller
-    }
-
-    private fun recordClinitMethodEffects(
-        cur: MethodSignature,
-        methodEffects: Map<MethodSignature, Set<JvmEffect>>,
-        parents: Map<MethodSignature, MethodSignature?>,
-        prefix: String,
-        acc: ArtifactAccumulator,
-    ) {
-        val chain = reconstructChain(cur, parents)
-        methodEffects[cur]
-            .orEmpty()
-            .filter { it in clinitHighImpactEffects }
-            .forEach { fx ->
-                acc.clinitEffects.add(fx)
-                acc.addWitness(XrayRiskFlag.CLINIT_OS_SINK.name, cur.toString(), "<clinit> reaches $fx", chain, prefix)
-            }
-    }
-
-    internal fun reconstructChain(
-        target: MethodSignature,
-        parents: Map<MethodSignature, MethodSignature?>,
-    ): List<String> {
-        val chain = ArrayDeque<String>()
-        var cursor: MethodSignature? = target
-        val seen = HashSet<MethodSignature>()
-        while (cursor != null && seen.add(cursor)) {
-            chain.addFirst(cursor.toString())
-            cursor = parents[cursor]
-        }
-        return chain.toList()
     }
 
     private fun computeRiskFlags(
@@ -543,38 +487,176 @@ internal object XrayArtifactAnalyzer {
         return flags
     }
 
-    private fun applyCrossJarPass(
-        analyzed: List<AnalyzedEntry>,
-        allGaps: MutableList<XrayGuaranteeGap>,
-    ): List<XrayArtifactReport> {
-        val classToOwners = HashMap<String, MutableSet<String>>()
-        val highImpactIds = analyzed.filter { it.isHighImpact }.mapTo(HashSet()) { it.report.id }
-        analyzed.forEach { entry -> entry.ownedClasses.forEach { cls -> classToOwners.computeIfAbsent(cls) { HashSet() }.add(entry.report.id) } }
-        val updated = analyzed.map { entry -> entry.report.copy(referencedHighImpactArtifacts = resolveHighImpactRefs(entry, classToOwners, highImpactIds)) }
-        if (updated.size >= 2) {
-            val referencingCount = updated.count { it.referencedHighImpactArtifacts.isNotEmpty() }
-            allGaps.add(
-                XrayGuaranteeGap(
-                    XrayGuaranteeGapCode.ISOLATED_PER_JAR_ANALYSIS,
-                    XrayGuaranteeGapSeverity.LIMITATION,
-                    "<scan>",
-                    "Each artifact is analyzed against the JDK in isolation ($referencingCount of ${updated.size} artifacts directly reference other high-impact I/O artifacts).",
-                    "Reflective or interface-only calls from one JAR into another JAR's I/O APIs are not traced.",
-                ),
+    internal fun reconstructChain(
+        target: MethodSignature,
+        parents: Map<MethodSignature, MethodSignature?>,
+    ): List<String> {
+        val chain = ArrayDeque<String>()
+        var cursor: MethodSignature? = target
+        val seen = HashSet<MethodSignature>()
+        while (cursor != null && seen.add(cursor)) {
+            chain.addFirst(cursor.toString())
+            cursor = parents[cursor]
+        }
+        return chain.toList()
+    }
+}
+
+private data class FilteredClinitEffects(
+    val effectsByCaller: Map<MethodSignature, Set<JvmEffect>>,
+    val linesByCallerEffect: Map<Pair<MethodSignature, JvmEffect>, Int>,
+)
+
+private fun collectClinitEffects(
+    clinitOutput: RtaPassOutput?,
+    hierarchy: HierarchyIndex,
+    prefix: String,
+    acc: XrayArtifactAnalyzer.ArtifactAccumulator,
+    sliceUrlContext: XrayUrlSinkClassifier.SliceUrlContext,
+) {
+    if (clinitOutput == null) return
+    val filteredClinit = filterClinitMethodEffects(clinitOutput, hierarchy, acc, sliceUrlContext)
+    val parents = HashMap<MethodSignature, MethodSignature?>()
+    val queue = ArrayDeque<MethodSignature>()
+    clinitOutput.visitedMethods
+        .filter { it.name == "<clinit>" && it.descriptor == "()V" }
+        .forEach { clinit ->
+            parents[clinit] = null
+            queue.addLast(clinit)
+        }
+    while (queue.isNotEmpty()) {
+        val cur = queue.removeFirst()
+        recordClinitMethodEffects(cur, filteredClinit, hierarchy, parents, prefix, acc)
+        for (callee in clinitOutput.callEdges[cur].orEmpty()) {
+            if (!parents.containsKey(callee)) {
+                parents[callee] = cur
+                queue.addLast(callee)
+            }
+        }
+    }
+    // Fallback for methods enqueued with caller = null during <clinit> pass (e.g., JBoss Logging companions).
+    for (sig in filteredClinit.effectsByCaller.keys) {
+        if (!parents.containsKey(sig)) {
+            recordClinitMethodEffects(sig, filteredClinit, hierarchy, parents, prefix, acc)
+        }
+    }
+}
+
+private fun filterClinitMethodEffects(
+    clinitOutput: RtaPassOutput,
+    hierarchy: HierarchyIndex,
+    acc: XrayArtifactAnalyzer.ArtifactAccumulator,
+    sliceUrlContext: XrayUrlSinkClassifier.SliceUrlContext,
+): FilteredClinitEffects {
+    val rawByCaller = HashMap<MethodSignature, MutableSet<JvmEffect>>()
+    val filteredByCaller = HashMap<MethodSignature, MutableSet<JvmEffect>>()
+    val linesByCallerEffect = HashMap<Pair<MethodSignature, JvmEffect>, Int>()
+    for (site in clinitOutput.rawSinkSites) {
+        rawByCaller.computeIfAbsent(site.caller) { HashSet() }.addAll(site.effectiveEffects)
+        val result =
+            XrayUrlSinkClassifier.filterXrayEffects(
+                caller = site.caller,
+                sinkCallee = site.callee,
+                rawEffects = site.effectiveEffects,
+                hierarchy = hierarchy,
+                sliceContext = sliceUrlContext,
+                isCondy = site.originKind == SinkOriginKind.JDK_METHOD_HANDLE,
+            )
+        if (result.verdict == XrayUrlSinkClassifier.UrlSinkVerdict.SUPPRESS_EXTERNAL_URL_PARAM) {
+            acc.ambiguousExternalUrlWitnesses.add("${site.caller} -> ${site.callee}")
+        }
+        val filtered = result.effects
+        if (filtered.isNotEmpty()) {
+            filteredByCaller.computeIfAbsent(site.caller) { sortedSetOf() }.addAll(filtered)
+            site.lineNumber?.takeIf { it > 0 }?.let { line ->
+                filtered.forEach { fx -> linesByCallerEffect.merge(site.caller to fx, line, ::minOf) }
+            }
+        }
+    }
+    for ((caller, effects) in clinitOutput.methodEffects) {
+        val rawSiteEffects = rawByCaller[caller].orEmpty()
+        val nonSite = effects.filter { it !in rawSiteEffects }
+        if (nonSite.isNotEmpty()) {
+            filteredByCaller.computeIfAbsent(caller) { sortedSetOf() }.addAll(nonSite)
+        }
+    }
+    return FilteredClinitEffects(filteredByCaller, linesByCallerEffect)
+}
+
+private fun recordClinitMethodEffects(
+    cur: MethodSignature,
+    filteredClinit: FilteredClinitEffects,
+    hierarchy: HierarchyIndex,
+    parents: Map<MethodSignature, MethodSignature?>,
+    prefix: String,
+    acc: XrayArtifactAnalyzer.ArtifactAccumulator,
+) {
+    val chain = XrayArtifactAnalyzer.reconstructChain(cur, parents)
+    val sourceFile = hierarchy.sourceFileOf(cur.owner)
+    filteredClinit.effectsByCaller[cur]
+        .orEmpty()
+        .filter { it in XrayArtifactAnalyzer.clinitHighImpactEffects }
+        .forEach { fx ->
+            acc.clinitEffects.add(fx)
+            acc.addWitness(
+                category = XrayRiskFlag.CLINIT_OS_SINK.name,
+                caller = cur.toString(),
+                detail = "<clinit> reaches $fx",
+                callChain = chain,
+                tagPrefix = prefix,
+                sourceFile = sourceFile,
+                lineNumber = filteredClinit.linesByCallerEffect[cur to fx],
             )
         }
-        return updated
-    }
-
-    private fun resolveHighImpactRefs(
-        entry: AnalyzedEntry,
-        classToOwners: Map<String, Set<String>>,
-        highImpactIds: Set<String>,
-    ): List<String> =
-        entry.externalRefs
-            .asSequence()
-            .flatMap { ext -> classToOwners[ext].orEmpty().asSequence() }
-            .filter { ownerId -> ownerId != entry.report.id && ownerId in highImpactIds }
-            .toSortedSet()
-            .toList()
 }
+
+private fun applyCrossJarPass(
+    analyzed: List<XrayArtifactAnalyzer.AnalyzedEntry>,
+    collidingUnitIds: Set<String>,
+    allGaps: MutableList<XrayGuaranteeGap>,
+): List<XrayArtifactReport> {
+    val classToOwners = HashMap<String, MutableSet<String>>()
+    val highImpactIds = analyzed.filter { it.isHighImpact }.mapTo(HashSet()) { it.report.id }
+    analyzed.forEach { entry -> entry.ownedClasses.forEach { cls -> classToOwners.computeIfAbsent(cls) { HashSet() }.add(entry.report.id) } }
+    val updated =
+        analyzed.map { entry ->
+            val refs = resolveHighImpactRefs(entry, classToOwners, highImpactIds)
+            val gapCodes =
+                if (entry.report.id in collidingUnitIds) {
+                    (entry.report.guaranteeGapCodes + XrayGuaranteeGapCode.DUPLICATE_CLASS_BYTECODE_DIVERGENCE)
+                        .distinct()
+                        .sortedBy { it.ordinal }
+                } else {
+                    entry.report.guaranteeGapCodes
+                }
+            entry.report.copy(
+                referencedHighImpactArtifacts = refs,
+                guaranteeGapCodes = gapCodes,
+            )
+        }
+    if (updated.size >= 2) {
+        val referencingCount = updated.count { it.referencedHighImpactArtifacts.isNotEmpty() }
+        allGaps.add(
+            XrayGuaranteeGap(
+                XrayGuaranteeGapCode.ISOLATED_PER_JAR_ANALYSIS,
+                XrayGuaranteeGapSeverity.LIMITATION,
+                "<scan>",
+                "Each artifact is analyzed against the JDK in isolation ($referencingCount of ${updated.size} artifacts directly reference other high-impact I/O artifacts).",
+                "Reflective or interface-only calls from one JAR into another JAR's I/O APIs are not traced.",
+            ),
+        )
+    }
+    return updated
+}
+
+private fun resolveHighImpactRefs(
+    entry: XrayArtifactAnalyzer.AnalyzedEntry,
+    classToOwners: Map<String, Set<String>>,
+    highImpactIds: Set<String>,
+): List<String> =
+    entry.externalRefs
+        .asSequence()
+        .flatMap { ext -> classToOwners[ext].orEmpty().asSequence() }
+        .filter { ownerId -> ownerId != entry.report.id && ownerId in highImpactIds }
+        .toSortedSet()
+        .toList()

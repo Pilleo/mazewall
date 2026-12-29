@@ -82,17 +82,33 @@ internal object XrayUrlSinkClassifier {
             "Ljava/util/List;",
             "Ljava/util/ArrayList;",
             "Ljava/util/LinkedList;",
+            "Ljava/util/Vector;",
+            "Ljava/util/concurrent/CopyOnWriteArrayList;",
             "Ljava/util/Set;",
             "Ljava/util/HashSet;",
+            "Ljava/util/LinkedHashSet;",
+            "Ljava/util/TreeSet;",
+            "Ljava/util/SortedSet;",
+            "Ljava/util/NavigableSet;",
             "Ljava/util/Collection;",
             "Ljava/util/Queue;",
             "Ljava/util/Deque;",
+            "Ljava/util/ArrayDeque;",
             "Ljava/util/Map;",
             "Ljava/util/HashMap;",
+            "Ljava/util/LinkedHashMap;",
+            "Ljava/util/TreeMap;",
+            "Ljava/util/SortedMap;",
+            "Ljava/util/NavigableMap;",
+            "Ljava/util/concurrent/ConcurrentMap;",
+            "Ljava/util/concurrent/ConcurrentHashMap;",
             "Ljava/util/Map\$Entry;",
-            "Ljava/util/Iterable;",
+            "Ljava/util/AbstractMap\$SimpleEntry;",
+            "Ljava/util/AbstractMap\$SimpleImmutableEntry;",
+            "Ljava/lang/Iterable;",
             "Ljava/util/Iterator;",
             "Ljava/util/Enumeration;",
+            "Ljava/util/stream/BaseStream;",
             "Ljava/util/stream/Stream;",
             "Ljava/util/Optional;",
             "Ljava/util/concurrent/atomic/AtomicReference;",
@@ -101,6 +117,20 @@ internal object XrayUrlSinkClassifier {
             "Ljava/util/concurrent/Callable;",
             "Ljava/util/concurrent/CompletionStage;",
             "Ljava/util/function/Supplier;",
+        )
+    private val containerSupertypeNames =
+        setOf(
+            "java/util/Collection",
+            "java/util/Map",
+            "java/util/Map\$Entry",
+            "java/lang/Iterable",
+            "java/util/Iterator",
+            "java/util/Enumeration",
+            "java/util/stream/BaseStream",
+            "java/util/concurrent/atomic/AtomicReference",
+            "java/util/concurrent/Future",
+            "java/util/concurrent/CompletionStage",
+            "java/util/function/Supplier",
         )
     internal val aloadOpcodes = setOf(Opcode.ALOAD, Opcode.ALOAD_0, Opcode.ALOAD_1, Opcode.ALOAD_2, Opcode.ALOAD_3)
 
@@ -171,6 +201,7 @@ internal object XrayUrlSinkClassifier {
     )
 
     private class PropagationState(
+        val hierarchy: HierarchyIndex,
         val summaries: Map<MethodSignature, MethodUrlSummary>,
         val callEdges: Map<MethodSignature, Set<MethodSignature>>,
         val reverseCallEdges: Map<MethodSignature, Set<MethodSignature>>,
@@ -208,7 +239,17 @@ internal object XrayUrlSinkClassifier {
                 queue.addLast(method)
             }
         }
-        val state = PropagationState(summaries, callEdges, reverseCallEdges, fieldReaders, containerFieldReaders, nonLocalMethods, queue = queue)
+        val state =
+            PropagationState(
+                hierarchy,
+                summaries,
+                callEdges,
+                reverseCallEdges,
+                fieldReaders,
+                containerFieldReaders,
+                nonLocalMethods,
+                queue = queue,
+            )
         propagateNonLocalUrls(state)
         return SliceUrlContext(hierarchy, summaries, nonLocalMethods)
     }
@@ -221,12 +262,12 @@ internal object XrayUrlSinkClassifier {
                 .filter { acceptsUrlOrUriParam(it.descriptor) && state.nonLocalMethods.add(it) }
                 .forEach(state.queue::addLast)
             val returnsDirect = returnsUrlOrUri(source.descriptor)
-            val returnsContainer = !returnsDirect && source.descriptor.substringAfter(')') in containerOrObjectDescs
+            val returnsContainer = !returnsDirect && isContainerOrObjectReturn(source.descriptor, state.hierarchy)
             if (returnsDirect || returnsContainer) {
                 state.reverseCallEdges[source]
                     .orEmpty()
                     .filter { caller ->
-                        isRelevantBackwardCaller(returnsDirect, caller, state.summaries[caller]) &&
+                        isRelevantBackwardCaller(returnsDirect, caller, state.summaries[caller], state.hierarchy) &&
                             state.nonLocalMethods.add(caller)
                     }.forEach(state.queue::addLast)
             }
@@ -239,9 +280,10 @@ internal object XrayUrlSinkClassifier {
         returnsDirect: Boolean,
         caller: MethodSignature,
         summary: MethodUrlSummary?,
+        hierarchy: HierarchyIndex,
     ): Boolean {
         val callerReturnsContainerOrUrl =
-            returnsUrlOrUri(caller.descriptor) || caller.descriptor.substringAfter(')') in containerOrObjectDescs
+            returnsUrlOrUri(caller.descriptor) || isContainerOrObjectReturn(caller.descriptor, hierarchy)
         return returnsDirect ||
             callerReturnsContainerOrUrl ||
             (summary != null && (summary.hasUnmodeledUrlSource || summary.readsUrlField))
@@ -256,14 +298,20 @@ internal object XrayUrlSinkClassifier {
             .flatMap { field -> fieldReaders[field].orEmpty() }
             .filter(nonLocalMethods::add)
             .forEach(queue::addLast)
-        if (!summary.hasUrlOrUriEvidence && !acceptsUrlOrUriParam(source.descriptor)) {
-            return
+        val mayCarryContainer =
+            summary.hasUrlOrUriEvidence ||
+                acceptsUrlOrUriParam(source.descriptor) ||
+                callEdges[source].orEmpty().any { callee ->
+                    callee in nonLocalMethods &&
+                        (returnsUrlOrUri(callee.descriptor) || isContainerOrObjectReturn(callee.descriptor, hierarchy))
+                }
+        if (mayCarryContainer) {
+            summary.writtenContainerFields
+                .filter(nonLocalContainerFields::add)
+                .flatMap { field -> containerFieldReaders[field].orEmpty() }
+                .filter { reader -> summaries[reader]?.hasUnmodeledUrlSource == true && nonLocalMethods.add(reader) }
+                .forEach(queue::addLast)
         }
-        summary.writtenContainerFields
-            .filter(nonLocalContainerFields::add)
-            .flatMap { field -> containerFieldReaders[field].orEmpty() }
-            .filter { reader -> summaries[reader]?.hasUnmodeledUrlSource == true && nonLocalMethods.add(reader) }
-            .forEach(queue::addLast)
     }
 
     fun filterXrayEffects(
@@ -320,6 +368,22 @@ internal object XrayUrlSinkClassifier {
     internal fun returnsUrlOrUri(descriptor: String): Boolean {
         val ret = descriptor.substringAfter(')')
         return URL_TYPE_DESC in ret || URI_TYPE_DESC in ret
+    }
+
+    internal fun isContainerOrObjectReturn(
+        descriptor: String,
+        hierarchy: HierarchyIndex,
+    ): Boolean {
+        val ret = descriptor.substringAfter(')')
+        return when {
+            ret in containerOrObjectDescs -> true
+            !ret.startsWith('L') || !ret.endsWith(';') -> false
+            else -> {
+                val internalName = ret.substring(1, ret.length - 1)
+                !internalName.startsWith("java/lang/") &&
+                    hierarchy.supertypesPlusSelf(internalName).any { it in containerSupertypeNames }
+            }
+        }
     }
 
     internal fun isLocalUrlLiteral(str: String): Boolean =

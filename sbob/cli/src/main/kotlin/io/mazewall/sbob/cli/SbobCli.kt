@@ -93,10 +93,14 @@ public object SbobCli {
                                  (--trace <json|yaml> | --profile-doc <json>) [--container <name>] [--format text|json] [--output <file>]
                                  [--sink-sites-out <file>] [--admission-draft-out <file>] [--fail-on-escape] [--min-coverage <pct>] [--min-steady-state-coverage <pct>]
               xray               (--image <tar|tar.gz|oci-dir> | --rootfs-dir <dir> | --jar <path> | --dir <dir>)
-                                 [--platform <os/arch>] [--image-tag <repo:tag>] [--format text|markdown|json|html] [--output <file>] [--max-witnesses <n>] [--allow-partial] [--target-jdk-home <dir>]
+                                 [--platform <os/arch>] [--image-tag <repo:tag>] [--format text|markdown|json|html] [--output <file>]
+                                 [--json-out <file>] [--markdown-out <file>] [--html-out <file>] [--text-out <file>]
+                                 [--max-witnesses <n>] [--allow-partial] [--target-jdk-home <dir>]
               xray-diff          --baseline <json> (--candidate <json> | --image <tar|tar.gz|oci-dir> | --rootfs-dir <dir> | --jar <path> | --dir <dir>)
-                                 [--format text|markdown|json|sarif] [--output <file>] [--write-candidate <file>] [--platform <os/arch>] [--image-tag <repo:tag>]
-                                 [--max-witnesses <n>] [--target-jdk-home <dir>] [--fail-on-escalation] [--allow-partial]
+                                 [--format text|markdown|json|sarif] [--output <file>] [--write-candidate <file>]
+                                 [--json-out <file>] [--markdown-out <file>] [--sarif-out <file>] [--text-out <file>] [--github-summary <file>]
+                                 [--platform <os/arch>] [--image-tag <repo:tag>] [--max-witnesses <n>] [--target-jdk-home <dir>]
+                                 [--fail-on-escalation] [--update-baseline] [--allow-partial]
               seal-jar           --input-jar <path> --output-jar <path>
               seal-classpath-dir --input-dir <dir> [--output-dir <dir>]
               seal-native        --input-binary <elf> (--sbob-dir <dir> | --classes-dir <dir> [--dependency-jar <jar>] --entry-class <cls>)

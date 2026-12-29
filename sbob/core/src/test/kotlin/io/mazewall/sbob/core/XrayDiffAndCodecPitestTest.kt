@@ -58,6 +58,11 @@ class XrayDiffAndCodecPitestTest {
     @Test
     fun `XrayReport JSON codec fails closed on malformed oversized duplicate negative null and invalid-type inputs`() {
         assertInvalidInput { XrayReport.readJson(tempDir.resolve("missing.json")) }
+        val symlinkTarget = tempDir.resolve("target.json")
+        Files.writeString(symlinkTarget, buildFullRoundTripReport().toJson(), StandardCharsets.UTF_8)
+        val symlinkPath = tempDir.resolve("link.json")
+        Files.createSymbolicLink(symlinkPath, symlinkTarget)
+        assertInvalidInput { XrayReport.readJson(symlinkPath) }
         assertInvalidInput { XrayReport.fromJson("{not-json") }
         assertInvalidInput { XrayReport.fromJson("[]") }
         assertInvalidInput { XrayReport.fromJson("""{"completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","guaranteeGaps":[],"artifacts":[]}""") }

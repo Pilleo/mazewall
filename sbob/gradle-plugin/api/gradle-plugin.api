@@ -179,11 +179,14 @@ public abstract interface class io/mazewall/sbob/gradle/SbobExtension {
 	public abstract fun getSinkSitesReportFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getStrictLibraryClassLoading ()Lorg/gradle/api/provider/Property;
 	public abstract fun getWaiversFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getXray ()Lio/mazewall/sbob/gradle/XraySpec;
 	public fun libraryCapabilities (Lorg/gradle/api/Action;)V
+	public fun xray (Lorg/gradle/api/Action;)V
 }
 
 public final class io/mazewall/sbob/gradle/SbobExtension$DefaultImpls {
 	public static fun libraryCapabilities (Lio/mazewall/sbob/gradle/SbobExtension;Lorg/gradle/api/Action;)V
+	public static fun xray (Lio/mazewall/sbob/gradle/SbobExtension;Lorg/gradle/api/Action;)V
 }
 
 public final class io/mazewall/sbob/gradle/SbobGradlePlugin : org/gradle/api/Plugin {
@@ -272,5 +275,88 @@ public abstract class io/mazewall/sbob/gradle/SinkSitesSbobTask : org/gradle/api
 	public abstract fun getReportFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getStrictLibraryClassLoading ()Lorg/gradle/api/provider/Property;
 	public abstract fun getWaiversFile ()Lorg/gradle/api/file/RegularFileProperty;
+}
+
+public abstract class io/mazewall/sbob/gradle/XrayDiffSbobTask : org/gradle/api/DefaultTask {
+	public fun <init> ()V
+	public final fun diffXray ()V
+	public abstract fun getAllowPartial ()Lorg/gradle/api/provider/Property;
+	public abstract fun getBaselineFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getBaselineTargetPath ()Lorg/gradle/api/provider/Property;
+	public abstract fun getCandidateFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getDiffJsonFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getDiffMarkdownFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getDiffSarifFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getDiffTextFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getEffectiveBaselineFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getFailOnEscalation ()Lorg/gradle/api/provider/Property;
+	public abstract fun getGithubSummaryFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getImageArchive ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getImageTag ()Lorg/gradle/api/provider/Property;
+	public abstract fun getInputJar ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getMaxWitnessesPerCategory ()Lorg/gradle/api/provider/Property;
+	public abstract fun getOciLayoutDir ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getPlatform ()Lorg/gradle/api/provider/Property;
+	public abstract fun getRootfsDir ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getScanDir ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getSubjectName ()Lorg/gradle/api/provider/Property;
+	public abstract fun getTargetJdkHome ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getUpdateBaseline ()Lorg/gradle/api/provider/Property;
+	public abstract fun getWriteCandidateFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public final fun setUpdateBaselineOption (Z)V
+}
+
+public abstract class io/mazewall/sbob/gradle/XraySbobTask : org/gradle/api/DefaultTask {
+	public fun <init> ()V
+	public abstract fun getAllowPartial ()Lorg/gradle/api/provider/Property;
+	public abstract fun getClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getHtmlReportFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getImageArchive ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getImageTag ()Lorg/gradle/api/provider/Property;
+	public abstract fun getInputJar ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getJsonReportFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getMarkdownReportFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getMaxWitnessesPerCategory ()Lorg/gradle/api/provider/Property;
+	public abstract fun getOciLayoutDir ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getPlatform ()Lorg/gradle/api/provider/Property;
+	public abstract fun getRootfsDir ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getScanDir ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getSubjectName ()Lorg/gradle/api/provider/Property;
+	public abstract fun getTargetJdkHome ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getTextReportFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public final fun xray ()V
+}
+
+public abstract class io/mazewall/sbob/gradle/XraySpec {
+	public fun <init> ()V
+	public final fun clearDefaultReports ()V
+	public abstract fun getAllowPartial ()Lorg/gradle/api/provider/Property;
+	public abstract fun getBaselineFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getCandidateFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getDiffJsonFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getDiffMarkdownFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getDiffSarifFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getDiffTextFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getFailOnEscalation ()Lorg/gradle/api/provider/Property;
+	public abstract fun getGithubSummaryFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getHtmlReportFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getImageArchive ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getImageTag ()Lorg/gradle/api/provider/Property;
+	public abstract fun getIncludeAnnotationProcessors ()Lorg/gradle/api/provider/Property;
+	public abstract fun getIncludeCompileClasspath ()Lorg/gradle/api/provider/Property;
+	public abstract fun getInputJar ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getJsonReportFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getMarkdownReportFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getMaxWitnessesPerCategory ()Lorg/gradle/api/provider/Property;
+	public abstract fun getOciLayoutDir ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getPlatform ()Lorg/gradle/api/provider/Property;
+	public abstract fun getRootfsDir ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getScanDir ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getTargetJdkHome ()Lorg/gradle/api/file/DirectoryProperty;
+	public abstract fun getTextReportFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getUpdateBaseline ()Lorg/gradle/api/provider/Property;
+	public abstract fun getWriteCandidateFile ()Lorg/gradle/api/file/RegularFileProperty;
 }
 

@@ -1,6 +1,5 @@
 package io.mazewall.sbob.cli.internal
 
-import io.mazewall.sbob.core.DependencyXrayScanner
 import io.mazewall.sbob.core.XrayCompleteness
 import io.mazewall.sbob.core.XrayOutputFormat
 import io.mazewall.sbob.schema.ExitCode
@@ -13,6 +12,13 @@ import java.util.Locale
 
 internal object CliXrayCommand {
     private val inputFlags = listOf("image", "rootfs-dir", "jar", "dir")
+    private val multiOutputSpecs =
+        listOf(
+            "json-out" to XrayOutputFormat.JSON,
+            "markdown-out" to XrayOutputFormat.MARKDOWN,
+            "html-out" to XrayOutputFormat.HTML,
+            "text-out" to XrayOutputFormat.TEXT,
+        )
 
     fun execute(
         parsed: ParsedCliArgs,
@@ -21,21 +27,32 @@ internal object CliXrayCommand {
         val (mode, targetPath) = CliXrayOptionsSupport.resolveSingleInput(parsed, inputFlags)
         val format = parseFormat(parsed.optionalSingle("format"))
         val options = CliXrayOptionsSupport.parseOptions(parsed)
-        val report =
-            when (mode) {
-                "image" -> DependencyXrayScanner.scanImage(targetPath, options)
-                "rootfs-dir" -> DependencyXrayScanner.scanRootfsDir(targetPath, options)
-                "jar" -> DependencyXrayScanner.scanJar(targetPath, options)
-                else -> DependencyXrayScanner.scanDirectory(targetPath, options)
-            }
-        val rendered = report.render(format)
         val outputPath = parsed.optionalSingle("output")?.let(Path::of)
+        val multiOutputs = CliXrayOptionsSupport.resolveMultiOutputs(parsed, multiOutputSpecs)
+        val targets =
+            buildList {
+                outputPath?.let { add(Triple("output", it, "X-Ray output")) }
+                for ((flag, fmt, dest) in multiOutputs) {
+                    add(Triple(flag, dest, "X-Ray ${fmt.name.lowercase(Locale.ROOT)} output"))
+                }
+            }
+        CliXrayOptionsSupport.validateOutputTargets(targets)
+        val report = CliXrayOptionsSupport.scanTarget(mode, targetPath, options)
+        val renderedByFormat = mutableMapOf<XrayOutputFormat, String>()
+        for ((_, fmt, dest) in multiOutputs) {
+            val content = renderedByFormat.getOrPut(fmt) { report.render(fmt) }
+            CliXrayOptionsSupport.writeUtf8File(dest, content, "X-Ray ${fmt.name.lowercase(Locale.ROOT)} output")
+        }
+        val rendered = renderedByFormat.getOrPut(format) { report.render(format) }
         outputPath?.let { CliXrayOptionsSupport.writeUtf8File(it, rendered, "X-Ray output") }
-        if (format == XrayOutputFormat.HTML && outputPath != null) {
+        val htmlSummaryPath = outputPath ?: multiOutputs.firstOrNull { (_, fmt, _) -> fmt == XrayOutputFormat.HTML }?.third
+        if (format == XrayOutputFormat.HTML && htmlSummaryPath != null) {
+            val safeSubject = CliXrayOptionsSupport.sanitizeInline(report.subjectName)
+            val safeHtmlPath = CliXrayOptionsSupport.sanitizeInline(htmlSummaryPath.toString())
             out.println(
-                "SBoB X-Ray: ${report.subjectName} | completeness=${report.completeness.name} | " +
+                "SBoB X-Ray: $safeSubject | completeness=${report.completeness.name} | " +
                     "artifacts=${report.artifacts.size} analyzed, ${report.unanalyzedArtifactCount} unanalyzed | " +
-                    "gaps=${report.guaranteeGaps.size} | html=$outputPath",
+                    "gaps=${report.guaranteeGaps.size} | html=$safeHtmlPath",
             )
         } else {
             out.print(rendered)

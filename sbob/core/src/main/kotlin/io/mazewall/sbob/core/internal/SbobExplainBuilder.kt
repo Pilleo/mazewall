@@ -30,6 +30,7 @@ internal object SbobExplainBuilder {
         val reachableClasses: Set<String>,
         val logging: LoggingConfigAnalyzer.LoggingAnalysisResult,
         val maxWitnessesPerEffect: Int,
+        val hierarchy: HierarchyIndex,
     )
 
     fun build(
@@ -52,6 +53,7 @@ internal object SbobExplainBuilder {
                 reachableClasses = outcome.callGraph.reachableClasses,
                 logging = logging,
                 maxWitnessesPerEffect = maxWitnessesPerEffect,
+                hierarchy = outcome.classHierarchy,
             )
         val startupWitnesses =
             collectStartupWitnesses(ctx, outcome)
@@ -215,11 +217,18 @@ internal object SbobExplainBuilder {
         sinkSites: List<RawSinkSite>,
         chainLookup: (MethodSignature) -> List<String>,
     ): List<EffectWitness> {
+        val sitesByCaller = sinkSites.groupBy { it.caller }
         val candidates =
             emitters
                 .map { method ->
                     val chain = chainLookup(method)
                     val origin = resolveOrigin(method.owner, ctx)
+                    val lineNumber =
+                        sitesByCaller[method]
+                            .orEmpty()
+                            .filter { effect in it.effectiveEffects && (it.lineNumber ?: 0) > 0 }
+                            .minWithOrNull(compareBy({ it.lineNumber }, { it.bytecodeIndex }))
+                            ?.lineNumber
                     EffectWitness(
                         effect = effect,
                         phase = phase,
@@ -227,6 +236,8 @@ internal object SbobExplainBuilder {
                         origin = origin.label,
                         matchedSummaryId = origin.matchedSummaryId,
                         witnessChain = chain.ifEmpty { listOf(method.toString()) },
+                        sourceFile = ctx.hierarchy.sourceFileOf(method.owner),
+                        lineNumber = lineNumber,
                     )
                 }.sortedWith(compareBy({ it.witnessChain.size }, { it.emitterMethod }))
                 .take(ctx.maxWitnessesPerEffect)
@@ -332,7 +343,16 @@ internal object SbobExplainBuilder {
             ?.let { site ->
                 val origin = resolveOrigin(site.caller.owner, ctx)
                 val label = site.caller.toString()
-                EffectWitness(effect, phase, label, origin.label, origin.matchedSummaryId, listOf(label, site.callee.toString()))
+                EffectWitness(
+                    effect = effect,
+                    phase = phase,
+                    emitterMethod = label,
+                    origin = origin.label,
+                    matchedSummaryId = origin.matchedSummaryId,
+                    witnessChain = listOf(label, site.callee.toString()),
+                    sourceFile = ctx.hierarchy.sourceFileOf(site.caller.owner),
+                    lineNumber = site.lineNumber?.takeIf { it > 0 },
+                )
             }
 
     private fun collectUnsummarizedLibraries(

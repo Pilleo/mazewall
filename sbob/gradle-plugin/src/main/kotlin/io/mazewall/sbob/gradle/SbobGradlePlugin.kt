@@ -1,21 +1,27 @@
 package io.mazewall.sbob.gradle
 
+import io.mazewall.sbob.core.DependencyXrayOptions
 import io.mazewall.sbob.core.SbobGenerator
 import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.SbobSealManifest
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.FileSystemLocation
 import org.gradle.api.logging.Logging
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import java.io.File
 import java.io.IOException
+import java.util.Locale
 import java.util.zip.ZipFile
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
 /**
  * Gradle plugin (`io.mazewall.sbob`) registering the `sbob` extension and offline SBoB tasks
- * (`generateSbob`, `sealSbob`, `generateGraalvmSbob`, `sealNativeSbob`, `printJlinkCommand`).
+ * (`generateSbob`, `sealSbob`, `generateGraalvmSbob`, `sealNativeSbob`, `printJlinkCommand`,
+ * `xraySbob`, `xrayDiffSbob`).
  */
 public class SbobGradlePlugin : Plugin<Project> {
     /** Configures `sbob` extension conventions and wires tasks onto [target]. */
@@ -26,6 +32,10 @@ public class SbobGradlePlugin : Plugin<Project> {
         registerReconcileAndSealJarTasks(target, ext)
         registerNativeAndUtilityTasks(target, ext)
         registerLibraryAndDistTasks(target, ext)
+        registerXrayTasks(target, ext)
+        target.plugins.withId("java") { _ ->
+            wireJavaXrayClasspaths(target, ext.xray)
+        }
     }
 
     private fun configureConventions(
@@ -66,6 +76,7 @@ public class SbobGradlePlugin : Plugin<Project> {
         ext.objcopyExecutable.convention("objcopy")
         ext.libraryCapabilities.useBuiltinCatalog.convention(true)
         ext.libraryCapabilities.overrideSpecs.convention(emptyList())
+        configureXrayConventions(target, ext.xray)
 
         target.plugins.withId("java") { _ ->
             if (!target.plugins.hasPlugin("org.springframework.boot")) {
@@ -322,6 +333,177 @@ public class SbobGradlePlugin : Plugin<Project> {
         targetSpec.useBuiltinCatalog.set(sourceSpec.useBuiltinCatalog)
         targetSpec.policyFile.set(sourceSpec.policyFile)
         targetSpec.overrideSpecs.set(sourceSpec.overrideSpecs)
+    }
+
+    private fun configureXrayConventions(
+        target: Project,
+        xray: XraySpec,
+    ) {
+        xray.includeAnnotationProcessors.convention(false)
+        xray.includeCompileClasspath.convention(false)
+        xray.maxWitnessesPerCategory.convention(DependencyXrayOptions.DEFAULT_MAX_WITNESSES)
+        xray.allowPartial.convention(false)
+        xray.jsonReportFile.convention(target.layout.buildDirectory.file("reports/sbob/xray/xray-report.json"))
+        xray.markdownReportFile.convention(target.layout.buildDirectory.file("reports/sbob/xray/xray-report.md"))
+        xray.baselineFile.convention(target.layout.projectDirectory.file("sbob-xray-baseline.json"))
+        xray.diffJsonFile.convention(target.layout.buildDirectory.file("reports/sbob/xray/xray-diff.json"))
+        xray.diffMarkdownFile.convention(target.layout.buildDirectory.file("reports/sbob/xray/xray-diff.md"))
+        xray.failOnEscalation.convention(false)
+        xray.updateBaseline.convention(
+            target.providers
+                .gradleProperty("sbob.xray.updateBaseline")
+                .map { raw -> parseStrictBooleanProperty(raw, "sbob.xray.updateBaseline") }
+                .orElse(false),
+        )
+    }
+
+    private fun parseStrictBooleanProperty(
+        raw: String,
+        propertyName: String,
+    ): Boolean =
+        when (raw.trim().lowercase(Locale.ROOT)) {
+            "true" -> true
+            "false" -> false
+            else ->
+                throw IllegalArgumentException(
+                    "Invalid boolean value '$raw' for Gradle property '$propertyName'; expected true or false",
+                )
+        }
+
+    private fun wireJavaXrayClasspaths(
+        target: Project,
+        xray: XraySpec,
+    ) {
+        val runtimeElements = configurationElementsOrNull(target, "runtimeClasspath")
+        val apElements = configurationElementsOrNull(target, "annotationProcessor")
+        val compileElements = configurationElementsOrNull(target, "compileClasspath")
+        val emptyElements = target.provider { emptySet<FileSystemLocation>() }
+        val includeAp = xray.includeAnnotationProcessors.orElse(false)
+        val includeCompile = xray.includeCompileClasspath.orElse(false)
+
+        target.tasks.named("xraySbob", XraySbobTask::class.java).configure { task ->
+            val explicit =
+                anyPresent(
+                    task.inputJar,
+                    task.scanDir,
+                    task.rootfsDir,
+                    task.imageArchive,
+                    task.ociLayoutDir,
+                )
+            wireGatedConfigs(task.classpath, explicit, runtimeElements, apElements, compileElements, includeAp, includeCompile, emptyElements)
+        }
+        target.tasks.named("xrayDiffSbob", XrayDiffSbobTask::class.java).configure { task ->
+            val explicit =
+                anyPresent(
+                    task.inputJar,
+                    task.scanDir,
+                    task.rootfsDir,
+                    task.imageArchive,
+                    task.ociLayoutDir,
+                    task.candidateFile,
+                )
+            wireGatedConfigs(task.classpath, explicit, runtimeElements, apElements, compileElements, includeAp, includeCompile, emptyElements)
+        }
+    }
+
+    private fun configurationElementsOrNull(
+        target: Project,
+        configurationName: String,
+    ): Provider<Set<FileSystemLocation>>? =
+        if (target.configurations.names.contains(configurationName)) {
+            target.configurations.named(configurationName).flatMap { cfg -> cfg.elements }
+        } else {
+            null
+        }
+
+    private fun wireGatedConfigs(
+        classpath: ConfigurableFileCollection,
+        hasExplicitInput: Provider<Boolean>,
+        runtimeElements: Provider<Set<FileSystemLocation>>?,
+        apElements: Provider<Set<FileSystemLocation>>?,
+        compileElements: Provider<Set<FileSystemLocation>>?,
+        includeAp: Provider<Boolean>,
+        includeCompile: Provider<Boolean>,
+        emptyElements: Provider<Set<FileSystemLocation>>,
+    ) {
+        runtimeElements?.let { elements ->
+            classpath.from(hasExplicitInput.flatMap { explicit -> if (explicit) emptyElements else elements })
+        }
+        wireOptionalGatedConfig(classpath, hasExplicitInput, includeAp, apElements, emptyElements)
+        wireOptionalGatedConfig(classpath, hasExplicitInput, includeCompile, compileElements, emptyElements)
+    }
+
+    private fun wireOptionalGatedConfig(
+        classpath: ConfigurableFileCollection,
+        hasExplicitInput: Provider<Boolean>,
+        toggle: Provider<Boolean>,
+        elements: Provider<Set<FileSystemLocation>>?,
+        emptyElements: Provider<Set<FileSystemLocation>>,
+    ) {
+        val configElements = elements ?: return
+        val active = hasExplicitInput.zip(toggle) { explicit, enabled -> !explicit && enabled }
+        classpath.from(active.flatMap { enabled -> if (enabled) configElements else emptyElements })
+    }
+
+    private fun anyPresent(vararg providers: Provider<*>): Provider<Boolean> =
+        providers.fold(providers.first().map { true }.orElse(false)) { acc, next ->
+            acc.zip(next.map { true }.orElse(false)) { a, b -> a || b }
+        }
+
+    private fun registerXrayTasks(
+        target: Project,
+        ext: SbobExtension,
+    ) {
+        val projectName = target.name
+        val xray = ext.xray
+        target.tasks.register("xraySbob", XraySbobTask::class.java) { task ->
+            task.group = TASK_GROUP
+            task.description = "Runs offline Dependency X-Ray scanning and emits requested report formats."
+            task.classpath.from(xray.classpath)
+            task.subjectName.convention(projectName)
+            task.inputJar.set(xray.inputJar)
+            task.scanDir.set(xray.scanDir)
+            task.rootfsDir.set(xray.rootfsDir)
+            task.imageArchive.set(xray.imageArchive)
+            task.ociLayoutDir.set(xray.ociLayoutDir)
+            task.platform.set(xray.platform)
+            task.imageTag.set(xray.imageTag)
+            task.maxWitnessesPerCategory.set(xray.maxWitnessesPerCategory)
+            task.targetJdkHome.set(xray.targetJdkHome)
+            task.allowPartial.set(xray.allowPartial)
+            task.jsonReportFile.set(xray.jsonReportFile)
+            task.markdownReportFile.set(xray.markdownReportFile)
+            task.htmlReportFile.set(xray.htmlReportFile)
+            task.textReportFile.set(xray.textReportFile)
+        }
+
+        target.tasks.register("xrayDiffSbob", XrayDiffSbobTask::class.java) { task ->
+            task.group = TASK_GROUP
+            task.description = "Diffs an X-Ray candidate against a baseline lockfile with optional baseline updates."
+            task.classpath.from(xray.classpath)
+            task.subjectName.convention(projectName)
+            task.inputJar.set(xray.inputJar)
+            task.scanDir.set(xray.scanDir)
+            task.rootfsDir.set(xray.rootfsDir)
+            task.imageArchive.set(xray.imageArchive)
+            task.ociLayoutDir.set(xray.ociLayoutDir)
+            task.candidateFile.set(xray.candidateFile)
+            task.baselineFile.set(xray.baselineFile)
+            task.baselineTargetPath.set(task.baselineFile.map { file -> file.asFile.absolutePath })
+            task.platform.set(xray.platform)
+            task.imageTag.set(xray.imageTag)
+            task.maxWitnessesPerCategory.set(xray.maxWitnessesPerCategory)
+            task.targetJdkHome.set(xray.targetJdkHome)
+            task.allowPartial.set(xray.allowPartial)
+            task.failOnEscalation.set(xray.failOnEscalation)
+            task.updateBaseline.set(xray.updateBaseline)
+            task.writeCandidateFile.set(xray.writeCandidateFile)
+            task.diffJsonFile.set(xray.diffJsonFile)
+            task.diffMarkdownFile.set(xray.diffMarkdownFile)
+            task.diffSarifFile.set(xray.diffSarifFile)
+            task.diffTextFile.set(xray.diffTextFile)
+            task.githubSummaryFile.set(xray.githubSummaryFile)
+        }
     }
 
     private companion object {

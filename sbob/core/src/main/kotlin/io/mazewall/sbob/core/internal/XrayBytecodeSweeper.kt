@@ -8,6 +8,7 @@ import java.lang.classfile.instruction.ConstantInstruction
 import java.lang.classfile.instruction.FieldInstruction
 import java.lang.classfile.instruction.InvokeDynamicInstruction
 import java.lang.classfile.instruction.InvokeInstruction
+import java.lang.classfile.instruction.LineNumber
 import java.lang.classfile.instruction.NewObjectInstruction
 import java.lang.classfile.instruction.TypeCheckInstruction
 import java.lang.constant.ClassDesc
@@ -31,6 +32,7 @@ internal object XrayBytecodeSweeper {
         val outcome: RtaCallGraphEngine.AnalysisOutcome,
         val acc: XrayArtifactAnalyzer.ArtifactAccumulator,
         val sliceUrlContext: XrayUrlSinkClassifier.SliceUrlContext? = null,
+        var currentLine: Int? = null,
     )
 
     fun sweepBytecodeSignals(
@@ -43,12 +45,15 @@ internal object XrayBytecodeSweeper {
     ) {
         val ctx = SweepContext(ownedClasses, jdkIndex, outcome.classHierarchy, prefix, outcome, acc, sliceUrlContext)
         for (caller in outcome.callGraph.phaseAMethods) {
+            ctx.currentLine = null
             val elements = ctx.hierarchy
                 .findMethod(caller)
                 ?.code()
                 ?.orElse(null)
                 ?.elementList() ?: continue
             for (index in elements.indices) {
+                val el = elements[index]
+                if (el is LineNumber) ctx.currentLine = el.line().takeIf { it > 0 }
                 inspectSweepElement(caller, elements, index, ctx)
             }
         }
@@ -81,7 +86,15 @@ internal object XrayBytecodeSweeper {
                 if (owner == "java/net/URLClassLoader") {
                     ctx.acc.hasDynamicDefine = true
                     ctx.acc.reflectionWitnesses.add("URL_CLASS_LOADER: $caller")
-                    ctx.acc.addWitness(XrayRiskFlag.DYNAMIC_CLASS_DEFINE.name, caller.toString(), "Constructs URLClassLoader", ctx.outcome.callGraph.witnessPath(caller), ctx.prefix)
+                    ctx.acc.addWitness(
+                        category = XrayRiskFlag.DYNAMIC_CLASS_DEFINE.name,
+                        caller = caller.toString(),
+                        detail = "Constructs URLClassLoader",
+                        callChain = ctx.outcome.callGraph.witnessPath(caller),
+                        tagPrefix = ctx.prefix,
+                        sourceFile = ctx.hierarchy.sourceFileOf(caller.owner),
+                        lineNumber = ctx.currentLine,
+                    )
                 }
             }
             is TypeCheckInstruction -> recordExternalRef(el.type().asInternalName(), ctx)
@@ -186,6 +199,8 @@ internal object XrayBytecodeSweeper {
                     "References java/net/URLClassLoader#$name via MethodHandle",
                     ctx.outcome.callGraph.witnessPath(caller),
                     ctx.prefix,
+                    ctx.hierarchy.sourceFileOf(caller.owner),
+                    ctx.currentLine,
                 )
             }
             !isFieldKind && "$owner#$name" in XrayArtifactAnalyzer.externalClassLookupTargets ->
@@ -216,12 +231,21 @@ internal object XrayBytecodeSweeper {
         val effects = filterResult.effects
         if (effects.isEmpty()) return
         val chain = ctx.outcome.callGraph.witnessPath(caller)
+        val sourceFile = ctx.hierarchy.sourceFileOf(caller.owner)
         for (fx in effects) {
             ctx.acc.effects.add(fx)
-            ctx.acc.addWitness(fx.name, caller.toString(), "condy -> $owner#$name", chain, ctx.prefix)
+            ctx.acc.addWitness(fx.name, caller.toString(), "condy -> $owner#$name", chain, ctx.prefix, sourceFile, ctx.currentLine)
             if (caller.name == "<clinit>" && fx in XrayArtifactAnalyzer.clinitHighImpactEffects) {
                 ctx.acc.clinitEffects.add(fx)
-                ctx.acc.addWitness(XrayRiskFlag.CLINIT_OS_SINK.name, caller.toString(), "<clinit> condy reaches $fx via $owner#$name", chain, ctx.prefix)
+                ctx.acc.addWitness(
+                    XrayRiskFlag.CLINIT_OS_SINK.name,
+                    caller.toString(),
+                    "<clinit> condy reaches $fx via $owner#$name",
+                    chain,
+                    ctx.prefix,
+                    sourceFile,
+                    ctx.currentLine,
+                )
             }
         }
         if (JvmEffect.JVM_EFFECT_FFI_DOWNCALL in effects || JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD in effects) {
@@ -276,7 +300,15 @@ internal object XrayBytecodeSweeper {
             owner == "java/net/URLClassLoader" && (name == "<init>" || name == "newInstance") -> {
                 ctx.acc.hasDynamicDefine = true
                 ctx.acc.reflectionWitnesses.add("URL_CLASS_LOADER: $caller")
-                ctx.acc.addWitness(XrayRiskFlag.DYNAMIC_CLASS_DEFINE.name, caller.toString(), "Uses java/net/URLClassLoader#$name", ctx.outcome.callGraph.witnessPath(caller), ctx.prefix)
+                ctx.acc.addWitness(
+                    XrayRiskFlag.DYNAMIC_CLASS_DEFINE.name,
+                    caller.toString(),
+                    "Uses java/net/URLClassLoader#$name",
+                    ctx.outcome.callGraph.witnessPath(caller),
+                    ctx.prefix,
+                    ctx.hierarchy.sourceFileOf(caller.owner),
+                    ctx.currentLine,
+                )
             }
             "$owner#$name" in XrayArtifactAnalyzer.externalClassLookupTargets -> {
                 val rawTarget =

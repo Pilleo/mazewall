@@ -20,6 +20,7 @@ import io.mazewall.sbob.schema.SbobWaivers
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -36,6 +37,7 @@ import java.lang.foreign.ValueLayout
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.time.LocalDate
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
@@ -226,10 +228,56 @@ class GraalVmHardeningRegressionTest {
                 testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = "netty-common-4.2.22.Final.jar", bytes = cleanerBytes),
                 testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = "netty-common-4.2.22.Final-shaded.jar", bytes = cleanerBytes),
                 testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = "io.netty.netty-common-4.2.22.Final.jar", bytes = cleanerBytes),
+                testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = "netty-common-4.2.22-SNAPSHOT.jar", bytes = cleanerBytes),
+                testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = "netty-common-4.2.22.Final-redhat-00001.jar", bytes = cleanerBytes),
             )
         for (validUniverse in acceptedUniverses) {
             val okFx = GraalBytecodeSinkLookup.inspectInvokedMethod(sig, false, mutableMapOf(), validUniverse, SbobWaivers())
             assertTrue(okFx.isEmpty(), "Expected builtin exemption for ${validUniverse.jarName}, got $okFx")
+        }
+    }
+
+    @Test
+    fun `rejects adversarial long dotted version suffix in linear time`() {
+        val cleanerOwner = "io/netty/util/internal/CleanerJava24Linker\$Holder"
+        val cleanerBytes =
+            ClassFile.of().build(ClassDesc.ofInternalName(cleanerOwner)) { cb ->
+                cb.withMethodBody("<clinit>", ConstantDescs.MTD_void, ClassFile.ACC_STATIC) { code ->
+                    code
+                        .aconst_null()
+                        .aconst_null()
+                        .iconst_0()
+                        .anewarray(ClassDesc.ofInternalName("java/lang/foreign/Linker\$Option"))
+                        .invokeinterface(
+                            ClassDesc.ofInternalName("java/lang/foreign/Linker"),
+                            "downcallHandle",
+                            MethodTypeDesc.ofDescriptor(
+                                "(Ljava/lang/foreign/FunctionDescriptor;[Ljava/lang/foreign/Linker\$Option;)Ljava/lang/invoke/MethodHandle;",
+                            ),
+                        ).pop()
+                        .return_()
+                }
+            }
+        val sig = MethodSignature(cleanerOwner, "<clinit>", "()V")
+        val dotted = ".1".repeat(20_000)
+        val adversarialJars =
+            listOf(
+                "netty-common-4$dotted.jar.evil.jar",
+                "io.netty.netty-common-4$dotted.jar.evil.jar",
+                "netty-common-4${dotted}evil.jar",
+            )
+        assertTimeoutPreemptively(Duration.ofSeconds(2)) {
+            for (jarName in adversarialJars) {
+                val badUniverse = testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = jarName, bytes = cleanerBytes)
+                val ex =
+                    assertThrows(SbobFailureException::class.java) {
+                        GraalBytecodeSinkLookup.inspectInvokedMethod(sig, false, mutableMapOf(), badUniverse, SbobWaivers())
+                    }
+                assertEquals(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, ex.exitCode)
+            }
+            val validLongJar = "netty-common-4${".1".repeat(200)}.jar"
+            val okUniverse = testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = validLongJar, bytes = cleanerBytes)
+            assertTrue(GraalBytecodeSinkLookup.inspectInvokedMethod(sig, false, mutableMapOf(), okUniverse, SbobWaivers()).isEmpty())
         }
     }
 

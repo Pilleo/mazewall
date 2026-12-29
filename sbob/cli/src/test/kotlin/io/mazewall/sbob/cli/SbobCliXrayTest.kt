@@ -121,6 +121,14 @@ class SbobCliXrayTest {
         assertEquals(0, htmlStdoutCode, htmlStdoutErr)
         assertTrue(htmlStdout.contains("<!DOCTYPE html>"))
 
+        val htmlOutFlag = tempDir.resolve("flag-report.html")
+        val (htmlFlagCode, htmlFlagOut, htmlFlagErr) =
+            runCli("xray", "--jar", jar.toString(), "--format", "html", "--html-out", htmlOutFlag.toString())
+        assertEquals(0, htmlFlagCode, htmlFlagErr)
+        assertTrue(htmlFlagOut.contains("html=$htmlOutFlag"))
+        assertTrue(!htmlFlagOut.contains("<!DOCTYPE html>"))
+        assertTrue(Files.readString(htmlOutFlag).contains("<!DOCTYPE html>"))
+
         val (badFormatCode, _, badFormatErr) = runCli("xray", "--jar", jar.toString(), "--format", "yaml")
         assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, badFormatCode)
         assertTrue(badFormatErr.contains("Unsupported --format 'yaml'"))
@@ -141,6 +149,99 @@ class SbobCliXrayTest {
         val (unwritableCode, _, unwritableErr) = runCli("xray", "--jar", jar.toString(), "--output", ociDir.toString())
         assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, unwritableCode)
         assertTrue(unwritableErr.contains("Failed to write X-Ray output"))
+    }
+
+    @Test
+    fun `xray writes multi-output files atomically before partial gate and rejects conflicts`() {
+        val jar = tempDir.resolve("multi.jar")
+        writeJar(
+            jar,
+            mapOf(
+                "META-INF/maven/com.demo/multi/pom.properties" to "groupId=com.demo\nartifactId=multi\nversion=1.0\n".toByteArray(),
+                "com/demo/Multi.class" to execClass("com/demo/Multi"),
+            ),
+        )
+        val outDir = tempDir.resolve("multi-out")
+        val jsonOut = outDir.resolve("report.json")
+        val mdOut = outDir.resolve("report.md")
+        val htmlOut = outDir.resolve("report.html")
+        val textOut = outDir.resolve("report.txt")
+        val (okCode, okOut, okErr) =
+            runCli(
+                "xray",
+                "--jar",
+                jar.toString(),
+                "--format",
+                "json",
+                "--json-out",
+                jsonOut.toString(),
+                "--markdown-out",
+                mdOut.toString(),
+                "--html-out",
+                htmlOut.toString(),
+                "--text-out",
+                textOut.toString(),
+            )
+        assertEquals(0, okCode, okErr)
+        assertTrue(okOut.contains("\"com.demo:multi\""))
+        assertTrue(Files.readString(jsonOut).contains("\"JVM_EFFECT_PROCESS_EXEC\""))
+        assertTrue(Files.readString(mdOut).contains("WHAT THIS X-RAY CANNOT GUARANTEE"))
+        assertTrue(Files.readString(htmlOut).contains("<!DOCTYPE html>"))
+        assertTrue(Files.readString(textOut).contains("com.demo:multi"))
+
+        val (dupCode, _, dupErr) =
+            runCli(
+                "xray",
+                "--jar",
+                jar.toString(),
+                "--output",
+                jsonOut.toString(),
+                "--json-out",
+                outDir.resolve("./report.json").toString(),
+            )
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, dupCode)
+        assertTrue(dupErr.contains("Conflicting output paths"))
+
+        val symOut = Files.createSymbolicLink(tempDir.resolve("sym.json"), jsonOut)
+        val (symCode, _, symErr) = runCli("xray", "--jar", jar.toString(), "--json-out", symOut.toString())
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, symCode)
+        assertTrue(symErr.contains("symlink"))
+
+        val (dirCode, _, _) = runCli("xray", "--jar", jar.toString(), "--markdown-out", outDir.toString())
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, dirCode)
+
+        val partialDir = Files.createDirectories(tempDir.resolve("partial-multi"))
+        Files.write(partialDir.resolve("corrupt.jar"), "bad".toByteArray(StandardCharsets.UTF_8))
+        val pJson = tempDir.resolve("p/report.json")
+        val pMd = tempDir.resolve("p/report.md")
+        val pHtml = tempDir.resolve("p/report.html")
+        val pText = tempDir.resolve("p/report.txt")
+        val (partialCode, _, partialErr) =
+            runCli(
+                "xray",
+                "--dir",
+                partialDir.toString(),
+                "--json-out",
+                pJson.toString(),
+                "--markdown-out",
+                pMd.toString(),
+                "--html-out",
+                pHtml.toString(),
+                "--text-out",
+                pText.toString(),
+            )
+        assertEquals(ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED.code, partialCode)
+        assertTrue(partialErr.contains("PARTIAL_UNVERIFIED"))
+        assertTrue(Files.readString(pJson).contains("UNANALYZED_ARTIFACT"))
+        assertTrue(Files.readString(pMd).contains("PARTIAL_UNVERIFIED"))
+        assertTrue(Files.readString(pHtml).contains("<!DOCTYPE html>"))
+        assertTrue(Files.readString(pText).contains("PARTIAL_UNVERIFIED"))
+
+        val (helpCode, helpOut, _) = runCli("--help")
+        assertEquals(0, helpCode)
+        for (flag in listOf("--json-out", "--markdown-out", "--html-out", "--sarif-out", "--text-out", "--github-summary", "--update-baseline")) {
+            assertTrue(helpOut.contains(flag), "Missing $flag in --help")
+        }
     }
 
     private fun writeEmptyOciLayoutDir(root: Path): Path {
