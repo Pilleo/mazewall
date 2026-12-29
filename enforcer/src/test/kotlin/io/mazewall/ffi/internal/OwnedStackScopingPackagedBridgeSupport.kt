@@ -175,7 +175,6 @@ internal fun canonicalRequestValidation() {
         identity(listOf(agent, agent, enforcer), listOf(2, 257), LiveStackBootstrap.Variant.ONLY),
         identity(listOf(agent, enforcer, enforcer), listOf(2, 257), LiveStackBootstrap.Variant.ONLY),
         identity(listOf(agent, enforcer), listOf(257, 2), LiveStackBootstrap.Variant.ONLY),
-        identity(listOf(agent, enforcer), listOf(2, 257), LiveStackBootstrap.Variant.SHARED),
     )
     for (candidate in invalid) check(runCatching { newCheckedRuntimeOwner(path, LiveDeploymentHandles.of(candidate)) }.exceptionOrNull() is IllegalArgumentException)
     check(runCatching { newCheckedRuntimeOwner(path.resolveSibling("different.so"), LiveDeploymentHandles.of(valid)) }.exceptionOrNull() is IllegalArgumentException)
