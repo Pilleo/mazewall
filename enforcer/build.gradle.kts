@@ -11,6 +11,7 @@ import io.mazewall.build.resolveKernelLane
 import org.gradle.api.specs.Specs
 import org.gradle.api.tasks.PathSensitivity
 import java.io.File
+import java.io.RandomAccessFile
 import java.math.BigDecimal
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -292,6 +293,7 @@ abstract class StageLiveCorridorNativeTask : DefaultTask() {
     @TaskAction
     fun stage() {
         val out = outputDir.get().asFile
+        out.deleteRecursively()
         out.mkdirs()
         val files = listOf(liveAgent.get().asFile, manifestProbe.get().asFile)
         val checksums = StringBuilder()
@@ -317,13 +319,46 @@ abstract class StageLiveCorridorNativeTask : DefaultTask() {
     }
 }
 
-tasks.register<StageLiveCorridorNativeTask>("distLiveCorridorNative") {
+val distLiveCorridorNative =
+    tasks.register<StageLiveCorridorNativeTask>("distLiveCorridorNative") {
+        group = "distribution"
+        description = "Builds and stages libmazewall_live_stack.so, libmazewall_manifest_probe.so, and SHA256SUMS for Live Corridor."
+        dependsOn(compileConfinedLiveStackNative)
+        liveAgent.set(confinedLiveAgentFile)
+        manifestProbe.set(confinedManifestProbeFile)
+        outputDir.set(layout.buildDirectory.dir("distributions/live-corridor-native"))
+    }
+
+tasks.register<Tar>("packageLiveCorridorNativeTar") {
     group = "distribution"
-    description = "Builds and stages libmazewall_live_stack.so, libmazewall_manifest_probe.so, and SHA256SUMS for Live Corridor."
-    dependsOn(compileConfinedLiveStackNative)
-    liveAgent.set(confinedLiveAgentFile)
-    manifestProbe.set(confinedManifestProbeFile)
-    outputDir.set(layout.buildDirectory.dir("distributions/live-corridor-native"))
+    description = "Packages libmazewall_live_stack.so, libmazewall_manifest_probe.so, and SHA256SUMS into a reproducible tar.gz archive."
+    dependsOn(distLiveCorridorNative)
+    archiveBaseName.set("mazewall-enforcer")
+    archiveClassifier.set("linux-x86_64-native")
+    archiveExtension.set("tar.gz")
+    destinationDirectory.set(layout.buildDirectory.dir("distributions"))
+    compression = Compression.GZIP
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+    dirPermissions { unix("0755") }
+    filePermissions { unix("0755") }
+    from(distLiveCorridorNative.flatMap { it.outputDir })
+    filesMatching("SHA256SUMS") {
+        permissions { unix("0644") }
+    }
+    doLast {
+        val archive = archiveFile.get().asFile
+        RandomAccessFile(archive, "rw").use { raf ->
+            check(raf.length() >= 10L) { "Expected valid GZIP header in ${archive.absolutePath}" }
+            val magic0 = raf.readUnsignedByte()
+            val magic1 = raf.readUnsignedByte()
+            check(magic0 == 0x1F && magic1 == 0x8B) { "Invalid GZIP magic in ${archive.absolutePath}" }
+            raf.seek(4L)
+            raf.write(byteArrayOf(0, 0, 0, 0))
+            raf.seek(9L)
+            raf.writeByte(0xFF)
+        }
+    }
 }
 
 val conformanceWorkloadInput =

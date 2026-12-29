@@ -476,7 +476,6 @@ class RealNativeStackContextsBehaviorTest {
             emptyList(),
             emptyList(),
             listOf(2),
-            Optional.empty(),
         )
         val previous = LinuxNative.engineIdentity as NativeEngine
         try {
@@ -510,7 +509,6 @@ class RealNativeStackContextsBehaviorTest {
             emptyList(),
             emptyList(),
             listOf(2),
-            Optional.empty(),
         )
         val previous = LinuxNative.engineIdentity as NativeEngine
         try {

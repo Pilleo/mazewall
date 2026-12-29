@@ -17,7 +17,6 @@ import java.lang.invoke.MethodHandles
 import java.lang.invoke.MethodType
 import java.lang.reflect.Executable
 import java.nio.file.Path
-import java.util.Optional
 import java.util.concurrent.atomic.AtomicReference
 
 private typealias Transport = RealNativeStackContextsTransport
@@ -302,7 +301,6 @@ class RealNativeStackContextsTest {
             emptyList(),
             emptyList(),
             listOf(2),
-            Optional.empty(),
         )
         val previous = LinuxNative.engineIdentity as NativeEngine
         try {
@@ -329,7 +327,6 @@ class RealNativeStackContextsTest {
             emptyList(),
             emptyList(),
             listOf(2),
-            Optional.empty(),
         )
         val previous = LinuxNative.engineIdentity as NativeEngine
         try {

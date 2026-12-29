@@ -6,7 +6,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
-import java.util.Optional
 import java.util.jar.Attributes
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
@@ -220,7 +219,6 @@ class ProductionDeploymentVerifierTest {
                 emptyList(),
                 emptyList(),
                 listOf(2, 257),
-                Optional.empty(),
             )
         val tooManyWitnesses = coreWitnesses.toList() + List(508) { "com.example.W$it" }
         assertEquals(513, tooManyWitnesses.size)
@@ -255,7 +253,6 @@ class ProductionDeploymentVerifierTest {
                 emptyList(),
                 emptyList(),
                 listOf(2, 257),
-                Optional.empty(),
             )
         val badOs = env(dir, osName = "Darwin", args = id.effectiveVmArguments())
         assertFailsWith<UnsupportedOperationException> {
@@ -292,7 +289,6 @@ class ProductionDeploymentVerifierTest {
                 emptyList(),
                 emptyList(),
                 listOf(2, 257),
-                Optional.empty(),
             )
         ProductionDeploymentVerifier.checkAgentArgument(id, requiredV2Flags + "-agentpath:$agent=live-stack=only")
         ProductionDeploymentVerifier.checkAgentArgument(id, requiredV2Flags + "-agentpath:$agent=live-stack=only,live-dir=/opt/mazewall/live")
@@ -329,7 +325,6 @@ class ProductionDeploymentVerifierTest {
                 emptyList(),
                 emptyList(),
                 listOf(2, 257),
-                Optional.empty(),
             )
         assertFailsWith<UnsupportedOperationException> {
             ProductionDeploymentVerifier.checkAgentArgument(eqId, requiredV2Flags + "-agentpath:$eqAgent=live-stack=only")

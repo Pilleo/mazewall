@@ -25,8 +25,7 @@ public class LiveDeploymentHandle internal constructor(
 
     public val isClosedOnlyNoRetransform: Boolean get() =
             raw.profile() == LiveStackBootstrap.Profile.CLOSED_V1 &&
-                raw.variant() == LiveStackBootstrap.Variant.ONLY &&
-                raw.retransformFixture().isEmpty
+                raw.variant() == LiveStackBootstrap.Variant.ONLY
 
     public val routeSubset: List<Int> get() = raw.routeSubset()
 
