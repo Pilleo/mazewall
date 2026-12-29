@@ -1033,8 +1033,11 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void* 
     }
 
     auto* state = new (std::nothrow) AgentState();
-    if (state == nullptr) {
-        std::fprintf(stderr, "mazewall-stack-slot: out of memory allocating AgentState\n");
+    if (state == nullptr || !state->table.is_valid()) {
+        std::fprintf(stderr, "mazewall-stack-slot: out of memory allocating AgentState or slot mapping\n");
+        if (state != nullptr) {
+            state->release();
+        }
         (void)jvmti->DisposeEnvironment();
         delete_thread_exit_key();
         return JNI_ERR;

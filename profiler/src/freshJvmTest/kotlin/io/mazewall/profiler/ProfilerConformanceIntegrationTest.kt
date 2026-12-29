@@ -332,6 +332,33 @@ class ProfilerConformanceIntegrationTest {
     }
 
     @Test
+    @Tag("conformance:arch_b_stack_slot")
+    fun `arch B stack slot scales beyond 256 concurrent platform threads with zero slot overflow`() {
+        val agentSo = requireOrAssumeAgent()
+        val workloadJar = requireWorkloadJar()
+        val dataDir = Files.createDirectories(tempDir.resolve("arch-b-scale")).toRealPath()
+        val scaleFile = Files.writeString(dataDir.resolve("scale.txt"), "scale-ok")
+
+        val doc =
+            runArchBMode(
+                agentSo = agentSo,
+                workloadJar = workloadJar,
+                workingDir = dataDir,
+                modeArgs = listOf(CanonicalScenarioCatalog.MODE_HIGH_THREAD_SCALE, scaleFile.toString(), "300"),
+                extraJvmArgs = listOf("-Xss256k"),
+            )
+        verifyCoverage(ProfilerFlavourContract.ArchBStackSlot, doc)
+        assertTrue(
+            doc.coverage.warnings.none { it.contains("stack_slot_saturation") },
+            "expected zero stack_slot_saturation warnings, got: ${doc.coverage.warnings}",
+        )
+        val counts = parseOriginCounts(doc.coverage.warnings)
+        assertTrue((counts["captured"] ?: 0) >= 300, "expected >= 300 captured events, got: $counts")
+        assertReadAllowedArchBDetails(doc, scaleFile.toString())
+        recordMatrix("S10-scale-300", ProfilerFlavourContract.ArchBStackSlot, evidence = "300 concurrent platform threads zero overflow")
+    }
+
+    @Test
     @Tag("conformance:subprocess_user_notif_plain")
     fun `plain subprocess USER_NOTIF satisfies coverage and raw FFM conformance contract`() {
         val workloadJar = requireWorkloadJar()

@@ -155,7 +155,8 @@ class SubprocessProfileRunnerTest {
         val arch = Arch.AMD64
         val spawner = Tid(10)
         val child = Tid(20)
-        val bootstrapBytes = buildSyntheticBootstrap(pid = child.value, maxSlots = 1, slotsAddr = 0x10_000L, dictAddr = 0x20_000L)
+        val bootstrapBytes = buildSyntheticBootstrap(pid = child.value, maxSlots = 1, slotsAddr = 0x10_000L, dictAddr = 0x20_000L, tidsDirAddr = 0x200_000L)
+        val emptyTidDir = ByteArray(JvmtiStackSlotReader.TID_DIR_HEADER_BYTES + Int.SIZE_BYTES)
         val dictHeader =
             ByteBuffer
                 .allocate(JvmtiStackSlotReader.DICT_HEADER_BYTES)
@@ -181,10 +182,10 @@ class SubprocessProfileRunnerTest {
                     remoteAddr: Long,
                     len: Int,
                 ): ByteArray? =
-                    if (traceeAlive && remoteAddr == 0x20_000L && len == JvmtiStackSlotReader.DICT_HEADER_BYTES) {
-                        dictHeader
-                    } else {
-                        null
+                    when {
+                        traceeAlive && remoteAddr == 0x20_000L && len == JvmtiStackSlotReader.DICT_HEADER_BYTES -> dictHeader
+                        traceeAlive && remoteAddr == 0x200_000L && len == emptyTidDir.size -> emptyTidDir
+                        else -> null
                     }
             }
         val slotReader =
@@ -283,7 +284,7 @@ class SubprocessProfileRunnerTest {
                 bootstrapPath = Path.of("/tmp/unused.mwss"),
                 memoryReader = memReader,
                 arch = Arch.AMD64,
-                bootstrapBytesProvider = { JvmtiStackSlotReader.BootstrapReadOutcome.Bytes(buildSyntheticBootstrap(42, 1, 0x1000L, 0x2000L)) },
+                bootstrapBytesProvider = { JvmtiStackSlotReader.BootstrapReadOutcome.Bytes(buildSyntheticBootstrap(42, 1, 0x1000L, 0x2000L, 0x200_000L)) },
                 starttimeProvider = { currentStarttime },
                 taskExistsProvider = { _, _ -> true },
             )
@@ -424,6 +425,7 @@ class SubprocessProfileRunnerTest {
         maxSlots: Int,
         slotsAddr: Long,
         dictAddr: Long,
+        tidsDirAddr: Long,
     ): ByteArray {
         val buf = ByteBuffer.allocate(JvmtiStackSlotReader.BOOTSTRAP_BYTES).order(ByteOrder.LITTLE_ENDIAN)
         buf.putInt(0, JvmtiStackSlotReader.BOOTSTRAP_MAGIC)
@@ -435,6 +437,8 @@ class SubprocessProfileRunnerTest {
         buf.putInt(32, JvmtiStackSlotReader.SLOT_BYTES)
         buf.putInt(36, JvmtiStackSlotReader.DICT_TOTAL_BYTES)
         buf.putLong(40, 1L)
+        buf.putLong(48, tidsDirAddr)
+        buf.putLong(56, 0L)
         return buf.array()
     }
 }

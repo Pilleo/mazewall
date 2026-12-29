@@ -119,7 +119,7 @@ internal sealed interface StackSlotReadResult {
     ) : StackSlotReadResult
 }
 
-/** Monotonic saturation counters recorded in `mw_stack_dict_v1` header (ABI v2). */
+/** Monotonic saturation counters recorded in `mw_stack_dict_v1` header (ABI v3). */
 internal data class StackSlotSaturationStats(
     val slotOverflows: Long = 0L,
     val dictEntryOverflows: Long = 0L,

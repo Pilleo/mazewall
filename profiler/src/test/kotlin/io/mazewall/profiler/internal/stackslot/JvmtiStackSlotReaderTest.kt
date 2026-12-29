@@ -24,6 +24,7 @@ class JvmtiStackSlotReaderTest {
     private class FakeMemoryReader : ProfilerMemoryReader {
         private val regions = ArrayList<Pair<Long, ByteArray>>()
         private val readHooks = HashMap<Long, (Int) -> ByteArray?>()
+        val readLog = ArrayList<Pair<Long, Int>>()
 
         fun map(
             addr: Long,
@@ -39,12 +40,22 @@ class JvmtiStackSlotReaderTest {
             readHooks[addr] = fn
         }
 
+        fun countReadsIn(
+            start: Long,
+            endExclusive: Long,
+        ): Int = readLog.count { (addr, _) -> addr in start until endExclusive }
+
+        fun clearLog() {
+            readLog.clear()
+        }
+
         context(arena: NativeArena)
         override fun readBytes(
             tid: Tid,
             remoteAddr: Long,
             len: Int,
         ): ByteArray? {
+            readLog.add(remoteAddr to len)
             readHooks[remoteAddr]?.let { return it(len) }
             for ((base, data) in regions) {
                 if (remoteAddr >= base && remoteAddr + len <= base + data.size) {
@@ -61,9 +72,11 @@ class JvmtiStackSlotReaderTest {
         maxSlots: Int = 4,
         slotsAddr: Long = SLOTS_ADDR,
         dictAddr: Long = DICT_ADDR,
+        tidsDirAddr: Long = TIDS_DIR_ADDR,
         slotStride: Int = JvmtiStackSlotReader.SLOT_BYTES,
         dictBytes: Int = JvmtiStackSlotReader.DICT_TOTAL_BYTES,
         version: Int = JvmtiStackSlotReader.BOOTSTRAP_VERSION,
+        reserved: Long = 0L,
     ): ByteArray {
         val buf = ByteBuffer.allocate(JvmtiStackSlotReader.BOOTSTRAP_BYTES).order(ByteOrder.LITTLE_ENDIAN)
         buf.putInt(0, JvmtiStackSlotReader.BOOTSTRAP_MAGIC)
@@ -75,7 +88,25 @@ class JvmtiStackSlotReaderTest {
         buf.putInt(32, slotStride)
         buf.putInt(36, dictBytes)
         buf.putLong(40, 1L)
+        buf.putLong(48, tidsDirAddr)
+        buf.putLong(56, reserved)
         return buf.array()
+    }
+
+    private fun buildTidDir(
+        maxSlots: Int = 4,
+        highWater: Int = 0,
+        reserved: Int = 0,
+        tidsBySlot: Map<Int, Int> = emptyMap(),
+    ): ByteArray {
+        val bytes = ByteArray(JvmtiStackSlotReader.TID_DIR_HEADER_BYTES + maxSlots * Int.SIZE_BYTES)
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        buf.putInt(JvmtiStackSlotReader.TID_DIR_HIGH_WATER_OFFSET, highWater)
+        buf.putInt(JvmtiStackSlotReader.TID_DIR_RESERVED_OFFSET, reserved)
+        tidsBySlot.forEach { (slotIndex, tid) ->
+            buf.putInt(JvmtiStackSlotReader.TID_DIR_TIDS_OFFSET + slotIndex * Int.SIZE_BYTES, tid)
+        }
+        return bytes
     }
 
     private fun writeBootstrapFile(
@@ -172,11 +203,12 @@ class JvmtiStackSlotReaderTest {
         )
 
     @Test
-    fun `decodes valid active ABI v2 slot with binding kind, primary operand, descriptor, and bci`(
+    fun `decodes valid active ABI v3 slot with binding kind, primary operand, descriptor, and bci`(
         @TempDir tempDir: Path,
     ) {
         val bootstrap = writeBootstrapFile(tempDir)
         val memory = FakeMemoryReader()
+        memory.map(TIDS_DIR_ADDR, buildTidDir(highWater = 1, tidsBySlot = mapOf(0 to 99)))
         memory.map(
             SLOTS_ADDR,
             buildSlot(
@@ -224,6 +256,7 @@ class JvmtiStackSlotReaderTest {
     ) {
         val bootstrap = writeBootstrapFile(tempDir)
         val memory = FakeMemoryReader()
+        memory.map(TIDS_DIR_ADDR, buildTidDir(highWater = 1, tidsBySlot = mapOf(0 to 55)))
         memory.map(SLOTS_ADDR, buildSlot(seq = 2L, tid = 55, flags = 0))
         val reader = testReader(bootstrap, memory)
         assertIs<StackSlotReadResult.Unknown>(NativeArena.ofConfined().use { with(it) { reader.read(Tid(55)) } })
@@ -247,6 +280,7 @@ class JvmtiStackSlotReaderTest {
     ) {
         val bootstrap = writeBootstrapFile(tempDir)
         val memory = FakeMemoryReader()
+        memory.map(TIDS_DIR_ADDR, buildTidDir(highWater = 1, tidsBySlot = mapOf(0 to 88)))
         memory.map(
             SLOTS_ADDR,
             buildSlot(
@@ -266,6 +300,7 @@ class JvmtiStackSlotReaderTest {
     ) {
         val bootstrap = writeBootstrapFile(tempDir)
         val memory = FakeMemoryReader()
+        memory.map(TIDS_DIR_ADDR, buildTidDir(highWater = 1, tidsBySlot = mapOf(0 to 44)))
         val oddSlot = buildSlot(seq = 3L, tid = 44, flags = JvmtiStackSlotReader.MW_SLOT_FLAG_ACTIVE)
         val evenSlot = buildSlot(seq = 4L, tid = 44, flags = JvmtiStackSlotReader.MW_SLOT_FLAG_ACTIVE, frames = listOf(0 to 7))
         var reads = 0
@@ -302,6 +337,7 @@ class JvmtiStackSlotReaderTest {
     ) {
         val bootstrap = writeBootstrapFile(tempDir)
         val memory = FakeMemoryReader()
+        memory.map(TIDS_DIR_ADDR, buildTidDir(highWater = 1, tidsBySlot = mapOf(0 to 71)))
         memory.map(
             SLOTS_ADDR,
             buildSlot(
@@ -314,6 +350,7 @@ class JvmtiStackSlotReaderTest {
         assertIs<StackSlotReadResult.TornOrUnavailable>(NativeArena.ofConfined().use { with(it) { reader1.read(Tid(71)) } })
 
         val memory2 = FakeMemoryReader()
+        memory2.map(TIDS_DIR_ADDR, buildTidDir(highWater = 1, tidsBySlot = mapOf(0 to 72)))
         memory2.map(
             SLOTS_ADDR,
             buildSlot(
@@ -411,6 +448,7 @@ class JvmtiStackSlotReaderTest {
     ) {
         val bootstrap = writeBootstrapFile(tempDir)
         val memory = FakeMemoryReader()
+        memory.map(TIDS_DIR_ADDR, buildTidDir(highWater = 1, tidsBySlot = mapOf(0 to 67)))
         memory.map(
             SLOTS_ADDR,
             buildSlot(seq = 2L, tid = 67, flags = JvmtiStackSlotReader.MW_SLOT_FLAG_ACTIVE, frames = listOf(0 to 0)),
@@ -420,6 +458,7 @@ class JvmtiStackSlotReaderTest {
         assertIs<StackSlotReadResult.TornOrUnavailable>(NativeArena.ofConfined().use { with(it) { reader.read(Tid(67)) } })
 
         val memory2 = FakeMemoryReader()
+        memory2.map(TIDS_DIR_ADDR, buildTidDir(highWater = 1, tidsBySlot = mapOf(0 to 68)))
         memory2.map(
             SLOTS_ADDR,
             buildSlot(seq = 2L, tid = 68, flags = JvmtiStackSlotReader.MW_SLOT_FLAG_ACTIVE, frames = listOf(0 to 0)),
@@ -469,6 +508,7 @@ class JvmtiStackSlotReaderTest {
     ) {
         val bootstrap = writeBootstrapFile(tempDir)
         val memory = FakeMemoryReader()
+        memory.map(TIDS_DIR_ADDR, buildTidDir(highWater = 1, tidsBySlot = mapOf(0 to 66)))
         memory.map(
             SLOTS_ADDR,
             buildSlot(seq = 2L, tid = 66, flags = JvmtiStackSlotReader.MW_SLOT_FLAG_ACTIVE, frames = listOf(0 to 0)),
@@ -612,6 +652,7 @@ class JvmtiStackSlotReaderTest {
 
         // Valid 0600 regular bootstrap file read through NativeEngine
         val validFile = writeBootstrapFile(tempDir, bytes = bootstrapBytes(pid = selfPid), perms = "rw-------")
+        memory.map(TIDS_DIR_ADDR, buildTidDir(highWater = 1, tidsBySlot = mapOf(0 to selfPid)))
         memory.map(
             SLOTS_ADDR,
             buildSlot(
@@ -644,6 +685,7 @@ class JvmtiStackSlotReaderTest {
         val badUtf8Dict = buildDict(listOf(Triple("a/B", "m", "()V")))
         badUtf8Dict[JvmtiStackSlotReader.DICT_STRINGS_OFFSET.toInt()] = 0xFF.toByte()
         val utf8Mem = FakeMemoryReader()
+        utf8Mem.map(TIDS_DIR_ADDR, buildTidDir(highWater = 1, tidsBySlot = mapOf(0 to 81)))
         utf8Mem.map(SLOTS_ADDR, buildSlot(seq = 2L, tid = 81, flags = JvmtiStackSlotReader.MW_SLOT_FLAG_ACTIVE, frames = listOf(0 to 0)))
         utf8Mem.map(DICT_ADDR, badUtf8Dict)
         val utf8Reader = testReader(validFile, utf8Mem)
@@ -651,6 +693,7 @@ class JvmtiStackSlotReaderTest {
 
         // Out-of-range methodEntryId & invalid depth
         val badIdMem = FakeMemoryReader()
+        badIdMem.map(TIDS_DIR_ADDR, buildTidDir(highWater = 1, tidsBySlot = mapOf(0 to 82)))
         badIdMem.map(SLOTS_ADDR, buildSlot(seq = 2L, tid = 82, flags = JvmtiStackSlotReader.MW_SLOT_FLAG_ACTIVE, frames = listOf(-1 to 0)))
         val badIdReader = testReader(validFile, badIdMem)
         assertIs<StackSlotReadResult.TornOrUnavailable>(NativeArena.ofConfined().use { with(it) { badIdReader.read(Tid(82)) } })
@@ -661,13 +704,181 @@ class JvmtiStackSlotReaderTest {
             .order(ByteOrder.LITTLE_ENDIAN)
             .putInt(JvmtiStackSlotReader.SLOT_DEPTH_OFFSET, JvmtiStackSlotReader.MAX_FRAMES + 1)
         val badDepthMem = FakeMemoryReader()
+        badDepthMem.map(TIDS_DIR_ADDR, buildTidDir(highWater = 1, tidsBySlot = mapOf(0 to 83)))
         badDepthMem.map(SLOTS_ADDR, badDepthSlot)
         val badDepthReader = testReader(validFile, badDepthMem)
         assertIs<StackSlotReadResult.TornOrUnavailable>(NativeArena.ofConfined().use { with(it) { badDepthReader.read(Tid(83)) } })
     }
 
+    @Test
+    fun `rejects ABI v2, invalid tidsDirAddr, non-zero reserved, and maxSlots above 4096`(
+        @TempDir tempDir: Path,
+    ) {
+        val bootstrap = writeBootstrapFile(tempDir)
+        val memory = FakeMemoryReader()
+        val invalidHeaders =
+            listOf(
+                "abi_v2" to bootstrapBytes(version = 2),
+                "zero_tids_dir" to bootstrapBytes(tidsDirAddr = 0L),
+                "misaligned_tids_dir" to bootstrapBytes(tidsDirAddr = TIDS_DIR_ADDR + 8L),
+                "tids_dir_overlaps_slots" to bootstrapBytes(tidsDirAddr = SLOTS_ADDR),
+                "tids_dir_overlaps_dict" to bootstrapBytes(tidsDirAddr = DICT_ADDR),
+                "nonzero_reserved" to bootstrapBytes(reserved = 1L),
+                "max_slots_4097" to bootstrapBytes(maxSlots = 4097),
+            )
+        for ((label, bytes) in invalidHeaders) {
+            val reader = testReader(bootstrap, memory, bytes = bytes)
+            val result = NativeArena.ofConfined().use { with(it) { reader.read(Tid(1)) } }
+            assertIs<StackSlotReadResult.TornOrUnavailable>(result, "expected $label to be rejected")
+        }
+    }
+
+    @Test
+    fun `uses single dense tids_dir read for cold high-index lookup, skips dir on cache hit, and fails closed on corrupt dir`(
+        @TempDir tempDir: Path,
+    ) {
+        val bootstrap = writeBootstrapFile(tempDir)
+        val maxSlots = 4096
+        val targetIndex = 3500
+        val targetTid = 4500
+        val targetSlotAddr = SLOTS_ADDR + targetIndex.toLong() * JvmtiStackSlotReader.SLOT_BYTES.toLong()
+        val memory = FakeMemoryReader()
+        memory.map(TIDS_DIR_ADDR, buildTidDir(maxSlots = maxSlots, highWater = targetIndex + 1, tidsBySlot = mapOf(targetIndex to targetTid)))
+        memory.map(
+            targetSlotAddr,
+            buildSlot(seq = 4L, tid = targetTid, flags = JvmtiStackSlotReader.MW_SLOT_FLAG_ACTIVE, frames = listOf(0 to 9)),
+        )
+        memory.map(DICT_ADDR, buildDict(listOf(Triple("a/B", "run", "()V"))))
+
+        val reader = testReader(bootstrap, memory, bytes = bootstrapBytes(maxSlots = maxSlots))
+
+        // Cold lookup at slot 3500: 1 tids_dir read, 1 full slot read, 1 seqlock confirm read, 0 reads on slots 0..3499
+        val cold = NativeArena.ofConfined().use { with(it) { reader.read(Tid(targetTid)) } }
+        assertIs<StackSlotReadResult.Captured>(cold)
+        assertEquals(1, memory.countReadsIn(TIDS_DIR_ADDR, TIDS_DIR_ADDR + 1L))
+        assertEquals(0, memory.countReadsIn(SLOTS_ADDR, targetSlotAddr))
+        assertEquals(2, memory.countReadsIn(targetSlotAddr, targetSlotAddr + JvmtiStackSlotReader.SLOT_BYTES))
+
+        // Cached lookup: 0 reads on tids_dir
+        memory.clearLog()
+        val cached = NativeArena.ofConfined().use { with(it) { reader.read(Tid(targetTid)) } }
+        assertIs<StackSlotReadResult.Captured>(cached)
+        assertEquals(0, memory.countReadsIn(TIDS_DIR_ADDR, TIDS_DIR_ADDR + 1L))
+
+        // Missing TID: 1 read on tids_dir and 0 slot reads
+        memory.clearLog()
+        val missing = NativeArena.ofConfined().use { with(it) { reader.read(Tid(99999)) } }
+        assertIs<StackSlotReadResult.Unknown>(missing)
+        assertEquals(1, memory.countReadsIn(TIDS_DIR_ADDR, TIDS_DIR_ADDR + 1L))
+        assertEquals(0, memory.countReadsIn(SLOTS_ADDR, SLOTS_ADDR + maxSlots.toLong() * JvmtiStackSlotReader.SLOT_BYTES))
+
+        // Corrupt tids_dir: reserved != 0
+        val badReservedMem = FakeMemoryReader()
+        badReservedMem.map(TIDS_DIR_ADDR, buildTidDir(maxSlots = 4, highWater = 1, reserved = 1))
+        val badReservedReader = testReader(bootstrap, badReservedMem)
+        assertIs<StackSlotReadResult.TornOrUnavailable>(NativeArena.ofConfined().use { with(it) { badReservedReader.read(Tid(1)) } })
+
+        // Corrupt tids_dir: high_water_slot > maxSlots
+        val badHwMem = FakeMemoryReader()
+        badHwMem.map(TIDS_DIR_ADDR, buildTidDir(maxSlots = 4, highWater = 5))
+        val badHwReader = testReader(bootstrap, badHwMem)
+        assertIs<StackSlotReadResult.TornOrUnavailable>(NativeArena.ofConfined().use { with(it) { badHwReader.read(Tid(1)) } })
+
+        // Unmapped tids_dir fails closed to TornOrUnavailable
+        val unmappedReader = testReader(bootstrap, FakeMemoryReader())
+        assertIs<StackSlotReadResult.TornOrUnavailable>(NativeArena.ofConfined().use { with(it) { unmappedReader.read(Tid(1)) } })
+    }
+
+    @Test
+    fun `coalesces dictionary reads, fetches only incremental deltas, and fails closed on regression`(
+        @TempDir tempDir: Path,
+    ) {
+        val bootstrap = writeBootstrapFile(tempDir)
+        val initialEntries = (0 until 10).map { Triple("com/example/C$it", "m$it", "()V") }
+        val grownEntries = initialEntries + Triple("com/example/C10", "m10", "()V")
+        val initialDict = buildDict(initialEntries)
+        val grownDict = buildDict(grownEntries)
+        val initialStringBytes = ByteBuffer.wrap(initialDict).order(ByteOrder.LITTLE_ENDIAN).getInt(JvmtiStackSlotReader.DICT_STRING_BYTES_USED_OFFSET)
+        var currentDict = initialDict
+
+        val memory = FakeMemoryReader()
+        memory.map(TIDS_DIR_ADDR, buildTidDir(highWater = 1, tidsBySlot = mapOf(0 to 500)))
+        val slot10 =
+            buildSlot(
+                seq = 4L,
+                tid = 500,
+                flags = JvmtiStackSlotReader.MW_SLOT_FLAG_ACTIVE,
+                frames = (0 until 10).map { it to it },
+            )
+        var currentSlot = slot10
+        memory.hook(SLOTS_ADDR) { len ->
+            if (len == JvmtiStackSlotReader.SLOT_BYTES) {
+                currentSlot
+            } else {
+                ByteBuffer
+                    .allocate(8)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                    .putLong(ByteBuffer.wrap(currentSlot).order(ByteOrder.LITTLE_ENDIAN).getLong(0))
+                    .array()
+            }
+        }
+        memory.hook(DICT_ADDR) { len -> currentDict.copyOfRange(0, len) }
+        for (offset in listOf(
+            JvmtiStackSlotReader.DICT_ENTRIES_OFFSET,
+            JvmtiStackSlotReader.DICT_ENTRIES_OFFSET + 10L * JvmtiStackSlotReader.DICT_ENTRY_BYTES,
+            JvmtiStackSlotReader.DICT_STRINGS_OFFSET,
+            JvmtiStackSlotReader.DICT_STRINGS_OFFSET + initialStringBytes.toLong(),
+        )) {
+            memory.hook(DICT_ADDR + offset) { len ->
+                val start = offset.toInt()
+                currentDict.copyOfRange(start, start + len)
+            }
+        }
+
+        val reader = testReader(bootstrap, memory)
+        val dictEnd = DICT_ADDR + JvmtiStackSlotReader.DICT_TOTAL_BYTES.toLong()
+
+        // 10-frame cold stack makes <= 3 reads on DICT_ADDR (header + entries + strings)
+        val first = NativeArena.ofConfined().use { with(it) { reader.read(Tid(500)) } }
+        val cap1 = assertIs<StackSlotReadResult.Captured>(first)
+        assertEquals(10, cap1.frames.size)
+        assertTrue(memory.countReadsIn(DICT_ADDR, dictEnd) <= 3, "expected <= 3 dict reads, got ${memory.readLog}")
+
+        // Incremental growth pulls ONLY entry 10 and new string tail
+        memory.clearLog()
+        currentDict = grownDict
+        currentSlot =
+            buildSlot(
+                seq = 6L,
+                tid = 500,
+                flags = JvmtiStackSlotReader.MW_SLOT_FLAG_ACTIVE,
+                frames = listOf(10 to 42, 0 to 1),
+            )
+        val second = NativeArena.ofConfined().use { with(it) { reader.read(Tid(500)) } }
+        val cap2 = assertIs<StackSlotReadResult.Captured>(second)
+        assertEquals("m10", cap2.frames[0].name)
+        val deltaEntryAddr = DICT_ADDR + JvmtiStackSlotReader.DICT_ENTRIES_OFFSET + 10L * JvmtiStackSlotReader.DICT_ENTRY_BYTES
+        val deltaStringAddr = DICT_ADDR + JvmtiStackSlotReader.DICT_STRINGS_OFFSET + initialStringBytes.toLong()
+        assertTrue(memory.readLog.any { (addr, len) -> addr == deltaEntryAddr && len == JvmtiStackSlotReader.DICT_ENTRY_BYTES })
+        assertTrue(memory.readLog.any { (addr, _) -> addr == deltaStringAddr })
+        assertEquals(3, memory.countReadsIn(DICT_ADDR, dictEnd))
+
+        // Monotonicity violation: shrinking entry_count fails closed to TornOrUnavailable
+        currentDict = initialDict
+        currentSlot =
+            buildSlot(
+                seq = 8L,
+                tid = 500,
+                flags = JvmtiStackSlotReader.MW_SLOT_FLAG_ACTIVE,
+                frames = listOf(12 to 0),
+            )
+        val regressed = NativeArena.ofConfined().use { with(it) { reader.read(Tid(500)) } }
+        assertIs<StackSlotReadResult.TornOrUnavailable>(regressed)
+    }
+
     private companion object {
         private const val SLOTS_ADDR = 0x1000_0000L
         private const val DICT_ADDR = 0x2000_0000L
+        private const val TIDS_DIR_ADDR = 0x3000_0000L
     }
 }

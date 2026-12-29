@@ -48,6 +48,7 @@ public object CanonicalScenarioCatalog {
     public const val MODE_MULTI_PRIMITIVE: String = "multi-primitive"
     public const val MODE_CONTENTION: String = "contention"
     public const val MODE_ENOENT: String = "enoent"
+    public const val MODE_HIGH_THREAD_SCALE: String = "high-thread-scale"
 
     public const val CORE_ENTRY_SPEC: String =
         "$WORKLOAD_MAIN_CLASS#runCore(Ljava/nio/file/Path;Ljava/nio/file/Path;)V"
