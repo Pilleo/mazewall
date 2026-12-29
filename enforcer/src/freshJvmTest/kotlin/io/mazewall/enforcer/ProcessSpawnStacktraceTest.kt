@@ -16,6 +16,7 @@ import io.mazewall.platform.syscall.*
 import io.mazewall.platform.syscall.SeccompAction
 import io.mazewall.platform.syscall.Syscall
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
@@ -26,9 +27,7 @@ import java.util.concurrent.TimeUnit
 class ProcessSpawnStacktraceTest {
     @Test
     fun `execve inherits parent stack trace for policy validation`() {
-        if (!Platform.isSupported()) {
-            return
-        }
+        assumeTrue(Platform.isSupported(), "Platform seccomp/USER_NOTIF unsupported")
 
         val execveCalled = java.util.concurrent.atomic
             .AtomicBoolean(false)

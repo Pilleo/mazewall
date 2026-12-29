@@ -33,7 +33,7 @@ class TierEEndToEndIntegrationTest {
     fun `all target captures distinct managed paths and ambient syscall rows`() {
         val agent = (System.getProperty("tier.e.agent") ?: System.getenv("TIER_E_AGENT_LIBRARY"))?.let(Path::of)
         val classpath = System.getProperty("tier.e.workloadClasspath") ?: System.getenv("TIER_E_WORKLOAD_CLASSPATH")
-        assumeTrue(agent != null && classpath != null, "rootful native fixture is required")
+        requireOrAssume(agent != null && classpath != null, "rootful native fixture is required")
         requireNotNull(agent)
         requireNotNull(classpath)
         val root = Files.createTempDirectory("tier-e-all-target-")
@@ -123,7 +123,7 @@ class TierEEndToEndIntegrationTest {
         val agent = (System.getProperty("tier.e.agent") ?: System.getenv("TIER_E_AGENT_LIBRARY"))?.let(Path::of)
         val workloadClasspath = System.getProperty("tier.e.workloadClasspath")
             ?: System.getenv("TIER_E_WORKLOAD_CLASSPATH")
-        assumeTrue(agent != null && workloadClasspath != null, "rootful Tier E fixture environment is required")
+        requireOrAssume(agent != null && workloadClasspath != null, "rootful Tier E fixture environment is required")
         requireNotNull(agent)
         requireNotNull(workloadClasspath)
 
@@ -191,6 +191,17 @@ class TierEEndToEndIntegrationTest {
             session.close()
             Files.deleteIfExists(gate)
             Files.deleteIfExists(definitions)
+        }
+    }
+
+    private fun requireOrAssume(
+        condition: Boolean,
+        message: String,
+    ) {
+        if (System.getProperty("tier.e.nativeTestsRequired") == "true") {
+            if (!condition) throw AssertionError(message)
+        } else {
+            assumeTrue(condition, message)
         }
     }
 

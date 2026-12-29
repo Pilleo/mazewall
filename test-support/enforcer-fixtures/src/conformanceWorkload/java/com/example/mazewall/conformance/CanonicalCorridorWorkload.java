@@ -1,0 +1,439 @@
+package com.example.mazewall.conformance;
+
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.SymbolLookup;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
+import java.lang.reflect.Method;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.channels.SeekableByteChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * Pure-JDK 25 canonical corridor workload shared across Mazewall conformance suites.
+ * Contains zero {@code io.mazewall.*} dependencies.
+ */
+public final class CanonicalCorridorWorkload {
+    private static final int AT_FDCWD = -100;
+    private static final int O_RDONLY = 0;
+
+    private CanonicalCorridorWorkload() {}
+
+    /**
+     * Concrete {@link Callable} implementation with no generic specialization so the compiler
+     * emits no synthetic bridge {@code call()} method.
+     */
+    public static final class EnrolledOperation implements Callable<Object> {
+        private final Callable<Object> delegate;
+
+        public EnrolledOperation(Callable<Object> delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public Object call() throws Exception {
+            return delegate.call();
+        }
+    }
+
+    /**
+     * Deliberately unenrolled helper for S5 negative boundary checks.
+     */
+    public static final class UnenrolledHelper {
+        private UnenrolledHelper() {}
+
+        public static String openUnenrolled(Path allowed) throws IOException {
+            return Files.readString(allowed, StandardCharsets.UTF_8);
+        }
+    }
+
+    /**
+     * Retransformable target class for S8 agent retransformation conformance tests.
+     */
+    public static final class RetransformTarget {
+        private RetransformTarget() {}
+
+        public static String read(Path file) throws IOException {
+            return readAllowed(file);
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (args.length < 1) {
+            throw new IllegalArgumentException("Expected scenario mode as args[0]");
+        }
+        String mode = args[0];
+        switch (mode) {
+            case "core" -> {
+                requireArgs(args, 3, mode);
+                runCore(Path.of(args[1]), Path.of(args[2]));
+            }
+            case "overload-distinct" -> {
+                requireArgs(args, 2, mode);
+                openShared(Path.of(args[1]));
+                openShared(Path.of(args[1]), 1);
+            }
+            case "overload-nodebug" -> {
+                requireArgs(args, 2, mode);
+                openStripped(Path.of(args[1]));
+                openStripped(Path.of(args[1]), 1);
+            }
+            case "legacy-io" -> {
+                requireArgs(args, 3, mode);
+                Path readFile = Path.of(args[1]);
+                Path writeFile = Path.of(args[2]);
+                readViaFis(readFile);
+                writeViaFos(writeFile, "legacy-io");
+                readViaRaf(readFile);
+            }
+            case "negative" -> {
+                requireArgs(args, 4, mode);
+                runNegative(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]));
+            }
+            case "raw-ffm" -> {
+                requireArgs(args, 2, mode);
+                try {
+                    readViaRawFfmOpenat(Path.of(args[1]));
+                } catch (Exception | Error ex) {
+                    throw ex;
+                } catch (Throwable t) {
+                    throw new RuntimeException(t);
+                }
+            }
+            case "vthread" -> {
+                requireArgs(args, 2, mode);
+                readOnVirtualThread(Path.of(args[1]));
+            }
+            case "retransform" -> {
+                requireArgs(args, 3, mode);
+                runRetransform(Path.of(args[1]), Path.of(args[2]));
+            }
+            case "multi-primitive" -> {
+                requireArgs(args, 2, mode);
+                runMultiPrimitive(Path.of(args[1]));
+            }
+            case "contention" -> {
+                requireArgs(args, 3, mode);
+                runContention(Path.of(args[1]), Path.of(args[2]));
+            }
+            case "enoent" -> {
+                requireArgs(args, 2, mode);
+                readMissingEnoent(Path.of(args[1]));
+            }
+            default -> throw new IllegalArgumentException("Unknown scenario mode: " + mode);
+        }
+    }
+
+    public static void runCore(Path allowed, Path appDir) throws IOException {
+        readAllowed(allowed);
+        readAllowedNoFollow(allowed);
+        Path relative = allowed.startsWith(appDir) ? appDir.relativize(allowed) : allowed.getFileName();
+        readViaOpenat(appDir, relative);
+    }
+
+    public static String readAllowed(Path allowed) throws IOException {
+        try (FileChannel ch = FileChannel.open(allowed, StandardOpenOption.READ)) {
+            return readAllUtf8(ch);
+        }
+    }
+
+    public static String readAllowedNoFollow(Path allowed) throws IOException {
+        try (FileChannel ch = FileChannel.open(allowed, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+            return readAllUtf8(ch);
+        }
+    }
+
+    public static String readViaOpenat(Path appDir, Path fileName) throws IOException {
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(appDir)) {
+            if (!(stream instanceof SecureDirectoryStream<Path> sds)) {
+                throw new UnsupportedOperationException("Filesystem does not support SecureDirectoryStream: " + appDir);
+            }
+            try (SeekableByteChannel ch = sds.newByteChannel(fileName, Set.of(StandardOpenOption.READ))) {
+                return readAllUtf8(ch);
+            }
+        }
+    }
+
+    public static String readViaFis(Path file) throws IOException {
+        try (FileInputStream fis = new FileInputStream(file.toFile())) {
+            return new String(fis.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    public static void writeViaFos(Path file) throws IOException {
+        writeViaFos(file, "conformance");
+    }
+
+    public static void writeViaFos(Path file, String payload) throws IOException {
+        try (FileOutputStream fos = new FileOutputStream(file.toFile())) {
+            fos.write(payload.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    public static String readViaRaf(Path file) throws IOException {
+        try (RandomAccessFile raf = new RandomAccessFile(file.toFile(), "r")) {
+            byte[] buf = new byte[(int) Math.min(Math.max(raf.length(), 0L), 65536L)];
+            int read = raf.read(buf);
+            if (read <= 0) {
+                return "";
+            }
+            return new String(buf, 0, read, StandardCharsets.UTF_8);
+        }
+    }
+
+    public static String openShared(Path file) throws IOException {
+        try (FileChannel ch = FileChannel.open(file, StandardOpenOption.READ)) {
+            return readAllUtf8(ch);
+        }
+    }
+
+    public static String openShared(Path file, int unused) throws IOException {
+        if (unused < 0) {
+            throw new IllegalArgumentException("unused must be non-negative: " + unused);
+        }
+        try (FileChannel ch = FileChannel.open(file, StandardOpenOption.READ)) {
+            return readAllUtf8(ch);
+        }
+    }
+
+    public static String openStripped(Path file) throws Exception {
+        Class<?> stripped = Class.forName("com.example.mazewall.conformance.OverloadStrippedWorkload");
+        Method m = stripped.getMethod("openStripped", Path.class);
+        return (String) m.invoke(null, file);
+    }
+
+    public static String openStripped(Path file, int tag) throws Exception {
+        Class<?> stripped = Class.forName("com.example.mazewall.conformance.OverloadStrippedWorkload");
+        Method m = stripped.getMethod("openStripped", Path.class, int.class);
+        return (String) m.invoke(null, file, tag);
+    }
+
+    public static void runNegative(Path allowed, Path outside, Path symlinkToOutside) throws IOException {
+        UnenrolledHelper.openUnenrolled(allowed);
+        readAllowed(outside);
+        readAllowed(symlinkToOutside);
+        readAllowedNoFollow(symlinkToOutside);
+    }
+
+    public static String readViaRawFfmOpenat(Path file) throws Throwable {
+        Linker linker = Linker.nativeLinker();
+        SymbolLookup stdlib = linker.defaultLookup();
+        MethodHandle openat =
+                linker.downcallHandle(
+                        stdlib.find("openat").orElseThrow(),
+                        FunctionDescriptor.of(
+                                ValueLayout.JAVA_INT,
+                                ValueLayout.JAVA_INT,
+                                ValueLayout.ADDRESS,
+                                ValueLayout.JAVA_INT,
+                                ValueLayout.JAVA_INT));
+        MethodHandle read =
+                linker.downcallHandle(
+                        stdlib.find("read").orElseThrow(),
+                        FunctionDescriptor.of(
+                                ValueLayout.JAVA_LONG,
+                                ValueLayout.JAVA_INT,
+                                ValueLayout.ADDRESS,
+                                ValueLayout.JAVA_LONG));
+        MethodHandle close =
+                linker.downcallHandle(
+                        stdlib.find("close").orElseThrow(),
+                        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment cPath = arena.allocateFrom(file.toAbsolutePath().toString());
+            int fd = (int) openat.invokeExact(AT_FDCWD, cPath, O_RDONLY, 0);
+            if (fd < 0) {
+                throw new IOException("openat failed with fd=" + fd + " for " + file);
+            }
+            try {
+                MemorySegment buf = arena.allocate(4096L);
+                long n = (long) read.invokeExact(fd, buf, 4096L);
+                if (n <= 0L) {
+                    return "";
+                }
+                byte[] bytes = new byte[(int) n];
+                MemorySegment.copy(buf, ValueLayout.JAVA_BYTE, 0L, bytes, 0, (int) n);
+                return new String(bytes, StandardCharsets.UTF_8);
+            } finally {
+                int ignored = (int) close.invokeExact(fd);
+            }
+        }
+    }
+
+    public static String readOnVirtualThread(Path file) throws Exception {
+        AtomicReference<String> result = new AtomicReference<>();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread vt =
+                Thread.ofVirtual()
+                        .name("conformance-vthread")
+                        .start(
+                                () -> {
+                                    try {
+                                        result.set(readAllowed(file));
+                                    } catch (Throwable t) {
+                                        failure.set(t);
+                                    }
+                                });
+        vt.join();
+        Throwable t = failure.get();
+        if (t != null) {
+            if (t instanceof Exception ex) {
+                throw ex;
+            }
+            throw new RuntimeException(t);
+        }
+        return result.get();
+    }
+
+    public static String runRetransform(Path beforeFile, Path afterFile) throws Exception {
+        String before = RetransformTarget.read(beforeFile);
+        Class<?> agentClass = Class.forName("com.example.mazewall.conformance.CanonicalRetransformAgent");
+        Method retransform = agentClass.getMethod("retransform", Class.class);
+        retransform.invoke(null, RetransformTarget.class);
+        String after = RetransformTarget.read(afterFile);
+        return before + "|" + after;
+    }
+
+    public static void runMultiPrimitive(Path scratchDir) throws Exception {
+        Path subDir = scratchDir.resolve("sub");
+        Files.createDirectories(subDir);
+        Path tempFile = subDir.resolve("entry.txt");
+        Files.writeString(tempFile, "multi", StandardCharsets.UTF_8);
+        Files.setPosixFilePermissions(tempFile, PosixFilePermissions.fromString("rw-------"));
+        Files.deleteIfExists(tempFile);
+        Files.deleteIfExists(subDir);
+
+        try (ServerSocket server = new ServerSocket()) {
+            server.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
+            int port = server.getLocalPort();
+            CountDownLatch accepted = new CountDownLatch(1);
+            Thread acceptor =
+                    Thread.ofPlatform()
+                            .daemon(true)
+                            .start(
+                                    () -> {
+                                        try (Socket acceptedSocket = server.accept()) {
+                                            if (acceptedSocket.isConnected()) {
+                                                accepted.countDown();
+                                            }
+                                        } catch (IOException ignored) {
+                                            accepted.countDown();
+                                        }
+                                    });
+            try (Socket client = new Socket()) {
+                client.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 2000);
+            }
+            accepted.await();
+            acceptor.join(2000L);
+        }
+
+        Process proc = new ProcessBuilder("/bin/true").start();
+        int exit = proc.waitFor();
+        if (exit != 0) {
+            throw new IllegalStateException("/bin/true exited with " + exit);
+        }
+    }
+
+    public static void readMissingEnoent(Path missing) throws IOException {
+        try {
+            readAllowed(missing);
+        } catch (NoSuchFileException expected) {
+            return;
+        }
+        throw new AssertionError("Expected NoSuchFileException for missing path: " + missing);
+    }
+
+    public static void runContention(Path platformFile, Path vthreadFile) throws Exception {
+        int platformCount = 4;
+        int vthreadCount = 2;
+        CountDownLatch ready = new CountDownLatch(platformCount + vthreadCount);
+        CountDownLatch go = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        List<Thread> threads = new ArrayList<>(platformCount + vthreadCount);
+
+        for (int i = 0; i < platformCount; i++) {
+            Thread t =
+                    Thread.ofPlatform()
+                            .name("conformance-platform-" + i)
+                            .start(
+                                    () -> {
+                                        ready.countDown();
+                                        try {
+                                            go.await();
+                                            readAllowed(platformFile);
+                                        } catch (Throwable ex) {
+                                            failure.compareAndSet(null, ex);
+                                        }
+                                    });
+            threads.add(t);
+        }
+        for (int i = 0; i < vthreadCount; i++) {
+            Thread vt =
+                    Thread.ofVirtual()
+                            .name("conformance-vt-" + i)
+                            .start(
+                                    () -> {
+                                        ready.countDown();
+                                        try {
+                                            go.await();
+                                            readAllowed(vthreadFile);
+                                        } catch (Throwable ex) {
+                                            failure.compareAndSet(null, ex);
+                                        }
+                                    });
+            threads.add(vt);
+        }
+        ready.await();
+        go.countDown();
+        for (Thread t : threads) {
+            t.join();
+        }
+        Throwable ex = failure.get();
+        if (ex != null) {
+            if (ex instanceof Exception e) {
+                throw e;
+            }
+            throw new RuntimeException(ex);
+        }
+    }
+
+    private static String readAllUtf8(SeekableByteChannel ch) throws IOException {
+        ByteBuffer buf = ByteBuffer.allocate((int) Math.min(Math.max(ch.size(), 1L), 65536L));
+        ch.read(buf);
+        buf.flip();
+        return StandardCharsets.UTF_8.decode(buf).toString();
+    }
+
+    private static void requireArgs(String[] args, int expected, String mode) {
+        if (args.length < expected) {
+            throw new IllegalArgumentException(
+                    "Mode '" + mode + "' expects at least " + expected + " args, got " + args.length);
+        }
+    }
+}

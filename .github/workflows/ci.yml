@@ -171,6 +171,7 @@ jobs:
                       -Dtier.e.testFaultsAgent="$RUNNER_TEMP/jvmti-ebpf-native-ci/libmazewall_jvmti_ebpf_profiler_test_faults.so" \
                       -Dtier.e.agentTestClasses="$RUNNER_TEMP/jvmti-ebpf-native-ci/agent-test-classes" \
                       -Dtier.e.nativeTestsRequired=true \
+                      -Dtier.e.stackSlotAgentRequired=true \
                       :profiler-jvmti-ebpf:compileKotlin \
                       :profiler-jvmti-ebpf:compileToolingKotlin \
                       :profiler-jvmti-ebpf:compileTestKotlin \

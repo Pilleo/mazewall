@@ -143,6 +143,30 @@ val toolingSourceSet =
         compileClasspath += sourceSets.main.get().output + triageSourceSet.output
         runtimeClasspath += sourceSets.main.get().output + triageSourceSet.output
     }
+val toolingJar =
+    tasks.register<Jar>("toolingJar") {
+        archiveClassifier.set("tooling")
+        from(toolingSourceSet.output)
+    }
+val toolingRuntimeElements =
+    configurations.create("toolingRuntimeElements") {
+        isCanBeConsumed = true
+        isCanBeResolved = false
+        extendsFrom(configurations.getByName(toolingSourceSet.runtimeClasspathConfigurationName))
+        outgoing.artifact(toolingJar)
+    }
+val conformanceWorkloadInput =
+    configurations.create("conformanceWorkloadInput") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        resolutionStrategy.deactivateDependencyLocking()
+    }
+val conformanceRetransformAgentInput =
+    configurations.create("conformanceRetransformAgentInput") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        resolutionStrategy.deactivateDependencyLocking()
+    }
 sourceSets.test {
     compileClasspath += toolingSourceSet.output + triageSourceSet.output
     runtimeClasspath += toolingSourceSet.output + triageSourceSet.output
@@ -152,6 +176,8 @@ registerKernelSourceSet("freshJvmTest", extraSourceSets = listOf("test", "integr
 dependencies {
     "triageImplementation"(libs.kotlinxSerialization)
     "toolingImplementation"(project(":test-support:containers"))
+    conformanceWorkloadInput(project(path = ":test-support:enforcer-fixtures", configuration = "conformanceWorkloadElements"))
+    conformanceRetransformAgentInput(project(path = ":test-support:enforcer-fixtures", configuration = "conformanceRetransformAgentElements"))
 }
 configurations.named("toolingImplementation") {
     extendsFrom(configurations.implementation.get())
@@ -348,6 +374,29 @@ tasks.register<StageStackSlotNativeTask>("distStackSlotNative") {
     outputDir.set(layout.buildDirectory.dir("distributions/stack-slot-native"))
 }
 
+val stackSlotNativeElements =
+    configurations.create("stackSlotNativeElements") {
+        isCanBeConsumed = true
+        isCanBeResolved = false
+        outgoing.artifact(compileStackSlotNative.flatMap { it.outputLibrary })
+    }
+
+abstract class ConformanceFixturesArgumentProvider : CommandLineArgumentProvider {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val workloadJar: ConfigurableFileCollection
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val retransformAgentJar: ConfigurableFileCollection
+
+    override fun asArguments(): Iterable<String> =
+        listOf(
+            "-Dmazewall.conformance.workloadJar=${workloadJar.singleFile.absolutePath}",
+            "-Dmazewall.conformance.retransformAgentJar=${retransformAgentJar.singleFile.absolutePath}",
+        )
+}
+
 fun Test.configureProfilerFreshJvmLane() {
     configureProfilerSuite("freshJvmTest")
     description = "Kernel tests that install seccomp/USER_NOTIF on the worker JVM"
@@ -355,6 +404,12 @@ fun Test.configureProfilerFreshJvmLane() {
     jvmArgumentProviders.add(
         objects.newInstance(StackSlotNativeArgumentProvider::class.java).apply {
             stackSlotAgent.set(compileStackSlotNative.flatMap { it.outputLibrary })
+        },
+    )
+    jvmArgumentProviders.add(
+        objects.newInstance(ConformanceFixturesArgumentProvider::class.java).apply {
+            workloadJar.from(conformanceWorkloadInput)
+            retransformAgentJar.from(conformanceRetransformAgentInput)
         },
     )
     providers.systemProperty("mazewall.vtStressIterations").orNull?.let {
@@ -374,6 +429,7 @@ tasks.register<Test>("stackSlotIntegrationTest") {
     outputs.cacheIf { false }
     filter {
         includeTestsMatching("io.mazewall.profiler.JvmtiStackSlotUserNotifIntegrationTest")
+        includeTestsMatching("io.mazewall.profiler.ProfilerConformanceIntegrationTest")
     }
 }
 
