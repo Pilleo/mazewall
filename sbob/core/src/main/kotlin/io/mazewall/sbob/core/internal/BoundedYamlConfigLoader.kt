@@ -46,7 +46,6 @@ public object BoundedYamlConfigLoader {
     private val coreTagConstructors = CoreSchema().schemaTagConstructors
     private val allowedExplicitTags =
         setOf(
-            "!",
             Tag.STR.value,
             Tag.BOOL.value,
             Tag.INT.value,
@@ -342,7 +341,7 @@ public object BoundedYamlConfigLoader {
         state: MaterializeState,
     ): Any? {
         state.countNode(depth)
-        if (node.tag == Tag.NULL || (node.isPlain && node.value == "~")) {
+        if (node.tag == Tag.NULL || (node.isPlain && node.isResolved && node.value == "~")) {
             return null
         }
         return when (node.tag) {

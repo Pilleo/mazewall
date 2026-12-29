@@ -110,7 +110,7 @@ public final class SbobScopeValidationVisitor implements TypeElementVisitor<Obje
         }
         try {
             return JavacElementUnwrapper.unwrap(nativeType);
-        } catch (LinkageError ignored) {
+        } catch (NoClassDefFoundError ignored) {
             return null;
         }
     }

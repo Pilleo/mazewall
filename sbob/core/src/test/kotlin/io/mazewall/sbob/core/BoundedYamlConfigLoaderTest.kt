@@ -104,6 +104,25 @@ class BoundedYamlConfigLoaderTest {
     }
 
     @Test
+    fun `preserves explicitly tagged tilde distinguishes it from null and rejects non-specific bang and invalid int tilde`() {
+        val docs = BoundedYamlConfigLoader.parseDocuments("val: !!str ~\nmap: { !!str ~: 1, null: 2 }\n", "tilde.yml", "Test YAML")
+        val root = docs.single() as Map<*, *>
+        assertEquals("~", root["val"])
+        val map = root["map"] as Map<*, *>
+        assertEquals(1, map["~"])
+        assertEquals(2, map[null])
+        assertEquals(2, map.size)
+
+        for (bad in listOf("x: !!int ~\n", "a: &a { x: 1 }\nb:\n  ! <<: *a\n", "x: ! ~\n")) {
+            val ex =
+                assertThrows(SbobFailureException::class.java, {
+                    BoundedYamlConfigLoader.parseDocuments(bad, "bad-tag.yml", "Test YAML")
+                }, "Expected rejection for:\n$bad")
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, ex.exitCode)
+        }
+    }
+
+    @Test
     fun `rejects cyclic anchors disallowed tags duplicate keys and document anchor leakage`() {
         val invalidSamples =
             listOf(

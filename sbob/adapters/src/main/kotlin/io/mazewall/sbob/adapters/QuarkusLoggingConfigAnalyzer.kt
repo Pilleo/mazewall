@@ -6,6 +6,7 @@ import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
 import java.io.IOException
 import java.io.StringReader
+import java.util.IdentityHashMap
 import java.util.Locale
 import java.util.Properties
 
@@ -19,9 +20,11 @@ internal object QuarkusLoggingConfigAnalyzer {
     private const val LABEL = "Quarkus logging configuration"
     private const val UTF8_BOM = "\uFEFF"
     private const val MAX_PLACEHOLDER_DEPTH = 16
+    private const val NAMED_HANDLER_PARENT_PREFIX = "quarkus.log.handler.file"
+    private const val NAMED_HANDLER_PREFIX = "$NAMED_HANDLER_PARENT_PREFIX."
     private val CONFIG_PATH_PATTERN = Regex("^(?:config/)?application(?:-[A-Za-z0-9._-]+)?\\.(?:properties|ya?ml)$")
     private val PROFILE_PREFIX_PATTERN = Regex("^%([A-Za-z0-9_,-]+)\\.(.+)$")
-    private val NAMED_HANDLER_PATTERN = Regex("^quarkus\\.log\\.handler\\.file\\.(\"[^\"]+\"|[^.]+)\\.(enable|enabled|path)$")
+    private val NAMED_HANDLER_FIELDS = listOf("enable", "enabled", "path")
     private val TRUTHY_BOOLEANS = setOf("true", "1", "yes", "y", "on")
     private val FALSY_BOOLEANS = setOf("false", "0", "no", "n", "off")
     private const val FILE_ENABLE_KEY = "quarkus.log.file.enable"
@@ -50,11 +53,99 @@ internal object QuarkusLoggingConfigAnalyzer {
                 path.endsWith(".properties") -> loadPropertiesEntries(text, path)
                 else -> {
                     val docs = BoundedYamlConfigLoader.parseDocuments(text, path, label = LABEL)
-                    BoundedYamlConfigLoader.flattenScalarEntries(docs, path, label = LABEL)
+                    flattenQuarkusYamlEntries(docs, path)
                 }
             }
         return evaluateEntries(entries)
     }
+
+    private class YamlFlattenState(
+        val sourcePath: String,
+    ) {
+        var visited: Int = 0
+        val active: IdentityHashMap<Any, Boolean> = IdentityHashMap()
+        val out: MutableList<Pair<String, String>> = mutableListOf()
+    }
+
+    private fun flattenQuarkusYamlEntries(
+        documents: List<Any?>,
+        sourcePath: String,
+    ): List<Pair<String, String>> {
+        val state = YamlFlattenState(sourcePath)
+        for (doc in documents) {
+            flattenQuarkusNode(doc, prefix = "", depth = 0, state)
+        }
+        return state.out
+    }
+
+    private fun flattenQuarkusNode(
+        node: Any?,
+        prefix: String,
+        depth: Int,
+        state: YamlFlattenState,
+    ) {
+        if (node == null) return
+        if (depth > BoundedYamlConfigLoader.MAX_WALK_DEPTH) {
+            failMalformedYaml(state.sourcePath, "nesting depth exceeds ${BoundedYamlConfigLoader.MAX_WALK_DEPTH}")
+        }
+        state.visited++
+        if (state.visited > BoundedYamlConfigLoader.MAX_EXPANDED_NODES) {
+            failMalformedYaml(state.sourcePath, "expanded node count exceeds ${BoundedYamlConfigLoader.MAX_EXPANDED_NODES}")
+        }
+        when (node) {
+            is Map<*, *> ->
+                withActiveNode(state, node) {
+                    flattenQuarkusMap(node, prefix, depth, state)
+                }
+            is List<*> ->
+                withActiveNode(state, node) {
+                    for (item in node) {
+                        flattenQuarkusNode(item, prefix, depth + 1, state)
+                    }
+                }
+        }
+    }
+
+    private fun withActiveNode(
+        state: YamlFlattenState,
+        node: Any,
+        block: () -> Unit,
+    ) {
+        if (state.active.put(node, java.lang.Boolean.TRUE) != null) {
+            failMalformedYaml(state.sourcePath, "recursive alias cycle")
+        }
+        try {
+            block()
+        } finally {
+            state.active.remove(node)
+        }
+    }
+
+    private fun flattenQuarkusMap(
+        node: Map<*, *>,
+        prefix: String,
+        depth: Int,
+        state: YamlFlattenState,
+    ) {
+        val basePrefix = PROFILE_PREFIX_PATTERN.matchEntire(prefix)?.groupValues?.get(2) ?: prefix
+        val quoteDottedKeys = basePrefix == NAMED_HANDLER_PARENT_PREFIX
+        for ((rawKey, rawValue) in node) {
+            val key = rawKey?.toString().orEmpty()
+            val alreadyQuoted = key.startsWith('"') && key.endsWith('"')
+            val segment = if (quoteDottedKeys && '.' in key && !alreadyQuoted) "\"$key\"" else key
+            val fullKey = if (prefix.isEmpty()) segment else "$prefix.$segment"
+            if (rawValue is Map<*, *> || rawValue is List<*>) {
+                flattenQuarkusNode(rawValue, fullKey, depth + 1, state)
+            } else if (rawValue != null) {
+                state.out.add(fullKey to rawValue.toString())
+            }
+        }
+    }
+
+    private fun failMalformedYaml(
+        sourcePath: String,
+        detail: String,
+    ): Nothing = throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, "Malformed $LABEL '$sourcePath': $detail")
 
     private fun loadPropertiesEntries(
         rawText: String,
@@ -117,13 +208,21 @@ internal object QuarkusLoggingConfigAnalyzer {
                 recordFilePath(state, value)
             }
             else -> {
-                val named = NAMED_HANDLER_PATTERN.matchEntire(key) ?: return
-                val handlerId = named.groupValues[1].removeSurrounding("\"")
-                val field = named.groupValues[2]
+                val (handlerId, field) = parseNamedHandlerKey(key) ?: return
                 val state = states.computeIfAbsent(profile to handlerId) { ProfileLogState() }
                 if (field == "path") recordFilePath(state, value) else recordEnableFlag(state, value)
             }
         }
+    }
+
+    private fun parseNamedHandlerKey(key: String): Pair<String, String>? {
+        if (!key.startsWith(NAMED_HANDLER_PREFIX)) return null
+        val afterPrefix = key.removePrefix(NAMED_HANDLER_PREFIX)
+        val field = NAMED_HANDLER_FIELDS.firstOrNull { afterPrefix.endsWith(".$it") } ?: return null
+        val rawHandler = afterPrefix.removeSuffix(".$field")
+        val isQuoted = rawHandler.length >= 2 && rawHandler.startsWith('"') && rawHandler.endsWith('"')
+        val handlerId = if (isQuoted) rawHandler.substring(1, rawHandler.length - 1) else rawHandler
+        return if (handlerId.isEmpty() || (!isQuoted && '.' in rawHandler)) null else handlerId to field
     }
 
     private fun recordEnableFlag(
@@ -178,7 +277,7 @@ internal object QuarkusLoggingConfigAnalyzer {
                     depth--
                     if (depth == 0) {
                         return if (i == expr.lastIndex && colonIdx >= 0) {
-                            expr.substring(colonIdx + 1, expr.lastIndex)
+                            expr.substring(colonIdx + 1, expr.lastIndex).takeIf(String::isNotBlank)
                         } else {
                             null
                         }

@@ -308,7 +308,7 @@ internal object CliCommandExecutor {
                 listOf("jar", "extracted-root", "classpath-dir", "native-binary"),
                 "verify-digest requires one verification target",
             )
-        if (parsed.hasFlag("require-readonly-mount") && targetFlag != "extracted-root" && targetFlag != "classpath-dir") {
+        if (parsed.hasSeenFlag("require-readonly-mount") && targetFlag != "extracted-root" && targetFlag != "classpath-dir") {
             CliFileIoSupport.failConfig("Flag --require-readonly-mount is only valid with --extracted-root or --classpath-dir")
         }
         if (parsed.optionalSingle("detached-seal") != null && targetFlag != "native-binary") {

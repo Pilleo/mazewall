@@ -220,6 +220,7 @@ class SbobCliHardeningRegressionTest {
                 listOf("print-jlink", "--sbob-jvm", sbobJvmYaml.toString(), "--assert-vendor=false"),
                 listOf("print-jlink", "--sbob-jvm", sbobJvmYaml.toString(), "--no-builtin-library-summaries=false"),
                 listOf("print-jlink", "--jar", extractedSealedJar.toString(), "--profile", "prod"),
+                listOf("verify-digest", "--jar", extractedSealedJar.toString(), "--require-readonly-mount=false"),
             )
         for (args in badCalls) {
             val (code, _, err) = runCli(args)

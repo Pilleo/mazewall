@@ -222,7 +222,11 @@ internal object XrayReadinessRendererSupport {
             diff.readinessDiffs.filter { it.regressed }.forEach { d ->
                 val level = if (d.candidateTier.rank <= 1) "warning" else "error"
                 val addedSuffix =
-                    if (d.addedBlockers.isNotEmpty()) " (added blockers: ${d.addedBlockers.joinToString(", ")})" else ""
+                    if (d.addedBlockers.isNotEmpty()) {
+                        " (added blockers: ${d.addedBlockers.joinToString(", ") { MarkdownSanitizer.sanitizeTerminal(it) }})"
+                    } else {
+                        ""
+                    }
                 add(
                     SarifReadinessFinding(
                         level = level,

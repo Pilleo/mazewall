@@ -536,6 +536,7 @@ class EnforcementReadinessAnalyzerTest {
                             control = EnforcementControl.NO_EXEC,
                             baselineTier = ControlReadinessTier.STATICALLY_CLEAN,
                             candidateTier = ControlReadinessTier.CANDIDATE_WITH_STATIC_CAVEATS,
+                            addedBlockers = listOf(nastyAdded),
                             regressed = true,
                         ),
                         XrayControlReadinessDiff(
@@ -558,9 +559,14 @@ class EnforcementReadinessAnalyzerTest {
         val nonJvm = sarifResults.single { "sbob-xray/image" in it.toString() }
         val rank1 = sarifResults.single { "NO_EXEC" in it["message"]!!.jsonObject["text"]!!.jsonPrimitive.content }
         val rank2 = sarifResults.single { "NO_NETWORK" in it["message"]!!.jsonObject["text"]!!.jsonPrimitive.content }
+        val rank1Text = rank1["message"]!!.jsonObject["text"]!!.jsonPrimitive.content
         assertEquals("error", nonJvm["level"]!!.jsonPrimitive.content)
         assertEquals("warning", rank1["level"]!!.jsonPrimitive.content)
         assertEquals("error", rank2["level"]!!.jsonPrimitive.content)
+        assertFalse('\u001B' in rank1Text)
+        assertFalse('\r' in rank1Text)
+        assertFalse('\n' in rank1Text)
+        assertTrue("evil|col`tickRED  SPOOF" in rank1Text, "Expected sanitized blocker in SARIF message: $rank1Text")
     }
 
     private fun artifact(

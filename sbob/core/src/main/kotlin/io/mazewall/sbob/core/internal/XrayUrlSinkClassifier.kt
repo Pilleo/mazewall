@@ -3,28 +3,7 @@ package io.mazewall.sbob.core.internal
 import io.mazewall.sbob.core.MethodSignature
 import io.mazewall.sbob.schema.JvmEffect
 import java.lang.classfile.ClassFile
-import java.lang.classfile.CodeElement
-import java.lang.classfile.CodeModel
-import java.lang.classfile.Label
 import java.lang.classfile.Opcode
-import java.lang.classfile.PseudoInstruction
-import java.lang.classfile.instruction.BranchInstruction
-import java.lang.classfile.instruction.ConstantInstruction
-import java.lang.classfile.instruction.FieldInstruction
-import java.lang.classfile.instruction.InvokeDynamicInstruction
-import java.lang.classfile.instruction.InvokeInstruction
-import java.lang.classfile.instruction.LabelTarget
-import java.lang.classfile.instruction.LoadInstruction
-import java.lang.classfile.instruction.LookupSwitchInstruction
-import java.lang.classfile.instruction.ReturnInstruction
-import java.lang.classfile.instruction.StackInstruction
-import java.lang.classfile.instruction.StoreInstruction
-import java.lang.classfile.instruction.TableSwitchInstruction
-import java.lang.classfile.instruction.ThrowInstruction
-import java.lang.classfile.instruction.TypeCheckInstruction
-import java.lang.constant.DirectMethodHandleDesc
-import java.lang.constant.DynamicConstantDesc
-import java.util.Locale
 
 // @ref: docs/architecture/proposal-sbob-dependency-xray.md
 
@@ -42,6 +21,8 @@ internal object XrayUrlSinkClassifier {
     internal const val HTTP_CONN_OWNER = "java/net/HttpURLConnection"
     internal const val HTTPS_CONN_OWNER = "javax/net/ssl/HttpsURLConnection"
     internal const val STRING_CONCAT_FACTORY = "java/lang/invoke/StringConcatFactory"
+    private const val JAR_PREFIX = "jar:"
+    private const val FILE_PREFIX = "file:"
     internal val concatPlaceholderRegex = Regex("[\u0001\u0002]+")
 
     val ambiguousUrlReadSinks: Set<MethodSignature> =
@@ -55,7 +36,7 @@ internal object XrayUrlSinkClassifier {
     internal val networkUrlPrefixes =
         listOf("http://", "https://", "ftp://", "ws://", "wss://", "jar:http://", "jar:https://", "jar:ftp://")
     internal val exactNetworkSchemes = setOf("http", "https", "ftp", "ws", "wss")
-    private val localNonFilePrefixes = listOf("jar:file:", "jrt:", "classpath:")
+    private val localNonFilePrefixes = listOf("jrt:", "classpath:")
     internal val httpUrlConnTypes = setOf(HTTP_CONN_OWNER, HTTPS_CONN_OWNER)
     internal val setRequestMethodKeys =
         setOf("$HTTP_CONN_OWNER#setRequestMethod", "$HTTPS_CONN_OWNER#setRequestMethod")
@@ -74,33 +55,44 @@ internal object XrayUrlSinkClassifier {
             uriCtorOrCreateKeys +
             setRequestMethodKeys +
             urlConnectionWriteKeys
+    internal val localResourceEnumKeys =
+        setOf(
+            "java/lang/ClassLoader#getResources",
+            "java/lang/ClassLoader#findResources",
+            "java/lang/ClassLoader#getSystemResources",
+        )
     internal val localUrlProducerMethods =
         setOf(
             "java/lang/ClassLoader#getResource",
-            "java/lang/ClassLoader#getResources",
             "java/lang/ClassLoader#findResource",
-            "java/lang/ClassLoader#findResources",
             "java/lang/ClassLoader#getSystemResource",
-            "java/lang/ClassLoader#getSystemResources",
             "java/lang/Class#getResource",
             "java/security/CodeSource#getLocation",
             "java/io/File#toURI",
             "java/io/File#toURL",
             "java/nio/file/Path#toUri",
-        )
-    internal val resourceEnumMethods = setOf("getResources", "findResources", "getSystemResources")
+        ) + localResourceEnumKeys
     internal val urlArrayDescs = setOf("[Ljava/net/URL;", "[Ljava/net/URI;")
     internal val containerOrObjectDescs =
         setOf(
             "Ljava/lang/Object;",
             "[Ljava/net/URL;",
             "[Ljava/net/URI;",
+            "[Ljava/lang/Object;",
             "Ljava/util/List;",
             "Ljava/util/Set;",
             "Ljava/util/Collection;",
             "Ljava/util/Map;",
+            "Ljava/util/Iterable;",
+            "Ljava/util/Iterator;",
+            "Ljava/util/Enumeration;",
+            "Ljava/util/stream/Stream;",
             "Ljava/util/Optional;",
             "Ljava/util/concurrent/atomic/AtomicReference;",
+            "Ljava/util/concurrent/CompletableFuture;",
+            "Ljava/util/concurrent/Future;",
+            "Ljava/util/concurrent/Callable;",
+            "Ljava/util/concurrent/CompletionStage;",
             "Ljava/util/function/Supplier;",
         )
     internal val aloadOpcodes = setOf(Opcode.ALOAD, Opcode.ALOAD_0, Opcode.ALOAD_1, Opcode.ALOAD_2, Opcode.ALOAD_3)
@@ -227,14 +219,25 @@ internal object XrayUrlSinkClassifier {
                 state.reverseCallEdges[source]
                     .orEmpty()
                     .filter { caller ->
-                        val cs = state.summaries[caller]
-                        val relevant = returnsDirect || (cs != null && (cs.hasUnmodeledUrlSource || cs.readsUrlField))
-                        relevant && state.nonLocalMethods.add(caller)
+                        isRelevantBackwardCaller(returnsDirect, caller, state.summaries[caller]) &&
+                            state.nonLocalMethods.add(caller)
                     }.forEach(state.queue::addLast)
             }
             val summary = state.summaries[source] ?: continue
             state.enqueueFields(summary, source)
         }
+    }
+
+    private fun isRelevantBackwardCaller(
+        returnsDirect: Boolean,
+        caller: MethodSignature,
+        summary: MethodUrlSummary?,
+    ): Boolean {
+        val callerReturnsContainerOrUrl =
+            returnsUrlOrUri(caller.descriptor) || caller.descriptor.substringAfter(')') in containerOrObjectDescs
+        return returnsDirect ||
+            callerReturnsContainerOrUrl ||
+            (summary != null && (summary.hasUnmodeledUrlSource || summary.readsUrlField))
     }
 
     private fun PropagationState.enqueueFields(
@@ -314,9 +317,22 @@ internal object XrayUrlSinkClassifier {
 
     internal fun isLocalUrlLiteral(str: String): Boolean =
         localNonFilePrefixes.any { str.startsWith(it, ignoreCase = true) } ||
-            str.startsWith("file:///", ignoreCase = true) ||
-            str.startsWith("file://localhost/", ignoreCase = true) ||
-            (str.startsWith("file:/", ignoreCase = true) && !str.startsWith("file://", ignoreCase = true))
+            if (str.startsWith(JAR_PREFIX, ignoreCase = true)) {
+                isLocalFileUrl(str.substring(JAR_PREFIX.length))
+            } else {
+                isLocalFileUrl(str)
+            }
+
+    private fun isLocalFileUrl(str: String): Boolean {
+        if (!str.startsWith(FILE_PREFIX, ignoreCase = true) || '\\' in str) {
+            return false
+        }
+        val rest = str.substring(FILE_PREFIX.length)
+        val isEmptyAuthority = rest.startsWith("///") && !rest.startsWith("////")
+        val isLocalhost = rest.startsWith("//localhost/", ignoreCase = true) && !rest.startsWith("//localhost//", ignoreCase = true)
+        val isPathOnly = rest.startsWith("/") && !rest.startsWith("//")
+        return isEmptyAuthority || isLocalhost || isPathOnly
+    }
 
     internal fun summarizeMethod(
         caller: MethodSignature,
@@ -326,442 +342,14 @@ internal object XrayUrlSinkClassifier {
         return when {
             model == null -> MISSING_BYTECODE_SUMMARY
             (model.flags().flagsMask() and ClassFile.ACC_ABSTRACT) != 0 -> EMPTY_SUMMARY
-            else -> model.code().orElse(null)?.let { XrayUrlEvidenceScan(it, hierarchy).run() } ?: MISSING_BYTECODE_SUMMARY
-        }
-    }
-}
-
-private class UrlGuardEntry(
-    val typeInternal: String,
-    val endLabel: Label?,
-    val openedUnderEnds: Set<Label> = emptySet(),
-)
-
-private class PendingEarlyExitGuard(
-    val slot: Int,
-    val typeInternal: String,
-    val openedUnderEnds: Set<Label>,
-)
-
-private class XrayUrlEvidenceScan(
-    code: CodeModel,
-    private val hierarchy: HierarchyIndex,
-) {
-    private val elements: List<CodeElement> = code.elementList()
-    private val incomingBranchCounts = HashMap<Label, Int>()
-    private val handlerTargets: Set<Label> = code.exceptionHandlers().mapTo(HashSet()) { it.handler() }
-    private val jumpTargets: Set<Label>
-
-    private var hasNetworkPrefix = false
-    private var hasExactScheme = false
-    private var hasUrlCtor = false
-    private var hasDynamicOrNonLocalUrlCtor = false
-    private var hasUnguardedHttpCheckcast = false
-    private var hasUrlWriteCall = false
-    private var hasLocalUrlSource = false
-    private var hasLocalResourceEnumCall = false
-    private var hasUnmodeledUrlSource = false
-    private val writtenUrlFields = HashSet<String>()
-    private val readUrlFields = HashSet<String>()
-    private val writtenContainerFields = HashSet<String>()
-    private val readContainerFields = HashSet<String>()
-    private val activeSlotGuards = HashMap<Int, MutableList<UrlGuardEntry>>()
-    private val pendingEarlyExitGuards = HashMap<Label, MutableList<PendingEarlyExitGuard>>()
-    private val guardedDupCheckcastIndices = HashMap<Int, String>()
-    private val knownGuardEndLabels = HashSet<Label>()
-    private val activeEndLabels = HashSet<Label>()
-
-    init {
-        for (el in elements) {
-            when (el) {
-                is BranchInstruction -> incomingBranchCounts.merge(el.target(), 1, Int::plus)
-                is LookupSwitchInstruction -> {
-                    incomingBranchCounts.merge(el.defaultTarget(), 1, Int::plus)
-                    el.cases().forEach { sc -> incomingBranchCounts.merge(sc.target(), 1, Int::plus) }
-                }
-                is TableSwitchInstruction -> {
-                    incomingBranchCounts.merge(el.defaultTarget(), 1, Int::plus)
-                    el.cases().forEach { sc -> incomingBranchCounts.merge(sc.target(), 1, Int::plus) }
-                }
-                else -> Unit
+            else -> {
+                val isStatic = (model.flags().flagsMask() and ClassFile.ACC_STATIC) != 0
+                model
+                    .code()
+                    .orElse(null)
+                    ?.let { XrayUrlEvidenceScan(it, hierarchy, caller.descriptor, isStatic).run() }
+                    ?: MISSING_BYTECODE_SUMMARY
             }
         }
-        jumpTargets = incomingBranchCounts.keys + handlerTargets
-    }
-
-    fun run(): XrayUrlSinkClassifier.MethodUrlSummary {
-        for (index in elements.indices) {
-            inspectAt(index)
-        }
-        val directNetwork =
-            hasNetworkPrefix ||
-                (hasExactScheme && hasUrlCtor) ||
-                hasDynamicOrNonLocalUrlCtor ||
-                hasUnguardedHttpCheckcast ||
-                hasUrlWriteCall
-        val hasUrlOrUriEvidence =
-            directNetwork ||
-                hasLocalUrlSource ||
-                hasUnmodeledUrlSource ||
-                readUrlFields.isNotEmpty()
-        return XrayUrlSinkClassifier.MethodUrlSummary(
-            hasDirectNetworkEvidence = directNetwork,
-            hasLocalUrlSource = hasLocalUrlSource,
-            hasUnmodeledUrlSource = hasUnmodeledUrlSource,
-            hasUrlOrUriEvidence = hasUrlOrUriEvidence,
-            readsUrlField = readUrlFields.isNotEmpty(),
-            writtenUrlFields = writtenUrlFields,
-            readUrlFields = readUrlFields,
-            writtenContainerFields = writtenContainerFields,
-            readContainerFields = readContainerFields,
-        )
-    }
-
-    private fun inspectAt(index: Int) {
-        when (val el = elements[index]) {
-            is LabelTarget -> onLabel(el.label())
-            is ConstantInstruction -> inspectConstantDesc(el.constantValue(), depth = 0, visited = HashSet())
-            is InvokeDynamicInstruction -> inspectInvokeDynamic(el)
-            is TypeCheckInstruction -> inspectTypeCheck(index, el)
-            is InvokeInstruction -> inspectInvoke(index, el)
-            is FieldInstruction -> inspectField(el)
-            is StoreInstruction -> activeSlotGuards.remove(el.slot())
-            is ReturnInstruction, is ThrowInstruction -> {
-                activeSlotGuards.clear()
-                activeEndLabels.clear()
-            }
-            is BranchInstruction -> {
-                if (el.opcode() == Opcode.GOTO || el.opcode() == Opcode.GOTO_W) {
-                    activeSlotGuards.clear()
-                    activeEndLabels.clear()
-                }
-            }
-            else -> Unit
-        }
-    }
-
-    private fun onLabel(label: Label) {
-        if (label !in jumpTargets) return
-        val wasEarlyExitEntry = label in pendingEarlyExitGuards
-        if (wasEarlyExitEntry) {
-            val entries = pendingEarlyExitGuards.remove(label).orEmpty()
-            for (entry in entries) {
-                activeSlotGuards
-                    .computeIfAbsent(entry.slot) { mutableListOf() }
-                    .add(UrlGuardEntry(entry.typeInternal, endLabel = null, openedUnderEnds = entry.openedUnderEnds))
-                entry.openedUnderEnds.filterTo(activeEndLabels) { it in knownGuardEndLabels }
-            }
-        }
-        val wasGuardEnd = knownGuardEndLabels.remove(label)
-        if (wasGuardEnd) {
-            activeEndLabels.remove(label)
-            activeSlotGuards.values.forEach { guards ->
-                guards.removeAll { it.endLabel == label || label in it.openedUnderEnds }
-            }
-            activeSlotGuards.entries.removeAll { it.value.isEmpty() }
-        } else if (!wasEarlyExitEntry) {
-            // Unknown control-flow merge clears active slot guards conservatively.
-            activeSlotGuards.clear()
-            activeEndLabels.clear()
-        }
-    }
-
-    private fun inspectConstantDesc(
-        value: Any?,
-        depth: Int,
-        visited: MutableSet<DynamicConstantDesc<*>>,
-    ) {
-        if (value == null) return
-        if (depth > XrayUrlSinkClassifier.MAX_CONDY_DEPTH) {
-            hasDynamicOrNonLocalUrlCtor = true
-            return
-        }
-        when (value) {
-            is String -> inspectStringLiteral(value)
-            is DirectMethodHandleDesc -> {
-                val mhOwner = BytecodeLookupHelpers.descriptorToInternal(value.owner().descriptorString())
-                val mhName = value.methodName()
-                val mhKey = "$mhOwner#$mhName"
-                if (mhKey in XrayUrlSinkClassifier.condyNetworkTargetKeys) {
-                    hasDynamicOrNonLocalUrlCtor = true
-                } else if (MethodSignature(mhOwner, mhName, value.lookupDescriptor()) in XrayUrlSinkClassifier.ambiguousUrlReadSinks) {
-                    hasUnmodeledUrlSource = true
-                }
-            }
-            is DynamicConstantDesc<*> -> {
-                if (visited.add(value)) {
-                    inspectConstantDesc(value.bootstrapMethod(), depth, visited)
-                    for (arg in value.bootstrapArgsList()) {
-                        inspectConstantDesc(arg, depth + 1, visited)
-                    }
-                }
-            }
-            else -> Unit
-        }
-    }
-
-    private fun inspectStringLiteral(str: String) {
-        if (XrayUrlSinkClassifier.networkUrlPrefixes.any { str.startsWith(it, ignoreCase = true) }) {
-            hasNetworkPrefix = true
-        } else if (str.lowercase(Locale.ROOT) in XrayUrlSinkClassifier.exactNetworkSchemes) {
-            hasExactScheme = true
-        }
-    }
-
-    private fun inspectInvokeDynamic(el: InvokeDynamicInstruction) {
-        val bsmOwner = BytecodeLookupHelpers.descriptorToInternal(el.bootstrapMethod().owner().descriptorString())
-        val args = el.bootstrapArgs()
-        if (bsmOwner == XrayUrlSinkClassifier.STRING_CONCAT_FACTORY && args.isNotEmpty()) {
-            val firstArg: Any? = args.first()
-            val recipe = firstArg as? String
-            if (recipe != null) {
-                inspectStringLiteral(recipe)
-                recipe.split(XrayUrlSinkClassifier.concatPlaceholderRegex).forEach { segment ->
-                    if (segment.isNotEmpty()) inspectStringLiteral(segment)
-                }
-            }
-        }
-        for (arg in args) {
-            inspectConstantDesc(arg, depth = 0, visited = HashSet())
-        }
-    }
-
-    private fun inspectTypeCheck(
-        index: Int,
-        el: TypeCheckInstruction,
-    ) {
-        val targetType = el.type().asInternalName()
-        if (el.opcode() == Opcode.CHECKCAST && (targetType == "java/net/URL" || targetType == "java/net/URI")) {
-            val prev = prevRealInstructionIndex(index - 1)?.let { elements[it] as? InvokeInstruction }
-            val isLocalEnumNext =
-                hasLocalResourceEnumCall &&
-                    prev != null &&
-                    prev.owner().asInternalName() == "java/util/Enumeration" &&
-                    prev.name().stringValue() == "nextElement"
-            if (!isLocalEnumNext) {
-                hasUnmodeledUrlSource = true
-            }
-            return
-        }
-        if (targetType !in XrayUrlSinkClassifier.httpUrlConnTypes) return
-        when (el.opcode()) {
-            Opcode.INSTANCEOF -> recordInstanceofGuard(index, targetType)
-            Opcode.CHECKCAST -> {
-                if (!isGuardedCheckcast(index, targetType)) {
-                    hasUnguardedHttpCheckcast = true
-                }
-            }
-            else -> Unit
-        }
-    }
-
-    private fun recordInstanceofGuard(
-        index: Int,
-        guardType: String,
-    ) {
-        val nextRealIdx = nextRealInstructionIndex(index + 1) ?: return
-        val branch = elements[nextRealIdx] as? BranchInstruction ?: return
-        val prevRealIdx = prevRealInstructionIndex(index - 1) ?: return
-        val slots = extractGuardedSlots(prevRealIdx)
-        val isDupStackGuard = slots.isEmpty() && (elements[prevRealIdx] as? StackInstruction)?.opcode() == Opcode.DUP
-        when (branch.opcode()) {
-            Opcode.IFEQ -> recordIfeqGuard(branch.target(), nextRealIdx, slots, isDupStackGuard, guardType)
-            Opcode.IFNE -> {
-                val target = branch.target()
-                val singlePredecessor = target !in handlerTargets && incomingBranchCounts[target] == 1
-                if (singlePredecessor && isEarlyExitBeforeLabel(nextRealIdx + 1, target)) {
-                    val openedEnds = activeEndLabels.toSet()
-                    val list = pendingEarlyExitGuards.computeIfAbsent(target) { mutableListOf() }
-                    slots.forEach { slot -> list.add(PendingEarlyExitGuard(slot, guardType, openedEnds)) }
-                }
-            }
-            else -> Unit
-        }
-    }
-
-    private fun recordIfeqGuard(
-        endLabel: Label,
-        branchIdx: Int,
-        slots: List<Int>,
-        isDupStackGuard: Boolean,
-        guardType: String,
-    ) {
-        if (slots.isNotEmpty()) {
-            knownGuardEndLabels.add(endLabel)
-            activeEndLabels.add(endLabel)
-            slots.forEach { slot ->
-                activeSlotGuards.computeIfAbsent(slot) { mutableListOf() }.add(UrlGuardEntry(guardType, endLabel))
-            }
-        }
-        if (isDupStackGuard) {
-            val afterBranch = nextRealInstructionIndex(branchIdx + 1)
-            val checkcast = afterBranch?.let { elements[it] as? TypeCheckInstruction }
-            if (checkcast != null && checkcast.opcode() == Opcode.CHECKCAST) {
-                guardedDupCheckcastIndices[afterBranch] = guardType
-            }
-        }
-    }
-
-    private fun extractGuardedSlots(prevRealIdx: Int): List<Int> =
-        when (val prev = elements[prevRealIdx]) {
-            is LoadInstruction ->
-                if (prev.opcode() in XrayUrlSinkClassifier.aloadOpcodes) listOf(prev.slot()) else emptyList()
-            is StoreInstruction -> extractPatternMatchSlots(prevRealIdx, prev.slot())
-            else -> emptyList()
-        }
-
-    private fun extractPatternMatchSlots(
-        storeIdx: Int,
-        storedSlot: Int,
-    ): List<Int> {
-        // Java 16+ pattern-matching: ALOAD s; DUP; ASTORE s2; INSTANCEOF G
-        val dupIdx = prevRealInstructionIndex(storeIdx - 1) ?: return emptyList()
-        val dupEl = elements[dupIdx] as? StackInstruction
-        if (dupEl == null || dupEl.opcode() != Opcode.DUP) return emptyList()
-        val loadIdx = prevRealInstructionIndex(dupIdx - 1)
-        val loadEl = loadIdx?.let { elements[it] as? LoadInstruction }
-        return if (loadEl != null) listOf(loadEl.slot(), storedSlot) else listOf(storedSlot)
-    }
-
-    private fun isEarlyExitBeforeLabel(
-        startIdx: Int,
-        targetLabel: Label,
-    ): Boolean {
-        var endedUnconditionally = false
-        var outcome: Boolean? = null
-        var idx = startIdx
-        while (idx < elements.size && outcome == null) {
-            when (val el = elements[idx]) {
-                is LabelTarget ->
-                    when (el.label()) {
-                        targetLabel -> outcome = endedUnconditionally
-                        in jumpTargets -> outcome = false
-                        else -> Unit
-                    }
-                is ReturnInstruction, is ThrowInstruction -> endedUnconditionally = true
-                is BranchInstruction ->
-                    if (el.opcode() == Opcode.GOTO || el.opcode() == Opcode.GOTO_W) {
-                        endedUnconditionally = true
-                    } else {
-                        outcome = false
-                    }
-                else -> Unit
-            }
-            idx++
-        }
-        return outcome == true
-    }
-
-    private fun isGuardedCheckcast(
-        index: Int,
-        targetType: String,
-    ): Boolean {
-        val dupGuard = guardedDupCheckcastIndices[index]
-        val dupMatches =
-            dupGuard == targetType ||
-                (dupGuard == XrayUrlSinkClassifier.HTTPS_CONN_OWNER && targetType == XrayUrlSinkClassifier.HTTP_CONN_OWNER)
-        if (dupMatches) {
-            return true
-        }
-        val load = prevRealInstructionIndex(index - 1)?.let { elements[it] as? LoadInstruction } ?: return false
-        return activeSlotGuards[load.slot()].orEmpty().any { guard ->
-            guard.typeInternal == targetType ||
-                (guard.typeInternal == XrayUrlSinkClassifier.HTTPS_CONN_OWNER && targetType == XrayUrlSinkClassifier.HTTP_CONN_OWNER)
-        }
-    }
-
-    private fun inspectInvoke(
-        index: Int,
-        el: InvokeInstruction,
-    ) {
-        val owner = el.owner().asInternalName()
-        val name = el.name().stringValue()
-        val desc = el.typeSymbol().descriptorString()
-        val key = "$owner#$name"
-        when {
-            key in XrayUrlSinkClassifier.localUrlProducerMethods -> {
-                hasLocalUrlSource = true
-                if (name in XrayUrlSinkClassifier.resourceEnumMethods) {
-                    hasLocalResourceEnumCall = true
-                }
-            }
-            key == "java/net/URL#<init>" -> {
-                hasUrlCtor = true
-                inspectUrlOrUriFactory(index, isSingleString = desc == "(Ljava/lang/String;)V")
-            }
-            key == "java/net/URL#of" -> hasDynamicOrNonLocalUrlCtor = true
-            key in XrayUrlSinkClassifier.uriCtorOrCreateKeys ->
-                inspectUrlOrUriFactory(index, isSingleString = desc == "(Ljava/lang/String;)V" || desc == "(Ljava/lang/String;)Ljava/net/URI;")
-            key == "java/net/URI#resolve" ->
-                inspectUrlOrUriFactory(index, isSingleString = desc == "(Ljava/lang/String;)Ljava/net/URI;", isResolve = true)
-            key in XrayUrlSinkClassifier.setRequestMethodKeys ->
-                if (BytecodeLookupHelpers.findImmediateConstantString(elements, index) != "HEAD") {
-                    hasUrlWriteCall = true
-                }
-            key in XrayUrlSinkClassifier.urlConnectionWriteKeys -> hasUrlWriteCall = true
-            key != "java/net/URI#toURL" && XrayUrlSinkClassifier.returnsUrlOrUri(desc) -> hasUnmodeledUrlSource = true
-        }
-    }
-
-    private fun inspectUrlOrUriFactory(
-        index: Int,
-        isSingleString: Boolean,
-        isResolve: Boolean = false,
-    ) {
-        val arg = if (isSingleString) BytecodeLookupHelpers.findImmediateConstantString(elements, index) else null
-        if (isResolve) {
-            if (arg == null || ":" in arg || arg.startsWith("//")) {
-                hasDynamicOrNonLocalUrlCtor = true
-            }
-            return
-        }
-        if (arg != null && XrayUrlSinkClassifier.isLocalUrlLiteral(arg)) {
-            hasLocalUrlSource = true
-        } else {
-            hasDynamicOrNonLocalUrlCtor = true
-        }
-        if (arg != null) {
-            inspectStringLiteral(arg)
-        }
-    }
-
-    private fun inspectField(el: FieldInstruction) {
-        val desc = el.type().stringValue()
-        val isUrlArray = desc in XrayUrlSinkClassifier.urlArrayDescs
-        val isUrlField = isUrlArray || desc == XrayUrlSinkClassifier.URL_TYPE_DESC || desc == XrayUrlSinkClassifier.URI_TYPE_DESC
-        if (!isUrlField && desc !in XrayUrlSinkClassifier.containerOrObjectDescs) return
-        val isWrite =
-            when (el.opcode()) {
-                Opcode.PUTFIELD, Opcode.PUTSTATIC -> true
-                Opcode.GETFIELD, Opcode.GETSTATIC -> false
-                else -> return
-            }
-        val fieldName = el.name().stringValue()
-        val declaringOwner = hierarchy.resolveDeclaringFieldOwner(el.owner().asInternalName(), fieldName, desc)
-        val fieldKey = "$declaringOwner#$fieldName"
-        if (isUrlField) {
-            if (isWrite) writtenUrlFields.add(fieldKey) else readUrlFields.add(fieldKey)
-            if (!isWrite && isUrlArray) hasUnmodeledUrlSource = true
-        } else {
-            if (isWrite) writtenContainerFields.add(fieldKey) else readContainerFields.add(fieldKey)
-        }
-    }
-
-    private fun nextRealInstructionIndex(from: Int): Int? {
-        for (idx in from until elements.size) {
-            val el = elements[idx]
-            if (el is LabelTarget && el.label() in jumpTargets) return null
-            if (el !is PseudoInstruction) return idx
-        }
-        return null
-    }
-
-    private fun prevRealInstructionIndex(from: Int): Int? {
-        for (idx in from downTo 0) {
-            val el = elements[idx]
-            if (el is LabelTarget && el.label() in jumpTargets) return null
-            if (el !is PseudoInstruction) return idx
-        }
-        return null
     }
 }

@@ -627,6 +627,34 @@ class QuarkusAndMicronautAdaptersTest {
         }
     }
 
+    @Test
+    fun `handles nested Quarkus dotted YAML handlers interior-quoted properties and empty placeholder defaults`() {
+        val adapter = QuarkusFastJarFrameworkAdapter()
+        val positiveConfigs =
+            listOf(
+                "application.yml" to
+                    "quarkus: { log: { handler: { file: { \"audit.log\": { enable: true, path: /var/log/audit.log } } } } }\n",
+                "application.yaml" to
+                    "\"%prod\": { quarkus: { log: { handler: { file: { \"audit.log\": { path: /var/log/audit.log } } } } } }\n",
+                "application.yml" to "quarkus: { \"log.file.enable\": true }\n",
+                "application.properties" to "quarkus.log.handler.file.\"a\\\"b.c\".enable=true\n",
+                "application.properties" to "quarkus.log.file.enable=\${ENABLE_LOG:}\n",
+                "application.properties" to "quarkus.log.file.path=\${LOG_PATH:}\n",
+                "application.properties" to
+                    "quarkus.log.handler.file.audit.path=/var/log/audit.log\nquarkus.log.handler.file.audit.async.enable=false\n",
+            )
+        for ((path, content) in positiveConfigs) {
+            val universe =
+                InMemoryUniverse(
+                    appClasses = mapOf("io/quarkus/runner/GeneratedMain" to buildQuarkusMain()),
+                    resources = mapOf(path to listOf(content.toByteArray(StandardCharsets.UTF_8))),
+                    mainAttributes = mapOf("Main-Class" to "io.quarkus.runner.GeneratedMain"),
+                )
+            val contrib = adapter.extract(universe, GeneratorOptions())
+            assertTrue(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in contrib.additionalEffects, "Expected FS_WRITE_MUTATE for $path: $content")
+        }
+    }
+
     private fun buildEmptyClassImplementing(
         name: String,
         interfaceName: String,

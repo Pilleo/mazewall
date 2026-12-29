@@ -99,32 +99,34 @@ internal class HierarchyIndex(
         owner: String,
         fieldName: String,
         fieldDesc: String,
-    ): String {
-        val visited = HashSet<String>()
-        val queue = ArrayDeque<String>()
-        if (visited.add(owner)) {
-            queue.addLast(owner)
+    ): String = findFieldOwnerDfs(owner, fieldName, fieldDesc, HashSet()) ?: owner
+
+    private fun findFieldOwnerDfs(
+        cur: String,
+        fieldName: String,
+        fieldDesc: String,
+        visited: MutableSet<String>,
+    ): String? {
+        val model = if (visited.add(cur)) parsedModels[cur] else null
+        if (model == null) {
+            return null
         }
-        while (queue.isNotEmpty()) {
-            val cur = queue.removeFirst()
-            val model = parsedModels[cur] ?: continue
-            val declaresField =
-                model.fields().any {
-                    it.fieldName().stringValue() == fieldName && it.fieldTypeSymbol().descriptorString() == fieldDesc
-                }
-            if (declaresField) {
-                return cur
+        val declaresField =
+            model.fields().any {
+                it.fieldName().stringValue() == fieldName && it.fieldTypeSymbol().descriptorString() == fieldDesc
             }
-            model.superclass().ifPresent { sup ->
-                val name = sup.asInternalName()
-                if (visited.add(name)) queue.addLast(name)
-            }
-            for (iface in model.interfaces()) {
-                val name = iface.asInternalName()
-                if (visited.add(name)) queue.addLast(name)
+        var found: String? = if (declaresField) cur else null
+        val ifaceIter = model.interfaces().iterator()
+        while (found == null && ifaceIter.hasNext()) {
+            found = findFieldOwnerDfs(ifaceIter.next().asInternalName(), fieldName, fieldDesc, visited)
+        }
+        if (found == null) {
+            val supName = model.superclass().map { it.asInternalName() }.orElse(null)
+            if (supName != null) {
+                found = findFieldOwnerDfs(supName, fieldName, fieldDesc, visited)
             }
         }
-        return owner
+        return found
     }
 
     fun methodSignaturesForClass(cls: String): Set<MethodSignature> =
