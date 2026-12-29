@@ -113,6 +113,10 @@ class OciLayerDecompressorSpiTest {
                             len: Int,
                         ): Int = throw IllegalStateException("corrupt block")
 
+                        override fun skip(n: Long): Long = throw IOException("skip error")
+
+                        override fun available(): Int = throw IllegalStateException("available error")
+
                         override fun close() {
                             throw IOException("close error")
                         }
@@ -124,6 +128,8 @@ class OciLayerDecompressorSpiTest {
             ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT,
             assertThrows(SbobFailureException::class.java) { stream.read(ByteArray(8), 0, 8) }.exitCode,
         )
+        assertEquals(ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT, assertThrows(SbobFailureException::class.java) { stream.skip(4L) }.exitCode)
+        assertEquals(ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT, assertThrows(SbobFailureException::class.java) { stream.available() }.exitCode)
         assertEquals(ExitCode.ERR_UNSUPPORTED_PACKAGING_LAYOUT, assertThrows(SbobFailureException::class.java) { stream.close() }.exitCode)
     }
 

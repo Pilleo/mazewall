@@ -81,9 +81,16 @@ internal object CliXrayTargetSupport {
             CliFileIoSupport.failConfig("Refusing symlinked positional target '$raw'; pass an explicit flag or real path")
         }
         if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            val ociLayout = path.resolve("oci-layout")
+            val indexJson = path.resolve("index.json")
+            if (Files.isSymbolicLink(ociLayout) || Files.isSymbolicLink(indexJson)) {
+                CliFileIoSupport.failConfig(
+                    "Refusing symlinked OCI layout metadata inside positional directory '$raw'; pass an explicit flag or real files",
+                )
+            }
             val isOciDir =
-                Files.isRegularFile(path.resolve("oci-layout"), LinkOption.NOFOLLOW_LINKS) &&
-                    Files.isRegularFile(path.resolve("index.json"), LinkOption.NOFOLLOW_LINKS)
+                Files.isRegularFile(ociLayout, LinkOption.NOFOLLOW_LINKS) &&
+                    Files.isRegularFile(indexJson, LinkOption.NOFOLLOW_LINKS)
             return (if (isOciDir) "image" else "dir") to path
         }
         return classifyRegularFileTarget(raw, path, allowJsonReport)

@@ -63,7 +63,6 @@ internal object CliArgsParser {
             "assert-vendor",
             "fail-on-escalation",
             "fail-on-escape",
-            "help",
             "no-builtin-library-summaries",
             "no-transitive",
             "require-readonly-mount",
@@ -241,9 +240,12 @@ internal object CliArgsParser {
         while (index < args.size) {
             index += consumeToken(args[index], args.getOrNull(index + 1), state)
         }
-        if ("help" !in state.switches) {
-            validatePositionalArity(first, state.positionals.size)
+        if ("help" in state.switches) {
+            require(state.positionals.isEmpty()) {
+                "Unexpected positional argument '${state.positionals.first()}' with '--help' for command '$first'"
+            }
         }
+        validatePositionalArity(first, state.positionals.size)
         return ParsedCliArgs(
             state.subcommand,
             state.singles,
@@ -332,6 +334,7 @@ internal object CliArgsParser {
         value: String,
         state: ParseState,
     ): Int {
+        require(name != "help") { "Flag '--help' does not accept a value" }
         validateFlagAllowed(name, state)
         if (name in switchFlags) {
             recordSwitch(name, parseStrictSwitchValue(name, value), state)
@@ -348,7 +351,7 @@ internal object CliArgsParser {
         state: ParseState,
     ): Int {
         validateFlagAllowed(name, state)
-        if (name in switchFlags) {
+        if (name == "help" || name in switchFlags) {
             recordSwitch(name, true, state)
             return 1
         }

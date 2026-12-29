@@ -74,10 +74,14 @@ internal object CliXrayDiffCommand {
             parsed.optionalSingle("policy")?.let { raw ->
                 CliFileIoSupport.validateReadableNoSymlink(Path.of(raw), "X-Ray policy")
             }
+        val candidateInput =
+            resolvedCandidatePath?.let { path ->
+                (if (candMode == "candidate") "--candidate" else candMode) to path
+            }
         validateAllOutputs(
             outputs = outputs,
             baseline = baseline,
-            candidateNorm = if (candMode == "candidate") resolvedCandidatePath else null,
+            candidateInput = candidateInput,
             policyNorm = policyPath,
             extraSinksNorms = options.extraSinksPaths,
         )
@@ -222,7 +226,7 @@ internal object CliXrayDiffCommand {
     private fun validateAllOutputs(
         outputs: OutputRequest,
         baseline: ResolvedBaseline,
-        candidateNorm: Path?,
+        candidateInput: Pair<String, Path>?,
         policyNorm: Path?,
         extraSinksNorms: List<Path>,
     ) {
@@ -242,7 +246,7 @@ internal object CliXrayDiffCommand {
         val inputs =
             buildList {
                 if (baseline.mode != "json") add("baseline" to baseline.path)
-                candidateNorm?.let { add("--candidate" to it) }
+                candidateInput?.let(::add)
                 policyNorm?.let { add("--policy" to it) }
                 extraSinksNorms.forEach { add("--extra-sinks" to it) }
             }

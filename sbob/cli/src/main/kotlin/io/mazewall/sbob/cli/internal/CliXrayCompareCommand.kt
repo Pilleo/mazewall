@@ -136,18 +136,7 @@ internal object CliXrayCompareCommand {
         )
     }
 
-    private fun resolveOrderedEntries(parsed: ParsedCliArgs): List<CompareEntry> =
-        if (parsed.orderedInputs.isNotEmpty()) {
-            parsed.orderedInputs.map(::toCompareEntry)
-        } else {
-            buildList {
-                parsed.multi("jar").forEach { add(CompareEntry("jar", it, Path.of(it), "--jar")) }
-                parsed.multi("report").forEach {
-                    add(CompareEntry("json", it, CliFileIoSupport.validateReadableNoSymlink(Path.of(it), "X-Ray report"), "--report"))
-                }
-                parsed.multi("gav").forEach { add(CompareEntry("gav", it, null, "--gav")) }
-            }
-        }
+    private fun resolveOrderedEntries(parsed: ParsedCliArgs): List<CompareEntry> = parsed.orderedInputs.map(::toCompareEntry)
 
     private fun toCompareEntry(item: OrderedCliInput): CompareEntry =
         when (item.kind) {

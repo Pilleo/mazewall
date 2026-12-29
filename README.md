@@ -39,7 +39,7 @@ replies before using them in the host.
 Run offline capability X-Rays on **macOS, Linux, or Windows** with zero code
 changes, no `-javaagent`, and no Linux kernel requirements. Release archives
 (`sbob-cli-<version>-<os>-<arch>.tar.gz` / `.zip`), `jbang sbob@Pilleo/mazewall`,
-and `ghcr.io/pilleo/sbob` ship on tagged releases (`v*`); from source, build
+and `ghcr.io/pilleo/mazewall/sbob` ship on tagged releases (`v*`); from source, build
 `./gradlew :sbob:cli:cliJlinkImage`.
 
 ```bash

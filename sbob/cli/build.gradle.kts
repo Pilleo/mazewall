@@ -307,7 +307,7 @@ val cliBundleJar =
         from(
             configurations.runtimeClasspath.map { cp ->
                 cp.files
-                    .sortedBy { it.name }
+                    .sortedWith(compareBy<java.io.File>({ it.name }, { it.absolutePath }))
                     .map { file -> if (file.isDirectory) file else zipTree(file) }
             },
         ) {
@@ -315,6 +315,7 @@ val cliBundleJar =
                 "META-INF/*.SF",
                 "META-INF/*.DSA",
                 "META-INF/*.RSA",
+                "META-INF/*.EC",
                 "META-INF/MANIFEST.MF",
                 "META-INF/services/**",
                 "module-info.class",
@@ -413,7 +414,15 @@ val cliJlinkTar =
         }
         from(cliJlinkImage.flatMap { it.outputDir }) {
             into(cliArchiveBaseName)
+            include("bin/*.bat")
+            filePermissions {
+                unix("0644")
+            }
+        }
+        from(cliJlinkImage.flatMap { it.outputDir }) {
+            into(cliArchiveBaseName)
             include("bin/*", "lib/jspawnhelper")
+            exclude("bin/*.bat")
             filePermissions {
                 unix("0755")
             }
@@ -435,7 +444,15 @@ val cliJlinkZip =
         }
         from(cliJlinkImage.flatMap { it.outputDir }) {
             into(cliArchiveBaseName)
+            include("bin/*.bat")
+            filePermissions {
+                unix("0644")
+            }
+        }
+        from(cliJlinkImage.flatMap { it.outputDir }) {
+            into(cliArchiveBaseName)
             include("bin/*", "lib/jspawnhelper")
+            exclude("bin/*.bat")
             filePermissions {
                 unix("0755")
             }

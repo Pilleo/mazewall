@@ -392,7 +392,9 @@
         if (Array.isArray(c.appReachableBlockingArtifacts) || Array.isArray(c.jarOnlyBlockingArtifacts)) {
           const appCount = (c.appReachableBlockingArtifacts || []).length;
           const jarCount = (c.jarOnlyBlockingArtifacts || []).length;
-          parts.push("appReachable=" + appCount + ", jarOnly=" + jarCount);
+          if (appCount > 0 || jarCount > 0) {
+            parts.push("appReachable=" + appCount + ", jarOnly=" + jarCount);
+          }
         }
         return parts.join(" | ");
       }

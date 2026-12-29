@@ -12,8 +12,10 @@ For architecture internals and schemas, see [proposal-sbob-dependency-xray.md](.
 | --- | --- | --- |
 | Self-contained `jlink` archive (`sbob-cli-<version>-<os>-<arch>.tar.gz` / `.zip`) | None (works on JDK 17, JDK 21, or zero-JDK machines) | `./bin/sbob ...` |
 | JBang catalog | JDK 25+ | `jbang sbob@Pilleo/mazewall ...` |
-| Container image | Docker / Podman | `docker run --rm -v "$PWD:/work" ghcr.io/pilleo/sbob ...` |
+| Container image | Docker / Podman | `docker run --rm -v "$PWD:/work" ghcr.io/pilleo/mazewall/sbob ...` |
 | Executable fat JAR (`sbob-cli-<version>-all.jar`) | JDK 25+ | `java -jar sbob-cli-<version>-all.jar ...` |
+
+> **Read-only container note:** When running the container image with `--read-only`, mount a writable `/tmp` (for example, `--tmpfs /tmp`) so `zstd-jni` can extract its native library when scanning `.tar.zst` layers.
 
 Run the three core workflows:
 

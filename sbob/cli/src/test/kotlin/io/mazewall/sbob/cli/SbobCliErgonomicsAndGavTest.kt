@@ -3,6 +3,7 @@ package io.mazewall.sbob.cli
 import com.sun.net.httpserver.HttpServer
 import io.mazewall.sbob.core.SbobFrameworkAdapter
 import io.mazewall.sbob.schema.ExitCode
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -295,6 +296,71 @@ class SbobCliErgonomicsAndGavTest {
             setOf("spring-boot-aot", "quarkus-fast-jar", "micronaut-aot", "helidon"),
             discoveredIds,
         )
+    }
+
+    @Test
+    fun `rejects help trailing args help assignments symlinked oci metadata and target archive overwrites`() {
+        val helpBadCalls =
+            listOf(
+                listOf("xray", "--help", "extra-arg"),
+                listOf("xray", "-h", "extra-arg"),
+                listOf("xray", "--help", "--", "extra-arg"),
+                listOf("xray-diff", "--help", "extra-arg"),
+                listOf("xray-compare", "--help", "extra-arg"),
+                listOf("xray", "--help=false"),
+                listOf("xray", "--help=true"),
+                listOf("xray", "--help="),
+                listOf("xray-diff", "--help=false"),
+                listOf("xray-compare", "--help=false"),
+            )
+        for (args in helpBadCalls) {
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, runCli(args).first, "Expected exit 18 for $args")
+        }
+
+        val realOciDir = writeMinimalOciDir(tempDir.resolve("real-oci"))
+        val symOciLayoutDir = Files.createDirectories(tempDir.resolve("sym-oci-layout"))
+        Files.createSymbolicLink(symOciLayoutDir.resolve("oci-layout"), realOciDir.resolve("oci-layout"))
+        Files.copy(realOciDir.resolve("index.json"), symOciLayoutDir.resolve("index.json"))
+        val symIndexDir = Files.createDirectories(tempDir.resolve("sym-index"))
+        Files.copy(realOciDir.resolve("oci-layout"), symIndexDir.resolve("oci-layout"))
+        Files.createSymbolicLink(symIndexDir.resolve("index.json"), realOciDir.resolve("index.json"))
+        for (dir in listOf(symOciLayoutDir, symIndexDir)) {
+            assertEquals(
+                ExitCode.ERR_INVALID_CONFIGURATION.code,
+                runCli("xray", dir.toString()).first,
+                "Expected exit 18 for symlinked OCI metadata in $dir",
+            )
+        }
+
+        val targetJar = writeJar(tempDir.resolve("target.jar"), mapOf("com/acme/Target.class" to plainClass("com/acme/Target")))
+        val originalBytes = Files.readAllBytes(targetJar)
+        val baseJson = tempDir.resolve("target-base.json")
+        assertEquals(0, runCli("xray", targetJar.toString(), "--format", "json", "--output", baseJson.toString()).first)
+        assertEquals(0, runCli("xray-diff", baseJson.toString(), baseJson.toString()).first)
+
+        val xrayOverwriteCalls =
+            listOf(
+                listOf("xray", targetJar.toString(), "--output", targetJar.toString()),
+                listOf("xray", targetJar.toString(), "--html-out", targetJar.toString()),
+                listOf("xray", "--jar", targetJar.toString(), "--json-out", targetJar.toString()),
+            )
+        for (args in xrayOverwriteCalls) {
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, runCli(args).first, "Expected exit 18 for $args")
+            assertArrayEquals(originalBytes, Files.readAllBytes(targetJar), "Target JAR bytes modified by $args")
+        }
+
+        val diffOverwriteCalls =
+            listOf(
+                listOf("xray-diff", baseJson.toString(), targetJar.toString(), "--write-candidate", targetJar.toString()),
+                listOf("xray-diff", baseJson.toString(), targetJar.toString(), "--output", targetJar.toString()),
+                listOf("xray-diff", baseJson.toString(), targetJar.toString(), "--html-out", targetJar.toString()),
+                listOf("xray-diff", "--baseline", targetJar.toString(), targetJar.toString()),
+                listOf("xray-diff", "--baseline", baseJson.toString(), "--jar", targetJar.toString(), "--write-candidate", targetJar.toString()),
+            )
+        for (args in diffOverwriteCalls) {
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, runCli(args).first, "Expected exit 18 for $args")
+            assertArrayEquals(originalBytes, Files.readAllBytes(targetJar), "Target JAR bytes modified by $args")
+        }
     }
 
     private fun runCli(vararg args: String): Triple<Int, String, String> = runCli(args.toList())

@@ -16,13 +16,11 @@ internal object SbobCliVersion {
             SbobCliVersion::class.java.getResourceAsStream(RESOURCE_PATH)?.use { input ->
                 val props = Properties()
                 input.bufferedReader(Charsets.UTF_8).use(props::load)
-                props.getProperty("version")?.trim()?.takeIf { it.isNotEmpty() && it != "unspecified" }
+                normalizeVersion(props.getProperty("version"))
             }
-        val pkgVersion =
-            SbobCliVersion::class.java.`package`
-                ?.implementationVersion
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
+        val pkgVersion = normalizeVersion(SbobCliVersion::class.java.`package`?.implementationVersion)
         return fromResource ?: pkgVersion ?: UNKNOWN_VERSION
     }
+
+    private fun normalizeVersion(raw: String?): String? = raw?.trim()?.takeIf { it.isNotEmpty() && !it.equals("unspecified", ignoreCase = true) }
 }

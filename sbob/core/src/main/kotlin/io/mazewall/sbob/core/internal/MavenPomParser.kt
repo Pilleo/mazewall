@@ -52,6 +52,12 @@ internal data class EffectivePom(
         get() = packaging in MavenPomParser.JAR_PACKAGINGS
 }
 
+private const val MAX_INTERPOLATION_DEPTH = 10
+private const val MAX_INTERPOLATION_STEPS = 1_024
+private const val MAX_CONTEXT_INTERPOLATION_STEPS = 16_384
+private const val MAX_EXPANDED_VALUE_LENGTH = 8 * 1024
+private const val NO_TRANSITIVE_HINT = "Re-run with --no-transitive to scan only the root JAR."
+
 /**
  * XXE-hardened Maven POM parser and effective-POM assembler supporting parent inheritance,
  * property interpolation, `dependencyManagement`, BOM imports, and fail-closed range rejection.
@@ -61,8 +67,6 @@ internal object MavenPomParser {
     private const val MAX_PARENT_DEPTH = 12
     private const val MAX_BOM_IMPORTS = 32
     private const val MAX_BOM_DEPTH = 6
-    private const val MAX_INTERPOLATION_DEPTH = 10
-    private const val NO_TRANSITIVE_HINT = "Re-run with --no-transitive to scan only the root JAR."
 
     val JAR_PACKAGINGS: Set<String> = setOf("jar", "bundle", "maven-plugin")
     private val SKIPPED_TYPES: Set<String> = setOf("pom", "javadoc", "sources", "test-jar")
@@ -105,6 +109,11 @@ internal object MavenPomParser {
         val dependencies: List<RawDependency>,
     )
 
+    private data class ChainEntry(
+        val coordinate: GavCoordinate,
+        val raw: RawPom,
+    )
+
     private data class ManagedKey(
         val groupId: String,
         val artifactId: String,
@@ -119,27 +128,6 @@ internal object MavenPomParser {
         val optional: Boolean?,
         val exclusions: Set<PomExclusion>,
     )
-
-    private data class PomContext(
-        val properties: Map<String, String>,
-        val groupId: String,
-        val artifactId: String,
-        val version: String,
-        val parentGroupId: String?,
-        val parentArtifactId: String?,
-        val parentVersion: String?,
-    ) {
-        fun lookup(key: String): String? =
-            when (key) {
-                "project.groupId", "pom.groupId", "groupId" -> groupId
-                "project.artifactId", "pom.artifactId", "artifactId" -> artifactId
-                "project.version", "pom.version", "version" -> version
-                "project.parent.groupId", "pom.parent.groupId" -> parentGroupId
-                "project.parent.artifactId", "pom.parent.artifactId" -> parentArtifactId
-                "project.parent.version", "pom.parent.version" -> parentVersion
-                else -> properties[key]
-            }
-    }
 
     private class BomBudget {
         var importsUsed: Int = 0
@@ -162,6 +150,7 @@ internal object MavenPomParser {
         fetchPom: (GavCoordinate) -> ByteArray,
     ): EffectivePom {
         val budget = BomBudget()
+        budget.activeBoms.add(coordinate.displayCoordinates)
         val skips = SkipCounter()
         val assembled = assemblePom(coordinate, bomDepth = 0, budget = budget, fetchPom = fetchPom)
         val deps =
@@ -183,41 +172,54 @@ internal object MavenPomParser {
         fetchPom: (GavCoordinate) -> ByteArray,
     ): AssembledPom {
         val chain = loadParentChain(coordinate, fetchPom)
-        val rootRaw = chain.first()
+        val rootRaw = chain.first().raw
         val mergedProps = LinkedHashMap<String, String>()
         for (idx in chain.lastIndex downTo 0) {
-            mergedProps.putAll(chain[idx].properties)
+            mergedProps.putAll(chain[idx].raw.properties)
         }
-        val parentRef = rootRaw.parent
+        val contexts = chain.map { entry -> buildPomContext(entry.coordinate, entry.raw, mergedProps) }
+        val managed = LinkedHashMap<ManagedKey, ManagedEntry>()
+        for (idx in chain.indices) {
+            collectDependencyManagement(chain[idx].raw.dependencyManagement, contexts[idx], managed, bomDepth, budget, fetchPom)
+        }
+        return AssembledPom(rootRaw = rootRaw, context = contexts.first(), managed = managed)
+    }
+
+    private fun buildPomContext(
+        coordinate: GavCoordinate,
+        raw: RawPom,
+        mergedProps: Map<String, String>,
+    ): PomContext {
+        val parentRef = raw.parent
         val seedCtx =
             PomContext(
                 properties = mergedProps,
                 groupId = coordinate.groupId,
-                artifactId = rootRaw.artifactId,
+                artifactId = raw.artifactId,
                 version = coordinate.version,
                 parentGroupId = parentRef?.groupId,
                 parentArtifactId = parentRef?.artifactId,
                 parentVersion = parentRef?.version,
             )
-        val rootGroup = rootRaw.groupId ?: parentRef?.groupId ?: coordinate.groupId
-        val rootVersion = rootRaw.version ?: parentRef?.version ?: coordinate.version
-        val ctx =
-            seedCtx.copy(
-                groupId = interpolateLenient(rootGroup, seedCtx),
-                version = interpolateLenient(rootVersion, seedCtx),
-            )
-        val managed = LinkedHashMap<ManagedKey, ManagedEntry>()
-        for (pom in chain) {
-            collectDependencyManagement(pom.dependencyManagement, ctx, managed, bomDepth, budget, fetchPom)
-        }
-        return AssembledPom(rootRaw = rootRaw, context = ctx, managed = managed)
+        val resolvedGroup = PomInterpolator.interpolate(raw.groupId ?: parentRef?.groupId ?: coordinate.groupId, seedCtx)
+        val resolvedVersion = PomInterpolator.interpolate(raw.version ?: parentRef?.version ?: coordinate.version, seedCtx)
+        return PomContext(
+            properties = mergedProps,
+            groupId = resolvedGroup,
+            artifactId = raw.artifactId,
+            version = resolvedVersion,
+            parentGroupId = parentRef?.groupId,
+            parentArtifactId = parentRef?.artifactId,
+            parentVersion = parentRef?.version,
+            contextSteps = seedCtx.contextSteps,
+        )
     }
 
     private fun loadParentChain(
         coordinate: GavCoordinate,
         fetchPom: (GavCoordinate) -> ByteArray,
-    ): List<RawPom> {
-        val chain = mutableListOf<RawPom>()
+    ): List<ChainEntry> {
+        val chain = mutableListOf<ChainEntry>()
         val visited = HashSet<String>()
         var current: GavCoordinate? = coordinate
         var depth = 0
@@ -230,7 +232,7 @@ internal object MavenPomParser {
             }
             val bytes = fetchPom(current)
             val raw = parseRawPom(bytes, current)
-            chain.add(raw)
+            chain.add(ChainEntry(current, raw))
             current = raw.parent?.let { parentRef -> parseParentCoordinate(parentRef, current) }
             depth += 1
         }
@@ -260,18 +262,18 @@ internal object MavenPomParser {
         fetchPom: (GavCoordinate) -> ByteArray,
     ) {
         for (raw in entries) {
-            val g = interpolateLenient(raw.groupId, ctx)
-            val a = interpolateLenient(raw.artifactId, ctx)
-            val v = interpolateLenient(raw.version, ctx)
-            val type = interpolateLenient(raw.type, ctx).lowercase(Locale.ROOT).ifBlank { "jar" }
-            val scope = interpolateLenient(raw.scope, ctx).lowercase(Locale.ROOT)
-            val classifier = raw.classifier?.let { interpolateLenient(it, ctx) }?.takeIf { it.isNotBlank() }
+            val g = PomInterpolator.interpolate(raw.groupId, ctx)
+            val a = PomInterpolator.interpolate(raw.artifactId, ctx)
+            val v = PomInterpolator.interpolate(raw.version, ctx)
+            val type = PomInterpolator.interpolate(raw.type, ctx).lowercase(Locale.ROOT).ifBlank { "jar" }
+            val scope = PomInterpolator.interpolate(raw.scope, ctx).lowercase(Locale.ROOT)
+            val classifier = raw.classifier?.let { PomInterpolator.interpolate(it, ctx) }?.takeIf { it.isNotBlank() }
             if (scope == "import" && type == "pom") {
                 importBom(g, a, v, ctx, managed, bomDepth, budget, fetchPom)
             } else {
                 val key = ManagedKey(g, a, type, classifier.orEmpty())
                 if (key !in managed) {
-                    val optional = raw.optionalRaw?.let { interpolateLenient(it, ctx).equals("true", ignoreCase = true) }
+                    val optional = raw.optionalRaw?.let { PomInterpolator.interpolate(it, ctx).equals("true", ignoreCase = true) }
                     val exclusions = resolveExclusions(raw.exclusions, ctx)
                     managed[key] = ManagedEntry(version = v, type = type, scope = scope, optional = optional, exclusions = exclusions)
                 }
@@ -324,32 +326,32 @@ internal object MavenPomParser {
         owner: GavCoordinate,
         skips: SkipCounter,
     ): ResolvedPomDependency? {
-        val groupId = interpolateLenient(raw.groupId, ctx)
-        val artifactId = interpolateLenient(raw.artifactId, ctx)
-        val rawClassifier = raw.classifier?.let { interpolateLenient(it, ctx) }?.takeIf { it.isNotBlank() }
-        val rawType = interpolateLenient(raw.type, ctx).lowercase(Locale.ROOT).ifBlank { "jar" }
+        val groupId = PomInterpolator.interpolate(raw.groupId, ctx)
+        val artifactId = PomInterpolator.interpolate(raw.artifactId, ctx)
+        val rawClassifier = raw.classifier?.let { PomInterpolator.interpolate(it, ctx) }?.takeIf { it.isNotBlank() }
+        val rawType = PomInterpolator.interpolate(raw.type, ctx).lowercase(Locale.ROOT).ifBlank { "jar" }
         val managedEntry = managed[ManagedKey(groupId, artifactId, rawType, rawClassifier.orEmpty())]
         val scope =
-            interpolateLenient(raw.scope, ctx)
+            PomInterpolator
+                .interpolate(raw.scope, ctx)
                 .lowercase(Locale.ROOT)
                 .ifBlank { managedEntry?.scope.orEmpty() }
         val optional =
-            raw.optionalRaw?.let { interpolateLenient(it, ctx).equals("true", ignoreCase = true) }
+            raw.optionalRaw?.let { PomInterpolator.interpolate(it, ctx).equals("true", ignoreCase = true) }
                 ?: managedEntry?.optional
                 ?: false
         val version =
-            interpolateLenient(raw.version, ctx)
+            PomInterpolator
+                .interpolate(raw.version, ctx)
                 .ifBlank { managedEntry?.version.orEmpty() }
-        val shouldSkip =
-            scope !in FOLLOWED_SCOPES ||
-                rawType in SKIPPED_TYPES ||
-                inheritedExclusions.any { it.matches(groupId, artifactId) }
+        val excluded = inheritedExclusions.any { it.matches(groupId, artifactId) }
         return when {
-            optional || scope == "provided" -> {
+            excluded || rawType in SKIPPED_TYPES -> null
+            scope == "provided" || (optional && scope in FOLLOWED_SCOPES) -> {
                 skips.optionalOrProvided += 1
                 null
             }
-            shouldSkip -> null
+            scope !in FOLLOWED_SCOPES -> null
             else -> {
                 validateRequiredDependency(groupId, artifactId, version, rawClassifier, owner)
                 val coord = parseDependencyCoord(groupId, artifactId, version, rawClassifier, owner.displayCoordinates)
@@ -408,54 +410,10 @@ internal object MavenPomParser {
     ): Set<PomExclusion> =
         raw.mapTo(LinkedHashSet()) { ex ->
             PomExclusion(
-                groupId = interpolateLenient(ex.groupId, ctx),
-                artifactId = interpolateLenient(ex.artifactId, ctx),
+                groupId = PomInterpolator.interpolate(ex.groupId, ctx),
+                artifactId = PomInterpolator.interpolate(ex.artifactId, ctx),
             )
         }
-
-    private fun interpolateLenient(
-        input: String,
-        ctx: PomContext,
-        depth: Int = 0,
-        visiting: Set<String> = emptySet(),
-    ): String {
-        if (!input.contains("\${") || depth >= MAX_INTERPOLATION_DEPTH) return input
-        val out = StringBuilder(input.length)
-        var idx = 0
-        while (idx < input.length) {
-            val start = input.indexOf("\${", idx)
-            if (start < 0) {
-                out.append(input, idx, input.length)
-                break
-            }
-            out.append(input, idx, start)
-            idx = appendInterpolatedToken(input, start, out, ctx, depth, visiting)
-        }
-        return out.toString()
-    }
-
-    private fun appendInterpolatedToken(
-        input: String,
-        start: Int,
-        out: StringBuilder,
-        ctx: PomContext,
-        depth: Int,
-        visiting: Set<String>,
-    ): Int {
-        val end = input.indexOf('}', start + 2)
-        if (end < 0) {
-            out.append(input, start, input.length)
-            return input.length
-        }
-        val key = input.substring(start + 2, end).trim()
-        val resolved = if (key in visiting) null else ctx.lookup(key)
-        if (resolved == null) {
-            out.append(input, start, end + 1)
-        } else {
-            out.append(interpolateLenient(resolved, ctx, depth + 1, visiting + key))
-        }
-        return end + 1
-    }
 
     private fun hasUnresolvedPlaceholder(value: String): Boolean = value.contains("\${")
 
@@ -617,4 +575,172 @@ internal object MavenPomParser {
         message: String,
         cause: Throwable? = null,
     ): Nothing = throw SbobFailureException(ExitCode.ERR_INVALID_INPUT, message, cause = cause)
+}
+
+private class PomContext(
+    val properties: Map<String, String>,
+    val groupId: String,
+    val artifactId: String,
+    val version: String,
+    val parentGroupId: String?,
+    val parentArtifactId: String?,
+    val parentVersion: String?,
+    val resolvedCache: MutableMap<String, String> = HashMap(),
+    var contextSteps: Int = 0,
+    var unstableEvents: Int = 0,
+) {
+    fun lookup(key: String): String? =
+        when (key) {
+            "project.groupId", "pom.groupId", "groupId" -> groupId
+            "project.artifactId", "pom.artifactId", "artifactId" -> artifactId
+            "project.version", "pom.version", "version" -> version
+            "project.parent.groupId", "pom.parent.groupId" -> parentGroupId
+            "project.parent.artifactId", "pom.parent.artifactId" -> parentArtifactId
+            "project.parent.version", "pom.parent.version" -> parentVersion
+            else -> properties[key]
+        }
+}
+
+private object PomInterpolator {
+    private class ExpansionBudget(
+        var steps: Int = 0,
+    )
+
+    fun interpolate(
+        input: String,
+        ctx: PomContext,
+    ): String {
+        if (!input.contains("\${")) return input
+        return expand(input, ctx, depth = 0, visiting = emptySet(), budget = ExpansionBudget())
+    }
+
+    private fun expand(
+        input: String,
+        ctx: PomContext,
+        depth: Int,
+        visiting: Set<String>,
+        budget: ExpansionBudget,
+    ): String {
+        if (!input.contains("\${")) {
+            requireLengthWithinLimit(input.length, ctx)
+            return input
+        }
+        if (depth >= MAX_INTERPOLATION_DEPTH) {
+            ctx.unstableEvents += 1
+            return input
+        }
+        val out = StringBuilder(minOf(input.length, MAX_EXPANDED_VALUE_LENGTH))
+        var idx = 0
+        while (idx < input.length) {
+            val start = input.indexOf("\${", idx)
+            if (start < 0) {
+                appendBounded(out, input, idx, input.length, ctx)
+                break
+            }
+            appendBounded(out, input, idx, start, ctx)
+            idx = appendToken(input, start, out, ctx, depth, visiting, budget)
+        }
+        return out.toString()
+    }
+
+    private fun appendToken(
+        input: String,
+        start: Int,
+        out: StringBuilder,
+        ctx: PomContext,
+        depth: Int,
+        visiting: Set<String>,
+        budget: ExpansionBudget,
+    ): Int {
+        val end = input.indexOf('}', start + 2)
+        if (end < 0) {
+            appendBounded(out, input, start, input.length, ctx)
+            return input.length
+        }
+        consumeStep(budget, ctx)
+        val key = input.substring(start + 2, end).trim()
+        val replacement = resolveKey(key, input, start, end, ctx, depth, visiting, budget)
+        appendBounded(out, replacement, 0, replacement.length, ctx)
+        return end + 1
+    }
+
+    private fun resolveKey(
+        key: String,
+        input: String,
+        start: Int,
+        end: Int,
+        ctx: PomContext,
+        depth: Int,
+        visiting: Set<String>,
+        budget: ExpansionBudget,
+    ): String {
+        val cached = if (key in visiting) null else ctx.resolvedCache[key]
+        return when {
+            key in visiting -> {
+                ctx.unstableEvents += 1
+                input.substring(start, end + 1)
+            }
+            cached != null -> cached
+            else -> evaluateUncachedKey(key, input, start, end, ctx, depth, visiting, budget)
+        }
+    }
+
+    private fun evaluateUncachedKey(
+        key: String,
+        input: String,
+        start: Int,
+        end: Int,
+        ctx: PomContext,
+        depth: Int,
+        visiting: Set<String>,
+        budget: ExpansionBudget,
+    ): String {
+        val resolved = ctx.lookup(key) ?: return input.substring(start, end + 1)
+        val unstableBefore = ctx.unstableEvents
+        val expanded = expand(resolved, ctx, depth + 1, visiting + key, budget)
+        if (ctx.unstableEvents == unstableBefore) {
+            ctx.resolvedCache[key] = expanded
+        }
+        return expanded
+    }
+
+    private fun consumeStep(
+        budget: ExpansionBudget,
+        ctx: PomContext,
+    ) {
+        budget.steps += 1
+        ctx.contextSteps += 1
+        if (budget.steps > MAX_INTERPOLATION_STEPS || ctx.contextSteps > MAX_CONTEXT_INTERPOLATION_STEPS) {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_INPUT,
+                "POM property interpolation exceeded step budget for ${ctx.groupId}:${ctx.artifactId}:${ctx.version}. $NO_TRANSITIVE_HINT",
+            )
+        }
+    }
+
+    private fun appendBounded(
+        out: StringBuilder,
+        src: String,
+        start: Int,
+        end: Int,
+        ctx: PomContext,
+    ) {
+        val added = end - start
+        if (added > MAX_EXPANDED_VALUE_LENGTH - out.length) {
+            requireLengthWithinLimit(MAX_EXPANDED_VALUE_LENGTH + 1, ctx)
+        }
+        out.append(src, start, end)
+    }
+
+    private fun requireLengthWithinLimit(
+        length: Int,
+        ctx: PomContext,
+    ) {
+        if (length > MAX_EXPANDED_VALUE_LENGTH) {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_INPUT,
+                "POM property interpolation exceeded max length ($MAX_EXPANDED_VALUE_LENGTH) for ${ctx.groupId}:${ctx.artifactId}:${ctx.version}. $NO_TRANSITIVE_HINT",
+            )
+        }
+    }
 }

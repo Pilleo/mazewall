@@ -8,6 +8,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.PushbackInputStream
 import java.nio.charset.StandardCharsets
+import java.util.ServiceConfigurationError
 import java.util.ServiceLoader
 import java.util.zip.GZIPInputStream
 
@@ -349,6 +350,7 @@ internal object PosixTarReader {
             } catch (ex: IOException) {
                 throw failZstd(sourceLabel, ex)
             } catch (
+                // SUPPRESSION-RATIONALE: [fail-closed] Translate any runtime/IO failure from external OciLayerDecompressor providers to exit 23.
                 @Suppress("TooGenericExceptionCaught")
                 ex: RuntimeException,
             ) {
@@ -359,9 +361,17 @@ internal object PosixTarReader {
             loader: ClassLoader?,
             encoding: String,
         ): OciLayerDecompressor? =
-            ServiceLoader
-                .load(OciLayerDecompressor::class.java, loader)
-                .firstOrNull { it.encoding.equals(encoding, ignoreCase = true) }
+            try {
+                ServiceLoader
+                    .load(OciLayerDecompressor::class.java, loader)
+                    .firstOrNull { it.encoding.equals(encoding, ignoreCase = true) }
+            } catch (ex: ServiceConfigurationError) {
+                throw SbobFailureException(
+                    ExitCode.ERR_INVALID_CONFIGURATION,
+                    "Invalid OciLayerDecompressor service provider configuration: ${ex.message.orEmpty()}",
+                    cause = ex,
+                )
+            }
 
         fun loadLayerDecompressor(encoding: String): OciLayerDecompressor? {
             val ownLoader = OciLayerDecompressor::class.java.classLoader
@@ -395,6 +405,10 @@ internal object PosixTarReader {
                 off: Int,
                 len: Int,
             ): Int = runZstdIo(sourceLabel) { super.read(b, off, len) }
+
+            override fun skip(n: Long): Long = runZstdIo(sourceLabel) { super.skip(n) }
+
+            override fun available(): Int = runZstdIo(sourceLabel) { super.available() }
 
             override fun close() {
                 runZstdIo(sourceLabel) { super.close() }

@@ -38,10 +38,14 @@ internal object CliXrayCommand {
                 }
             }
         CliXrayOptionsSupport.validateOutputTargets(targets)
-        CliXrayOptionsSupport.rejectInputOutputCollisions(
-            targets,
-            options.extraSinksPaths.map { "--extra-sinks" to it },
-        )
+        val collisionInputs =
+            buildList {
+                if (mode != "gav") {
+                    add(mode to Path.of(targetRaw))
+                }
+                options.extraSinksPaths.forEach { add("--extra-sinks" to it) }
+            }
+        CliXrayOptionsSupport.rejectInputOutputCollisions(targets, collisionInputs)
         val report =
             if (mode == "gav") {
                 CliXrayTargetSupport.scanGav(targetRaw, parsed, options)

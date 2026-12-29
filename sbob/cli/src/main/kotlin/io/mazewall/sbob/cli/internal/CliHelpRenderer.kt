@@ -189,7 +189,7 @@ Exit codes:
             "xray-compare" to
                 CommandHelp(
                     usage =
-                        "sbob xray-compare ([<target>...] | [--jar <path>]... [--report <json>]... [--gav <g:a:v[:c]>]...) [options]",
+                        "sbob xray-compare ([<target>...] | [--jar <path>]... [--gav <g:a:v[:c]>]...) [--report <json>]... [options]",
                     summary = "Compare two or more JARs, images, dirs, reports, or Maven GAVs side-by-side.",
                     flags =
                         listOf(
@@ -351,7 +351,7 @@ Exit codes:
             appendLine("                     [--entry-class <cls>] [--app-package <pkg>] [--extra-sinks <tsv>] [--policy <yaml>]")
             appendLine("                     [--platform <os/arch>] [--image-tag <repo:tag>] [--max-witnesses <n>] [--target-jdk-home <dir>]")
             appendLine("                     [--fail-on-escalation] [--update-baseline] [--allow-partial]")
-            appendLine("  xray-compare       ([<target>...] | [--jar <path>]... [--report <json>]... [--gav <g:a:v[:c]>]...)")
+            appendLine("  xray-compare       ([<target>...] | [--jar <path>]... [--gav <g:a:v[:c]>]...) [--report <json>]...")
             appendLine("                     [--maven-repo <url|dir>]... [--m2-cache <dir>] [--no-transitive]")
             appendLine("                     [--format text|markdown|json|html] [--output <file>]")
             appendLine("                     [--json-out <file>] [--markdown-out <file>] [--html-out <file>] [--text-out <file>]")

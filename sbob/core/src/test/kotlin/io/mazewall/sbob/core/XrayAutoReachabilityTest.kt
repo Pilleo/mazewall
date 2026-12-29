@@ -276,6 +276,88 @@ class XrayAutoReachabilityTest {
                 budgets = XrayArtifactLoader.LoaderBudgets(maxClassPathEntries = 0),
             )
         assertTrue(budgetLoaded.globalGaps.any { it.why.contains("entry count exceeded limit") })
+
+        val manyMissingJar = dir.resolve("many-missing.jar")
+        val missingTokens = (1..15).joinToString(" ") { "missing-$it.jar" }
+        writeJar(
+            manyMissingJar,
+            mapOf(
+                "META-INF/MANIFEST.MF" to "Manifest-Version: 1.0\r\nClass-Path: $missingTokens\r\n\r\n".toByteArray(StandardCharsets.UTF_8),
+                "com/main/Main.class" to buildBenignClass("com/main/Main"),
+            ),
+        )
+        val cappedMissing =
+            XrayArtifactLoader.loadFromJar(
+                manyMissingJar,
+                Runtime.version().feature(),
+                budgets = XrayArtifactLoader.LoaderBudgets(maxClassPathEntries = 3),
+            )
+        val missingGaps = cappedMissing.globalGaps.filter { it.code == XrayGuaranteeGapCode.UNANALYZED_ARTIFACT }
+        assertEquals(4, missingGaps.size)
+        assertEquals(1, missingGaps.count { it.why.contains("entry count exceeded limit (3)") })
+        assertTrue(missingGaps.all { it.severity == XrayGuaranteeGapSeverity.INCOMPLETE })
+    }
+
+    @Test
+    fun `quarkus fast-jar does not promote nested jars inside app archives to APP_ARCHIVE`() {
+        val quarkusDir = Files.createDirectories(tempDir.resolve("quarkus-nested"))
+        Files.createDirectories(quarkusDir.resolve("app/sub"))
+        val nestedDepBytes =
+            jarBytes(
+                mapOf(
+                    "META-INF/maven/com.thirdparty/dep/pom.properties" to pomProps("com.thirdparty", "dep", "1.0"),
+                    "com/thirdparty/Dep.class" to buildExecClass("com/thirdparty/Dep", "Dep.java", "run"),
+                ),
+            )
+        writeJar(
+            quarkusDir.resolve("app/direct.jar"),
+            mapOf(
+                "META-INF/maven/com.myq/direct/pom.properties" to pomProps("com.myq", "direct", "1.0"),
+                "com/myq/Direct.class" to buildBenignClass("com/myq/Direct"),
+            ),
+        )
+        writeJar(
+            quarkusDir.resolve("app/foo.jar"),
+            mapOf(
+                "META-INF/maven/com.myq/foo/pom.properties" to pomProps("com.myq", "foo", "1.0"),
+                "com/myq/Foo.class" to buildBenignClass("com/myq/Foo"),
+                "lib/dep.jar" to nestedDepBytes,
+            ),
+        )
+        writeJar(
+            quarkusDir.resolve("app/sub/subdep.jar"),
+            mapOf(
+                "META-INF/maven/com.thirdparty/subdep/pom.properties" to pomProps("com.thirdparty", "subdep", "1.0"),
+                "com/thirdparty/SubDep.class" to buildBenignClass("com/thirdparty/SubDep"),
+            ),
+        )
+        val runJar = quarkusDir.resolve("quarkus-run.jar")
+        val manifest =
+            "Manifest-Version: 1.0\r\n" +
+                "Main-Class: io.quarkus.bootstrap.runner.QuarkusEntryPoint\r\n" +
+                "Class-Path: app/direct.jar app/foo.jar app/sub/subdep.jar\r\n\r\n"
+        writeJar(
+            runJar,
+            mapOf(
+                "META-INF/MANIFEST.MF" to manifest.toByteArray(StandardCharsets.UTF_8),
+                "io/quarkus/bootstrap/runner/QuarkusEntryPoint.class" to buildBenignClass("io/quarkus/bootstrap/runner/QuarkusEntryPoint"),
+            ),
+        )
+
+        val loaded = XrayArtifactLoader.loadFromJar(runJar, Runtime.version().feature())
+        val directApp = loaded.units.single { it.location == "app/direct.jar" }
+        assertTrue(directApp.isAutoAppRootCandidate)
+        assertTrue(XrayArtifactRole.APP_ARCHIVE in directApp.roles)
+
+        val outerClasses = loaded.units.single { it.location == "app/foo.jar!/classes" }
+        assertFalse(outerClasses.isAutoAppRootCandidate)
+
+        val nestedDep = loaded.units.single { it.location == "app/foo.jar!/lib/dep.jar" }
+        assertFalse(nestedDep.isAutoAppRootCandidate)
+        assertFalse(XrayArtifactRole.APP_ARCHIVE in nestedDep.roles)
+        val subDep = loaded.units.single { it.location == "app/sub/subdep.jar" }
+        assertFalse(subDep.isAutoAppRootCandidate)
+        assertFalse(XrayArtifactRole.APP_ARCHIVE in subDep.roles)
     }
 
     @Test

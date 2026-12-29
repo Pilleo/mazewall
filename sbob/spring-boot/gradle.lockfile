@@ -25,6 +25,7 @@ com.github.ajalt.mordant:mordant-jvm-jna:3.1.1=ktlint,ktlintRuleset
 com.github.ajalt.mordant:mordant-jvm:3.1.1=ktlint,ktlintRuleset
 com.github.ajalt.mordant:mordant:3.1.1=ktlint,ktlintRuleset
 com.github.ben-manes.caffeine:caffeine:2.9.3=detekt,ktlint,ktlintRuleset
+com.github.luben:zstd-jni:1.6.0-3=integrationTestRuntimeClasspath
 com.google.auto.value:auto-value-annotations:1.11.0=detekt,ktlint,ktlintRuleset
 com.google.code.findbugs:jsr305:3.0.2=detekt,ktlint,ktlintRuleset
 com.google.errorprone:error_prone_annotations:2.28.0=detekt,ktlint,ktlintRuleset

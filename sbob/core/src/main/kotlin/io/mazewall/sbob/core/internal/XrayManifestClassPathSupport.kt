@@ -67,15 +67,14 @@ internal object XrayManifestClassPathSupport {
                 tokens.forEach { token -> ctx.globalGaps.add(XrayArtifactLoader.unanalyzedArtifactGap(token, "Failed to resolve JAR parent directory: ${ex.message.orEmpty()}")) }
                 return
             }
-        var accepted = 0
+        var inspected = 0
         for (token in tokens) {
-            if (accepted >= ctx.budgets.maxClassPathEntries) {
+            if (inspected >= ctx.budgets.maxClassPathEntries) {
                 ctx.globalGaps.add(XrayArtifactLoader.unanalyzedArtifactGap(token, "Manifest Class-Path entry count exceeded limit (${ctx.budgets.maxClassPathEntries})"))
                 return
             }
-            if (processClassPathToken(token, jarDir, realJarDir, ctx, depth, loadArchive)) {
-                accepted++
-            }
+            inspected++
+            processClassPathToken(token, jarDir, realJarDir, ctx, depth, loadArchive)
         }
     }
 
@@ -101,9 +100,9 @@ internal object XrayManifestClassPathSupport {
         ctx: XrayArtifactLoader.LoadContext,
         depth: Int,
         loadArchive: (ByteArray, String, Int) -> Unit,
-    ): Boolean {
-        val (relLabel, realFile) = resolveConfinedClassPathEntry(token, jarDir, realJarDir, ctx) ?: return false
-        if (!ctx.visitedClassPathFiles.add(realFile)) return false
+    ) {
+        val (relLabel, realFile) = resolveConfinedClassPathEntry(token, jarDir, realJarDir, ctx) ?: return
+        if (!ctx.visitedClassPathFiles.add(realFile)) return
         if (!XrayArtifactDiscovery.hasArchiveExtension(relLabel)) {
             ctx.globalGaps.add(XrayArtifactLoader.unanalyzedArtifactGap(token, "Manifest Class-Path entry is not a .jar or .war archive"))
         } else {
@@ -111,10 +110,18 @@ internal object XrayManifestClassPathSupport {
                 loadArchive(bytes, relLabel, depth)
             }
         }
-        return true
     }
 
-    private fun isQuarkusAppRelativePath(rel: String): Boolean = rel.endsWith(".jar", ignoreCase = true) && (rel.startsWith("app/") || rel.startsWith("quarkus/"))
+    private fun isQuarkusAppRelativePath(rel: String): Boolean {
+        val child =
+            when {
+                '!' in rel || !rel.endsWith(".jar", ignoreCase = true) -> null
+                rel.startsWith("app/") -> rel.removePrefix("app/")
+                rel.startsWith("quarkus/") -> rel.removePrefix("quarkus/")
+                else -> null
+            }
+        return !child.isNullOrEmpty() && '/' !in child
+    }
 
     private fun resolveConfinedClassPathEntry(
         token: String,

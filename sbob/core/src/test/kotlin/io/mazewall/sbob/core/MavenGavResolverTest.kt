@@ -15,17 +15,22 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URI
+import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.HexFormat
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
+import kotlin.time.measureTime
 
 class MavenGavResolverTest {
     @TempDir
@@ -177,6 +182,7 @@ class MavenGavResolverTest {
                 "com.example:a\\b:1.0",
                 "com.example:lib:1.0-SNAPSHOT",
                 "com.example:lib:1.0-snapshot",
+                "com.example:lib:1.0-20231001.123456-1",
                 "com.example:lib:1.0 ",
                 "com.example:lib:1.0:",
             )
@@ -209,6 +215,7 @@ class MavenGavResolverTest {
 
         // Live redirect refusal + offline mode + socket timeout
         val hits = AtomicInteger(0)
+        val slowRelease = CountDownLatch(1)
         val redirectServer =
             startServer { ex ->
                 ex.responseHeaders.add("Location", "http://example.com/evil.pom")
@@ -217,7 +224,7 @@ class MavenGavResolverTest {
         val slowServer =
             startServer { ex ->
                 hits.incrementAndGet()
-                Thread.sleep(600L)
+                slowRelease.await(2, TimeUnit.SECONDS)
                 sendStatus(ex, 404, "slow")
             }
         try {
@@ -251,6 +258,7 @@ class MavenGavResolverTest {
                 )
             }
         } finally {
+            slowRelease.countDown()
             redirectServer.stop(0)
             slowServer.stop(0)
         }
@@ -300,6 +308,267 @@ class MavenGavResolverTest {
                 MavenGavResolver.resolve("com.example:rng:1.0", MavenGavResolutionOptions(repositories = listOf(rangeRepo.toUri().toString()), m2CacheDir = tempDir.resolve("rng-cache")))
             }
         assertTrue(ex.message.orEmpty().contains("--no-transitive"))
+    }
+
+    @Test
+    fun `fails closed in milliseconds on billion-laughs sibling property expansion`() {
+        val repo = tempDir.resolve("laughs-repo")
+        val props =
+            buildString {
+                appendLine("<p9>${"A".repeat(16)}</p9>")
+                for (i in 8 downTo 0) {
+                    val refs = (1..8).joinToString("") { "\${p${i + 1}}" }
+                    appendLine("<p$i>$refs</p$i>")
+                }
+            }
+        writeRepoFile(
+            repo,
+            "com/example/laughs/1.0/laughs-1.0.pom",
+            """
+            <project>
+              <groupId>com.example</groupId><artifactId>laughs</artifactId><version>1.0</version>
+              <properties>$props</properties>
+              <dependencies>
+                <dependency><groupId>com.example</groupId><artifactId>dep</artifactId><version>${'$'}{p0}</version></dependency>
+              </dependencies>
+            </project>
+            """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+        )
+        val elapsed =
+            measureTime {
+                assertExit(ExitCode.ERR_INVALID_INPUT) {
+                    MavenGavResolver.resolve("com.example:laughs:1.0", MavenGavResolutionOptions(repositories = listOf(repo.toUri().toString()), m2CacheDir = tempDir.resolve("laughs-cache")))
+                }
+            }
+        assertTrue(elapsed < kotlin.time.Duration.parse("2s"), "Billion-laughs POM took too long: $elapsed")
+
+        val stepRepo = tempDir.resolve("steps-repo")
+        val stepProps =
+            buildString {
+                appendLine("<p9></p9>")
+                for (i in 8 downTo 0) {
+                    val refs = (1..120).joinToString("") { "\${p${i + 1}}" }
+                    appendLine("<p$i>$refs</p$i>")
+                }
+            }
+        writeRepoFile(
+            stepRepo,
+            "com/example/steps/1.0/steps-1.0.pom",
+            """
+            <project>
+              <groupId>com.example</groupId><artifactId>steps</artifactId><version>1.0</version>
+              <properties>$stepProps</properties>
+              <dependencies>
+                <dependency><groupId>com.example</groupId><artifactId>dep</artifactId><version>${'$'}{p0}1.0</version></dependency>
+              </dependencies>
+            </project>
+            """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+        )
+        val stepElapsed =
+            measureTime {
+                assertExit(ExitCode.ERR_INVALID_INPUT) {
+                    MavenGavResolver.resolve("com.example:steps:1.0", MavenGavResolutionOptions(repositories = listOf(stepRepo.toUri().toString()), m2CacheDir = tempDir.resolve("steps-cache")))
+                }
+            }
+        assertTrue(stepElapsed < kotlin.time.Duration.parse("2s"), "Step-budget POM took too long: $stepElapsed")
+    }
+
+    @Test
+    fun `resolves parent dependencyManagement project coordinates against ancestor not child`() {
+        val repo = tempDir.resolve("ancestor-repo")
+        writeRepoFile(
+            repo,
+            "com/example/parent/2.0.0/parent-2.0.0.pom",
+            """
+            <project>
+              <groupId>com.example</groupId><artifactId>parent</artifactId><version>2.0.0</version><packaging>pom</packaging>
+              <properties><overridable.ver>1.0.0</overridable.ver></properties>
+              <dependencyManagement>
+                <dependencies>
+                  <dependency><groupId>com.example</groupId><artifactId>sibling</artifactId><version>${'$'}{project.version}</version></dependency>
+                  <dependency><groupId>com.example</groupId><artifactId>propdep</artifactId><version>${'$'}{overridable.ver}</version></dependency>
+                </dependencies>
+              </dependencyManagement>
+            </project>
+            """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+        )
+        writeRepoFile(
+            repo,
+            "com/example/child/3.0.0/child-3.0.0.pom",
+            """
+            <project>
+              <parent><groupId>com.example</groupId><artifactId>parent</artifactId><version>2.0.0</version></parent>
+              <artifactId>child</artifactId><version>3.0.0</version>
+              <properties><overridable.ver>1.5.0</overridable.ver></properties>
+              <dependencies>
+                <dependency><groupId>com.example</groupId><artifactId>sibling</artifactId></dependency>
+                <dependency><groupId>com.example</groupId><artifactId>propdep</artifactId></dependency>
+              </dependencies>
+            </project>
+            """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+        )
+        writeRepoFile(
+            repo,
+            "com/example/sibling/2.0.0/sibling-2.0.0.pom",
+            "<project><groupId>com.example</groupId><artifactId>sibling</artifactId><version>2.0.0</version></project>".toByteArray(StandardCharsets.UTF_8),
+        )
+        writeRepoFile(
+            repo,
+            "com/example/propdep/1.5.0/propdep-1.5.0.pom",
+            "<project><groupId>com.example</groupId><artifactId>propdep</artifactId><version>1.5.0</version></project>".toByteArray(StandardCharsets.UTF_8),
+        )
+        writeRepoFile(repo, "com/example/child/3.0.0/child-3.0.0.jar", buildTinyJar("c.txt", "c"))
+        writeRepoFile(repo, "com/example/sibling/2.0.0/sibling-2.0.0.jar", buildTinyJar("s.txt", "s"))
+        writeRepoFile(repo, "com/example/propdep/1.5.0/propdep-1.5.0.jar", buildTinyJar("p.txt", "p"))
+
+        val resolved =
+            MavenGavResolver.resolve(
+                "com.example:child:3.0.0",
+                MavenGavResolutionOptions(repositories = listOf(repo.toUri().toString()), m2CacheDir = tempDir.resolve("ancestor-cache")),
+            )
+        assertEquals(
+            listOf("com.example:child:3.0.0", "com.example:sibling:2.0.0", "com.example:propdep:1.5.0"),
+            resolved.resolvedCoordinates.map { it.displayCoordinates },
+        )
+    }
+
+    @Test
+    fun `rejects SSRF redirects userinfo URLs cross-port loopback malformed file URIs and oversized sidecars`() {
+        val blockedTargets =
+            listOf(
+                "https://169.254.169.254/latest/meta-data/",
+                "https://10.0.0.1/a.jar",
+                "https://172.16.0.1/a.jar",
+                "https://192.168.1.1/a.jar",
+                "https://100.64.0.1/a.jar",
+                "https://127.0.0.1/a.jar",
+                "https://[::1]/a.jar",
+                "https://[fc00::1]/a.jar",
+                "https://[fe80::1]/a.jar",
+                "https://0.0.0.0/a.jar",
+                "https://224.0.0.1/a.jar",
+                "https://user:pass@1.1.1.1/a.jar",
+            )
+        for (target in blockedTargets) {
+            assertExit(ExitCode.ERR_INVALID_CONFIGURATION) {
+                validateRedirectTarget(URI("https://repo.example.com/maven2/a.jar"), target)
+            }
+        }
+        // Cross-port, cross-scheme, and cross-host loopback redirects are rejected
+        assertExit(ExitCode.ERR_INVALID_CONFIGURATION) {
+            validateRedirectTarget(URI("http://127.0.0.1:8080/a.jar"), "http://127.0.0.1:9090/a.jar")
+        }
+        assertExit(ExitCode.ERR_INVALID_CONFIGURATION) {
+            validateRedirectTarget(URI("http://127.0.0.1:8080/a.jar"), "https://127.0.0.1:8080/a.jar")
+        }
+        assertExit(ExitCode.ERR_INVALID_CONFIGURATION) {
+            validateRedirectTarget(URI("http://127.0.0.1:8080/a.jar"), "http://localhost:8080/a.jar")
+        }
+        // Exact same-origin HTTP loopback redirect remains permitted for local test servers
+        val sameLoopback = validateRedirectTarget(URI("http://127.0.0.1:8080/a.jar"), "http://127.0.0.1:8080/b.jar")
+        assertEquals(URI("http://127.0.0.1:8080/b.jar"), sameLoopback)
+
+        // DNS-resolved private IP, empty result, and DNS failure fail closed
+        assertExit(ExitCode.ERR_INVALID_CONFIGURATION) {
+            validateRedirectTarget(URI("https://repo.example.com/a.jar"), "https://internal.example.com/a.jar") {
+                arrayOf(InetAddress.getByName("10.0.0.1"))
+            }
+        }
+        assertExit(ExitCode.ERR_INVALID_CONFIGURATION) {
+            validateRedirectTarget(URI("https://repo.example.com/a.jar"), "https://empty.example.com/a.jar") { emptyArray() }
+        }
+        assertExit(ExitCode.ERR_INVALID_CONFIGURATION) {
+            validateRedirectTarget(URI("https://repo.example.com/a.jar"), "https://nxdomain.example.com/a.jar") { throw UnknownHostException("nxdomain") }
+        }
+
+        // Userinfo in repo URL and malformed file://host/path URI fail closed
+        assertExit(ExitCode.ERR_INVALID_CONFIGURATION) {
+            MavenGavResolver.resolve("com.example:a:1.0", MavenGavResolutionOptions(repositories = listOf("https://user:pass@repo.example.com/maven2/"), m2CacheDir = tempDir.resolve("ui1")))
+        }
+        assertExit(ExitCode.ERR_INVALID_CONFIGURATION) {
+            MavenGavResolver.resolve("com.example:a:1.0", MavenGavResolutionOptions(repositories = listOf("file://remote-host/maven2/"), m2CacheDir = tempDir.resolve("fh1")))
+        }
+
+        // Oversized local .sha256 sidecar fails closed with ERR_INVALID_INPUT
+        val oversizedRepo = tempDir.resolve("oversized-sidecar-repo")
+        writeRepoFile(
+            oversizedRepo,
+            "com/example/big/1.0/big-1.0.pom",
+            "<project><groupId>com.example</groupId><artifactId>big</artifactId><version>1.0</version></project>".toByteArray(StandardCharsets.UTF_8),
+        )
+        writeRepoFile(
+            oversizedRepo,
+            "com/example/big/1.0/big-1.0.pom.sha256",
+            "0".repeat(8 * 1024 + 1).toByteArray(StandardCharsets.UTF_8),
+        )
+        assertExit(ExitCode.ERR_INVALID_INPUT) {
+            MavenGavResolver.resolve("com.example:big:1.0", MavenGavResolutionOptions(repositories = listOf(oversizedRepo.toUri().toString()), m2CacheDir = tempDir.resolve("oversized-cache")))
+        }
+    }
+
+    @Test
+    fun `does not downgrade SHA-256 to SHA-1 on HTTP 503 or 429 checksum failure`() {
+        val jarBytes = buildTinyJar("a.txt", "ok")
+        val pomBytes = "<project><groupId>com.example</groupId><artifactId>nodown</artifactId><version>1.0.0</version></project>".toByteArray(StandardCharsets.UTF_8)
+        val pomSha256 = sha256Hex(pomBytes)
+        val pomSha1 = sha1Hex(pomBytes)
+        val jarSha256 = sha256Hex(jarBytes)
+
+        val sha256Status = AtomicInteger(503)
+        val sha1Hits = AtomicInteger(0)
+        val primary =
+            startServer { ex ->
+                when (ex.requestURI.path) {
+                    "/maven2/com/example/nodown/1.0.0/nodown-1.0.0.pom" -> sendBytes(ex, 200, pomBytes)
+                    "/maven2/com/example/nodown/1.0.0/nodown-1.0.0.pom.sha256" -> sendStatus(ex, sha256Status.get(), "transient")
+                    "/maven2/com/example/nodown/1.0.0/nodown-1.0.0.pom.sha1" -> {
+                        sha1Hits.incrementAndGet()
+                        sendBytes(ex, 200, pomSha1.toByteArray(StandardCharsets.UTF_8))
+                    }
+                    else -> sendStatus(ex, 404, "not found")
+                }
+            }
+        val mirror =
+            startServer { ex ->
+                when (ex.requestURI.path) {
+                    "/maven2/com/example/nodown/1.0.0/nodown-1.0.0.pom" -> sendBytes(ex, 200, pomBytes)
+                    "/maven2/com/example/nodown/1.0.0/nodown-1.0.0.pom.sha256" -> sendBytes(ex, 200, pomSha256.toByteArray(StandardCharsets.UTF_8))
+                    "/maven2/com/example/nodown/1.0.0/nodown-1.0.0.jar" -> sendBytes(ex, 200, jarBytes)
+                    "/maven2/com/example/nodown/1.0.0/nodown-1.0.0.jar.sha256" -> sendBytes(ex, 200, jarSha256.toByteArray(StandardCharsets.UTF_8))
+                    else -> sendStatus(ex, 404, "not found")
+                }
+            }
+        try {
+            for (status in listOf(503, 429)) {
+                sha256Status.set(status)
+                sha1Hits.set(0)
+                assertExit(ExitCode.ERR_INVALID_INPUT) {
+                    MavenGavResolver.resolve(
+                        "com.example:nodown:1.0.0",
+                        MavenGavResolutionOptions(
+                            repositories = listOf("http://127.0.0.1:${primary.address.port}/maven2/"),
+                            m2CacheDir = tempDir.resolve("nodown-$status"),
+                        ),
+                    )
+                }
+                assertEquals(0, sha1Hits.get(), "HTTP $status on .sha256 must not fall back to .sha1")
+            }
+
+            sha256Status.set(503)
+            val recovered =
+                MavenGavResolver.resolve(
+                    "com.example:nodown:1.0.0",
+                    MavenGavResolutionOptions(
+                        repositories = listOf("http://127.0.0.1:${primary.address.port}/maven2/", "http://127.0.0.1:${mirror.address.port}/maven2/"),
+                        m2CacheDir = tempDir.resolve("nodown-fallback"),
+                    ),
+                )
+            assertEquals(1, recovered.jarPaths.size)
+            assertEquals(0, sha1Hits.get(), "Mirror fallback must occur without hitting primary .sha1")
+        } finally {
+            primary.stop(0)
+            mirror.stop(0)
+        }
     }
 
     private fun populateJacksonLikeRepo(repo: Path) {

@@ -123,7 +123,7 @@ internal object XrayArtifactLoader {
         val ctx = LoadContext(hostJdkFeature, pinnedJdkFeature, launchJarLocation = null, budgets = budgets)
         val archives = mutableListOf<Pair<String, Path>>()
         val looseClasses = mutableListOf<Pair<String, Path>>()
-        XrayArtifactDiscovery.walkDirectoryInto(rootAbs, locationPrefix = null, seenCanonicalFiles = null, archives = archives, looseClasses = looseClasses, ctx = ctx)
+        XrayArtifactDiscovery.walkDirectoryInto(rootAbs, locationPrefix = null, seenCanonicalFiles = HashSet(), archives = archives, looseClasses = looseClasses, ctx = ctx)
         archives.sortedBy { it.first }.forEach { (rel, file) ->
             readRegularFileBounded(file, rel, ctx)?.let { loadArchiveBytes(it, rel, isLaunchJar = false, ctx = ctx, depth = 0) }
         }

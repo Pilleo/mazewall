@@ -561,6 +561,7 @@ class PathRouterTest {
                 ".github/workflows/nightly-ecosystem.yml",
                 ".github/workflows/nightly-mutation.yml",
                 ".github/workflows/_publish-preview.yml",
+                ".github/workflows/_release-sbob-cli.yml",
                 "docs/",
                 ".agents/",
                 "infra/",
@@ -615,6 +616,7 @@ class PathRouterTest {
                 "GETTING_STARTED.md",
                 "SECURITY.md",
                 "AGENTS.md",
+                "jbang-catalog.json",
             )
         val outcome = GitProcess.runGit(root, "-c", "core.quotePath=false", "ls-files", "-z")
         assertEquals(0, outcome.exitCode, "git ls-files failed")
