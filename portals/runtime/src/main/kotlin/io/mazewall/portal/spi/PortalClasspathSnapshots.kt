@@ -4,11 +4,8 @@ package io.mazewall.portal.spi
 
 import io.mazewall.portal.PortalContainmentPolicy
 import java.io.File
-import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.lang.module.FindException
-import java.lang.module.ModuleFinder
 import java.net.URI
 import java.net.URISyntaxException
 import java.nio.file.FileAlreadyExistsException
@@ -30,7 +27,6 @@ import java.util.jar.Attributes
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import java.util.jar.Manifest
-import java.util.zip.ZipFile
 
 internal data class PinnedClasspathSnapshot(
     val path: Path,
@@ -39,10 +35,11 @@ internal data class PinnedClasspathSnapshot(
 
 internal class LazyPortalCacheRoot(
     private val configured: Path,
+    private val strictMode: Boolean = true,
 ) {
     private var resolved: Path? = null
 
-    fun requireDir(): Path = resolved ?: VerifiedWorkerCache.directory(configured).also { resolved = it }
+    fun requireDir(): Path = resolved ?: VerifiedWorkerCache.directory(configured, strictMode).also { resolved = it }
 }
 
 internal class PortalClasspathResolutionState(
@@ -57,6 +54,9 @@ internal class PortalClasspathResolutionState(
     val guestEntries: ArrayList<Path> = ArrayList()
     val pinned: LinkedHashMap<Path, FileIdentity> = LinkedHashMap()
     val processedSpringBootArchives: LinkedHashMap<Path, Boolean> = LinkedHashMap()
+    val discoveredAllowlist: LinkedHashSet<String> = LinkedHashSet()
+
+    fun effectiveAllowlist(): Set<String> = if (discoveredAllowlist.isEmpty()) explicitAllowlist else explicitAllowlist + discoveredAllowlist
 
     fun addTrustedModule(
         moduleName: String,
@@ -76,15 +76,7 @@ internal class PortalClasspathResolutionState(
 
 internal object PortalClasspathSnapshots {
     const val WORKER_DEPS_RESOURCE: String = "META-INF/mazewall/worker-deps.txt"
-    private const val WORKER_MODULE: String = "io.mazewall.portal.worker"
-    internal val REQUIRED_MODULES: Set<String> =
-        setOf(
-            "io.mazewall.platform",
-            "io.mazewall.enforcer",
-            "io.mazewall.portal.runtime",
-            WORKER_MODULE,
-            "kotlin.stdlib",
-        )
+    internal val REQUIRED_MODULES: Set<String> = PortalClasspathModules.REQUIRED_MODULES
     private const val MAX_SNAPSHOT_ENTRIES: Int = 16_384
     private const val MAX_SNAPSHOT_BYTES: Long = 64L * 1024L * 1024L
     private const val MAX_ALLOWLIST_BYTES: Int = 64 * 1024
@@ -96,14 +88,6 @@ internal object PortalClasspathSnapshots {
     internal val DETERMINISTIC_FILE_TIME: FileTime = FileTime.from(Instant.EPOCH)
     internal val DETERMINISTIC_LOCAL_TIME: LocalDateTime = LocalDateTime.of(1980, 1, 1, 0, 0, 0)
     private val DETERMINISTIC_LOCAL_TIME_UTC: FileTime = FileTime.from(DETERMINISTIC_LOCAL_TIME.toInstant(ZoneOffset.UTC))
-
-    private val MERGED_RUNTIME_MARKERS: Map<String, String> =
-        linkedMapOf(
-            "io/mazewall/portal/Portals.class" to "io.mazewall.portal.runtime",
-            "io/mazewall/platform/engine/NativeEngine.class" to "io.mazewall.platform",
-            "io/mazewall/enforcer/api/ProcessLockdown.class" to "io.mazewall.enforcer",
-            "io/mazewall/portal/worker/PortalWorkerMain.class" to WORKER_MODULE,
-        )
 
     fun isStrictPolicy(policy: PortalContainmentPolicy): Boolean =
         when (policy) {
@@ -201,22 +185,9 @@ internal object PortalClasspathSnapshots {
         }
     }
 
-    fun readTrustedModuleName(entry: Path): String? = readExplicitModuleName(entry)?.takeIf { it in REQUIRED_MODULES }
+    fun readTrustedModuleName(entry: Path): String? = PortalClasspathModules.readTrustedModuleName(entry)
 
-    fun readExplicitModuleName(entry: Path): String? {
-        if (!Files.isRegularFile(entry, NOFOLLOW_LINKS) || !isJarFileName(entry)) return null
-        return try {
-            ModuleFinder
-                .of(entry)
-                .findAll()
-                .singleOrNull()
-                ?.descriptor()
-                ?.takeUnless { it.isAutomatic }
-                ?.name()
-        } catch (_: FindException) {
-            null
-        }
-    }
+    fun readExplicitModuleName(entry: Path): String? = PortalClasspathModules.readExplicitModuleName(entry)
 
     fun verifyPinnedFile(
         path: Path,
@@ -246,7 +217,7 @@ internal object PortalClasspathSnapshots {
     ): PinnedClasspathSnapshot {
         val normalized = validateExplodedDirectory(directory, strictMode, trust)
         val collectedFiles = collectDirectoryFiles(normalized)
-        val snapshotsDir = VerifiedWorkerCache.directory(cacheRoot.resolve("snapshots"))
+        val snapshotsDir = VerifiedWorkerCache.directory(cacheRoot.resolve("snapshots"), strictMode)
         return writeDeterministicJarSnapshot(snapshotsDir, normalized, collectedFiles, strictMode, trust, currentUid)
     }
 
@@ -255,11 +226,7 @@ internal object PortalClasspathSnapshots {
         strictMode: Boolean,
         trust: ClasspathTrustContext?,
     ): Path {
-        validateRawEntryChars(directory, "explodedClasspath")
-        val rawAbsolute = directory.toAbsolutePath()
-        RawPortalClasspathValidation.requireNoSymlinkChain(rawAbsolute, "explodedClasspath")
-        val normalized = rawAbsolute.normalize()
-        RawPortalClasspathValidation.requireNoSymlinkChain(normalized, "explodedClasspath")
+        val normalized = PortalClasspathModules.resolvePathForPolicy(directory, strictMode, "explodedClasspath")
         require(Files.isDirectory(normalized, NOFOLLOW_LINKS)) {
             "exploded classpath entry must be a real non-symlink directory: $normalized"
         }
@@ -416,36 +383,7 @@ internal object PortalClasspathSnapshots {
         includeGuests: Boolean,
     ): Unit = SpringBootArchiveExtractor.extract(archivePath, state, includeGuests)
 
-    fun rejectIfMergedUberJar(jarPath: Path) {
-        if (!Files.isRegularFile(jarPath, NOFOLLOW_LINKS) || !isJarFileName(jarPath)) return
-        val matched = findMergedRuntimeMarkers(jarPath)
-        if (matched.isEmpty()) return
-        val moduleName = readExplicitModuleName(jarPath)
-        val isCleanSingleModule = matched.size == 1 && moduleName == matched.single()
-        if (isCleanSingleModule) return
-        val matchedList = matched.distinct().sorted().joinToString()
-        throw IllegalArgumentException(
-            "Merged Shadow/Shade uber-JAR detected: $jarPath (contains classes from Mazewall module(s): $matchedList). " +
-                "Merged uber-JARs collapse JPMS module boundaries and break the worker trust split between " +
-                "--module-path (5 trusted named modules with --enable-native-access=io.mazewall.platform,io.mazewall.enforcer) " +
-                "and --guest-classpath (post-TSYNC URLClassLoader with zero native access). " +
-                "Remediation: (1) package with Spring Boot bootJar and declare guest JARs in $WORKER_DEPS_RESOURCE " +
-                "or PortalIsolateConfig.guestJarAllowlist, (2) distribute the 5 Mazewall runtime JARs separately " +
-                "alongside your guest JAR (Gradle installDist / Maven dependency copy), or (3) exclude Mazewall " +
-                "runtime modules from Shadow/Shade relocation and keep them on --module-path.",
-        )
-    }
-
-    private fun findMergedRuntimeMarkers(jarPath: Path): List<String> =
-        try {
-            ZipFile(jarPath.toFile()).use { zip ->
-                MERGED_RUNTIME_MARKERS.entries
-                    .filter { (classEntry, _) -> zip.getEntry(classEntry) != null }
-                    .map { it.value }
-            }
-        } catch (_: IOException) {
-            emptyList()
-        }
+    fun rejectIfMergedUberJar(jarPath: Path): Unit = PortalClasspathModules.rejectIfMergedUberJar(jarPath)
 
     internal fun publishReadOnlyJar(
         staging: Path,
@@ -537,7 +475,9 @@ internal object PortalClasspathSnapshots {
         require(mode == STRICT_READ_ONLY_MODE) {
             "$label must have mode 0400 (got ${mode.toString(OCTAL_RADIX).padStart(MODE_OCTAL_WIDTH, '0')}): $path"
         }
-        require(uid == expectedUid) { "$label owned by unexpected uid $uid (expected $expectedUid): $path" }
+        if (expectedUid >= 0L) {
+            require(uid == expectedUid) { "$label owned by unexpected uid $uid (expected $expectedUid): $path" }
+        }
         return FileIdentity(
             dev = (attrs.getValue("dev") as Number).toLong(),
             ino = (attrs.getValue("ino") as Number).toLong(),

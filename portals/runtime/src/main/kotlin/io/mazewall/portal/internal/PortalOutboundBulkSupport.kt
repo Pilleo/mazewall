@@ -21,6 +21,7 @@ import io.mazewall.platform.fd.close
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalBlob
+import io.mazewall.portal.PortalBlobSupport
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalContainmentPolicy
 import io.mazewall.portal.PortalInvocationEvidence
@@ -161,23 +162,52 @@ internal fun invokeOutboundBlobFlow(
                     method = request.method,
                     payload = payload,
                     fds = fds,
-                    decodeReply = { replyBytes ->
-                        if (replyBytes.size.toLong() > request.maxBulkOutputBytes) {
-                            throw PortalMalformedPayloadException(
-                                "outbound portal blob size ${replyBytes.size} exceeds maxBulkOutputBytes ${request.maxBulkOutputBytes}",
-                            )
-                        }
-                        PortalBlob.fromInlineBytes(replyBytes)
-                    },
+                    decodeReply = { replyBytes -> decodeDevOutboundBlob(replyBytes, request.maxBulkOutputBytes) },
                     deadline = callDeadline,
                     replyLease = replyLease,
                 )
             }
         },
-        replyProfile = if (useLinuxMemfd) ReplyBudgetProfile.FLAT_SCALAR else ReplyBudgetProfile.RAW,
+        replyProfile = if (useLinuxMemfd) ReplyBudgetProfile.FLAT_SCALAR else ReplyBudgetProfile.STRUCTURED,
         finish = { it },
     )
 }
+
+// SUPPRESSION-RATIONALE: [ownership-transfer] Returned PortalBlob transfers ownership to the caller.
+@Suppress("MissingUseCall")
+private fun decodeDevOutboundBlob(
+    replyBytes: ByteArray,
+    maxBulkOutputBytes: Long,
+): PortalBlob {
+    val mode = replyBytes.firstOrNull() ?: malformedDevOutbound("empty dev outbound portal blob reply")
+    return when (mode) {
+        PortalRequestWriter.BLOB_MODE_INLINE -> {
+            val inlineSize = replyBytes.size - 1
+            if (inlineSize.toLong() > maxBulkOutputBytes) {
+                malformedDevOutbound("outbound portal blob size $inlineSize exceeds maxBulkOutputBytes $maxBulkOutputBytes")
+            }
+            PortalBlob.fromInlineBytes(replyBytes.copyOfRange(1, replyBytes.size))
+        }
+        PortalRequestWriter.BLOB_MODE_DEV_FILE -> {
+            val reader = PortalCodec.Reader(replyBytes)
+            val _ = reader.byte()
+            val rawPath = reader.string()
+            val sizeBytes = reader.long()
+            reader.requireExhausted()
+            val adopted =
+                PortalBlobSupport.adoptOutboundDevBlobFile(
+                    rawPath = rawPath,
+                    expectedSizeBytes = sizeBytes,
+                    maxBulkOutputBytes = maxBulkOutputBytes,
+                    isActiveDevDir = CrossPlatformDevEndpoint::isActiveDirectory,
+                )
+            PortalBlob.fromDevTransferFile(adopted, sizeBytes, deleteOnClose = true)
+        }
+        else -> malformedDevOutbound("invalid dev outbound portal blob mode tag: $mode")
+    }
+}
+
+private fun malformedDevOutbound(message: String): Nothing = throw PortalMalformedPayloadException(message)
 
 private fun closeUnreturnedMemfd(
     sealedBlob: PortalBlob?,

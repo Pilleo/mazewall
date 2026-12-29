@@ -11,6 +11,7 @@ import io.mazewall.platform.process.JvmLaunchPreparation
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.portal.Capability
 import io.mazewall.portal.PortalCallException
+import io.mazewall.portal.PortalCgroupUnavailableException
 import io.mazewall.portal.PortalContainmentPolicy
 import io.mazewall.portal.PortalGrantRoots
 import io.mazewall.portal.PortalInstanceMode
@@ -27,10 +28,12 @@ import io.mazewall.portal.spi.PortalWorkerLaunchSecurity
 import java.io.IOException
 import java.nio.file.FileSystems
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.Collections
 import java.util.IdentityHashMap
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Pure-JDK owner-only (`0700`) temporary directory and short Unix socket path for
@@ -41,7 +44,21 @@ internal class CrossPlatformDevEndpoint private constructor(
     val socketPath: Path,
 ) : Retireable {
     override fun retire() {
+        activeDirs.remove(dir)
         val cleanup = ResourceRetirement()
+        cleanup.attempt {
+            if (Files.isDirectory(dir, NOFOLLOW_LINKS)) {
+                Files.list(dir).use { entries ->
+                    entries
+                        .filter {
+                            val name = it.fileName?.toString().orEmpty()
+                            name.startsWith("dev-out-") && name.endsWith(".blob") && Files.isRegularFile(it, NOFOLLOW_LINKS)
+                        }.forEach { file ->
+                            val _ = Files.deleteIfExists(file)
+                        }
+                }
+            }
+        }
         cleanup.attempt {
             val _ = Files.deleteIfExists(socketPath)
         }
@@ -54,6 +71,9 @@ internal class CrossPlatformDevEndpoint private constructor(
     companion object {
         private const val DIR_PREFIX = "mzw-"
         private const val SOCKET_FILE_NAME = "p.sock"
+        private val activeDirs: MutableSet<Path> = ConcurrentHashMap.newKeySet()
+
+        fun isActiveDirectory(dir: Path): Boolean = dir in activeDirs
 
         fun create(): CrossPlatformDevEndpoint {
             val supportsPosix =
@@ -67,7 +87,8 @@ internal class CrossPlatformDevEndpoint private constructor(
                     Files.createTempDirectory(DIR_PREFIX, attrs)
                 } else {
                     Files.createTempDirectory(DIR_PREFIX)
-                }
+                }.toRealPath()
+            activeDirs.add(dir)
             return CrossPlatformDevEndpoint(dir, dir.resolve(SOCKET_FILE_NAME))
         }
     }
@@ -135,8 +156,18 @@ internal fun validateBrokerConfiguration(
     preparationMode: PortalLaunchPreparationMode,
 ) {
     validateStatefulAndConcurrencyRules(limits, workerProfile, policy)
-    require(!workerProfile.requiresCgroup || cgroupRoot != null || launchProfile.isolatedEndpoint != null) {
-        "limited portal worker profile requires a delegated cgroup root"
+    policy.validateLaunchPolicy(
+        hasWorkerLaunch = workerLaunch != null,
+        hasIsolatedEndpoint = launchProfile.isolatedEndpoint != null,
+        isStrictLaunch = preparationMode == PortalLaunchPreparationMode.STRICT,
+        hasScopedGrantRoots = grantRoots.isScoped,
+        hasSealedSpawner = launchProfile.sealedSpawnerOverride != null,
+        hasCgroup = cgroupRoot != null || workerProfile.requiresCgroup,
+        hasGrantRoots = !grantRoots.isEmpty,
+        hasOpenFileLimit = workerProfile.resources.maxOpenFiles != null,
+    )
+    if (workerProfile.requiresCgroup && cgroupRoot == null && launchProfile.isolatedEndpoint == null) {
+        throw PortalCgroupUnavailableException("limited portal worker profile requires a delegated cgroup root")
     }
     require(launchProfile.isolatedEndpoint == null || policy.audit == null) {
         "isolated portal launch does not support a broker-owned denial collector"
@@ -148,16 +179,6 @@ internal fun validateBrokerConfiguration(
     require(launchProfile.sealedSpawnerOverride == null || policy.scratchPolicy is PortalScratchPolicy.Disabled) {
         "sealed spawner does not support broker ephemeral scratch"
     }
-    policy.validateLaunchPolicy(
-        hasWorkerLaunch = workerLaunch != null,
-        hasIsolatedEndpoint = launchProfile.isolatedEndpoint != null,
-        isStrictLaunch = preparationMode == PortalLaunchPreparationMode.STRICT,
-        hasScopedGrantRoots = grantRoots.isScoped,
-        hasSealedSpawner = launchProfile.sealedSpawnerOverride != null,
-        hasCgroup = cgroupRoot != null || workerProfile.requiresCgroup,
-        hasGrantRoots = !grantRoots.isEmpty,
-        hasOpenFileLimit = workerProfile.resources.maxOpenFiles != null,
-    )
 }
 
 private fun validateStatefulAndConcurrencyRules(

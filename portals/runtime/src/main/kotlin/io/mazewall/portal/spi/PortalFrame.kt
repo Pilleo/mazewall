@@ -59,7 +59,9 @@ public class PortalFrame(
         this(kind, requestId, method, PortalPayload(payload), fdCount)
 
     init {
-        require(payload.size <= MAX_PAYLOAD) { "payload ${payload.size} exceeds $MAX_PAYLOAD" }
+        require(payload.size <= MAX_PAYLOAD) {
+            "payload ${payload.size} exceeds $MAX_PAYLOAD (consider using PortalBlob for payloads > 8 MiB)"
+        }
         require(fdCount in 0..MAX_FDS) { "fdCount $fdCount not in 0..$MAX_FDS" }
         validateFdCount(kind, fdCount)
     }

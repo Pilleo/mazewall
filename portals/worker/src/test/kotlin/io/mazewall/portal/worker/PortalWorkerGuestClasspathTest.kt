@@ -1,5 +1,6 @@
 package io.mazewall.portal.worker
 
+import io.mazewall.portal.PortalContainmentPolicy
 import io.mazewall.portal.PortalInstanceMode
 import io.mazewall.portal.PortalServiceId
 import io.mazewall.portal.PortalServiceManifest
@@ -60,6 +61,46 @@ internal class PortalWorkerGuestClasspathTest {
                 PortalWorkerGuestClasspath.parse(bad)
             }
         }
+    }
+
+    @Test
+    fun `parse canonicalizes symlinks under CrossPlatformDevOnly and rejects missing or duplicate targets`(
+        @TempDir dir: Path,
+    ) {
+        val jarA = writeJar(dir.resolve("a.jar"))
+        val symlinkJar = Files.createSymbolicLink(dir.resolve("link-a.jar"), jarA)
+        val missingJar = dir.resolve("missing.jar")
+
+        assertEquals(
+            listOf(jarA.toRealPath()),
+            PortalWorkerGuestClasspath.parse(
+                arrayOf("/tmp/portal.sock", PortalWorkerArgs.GUEST_CLASSPATH, symlinkJar.toString()),
+                PortalContainmentPolicy.CrossPlatformDevOnly,
+            ),
+        )
+        assertFailsWith<IllegalArgumentException> {
+            PortalWorkerGuestClasspath.parse(
+                arrayOf("/tmp/portal.sock", PortalWorkerArgs.GUEST_CLASSPATH, missingJar.toString()),
+                PortalContainmentPolicy.CrossPlatformDevOnly,
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            PortalWorkerGuestClasspath.parse(
+                arrayOf("/tmp/portal.sock", PortalWorkerArgs.GUEST_CLASSPATH, "$jarA${File.pathSeparator}$symlinkJar"),
+                PortalContainmentPolicy.CrossPlatformDevOnly,
+            )
+        }
+
+        val devDecision =
+            PortalWorkerMain.parseWorkerLaunchPlan(
+                arrayOf(
+                    PortalWorkerArgs.DEV_UNCONTAINED_SOCKET,
+                    dir.resolve("dev.sock").toString(),
+                    PortalWorkerArgs.GUEST_CLASSPATH,
+                    symlinkJar.toString(),
+                ),
+            ) as PortalWorkerMain.WorkerLaunchDecision.Ready
+        assertEquals(listOf(jarA.toRealPath()), devDecision.plan.guestClasspath)
     }
 
     @Test

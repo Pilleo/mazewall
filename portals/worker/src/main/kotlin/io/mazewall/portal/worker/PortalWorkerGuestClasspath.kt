@@ -1,16 +1,21 @@
 package io.mazewall.portal.worker
 
+import io.mazewall.portal.PortalContainmentPolicy
 import io.mazewall.portal.spi.PortalMeasurementBudget
 import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.spi.RawPortalClasspathValidation
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 
 /** Parses and validates `--guest-classpath` entries loaded post-Seccomp in a child `URLClassLoader`. */
 internal object PortalWorkerGuestClasspath {
-    fun parse(args: Array<String>): List<Path> {
+    fun parse(
+        args: Array<String>,
+        containmentPolicy: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict,
+    ): List<Path> {
         val raw =
             PortalWorkerArgs.optionalValue(
                 args = args,
@@ -25,6 +30,7 @@ internal object PortalWorkerGuestClasspath {
         require(entries.size in 1..PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES) {
             "guest classpath entry count out of bounds"
         }
+        val strictMode = containmentPolicy != PortalContainmentPolicy.CrossPlatformDevOnly
         val seen = LinkedHashSet<Path>(entries.size)
         val validated = ArrayList<Path>(entries.size)
         for (entry in entries) {
@@ -38,8 +44,17 @@ internal object PortalWorkerGuestClasspath {
                 "invalid guest classpath entry: $entry"
             }
             val absolute = Path.of(entry).toAbsolutePath()
-            RawPortalClasspathValidation.requireNoSymlinkChain(absolute)
-            val normalized = absolute.normalize()
+            val normalized =
+                if (strictMode) {
+                    RawPortalClasspathValidation.requireNoSymlinkChain(absolute)
+                    absolute.normalize()
+                } else {
+                    try {
+                        absolute.toRealPath()
+                    } catch (missing: IOException) {
+                        throw IllegalArgumentException("guest classpath entry does not exist: $absolute", missing)
+                    }
+                }
             require(normalized.fileName?.toString()?.endsWith(".jar", ignoreCase = true) == true) {
                 "guest classpath entries must be .jar files: $normalized"
             }

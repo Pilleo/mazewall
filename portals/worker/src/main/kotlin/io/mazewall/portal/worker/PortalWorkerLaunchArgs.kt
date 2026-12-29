@@ -26,7 +26,7 @@ internal object PortalWorkerLaunchArgs {
             }
         val idleTimeoutMs = parseIdleTimeoutMs(property("io.mazewall.portal.worker.idleTimeoutMs"))
         val rawConfig = RawPortalWorkerBootstrap.parse(args, property("io.mazewall.portal.worker.dispatchers"), containmentPolicy)
-        val guestClasspath = PortalWorkerGuestClasspath.parse(args)
+        val guestClasspath = PortalWorkerGuestClasspath.parse(args, containmentPolicy)
         val runtimeConfig =
             RuntimePortalWorkerBootstrap.parse(
                 args,

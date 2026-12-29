@@ -13,6 +13,7 @@ import io.mazewall.portal.spi.JdkUnixDomainPortalChannel
 import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalWorkerArgs
 import io.mazewall.portal.spi.PortalWorkerReady
+import io.mazewall.portal.wire.PortalAuxiliaryDescriptors
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
 import java.net.URLClassLoader
@@ -201,59 +202,65 @@ public object PortalWorkerMain {
     ) {
         PortalWorkerBootstrapShell.runWithHalt("portal worker failed") { _ ->
             PortalContainmentPolicy.requireAllowed(PortalContainmentPolicy.CrossPlatformDevOnly)
-            JdkUnixDomainPortalChannel.connect(socketPath).use { channel ->
-                val startupChannel = JdkUnixStartupChannel(channel)
-                val transport = JdkUnixWorkerTransport(channel, plan.idleTimeoutMs)
-                var rawHandle: RawPortalDispatcherHandle? = null
-                var guestLoader: URLClassLoader? = null
-                io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
-                    action = {
-                        val driver =
-                            io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
-                                action = {
-                                    val startup =
-                                        authorizeRequiredStartup(
-                                            plan = plan,
-                                            channel = startupChannel,
-                                            preExecLandlock = false,
-                                            devUncontained = true,
-                                        )
-                                    val dispatcher =
-                                        createWorkerDispatcher(
-                                            rawConfig = plan.rawConfig,
-                                            group = plan.group,
-                                            auditCanary = null,
-                                            maxResponseBytes = startup?.maxResponseBytes ?: PortalFrame.MAX_PAYLOAD,
-                                            guestClasspath = plan.guestClasspath,
-                                            onGuestLoader = { guestLoader = it },
-                                            runtimeConfig = plan.runtimeConfig,
-                                        ) { rawHandle = it }
-                                    val initialized = PortalWorkerDriver(transport, dispatcher, maxConcurrency = plan.maxConcurrency)
-                                    if (plan.parentSession != null) {
-                                        val checked = requireNotNull(startup)
-                                        channel.sendControl(
-                                            checked.toReady(PortalWorkerReady.BASELINE_DEV_UNCONTAINED).frame(),
-                                            checked.deadline,
-                                        )
-                                    } else {
-                                        PortalWorkerBootstrapShell.publishStdoutReady(READY, "portal worker")
-                                    }
-                                    initialized
-                                },
-                                rollback = { failure ->
-                                    attempt {
-                                        PortalWorkerBootstrapShell.writeBestEffortError("portal worker startup rejected", failure)
-                                    }
-                                    attempt { transport.retire() }
-                                },
-                            )
-                        driver.run()
-                    },
-                    cleanup = {
-                        attempt { rawHandle?.closeable?.close() }
-                        attempt { guestLoader?.close() }
-                    },
-                )
+            val devDir = socketPath.toAbsolutePath().parent?.toRealPath()
+            devDir?.let(PortalAuxiliaryDescriptors::enableDevBlobDirectory)
+            try {
+                JdkUnixDomainPortalChannel.connect(socketPath).use { channel ->
+                    val startupChannel = JdkUnixStartupChannel(channel)
+                    val transport = JdkUnixWorkerTransport(channel, plan.idleTimeoutMs)
+                    var rawHandle: RawPortalDispatcherHandle? = null
+                    var guestLoader: URLClassLoader? = null
+                    io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
+                        action = {
+                            val driver =
+                                io.mazewall.platform.fd.ResourceRetirement.runWithFailureRollback(
+                                    action = {
+                                        val startup =
+                                            authorizeRequiredStartup(
+                                                plan = plan,
+                                                channel = startupChannel,
+                                                preExecLandlock = false,
+                                                devUncontained = true,
+                                            )
+                                        val dispatcher =
+                                            createWorkerDispatcher(
+                                                rawConfig = plan.rawConfig,
+                                                group = plan.group,
+                                                auditCanary = null,
+                                                maxResponseBytes = startup?.maxResponseBytes ?: PortalFrame.MAX_PAYLOAD,
+                                                guestClasspath = plan.guestClasspath,
+                                                onGuestLoader = { guestLoader = it },
+                                                runtimeConfig = plan.runtimeConfig,
+                                            ) { rawHandle = it }
+                                        val initialized = PortalWorkerDriver(transport, dispatcher, maxConcurrency = plan.maxConcurrency)
+                                        if (plan.parentSession != null) {
+                                            val checked = requireNotNull(startup)
+                                            channel.sendControl(
+                                                checked.toReady(PortalWorkerReady.BASELINE_DEV_UNCONTAINED).frame(),
+                                                checked.deadline,
+                                            )
+                                        } else {
+                                            PortalWorkerBootstrapShell.publishStdoutReady(READY, "portal worker")
+                                        }
+                                        initialized
+                                    },
+                                    rollback = { failure ->
+                                        attempt {
+                                            PortalWorkerBootstrapShell.writeBestEffortError("portal worker startup rejected", failure)
+                                        }
+                                        attempt { transport.retire() }
+                                    },
+                                )
+                            driver.run()
+                        },
+                        cleanup = {
+                            attempt { rawHandle?.closeable?.close() }
+                            attempt { guestLoader?.close() }
+                        },
+                    )
+                }
+            } finally {
+                PortalAuxiliaryDescriptors.clearDevBlobDirectory()
             }
         }
     }

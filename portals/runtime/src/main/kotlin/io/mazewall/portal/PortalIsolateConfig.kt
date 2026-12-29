@@ -39,6 +39,17 @@ public data class PortalIsolateConfig(
             }
         }
 
+        internal fun validateRuntimeRequirements() {
+            if (containmentPolicy == PortalContainmentPolicy.CrossPlatformDevOnly) {
+                require(cgroupRoot == null && !workerProfile.requiresCgroup) {
+                    "PortalContainmentPolicy.CrossPlatformDevOnly does not support Linux cgroups"
+                }
+            }
+            if (workerProfile.requiresCgroup && cgroupRoot == null && launchProfile.isolatedEndpoint == null) {
+                throw PortalCgroupUnavailableException("limited portal worker profile requires a delegated cgroup root")
+            }
+        }
+
         public companion object {
             /** Returns default configuration for [Portals.isolate]. */
             @JvmStatic
