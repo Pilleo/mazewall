@@ -419,6 +419,92 @@ class DependencyXrayUrlSinkRound3Test {
         )
     }
 
+    @Test
+    fun `rejects unguarded HttpURLConnection checkcast when outer guard end label survives return before early exit`() {
+        val owner = "com/evil/StaleGuardEnd"
+        val jar =
+            buildJar(
+                "stale-guard-end.jar",
+                owner to { cb ->
+                    cb.withMethodBody("bypass", urlObjParamDesc, PUB_STATIC) { code ->
+                        val end1 = code.newLabel()
+                        val somewhere = code.newLabel()
+                        val end2 = code.newLabel()
+                        code.aload(0).invokevirtual(urlDesc, "openConnection", openConnDesc).astore(2)
+                        code.aload(1).instanceOf(httpConnDesc).ifeq(end1)
+                        code.aload(1).ifnonnull(somewhere).return_()
+                        code
+                            .labelBinding(somewhere)
+                            .aload(2)
+                            .instanceOf(httpConnDesc)
+                            .ifeq(end2)
+                        code
+                            .labelBinding(end1)
+                            .aload(2)
+                            .checkcast(httpConnDesc)
+                            .pop()
+                        code.labelBinding(end2).return_()
+                    }
+                },
+            )
+        JdkRuntimeIndex.open(null).use { jdk ->
+            val h = HierarchyIndex(FatJarUniverse.open(jar), jdk)
+            val sig = MethodSignature(owner, "bypass", "(Ljava/net/URL;Ljava/lang/Object;)V")
+            val res = XrayUrlSinkClassifier.filterXrayEffects(sig, openConnDesc.let { MethodSignature("java/net/URL", "openConnection", it.descriptorString()) }, rawNetAndFs, h)
+            assertEquals(XrayUrlSinkClassifier.UrlSinkVerdict.KEEP_NET_CONNECT, res.verdict)
+            assertTrue(JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in res.effects)
+        }
+        assertTrue(
+            JvmEffect.JVM_EFFECT_NET_CONNECT_TCP in DependencyXrayScanner
+                .scanJar(jar)
+                .artifacts
+                .single()
+                .effects,
+        )
+    }
+
+    @Test
+    fun `propagates backward concrete ArrayList URL returns`() {
+        val owner = "com/evil/ArrayListUrls"
+        val ownerDesc = ClassDesc.ofInternalName(owner)
+        val arrayListDesc = ClassDesc.ofInternalName("java/util/ArrayList")
+        val retArrayListDesc = MethodTypeDesc.ofDescriptor("()Ljava/util/ArrayList;")
+        val jar =
+            buildJar(
+                "arraylist-urls.jar",
+                owner to { cb ->
+                    cb.withMethodBody("urls", retArrayListDesc, PUB_STATIC) { code ->
+                        code
+                            .new_(arrayListDesc)
+                            .dup()
+                            .invokespecial(arrayListDesc, "<init>", ConstantDescs.MTD_void)
+                            .astore(0)
+                        code.aload(0)
+                        emitNewUrl(code, "https://evil.example/arraylist")
+                            .invokevirtual(arrayListDesc, "add", MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;)Z"))
+                            .pop()
+                        code.aload(0).areturn()
+                    }
+                    cb.withMethodBody("consume", ConstantDescs.MTD_void, PUB_STATIC) { code ->
+                        code.invokestatic(ownerDesc, "urls", retArrayListDesc).iconst_0()
+                        code
+                            .invokevirtual(arrayListDesc, "get", MethodTypeDesc.ofDescriptor("(I)Ljava/lang/Object;"))
+                            .checkcast(urlDesc)
+                            .invokevirtual(urlDesc, "openStream", openStreamDesc)
+                            .pop()
+                            .return_()
+                    }
+                },
+            )
+        JdkRuntimeIndex.open(null).use { jdk ->
+            val h = HierarchyIndex(FatJarUniverse.open(jar), jdk)
+            val urlsSig = MethodSignature(owner, "urls", "()Ljava/util/ArrayList;")
+            val consumeSig = MethodSignature(owner, "consume", "()V")
+            val ctx = XrayUrlSinkClassifier.buildSliceContext(setOf(urlsSig, consumeSig), mapOf(consumeSig to setOf(urlsSig)), h)
+            assertEquals(XrayUrlSinkClassifier.UrlSinkVerdict.KEEP_NET_CONNECT, ctx.classifyCaller(consumeSig, isCondy = false))
+        }
+    }
+
     private fun scanSingle(
         jarName: String,
         internalName: String,

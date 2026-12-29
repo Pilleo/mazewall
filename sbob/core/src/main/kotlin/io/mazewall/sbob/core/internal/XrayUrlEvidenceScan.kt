@@ -207,18 +207,20 @@ internal class XrayUrlEvidenceScan(
             is InvokeInstruction -> inspectInvoke(index, el)
             is FieldInstruction -> inspectField(el)
             is StoreInstruction -> activeSlotGuards.remove(el.slot())
-            is ReturnInstruction, is ThrowInstruction -> {
-                activeSlotGuards.clear()
-                activeEndLabels.clear()
-            }
+            is ReturnInstruction, is ThrowInstruction -> clearAllGuards()
             is BranchInstruction -> {
                 if (el.opcode() == Opcode.GOTO || el.opcode() == Opcode.GOTO_W) {
-                    activeSlotGuards.clear()
-                    activeEndLabels.clear()
+                    clearAllGuards()
                 }
             }
             else -> Unit
         }
+    }
+
+    private fun clearAllGuards() {
+        activeSlotGuards.clear()
+        activeEndLabels.clear()
+        guardEndBranchCounts.clear()
     }
 
     private fun onLabel(label: Label) {
@@ -241,13 +243,19 @@ internal class XrayUrlEvidenceScan(
         if (isPureGuardEnd) {
             activeEndLabels.remove(label)
             activeSlotGuards.values.forEach { guards ->
-                guards.removeAll { it.endLabel == label || label in it.openedUnderEnds }
+                guards.removeAll { entry ->
+                    val expired = entry.endLabel == label || label in entry.openedUnderEnds
+                    if (expired && entry.endLabel != null && entry.endLabel != label) {
+                        activeEndLabels.remove(entry.endLabel)
+                        guardEndBranchCounts.remove(entry.endLabel)
+                    }
+                    expired
+                }
             }
             activeSlotGuards.entries.removeAll { it.value.isEmpty() }
         } else if (!wasEarlyExitEntry) {
             // Unknown control-flow merge clears active slot guards conservatively.
-            activeSlotGuards.clear()
-            activeEndLabels.clear()
+            clearAllGuards()
         }
     }
 

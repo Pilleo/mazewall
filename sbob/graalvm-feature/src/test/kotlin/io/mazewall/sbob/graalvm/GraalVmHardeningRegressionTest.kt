@@ -167,6 +167,8 @@ class GraalVmHardeningRegressionTest {
                 testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = "netty-common-4.2.22evil.jar", bytes = cleanerBytes),
                 testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = "netty-common-4.2.22.Final.jar.evil.jar", bytes = cleanerBytes),
                 testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = "netty-common-4.2.22.jar.jar", bytes = cleanerBytes),
+                testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = "netty-common-4.2.22.jar-evil.jar", bytes = cleanerBytes),
+                testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = "netty-common-4.2.22-jar-evil.jar", bytes = cleanerBytes),
                 testUniverse(
                     app = emptySet(),
                     lib = setOf(cleanerOwner),

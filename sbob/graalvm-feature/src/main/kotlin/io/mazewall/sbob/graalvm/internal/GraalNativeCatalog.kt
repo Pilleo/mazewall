@@ -13,7 +13,7 @@ import java.lang.classfile.ClassModel
  * mirroring `:sbob:core`'s `JniLibraryCatalog` and `BytecodeLookupHelpers.walkSupertypesForSink`.
  */
 internal object GraalNativeCatalog {
-    private const val VERSION_SUFFIX = "-[0-9]+(?:\\.[0-9]+)*(?:[.-](?!jar(?:\\.|$))(?:[0-9]+|[a-z][a-z0-9]*))*\\.jar$"
+    private const val VERSION_SUFFIX = "-[0-9]+(?:\\.[0-9]+)*(?:[.-](?!jar(?:[.-]|$))(?:[0-9]+|[a-z][a-z0-9]*))*\\.jar$"
 
     private val jniEpollEffects: Set<JvmEffect> =
         setOf(
