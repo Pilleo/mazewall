@@ -13,7 +13,7 @@ Auto-generated L1 boundary atlas (structural topology only). Regenerate with `./
 | Metric | Count | Details |
 |---|---|---|
 | Published modules | 19 | Listed in the module table below |
-| Production `main()` entrypoints | 11 | Listed in the entrypoint table below |
+| Production `main()` entrypoints | 12 | Listed in the entrypoint table below |
 | Seccomp BPF composers | 2 | `BpfFilter.kt`, `BpfRuleCompiler.kt` |
 | Landlock appliers | 8 | `ProcessLockdown.kt`, `ConfinedHelperConfinement.kt`, `SocketHelperMain.kt`, `SupervisorDaemon.kt`, `Landlock.kt`, `DaemonSecurityAttestation.kt`, `DaemonRunner.kt`, `ProfilerPreparationMain.kt` |
 | `*Machine.kt` state machines | 10 | `ConfinedHelperMachine.kt`, `SupervisorSessionMachine.kt`, `SeccompConnectionMachine.kt`, `UnixListenDaemonMachine.kt`, `PortalBrokerCallMachine.kt`, `PortalIsolatedLauncherSessionMachine.kt`, `PortalWorkerMachine.kt`, `TraceListenerMachine.kt`, `ProfilerSessionMachine.kt`, `HotSpotSessionMachine.kt` |
@@ -108,6 +108,7 @@ flowchart LR
 
 | Module | Entrypoint | Source Path |
 |---|---|---|
+| `:enforcer` | `LiveCorridorProbeMain` | `enforcer/src/main/kotlin/io/mazewall/enforcer/api/execution/LiveCorridorProbeMain.kt` |
 | `:enforcer` | `SocketHelperMain` | `enforcer/src/main/kotlin/io/mazewall/enforcer/internal/supervisor/SocketHelperMain.kt` |
 | `:enforcer` | `SupervisorDaemon` | `enforcer/src/main/kotlin/io/mazewall/enforcer/internal/supervisor/SupervisorDaemon.kt` |
 | `:enforcer` | `SealedSpawnerMain` | `enforcer/src/main/kotlin/io/mazewall/enforcer/subprocess/SealedSpawnerMain.kt` |

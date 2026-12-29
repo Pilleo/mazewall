@@ -230,6 +230,45 @@ class CorridorPlanCommandTest {
                 listOf("--verify", planOut.toString(), "--artifacts", manifestPath.toString(), "--sha256-file", explicitShaFile.toString()),
             ),
         )
+
+        // Review receipt sidecar is generated and bound to plan bytes + review body
+        val reviewSidecar = tempDir.resolve("artifact-plan.json.review.txt")
+        assertTrue(Files.isRegularFile(reviewSidecar))
+        val reviewLines = Files.readAllLines(reviewSidecar)
+        assertTrue(reviewLines.last().startsWith("review_sha256="))
+        val reviewSha = reviewLines.last().removePrefix("review_sha256=")
+        assertEquals(64, reviewSha.length)
+        assertTrue(exportStdout.toString(StandardCharsets.UTF_8).contains("review_sha256=$reviewSha"))
+
+        val verifyReviewOut = ByteArrayOutputStream()
+        assertEquals(
+            0,
+            CorridorPlanCommand.execute(
+                listOf("--verify", planOut.toString(), "--artifacts", manifestPath.toString(), "--verify-review"),
+                stdout = PrintStream(verifyReviewOut, true, StandardCharsets.UTF_8),
+            ),
+        )
+        assertTrue(verifyReviewOut.toString(StandardCharsets.UTF_8).contains("review_sha256=$reviewSha"))
+
+        // Tampered review receipt fails closed
+        val tamperedReview = tempDir.resolve("tampered.review.txt")
+        Files.writeString(tamperedReview, Files.readString(reviewSidecar).replace("OBSERVATIONAL", "STALE"))
+        val tamperedErr = ByteArrayOutputStream()
+        assertEquals(
+            2,
+            CorridorPlanCommand.execute(
+                listOf(
+                    "--verify",
+                    planOut.toString(),
+                    "--artifacts",
+                    manifestPath.toString(),
+                    "--review-file",
+                    tamperedReview.toString(),
+                ),
+                stderr = PrintStream(tamperedErr, true, StandardCharsets.UTF_8),
+            ),
+        )
+        assertTrue(tamperedErr.toString(StandardCharsets.UTF_8).contains("INVALID LiveCorridorPlan review receipt"))
     }
 
     @Test
