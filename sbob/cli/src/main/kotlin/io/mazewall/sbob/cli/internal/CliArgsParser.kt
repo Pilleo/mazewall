@@ -9,6 +9,7 @@ internal data class ParsedCliArgs(
     val singleFlags: Map<String, String>,
     val multiFlags: Map<String, List<String>>,
     val booleanFlags: Set<String>,
+    val seenBooleanFlags: Set<String> = booleanFlags,
 ) {
     fun requiredSingle(flag: String): String =
         singleFlags[flag]?.takeIf { it.isNotEmpty() }
@@ -19,6 +20,8 @@ internal data class ParsedCliArgs(
     fun multi(flag: String): List<String> = multiFlags[flag].orEmpty()
 
     fun hasFlag(flag: String): Boolean = flag in booleanFlags
+
+    fun hasSeenFlag(flag: String): Boolean = flag in seenBooleanFlags
 }
 
 internal object CliArgsParser {
@@ -157,7 +160,7 @@ internal object CliArgsParser {
             index += consumeToken(args[index], args.getOrNull(index + 1), state)
         }
         require(allowed != null || "help" in state.switches) { "Unknown subcommand '$first'" }
-        return ParsedCliArgs(state.subcommand, state.singles, state.multis, state.switches)
+        return ParsedCliArgs(state.subcommand, state.singles, state.multis, state.switches, state.seenSwitches.toSet())
     }
 
     private fun consumeToken(

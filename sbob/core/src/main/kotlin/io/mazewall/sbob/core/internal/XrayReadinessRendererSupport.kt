@@ -34,25 +34,36 @@ internal object XrayReadinessRendererSupport {
                 val candStatus = candReadiness.statusFor(control)
                 val baseBlockers = baseStatus.blockingArtifacts.toSet()
                 val candBlockers = candStatus.blockingArtifacts.toSet()
-                val isIsolatedCaveatOnly =
-                    baseStatus.tier.rank == 0 &&
-                        candStatus.tier.rank == 1 &&
-                        baseline.artifacts.size < 2 &&
-                        candidate.artifacts.size >= 2 &&
-                        candStatus.blockingArtifacts.isEmpty() &&
-                        (candStatus.caveats.toSet() - baseStatus.caveats.toSet()) == setOf(XrayGuaranteeGapCode.ISOLATED_PER_JAR_ANALYSIS.name)
+                val isCaveatOnly = isIsolatedCaveatOnly(baseline, candidate, baseStatus, candStatus)
                 XrayControlReadinessDiff(
                     control = control,
                     baselineTier = baseStatus.tier,
                     candidateTier = candStatus.tier,
                     addedBlockers = candStatus.blockingArtifacts.filter { it !in baseBlockers },
                     removedBlockers = baseStatus.blockingArtifacts.filter { it !in candBlockers },
-                    regressed = candStatus.tier.rank > baseStatus.tier.rank && !isIsolatedCaveatOnly,
+                    regressed = candStatus.tier.rank > baseStatus.tier.rank && !isCaveatOnly,
                 )
             }
         val nonJvmEscalated = isNonJvmFileCountEscalated(baseline, candidate)
         return diffs to nonJvmEscalated
     }
+
+    private fun isIsolatedCaveatOnly(
+        baseline: XrayReport,
+        candidate: XrayReport,
+        baseStatus: ControlReadinessStatus,
+        candStatus: ControlReadinessStatus,
+    ): Boolean =
+        baseStatus.tier.rank == 0 &&
+            candStatus.tier.rank == 1 &&
+            baseline.artifacts.size < 2 &&
+            candidate.artifacts.size >= 2 &&
+            candStatus.blockingArtifacts.isEmpty() &&
+            (candStatus.caveats.toSet() - baseStatus.caveats.toSet()) ==
+            setOf(XrayGuaranteeGapCode.ISOLATED_PER_JAR_ANALYSIS.name) &&
+            candidate.guaranteeGaps.all {
+                it.code != XrayGuaranteeGapCode.ISOLATED_PER_JAR_ANALYSIS || it.subject == "<scan>"
+            }
 
     private fun isNonJvmFileCountEscalated(
         baseline: XrayReport,
@@ -173,14 +184,22 @@ internal object XrayReadinessRendererSupport {
 
     private fun formatBlockerDeltaText(d: XrayControlReadinessDiff): String =
         buildList {
-            if (d.addedBlockers.isNotEmpty()) add("+blockers: ${d.addedBlockers.joinToString(", ")}")
-            if (d.removedBlockers.isNotEmpty()) add("-blockers: ${d.removedBlockers.joinToString(", ")}")
+            if (d.addedBlockers.isNotEmpty()) {
+                add("+blockers: ${d.addedBlockers.joinToString(", ") { MarkdownSanitizer.sanitizeTerminal(it) }}")
+            }
+            if (d.removedBlockers.isNotEmpty()) {
+                add("-blockers: ${d.removedBlockers.joinToString(", ") { MarkdownSanitizer.sanitizeTerminal(it) }}")
+            }
         }.takeIf { it.isNotEmpty() }?.joinToString("; ", prefix = " [", postfix = "]").orEmpty()
 
     private fun formatBlockerDeltaMd(d: XrayControlReadinessDiff): String =
         buildList {
-            if (d.addedBlockers.isNotEmpty()) add("+" + d.addedBlockers.joinToString(", ") { "`$it`" })
-            if (d.removedBlockers.isNotEmpty()) add("-" + d.removedBlockers.joinToString(", ") { "`$it`" })
+            if (d.addedBlockers.isNotEmpty()) {
+                add("+" + d.addedBlockers.joinToString(", ") { MarkdownSanitizer.mdCode(it, inTable = true) })
+            }
+            if (d.removedBlockers.isNotEmpty()) {
+                add("-" + d.removedBlockers.joinToString(", ") { MarkdownSanitizer.mdCode(it, inTable = true) })
+            }
         }.joinToString("; ").ifEmpty { "—" }
 
     data class SarifReadinessFinding(

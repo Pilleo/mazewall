@@ -441,4 +441,53 @@ class KubescapeCrdDocumentParserTest {
                 append("]}")
             }
         }
+
+    @Test
+    fun `accepts BOM-prefixed CRD YAML and rejects disallowed tags and cyclic anchors`() {
+        val bomYaml =
+            "\uFEFF" +
+                """
+                apiVersion: spdx.softwarecomposition.kubescape.io/v1beta1
+                kind: ContainerProfile
+                metadata:
+                  name: bom-profile
+                spec:
+                  identifiedCallStacks: []
+                """.trimIndent()
+        assertTrue(SinkSiteReconciler.parseRuntimeTraceJson(bomYaml).isEmpty())
+        assertTrue(SinkSiteReconciler.parseKubescapeCrdDocument(bomYaml).isEmpty())
+
+        val rejected =
+            listOf(
+                """
+                apiVersion: spdx.softwarecomposition.kubescape.io/v1beta1
+                kind: ContainerProfile
+                spec:
+                  tags: !!set
+                    ? a
+                    ? b
+                """.trimIndent(),
+                """
+                apiVersion: spdx.softwarecomposition.kubescape.io/v1beta1
+                kind: ContainerProfile
+                spec:
+                  extra: !!java.util.Optional
+                    value: x
+                """.trimIndent(),
+                """
+                apiVersion: spdx.softwarecomposition.kubescape.io/v1beta1
+                kind: ContainerProfile
+                spec:
+                  a: &a
+                    b: *a
+                """.trimIndent(),
+            )
+        for (sample in rejected) {
+            val ex =
+                assertThrows(SbobFailureException::class.java, {
+                    SinkSiteReconciler.parseKubescapeCrdDocument(sample)
+                }, "Expected rejection for:\n$sample")
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, ex.exitCode)
+        }
+    }
 }

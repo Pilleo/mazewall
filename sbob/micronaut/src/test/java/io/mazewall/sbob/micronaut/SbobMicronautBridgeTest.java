@@ -1,6 +1,7 @@
 package io.mazewall.sbob.micronaut;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -10,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.mazewall.sbob.annotations.SbobScope;
 import io.mazewall.sbob.micronaut.internal.DryRunMicronautKernelBackend;
 import io.mazewall.sbob.micronaut.internal.NonServerStartupStageK1Listener;
+import io.mazewall.sbob.micronaut.internal.SbobScopeValidationVisitor;
 import io.mazewall.sbob.runtime.StageK1Receipt;
 import io.mazewall.sbob.schema.ExitCode;
 import io.mazewall.sbob.schema.JvmEffect;
@@ -20,15 +22,34 @@ import io.micronaut.context.annotation.Factory;
 import io.micronaut.context.annotation.Replaces;
 import io.micronaut.context.annotation.Requires;
 import io.micronaut.context.event.StartupEvent;
+import io.micronaut.core.convert.ArgumentConversionContext;
+import io.micronaut.core.convert.ConversionService;
+import io.micronaut.core.convert.value.MutableConvertibleValues;
 import io.micronaut.core.order.Ordered;
+import io.micronaut.expressions.context.ExpressionCompilationContextFactory;
+import io.micronaut.inject.annotation.AbstractAnnotationMetadataBuilder;
+import io.micronaut.inject.annotation.MutableAnnotationMetadata;
+import io.micronaut.inject.ast.ClassElement;
+import io.micronaut.inject.ast.Element;
+import io.micronaut.inject.ast.ElementFactory;
+import io.micronaut.inject.ast.MethodElement;
+import io.micronaut.inject.ast.annotation.ElementAnnotationMetadataFactory;
+import io.micronaut.inject.visitor.VisitorContext;
+import io.micronaut.inject.writer.GeneratedFile;
 import jakarta.inject.Singleton;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.tools.JavaCompiler;
@@ -110,7 +131,7 @@ class SbobMicronautBridgeTest {
                             .deduceEnvironment(false)
                             .start()) {
                 SbobMicronautRuntimeContext runtimeContext = context.getBean(SbobMicronautRuntimeContext.class);
-                org.junit.jupiter.api.Assertions.assertFalse(runtimeContext.isActive());
+                assertFalse(runtimeContext.isActive());
                 assertNull(runtimeContext.stageK1Receipt());
 
                 SbobMicronautStageK1Listener listener = context.getBean(SbobMicronautStageK1Listener.class);
@@ -462,12 +483,195 @@ class SbobMicronautBridgeTest {
                             "-implicit:none");
             Boolean ok =
                     compiler.getTask(diagnostics, fileManager, null, options, null, units).call();
-            org.junit.jupiter.api.Assertions.assertFalse(
+            assertFalse(
                     Boolean.TRUE.equals(ok),
                     "Expected compilation failure for " + simpleName + ", diagnostics: " + diagnostics);
             assertTrue(
                     diagnostics.toString().contains(expectedDiagnostic),
                     "Expected diagnostic containing '" + expectedDiagnostic + "' for " + simpleName + ", got: " + diagnostics);
+        }
+    }
+
+    @Test
+    void validatesNonJavacFallbackAgainstSpoofedAndMatchingScopeMetadata() {
+        String scopeAnn = "io.mazewall.sbob.annotations.SbobScope";
+        String metadataAnn = "io.mazewall.sbob.micronaut.internal.SbobScopeMetadata";
+        SbobScopeValidationVisitor visitor = new SbobScopeValidationVisitor();
+
+        MutableAnnotationMetadata directOnly = new MutableAnnotationMetadata();
+        directOnly.addDeclaredAnnotation(metadataAnn, Map.of("id", "trusted"));
+        directOnly.addAnnotation(metadataAnn, Map.of("id", "trusted"));
+        assertFallbackFails(visitor, directOnly);
+
+        MutableAnnotationMetadata spoofedBlank = new MutableAnnotationMetadata();
+        spoofedBlank.addDeclaredAnnotation(metadataAnn, Map.of("id", "trusted"));
+        spoofedBlank.addAnnotation(metadataAnn, Map.of("id", "trusted"));
+        spoofedBlank.addDeclaredAnnotation(scopeAnn, Map.of("id", ""));
+        spoofedBlank.addAnnotation(scopeAnn, Map.of("id", ""));
+        assertFallbackFails(visitor, spoofedBlank);
+
+        MutableAnnotationMetadata spoofedMismatch = new MutableAnnotationMetadata();
+        spoofedMismatch.addDeclaredAnnotation(metadataAnn, Map.of("id", "trusted"));
+        spoofedMismatch.addAnnotation(metadataAnn, Map.of("id", "trusted"));
+        spoofedMismatch.addDeclaredAnnotation(scopeAnn, Map.of("id", "other"));
+        spoofedMismatch.addAnnotation(scopeAnn, Map.of("id", "other"));
+        assertFallbackFails(visitor, spoofedMismatch);
+
+        MutableAnnotationMetadata matching = new MutableAnnotationMetadata();
+        matching.addDeclaredAnnotation(scopeAnn, Map.of("id", "orders"));
+        matching.addAnnotation(scopeAnn, Map.of("id", "orders"));
+        matching.addAnnotation(metadataAnn, Map.of("id", "orders"));
+        List<String> matchingFailures = runVisitor(visitor, matching);
+        assertTrue(matchingFailures.isEmpty(), "Expected no failures for matching scope metadata: " + matchingFailures);
+    }
+
+    private static void assertFallbackFails(
+            SbobScopeValidationVisitor visitor,
+            MutableAnnotationMetadata metadata) {
+        List<String> failures = runVisitor(visitor, metadata);
+        assertEquals(1, failures.size(), "Expected single failure diagnostic, got: " + failures);
+        assertTrue(
+                failures.getFirst().contains("@SbobScopeMetadata is internal"),
+                "Unexpected diagnostic: " + failures.getFirst());
+    }
+
+    private static List<String> runVisitor(
+            SbobScopeValidationVisitor visitor,
+            MutableAnnotationMetadata metadata) {
+        List<String> failures = new ArrayList<>();
+        ClassElement declaringType = ClassElement.of("testpkg.StubBean");
+        ClassElement voidType = ClassElement.of("void");
+        MethodElement methodElement =
+                MethodElement.of(declaringType, metadata, voidType, voidType, "work");
+        visitor.visitMethod(methodElement, new RecordingVisitorContext(failures));
+        return failures;
+    }
+
+    private static final class RecordingVisitorContext implements VisitorContext {
+        private final List<String> failures;
+
+        private RecordingVisitorContext(List<String> failures) {
+            this.failures = failures;
+        }
+
+        @Override
+        public Language getLanguage() {
+            throw new UnsupportedOperationException("Unexpected getLanguage call");
+        }
+
+        @Override
+        public ElementFactory<?, ?, ?, ?> getElementFactory() {
+            throw new UnsupportedOperationException("Unexpected getElementFactory call");
+        }
+
+        @Override
+        public ElementAnnotationMetadataFactory getElementAnnotationMetadataFactory() {
+            throw new UnsupportedOperationException("Unexpected getElementAnnotationMetadataFactory call");
+        }
+
+        @Override
+        public ExpressionCompilationContextFactory getExpressionCompilationContextFactory() {
+            throw new UnsupportedOperationException("Unexpected getExpressionCompilationContextFactory call");
+        }
+
+        @Override
+        public AbstractAnnotationMetadataBuilder<?, ?> getAnnotationMetadataBuilder() {
+            throw new UnsupportedOperationException("Unexpected getAnnotationMetadataBuilder call");
+        }
+
+        @Override
+        public void info(String message, Element element) {
+            throw new UnsupportedOperationException("Unexpected info call");
+        }
+
+        @Override
+        public void info(String message) {
+            throw new UnsupportedOperationException("Unexpected info call");
+        }
+
+        @Override
+        public void fail(String message, Element element) {
+            failures.add(message);
+        }
+
+        @Override
+        public void warn(String message, Element element) {
+            throw new UnsupportedOperationException("Unexpected warn call");
+        }
+
+        @Override
+        public Optional<GeneratedFile> visitMetaInfFile(String path, Element... originatingElements) {
+            throw new UnsupportedOperationException("Unexpected visitMetaInfFile call");
+        }
+
+        @Override
+        public Optional<GeneratedFile> visitGeneratedFile(String path) {
+            throw new UnsupportedOperationException("Unexpected visitGeneratedFile call");
+        }
+
+        @Override
+        public Optional<GeneratedFile> visitGeneratedFile(String path, Element... originatingElements) {
+            throw new UnsupportedOperationException("Unexpected visitGeneratedFile call");
+        }
+
+        @Override
+        public OutputStream visitClass(String classname, Element... originatingElements) throws IOException {
+            throw new UnsupportedOperationException("Unexpected visitClass call");
+        }
+
+        @Override
+        public void visitServiceDescriptor(String type, String classname) {
+            throw new UnsupportedOperationException("Unexpected visitServiceDescriptor call");
+        }
+
+        @Override
+        public void visitServiceDescriptor(String type, String classname, Element originatingElement) {
+            throw new UnsupportedOperationException("Unexpected visitServiceDescriptor call");
+        }
+
+        @Override
+        public void finish() {
+            throw new UnsupportedOperationException("Unexpected finish call");
+        }
+
+        @Override
+        public MutableConvertibleValues<Object> put(CharSequence key, Object value) {
+            throw new UnsupportedOperationException("Unexpected put call");
+        }
+
+        @Override
+        public MutableConvertibleValues<Object> remove(CharSequence key) {
+            throw new UnsupportedOperationException("Unexpected remove call");
+        }
+
+        @Override
+        public MutableConvertibleValues<Object> clear() {
+            throw new UnsupportedOperationException("Unexpected clear call");
+        }
+
+        @Override
+        public Set<String> names() {
+            throw new UnsupportedOperationException("Unexpected names call");
+        }
+
+        @Override
+        public Collection<Object> values() {
+            throw new UnsupportedOperationException("Unexpected values call");
+        }
+
+        @Override
+        public <T> Optional<T> get(CharSequence name, ArgumentConversionContext<T> conversionContext) {
+            throw new UnsupportedOperationException("Unexpected get call");
+        }
+
+        @Override
+        public ConversionService getConversionService() {
+            throw new UnsupportedOperationException("Unexpected getConversionService call");
+        }
+
+        @Override
+        public Iterator<Map.Entry<String, Object>> iterator() {
+            throw new UnsupportedOperationException("Unexpected iterator call");
         }
     }
 

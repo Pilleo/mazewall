@@ -119,17 +119,22 @@ internal object GradleTaskIoSupport {
         abs: Path,
         dest: Path,
     ) {
-        if (!abs.any { it.toString() == ".." }) {
-            return
-        }
-        var prefix: Path? = abs.root
+        val root = abs.root
+        val stack = ArrayDeque<Path>()
         for (part in abs) {
-            if (part.toString() == "..") {
-                return
-            }
-            prefix = if (prefix == null) part else prefix.resolve(part)
-            if (Files.isSymbolicLink(prefix)) {
-                failConfig("Refusing to traverse symlinked ancestor before '..' for output file: $dest")
+            val segment = part.toString()
+            when {
+                segment == "." -> Unit
+                segment == ".." -> {
+                    val popped = stack.removeLastOrNull()
+                    if (popped != null && Files.isSymbolicLink(popped)) {
+                        failConfig("Refusing to traverse symlinked ancestor before '..' for output file: $dest")
+                    }
+                }
+                else -> {
+                    val next = (stack.lastOrNull() ?: root)?.resolve(part) ?: part
+                    stack.addLast(next)
+                }
             }
         }
     }

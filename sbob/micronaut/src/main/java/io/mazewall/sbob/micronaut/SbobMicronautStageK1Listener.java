@@ -184,14 +184,20 @@ public class SbobMicronautStageK1Listener implements ApplicationEventListener<Se
 
     private static void logFatalErrorBeforeHalt(Error err) {
         try {
+            Throwable cause = err.getCause();
             String causeSuffix =
-                    err.getCause() != null
-                            ? " (caused by " + err.getCause().getClass().getName() + ": " + err.getCause().getMessage() + ")"
+                    cause != null
+                            ? " (caused by "
+                                    + cause.getClass().getName()
+                                    + ": "
+                                    + (cause.getMessage() != null ? cause.getMessage() : "")
+                                    + ")"
                             : "";
+            String errMessage = err.getMessage() != null ? err.getMessage() : "";
             System.err.println(
                     "[" + ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE.name()
                             + " (" + ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE.getCode() + ")] "
-                            + err.getClass().getName() + ": " + err.getMessage() + causeSuffix);
+                            + err.getClass().getName() + ": " + errMessage + causeSuffix);
         } catch (Throwable ignored) {
             // Best-effort diagnostic before immediate JVM halt.
         }

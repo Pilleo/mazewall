@@ -97,6 +97,7 @@ pitest {
             "io.mazewall.sbob.core.internal.XrayReportJsonCodec*",
             "io.mazewall.sbob.core.internal.XrayDiffRenderer*",
             "io.mazewall.sbob.core.internal.XrayUrlSinkClassifier*",
+            "io.mazewall.sbob.core.internal.XrayUrlEvidenceScan*",
             "io.mazewall.sbob.core.internal.EnforcementReadinessAnalyzer*",
             "io.mazewall.sbob.core.internal.XrayReadinessRendererSupport*",
             "io.mazewall.sbob.core.XrayReportDiffer*",

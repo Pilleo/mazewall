@@ -130,17 +130,22 @@ internal object CliFileIoSupport {
         displayPath: Path,
         label: String,
     ) {
-        if (!abs.any { it.toString() == ".." }) {
-            return
-        }
-        var prefix: Path? = abs.root
+        val root = abs.root
+        val stack = ArrayDeque<Path>()
         for (part in abs) {
-            if (part.toString() == "..") {
-                return
-            }
-            prefix = if (prefix == null) part else prefix.resolve(part)
-            if (Files.isSymbolicLink(prefix)) {
-                failConfig("Refusing to traverse symlinked ancestor before '..' for $label: $displayPath")
+            val segment = part.toString()
+            when {
+                segment == "." -> Unit
+                segment == ".." -> {
+                    val popped = stack.removeLastOrNull()
+                    if (popped != null && Files.isSymbolicLink(popped)) {
+                        failConfig("Refusing to traverse symlinked ancestor before '..' for $label: $displayPath")
+                    }
+                }
+                else -> {
+                    val next = (stack.lastOrNull() ?: root)?.resolve(part) ?: part
+                    stack.addLast(next)
+                }
             }
         }
     }

@@ -454,6 +454,115 @@ class EnforcementReadinessAnalyzerTest {
         assertFalse(html.contains("innerHTML"))
     }
 
+    @Test
+    fun `diff escalates when added second jar carries per-artifact ISOLATED_PER_JAR_ANALYSIS gap`() {
+        val base =
+            XrayReport(
+                subjectName = "base",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                artifacts = listOf(artifact(id = "com.a:one")),
+            )
+        val cand =
+            base.copy(
+                subjectName = "cand",
+                artifacts = listOf(artifact(id = "com.a:one"), artifact(id = "com.b:two")),
+                guaranteeGaps =
+                    listOf(
+                        XrayGuaranteeGap(XrayGuaranteeGapCode.ISOLATED_PER_JAR_ANALYSIS, XrayGuaranteeGapSeverity.LIMITATION, "<scan>", "iso", "iso"),
+                        XrayGuaranteeGap(XrayGuaranteeGapCode.ISOLATED_PER_JAR_ANALYSIS, XrayGuaranteeGapSeverity.LIMITATION, "com.b:two", "url param", "ext"),
+                    ),
+            )
+        val diff = XrayReportDiffer.diff(base, cand)
+        assertTrue(diff.hasReadinessRegression)
+        assertTrue(diff.hasEscalation)
+        assertTrue(diff.readinessDiffs.all { it.regressed })
+        val sarifResults =
+            Json
+                .parseToJsonElement(diff.toSarif())
+                .jsonObject["runs"]!!
+                .jsonArray[0]
+                .jsonObject["results"]!!
+                .jsonArray
+                .map { it.jsonObject }
+                .filter { it["ruleId"]!!.jsonPrimitive.content == "SBOB_XRAY_READINESS_REGRESSION" }
+        assertTrue(sarifResults.isNotEmpty())
+        assertTrue(sarifResults.all { it["level"]!!.jsonPrimitive.content == "warning" })
+    }
+
+    @Test
+    fun `renders same-tier blocker deltas, sanitizes terminal and markdown, and assigns SARIF warning vs error levels`() {
+        val nastyAdded = "evil|col`tick\u001B[31mRED\r\nSPOOF"
+        val nastyRemoved = "old|pipe`end\nLINE2"
+        val sameTierDiff =
+            XrayDiffReport(
+                baselineSubject = "base",
+                candidateSubject = "cand",
+                baselineCompleteness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                candidateCompleteness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                completenessRegressed = false,
+                baselineUnanalyzedCount = 0,
+                candidateUnanalyzedCount = 0,
+                readinessDiffs =
+                    listOf(
+                        XrayControlReadinessDiff(
+                            control = EnforcementControl.NO_NETWORK,
+                            baselineTier = ControlReadinessTier.LIBRARY_ONLY_BLOCKED,
+                            candidateTier = ControlReadinessTier.LIBRARY_ONLY_BLOCKED,
+                            addedBlockers = listOf(nastyAdded),
+                            removedBlockers = listOf(nastyRemoved),
+                            regressed = false,
+                        ),
+                    ),
+            )
+        val text = sameTierDiff.toText()
+        assertTrue("ENFORCEMENT READINESS CHANGES (regressed=false)" in text)
+        assertTrue("+blockers:" in text && "-blockers:" in text)
+        assertFalse('\u001B' in text)
+        assertTrue(text.lineSequence().none { it.startsWith("SPOOF") || it.startsWith("LINE2") })
+
+        val md = sameTierDiff.toMarkdown()
+        val row = md.lineSequence().first { it.startsWith("| `NO_NETWORK` |") }
+        assertTrue("evil\\|col" in row, "Expected escaped pipe in Markdown table row: $row")
+        assertTrue("old\\|pipe" in row, "Expected escaped pipe in removed blocker: $row")
+        assertTrue("``" in row, "Expected double-backtick fence for embedded backticks: $row")
+        assertFalse('\n' in row)
+
+        val mixedSeverityDiff =
+            sameTierDiff.copy(
+                nonJvmFileCountEscalated = true,
+                readinessDiffs =
+                    listOf(
+                        XrayControlReadinessDiff(
+                            control = EnforcementControl.NO_EXEC,
+                            baselineTier = ControlReadinessTier.STATICALLY_CLEAN,
+                            candidateTier = ControlReadinessTier.CANDIDATE_WITH_STATIC_CAVEATS,
+                            regressed = true,
+                        ),
+                        XrayControlReadinessDiff(
+                            control = EnforcementControl.NO_NETWORK,
+                            baselineTier = ControlReadinessTier.STATICALLY_CLEAN,
+                            candidateTier = ControlReadinessTier.OPAQUE_NATIVE_UNVERIFIED,
+                            regressed = true,
+                        ),
+                    ),
+            )
+        val sarifResults =
+            Json
+                .parseToJsonElement(mixedSeverityDiff.toSarif())
+                .jsonObject["runs"]!!
+                .jsonArray[0]
+                .jsonObject["results"]!!
+                .jsonArray
+                .map { it.jsonObject }
+                .filter { it["ruleId"]!!.jsonPrimitive.content == "SBOB_XRAY_READINESS_REGRESSION" }
+        val nonJvm = sarifResults.single { "sbob-xray/image" in it.toString() }
+        val rank1 = sarifResults.single { "NO_EXEC" in it["message"]!!.jsonObject["text"]!!.jsonPrimitive.content }
+        val rank2 = sarifResults.single { "NO_NETWORK" in it["message"]!!.jsonObject["text"]!!.jsonPrimitive.content }
+        assertEquals("error", nonJvm["level"]!!.jsonPrimitive.content)
+        assertEquals("warning", rank1["level"]!!.jsonPrimitive.content)
+        assertEquals("error", rank2["level"]!!.jsonPrimitive.content)
+    }
+
     private fun artifact(
         id: String,
         roles: List<XrayArtifactRole> = listOf(XrayArtifactRole.LIBRARY),

@@ -95,6 +95,38 @@ internal class HierarchyIndex(
 
     fun findMethod(sig: MethodSignature): MethodModel? = methodsByClass[sig.owner]?.get("${sig.name}${sig.descriptor}")
 
+    fun resolveDeclaringFieldOwner(
+        owner: String,
+        fieldName: String,
+        fieldDesc: String,
+    ): String {
+        val visited = HashSet<String>()
+        val queue = ArrayDeque<String>()
+        if (visited.add(owner)) {
+            queue.addLast(owner)
+        }
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            val model = parsedModels[cur] ?: continue
+            val declaresField =
+                model.fields().any {
+                    it.fieldName().stringValue() == fieldName && it.fieldTypeSymbol().descriptorString() == fieldDesc
+                }
+            if (declaresField) {
+                return cur
+            }
+            model.superclass().ifPresent { sup ->
+                val name = sup.asInternalName()
+                if (visited.add(name)) queue.addLast(name)
+            }
+            for (iface in model.interfaces()) {
+                val name = iface.asInternalName()
+                if (visited.add(name)) queue.addLast(name)
+            }
+        }
+        return owner
+    }
+
     fun methodSignaturesForClass(cls: String): Set<MethodSignature> =
         methodSignaturesCache.getOrPut(cls) {
             methodsByClass[cls]

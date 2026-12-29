@@ -2,6 +2,7 @@ package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.core.DependencyXrayOptions
 import io.mazewall.sbob.core.MethodSignature
+import io.mazewall.sbob.core.SinkOriginKind
 import io.mazewall.sbob.core.SnapshotUniverse
 import io.mazewall.sbob.core.XrayArtifactReport
 import io.mazewall.sbob.core.XrayArtifactRole
@@ -353,7 +354,14 @@ internal object XrayArtifactAnalyzer {
         outcome.phaseASinkSites.forEach { site ->
             rawSiteEffects.addAll(site.effectiveEffects)
             val result =
-                XrayUrlSinkClassifier.filterXrayEffects(site.caller, site.callee, site.effectiveEffects, outcome.classHierarchy, sliceUrlContext)
+                XrayUrlSinkClassifier.filterXrayEffects(
+                    caller = site.caller,
+                    sinkCallee = site.callee,
+                    rawEffects = site.effectiveEffects,
+                    hierarchy = outcome.classHierarchy,
+                    sliceContext = sliceUrlContext,
+                    isCondy = site.originKind == SinkOriginKind.JDK_METHOD_HANDLE,
+                )
             if (result.verdict == XrayUrlSinkClassifier.UrlSinkVerdict.SUPPRESS_EXTERNAL_URL_PARAM) {
                 acc.ambiguousExternalUrlWitnesses.add("${site.caller} -> ${site.callee}")
             }
@@ -441,7 +449,14 @@ internal object XrayArtifactAnalyzer {
         for (site in clinitOutput.rawSinkSites) {
             rawByCaller.computeIfAbsent(site.caller) { HashSet() }.addAll(site.effectiveEffects)
             val result =
-                XrayUrlSinkClassifier.filterXrayEffects(site.caller, site.callee, site.effectiveEffects, hierarchy, sliceUrlContext)
+                XrayUrlSinkClassifier.filterXrayEffects(
+                    caller = site.caller,
+                    sinkCallee = site.callee,
+                    rawEffects = site.effectiveEffects,
+                    hierarchy = hierarchy,
+                    sliceContext = sliceUrlContext,
+                    isCondy = site.originKind == SinkOriginKind.JDK_METHOD_HANDLE,
+                )
             if (result.verdict == XrayUrlSinkClassifier.UrlSinkVerdict.SUPPRESS_EXTERNAL_URL_PARAM) {
                 acc.ambiguousExternalUrlWitnesses.add("${site.caller} -> ${site.callee}")
             }

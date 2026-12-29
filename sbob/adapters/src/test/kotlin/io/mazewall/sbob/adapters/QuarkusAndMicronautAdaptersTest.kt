@@ -326,6 +326,7 @@ class QuarkusAndMicronautAdaptersTest {
                 "io/quarkus/bootstrap/runner/QuarkusEntryPoint",
                 "io/quarkus/bootstrap/runner/AotQuarkusEntryPoint",
                 "io/quarkus/bootstrap/runner/RunnerClassLoader",
+                "io/quarkus/bootstrap/runner/AotRunnerClassLoader",
             ),
             qContrib.exemptReflectiveBootstrapOwners,
         )
@@ -576,6 +577,53 @@ class QuarkusAndMicronautAdaptersTest {
                     HelidonServiceRegistryParser.parseDescriptors(badEscape.toByteArray(StandardCharsets.UTF_8), "META-INF/helidon/service-registry.json")
                 }
             assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, ex.exitCode)
+        }
+    }
+
+    @Test
+    fun `handles nested Quarkus placeholders quoted dotted handlers SmallRye booleans and slashed entryClass`() {
+        val adapter = QuarkusFastJarFrameworkAdapter()
+        val positiveConfigs =
+            listOf(
+                "quarkus.log.file.enable=\${LOG_FILE:\${FALLBACK:true}}\n",
+                "quarkus.log.file.enable=\${LOG_FILE:\${OTHER}}\n",
+                "quarkus.log.file.enable=\${A:tr}\${B:ue}\n",
+                "quarkus.log.handler.file.\"audit.log\".enable=true\n",
+                "quarkus.log.file.enable=1\n",
+                "quarkus.log.file.enable=yes\n",
+                "quarkus.log.file.enable=y\n",
+                "quarkus.log.file.enable=on\n",
+            )
+        for (content in positiveConfigs) {
+            val universe =
+                InMemoryUniverse(
+                    appClasses = mapOf("io/quarkus/runner/GeneratedMain" to buildQuarkusMain()),
+                    resources = mapOf("application.properties" to listOf(content.toByteArray(StandardCharsets.UTF_8))),
+                    mainAttributes = mapOf("Main-Class" to "io.quarkus.runner.GeneratedMain"),
+                )
+            val contrib = adapter.extract(universe, GeneratorOptions(entryClass = " /io/quarkus/runner/GeneratedMain/ "))
+            assertEquals("io/quarkus/runner/GeneratedMain", contrib.entryClassInternal)
+            assertTrue(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in contrib.additionalEffects, "Expected FS_WRITE_MUTATE for $content")
+        }
+
+        val negativeConfigs =
+            listOf(
+                "quarkus.log.handler.file.\"audit\".enable=false\nquarkus.log.handler.file.audit.path=/var/log/audit.log\n",
+                "quarkus.log.handler.file.audit.enable=false\nquarkus.log.handler.file.\"audit\".path=/var/log/audit.log\n",
+                "quarkus.log.file.enable=0\nquarkus.log.file.path=/var/log/app.log\n",
+                "quarkus.log.file.enable=no\nquarkus.log.file.path=/var/log/app.log\n",
+                "quarkus.log.file.enable=n\nquarkus.log.file.path=/var/log/app.log\n",
+                "quarkus.log.file.enable=off\nquarkus.log.file.path=/var/log/app.log\n",
+            )
+        for (content in negativeConfigs) {
+            val universe =
+                InMemoryUniverse(
+                    appClasses = mapOf("io/quarkus/runner/GeneratedMain" to buildQuarkusMain()),
+                    resources = mapOf("application.properties" to listOf(content.toByteArray(StandardCharsets.UTF_8))),
+                    mainAttributes = mapOf("Main-Class" to "io.quarkus.runner.GeneratedMain"),
+                )
+            val contrib = adapter.extract(universe, GeneratorOptions())
+            assertFalse(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in contrib.additionalEffects, "Did not expect FS_WRITE_MUTATE for $content")
         }
     }
 

@@ -19,9 +19,9 @@ import jakarta.inject.Singleton;
  * <p>Server applications continue to ratchet on {@code ServerStartupEvent} via
  * {@link SbobMicronautStageK1Listener}. Explicit non-agent test contexts are left under manual
  * control so Phase-0 pre-ratchet assertions remain deterministic. Raw {@code ApplicationContext.run()}
- * non-server apps carrying {@code micronaut-http-server-*} on the classpath should set
- * {@code micronaut.server.enabled=false} or call {@link SbobMicronautStageK1Listener#engageSteadyState}
- * explicitly.
+ * non-server apps carrying {@code micronaut-http-server-netty} on the classpath should set
+ * {@code micronaut.server.netty.enabled=false} (for non-Netty server modules, exclude the server
+ * dependency) or call {@link SbobMicronautStageK1Listener#engageSteadyState} explicitly.
  */
 @Singleton
 public final class NonServerStartupStageK1Listener

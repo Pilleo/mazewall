@@ -36,6 +36,7 @@ public data class StartupFlagCheckInput(
  */
 public object JvmRuntimeFlagValidator {
     private const val MAX_SPRING_JSON_DEPTH = 32
+    private const val MAX_SPRING_JSON_LENGTH = 1024 * 1024
     private const val SPRING_APP_JSON_NORMALIZED_KEY = "springapplicationjson"
     private val normalizedLoggingOverrideKeys =
         setOf(
@@ -273,6 +274,7 @@ public object JvmRuntimeFlagValidator {
         sourceKey: String,
         rawJson: String,
     ): String? {
+        validateJsonDepthAndSize(sourceKey, rawJson)
         val parsed =
             try {
                 Json.parseToJsonElement(rawJson)
@@ -283,6 +285,38 @@ public object JvmRuntimeFlagValidator {
             }
         val root = parsed as? JsonObject ?: failConfig("$sourceKey payload must be a JSON object")
         return scanJsonForLoggingKey(root, prefix = "", sourceKey = sourceKey, depth = 0)
+    }
+
+    private fun validateJsonDepthAndSize(
+        sourceKey: String,
+        rawJson: String,
+    ) {
+        if (rawJson.length > MAX_SPRING_JSON_LENGTH) {
+            failConfig("$sourceKey JSON payload exceeds maximum length of $MAX_SPRING_JSON_LENGTH characters")
+        }
+        var inString = false
+        var escaped = false
+        var depth = 0
+        for (ch in rawJson) {
+            if (inString) {
+                when {
+                    escaped -> escaped = false
+                    ch == '\\' -> escaped = true
+                    ch == '"' -> inString = false
+                }
+                continue
+            }
+            when (ch) {
+                '"' -> inString = true
+                '{', '[' -> {
+                    depth++
+                    if (depth > MAX_SPRING_JSON_DEPTH) {
+                        failConfig("$sourceKey JSON nesting exceeds $MAX_SPRING_JSON_DEPTH")
+                    }
+                }
+                '}', ']' -> depth = (depth - 1).coerceAtLeast(0)
+            }
+        }
     }
 
     private fun failConfig(
@@ -305,7 +339,7 @@ public object JvmRuntimeFlagValidator {
                 element.firstNotNullOfOrNull { item ->
                     scanJsonForLoggingKey(item, prefix, sourceKey, depth + 1)
                 }
-            is kotlinx.serialization.json.JsonPrimitive -> null
+            is JsonPrimitive -> null
         }
     }
 

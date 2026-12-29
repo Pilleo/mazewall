@@ -6,6 +6,7 @@ import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
 import java.io.IOException
 import java.io.StringReader
+import java.util.Locale
 import java.util.Properties
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -17,10 +18,12 @@ import java.util.Properties
 internal object QuarkusLoggingConfigAnalyzer {
     private const val LABEL = "Quarkus logging configuration"
     private const val UTF8_BOM = "\uFEFF"
+    private const val MAX_PLACEHOLDER_DEPTH = 16
     private val CONFIG_PATH_PATTERN = Regex("^(?:config/)?application(?:-[A-Za-z0-9._-]+)?\\.(?:properties|ya?ml)$")
     private val PROFILE_PREFIX_PATTERN = Regex("^%([A-Za-z0-9_,-]+)\\.(.+)$")
-    private val NAMED_HANDLER_PATTERN = Regex("^quarkus\\.log\\.handler\\.file\\.([^.]+)\\.(enable|enabled|path)$")
-    private val PLACEHOLDER_WITH_DEFAULT = Regex("^\\$\\{[^{}:]+:(.*)}$")
+    private val NAMED_HANDLER_PATTERN = Regex("^quarkus\\.log\\.handler\\.file\\.(\"[^\"]+\"|[^.]+)\\.(enable|enabled|path)$")
+    private val TRUTHY_BOOLEANS = setOf("true", "1", "yes", "y", "on")
+    private val FALSY_BOOLEANS = setOf("false", "0", "no", "n", "off")
     private const val FILE_ENABLE_KEY = "quarkus.log.file.enable"
     private const val FILE_ENABLED_KEY = "quarkus.log.file.enabled"
     private const val FILE_PATH_KEY = "quarkus.log.file.path"
@@ -115,7 +118,7 @@ internal object QuarkusLoggingConfigAnalyzer {
             }
             else -> {
                 val named = NAMED_HANDLER_PATTERN.matchEntire(key) ?: return
-                val handlerId = named.groupValues[1]
+                val handlerId = named.groupValues[1].removeSurrounding("\"")
                 val field = named.groupValues[2]
                 val state = states.computeIfAbsent(profile to handlerId) { ProfileLogState() }
                 if (field == "path") recordFilePath(state, value) else recordEnableFlag(state, value)
@@ -127,11 +130,11 @@ internal object QuarkusLoggingConfigAnalyzer {
         state: ProfileLogState,
         rawValue: String,
     ) {
-        val value = resolveDefaultExpression(rawValue)
+        val value = resolveDefaultExpression(rawValue)?.lowercase(Locale.ROOT)
         when {
             value == null -> state.explicitlyEnabled = true
-            value.equals("true", ignoreCase = true) -> state.explicitlyEnabled = true
-            value.equals("false", ignoreCase = true) -> state.explicitlyDisabled = true
+            value in TRUTHY_BOOLEANS -> state.explicitlyEnabled = true
+            value in FALSY_BOOLEANS -> state.explicitlyDisabled = true
         }
     }
 
@@ -145,13 +148,46 @@ internal object QuarkusLoggingConfigAnalyzer {
         }
     }
 
-    /** Returns the default inside `${VAR:default}`, `null` for `${VAR}` with no default, or [rawValue] if literal. */
+    /**
+     * Iteratively unwraps balanced `${VAR:default}` expressions (up to [MAX_PLACEHOLDER_DEPTH]
+     * levels). Returns `null` if any unresolved placeholder remains.
+     */
     private fun resolveDefaultExpression(rawValue: String): String? {
-        val trimmed = rawValue.trim()
-        val withDefault = PLACEHOLDER_WITH_DEFAULT.matchEntire(trimmed)
-        if (withDefault != null) {
-            return withDefault.groupValues[1].trim()
+        var current = rawValue.trim()
+        var steps = 0
+        while (steps < MAX_PLACEHOLDER_DEPTH && current.startsWith("\${")) {
+            val unwrapped = unwrapSinglePlaceholderDefault(current) ?: return null
+            current = unwrapped.trim()
+            steps++
         }
-        return if ("\${" in trimmed) null else trimmed
+        return if ("\${" in current) null else current
+    }
+
+    private fun unwrapSinglePlaceholderDefault(expr: String): String? {
+        var depth = 1
+        var colonIdx = -1
+        var i = 2
+        while (i < expr.length) {
+            when {
+                expr[i] == '$' && i + 1 < expr.length && expr[i + 1] == '{' -> {
+                    depth++
+                    i += 2
+                    continue
+                }
+                expr[i] == '}' -> {
+                    depth--
+                    if (depth == 0) {
+                        return if (i == expr.lastIndex && colonIdx >= 0) {
+                            expr.substring(colonIdx + 1, expr.lastIndex)
+                        } else {
+                            null
+                        }
+                    }
+                }
+                expr[i] == ':' && depth == 1 && colonIdx < 0 -> colonIdx = i
+            }
+            i++
+        }
+        return null
     }
 }

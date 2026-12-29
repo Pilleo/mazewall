@@ -5,12 +5,15 @@ import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.RuntimeProfileCodec
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobSealManifest
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermissions
 
@@ -30,10 +33,11 @@ public object SbobArtifactWriter {
     ): List<Path> {
         validateNotSymlinkOrDotDotSymlink(outputRoot, "outputRoot")
         val normalizedRoot = outputRoot.toAbsolutePath().normalize()
+        val metaInfDir = normalizedRoot.resolve("META-INF")
         val sbobDir = normalizedRoot.resolve(SbobSealManifest.SBOB_PREFIX.removeSuffix("/"))
-        if (Files.isSymbolicLink(sbobDir) || (Files.exists(sbobDir, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(sbobDir, LinkOption.NOFOLLOW_LINKS))) {
-            failConfig("Refusing to write SBoB artifacts through non-directory or symlinked path: $sbobDir")
-        }
+        requireDirectoryOrAbsentNoFollow(normalizedRoot, "outputRoot")
+        requireDirectoryOrAbsentNoFollow(metaInfDir, "META-INF")
+        requireDirectoryOrAbsentNoFollow(sbobDir, "META-INF/sbob")
         val sigPath = normalizedRoot.resolve(SbobSealManifest.PATH_SEAL_SIGNATURE)
         if (Files.isSymbolicLink(sigPath) || Files.isDirectory(sigPath, LinkOption.NOFOLLOW_LINKS)) {
             failConfig("Refusing to remove symlinked or directory signature path: $sigPath")
@@ -85,7 +89,24 @@ public object SbobArtifactWriter {
                 Files.deleteIfExists(tmp)
             }
         }
-        return targets.map { it.first }
+        return targets.map { it.second }
+    }
+
+    private fun requireDirectoryOrAbsentNoFollow(
+        path: Path,
+        label: String,
+    ) {
+        val attrs =
+            try {
+                Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            } catch (_: NoSuchFileException) {
+                return
+            } catch (ex: IOException) {
+                failConfig("Failed to inspect $label path '$path': ${ex.message.orEmpty()}", ex)
+            }
+        if (attrs.isSymbolicLink || !attrs.isDirectory) {
+            failConfig("Refusing to write SBoB artifacts through non-directory or symlinked $label: $path")
+        }
     }
 
     private fun validateNotSymlinkOrDotDotSymlink(
@@ -96,19 +117,28 @@ public object SbobArtifactWriter {
         if (Files.isSymbolicLink(path) || Files.isSymbolicLink(abs.normalize())) {
             failConfig("Refusing to write SBoB artifacts through symlinked $label: $path")
         }
-        if (abs.any { it.toString() == ".." }) {
-            var prefix: Path? = abs.root
-            for (part in abs) {
-                prefix = if (prefix == null) part else prefix.resolve(part)
-                if (part.toString() == "..") {
-                    break
+        val root = abs.root
+        val stack = ArrayDeque<Path>()
+        for (part in abs) {
+            val segment = part.toString()
+            when {
+                segment == "." -> Unit
+                segment == ".." -> {
+                    val popped = stack.removeLastOrNull()
+                    if (popped != null && Files.isSymbolicLink(popped)) {
+                        failConfig("Refusing to traverse symlinked ancestor before '..' for $label: $path")
+                    }
                 }
-                if (Files.isSymbolicLink(prefix)) {
-                    failConfig("Refusing to traverse symlinked ancestor before '..' for $label: $path")
+                else -> {
+                    val next = (stack.lastOrNull() ?: root)?.resolve(part) ?: part
+                    stack.addLast(next)
                 }
             }
         }
     }
 
-    private fun failConfig(message: String): Nothing = throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, message)
+    private fun failConfig(
+        message: String,
+        cause: Throwable? = null,
+    ): Nothing = throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, message, cause = cause)
 }

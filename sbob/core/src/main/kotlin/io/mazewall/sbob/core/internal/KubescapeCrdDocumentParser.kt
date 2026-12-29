@@ -7,14 +7,7 @@ import io.mazewall.sbob.core.internal.JvmEnricherDocumentParser.str
 import kotlinx.serialization.json.JsonObject
 import org.snakeyaml.engine.v2.api.Load
 import org.snakeyaml.engine.v2.api.LoadSettings
-import org.snakeyaml.engine.v2.events.AliasEvent
-import org.snakeyaml.engine.v2.events.MappingEndEvent
-import org.snakeyaml.engine.v2.events.MappingStartEvent
-import org.snakeyaml.engine.v2.events.SequenceEndEvent
-import org.snakeyaml.engine.v2.events.SequenceStartEvent
 import org.snakeyaml.engine.v2.exceptions.YamlEngineException
-import org.snakeyaml.engine.v2.parser.ParserImpl
-import org.snakeyaml.engine.v2.scanner.StreamReader
 import java.util.Locale
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -28,12 +21,11 @@ internal object KubescapeCrdDocumentParser {
     private const val API_GROUP_PREFIX = "spdx.softwarecomposition.kubescape.io/"
     private const val MAX_CODE_POINTS = 8 * 1024 * 1024
     private const val MAX_YAML_FLOW_DEPTH = 600
-    private const val DEFAULT_MAX_YAML_EVENTS = 250_000
-    private const val DEFAULT_MAX_YAML_ALIASES = 50
     private const val MAX_CALL_STACK_DEPTH = 256
     private const val MAX_PATHS_PER_ENTRY = 10_000
     private const val MAX_TOTAL_OBSERVATIONS = 100_000
     private const val SYM_PREFIX = "sym:"
+    private const val UTF8_BOM = "\uFEFF"
     private const val WORKLOAD_CONTAINER_LABEL = "kubescape.io/workload-container-name"
     private val supportedKinds = setOf("ContainerProfile", "ApplicationProfile")
     private val jvmFrameTypes = setOf("jvm", "hotspot")
@@ -49,7 +41,8 @@ internal object KubescapeCrdDocumentParser {
     }
 
     fun looksLikeYamlCrd(raw: String): Boolean {
-        val hasHeaders = apiVersionKeyRegex.containsMatchIn(raw) && kindKeyRegex.containsMatchIn(raw)
+        val normalized = raw.removePrefix(UTF8_BOM)
+        val hasHeaders = apiVersionKeyRegex.containsMatchIn(normalized) && kindKeyRegex.containsMatchIn(normalized)
         if (!hasHeaders) {
             return false
         }
@@ -103,7 +96,7 @@ internal object KubescapeCrdDocumentParser {
     }
 
     private fun parseYamlDocument(raw: String): Map<*, *> {
-        val trimmed = raw.trim()
+        val trimmed = raw.removePrefix(UTF8_BOM).trim()
         if (trimmed.isEmpty()) {
             invalidConfig("Kubescape CRD payload is blank")
         }
@@ -118,7 +111,7 @@ internal object KubescapeCrdDocumentParser {
                 .setAllowRecursiveKeys(false)
                 .setCodePointLimit(MAX_CODE_POINTS)
                 .build()
-        verifyYamlEventDepth(trimmed, settings, MAX_YAML_FLOW_DEPTH, maxAliases = 0) { msg, cause ->
+        BoundedYamlConfigLoader.verifyYamlEvents(trimmed, settings, MAX_YAML_FLOW_DEPTH, maxAliases = 0) { msg, cause ->
             invalidConfig("Kubescape CRD $msg", cause = cause)
         }
         val loaded =
@@ -126,52 +119,11 @@ internal object KubescapeCrdDocumentParser {
                 Load(settings).loadFromString(trimmed)
             } catch (ex: YamlEngineException) {
                 invalidConfig("Malformed Kubescape CRD YAML: ${ex.message ?: "parse error"}", cause = ex)
+            } catch (ex: IllegalArgumentException) {
+                invalidConfig("Malformed Kubescape CRD YAML: ${ex.message ?: "parse error"}", cause = ex)
             }
         return loaded as? Map<*, *>
             ?: invalidConfig("Expected YAML/JSON object for Kubescape CRD payload")
-    }
-
-    internal fun verifyYamlEventDepth(
-        yaml: String,
-        settings: LoadSettings,
-        maxDepth: Int,
-        maxEvents: Int = DEFAULT_MAX_YAML_EVENTS,
-        maxAliases: Int = DEFAULT_MAX_YAML_ALIASES,
-        onFailure: (String, Throwable?) -> Nothing,
-    ) {
-        var depth = 0
-        var eventCount = 0
-        var aliasCount = 0
-        try {
-            val parser = ParserImpl(settings, StreamReader(settings, yaml))
-            while (parser.hasNext()) {
-                val event = parser.next()
-                eventCount++
-                if (eventCount > maxEvents) {
-                    onFailure("YAML event count exceeds maximum limit of $maxEvents", null)
-                }
-                when (event) {
-                    is AliasEvent -> {
-                        aliasCount++
-                        if (aliasCount > maxAliases) {
-                            onFailure("YAML alias count exceeds maximum limit of $maxAliases", null)
-                        }
-                    }
-                    is MappingStartEvent, is SequenceStartEvent -> {
-                        depth++
-                        if (depth > maxDepth) {
-                            onFailure("YAML nesting depth exceeds maximum limit of $maxDepth", null)
-                        }
-                    }
-                    is MappingEndEvent, is SequenceEndEvent -> depth = (depth - 1).coerceAtLeast(0)
-                    else -> Unit
-                }
-            }
-        } catch (ex: YamlEngineException) {
-            onFailure("Malformed YAML: ${ex.message ?: "parse error"}", ex)
-        } catch (ex: IllegalArgumentException) {
-            onFailure("Malformed YAML: ${ex.message ?: "parse error"}", ex)
-        }
     }
 
     private fun collectContainerSections(spec: Map<*, *>): List<Map<*, *>> =

@@ -2,17 +2,30 @@ package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
-import org.snakeyaml.engine.v2.api.Load
 import org.snakeyaml.engine.v2.api.LoadSettings
+import org.snakeyaml.engine.v2.common.Anchor
+import org.snakeyaml.engine.v2.composer.Composer
 import org.snakeyaml.engine.v2.events.AliasEvent
+import org.snakeyaml.engine.v2.events.DocumentEndEvent
+import org.snakeyaml.engine.v2.events.Event
 import org.snakeyaml.engine.v2.events.MappingEndEvent
 import org.snakeyaml.engine.v2.events.MappingStartEvent
+import org.snakeyaml.engine.v2.events.ScalarEvent
 import org.snakeyaml.engine.v2.events.SequenceEndEvent
 import org.snakeyaml.engine.v2.events.SequenceStartEvent
 import org.snakeyaml.engine.v2.exceptions.YamlEngineException
+import org.snakeyaml.engine.v2.nodes.MappingNode
+import org.snakeyaml.engine.v2.nodes.Node
+import org.snakeyaml.engine.v2.nodes.ScalarNode
+import org.snakeyaml.engine.v2.nodes.SequenceNode
+import org.snakeyaml.engine.v2.nodes.Tag
 import org.snakeyaml.engine.v2.parser.ParserImpl
+import org.snakeyaml.engine.v2.resolver.CoreScalarResolver
+import org.snakeyaml.engine.v2.resolver.ScalarResolver
 import org.snakeyaml.engine.v2.scanner.StreamReader
+import org.snakeyaml.engine.v2.schema.CoreSchema
 import java.util.IdentityHashMap
+import java.util.Optional
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -20,7 +33,8 @@ import java.util.IdentityHashMap
  * Shared bounded `snakeyaml-engine` loader for framework logging configuration files.
  *
  * Enforces code-point, event-count, nesting-depth, alias-count (including scalar aliases),
- * cycle, and expanded-node budgets, and expands YAML `<<` merge keys deterministically.
+ * explicit-tag allowlist, cycle, duplicate-key, and expanded-node budgets, and expands YAML
+ * plain `<<` merge keys deterministically without invoking SnakeYAML's `MergeUtils.flatten()`.
  */
 public object BoundedYamlConfigLoader {
     public const val MAX_CONFIG_CODE_POINTS: Int = 4 * 1024 * 1024
@@ -29,6 +43,18 @@ public object BoundedYamlConfigLoader {
     public const val MAX_YAML_ALIASES: Int = 50
     public const val MAX_EXPANDED_NODES: Int = 25_000
     private const val UTF8_BOM: Char = '\uFEFF'
+    private val coreTagConstructors = CoreSchema().schemaTagConstructors
+    private val allowedExplicitTags =
+        setOf(
+            "!",
+            Tag.STR.value,
+            Tag.BOOL.value,
+            Tag.INT.value,
+            Tag.FLOAT.value,
+            Tag.NULL.value,
+            Tag.SEQ.value,
+            Tag.MAP.value,
+        )
 
     /** Parses a multi-document YAML string under strict resource and alias-expansion budgets. */
     public fun parseDocuments(
@@ -45,23 +71,28 @@ public object BoundedYamlConfigLoader {
                 .builder()
                 .setAllowDuplicateKeys(false)
                 .setAllowRecursiveKeys(false)
-                .setSchema(
-                    org.snakeyaml.engine.v2.schema
-                    .CoreSchema(),
-                ).setCodePointLimit(MAX_CONFIG_CODE_POINTS)
+                .setSchema(NoMergeCoreSchema())
+                .setCodePointLimit(MAX_CONFIG_CODE_POINTS)
                 .setMaxAliasesForCollections(maxAliases)
                 .build()
-        verifyEventLimits(text, settings, sourcePath, label, maxDepth, maxAliases)
-        val rawDocs =
+        verifyYamlEvents(text, settings, maxDepth, maxAliases = maxAliases) { detail, cause ->
+            failYaml(label, sourcePath, detail, cause)
+        }
+        val composedDocs =
             try {
-                Load(settings).loadAllFromString(text).toList()
+                val composer = Composer(settings, ParserImpl(settings, StreamReader(settings, text)))
+                buildList<Node> {
+                    while (composer.hasNext()) {
+                        add(composer.next())
+                    }
+                }
             } catch (ex: YamlEngineException) {
                 failYaml(label, sourcePath, ex.message.orEmpty(), ex)
             } catch (ex: IllegalArgumentException) {
                 failYaml(label, sourcePath, ex.message.orEmpty(), ex)
             }
-        val state = NormalizeState(sourcePath, label, maxDepth, maxExpandedNodes)
-        return rawDocs.map { doc -> normalizeNode(doc, depth = 0, state = state) }
+        val state = MaterializeState(sourcePath, label, maxDepth, maxExpandedNodes)
+        return composedDocs.map { doc -> materializeNode(doc, depth = 0, state = state) }
     }
 
     /** Flattens parsed YAML documents into dotted `(key, value)` pairs for non-null scalars. */
@@ -81,62 +112,124 @@ public object BoundedYamlConfigLoader {
         return out
     }
 
-    private fun verifyEventLimits(
+    /**
+     * Validates YAML parser events for event-count, alias-count, nesting-depth, explicit-tag
+     * allowlist, and open-anchor cycle constraints before constructing nodes.
+     */
+    internal fun verifyYamlEvents(
         yaml: String,
         settings: LoadSettings,
-        sourcePath: String,
-        label: String,
         maxDepth: Int,
-        maxAliases: Int,
+        maxEvents: Int = MAX_YAML_EVENTS,
+        maxAliases: Int = MAX_YAML_ALIASES,
+        onFailure: (String, Throwable?) -> Nothing,
     ) {
-        var depth = 0
-        var eventCount = 0
-        var aliasCount = 0
+        val state = EventVerifyState(maxDepth, maxEvents, maxAliases, onFailure)
         try {
             val parser = ParserImpl(settings, StreamReader(settings, yaml))
             while (parser.hasNext()) {
-                val event = parser.next()
-                eventCount++
-                if (eventCount > MAX_YAML_EVENTS) {
-                    failYaml(label, sourcePath, "event count exceeds $MAX_YAML_EVENTS")
-                }
-                when (event) {
-                    is AliasEvent -> {
-                        aliasCount++
-                        if (aliasCount > maxAliases) {
-                            failYaml(label, sourcePath, "alias count exceeds $maxAliases")
-                        }
-                    }
-                    is MappingStartEvent, is SequenceStartEvent -> {
-                        depth++
-                        if (depth > maxDepth) {
-                            failYaml(label, sourcePath, "nesting depth exceeds $maxDepth")
-                        }
-                    }
-                    is MappingEndEvent, is SequenceEndEvent -> depth = (depth - 1).coerceAtLeast(0)
-                    else -> Unit
-                }
+                state.process(parser.next())
             }
         } catch (ex: YamlEngineException) {
-            failYaml(label, sourcePath, ex.message.orEmpty(), ex)
+            onFailure("Malformed YAML: ${ex.message ?: "parse error"}", ex)
         } catch (ex: IllegalArgumentException) {
-            failYaml(label, sourcePath, ex.message.orEmpty(), ex)
+            onFailure("Malformed YAML: ${ex.message ?: "parse error"}", ex)
         }
     }
 
-    private class NormalizeState(
+    /** Disables implicit `<<` -> `Tag.MERGE` resolution so `Composer` never calls `MergeUtils.flatten()`. */
+    private class NoMergeCoreSchema : CoreSchema() {
+        override fun getScalarResolver(): ScalarResolver = CoreScalarResolver(false)
+    }
+
+    private class EventVerifyState(
+        private val maxDepth: Int,
+        private val maxEvents: Int,
+        private val maxAliases: Int,
+        private val onFailure: (String, Throwable?) -> Nothing,
+    ) {
+        private var depth: Int = 0
+        private var eventCount: Int = 0
+        private var aliasCount: Int = 0
+        private var nextNodeId: Long = 0L
+        private val openNodeStack = ArrayDeque<Long>()
+        private val openNodeSet = HashSet<Long>()
+        private val anchorToNodeId = HashMap<String, Long>()
+
+        fun process(event: Event) {
+            eventCount++
+            if (eventCount > maxEvents) {
+                onFailure("event count exceeds $maxEvents", null)
+            }
+            when (event) {
+                is AliasEvent -> handleAlias(event)
+                is MappingStartEvent -> handleCollectionStart(event.tag, event.anchor)
+                is SequenceStartEvent -> handleCollectionStart(event.tag, event.anchor)
+                is MappingEndEvent, is SequenceEndEvent -> handleCollectionEnd()
+                is ScalarEvent -> handleScalar(event)
+                is DocumentEndEvent -> anchorToNodeId.clear()
+                else -> Unit
+            }
+        }
+
+        private fun handleAlias(event: AliasEvent) {
+            aliasCount++
+            if (aliasCount > maxAliases) {
+                onFailure("alias count exceeds $maxAliases", null)
+            }
+            val aliasName = event.alias.value
+            val targetId = anchorToNodeId[aliasName]
+            if (targetId != null && targetId in openNodeSet) {
+                onFailure("recursive alias cycle on '*$aliasName'", null)
+            }
+        }
+
+        private fun handleCollectionStart(
+            tag: Optional<String>,
+            anchor: Optional<Anchor>,
+        ) {
+            verifyExplicitTag(tag)
+            depth++
+            if (depth > maxDepth) {
+                onFailure("nesting depth exceeds $maxDepth", null)
+            }
+            val nodeId = ++nextNodeId
+            openNodeStack.addLast(nodeId)
+            openNodeSet.add(nodeId)
+            anchor.orElse(null)?.let { anchorToNodeId[it.value] = nodeId }
+        }
+
+        private fun handleCollectionEnd() {
+            depth = (depth - 1).coerceAtLeast(0)
+            if (openNodeStack.isNotEmpty()) {
+                openNodeSet.remove(openNodeStack.removeLast())
+            }
+        }
+
+        private fun handleScalar(event: ScalarEvent) {
+            verifyExplicitTag(event.tag)
+            // Scalar anchors are not pushed onto openNodeStack so they shadow enclosing collection anchors properly.
+            event.anchor.orElse(null)?.let { anchorToNodeId[it.value] = ++nextNodeId }
+        }
+
+        private fun verifyExplicitTag(tag: Optional<String>) {
+            val tagValue = tag.orElse(null) ?: return
+            if (tagValue !in allowedExplicitTags) {
+                onFailure("unsupported YAML tag '$tagValue'", null)
+            }
+        }
+    }
+
+    private class MaterializeState(
         val sourcePath: String,
         val label: String,
         val maxDepth: Int,
         val maxExpandedNodes: Int,
     ) {
         var visitedNodes: Int = 0
-        val activeStack: IdentityHashMap<Any, Boolean> = IdentityHashMap()
+        val activeStack: IdentityHashMap<Node, Boolean> = IdentityHashMap()
 
-        fun enterNode(
-            node: Any,
-            depth: Int,
-        ) {
+        fun countNode(depth: Int) {
             if (depth > maxDepth) {
                 failYaml(label, sourcePath, "nesting depth exceeds $maxDepth")
             }
@@ -144,97 +237,180 @@ public object BoundedYamlConfigLoader {
             if (visitedNodes > maxExpandedNodes) {
                 failYaml(label, sourcePath, "expanded node count exceeds $maxExpandedNodes")
             }
+        }
+
+        fun enterContainer(
+            node: Node,
+            depth: Int,
+        ) {
+            countNode(depth)
             if (activeStack.put(node, java.lang.Boolean.TRUE) != null) {
                 failYaml(label, sourcePath, "recursive alias cycle")
             }
         }
 
-        fun exitNode(node: Any) {
+        fun exitContainer(node: Node) {
             activeStack.remove(node)
         }
     }
 
-    private fun normalizeNode(
-        node: Any?,
+    private fun materializeNode(
+        node: Node,
         depth: Int,
-        state: NormalizeState,
+        state: MaterializeState,
     ): Any? =
         when (node) {
-            is Map<*, *> -> normalizeMap(node, depth, state)
-            is List<*> -> normalizeList(node, depth, state)
-            else -> {
-                state.visitedNodes++
-                if (state.visitedNodes > state.maxExpandedNodes) {
-                    failYaml(state.label, state.sourcePath, "expanded node count exceeds ${state.maxExpandedNodes}")
-                }
-                node
-            }
+            is MappingNode -> materializeMapping(node, depth, state)
+            is SequenceNode -> materializeSequence(node, depth, state)
+            is ScalarNode -> materializeScalar(node, depth, state)
+            else -> failYaml(state.label, state.sourcePath, "unsupported YAML node type '${node.nodeType}'")
         }
 
-    private fun normalizeMap(
-        map: Map<*, *>,
+    private fun materializeMapping(
+        node: MappingNode,
         depth: Int,
-        state: NormalizeState,
+        state: MaterializeState,
     ): Map<Any?, Any?> {
-        state.enterNode(map, depth)
+        if (node.tag != Tag.MAP) {
+            failYaml(state.label, state.sourcePath, "unsupported YAML mapping tag '${node.tag.value}'")
+        }
+        state.enterContainer(node, depth)
         return try {
-            val out = LinkedHashMap<Any?, Any?>(map.size)
-            var mergeRaw: Any? = null
-            var hasMerge = false
-            for ((rawKey, rawValue) in map) {
-                if (rawKey == "<<") {
-                    mergeRaw = rawValue
-                    hasMerge = true
-                } else {
-                    out[rawKey] = normalizeNode(rawValue, depth + 1, state)
+            val out = LinkedHashMap<Any?, Any?>(node.value.size)
+            var mergeNode: Node? = null
+            for (tuple in node.value) {
+                val keyNode = tuple.keyNode
+                if (isPlainMergeKey(keyNode)) {
+                    requireSingleMergeKey(mergeNode, state)
+                    mergeNode = tuple.valueNode
+                    continue
                 }
+                val key = materializeNode(keyNode, depth + 1, state)
+                if (out.containsKey(key)) {
+                    failYaml(state.label, state.sourcePath, "duplicate key '${key ?: "null"}'")
+                }
+                out[key] = materializeNode(tuple.valueNode, depth + 1, state)
             }
-            if (hasMerge) {
-                applyMergeKey(out, mergeRaw, depth + 1, state)
+            if (mergeNode != null) {
+                applyMergeNode(out, mergeNode, depth, state)
             }
             out
         } finally {
-            state.exitNode(map)
+            state.exitContainer(node)
         }
     }
 
-    private fun normalizeList(
-        list: List<*>,
+    private fun requireSingleMergeKey(
+        existing: Node?,
+        state: MaterializeState,
+    ) {
+        if (existing != null) {
+            failYaml(state.label, state.sourcePath, "duplicate YAML merge key '<<'")
+        }
+    }
+
+    private fun isPlainMergeKey(keyNode: Node): Boolean =
+        keyNode is ScalarNode &&
+            keyNode.isPlain &&
+            keyNode.isResolved &&
+            keyNode.tag == Tag.STR &&
+            keyNode.value == "<<"
+
+    private fun materializeSequence(
+        node: SequenceNode,
         depth: Int,
-        state: NormalizeState,
+        state: MaterializeState,
     ): List<Any?> {
-        state.enterNode(list, depth)
+        if (node.tag != Tag.SEQ) {
+            failYaml(state.label, state.sourcePath, "unsupported YAML sequence tag '${node.tag.value}'")
+        }
+        state.enterContainer(node, depth)
         return try {
-            ArrayList<Any?>(list.size).apply {
-                for (item in list) {
-                    add(normalizeNode(item, depth + 1, state))
+            ArrayList<Any?>(node.value.size).apply {
+                for (item in node.value) {
+                    add(materializeNode(item, depth + 1, state))
                 }
             }
         } finally {
-            state.exitNode(list)
+            state.exitContainer(node)
         }
     }
 
-    private fun applyMergeKey(
-        target: MutableMap<Any?, Any?>,
-        mergeRaw: Any?,
+    private fun materializeScalar(
+        node: ScalarNode,
         depth: Int,
-        state: NormalizeState,
+        state: MaterializeState,
+    ): Any? {
+        state.countNode(depth)
+        if (node.tag == Tag.NULL || (node.isPlain && node.value == "~")) {
+            return null
+        }
+        return when (node.tag) {
+            Tag.STR, Tag.ENV_TAG -> node.value
+            Tag.BOOL, Tag.INT, Tag.FLOAT -> constructCoreScalar(node, state)
+            else -> failYaml(state.label, state.sourcePath, "unsupported YAML scalar tag '${node.tag.value}'")
+        }
+    }
+
+    private fun constructCoreScalar(
+        node: ScalarNode,
+        state: MaterializeState,
+    ): Any? {
+        val constructor =
+            coreTagConstructors[node.tag]
+                ?: failYaml(state.label, state.sourcePath, "unsupported YAML scalar tag '${node.tag.value}'")
+        return try {
+            constructor.construct(node)
+        } catch (ex: YamlEngineException) {
+            failYaml(state.label, state.sourcePath, ex.message.orEmpty(), ex)
+        } catch (ex: IllegalArgumentException) {
+            failYaml(state.label, state.sourcePath, ex.message.orEmpty(), ex)
+        }
+    }
+
+    private fun applyMergeNode(
+        target: MutableMap<Any?, Any?>,
+        mergeNode: Node,
+        depth: Int,
+        state: MaterializeState,
     ) {
-        val sources =
-            when (val normalized = normalizeNode(mergeRaw, depth, state)) {
-                is Map<*, *> -> listOf(normalized)
-                is List<*> ->
-                    normalized.map { item ->
-                        item as? Map<*, *>
-                            ?: failYaml(state.label, state.sourcePath, "YAML merge key '<<' must reference mappings")
-                    }
-                else -> failYaml(state.label, state.sourcePath, "YAML merge key '<<' must reference a mapping or sequence of mappings")
+        when (mergeNode) {
+            is MappingNode -> mergeIntoTarget(target, mergeNode, depth, state)
+            is SequenceNode -> applyMergeSequence(target, mergeNode, depth, state)
+            else -> failYaml(state.label, state.sourcePath, "YAML merge key '<<' must reference a mapping or sequence of mappings")
+        }
+    }
+
+    private fun applyMergeSequence(
+        target: MutableMap<Any?, Any?>,
+        mergeNode: SequenceNode,
+        depth: Int,
+        state: MaterializeState,
+    ) {
+        if (mergeNode.tag != Tag.SEQ) {
+            failYaml(state.label, state.sourcePath, "unsupported YAML sequence tag '${mergeNode.tag.value}'")
+        }
+        state.enterContainer(mergeNode, depth)
+        try {
+            for (item in mergeNode.value) {
+                val mapNode =
+                    item as? MappingNode
+                        ?: failYaml(state.label, state.sourcePath, "YAML merge key '<<' must reference mappings")
+                mergeIntoTarget(target, mapNode, depth, state)
             }
-        for (source in sources) {
-            for ((k, v) in source) {
-                target.putIfAbsent(k, v)
-            }
+        } finally {
+            state.exitContainer(mergeNode)
+        }
+    }
+
+    private fun mergeIntoTarget(
+        target: MutableMap<Any?, Any?>,
+        source: MappingNode,
+        depth: Int,
+        state: MaterializeState,
+    ) {
+        for ((k, v) in materializeMapping(source, depth, state)) {
+            target.putIfAbsent(k, v)
         }
     }
 

@@ -462,6 +462,76 @@ class NativeLibraryLoadGuardTest {
         assertEquals("r-x------", PosixFilePermissions.toString(Files.getPosixFilePermissions(stagedUnsafe)))
     }
 
+    @Test
+    fun `stageIfAbsent deduplicates concurrent same-digest loads with different basenames`(
+        @TempDir tempDir: Path,
+    ) {
+        val libBytes = "ELF-same-digest-diff-names".toByteArray(StandardCharsets.UTF_8)
+        val sha = Sha256.hex(libBytes)
+        val threadCount = 8
+        val libFiles = List(threadCount) { idx -> Files.write(tempDir.resolve("libalias-$idx.so"), libBytes) }
+        val evaluator =
+            NativeLibraryGuardEvaluator(
+                policy = NativeLibraryGuardPolicy(setOf(sha), denyAtStartup = false, denyAfterStageK1 = true),
+                stagingRootParent = tempDir.resolve("stage-aliases"),
+            )
+        val ready = CountDownLatch(threadCount)
+        val start = CountDownLatch(1)
+        val results = CopyOnWriteArrayList<Path>()
+        val failures = CopyOnWriteArrayList<Throwable>()
+        val workers =
+            List(threadCount) { idx ->
+                Thread.ofPlatform().name("stage-alias-$idx").start {
+                    ready.countDown()
+                    start.await()
+                    try {
+                        results.add(evaluator.verifyAndStagePath(libFiles[idx]))
+                    } catch (ex: Throwable) {
+                        failures.add(ex)
+                    }
+                }
+            }
+        assertTrue(ready.await(5, TimeUnit.SECONDS))
+        start.countDown()
+        workers.forEach { it.join(5_000L) }
+        assertTrue(failures.isEmpty(), "Unexpected alias staging failures: $failures")
+        assertEquals(threadCount, results.size)
+        val staged = results.first()
+        assertTrue(results.all { it == staged })
+        assertTrue(Files.isRegularFile(staged))
+        Files.list(staged.parent).use { entries ->
+            assertEquals(listOf(staged), entries.toList())
+        }
+        assertEquals(libBytes.toList(), Files.readAllBytes(staged).toList())
+        assertEquals("r-x------", PosixFilePermissions.toString(Files.getPosixFilePermissions(staged)))
+    }
+
+    @Test
+    fun `verifyAndStagePath re-stages when cached staged file is deleted`(
+        @TempDir tempDir: Path,
+    ) {
+        val libBytes = "ELF-restage-after-delete".toByteArray(StandardCharsets.UTF_8)
+        val sha = Sha256.hex(libBytes)
+        val libFile = Files.write(tempDir.resolve("librestage.so"), libBytes)
+        val evaluator =
+            NativeLibraryGuardEvaluator(
+                policy = NativeLibraryGuardPolicy(setOf(sha), denyAtStartup = false, denyAfterStageK1 = true),
+                stagingRootParent = tempDir.resolve("stage-restage"),
+            )
+
+        val firstStaged = evaluator.verifyAndStagePath(libFile)
+        assertTrue(Files.isRegularFile(firstStaged))
+        Files.delete(firstStaged)
+        assertFalse(Files.exists(firstStaged))
+
+        val restaged = evaluator.verifyAndStagePath(libFile)
+        assertEquals(firstStaged, restaged)
+        assertTrue(Files.isRegularFile(restaged))
+        assertEquals(libBytes.toList(), Files.readAllBytes(restaged).toList())
+        assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(restaged.parent)))
+        assertEquals("r-x------", PosixFilePermissions.toString(Files.getPosixFilePermissions(restaged)))
+    }
+
     private companion object {
         const val SHA_LEN: Int = 64
     }

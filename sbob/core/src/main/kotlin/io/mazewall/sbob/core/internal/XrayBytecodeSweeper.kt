@@ -211,7 +211,7 @@ internal object XrayBytecodeSweeper {
                 isCondy = true,
             )
         if (filterResult.verdict == XrayUrlSinkClassifier.UrlSinkVerdict.SUPPRESS_EXTERNAL_URL_PARAM) {
-            ctx.acc.ambiguousExternalUrlWitnesses.add("$caller -> $owner#$name (condy)")
+            ctx.acc.ambiguousExternalUrlWitnesses.add("$caller -> $sig")
         }
         val effects = filterResult.effects
         if (effects.isEmpty()) return

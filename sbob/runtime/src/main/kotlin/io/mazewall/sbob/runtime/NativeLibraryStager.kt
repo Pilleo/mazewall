@@ -5,6 +5,7 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystems
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
@@ -28,14 +29,14 @@ internal class NativeLibraryStager(
         bytes: ByteArray,
     ): Path {
         stagedByDigest[sha]?.let { existing ->
-            if (Files.isRegularFile(existing)) {
+            if (Files.isRegularFile(existing, LinkOption.NOFOLLOW_LINKS)) {
                 return existing
             }
         }
         val fileName = safeStagedFileName(sourcePath, sha)
         return synchronized(lockFor(sha)) {
             stagedByDigest[sha]?.let { existing ->
-                if (Files.isRegularFile(existing)) {
+                if (Files.isRegularFile(existing, LinkOption.NOFOLLOW_LINKS)) {
                     return@synchronized existing
                 }
             }
@@ -66,8 +67,12 @@ internal class NativeLibraryStager(
     ): Path {
         val digestDir = createDigestStagingDir(sha)
         val target = digestDir.resolve(fileName)
-        if (Files.isRegularFile(target)) {
-            applyPosixPermissions(target, STAGED_FILE_PERMS)
+        if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+            try {
+                applyPosixPermissions(target, STAGED_FILE_PERMS)
+            } catch (ioe: IOException) {
+                throw SecurityException("Failed to harden staged native library '$sha': ${ioe.message.orEmpty()}", ioe)
+            }
             target.toFile().deleteOnExit()
             return target
         }
@@ -96,25 +101,38 @@ internal class NativeLibraryStager(
             } catch (_: AtomicMoveNotSupportedException) {
                 Files.move(tmp, target)
             }
-        } catch (_: FileAlreadyExistsException) {
-            Files.deleteIfExists(tmp)
+        } catch (ex: FileAlreadyExistsException) {
+            deleteTempQuietly(tmp, ex)
+            if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+                throw SecurityException("Staged native library target '$sha' is not a regular file", ex)
+            }
         } catch (ioe: IOException) {
-            Files.deleteIfExists(tmp)
+            deleteTempQuietly(tmp, ioe)
             throw SecurityException("Failed to stage verified native library '$sha': ${ioe.message.orEmpty()}", ioe)
         }
     }
 
-    private fun createDigestStagingDir(sha: String): Path {
-        val digestDir = getOrCreateStagingDir().resolve("lib-$sha")
+    private fun deleteTempQuietly(
+        tmp: Path,
+        primary: Throwable,
+    ) {
         try {
+            Files.deleteIfExists(tmp)
+        } catch (cleanup: IOException) {
+            primary.addSuppressed(cleanup)
+        }
+    }
+
+    private fun createDigestStagingDir(sha: String): Path =
+        try {
+            val digestDir = getOrCreateStagingDir().resolve("lib-$sha")
             Files.createDirectories(digestDir)
             applyPosixPermissions(digestDir, STAGING_DIR_PERMS)
             digestDir.toFile().deleteOnExit()
+            digestDir
         } catch (ioe: IOException) {
             throw SecurityException("Failed to create staging directory for '$sha': ${ioe.message.orEmpty()}", ioe)
         }
-        return digestDir
-    }
 
     private fun getOrCreateStagingDir(): Path {
         stagingDirRef.get()?.let { return it }

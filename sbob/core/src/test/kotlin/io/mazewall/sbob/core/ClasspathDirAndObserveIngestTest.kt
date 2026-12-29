@@ -257,4 +257,72 @@ class ClasspathDirAndObserveIngestTest {
         assertTrue("ch/qos/logback/classic/encoder/PatternLayoutEncoder" in result.referencedClassesInternal)
         assertTrue("ch/qos/logback/classic/PatternLayout" in result.referencedClassesInternal)
     }
+
+    @Test
+    fun `preserves Multi-Release provenance across withAppPackagePrefixes openPreNativeClasspath and libraryJarMavenCoordinates`(
+        @TempDir tmp: Path,
+    ) {
+        val mrLibPath = tmp.resolve("mr-lib-1.0.0.jar")
+        val mrLibBytes = buildMrLibraryJar(mrLibPath)
+        val fatJar = tmp.resolve("boot-mr.jar")
+        JarOutputStream(Files.newOutputStream(fatJar)).use { jos ->
+            jos.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            jos.write("Manifest-Version: 1.0\nStart-Class: com.acme.app.Main\n\n".toByteArray(StandardCharsets.UTF_8))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("BOOT-INF/classes/com/acme/app/Main.class"))
+            jos.write(buildEmptyPublicClass("com.acme.app.Main"))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("BOOT-INF/lib/mr-lib-1.0.0.jar"))
+            jos.write(mrLibBytes)
+            jos.closeEntry()
+        }
+
+        val prefixed =
+            (FatJarUniverse.open(fatJar) as SnapshotUniverse)
+                .withAppPackagePrefixes(setOf("com.acme.app"))
+        assertEquals("mr-lib-1.0.0.jar", prefixed.findDefiningLibraryJar("org/dep/MrDep"))
+        assertEquals(null, prefixed.findDefiningLibraryJar("com/acme/app/MrApp"))
+        assertEquals(setOf("com.example:mr-lib"), prefixed.libraryJarMavenCoordinates("BOOT-INF/lib/mr-lib-1.0.0.jar"))
+        assertEquals(setOf("com.example:mr-lib"), prefixed.libraryJarMavenCoordinates("mr-lib-1.0.0.jar"))
+
+        val resolved = prefixed.withMultiReleaseTarget(21)
+        assertTrue("com/acme/app/MrApp" in resolved.appClassNames)
+        assertTrue("com/acme/app/MrApp" !in resolved.libraryClassNames)
+        assertTrue("org/dep/MrDep" in resolved.libraryClassNames)
+        assertEquals("mr-lib-1.0.0.jar", resolved.findDefiningLibraryJar("org/dep/MrDep"))
+        assertEquals(null, resolved.findDefiningLibraryJar("com/acme/app/MrApp"))
+
+        val classesDir = Files.createDirectories(tmp.resolve("aot-classes/com/acme/app"))
+        Files.write(classesDir.resolve("Main.class"), buildEmptyPublicClass("com.acme.app.Main"))
+        val preNative =
+            ExplodedAotUniverse.openPreNativeClasspath(
+                classesDirs = listOf(tmp.resolve("aot-classes")),
+                dependencyJars = listOf(mrLibPath),
+                entryClass = "com.acme.app.Main",
+            )
+        assertTrue("org/dep/MrDep" in preNative.libraryClassNames)
+        assertEquals("mr-lib-1.0.0.jar", preNative.findDefiningLibraryJar("org/dep/MrDep"))
+        assertEquals(setOf("com.example:mr-lib"), preNative.libraryJarMavenCoordinates("BOOT-INF/lib/mr-lib-1.0.0.jar"))
+    }
+
+    private fun buildMrLibraryJar(jarPath: Path): ByteArray {
+        JarOutputStream(Files.newOutputStream(jarPath)).use { jos ->
+            jos.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            jos.write("Manifest-Version: 1.0\nMulti-Release: true\n\n".toByteArray(StandardCharsets.UTF_8))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("META-INF/maven/com.example/mr-lib/pom.properties"))
+            jos.write("groupId=com.example\nartifactId=mr-lib\nversion=1.0.0\n".toByteArray(StandardCharsets.UTF_8))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("org/dep/Base.class"))
+            jos.write(buildEmptyPublicClass("org.dep.Base"))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("META-INF/versions/21/org/dep/MrDep.class"))
+            jos.write(buildEmptyPublicClass("org.dep.MrDep"))
+            jos.closeEntry()
+            jos.putNextEntry(JarEntry("META-INF/versions/21/com/acme/app/MrApp.class"))
+            jos.write(buildEmptyPublicClass("com.acme.app.MrApp"))
+            jos.closeEntry()
+        }
+        return Files.readAllBytes(jarPath)
+    }
 }

@@ -134,6 +134,7 @@ internal class SnapshotUniverse(
     private val identity: UniverseIdentity,
     private val index: UniverseIndex,
     private val hygieneError: SbobFailureException? = null,
+    private val baseIndex: UniverseIndex = index,
 ) : ClasspathUniverse {
     override val runtimeKind: RuntimeKind = identity.runtimeKind
     override val packagingLayout: PackagingLayout = identity.packagingLayout
@@ -156,12 +157,12 @@ internal class SnapshotUniverse(
 
     /** Returns this universe with Multi-Release overlays resolved for [targetFeature] (identity and hashes unchanged). */
     fun withMultiReleaseTarget(targetFeature: Int): SnapshotUniverse {
-        val resolved = index.resolvedFor(targetFeature)
-        return if (resolved === index) this else SnapshotUniverse(identity, resolved, hygieneError)
+        val resolved = baseIndex.resolvedFor(targetFeature)
+        return if (resolved === index) this else SnapshotUniverse(identity, resolved, hygieneError, baseIndex)
     }
 
     /** Returns this universe with an updated [jarName] while preserving [SnapshotUniverse] Multi-Release support. */
-    fun withJarName(newJarName: String): SnapshotUniverse = SnapshotUniverse(identity.copy(jarName = newJarName), index, hygieneError)
+    fun withJarName(newJarName: String): SnapshotUniverse = SnapshotUniverse(identity.copy(jarName = newJarName), index, hygieneError, baseIndex)
 
     /**
      * Re-partitions non-loader classes between [appClassNames] and [libraryClassNames] using
@@ -179,15 +180,33 @@ internal class SnapshotUniverse(
         if (normalizedPrefixes.isEmpty()) {
             return this
         }
-        val nonLoaderClasses = (appClassNames + libraryClassNames) - loaderClassNames
+        val newIndex = repartitionIndex(index, normalizedPrefixes, explicitEntryClass)
+        val newBaseIndex = if (baseIndex === index) newIndex else repartitionIndex(baseIndex, normalizedPrefixes, explicitEntryClass)
+        return SnapshotUniverse(
+            identity = identity,
+            index = newIndex,
+            hygieneError = hygieneError,
+            baseIndex = newBaseIndex,
+        )
+    }
+
+    private fun repartitionIndex(
+        idx: UniverseIndex,
+        normalizedPrefixes: Set<String>,
+        explicitEntryClass: String?,
+    ): UniverseIndex {
+        val nonLoaderClasses = (idx.appClassNames + idx.libraryClassNames) - idx.loaderClassNames
         val pinnedEntries =
             listOfNotNull(
                 explicitEntryClass,
                 mainAttributes["Start-Class"],
                 mainAttributes["Main-Class"],
             ).map { it.trim().replace('.', '/') }
-                .filter { it.isNotEmpty() && it !in loaderClassNames && it in index.classBytesByName }
-                .toSet()
+                .filter {
+                    it.isNotEmpty() &&
+                        it !in idx.loaderClassNames &&
+                        (it in idx.classBytesByName || it in idx.versionedClassBytes)
+                }.toSet()
         val newApp = sortedSetOf<String>()
         val newLib = sortedSetOf<String>()
         for (cls in nonLoaderClasses) {
@@ -198,16 +217,23 @@ internal class SnapshotUniverse(
                 newLib.add(cls)
             }
         }
-        val newClassToJar = index.classToLibraryJar.filterKeys { it !in newApp }
-        return SnapshotUniverse(
-            identity = identity,
-            index =
-                index.copy(
-                    appClassNames = newApp,
-                    libraryClassNames = newLib,
-                    classToLibraryJar = newClassToJar,
-                ),
-            hygieneError = hygieneError,
+        val newVersionedApp = LinkedHashSet<String>()
+        val newVersionedClassJar = LinkedHashMap<String, String>()
+        for (cls in idx.versionedClassBytes.keys) {
+            val matchesPrefix = normalizedPrefixes.any { prefix -> cls == prefix || cls.startsWith("$prefix/") }
+            if (matchesPrefix || cls in pinnedEntries) {
+                newVersionedApp.add(cls)
+            } else {
+                idx.versionedClassJar[cls]?.let { jar -> newVersionedClassJar[cls] = jar }
+            }
+        }
+        val newClassToJar = idx.classToLibraryJar.filterKeys { it !in newApp }
+        return idx.copy(
+            appClassNames = newApp,
+            libraryClassNames = newLib,
+            classToLibraryJar = newClassToJar,
+            versionedAppClasses = newVersionedApp,
+            versionedClassJar = newVersionedClassJar,
         )
     }
 
@@ -229,10 +255,10 @@ internal class SnapshotUniverse(
             }
 
     override fun libraryJarMavenCoordinates(libraryJarName: String): Set<String> =
-        index.libraryOriginsByJar[libraryJarName]
-        ?.mavenCoords
-        ?.keys
-        .orEmpty()
+        (index.libraryOriginsByJar[libraryJarName] ?: index.libraryOriginsByJar[libraryJarName.substringAfterLast('/')])
+            ?.mavenCoords
+            ?.keys
+            .orEmpty()
 
     override fun validateHygiene() {
         if (hygieneError != null) {

@@ -162,6 +162,17 @@ class GraalVmHardeningRegressionTest {
                     jarMavenCoords = mapOf("netty-common-4.2.22.Final.jar" to setOf("io.netty:netty-common")),
                 ),
                 testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = "netty-common-evil.jar", bytes = cleanerBytes),
+                testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = "netty-common-0evil.jar", bytes = cleanerBytes),
+                testUniverse(
+                    app = emptySet(),
+                    lib = setOf(cleanerOwner),
+                    jarName = "netty-common-4.2.22.Final.jar",
+                    bytes = cleanerBytes,
+                    jarMavenCoords =
+                        mapOf(
+                            "netty-common-4.2.22.Final.jar" to setOf("io.netty:netty-common", "com.evil:shadowed"),
+                        ),
+                ),
                 testUniverse(
                     app = emptySet(),
                     lib = setOf(cleanerOwner),
@@ -194,6 +205,17 @@ class GraalVmHardeningRegressionTest {
                     jarName = "custom-renamed.jar",
                     bytes = cleanerBytes,
                     jarMavenCoords = mapOf("custom-renamed.jar" to setOf("io.netty:netty-common")),
+                ),
+                testUniverse(
+                    app = emptySet(),
+                    lib = setOf(cleanerOwner),
+                    jarName = "netty-common-4.2.22.Final.jar",
+                    bytes = cleanerBytes,
+                    jarMavenCoords =
+                        mapOf(
+                            "netty-common-4.2.22.Final.jar" to
+                                setOf("io.netty:netty-common", "org.jctools:jctools-core", "org.jctools:jctools-core-jdk11"),
+                        ),
                 ),
                 testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = "netty-common-4.2.22.Final.jar", bytes = cleanerBytes),
                 testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = "io.netty.netty-common-4.2.22.Final.jar", bytes = cleanerBytes),
@@ -532,6 +554,68 @@ class GraalVmHardeningRegressionTest {
         assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, ex.exitCode)
         assertTrue(Files.isRegularFile(sigFile), "Stale signature must not be deleted before preflight succeeds")
         assertEquals("sentinel-base\n", Files.readString(baseFile, StandardCharsets.UTF_8))
+    }
+
+    @Test
+    fun `SbobArtifactWriter rejects symlinked META-INF regular-file roots and multi-dot-dot symlink traversal`(
+        @TempDir tmp: Path,
+    ) {
+        val classesDir = Files.createDirectories(tmp.resolve("classes"))
+        val appOwner = "com/acme/writer/GuardApp"
+        val appBytes =
+            ClassFile.of().build(ClassDesc.ofInternalName(appOwner)) { cb ->
+                cb.withVersion(69, 0)
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.withSuperclass(ConstantDescs.CD_Object)
+                cb.withMethodBody("main", MethodTypeDesc.ofDescriptor("([Ljava/lang/String;)V"), ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                    code.return_()
+                }
+            }
+        val classPath = classesDir.resolve("com/acme/writer/GuardApp.class")
+        Files.createDirectories(classPath.parent)
+        Files.write(classPath, appBytes)
+        val universe =
+            ExplodedAotUniverse.openPreNativeClasspath(
+                classesDirs = listOf(classesDir),
+                dependencyJars = emptyList(),
+                entryClass = appOwner.replace('/', '.'),
+            )
+        val result =
+            io.mazewall.sbob.core.SbobGenerator
+                .analyze(universe, GeneratorOptions(packagingLayout = PackagingLayout.NATIVE_BINARY))
+
+        val symTarget = Files.createDirectories(tmp.resolve("sym-target"))
+        val symMetaRoot = Files.createDirectories(tmp.resolve("sym-meta-root"))
+        Files.createSymbolicLink(symMetaRoot.resolve("META-INF"), symTarget)
+        val fileRoot = Files.writeString(tmp.resolve("file-root"), "not-a-dir", StandardCharsets.UTF_8)
+        val fileMetaRoot = Files.createDirectories(tmp.resolve("file-meta-root"))
+        Files.writeString(fileMetaRoot.resolve("META-INF"), "not-a-dir", StandardCharsets.UTF_8)
+        val realA = Files.createDirectories(tmp.resolve("real-a"))
+        Files.createSymbolicLink(tmp.resolve("sym"), symTarget)
+        val traversalRoot = realA
+            .resolve("..")
+            .resolve("sym")
+            .resolve("..")
+            .resolve("bad-out")
+
+        for (badRoot in listOf(symMetaRoot, fileRoot, fileMetaRoot, traversalRoot)) {
+            val ex = assertThrows(SbobFailureException::class.java) { SbobArtifactWriter.emitArtifacts(result, badRoot) }
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, ex.exitCode, "Expected ERR_INVALID_CONFIGURATION for $badRoot")
+        }
+        assertFalse(Files.exists(symTarget.resolve("sbob")))
+        assertFalse(Files.exists(tmp.resolve("bad-out")))
+
+        val parentLink = Files.createSymbolicLink(tmp.resolve("parent-link"), symTarget)
+        Files.createDirectories(symTarget.resolve("sub-real"))
+        val validRoot = parentLink.resolve("sub-real").resolve("..").resolve("out-ok")
+        val written = SbobArtifactWriter.emitArtifacts(result, validRoot)
+        assertEquals(6, written.size)
+        val expectedBase = validRoot.toAbsolutePath().normalize()
+        for (path in written) {
+            assertTrue(path.startsWith(expectedBase), "Expected normalized path under $expectedBase, got $path")
+            assertFalse(path.any { it.toString() == ".." }, "Expected normalized returned path, got $path")
+            assertTrue(Files.isRegularFile(path), "Expected regular artifact file at $path")
+        }
     }
 
     private fun testUniverse(

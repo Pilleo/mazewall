@@ -1,6 +1,7 @@
 package io.mazewall.sbob.core.internal
 
 import io.mazewall.sbob.core.ClasspathUniverse
+import io.mazewall.sbob.core.SnapshotUniverse
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.RuntimeKind
@@ -311,7 +312,7 @@ internal object UniverseScanner {
                 builder.ingestLibraryJar(jar.fileName.toString(), Files.readAllBytes(jar))
             }
         }
-        return builder.build()
+        return (builder.build() as SnapshotUniverse).withMultiReleaseTarget(Runtime.version().feature())
     }
 
     fun computeCanonicalHash(entries: Map<String, ByteArray>): String {

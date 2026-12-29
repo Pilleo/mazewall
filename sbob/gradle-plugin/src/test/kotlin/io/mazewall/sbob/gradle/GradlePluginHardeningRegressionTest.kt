@@ -215,4 +215,34 @@ class GradlePluginHardeningRegressionTest {
         assertFalse(Files.exists(reportOut))
         assertFalse(Files.exists(draftOut))
     }
+
+    @Test
+    fun `validates each popped dot-dot segment without rejecting unpopped symlinked parent`(
+        @TempDir tmp: Path,
+    ) {
+        val realA = Files.createDirectories(tmp.resolve("real-a"))
+        val symTarget = Files.createDirectories(tmp.resolve("sym-target"))
+        Files.createSymbolicLink(tmp.resolve("sym"), symTarget)
+        val traversalOut = realA
+            .resolve("..")
+            .resolve("sym")
+            .resolve("..")
+            .resolve("bad-out.txt")
+        val traversalEx =
+            assertThrows(SbobFailureException::class.java) {
+                GradleTaskIoSupport.writeTextAtomicallyNoSymlink(traversalOut, "boom")
+            }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, traversalEx.exitCode)
+        assertFalse(Files.exists(tmp.resolve("bad-out.txt")))
+
+        val parentLink = Files.createSymbolicLink(tmp.resolve("parent-link"), symTarget)
+        Files.createDirectories(symTarget.resolve("sub-real"))
+        val validOut = parentLink
+            .resolve("sub-real")
+            .resolve("..")
+            .resolve("out-dir")
+            .resolve("ok.txt")
+        GradleTaskIoSupport.writeTextAtomicallyNoSymlink(validOut, "ok")
+        assertEquals("ok", Files.readString(symTarget.resolve("out-dir/ok.txt"), StandardCharsets.UTF_8))
+    }
 }

@@ -58,6 +58,9 @@ internal object CliCommandExecutor {
             "target-jdk-home",
             "waivers",
         )
+    private val jarCompatibleLayouts = setOf(PackagingLayout.FAT_JAR, PackagingLayout.EXTRACTED_LAUNCHER)
+    private val benchmarkJarCompatibleLayouts =
+        setOf(PackagingLayout.FAT_JAR, PackagingLayout.EXTRACTED_LAUNCHER, PackagingLayout.NATIVE_BINARY)
 
     private val subcommandHandlers: Map<String, (ParsedCliArgs, PrintWriter, PrintWriter) -> Unit> =
         mapOf(
@@ -240,10 +243,10 @@ internal object CliCommandExecutor {
         parsed: ParsedCliArgs,
         out: PrintWriter,
     ) {
-        assertLayoutCompatible(parsed, PackagingLayout.FAT_JAR)
+        val resolvedLayout = assertLayoutIn(parsed, PackagingLayout.FAT_JAR, jarCompatibleLayouts)
         val inputJar = Path.of(parsed.requiredSingle("input-jar"))
         val outputJar = Path.of(parsed.requiredSingle("output-jar"))
-        val result = JarSealer.sealFatJar(inputJar, outputJar, parseGeneratorOptions(parsed, PackagingLayout.FAT_JAR))
+        val result = JarSealer.sealFatJar(inputJar, outputJar, parseGeneratorOptions(parsed, resolvedLayout))
         out.println("Sealed $outputJar (canonical=${result.canonicalContentSha256})")
     }
 
@@ -327,7 +330,7 @@ internal object CliCommandExecutor {
         out: PrintWriter,
         err: PrintWriter,
     ) {
-        val (universe, _) = resolveUniverse(parsed)
+        val (universe, _) = resolveUniverse(parsed, allowNativeLayoutOnJar = true)
         val options = parseGeneratorOptions(parsed, PackagingLayout.NATIVE_BINARY)
         val rta = SbobGenerator.analyze(universe, options)
         val callersByCallee = linkedMapOf<MethodSignature, MutableSet<MethodSignature>>()
@@ -381,7 +384,7 @@ internal object CliCommandExecutor {
         flags: Iterable<String>,
         context: String,
     ) {
-        val conflicting = flags.filter { parsed.optionalSingle(it) != null || parsed.multi(it).isNotEmpty() || parsed.hasFlag(it) }
+        val conflicting = flags.filter { parsed.optionalSingle(it) != null || parsed.multi(it).isNotEmpty() || parsed.hasSeenFlag(it) }
         if (conflicting.isNotEmpty()) {
             CliFileIoSupport.failConfig("Conflicting flags with $context: ${conflicting.joinToString(", ") { "--$it" }}")
         }
@@ -407,22 +410,31 @@ internal object CliCommandExecutor {
                     found
                 }
             if (hasSbobEntries) {
+                rejectDisallowedFlags(parsed, generatorOnlyFlags, "sealed --jar")
                 return SealVerifier.loadVerifiedFatJar(tempJar).jvmProfile
             }
-            val options = parseGeneratorOptions(parsed, PackagingLayout.FAT_JAR)
-            return SbobGenerator.analyze(FatJarUniverse.open(tempJar, options.packagingLayout), options).jvmProfile
+            val layout = assertLayoutIn(parsed, PackagingLayout.FAT_JAR, jarCompatibleLayouts)
+            val options = parseGeneratorOptions(parsed, layout)
+            return SbobGenerator.analyze(FatJarUniverse.open(tempJar, layout), options).jvmProfile
         } finally {
             Files.deleteIfExists(tempJar)
         }
     }
 
-    private fun resolveUniverse(parsed: ParsedCliArgs): Pair<ClasspathUniverse, PackagingLayout> {
+    private fun resolveUniverse(
+        parsed: ParsedCliArgs,
+        allowNativeLayoutOnJar: Boolean = false,
+    ): Pair<ClasspathUniverse, PackagingLayout> {
         val sourceFlag = CliFileIoSupport.requireExclusiveFlag(parsed, universeInputFlags, "Expected one application universe input")
         if (sourceFlag != "classes-dir" && parsed.multi("dependency-jar").isNotEmpty()) {
             CliFileIoSupport.failConfig("Conflicting flag: --dependency-jar is only valid with --classes-dir")
         }
         return when (sourceFlag) {
-            "jar" -> FatJarUniverse.open(Path.of(parsed.requiredSingle("jar")), parseLayout(parsed, PackagingLayout.FAT_JAR)) to PackagingLayout.FAT_JAR
+            "jar" -> {
+                val allowed = if (allowNativeLayoutOnJar) benchmarkJarCompatibleLayouts else jarCompatibleLayouts
+                val layout = assertLayoutIn(parsed, PackagingLayout.FAT_JAR, allowed)
+                FatJarUniverse.open(Path.of(parsed.requiredSingle("jar")), layout) to layout
+            }
             "extracted-root" -> {
                 assertLayoutCompatible(parsed, PackagingLayout.EXTRACTED_LAUNCHER)
                 ExplodedAotUniverse.openExtractedLauncher(Path.of(parsed.requiredSingle("extracted-root"))) to PackagingLayout.EXTRACTED_LAUNCHER
@@ -452,6 +464,20 @@ internal object CliCommandExecutor {
         if (actual != expected) {
             CliFileIoSupport.failConfig("Conflicting --packaging-layout '$actual' for selected input (expected '$expected')")
         }
+    }
+
+    private fun assertLayoutIn(
+        parsed: ParsedCliArgs,
+        defaultLayout: PackagingLayout,
+        allowedLayouts: Set<PackagingLayout>,
+    ): PackagingLayout {
+        val actual = parseLayout(parsed, defaultLayout)
+        if (actual !in allowedLayouts) {
+            CliFileIoSupport.failConfig(
+                "Conflicting --packaging-layout '$actual' for selected input (expected one of ${allowedLayouts.joinToString(", ")})",
+            )
+        }
+        return actual
     }
 
     private fun resolveEntryClassFlag(parsed: ParsedCliArgs): String {

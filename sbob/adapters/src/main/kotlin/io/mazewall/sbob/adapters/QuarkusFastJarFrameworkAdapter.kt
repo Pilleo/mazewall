@@ -89,8 +89,9 @@ public class QuarkusFastJarFrameworkAdapter : SbobFrameworkAdapter {
         val explicit =
             options.entryClass
                 ?.trim()
-                ?.takeIf(String::isNotEmpty)
                 ?.replace('.', '/')
+                ?.trim('/')
+                ?.takeIf(String::isNotEmpty)
         val candidate =
             when {
                 explicit != null -> explicit
@@ -121,6 +122,7 @@ public class QuarkusFastJarFrameworkAdapter : SbobFrameworkAdapter {
         const val QUARKUS_ENTRY_POINT_INTERNAL = "io/quarkus/bootstrap/runner/QuarkusEntryPoint"
         const val AOT_QUARKUS_ENTRY_POINT_INTERNAL = "io/quarkus/bootstrap/runner/AotQuarkusEntryPoint"
         const val RUNNER_CLASS_LOADER_INTERNAL = "io/quarkus/bootstrap/runner/RunnerClassLoader"
+        const val AOT_RUNNER_CLASS_LOADER_INTERNAL = "io/quarkus/bootstrap/runner/AotRunnerClassLoader"
         const val QUARKUS_APP_DAT = "quarkus/quarkus-application.dat"
         const val QUARKUS_APP_DEPS = "quarkus-app-dependencies.txt"
 
@@ -132,6 +134,7 @@ public class QuarkusFastJarFrameworkAdapter : SbobFrameworkAdapter {
                 QUARKUS_ENTRY_POINT_INTERNAL,
                 AOT_QUARKUS_ENTRY_POINT_INTERNAL,
                 RUNNER_CLASS_LOADER_INTERNAL,
+                AOT_RUNNER_CLASS_LOADER_INTERNAL,
             )
         val QUARKUS_MAIN_CLASSES =
             setOf(

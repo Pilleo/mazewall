@@ -1,6 +1,5 @@
 package io.mazewall.sbob.micronaut.internal;
 
-import io.micronaut.annotation.processing.visitor.ElementProvider;
 import io.micronaut.inject.ast.MethodElement;
 import io.micronaut.inject.visitor.TypeElementVisitor;
 import io.micronaut.inject.visitor.VisitorContext;
@@ -59,11 +58,9 @@ public final class SbobScopeValidationVisitor implements TypeElementVisitor<Obje
     }
 
     private static boolean hasDirectMetadataAnnotation(MethodElement element) {
-        Object nativeType = element.getNativeType();
+        Object nativeType = safeNativeType(element);
         Element nativeElement =
-                nativeType instanceof Element el
-                        ? el
-                        : (nativeType instanceof ElementProvider provider ? provider.element() : null);
+                nativeType instanceof Element el ? el : resolveJavacElement(nativeType);
         if (nativeElement != null) {
             for (AnnotationMirror mirror : nativeElement.getAnnotationMirrors()) {
                 if (mirror.getAnnotationType().asElement() instanceof TypeElement typeEl
@@ -73,7 +70,59 @@ public final class SbobScopeValidationVisitor implements TypeElementVisitor<Obje
             }
             return false;
         }
-        return !element.hasDeclaredAnnotation(SBOB_SCOPE_NAME)
-                && element.hasAnnotation(SBOB_SCOPE_METADATA_NAME);
+        return hasSpoofedMetadataFallback(element);
+    }
+
+    private static Object safeNativeType(MethodElement element) {
+        try {
+            return element.getNativeType();
+        } catch (UnsupportedOperationException ignored) {
+            return null;
+        }
+    }
+
+    private static boolean hasSpoofedMetadataFallback(MethodElement element) {
+        if (!element.hasAnnotation(SBOB_SCOPE_METADATA_NAME)) {
+            return false;
+        }
+        if (!element.hasDeclaredAnnotation(SBOB_SCOPE_NAME)) {
+            return true;
+        }
+        String scopeId =
+                element.findDeclaredAnnotation(SBOB_SCOPE_NAME)
+                        .flatMap(av -> av.stringValue("id"))
+                        .map(String::trim)
+                        .orElse("");
+        if (scopeId.isEmpty()) {
+            return true;
+        }
+        String metadataId =
+                element.findAnnotation(SBOB_SCOPE_METADATA_NAME)
+                        .flatMap(av -> av.stringValue("id"))
+                        .map(String::trim)
+                        .orElse("");
+        return !scopeId.equals(metadataId);
+    }
+
+    private static Element resolveJavacElement(Object nativeType) {
+        if (nativeType == null) {
+            return null;
+        }
+        try {
+            return JavacElementUnwrapper.unwrap(nativeType);
+        } catch (LinkageError ignored) {
+            return null;
+        }
+    }
+
+    /** Isolates {@code ElementProvider} out of {@link SbobScopeValidationVisitor}'s constant pool. */
+    private static final class JavacElementUnwrapper {
+        private JavacElementUnwrapper() {}
+
+        static Element unwrap(Object nativeType) {
+            return nativeType instanceof io.micronaut.annotation.processing.visitor.ElementProvider provider
+                    ? provider.element()
+                    : null;
+        }
     }
 }

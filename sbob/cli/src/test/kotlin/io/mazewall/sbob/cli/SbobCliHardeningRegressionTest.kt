@@ -168,6 +168,90 @@ class SbobCliHardeningRegressionTest {
         assertFalse(Files.exists(reportOut))
     }
 
+    @Test
+    fun `enforces jar layout rules rejects false disallowed switches and validates each popped dot-dot segment`(
+        @TempDir tmp: Path,
+    ) {
+        val rawJar = buildJarWithNestedStoredJar(tmp.resolve("layout-app.jar"))
+        val extractedSealedJar = tmp.resolve("extracted-sealed.jar")
+        val (extCode, _, extErr) =
+            runCli(
+                listOf(
+                    "seal-jar",
+                    "--input-jar",
+                    rawJar.toString(),
+                    "--output-jar",
+                    extractedSealedJar.toString(),
+                    "--packaging-layout",
+                    "extracted-launcher",
+                ),
+            )
+        assertEquals(0, extCode, extErr)
+        assertTrue(Files.isRegularFile(extractedSealedJar))
+
+        val sbobJvmYaml = tmp.resolve("sbob-jvm.yaml")
+        ZipFile(extractedSealedJar.toFile()).use { zf ->
+            val entry = checkNotNull(zf.getEntry(SbobSealManifest.PATH_JVM_YAML))
+            zf.getInputStream(entry).use { input ->
+                Files.copy(input, sbobJvmYaml)
+            }
+        }
+
+        val badCalls =
+            listOf(
+                listOf(
+                    "seal-jar",
+                    "--input-jar",
+                    rawJar.toString(),
+                    "--output-jar",
+                    tmp.resolve("bad-cp.jar").toString(),
+                    "--packaging-layout",
+                    "classpath-dir",
+                ),
+                listOf(
+                    "generate",
+                    "--jar",
+                    rawJar.toString(),
+                    "--output-dir",
+                    tmp.resolve("gen-out").toString(),
+                    "--packaging-layout",
+                    "native-binary",
+                ),
+                listOf("print-jlink", "--sbob-jvm", sbobJvmYaml.toString(), "--assert-vendor=false"),
+                listOf("print-jlink", "--sbob-jvm", sbobJvmYaml.toString(), "--no-builtin-library-summaries=false"),
+                listOf("print-jlink", "--jar", extractedSealedJar.toString(), "--profile", "prod"),
+            )
+        for (args in badCalls) {
+            val (code, _, err) = runCli(args)
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION.code, code, "Expected exit 18 for $args, err=$err")
+        }
+
+        val realA = Files.createDirectories(tmp.resolve("real-a"))
+        val symTarget = Files.createDirectories(tmp.resolve("sym-target"))
+        Files.createSymbolicLink(tmp.resolve("sym"), symTarget)
+        val traversalOut = realA
+            .resolve("..")
+            .resolve("sym")
+            .resolve("..")
+            .resolve("bad-out.txt")
+        val traversalEx =
+            assertThrows(SbobFailureException::class.java) {
+                CliFileIoSupport.writeTextAtomicallyNoSymlink(traversalOut, "boom", "traversal report")
+            }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, traversalEx.exitCode)
+        assertFalse(Files.exists(tmp.resolve("bad-out.txt")))
+
+        val parentLink = Files.createSymbolicLink(tmp.resolve("parent-link"), symTarget)
+        Files.createDirectories(symTarget.resolve("sub-real"))
+        val validOut = parentLink
+            .resolve("sub-real")
+            .resolve("..")
+            .resolve("out-dir")
+            .resolve("ok.txt")
+        CliFileIoSupport.writeTextAtomicallyNoSymlink(validOut, "ok", "valid report")
+        assertEquals("ok", Files.readString(symTarget.resolve("out-dir/ok.txt"), StandardCharsets.UTF_8))
+    }
+
     private fun runCli(args: List<String>): Triple<Int, String, String> {
         val outBuf = StringWriter()
         val errBuf = StringWriter()
