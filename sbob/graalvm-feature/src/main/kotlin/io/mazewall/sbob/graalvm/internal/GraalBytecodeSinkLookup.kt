@@ -206,6 +206,7 @@ internal object GraalBytecodeSinkLookup {
             if (el is InvokeInstruction) {
                 inspectInvoke(ctx, elements, idx, el, jumpTargets)
             } else if (el is InvokeDynamicInstruction) {
+                inspectConstantDesc(ctx, el.bootstrapMethod(), depth = 0, visited = HashSet())
                 for (arg in el.bootstrapArgs()) {
                     inspectConstantDesc(ctx, arg, depth = 0, visited = HashSet())
                 }

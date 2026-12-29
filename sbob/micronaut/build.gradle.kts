@@ -34,12 +34,14 @@ dependencies {
     api("io.micronaut:micronaut-runtime")
 
     compileOnly("io.micronaut:micronaut-core-processor")
+    compileOnly("io.micronaut:micronaut-inject-java")
 
     annotationProcessor(platform(libs.micronaut.bom))
     annotationProcessor("io.micronaut:micronaut-inject-java")
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
+    testImplementation("io.micronaut:micronaut-inject-java")
     testRuntimeOnly(libs.junit.platform.launcher)
     testAnnotationProcessor(platform(libs.micronaut.bom))
     testAnnotationProcessor("io.micronaut:micronaut-inject-java")

@@ -7,6 +7,7 @@ import io.mazewall.sbob.core.internal.JvmEnricherDocumentParser.str
 import kotlinx.serialization.json.JsonObject
 import org.snakeyaml.engine.v2.api.Load
 import org.snakeyaml.engine.v2.api.LoadSettings
+import org.snakeyaml.engine.v2.events.AliasEvent
 import org.snakeyaml.engine.v2.events.MappingEndEvent
 import org.snakeyaml.engine.v2.events.MappingStartEvent
 import org.snakeyaml.engine.v2.events.SequenceEndEvent
@@ -28,6 +29,7 @@ internal object KubescapeCrdDocumentParser {
     private const val MAX_CODE_POINTS = 8 * 1024 * 1024
     private const val MAX_YAML_FLOW_DEPTH = 600
     private const val DEFAULT_MAX_YAML_EVENTS = 250_000
+    private const val DEFAULT_MAX_YAML_ALIASES = 50
     private const val MAX_CALL_STACK_DEPTH = 256
     private const val MAX_PATHS_PER_ENTRY = 10_000
     private const val MAX_TOTAL_OBSERVATIONS = 100_000
@@ -116,7 +118,7 @@ internal object KubescapeCrdDocumentParser {
                 .setAllowRecursiveKeys(false)
                 .setCodePointLimit(MAX_CODE_POINTS)
                 .build()
-        verifyYamlEventDepth(trimmed, settings, MAX_YAML_FLOW_DEPTH) { msg, cause ->
+        verifyYamlEventDepth(trimmed, settings, MAX_YAML_FLOW_DEPTH, maxAliases = 0) { msg, cause ->
             invalidConfig("Kubescape CRD $msg", cause = cause)
         }
         val loaded =
@@ -134,10 +136,12 @@ internal object KubescapeCrdDocumentParser {
         settings: LoadSettings,
         maxDepth: Int,
         maxEvents: Int = DEFAULT_MAX_YAML_EVENTS,
+        maxAliases: Int = DEFAULT_MAX_YAML_ALIASES,
         onFailure: (String, Throwable?) -> Nothing,
     ) {
         var depth = 0
         var eventCount = 0
+        var aliasCount = 0
         try {
             val parser = ParserImpl(settings, StreamReader(settings, yaml))
             while (parser.hasNext()) {
@@ -147,6 +151,12 @@ internal object KubescapeCrdDocumentParser {
                     onFailure("YAML event count exceeds maximum limit of $maxEvents", null)
                 }
                 when (event) {
+                    is AliasEvent -> {
+                        aliasCount++
+                        if (aliasCount > maxAliases) {
+                            onFailure("YAML alias count exceeds maximum limit of $maxAliases", null)
+                        }
+                    }
                     is MappingStartEvent, is SequenceStartEvent -> {
                         depth++
                         if (depth > maxDepth) {

@@ -515,6 +515,70 @@ class QuarkusAndMicronautAdaptersTest {
         assertEquals("com.acme.app.Main", resolved.launcherMain)
     }
 
+    @Test
+    fun `handles Quarkus multi-profile BOM named handlers placeholders flow arrays aliases and Helidon strict unicode escapes`() {
+        val adapter = QuarkusFastJarFrameworkAdapter()
+        val positiveConfigs =
+            listOf(
+                "application.properties" to "\uFEFF%prod,dev.quarkus.log.file.enable=true\n",
+                "application.properties" to "quarkus.log.handler.file.audit.enable=true\n",
+                "application.properties" to "quarkus.log.handler.file.audit.path=/var/log/audit.log\n",
+                "application.properties" to "quarkus.log.file.enable=\${LOG_FILE:true}\n",
+                "application.properties" to "quarkus.log.file.enable=\${LOG_FILE}\n",
+                "application.yaml" to "defaults: &cfg\n  enable: true\nquarkus:\n  log:\n    file:\n      <<: *cfg\n",
+                "application.yml" to "quarkus:\n  profiles: [prod, dev,]\n  log: { file: { path: /var/log/flow.log, }, }\n",
+                "application.yml" to "quarkus:\n  log:\n    file:\n      path: |\n        /var/log/block.log\n",
+            )
+        for ((path, content) in positiveConfigs) {
+            val universe =
+                InMemoryUniverse(
+                    appClasses = mapOf("io/quarkus/bootstrap/runner/AotQuarkusEntryPoint" to buildQuarkusMain("io.quarkus.bootstrap.runner.AotQuarkusEntryPoint")),
+                    resources = mapOf(path to listOf(content.toByteArray(StandardCharsets.UTF_8))),
+                    mainAttributes = mapOf("Main-Class" to "io.quarkus.bootstrap.runner.AotQuarkusEntryPoint"),
+                )
+            assertTrue(adapter.matches(universe, GeneratorOptions()), "Expected Quarkus match for AotQuarkusEntryPoint")
+            val contrib = adapter.extract(universe, GeneratorOptions())
+            assertTrue(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in contrib.additionalEffects, "Expected FS_WRITE_MUTATE for $content")
+        }
+
+        val disabledNamed =
+            InMemoryUniverse(
+                appClasses = mapOf("io/quarkus/runner/GeneratedMain" to buildQuarkusMain()),
+                resources =
+                    mapOf(
+                        "application.properties" to
+                            listOf("quarkus.log.handler.file.audit.enable=false\nquarkus.log.handler.file.audit.path=/var/log/a.log\n".toByteArray(StandardCharsets.UTF_8)),
+                    ),
+                mainAttributes = mapOf("Main-Class" to "io.quarkus.runner.GeneratedMain"),
+            )
+        assertFalse(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in adapter.extract(disabledNamed, GeneratorOptions()).additionalEffects)
+
+        val dagBomb =
+            buildString {
+                appendLine("a0: &a0 { k: v }")
+                for (i in 1..16) {
+                    appendLine("a$i: &a$i [*a${i - 1}, *a${i - 1}, *a${i - 1}]")
+                }
+            }
+        val bombUniverse =
+            InMemoryUniverse(
+                appClasses = mapOf("io/quarkus/runner/GeneratedMain" to buildQuarkusMain()),
+                resources = mapOf("application.yml" to listOf(dagBomb.toByteArray(StandardCharsets.UTF_8))),
+                mainAttributes = mapOf("Main-Class" to "io.quarkus.runner.GeneratedMain"),
+            )
+        val bombEx = assertThrows(SbobFailureException::class.java) { adapter.extract(bombUniverse, GeneratorOptions()) }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, bombEx.exitCode)
+
+        assertFalse(AdapterEntrypointSupport.isValidJavaClassName("com.acme.Foo\u200B"))
+        for (badEscape in listOf("""[{"services":[{"descriptor":"com.acme.\u+041"}]}]""", """[{"services":[{"descriptor":"com.acme.\u-001"}]}]""")) {
+            val ex =
+                assertThrows(SbobFailureException::class.java) {
+                    HelidonServiceRegistryParser.parseDescriptors(badEscape.toByteArray(StandardCharsets.UTF_8), "META-INF/helidon/service-registry.json")
+                }
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, ex.exitCode)
+        }
+    }
+
     private fun buildEmptyClassImplementing(
         name: String,
         interfaceName: String,

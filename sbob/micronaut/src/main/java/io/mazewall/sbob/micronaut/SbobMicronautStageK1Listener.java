@@ -1,6 +1,7 @@
 package io.mazewall.sbob.micronaut;
 
 import io.mazewall.sbob.agent.SbobAgent;
+import io.mazewall.sbob.runtime.JvmRuntimeFlagValidator;
 import io.mazewall.sbob.runtime.SbobKernelLockdown;
 import io.mazewall.sbob.runtime.StageK1Receipt;
 import io.mazewall.sbob.runtime.StageK1Request;
@@ -8,6 +9,7 @@ import io.mazewall.sbob.schema.ExitCode;
 import io.mazewall.sbob.schema.SbobFailureException;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.context.env.Environment;
+import io.micronaut.context.env.PropertySource;
 import io.micronaut.context.event.ApplicationEventListener;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.core.order.Ordered;
@@ -44,8 +46,11 @@ public class SbobMicronautStageK1Listener implements ApplicationEventListener<Se
                     "logging.config",
                     "LOGGING_CONFIG",
                     "logback.configurationFile",
+                    "logback.configuration.file",
                     "log4j2.configurationFile",
+                    "log4j2.configuration.file",
                     "log4j.configurationFile",
+                    "log4j.configuration.file",
                     "java.util.logging.config.file");
 
     private final SbobMicronautRuntimeContext runtimeContext;
@@ -114,6 +119,7 @@ public class SbobMicronautStageK1Listener implements ApplicationEventListener<Se
         } catch (Throwable ex) {
             if (ex instanceof Error err) {
                 if (runtimeContext.haltOnFailure()) {
+                    logFatalErrorBeforeHalt(err);
                     Runtime.getRuntime().halt(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE.getCode());
                 }
                 throw err;
@@ -151,17 +157,44 @@ public class SbobMicronautStageK1Listener implements ApplicationEventListener<Se
     private static Map<String, String> extractLoggingOverrideProperties(Environment env) {
         Map<String, String> collected = new LinkedHashMap<>();
         for (String key : LOGGING_OVERRIDE_KEYS) {
-            try {
-                env.getProperty(key, String.class)
-                        .filter(value -> !value.isBlank())
-                        .ifPresent(value -> collected.put(key, value));
-            } catch (RuntimeException ignored) {
-                if (env.containsProperty(key)) {
-                    collected.put(key, "<unresolved-placeholder:" + key + ">");
+            collectPropertyIfPresent(env, key, collected);
+        }
+        for (PropertySource source : env.getPropertySources()) {
+            for (String name : source) {
+                if (!collected.containsKey(name) && JvmRuntimeFlagValidator.isLoggingOverrideKey(name)) {
+                    collectPropertyIfPresent(env, name, collected);
                 }
             }
         }
         return collected;
+    }
+
+    private static void collectPropertyIfPresent(
+            Environment env, String key, Map<String, String> collected) {
+        try {
+            env.getProperty(key, String.class)
+                    .filter(value -> !value.isBlank())
+                    .ifPresent(value -> collected.put(key, value));
+        } catch (RuntimeException ignored) {
+            if (env.containsProperty(key)) {
+                collected.put(key, "<unresolved-placeholder:" + key + ">");
+            }
+        }
+    }
+
+    private static void logFatalErrorBeforeHalt(Error err) {
+        try {
+            String causeSuffix =
+                    err.getCause() != null
+                            ? " (caused by " + err.getCause().getClass().getName() + ": " + err.getCause().getMessage() + ")"
+                            : "";
+            System.err.println(
+                    "[" + ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE.name()
+                            + " (" + ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE.getCode() + ")] "
+                            + err.getClass().getName() + ": " + err.getMessage() + causeSuffix);
+        } catch (Throwable ignored) {
+            // Best-effort diagnostic before immediate JVM halt.
+        }
     }
 
     private StageK1Receipt handleRatchetFailure(SbobFailureException ex) {

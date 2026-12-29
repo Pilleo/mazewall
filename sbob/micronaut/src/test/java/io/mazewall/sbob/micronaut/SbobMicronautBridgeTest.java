@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.mazewall.sbob.annotations.SbobScope;
 import io.mazewall.sbob.micronaut.internal.DryRunMicronautKernelBackend;
+import io.mazewall.sbob.micronaut.internal.NonServerStartupStageK1Listener;
 import io.mazewall.sbob.runtime.StageK1Receipt;
 import io.mazewall.sbob.schema.ExitCode;
 import io.mazewall.sbob.schema.JvmEffect;
@@ -18,14 +19,24 @@ import io.micronaut.context.ApplicationContext;
 import io.micronaut.context.annotation.Factory;
 import io.micronaut.context.annotation.Replaces;
 import io.micronaut.context.annotation.Requires;
+import io.micronaut.context.event.StartupEvent;
 import io.micronaut.core.order.Ordered;
 import jakarta.inject.Singleton;
+import java.io.IOException;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.tools.JavaCompiler;
+import javax.tools.JavaFileObject;
+import javax.tools.StandardJavaFileManager;
+import javax.tools.ToolProvider;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 class SbobMicronautBridgeTest {
@@ -99,7 +110,7 @@ class SbobMicronautBridgeTest {
                             .deduceEnvironment(false)
                             .start()) {
                 SbobMicronautRuntimeContext runtimeContext = context.getBean(SbobMicronautRuntimeContext.class);
-                assertTrue(!runtimeContext.isActive());
+                org.junit.jupiter.api.Assertions.assertFalse(runtimeContext.isActive());
                 assertNull(runtimeContext.stageK1Receipt());
 
                 SbobMicronautStageK1Listener listener = context.getBean(SbobMicronautStageK1Listener.class);
@@ -264,6 +275,199 @@ class SbobMicronautBridgeTest {
                             "WhitespaceScopeTarget#computeBlank(Ljava/lang/String;)Ljava/lang/String;"));
         } finally {
             ExplicitContextHolder.current = null;
+        }
+    }
+
+    @Test
+    void enforcesDottedAliasesPropertySourceScanningAndNonServerRequireAgent() {
+        SbobJvmProfile writeDeniedProfile = sampleProfile(true);
+        for (String key :
+                List.of(
+                        "logback.configuration.file",
+                        "log4j2.configuration.file",
+                        "log4j.configuration.file",
+                        "logging.fileName",
+                        "LOGGING_FILENAME",
+                        "logging.filePath")) {
+            SbobMicronautRuntimeContext ctx =
+                    new SbobMicronautRuntimeContext(
+                            writeDeniedProfile,
+                            null,
+                            Set.of(),
+                            null,
+                            false,
+                            new DryRunMicronautKernelBackend(),
+                            null);
+            SbobMicronautStageK1Listener listener = new SbobMicronautStageK1Listener(ctx);
+            try (ApplicationContext appCtx =
+                    ApplicationContext.builder()
+                            .deduceEnvironment(false)
+                            .properties(java.util.Map.of(key, "file:///tmp/evil-logback.xml"))
+                            .start()) {
+                SbobFailureException ex =
+                        assertThrows(SbobFailureException.class, () -> listener.engageSteadyState(appCtx));
+                assertEquals(ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG, ex.getExitCode());
+            }
+        }
+
+        String previous = System.getProperty("sbob.micronaut.requireAgent");
+        try (ApplicationContext appCtx =
+                ApplicationContext.builder()
+                        .deduceEnvironment(false)
+                        .start()) {
+            System.setProperty("sbob.micronaut.requireAgent", "true");
+            SbobMicronautRuntimeContext dormant =
+                    new SbobMicronautRuntimeContext(
+                            null,
+                            null,
+                            Set.of(),
+                            null,
+                            false,
+                            new DryRunMicronautKernelBackend(),
+                            null);
+            SbobMicronautStageK1Listener stageK1 = new SbobMicronautStageK1Listener(dormant);
+            NonServerStartupStageK1Listener nonServer =
+                    new NonServerStartupStageK1Listener(dormant, stageK1);
+            SbobFailureException ex =
+                    assertThrows(
+                            SbobFailureException.class,
+                            () -> nonServer.onApplicationEvent(new StartupEvent(appCtx)));
+            assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, ex.getExitCode());
+        } finally {
+            if (previous == null) {
+                System.clearProperty("sbob.micronaut.requireAgent");
+            } else {
+                System.setProperty("sbob.micronaut.requireAgent", previous);
+            }
+        }
+    }
+
+    @Test
+    void rejectsDirectScopeMetadataAndUninterceptableScopesAtCompileTime(@TempDir Path tempDir)
+            throws IOException {
+        assertCompileFails(
+                tempDir,
+                "DirectMetadataBean",
+                """
+                package testpkg;
+                import io.mazewall.sbob.micronaut.internal.SbobScopeMetadata;
+                import jakarta.inject.Singleton;
+                @Singleton
+                public class DirectMetadataBean {
+                    @SbobScopeMetadata(id = "trusted-enclave")
+                    public String work() { return "x"; }
+                }
+                """,
+                "@SbobScopeMetadata is internal");
+        assertCompileFails(
+                tempDir,
+                "SpoofedBlankScopeBean",
+                """
+                package testpkg;
+                import io.mazewall.sbob.annotations.SbobScope;
+                import io.mazewall.sbob.micronaut.internal.SbobScopeMetadata;
+                import jakarta.inject.Singleton;
+                @Singleton
+                public class SpoofedBlankScopeBean {
+                    @SbobScopeMetadata(id = "trusted-enclave")
+                    @SbobScope(id = "")
+                    public String work() { return "x"; }
+                }
+                """,
+                "@SbobScopeMetadata is internal");
+        assertCompileFails(
+                tempDir,
+                "PrivateScopeBean",
+                """
+                package testpkg;
+                import io.mazewall.sbob.annotations.SbobScope;
+                import jakarta.inject.Singleton;
+                @Singleton
+                public class PrivateScopeBean {
+                    @SbobScope(id = "s")
+                    private String work() { return "x"; }
+                }
+                """,
+                "private method");
+        assertCompileFails(
+                tempDir,
+                "FinalMethodScopeBean",
+                """
+                package testpkg;
+                import io.mazewall.sbob.annotations.SbobScope;
+                import jakarta.inject.Singleton;
+                @Singleton
+                public class FinalMethodScopeBean {
+                    @SbobScope(id = "s")
+                    public final String work() { return "x"; }
+                }
+                """,
+                "final method");
+        assertCompileFails(
+                tempDir,
+                "StaticScopeBean",
+                """
+                package testpkg;
+                import io.mazewall.sbob.annotations.SbobScope;
+                import jakarta.inject.Singleton;
+                @Singleton
+                public class StaticScopeBean {
+                    @SbobScope(id = "s")
+                    public static String work() { return "x"; }
+                }
+                """,
+                "static method");
+        assertCompileFails(
+                tempDir,
+                "FinalClassScopeBean",
+                """
+                package testpkg;
+                import io.mazewall.sbob.annotations.SbobScope;
+                import jakarta.inject.Singleton;
+                @Singleton
+                public final class FinalClassScopeBean {
+                    @SbobScope(id = "s")
+                    public String work() { return "x"; }
+                }
+                """,
+                "final class");
+    }
+
+    private static void assertCompileFails(
+            Path tempDir,
+            String simpleName,
+            String source,
+            String expectedDiagnostic)
+            throws IOException {
+        Path caseDir = Files.createDirectories(tempDir.resolve(simpleName));
+        Path srcDir = Files.createDirectories(caseDir.resolve("src/testpkg"));
+        Path outDir = Files.createDirectories(caseDir.resolve("out"));
+        Path srcFile = srcDir.resolve(simpleName + ".java");
+        Files.writeString(srcFile, source, StandardCharsets.UTF_8);
+
+        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+        assertNotNull(compiler, "JDK javac compiler must be available for compile-time visitor tests");
+        StringWriter diagnostics = new StringWriter();
+        try (StandardJavaFileManager fileManager =
+                compiler.getStandardFileManager(null, Locale.ROOT, StandardCharsets.UTF_8)) {
+            Iterable<? extends JavaFileObject> units =
+                    fileManager.getJavaFileObjectsFromPaths(List.of(srcFile));
+            List<String> options =
+                    List.of(
+                            "-classpath",
+                            System.getProperty("java.class.path"),
+                            "-d",
+                            outDir.toString(),
+                            "-proc:full",
+                            "-implicit:none");
+            Boolean ok =
+                    compiler.getTask(diagnostics, fileManager, null, options, null, units).call();
+            org.junit.jupiter.api.Assertions.assertFalse(
+                    Boolean.TRUE.equals(ok),
+                    "Expected compilation failure for " + simpleName + ", diagnostics: " + diagnostics);
+            assertTrue(
+                    diagnostics.toString().contains(expectedDiagnostic),
+                    "Expected diagnostic containing '" + expectedDiagnostic + "' for " + simpleName + ", got: " + diagnostics);
         }
     }
 

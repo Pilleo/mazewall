@@ -40,6 +40,12 @@ public interface ClasspathUniverse {
     /** Lists all unique resource paths matching prefix [prefix]. */
     public fun listResources(prefix: String): List<String>
 
+    /** Returns the defining library JAR path/name for [internalName], or null when unknown or not from a library JAR. */
+    public fun findDefiningLibraryJar(internalName: String): String? = null
+
+    /** Returns the `groupId:artifactId` Maven coordinates declared inside [libraryJarName], or empty if absent. */
+    public fun libraryJarMavenCoordinates(libraryJarName: String): Set<String> = emptySet()
+
     /** Performs fail-closed packaging and archive structural hygiene checks. */
     public fun validateHygiene()
 
@@ -215,6 +221,18 @@ internal class SnapshotUniverse(
         index.resourcesByPath.keys
         .filter { it.startsWith(prefix) }
         .sorted()
+
+    override fun findDefiningLibraryJar(internalName: String): String? =
+        index.classToLibraryJar[internalName]
+            ?: index.versionedClassJar[internalName]?.takeIf {
+                internalName !in index.versionedAppClasses && internalName !in appClassNames
+            }
+
+    override fun libraryJarMavenCoordinates(libraryJarName: String): Set<String> =
+        index.libraryOriginsByJar[libraryJarName]
+        ?.mavenCoords
+        ?.keys
+        .orEmpty()
 
     override fun validateHygiene() {
         if (hygieneError != null) {

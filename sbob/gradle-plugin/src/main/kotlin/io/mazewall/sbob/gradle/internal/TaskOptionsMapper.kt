@@ -41,7 +41,7 @@ internal object TaskOptionsMapper {
             request.waiversFile?.toPath()?.let { waiversPath ->
                 SbobWaivers.fromYaml(GradleTaskIoSupport.readRegularTextFile(waiversPath, "waivers file"))
             } ?: SbobWaivers()
-        val refDate = request.referenceDateRaw?.takeIf { it.isNotBlank() }?.let(::parseReferenceDate)
+        val refDate = request.referenceDateRaw?.takeIf { it.isNotEmpty() }?.let(::parseReferenceDate)
         return GeneratorOptions(
             packagingLayout = request.layout,
             containerJarPath = request.containerJarPath,
@@ -93,8 +93,18 @@ internal object TaskOptionsMapper {
         }
         val effects = parseEffects(parts[2], raw)
         return when (action) {
-            "ALLOW" -> LibraryCapabilityOverride(module = module, allowEffects = effects)
-            "ALLOW_STARTUP" -> LibraryCapabilityOverride(module = module, allowStartupOnlyEffects = effects)
+            "ALLOW" -> {
+                if (effects.isEmpty()) {
+                    invalidSpec("ALLOW library capability override '$raw' must specify at least one JvmEffect")
+                }
+                LibraryCapabilityOverride(module = module, allowEffects = effects)
+            }
+            "ALLOW_STARTUP" -> {
+                if (effects.isEmpty()) {
+                    invalidSpec("ALLOW_STARTUP library capability override '$raw' must specify at least one JvmEffect")
+                }
+                LibraryCapabilityOverride(module = module, allowStartupOnlyEffects = effects)
+            }
             "DISABLE" -> {
                 if (parts[2].isNotBlank()) {
                     invalidSpec("DISABLE library capability override '$raw' must have an empty effects payload")

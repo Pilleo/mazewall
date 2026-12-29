@@ -68,6 +68,9 @@ public class ContainedThreadEnclaveExecutor
         seccompInstaller: (Policy<PolicyScope.ThreadLocalOnly, Uncompiled>) -> Unit,
         interruptJoinTimeoutMillis: Long = DEFAULT_INTERRUPT_JOIN_TIMEOUT_MILLIS,
     ): T {
+        require(interruptJoinTimeoutMillis > 0L) {
+            "interruptJoinTimeoutMillis must be positive (got $interruptJoinTimeoutMillis)"
+        }
         val resultBoxRef = AtomicReference<ResultBox<T>?>()
         val failureRef = AtomicReference<Throwable?>()
         val worker =

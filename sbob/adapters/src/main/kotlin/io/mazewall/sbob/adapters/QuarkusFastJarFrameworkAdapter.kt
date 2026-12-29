@@ -136,6 +136,7 @@ public class QuarkusFastJarFrameworkAdapter : SbobFrameworkAdapter {
         val QUARKUS_MAIN_CLASSES =
             setOf(
                 "io.quarkus.bootstrap.runner.QuarkusEntryPoint",
+                "io.quarkus.bootstrap.runner.AotQuarkusEntryPoint",
                 "io.quarkus.runner.GeneratedMain",
             )
         val GIZMO_CLASS_PATTERNS =

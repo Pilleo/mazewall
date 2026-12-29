@@ -157,4 +157,62 @@ class GradlePluginHardeningRegressionTest {
         assertThrows(Exception::class.java) { genLib.generateLibrary() }
         assertFalse(Files.exists(manifestOut))
     }
+
+    @Test
+    fun `enforces 0644 output permissions rejects blank referenceDate empty allow effects and avoids writing on bad trace`(
+        @TempDir tmp: Path,
+    ) {
+        val outFile = tmp.resolve("out.txt")
+        Files.writeString(outFile, "old", StandardCharsets.UTF_8)
+        Files.setPosixFilePermissions(
+            outFile,
+            java.nio.file.attribute.PosixFilePermissions
+                .fromString("rw-------"),
+        )
+        GradleTaskIoSupport.writeTextAtomicallyNoSymlink(outFile, "new")
+        assertEquals(
+            "rw-r--r--",
+            java.nio.file.attribute.PosixFilePermissions
+                .toString(Files.getPosixFilePermissions(outFile)),
+        )
+
+        assertEquals(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            assertThrows(SbobFailureException::class.java) {
+                TaskOptionsMapper.buildOptions(
+                    TaskOptionsMapper.OptionsRequest(layout = PackagingLayout.FAT_JAR, referenceDateRaw = "   "),
+                )
+            }.exitCode,
+        )
+        for (emptyOverride in listOf("ALLOW|io.acme:lib|", "ALLOW_STARTUP|io.acme:lib|")) {
+            assertEquals(
+                ExitCode.ERR_INVALID_CONFIGURATION,
+                assertThrows(SbobFailureException::class.java) {
+                    TaskOptionsMapper.buildOptions(
+                        TaskOptionsMapper.OptionsRequest(layout = PackagingLayout.FAT_JAR, libraryCapabilityOverrides = listOf(emptyOverride)),
+                    )
+                }.exitCode,
+            )
+        }
+
+        val badTrace = Files.writeString(tmp.resolve("bad-trace.json"), "{invalid", StandardCharsets.UTF_8)
+        val project = ProjectBuilder.builder().withProjectDir(tmp.toFile()).build()
+        project.pluginManager.apply("io.mazewall.sbob")
+        val reconcileTask = project.tasks.getByName("reconcileSbob") as ReconcileSbobTask
+        val reportOut = tmp.resolve("never-written-report.txt")
+        val draftOut = tmp.resolve("never-written-draft.yaml")
+        val minimalManifest =
+            Files.writeString(
+                tmp.resolve("sites.json"),
+                """{"schemaVersion":"1","jarName":"app.jar","canonicalContentSha256":"${"0".repeat(64)}","sinkSites":[]}""",
+                StandardCharsets.UTF_8,
+            )
+        reconcileTask.sinkSitesFile.set(minimalManifest.toFile())
+        reconcileTask.traceFile.set(badTrace.toFile())
+        reconcileTask.reportFile.set(reportOut.toFile())
+        reconcileTask.admissionDraftFile.set(draftOut.toFile())
+        assertThrows(Exception::class.java) { reconcileTask.reconcile() }
+        assertFalse(Files.exists(reportOut))
+        assertFalse(Files.exists(draftOut))
+    }
 }

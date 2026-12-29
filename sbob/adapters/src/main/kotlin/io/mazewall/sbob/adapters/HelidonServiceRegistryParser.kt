@@ -173,7 +173,10 @@ internal object HelidonServiceRegistryParser {
                 fail(path, "incomplete unicode escape at offset $pos")
             }
             val hex = input.substring(pos, pos + UNICODE_HEX_DIGITS)
-            val code = hex.toIntOrNull(HEX_RADIX) ?: fail(path, "invalid unicode escape '\\u$hex'")
+            if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                fail(path, "invalid unicode escape '\\u$hex'")
+            }
+            val code = hex.toInt(HEX_RADIX)
             pos += UNICODE_HEX_DIGITS
             return code.toChar()
         }

@@ -75,8 +75,9 @@ internal object EnforcementReadinessAnalyzer {
             evaluateArtifact(artifact, control, acc)
         }
         if (control == EnforcementControl.NO_EXEC && report.imageContext?.shellWrappedEntrypoint == true) {
-            acc.blockingArtifacts.add("<image>:shell-entrypoint")
-            acc.nonClinitBlockerCount++
+            if (acc.blockingArtifacts.add("<image>:shell-entrypoint")) {
+                acc.nonClinitBlockerCount++
+            }
             acc.raiseTier(ControlReadinessTier.APP_OR_POSTURE_BLOCKED)
         }
         for (gap in report.guaranteeGaps) {
@@ -101,11 +102,12 @@ internal object EnforcementReadinessAnalyzer {
         acc: ControlAccumulator,
     ) {
         if (!blocksControl(artifact, control)) return
-        acc.blockingArtifacts.add(artifact.id)
-        if (hasClinitBlocker(artifact, control)) {
-            acc.clinitBlockerCount++
-        } else {
-            acc.nonClinitBlockerCount++
+        if (acc.blockingArtifacts.add(artifact.id)) {
+            if (hasClinitBlocker(artifact, control)) {
+                acc.clinitBlockerCount++
+            } else {
+                acc.nonClinitBlockerCount++
+            }
         }
         acc.raiseTier(blockerTierFor(artifact))
     }
@@ -164,7 +166,11 @@ internal object EnforcementReadinessAnalyzer {
                 acc.raiseTier(ControlReadinessTier.OPAQUE_NATIVE_UNVERIFIED)
             }
             XrayGuaranteeGapCode.NON_JVM_IMAGE_CONTENT_UNSCANNED ->
-                if (gap.subject != "<image>" || (report.imageContext?.nonJvmFileCount ?: 0) > 0) {
+                if (
+                    gap.subject != "<image>" ||
+                    (report.imageContext?.nonJvmFileCount ?: 0) > 0 ||
+                    report.imageContext?.shellWrappedEntrypoint == true
+                ) {
                     acc.caveats.add(gap.code.name)
                     acc.raiseTier(ControlReadinessTier.CANDIDATE_WITH_STATIC_CAVEATS)
                 }
@@ -192,8 +198,9 @@ internal object EnforcementReadinessAnalyzer {
     ) {
         if (isNativeAgentGap(gap)) {
             if (control == EnforcementControl.NO_NATIVE_FFI) {
-                acc.blockingArtifacts.add(gap.subject)
-                acc.nonClinitBlockerCount++
+                if (acc.blockingArtifacts.add(gap.subject)) {
+                    acc.nonClinitBlockerCount++
+                }
                 acc.raiseTier(ControlReadinessTier.APP_OR_POSTURE_BLOCKED)
             } else {
                 acc.caveats.add("${gap.code.name}:${gap.subject}")
@@ -205,10 +212,7 @@ internal object EnforcementReadinessAnalyzer {
         }
     }
 
-    private fun isNativeAgentGap(gap: XrayGuaranteeGap): Boolean =
-        gap.subject.startsWith("-agentlib:") ||
-            gap.subject.startsWith("-agentpath:") ||
-            gap.why.contains("attach native agent", ignoreCase = true)
+    private fun isNativeAgentGap(gap: XrayGuaranteeGap): Boolean = gap.subject.startsWith("-agentlib:") || gap.subject.startsWith("-agentpath:")
 
     private fun buildRationale(
         tier: ControlReadinessTier,

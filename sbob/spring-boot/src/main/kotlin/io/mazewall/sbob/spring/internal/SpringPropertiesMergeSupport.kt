@@ -68,7 +68,20 @@ internal object SpringPropertiesMergeSupport {
     fun loadPropertiesUtf8(
         bytes: ByteArray,
         source: String,
-    ): Properties = loadPropertiesFromString(String(bytes, StandardCharsets.UTF_8), source)
+    ): Properties {
+        val text =
+            try {
+                StandardCharsets.UTF_8
+                    .newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(bytes))
+                    .toString()
+            } catch (_: java.nio.charset.CharacterCodingException) {
+                String(bytes, StandardCharsets.ISO_8859_1)
+            }
+        return loadPropertiesFromString(text, source)
+    }
 
     fun loadPropertiesFromString(
         rawText: String,
@@ -86,8 +99,11 @@ internal object SpringPropertiesMergeSupport {
         return props
     }
 
-    fun mergeSpringAotProperty(existing: ByteArray?): ByteArray {
-        val props = existing?.let { loadPropertiesUtf8(it, ROOT_SPRING_PROPS_PATH) } ?: Properties()
+    fun mergeSpringAotProperty(
+        existing: ByteArray?,
+        sourcePath: String = BOOT_SPRING_PROPS_PATH,
+    ): ByteArray {
+        val props = existing?.let { loadPropertiesUtf8(it, sourcePath) } ?: Properties()
         if (props.getProperty("spring.aot.enabled")?.trim()?.lowercase(Locale.ROOT) == "false") {
             throw SbobFailureException(
                 ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT,

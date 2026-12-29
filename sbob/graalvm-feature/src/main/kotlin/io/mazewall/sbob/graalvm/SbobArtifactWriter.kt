@@ -8,8 +8,11 @@ import io.mazewall.sbob.schema.SbobSealManifest
 import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
 
 // @ref: docs/architecture/proposal-sbob-graalvm-native.md
 
@@ -18,20 +21,23 @@ import java.nio.file.StandardCopyOption
  * references to compile-only GraalVM hosted SPI interfaces (`org.graalvm.nativeimage.*`).
  */
 public object SbobArtifactWriter {
+    private val filePermissions = PosixFilePermissions.fromString("rw-r--r--")
+
     /** Writes all 6 SBoB artifacts (`META-INF/sbob/`) deterministically and atomically into [outputRoot]. */
     public fun emitArtifacts(
         result: GeneratorResult,
         outputRoot: Path,
     ): List<Path> {
-        if (Files.isSymbolicLink(outputRoot)) {
-            failConfig("Refusing to write SBoB artifacts through symlinked outputRoot: $outputRoot")
+        validateNotSymlinkOrDotDotSymlink(outputRoot, "outputRoot")
+        val normalizedRoot = outputRoot.toAbsolutePath().normalize()
+        val sbobDir = normalizedRoot.resolve(SbobSealManifest.SBOB_PREFIX.removeSuffix("/"))
+        if (Files.isSymbolicLink(sbobDir) || (Files.exists(sbobDir, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(sbobDir, LinkOption.NOFOLLOW_LINKS))) {
+            failConfig("Refusing to write SBoB artifacts through non-directory or symlinked path: $sbobDir")
         }
-        val sbobDir = outputRoot.resolve(SbobSealManifest.SBOB_PREFIX.removeSuffix("/"))
-        if (Files.isSymbolicLink(sbobDir)) {
-            failConfig("Refusing to write SBoB artifacts through symlinked directory: $sbobDir")
+        val sigPath = normalizedRoot.resolve(SbobSealManifest.PATH_SEAL_SIGNATURE)
+        if (Files.isSymbolicLink(sigPath) || Files.isDirectory(sigPath, LinkOption.NOFOLLOW_LINKS)) {
+            failConfig("Refusing to remove symlinked or directory signature path: $sigPath")
         }
-        Files.createDirectories(sbobDir)
-        Files.deleteIfExists(outputRoot.resolve(SbobSealManifest.PATH_SEAL_SIGNATURE))
         val pairs =
             listOf(
                 SbobSealManifest.PATH_BASE_YAML to RuntimeProfileCodec.toYaml(result.baseProfile),
@@ -41,35 +47,66 @@ public object SbobArtifactWriter {
                 SbobSealManifest.PATH_LOADER_SHA256 to result.loaderSha256,
                 SbobSealManifest.PATH_SEAL_YAML to result.sealManifest.toYaml(),
             )
-        return pairs.map { (relPath, text) ->
-            val dest = outputRoot.resolve(relPath)
-            writeAtomicallyNoSymlink(dest, text)
-            dest
-        }
-    }
-
-    private fun writeAtomicallyNoSymlink(
-        dest: Path,
-        text: String,
-    ) {
-        if (Files.isSymbolicLink(dest)) {
-            failConfig("Refusing to overwrite symlinked SBoB artifact: $dest")
-        }
-        val parent = dest.toAbsolutePath().normalize().parent ?: failConfig("Artifact path has no parent: $dest")
-        if (Files.isSymbolicLink(parent)) {
-            failConfig("Refusing to write into symlinked directory: $parent")
-        }
-        Files.createDirectories(parent)
-        val tmp = Files.createTempFile(parent, ".sbob-artifact-", ".tmp")
+        val targets =
+            pairs.map { (relPath, text) ->
+                val rawDest = outputRoot.resolve(relPath)
+                validateNotSymlinkOrDotDotSymlink(rawDest, "SBoB artifact")
+                val dest = normalizedRoot.resolve(relPath).normalize()
+                if (Files.isSymbolicLink(dest) || Files.isDirectory(dest, LinkOption.NOFOLLOW_LINKS)) {
+                    failConfig("Refusing to overwrite symlinked or directory SBoB artifact: $dest")
+                }
+                val parent = dest.parent ?: failConfig("Artifact path has no parent: $dest")
+                if (Files.isSymbolicLink(parent)) {
+                    failConfig("Refusing to write into symlinked directory: $parent")
+                }
+                Triple(rawDest, dest, text)
+            }
+        Files.createDirectories(sbobDir)
+        val staged = ArrayList<Pair<Path, Path>>(targets.size)
         try {
-            Files.writeString(tmp, text, StandardCharsets.UTF_8)
-            try {
-                Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING)
+            for ((_, dest, text) in targets) {
+                val parent = checkNotNull(dest.parent)
+                Files.createDirectories(parent)
+                val tmp = Files.createTempFile(parent, ".sbob-artifact-", ".tmp")
+                staged.add(tmp to dest)
+                Files.writeString(tmp, text, StandardCharsets.UTF_8)
+                Files.getFileAttributeView(tmp, PosixFileAttributeView::class.java)?.setPermissions(filePermissions)
+            }
+            Files.deleteIfExists(sigPath)
+            for ((tmp, dest) in staged) {
+                try {
+                    Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING)
+                }
             }
         } finally {
-            Files.deleteIfExists(tmp)
+            for ((tmp, _) in staged) {
+                Files.deleteIfExists(tmp)
+            }
+        }
+        return targets.map { it.first }
+    }
+
+    private fun validateNotSymlinkOrDotDotSymlink(
+        path: Path,
+        label: String,
+    ) {
+        val abs = path.toAbsolutePath()
+        if (Files.isSymbolicLink(path) || Files.isSymbolicLink(abs.normalize())) {
+            failConfig("Refusing to write SBoB artifacts through symlinked $label: $path")
+        }
+        if (abs.any { it.toString() == ".." }) {
+            var prefix: Path? = abs.root
+            for (part in abs) {
+                prefix = if (prefix == null) part else prefix.resolve(part)
+                if (part.toString() == "..") {
+                    break
+                }
+                if (Files.isSymbolicLink(prefix)) {
+                    failConfig("Refusing to traverse symlinked ancestor before '..' for $label: $path")
+                }
+            }
         }
     }
 

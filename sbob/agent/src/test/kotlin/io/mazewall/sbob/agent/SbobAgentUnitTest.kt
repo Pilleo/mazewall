@@ -357,62 +357,7 @@ class SbobAgentUnitTest {
         )
 
         val ffmPkg = "java/lang/" + "foreign"
-        val symbolLookupDesc = ClassDesc.ofInternalName("$ffmPkg/SymbolLookup")
-        val runtimeDesc = ClassDesc.of("java.lang.Runtime")
-        val systemDesc = ClassDesc.of("java.lang.System")
-        val throwableDesc = ClassDesc.of("java.lang.Throwable")
-        val voidString = MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)V")
-        val getRuntimeType = MethodTypeDesc.ofDescriptor("()Ljava/lang/Runtime;")
-        val lookupStringType = MethodTypeDesc.ofDescriptor("(Ljava/lang/String;L$ffmPkg/Arena;)L$ffmPkg/SymbolLookup;")
-        val lookupPathType = MethodTypeDesc.ofDescriptor("(Ljava/nio/file/Path;L$ffmPkg/Arena;)L$ffmPkg/SymbolLookup;")
-        val loadAllType = MethodTypeDesc.ofDescriptor("(ZLjava/lang/String;Ljava/nio/file/Path;L$ffmPkg/Arena;)V")
-
-        val callerBytes =
-            cf.build(ClassDesc.ofInternalName("com/acme/orders/OrderApplication")) { cb ->
-                cb.withVersion(69, 0)
-                cb.withFlags(ClassFile.ACC_PUBLIC)
-                cb.withSuperclass(ConstantDescs.CD_Object)
-                cb.withMethodBody("main", MethodTypeDesc.ofDescriptor("([Ljava/lang/String;)V"), ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) {
-                    it.return_()
-                }
-                cb.withMethodBody("loadAll", loadAllType, ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
-                    val tryStart = code.newLabel()
-                    val tryEnd = code.newLabel()
-                    val catchBlock = code.newLabel()
-                    val afterTry = code.newLabel()
-                    val elseBranch = code.newLabel()
-                    code.exceptionCatch(tryStart, tryEnd, catchBlock, throwableDesc)
-                    code.labelBinding(tryStart)
-                    code.iload(0)
-                    code.ifeq(elseBranch)
-                    code.aload(1)
-                    code.invokestatic(systemDesc, "load", voidString)
-                    code.invokestatic(runtimeDesc, "getRuntime", getRuntimeType)
-                    code.aload(1)
-                    code.invokevirtual(runtimeDesc, "load", voidString)
-                    code.aload(1)
-                    code.invokestatic(systemDesc, "loadLibrary", voidString)
-                    code.goto_(tryEnd)
-                    code.labelBinding(elseBranch)
-                    code.invokestatic(runtimeDesc, "getRuntime", getRuntimeType)
-                    code.aload(1)
-                    code.invokevirtual(runtimeDesc, "loadLibrary", voidString)
-                    code.aload(1)
-                    code.aload(3)
-                    code.invokestatic(symbolLookupDesc, "libraryLookup", lookupStringType)
-                    code.pop()
-                    code.aload(2)
-                    code.aload(3)
-                    code.invokestatic(symbolLookupDesc, "libraryLookup", lookupPathType)
-                    code.pop()
-                    code.labelBinding(tryEnd)
-                    code.goto_(afterTry)
-                    code.labelBinding(catchBlock)
-                    code.pop()
-                    code.labelBinding(afterTry)
-                    code.return_()
-                }
-            }
+        val callerBytes = buildAllNativeLoadCallerClass(cf, ffmPkg)
 
         val rewritten =
             checkNotNull(
@@ -567,6 +512,66 @@ class SbobAgentUnitTest {
                 ),
                 "Expected poison for invalid/mismatched nested URL: $badSpec",
             )
+        }
+    }
+
+    private fun buildAllNativeLoadCallerClass(
+        cf: ClassFile,
+        ffmPkg: String,
+    ): ByteArray {
+        val symbolLookupDesc = ClassDesc.ofInternalName("$ffmPkg/SymbolLookup")
+        val runtimeDesc = ClassDesc.of("java.lang.Runtime")
+        val systemDesc = ClassDesc.of("java.lang.System")
+        val throwableDesc = ClassDesc.of("java.lang.Throwable")
+        val voidString = MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)V")
+        val getRuntimeType = MethodTypeDesc.ofDescriptor("()Ljava/lang/Runtime;")
+        val lookupStringType = MethodTypeDesc.ofDescriptor("(Ljava/lang/String;L$ffmPkg/Arena;)L$ffmPkg/SymbolLookup;")
+        val lookupPathType = MethodTypeDesc.ofDescriptor("(Ljava/nio/file/Path;L$ffmPkg/Arena;)L$ffmPkg/SymbolLookup;")
+        val loadAllType = MethodTypeDesc.ofDescriptor("(ZLjava/lang/String;Ljava/nio/file/Path;L$ffmPkg/Arena;)V")
+        return cf.build(ClassDesc.ofInternalName("com/acme/orders/OrderApplication")) { cb ->
+            cb.withVersion(69, 0)
+            cb.withFlags(ClassFile.ACC_PUBLIC)
+            cb.withSuperclass(ConstantDescs.CD_Object)
+            cb.withMethodBody("main", MethodTypeDesc.ofDescriptor("([Ljava/lang/String;)V"), ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) {
+                it.return_()
+            }
+            cb.withMethodBody("loadAll", loadAllType, ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                val tryStart = code.newLabel()
+                val tryEnd = code.newLabel()
+                val catchBlock = code.newLabel()
+                val afterTry = code.newLabel()
+                val elseBranch = code.newLabel()
+                code.exceptionCatch(tryStart, tryEnd, catchBlock, throwableDesc)
+                code.labelBinding(tryStart)
+                code.iload(0)
+                code.ifeq(elseBranch)
+                code.aload(1)
+                code.invokestatic(systemDesc, "load", voidString)
+                code.invokestatic(runtimeDesc, "getRuntime", getRuntimeType)
+                code.aload(1)
+                code.invokevirtual(runtimeDesc, "load", voidString)
+                code.aload(1)
+                code.invokestatic(systemDesc, "loadLibrary", voidString)
+                code.goto_(tryEnd)
+                code.labelBinding(elseBranch)
+                code.invokestatic(runtimeDesc, "getRuntime", getRuntimeType)
+                code.aload(1)
+                code.invokevirtual(runtimeDesc, "loadLibrary", voidString)
+                code.aload(1)
+                code.aload(3)
+                code.invokestatic(symbolLookupDesc, "libraryLookup", lookupStringType)
+                code.pop()
+                code.aload(2)
+                code.aload(3)
+                code.invokestatic(symbolLookupDesc, "libraryLookup", lookupPathType)
+                code.pop()
+                code.labelBinding(tryEnd)
+                code.goto_(afterTry)
+                code.labelBinding(catchBlock)
+                code.pop()
+                code.labelBinding(afterTry)
+                code.return_()
+            }
         }
     }
 }

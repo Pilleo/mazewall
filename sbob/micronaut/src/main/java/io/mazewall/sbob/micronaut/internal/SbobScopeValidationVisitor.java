@@ -1,5 +1,6 @@
 package io.mazewall.sbob.micronaut.internal;
 
+import io.micronaut.annotation.processing.visitor.ElementProvider;
 import io.micronaut.inject.ast.MethodElement;
 import io.micronaut.inject.visitor.TypeElementVisitor;
 import io.micronaut.inject.visitor.VisitorContext;
@@ -59,15 +60,20 @@ public final class SbobScopeValidationVisitor implements TypeElementVisitor<Obje
 
     private static boolean hasDirectMetadataAnnotation(MethodElement element) {
         Object nativeType = element.getNativeType();
-        if (!(nativeType instanceof Element nativeElement)) {
+        Element nativeElement =
+                nativeType instanceof Element el
+                        ? el
+                        : (nativeType instanceof ElementProvider provider ? provider.element() : null);
+        if (nativeElement != null) {
+            for (AnnotationMirror mirror : nativeElement.getAnnotationMirrors()) {
+                if (mirror.getAnnotationType().asElement() instanceof TypeElement typeEl
+                        && typeEl.getQualifiedName().contentEquals(SBOB_SCOPE_METADATA_NAME)) {
+                    return true;
+                }
+            }
             return false;
         }
-        for (AnnotationMirror mirror : nativeElement.getAnnotationMirrors()) {
-            if (mirror.getAnnotationType().asElement() instanceof TypeElement typeEl
-                    && typeEl.getQualifiedName().contentEquals(SBOB_SCOPE_METADATA_NAME)) {
-                return true;
-            }
-        }
-        return false;
+        return !element.hasDeclaredAnnotation(SBOB_SCOPE_NAME)
+                && element.hasAnnotation(SBOB_SCOPE_METADATA_NAME);
     }
 }

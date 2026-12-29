@@ -56,5 +56,10 @@ public data class XrayEnforcementReadiness(
     public val runsAsRootAdvisory: Boolean? = null,
 ) {
     /** Returns the readiness status for [control]. */
-    public fun statusFor(control: EnforcementControl): ControlReadinessStatus = controls.first { it.control == control }
+    public fun statusFor(control: EnforcementControl): ControlReadinessStatus =
+        controls.firstOrNull { it.control == control }
+            ?: throw io.mazewall.sbob.schema.SbobFailureException(
+                io.mazewall.sbob.schema.ExitCode.ERR_INVALID_INPUT,
+                "Missing enforcement readiness status for control '${control.name}'",
+            )
 }

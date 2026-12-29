@@ -30,7 +30,7 @@ internal object XrayBytecodeSweeper {
         val prefix: String,
         val outcome: RtaCallGraphEngine.AnalysisOutcome,
         val acc: XrayArtifactAnalyzer.ArtifactAccumulator,
-        val urlEvidenceMemo: MutableMap<MethodSignature, Boolean> = HashMap(),
+        val sliceUrlContext: XrayUrlSinkClassifier.SliceUrlContext? = null,
     )
 
     fun sweepBytecodeSignals(
@@ -39,9 +39,9 @@ internal object XrayBytecodeSweeper {
         jdkIndex: JdkRuntimeIndex,
         prefix: String,
         acc: XrayArtifactAnalyzer.ArtifactAccumulator,
-        urlEvidenceMemo: MutableMap<MethodSignature, Boolean> = HashMap(),
+        sliceUrlContext: XrayUrlSinkClassifier.SliceUrlContext? = null,
     ) {
-        val ctx = SweepContext(ownedClasses, jdkIndex, outcome.classHierarchy, prefix, outcome, acc, urlEvidenceMemo)
+        val ctx = SweepContext(ownedClasses, jdkIndex, outcome.classHierarchy, prefix, outcome, acc, sliceUrlContext)
         for (caller in outcome.callGraph.phaseAMethods) {
             val elements = ctx.hierarchy
                 .findMethod(caller)
@@ -201,14 +201,19 @@ internal object XrayBytecodeSweeper {
         ctx: SweepContext,
     ) {
         val sig = MethodSignature(owner, name, lookupDesc)
-        val effects =
+        val filterResult =
             XrayUrlSinkClassifier.filterXrayEffects(
                 caller = caller,
                 sinkCallee = sig,
                 rawEffects = SinkCatalog.effectsForExactCall(sig),
                 hierarchy = ctx.hierarchy,
-                memo = ctx.urlEvidenceMemo,
+                sliceContext = ctx.sliceUrlContext,
+                isCondy = true,
             )
+        if (filterResult.verdict == XrayUrlSinkClassifier.UrlSinkVerdict.SUPPRESS_EXTERNAL_URL_PARAM) {
+            ctx.acc.ambiguousExternalUrlWitnesses.add("$caller -> $owner#$name (condy)")
+        }
+        val effects = filterResult.effects
         if (effects.isEmpty()) return
         val chain = ctx.outcome.callGraph.witnessPath(caller)
         for (fx in effects) {

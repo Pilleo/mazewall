@@ -9,6 +9,9 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDate
@@ -22,10 +25,13 @@ internal object CliFileIoSupport {
     const val MAX_CONFIG_BYTES: Long = 64L * 1024L * 1024L
     const val MAX_JAR_BYTES: Long = 256L * 1024L * 1024L
     const val MAX_BUNDLE_BYTES: Long = 1024L * 1024L
+    private const val STREAM_BUFFER_BYTES = 8192
     private const val MAX_COVERAGE_PERCENT = 100.0
     private const val MAX_ASCII_CTRL = 0x20
     private const val ASCII_DEL = 0x7F
     private val moduleNameRegex = Regex("^[a-zA-Z0-9._]+$")
+    private val unsignedEpochRegex = Regex("^[0-9]+$")
+    private val filePermissions = PosixFilePermissions.fromString("rw-r--r--")
 
     fun readRegularTextFile(
         path: Path,
@@ -42,19 +48,116 @@ internal object CliFileIoSupport {
         maxBytes: Long,
         missingExitCode: ExitCode = ExitCode.ERR_INVALID_INPUT,
     ): ByteArray {
-        if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
-            failWith(missingExitCode, "Missing or non-regular $label: $path")
-        }
-        val reportedSize = Files.size(path)
-        if (reportedSize > maxBytes) {
-            failConfig("$label '$path' exceeds size limit ($maxBytes bytes)")
-        }
+        requireRegularFileWithinLimit(path, label, maxBytes, missingExitCode)
         val readLimit = if (maxBytes >= Int.MAX_VALUE.toLong()) Int.MAX_VALUE else (maxBytes + 1).toInt()
         val bytes = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(readLimit) }
         if (bytes.size.toLong() > maxBytes) {
             failConfig("$label '$path' exceeds size limit ($maxBytes bytes)")
         }
         return bytes
+    }
+
+    fun copyRegularFileBoundedTo(
+        source: Path,
+        dest: Path,
+        label: String,
+        maxBytes: Long,
+        missingExitCode: ExitCode = ExitCode.ERR_INVALID_INPUT,
+    ) {
+        requireRegularFileWithinLimit(source, label, maxBytes, missingExitCode)
+        val buffer = ByteArray(STREAM_BUFFER_BYTES)
+        var total = 0L
+        Files.newInputStream(source, LinkOption.NOFOLLOW_LINKS).use { input ->
+            Files.newOutputStream(dest).use { output ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    total += read.toLong()
+                    if (total > maxBytes) {
+                        failConfig("$label '$source' exceeds size limit ($maxBytes bytes)")
+                    }
+                    output.write(buffer, 0, read)
+                }
+            }
+        }
+    }
+
+    private fun requireRegularFileWithinLimit(
+        path: Path,
+        label: String,
+        maxBytes: Long,
+        missingExitCode: ExitCode,
+    ) {
+        if (Files.isSymbolicLink(path)) {
+            failWith(missingExitCode, "Missing or non-regular $label: $path")
+        }
+        val attrs =
+            try {
+                Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            } catch (_: IOException) {
+                failWith(missingExitCode, "Missing or non-regular $label: $path")
+            }
+        if (!attrs.isRegularFile) {
+            failWith(missingExitCode, "Missing or non-regular $label: $path")
+        }
+        if (attrs.size() > maxBytes) {
+            failConfig("$label '$path' exceeds size limit ($maxBytes bytes)")
+        }
+    }
+
+    fun validateAtomicOutputTarget(
+        dest: Path,
+        label: String,
+    ): Path {
+        val abs = dest.toAbsolutePath()
+        val outAbs = abs.normalize()
+        if (Files.isSymbolicLink(dest) || Files.isSymbolicLink(outAbs)) {
+            failConfig("Refusing to overwrite symlinked $label: $dest")
+        }
+        validateNoSymlinkBeforeDotDot(abs, dest, label)
+        if (Files.isDirectory(dest, LinkOption.NOFOLLOW_LINKS) || Files.isDirectory(outAbs, LinkOption.NOFOLLOW_LINKS)) {
+            failConfig("Failed to write $label to '$dest': target is a directory")
+        }
+        val parent = outAbs.parent ?: failConfig("No parent directory for $label: $dest")
+        if (Files.isSymbolicLink(parent)) {
+            failConfig("Refusing to write $label inside symlinked directory: $parent")
+        }
+        return outAbs
+    }
+
+    private fun validateNoSymlinkBeforeDotDot(
+        abs: Path,
+        displayPath: Path,
+        label: String,
+    ) {
+        if (!abs.any { it.toString() == ".." }) {
+            return
+        }
+        var prefix: Path? = abs.root
+        for (part in abs) {
+            if (part.toString() == "..") {
+                return
+            }
+            prefix = if (prefix == null) part else prefix.resolve(part)
+            if (Files.isSymbolicLink(prefix)) {
+                failConfig("Refusing to traverse symlinked ancestor before '..' for $label: $displayPath")
+            }
+        }
+    }
+
+    fun applyDefaultFilePermissions(path: Path) {
+        Files.getFileAttributeView(path, PosixFileAttributeView::class.java)?.setPermissions(filePermissions)
+    }
+
+    fun moveReplacingAtomically(
+        tmp: Path,
+        dest: Path,
+    ) {
+        try {
+            Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING)
+        }
     }
 
     private fun failWith(
@@ -68,25 +171,14 @@ internal object CliFileIoSupport {
         label: String,
     ) {
         try {
-            if (Files.isSymbolicLink(dest)) {
-                failConfig("Refusing to overwrite symlinked $label: $dest")
-            }
-            if (Files.isDirectory(dest, LinkOption.NOFOLLOW_LINKS)) {
-                failConfig("Failed to write $label to '$dest': target is a directory")
-            }
-            val parent = dest.toAbsolutePath().normalize().parent ?: failConfig("No parent directory for $label: $dest")
-            if (Files.isSymbolicLink(parent)) {
-                failConfig("Refusing to write $label inside symlinked directory: $parent")
-            }
+            val outAbs = validateAtomicOutputTarget(dest, label)
+            val parent = checkNotNull(outAbs.parent)
             Files.createDirectories(parent)
             val tmp = Files.createTempFile(parent, ".sbob-cli-", ".tmp")
             try {
                 Files.writeString(tmp, content, StandardCharsets.UTF_8)
-                try {
-                    Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-                } catch (_: AtomicMoveNotSupportedException) {
-                    Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING)
-                }
+                applyDefaultFilePermissions(tmp)
+                moveReplacingAtomically(tmp, outAbs)
             } finally {
                 Files.deleteIfExists(tmp)
             }
@@ -139,6 +231,9 @@ internal object CliFileIoSupport {
 
     fun parseSourceDateEpoch(raw: String?): LocalDate? {
         val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (!unsignedEpochRegex.matches(trimmed)) {
+            failConfig("Invalid SOURCE_DATE_EPOCH '$raw'; expected non-negative integer Unix epoch seconds")
+        }
         val epochSec =
             trimmed.toLongOrNull()
                 ?: failConfig("Invalid SOURCE_DATE_EPOCH '$raw'; expected integer Unix epoch seconds")

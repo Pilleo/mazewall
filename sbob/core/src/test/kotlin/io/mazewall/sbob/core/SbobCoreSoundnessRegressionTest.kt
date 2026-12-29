@@ -359,32 +359,7 @@ class SbobCoreSoundnessRegressionTest {
             ),
         )
 
-        val manifest =
-            SinkSiteManifest(
-                jarName = "strict.jar",
-                profileName = "strict",
-                canonicalContentSha256 = "b".repeat(64),
-                sinkSites =
-                    listOf(
-                        SinkSite(
-                            id = "s-read",
-                            tier = SinkSiteTier.APPLICATION,
-                            callerMethod = "com/acme/App#doWork()V",
-                            sinkCallee = "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
-                            bytecodeIndex = 4,
-                            originKind = SinkOriginKind.JDK_CATALOG,
-                            originLabel = "application",
-                            phase = SinkReachabilityWindow.PHASE_B_SCOPED,
-                            effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
-                            reachableFromRoots = listOf("r1"),
-                            witnessChain = listOf("com/acme/App#doWork()V"),
-                        ),
-                    ),
-                attributionRoots =
-                    listOf(
-                        AttributionRoot("r1", "com/acme/App#doWork()V", AttributionRootKind.WEB_ENDPOINT, listOf("s-read")),
-                    ),
-            )
+        val manifest = buildStrictManifest()
         val decodedManifest =
             SinkSiteManifest.fromJson(
                 manifest.toJson().replace("\"lineNumber\":", "\"unused\":").replace(
@@ -451,4 +426,31 @@ class SbobCoreSoundnessRegressionTest {
         assertEquals(0, socketMatchReport.outOfModelEscapes.size)
         assertEquals(1, socketMatchReport.primaryObservedCount)
     }
+
+    private fun buildStrictManifest(): SinkSiteManifest =
+        SinkSiteManifest(
+            jarName = "strict.jar",
+            profileName = "strict",
+            canonicalContentSha256 = "b".repeat(64),
+            sinkSites =
+                listOf(
+                    SinkSite(
+                        id = "s-read",
+                        tier = SinkSiteTier.APPLICATION,
+                        callerMethod = "com/acme/App#doWork()V",
+                        sinkCallee = "java/nio/file/Files#readString(Ljava/nio/file/Path;)Ljava/lang/String;",
+                        bytecodeIndex = 4,
+                        originKind = SinkOriginKind.JDK_CATALOG,
+                        originLabel = "application",
+                        phase = SinkReachabilityWindow.PHASE_B_SCOPED,
+                        effects = listOf(JvmEffect.JVM_EFFECT_FS_READ),
+                        reachableFromRoots = listOf("r1"),
+                        witnessChain = listOf("com/acme/App#doWork()V"),
+                    ),
+                ),
+            attributionRoots =
+                listOf(
+                    AttributionRoot("r1", "com/acme/App#doWork()V", AttributionRootKind.WEB_ENDPOINT, listOf("s-read")),
+                ),
+        )
 }

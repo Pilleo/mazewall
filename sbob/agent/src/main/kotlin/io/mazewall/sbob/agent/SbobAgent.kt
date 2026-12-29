@@ -154,6 +154,7 @@ public object SbobAgent {
             @Suppress("TooGenericExceptionCaught") ex: Error,
         ) {
             if (state.options.haltOnFailure) {
+                logFatalErrorBeforeHalt(ex)
                 Runtime.getRuntime().halt(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE.code)
             }
             throw ex
@@ -352,7 +353,6 @@ public object SbobAgent {
         } finally {
             if (activeStateRef.compareAndSet(state, null)) {
                 state.detach()
-                removeRegisteredObserveHook()
             }
         }
     }
@@ -515,6 +515,22 @@ public object SbobAgent {
             handleFailure(ex, haltOnFailure = true)
             null
         }
+
+    private fun logFatalErrorBeforeHalt(err: Error) {
+        try {
+            val causeSuffix =
+                err.cause?.let { c -> " (caused by ${c.javaClass.name}: ${c.message.orEmpty()})" }.orEmpty()
+            System.err.println(
+                "[${ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE.name} (${ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE.code})] " +
+                    "${err.javaClass.name}: ${err.message.orEmpty()}$causeSuffix",
+            )
+        } catch (
+            // SUPPRESSION-RATIONALE: [host-boundary] Best-effort stderr diagnostic immediately before JVM halt must not suppress halt(12).
+            @Suppress("TooGenericExceptionCaught") _: Throwable,
+        ) {
+            Runtime.getRuntime().halt(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE.code)
+        }
+    }
 
     private fun handleFailure(
         ex: SbobFailureException,

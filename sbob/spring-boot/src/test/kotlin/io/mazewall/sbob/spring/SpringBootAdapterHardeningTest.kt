@@ -424,7 +424,7 @@ class SpringBootAdapterHardeningTest {
             listOf(
                 "logging: { file: { name: a.log }",
                 "logging: [a, b",
-                "logging: { file }",
+                "logging: { file: [1, 2 }",
                 "logging: { a: 1, a: 2 }",
                 "logging: { a: 1 b: 2 }",
                 "logging: { a: \"unterminated }",
@@ -440,5 +440,51 @@ class SpringBootAdapterHardeningTest {
                 }
             assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, ex.exitCode)
         }
+    }
+
+    @Test
+    fun `parses valid Spring Boot block sequences multiline scalars and blocks alias-DAG bombs`() {
+        val gatewayRoutes =
+            """
+            spring:
+              cloud:
+                gateway:
+                  routes:
+                    - id: orders
+                      uri: https://orders.internal
+            """.trimIndent()
+        assertFalse(SpringLoggingConfigAnalyzer.yamlWritesLogFile(gatewayRoutes))
+
+        val compactTopLevelEntry = "- logging.file.name: /tmp/a.log\n"
+        assertTrue(SpringLoggingConfigAnalyzer.yamlWritesLogFile(compactTopLevelEntry))
+        val nestedCompactEntry = "items:\n  - logging.file.name: /tmp/a.log\n"
+        assertFalse(SpringLoggingConfigAnalyzer.yamlWritesLogFile(nestedCompactEntry))
+
+        val zeroIndentSeq = "spring:\n  profiles:\n    active:\n    - prod\n"
+        assertFalse(SpringLoggingConfigAnalyzer.yamlWritesLogFile(zeroIndentSeq))
+        assertFalse(SpringLoggingConfigAnalyzer.yamlWritesLogFile("active:\n- prod\n"))
+
+        val multilineFlowQuoted = "logging: {\n  file: {\n    name: \"line1\n      # not comment\n      line2\"\n  }\n}\n"
+        assertTrue(SpringLoggingConfigAnalyzer.yamlWritesLogFile(multilineFlowQuoted))
+
+        val dagBomb =
+            buildString {
+                appendLine("a0: &a0 { k: v }")
+                for (i in 1..16) {
+                    appendLine("a$i: &a$i [*a${i - 1}, *a${i - 1}, *a${i - 1}]")
+                }
+            }
+        val dagEx = assertThrows<SbobFailureException> { SpringLoggingConfigAnalyzer.yamlWritesLogFile(dagBomb) }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, dagEx.exitCode)
+    }
+
+    @Test
+    fun `preserves ISO-8859-1 bytes in SpringPropertiesMergeSupport without U+FFFD corruption`() {
+        val isoBytes = "app.owner=Ren\u00E9\n".toByteArray(StandardCharsets.ISO_8859_1)
+        val merged = SpringPropertiesMergeSupport.mergeSpringAotProperty(isoBytes, "WEB-INF/classes/spring.properties")
+        val reloaded = Properties()
+        java.io.ByteArrayInputStream(merged).use(reloaded::load)
+        assertEquals("Ren\u00E9", reloaded.getProperty("app.owner"))
+        assertEquals("true", reloaded.getProperty("spring.aot.enabled"))
     }
 }

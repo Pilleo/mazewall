@@ -48,7 +48,7 @@ Instead of requiring teams to manually inspect full X-Ray dumps on every Renovat
 - **Global / Scan-Level Escalation:**
   - `completenessRegressed`: `COMPLETE_WITH_STATIC_LIMITATIONS` → `PARTIAL_UNVERIFIED`.
   - `candidateUnanalyzedCount > baselineUnanalyzedCount`.
-  - `hasReadinessRegression`: any `EnforcementControl` transitioned to a strictly higher `ControlReadinessTier.rank`, or `nonJvmFileCountEscalated` (`nonJvmFileCount: 0 -> >0` or newly introduced `NON_JVM_IMAGE_CONTENT_UNSCANNED` with `nonJvmFileCount > 0`). Emits SARIF rule `SBOB_XRAY_READINESS_REGRESSION`.
+  - `hasReadinessRegression`: any `EnforcementControl` transitioned to a strictly higher `ControlReadinessTier.rank` (excluding `0 -> 1` solely from adding a second benign JAR introducing `ISOLATED_PER_JAR_ANALYSIS`), or `nonJvmFileCountEscalated` (only when both reports carry `imageContext` and `nonJvmFileCount: 0 -> >0`). Emits SARIF rule `SBOB_XRAY_READINESS_REGRESSION` (`warning` for Rank 1, `error` for Rank >= 2 or `nonJvmFileCountEscalated`). Loaded JSON `enforcementReadiness` payloads are strictly validated (complete unique `controls`, non-null inner fields) and authoritatively recomputed at runtime.
   - `imagePostureDiff.hasEscalation`: `runsAsRoot` flipped `false` → `true`, `shellWrappedEntrypoint` flipped `false` → `true`, or new `detectedJvmFlags` appeared (only compared against `baseline.imageContext` when baseline also has `imageContext`, avoiding false root flags when comparing jar-only vs image scans).
   - Newly added global gaps (`<scan>`, `<image>`, or non-analyzed artifact subjects) whose severity is `WARNING` or `INCOMPLETE`.
 - **Newly Added Artifact (`status = ADDED`):**

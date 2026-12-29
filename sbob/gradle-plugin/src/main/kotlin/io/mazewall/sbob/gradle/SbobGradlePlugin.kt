@@ -341,7 +341,7 @@ private fun containsSbobFrameworkAdapterService(file: File): Boolean {
             .toFile()
             .isFile
     }
-    if (!file.isFile || !file.name.endsWith(".jar")) {
+    if (!file.isFile || !file.name.endsWith(".jar", ignoreCase = true)) {
         return false
     }
     return try {

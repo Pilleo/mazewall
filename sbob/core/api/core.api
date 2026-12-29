@@ -71,6 +71,7 @@ public final class io/mazewall/sbob/core/ClasspathDirSealer {
 
 public abstract interface class io/mazewall/sbob/core/ClasspathUniverse {
 	public abstract fun findClassBytes (Ljava/lang/String;)[B
+	public fun findDefiningLibraryJar (Ljava/lang/String;)Ljava/lang/String;
 	public abstract fun getAllClassNames ()Ljava/util/Set;
 	public abstract fun getAppClassNames ()Ljava/util/Set;
 	public abstract fun getCanonicalContentSha256 ()Ljava/lang/String;
@@ -83,10 +84,16 @@ public abstract interface class io/mazewall/sbob/core/ClasspathUniverse {
 	public abstract fun getRuntimeKind ()Lio/mazewall/sbob/schema/RuntimeKind;
 	public abstract fun getUnsealedArchiveSha256 ()Ljava/lang/String;
 	public abstract fun isSignedOuterJar ()Z
+	public fun libraryJarMavenCoordinates (Ljava/lang/String;)Ljava/util/Set;
 	public abstract fun listResources (Ljava/lang/String;)Ljava/util/List;
 	public abstract fun readAllResources (Ljava/lang/String;)Ljava/util/List;
 	public abstract fun readResource (Ljava/lang/String;)[B
 	public abstract fun validateHygiene ()V
+}
+
+public final class io/mazewall/sbob/core/ClasspathUniverse$DefaultImpls {
+	public static fun findDefiningLibraryJar (Lio/mazewall/sbob/core/ClasspathUniverse;Ljava/lang/String;)Ljava/lang/String;
+	public static fun libraryJarMavenCoordinates (Lio/mazewall/sbob/core/ClasspathUniverse;Ljava/lang/String;)Ljava/util/Set;
 }
 
 public final class io/mazewall/sbob/core/ClasspathUniverse$NativeLibraryEntry {
@@ -1629,6 +1636,7 @@ public final class io/mazewall/sbob/core/XrayDiffFormat : java/lang/Enum {
 }
 
 public final class io/mazewall/sbob/core/XrayDiffReport {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lio/mazewall/sbob/core/XrayCompleteness;Lio/mazewall/sbob/core/XrayCompleteness;ZIILio/mazewall/sbob/core/XrayImagePostureDiff;Ljava/util/List;Ljava/util/List;Ljava/util/List;I)V
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lio/mazewall/sbob/core/XrayCompleteness;Lio/mazewall/sbob/core/XrayCompleteness;ZIILio/mazewall/sbob/core/XrayImagePostureDiff;Ljava/util/List;Ljava/util/List;Ljava/util/List;ILjava/util/List;Z)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lio/mazewall/sbob/core/XrayCompleteness;Lio/mazewall/sbob/core/XrayCompleteness;ZIILio/mazewall/sbob/core/XrayImagePostureDiff;Ljava/util/List;Ljava/util/List;Ljava/util/List;ILjava/util/List;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;

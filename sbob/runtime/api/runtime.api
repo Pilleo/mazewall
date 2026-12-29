@@ -80,6 +80,7 @@ public final class io/mazewall/sbob/runtime/JvmRuntimeFlagValidator {
 	public static final field INSTANCE Lio/mazewall/sbob/runtime/JvmRuntimeFlagValidator;
 	public final fun isFileWriterVmFlag (Ljava/lang/String;)Z
 	public final fun isForbiddenCacheFlag (Ljava/lang/String;)Z
+	public static final fun isLoggingOverrideKey (Ljava/lang/String;)Z
 	public final fun validateEnvironment (Lio/mazewall/sbob/schema/SbobJvmProfile;Ljava/util/List;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;)V
 	public static synthetic fun validateEnvironment$default (Lio/mazewall/sbob/runtime/JvmRuntimeFlagValidator;Lio/mazewall/sbob/schema/SbobJvmProfile;Ljava/util/List;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;ILjava/lang/Object;)V
 	public final fun validateStartup (Lio/mazewall/sbob/schema/SbobJvmProfile;Lio/mazewall/sbob/runtime/StartupFlagCheckInput;)V

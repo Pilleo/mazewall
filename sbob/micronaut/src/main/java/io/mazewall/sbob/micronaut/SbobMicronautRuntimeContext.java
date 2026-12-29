@@ -72,7 +72,7 @@ public class SbobMicronautRuntimeContext {
             Set<Path> writableOverridePaths,
             @Nullable Path procFdInfoDir,
             boolean haltOnFailure,
-            KernelEnforcementBackend backend,
+            @Nullable KernelEnforcementBackend backend,
             @Nullable StageK0Receipt stageK0Receipt) {
         this.profile = profile;
         this.bundle = bundle;
@@ -125,7 +125,8 @@ public class SbobMicronautRuntimeContext {
         return haltOnFailure;
     }
 
-    /** Returns the configured kernel enforcement backend. */
+    /** Returns the configured kernel enforcement backend, or {@code null} if dormant without one. */
+    @Nullable
     public KernelEnforcementBackend backend() {
         return backend;
     }

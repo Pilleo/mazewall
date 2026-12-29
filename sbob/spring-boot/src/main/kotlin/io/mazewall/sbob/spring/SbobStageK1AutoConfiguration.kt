@@ -25,6 +25,9 @@ internal class ActiveSbobAgentCondition : Condition {
         if (appContext != null && appContext.parent != null) {
             return false
         }
+        if (context.beanFactory?.parentBeanFactory != null) {
+            return false
+        }
         return SbobAgent.activeState() != null
     }
 }

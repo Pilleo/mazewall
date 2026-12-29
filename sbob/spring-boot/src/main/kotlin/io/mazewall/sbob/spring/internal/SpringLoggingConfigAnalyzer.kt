@@ -4,7 +4,6 @@ import io.mazewall.sbob.core.ClasspathUniverse
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.SbobFailureException
 import java.nio.charset.StandardCharsets
-import java.util.Locale
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -29,18 +28,6 @@ internal object SpringLoggingConfigAnalyzer {
             "application",
         )
 
-    private val normalizedLoggingWriteKeys =
-        setOf(
-            "loggingfilename",
-            "loggingfilepath",
-            "loggingconfig",
-            "loggerconfig",
-            "logbackconfigurationfile",
-            "log4j2configurationfile",
-            "log4jconfigurationfile",
-            "javautilloggingconfigfile",
-        )
-
     val loggingOverrideKeys: List<String> =
         listOf(
             "logging.file.name",
@@ -51,23 +38,17 @@ internal object SpringLoggingConfigAnalyzer {
             "logging.config",
             "LOGGING_CONFIG",
             "logback.configurationFile",
+            "logback.configuration.file",
             "log4j2.configurationFile",
+            "log4j2.configuration.file",
             "log4j.configurationFile",
+            "log4j.configuration.file",
             "java.util.logging.config.file",
         )
 
-    fun normalizeKey(key: String): String {
-        val lowered = key.lowercase(Locale.ROOT)
-        val out = StringBuilder(lowered.length)
-        for (ch in lowered) {
-            if (ch != '.' && ch != '_' && ch != '-') {
-                out.append(ch)
-            }
-        }
-        return out.toString()
-    }
-
-    fun isLoggingOverrideKey(key: String): Boolean = normalizeKey(key) in normalizedLoggingWriteKeys
+    fun isLoggingOverrideKey(key: String): Boolean =
+        io.mazewall.sbob.runtime.JvmRuntimeFlagValidator
+            .isLoggingOverrideKey(key)
 
     fun writesLogFile(universe: ClasspathUniverse): Boolean {
         val propertyPaths = configPrefixes.flatMap { prefix -> universe.listResources(prefix) }.distinct()
@@ -102,7 +83,8 @@ internal object SpringLoggingConfigAnalyzer {
         sourcePath: String = "application.yml",
     ): Boolean {
         val docs = SpringYamlLoggingParser.parseDocuments(yaml, sourcePath)
-        return docs.any { doc -> nodeWritesLogFile(doc, prefix = "", depth = 0, sourcePath = sourcePath) }
+        val visited = IntArray(1)
+        return docs.any { doc -> nodeWritesLogFile(doc, prefix = "", depth = 0, sourcePath = sourcePath, visited = visited) }
     }
 
     private fun enforceMaxSize(
@@ -122,6 +104,7 @@ internal object SpringLoggingConfigAnalyzer {
         prefix: String,
         depth: Int,
         sourcePath: String,
+        visited: IntArray,
     ): Boolean {
         if (depth > MAX_WALK_DEPTH) {
             throw SbobFailureException(
@@ -129,9 +112,16 @@ internal object SpringLoggingConfigAnalyzer {
                 "Spring logging YAML '$sourcePath' nesting depth exceeds $MAX_WALK_DEPTH",
             )
         }
+        visited[0]++
+        if (visited[0] > io.mazewall.sbob.core.internal.BoundedYamlConfigLoader.MAX_EXPANDED_NODES) {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_CONFIGURATION,
+                "Spring logging YAML '$sourcePath' expanded node count exceeds ${io.mazewall.sbob.core.internal.BoundedYamlConfigLoader.MAX_EXPANDED_NODES}",
+            )
+        }
         return when (node) {
-            is Map<*, *> -> mapWritesLogFile(node, prefix, depth, sourcePath)
-            is List<*> -> node.any { item -> nodeWritesLogFile(item, prefix, depth + 1, sourcePath) }
+            is Map<*, *> -> mapWritesLogFile(node, prefix, depth, sourcePath, visited)
+            is List<*> -> node.any { item -> nodeWritesLogFile(item, prefix, depth + 1, sourcePath, visited) }
             else -> false
         }
     }
@@ -141,12 +131,13 @@ internal object SpringLoggingConfigAnalyzer {
         prefix: String,
         depth: Int,
         sourcePath: String,
+        visited: IntArray,
     ): Boolean =
         map.entries.any { (rawKey, rawValue) ->
             val key = rawKey?.toString().orEmpty()
             val fullKey = if (prefix.isEmpty()) key else "$prefix.$key"
             when (rawValue) {
-                is Map<*, *>, is List<*> -> nodeWritesLogFile(rawValue, fullKey, depth + 1, sourcePath)
+                is Map<*, *>, is List<*> -> nodeWritesLogFile(rawValue, fullKey, depth + 1, sourcePath, visited)
                 null -> false
                 else -> isLoggingOverrideKey(fullKey) && rawValue.toString().isNotBlank()
             }

@@ -135,12 +135,17 @@ public abstract class ReconcileSbobTask : DefaultTask() {
         val traceJson = GradleTaskIoSupport.readRegularTextFile(traceFile.get().asFile.toPath(), "trace file")
         val report = SinkSiteReconciler.reconcileTraceJson(manifest, traceJson, containerName.orNull)
         val rendered = if (fmt == "json") report.toJson() else report.toText()
+        val draftDest = admissionDraftFile.orNull?.asFile?.toPath()
+        val draftYaml =
+            draftDest?.let {
+                val rawDraftName = profileName.orNull?.takeIf { name -> name.isNotBlank() } ?: manifest.jarName
+                val draftName = GradleTaskIoSupport.sanitizeDraftProfileName(rawDraftName)
+                SinkSiteReconciler.synthesizeAdmissionDraftYaml(report, draftName)
+            }
         val dest = reportFile.get().asFile.toPath()
         GradleTaskIoSupport.writeTextAtomicallyNoSymlink(dest, rendered)
-        admissionDraftFile.orNull?.asFile?.toPath()?.let { draftDest ->
-            val rawDraftName = profileName.orNull?.takeIf { it.isNotBlank() } ?: manifest.jarName
-            val draftName = GradleTaskIoSupport.sanitizeDraftProfileName(rawDraftName)
-            GradleTaskIoSupport.writeTextAtomicallyNoSymlink(draftDest, SinkSiteReconciler.synthesizeAdmissionDraftYaml(report, draftName))
+        if (draftDest != null && draftYaml != null) {
+            GradleTaskIoSupport.writeTextAtomicallyNoSymlink(draftDest, draftYaml)
         }
         logger.lifecycle("Wrote SBoB reconciliation report to {}", dest)
         enforceGates(report, minPrimary, minSteady)

@@ -109,6 +109,37 @@ public data class XrayDiffReport(
     public val readinessDiffs: List<XrayControlReadinessDiff> = emptyList(),
     public val nonJvmFileCountEscalated: Boolean = false,
 ) {
+    /** Binary-compatible 12-argument constructor omitting derived enforcement readiness diff fields. */
+    public constructor(
+        baselineSubject: String,
+        candidateSubject: String,
+        baselineCompleteness: XrayCompleteness,
+        candidateCompleteness: XrayCompleteness,
+        completenessRegressed: Boolean,
+        baselineUnanalyzedCount: Int,
+        candidateUnanalyzedCount: Int,
+        imagePostureDiff: XrayImagePostureDiff?,
+        addedGlobalGaps: List<XrayGuaranteeGap>,
+        candidateGuaranteeGaps: List<XrayGuaranteeGap>,
+        artifactDiffs: List<XrayArtifactDiff>,
+        unchangedArtifactCount: Int,
+    ) : this(
+        baselineSubject = baselineSubject,
+        candidateSubject = candidateSubject,
+        baselineCompleteness = baselineCompleteness,
+        candidateCompleteness = candidateCompleteness,
+        completenessRegressed = completenessRegressed,
+        baselineUnanalyzedCount = baselineUnanalyzedCount,
+        candidateUnanalyzedCount = candidateUnanalyzedCount,
+        imagePostureDiff = imagePostureDiff,
+        addedGlobalGaps = addedGlobalGaps,
+        candidateGuaranteeGaps = candidateGuaranteeGaps,
+        artifactDiffs = artifactDiffs,
+        unchangedArtifactCount = unchangedArtifactCount,
+        readinessDiffs = emptyList(),
+        nonJvmFileCountEscalated = false,
+    )
+
     /** True when any enforcement control regressed to a higher risk rank or non-JVM image content crossed `0 -> >0`. */
     public val hasReadinessRegression: Boolean
         get() = nonJvmFileCountEscalated || readinessDiffs.any { it.regressed }

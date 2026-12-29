@@ -18,6 +18,7 @@ import org.snakeyaml.engine.v2.api.LoadSettings
 import org.snakeyaml.engine.v2.api.RepresentToNode
 import org.snakeyaml.engine.v2.common.FlowStyle
 import org.snakeyaml.engine.v2.common.ScalarStyle
+import org.snakeyaml.engine.v2.events.AliasEvent
 import org.snakeyaml.engine.v2.events.MappingEndEvent
 import org.snakeyaml.engine.v2.events.MappingStartEvent
 import org.snakeyaml.engine.v2.events.SequenceEndEvent
@@ -33,6 +34,7 @@ internal object YamlSupport {
     private const val MAX_YAML_CODE_POINTS = 4 * 1024 * 1024
     private const val MAX_YAML_DEPTH = 256
     private const val MAX_YAML_EVENTS = 250_000
+    private const val MAX_YAML_ALIASES = 0
     private const val DUMP_WIDTH = 120
 
     private val jsonFormat = Json {
@@ -45,7 +47,7 @@ internal object YamlSupport {
             .builder()
             .setAllowDuplicateKeys(false)
             .setAllowRecursiveKeys(false)
-            .setMaxAliasesForCollections(0)
+            .setMaxAliasesForCollections(MAX_YAML_ALIASES)
             .setCodePointLimit(MAX_YAML_CODE_POINTS)
             .build()
 
@@ -56,6 +58,7 @@ internal object YamlSupport {
     ) {
         var depth = 0
         var eventCount = 0
+        var aliasCount = 0
         try {
             val parser = ParserImpl(settings, StreamReader(settings, yaml))
             while (parser.hasNext()) {
@@ -65,6 +68,12 @@ internal object YamlSupport {
                     throwInvalidConfig("$sourceName YAML event count exceeds maximum limit of $MAX_YAML_EVENTS")
                 }
                 when (event) {
+                    is AliasEvent -> {
+                        aliasCount++
+                        if (aliasCount > MAX_YAML_ALIASES) {
+                            throwInvalidConfig("$sourceName YAML alias count exceeds maximum limit of $MAX_YAML_ALIASES")
+                        }
+                    }
                     is MappingStartEvent, is SequenceStartEvent -> {
                         depth++
                         if (depth > MAX_YAML_DEPTH) {

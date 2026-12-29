@@ -80,7 +80,7 @@ public class SbobNativeImageFeature : Feature {
                 ?.sorted()
                 .orEmpty()
         for (jar in depJars) {
-            if (!Files.isRegularFile(jar, LinkOption.NOFOLLOW_LINKS)) {
+            if (!Files.isRegularFile(jar)) {
                 failConfig("Dependency JAR listed in '$PROP_DEPENDENCY_JARS' is missing or not a regular file: $jar")
             }
         }
@@ -94,14 +94,27 @@ public class SbobNativeImageFeature : Feature {
     private fun loadOptionalWaivers(): SbobWaivers {
         val rawPath = System.getProperty(PROP_WAIVERS_FILE)?.takeIf { it.isNotBlank() } ?: return SbobWaivers()
         val path = Path.of(rawPath)
-        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+        val attrs =
+            try {
+                if (Files.isSymbolicLink(path)) {
+                    failConfig("Waivers file listed in '$PROP_WAIVERS_FILE' is missing or not a regular file: $path")
+                }
+                Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            } catch (_: java.io.IOException) {
+                failConfig("Waivers file listed in '$PROP_WAIVERS_FILE' is missing or not a regular file: $path")
+            }
+        if (!attrs.isRegularFile) {
             failConfig("Waivers file listed in '$PROP_WAIVERS_FILE' is missing or not a regular file: $path")
         }
-        val size = Files.size(path)
-        if (size > MAX_WAIVERS_BYTES) {
+        if (attrs.size() > MAX_WAIVERS_BYTES) {
             failConfig("Waivers file '$path' exceeds size limit ($MAX_WAIVERS_BYTES bytes)")
         }
-        return SbobWaivers.fromYaml(Files.readString(path, StandardCharsets.UTF_8))
+        val readLimit = if (MAX_WAIVERS_BYTES >= Int.MAX_VALUE.toLong()) Int.MAX_VALUE else (MAX_WAIVERS_BYTES + 1).toInt()
+        val bytes = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(readLimit) }
+        if (bytes.size.toLong() > MAX_WAIVERS_BYTES) {
+            failConfig("Waivers file '$path' exceeds size limit ($MAX_WAIVERS_BYTES bytes)")
+        }
+        return SbobWaivers.fromYaml(String(bytes, StandardCharsets.UTF_8))
     }
 
     private fun loadOptionalReferenceDate(): LocalDate? {

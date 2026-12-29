@@ -382,8 +382,8 @@ internal object XrayDiffRenderer {
                     ),
                 )
             }
-            XrayReadinessRendererSupport.collectSarifReadinessMessages(diff).forEach { (subject, message) ->
-                add(SarifFinding(XrayReadinessRendererSupport.RULE_READINESS_REGRESSION, "error", subject, message))
+            XrayReadinessRendererSupport.collectSarifReadinessMessages(diff).forEach { finding ->
+                add(SarifFinding(XrayReadinessRendererSupport.RULE_READINESS_REGRESSION, finding.level, finding.subject, finding.message))
             }
             diff.artifactDiffs.filter { it.isEscalated }.forEach { addArtifactSarifFindings(it, this) }
         }

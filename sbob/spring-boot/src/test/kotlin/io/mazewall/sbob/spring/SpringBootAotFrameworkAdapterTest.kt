@@ -384,7 +384,7 @@ class SpringBootAotFrameworkAdapterTest {
             buildBootJar(tmp.resolve("app-clean-yml.jar")) {
                 resource(
                     "BOOT-INF/classes/application.yml",
-                    "logging:\n  file:\n    # comment only\n  level:\n    root: INFO\n...\nserver:\n  port: 8080\n",
+                    "logging:\n  file:\n    # comment only\n  level:\n    root: INFO\n---\nserver:\n  port: 8080\n",
                 )
             }
         assertFalse(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE in SbobGenerator.analyze(FatJarUniverse.open(cleanYamlJar)).processEffects)

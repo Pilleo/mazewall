@@ -95,18 +95,37 @@ internal object XrayReportJsonCodec {
         )
     }
 
+    private val allowedReadinessKeys = setOf("runsAsRootAdvisory", "controls")
+    private val allowedReadinessControlKeys =
+        setOf("control", "tier", "rank", "blockingArtifacts", "clinitBlockerCount", "nonClinitBlockerCount", "caveats", "rationale")
+
+    /** Validates optional `enforcementReadiness` payload strictly; runtime `XrayReport.enforcementReadiness()` recomputes authoritatively. */
     private fun validateEnforcementReadiness(obj: JsonObject) {
         if ("enforcementReadiness" !in obj) return
         val raw = obj["enforcementReadiness"]
         if (raw is JsonNull || raw !is JsonObject) {
             invalidInput("Field 'report.enforcementReadiness' must be a JSON object (null is not permitted)")
         }
+        raw.keys.firstOrNull { it !in allowedReadinessKeys }?.let { unknown ->
+            invalidInput("Unknown field 'report.enforcementReadiness.$unknown'")
+        }
         validateRunsAsRootAdvisory(raw)
-        if ("controls" in raw) {
-            val controls = raw["controls"] as? JsonArray ?: invalidInput("Expected JSON array at 'report.enforcementReadiness.controls'")
-            controls.forEachIndexed { idx, el ->
-                validateReadinessControl(asObj(el, "report.enforcementReadiness.controls[$idx]"), "report.enforcementReadiness.controls[$idx]")
+        if ("controls" !in raw) {
+            invalidInput("Missing required array field 'report.enforcementReadiness.controls'")
+        }
+        val controlsRaw = raw["controls"]
+        val controls = controlsRaw as? JsonArray ?: invalidInput("Expected JSON array at 'report.enforcementReadiness.controls'")
+        val seenControls = HashSet<io.mazewall.sbob.core.EnforcementControl>()
+        controls.forEachIndexed { idx, el ->
+            val ctrl = validateReadinessControl(asObj(el, "report.enforcementReadiness.controls[$idx]"), "report.enforcementReadiness.controls[$idx]")
+            if (!seenControls.add(ctrl)) {
+                invalidInput("Duplicate enforcement readiness control '${ctrl.name}' at 'report.enforcementReadiness.controls[$idx]'")
             }
+        }
+        val missing = io.mazewall.sbob.core.EnforcementControl.entries
+            .filter { it !in seenControls }
+        if (missing.isNotEmpty()) {
+            invalidInput("Missing enforcement readiness control(s) ${missing.map { it.name }} in 'report.enforcementReadiness.controls'")
         }
     }
 
@@ -123,20 +142,51 @@ internal object XrayReportJsonCodec {
     private fun validateReadinessControl(
         ctrl: JsonObject,
         ctx: String,
-    ) {
-        val _ = reqEnum<io.mazewall.sbob.core.EnforcementControl>(ctrl, "control", ctx)
+    ): io.mazewall.sbob.core.EnforcementControl {
+        ctrl.keys.firstOrNull { it !in allowedReadinessControlKeys }?.let { unknown ->
+            invalidInput("Unknown field '$ctx.$unknown'")
+        }
+        val control = reqEnum<io.mazewall.sbob.core.EnforcementControl>(ctrl, "control", ctx)
         val tier = reqEnum<io.mazewall.sbob.core.ControlReadinessTier>(ctrl, "tier", ctx)
         if ("rank" in ctrl) {
-            val rank = optNonNegativeIntOrDefault(ctrl, "rank", ctx, tier.rank)
+            val rank = reqNonNegativeInt(ctrl, "rank", ctx)
             if (rank != tier.rank) {
                 invalidInput("Mismatched readiness rank $rank for tier ${tier.name} (expected ${tier.rank}) at '$ctx.rank'")
             }
         }
-        val _ = optStringList(ctrl, "blockingArtifacts", ctx)
-        val _ = optNonNegativeIntOrDefault(ctrl, "clinitBlockerCount", ctx, 0)
-        val _ = optNonNegativeIntOrDefault(ctrl, "nonClinitBlockerCount", ctx, 0)
-        val _ = optStringList(ctrl, "caveats", ctx)
-        val _ = optString(ctrl, "rationale", ctx)
+        val _ = reqStrictStringList(ctrl, "blockingArtifacts", ctx)
+        val _ = reqNonNegativeInt(ctrl, "clinitBlockerCount", ctx)
+        val _ = reqNonNegativeInt(ctrl, "nonClinitBlockerCount", ctx)
+        val _ = reqStrictStringList(ctrl, "caveats", ctx)
+        val _ = reqString(ctrl, "rationale", ctx)
+        return control
+    }
+
+    private fun reqNonNegativeInt(
+        obj: JsonObject,
+        key: String,
+        ctx: String,
+    ): Int {
+        val raw = obj[key] ?: invalidInput("Missing required integer field '$ctx.$key'")
+        val prim = raw as? JsonPrimitive ?: invalidInput("Expected JSON integer at '$ctx.$key'")
+        if (prim.isString) invalidInput("Expected JSON integer at '$ctx.$key'")
+        val value = prim.intOrNull ?: invalidInput("Expected JSON integer at '$ctx.$key'")
+        if (value < 0) invalidInput("Expected non-negative integer at '$ctx.$key' (got $value)")
+        return value
+    }
+
+    private fun reqStrictStringList(
+        obj: JsonObject,
+        key: String,
+        ctx: String,
+    ): List<String> {
+        val raw = obj[key] ?: invalidInput("Missing required array field '$ctx.$key'")
+        val arr = raw as? JsonArray ?: invalidInput("Expected JSON array at '$ctx.$key'")
+        return arr.mapIndexed { idx, el ->
+            val prim = el as? JsonPrimitive ?: invalidInput("Expected JSON string at '$ctx.$key[$idx]'")
+            if (!prim.isString) invalidInput("Expected JSON string at '$ctx.$key[$idx]'")
+            prim.content
+        }
     }
 
     private fun decodeImageContext(obj: JsonObject): XrayImageContext =

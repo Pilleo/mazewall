@@ -31,8 +31,8 @@ internal object AdapterEntrypointSupport {
                     ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT,
                     "$frameworkLabel archive is missing Main-Class in META-INF/MANIFEST.MF (and no --entry-class provided)",
                 )
-        val entryInternal = rawEntry.replace('.', '/')
-        if (universe.findClassBytes(entryInternal) == null) {
+        val entryInternal = rawEntry.replace('.', '/').trim('/')
+        if (entryInternal.isEmpty() || universe.findClassBytes(entryInternal) == null) {
             throw SbobFailureException(
                 ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT,
                 "$frameworkLabel entrypoint class bytecode not found in archive: $entryInternal",
@@ -55,7 +55,8 @@ internal object AdapterEntrypointSupport {
             segment.isNotEmpty() &&
                 segment != "$" &&
                 segment[0].isJavaIdentifierStart() &&
-                segment.drop(1).all(Char::isJavaIdentifierPart)
+                !Character.isIdentifierIgnorable(segment[0]) &&
+                segment.drop(1).all { ch -> ch.isJavaIdentifierPart() && !Character.isIdentifierIgnorable(ch) }
         }
     }
 

@@ -34,13 +34,20 @@ internal object XrayReadinessRendererSupport {
                 val candStatus = candReadiness.statusFor(control)
                 val baseBlockers = baseStatus.blockingArtifacts.toSet()
                 val candBlockers = candStatus.blockingArtifacts.toSet()
+                val isIsolatedCaveatOnly =
+                    baseStatus.tier.rank == 0 &&
+                        candStatus.tier.rank == 1 &&
+                        baseline.artifacts.size < 2 &&
+                        candidate.artifacts.size >= 2 &&
+                        candStatus.blockingArtifacts.isEmpty() &&
+                        (candStatus.caveats.toSet() - baseStatus.caveats.toSet()) == setOf(XrayGuaranteeGapCode.ISOLATED_PER_JAR_ANALYSIS.name)
                 XrayControlReadinessDiff(
                     control = control,
                     baselineTier = baseStatus.tier,
                     candidateTier = candStatus.tier,
                     addedBlockers = candStatus.blockingArtifacts.filter { it !in baseBlockers },
                     removedBlockers = baseStatus.blockingArtifacts.filter { it !in candBlockers },
-                    regressed = candStatus.tier.rank > baseStatus.tier.rank,
+                    regressed = candStatus.tier.rank > baseStatus.tier.rank && !isIsolatedCaveatOnly,
                 )
             }
         val nonJvmEscalated = isNonJvmFileCountEscalated(baseline, candidate)
@@ -51,19 +58,9 @@ internal object XrayReadinessRendererSupport {
         baseline: XrayReport,
         candidate: XrayReport,
     ): Boolean {
-        val baseNonJvm = baseline.imageContext?.nonJvmFileCount
-        val candNonJvm = candidate.imageContext?.nonJvmFileCount ?: 0
-        if (baseNonJvm == 0 && candNonJvm > 0) return true
-        val hadBaseNonJvmGap =
-            baseline.guaranteeGaps.any {
-                it.code == XrayGuaranteeGapCode.NON_JVM_IMAGE_CONTENT_UNSCANNED &&
-                    (it.subject != "<image>" || (baseNonJvm ?: 0) > 0)
-            }
-        val hasNewCandNonJvmGap =
-            !hadBaseNonJvmGap &&
-                candNonJvm > 0 &&
-                candidate.guaranteeGaps.any { it.code == XrayGuaranteeGapCode.NON_JVM_IMAGE_CONTENT_UNSCANNED }
-        return hasNewCandNonJvmGap
+        val baseCtx = baseline.imageContext ?: return false
+        val candCtx = candidate.imageContext ?: return false
+        return baseCtx.nonJvmFileCount == 0 && candCtx.nonJvmFileCount > 0
     }
 
     fun readinessJson(readiness: XrayEnforcementReadiness): JsonObject =
@@ -143,7 +140,8 @@ internal object XrayReadinessRendererSupport {
         if (diff.nonJvmFileCountEscalated) sb.appendLine("  + nonJvmFileCount escalated (0 -> >0)")
         for (d in changed) {
             val tag = if (d.regressed) " (REGRESSED)" else ""
-            sb.appendLine("  ${d.control.name}: ${d.baselineTier.name} (${d.baselineTier.rank}) -> ${d.candidateTier.name} (${d.candidateTier.rank})$tag")
+            val blockerSummary = formatBlockerDeltaText(d)
+            sb.appendLine("  ${d.control.name}: ${d.baselineTier.name} (${d.baselineTier.rank}) -> ${d.candidateTier.name} (${d.candidateTier.rank})$tag$blockerSummary")
         }
         sb.appendLine()
     }
@@ -162,28 +160,58 @@ internal object XrayReadinessRendererSupport {
             sb.appendLine()
         }
         if (changed.isNotEmpty()) {
-            sb.appendLine("| Control | Baseline | Candidate | Regressed |")
-            sb.appendLine("|---|---|---|---|")
+            sb.appendLine("| Control | Baseline | Candidate | Regressed | Blockers |")
+            sb.appendLine("|---|---|---|---|---|")
             for (d in changed) {
+                val delta = formatBlockerDeltaMd(d)
                 sb.appendLine(
-                    "| `${d.control.name}` | `${d.baselineTier.name}` (${d.baselineTier.rank}) | `${d.candidateTier.name}` (${d.candidateTier.rank}) | `${d.regressed}` |",
+                    "| `${d.control.name}` | `${d.baselineTier.name}` (${d.baselineTier.rank}) | `${d.candidateTier.name}` (${d.candidateTier.rank}) | `${d.regressed}` | $delta |",
                 )
             }
         }
     }
 
-    fun collectSarifReadinessMessages(diff: XrayDiffReport): List<Pair<String, String>> =
+    private fun formatBlockerDeltaText(d: XrayControlReadinessDiff): String =
+        buildList {
+            if (d.addedBlockers.isNotEmpty()) add("+blockers: ${d.addedBlockers.joinToString(", ")}")
+            if (d.removedBlockers.isNotEmpty()) add("-blockers: ${d.removedBlockers.joinToString(", ")}")
+        }.takeIf { it.isNotEmpty() }?.joinToString("; ", prefix = " [", postfix = "]").orEmpty()
+
+    private fun formatBlockerDeltaMd(d: XrayControlReadinessDiff): String =
+        buildList {
+            if (d.addedBlockers.isNotEmpty()) add("+" + d.addedBlockers.joinToString(", ") { "`$it`" })
+            if (d.removedBlockers.isNotEmpty()) add("-" + d.removedBlockers.joinToString(", ") { "`$it`" })
+        }.joinToString("; ").ifEmpty { "—" }
+
+    data class SarifReadinessFinding(
+        val level: String,
+        val subject: String,
+        val message: String,
+    )
+
+    fun collectSarifReadinessMessages(diff: XrayDiffReport): List<SarifReadinessFinding> =
         buildList {
             if (diff.nonJvmFileCountEscalated) {
-                add("<image>" to "Non-JVM image file count escalated from 0 to >0, introducing unscanned runtime surface.")
+                add(
+                    SarifReadinessFinding(
+                        level = "error",
+                        subject = "<image>",
+                        message = "Non-JVM image file count escalated from 0 to >0, introducing unscanned runtime surface.",
+                    ),
+                )
             }
             diff.readinessDiffs.filter { it.regressed }.forEach { d ->
+                val level = if (d.candidateTier.rank <= 1) "warning" else "error"
                 val addedSuffix =
                     if (d.addedBlockers.isNotEmpty()) " (added blockers: ${d.addedBlockers.joinToString(", ")})" else ""
                 add(
-                    "<scan>" to
-                        "${d.control.name} readiness regressed from ${d.baselineTier.name} (${d.baselineTier.rank}) " +
-                        "to ${d.candidateTier.name} (${d.candidateTier.rank})$addedSuffix.",
+                    SarifReadinessFinding(
+                        level = level,
+                        subject = "<scan>",
+                        message =
+                            "${d.control.name} readiness regressed from ${d.baselineTier.name} (${d.baselineTier.rank}) " +
+                                "to ${d.candidateTier.name} (${d.candidateTier.rank})$addedSuffix.",
+                    ),
                 )
             }
         }

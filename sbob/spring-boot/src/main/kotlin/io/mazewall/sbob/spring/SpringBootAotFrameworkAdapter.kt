@@ -50,7 +50,7 @@ public class SpringBootAotFrameworkAdapter : SbobFrameworkAdapter {
         }
         val springPropsPath = "${SpringPropertiesMergeSupport.detectClassesPrefix(entries)}spring.properties"
         val existing = entries[springPropsPath]
-        entries[springPropsPath] = SpringPropertiesMergeSupport.mergeSpringAotProperty(existing)
+        entries[springPropsPath] = SpringPropertiesMergeSupport.mergeSpringAotProperty(existing, springPropsPath)
     }
 
     override fun isFrameworkGeneratedAppClass(

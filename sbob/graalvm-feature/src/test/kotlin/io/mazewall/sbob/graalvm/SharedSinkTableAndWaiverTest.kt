@@ -379,6 +379,8 @@ class SharedSinkTableAndWaiverTest {
 
             override fun listResources(prefix: String): List<String> = emptyList()
 
+            override fun findDefiningLibraryJar(internalName: String): String? = if (internalName in libraryClassNames) jarFileName else null
+
             override fun validateHygiene() {}
         }
 

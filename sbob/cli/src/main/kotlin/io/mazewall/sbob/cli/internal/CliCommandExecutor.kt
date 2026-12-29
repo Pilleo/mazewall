@@ -167,15 +167,19 @@ internal object CliCommandExecutor {
         val minSteadyStateCoverage =
             CliFileIoSupport.parseMinCoverage(parsed.optionalSingle("min-steady-state-coverage"), "min-steady-state-coverage")
         val manifest = resolveManifestForReconcile(parsed)
+        val report = SinkSiteReconciler.reconcileTraceJson(manifest, traceJson, parsed.optionalSingle("container"))
+        val rendered = if (format == "json") report.toJson() else report.toText()
+        val draftOutRaw = parsed.optionalSingle("admission-draft-out")
+        val draftYaml =
+            draftOutRaw?.let {
+                val rawName = parsed.optionalSingle("profile-name") ?: manifest.jarName
+                val draftName = CliFileIoSupport.sanitizeDraftProfileName(rawName)
+                SinkSiteReconciler.synthesizeAdmissionDraftYaml(report, draftName)
+            }
         parsed.optionalSingle("sink-sites-out")?.let {
             CliFileIoSupport.writeTextAtomicallyNoSymlink(Path.of(it), manifest.toJson(), "sink-sites manifest")
         }
-        val report = SinkSiteReconciler.reconcileTraceJson(manifest, traceJson, parsed.optionalSingle("container"))
-        val rendered = if (format == "json") report.toJson() else report.toText()
-        parsed.optionalSingle("admission-draft-out")?.let { draftOutRaw ->
-            val rawName = parsed.optionalSingle("profile-name") ?: manifest.jarName
-            val draftName = CliFileIoSupport.sanitizeDraftProfileName(rawName)
-            val draftYaml = SinkSiteReconciler.synthesizeAdmissionDraftYaml(report, draftName)
+        if (draftOutRaw != null && draftYaml != null) {
             CliFileIoSupport.writeTextAtomicallyNoSymlink(Path.of(draftOutRaw), draftYaml, "admission draft")
         }
         parsed.optionalSingle("output")?.let { CliFileIoSupport.writeTextAtomicallyNoSymlink(Path.of(it), rendered, "reconcile report") }
@@ -193,6 +197,7 @@ internal object CliCommandExecutor {
             val (universe, defaultLayout) = resolveUniverse(parsed)
             SbobGenerator.sinkSites(universe, parseGeneratorOptions(parsed, defaultLayout))
         }
+        rejectDisallowedFlags(parsed, generatorOnlyFlags - "profile-name", "--sink-sites")
         return SinkSiteManifest.fromJson(CliFileIoSupport.readRegularTextFile(Path.of(sinkSitesPathRaw), "sink-sites manifest"))
     }
 
@@ -235,6 +240,7 @@ internal object CliCommandExecutor {
         parsed: ParsedCliArgs,
         out: PrintWriter,
     ) {
+        assertLayoutCompatible(parsed, PackagingLayout.FAT_JAR)
         val inputJar = Path.of(parsed.requiredSingle("input-jar"))
         val outputJar = Path.of(parsed.requiredSingle("output-jar"))
         val result = JarSealer.sealFatJar(inputJar, outputJar, parseGeneratorOptions(parsed, PackagingLayout.FAT_JAR))
@@ -262,8 +268,10 @@ internal object CliCommandExecutor {
         val objcopy = parsed.optionalSingle("objcopy") ?: "objcopy"
         val sealed =
             if (sourceFlag == "sbob-dir") {
+                rejectDisallowedFlags(parsed, generatorOnlyFlags, "--sbob-dir")
                 NativeBinarySealer.sealFromArtifactsDir(inputBinary, Path.of(parsed.requiredSingle("sbob-dir")), outPath, mode, objcopy)
             } else {
+                assertLayoutCompatible(parsed, PackagingLayout.NATIVE_BINARY)
                 val universe =
                     ExplodedAotUniverse.openPreNativeClasspath(
                         classesDirs = parsed.multi("classes-dir").map(Path::of),
@@ -359,10 +367,7 @@ internal object CliCommandExecutor {
         val sourceFlag = CliFileIoSupport.requireExclusiveFlag(parsed, listOf("sbob-jvm", "jar"), "print-jlink requires one input")
         val jvmProfile =
             if (sourceFlag == "sbob-jvm") {
-                val conflicting = generatorOnlyFlags.filter { parsed.optionalSingle(it) != null || parsed.multi(it).isNotEmpty() || parsed.hasFlag(it) }
-                if (conflicting.isNotEmpty()) {
-                    CliFileIoSupport.failConfig("Conflicting flags with --sbob-jvm: ${conflicting.joinToString(", ") { "--$it" }}")
-                }
+                rejectDisallowedFlags(parsed, generatorOnlyFlags, "--sbob-jvm")
                 val yaml = CliFileIoSupport.readRegularTextFile(Path.of(parsed.requiredSingle("sbob-jvm")), "sbob-jvm.yaml")
                 SbobJvmProfile.fromYaml(yaml)
             } else {
@@ -371,14 +376,24 @@ internal object CliCommandExecutor {
         out.println(CliFileIoSupport.buildJlinkCommand(jvmProfile.jdkModules.jlinkModules, jlinkOut))
     }
 
+    private fun rejectDisallowedFlags(
+        parsed: ParsedCliArgs,
+        flags: Iterable<String>,
+        context: String,
+    ) {
+        val conflicting = flags.filter { parsed.optionalSingle(it) != null || parsed.multi(it).isNotEmpty() || parsed.hasFlag(it) }
+        if (conflicting.isNotEmpty()) {
+            CliFileIoSupport.failConfig("Conflicting flags with $context: ${conflicting.joinToString(", ") { "--$it" }}")
+        }
+    }
+
     private fun loadOrAnalyzeJvmProfile(
         jarPath: Path,
         parsed: ParsedCliArgs,
     ): SbobJvmProfile {
-        val rawBytes = CliFileIoSupport.readRegularBytesBounded(jarPath, "JAR file", CliFileIoSupport.MAX_JAR_BYTES)
         val tempJar = Files.createTempFile("sbob-jlink-", ".jar")
         try {
-            Files.write(tempJar, rawBytes)
+            CliFileIoSupport.copyRegularFileBoundedTo(jarPath, tempJar, "JAR file", CliFileIoSupport.MAX_JAR_BYTES)
             val hasSbobEntries =
                 ZipFile(tempJar.toFile()).use { zf ->
                     val entries = zf.entries()

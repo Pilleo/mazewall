@@ -18,11 +18,15 @@ import jakarta.inject.Singleton;
  *
  * <p>Server applications continue to ratchet on {@code ServerStartupEvent} via
  * {@link SbobMicronautStageK1Listener}. Explicit non-agent test contexts are left under manual
- * control so Phase-0 pre-ratchet assertions remain deterministic.
+ * control so Phase-0 pre-ratchet assertions remain deterministic. Raw {@code ApplicationContext.run()}
+ * non-server apps carrying {@code micronaut-http-server-*} on the classpath should set
+ * {@code micronaut.server.enabled=false} or call {@link SbobMicronautStageK1Listener#engageSteadyState}
+ * explicitly.
  */
 @Singleton
 public final class NonServerStartupStageK1Listener
         implements ApplicationEventListener<StartupEvent>, Ordered {
+    private static final String REQUIRE_AGENT_PROPERTY = "sbob.micronaut.requireAgent";
     private final SbobMicronautRuntimeContext runtimeContext;
     private final SbobMicronautStageK1Listener stageK1Listener;
 
@@ -43,6 +47,10 @@ public final class NonServerStartupStageK1Listener
     public void onApplicationEvent(StartupEvent event) {
         BeanContext source = event.getSource();
         if (!(source instanceof ApplicationContext appContext)) {
+            return;
+        }
+        if (!runtimeContext.isActive() && Boolean.getBoolean(REQUIRE_AGENT_PROPERTY)) {
+            stageK1Listener.engageSteadyState(appContext);
             return;
         }
         if (!runtimeContext.isBackedByAgent() || appContext.containsBean(EmbeddedServer.class)) {

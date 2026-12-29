@@ -70,9 +70,9 @@ internal object GraalNativeCatalog {
             "org/apache/tomcat/jni/" to jniTomcatAprEffects,
         )
 
-    private val builtinFfiModels: Map<String, List<String>> =
+    private val builtinFfiModels: Map<String, Pair<String, String>> =
         mapOf(
-            "io/netty/util/internal/CleanerJava24Linker\$Holder#<clinit>()V" to listOf("netty-common"),
+            "io/netty/util/internal/CleanerJava24Linker\$Holder#<clinit>()V" to ("netty-common" to "io.netty:netty-common"),
         )
 
     fun builtinJniForClass(owner: String): Set<JvmEffect> = builtinJniPrefixes.firstOrNull { (prefix, _) -> owner.startsWith(prefix) }?.second.orEmpty()
@@ -81,18 +81,32 @@ internal object GraalNativeCatalog {
         callerSignature: String,
         universe: ClasspathUniverse?,
     ): Boolean {
-        val expectedTokens = builtinFfiModels[callerSignature] ?: return false
+        val (expectedToken, expectedCoord) = builtinFfiModels[callerSignature] ?: return false
         val owner = callerSignature.substringBefore('#')
-        if (universe == null || owner in universe.appClassNames || owner !in universe.libraryClassNames) {
-            return false
+        val definingJar =
+            universe
+                ?.takeIf { owner !in it.appClassNames && owner in it.libraryClassNames }
+                ?.findDefiningLibraryJar(owner)
+                ?.takeIf { it.isNotBlank() }
+                ?: return false
+        return isMatchingBuiltinJar(definingJar, expectedToken, expectedCoord, universe)
+    }
+
+    private fun isMatchingBuiltinJar(
+        definingJar: String,
+        expectedToken: String,
+        expectedCoord: String,
+        universe: ClasspathUniverse,
+    ): Boolean {
+        val coords = universe.libraryJarMavenCoordinates(definingJar)
+        if (coords.isNotEmpty()) {
+            return coords == setOf(expectedCoord)
         }
-        val jarBase = universe.jarName.lowercase(java.util.Locale.ROOT).substringAfterLast('/')
-        val jarMatches =
-            expectedTokens.any { token ->
-                jarBase == "$token.jar" || jarBase.startsWith("$token-") || jarBase.startsWith("$token.")
-            }
-        val mavenMatches = universe.listResources("META-INF/maven/io.netty/netty-common/").isNotEmpty()
-        return jarMatches || mavenMatches
+        val jarBase = definingJar.lowercase(java.util.Locale.ROOT).substringAfterLast('/')
+        val groupId = expectedCoord.substringBefore(':')
+        val versionedJarRegex = Regex("^${Regex.escape(expectedToken)}-[0-9].*\\.jar$")
+        val quarkusJarRegex = Regex("^${Regex.escape("$groupId.$expectedToken")}-[0-9].*\\.jar$")
+        return jarBase == "$expectedToken.jar" || versionedJarRegex.matches(jarBase) || quarkusJarRegex.matches(jarBase)
     }
 
     fun isJdkOrSvmOwner(owner: String): Boolean =

@@ -78,7 +78,7 @@ public object SbobCli {
         out.println(
             """
             Usage: sbob <command> [options] | sbob --help | sbob -h
-            Shared generator options (generate, explain, reconcile, seal-jar, seal-classpath-dir, seal-native, benchmark-graalvm):
+            Shared generator options (generate, explain, reconcile, seal-jar, seal-classpath-dir, seal-native, benchmark-graalvm, print-jlink):
               [--adapter-jar <jar>] [--app-package <pkg>] [--assert-vendor] [--container-jar-path <path>]
               [--embed-framework-properties true|false] [--entry-class <cls> | --start-class <cls>]
               [--library-capabilities <file>] [--metadata-repo <dir>] [--native-binary-path <path>]

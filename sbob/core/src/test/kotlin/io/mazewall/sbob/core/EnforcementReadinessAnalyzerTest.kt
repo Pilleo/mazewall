@@ -290,20 +290,54 @@ class EnforcementReadinessAnalyzerTest {
         assertEquals(legacy, roundTripped)
 
         val validWithReadiness =
-            """{"subjectName":"ok","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","enforcementReadiness":{"runsAsRootAdvisory":null,"controls":[{"control":"NO_EXEC","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"}]},"guaranteeGaps":[],"artifacts":[]}"""
+            """{"subjectName":"ok","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","enforcementReadiness":{"runsAsRootAdvisory":null,"controls":[""" +
+                """{"control":"NO_EXEC","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"},""" +
+                """{"control":"NO_NETWORK","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"},""" +
+                """{"control":"READ_ONLY_FS","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"},""" +
+                """{"control":"NO_NATIVE_FFI","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"}""" +
+                """]},"guaranteeGaps":[],"artifacts":[]}"""
         assertEquals("ok", XrayReport.fromJson(validWithReadiness).subjectName)
 
+        val partialControls =
+            """{"controls":[{"control":"NO_EXEC","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"}]}"""
+        val dupControls =
+            """{"controls":[""" +
+                """{"control":"NO_EXEC","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"},""" +
+                """{"control":"NO_EXEC","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"},""" +
+                """{"control":"NO_NETWORK","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"},""" +
+                """{"control":"READ_ONLY_FS","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"}""" +
+                """]}"""
+        val nullInner =
+            """{"controls":[""" +
+                """{"control":"NO_EXEC","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":null,"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"},""" +
+                """{"control":"NO_NETWORK","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"},""" +
+                """{"control":"READ_ONLY_FS","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"},""" +
+                """{"control":"NO_NATIVE_FFI","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"}""" +
+                """]}"""
+        val nullRationale =
+            """{"controls":[""" +
+                """{"control":"NO_EXEC","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":null},""" +
+                """{"control":"NO_NETWORK","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"},""" +
+                """{"control":"READ_ONLY_FS","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"},""" +
+                """{"control":"NO_NATIVE_FFI","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"}""" +
+                """]}"""
         for (badField in listOf(
             """"enforcementReadiness":null""",
             """"enforcementReadiness":"bad"""",
             """"enforcementReadiness":[]""",
             """"enforcementReadiness":123""",
+            """"enforcementReadiness":{}""",
             """"enforcementReadiness":{"controls":null}""",
             """"enforcementReadiness":{"controls":"bad"}""",
             """"enforcementReadiness":{"runsAsRootAdvisory":"true"}""",
             """"enforcementReadiness":{"runsAsRootAdvisory":1}""",
-            """"enforcementReadiness":{"controls":[{"control":"NO_EXEC","tier":"STATICALLY_CLEAN","rank":3}]}""",
-            """"enforcementReadiness":{"controls":[{"control":"NO_EXEC","tier":"STATICALLY_CLEAN","clinitBlockerCount":-1}]}""",
+            """"enforcementReadiness":{"unknownKey":true,"controls":[]}""",
+            """"enforcementReadiness":$partialControls""",
+            """"enforcementReadiness":$dupControls""",
+            """"enforcementReadiness":$nullInner""",
+            """"enforcementReadiness":$nullRationale""",
+            """"enforcementReadiness":{"controls":[{"control":"NO_EXEC","tier":"STATICALLY_CLEAN","rank":3,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"x"}]}""",
+            """"enforcementReadiness":{"controls":[{"control":"NO_EXEC","tier":"STATICALLY_CLEAN","clinitBlockerCount":-1,"blockingArtifacts":[],"nonClinitBlockerCount":0,"caveats":[],"rationale":"x"}]}""",
         )) {
             val ex =
                 assertThrows(SbobFailureException::class.java) {
@@ -311,6 +345,43 @@ class EnforcementReadinessAnalyzerTest {
                 }
             assertEquals(ExitCode.ERR_INVALID_INPUT, ex.exitCode, badField)
         }
+        assertThrows(SbobFailureException::class.java) {
+            XrayEnforcementReadiness(emptyList()).statusFor(EnforcementControl.NO_EXEC)
+        }
+    }
+
+    @Test
+    fun `keeps shell-wrapped non-JVM gap ignores null imageContext nonJvm escalation and benign second jar`() {
+        val shellReport =
+            XrayReport(
+                subjectName = "shell-img",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                imageContext = XrayImageContext(imageFormat = "oci-layout", nonJvmFileCount = 0, shellWrappedEntrypoint = true),
+                guaranteeGaps =
+                    listOf(
+                        XrayGuaranteeGap(XrayGuaranteeGapCode.NON_JVM_IMAGE_CONTENT_UNSCANNED, XrayGuaranteeGapSeverity.LIMITATION, "<image>", "shell", "opaque"),
+                    ),
+            ).enforcementReadiness()
+        assertEquals(ControlReadinessTier.APP_OR_POSTURE_BLOCKED, shellReport.statusFor(EnforcementControl.NO_EXEC).tier)
+        assertEquals(ControlReadinessTier.CANDIDATE_WITH_STATIC_CAVEATS, shellReport.statusFor(EnforcementControl.NO_NETWORK).tier)
+
+        val jarBase =
+            XrayReport("app.jar", XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS, imageContext = null, artifacts = listOf(artifact("com.a:one")))
+        val imgWithFiles =
+            jarBase.copy(
+                imageContext = XrayImageContext(imageFormat = "oci-layout", nonJvmFileCount = 4),
+                guaranteeGaps = listOf(XrayGuaranteeGap(XrayGuaranteeGapCode.NON_JVM_IMAGE_CONTENT_UNSCANNED, XrayGuaranteeGapSeverity.LIMITATION, "<image>", "4", "opaque")),
+            )
+        assertFalse(XrayReportDiffer.diff(jarBase, imgWithFiles).nonJvmFileCountEscalated)
+
+        val twoBenign =
+            jarBase.copy(
+                artifacts = listOf(artifact("com.a:one"), artifact("com.b:two")),
+                guaranteeGaps = listOf(XrayGuaranteeGap(XrayGuaranteeGapCode.ISOLATED_PER_JAR_ANALYSIS, XrayGuaranteeGapSeverity.LIMITATION, "<scan>", "iso", "iso")),
+            )
+        val twoJarDiff = XrayReportDiffer.diff(jarBase, twoBenign)
+        assertFalse(twoJarDiff.hasReadinessRegression)
+        assertFalse(twoJarDiff.hasEscalation)
     }
 
     @Test

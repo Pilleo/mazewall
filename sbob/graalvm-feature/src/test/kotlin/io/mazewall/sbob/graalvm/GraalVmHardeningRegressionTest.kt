@@ -100,7 +100,9 @@ class GraalVmHardeningRegressionTest {
                 count
             }
         assertTrue(checkedCount >= MIN_PLATFORM_DOWNCALLS, "Expected to inspect at least $MIN_PLATFORM_DOWNCALLS downcalls, saw $checkedCount")
-        assertTrue("mazewall_live_match_arguments_v1" in catalogSymbols)
+        for (liveSym in listOf("mazewall_live_info_v1", "mazewall_live_lifecycle_v1", "mazewall_live_copy_v1", "mazewall_live_match_arguments_v1")) {
+            assertTrue(liveSym in catalogSymbols, "Missing direct RealNativeStackContexts symbol '$liveSym' in MazewallDowncallCatalog")
+        }
     }
 
     @Test
@@ -145,47 +147,61 @@ class GraalVmHardeningRegressionTest {
                 }
             }
         val sig = MethodSignature(cleanerOwner, "<clinit>", "()V")
-        val appEx =
-            assertThrows(SbobFailureException::class.java) {
-                GraalBytecodeSinkLookup.inspectInvokedMethod(
-                    sig = sig,
-                    isNative = false,
-                    classModelCache = mutableMapOf(),
-                    universe = testUniverse(app = setOf(cleanerOwner), lib = emptySet(), jarName = "netty-common-4.2.0.jar", bytes = cleanerBytes),
-                    waivers = SbobWaivers(),
-                )
-            }
-        assertEquals(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, appEx.exitCode)
-
-        val evilLibEx =
-            assertThrows(SbobFailureException::class.java) {
-                GraalBytecodeSinkLookup.inspectInvokedMethod(
-                    sig = sig,
-                    isNative = false,
-                    classModelCache = mutableMapOf(),
-                    universe = testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = "evil-lib-1.0.jar", bytes = cleanerBytes),
-                    waivers = SbobWaivers(),
-                )
-            }
-        assertEquals(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, evilLibEx.exitCode)
-
-        val validMavenUniverse =
-            testUniverse(
-                app = emptySet(),
-                lib = setOf(cleanerOwner),
-                jarName = "app.jar",
-                bytes = cleanerBytes,
-                resources = listOf("META-INF/maven/io.netty/netty-common/pom.properties"),
+        val rejectedUniverses =
+            listOf(
+                testUniverse(app = setOf(cleanerOwner), lib = emptySet(), jarName = "netty-common-4.2.0.jar", bytes = cleanerBytes),
+                testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = "evil-lib-1.0.jar", bytes = cleanerBytes),
+                // Unrelated evil.jar alongside netty-common maven metadata in the same universe must still fail closed.
+                testUniverse(
+                    app = emptySet(),
+                    lib = setOf(cleanerOwner),
+                    jarName = "app.jar",
+                    bytes = cleanerBytes,
+                    resources = listOf("META-INF/maven/io.netty/netty-common/pom.properties"),
+                    definingJars = mapOf(cleanerOwner to "evil.jar"),
+                    jarMavenCoords = mapOf("netty-common-4.2.22.Final.jar" to setOf("io.netty:netty-common")),
+                ),
+                testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = "netty-common-evil.jar", bytes = cleanerBytes),
+                testUniverse(
+                    app = emptySet(),
+                    lib = setOf(cleanerOwner),
+                    jarName = "custom-renamed.jar",
+                    bytes = cleanerBytes,
+                    jarMavenCoords = mapOf("custom-renamed.jar" to setOf("com.evil:fake-netty")),
+                ),
+                // Default ClasspathUniverse without defining-JAR override returns null and must fail closed.
+                testUniverse(
+                    app = emptySet(),
+                    lib = setOf(cleanerOwner),
+                    jarName = "netty-common-4.2.22.Final.jar",
+                    bytes = cleanerBytes,
+                    definingJars = emptyMap(),
+                ),
             )
-        val okFx =
-            GraalBytecodeSinkLookup.inspectInvokedMethod(
-                sig = sig,
-                isNative = false,
-                classModelCache = mutableMapOf(),
-                universe = validMavenUniverse,
-                waivers = SbobWaivers(),
+        for (badUniverse in rejectedUniverses) {
+            val ex =
+                assertThrows(SbobFailureException::class.java) {
+                    GraalBytecodeSinkLookup.inspectInvokedMethod(sig, false, mutableMapOf(), badUniverse, SbobWaivers())
+                }
+            assertEquals(ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE, ex.exitCode)
+        }
+
+        val acceptedUniverses =
+            listOf(
+                testUniverse(
+                    app = emptySet(),
+                    lib = setOf(cleanerOwner),
+                    jarName = "custom-renamed.jar",
+                    bytes = cleanerBytes,
+                    jarMavenCoords = mapOf("custom-renamed.jar" to setOf("io.netty:netty-common")),
+                ),
+                testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = "netty-common-4.2.22.Final.jar", bytes = cleanerBytes),
+                testUniverse(app = emptySet(), lib = setOf(cleanerOwner), jarName = "io.netty.netty-common-4.2.22.Final.jar", bytes = cleanerBytes),
             )
-        assertTrue(okFx.isEmpty())
+        for (validUniverse in acceptedUniverses) {
+            val okFx = GraalBytecodeSinkLookup.inspectInvokedMethod(sig, false, mutableMapOf(), validUniverse, SbobWaivers())
+            assertTrue(okFx.isEmpty(), "Expected builtin exemption for ${validUniverse.jarName}, got $okFx")
+        }
     }
 
     @Test
@@ -429,6 +445,95 @@ class GraalVmHardeningRegressionTest {
             }
         }
 
+    @Test
+    fun `detects sink handle placed directly as invokedynamic bootstrapMethod`() {
+        val owner = "com/acme/ffi/IndyBsmSink"
+        val execBsm =
+            MethodHandleDesc.ofMethod(
+                DirectMethodHandleDesc.Kind.STATIC,
+                ClassDesc.ofInternalName("java/nio/file/Files"),
+                "readString",
+                MethodTypeDesc.ofDescriptor("(Ljava/nio/file/Path;)Ljava/lang/String;"),
+            )
+        val indyBytes =
+            ClassFile.of().build(ClassDesc.ofInternalName(owner)) { cb ->
+                cb.withMethodBody("invoke", ConstantDescs.MTD_void, ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                    code
+                        .invokedynamic(
+                            java.lang.constant.DynamicCallSiteDesc.of(
+                                execBsm,
+                                "sink",
+                                MethodTypeDesc.ofDescriptor("()V"),
+                            ),
+                        ).return_()
+                }
+            }
+        val fx =
+            GraalBytecodeSinkLookup.inspectInvokedMethod(
+                sig = MethodSignature(owner, "invoke", "()V"),
+                isNative = false,
+                classModelCache = mutableMapOf(),
+                universe = testUniverse(app = setOf(owner), lib = emptySet(), jarName = "app.jar", bytes = indyBytes),
+                waivers = SbobWaivers(),
+            )
+        assertTrue(JvmEffect.JVM_EFFECT_FS_READ in fx, "Expected FS_READ from invokedynamic bootstrapMethod, got $fx")
+    }
+
+    @Test
+    fun `SbobArtifactWriter writes 0644 artifacts and leaves existing directory untouched when preflight fails`(
+        @TempDir tmp: Path,
+    ) {
+        val classesDir = Files.createDirectories(tmp.resolve("classes"))
+        val appOwner = "com/acme/writer/WriterApp"
+        val appBytes =
+            ClassFile.of().build(ClassDesc.ofInternalName(appOwner)) { cb ->
+                cb.withVersion(69, 0)
+                cb.withFlags(ClassFile.ACC_PUBLIC)
+                cb.withSuperclass(ConstantDescs.CD_Object)
+                cb.withMethodBody("main", MethodTypeDesc.ofDescriptor("([Ljava/lang/String;)V"), ClassFile.ACC_PUBLIC or ClassFile.ACC_STATIC) { code ->
+                    code.return_()
+                }
+            }
+        val classPath = classesDir.resolve("com/acme/writer/WriterApp.class")
+        Files.createDirectories(classPath.parent)
+        Files.write(classPath, appBytes)
+        val universe =
+            ExplodedAotUniverse.openPreNativeClasspath(
+                classesDirs = listOf(classesDir),
+                dependencyJars = emptyList(),
+                entryClass = appOwner.replace('/', '.'),
+            )
+        val result =
+            io.mazewall.sbob.core.SbobGenerator
+                .analyze(universe, GeneratorOptions(packagingLayout = PackagingLayout.NATIVE_BINARY))
+
+        val outRoot = Files.createDirectories(tmp.resolve("out"))
+        val written = SbobArtifactWriter.emitArtifacts(result, outRoot)
+        assertEquals(6, written.size)
+        for (path in written) {
+            assertEquals(
+                "rw-r--r--",
+                java.nio.file.attribute.PosixFilePermissions
+                    .toString(Files.getPosixFilePermissions(path)),
+                "Expected 0644 permissions on $path",
+            )
+        }
+
+        // Plant a signature + directory colliding with the 6th artifact (sbob-seal.yaml) and verify nothing is torn or deleted.
+        val tornRoot = Files.createDirectories(tmp.resolve("torn"))
+        SbobArtifactWriter.emitArtifacts(result, tornRoot)
+        val sigFile = Files.writeString(tornRoot.resolve(SbobSealManifest.PATH_SEAL_SIGNATURE), """{"sig":true}""", StandardCharsets.UTF_8)
+        val baseFile = tornRoot.resolve(SbobSealManifest.PATH_BASE_YAML)
+        Files.writeString(baseFile, "sentinel-base\n", StandardCharsets.UTF_8)
+        val sealFile = tornRoot.resolve(SbobSealManifest.PATH_SEAL_YAML)
+        Files.deleteIfExists(sealFile)
+        Files.createDirectories(sealFile)
+        val ex = assertThrows(SbobFailureException::class.java) { SbobArtifactWriter.emitArtifacts(result, tornRoot) }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, ex.exitCode)
+        assertTrue(Files.isRegularFile(sigFile), "Stale signature must not be deleted before preflight succeeds")
+        assertEquals("sentinel-base\n", Files.readString(baseFile, StandardCharsets.UTF_8))
+    }
+
     private fun testUniverse(
         app: Set<String>,
         lib: Set<String>,
@@ -436,6 +541,8 @@ class GraalVmHardeningRegressionTest {
         bytes: ByteArray,
         resources: List<String> = emptyList(),
         nativeLibs: List<ClasspathUniverse.NativeLibraryEntry> = emptyList(),
+        definingJars: Map<String, String> = lib.associateWith { jarName },
+        jarMavenCoords: Map<String, Set<String>> = emptyMap(),
     ): ClasspathUniverse =
         object : ClasspathUniverse {
             override val runtimeKind: RuntimeKind = RuntimeKind.HOTSPOT_AOT
@@ -458,6 +565,10 @@ class GraalVmHardeningRegressionTest {
             override fun readAllResources(path: String): List<ByteArray> = emptyList()
 
             override fun listResources(prefix: String): List<String> = resources.filter { it.startsWith(prefix) }
+
+            override fun findDefiningLibraryJar(internalName: String): String? = definingJars[internalName]
+
+            override fun libraryJarMavenCoordinates(libraryJarName: String): Set<String> = jarMavenCoords[libraryJarName].orEmpty()
 
             override fun validateHygiene() {}
         }

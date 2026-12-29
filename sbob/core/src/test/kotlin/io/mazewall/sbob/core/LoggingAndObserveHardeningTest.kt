@@ -405,4 +405,28 @@ class LoggingAndObserveHardeningTest {
             )
         assertEquals("com.acme:sample" to "1.2.3", parsed)
     }
+
+    @Test
+    fun `LoggingStructuredConfigInspector blocks exponential YAML alias-DAG bombs quickly`(
+        @TempDir tmp: Path,
+    ) {
+        val dagBomb =
+            buildString {
+                appendLine("a0: &a0 { k: v }")
+                for (i in 1..25) {
+                    appendLine("a$i: &a$i [*a${i - 1}, *a${i - 1}]")
+                }
+            }
+        val jar = jarWithResources(tmp.resolve("log4j-dag.jar"), mapOf("log4j2.yml" to dagBomb))
+        LoggingConfigAnalyzer.analyze(FatJarUniverse.open(jar))
+
+        val tooDeep = "{a:".repeat(33) + "1" + "}".repeat(33)
+        val deepJar = jarWithResources(tmp.resolve("log4j-deep.jar"), mapOf("log4j2.yml" to tooDeep))
+        val ex =
+            assertThrows(SbobFailureException::class.java) {
+                LoggingConfigAnalyzer.analyze(FatJarUniverse.open(deepJar))
+            }
+        assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, ex.exitCode)
+        assertFalse(ex.message.orEmpty().contains("\$LoggingConfigAnalyzer"))
+    }
 }
