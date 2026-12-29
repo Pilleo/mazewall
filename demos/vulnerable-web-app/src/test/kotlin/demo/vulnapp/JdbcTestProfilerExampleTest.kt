@@ -5,6 +5,7 @@ package demo.vulnapp
 import com.sun.net.httpserver.HttpServer
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
+import com.zaxxer.hikari.SQLExceptionOverride
 import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.profiler.api.BarrierReleaseOrder
 import io.mazewall.profiler.api.BarrierTimeoutException
@@ -582,6 +583,18 @@ private fun createPool(
             maximumPoolSize = maxPoolSize
             minimumIdle = minIdle
             connectionTimeout = 5_000L
+            // H2 2.4.240 emits non-standard SQLState "90067"/"90121" (not "08xxx") on broken/closed sessions,
+            // bypassing HikariCP ProxyConnection's default eviction check so retries within aliveBypassWindowMs
+            // (500ms) would otherwise receive the dead JdbcConnection.
+            exceptionOverride =
+                object : SQLExceptionOverride {
+                    override fun adjudicate(sqlException: SQLException): SQLExceptionOverride.Override =
+                        if (sqlException.errorCode == 90067 || sqlException.errorCode == 90121) {
+                            SQLExceptionOverride.Override.MUST_EVICT
+                        } else {
+                            SQLExceptionOverride.Override.CONTINUE_EVICT
+                        }
+                }
         },
     )
 

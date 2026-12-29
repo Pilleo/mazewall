@@ -322,7 +322,7 @@ Key options on `SyscallFault.builder()`:
 
 **(a) Mid-transaction `KernelFaultErrno.ECONNRESET` retry + zero-FD-leak check (Java 25):**
 
-Pre-warm the connection pool so `ECONNRESET` hits the transactional write syscall instead of TCP connect/handshake. Note that enabling `forbidFdLeaks(true)` under `ECONNRESET` can surface real JDBC driver socket-close omissions (for example, `h2-2.4.240`'s `org.h2.engine.SessionRemote.removeServer` drops faulted `Transfer` sockets without calling `Socket.close()`).
+Pre-warm the connection pool so `ECONNRESET` hits the transactional write syscall instead of TCP connect/handshake. Note that enabling `forbidFdLeaks(true)` under `ECONNRESET` can surface real JDBC driver bugs: for example, `h2-2.4.240`'s `org.h2.engine.SessionRemote.removeServer` drops faulted `Transfer` sockets without calling `Socket.close()`, and H2 emits non-standard SQLState `90067`/`90121` (not `08xxx`), so `HikariConfig.exceptionOverride` must return `MUST_EVICT` to prevent HikariCP from recycling the dead connection within its `500 ms` `aliveBypassWindowMs`.
 
 ```java
 IoBoundarySpec ioSpec = IoBoundarySpec.builder()
