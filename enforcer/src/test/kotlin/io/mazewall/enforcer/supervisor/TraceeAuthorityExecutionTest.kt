@@ -175,4 +175,31 @@ class TraceeAuthorityExecutionTest {
             tempDir.toFile().deleteRecursively()
         }
     }
+
+    @Test
+    fun `exec with invalid relative dirfd fails closed with EBADF during prepare`() {
+        val arch = Arch.current()
+        NativeArena.ofConfined().use { arena ->
+            with(arena) {
+                val tid = LinuxNative.process.gettid().value
+                val pathAddr = arena.allocateFrom("relative-bin").address()
+                val notification =
+                    SeccompNotification(
+                        53,
+                        tid,
+                        arch.audit,
+                        arch[Syscall.EXECVEAT],
+                        longArrayOf(Int.MIN_VALUE.toLong(), pathAddr, 0, 0, 0, 0),
+                    )
+                TraceeProcAuthority.capture(tid, LinuxNative).retireAfter { authority ->
+                    val execution = TraceeAuthorityExecution(LinuxNative, authority, notification, emptyList())
+                    val failure =
+                        org.junit.jupiter.api.Assertions.assertThrows(TraceeAuthorityFailure::class.java) {
+                            execution.prepare()
+                        }
+                    assertEquals(NativeConstants.EBADF, failure.errno)
+                }
+            }
+        }
+    }
 }
