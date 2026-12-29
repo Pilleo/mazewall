@@ -26,7 +26,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
 
 // @ref: docs/architecture/proposal-testing-profiler.md
@@ -35,17 +35,18 @@ import java.util.concurrent.locks.LockSupport
 class TestProfilerVtCarrierSwitchStressKernelTest : BaseIntegrationTest() {
     @Test
     fun `D_LC1 VT carrier switch under classloading pressure has zero INSPECTION_TIMEOUT and zero false CONCURRENT_FD_SHARING`() {
-        val iterations = Integer.getInteger("mazewall.vtStressIterations", DEFAULT_ITERATIONS).coerceAtLeast(1)
+        val iterations = parseStressIterations(System.getProperty("mazewall.vtStressIterations"))
         IsolatedProcessTester.runIsolatedMethod(javaClass.name, "vtCarrierSwitchStressBody", iterations.toString())
     }
 
     fun vtCarrierSwitchStressBody(iterationsArg: String) {
-        val iterations = iterationsArg.toInt().coerceAtLeast(1)
+        val iterations = parseStressIterations(iterationsArg)
         val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         val mockDb = startEchoServer(loopback)
         val probeBytes = loadProbeBytes()
         val stopPressure = AtomicBoolean(false)
-        val pressureThreads = startClassloadingPressureThreads(probeBytes, stopPressure)
+        val pressureFailure = AtomicReference<Throwable?>()
+        val pressureThreads = startClassloadingPressureThreads(probeBytes, stopPressure, pressureFailure)
         val inspectionTimeouts = AtomicInteger(0)
         val falseFdSharing = AtomicInteger(0)
         val watchdogDumps = AtomicInteger(0)
@@ -85,9 +86,11 @@ class TestProfilerVtCarrierSwitchStressKernelTest : BaseIntegrationTest() {
             "[d-lc1-stress] completed iterations=$iterations inspectionTimeouts=${inspectionTimeouts.get()} " +
                 "falseFdSharing=${falseFdSharing.get()} watchdogDumps=${watchdogDumps.get()}",
         )
+        pressureFailure.get()?.let { throw AssertionError("Classloading pressure thread failed", it) }
         assertEquals(0, inspectionTimeouts.get(), "Expected 0 INSPECTION_TIMEOUT across $iterations runs: $unexpectedFailures")
         assertEquals(0, falseFdSharing.get(), "Expected 0 false CONCURRENT_FD_SHARING across $iterations runs: $unexpectedFailures")
-        assertTrue(unexpectedFailures.isEmpty(), "Unexpected D_LC1 stress failures (watchdogDumps=${watchdogDumps.get()}): $unexpectedFailures")
+        assertEquals(0, watchdogDumps.get(), "Expected 0 watchdog dumps (> ${WATCHDOG_TIMEOUT_SEC}s) across $iterations runs")
+        assertTrue(unexpectedFailures.isEmpty(), "Unexpected D_LC1 stress failures: $unexpectedFailures")
     }
 
     private fun runSingleCarrierSwitchIteration(
@@ -168,23 +171,38 @@ class TestProfilerVtCarrierSwitchStressKernelTest : BaseIntegrationTest() {
     private fun startClassloadingPressureThreads(
         probeBytes: ByteArray,
         stop: AtomicBoolean,
+        pressureFailure: AtomicReference<Throwable?>,
     ): List<Thread> {
         val probeName = PressureProbe::class.java.name
-        val loadedCount = AtomicLong(0L)
         return List(PRESSURE_THREAD_COUNT) { idx ->
             Thread
                 .ofPlatform()
                 .daemon(true)
                 .name("d-lc1-classload-pressure-$idx")
                 .start {
-                    while (!stop.get()) {
-                        val loader = PressureProbeClassLoader(probeName, probeBytes, PressureProbe::class.java.classLoader)
-                        Class.forName(probeName, true, loader)
-                        loadedCount.incrementAndGet()
-                        LockSupport.parkNanos(PRESSURE_PAUSE_NANOS)
+                    try {
+                        while (!stop.get()) {
+                            val loader = PressureProbeClassLoader(probeName, probeBytes, PressureProbe::class.java.classLoader)
+                            Class.forName(probeName, true, loader)
+                            LockSupport.parkNanos(PRESSURE_PAUSE_NANOS)
+                        }
+                    } catch (err: Error) {
+                        pressureFailure.compareAndSet(null, err)
+                        throw err
+                    } catch (ex: Exception) {
+                        pressureFailure.compareAndSet(null, ex)
                     }
                 }
         }
+    }
+
+    private fun parseStressIterations(raw: String?): Int {
+        if (raw == null) return DEFAULT_ITERATIONS
+        val parsed =
+            raw.trim().toIntOrNull()
+                ?: throw IllegalArgumentException("mazewall.vtStressIterations must be a positive integer, got '$raw'")
+        require(parsed >= 1) { "mazewall.vtStressIterations must be >= 1, got $parsed" }
+        return parsed
     }
 
     private fun roundtrip(

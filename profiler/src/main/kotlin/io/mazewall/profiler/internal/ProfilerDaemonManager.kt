@@ -94,6 +94,14 @@ internal class ProfilerDaemonManager(
         }
     }
 
+    internal fun setSharedContextForTest(context: DaemonContext?) {
+        synchronized(daemonLock) {
+            sharedDaemonContext = context
+        }
+    }
+
+    internal fun sharedContextForTest(): DaemonContext? = synchronized(daemonLock) { sharedDaemonContext }
+
     private fun cleanupDaemonLocked(context: DaemonContext) {
         val resources = ownedResources
         if (resources != null) {

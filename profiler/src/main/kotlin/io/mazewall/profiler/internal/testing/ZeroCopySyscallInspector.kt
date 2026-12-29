@@ -276,6 +276,22 @@ internal object ZeroCopySyscallInspector {
             }
         }
 
+    fun scanPreExistingIoUringViolations(
+        fdDir: Path = PROC_SELF_FD,
+        readLink: (Path) -> Path = Files::readSymbolicLink,
+    ): List<KernelViolation> =
+        try {
+            scanPreExistingIoUringFds(fdDir, readLink).map(::preExistingIoUringViolation)
+        } catch (ex: DirectoryIteratorException) {
+            listOf(ioUringScanFailureViolation(fdDir, ex.cause ?: ex))
+        } catch (ex: IOException) {
+            listOf(ioUringScanFailureViolation(fdDir, ex))
+        } catch (ex: SecurityException) {
+            listOf(ioUringScanFailureViolation(fdDir, ex))
+        } catch (ex: UnsupportedOperationException) {
+            listOf(ioUringScanFailureViolation(fdDir, ex))
+        }
+
     fun preExistingIoUringViolation(fd: Int): KernelViolation {
         val current = Thread.currentThread()
         return KernelViolation(
@@ -296,19 +312,32 @@ internal object ZeroCopySyscallInspector {
         )
     }
 
+    private fun ioUringScanFailureViolation(
+        fdDir: Path,
+        cause: Throwable,
+    ): KernelViolation {
+        val current = Thread.currentThread()
+        return KernelViolation(
+            rule = ViolationRule.UNOBSERVABLE_IO_URING_BYPASS,
+            syscallName = "pre-existing-io_uring-scan-failed",
+            syscallNumber = SYNTHETIC_SYSCALL_NUMBER,
+            thread =
+                ViolationThread(
+                    tid = 0,
+                    logicalThreadId = current.threadId(),
+                    threadName = current.name,
+                    isVirtualThread = current.isVirtual,
+                ),
+            timing = ViolationTiming(offsetMillis = 0.0, afterScopeClose = false),
+            fdMetadata = null,
+            detail = "Failed to scan $fdDir for pre-existing io_uring descriptors (fail-closed): ${cause.javaClass.simpleName}: ${cause.message ?: "no detail"}",
+            stackTrace = emptyList(),
+        )
+    }
+
     private fun listFdDirNames(fdDir: Path): List<String> =
-        try {
-            Files.newDirectoryStream(fdDir).use { stream ->
-                stream.mapTo(ArrayList()) { it.fileName.toString() }
-            }
-        } catch (_: DirectoryIteratorException) {
-            emptyList()
-        } catch (_: IOException) {
-            emptyList()
-        } catch (_: SecurityException) {
-            emptyList()
-        } catch (_: UnsupportedOperationException) {
-            emptyList()
+        Files.newDirectoryStream(fdDir).use { stream ->
+            stream.mapTo(ArrayList()) { it.fileName.toString() }
         }
 
     private fun readFdLinkTargetOrNull(

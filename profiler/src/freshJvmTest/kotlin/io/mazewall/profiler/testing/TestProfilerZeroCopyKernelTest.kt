@@ -25,6 +25,8 @@ import java.nio.file.StandardOpenOption
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicReference
 
+// @ref: docs/architecture/proposal-testing-profiler.md
+
 @NeedsFreshJvm
 class TestProfilerZeroCopyKernelTest : BaseIntegrationTest() {
     @Test
@@ -91,14 +93,13 @@ class TestProfilerZeroCopyKernelTest : BaseIntegrationTest() {
                             inCh.transferTo(0L, length, sock)
                         }
                     }
-                val rules = err.violations.map { it.rule }.toSet()
                 assertTrue(
-                    ViolationRule.FORBID_DISK_IO in rules,
-                    "Expected FORBID_DISK_IO for FileChannel.transferTo(socket), got $rules (${err.message})",
+                    err.violations.any { it.rule == ViolationRule.FORBID_DISK_IO && it.syscallName == "sendfile" },
+                    "Expected FORBID_DISK_IO on sendfile for FileChannel.transferTo(socket), got ${err.message}",
                 )
                 assertTrue(
-                    ViolationRule.FORBID_EXTERNAL_NETWORK in rules,
-                    "Expected FORBID_EXTERNAL_NETWORK for FileChannel.transferTo(socket), got $rules (${err.message})",
+                    err.violations.any { it.rule == ViolationRule.FORBID_EXTERNAL_NETWORK && it.syscallName == "sendfile" },
+                    "Expected FORBID_EXTERNAL_NETWORK on sendfile for FileChannel.transferTo(socket), got ${err.message}",
                 )
             }
         }
@@ -119,8 +120,10 @@ class TestProfilerZeroCopyKernelTest : BaseIntegrationTest() {
                         }
                     }
                 assertTrue(
-                    err.violations.any { it.rule == ViolationRule.FORBID_DISK_IO },
-                    "Expected FORBID_DISK_IO for FileChannel.transferTo(file), got ${err.message}",
+                    err.violations.any {
+                        it.rule == ViolationRule.FORBID_DISK_IO && it.syscallName in FILE_TRANSFER_SYSCALLS
+                    },
+                    "Expected FORBID_DISK_IO on $FILE_TRANSFER_SYSCALLS for FileChannel.transferTo(file), got ${err.message}",
                 )
             }
         }
@@ -140,8 +143,8 @@ class TestProfilerZeroCopyKernelTest : BaseIntegrationTest() {
                 }
             }
         assertTrue(
-            moveErr.violations.any { it.rule == ViolationRule.FORBID_DISK_IO },
-            "Expected FORBID_DISK_IO for Files.move, got ${moveErr.message}",
+            moveErr.violations.any { it.rule == ViolationRule.FORBID_DISK_IO && it.syscallName in RENAME_SYSCALLS },
+            "Expected FORBID_DISK_IO on $RENAME_SYSCALLS for Files.move, got ${moveErr.message}",
         )
 
         val listErr =
@@ -153,8 +156,8 @@ class TestProfilerZeroCopyKernelTest : BaseIntegrationTest() {
                 }
             }
         assertTrue(
-            listErr.violations.any { it.rule == ViolationRule.FORBID_DISK_IO },
-            "Expected FORBID_DISK_IO for Files.list, got ${listErr.message}",
+            listErr.violations.any { it.rule == ViolationRule.FORBID_DISK_IO && it.syscallName == "getdents64" },
+            "Expected FORBID_DISK_IO on getdents64 for Files.list, got ${listErr.message}",
         )
 
         FileChannel.open(dstFile, StandardOpenOption.WRITE).use { outCh ->
@@ -203,8 +206,10 @@ class TestProfilerZeroCopyKernelTest : BaseIntegrationTest() {
                     }
                 assertNull(transferFailure.get())
                 assertTrue(
-                    transferErr.violations.any { it.rule == ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD },
-                    "Expected BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD for transferTo, got ${transferErr.message}",
+                    transferErr.violations.any {
+                        it.rule == ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD && it.syscallName == "sendfile"
+                    },
+                    "Expected BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD on sendfile for transferTo, got ${transferErr.message}",
                 )
             }
         }
@@ -229,8 +234,10 @@ class TestProfilerZeroCopyKernelTest : BaseIntegrationTest() {
             }
         assertNull(moveFailure.get())
         assertTrue(
-            moveErr.violations.any { it.rule == ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD },
-            "Expected BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD for Files.move, got ${moveErr.message}",
+            moveErr.violations.any {
+                it.rule == ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD && it.syscallName in RENAME_SYSCALLS
+            },
+            "Expected BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD on $RENAME_SYSCALLS for Files.move, got ${moveErr.message}",
         )
     }
 
@@ -272,5 +279,10 @@ class TestProfilerZeroCopyKernelTest : BaseIntegrationTest() {
             server.close()
             worker.join(2_000L)
         }
+    }
+
+    private companion object {
+        val FILE_TRANSFER_SYSCALLS = setOf("copy_file_range", "sendfile")
+        val RENAME_SYSCALLS = setOf("rename", "renameat", "renameat2")
     }
 }

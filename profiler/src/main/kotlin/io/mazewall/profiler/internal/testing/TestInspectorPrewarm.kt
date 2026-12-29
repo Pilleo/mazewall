@@ -235,6 +235,8 @@ private fun preloadSingleClass(
         val _ = Class.forName(binaryName, shouldInitialize, loader)
     } catch (_: ClassNotFoundException) {
         // Optional or stripped class; safe to skip during preload.
+    } catch (e: ExceptionInInitializerError) {
+        throw e
     } catch (_: LinkageError) {
         // Optional dependency not on classpath; safe to skip during preload.
     }

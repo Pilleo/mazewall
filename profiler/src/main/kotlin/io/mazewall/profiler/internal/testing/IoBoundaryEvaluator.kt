@@ -136,9 +136,11 @@ internal class IoBoundaryEvaluator(
     }
 
     internal fun recordPreExistingIoUringFds(fds: List<Int>) {
-        for (fd in fds) {
-            violations.add(ZeroCopySyscallInspector.preExistingIoUringViolation(fd))
-        }
+        recordPreExistingIoUringViolations(fds.map(ZeroCopySyscallInspector::preExistingIoUringViolation))
+    }
+
+    internal fun recordPreExistingIoUringViolations(found: List<KernelViolation>) {
+        violations.addAll(found)
     }
 
     fun onCommit(
@@ -233,7 +235,13 @@ internal class IoBoundaryEvaluator(
         val offending = findOrphanOffendingFd(obs, roles)
         val pathHit = offending == null && hasOrphanPathTarget(obs)
         if (offending != null || pathHit) {
-            val path = obs.pathOperand ?: obs.secondaryPathOperand
+            val writeLike = isObsWriteLike(obs)
+            val path =
+                when {
+                    offending != null -> obs.pathOperand ?: obs.secondaryPathOperand
+                    isNetworkOrAppDiskKind(FdDescriptorTable.classifyFilePath(obs.pathOperand), writeLike) -> obs.pathOperand
+                    else -> obs.secondaryPathOperand ?: obs.pathOperand
+                }
             val target = ViolationDiagnostics.formatFdTarget(offending ?: obs.fdMeta, path)
             val detail =
                 if (target != null) {
@@ -381,10 +389,11 @@ internal class IoBoundaryEvaluator(
         val sharingViolation =
             if (notifId > 0L) {
                 val staged = pendingState(notifId)
-                val shouldTrack = !staged.dbCommits.containsKey(fdKey)
-                if (shouldTrack) {
-                    staged.dbCommits[fdKey] =
-                        PendingDbCommit(
+                val existing = staged.dbCommits[fdKey]
+                val shouldTrack = existing == null
+                staged.dbCommits[fdKey] =
+                    existing?.mergeRoles(isWriteLike, isReadLike)
+                        ?: PendingDbCommit(
                             fdKey = fdKey,
                             logicalThreadId = obs.correlation.logicalThreadId,
                             threadName = obs.correlation.threadName,
@@ -392,7 +401,6 @@ internal class IoBoundaryEvaluator(
                             isReadLike = isReadLike,
                             trackedInFlight = true,
                         )
-                }
                 state.enterInFlightAndCheckSharing(
                     logicalThreadId = obs.correlation.logicalThreadId,
                     threadName = obs.correlation.threadName,
@@ -516,7 +524,7 @@ internal class IoBoundaryEvaluator(
                         ActiveTaskRegistry.isLogicalThreadActiveInScope(scopeId, ownerId)
                     }
                 if (!spec.allowIoUring) {
-                    evaluator.recordPreExistingIoUringFds(ZeroCopySyscallInspector.scanPreExistingIoUringFds())
+                    evaluator.recordPreExistingIoUringViolations(ZeroCopySyscallInspector.scanPreExistingIoUringViolations())
                 }
                 val layer1Handle = openLayer1HandleIfNeeded(spec)
                 val handler = createHandler(scopeId, classifierConfig, evaluator, spec, startNanos, afterClose, closeNanos)

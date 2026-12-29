@@ -381,6 +381,7 @@ internal object TestProfilerRuntime {
                     supervisor.retire()
                 }
             }
+        TestSupervisorLauncher.detachShutdownHook(supervisor.shutdownHook)
         return ResourceRetirement.runWithRollback(
             action = {
                 val session = RuntimeSession(supervisor, inspector, clientFd)
@@ -388,7 +389,6 @@ internal object TestProfilerRuntime {
                     session.enqueueCommand(SupervisorCommand.RegisterBypassTid(tid, enabled = true))
                 }
                 inspector.beginLoop(clientFd)
-                TestSupervisorLauncher.detachShutdownHook(supervisor.shutdownHook)
                 session
             },
             rollback = {

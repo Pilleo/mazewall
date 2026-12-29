@@ -251,6 +251,21 @@ class TestProfilerRuntimeHardeningTest {
     }
 
     @Test
+    fun `ProfilerDaemonManager clears sharedDaemonContext in finally when ownedResources is null`() {
+        val manager = ProfilerDaemonManager(MockNativeEngine(), MockSocketManager(), MockProcessLauncher(MockProcess(7777L, "")))
+        val orphan =
+            DaemonContext(
+                socketPath = "/tmp/orphan-profiler.sock",
+                socketDir = Path.of("/tmp"),
+                daemonProcess = MockProcess(7777L, ""),
+                shutdownHook = Thread("orphan-hook"),
+            )
+        manager.setSharedContextForTest(orphan)
+        manager.cleanupDaemon(orphan)
+        assertEquals(null, manager.sharedContextForTest())
+    }
+
+    @Test
     fun `StreamCaptureState append and snapshot are race-free across concurrent access`() {
         val maxBytes = 4_096
         val totalToWrite = maxBytes * 3

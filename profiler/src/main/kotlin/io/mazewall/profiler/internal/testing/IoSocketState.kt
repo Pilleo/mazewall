@@ -15,7 +15,20 @@ internal class PendingDbCommit(
     val isWriteLike: Boolean,
     val isReadLike: Boolean,
     val trackedInFlight: Boolean,
-)
+) {
+    fun mergeRoles(
+        write: Boolean,
+        read: Boolean,
+    ): PendingDbCommit =
+        PendingDbCommit(
+            fdKey = fdKey,
+            logicalThreadId = logicalThreadId,
+            threadName = threadName,
+            isWriteLike = isWriteLike || write,
+            isReadLike = isReadLike || read,
+            trackedInFlight = trackedInFlight,
+        )
+}
 
 internal class IoSocketState {
     private val lock = Any()

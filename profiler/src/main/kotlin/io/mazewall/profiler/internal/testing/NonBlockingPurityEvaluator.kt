@@ -74,9 +74,9 @@ internal class NonBlockingPurityEvaluator(
         trustMonitoredPrefix: Boolean = false,
     ) {
         if (!trustMonitoredPrefix && !isMonitoredActiveThread(obs.correlation)) return
-        val match = classifyViolation(obs) ?: return
-        if (isAllowedByCallSite(match.first, obs.correlation.stackTrace)) return
-        recordViolation(obs, match.first, match.second)
+        val (rule, detail, fdOverride) = classifyViolationWithFd(obs) ?: return
+        if (isAllowedByCallSite(rule, obs.correlation.stackTrace)) return
+        recordViolation(obs, rule, detail, fdOverride ?: obs.fdMeta)
     }
 
     internal fun isAllowedByCallSite(
@@ -89,12 +89,14 @@ internal class NonBlockingPurityEvaluator(
 
     internal fun hasPending(notifId: Long): Boolean = notifId > 0L && pendingByNotif.containsKey(notifId)
 
-    internal fun classifyViolation(obs: NonBlockingObservation): Pair<ViolationRule, String>? =
-        classifyBlindSpot(obs)
-            ?: classifySleepOrFutex(obs)
-            ?: classifyPoll(obs)
-            ?: classifyDiskIo(obs)
-            ?: classifySocketIo(obs)
+    internal fun classifyViolation(obs: NonBlockingObservation): Pair<ViolationRule, String>? = classifyViolationWithFd(obs)?.let { (rule, detail, _) -> rule to detail }
+
+    private fun classifyViolationWithFd(obs: NonBlockingObservation): Triple<ViolationRule, String, ObservedFdMetadata?>? =
+        classifyBlindSpot(obs)?.let { Triple(it.first, it.second, obs.fdMeta) }
+            ?: classifySleepOrFutex(obs)?.let { Triple(it.first, it.second, obs.fdMeta) }
+            ?: classifyPoll(obs)?.let { Triple(it.first, it.second, obs.fdMeta) }
+            ?: classifyDiskIoWithFd(obs)
+            ?: classifySocketIoWithFd(obs)
 
     private fun classifyBlindSpot(obs: NonBlockingObservation): Pair<ViolationRule, String>? =
         when {
@@ -187,31 +189,30 @@ internal class NonBlockingPurityEvaluator(
     }
 
     internal fun recordPreExistingIoUringFds(fds: List<Int>) {
-        for (fd in fds) {
-            violations.add(ZeroCopySyscallInspector.preExistingIoUringViolation(fd))
-        }
+        recordPreExistingIoUringViolations(fds.map(ZeroCopySyscallInspector::preExistingIoUringViolation))
     }
 
-    private fun classifyDiskIo(obs: NonBlockingObservation): Pair<ViolationRule, String>? {
-        val forbiddenPath = findForbiddenDiskPath(obs)
-        if (forbiddenPath != null) {
-            return ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD to "Blocking file I/O on $forbiddenPath"
-        }
-        return null
+    internal fun recordPreExistingIoUringViolations(found: List<KernelViolation>) {
+        violations.addAll(found)
     }
 
-    private fun findForbiddenDiskPath(obs: NonBlockingObservation): String? =
+    private fun classifyDiskIoWithFd(obs: NonBlockingObservation): Triple<ViolationRule, String, ObservedFdMetadata?>? =
+        findForbiddenDiskPathAndFd(obs)?.let { (path, meta) ->
+            Triple(ViolationRule.BLOCKING_FILE_IO_ON_NONBLOCKING_THREAD, "Blocking file I/O on $path", meta)
+        }
+
+    private fun findForbiddenDiskPathAndFd(obs: NonBlockingObservation): Pair<String, ObservedFdMetadata?>? =
         when {
-            obs.syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS -> findForbiddenPathOperand(obs)
+            obs.syscall in ZeroCopySyscallInspector.PATH_DISK_SYSCALLS -> findForbiddenPathOperand(obs)?.let { it to null }
             obs.syscall !in ZeroCopySyscallInspector.FD_DISK_SYSCALLS -> null
             obs.zeroCopyFds != null ->
                 obs.zeroCopyFds
                     .toRoles()
                     .firstOrNull { role ->
                         isForbiddenDiskKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, role.meta), role.isWriteRole)
-                    }?.let { it.meta.path ?: obs.pathOperand ?: "<unreadable-path>" }
+                    }?.let { (it.meta.path ?: obs.pathOperand ?: "<unreadable-path>") to it.meta }
             isForbiddenDiskKind(ZeroCopySyscallInspector.classifyDiskFdKind(obs.syscall, obs.fdMeta), isObsDiskWriteLike(obs)) ->
-                obs.pathOperand ?: obs.fdMeta?.path ?: "<unreadable-path>"
+                (obs.pathOperand ?: obs.fdMeta?.path ?: "<unreadable-path>") to obs.fdMeta
             else -> null
         }
 
@@ -239,7 +240,7 @@ internal class NonBlockingPurityEvaluator(
             FdKind.DB_SOCKET, FdKind.DNS_SOCKET, FdKind.EXTERNAL_NETWORK_SOCKET, FdKind.EVENT_LOOP_SELECTOR, FdKind.OTHER, null -> false
         }
 
-    private fun classifySocketIo(obs: NonBlockingObservation): Pair<ViolationRule, String>? {
+    private fun classifySocketIoWithFd(obs: NonBlockingObservation): Triple<ViolationRule, String, ObservedFdMetadata?>? {
         if (obs.syscall !in ZeroCopySyscallInspector.BASE_NETWORK_IO_SYSCALLS) return null
         val candidates = obs.zeroCopyFds?.toUniqueList() ?: listOfNotNull(obs.fdMeta)
         for (meta in candidates) {
@@ -256,7 +257,7 @@ internal class NonBlockingPurityEvaluator(
                 }
             if (isSocket && !meta.nonBlocking) {
                 val peer = meta.peer?.toString() ?: "unconnected"
-                return ViolationRule.BLOCKING_SOCKET_ON_NONBLOCKING_THREAD to "Blocking socket I/O (O_NONBLOCK=false) on $peer"
+                return Triple(ViolationRule.BLOCKING_SOCKET_ON_NONBLOCKING_THREAD, "Blocking socket I/O (O_NONBLOCK=false) on $peer", meta)
             }
         }
         return null
@@ -266,6 +267,7 @@ internal class NonBlockingPurityEvaluator(
         obs: NonBlockingObservation,
         rule: ViolationRule,
         detail: String,
+        fdMetaOverride: ObservedFdMetadata? = obs.fdMeta,
     ) {
         val violation =
             KernelViolation(
@@ -280,7 +282,7 @@ internal class NonBlockingPurityEvaluator(
                         isVirtualThread = obs.correlation.isVirtual,
                     ),
                 timing = ViolationTiming(obs.eventMeta.offsetMillis, afterScopeClose = false),
-                fdMetadata = obs.fdMeta,
+                fdMetadata = fdMetaOverride,
                 detail = detail,
                 stackTrace = if (spec.captureStackTraces) obs.correlation.stackTrace else emptyList(),
             )
@@ -325,7 +327,7 @@ internal class NonBlockingPurityEvaluator(
             ActiveTaskRegistry.runInScope { scopeId ->
                 val evaluator = NonBlockingPurityEvaluator(spec, scopeId = scopeId)
                 if (!spec.allowIoUring) {
-                    evaluator.recordPreExistingIoUringFds(ZeroCopySyscallInspector.scanPreExistingIoUringFds())
+                    evaluator.recordPreExistingIoUringViolations(ZeroCopySyscallInspector.scanPreExistingIoUringViolations())
                 }
                 val startNanos = AtomicLong(0L)
                 val config = FdClassifierConfig()

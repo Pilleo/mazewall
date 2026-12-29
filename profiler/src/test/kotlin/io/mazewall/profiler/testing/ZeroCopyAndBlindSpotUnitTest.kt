@@ -52,6 +52,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
+// @ref: docs/architecture/proposal-testing-profiler.md
+
 class ZeroCopyAndBlindSpotUnitTest {
     @Test
     fun `Syscall and TestSyscallCatalog register exact zero-copy and fs mutation syscalls`() {
@@ -453,6 +455,80 @@ class ZeroCopyAndBlindSpotUnitTest {
                 stream.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
             }
         }
+    }
+
+    @Test
+    fun `scanPreExistingIoUringViolations fails closed when directory listing fails`() {
+        val missingDir = Path.of("/tmp/mazewall-definitely-missing-proc-fd-99999")
+        val found = ZeroCopySyscallInspector.scanPreExistingIoUringViolations(missingDir)
+        assertEquals(1, found.size)
+        assertEquals(ViolationRule.UNOBSERVABLE_IO_URING_BYPASS, found[0].rule)
+        assertEquals("pre-existing-io_uring-scan-failed", found[0].syscallName)
+        assertTrue(found[0].detail.contains("fail-closed"))
+    }
+
+    @Test
+    fun `dup dual-FD DB_SOCKET merges read and write roles, orphan reports secondary path, and NB reports offending inFd`() {
+        val corr = correlation(303L, threadName = "ForkJoinPool-1-worker-2", osName = "ForkJoinPool-1-")
+        val dupInDb = ObservedFdMetadata(11, FdKind.DB_SOCKET, false, null, NetworkEndpoint("127.0.0.1", 5432), 5432L, 1L, 999L)
+        val dupOutDb = ObservedFdMetadata(12, FdKind.DB_SOCKET, false, null, NetworkEndpoint("127.0.0.1", 5432), 5432L, 1L, 999L)
+        val dbEval =
+            IoBoundaryEvaluator(
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("dup-db")
+                    .dbPorts(setOf(5432))
+                    .forbidConcurrentFdSharing(true)
+                    .captureStackTraces(false)
+                    .build(),
+            )
+        // First emit write+read with same fdKey across two distinct FD ints (in=read before out=write).
+        dbEval.evaluateSyscall(ioObs(Syscall.SPLICE, corr, zeroCopyFds = ZeroCopyFdMetadata(dupInDb, dupOutDb), notifId = 7L))
+        dbEval.onCommit(7L, valid = true)
+        dbEval.evaluateSyscall(ioObs(Syscall.READ, corr, fdMeta = dupInDb, notifId = 8L))
+        dbEval.onCommit(8L, valid = true)
+        assertEquals(1, dbEval.totalDbRoundtrips(), "Merged write+read role on dup() DB_SOCKET must advance to WRITE_PHASE then complete 1 roundtrip")
+
+        // Orphan rename with benign primary path (/dev/null) and app secondary path must report secondary path.
+        val orphanEval =
+            IoBoundaryEvaluator(
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("orphan-sec")
+                    .forbidOrphanedAsyncIo(true)
+                    .captureStackTraces(false)
+                    .build(),
+            )
+        orphanEval.evaluateSyscall(
+            IoSyscallObservation(
+                syscall = Syscall.RENAMEAT2,
+                syscallNumber = Syscall.RENAMEAT2.numberFor(Arch.current()),
+                fdMeta = null,
+                pathOperand = "/dev/null",
+                correlation = corr,
+                offsetMillis = 2.0,
+                afterScopeClose = true,
+                isScopeAffiliated = true,
+                eventMeta = IoEventMeta(tid = 1, secondaryPathOperand = "/tmp/orphan-dst.bin"),
+            ),
+        )
+        assertEquals(1, orphanEval.violations().size)
+        assertTrue(orphanEval.violations()[0].detail.contains("/tmp/orphan-dst.bin"), "Got: ${orphanEval.violations()[0].detail}")
+
+        // NonBlockingPurityEvaluator must attach the offending inFdMeta (not always primary outFdMeta).
+        val appIn = ObservedFdMetadata(14, FdKind.REGULAR_FILE_APP, false, "/data/in.bin", null, 0L, 1L, 140L)
+        val nbSockOut = ObservedFdMetadata(15, FdKind.EXTERNAL_NETWORK_SOCKET, true, null, NetworkEndpoint("127.0.0.1", 8080), 80L, 1L, 150L)
+        val nbEval =
+            NonBlockingPurityEvaluator(
+                NonBlockingSpec
+                    .builder()
+                    .scopeName("nb-infd")
+                    .captureStackTraces(false)
+                    .build(),
+            )
+        nbEval.evaluateSyscall(nbObs(Syscall.SENDFILE, corr, zeroCopyFds = ZeroCopyFdMetadata(appIn, nbSockOut)))
+        assertEquals(1, nbEval.violations().size)
+        assertEquals(14, nbEval.violations()[0].fdMetadata?.fd)
     }
 
     private fun correlation(
