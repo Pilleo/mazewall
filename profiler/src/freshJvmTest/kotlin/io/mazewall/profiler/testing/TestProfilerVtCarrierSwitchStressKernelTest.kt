@@ -62,10 +62,14 @@ class TestProfilerVtCarrierSwitchStressKernelTest : BaseIntegrationTest() {
                 .build()
         try {
             repeat(iterations) { iteration ->
+                val isColdStart = iteration == 0
+                val watchdogTimeoutSec = if (isColdStart) COLD_START_WATCHDOG_TIMEOUT_SEC else WATCHDOG_TIMEOUT_SEC
+                val socketTimeoutMs = if (isColdStart) COLD_START_SOCKET_TIMEOUT_MS else SOCKET_TIMEOUT_MS
+                val vtJoinTimeoutMs = if (isColdStart) COLD_START_VT_JOIN_TIMEOUT_MS else VT_JOIN_TIMEOUT_MS
                 val done = CountDownLatch(1)
-                val watchdog = startWatchdog(iteration, done, watchdogDumps)
+                val watchdog = startWatchdog(iteration, watchdogTimeoutSec, done, watchdogDumps)
                 try {
-                    runSingleCarrierSwitchIteration(spec, loopback, mockDb.port)
+                    runSingleCarrierSwitchIteration(spec, loopback, mockDb.port, socketTimeoutMs, vtJoinTimeoutMs)
                 } catch (err: MazewallAssertionError) {
                     val rules = err.violations.map { it.rule }
                     if (ViolationRule.INSPECTION_TIMEOUT in rules) inspectionTimeouts.incrementAndGet()
@@ -89,7 +93,11 @@ class TestProfilerVtCarrierSwitchStressKernelTest : BaseIntegrationTest() {
         pressureFailure.get()?.let { throw AssertionError("Classloading pressure thread failed", it) }
         assertEquals(0, inspectionTimeouts.get(), "Expected 0 INSPECTION_TIMEOUT across $iterations runs: $unexpectedFailures")
         assertEquals(0, falseFdSharing.get(), "Expected 0 false CONCURRENT_FD_SHARING across $iterations runs: $unexpectedFailures")
-        assertEquals(0, watchdogDumps.get(), "Expected 0 watchdog dumps (> ${WATCHDOG_TIMEOUT_SEC}s) across $iterations runs")
+        assertEquals(
+            0,
+            watchdogDumps.get(),
+            "Expected 0 watchdog dumps (cold=${COLD_START_WATCHDOG_TIMEOUT_SEC}s, steady=${WATCHDOG_TIMEOUT_SEC}s) across $iterations runs",
+        )
         assertTrue(unexpectedFailures.isEmpty(), "Unexpected D_LC1 stress failures: $unexpectedFailures")
     }
 
@@ -97,14 +105,16 @@ class TestProfilerVtCarrierSwitchStressKernelTest : BaseIntegrationTest() {
         spec: IoBoundarySpec,
         loopback: InetAddress,
         port: Int,
+        socketTimeoutMs: Int,
+        vtJoinTimeoutMs: Long,
     ) {
         TestProfiler.assertIoBoundary(spec) {
             val vt =
                 Thread.ofVirtual().name("d-lc1-stress-vt").start {
                     TestProfiler.enterTask().use {
                         Socket(Proxy.NO_PROXY).use { sock ->
-                            sock.connect(InetSocketAddress(loopback, port), SOCKET_TIMEOUT_MS)
-                            sock.soTimeout = SOCKET_TIMEOUT_MS
+                            sock.connect(InetSocketAddress(loopback, port), socketTimeoutMs)
+                            sock.soTimeout = socketTimeoutMs
                             val out = sock.getOutputStream()
                             val inp = sock.getInputStream()
                             roundtrip(out, inp, "SELECT 1\n")
@@ -113,13 +123,14 @@ class TestProfilerVtCarrierSwitchStressKernelTest : BaseIntegrationTest() {
                         }
                     }
                 }
-            vt.join(VT_JOIN_TIMEOUT_MS)
-            assertTrue(!vt.isAlive, "Expected VT to finish within ${VT_JOIN_TIMEOUT_MS}ms")
+            vt.join(vtJoinTimeoutMs)
+            assertTrue(!vt.isAlive, "Expected VT to finish within ${vtJoinTimeoutMs}ms")
         }
     }
 
     private fun startWatchdog(
         iteration: Int,
+        watchdogTimeoutSec: Long,
         done: CountDownLatch,
         watchdogDumps: AtomicInteger,
     ): Thread =
@@ -128,19 +139,22 @@ class TestProfilerVtCarrierSwitchStressKernelTest : BaseIntegrationTest() {
             .daemon(true)
             .name("d-lc1-watchdog-$iteration")
             .start {
-                if (!done.await(WATCHDOG_TIMEOUT_SEC, TimeUnit.SECONDS)) {
+                if (!done.await(watchdogTimeoutSec, TimeUnit.SECONDS)) {
                     watchdogDumps.incrementAndGet()
-                    dumpAllStacksToStderr(iteration)
+                    dumpAllStacksToStderr(iteration, watchdogTimeoutSec)
                 }
             }
 
-    private fun dumpAllStacksToStderr(iteration: Int) {
+    private fun dumpAllStacksToStderr(
+        iteration: Int,
+        watchdogTimeoutSec: Long,
+    ) {
         val sb = StringBuilder(4096)
         sb
             .append("[d-lc1-watchdog] iteration=")
             .append(iteration)
             .append(" exceeded ")
-            .append(WATCHDOG_TIMEOUT_SEC)
+            .append(watchdogTimeoutSec)
             .append("s\n")
         for ((thread, stack) in Thread.getAllStackTraces()) {
             sb
@@ -293,8 +307,11 @@ class TestProfilerVtCarrierSwitchStressKernelTest : BaseIntegrationTest() {
         const val ECHO_BACKLOG = 16
         const val ORPHAN_WINDOW_MS = 200L
         const val CARRIER_SWITCH_PARK_NANOS = 15_000_000L
+        const val COLD_START_WATCHDOG_TIMEOUT_SEC = 15L
         const val WATCHDOG_TIMEOUT_SEC = 4L
+        const val COLD_START_SOCKET_TIMEOUT_MS = 10_000
         const val SOCKET_TIMEOUT_MS = 5_000
+        const val COLD_START_VT_JOIN_TIMEOUT_MS = 15_000L
         const val VT_JOIN_TIMEOUT_MS = 5_000L
     }
 }

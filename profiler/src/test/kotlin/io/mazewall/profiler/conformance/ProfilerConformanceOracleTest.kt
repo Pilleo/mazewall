@@ -11,8 +11,10 @@ import io.mazewall.enforcer.api.execution.PinnedPlanArtifact
 import io.mazewall.platform.lifecycle.Tid
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.BillOfBehavior
+import io.mazewall.profiler.api.ConnectResolution
 import io.mazewall.profiler.api.EbpfLoad
 import io.mazewall.profiler.api.IncompleteProfileException
+import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.api.ProfileDocument
 import io.mazewall.profiler.api.ProfileEnvironment
 import io.mazewall.profiler.api.ProfileIntegrity
@@ -20,7 +22,11 @@ import io.mazewall.profiler.api.ProfileStrategy
 import io.mazewall.profiler.api.ProfilingCoverage
 import io.mazewall.profiler.api.ProfilingResult
 import io.mazewall.profiler.api.StackAttribution
+import io.mazewall.profiler.api.StackFrameDetail
 import io.mazewall.profiler.api.TraceEvent
+import io.mazewall.profiler.compiler.ObservedExecDetail
+import io.mazewall.profiler.compiler.ObservedTransportProtocol
+import io.mazewall.profiler.compiler.SbobObservationEvidence
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -587,6 +593,135 @@ class ProfilerConformanceOracleTest {
                 System.setProperty("mazewall.conformance.matrixOut", previous)
             }
         }
+    }
+
+    @Test
+    fun `assertFourWayJavaWorkloadParity passes on happy parity with descriptors`() {
+        val expectations = sampleFullBobExpectations()
+        val reference = fullBobDoc(complete = true, withDescriptor = false)
+        val candidate = fullBobDoc(complete = false, withDescriptor = true)
+
+        assertFourWayJavaWorkloadParity(
+            referenceContract = ProfilerFlavourContract.UserNotifInProcess,
+            referenceDoc = reference,
+            candidateContract = ProfilerFlavourContract.JvmtiEbpf,
+            candidateDoc = candidate,
+            expectations = expectations.copy(expectExactDescriptors = true),
+        )
+    }
+
+    @Test
+    fun `assertFourWayJavaWorkloadParity rejects missing write path UDP exec arg and exact descriptor`() {
+        val expectations = sampleFullBobExpectations()
+        val happy = fullBobDoc(complete = true, withDescriptor = true)
+
+        assertFailsWith<AssertionError> {
+            assertFourWayJavaWorkloadParity(
+                referenceContract = ProfilerFlavourContract.UserNotifInProcess,
+                referenceDoc = happy,
+                candidateContract = ProfilerFlavourContract.ArchBStackSlot,
+                candidateDoc = fullBobDoc(complete = true, writePaths = setOf("/tmp/s11/nio-write.txt")),
+                expectations = expectations,
+            )
+        }
+        assertFailsWith<AssertionError> {
+            assertFourWayJavaWorkloadParity(
+                referenceContract = ProfilerFlavourContract.UserNotifInProcess,
+                referenceDoc = happy,
+                candidateContract = ProfilerFlavourContract.ArchBStackSlot,
+                candidateDoc = fullBobDoc(complete = true, protocols = setOf(ObservedTransportProtocol.TCP)),
+                expectations = expectations,
+            )
+        }
+        assertFailsWith<AssertionError> {
+            assertFourWayJavaWorkloadParity(
+                referenceContract = ProfilerFlavourContract.UserNotifInProcess,
+                referenceDoc = happy,
+                candidateContract = ProfilerFlavourContract.ArchBStackSlot,
+                candidateDoc = fullBobDoc(complete = true, execArgs = listOf("/bin/true", "mw-arg-alpha")),
+                expectations = expectations,
+            )
+        }
+        assertFailsWith<AssertionError> {
+            assertFourWayJavaWorkloadParity(
+                referenceContract = ProfilerFlavourContract.UserNotifInProcess,
+                referenceDoc = fullBobDoc(complete = true, withDescriptor = false),
+                candidateContract = ProfilerFlavourContract.ArchBStackSlot,
+                candidateDoc = fullBobDoc(complete = true, withDescriptor = false),
+                expectations = expectations.copy(expectExactDescriptors = true),
+            )
+        }
+    }
+
+    private fun sampleFullBobExpectations(): FullBobParityExpectations =
+        FullBobParityExpectations(
+            readFiles = setOf("/tmp/s11/nio-read.txt", "/tmp/s11/fis-read.txt", "/tmp/s11/raf-read.txt"),
+            writeFiles = setOf("/tmp/s11/nio-write.txt", "/tmp/s11/fos-write.txt", "/tmp/s11/raf-write.txt"),
+            unixSocketPath = "/tmp/s11/s11.sock",
+            execPath = "/bin/true",
+            execArgs = listOf("mw-arg-alpha", "mw-arg-beta"),
+        )
+
+    private fun fullBobDoc(
+        complete: Boolean,
+        readPaths: Set<String> = setOf("/tmp/s11/nio-read.txt", "/tmp/s11/fis-read.txt", "/tmp/s11/raf-read.txt"),
+        writePaths: Set<String> = setOf("/tmp/s11/nio-write.txt", "/tmp/s11/fos-write.txt", "/tmp/s11/raf-write.txt"),
+        unixSocketPath: String = "/tmp/s11/s11.sock",
+        protocols: Set<ObservedTransportProtocol> = setOf(ObservedTransportProtocol.TCP, ObservedTransportProtocol.UDP),
+        execPath: String = "/bin/true",
+        execArgs: List<String> = listOf("/bin/true", "mw-arg-alpha", "mw-arg-beta"),
+        withDescriptor: Boolean = true,
+    ): ProfileDocument {
+        val trace =
+            arrayOf(
+                StackTraceElement(
+                    "com.example.mazewall.conformance.CanonicalCorridorWorkload",
+                    "runFullBobParity",
+                    "CanonicalCorridorWorkload.java",
+                    100,
+                ),
+            )
+        val openEvent = TraceEvent.Open(Tid(1), "OPENAT", "/tmp/s11/nio-read.txt", 0L, 0)
+        if (withDescriptor) {
+            openEvent.stackFrameDetails = listOf(StackFrameDetail("(Ljava/nio/file/Path;)V", 12L))
+        }
+        val unixEvent = TraceEvent.Generic(Tid(1), "CONNECT", listOf(3L), listOf(unixSocketPath))
+        unixEvent.attachConnectEvidence(ConnectResolution.Resolved(NetworkEndpoint(unixSocketPath, null)))
+        val stackProfile =
+            mapOf(
+                openEvent to listOf(trace),
+                unixEvent to listOf(trace),
+            )
+        val tcpEndpoint = NetworkEndpoint("127.0.0.1", 12345)
+        val evidence =
+            SbobObservationEvidence(
+                execDetails = mapOf(execPath to ObservedExecDetail(resolvedArgvs = setOf(execArgs))),
+                connectProtocols = mapOf(tcpEndpoint to protocols),
+            )
+        val behavior =
+            BillOfBehavior.withEvidence(
+                opens = readPaths,
+                fsWritePaths = writePaths,
+                syscalls = setOf(Syscall.OPENAT, Syscall.CONNECT, Syscall.EXECVE),
+                execs = setOf(execPath),
+                connects = setOf(tcpEndpoint, NetworkEndpoint(unixSocketPath, null)),
+                stackProfile = stackProfile,
+                sbobEvidence = evidence,
+            )
+        val coverage =
+            ProfilingCoverage(
+                strategy = if (complete) ProfileStrategy.USER_NOTIF else ProfileStrategy.EBPF,
+                strategyReason = "test",
+                processWide = true,
+                ioUring = io.mazewall.profiler.api.IoUringVisibility.UNSEEN,
+                pathResolution = io.mazewall.profiler.api.PathResolutionQuality.RESOLVED,
+                stacks = StackAttribution.CAPTURED,
+                droppedEvents = 0,
+                drainComplete = true,
+                environment = ProfileEnvironment("6.12.0", EbpfLoad.Available),
+                integrity = ProfileIntegrity(complete = complete),
+            )
+        return ProfileDocument.from(ProfilingResult(Unit, behavior, stackProfile, coverage))
     }
 
     private fun samplePlan(
