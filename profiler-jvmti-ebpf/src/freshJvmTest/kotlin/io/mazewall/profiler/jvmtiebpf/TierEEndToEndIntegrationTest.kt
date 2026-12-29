@@ -1,4 +1,4 @@
-package io.mazewall.profiler.api
+package io.mazewall.profiler.jvmtiebpf
 
 import io.mazewall.enforcer.api.NeedsFreshJvm
 import io.mazewall.ffi.internal.RealNativeEngine

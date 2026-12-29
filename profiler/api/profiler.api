@@ -1070,6 +1070,8 @@ public final class io/mazewall/profiler/api/SubprocessProfileOptions {
 	public static final fun defaults ()Lio/mazewall/profiler/api/SubprocessProfileOptions;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getIoUringMode ()Lio/mazewall/profiler/api/SubprocessIoUringMode;
+	public final fun getJvmtiStackSlotAgent ()Ljava/nio/file/Path;
+	public final fun getJvmtiStackSlotClasspath ()Ljava/util/List;
 	public final fun getMaxObservations ()I
 	public final fun getMaxOutputBytes ()I
 	public final fun getPostExitDrainGrace ()Ljava/time/Duration;
@@ -1082,6 +1084,8 @@ public final class io/mazewall/profiler/api/SubprocessProfileOptions {
 public final class io/mazewall/profiler/api/SubprocessProfileOptions$Builder {
 	public final fun build ()Lio/mazewall/profiler/api/SubprocessProfileOptions;
 	public final fun ioUringMode (Lio/mazewall/profiler/api/SubprocessIoUringMode;)Lio/mazewall/profiler/api/SubprocessProfileOptions$Builder;
+	public final fun jvmtiStackSlotAgent (Ljava/nio/file/Path;)Lio/mazewall/profiler/api/SubprocessProfileOptions$Builder;
+	public final fun jvmtiStackSlotClasspath (Ljava/util/List;)Lio/mazewall/profiler/api/SubprocessProfileOptions$Builder;
 	public final fun maxObservations (I)Lio/mazewall/profiler/api/SubprocessProfileOptions$Builder;
 	public final fun maxOutputBytes (I)Lio/mazewall/profiler/api/SubprocessProfileOptions$Builder;
 	public final fun postExitDrainGrace (Ljava/time/Duration;)Lio/mazewall/profiler/api/SubprocessProfileOptions$Builder;

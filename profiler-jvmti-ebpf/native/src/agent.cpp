@@ -155,6 +155,98 @@ std::atomic<bool> live_definitions{false};
 // enabling the live publisher or its periodic snapshots.
 std::atomic<bool> session_bound_definitions{false};
 std::atomic<bool> live_publisher_stop{false};
+std::atomic<bool> agent_shutting_down{false};
+std::atomic<std::uint64_t> in_flight_proxies{0};
+
+struct ProxyFlightGuard final {
+    bool entered = false;
+
+    ProxyFlightGuard() noexcept {
+        if (agent_shutting_down.load(std::memory_order_acquire)) return;
+        in_flight_proxies.fetch_add(1, std::memory_order_acq_rel);
+        if (agent_shutting_down.load(std::memory_order_acquire)) {
+            in_flight_proxies.fetch_sub(1, std::memory_order_release);
+            return;
+        }
+        entered = true;
+    }
+
+    ~ProxyFlightGuard() noexcept {
+        if (entered) in_flight_proxies.fetch_sub(1, std::memory_order_release);
+    }
+};
+
+void drain_in_flight_proxies() noexcept {
+    agent_shutting_down.store(true, std::memory_order_release);
+    constexpr int kMaxDrainMs = 500;
+    const struct timespec sleep_req{0, 1'000'000L}; // 1 ms
+    for (int elapsed = 0; elapsed < kMaxDrainMs; ++elapsed) {
+        if (in_flight_proxies.load(std::memory_order_acquire) == 0) break;
+        ::nanosleep(&sleep_req, nullptr);
+    }
+}
+
+bool write_file_atomic_secure(
+    const std::string& destination,
+    const std::uint8_t* data,
+    std::size_t size,
+    bool unlink_on_error = true,
+    bool simulate_close_error = false,
+    unsigned* rename_attempts = nullptr) noexcept {
+    if (destination.empty()) return false;
+    const auto slash = destination.rfind('/');
+    const std::string dir_path = (slash == std::string::npos) ? "." : (slash == 0 ? "/" : destination.substr(0, slash));
+    const std::string base_name = (slash == std::string::npos) ? destination : destination.substr(slash + 1);
+    if (base_name.empty()) return false;
+    const std::string tmp_name = base_name + ".tmp";
+
+    const int dir_fd = ::open(dir_path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir_fd < 0) return false;
+    const int fd = ::openat(dir_fd, tmp_name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        const int saved = errno;
+        (void)::close(dir_fd);
+        errno = saved;
+        return false;
+    }
+    bool ok = true;
+    std::size_t written = 0;
+    while (written < size) {
+        const auto count = ::write(fd, data + written, size - written);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) {
+            if (count == 0) errno = EIO;
+            ok = false;
+            break;
+        }
+        written += static_cast<std::size_t>(count);
+    }
+    if (ok && ::fsync(fd) != 0) ok = false;
+    const int write_errno = errno;
+    if ((::close(fd) != 0 || simulate_close_error) && ok) {
+        const int close_errno = simulate_close_error ? EIO : errno;
+        if (unlink_on_error) (void)::unlinkat(dir_fd, tmp_name.c_str(), 0);
+        (void)::close(dir_fd);
+        errno = close_errno;
+        return false;
+    }
+    if (!ok) {
+        if (unlink_on_error) (void)::unlinkat(dir_fd, tmp_name.c_str(), 0);
+        (void)::close(dir_fd);
+        errno = write_errno;
+        return false;
+    }
+    if (rename_attempts != nullptr) ++(*rename_attempts);
+    if (::renameat(dir_fd, tmp_name.c_str(), dir_fd, base_name.c_str()) != 0) {
+        const int rename_errno = errno;
+        if (unlink_on_error) (void)::unlinkat(dir_fd, tmp_name.c_str(), 0);
+        (void)::close(dir_fd);
+        errno = rename_errno;
+        return false;
+    }
+    (void)::close(dir_fd);
+    return true;
+}
 std::atomic<std::uint64_t> live_publication_requests{0};
 std::atomic<bool> live_publication_notified{false};
 std::atomic<std::uint64_t> next_publication_id{1};
@@ -241,7 +333,7 @@ void capture_boundary_inet_address(
     }
     auto get_address = inet_address_get_address.load(std::memory_order_acquire);
     if (get_address == nullptr) {
-        jclass cls = env->GetObjectClass(address);
+        jclass cls = env->FindClass("java/net/InetAddress");
         if (cls == nullptr || env->ExceptionCheck()) {
             if (env->ExceptionCheck()) env->ExceptionClear();
             input.failures |= mazewall::profiler::BoundaryEventRecorder::input_failure;
@@ -430,24 +522,17 @@ bool write_capture_yield() noexcept {
     if (capture_yield_path.empty() || capture_yield_recorder == nullptr) return true;
     try {
         const auto bytes = capture_yield_recorder->serialize(session_tag);
-        const auto temporary_path = capture_yield_path + ".tmp";
-        std::ofstream stream(temporary_path, std::ios::binary | std::ios::trunc);
-        if (!stream) return false;
-        stream.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        stream.flush();
-        if (!stream.good()) return false;
-        stream.close();
 #ifdef MAZEWALL_CAPTURE_YIELD_TEST
-        if (capture_yield_test_close_error) {
-            assert(!stream.is_open() && stream.good());
-            stream.setstate(std::ios::badbit);
-        }
+        return write_file_atomic_secure(
+            capture_yield_path,
+            bytes.data(),
+            bytes.size(),
+            false,
+            capture_yield_test_close_error,
+            &capture_yield_test_rename_attempts);
+#else
+        return write_file_atomic_secure(capture_yield_path, bytes.data(), bytes.size());
 #endif
-        if (!stream.good()) return false;
-#ifdef MAZEWALL_CAPTURE_YIELD_TEST
-        ++capture_yield_test_rename_attempts;
-#endif
-        return std::rename(temporary_path.c_str(), capture_yield_path.c_str()) == 0;
     } catch (...) {
         return false;
     }
@@ -467,14 +552,7 @@ bool write_invocation_fd() noexcept {
             std::lock_guard lock(invocation_fd_mutex);
             bytes = invocation_fd_recorder->serialize(session_tag);
         }
-        const auto temporary_path = invocation_fd_path + ".tmp";
-        std::ofstream stream(temporary_path, std::ios::binary | std::ios::trunc);
-        if (!stream) return false;
-        stream.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        stream.flush();
-        if (!stream.good()) return false;
-        stream.close();
-        return std::rename(temporary_path.c_str(), invocation_fd_path.c_str()) == 0;
+        return write_file_atomic_secure(invocation_fd_path, bytes.data(), bytes.size());
     } catch (...) {
         return false;
     }
@@ -973,13 +1051,16 @@ bool record_invocation(InvocationDefinition definition) {
     return true;
 }
 
+constexpr std::size_t EXECUTION_ENTRY_RETAINED_BYTES =
+    sizeof(ExecutionDefinition) + sizeof(std::pair<const jlong, ExecutionEntry>);
+
 ExecutionContext execution_context(JNIEnv* env, jthread thread) noexcept {
     if (env == nullptr || thread == nullptr) return {};
     if (env->ExceptionCheck()) return {};
     auto is_virtual = thread_is_virtual.load(std::memory_order_acquire);
     auto java_thread_id = thread_id.load(std::memory_order_acquire);
     if (is_virtual == nullptr || java_thread_id == nullptr) {
-        jclass thread_class = env->GetObjectClass(thread);
+        jclass thread_class = env->FindClass("java/lang/Thread");
         if (thread_class == nullptr) return {};
         is_virtual = env->GetMethodID(thread_class, "isVirtual", "()Z");
         if (env->ExceptionCheck()) { env->DeleteLocalRef(thread_class); return {}; }
@@ -1004,10 +1085,13 @@ ExecutionContext execution_context(JNIEnv* env, jthread thread) noexcept {
     if (const auto existing = executions_by_java_thread_id.find(id); existing != executions_by_java_thread_id.end()) {
         if (env->IsSameObject(existing->second.thread, thread) == JNI_TRUE) return existing->second.context;
         if (existing->second.thread != nullptr) env->DeleteWeakGlobalRef(existing->second.thread);
+        release_native_bytes(EXECUTION_ENTRY_RETAINED_BYTES);
         executions_by_java_thread_id.erase(existing);
     }
     const auto execution_id = next_execution_id.fetch_add(1, std::memory_order_relaxed);
     if (execution_id == 0) return {};
+    ScopedNativeReservation reservation(EXECUTION_ENTRY_RETAINED_BYTES);
+    if (!reservation.reserved()) return {};
     const ExecutionContext context{execution_id, kind};
     const auto guard = env->NewWeakGlobalRef(thread);
     if (guard == nullptr) return {};
@@ -1025,10 +1109,13 @@ ExecutionContext execution_context(JNIEnv* env, jthread thread) noexcept {
             }
             env->DeleteWeakGlobalRef(guard);
         });
-    return published ? context : ExecutionContext{};
+    if (!published) return {};
+    reservation.commit();
+    return context;
 }
 
 void JNICALL on_virtual_thread_end(jvmtiEnv*, JNIEnv* env, jthread thread) noexcept {
+    if (env == nullptr || thread == nullptr) return;
     auto method = thread_id.load(std::memory_order_acquire);
     if (method == nullptr) return;
     const auto id = env->CallLongMethod(thread, method);
@@ -1040,7 +1127,22 @@ void JNICALL on_virtual_thread_end(jvmtiEnv*, JNIEnv* env, jthread thread) noexc
     const auto found = executions_by_java_thread_id.find(id);
     if (found == executions_by_java_thread_id.end() || env->IsSameObject(found->second.thread, thread) != JNI_TRUE) return;
     if (found->second.thread != nullptr) env->DeleteWeakGlobalRef(found->second.thread);
+    release_native_bytes(EXECUTION_ENTRY_RETAINED_BYTES);
     executions_by_java_thread_id.erase(found);
+}
+
+void JNICALL on_thread_end(jvmtiEnv* jvmti, JNIEnv* env, jthread thread) noexcept {
+    on_virtual_thread_end(jvmti, env, thread);
+}
+
+void clear_execution_refs(JNIEnv* env) noexcept {
+    if (env == nullptr) return;
+    std::lock_guard lock(definitions_mutex);
+    for (const auto& [_, entry] : executions_by_java_thread_id) {
+        if (entry.thread != nullptr) env->DeleteWeakGlobalRef(entry.thread);
+        release_native_bytes(EXECUTION_ENTRY_RETAINED_BYTES);
+    }
+    executions_by_java_thread_id.clear();
 }
 
 void release_guards(JNIEnv* env, const std::vector<jweak>& guards) {
@@ -1524,6 +1626,12 @@ private:
 
 jint JNICALL proxy_unix_open0(JNIEnv* env, jclass owner, jlong path, jint flags, jint mode) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_unix_open0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        return original == nullptr ? -1 : original(env, owner, path, flags, mode);
+    }
     if (open_boundary_recorder != nullptr) {
         const auto input = prepare_open_boundary(path, flags, mode);
         jint result;
@@ -1533,6 +1641,7 @@ jint JNICALL proxy_unix_open0(JNIEnv* env, jclass owner, jlong path, jint flags,
             const auto id = invocation.published_invocation_id();
             const auto execution_id = invocation.execution_id();
             const auto original = original_unix_open0.load(std::memory_order_acquire);
+            errno = entry_errno;
             result = mazewall::profiler::invoke_open_boundary(
                 open_boundary_recorder.get(), input, id, execution_id, original != nullptr,
                 [&] { return original == nullptr ? -1 : original(env, owner, path, flags, mode); });
@@ -1556,6 +1665,12 @@ jint JNICALL proxy_unix_open0(JNIEnv* env, jclass owner, jlong path, jint flags,
 
 jint JNICALL proxy_unix_openat0(JNIEnv* env, jclass owner, jint dirfd, jlong path, jint flags, jint mode) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_unix_openat0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        return original == nullptr ? -1 : original(env, owner, dirfd, path, flags, mode);
+    }
     jint result;
     int original_errno;
     if (open_boundary_recorder != nullptr) {
@@ -1590,6 +1705,13 @@ jint JNICALL proxy_unix_openat0(JNIEnv* env, jclass owner, jint dirfd, jlong pat
 
 void JNICALL proxy_unix_close0(JNIEnv* env, jclass owner, jint fd) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_unix_close0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, fd);
+        return;
+    }
     int original_errno = entry_errno;
     {
         InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_close0);
@@ -1603,6 +1725,13 @@ void JNICALL proxy_unix_close0(JNIEnv* env, jclass owner, jint fd) {
 
 void JNICALL proxy_unix_unlink0(JNIEnv* env, jclass owner, jlong path) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_unix_unlink0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, path);
+        return;
+    }
     if (boundary_event_recorder != nullptr) {
         auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::unlink0);
         boundary_event_recorder->capture_path1(input, static_cast<std::uint64_t>(path));
@@ -1633,6 +1762,12 @@ void JNICALL proxy_unix_unlink0(JNIEnv* env, jclass owner, jlong path) {
 
 jint JNICALL proxy_file_read0(JNIEnv* env, jclass owner, jobject fd, jlong address, jint length) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_file_read0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        return original == nullptr ? -1 : original(env, owner, fd, address, length);
+    }
     jint result = -1;
     int original_errno = entry_errno;
     {
@@ -1647,6 +1782,12 @@ jint JNICALL proxy_file_read0(JNIEnv* env, jclass owner, jobject fd, jlong addre
 }
 jint JNICALL proxy_file_write0(JNIEnv* env, jclass owner, jobject fd, jlong address, jint length) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_file_write0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        return original == nullptr ? -1 : original(env, owner, fd, address, length);
+    }
     jint result = -1;
     int original_errno = entry_errno;
     {
@@ -1661,6 +1802,13 @@ jint JNICALL proxy_file_write0(JNIEnv* env, jclass owner, jobject fd, jlong addr
 }
 void JNICALL proxy_file_close_int_fd(JNIEnv* env, jclass owner, jint fd) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_file_close_int_fd.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, fd);
+        return;
+    }
     int original_errno = entry_errno;
     {
         InvocationScope invocation(env, mazewall::profiler::BindingKind::file_close_int_fd);
@@ -1673,6 +1821,12 @@ void JNICALL proxy_file_close_int_fd(JNIEnv* env, jclass owner, jint fd) {
 }
 jint JNICALL proxy_socket_read0(JNIEnv* env, jclass owner, jobject fd, jlong address, jint length) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_socket_read0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        return original == nullptr ? -1 : original(env, owner, fd, address, length);
+    }
     jint result = -1;
     int original_errno = entry_errno;
     {
@@ -1687,6 +1841,12 @@ jint JNICALL proxy_socket_read0(JNIEnv* env, jclass owner, jobject fd, jlong add
 }
 jint JNICALL proxy_socket_write0(JNIEnv* env, jclass owner, jobject fd, jlong address, jint length) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_socket_write0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        return original == nullptr ? -1 : original(env, owner, fd, address, length);
+    }
     jint result = -1;
     int original_errno = entry_errno;
     {
@@ -1701,6 +1861,12 @@ jint JNICALL proxy_socket_write0(JNIEnv* env, jclass owner, jobject fd, jlong ad
 }
 jint JNICALL proxy_net_socket0(JNIEnv* env, jclass owner, jboolean ipv6, jboolean stream, jboolean reuse, jboolean loopback) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_net_socket0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        return original == nullptr ? -1 : original(env, owner, ipv6, stream, reuse, loopback);
+    }
     jint result = -1;
     int original_errno = entry_errno;
     {
@@ -1715,6 +1881,12 @@ jint JNICALL proxy_net_socket0(JNIEnv* env, jclass owner, jboolean ipv6, jboolea
 }
 jint JNICALL proxy_net_connect0(JNIEnv* env, jclass owner, jboolean ipv6, jobject fd, jobject address, jint port) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_net_connect0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        return original == nullptr ? -1 : original(env, owner, ipv6, fd, address, port);
+    }
     if (boundary_event_recorder != nullptr) {
         auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::net_connect0);
         capture_boundary_inet_address(env, input, address, port);
@@ -1747,6 +1919,12 @@ jint JNICALL proxy_net_connect0(JNIEnv* env, jclass owner, jboolean ipv6, jobjec
 }
 jint JNICALL proxy_net_accept(JNIEnv* env, jclass owner, jobject fd, jobject accepted, jobjectArray addresses) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_net_accept.load(std::memory_order_acquire);
+        errno = entry_errno;
+        return original == nullptr ? -1 : original(env, owner, fd, accepted, addresses);
+    }
     jint result = -1;
     int original_errno = entry_errno;
     {
@@ -1761,6 +1939,13 @@ jint JNICALL proxy_net_accept(JNIEnv* env, jclass owner, jobject fd, jobject acc
 }
 void JNICALL proxy_unix_unlinkat0(JNIEnv* env, jclass owner, jint dirfd, jlong path, jint flags) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_unix_unlinkat0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, dirfd, path, flags);
+        return;
+    }
     if (boundary_event_recorder != nullptr) {
         auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::unlinkat0);
         input.dirfd1 = dirfd;
@@ -1792,6 +1977,13 @@ void JNICALL proxy_unix_unlinkat0(JNIEnv* env, jclass owner, jint dirfd, jlong p
 }
 void JNICALL proxy_unix_mkdir0(JNIEnv* env, jclass owner, jlong path, jint mode) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_unix_mkdir0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, path, mode);
+        return;
+    }
     if (boundary_event_recorder != nullptr) {
         auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::mkdir0);
         input.arg1 = static_cast<std::uint32_t>(mode);
@@ -1822,6 +2014,13 @@ void JNICALL proxy_unix_mkdir0(JNIEnv* env, jclass owner, jlong path, jint mode)
 }
 void JNICALL proxy_unix_rmdir0(JNIEnv* env, jclass owner, jlong path) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_unix_rmdir0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, path);
+        return;
+    }
     if (boundary_event_recorder != nullptr) {
         auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::rmdir0);
         boundary_event_recorder->capture_path1(input, static_cast<std::uint64_t>(path));
@@ -1851,6 +2050,13 @@ void JNICALL proxy_unix_rmdir0(JNIEnv* env, jclass owner, jlong path) {
 }
 void JNICALL proxy_unix_rename0(JNIEnv* env, jclass owner, jlong from, jlong to) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_unix_rename0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, from, to);
+        return;
+    }
     if (boundary_event_recorder != nullptr) {
         auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::rename0);
         boundary_event_recorder->capture_path1(input, static_cast<std::uint64_t>(from));
@@ -1881,6 +2087,13 @@ void JNICALL proxy_unix_rename0(JNIEnv* env, jclass owner, jlong from, jlong to)
 }
 void JNICALL proxy_unix_renameat0(JNIEnv* env, jclass owner, jint fromdir, jlong from, jint todir, jlong to) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_unix_renameat0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, fromdir, from, todir, to);
+        return;
+    }
     if (boundary_event_recorder != nullptr) {
         auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::renameat0);
         input.dirfd1 = fromdir;
@@ -1913,6 +2126,13 @@ void JNICALL proxy_unix_renameat0(JNIEnv* env, jclass owner, jint fromdir, jlong
 }
 void JNICALL proxy_unix_chmod0(JNIEnv* env, jclass owner, jlong path, jint mode) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_unix_chmod0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, path, mode);
+        return;
+    }
     if (boundary_event_recorder != nullptr) {
         auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::chmod0);
         input.arg1 = static_cast<std::uint32_t>(mode);
@@ -1943,6 +2163,12 @@ void JNICALL proxy_unix_chmod0(JNIEnv* env, jclass owner, jlong path, jint mode)
 }
 jint JNICALL proxy_unix_stat0(JNIEnv* env, jclass owner, jlong path, jobject attrs) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_unix_stat0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        return original == nullptr ? -1 : original(env, owner, path, attrs);
+    }
     jint result = -1;
     int original_errno = entry_errno;
     {
@@ -1957,6 +2183,13 @@ jint JNICALL proxy_unix_stat0(JNIEnv* env, jclass owner, jlong path, jobject att
 }
 void JNICALL proxy_unix_lstat0(JNIEnv* env, jclass owner, jlong path, jobject attrs) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_unix_lstat0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, path, attrs);
+        return;
+    }
     int original_errno = entry_errno;
     {
         InvocationScope invocation(env, mazewall::profiler::BindingKind::unix_lstat0);
@@ -1969,6 +2202,12 @@ void JNICALL proxy_unix_lstat0(JNIEnv* env, jclass owner, jlong path, jobject at
 }
 jint JNICALL proxy_unix_access0(JNIEnv* env, jclass owner, jlong path, jint mode) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_unix_access0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        return original == nullptr ? -1 : original(env, owner, path, mode);
+    }
     jint result = -1;
     int original_errno = entry_errno;
     {
@@ -1983,6 +2222,13 @@ jint JNICALL proxy_unix_access0(JNIEnv* env, jclass owner, jlong path, jint mode
 }
 void JNICALL proxy_net_bind0(JNIEnv* env, jclass owner, jobject fd, jboolean prefer_ipv6, jboolean use_excl_bind, jobject address, jint port) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_net_bind0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, owner, fd, prefer_ipv6, use_excl_bind, address, port);
+        return;
+    }
     if (boundary_event_recorder != nullptr) {
         auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::net_bind0);
         capture_boundary_inet_address(env, input, address, port);
@@ -2012,6 +2258,12 @@ void JNICALL proxy_net_bind0(JNIEnv* env, jclass owner, jobject fd, jboolean pre
 }
 jint JNICALL proxy_datagram_send0(JNIEnv* env, jclass owner, jobject fd, jlong address, jint length, jlong target_address, jint target_length) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_datagram_send0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        return original == nullptr ? -1 : original(env, owner, fd, address, length, target_address, target_length);
+    }
     jint result = -1;
     int original_errno = entry_errno;
     {
@@ -2026,6 +2278,13 @@ jint JNICALL proxy_datagram_send0(JNIEnv* env, jclass owner, jobject fd, jlong a
 }
 void JNICALL proxy_fis_open0(JNIEnv* env, jobject self, jstring name) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_fis_open0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, self, name);
+        return;
+    }
     int original_errno = entry_errno;
     {
         InvocationScope invocation(env, mazewall::profiler::BindingKind::fis_open0);
@@ -2038,6 +2297,13 @@ void JNICALL proxy_fis_open0(JNIEnv* env, jobject self, jstring name) {
 }
 void JNICALL proxy_fos_open0(JNIEnv* env, jobject self, jstring name, jboolean append) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_fos_open0.load(std::memory_order_acquire);
+        errno = entry_errno;
+        if (original != nullptr) original(env, self, name, append);
+        return;
+    }
     int original_errno = entry_errno;
     {
         InvocationScope invocation(env, mazewall::profiler::BindingKind::fos_open0);
@@ -2062,6 +2328,14 @@ jint JNICALL proxy_process_fork_and_exec(
     jintArray std_fds,
     jboolean redirect_error_stream) {
     const int entry_errno = errno;
+    ProxyFlightGuard flight;
+    if (!flight.entered) {
+        const auto original = original_process_fork_and_exec.load(std::memory_order_acquire);
+        errno = entry_errno;
+        return original == nullptr
+            ? -1
+            : original(env, self, mode, helperpath, prog, arg_block, argc, env_block, envc, dir, std_fds, redirect_error_stream);
+    }
     if (boundary_event_recorder != nullptr) {
         auto input = prepare_boundary_event(mazewall::profiler::BoundaryEventKind::process_fork_and_exec);
         capture_boundary_byte_array_path(env, input, prog);
@@ -2237,6 +2511,10 @@ void JNICALL on_vm_init(jvmtiEnv* jvmti, JNIEnv* env, jthread) noexcept {
     capture_profile_admitted.store(true, std::memory_order_release);
 }
 
+void JNICALL on_vm_death(jvmtiEnv*, JNIEnv*) noexcept {
+    agent_shutting_down.store(true, std::memory_order_release);
+}
+
 bool configure_native_bind_events(jvmtiEnv* jvmti) noexcept {
     jvmtiCapabilities capabilities{};
     capabilities.can_generate_native_method_bind_events = 1;
@@ -2252,15 +2530,19 @@ bool configure_native_bind_events(jvmtiEnv* jvmti) noexcept {
     callbacks.ClassFileLoadHook = on_class_file_load;
     mazewall::profiler::test_faults::configure_fault_callbacks(callbacks);
     callbacks.VMInit = on_vm_init;
+    callbacks.VMDeath = on_vm_death;
+    callbacks.ThreadEnd = on_thread_end;
     callbacks.VirtualThreadEnd = on_virtual_thread_end;
     if (jvmti->SetEventCallbacks(&callbacks, sizeof(callbacks)) != JVMTI_ERROR_NONE) {
         return false;
     }
 
     return jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_VM_INIT, nullptr) == JVMTI_ERROR_NONE &&
+        jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_VM_DEATH, nullptr) == JVMTI_ERROR_NONE &&
         jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_CLASS_FILE_LOAD_HOOK, nullptr) == JVMTI_ERROR_NONE &&
         jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_NATIVE_METHOD_BIND, nullptr) == JVMTI_ERROR_NONE &&
         mazewall::profiler::test_faults::enable_fault_events(jvmti) &&
+        jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_THREAD_END, nullptr) == JVMTI_ERROR_NONE &&
         jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_VIRTUAL_THREAD_END, nullptr) == JVMTI_ERROR_NONE;
 }
 
@@ -2406,12 +2688,6 @@ bool write_definitions(bool producer_closed) noexcept {
             (producer_closed && snapshot.generation < last_published_generation)) {
             return true;
         }
-        const auto temporary_path = definitions_path + ".tmp";
-        std::ofstream stream(temporary_path, std::ios::binary | std::ios::trunc);
-        if (!stream) {
-            std::fprintf(stderr, "mazewall-jvmti-ebpf-profiler: definition publication failed opening temporary file\n");
-            return false;
-        }
         std::size_t encoded_capacity = 0;
         if (!estimate_snapshot_wire_bytes(snapshot, encoded_capacity)) {
             std::fprintf(
@@ -2484,15 +2760,8 @@ bool write_definitions(bool producer_closed) noexcept {
             benchmark_serialization_nanos.fetch_add(elapsed_nanos(serialization_started), std::memory_order_relaxed);
             benchmark_publication_bytes.fetch_add(encoded.size(), std::memory_order_relaxed);
         }
-        stream.write(reinterpret_cast<const char*>(encoded.data()), static_cast<std::streamsize>(encoded.size()));
-        stream.flush();
-        if (!stream.good()) {
-            std::fprintf(stderr, "mazewall-jvmti-ebpf-profiler: definition publication failed writing temporary file\n");
-            return false;
-        }
-        stream.close();
-        if (std::rename(temporary_path.c_str(), definitions_path.c_str()) != 0) {
-            std::fprintf(stderr, "mazewall-jvmti-ebpf-profiler: definition publication failed replacing snapshot\n");
+        if (!write_file_atomic_secure(definitions_path, encoded.data(), encoded.size())) {
+            std::fprintf(stderr, "mazewall-jvmti-ebpf-profiler: definition publication failed writing/replacing snapshot\n");
             return false;
         }
         last_published_generation = snapshot.generation;
@@ -2831,10 +3100,8 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void*)
 }
 
 extern "C" JNIEXPORT void JNICALL Agent_OnUnload(JavaVM* vm) {
+    drain_in_flight_proxies();
     stop_live_publisher();
-    const bool definitions_written = write_definitions(true);
-    const bool capture_yield_written = write_capture_yield();
-    const bool invocation_fd_written = write_invocation_fd();
     if (open_boundary_recorder != nullptr) {
         const bool written = open_boundary_recorder->write(open_boundary_path, session_tag, true);
         const int write_errno = errno;
@@ -2847,6 +3114,9 @@ extern "C" JNIEXPORT void JNICALL Agent_OnUnload(JavaVM* vm) {
         std::fprintf(stderr, "mazewall-jvmti-ebpf-profiler: boundary-events=%s errno=%d\n",
                      written ? "written" : "failed", written ? 0 : write_errno);
     }
+    const bool capture_yield_written = write_capture_yield();
+    const bool invocation_fd_written = write_invocation_fd();
+    const bool definitions_written = write_definitions(true);
     const char* const capture_yield_status = capture_yield_path.empty()
         ? "disabled"
         : (capture_yield_written ? "written" : "failed");
@@ -2943,6 +3213,7 @@ extern "C" JNIEXPORT void JNICALL Agent_OnUnload(JavaVM* vm) {
     JNIEnv* env = nullptr;
     if (vm != nullptr && vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_8) == JNI_OK) {
         mazewall::profiler::test_faults::cleanup_fault_state(env);
+        clear_execution_refs(env);
         clear_symbolization_caches(env);
     }
 }

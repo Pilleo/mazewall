@@ -1,0 +1,7 @@
+{
+  global:
+    Agent_OnLoad;
+    Agent_OnUnload;
+  local:
+    *;
+};

@@ -116,6 +116,35 @@ public class ProcessSandboxSpec internal constructor(
     }
 
     @io.mazewall.platform.lifecycle.MazewallInternal
+    public fun withPrependedArg(arg: String): ProcessSandboxSpec {
+        requireNoNul(arg, "arg")
+        return ProcessSandboxSpec(
+            command = listOf(command.first(), arg) + command.drop(1),
+            workingDir = workingDir,
+            readOnlyPaths = readOnlyPaths,
+            readWritePaths = readWritePaths,
+            extraExecutables = extraExecutables,
+            environment = environment,
+            options =
+                ProcessPolicyOptions(
+                    includeSystemLibraries = includeSystemLibraries,
+                    procAccess = procAccess,
+                    networkPolicy = networkPolicy,
+                    degradedPolicy = degradedPolicy,
+                    denyChildProcessFork = denyChildProcessFork,
+                    cgroupLimits = cgroupLimits,
+                ),
+            redirects =
+                ProcessRedirects(
+                    stdinRedirect = stdinRedirect,
+                    stdoutRedirect = stdoutRedirect,
+                    stderrRedirect = stderrRedirect,
+                    redirectErrorStream = redirectErrorStream,
+                ),
+        )
+    }
+
+    @io.mazewall.platform.lifecycle.MazewallInternal
     public fun withCompiledRules(
         readOnlyPaths: Set<Path>,
         readWritePaths: Set<Path>,

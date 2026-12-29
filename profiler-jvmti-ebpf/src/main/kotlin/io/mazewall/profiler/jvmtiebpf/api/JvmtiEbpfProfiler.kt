@@ -31,11 +31,19 @@ import io.mazewall.profiler.jvmtiebpf.agent.JvmtiOnlyProfiler
 import io.mazewall.profiler.jvmtiebpf.agent.JvmtiUserNotifProfiler
 import io.mazewall.profiler.jvmtiebpf.attribution.TierECaptureProfile
 import io.mazewall.profiler.jvmtiebpf.ringbuf.CapturedOperand
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Comparator
 
-/** Child-JVM Tier E agent runner isolated from core `:profiler`. Results are always observational (`complete = false`). */
+/**
+ * Child-JVM Tier E agent runner isolated from core `:profiler`.
+ *
+ * In `JVMTI_EBPF` and `JVMTI_ONLY` modes, results are always observational (`complete = false`).
+ * In `JVMTI_USER_NOTIF` mode, syscall observations are kernel-authoritative via `:profiler`'s
+ * `SUBPROCESS_USER_NOTIF` supervisor, while TLS stack descriptors remain untrusted tracee memory
+ * requiring offline `corridor-plan` verification before enforcement.
+ */
 public class JvmtiEbpfProfiler private constructor(
     private val agentOptions: AgentOptions,
     private val agentRunner: AgentCommandRunner,
@@ -43,13 +51,20 @@ public class JvmtiEbpfProfiler private constructor(
 ) : AutoCloseable {
     private var closed = false
 
-    /** Profiles a child JVM started with the Tier E agent. Coverage is always incomplete. */
+    /** Profiles a child JVM started with the configured agent backend. */
     public fun profileCommand(command: List<String>): ProfilingResult<Int> {
         check(!closed) { "JvmtiEbpfProfiler is closed" }
         val library = agentOptions.agentLibrary
         require(library.toString().isNotBlank()) { "AgentOptions.agentLibrary must not be blank" }
         if (agentOptions.collectionMode == AgentCollectionMode.JVMTI_USER_NOTIF) {
-            return JvmtiUserNotifProfiler.run(library, command)
+            require(agentOptions.definitions == null) {
+                "AgentOptions.definitions is not supported in JVMTI_USER_NOTIF mode"
+            }
+            require(agentOptions.captureProfile == AgentOptions.DEFAULT_JVMTI_USER_NOTIF_CAPTURE_PROFILE) {
+                "AgentOptions.captureProfile '${agentOptions.captureProfile}' is not supported in JVMTI_USER_NOTIF mode " +
+                    "(expected '${AgentOptions.DEFAULT_JVMTI_USER_NOTIF_CAPTURE_PROFILE}')"
+            }
+            return JvmtiUserNotifProfiler.run(library, command, agentOptions.classpathEntries)
         }
         val profile = TierECaptureProfile.fromProperty(agentOptions.captureProfile)
         return withOptionalOwnedTempDir(agentOptions.definitions) { definitions ->
@@ -57,6 +72,7 @@ public class JvmtiEbpfProfiler private constructor(
         }
     }
 
+    // SUPPRESSION-RATIONALE: Captures primary failure (including Error) to attach temp-dir cleanup failures as suppressed before rethrowing.
     @Suppress("TooGenericExceptionCaught")
     private fun <T> withOptionalOwnedTempDir(
         explicitDefinitions: Path?,
@@ -102,7 +118,12 @@ public class JvmtiEbpfProfiler private constructor(
                 if (event.frames.isEmpty()) continue
                 val known = Syscall.entries.find { it.numberFor(Arch.current()) == event.syscallNumber }
                 val name = known?.name ?: FALLBACK_X86_64_SYSCALL_NAMES[event.syscallNumber] ?: "syscall_${event.syscallNumber}"
-                val frameNames = event.frames.map { "${it.className}.${it.methodName}" }
+                val frameNames =
+                    event.frames.map { frame ->
+                        val descriptor = frame.descriptor.ifBlank { "" }
+                        val bci = frame.bytecodeLocation.takeIf { it >= 0L }?.toString() ?: ""
+                        "${frame.className}.${frame.methodName}$descriptor@$bci"
+                    }
                 val supportsSockaddr = name.equals("CONNECT", ignoreCase = true) || name.equals("BIND", ignoreCase = true)
                 val pathResolution = toPathResolution(name, event.operand)
                 val connectResolution = toConnectResolution(supportsSockaddr, event.operand)
@@ -369,8 +390,13 @@ public class JvmtiEbpfProfiler private constructor(
             runner: AgentCommandRunner,
         ): JvmtiEbpfProfiler {
             val kernelRelease =
-                runCatching { Files.readString(Path.of("/proc/sys/kernel/osrelease")).trim() }
-                    .getOrElse { System.getProperty("os.version") ?: "unknown" }
+                try {
+                    Files.readString(Path.of("/proc/sys/kernel/osrelease")).trim()
+                } catch (_: IOException) {
+                    System.getProperty("os.version") ?: "unknown"
+                } catch (_: SecurityException) {
+                    System.getProperty("os.version") ?: "unknown"
+                }
             val env = ProfileEnvironment(
                 kernelRelease = kernelRelease,
                 ebpfLoad = EbpfLoad.Denied("parent unprobed; the selected collector admits actual authority"),

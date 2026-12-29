@@ -25,6 +25,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.tools.ToolProvider
 
@@ -178,7 +179,7 @@ class JvmtiEbpfContainerPidNamespaceIntegrationTest {
 
     private fun discoverEndpoint(): ContainerEndpoint {
         // Gradle forwards unset variables as empty strings, so blank must mean "default".
-        val engine = ContainerEngine.valueOf(env("TIER_E_CONTAINER_ENGINE", "docker").uppercase())
+        val engine = ContainerEngine.valueOf(env("TIER_E_CONTAINER_ENGINE", "docker").uppercase(Locale.ROOT))
         val uri =
             if (engine == ContainerEngine.PODMAN) {
                 System.getenv("MAZEWALL_CONTAINER_HOST")?.takeIf { it.isNotBlank() }

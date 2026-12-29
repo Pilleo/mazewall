@@ -198,9 +198,10 @@ public:
 
     BoundaryEventToken begin(const BoundaryEventInput& input, std::uint64_t id,
                              std::uint64_t execution_id, bool original_present) noexcept {
+        if (closed_.load(std::memory_order_acquire)) return {};
         attempted_.fetch_add(1, std::memory_order_relaxed);
         const auto index = reserved_.fetch_add(1, std::memory_order_relaxed);
-        if (index >= capacity_) {
+        if (closed_.load(std::memory_order_acquire) || index >= capacity_) {
             overflow_.fetch_add(1, std::memory_order_relaxed);
             return {};
         }
@@ -249,9 +250,9 @@ public:
         if (slot.commit.load(std::memory_order_acquire) != 1 || slot.get(8) != token.invocation_id) return;
         std::uint64_t time = 0;
         if (!clock_(time) || time == 0 || time < slot.get(32)) {
-            const auto failures = static_cast<std::uint32_t>(slot.get(4, 4));
-            if (!(failures & clock_failure)) clock_failures_.fetch_add(1, std::memory_order_relaxed);
-            slot.put(4, failures | clock_failure, 4);
+            const auto prev = __atomic_fetch_or(
+                reinterpret_cast<std::uint32_t*>(slot.fields.data()), clock_failure, __ATOMIC_RELAXED);
+            if (!(prev & clock_failure)) clock_failures_.fetch_add(1, std::memory_order_relaxed);
         }
         slot.put(40, time);
         slot.put(60, static_cast<std::uint32_t>(result), 4);
@@ -260,13 +261,15 @@ public:
     }
 
     bool write(const std::string& destination, std::uint32_t session, bool producer_closed) noexcept {
+        closed_.store(true, std::memory_order_release);
         int fd = -1;
+        std::string temporary;
         try {
             if (destination.empty() || destination.front() != '/') {
                 errno = EINVAL;
                 return false;
             }
-            const auto temporary = destination + ".tmp";
+            temporary = destination + ".tmp";
             fd = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
             if (fd < 0) return false;
             std::array<unsigned char, record_size> bytes{};
@@ -277,7 +280,7 @@ public:
             put(bytes.data(), 12, capacity_, 4);
             put(bytes.data(), 16, session);
             put(bytes.data(), 24, attempted_.load(std::memory_order_relaxed));
-            const auto reserved = reserved_.load(std::memory_order_relaxed);
+            const auto reserved = reserved_.load(std::memory_order_acquire);
             put(bytes.data(), 32, reserved);
             put(bytes.data(), 40, entered_.load(std::memory_order_relaxed));
             put(bytes.data(), 48, returned_.load(std::memory_order_relaxed));
@@ -292,24 +295,47 @@ public:
                 bytes.fill(0);
                 const auto commit = slots_[i].commit.load(std::memory_order_acquire);
                 put(bytes.data(), 0, commit, 4);
-                if (commit != 0) std::memcpy(bytes.data() + 4, slots_[i].fields.data(), record_size - 4);
+                if (commit == 3) {
+                    std::memcpy(bytes.data() + 4, slots_[i].fields.data(), record_size - 4);
+                } else if (commit != 0) {
+                    // Entry-only snapshot: read failures atomically and avoid return_time (40) / result (60).
+                    const auto failures = __atomic_load_n(
+                        reinterpret_cast<const std::uint32_t*>(slots_[i].fields.data()), __ATOMIC_RELAXED);
+                    put(bytes.data(), 4, failures, 4);
+                    std::memcpy(bytes.data() + 8, slots_[i].fields.data() + (8 - 4), 40 - 8);
+                    std::memcpy(bytes.data() + 48, slots_[i].fields.data() + (48 - 4), 60 - 48);
+                    std::memcpy(bytes.data() + 64, slots_[i].fields.data() + (64 - 4), record_size - 64);
+                }
                 ok = write_bytes(fd, bytes.data(), bytes.size());
             }
             if (ok && ::fsync(fd) != 0) ok = false;
             const int write_errno = errno;
             if (::close(fd) != 0 && ok) {
+                const int close_errno = errno;
                 fd = -1;
+                (void)::unlink(temporary.c_str());
+                errno = close_errno;
                 return false;
             }
             fd = -1;
             if (!ok) {
+                (void)::unlink(temporary.c_str());
                 errno = write_errno;
                 return false;
             }
-            return ::syscall(SYS_renameat2, AT_FDCWD, temporary.c_str(), AT_FDCWD,
-                             destination.c_str(), RENAME_NOREPLACE) == 0;
+            if (::syscall(SYS_renameat2, AT_FDCWD, temporary.c_str(), AT_FDCWD,
+                          destination.c_str(), RENAME_NOREPLACE) != 0) {
+                const int rename_errno = errno;
+                (void)::unlink(temporary.c_str());
+                errno = rename_errno;
+                return false;
+            }
+            return true;
         } catch (...) {
-            if (fd >= 0) (void)::close(fd);
+            if (fd >= 0) {
+                (void)::close(fd);
+                if (!temporary.empty()) (void)::unlink(temporary.c_str());
+            }
             errno = ENOMEM;
             return false;
         }
@@ -364,6 +390,7 @@ private:
     std::atomic<std::uint64_t> clock_failures_{0};
     std::atomic<std::uint64_t> input_failures_{0};
     std::atomic<std::uint64_t> identity_failures_{0};
+    std::atomic<bool> closed_{false};
     std::array<BoundaryEventBridge, bridge_capacity> bridges_{};
     std::atomic<std::uint32_t> bridges_reserved_{0};
 };

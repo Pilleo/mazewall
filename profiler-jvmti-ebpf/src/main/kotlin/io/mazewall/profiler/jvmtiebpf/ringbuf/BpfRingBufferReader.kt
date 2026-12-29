@@ -11,7 +11,8 @@ import java.nio.file.Path
 /** Deterministic userspace consumer for a Linux `BPF_MAP_TYPE_RINGBUF`. */
 internal enum class BpfRingBufferRecordKind { READY, BUSY, DISCARDED }
 
-@Suppress("TooGenericExceptionCaught") // Mapping rollback must retain every native failure, including linkage errors.
+// SUPPRESSION-RATIONALE: Mapping rollback must retain every native failure, including linkage errors, while closing already-mapped segments.
+@Suppress("TooGenericExceptionCaught")
 internal class BpfRingBufferReader(
     private val native: RawSyscallOperations,
     mapFd: Int,
@@ -145,16 +146,16 @@ internal class BpfRingBufferReader(
         val consumer = NativeMapping.map(native, fd, pageSize, METADATA_MAPPING_PROTECTION, 0)
         return try {
             consumer to NativeMapping.map(native, fd, producerMappingSize, DATA_MAPPING_PROTECTION, pageSize)
-        } catch (expectedMappingFailure: Throwable) {
+        } catch (mappingFailure: Throwable) {
             io.mazewall.platform.fd.FailureBoundary
                 .captureThrowable { consumer.close() }
-                ?.let(expectedMappingFailure::addSuppressed)
+                ?.let(mappingFailure::addSuppressed)
             io.mazewall.platform.fd.FailureBoundary
                 .captureThrowable {
                     arena.close()
                     arenaClosed = true
-                }?.let(expectedMappingFailure::addSuppressed)
-            throw expectedMappingFailure
+                }?.let(mappingFailure::addSuppressed)
+            throw mappingFailure
         }
     }
 
@@ -184,17 +185,22 @@ internal class BpfRingBufferReader(
             payloadSize: Int,
         ): Long = position + alignedRecordSize(payloadSize)
 
-        private fun linuxPageSize(): Long {
-            val line = Files
-                .readAllLines(Path.of("/proc/self/smaps"))
-                .firstOrNull { it.startsWith("KernelPageSize:") }
-                ?: error("cannot determine Linux page size from /proc/self/smaps")
-            return line
-                .substringAfter(':')
-                .trim()
-                .substringBefore(' ')
-                .toLong() *
-                1024L
+        private val cachedLinuxPageSize: Long by lazy {
+            Files.newBufferedReader(Path.of("/proc/self/smaps")).use { reader ->
+                val line =
+                    reader
+                        .lineSequence()
+                        .firstOrNull { it.startsWith("KernelPageSize:") }
+                        ?: error("cannot determine Linux page size from /proc/self/smaps")
+                line
+                    .substringAfter(':')
+                    .trim()
+                    .substringBefore(' ')
+                    .toLong() *
+                    1024L
+            }
         }
+
+        private fun linuxPageSize(): Long = cachedLinuxPageSize
     }
 }

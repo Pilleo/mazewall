@@ -22,6 +22,7 @@ import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -56,7 +57,7 @@ class TierERootfulContainerEndpointIntegrationTest {
             root.resolve("profiler-jvmti-ebpf/config/smoke.json"),
             environment = mapOf("TIER_E_DOCKER_IMAGE" to (System.getenv("TIER_E_DOCKER_IMAGE") ?: "")),
             overrides = mapOf(
-                "container.engine" to endpoint.engine.name.lowercase(),
+                "container.engine" to endpoint.engine.name.lowercase(Locale.ROOT),
                 "container.uri" to requireNotNull(endpoint.resolvedUri) { "Tier E fixture requires resolved local endpoint" },
             ),
         )
@@ -152,7 +153,7 @@ class TierERootfulContainerEndpointIntegrationTest {
                     environment().putAll(
                         mapOf(
                         "MAZEWALL_DOCKER_HOST" to prepared.host,
-                        "TIER_E_CONTAINER_ENGINE" to endpoint.engine.name.lowercase(),
+                        "TIER_E_CONTAINER_ENGINE" to endpoint.engine.name.lowercase(Locale.ROOT),
                         "TIER_E_SPLIT_RUN_ID" to runId,
                         "TIER_E_SPLIT_CREATE_LOCK" to creationLock.toString(),
                         "TIER_E_SPLIT_CREATE_STATE" to creationState.toString(),
@@ -200,7 +201,7 @@ class TierERootfulContainerEndpointIntegrationTest {
         endpoint: ContainerEndpoint,
     ) {
         val prepared = prepareFixture(endpoint)
-        io.mazewall.profiler.api.TierEAllTargetDaemonIntegrationTest().runInstalled(
+        TierEAllTargetDaemonIntegrationTest().runInstalled(
             endpoint,
             prepared.root,
             prepared.native,
@@ -305,7 +306,7 @@ class TierERootfulContainerEndpointIntegrationTest {
             prepared.root.resolve("profiler-jvmti-ebpf/config/fault-recovery.json"),
             environment = emptyMap(),
                 overrides = mapOf(
-                    "container.engine" to endpoint.engine.name.lowercase(),
+                    "container.engine" to endpoint.engine.name.lowercase(Locale.ROOT),
                 "container.uri" to requireNotNull(endpoint.resolvedUri),
                     "container.image" to prepared.image,
                 ),

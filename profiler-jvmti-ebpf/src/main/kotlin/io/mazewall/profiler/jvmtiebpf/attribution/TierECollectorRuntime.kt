@@ -76,32 +76,44 @@ internal class TierECollectorRuntime(
         threadFactory = threadFactory,
     )
 
+    private val stateLock = Any()
     private var state = TierECollectorRuntimeState.NEW
     private var terminalRequest: TierETerminalRequest? = null
     private var terminalResult: TierECollectorRuntimeResult? = null
     private var terminalFailure: Throwable? = null
 
-    @Synchronized
     fun start() {
-        check(state == TierECollectorRuntimeState.NEW) { "Tier E collector runtime can only start once" }
-        check(session.isCollectorStartable()) { "Tier E profiler session is not collecting" }
-        service.start()
-        state = TierECollectorRuntimeState.RUNNING
+        synchronized(stateLock) {
+            check(state == TierECollectorRuntimeState.NEW) { "Tier E collector runtime can only start once" }
+            check(session.isCollectorStartable()) { "Tier E profiler session is not collecting" }
+            state = TierECollectorRuntimeState.RUNNING
+        }
+        var started = false
+        try {
+            service.start()
+            started = true
+        } finally {
+            if (!started) {
+                synchronized(stateLock) { state = TierECollectorRuntimeState.TERMINAL }
+            }
+        }
     }
 
-    @Synchronized
     fun finish(
         artifact: TierEDefinitionArtifact,
         producerClosure: TierEProducerClosure,
     ): TierECollectorRuntimeResult {
-        terminalFailure?.let { throw it }
         val request = TierETerminalRequest(artifact, producerClosure)
-        terminalResult?.let { existing ->
-            check(terminalRequest == request) { "Tier E collector runtime already has a different terminal request" }
-            return existing
-        }
-        check(state == TierECollectorRuntimeState.RUNNING) {
-            "Tier E collector runtime must be running before finish"
+        synchronized(stateLock) {
+            terminalFailure?.let { throw it }
+            terminalResult?.let { existing ->
+                check(terminalRequest == request) { "Tier E collector runtime already has a different terminal request" }
+                return existing
+            }
+            check(state == TierECollectorRuntimeState.RUNNING) {
+                "Tier E collector runtime must be running before finish"
+            }
+            state = TierECollectorRuntimeState.TERMINAL
         }
 
         val artifactMatchesSession = artifact.expectedSessionEpoch == session.currentSessionEpoch()
@@ -112,10 +124,11 @@ internal class TierECollectorRuntime(
             producerClosure == TierEProducerClosure.UNPROVEN -> TierETerminalReason.PRODUCER_CLOSURE_UNPROVEN
             else -> TierETerminalReason.COMPLETE
         }
-        return TierECollectorRuntimeResult(profile, service.metrics(), reason).also {
-            terminalRequest = request
-            terminalResult = it
-            state = TierECollectorRuntimeState.TERMINAL
+        return TierECollectorRuntimeResult(profile, service.metrics(), reason).also { result ->
+            synchronized(stateLock) {
+                terminalRequest = request
+                terminalResult = result
+            }
         }
     }
 
@@ -123,19 +136,21 @@ internal class TierECollectorRuntime(
      * Completes from terminal contents which an integration already admitted through one trusted
      * descriptor. This avoids reopening a cross-container artifact path after validation.
      */
-    @Synchronized
     fun finish(
         definitions: AgentDefinitionFile.Contents,
         producerClosure: TierEProducerClosure,
     ): TierECollectorRuntimeResult {
-        terminalFailure?.let { throw it }
         val request = TierETerminalRequest(null, producerClosure, definitions)
-        terminalResult?.let { existing ->
-            check(terminalRequest == request) { "Tier E collector runtime already has a different terminal request" }
-            return existing
-        }
-        check(state == TierECollectorRuntimeState.RUNNING) {
-            "Tier E collector runtime must be running before finish"
+        synchronized(stateLock) {
+            terminalFailure?.let { throw it }
+            terminalResult?.let { existing ->
+                check(terminalRequest == request) { "Tier E collector runtime already has a different terminal request" }
+                return existing
+            }
+            check(state == TierECollectorRuntimeState.RUNNING) {
+                "Tier E collector runtime must be running before finish"
+            }
+            state = TierECollectorRuntimeState.TERMINAL
         }
         val artifactMatchesSession = definitions.publication?.sessionEpoch == session.currentSessionEpoch()
         val completeLifecycle = producerClosure == TierEProducerClosure.PROVEN && artifactMatchesSession
@@ -145,29 +160,36 @@ internal class TierECollectorRuntime(
             producerClosure == TierEProducerClosure.UNPROVEN -> TierETerminalReason.PRODUCER_CLOSURE_UNPROVEN
             else -> TierETerminalReason.COMPLETE
         }
-        return TierECollectorRuntimeResult(profile, service.metrics(), reason).also {
-            terminalRequest = request
-            terminalResult = it
-            state = TierECollectorRuntimeState.TERMINAL
+        return TierECollectorRuntimeResult(profile, service.metrics(), reason).also { result ->
+            synchronized(stateLock) {
+                terminalRequest = request
+                terminalResult = result
+            }
         }
     }
 
-    @Synchronized
     fun metrics(): TierECollectorServiceMetrics = service.metrics()
 
-    @Synchronized
     override fun close() {
-        service.close()
-        state = TierECollectorRuntimeState.TERMINAL
+        try {
+            service.close()
+        } finally {
+            synchronized(stateLock) {
+                state = TierECollectorRuntimeState.TERMINAL
+            }
+        }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Retain the original outcome across physical cleanup retries.
+    // SUPPRESSION-RATIONALE: Retain the original outcome (including Error) across physical cleanup retries.
+    @Suppress("TooGenericExceptionCaught")
     private fun finalizeOnce(action: () -> TierEProfile): TierEProfile =
         try {
             action()
         } catch (cause: Throwable) {
-            terminalFailure = cause
-            state = TierECollectorRuntimeState.TERMINAL
+            synchronized(stateLock) {
+                terminalFailure = cause
+                state = TierECollectorRuntimeState.TERMINAL
+            }
             throw cause
         }
 

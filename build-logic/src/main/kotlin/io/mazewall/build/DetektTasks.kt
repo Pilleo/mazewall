@@ -7,4 +7,5 @@ val DETEKT_TEST_TASK_NAMES: Set<String> =
         "detektIntegrationTest",
         "detektFreshJvmTest",
         "detektConfinedIntegrationTest",
+        "detektRootfulContainerTest",
     )

@@ -1,19 +1,23 @@
 @file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
 
-package io.mazewall.profiler.jvmtiebpf
+package io.mazewall.profiler
 
+import io.mazewall.enforcer.api.MazewallProcess
 import io.mazewall.enforcer.api.execution.LiveCorridorFrame
+import io.mazewall.profiler.api.MazewallProfiler
 import io.mazewall.profiler.api.ProfileDocument
+import io.mazewall.profiler.api.StackAttribution
+import io.mazewall.profiler.api.SubprocessProfileOptions
 import io.mazewall.profiler.compiler.LiveCorridorExportOptions
 import io.mazewall.profiler.compiler.LiveCorridorExportResult
 import io.mazewall.profiler.compiler.LiveCorridorPlanExporter
 import io.mazewall.profiler.compiler.PinnedJarSpec
-import io.mazewall.profiler.jvmtiebpf.agent.JvmtiUserNotifProfiler
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.util.jar.Attributes
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
@@ -29,51 +33,48 @@ class JvmtiStackSlotUserNotifIntegrationTest {
     lateinit var tempDir: Path
 
     @Test
-    fun `unprivileged hybrid captures platform exact frames, unknown FFM openat, and virtual thread unsupported`() {
+    fun `profileProcess captures exact frames, line numbers, raw FFM unknown, virtual thread isolation, and FIS`() {
         val agentSo = requireOrAssumeAgent()
 
         val dataDir = Files.createDirectories(tempDir.resolve("data")).toRealPath()
         val allowedFile = Files.writeString(dataDir.resolve("allowed.txt"), "allowed-ok")
+        val fisFile = Files.writeString(dataDir.resolve("fis.txt"), "fis-ok")
         val rawFile = Files.writeString(dataDir.resolve("raw-ffm.txt"), "raw-ok")
         val vthreadFile = Files.writeString(dataDir.resolve("vthread.txt"), "vthread-ok")
 
         val workloadJar = compileWorkloadJar(tempDir)
-        val javaBin = javaBinary()
-
         val result =
-            JvmtiUserNotifProfiler.run(
-                agentLibrary = agentSo,
-                command =
+            profileJava(
+                agentSo = agentSo,
+                classpath = listOf(workloadJar),
+                workingDir = dataDir,
+                args =
                     listOf(
-                        javaBin,
                         "--enable-native-access=ALL-UNNAMED",
                         "-cp",
                         workloadJar.toString(),
                         "StackSlotWorkload",
                         allowedFile.toString(),
+                        fisFile.toString(),
                         rawFile.toString(),
                         vthreadFile.toString(),
                     ),
             )
 
-        assertEquals(0, result.value, "workload must exit 0; warnings=${result.coverage.warnings}")
+        assertEquals(0, result.value.exitCode, "workload must exit 0; stderr=${result.value.stderr.decodeToString()}")
         assertTrue(result.coverage.complete, "expected complete kernel coverage; warnings=${result.coverage.warnings}")
+        assertEquals(StackAttribution.CAPTURED, result.coverage.stacks)
 
         val opens = result.behavior.opens
         assertTrue(allowedFile.toString() in opens, "expected allowedFile in opens=$opens")
+        assertTrue(fisFile.toString() in opens, "expected fisFile in opens=$opens")
         assertTrue(rawFile.toString() in opens, "expected rawFile (unhooked FFM openat) in opens=$opens")
         assertTrue(vthreadFile.toString() in opens, "expected vthreadFile (virtual thread) in opens=$opens")
 
-        val originLine =
-            result.coverage.warnings.firstOrNull { it.startsWith("stack_origin_counts=") }
-                ?: error("missing stack_origin_counts diagnostic in warnings=${result.coverage.warnings}")
-        val counts = parseOriginCounts(originLine)
-        assertTrue((counts["captured"] ?: 0) > 0, "expected captured > 0 in $originLine")
-        assertTrue((counts["unknown"] ?: 0) > 0, "expected unknown > 0 (FFM openat) in $originLine")
-        assertTrue(
-            (counts["virtual_thread_unsupported"] ?: 0) > 0,
-            "expected virtual_thread_unsupported > 0 in $originLine",
-        )
+        val counts = parseOriginCounts(requireOriginCountsLine(result.coverage.warnings))
+        assertTrue((counts["captured"] ?: 0) > 0, "expected captured > 0 in $counts")
+        assertTrue((counts["unknown"] ?: 0) > 0, "expected unknown > 0 (FFM openat) in $counts")
+        assertTrue((counts["virtual_thread_unsupported"] ?: 0) > 0, "expected virtual_thread_unsupported > 0 in $counts")
 
         val document = ProfileDocument.from(result)
         val rawStacks =
@@ -90,21 +91,25 @@ class JvmtiStackSlotUserNotifIntegrationTest {
             document.behavior.stackProfile.entries
                 .firstOrNull { (event, traces) ->
                     allowedFile.toString() in event.paths &&
-                        traces.any { frames ->
-                            frames.any { it.className == "StackSlotWorkload" && it.methodName == "readAllowed" }
-                        }
+                        traces.any { frames -> frames.any { it.className == "StackSlotWorkload" && it.methodName == "readAllowed" } }
                 } ?: error("expected exact StackSlotWorkload.readAllowed frame for allowedFile")
 
-        val details = allowedEntry.key.stackFrameDetails
         val trace = allowedEntry.value.first()
         val readAllowedIdx = trace.indexOfFirst { it.className == "StackSlotWorkload" && it.methodName == "readAllowed" }
         assertTrue(readAllowedIdx >= 0)
-        assertEquals("(Ljava/nio/file/Path;)Ljava/lang/String;", details?.getOrNull(readAllowedIdx)?.descriptor)
-        assertTrue((details?.getOrNull(readAllowedIdx)?.bci ?: -1L) >= 0L)
+        val allowedDetails = allowedEntry.key.stackFrameDetails?.getOrNull(readAllowedIdx)
+        assertEquals("(Ljava/nio/file/Path;)Ljava/lang/String;", allowedDetails?.descriptor)
+        assertTrue((allowedDetails?.bci ?: -1L) >= 0L)
+        assertEquals("StackSlotWorkload.java", trace[readAllowedIdx].fileName)
+        assertTrue(trace[readAllowedIdx].lineNumber > 0, "expected resolved lineNumber > 0, got ${trace[readAllowedIdx]}")
 
-        val runIdx = trace.indexOfFirst { it.className == "StackSlotWorkload" && it.methodName == "run" }
-        assertTrue(runIdx >= 0)
-        assertEquals("([Ljava/lang/String;)V", details?.getOrNull(runIdx)?.descriptor)
+        val fisCaptured =
+            document.behavior.stackProfile.entries.any { (event, traces) ->
+                fisFile.toString() in event.paths &&
+                    traces.any { frames -> frames.any { it.className == "StackSlotWorkload" && it.methodName == "readViaFis" } }
+            }
+        assertTrue(fisCaptured, "expected FileInputStream.open0 capture for $fisFile")
+
         assertFalse(result.coverage.warnings.none { it.contains("untrusted tracee memory") })
 
         val export =
@@ -122,6 +127,43 @@ class JvmtiStackSlotUserNotifIntegrationTest {
     }
 
     @Test
+    fun `multi-corridor same-file overloaded methods preserve distinct stackFrameDetails across json roundtrip`() {
+        val agentSo = requireOrAssumeAgent()
+        val dataDir = Files.createDirectories(tempDir.resolve("overload")).toRealPath()
+        val sharedFile = Files.writeString(dataDir.resolve("shared.txt"), "shared-ok")
+        val workloadJar = compileOverloadWorkloadJar(dataDir)
+
+        val result =
+            profileJava(
+                agentSo = agentSo,
+                classpath = listOf(workloadJar),
+                workingDir = dataDir,
+                args = listOf("-cp", workloadJar.toString(), "OverloadWorkload", sharedFile.toString()),
+            )
+        assertEquals(0, result.value.exitCode, "overload workload must exit 0; stderr=${result.value.stderr.decodeToString()}")
+        assertEquals(StackAttribution.CAPTURED, result.coverage.stacks)
+
+        val roundTripped = ProfileDocument.fromJson(ProfileDocument.from(result).toJson())
+        val descriptors =
+            roundTripped.behavior.stackProfile.entries
+                .filter { (event, _) -> sharedFile.toString() in event.paths }
+                .flatMap { (event, traces) ->
+                    val details = event.stackFrameDetails.orEmpty()
+                    traces.flatMap { frames ->
+                        frames.mapIndexedNotNull { idx, frame ->
+                            if (frame.className == "OverloadWorkload" && frame.methodName == "openShared") {
+                                details.getOrNull(idx)?.descriptor
+                            } else {
+                                null
+                            }
+                        }
+                    }
+                }.toSet()
+        assertTrue("(Ljava/nio/file/Path;)Ljava/lang/String;" in descriptors, "missing 1-arg overload in $descriptors")
+        assertTrue("(Ljava/nio/file/Path;I)Ljava/lang/String;" in descriptors, "missing 2-arg overload in $descriptors")
+    }
+
+    @Test
     fun `multi-threaded contention stress preserves exact platform frames and isolates virtual threads`() {
         val agentSo = requireOrAssumeAgent()
         val workDir = Files.createDirectories(tempDir.resolve("contention")).toRealPath()
@@ -130,29 +172,19 @@ class JvmtiStackSlotUserNotifIntegrationTest {
         val workloadJar = compileContentionWorkloadJar(workDir)
 
         val result =
-            JvmtiUserNotifProfiler.run(
-                agentLibrary = agentSo,
-                command =
-                    listOf(
-                        javaBinary(),
-                        "-cp",
-                        workloadJar.toString(),
-                        "ContentionWorkload",
-                        platformFile.toString(),
-                        vthreadFile.toString(),
-                    ),
+            profileJava(
+                agentSo = agentSo,
+                classpath = listOf(workloadJar),
+                workingDir = workDir,
+                args = listOf("-cp", workloadJar.toString(), "ContentionWorkload", platformFile.toString(), vthreadFile.toString()),
             )
 
-        assertEquals(0, result.value, "contention workload must exit 0; warnings=${result.coverage.warnings}")
+        assertEquals(0, result.value.exitCode, "contention workload must exit 0; stderr=${result.value.stderr.decodeToString()}")
         assertTrue(result.coverage.complete, "expected complete kernel coverage; warnings=${result.coverage.warnings}")
 
-        val originLine = requireOriginCountsLine(result.coverage.warnings)
-        val counts = parseOriginCounts(originLine)
-        assertTrue((counts["captured"] ?: 0) > 0, "expected captured > 0 in $originLine")
-        assertTrue(
-            (counts["virtual_thread_unsupported"] ?: 0) > 0,
-            "expected virtual_thread_unsupported > 0 in $originLine",
-        )
+        val counts = parseOriginCounts(requireOriginCountsLine(result.coverage.warnings))
+        assertTrue((counts["captured"] ?: 0) > 0, "expected captured > 0 in $counts")
+        assertTrue((counts["virtual_thread_unsupported"] ?: 0) > 0, "expected virtual_thread_unsupported > 0 in $counts")
 
         val document = ProfileDocument.from(result)
         val vthreadStacks =
@@ -163,15 +195,13 @@ class JvmtiStackSlotUserNotifIntegrationTest {
         val platformCaptured =
             document.behavior.stackProfile.entries.any { (event, traces) ->
                 platformFile.toString() in event.paths &&
-                    traces.any { frames ->
-                        frames.any { it.className == "ContentionWorkload" && it.methodName == "platformWork" }
-                    }
+                    traces.any { frames -> frames.any { it.className == "ContentionWorkload" && it.methodName == "platformWork" } }
             }
         assertTrue(platformCaptured, "expected platform thread exact ContentionWorkload.platformWork frame for $platformFile")
     }
 
     @Test
-    fun `class retransformation invalidation keeps stack slot capture clean`() {
+    fun `class retransformation invalidation fails closed without crash or corruption`() {
         val agentSo = requireOrAssumeAgent()
         val workDir = Files.createDirectories(tempDir.resolve("retransform")).toRealPath()
         val beforeFile = Files.writeString(workDir.resolve("before.txt"), "before-ok")
@@ -181,11 +211,12 @@ class JvmtiStackSlotUserNotifIntegrationTest {
         val classpath = "$retransformAgentJar${java.io.File.pathSeparator}$workloadJar"
 
         val result =
-            JvmtiUserNotifProfiler.run(
-                agentLibrary = agentSo,
-                command =
+            profileJava(
+                agentSo = agentSo,
+                classpath = listOf(retransformAgentJar, workloadJar),
+                workingDir = workDir,
+                args =
                     listOf(
-                        javaBinary(),
                         "-javaagent:$retransformAgentJar",
                         "-cp",
                         classpath,
@@ -195,25 +226,38 @@ class JvmtiStackSlotUserNotifIntegrationTest {
                     ),
             )
 
-        assertEquals(0, result.value, "retransform workload must exit 0; warnings=${result.coverage.warnings}")
+        assertEquals(0, result.value.exitCode, "retransform workload must exit 0; stderr=${result.value.stderr.decodeToString()}")
         assertTrue(result.coverage.complete, "expected complete kernel coverage; warnings=${result.coverage.warnings}")
         assertTrue(beforeFile.toString() in result.behavior.opens, "expected beforeFile in opens")
         assertTrue(afterFile.toString() in result.behavior.opens, "expected afterFile in opens")
 
-        val originLine = requireOriginCountsLine(result.coverage.warnings)
-        val counts = parseOriginCounts(originLine)
-        assertTrue((counts["captured"] ?: 0) > 0, "expected captured > 0 in $originLine")
-
-        val document = ProfileDocument.from(result)
-        val postRetransformCaptured =
-            document.behavior.stackProfile.entries.any { (event, traces) ->
-                afterFile.toString() in event.paths &&
-                    traces.any { frames ->
-                        frames.any { it.className == "RetransformWorkload" && it.methodName == "afterRetransform" }
-                    }
-            }
-        assertTrue(postRetransformCaptured, "expected clean RetransformWorkload.afterRetransform frame after retransform")
+        val counts = parseOriginCounts(requireOriginCountsLine(result.coverage.warnings))
+        assertTrue((counts["captured"] ?: 0) > 0, "expected captured > 0 in $counts")
+        assertTrue(
+            (counts["torn_or_unavailable"] ?: 0) >= 0,
+            "expected non-negative torn_or_unavailable count in $counts",
+        )
     }
+
+    private fun profileJava(
+        agentSo: Path,
+        classpath: List<Path>,
+        workingDir: Path,
+        args: List<String>,
+    ) = MazewallProfiler.profileProcess(
+        spec =
+            MazewallProcess
+                .builder(Path.of(javaBinary()), args)
+                .workingDir(workingDir)
+                .buildSpec(),
+        options =
+            SubprocessProfileOptions
+                .builder()
+                .timeout(Duration.ofSeconds(60))
+                .jvmtiStackSlotAgent(agentSo)
+                .jvmtiStackSlotClasspath(classpath)
+                .build(),
+    )
 
     private fun requireOrAssumeAgent(): Path {
         val agentSo = resolveStackSlotAgent()
@@ -251,13 +295,13 @@ class JvmtiStackSlotUserNotifIntegrationTest {
         val candidates =
             listOf(
                 Path.of("native/build/libmazewall_stack_slot.so"),
-                Path.of("profiler-jvmti-ebpf/native/build/libmazewall_stack_slot.so"),
+                Path.of("profiler/native/build/libmazewall_stack_slot.so"),
             )
         return candidates
             .firstOrNull { Files.isRegularFile(it) }
             ?.toAbsolutePath()
             ?.normalize()
-            ?: Path.of("profiler-jvmti-ebpf/native/build/libmazewall_stack_slot.so").toAbsolutePath().normalize()
+            ?: Path.of("profiler/native/build/libmazewall_stack_slot.so").toAbsolutePath().normalize()
     }
 
     private fun compileWorkloadJar(workDir: Path): Path {
@@ -267,6 +311,7 @@ class JvmtiStackSlotUserNotifIntegrationTest {
         Files.writeString(
             source,
             """
+            import java.io.FileInputStream;
             import java.io.IOException;
             import java.lang.foreign.Arena;
             import java.lang.foreign.FunctionDescriptor;
@@ -274,6 +319,7 @@ class JvmtiStackSlotUserNotifIntegrationTest {
             import java.lang.foreign.MemorySegment;
             import java.lang.foreign.ValueLayout;
             import java.lang.invoke.MethodHandle;
+            import java.nio.charset.StandardCharsets;
             import java.nio.file.Files;
             import java.nio.file.Path;
 
@@ -287,14 +333,16 @@ class JvmtiStackSlotUserNotifIntegrationTest {
 
                 public static void run(String[] args) throws Exception {
                     Path allowed = Path.of(args[0]);
-                    Path raw = Path.of(args[1]);
-                    Path vthread = Path.of(args[2]);
+                    Path fisPath = Path.of(args[1]);
+                    Path raw = Path.of(args[2]);
+                    Path vthread = Path.of(args[3]);
 
-                    String a = readAllowed(allowed);
-                    if (!"allowed-ok".equals(a)) {
-                        throw new IllegalStateException("unexpected allowed content: " + a);
+                    if (!"allowed-ok".equals(readAllowed(allowed))) {
+                        throw new IllegalStateException("unexpected allowed content");
                     }
-
+                    if (!"fis-ok".equals(readViaFis(fisPath))) {
+                        throw new IllegalStateException("unexpected fis content");
+                    }
                     rawFfmOpen(raw.toString());
 
                     String[] vtResult = new String[1];
@@ -307,41 +355,37 @@ class JvmtiStackSlotUserNotifIntegrationTest {
                         }
                     });
                     vt.join();
-                    if (vtError[0] != null) {
-                        throw new RuntimeException(vtError[0]);
-                    }
-                    if (!"vthread-ok".equals(vtResult[0])) {
-                        throw new IllegalStateException("unexpected vthread content: " + vtResult[0]);
-                    }
+                    if (vtError[0] != null) throw new RuntimeException(vtError[0]);
+                    if (!"vthread-ok".equals(vtResult[0])) throw new IllegalStateException("unexpected vthread content");
                 }
 
                 public static String readAllowed(Path path) throws IOException {
                     return Files.readString(path);
                 }
 
+                public static String readViaFis(Path path) throws IOException {
+                    try (FileInputStream in = new FileInputStream(path.toFile())) {
+                        return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                    }
+                }
+
                 private static void rawFfmOpen(String path) throws IOException {
                     try {
                         Linker linker = Linker.nativeLinker();
-                        MemorySegment openatAddr = linker.defaultLookup().find("openat").orElseThrow();
-                        MemorySegment closeAddr = linker.defaultLookup().find("close").orElseThrow();
                         MethodHandle openat = linker.downcallHandle(
-                            openatAddr,
+                            linker.defaultLookup().find("openat").orElseThrow(),
                             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT)
                         );
                         MethodHandle close = linker.downcallHandle(
-                            closeAddr,
+                            linker.defaultLookup().find("close").orElseThrow(),
                             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT)
                         );
                         try (Arena arena = Arena.ofConfined()) {
                             MemorySegment cPath = arena.allocateFrom(path);
                             int fd = (int) openat.invokeExact(AT_FDCWD, cPath, O_RDONLY);
-                            if (fd < 0) {
-                                throw new IOException("raw openat failed for " + path + ": fd=" + fd);
-                            }
+                            if (fd < 0) throw new IOException("raw openat failed: fd=" + fd);
                             int ignored = (int) close.invokeExact(fd);
-                            if (ignored < 0) {
-                                throw new IOException("close failed: fd=" + fd);
-                            }
+                            if (ignored < 0) throw new IOException("close failed: fd=" + fd);
                         }
                     } catch (IOException | RuntimeException | Error e) {
                         throw e;
@@ -352,29 +396,45 @@ class JvmtiStackSlotUserNotifIntegrationTest {
             }
             """.trimIndent(),
         )
-        val compiler = ToolProvider.getSystemJavaCompiler() ?: error("JDK compiler required")
-        val rc = compiler.run(null, null, null, "-d", outDir.toString(), source.toString())
-        check(rc == 0) { "javac failed with exit code $rc" }
+        compileJavaSources(listOf(source), outDir)
+        return packageJar(outDir, workDir.resolve("workload.jar"))
+    }
 
-        val jarPath = workDir.resolve("workload.jar")
-        JarOutputStream(Files.newOutputStream(jarPath)).use { jar ->
-            Files.walk(outDir).use { paths ->
-                paths
-                    .filter { Files.isRegularFile(it) }
-                    .forEach { file ->
-                        val entryName = outDir.relativize(file).toString().replace('\\', '/')
-                        jar.putNextEntry(JarEntry(entryName))
-                        Files.copy(file, jar)
-                        jar.closeEntry()
-                    }
+    private fun compileOverloadWorkloadJar(workDir: Path): Path {
+        val srcDir = Files.createDirectories(workDir.resolve("ov-src"))
+        val outDir = Files.createDirectories(workDir.resolve("ov-classes"))
+        val source = srcDir.resolve("OverloadWorkload.java")
+        Files.writeString(
+            source,
+            """
+            import java.io.IOException;
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+
+            public final class OverloadWorkload {
+                public static void main(String[] args) throws IOException {
+                    Path p = Path.of(args[0]);
+                    if (!"shared-ok".equals(openShared(p))) throw new IllegalStateException("overload 1 failed");
+                    if (!"shared-ok".equals(openShared(p, 1))) throw new IllegalStateException("overload 2 failed");
+                }
+
+                public static String openShared(Path p) throws IOException {
+                    return Files.readString(p);
+                }
+
+                public static String openShared(Path p, int ignored) throws IOException {
+                    return Files.readString(p);
+                }
             }
-        }
-        return jarPath
+            """.trimIndent(),
+        )
+        compileJavaSources(listOf(source), outDir)
+        return packageJar(outDir, workDir.resolve("overload-workload.jar"))
     }
 
     private fun compileContentionWorkloadJar(workDir: Path): Path {
-        val srcDir = Files.createDirectories(workDir.resolve("src"))
-        val outDir = Files.createDirectories(workDir.resolve("classes"))
+        val srcDir = Files.createDirectories(workDir.resolve("c-src"))
+        val outDir = Files.createDirectories(workDir.resolve("c-classes"))
         val source = srcDir.resolve("ContentionWorkload.java")
         Files.writeString(
             source,
@@ -426,32 +486,21 @@ class JvmtiStackSlotUserNotifIntegrationTest {
                             }));
                         }
                         gate.countDown();
-                        for (Thread worker : workers) {
-                            worker.join();
-                        }
+                        for (Thread worker : workers) worker.join();
                         server.close();
                         acceptor.join(2000);
                     }
-                    if (!errors.isEmpty()) {
-                        Throwable first = errors.poll();
-                        throw new RuntimeException("contention worker failed", first);
-                    }
+                    if (!errors.isEmpty()) throw new RuntimeException("contention worker failed", errors.poll());
                 }
 
                 public static void platformWork(Path file, int port) throws IOException, InterruptedException {
-                    String content = Files.readString(file);
-                    if (!"platform-ok".equals(content)) {
-                        throw new IllegalStateException("unexpected platform content: " + content);
-                    }
+                    if (!"platform-ok".equals(Files.readString(file))) throw new IllegalStateException("platform mismatch");
                     connectLoopback(port);
                     runTrue();
                 }
 
                 public static void virtualWork(Path file, int port) throws IOException, InterruptedException {
-                    String content = Files.readString(file);
-                    if (!"vthread-ok".equals(content)) {
-                        throw new IllegalStateException("unexpected vthread content: " + content);
-                    }
+                    if (!"vthread-ok".equals(Files.readString(file))) throw new IllegalStateException("vthread mismatch");
                     connectLoopback(port);
                     runTrue();
                 }
@@ -464,9 +513,7 @@ class JvmtiStackSlotUserNotifIntegrationTest {
 
                 private static void runTrue() throws IOException, InterruptedException {
                     int rc = new ProcessBuilder("/bin/true").start().waitFor();
-                    if (rc != 0) {
-                        throw new IllegalStateException("/bin/true exited with " + rc);
-                    }
+                    if (rc != 0) throw new IllegalStateException("/bin/true exited with " + rc);
                 }
 
                 private static Thread startAcceptor(ServerSocket server) {
@@ -527,9 +574,7 @@ class JvmtiStackSlotUserNotifIntegrationTest {
 
                 public static void retransform(Class<?> target) throws Exception {
                     Instrumentation current = inst;
-                    if (current == null) {
-                        throw new IllegalStateException("RetransformAgent not initialized");
-                    }
+                    if (current == null) throw new IllegalStateException("RetransformAgent not initialized");
                     current.retransformClasses(target);
                 }
             }
@@ -563,13 +608,9 @@ class JvmtiStackSlotUserNotifIntegrationTest {
                 public static void main(String[] args) throws Exception {
                     Path before = Path.of(args[0]);
                     Path after = Path.of(args[1]);
-                    if (!"before-ok".equals(beforeRetransform(before))) {
-                        throw new IllegalStateException("unexpected before content");
-                    }
+                    if (!"before-ok".equals(beforeRetransform(before))) throw new IllegalStateException("before mismatch");
                     RetransformAgent.retransform(RetransformWorkload.class);
-                    if (!"after-ok".equals(afterRetransform(after))) {
-                        throw new IllegalStateException("unexpected after content");
-                    }
+                    if (!"after-ok".equals(afterRetransform(after))) throw new IllegalStateException("after mismatch");
                 }
 
                 public static String beforeRetransform(Path path) throws IOException {

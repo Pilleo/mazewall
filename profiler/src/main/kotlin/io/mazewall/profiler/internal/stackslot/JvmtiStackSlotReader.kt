@@ -1,43 +1,46 @@
 package io.mazewall.profiler.internal.stackslot
 
 import io.mazewall.ffi.memory.NativeArena
+import io.mazewall.platform.engine.NativeEngine
+import io.mazewall.platform.engine.NativeSyscallException
 import io.mazewall.platform.lifecycle.Tid
+import io.mazewall.platform.syscall.Arch
 import io.mazewall.profiler.internal.engine.ProfilerMemoryReader
-import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.charset.CharacterCodingException
-import java.nio.charset.CodingErrorAction
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.StandardOpenOption
 
-/**
- * Unprivileged, read-only reader for the Architecture B JVMTI seqlock TLS slot table
- * defined in `profiler-jvmti-ebpf/native/include/stack_slot_abi.h`.
- *
- * Security invariants:
- * - Bounded `process_vm_readv` reads only; never follows arbitrary untrusted pointers.
- * - Single seqlock retry; torn/odd/corrupt reads fail closed to [StackSlotReadResult.TornOrUnavailable].
- * - Virtual threads (`MW_SLOT_FLAG_VIRTUAL_THREAD`) return [StackSlotReadResult.VirtualThreadUnsupported]
- *   with zero carrier stack frames (`ADR-003`).
- * - Inactive slots return [StackSlotReadResult.Unknown] so unhooked JNI/FFM syscalls are never misattributed.
- */
-internal class JvmtiStackSlotReader(
+/** Unprivileged, read-only reader for the Architecture B JVMTI seqlock TLS slot table (ABI v2). */
+internal class JvmtiStackSlotReader internal constructor(
     private val bootstrapPath: Path,
     private val memoryReader: ProfilerMemoryReader,
+    private val nativeEngine: NativeEngine? = null,
+    private val arch: Arch = Arch.current(),
+    private val bootstrapBytesProvider: (() -> BootstrapReadOutcome)? = null,
+    private val starttimeProvider: (Int) -> Long? = StackSlotBootstrapCodec::readProcStarttimeTicks,
+    private val taskExistsProvider: (Int, Int) -> Boolean = StackSlotBootstrapCodec::procTaskExists,
 ) {
-    private data class BootstrapHeader(
-        val pid: Int,
-        val maxSlots: Int,
-        val slotsAddr: Long,
-        val dictAddr: Long,
-        val slotStride: Int,
-        val dictBytes: Int,
-        val generation: Long,
-    )
+    internal sealed interface BootstrapReadOutcome {
+        data class Bytes(
+            val data: ByteArray,
+        ) : BootstrapReadOutcome
+
+        data class Rejected(
+            val reason: String,
+        ) : BootstrapReadOutcome
+    }
+
+    private sealed interface VmReadOutcome {
+        data class Data(
+            val bytes: ByteArray,
+        ) : VmReadOutcome
+
+        data object Unavailable : VmReadOutcome
+
+        data class Failed(
+            val reason: String,
+        ) : VmReadOutcome
+    }
 
     private data class DictEntry(
         val owner: String,
@@ -45,89 +48,254 @@ internal class JvmtiStackSlotReader(
         val descriptor: String,
     )
 
+    private sealed interface DictResolveOutcome {
+        data class Found(
+            val entry: DictEntry,
+        ) : DictResolveOutcome
+
+        data class Failed(
+            val reason: String,
+        ) : DictResolveOutcome
+    }
+
+    private sealed interface SlotLookupOutcome {
+        data class Found(
+            val index: Int,
+            val bytes: ByteArray,
+        ) : SlotLookupOutcome
+
+        data object NotFound : SlotLookupOutcome
+
+        data class Failed(
+            val reason: String,
+        ) : SlotLookupOutcome
+    }
+
+    private sealed interface BootstrapLoadOutcome {
+        data class Loaded(
+            val header: BootstrapHeader,
+        ) : BootstrapLoadOutcome
+
+        data class Rejected(
+            val reason: String,
+        ) : BootstrapLoadOutcome
+    }
+
+    private sealed interface StringReadOutcome {
+        data class Value(
+            val text: String,
+        ) : StringReadOutcome
+
+        data class Failed(
+            val reason: String,
+        ) : StringReadOutcome
+    }
+
+    @Volatile
+    private var boundTargetPid: Int? = null
+
+    @Volatile
+    private var boundStarttimeTicks: Long? = null
+
     private var bootstrap: BootstrapHeader? = null
     private val slotIndexByTid = HashMap<Int, Int>()
     private val dictCache = HashMap<Int, DictEntry>()
 
+    constructor(
+        bootstrapPath: Path,
+        memoryReader: ProfilerMemoryReader,
+        nativeEngine: NativeEngine,
+    ) : this(bootstrapPath, memoryReader, nativeEngine, Arch.current())
+
+    fun bindTargetProcess(
+        targetPid: Int,
+        expectedStarttimeTicks: Long?,
+    ) {
+        require(targetPid > 0) { "targetPid must be positive: $targetPid" }
+        boundTargetPid = targetPid
+        boundStarttimeTicks = expectedStarttimeTicks
+    }
+
     context(arena: NativeArena)
     fun read(tid: Tid): StackSlotReadResult {
-        val header = bootstrap ?: loadBootstrap() ?: return StackSlotReadResult.TornOrUnavailable("bootstrap unavailable")
-        val slotBytes = findSlotForTid(tid, header) ?: return StackSlotReadResult.Unknown
-        return readAndDecodeSlot(tid, header, slotBytes)
-    }
-
-    private fun loadBootstrap(): BootstrapHeader? {
-        val isRegular =
-            Files.exists(bootstrapPath, LinkOption.NOFOLLOW_LINKS) &&
-                Files.isRegularFile(bootstrapPath, LinkOption.NOFOLLOW_LINKS)
-        val parsed = if (isRegular) readExactBootstrapBytes()?.let(::parseBootstrap) else null
-        if (parsed != null) {
-            bootstrap = parsed
-        }
-        return parsed
-    }
-
-    private fun readExactBootstrapBytes(): ByteArray? =
-        try {
-            Files.newInputStream(bootstrapPath, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { input ->
-                val buf = ByteArray(BOOTSTRAP_BYTES)
-                var offset = 0
-                while (offset < BOOTSTRAP_BYTES) {
-                    val read = input.read(buf, offset, BOOTSTRAP_BYTES - offset)
-                    if (read < 0) return null
-                    offset += read
-                }
-                if (input.read() >= 0) null else buf
+        val targetPid = boundTargetPid
+        val precheckFailure =
+            when {
+                targetPid != null && !taskExistsProvider(targetPid, tid.value) -> StackSlotReadResult.Unknown
+                !verifyBoundStarttime() -> StackSlotReadResult.TornOrUnavailable("target_pid_incarnation_mismatch")
+                else -> null
             }
-        } catch (_: IOException) {
-            null
+        return precheckFailure ?: readWithHeader(tid)
+    }
+
+    context(arena: NativeArena)
+    private fun readWithHeader(tid: Tid): StackSlotReadResult {
+        val header =
+            bootstrap
+                ?: when (val loaded = loadBootstrap()) {
+                    is BootstrapLoadOutcome.Loaded -> loaded.header
+                    is BootstrapLoadOutcome.Rejected -> return StackSlotReadResult.TornOrUnavailable(loaded.reason)
+                }
+        return when (val lookup = findSlotForTid(tid, header)) {
+            SlotLookupOutcome.NotFound -> StackSlotReadResult.Unknown
+            is SlotLookupOutcome.Failed -> StackSlotReadResult.TornOrUnavailable(lookup.reason)
+            is SlotLookupOutcome.Found -> readAndDecodeSlot(tid, header, lookup.index, lookup.bytes)
+        }
+    }
+
+    context(arena: NativeArena)
+    fun readSaturationStats(tid: Tid): StackSlotSaturationStats? {
+        val header = bootstrap ?: return null
+        val dictHeader =
+            when (val read = safeReadBytes(tid, header.dictAddr, DICT_HEADER_BYTES)) {
+                is VmReadOutcome.Data -> read.bytes.takeIf { it.size == DICT_HEADER_BYTES }
+                VmReadOutcome.Unavailable, is VmReadOutcome.Failed -> null
+            } ?: return null
+        val buf = ByteBuffer.wrap(dictHeader).order(ByteOrder.LITTLE_ENDIAN)
+        return StackSlotSaturationStats(
+            slotOverflows = buf.getInt(DICT_SLOT_OVERFLOW_OFFSET).toLong() and UINT32_MASK,
+            dictEntryOverflows = buf.getInt(DICT_ENTRY_OVERFLOW_OFFSET).toLong() and UINT32_MASK,
+            dictStringOverflows = buf.getInt(DICT_STRING_OVERFLOW_OFFSET).toLong() and UINT32_MASK,
+            truncatedFrames = buf.getInt(DICT_TRUNCATED_FRAME_OFFSET).toLong() and UINT32_MASK,
+        )
+    }
+
+    private fun verifyBoundStarttime(): Boolean {
+        val targetPid = boundTargetPid ?: return true
+        val expected = boundStarttimeTicks ?: return true
+        return starttimeProvider(targetPid) == expected
+    }
+
+    private fun loadBootstrap(): BootstrapLoadOutcome {
+        val engine = nativeEngine
+        val readOutcome =
+            bootstrapBytesProvider?.invoke()
+                ?: if (engine != null) {
+                    StackSlotBootstrapCodec.readBootstrapViaNativeEngine(engine, arch, bootstrapPath)
+                } else {
+                    BootstrapReadOutcome.Rejected("bootstrap_engine_unavailable")
+                }
+        return when (readOutcome) {
+            is BootstrapReadOutcome.Rejected -> BootstrapLoadOutcome.Rejected(readOutcome.reason)
+            is BootstrapReadOutcome.Bytes -> validateAndStoreBootstrap(readOutcome.data)
+        }
+    }
+
+    private fun validateAndStoreBootstrap(bytes: ByteArray): BootstrapLoadOutcome {
+        val parsed = StackSlotBootstrapCodec.parseBootstrap(bytes) ?: return BootstrapLoadOutcome.Rejected("bootstrap_invalid_header")
+        val targetPid = boundTargetPid
+        val error =
+            when {
+                targetPid != null && parsed.pid != targetPid -> "bootstrap_pid_mismatch:expected=$targetPid,actual=${parsed.pid}"
+                !verifyBoundStarttime() -> "target_pid_incarnation_mismatch"
+                else -> null
+            }
+        return if (error != null) {
+            BootstrapLoadOutcome.Rejected(error)
+        } else {
+            bootstrap = parsed
+            BootstrapLoadOutcome.Loaded(parsed)
+        }
+    }
+
+    context(arena: NativeArena)
+    private fun safeReadBytes(
+        tid: Tid,
+        remoteAddr: Long,
+        len: Int,
+    ): VmReadOutcome =
+        try {
+            val bytes = memoryReader.readBytes(tid, remoteAddr, len)
+            if (bytes == null) VmReadOutcome.Unavailable else VmReadOutcome.Data(bytes)
+        } catch (ex: NativeSyscallException) {
+            VmReadOutcome.Failed("vm_read_failed: ${ex.message ?: ex.errno}")
+        } catch (ex: IllegalStateException) {
+            VmReadOutcome.Failed("vm_read_failed: ${ex.message ?: "IllegalStateException"}")
         }
 
     context(arena: NativeArena)
     private fun findSlotForTid(
         tid: Tid,
         header: BootstrapHeader,
-    ): ByteArray? {
-        val cachedIndex = slotIndexByTid[tid.value]
-        if (cachedIndex != null) {
-            val slotAddr = slotAddress(header, cachedIndex)
-            val bytes = memoryReader.readBytes(tid, slotAddr, SLOT_BYTES)
-            if (bytes != null && bytes.size == SLOT_BYTES) {
-                val slotTid = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(SLOT_TID_OFFSET)
-                if (slotTid == tid.value) return bytes
-            }
-            slotIndexByTid.remove(tid.value)
+    ): SlotLookupOutcome =
+        when (val cached = probeCachedSlot(tid, header)) {
+            is SlotLookupOutcome.Found, is SlotLookupOutcome.Failed -> cached
+            SlotLookupOutcome.NotFound -> scanSlotsForTid(tid, header)
         }
+
+    context(arena: NativeArena)
+    private fun probeCachedSlot(
+        tid: Tid,
+        header: BootstrapHeader,
+    ): SlotLookupOutcome {
+        val cachedIndex = slotIndexByTid[tid.value] ?: return SlotLookupOutcome.NotFound
+        val matched =
+            when (val read = safeReadBytes(tid, slotAddress(header, cachedIndex), SLOT_BYTES)) {
+                is VmReadOutcome.Failed -> return SlotLookupOutcome.Failed(read.reason)
+                is VmReadOutcome.Data ->
+                    read.bytes.takeIf { it.size == SLOT_BYTES && StackSlotBootstrapCodec.readIntLe(it, SLOT_TID_OFFSET) == tid.value }
+                VmReadOutcome.Unavailable -> null
+            }
+        if (matched == null) slotIndexByTid.remove(tid.value)
+        return if (matched != null) SlotLookupOutcome.Found(cachedIndex, matched) else SlotLookupOutcome.NotFound
+    }
+
+    context(arena: NativeArena)
+    private fun scanSlotsForTid(
+        tid: Tid,
+        header: BootstrapHeader,
+    ): SlotLookupOutcome {
         for (index in 0 until header.maxSlots) {
             val slotAddr = slotAddress(header, index)
-            val tidBytes = memoryReader.readBytes(tid, slotAddr + SLOT_TID_OFFSET, Int.SIZE_BYTES) ?: continue
-            if (tidBytes.size != Int.SIZE_BYTES) continue
-            val slotTid = ByteBuffer.wrap(tidBytes).order(ByteOrder.LITTLE_ENDIAN).getInt(0)
-            if (slotTid == tid.value) {
-                slotIndexByTid[tid.value] = index
-                return memoryReader.readBytes(tid, slotAddr, SLOT_BYTES)
-            }
+            val slotTid =
+                when (val tidRead = safeReadBytes(tid, slotAddr + SLOT_TID_OFFSET, Int.SIZE_BYTES)) {
+                    is VmReadOutcome.Failed -> return SlotLookupOutcome.Failed(tidRead.reason)
+                    VmReadOutcome.Unavailable -> continue
+                    is VmReadOutcome.Data ->
+                        tidRead.bytes.takeIf { it.size == Int.SIZE_BYTES }?.let { StackSlotBootstrapCodec.readIntLe(it, 0) } ?: continue
+                }
+            if (slotTid == tid.value) return readFullSlotAt(tid, index, slotAddr)
         }
-        return null
+        return SlotLookupOutcome.NotFound
     }
+
+    context(arena: NativeArena)
+    private fun readFullSlotAt(
+        tid: Tid,
+        index: Int,
+        slotAddr: Long,
+    ): SlotLookupOutcome =
+        when (val fullRead = safeReadBytes(tid, slotAddr, SLOT_BYTES)) {
+            is VmReadOutcome.Failed -> SlotLookupOutcome.Failed(fullRead.reason)
+            VmReadOutcome.Unavailable -> SlotLookupOutcome.Failed("slot read failed")
+            is VmReadOutcome.Data ->
+                if (fullRead.bytes.size == SLOT_BYTES) SlotLookupOutcome.Found(index, fullRead.bytes) else SlotLookupOutcome.Failed("slot read truncated")
+        }
 
     context(arena: NativeArena)
     private fun readAndDecodeSlot(
         tid: Tid,
         header: BootstrapHeader,
+        slotIndex: Int,
         initialBytes: ByteArray,
     ): StackSlotReadResult {
-        val slotIndex = slotIndexByTid[tid.value] ?: return StackSlotReadResult.Unknown
         val slotAddr = slotAddress(header, slotIndex)
         var attemptBytes: ByteArray? = initialBytes
         var outcome: StackSlotReadResult? = null
         repeat(MAX_SEQLOCK_RETRIES + 1) {
             if (outcome != null) return@repeat
-            val bytes = attemptBytes ?: memoryReader.readBytes(tid, slotAddr, SLOT_BYTES)
-            outcome = attemptReadSlot(tid, header, slotAddr, bytes)
-            if (outcome == null) {
-                attemptBytes = null
-            }
+            val bytes =
+                attemptBytes
+                    ?: when (val read = safeReadBytes(tid, slotAddr, SLOT_BYTES)) {
+                        is VmReadOutcome.Failed -> {
+                            outcome = StackSlotReadResult.TornOrUnavailable(read.reason)
+                            return@repeat
+                        }
+                        VmReadOutcome.Unavailable -> null
+                        is VmReadOutcome.Data -> read.bytes
+                    }
+            outcome = attemptReadSlot(tid, header, slotIndex, slotAddr, bytes)
+            if (outcome == null) attemptBytes = null
         }
         return outcome ?: StackSlotReadResult.TornOrUnavailable("seqlock torn after retry")
     }
@@ -136,22 +304,20 @@ internal class JvmtiStackSlotReader(
     private fun attemptReadSlot(
         tid: Tid,
         header: BootstrapHeader,
+        slotIndex: Int,
         slotAddr: Long,
         bytes: ByteArray?,
     ): StackSlotReadResult? {
-        if (bytes == null || bytes.size != SLOT_BYTES) {
-            return StackSlotReadResult.TornOrUnavailable("slot read failed")
-        }
+        if (bytes == null || bytes.size != SLOT_BYTES) return StackSlotReadResult.TornOrUnavailable("slot read failed")
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val seq1 = buf.getLong(SLOT_SEQ_OFFSET)
-        val slotTid = buf.getInt(SLOT_TID_OFFSET)
         return when {
-            slotTid != tid.value -> {
+            buf.getInt(SLOT_TID_OFFSET) != tid.value -> {
                 slotIndexByTid.remove(tid.value)
                 StackSlotReadResult.Unknown
             }
             (seq1 and 1L) != 0L -> null
-            else -> confirmSeqlockAndDecode(tid, header, slotAddr, seq1, buf)
+            else -> confirmSeqlockAndDecode(tid, header, slotIndex, slotAddr, seq1, buf)
         }
     }
 
@@ -159,16 +325,23 @@ internal class JvmtiStackSlotReader(
     private fun confirmSeqlockAndDecode(
         tid: Tid,
         header: BootstrapHeader,
+        slotIndex: Int,
         slotAddr: Long,
         seq1: Long,
         buf: ByteBuffer,
     ): StackSlotReadResult? {
-        val seq2Bytes = memoryReader.readBytes(tid, slotAddr + SLOT_SEQ_OFFSET, Long.SIZE_BYTES)
-        if (seq2Bytes == null || seq2Bytes.size != Long.SIZE_BYTES) {
-            return StackSlotReadResult.TornOrUnavailable("seqlock confirm read failed")
+        val read = safeReadBytes(tid, slotAddr + SLOT_SEQ_OFFSET, Long.SIZE_BYTES)
+        val seq2Bytes = if (read is VmReadOutcome.Data) read.bytes.takeIf { it.size == Long.SIZE_BYTES } else null
+        if (seq2Bytes == null) {
+            val reason = if (read is VmReadOutcome.Failed) read.reason else "seqlock confirm read failed"
+            return StackSlotReadResult.TornOrUnavailable(reason)
         }
         val seq2 = ByteBuffer.wrap(seq2Bytes).order(ByteOrder.LITTLE_ENDIAN).getLong(0)
-        return if (seq1 != seq2) null else decodeStableSlot(tid, header, buf)
+        val decoded = if (seq1 != seq2) null else decodeStableSlot(tid, header, buf)
+        if (decoded is StackSlotReadResult.Captured || decoded is StackSlotReadResult.VirtualThreadUnsupported) {
+            slotIndexByTid[tid.value] = slotIndex
+        }
+        return decoded
     }
 
     context(arena: NativeArena)
@@ -179,13 +352,16 @@ internal class JvmtiStackSlotReader(
     ): StackSlotReadResult {
         val flags = buf.getInt(SLOT_FLAGS_OFFSET)
         val depth = buf.getInt(SLOT_DEPTH_OFFSET)
+        val bindingKind = SlotBindingKind.fromRaw(buf.getInt(SLOT_BINDING_KIND_OFFSET))
+        val primaryOperand = buf.getLong(SLOT_PRIMARY_OPERAND_OFFSET)
+        val rejectFlags =
+            MW_SLOT_FLAG_CAPTURE_FAILED or MW_SLOT_FLAG_GENERATION_INVALID or MW_SLOT_FLAG_TRUNCATED or MW_SLOT_FLAG_DICT_OVERFLOW
         return when {
             (flags and MW_SLOT_FLAG_ACTIVE) == 0 -> StackSlotReadResult.Unknown
             (flags and MW_SLOT_FLAG_VIRTUAL_THREAD) != 0 -> StackSlotReadResult.VirtualThreadUnsupported
-            (flags and (MW_SLOT_FLAG_CAPTURE_FAILED or MW_SLOT_FLAG_GENERATION_INVALID)) != 0 ->
-                StackSlotReadResult.TornOrUnavailable("slot flags=0x${flags.toUInt().toString(HEX_RADIX)}")
+            (flags and rejectFlags) != 0 -> StackSlotReadResult.TornOrUnavailable("slot flags=0x${flags.toUInt().toString(HEX_RADIX)}")
             depth < 0 || depth > MAX_FRAMES -> StackSlotReadResult.TornOrUnavailable("invalid depth=$depth")
-            else -> decodeFrames(tid, header, buf, depth, buf.getLong(SLOT_INVOCATION_ID_OFFSET))
+            else -> decodeFrames(tid, header, buf, depth, buf.getLong(SLOT_INVOCATION_ID_OFFSET), bindingKind, primaryOperand)
         }
     }
 
@@ -196,25 +372,25 @@ internal class JvmtiStackSlotReader(
         buf: ByteBuffer,
         depth: Int,
         invocationId: Long,
+        bindingKind: SlotBindingKind,
+        primaryOperand: Long,
     ): StackSlotReadResult {
         val frames = ArrayList<StackSlotFrame>(depth)
+        val pendingDictEntries = ArrayList<Pair<Int, DictEntry>>()
         for (i in 0 until depth) {
             val frameOffset = SLOT_FRAMES_OFFSET + i * FRAME_BYTES
             val methodEntryId = buf.getInt(frameOffset)
             val bci = buf.getInt(frameOffset + Int.SIZE_BYTES)
             val dictEntry =
-                resolveDictEntry(tid, header, methodEntryId)
-                    ?: return StackSlotReadResult.TornOrUnavailable("dictionary entry unavailable for id=$methodEntryId")
-            frames.add(
-                StackSlotFrame(
-                    owner = normalizeOwnerClassName(dictEntry.owner),
-                    name = dictEntry.name,
-                    descriptor = dictEntry.descriptor,
-                    bci = bci,
-                ),
-            )
+                when (val resolved = resolveDictEntry(tid, header, methodEntryId)) {
+                    is DictResolveOutcome.Failed -> return StackSlotReadResult.TornOrUnavailable(resolved.reason)
+                    is DictResolveOutcome.Found -> resolved.entry
+                }
+            if (!dictCache.containsKey(methodEntryId)) pendingDictEntries.add(methodEntryId to dictEntry)
+            frames.add(StackSlotFrame(StackSlotBootstrapCodec.normalizeOwnerClassName(dictEntry.owner), dictEntry.name, dictEntry.descriptor, bci))
         }
-        return StackSlotReadResult.Captured(frames = frames, invocationId = invocationId)
+        for ((id, entry) in pendingDictEntries) dictCache[id] = entry
+        return StackSlotReadResult.Captured(frames, invocationId, bindingKind, primaryOperand)
     }
 
     context(arena: NativeArena)
@@ -222,9 +398,11 @@ internal class JvmtiStackSlotReader(
         tid: Tid,
         header: BootstrapHeader,
         methodEntryId: Int,
-    ): DictEntry? {
-        if (methodEntryId < 0 || methodEntryId >= MAX_DICT_ENTRIES) return null
-        return dictCache[methodEntryId] ?: loadDictEntry(tid, header, methodEntryId)
+    ): DictResolveOutcome {
+        if (methodEntryId < 0 || methodEntryId >= MAX_DICT_ENTRIES) {
+            return DictResolveOutcome.Failed("dictionary entry unavailable for id=$methodEntryId")
+        }
+        return dictCache[methodEntryId]?.let { DictResolveOutcome.Found(it) } ?: loadDictEntry(tid, header, methodEntryId)
     }
 
     context(arena: NativeArena)
@@ -232,12 +410,20 @@ internal class JvmtiStackSlotReader(
         tid: Tid,
         header: BootstrapHeader,
         methodEntryId: Int,
-    ): DictEntry? {
-        val stringBytesUsed = readValidDictStringBound(tid, header, methodEntryId) ?: return null
+    ): DictResolveOutcome {
+        val stringBytesUsed =
+            readValidDictStringBound(tid, header, methodEntryId)
+                ?: return DictResolveOutcome.Failed("dictionary entry out of bounds for id=$methodEntryId")
         val entryAddr = header.dictAddr + DICT_ENTRIES_OFFSET + methodEntryId.toLong() * DICT_ENTRY_BYTES
-        val entryBytes = memoryReader.readBytes(tid, entryAddr, DICT_ENTRY_BYTES)?.takeIf { it.size == DICT_ENTRY_BYTES } ?: return null
-        return decodeDictEntry(tid, header.dictAddr, entryBytes, stringBytesUsed)?.also {
-            dictCache[methodEntryId] = it
+        return when (val read = safeReadBytes(tid, entryAddr, DICT_ENTRY_BYTES)) {
+            is VmReadOutcome.Failed -> DictResolveOutcome.Failed(read.reason)
+            VmReadOutcome.Unavailable -> DictResolveOutcome.Failed("dictionary entry unavailable for id=$methodEntryId")
+            is VmReadOutcome.Data ->
+                if (read.bytes.size == DICT_ENTRY_BYTES) {
+                    decodeDictEntry(tid, header.dictAddr, read.bytes, stringBytesUsed)
+                } else {
+                    DictResolveOutcome.Failed("dictionary entry truncated for id=$methodEntryId")
+                }
         }
     }
 
@@ -247,7 +433,11 @@ internal class JvmtiStackSlotReader(
         header: BootstrapHeader,
         methodEntryId: Int,
     ): Long? {
-        val dictHeader = memoryReader.readBytes(tid, header.dictAddr, DICT_HEADER_BYTES)?.takeIf { it.size == DICT_HEADER_BYTES } ?: return null
+        val dictHeader =
+            when (val read = safeReadBytes(tid, header.dictAddr, DICT_HEADER_BYTES)) {
+                is VmReadOutcome.Data -> read.bytes.takeIf { it.size == DICT_HEADER_BYTES }
+                VmReadOutcome.Unavailable, is VmReadOutcome.Failed -> null
+            } ?: return null
         val hBuf = ByteBuffer.wrap(dictHeader).order(ByteOrder.LITTLE_ENDIAN)
         val entryCount = hBuf.getInt(DICT_ENTRY_COUNT_OFFSET).toLong() and UINT32_MASK
         val stringBytesUsed = hBuf.getInt(DICT_STRING_BYTES_USED_OFFSET).toLong() and UINT32_MASK
@@ -264,37 +454,34 @@ internal class JvmtiStackSlotReader(
         dictAddr: Long,
         entryBytes: ByteArray,
         stringBytesUsed: Long,
-    ): DictEntry? {
+    ): DictResolveOutcome {
         val eBuf = ByteBuffer.wrap(entryBytes).order(ByteOrder.LITTLE_ENDIAN)
-        val owner =
-            readUtf8Slice(
-                tid = tid,
-                dictAddr = dictAddr,
-                offset = eBuf.getInt(ENTRY_OWNER_OFF_OFFSET).toLong() and UINT32_MASK,
-                length = eBuf.getShort(ENTRY_OWNER_LEN_OFFSET).toInt() and UINT16_MASK,
-                stringBytesUsed = stringBytesUsed,
+        val specs =
+            listOf(
+                ENTRY_OWNER_OFF_OFFSET to ENTRY_OWNER_LEN_OFFSET,
+                ENTRY_NAME_OFF_OFFSET to ENTRY_NAME_LEN_OFFSET,
+                ENTRY_DESC_OFF_OFFSET to ENTRY_DESC_LEN_OFFSET,
             )
-        val name =
-            owner?.let {
+        val decoded = ArrayList<String>(specs.size)
+        for ((offPos, lenPos) in specs) {
+            val res =
                 readUtf8Slice(
-                    tid = tid,
-                    dictAddr = dictAddr,
-                    offset = eBuf.getInt(ENTRY_NAME_OFF_OFFSET).toLong() and UINT32_MASK,
-                    length = eBuf.getShort(ENTRY_NAME_LEN_OFFSET).toInt() and UINT16_MASK,
-                    stringBytesUsed = stringBytesUsed,
+                    tid,
+                    dictAddr,
+                    eBuf.getInt(offPos).toLong() and UINT32_MASK,
+                    eBuf.getShort(lenPos).toInt() and UINT16_MASK,
+                    stringBytesUsed,
                 )
+            when (res) {
+                is StringReadOutcome.Failed -> return DictResolveOutcome.Failed(res.reason)
+                is StringReadOutcome.Value -> decoded.add(res.text)
             }
-        val desc =
-            name?.let {
-                readUtf8Slice(
-                    tid = tid,
-                    dictAddr = dictAddr,
-                    offset = eBuf.getInt(ENTRY_DESC_OFF_OFFSET).toLong() and UINT32_MASK,
-                    length = eBuf.getShort(ENTRY_DESC_LEN_OFFSET).toInt() and UINT16_MASK,
-                    stringBytesUsed = stringBytesUsed,
-                )
-            }
-        return if (owner != null && name != null && desc != null) DictEntry(owner, name, desc) else null
+        }
+        return if (decoded.all(StackSlotBootstrapCodec::isValidDictString)) {
+            DictResolveOutcome.Found(DictEntry(decoded[0], decoded[1], decoded[2]))
+        } else {
+            DictResolveOutcome.Failed("dictionary string empty or contains control characters")
+        }
     }
 
     context(arena: NativeArena)
@@ -304,39 +491,23 @@ internal class JvmtiStackSlotReader(
         offset: Long,
         length: Int,
         stringBytesUsed: Long,
-    ): String? {
+    ): StringReadOutcome {
         val validRange = offset >= 0L && offset <= stringBytesUsed && offset + length <= stringBytesUsed
         return when {
-            length == 0 -> ""
-            !validRange -> null
+            length == 0 -> StringReadOutcome.Value("")
+            !validRange -> StringReadOutcome.Failed("dictionary string offset out of bounds")
             else ->
-                memoryReader
-                    .readBytes(tid, dictAddr + DICT_STRINGS_OFFSET + offset, length)
-                    ?.takeIf { it.size == length }
-                    ?.let(::decodeStrictUtf8)
+                when (val read = safeReadBytes(tid, dictAddr + DICT_STRINGS_OFFSET + offset, length)) {
+                    is VmReadOutcome.Failed -> StringReadOutcome.Failed(read.reason)
+                    VmReadOutcome.Unavailable -> StringReadOutcome.Failed("dictionary string unavailable")
+                    is VmReadOutcome.Data ->
+                        read.bytes
+                            .takeIf { it.size == length }
+                            ?.let(StackSlotBootstrapCodec::decodeStrictUtf8)
+                            ?.let { StringReadOutcome.Value(it) }
+                            ?: StringReadOutcome.Failed("dictionary string invalid utf-8")
+                }
         }
-    }
-
-    private fun decodeStrictUtf8(bytes: ByteArray): String? =
-        try {
-            StandardCharsets.UTF_8
-                .newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(bytes))
-                .toString()
-        } catch (_: CharacterCodingException) {
-            null
-        }
-
-    private fun normalizeOwnerClassName(raw: String): String {
-        val unwrapped =
-            if (raw.startsWith('L') && raw.endsWith(';') && raw.length > 2) {
-                raw.substring(1, raw.length - 1)
-            } else {
-                raw
-            }
-        return unwrapped.replace('/', '.')
     }
 
     private fun slotAddress(
@@ -344,91 +515,57 @@ internal class JvmtiStackSlotReader(
         index: Int,
     ): Long = header.slotsAddr + index.toLong() * header.slotStride.toLong()
 
-    private fun parseBootstrap(bytes: ByteArray): BootstrapHeader? {
-        if (bytes.size != BOOTSTRAP_BYTES) return null
-        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        val magic = buf.getInt(BS_MAGIC_OFFSET)
-        val version = buf.getInt(BS_VERSION_OFFSET)
-        val pid = buf.getInt(BS_PID_OFFSET)
-        val maxSlots = buf.getInt(BS_MAX_SLOTS_OFFSET)
-        val slotsAddr = buf.getLong(BS_SLOTS_ADDR_OFFSET)
-        val dictAddr = buf.getLong(BS_DICT_ADDR_OFFSET)
-        val slotStride = buf.getInt(BS_SLOT_STRIDE_OFFSET)
-        val dictBytes = buf.getInt(BS_DICT_BYTES_OFFSET)
-        val generation = buf.getLong(BS_GENERATION_OFFSET)
-
-        val validMagic = magic == BOOTSTRAP_MAGIC
-        val validVersion = version == BOOTSTRAP_VERSION
-        val validSlots = maxSlots in 1..MAX_ALLOWED_SLOTS
-        val validStride = slotStride == SLOT_BYTES
-        val validDict = dictBytes == DICT_TOTAL_BYTES
-        val validAddrs = slotsAddr != 0L && dictAddr != 0L
-        return if (validMagic && validVersion && validSlots && validStride && validDict && validAddrs) {
-            BootstrapHeader(pid, maxSlots, slotsAddr, dictAddr, slotStride, dictBytes, generation)
-        } else {
-            null
-        }
-    }
-
     internal companion object {
         internal const val BOOTSTRAP_MAGIC: Int = 0x4D575353
-        internal const val BOOTSTRAP_VERSION: Int = 1
+        internal const val BOOTSTRAP_VERSION: Int = 2
         internal const val BOOTSTRAP_BYTES: Int = 64
-        private const val MAX_ALLOWED_SLOTS: Int = 1024
-        internal const val MAX_FRAMES: Int = 64
+        internal const val MAX_FRAMES: Int = 128
         internal const val MAX_DICT_ENTRIES: Int = 4096
         internal const val MAX_DICT_STRING_BYTES: Long = 1048576L
         private const val MAX_SEQLOCK_RETRIES: Int = 1
         private const val HEX_RADIX: Int = 16
-
         private const val UINT16_MASK: Int = 0xFFFF
         private const val UINT32_MASK: Long = 0xFFFF_FFFFL
+        internal const val MAX_CANONICAL_USER_ADDR: Long = 0x0000_FFFF_FFFF_FFFFL
 
-        // mw_stack_slot_bootstrap_v1 offsets
-        private const val BS_MAGIC_OFFSET: Int = 0
-        private const val BS_VERSION_OFFSET: Int = 4
-        private const val BS_PID_OFFSET: Int = 8
-        private const val BS_MAX_SLOTS_OFFSET: Int = 12
-        private const val BS_SLOTS_ADDR_OFFSET: Int = 16
-        private const val BS_DICT_ADDR_OFFSET: Int = 24
-        private const val BS_SLOT_STRIDE_OFFSET: Int = 32
-        private const val BS_DICT_BYTES_OFFSET: Int = 36
-        private const val BS_GENERATION_OFFSET: Int = 40
-
-        // mw_stack_slot_v1 layout
-        internal const val SLOT_BYTES: Int = 576
+        internal const val SLOT_BYTES: Int = 1088
         internal const val SLOT_SEQ_OFFSET: Int = 0
         internal const val SLOT_TID_OFFSET: Int = 8
         internal const val SLOT_FLAGS_OFFSET: Int = 12
         internal const val SLOT_INVOCATION_ID_OFFSET: Int = 16
         internal const val SLOT_SYMBOL_GEN_OFFSET: Int = 24
-        internal const val SLOT_BINDING_KIND_OFFSET: Int = 32
-        internal const val SLOT_DEPTH_OFFSET: Int = 36
-        internal const val SLOT_FRAMES_OFFSET: Int = 40
+        internal const val SLOT_PRIMARY_OPERAND_OFFSET: Int = 32
+        internal const val SLOT_BINDING_KIND_OFFSET: Int = 40
+        internal const val SLOT_DEPTH_OFFSET: Int = 44
+        internal const val SLOT_FRAMES_OFFSET: Int = 48
         internal const val FRAME_BYTES: Int = 8
 
-        // Slot flags
         internal const val MW_SLOT_FLAG_ACTIVE: Int = 1 shl 0
         internal const val MW_SLOT_FLAG_VIRTUAL_THREAD: Int = 1 shl 1
         internal const val MW_SLOT_FLAG_TRUNCATED: Int = 1 shl 2
         internal const val MW_SLOT_FLAG_CAPTURE_FAILED: Int = 1 shl 3
         internal const val MW_SLOT_FLAG_GENERATION_INVALID: Int = 1 shl 4
+        internal const val MW_SLOT_FLAG_DICT_OVERFLOW: Int = 1 shl 5
 
-        // mw_stack_dict_v1 layout
-        internal const val DICT_HEADER_BYTES: Int = 8
+        internal const val DICT_HEADER_BYTES: Int = 24
         internal const val DICT_ENTRY_COUNT_OFFSET: Int = 0
         internal const val DICT_STRING_BYTES_USED_OFFSET: Int = 4
-        internal const val DICT_ENTRIES_OFFSET: Long = 8L
+        internal const val DICT_SLOT_OVERFLOW_OFFSET: Int = 8
+        internal const val DICT_ENTRY_OVERFLOW_OFFSET: Int = 12
+        internal const val DICT_STRING_OVERFLOW_OFFSET: Int = 16
+        internal const val DICT_TRUNCATED_FRAME_OFFSET: Int = 20
+        internal const val DICT_ENTRIES_OFFSET: Long = 24L
         internal const val DICT_ENTRY_BYTES: Int = 24
-        internal const val DICT_STRINGS_OFFSET: Long = 98312L
-        internal const val DICT_TOTAL_BYTES: Int = 1146888
+        internal const val DICT_STRINGS_OFFSET: Long = 98328L
+        internal const val DICT_TOTAL_BYTES: Int = 1146904
 
-        // mw_stack_dict_entry_v1 offsets
         private const val ENTRY_OWNER_OFF_OFFSET: Int = 0
         private const val ENTRY_OWNER_LEN_OFFSET: Int = 4
         private const val ENTRY_NAME_OFF_OFFSET: Int = 8
         private const val ENTRY_NAME_LEN_OFFSET: Int = 12
         private const val ENTRY_DESC_LEN_OFFSET: Int = 14
         private const val ENTRY_DESC_OFF_OFFSET: Int = 16
+
+        internal fun readProcStarttimeTicks(pid: Int): Long? = StackSlotBootstrapCodec.readProcStarttimeTicks(pid)
     }
 }

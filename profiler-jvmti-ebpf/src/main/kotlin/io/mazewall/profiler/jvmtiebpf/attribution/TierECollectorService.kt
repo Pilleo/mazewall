@@ -22,6 +22,8 @@ internal class TierECollectorService(
     private val loop = TierECollectorLoop(session, policy, onResolved = ::deliver, receiptClock = receiptClock)
     private val failure = AtomicReference<TierECollectorServiceFailure?>(null)
 
+    private val stateLock = Any()
+
     @Volatile
     private var stopRequested = false
     private var state = TierECollectorServiceState.NEW
@@ -33,11 +35,14 @@ internal class TierECollectorService(
     private var closeAttempts = 0L
     private var declaredProducerClosed: Boolean? = null
 
-    @Synchronized
     fun start() {
-        check(state == TierECollectorServiceState.NEW) { "Tier E collector service can only start once" }
-        state = TierECollectorServiceState.RUNNING
-        worker = threadFactory(Runnable(::collect)).also { it.start() }
+        val startedWorker =
+            synchronized(stateLock) {
+                check(state == TierECollectorServiceState.NEW) { "Tier E collector service can only start once" }
+                state = TierECollectorServiceState.RUNNING
+                threadFactory(Runnable(::collect)).also { worker = it }
+            }
+        startedWorker.start()
     }
 
     /**
@@ -46,24 +51,23 @@ internal class TierECollectorService(
      * [producerClosed] remains a caller-owned proof. Service-local delivery and collection failures
      * deliberately downgrade it before the loop delegates final evidence to the session.
      */
-    @Synchronized
     fun finish(
         definitionFile: Path,
         producerClosed: Boolean,
     ): TierEProfile = finishInternal(producerClosed) { loop.finish(definitionFile, it) }
 
-    @Synchronized
     fun finish(
         definitions: AgentDefinitionFile.Contents,
         producerClosed: Boolean,
     ): TierEProfile = finishInternal(producerClosed) { loop.finish(definitions, it) }
 
-    @Suppress("TooGenericExceptionCaught") // A failed finalization must never be retried as collection success.
+    // SUPPRESSION-RATIONALE: A failed finalization (including Error) must never be retried as collection success.
+    @Suppress("TooGenericExceptionCaught")
     private fun finishInternal(
         producerClosed: Boolean,
         finishLoop: (Boolean) -> TierEProfile,
     ): TierEProfile {
-        terminalFailure?.let { throw it }
+        synchronized(stateLock) { terminalFailure }?.let { throw it }
         return try {
             finishOnce(producerClosed, finishLoop)
         } catch (cause: Throwable) {
@@ -72,7 +76,7 @@ internal class TierECollectorService(
     }
 
     private fun failFinalization(cause: Throwable): Nothing {
-        terminalFailure = cause
+        synchronized(stateLock) { terminalFailure = cause }
         if (cause is InterruptedException) Thread.currentThread().interrupt()
         throw cause
     }
@@ -81,58 +85,70 @@ internal class TierECollectorService(
         producerClosed: Boolean,
         finishLoop: (Boolean) -> TierEProfile,
     ): TierEProfile {
-        terminalProfile?.let { return it }
-        check(state == TierECollectorServiceState.RUNNING) {
-            "Tier E collector service must be running before finish"
-        }
-        finishAttempts++
-        declaredProducerClosed = producerClosed
-        state = TierECollectorServiceState.STOPPING
-        stopRequested = true
-        val activeWorker = checkNotNull(worker)
+        val activeWorker =
+            synchronized(stateLock) {
+                terminalProfile?.let { return it }
+                check(state == TierECollectorServiceState.RUNNING) {
+                    "Tier E collector service must be running before finish"
+                }
+                finishAttempts++
+                declaredProducerClosed = producerClosed
+                state = TierECollectorServiceState.STOPPING
+                stopRequested = true
+                checkNotNull(worker)
+            }
         activeWorker.join(stopJoinMillis)
         if (activeWorker.isAlive) {
             failure.compareAndSet(null, TierECollectorServiceFailure.JOIN_TIMEOUT)
             activeWorker.interrupt()
             val profile = incompleteJoinTimeoutProfile()
-            terminalProfile = profile
-            state = TierECollectorServiceState.TERMINAL
+            synchronized(stateLock) {
+                terminalProfile = profile
+                state = TierECollectorServiceState.TERMINAL
+            }
             return profile
         }
         val profile = finishLoop(producerClosed && failure.get() == null)
         close()
-        terminalProfile = profile
-        state = TierECollectorServiceState.TERMINAL
+        synchronized(stateLock) {
+            terminalProfile = profile
+            state = TierECollectorServiceState.TERMINAL
+        }
         return profile
     }
 
-    @Synchronized
     fun metrics(): TierECollectorServiceMetrics =
-        TierECollectorServiceMetrics(
-            state = state,
-            policy = policy,
-            finishAttempts = finishAttempts,
-            closeAttempts = closeAttempts,
-            declaredProducerClosed = declaredProducerClosed,
-            failure = failure.get(),
-            workerAlive = worker?.isAlive == true,
-            loop = loop.metrics(),
-        )
+        synchronized(stateLock) {
+            TierECollectorServiceMetrics(
+                state = state,
+                policy = policy,
+                finishAttempts = finishAttempts,
+                closeAttempts = closeAttempts,
+                declaredProducerClosed = declaredProducerClosed,
+                failure = failure.get(),
+                workerAlive = worker?.isAlive == true,
+                loop = loop.metrics(),
+            )
+        }
 
-    @Synchronized
-    @Suppress("TooGenericExceptionCaught") // Retire independent owners without losing fatal or interrupted failures.
+    // SUPPRESSION-RATIONALE: Retire independent owners without losing fatal or interrupted failures.
+    @Suppress("TooGenericExceptionCaught")
     override fun close() {
-        closeAttempts++
-        if (retired) return
-        stopRequested = true
-        state = TierECollectorServiceState.STOPPING
+        val activeWorker =
+            synchronized(stateLock) {
+                closeAttempts++
+                if (retired) return
+                stopRequested = true
+                state = TierECollectorServiceState.STOPPING
+                worker
+            }
         var interrupted = Thread.interrupted()
         try {
-            worker?.let { activeWorker ->
-                activeWorker.join(stopJoinMillis)
-                if (activeWorker.isAlive) {
+            activeWorker?.let { w ->
+                w.join(stopJoinMillis)
+                if (w.isAlive) {
                     failure.compareAndSet(null, TierECollectorServiceFailure.JOIN_TIMEOUT)
-                    activeWorker.interrupt()
+                    w.interrupt()
                     error("Tier E collector worker has not retired")
                 }
             }
@@ -146,8 +162,10 @@ internal class TierECollectorService(
                 if (cause is InterruptedException) interrupted = true
             }
             cleanupFailure?.let { throw it }
-            retired = true
-            state = TierECollectorServiceState.TERMINAL
+            synchronized(stateLock) {
+                retired = true
+                state = TierECollectorServiceState.TERMINAL
+            }
         } catch (cause: InterruptedException) {
             Thread.currentThread().interrupt()
             throw cause
@@ -175,6 +193,8 @@ internal class TierECollectorService(
         }
     }
 
+    // SUPPRESSION-RATIONALE: User-supplied delivery callback exceptions must record DELIVERY failure and halt polling cleanly.
+    @Suppress("TooGenericExceptionCaught")
     private fun deliver(resolved: List<ResolvedSyscall>) {
         try {
             onResolved(resolved)

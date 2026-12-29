@@ -7,11 +7,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <jni.h>
 #include <jvmti.h>
 #include <mutex>
 #include <pthread.h>
-#include <sched.h>
 #include <string>
 #include <string_view>
 #include <unistd.h>
@@ -37,6 +37,9 @@ using Bind0Fn = void(JNICALL*)(JNIEnv*, jclass, jobject, jboolean, jboolean, job
 using ForkAndExecFn = jint(JNICALL*)(
     JNIEnv*, jobject, jint, jbyteArray, jbyteArray, jbyteArray, jint,
     jbyteArray, jint, jbyteArray, jintArray, jboolean);
+using FisOpen0Fn = void(JNICALL*)(JNIEnv*, jobject, jstring);
+using FosOpen0Fn = void(JNICALL*)(JNIEnv*, jobject, jstring, jboolean);
+using RafOpen0Fn = void(JNICALL*)(JNIEnv*, jobject, jstring, jint);
 
 // Immortal file-scope original function pointers (survive AgentState teardown).
 std::atomic<Open0Fn> g_orig_open0{nullptr};
@@ -51,6 +54,9 @@ std::atomic<Chmod0Fn> g_orig_chmod0{nullptr};
 std::atomic<Connect0Fn> g_orig_connect0{nullptr};
 std::atomic<Bind0Fn> g_orig_bind0{nullptr};
 std::atomic<ForkAndExecFn> g_orig_fork_and_exec{nullptr};
+std::atomic<FisOpen0Fn> g_orig_fis_open0{nullptr};
+std::atomic<FosOpen0Fn> g_orig_fos_open0{nullptr};
+std::atomic<RafOpen0Fn> g_orig_raf_open0{nullptr};
 
 enum class ThreadKind : uint8_t {
     Platform = 0u,
@@ -145,6 +151,13 @@ pthread_mutex_t g_state_mutex = PTHREAD_MUTEX_INITIALIZER;
 AgentState* g_state = nullptr;
 std::atomic<bool> g_accepting{false};
 
+// O(1) per-thread slot index hint (always validated against tid before use).
+thread_local uint32_t g_slot_hint = kMaxSlots;
+
+// Guaranteed OS-thread-exit slot release fallback alongside JVMTI ThreadEnd.
+pthread_key_t g_thread_exit_key{};
+std::atomic<bool> g_thread_exit_key_ready{false};
+
 constexpr jvmtiEvent kRegisteredEvents[] = {
     JVMTI_EVENT_VM_INIT,
     JVMTI_EVENT_VM_DEATH,
@@ -165,6 +178,40 @@ constexpr jvmtiEvent kRegisteredEvents[] = {
     }
     pthread_mutex_unlock(&g_state_mutex);
     return ref;
+}
+
+void on_pthread_exit(void* value) noexcept {
+    const auto tid = static_cast<int32_t>(reinterpret_cast<uintptr_t>(value));
+    const uint32_t hint = g_slot_hint;
+    g_slot_hint = kMaxSlots;
+    if (tid <= 0) {
+        return;
+    }
+    StateRef state = acquire_state();
+    if (!state) {
+        return;
+    }
+    state->table.release_slot(tid, hint);
+}
+
+void clear_active_slot_on_bailout() noexcept {
+    const int32_t tid = current_tid();
+    if (tid <= 0) {
+        return;
+    }
+    StateRef ref;
+    pthread_mutex_lock(&g_state_mutex);
+    if (g_state != nullptr) {
+        g_state->retain();
+        ref = StateRef(g_state);
+    }
+    pthread_mutex_unlock(&g_state_mutex);
+    if (!ref) {
+        return;
+    }
+    if (mw_stack_slot_v1* slot = ref->table.find_slot(tid, g_slot_hint); slot != nullptr) {
+        StackSlotTable::clear_slot(*slot);
+    }
 }
 
 [[nodiscard]] bool parse_agent_options(const char* options, std::string& bootstrap_out) {
@@ -222,7 +269,11 @@ constexpr jvmtiEvent kRegisteredEvents[] = {
 [[nodiscard]] std::optional<uint32_t> resolve_or_intern_method(
     AgentState& state,
     jmethodID method,
-    uint64_t generation) noexcept {
+    uint64_t generation,
+    bool* overflow_out = nullptr) noexcept {
+    if (overflow_out != nullptr) {
+        *overflow_out = false;
+    }
     const auto key = reinterpret_cast<uintptr_t>(method);
 
     {
@@ -259,7 +310,7 @@ constexpr jvmtiEvent kRegisteredEvents[] = {
     std::optional<uint32_t> entry_id;
     if (sig_err == JVMTI_ERROR_NONE && name_err == JVMTI_ERROR_NONE &&
         class_sig != nullptr && method_name != nullptr && method_desc != nullptr) {
-        entry_id = state.table.intern_method(class_sig, method_name, method_desc, 0u);
+        entry_id = state.table.intern_method(class_sig, method_name, method_desc, 0u, overflow_out);
     }
 
     if (class_sig != nullptr) {
@@ -305,20 +356,34 @@ constexpr jvmtiEvent kRegisteredEvents[] = {
 
 // Captures current thread stack into its TLS slot and arms BoundaryScope.
 // Always preserves caller errno; never holds JvmtiInFlightGuard across orig_*().
-void enter_boundary(JNIEnv* env, uint32_t binding_kind, BoundaryScope& out_scope) noexcept {
+void enter_boundary(
+    JNIEnv* env,
+    uint32_t binding_kind,
+    BoundaryScope& out_scope,
+    uint64_t primary_operand = 0u) noexcept {
+    const int saved_errno = errno;
     StateRef state = acquire_state();
     if (!state ||
         !state->vm_initialized.load(std::memory_order_acquire) ||
         state->shutting_down.load(std::memory_order_acquire)) {
+        if (!state || state->shutting_down.load(std::memory_order_acquire)) {
+            clear_active_slot_on_bailout();
+        }
+        errno = saved_errno;
         return;
     }
 
-    const int saved_errno = errno;
     const int32_t tid = current_tid();
-    mw_stack_slot_v1* slot = state->table.acquire_slot(tid);
+    mw_stack_slot_v1* slot = state->table.acquire_slot(tid, g_slot_hint);
     if (slot == nullptr) {
         errno = saved_errno;
         return;
+    }
+    g_slot_hint = state->table.index_of(slot);
+    if (g_thread_exit_key_ready.load(std::memory_order_acquire)) {
+        (void)pthread_setspecific(
+            g_thread_exit_key,
+            reinterpret_cast<const void*>(static_cast<uintptr_t>(static_cast<uint32_t>(tid))));
     }
 
     // Bind StateRef before SlotScope so slot_scope is always destroyed before AgentState.
@@ -346,7 +411,8 @@ void enter_boundary(JNIEnv* env, uint32_t binding_kind, BoundaryScope& out_scope
             gen_before,
             binding_kind,
             nullptr,
-            0u);
+            0u,
+            primary_operand);
         errno = saved_errno;
         return;
     }
@@ -361,7 +427,8 @@ void enter_boundary(JNIEnv* env, uint32_t binding_kind, BoundaryScope& out_scope
             gen_before,
             binding_kind,
             nullptr,
-            0u);
+            0u,
+            primary_operand);
         errno = saved_errno;
         return;
     }
@@ -373,7 +440,8 @@ void enter_boundary(JNIEnv* env, uint32_t binding_kind, BoundaryScope& out_scope
             gen_before,
             binding_kind,
             nullptr,
-            0u);
+            0u,
+            primary_operand);
         errno = saved_errno;
         return;
     }
@@ -396,7 +464,8 @@ void enter_boundary(JNIEnv* env, uint32_t binding_kind, BoundaryScope& out_scope
             gen_before,
             binding_kind,
             nullptr,
-            0u);
+            0u,
+            primary_operand);
         errno = saved_errno;
         return;
     }
@@ -405,19 +474,27 @@ void enter_boundary(JNIEnv* env, uint32_t binding_kind, BoundaryScope& out_scope
     uint32_t depth = static_cast<uint32_t>(raw_count);
     if (depth > kMaxFrames) {
         flags |= MW_SLOT_FLAG_TRUNCATED;
+        out_scope.state->table.record_truncated_frame();
         depth = kMaxFrames;
     }
 
     mw_stack_slot_frame_v1 out_frames[kMaxFrames]{};
     uint32_t out_depth = 0u;
     for (uint32_t i = 0; i < depth; ++i) {
+        if (out_scope.state->shutting_down.load(std::memory_order_acquire)) {
+            StackSlotTable::clear_slot(*slot);
+            errno = saved_errno;
+            return;
+        }
         if (raw_frames[i].method == nullptr) {
             flags |= MW_SLOT_FLAG_CAPTURE_FAILED;
             break;
         }
-        const auto entry_id = resolve_or_intern_method(*out_scope.state, raw_frames[i].method, gen_before);
+        bool dict_overflow = false;
+        const auto entry_id =
+            resolve_or_intern_method(*out_scope.state, raw_frames[i].method, gen_before, &dict_overflow);
         if (!entry_id.has_value()) {
-            flags |= MW_SLOT_FLAG_CAPTURE_FAILED;
+            flags |= dict_overflow ? MW_SLOT_FLAG_DICT_OVERFLOW : MW_SLOT_FLAG_CAPTURE_FAILED;
             break;
         }
         out_frames[out_depth].method_entry_id = *entry_id;
@@ -426,7 +503,7 @@ void enter_boundary(JNIEnv* env, uint32_t binding_kind, BoundaryScope& out_scope
     }
 
     const uint64_t gen_after = out_scope.state->table.current_symbol_generation();
-    if (gen_after != gen_before) {
+    if (gen_after != gen_before || out_scope.state->table.is_symbol_generation_invalidated()) {
         flags |= MW_SLOT_FLAG_GENERATION_INVALID;
     }
 
@@ -437,7 +514,8 @@ void enter_boundary(JNIEnv* env, uint32_t binding_kind, BoundaryScope& out_scope
         gen_after,
         binding_kind,
         out_frames,
-        out_depth);
+        out_depth,
+        primary_operand);
 
     errno = saved_errno;
 }
@@ -445,7 +523,7 @@ void enter_boundary(JNIEnv* env, uint32_t binding_kind, BoundaryScope& out_scope
 // JNI wrapper functions (exact HotSpot JDK 25 signatures).
 jint JNICALL wrap_open0(JNIEnv* env, jclass cls, jlong path, jint oflag, jint mode) {
     BoundaryScope scope;
-    enter_boundary(env, MW_BINDING_OPEN0, scope);
+    enter_boundary(env, MW_BINDING_OPEN0, scope, static_cast<uint64_t>(path));
     auto fn = g_orig_open0.load(std::memory_order_acquire);
     if (fn == nullptr) {
         errno = ENOSYS;
@@ -456,7 +534,7 @@ jint JNICALL wrap_open0(JNIEnv* env, jclass cls, jlong path, jint oflag, jint mo
 
 jint JNICALL wrap_openat0(JNIEnv* env, jclass cls, jint dfd, jlong path, jint oflag, jint mode) {
     BoundaryScope scope;
-    enter_boundary(env, MW_BINDING_OPENAT0, scope);
+    enter_boundary(env, MW_BINDING_OPENAT0, scope, static_cast<uint64_t>(path));
     auto fn = g_orig_openat0.load(std::memory_order_acquire);
     if (fn == nullptr) {
         errno = ENOSYS;
@@ -587,6 +665,39 @@ jint JNICALL wrap_fork_and_exec(
     return fn(env, self, mode, helperpath, prog, arg_block, argc, env_block, envc, dir, fds, redirect_error_stream);
 }
 
+void JNICALL wrap_fis_open0(JNIEnv* env, jobject self, jstring name) {
+    BoundaryScope scope;
+    enter_boundary(env, MW_BINDING_FIS_OPEN0, scope);
+    auto fn = g_orig_fis_open0.load(std::memory_order_acquire);
+    if (fn == nullptr) {
+        errno = ENOSYS;
+        return;
+    }
+    fn(env, self, name);
+}
+
+void JNICALL wrap_fos_open0(JNIEnv* env, jobject self, jstring name, jboolean append) {
+    BoundaryScope scope;
+    enter_boundary(env, MW_BINDING_FOS_OPEN0, scope);
+    auto fn = g_orig_fos_open0.load(std::memory_order_acquire);
+    if (fn == nullptr) {
+        errno = ENOSYS;
+        return;
+    }
+    fn(env, self, name, append);
+}
+
+void JNICALL wrap_raf_open0(JNIEnv* env, jobject self, jstring name, jint mode) {
+    BoundaryScope scope;
+    enter_boundary(env, MW_BINDING_RAF_OPEN0, scope);
+    auto fn = g_orig_raf_open0.load(std::memory_order_acquire);
+    if (fn == nullptr) {
+        errno = ENOSYS;
+        return;
+    }
+    fn(env, self, name, mode);
+}
+
 void JNICALL on_native_method_bind(
     jvmtiEnv* jvmti,
     JNIEnv* /*env*/,
@@ -697,6 +808,27 @@ void JNICALL on_native_method_bind(
                     *new_address_ptr = reinterpret_cast<void*>(&wrap_fork_and_exec);
                 }
             }
+        } else if (owner == "Ljava/io/FileInputStream;") {
+            if (name == "open0" && desc == "(Ljava/lang/String;)V") {
+                if (address != reinterpret_cast<void*>(&wrap_fis_open0)) {
+                    g_orig_fis_open0.store(reinterpret_cast<FisOpen0Fn>(address), std::memory_order_release);
+                    *new_address_ptr = reinterpret_cast<void*>(&wrap_fis_open0);
+                }
+            }
+        } else if (owner == "Ljava/io/FileOutputStream;") {
+            if (name == "open0" && desc == "(Ljava/lang/String;Z)V") {
+                if (address != reinterpret_cast<void*>(&wrap_fos_open0)) {
+                    g_orig_fos_open0.store(reinterpret_cast<FosOpen0Fn>(address), std::memory_order_release);
+                    *new_address_ptr = reinterpret_cast<void*>(&wrap_fos_open0);
+                }
+            }
+        } else if (owner == "Ljava/io/RandomAccessFile;") {
+            if (name == "open0" && desc == "(Ljava/lang/String;I)V") {
+                if (address != reinterpret_cast<void*>(&wrap_raf_open0)) {
+                    g_orig_raf_open0.store(reinterpret_cast<RafOpen0Fn>(address), std::memory_order_release);
+                    *new_address_ptr = reinterpret_cast<void*>(&wrap_raf_open0);
+                }
+            }
         }
     }
 
@@ -728,7 +860,8 @@ void JNICALL on_class_file_load_hook(
     }
     JvmtiInFlightGuard in_flight(*state);
     if (class_being_redefined != nullptr) {
-        state->table.bump_symbol_generation();
+        (void)state->table.bump_symbol_generation();
+        state->table.invalidate_symbol_generation();
     }
 }
 
@@ -738,7 +871,9 @@ void JNICALL on_thread_end(jvmtiEnv* /*jvmti*/, JNIEnv* /*env*/, jthread /*threa
         return;
     }
     JvmtiInFlightGuard in_flight(*state);
-    state->table.release_slot(current_tid());
+    const uint32_t hint = g_slot_hint;
+    g_slot_hint = kMaxSlots;
+    state->table.release_slot(current_tid(), hint);
 }
 
 void JNICALL on_vm_init(jvmtiEnv* /*jvmti*/, JNIEnv* env, jthread /*thread*/) {
@@ -792,11 +927,12 @@ void JNICALL on_vm_death(jvmtiEnv* jvmti, JNIEnv* /*env*/) {
         (void)jvmti->SetEventCallbacks(&empty, static_cast<jint>(sizeof(empty)));
     }
 
-    // Bounded wait (<= 50 ms) for in-flight JVMTI callbacks/captures to drain.
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
+    // Bounded wait (<= 500 ms) with 1 ms nanosleep backoff for in-flight JVMTI callbacks/captures to drain.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    const struct timespec backoff{0, 1'000'000L};
     while (state->jvmti_in_flight.load(std::memory_order_acquire) != 0u &&
            std::chrono::steady_clock::now() < deadline) {
-        ::sched_yield();
+        (void)::nanosleep(&backoff, nullptr);
     }
 }
 
@@ -845,6 +981,14 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char* options, void* 
     if (already_loaded) {
         std::fprintf(stderr, "mazewall-stack-slot: duplicate Agent_OnLoad rejected\n");
         return JNI_ERR;
+    }
+
+    if (!g_thread_exit_key_ready.load(std::memory_order_acquire)) {
+        if (pthread_key_create(&g_thread_exit_key, &on_pthread_exit) != 0) {
+            std::fprintf(stderr, "mazewall-stack-slot: failed to create pthread exit key\n");
+            return JNI_ERR;
+        }
+        g_thread_exit_key_ready.store(true, std::memory_order_release);
     }
 
     jvmtiEnv* jvmti = nullptr;

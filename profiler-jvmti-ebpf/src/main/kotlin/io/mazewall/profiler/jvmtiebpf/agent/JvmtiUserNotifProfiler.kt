@@ -3,24 +3,25 @@
 package io.mazewall.profiler.jvmtiebpf.agent
 
 import io.mazewall.enforcer.api.MazewallProcess
+import io.mazewall.profiler.api.MazewallProfiler
 import io.mazewall.profiler.api.ProfilingResult
 import io.mazewall.profiler.api.SandboxedProcessOutcome
 import io.mazewall.profiler.api.SubprocessProfileOptions
-import io.mazewall.profiler.internal.engine.SubprocessProfileRunner
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.Comparator
 
 /**
  * Unprivileged Architecture B runner combining `libmazewall_stack_slot.so` (per-thread seqlock TLS
- * slot + append-only dictionary) with `:profiler`'s `SUBPROCESS_USER_NOTIF` supervisor.
+ * slot + append-only dictionary) with `:profiler`'s public `MazewallProfiler.profileProcess` API
+ * (`SUBPROCESS_USER_NOTIF` supervisor).
  *
  * Requires no eBPF, no `CAP_BPF`, and no root. Syscall evidence in [ProfilingResult.behavior] is
  * kernel-authoritative; TLS stack descriptors are untrusted tracee memory requiring offline
  * `ADR-008` `corridor-plan` verification before enforcement.
  */
 internal object JvmtiUserNotifProfiler {
-    private const val BOOTSTRAP_FILE_NAME: String = "bootstrap.mwss"
+    private const val MAX_STDERR_SNIPPET_CHARS: Int = 2048
 
     internal fun agentPathArgument(
         agentLibrary: Path,
@@ -34,7 +35,16 @@ internal object JvmtiUserNotifProfiler {
     internal fun run(
         agentLibrary: Path,
         command: List<String>,
-    ): ProfilingResult<Int> = run(agentLibrary, command, SubprocessProfileOptions.defaults())
+        classpathEntries: List<Path> = emptyList(),
+    ): ProfilingResult<Int> {
+        val options =
+            SubprocessProfileOptions
+                .builder()
+                .jvmtiStackSlotAgent(agentLibrary.toAbsolutePath().normalize())
+                .jvmtiStackSlotClasspath(classpathEntries)
+                .build()
+        return run(agentLibrary, command, options)
+    }
 
     internal fun run(
         agentLibrary: Path,
@@ -42,36 +52,68 @@ internal object JvmtiUserNotifProfiler {
         options: SubprocessProfileOptions,
     ): ProfilingResult<Int> {
         val result = runProcess(agentLibrary, command, options)
-        return result.withValue(result.value.exitCode ?: -1)
+        val outcome = result.value
+        if (outcome.timedOut) {
+            val stderrSnippet = formatStderrSnippet(outcome.stderr)
+            throw IllegalStateException(
+                "JVMTI_USER_NOTIF child timed out" +
+                    if (stderrSnippet.isNotEmpty()) "; stderr:\n$stderrSnippet" else "",
+            )
+        }
+        val exitCode = outcome.exitCode ?: -1
+        if (exitCode != 0 && result.stackProfile.isEmpty()) {
+            val stderrSnippet = formatStderrSnippet(outcome.stderr)
+            if (stderrSnippet.isNotEmpty()) {
+                System.err.println(
+                    "JVMTI_USER_NOTIF child exited with code $exitCode and empty stack profile; stderr:\n$stderrSnippet",
+                )
+            }
+        }
+        return result.withValue(exitCode)
     }
 
-    // SUPPRESSION-RATIONALE: Captures primary failure (including Error) to attach temp-dir cleanup failures as suppressed before rethrowing.
-    @Suppress("TooGenericExceptionCaught")
     internal fun runProcess(
         agentLibrary: Path,
         command: List<String>,
-        options: SubprocessProfileOptions = SubprocessProfileOptions.defaults(),
+        options: SubprocessProfileOptions =
+            SubprocessProfileOptions
+                .builder()
+                .jvmtiStackSlotAgent(agentLibrary.toAbsolutePath().normalize())
+                .build(),
     ): ProfilingResult<SandboxedProcessOutcome> {
         require(command.isNotEmpty()) { "agent command must be non-empty" }
         require(Files.isRegularFile(agentLibrary)) { "agent library must be an existing file: $agentLibrary" }
+        val normalizedAgent = agentLibrary.toAbsolutePath().normalize()
+        val effectiveOptions =
+            if (options.jvmtiStackSlotAgent == normalizedAgent) {
+                options
+            } else {
+                SubprocessProfileOptions
+                    .builder()
+                    .timeout(options.timeout)
+                    .postExitDrainGrace(options.postExitDrainGrace)
+                    .maxObservations(options.maxObservations)
+                    .maxOutputBytes(options.maxOutputBytes)
+                    .stdinBytes(options.stdinBytes)
+                    .ioUringMode(options.ioUringMode)
+                    .jvmtiStackSlotAgent(normalizedAgent)
+                    .jvmtiStackSlotClasspath(options.jvmtiStackSlotClasspath)
+                    .build()
+            }
         val executable = resolveAbsoluteExecutable(command.first())
-        val ownedDir = Files.createTempDirectory("mazewall-stack-slot-")
-        val bootstrapPath = ownedDir.resolve(BOOTSTRAP_FILE_NAME)
-        var primaryFailure: Throwable? = null
-        try {
-            val agentArg = agentPathArgument(agentLibrary.toAbsolutePath().normalize(), bootstrapPath)
-            val fullArgs = listOf(agentArg) + command.drop(1)
-            val spec =
-                MazewallProcess
-                    .builder(executable, fullArgs)
-                    .buildSpec()
-            return SubprocessProfileRunner.runWithStackSlot(spec, options, bootstrapPath)
-        } catch (failure: Throwable) {
-            primaryFailure = failure
-            throw failure
-        } finally {
-            deleteOwnedTempDir(ownedDir, primaryFailure)
-        }
+        val spec =
+            MazewallProcess
+                .builder(executable, command.drop(1))
+                .buildSpec()
+        return MazewallProfiler.profileProcess(spec, effectiveOptions)
+    }
+
+    private fun formatStderrSnippet(stderr: ByteArray): String {
+        if (stderr.isEmpty()) return ""
+        return stderr
+            .toString(StandardCharsets.UTF_8)
+            .trim()
+            .take(MAX_STDERR_SNIPPET_CHARS)
     }
 
     private fun resolveAbsoluteExecutable(raw: String): Path {
@@ -97,19 +139,5 @@ internal object JvmtiUserNotifProfiler {
         require(!text.contains(',') && !text.contains('%') && text.none(Char::isWhitespace)) {
             "$label must not contain a comma, percent, or whitespace: $text"
         }
-    }
-
-    private fun deleteOwnedTempDir(
-        ownedDir: Path,
-        primaryFailure: Throwable?,
-    ) {
-        val cleanupFailure =
-            io.mazewall.platform.fd.FailureBoundary.captureThrowable {
-                Files.walk(ownedDir).use { paths ->
-                    paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
-                }
-            } ?: return
-        if (primaryFailure == null) throw cleanupFailure
-        primaryFailure.addSuppressed(cleanupFailure)
     }
 }

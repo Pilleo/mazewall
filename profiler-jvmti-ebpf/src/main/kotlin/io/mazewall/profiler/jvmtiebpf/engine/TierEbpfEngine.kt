@@ -29,6 +29,7 @@ import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
 
 /**
  * Pure-Kotlin eBPF engine for Tier E context attribution.
@@ -56,7 +57,8 @@ internal class TierEbpfEngine(
         }
         return {
             val line = synchronized(lifecycleLock) {
-                val installed = requireInstalled()
+                check(lifecycle == Lifecycle.ATTACHED) { "engine is not installed" }
+                val installed = requireNotNull(resources)
                 check(installed.boundaryInitialized && installed.boundaryInstallation == installation) { "boundary installation identity unavailable" }
                 val control = decodeLiveBoundaryControl(readBoundaryControl(installed))
                 installed.boundaryOrdinal = Math.incrementExact(installed.boundaryOrdinal)
@@ -301,7 +303,7 @@ internal class TierEbpfEngine(
             architecture: String = System.getProperty("os.arch"),
         ): TierESysEnterAttachmentBackend =
             when (configured) {
-            TierESysEnterAttachmentBackend.AUTO -> when (architecture.lowercase()) {
+            TierESysEnterAttachmentBackend.AUTO -> when (architecture.lowercase(Locale.ROOT)) {
                 "amd64", "x86_64" -> TierESysEnterAttachmentBackend.DIRECT_RAW_TRACEPOINT
                 else -> TierESysEnterAttachmentBackend.PERF_TRACEPOINT_COMPAT
             }
@@ -1045,7 +1047,7 @@ internal class TierEbpfEngine(
             lookupHelperCalls = program?.lookupHelperCalls ?: 0,
             updateHelperCalls = program?.updateHelperCalls ?: 0,
             digest = program?.sha256 ?: "not-attached",
-            backend = program?.backend?.name?.lowercase() ?: "not-attached",
+            backend = program?.backend?.name?.lowercase(Locale.ROOT) ?: "not-attached",
             attached = program != null,
         )
     }
@@ -1167,7 +1169,8 @@ internal class TierEbpfEngine(
     private fun setCaptureAdmission(enabled: Boolean) =
         synchronized(lifecycleLock) {
         check(options.allTargetCapture) { "capture admission is only available in all-target mode" }
-        val installed = requireInstalled()
+        check(lifecycle == Lifecycle.ATTACHED) { "engine is not installed" }
+        val installed = requireNotNull(resources)
         Arena.ofConfined().use { arena ->
             val key = intSeg(arena, 0)
             val current = arena.allocate(ALL_TARGET_SESSION_BYTES.toLong(), 4)

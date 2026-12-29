@@ -22,15 +22,34 @@ namespace {
 void test_abi_layout() {
     assert(sizeof(mw_stack_slot_bootstrap_v1) == 64);
     assert(sizeof(mw_stack_slot_frame_v1) == 8);
-    assert(sizeof(mw_stack_slot_v1) == 576);
+    assert(sizeof(mw_stack_slot_v1) == 1088);
     assert(alignof(mw_stack_slot_v1) == 64);
     assert(sizeof(mw_stack_dict_entry_v1) == 24);
-    assert(sizeof(mw_stack_dict_v1) == 1146888);
+    assert(sizeof(mw_stack_dict_v1) == 1146904);
+
+    assert(offsetof(mw_stack_slot_v1, seq) == 0);
+    assert(offsetof(mw_stack_slot_v1, tid) == 8);
+    assert(offsetof(mw_stack_slot_v1, flags) == 12);
+    assert(offsetof(mw_stack_slot_v1, invocation_id) == 16);
+    assert(offsetof(mw_stack_slot_v1, symbol_generation) == 24);
+    assert(offsetof(mw_stack_slot_v1, primary_operand) == 32);
+    assert(offsetof(mw_stack_slot_v1, binding_kind) == 40);
+    assert(offsetof(mw_stack_slot_v1, depth) == 44);
+    assert(offsetof(mw_stack_slot_v1, frames) == 48);
+
+    assert(offsetof(mw_stack_dict_v1, entry_count) == 0);
+    assert(offsetof(mw_stack_dict_v1, string_bytes_used) == 4);
+    assert(offsetof(mw_stack_dict_v1, slot_overflow_count) == 8);
+    assert(offsetof(mw_stack_dict_v1, dict_entry_overflow_count) == 12);
+    assert(offsetof(mw_stack_dict_v1, dict_string_overflow_count) == 16);
+    assert(offsetof(mw_stack_dict_v1, truncated_frame_count) == 20);
+    assert(offsetof(mw_stack_dict_v1, entries) == 24);
+    assert(offsetof(mw_stack_dict_v1, strings) == 98328);
 
     assert(kBootstrapMagic == 0x4D575353u);
-    assert(kBootstrapVersion == 1u);
+    assert(kBootstrapVersion == 2u);
     assert(kMaxSlots == 256u);
-    assert(kMaxFrames == 64u);
+    assert(kMaxFrames == 128u);
     assert(kMaxDictEntries == 4096u);
     assert(kMaxDictStringBytes == 1048576u);
 
@@ -39,12 +58,18 @@ void test_abi_layout() {
     assert(MW_SLOT_FLAG_TRUNCATED == (1u << 2));
     assert(MW_SLOT_FLAG_CAPTURE_FAILED == (1u << 3));
     assert(MW_SLOT_FLAG_GENERATION_INVALID == (1u << 4));
+    assert(MW_SLOT_FLAG_DICT_OVERFLOW == (1u << 5));
+
+    assert(MW_BINDING_FIS_OPEN0 == 13u);
+    assert(MW_BINDING_FOS_OPEN0 == 14u);
+    assert(MW_BINDING_RAF_OPEN0 == 15u);
 }
 
 void test_slot_acquire_publish_clear_release() {
     StackSlotTable table;
     assert(table.acquire_slot(0) == nullptr);
     assert(table.acquire_slot(-1) == nullptr);
+    assert(table.dict()->slot_overflow_count.load(std::memory_order_acquire) == 0u);
 
     const int32_t tid = 4242;
     mw_stack_slot_v1* slot = table.acquire_slot(tid);
@@ -52,10 +77,13 @@ void test_slot_acquire_publish_clear_release() {
     assert(slot->tid.load(std::memory_order_acquire) == tid);
     assert((slot->seq.load(std::memory_order_acquire) & 1u) == 0u);
     assert(slot->flags == 0u);
+    assert(slot->primary_operand == 0u);
     assert(slot->depth == 0u);
 
     // Re-acquiring for the same tid returns the same slot.
     assert(table.acquire_slot(tid) == slot);
+    assert(table.index_of(slot) < kMaxSlots);
+    assert(table.find_slot(tid, table.index_of(slot)) == slot);
 
     mw_stack_slot_frame_v1 frames[2] = {
         {10u, 7},
@@ -69,13 +97,15 @@ void test_slot_acquire_publish_clear_release() {
         table.current_symbol_generation(),
         MW_BINDING_OPENAT0,
         frames,
-        2u);
+        2u,
+        0xCAFEBABE12345678ULL);
 
     const uint64_t seq_after = slot->seq.load(std::memory_order_acquire);
     assert((seq_after & 1u) == 0u);
     assert(seq_after == seq_before + 2u);
     assert(slot->flags == MW_SLOT_FLAG_ACTIVE);
     assert(slot->invocation_id == 99u);
+    assert(slot->primary_operand == 0xCAFEBABE12345678ULL);
     assert(slot->binding_kind == MW_BINDING_OPENAT0);
     assert(slot->depth == 2u);
     assert(slot->frames[0].method_entry_id == 10u && slot->frames[0].bci == 7);
@@ -97,6 +127,10 @@ void test_slot_acquire_publish_clear_release() {
         static_cast<uint32_t>(big.size()));
     assert(slot->depth == kMaxFrames);
     assert(slot->frames[kMaxFrames - 1].method_entry_id == kMaxFrames);
+    assert(slot->primary_operand == 0u);
+
+    table.record_truncated_frame();
+    assert(table.dict()->truncated_frame_count.load(std::memory_order_acquire) == 1u);
 
     // RAII SlotScope clears ACTIVE and preserves errno.
     {
@@ -108,6 +142,7 @@ void test_slot_acquire_publish_clear_release() {
     assert(slot->flags == 0u);
     assert(slot->depth == 0u);
     assert(slot->invocation_id == 0u);
+    assert(slot->primary_operand == 0u);
     assert(slot->binding_kind == MW_BINDING_UNKNOWN);
 
     // Release clears tid to 0 and makes the slot reusable.
@@ -117,6 +152,45 @@ void test_slot_acquire_publish_clear_release() {
     assert(slot->flags == 0u);
     assert(slot->depth == 0u);
     assert(table.find_slot(tid) == nullptr);
+}
+
+void test_slot_overflow_counter() {
+    StackSlotTable table;
+    for (uint32_t i = 0; i < kMaxSlots; ++i) {
+        assert(table.acquire_slot(static_cast<int32_t>(i + 1u)) != nullptr);
+    }
+    assert(table.dict()->slot_overflow_count.load(std::memory_order_acquire) == 0u);
+    assert(table.acquire_slot(static_cast<int32_t>(kMaxSlots + 1u)) == nullptr);
+    assert(table.dict()->slot_overflow_count.load(std::memory_order_acquire) == 1u);
+    assert(table.acquire_slot(static_cast<int32_t>(kMaxSlots + 2u)) == nullptr);
+    assert(table.dict()->slot_overflow_count.load(std::memory_order_acquire) == 2u);
+}
+
+void test_odd_seq_reentrancy_refusal() {
+    StackSlotTable table;
+    mw_stack_slot_v1* slot = table.acquire_slot(3333);
+    assert(slot != nullptr);
+
+    const mw_stack_slot_frame_v1 frames[1] = {{7u, 11}};
+    StackSlotTable::publish_slot(*slot, MW_SLOT_FLAG_ACTIVE, 55u, 1u, MW_BINDING_OPEN0, frames, 1u, 0x1111ULL);
+    assert((slot->seq.load(std::memory_order_acquire) & 1u) == 0u);
+
+    // Simulate an interrupted write leaving seq odd.
+    const uint64_t odd_seq = slot->seq.load(std::memory_order_acquire) + 1u;
+    slot->seq.store(odd_seq, std::memory_order_release);
+
+    // publish_slot must refuse to overwrite or flip odd seq back to even.
+    StackSlotTable::publish_slot(*slot, 0u, 999u, 2u, MW_BINDING_CONNECT0, nullptr, 0u, 0x2222ULL);
+    assert(slot->seq.load(std::memory_order_acquire) == odd_seq);
+    assert(slot->flags == MW_SLOT_FLAG_ACTIVE);
+    assert(slot->invocation_id == 55u);
+    assert(slot->binding_kind == MW_BINDING_OPEN0);
+    assert(slot->primary_operand == 0x1111ULL);
+    assert(slot->depth == 1u);
+
+    // Restore even seq before releasing.
+    slot->seq.store(odd_seq + 1u, std::memory_order_release);
+    table.release_slot(3333);
 }
 
 void test_virtual_thread_flag() {
@@ -159,9 +233,9 @@ void test_seqlock_concurrent_no_torn_reads() {
     std::thread writer([&]() {
         for (uint64_t iter = 0; iter < 50000; ++iter) {
             if ((iter & 1u) == 0u) {
-                StackSlotTable::publish_slot(*slot, MW_SLOT_FLAG_ACTIVE, 1u, 1u, MW_BINDING_OPEN0, frames_a, 8u);
+                StackSlotTable::publish_slot(*slot, MW_SLOT_FLAG_ACTIVE, 1u, 1u, MW_BINDING_OPEN0, frames_a, 8u, 0xAAAULL);
             } else {
-                StackSlotTable::publish_slot(*slot, MW_SLOT_FLAG_ACTIVE, 2u, 1u, MW_BINDING_CONNECT0, frames_b, 8u);
+                StackSlotTable::publish_slot(*slot, MW_SLOT_FLAG_ACTIVE, 2u, 1u, MW_BINDING_CONNECT0, frames_b, 8u, 0xBBBULL);
             }
         }
         done.store(true, std::memory_order_release);
@@ -175,6 +249,7 @@ void test_seqlock_concurrent_no_torn_reads() {
                 continue;
             }
             const uint64_t inv = slot->invocation_id;
+            const uint64_t operand = slot->primary_operand;
             const uint32_t bk = slot->binding_kind;
             const uint32_t depth = slot->depth;
             mw_stack_slot_frame_v1 copy[8]{};
@@ -189,6 +264,7 @@ void test_seqlock_concurrent_no_torn_reads() {
             }
             if (inv == 1u) {
                 assert(bk == MW_BINDING_OPEN0);
+                assert(operand == 0xAAAULL);
                 assert(depth == 8u);
                 for (uint32_t i = 0; i < 8u; ++i) {
                     assert(copy[i].method_entry_id == 100u + i);
@@ -196,6 +272,7 @@ void test_seqlock_concurrent_no_torn_reads() {
                 }
             } else if (inv == 2u) {
                 assert(bk == MW_BINDING_CONNECT0);
+                assert(operand == 0xBBBULL);
                 assert(depth == 8u);
                 for (uint32_t i = 0; i < 8u; ++i) {
                     assert(copy[i].method_entry_id == 200u + i);
@@ -214,9 +291,13 @@ void test_seqlock_concurrent_no_torn_reads() {
 
 void test_dictionary_dedup_and_bounds() {
     StackSlotTable table;
-    auto id1 = table.intern_method("Lcom/example/Foo;", "bar", "()V");
-    auto id2 = table.intern_method("Lcom/example/Foo;", "bar", "()V");
-    auto id3 = table.intern_method("Lcom/example/Foo;", "baz", "(I)I");
+    bool overflow = true;
+    auto id1 = table.intern_method("Lcom/example/Foo;", "bar", "()V", 0u, &overflow);
+    assert(!overflow);
+    auto id2 = table.intern_method("Lcom/example/Foo;", "bar", "()V", 0u, &overflow);
+    assert(!overflow);
+    auto id3 = table.intern_method("Lcom/example/Foo;", "baz", "(I)I", 0u, &overflow);
+    assert(!overflow);
     assert(id1.has_value());
     assert(id2.has_value());
     assert(id3.has_value());
@@ -225,29 +306,37 @@ void test_dictionary_dedup_and_bounds() {
     assert(*id3 == 1u);
     assert(table.dict()->entry_count.load(std::memory_order_acquire) == 2u);
 
-    // Reject oversized single field (> UINT16_MAX).
+    // Reject oversized single field (> UINT16_MAX) without marking overflow.
     std::string huge(70000u, 'a');
-    assert(!table.intern_method(huge, "m", "()V").has_value());
+    assert(!table.intern_method(huge, "m", "()V", 0u, &overflow).has_value());
+    assert(!overflow);
+    assert(table.dict()->dict_entry_overflow_count.load(std::memory_order_acquire) == 0u);
+    assert(table.dict()->dict_string_overflow_count.load(std::memory_order_acquire) == 0u);
 
-    // Fill dictionary to kMaxDictEntries and verify overflow returns nullopt.
+    // Fill dictionary to kMaxDictEntries and verify overflow returns nullopt + increments counter.
     for (uint32_t i = 2u; i < kMaxDictEntries; ++i) {
         auto id = table.intern_method("LTest;", "m" + std::to_string(i), "()V");
         assert(id.has_value() && *id == i);
     }
     assert(table.dict()->entry_count.load(std::memory_order_acquire) == kMaxDictEntries);
-    assert(!table.intern_method("LTest;", "overflow", "()V").has_value());
+    assert(!table.intern_method("LTest;", "overflow", "()V", 0u, &overflow).has_value());
+    assert(overflow);
+    assert(table.dict()->dict_entry_overflow_count.load(std::memory_order_acquire) == 1u);
 
-    // Verify string pool overflow returns nullopt.
+    // Verify string pool overflow returns nullopt + increments counter.
     StackSlotTable str_table;
     std::string chunk(60000u, 'x');
     bool saw_overflow = false;
     for (uint32_t i = 0; i < 30u; ++i) {
-        if (!str_table.intern_method(chunk, "m" + std::to_string(i), "()V").has_value()) {
+        bool str_ov = false;
+        if (!str_table.intern_method(chunk, "m" + std::to_string(i), "()V", 0u, &str_ov).has_value()) {
+            assert(str_ov);
             saw_overflow = true;
             break;
         }
     }
     assert(saw_overflow);
+    assert(str_table.dict()->dict_string_overflow_count.load(std::memory_order_acquire) == 1u);
 }
 
 void test_bootstrap_path_and_atomic_write() {
@@ -261,6 +350,7 @@ void test_bootstrap_path_and_atomic_write() {
     char dir_tmpl[] = "/tmp/mw-stack-slot-test-XXXXXX";
     char* dir = ::mkdtemp(dir_tmpl);
     assert(dir != nullptr);
+    assert(::chmod(dir, 0700) == 0);
     const std::string path = std::string(dir) + "/bootstrap.bin";
 
     StackSlotTable table;
@@ -286,6 +376,12 @@ void test_bootstrap_path_and_atomic_write() {
     // Second write to same path must fail because of RENAME_NOREPLACE.
     std::string err2;
     assert(!write_bootstrap_file(path, expected, &err2));
+
+    // Group/world-writable parent directory must be rejected.
+    assert(::chmod(dir, 0770) == 0);
+    std::string err3;
+    const std::string path2 = std::string(dir) + "/bootstrap2.bin";
+    assert(!write_bootstrap_file(path2, expected, &err3));
 
     ::unlink(path.c_str());
     ::rmdir(dir);
@@ -316,7 +412,7 @@ void test_nested_slot_scope_save_restore_2_and_3_levels() {
         assert(!meta->in_enter_boundary);
 
         StackSlotTable::publish_slot(
-            *slot, MW_SLOT_FLAG_ACTIVE, 1001u, gen, MW_BINDING_OPEN0, outer_frames, 2u);
+            *slot, MW_SLOT_FLAG_ACTIVE, 1001u, gen, MW_BINDING_OPEN0, outer_frames, 2u, 0x1001ULL);
         const uint64_t seq_outer = slot->seq.load(std::memory_order_acquire);
         assert((seq_outer & 1u) == 0u);
 
@@ -329,10 +425,11 @@ void test_nested_slot_scope_save_restore_2_and_3_levels() {
             assert(seq_mid_clear > seq_outer);
             assert(slot->flags == 0u);
             assert(slot->depth == 0u);
+            assert(slot->primary_operand == 0u);
             assert(meta->nesting_depth == 2u);
 
             StackSlotTable::publish_slot(
-                *slot, MW_SLOT_FLAG_ACTIVE, 1002u, gen, MW_BINDING_OPENAT0, mid_frames, 2u);
+                *slot, MW_SLOT_FLAG_ACTIVE, 1002u, gen, MW_BINDING_OPENAT0, mid_frames, 2u, 0x1002ULL);
             const uint64_t seq_mid = slot->seq.load(std::memory_order_acquire);
             assert(seq_mid > seq_mid_clear);
 
@@ -347,31 +444,33 @@ void test_nested_slot_scope_save_restore_2_and_3_levels() {
                 assert(meta->nesting_depth == 3u);
 
                 StackSlotTable::publish_slot(
-                    *slot, MW_SLOT_FLAG_ACTIVE, 1003u, gen, MW_BINDING_CONNECT0, inner_frames, 1u);
+                    *slot, MW_SLOT_FLAG_ACTIVE, 1003u, gen, MW_BINDING_CONNECT0, inner_frames, 1u, 0x1003ULL);
                 const uint64_t seq_inner = slot->seq.load(std::memory_order_acquire);
                 assert(seq_inner > seq_inner_clear);
                 errno = EPERM;
             }
             assert(errno == EPERM);
-            // Middle slot restored with monotonic seq bump.
+            // Middle slot restored with monotonic seq bump and primary_operand preserved.
             const uint64_t seq_mid_restored = slot->seq.load(std::memory_order_acquire);
             assert((seq_mid_restored & 1u) == 0u);
             assert(seq_mid_restored > seq_mid);
             assert(meta->nesting_depth == 2u);
             assert(slot->flags == MW_SLOT_FLAG_ACTIVE);
             assert(slot->invocation_id == 1002u);
+            assert(slot->primary_operand == 0x1002ULL);
             assert(slot->binding_kind == MW_BINDING_OPENAT0);
             assert(slot->depth == 2u);
             assert(slot->frames[0].method_entry_id == 20u && slot->frames[0].bci == 3);
             assert(slot->frames[1].method_entry_id == 21u && slot->frames[1].bci == 4);
         }
 
-        // Outer slot restored with monotonic seq bump.
+        // Outer slot restored with monotonic seq bump and primary_operand preserved.
         const uint64_t seq_outer_restored = slot->seq.load(std::memory_order_acquire);
         assert((seq_outer_restored & 1u) == 0u);
         assert(meta->nesting_depth == 1u);
         assert(slot->flags == MW_SLOT_FLAG_ACTIVE);
         assert(slot->invocation_id == 1001u);
+        assert(slot->primary_operand == 0x1001ULL);
         assert(slot->binding_kind == MW_BINDING_OPEN0);
         assert(slot->depth == 2u);
         assert(slot->frames[0].method_entry_id == 10u && slot->frames[0].bci == 1);
@@ -384,10 +483,11 @@ void test_nested_slot_scope_save_restore_2_and_3_levels() {
     assert(slot->flags == 0u);
     assert(slot->depth == 0u);
     assert(slot->invocation_id == 0u);
+    assert(slot->primary_operand == 0u);
     table.release_slot(5001);
 }
 
-void test_nested_generation_bump_and_shutdown_and_self_reentrant() {
+void test_nested_generation_bump_and_invalidation_latch_and_shutdown() {
     // 1. Symbol generation bump sets MW_SLOT_FLAG_GENERATION_INVALID on restore.
     {
         StackSlotTable table;
@@ -420,7 +520,37 @@ void test_nested_generation_bump_and_shutdown_and_self_reentrant() {
         table.release_slot(5002);
     }
 
-    // 2. Virtual thread outer slot does NOT get MW_SLOT_FLAG_GENERATION_INVALID on restore.
+    // 2. Fail-closed invalidate_symbol_generation() latch sets MW_SLOT_FLAG_GENERATION_INVALID even without bump.
+    {
+        StackSlotTable table;
+        assert(!table.is_symbol_generation_invalidated());
+        std::atomic<bool> shutting_down{false};
+        mw_stack_slot_v1* slot = table.acquire_slot(5007);
+        assert(slot != nullptr);
+        const mw_stack_slot_frame_v1 outer_frames[1] = {{43u, 1}};
+        const uint64_t gen0 = table.current_symbol_generation();
+
+        {
+            StackSlotTable::SlotScope outer(&table, slot, &shutting_down);
+            assert(outer.enter() == EnterAction::Capture);
+            StackSlotTable::publish_slot(
+                *slot, MW_SLOT_FLAG_ACTIVE, 2007u, gen0, MW_BINDING_OPEN0, outer_frames, 1u);
+
+            {
+                StackSlotTable::SlotScope inner(&table, slot, &shutting_down);
+                assert(inner.enter() == EnterAction::Capture);
+                table.invalidate_symbol_generation();
+                assert(table.is_symbol_generation_invalidated());
+            }
+
+            assert((slot->flags & MW_SLOT_FLAG_ACTIVE) != 0u);
+            assert((slot->flags & MW_SLOT_FLAG_GENERATION_INVALID) != 0u);
+        }
+        assert(table.is_symbol_generation_invalidated());
+        table.release_slot(5007);
+    }
+
+    // 3. Virtual thread outer slot does NOT get MW_SLOT_FLAG_GENERATION_INVALID on restore.
     {
         StackSlotTable table;
         std::atomic<bool> shutting_down{false};
@@ -444,6 +574,7 @@ void test_nested_generation_bump_and_shutdown_and_self_reentrant() {
                 StackSlotTable::SlotScope inner(&table, slot, &shutting_down);
                 assert(inner.enter() == EnterAction::Capture);
                 (void)table.bump_symbol_generation();
+                table.invalidate_symbol_generation();
             }
 
             assert((slot->flags & MW_SLOT_FLAG_VIRTUAL_THREAD) != 0u);
@@ -453,7 +584,7 @@ void test_nested_generation_bump_and_shutdown_and_self_reentrant() {
         table.release_slot(5003);
     }
 
-    // 3. shutting_down == true clears instead of restoring.
+    // 4. shutting_down == true clears instead of restoring.
     {
         StackSlotTable table;
         std::atomic<bool> shutting_down{false};
@@ -480,7 +611,7 @@ void test_nested_generation_bump_and_shutdown_and_self_reentrant() {
         table.release_slot(5004);
     }
 
-    // 4. in_enter_boundary == true skips self-reentrant entry without mutating depth or slot.
+    // 5. in_enter_boundary == true skips self-reentrant entry without mutating depth or slot.
     {
         StackSlotTable table;
         std::atomic<bool> shutting_down{false};
@@ -529,7 +660,7 @@ void test_nesting_depth_cap_still_restores_outer_slot() {
         auto s = std::make_unique<StackSlotTable::SlotScope>(&table, slot, &shutting_down);
         assert(s->enter() == EnterAction::Capture);
         StackSlotTable::publish_slot(
-            *slot, MW_SLOT_FLAG_ACTIVE, 5000u + i, gen, MW_BINDING_OPEN0, outer_frames, 1u);
+            *slot, MW_SLOT_FLAG_ACTIVE, 5000u + i, gen, MW_BINDING_OPEN0, outer_frames, 1u, 0x5000ULL + i);
         scopes.push_back(std::move(s));
     }
     assert(meta->nesting_depth == kMaxNestingDepth);
@@ -552,6 +683,7 @@ void test_nesting_depth_cap_still_restores_outer_slot() {
     assert(meta->nesting_depth == kMaxNestingDepth);
     assert(slot->flags == MW_SLOT_FLAG_ACTIVE);
     assert(slot->invocation_id == 5000u + kMaxNestingDepth - 1u);
+    assert(slot->primary_operand == 0x5000ULL + kMaxNestingDepth - 1u);
     assert(slot->depth == 1u);
     assert(slot->frames[0].method_entry_id == 900u && slot->frames[0].bci == 12);
 
@@ -568,12 +700,14 @@ void test_nesting_depth_cap_still_restores_outer_slot() {
 int main() {
     test_abi_layout();
     test_slot_acquire_publish_clear_release();
+    test_slot_overflow_counter();
+    test_odd_seq_reentrancy_refusal();
     test_virtual_thread_flag();
     test_seqlock_concurrent_no_torn_reads();
     test_dictionary_dedup_and_bounds();
     test_bootstrap_path_and_atomic_write();
     test_nested_slot_scope_save_restore_2_and_3_levels();
-    test_nested_generation_bump_and_shutdown_and_self_reentrant();
+    test_nested_generation_bump_and_invalidation_latch_and_shutdown();
     test_nesting_depth_cap_still_restores_outer_slot();
     std::puts("stack_slot_table_test: PASS");
     return 0;

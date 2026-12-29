@@ -1,0 +1,11 @@
+{
+    global:
+        Agent_OnLoad;
+        Agent_OnUnload;
+        mazewall_stack_marker;
+        mazewall_stack_marker_v2;
+        mazewall_symbolization_replacement_begin;
+        mazewall_symbolization_replacement_end;
+    local:
+        *;
+};

@@ -178,16 +178,24 @@ class SecurityCheckTest {
                 "enforcer/src/main/kotlin/BadEnv.kt" to "val t = System.getenv(\"GITHUB_TOKEN\")\n",
                 "enforcer/src/main/kotlin/BadArena.kt" to "val a = NativeArena.ofConfined().apply { }\n",
                 "enforcer/native/src/bad.c" to "int main() { int f = $tsync | $newListener; strcpy(a, b); getenv(\"GITHUB_TOKEN\"); return 0; }\n",
+                "profiler/native/src/bad_slot.cpp" to "void f() { strcpy(a, b); }\n",
+                "profiler-jvmti-ebpf/src/tooling/kotlin/BadTool.kt" to "fun f() { Runtime.getRuntime().exec(\"id\") }\n",
+                "profiler-jvmti-ebpf/src/main/kotlin/BadMain.kt" to "val t = System.getenv(\"GITHUB_TOKEN\")\n",
+                "enforcer/native/tools/bad_probe.cpp" to "void g() { sprintf(buf, \"%s\", s); }\n",
             ),
         )
         val violations = SecurityCheck.checkZone0SourcePatterns(badRepo.root)
-        assertEquals(12, violations.size, "Expected 12 violations, got: $violations")
+        assertEquals(16, violations.size, "Expected 16 violations, got: $violations")
         assertTrue(violations.any { "TSYNC" in it && "NEW_LISTENER" in it })
         assertTrue(violations.count { "sock_filter" in it } == 5)
         assertTrue(violations.any { "Runtime.getRuntime().exec(" in it })
         assertTrue(violations.any { "System.getenv(\"GITHUB_TOKEN\")" in it })
         assertTrue(violations.any { "NativeArena.ofConfined/Shared()" in it })
-        assertTrue(violations.any { "unsafe C string function" in it })
+        assertTrue(violations.count { "unsafe C string function" in it } == 3)
         assertTrue(violations.any { "getenv(\"GITHUB_TOKEN\")" in it })
+        assertTrue(violations.any { "profiler/native/src/bad_slot.cpp" in it })
+        assertTrue(violations.any { "profiler-jvmti-ebpf/src/tooling/kotlin/BadTool.kt" in it })
+        assertTrue(violations.any { "profiler-jvmti-ebpf/src/main/kotlin/BadMain.kt" in it })
+        assertTrue(violations.any { "enforcer/native/tools/bad_probe.cpp" in it })
     }
 }
