@@ -5,7 +5,9 @@ package io.mazewall.profiler.testing
 import io.mazewall.enforcer.api.BaseIntegrationTest
 import io.mazewall.enforcer.api.IsolatedProcessTester
 import io.mazewall.enforcer.api.NeedsFreshJvm
+import io.mazewall.ffi.NativeConstants
 import io.mazewall.platform.engine.LinuxNative
+import io.mazewall.platform.engine.NativeEngine
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.NativeArg
 import io.mazewall.platform.syscall.Syscall
@@ -19,6 +21,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.time.Duration
 
@@ -86,27 +89,52 @@ class TestProfilerBlindSpotKernelTest : BaseIntegrationTest() {
                 .scopeName("io-uring-default")
                 .orphanWindow(Duration.ZERO)
                 .build()
-        val err =
-            assertThrows<MazewallAssertionError> {
-                TestProfiler.assertIoBoundary(defaultSpec) {
-                    // Null params returns EFAULT cleanly without creating a ring FD; USER_NOTIF still fires on entry.
+        if (isIoUringPreBlockedByOuterSeccomp(native, ioUringSetupNr)) {
+            val res =
+                TestProfiler.assertIoBoundaryValue(defaultSpec) {
                     native.raw.syscall(ioUringSetupNr, NativeArg.LongArg(8L), NativeArg.NullArg)
                 }
-            }
-        assertTrue(
-            err.violations.any { it.rule == ViolationRule.UNOBSERVABLE_IO_URING_BYPASS },
-            "Expected UNOBSERVABLE_IO_URING_BYPASS, got: ${err.violations}",
-        )
+            assertTrue(
+                res is LinuxNative.SyscallResult.Error && res.errno == NativeConstants.EPERM,
+                "Expected outer seccomp EPERM on io_uring_setup, got: $res",
+            )
+        } else {
+            val err =
+                assertThrows<MazewallAssertionError> {
+                    TestProfiler.assertIoBoundary(defaultSpec) {
+                        // Null params returns EFAULT cleanly without creating a ring FD; USER_NOTIF still fires on entry.
+                        native.raw.syscall(ioUringSetupNr, NativeArg.LongArg(8L), NativeArg.NullArg)
+                    }
+                }
+            assertTrue(
+                err.violations.any { it.rule == ViolationRule.UNOBSERVABLE_IO_URING_BYPASS },
+                "Expected UNOBSERVABLE_IO_URING_BYPASS, got: ${err.violations}",
+            )
 
-        val allowedSpec =
-            IoBoundarySpec
-                .builder()
-                .scopeName("io-uring-allowed")
-                .allowIoUring(true)
-                .orphanWindow(Duration.ZERO)
-                .build()
-        TestProfiler.assertIoBoundary(allowedSpec) {
-            native.raw.syscall(ioUringSetupNr, NativeArg.LongArg(8L), NativeArg.NullArg)
+            val allowedSpec =
+                IoBoundarySpec
+                    .builder()
+                    .scopeName("io-uring-allowed")
+                    .allowIoUring(true)
+                    .orphanWindow(Duration.ZERO)
+                    .build()
+            TestProfiler.assertIoBoundary(allowedSpec) {
+                native.raw.syscall(ioUringSetupNr, NativeArg.LongArg(8L), NativeArg.NullArg)
+            }
         }
+    }
+
+    private fun isIoUringPreBlockedByOuterSeccomp(
+        native: NativeEngine,
+        ioUringSetupNr: Long,
+    ): Boolean {
+        val statusPath = Path.of("/proc/self/status")
+        val inFilterMode =
+            Files.isReadable(statusPath) &&
+                Files.readString(statusPath).lineSequence().any {
+                    it.startsWith("Seccomp:") && it.removePrefix("Seccomp:").trim() == "2"
+                }
+        val res = if (inFilterMode) native.raw.syscall(ioUringSetupNr, NativeArg.LongArg(8L), NativeArg.NullArg) else null
+        return res is LinuxNative.SyscallResult.Error && res.errno == NativeConstants.EPERM
     }
 }
