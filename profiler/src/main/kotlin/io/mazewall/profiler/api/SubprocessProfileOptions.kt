@@ -104,8 +104,7 @@ public class SubprocessProfileOptions private constructor(
 
         public fun jvmtiStackSlotAgent(agentLibrary: Path?): Builder = apply { this.jvmtiStackSlotAgent = agentLibrary }
 
-        public fun jvmtiStackSlotClasspath(classpath: List<Path>): Builder =
-            apply { this.jvmtiStackSlotClasspath = classpath.toList() }
+        public fun jvmtiStackSlotClasspath(classpath: List<Path>): Builder = apply { this.jvmtiStackSlotClasspath = classpath.toList() }
 
         public fun build(): SubprocessProfileOptions =
             SubprocessProfileOptions(

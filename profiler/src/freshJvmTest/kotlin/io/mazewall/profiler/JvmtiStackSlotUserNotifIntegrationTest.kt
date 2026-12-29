@@ -77,10 +77,14 @@ class JvmtiStackSlotUserNotifIntegrationTest {
         assertTrue((counts["virtual_thread_unsupported"] ?: 0) > 0, "expected virtual_thread_unsupported > 0 in $counts")
 
         val document = ProfileDocument.from(result)
-        val rawStacks = document.behavior.stackProfile.entries.filter { (event, _) -> rawFile.toString() in event.paths }
+        val rawStacks =
+            document.behavior.stackProfile.entries
+                .filter { (event, _) -> rawFile.toString() in event.paths }
         assertTrue(rawStacks.isEmpty(), "raw FFM openat must not carry stale Java stack frames: $rawStacks")
 
-        val vthreadStacks = document.behavior.stackProfile.entries.filter { (event, _) -> vthreadFile.toString() in event.paths }
+        val vthreadStacks =
+            document.behavior.stackProfile.entries
+                .filter { (event, _) -> vthreadFile.toString() in event.paths }
         assertTrue(vthreadStacks.isEmpty(), "virtual thread open must not leak carrier stack frames: $vthreadStacks")
 
         val allowedEntry =
@@ -93,8 +97,9 @@ class JvmtiStackSlotUserNotifIntegrationTest {
         val trace = allowedEntry.value.first()
         val readAllowedIdx = trace.indexOfFirst { it.className == "StackSlotWorkload" && it.methodName == "readAllowed" }
         assertTrue(readAllowedIdx >= 0)
-        assertEquals("(Ljava/nio/file/Path;)Ljava/lang/String;", allowedEntry.key.stackFrameDetails?.getOrNull(readAllowedIdx)?.descriptor)
-        assertTrue((allowedEntry.key.stackFrameDetails?.getOrNull(readAllowedIdx)?.bci ?: -1L) >= 0L)
+        val allowedDetails = allowedEntry.key.stackFrameDetails?.getOrNull(readAllowedIdx)
+        assertEquals("(Ljava/nio/file/Path;)Ljava/lang/String;", allowedDetails?.descriptor)
+        assertTrue((allowedDetails?.bci ?: -1L) >= 0L)
         assertEquals("StackSlotWorkload.java", trace[readAllowedIdx].fileName)
         assertTrue(trace[readAllowedIdx].lineNumber > 0, "expected resolved lineNumber > 0, got ${trace[readAllowedIdx]}")
 
@@ -182,7 +187,9 @@ class JvmtiStackSlotUserNotifIntegrationTest {
         assertTrue((counts["virtual_thread_unsupported"] ?: 0) > 0, "expected virtual_thread_unsupported > 0 in $counts")
 
         val document = ProfileDocument.from(result)
-        val vthreadStacks = document.behavior.stackProfile.entries.filter { (event, _) -> vthreadFile.toString() in event.paths }
+        val vthreadStacks =
+            document.behavior.stackProfile.entries
+                .filter { (event, _) -> vthreadFile.toString() in event.paths }
         assertTrue(vthreadStacks.isEmpty(), "virtual thread opens must not leak carrier stacks: $vthreadStacks")
 
         val platformCaptured =

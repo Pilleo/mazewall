@@ -566,6 +566,14 @@ internal class SubprocessUserNotifCollector(
         private const val WAKEUP_COUNTER_BYTES = 8L
         private const val UNKNOWN_LINE_NUMBER = -1
 
+        private val OPEN_FAMILY_SYSCALLS: Set<Syscall> = setOf(Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2)
+        private val UNLINK_SYSCALLS: Set<Syscall> = setOf(Syscall.UNLINK, Syscall.UNLINKAT)
+        private val MKDIR_SYSCALLS: Set<Syscall> = setOf(Syscall.MKDIR, Syscall.MKDIRAT)
+        private val RMDIR_SYSCALLS: Set<Syscall> = setOf(Syscall.RMDIR, Syscall.UNLINKAT)
+        private val RENAME_SYSCALLS: Set<Syscall> = setOf(Syscall.RENAME, Syscall.RENAMEAT, Syscall.RENAMEAT2)
+        private val CHMOD_SYSCALLS: Set<Syscall> = setOf(Syscall.CHMOD, Syscall.FCHMODAT, Syscall.FCHMODAT2)
+        private val EXEC_SYSCALLS: Set<Syscall> = setOf(Syscall.EXECVE, Syscall.EXECVEAT)
+
         internal fun isBindingCompatibleWithSyscall(
             bindingKind: SlotBindingKind,
             syscall: Syscall,
@@ -578,19 +586,19 @@ internal class SubprocessUserNotifCollector(
                 SlotBindingKind.FisOpen0,
                 SlotBindingKind.FosOpen0,
                 SlotBindingKind.RafOpen0,
-                -> syscall == Syscall.OPEN || syscall == Syscall.OPENAT || syscall == Syscall.OPENAT2
+                -> syscall in OPEN_FAMILY_SYSCALLS
                 SlotBindingKind.Unlink0,
                 SlotBindingKind.Unlinkat0,
-                -> syscall == Syscall.UNLINK || syscall == Syscall.UNLINKAT
-                SlotBindingKind.Mkdir0 -> syscall == Syscall.MKDIR || syscall == Syscall.MKDIRAT
-                SlotBindingKind.Rmdir0 -> syscall == Syscall.RMDIR || syscall == Syscall.UNLINKAT
+                -> syscall in UNLINK_SYSCALLS
+                SlotBindingKind.Mkdir0 -> syscall in MKDIR_SYSCALLS
+                SlotBindingKind.Rmdir0 -> syscall in RMDIR_SYSCALLS
                 SlotBindingKind.Rename0,
                 SlotBindingKind.Renameat0,
-                -> syscall == Syscall.RENAME || syscall == Syscall.RENAMEAT || syscall == Syscall.RENAMEAT2
-                SlotBindingKind.Chmod0 -> syscall == Syscall.CHMOD || syscall == Syscall.FCHMODAT || syscall == Syscall.FCHMODAT2
+                -> syscall in RENAME_SYSCALLS
+                SlotBindingKind.Chmod0 -> syscall in CHMOD_SYSCALLS
                 SlotBindingKind.Connect0 -> syscall == Syscall.CONNECT
                 SlotBindingKind.Bind0 -> syscall == Syscall.BIND
-                SlotBindingKind.ForkAndExec -> syscall == Syscall.EXECVE || syscall == Syscall.EXECVEAT
+                SlotBindingKind.ForkAndExec -> syscall in EXEC_SYSCALLS
                 is SlotBindingKind.Unknown -> false
             }
 
@@ -601,16 +609,11 @@ internal class SubprocessUserNotifCollector(
         ): Boolean {
             val pathArgIndex =
                 when (syscall) {
-                    Syscall.OPEN -> 0
+                    Syscall.OPEN -> if (bindingKind is SlotBindingKind.Openat0) -1 else 0
                     Syscall.OPENAT -> 1
-                    else -> return false
+                    else -> -1
                 }
-            if (bindingKind is SlotBindingKind.Openat0 && syscall != Syscall.OPENAT) {
-                return false
-            }
-            val expectedOperand = notif.args.getOrNull(pathArgIndex) ?: return false
-            // Primary operand 0 means agent did not record a path pointer; fail-open only when unset.
-            return expectedOperand >= 0L
+            return pathArgIndex >= 0 && (notif.args.getOrNull(pathArgIndex) ?: -1L) >= 0L
         }
 
         internal fun isPrimaryOperandCompatible(
@@ -625,13 +628,26 @@ internal class SubprocessUserNotifCollector(
                         when (syscall) {
                             Syscall.OPEN -> 0
                             Syscall.OPENAT -> 1
-                            else -> return false
+                            else -> null
                         }
-                    SlotBindingKind.Openat0 ->
-                        if (syscall == Syscall.OPENAT) 1 else return false
-                    else -> return true
+                    SlotBindingKind.Openat0 -> if (syscall == Syscall.OPENAT) 1 else null
+                    SlotBindingKind.Unlink0,
+                    SlotBindingKind.Unlinkat0,
+                    SlotBindingKind.Mkdir0,
+                    SlotBindingKind.Rmdir0,
+                    SlotBindingKind.Rename0,
+                    SlotBindingKind.Renameat0,
+                    SlotBindingKind.Chmod0,
+                    SlotBindingKind.Connect0,
+                    SlotBindingKind.Bind0,
+                    SlotBindingKind.ForkAndExec,
+                    SlotBindingKind.FisOpen0,
+                    SlotBindingKind.FosOpen0,
+                    SlotBindingKind.RafOpen0,
+                    is SlotBindingKind.Unknown,
+                    -> return true
                 }
-            return primaryOperand == 0L || primaryOperand == notif.args.getOrNull(pathArgIndex)
+            return pathArgIndex != null && (primaryOperand == 0L || primaryOperand == notif.args.getOrNull(pathArgIndex))
         }
 
         internal fun evaluateSessionGate(

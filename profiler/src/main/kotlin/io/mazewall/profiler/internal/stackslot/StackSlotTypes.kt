@@ -65,25 +65,26 @@ internal sealed interface SlotBindingKind {
         internal const val RAW_FOS_OPEN0: Int = 14
         internal const val RAW_RAF_OPEN0: Int = 15
 
-        fun fromRaw(raw: Int): SlotBindingKind =
-            when (raw) {
-                RAW_OPEN0 -> Open0
-                RAW_OPENAT0 -> Openat0
-                RAW_UNLINK0 -> Unlink0
-                RAW_UNLINKAT0 -> Unlinkat0
-                RAW_MKDIR0 -> Mkdir0
-                RAW_RMDIR0 -> Rmdir0
-                RAW_RENAME0 -> Rename0
-                RAW_RENAMEAT0 -> Renameat0
-                RAW_CHMOD0 -> Chmod0
-                RAW_CONNECT0 -> Connect0
-                RAW_BIND0 -> Bind0
-                RAW_FORK_AND_EXEC -> ForkAndExec
-                RAW_FIS_OPEN0 -> FisOpen0
-                RAW_FOS_OPEN0 -> FosOpen0
-                RAW_RAF_OPEN0 -> RafOpen0
-                else -> Unknown(raw)
-            }
+        private val RAW_TO_KIND: Map<Int, SlotBindingKind> =
+            mapOf(
+                RAW_OPEN0 to Open0,
+                RAW_OPENAT0 to Openat0,
+                RAW_UNLINK0 to Unlink0,
+                RAW_UNLINKAT0 to Unlinkat0,
+                RAW_MKDIR0 to Mkdir0,
+                RAW_RMDIR0 to Rmdir0,
+                RAW_RENAME0 to Rename0,
+                RAW_RENAMEAT0 to Renameat0,
+                RAW_CHMOD0 to Chmod0,
+                RAW_CONNECT0 to Connect0,
+                RAW_BIND0 to Bind0,
+                RAW_FORK_AND_EXEC to ForkAndExec,
+                RAW_FIS_OPEN0 to FisOpen0,
+                RAW_FOS_OPEN0 to FosOpen0,
+                RAW_RAF_OPEN0 to RafOpen0,
+            )
+
+        fun fromRaw(raw: Int): SlotBindingKind = RAW_TO_KIND[raw] ?: Unknown(raw)
     }
 }
 
@@ -125,8 +126,7 @@ internal data class StackSlotSaturationStats(
     val dictStringOverflows: Long = 0L,
     val truncatedFrames: Long = 0L,
 ) {
-    fun hasOverflow(): Boolean =
-        slotOverflows > 0L || dictEntryOverflows > 0L || dictStringOverflows > 0L || truncatedFrames > 0L
+    fun hasOverflow(): Boolean = slotOverflows > 0L || dictEntryOverflows > 0L || dictStringOverflows > 0L || truncatedFrames > 0L
 
     fun formatWarning(): String =
         "stack_slot_saturation=" +
@@ -153,8 +153,7 @@ internal data class StackSlotOriginCounts(
             is StackSlotReadResult.AuxiliaryMismatch -> copy(auxiliaryMismatch = auxiliaryMismatch + 1)
         }
 
-    fun isEmpty(): Boolean =
-        captured == 0 && unknown == 0 && virtualThreadUnsupported == 0 && tornOrUnavailable == 0 && auxiliaryMismatch == 0
+    fun isEmpty(): Boolean = captured == 0 && unknown == 0 && virtualThreadUnsupported == 0 && tornOrUnavailable == 0 && auxiliaryMismatch == 0
 
     fun formatDiagnostic(): String =
         "stack_origin_counts=captured:$captured,unknown:$unknown," +

@@ -53,45 +53,35 @@ internal object SubprocessProfileRunner {
         options: SubprocessProfileOptions,
     ): ProfilingResult<SandboxedProcessOutcome> {
         val agentPath = options.jvmtiStackSlotAgent ?: return runInternal(spec, options, stackSlotSession = null)
+        return runWithStackSlotAgent(spec, options, agentPath)
+    }
+
+    private fun runWithStackSlotAgent(
+        spec: ProcessSandboxSpec,
+        options: SubprocessProfileOptions,
+        agentPath: Path,
+    ): ProfilingResult<SandboxedProcessOutcome> {
         val engine = LinuxNative.snapshot()
         val tempDir =
             Files.createTempDirectory(
                 "mazewall-stack-slot-",
                 PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString(TEMP_DIR_PERMS)),
             )
-        var lineResolver: StackSlotClassFileLineResolver? = null
         try {
             val bootstrapPath = tempDir.resolve("bootstrap.mwss")
-            val realAgent = agentPath.toRealPath()
-            val agentArg = "-agentpath:$realAgent=bootstrap=$bootstrapPath"
-            val effectiveSpec = spec.withPrependedArg(agentArg)
+            val effectiveSpec = spec.withPrependedArg("-agentpath:${agentPath.toRealPath()}=bootstrap=$bootstrapPath")
             val reader =
                 JvmtiStackSlotReader(
                     bootstrapPath = bootstrapPath,
                     memoryReader = EngineBackedMemoryReader(TraceeMemoryReader.captured(engine)),
                     nativeEngine = engine,
                 )
-            lineResolver =
-                if (options.jvmtiStackSlotClasspath.isNotEmpty()) {
-                    StackSlotClassFileLineResolver(options.jvmtiStackSlotClasspath)
-                } else {
-                    null
-                }
-            return runInternal(
-                spec = effectiveSpec,
-                options = options,
-                stackSlotSession = StackSlotSession(reader, lineResolver),
-                providedEngine = engine,
-            )
-        } finally {
-            var closeFailure: Throwable? = null
-            try {
-                lineResolver?.close()
-            } catch (ex: IOException) {
-                closeFailure = ex
+            return StackSlotClassFileLineResolver(options.jvmtiStackSlotClasspath).use { resolver ->
+                val activeResolver = resolver.takeIf { options.jvmtiStackSlotClasspath.isNotEmpty() }
+                runInternal(effectiveSpec, options, StackSlotSession(reader, activeResolver), providedEngine = engine)
             }
+        } finally {
             deleteDirectoryQuietly(tempDir)
-            if (closeFailure != null) throw closeFailure
         }
     }
 
@@ -99,6 +89,27 @@ internal object SubprocessProfileRunner {
         val reader: JvmtiStackSlotReader,
         val lineResolver: StackSlotClassFileLineResolver?,
     )
+
+    private data class LaunchHandles(
+        val collectorThread: Thread? = null,
+        val spawnerThread: Thread? = null,
+        val stdinThread: Thread? = null,
+        val stdoutThread: Thread? = null,
+        val stderrThread: Thread? = null,
+        val launchedProcess: Process? = null,
+    )
+
+    private class RunContext(
+        val engine: NativeEngine,
+        val collector: SubprocessUserNotifCollector,
+        val listenerSlot: ListenerFdSlot,
+        val collectionRef: AtomicReference<SubprocessCollectionResult?> = AtomicReference(),
+        val collectorFailureRef: AtomicReference<Throwable?> = AtomicReference(),
+        val stdoutState: StreamCaptureState = StreamCaptureState(),
+        val stderrState: StreamCaptureState = StreamCaptureState(),
+    ) {
+        var handles: LaunchHandles = LaunchHandles()
+    }
 
     private fun runInternal(
         spec: ProcessSandboxSpec,
@@ -118,124 +129,136 @@ internal object SubprocessProfileRunner {
                 stackSlotReader = stackSlotSession?.reader,
                 lineResolver = stackSlotSession?.lineResolver,
             )
-        val listenerSlot = ListenerFdSlot()
-        val collectionRef = AtomicReference<SubprocessCollectionResult?>()
-        val collectorFailureRef = AtomicReference<Throwable?>()
-        var collectorThread: Thread? = null
-        var spawnerThread: Thread? = null
-        var stdinThread: Thread? = null
-        var stdoutThread: Thread? = null
-        var stderrThread: Thread? = null
-        var launchedProcess: Process? = null
-        val stdoutState = StreamCaptureState()
-        val stderrState = StreamCaptureState()
-        var primaryFailure: Throwable? = null
-
-        try {
-            val runId = runCounter.incrementAndGet()
-            val startedCollector =
-                Thread
-                    .ofPlatform()
-                    .name("mazewall-profile-notif-$runId")
-                    .daemon(true)
-                    .start {
-                        try {
-                            val claimed = listenerSlot.awaitAndClaim() ?: return@start
-                            val (notifFd, spawnerTid) = claimed
-                            collectionRef.set(
-                                collector.collect(
-                                    notifFd = notifFd,
-                                    spawnerTid = spawnerTid,
-                                    onReady = listenerSlot::signalCollectorReady,
-                                ),
-                            )
-                        } catch (_: InterruptedException) {
-                            Thread.currentThread().interrupt()
-                        } catch (failure: Throwable) {
-                            collectorFailureRef.compareAndSet(null, failure)
-                        } finally {
-                            listenerSlot.signalCollectorReady()
-                        }
-                    }
-            collectorThread = startedCollector
-            val launch =
-                SubprocessObservedLauncher.startWithUserNotif(
-                    spec = spec,
-                    filterProgram = filterProgram,
-                    listenerSlot = listenerSlot,
-                    engine = engine,
-                    arch = arch,
-                )
-
-            val process = launch.process
-            spawnerThread = launch.spawnerThread
-            launchedProcess = process
-            if (stackSlotSession != null) {
-                val targetPid = process.pid().toInt()
-                val starttime = JvmtiStackSlotReader.readProcStarttimeTicks(targetPid)
-                stackSlotSession.reader.bindTargetProcess(targetPid, starttime)
-            }
-            stdinThread = startStdinWriter(spec, options.stdinBytes, process.outputStream, runId)
-            stdoutThread = startStreamReader(process.inputStream, options.maxOutputBytes, stdoutState, "stdout", runId)
-            stderrThread = startStreamReader(process.errorStream, options.maxOutputBytes, stderrState, "stderr", runId)
-
-            val finishedInTime = process.waitFor(options.timeout.toMillis(), TimeUnit.MILLISECONDS)
-            val timedOut = !finishedInTime
-            if (timedOut) {
-                process.destroyForcibly()
-                process.waitFor(KILL_EXIT_WAIT_MS, TimeUnit.MILLISECONDS)
-            }
-
-            launch.spawnerThread.join(SPAWNER_JOIN_MS)
-            stdinThread?.join(IO_JOIN_MS)
-            stdoutThread.join(IO_JOIN_MS)
-            stderrThread.join(IO_JOIN_MS)
-
-            var drainGraceExpired = false
-            startedCollector.join(options.postExitDrainGrace.toMillis())
-            if (startedCollector.isAlive) {
-                drainGraceExpired = true
-                collector.requestStop()
-                startedCollector.join(STOP_JOIN_MS)
-            }
-
-            collectorFailureRef.get()?.let { failure ->
-                primaryFailure = failure
-                throw failure
-            }
-
-            val collection = collectionRef.get() ?: SubprocessCollectionResult(emptyList(), 0, false, 0, false, emptyList())
-            val exitCode = if (timedOut || process.isAlive) null else process.exitValue()
-            val outcome =
-                SandboxedProcessOutcome(
-                    exitCode = exitCode,
-                    timedOut = timedOut,
-                    stdout = stdoutState.bytes(),
-                    stderr = stderrState.bytes(),
-                    stdoutTruncated = stdoutState.truncated,
-                    stderrTruncated = stderrState.truncated,
-                )
-            return buildResult(outcome, options, collection, timedOut, drainGraceExpired)
-        } catch (failure: Throwable) {
-            primaryFailure = failure
-            throw failure
-        } finally {
-            var cleanupFailure: Throwable? = null
+        val ctx = RunContext(engine, collector, ListenerFdSlot())
+        val result =
             try {
-                cleanupAfterRun(engine, listenerSlot, collector, collectorThread, spawnerThread, stdinThread, stdoutThread, stderrThread, launchedProcess)
-            } catch (ex: Throwable) {
-                cleanupFailure = ex
+                executeObservedRun(ctx, spec, options, arch, filterProgram, stackSlotSession)
+            } finally {
+                cleanupAfterRun(ctx)
             }
-            val collectorFailure = collectorFailureRef.get()
-            if (collectorFailure != null && primaryFailure == null) {
-                if (cleanupFailure != null) collectorFailure.addSuppressed(cleanupFailure)
-                throw collectorFailure
+        ctx.collectorFailureRef.get()?.let { throw it }
+        return result
+    }
+
+    private fun executeObservedRun(
+        ctx: RunContext,
+        spec: ProcessSandboxSpec,
+        options: SubprocessProfileOptions,
+        arch: Arch,
+        filterProgram: io.mazewall.seccomp.BpfProgram<io.mazewall.seccomp.BpfStatus.Verified>,
+        stackSlotSession: StackSlotSession?,
+    ): ProfilingResult<SandboxedProcessOutcome> {
+        val runId = runCounter.incrementAndGet()
+        val startedCollector = startCollectorThread(ctx, runId)
+        ctx.handles = ctx.handles.copy(collectorThread = startedCollector)
+        val launch =
+            SubprocessObservedLauncher.startWithUserNotif(
+                spec = spec,
+                filterProgram = filterProgram,
+                listenerSlot = ctx.listenerSlot,
+                engine = ctx.engine,
+                arch = arch,
+            )
+        val process = launch.process
+        ctx.handles = ctx.handles.copy(spawnerThread = launch.spawnerThread, launchedProcess = process)
+        bindStackSlotProcess(stackSlotSession, process)
+        ctx.handles =
+            ctx.handles.copy(
+                stdinThread = startStdinWriter(spec, options.stdinBytes, process.outputStream, runId),
+                stdoutThread = startStreamReader(process.inputStream, options.maxOutputBytes, ctx.stdoutState, "stdout", runId),
+                stderrThread = startStreamReader(process.errorStream, options.maxOutputBytes, ctx.stderrState, "stderr", runId),
+            )
+
+        val timedOut = awaitProcessExit(process, options)
+        joinProcessThreads(ctx, launch.spawnerThread)
+        val drainGraceExpired = awaitCollectorDrain(ctx, startedCollector, options)
+        ctx.collectorFailureRef.get()?.let { throw it }
+
+        val collection = ctx.collectionRef.get() ?: SubprocessCollectionResult(emptyList(), 0, false, 0, false, emptyList())
+        val exitCode = if (timedOut || process.isAlive) null else process.exitValue()
+        val outcome =
+            SandboxedProcessOutcome(
+                exitCode = exitCode,
+                timedOut = timedOut,
+                stdout = ctx.stdoutState.bytes(),
+                stderr = ctx.stderrState.bytes(),
+                stdoutTruncated = ctx.stdoutState.truncated,
+                stderrTruncated = ctx.stderrState.truncated,
+            )
+        return buildResult(outcome, options, collection, timedOut, drainGraceExpired)
+    }
+
+    private fun startCollectorThread(
+        ctx: RunContext,
+        runId: Long,
+    ): Thread =
+        Thread
+            .ofPlatform()
+            .name("mazewall-profile-notif-$runId")
+            .daemon(true)
+            .uncaughtExceptionHandler { _, failure ->
+                ctx.collectorFailureRef.compareAndSet(null, failure)
+            }.start {
+                try {
+                    val claimed = ctx.listenerSlot.awaitAndClaim() ?: return@start
+                    val (notifFd, spawnerTid) = claimed
+                    ctx.collectionRef.set(
+                        ctx.collector.collect(
+                            notifFd = notifFd,
+                            spawnerTid = spawnerTid,
+                            onReady = ctx.listenerSlot::signalCollectorReady,
+                        ),
+                    )
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                } finally {
+                    ctx.listenerSlot.signalCollectorReady()
+                }
             }
-            if (cleanupFailure != null) {
-                val active = primaryFailure
-                if (active != null) active.addSuppressed(cleanupFailure) else throw cleanupFailure
-            }
+
+    private fun bindStackSlotProcess(
+        stackSlotSession: StackSlotSession?,
+        process: Process,
+    ) {
+        if (stackSlotSession == null) return
+        val targetPid = process.pid().toInt()
+        val starttime = JvmtiStackSlotReader.readProcStarttimeTicks(targetPid)
+        stackSlotSession.reader.bindTargetProcess(targetPid, starttime)
+    }
+
+    private fun awaitProcessExit(
+        process: Process,
+        options: SubprocessProfileOptions,
+    ): Boolean {
+        val timedOut = !process.waitFor(options.timeout.toMillis(), TimeUnit.MILLISECONDS)
+        if (timedOut) {
+            process.destroyForcibly()
+            process.waitFor(KILL_EXIT_WAIT_MS, TimeUnit.MILLISECONDS)
         }
+        return timedOut
+    }
+
+    private fun joinProcessThreads(
+        ctx: RunContext,
+        spawnerThread: Thread,
+    ) {
+        val h = ctx.handles
+        spawnerThread.join(SPAWNER_JOIN_MS)
+        h.stdinThread?.join(IO_JOIN_MS)
+        h.stdoutThread?.join(IO_JOIN_MS)
+        h.stderrThread?.join(IO_JOIN_MS)
+    }
+
+    private fun awaitCollectorDrain(
+        ctx: RunContext,
+        startedCollector: Thread,
+        options: SubprocessProfileOptions,
+    ): Boolean {
+        startedCollector.join(options.postExitDrainGrace.toMillis())
+        if (!startedCollector.isAlive) return false
+        ctx.collector.requestStop()
+        startedCollector.join(STOP_JOIN_MS)
+        return true
     }
 
     private fun deleteDirectoryQuietly(dir: Path) {
@@ -257,26 +280,19 @@ internal object SubprocessProfileRunner {
         }
     }
 
-    private fun cleanupAfterRun(
-        engine: NativeEngine,
-        listenerSlot: ListenerFdSlot,
-        collector: SubprocessUserNotifCollector,
-        collectorThread: Thread?,
-        spawnerThread: Thread?,
-        stdinThread: Thread?,
-        stdoutThread: Thread?,
-        stderrThread: Thread?,
-        launchedProcess: Process?,
-    ) {
+    private fun cleanupAfterRun(ctx: RunContext) {
+        val h = ctx.handles
         val cleanup =
             io.mazewall.platform.fd
                 .ResourceRetirement()
-        cleanup.attempt { stdinThread?.interrupt() }
-        cleanup.attempt { listenerSlot.abortAndCloseIfUnclaimed(engine) }
+        cleanup.attempt { h.stdinThread?.interrupt() }
+        cleanup.attempt { ctx.listenerSlot.abortAndCloseIfUnclaimed(ctx.engine) }
+        val collectorThread = h.collectorThread
         if (collectorThread != null && collectorThread.isAlive) {
-            cleanup.attempt { collector.requestStop() }
+            cleanup.attempt { ctx.collector.requestStop() }
             cleanup.attempt { joinUninterruptibly(collectorThread, STOP_JOIN_MS) }
         }
+        val launchedProcess = h.launchedProcess
         if (launchedProcess != null && launchedProcess.isAlive) {
             cleanup.attempt { launchedProcess.destroyForcibly() }
             cleanup.attempt { waitUninterruptibly(launchedProcess, KILL_EXIT_WAIT_MS) }
@@ -284,12 +300,12 @@ internal object SubprocessProfileRunner {
         cleanup.attempt { launchedProcess?.outputStream?.close() }
         cleanup.attempt { launchedProcess?.inputStream?.close() }
         cleanup.attempt { launchedProcess?.errorStream?.close() }
-        spawnerThread?.takeIf(Thread::isAlive)?.let { t -> cleanup.attempt { joinUninterruptibly(t, SPAWNER_JOIN_MS) } }
-        stdinThread?.takeIf(Thread::isAlive)?.let { t -> cleanup.attempt { joinUninterruptibly(t, IO_JOIN_MS) } }
-        stdoutThread?.takeIf(Thread::isAlive)?.let { t -> cleanup.attempt { joinUninterruptibly(t, IO_JOIN_MS) } }
-        stderrThread?.takeIf(Thread::isAlive)?.let { t -> cleanup.attempt { joinUninterruptibly(t, IO_JOIN_MS) } }
+        h.spawnerThread?.takeIf(Thread::isAlive)?.let { t -> cleanup.attempt { joinUninterruptibly(t, SPAWNER_JOIN_MS) } }
+        h.stdinThread?.takeIf(Thread::isAlive)?.let { t -> cleanup.attempt { joinUninterruptibly(t, IO_JOIN_MS) } }
+        h.stdoutThread?.takeIf(Thread::isAlive)?.let { t -> cleanup.attempt { joinUninterruptibly(t, IO_JOIN_MS) } }
+        h.stderrThread?.takeIf(Thread::isAlive)?.let { t -> cleanup.attempt { joinUninterruptibly(t, IO_JOIN_MS) } }
         if (collectorThread == null || !collectorThread.isAlive) {
-            cleanup.attempt { collector.retire() }
+            cleanup.attempt { ctx.collector.retire() }
         }
         cleanup.finish()
     }

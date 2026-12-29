@@ -5,6 +5,7 @@ import java.lang.classfile.Attributes
 import java.lang.classfile.ClassFile
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
 /**
@@ -35,7 +36,6 @@ internal class StackSlotClassFileLineResolver(
     )
 
     private val entries: List<Path> = classpathEntries.distinct()
-    private val openZips: MutableMap<Path, ZipFile> = linkedMapOf()
     private val cache: MutableMap<String, ParsedClass?> = linkedMapOf()
     private val classFileParser: ClassFile = ClassFile.of()
 
@@ -59,17 +59,7 @@ internal class StackSlotClassFileLineResolver(
     }
 
     override fun close() {
-        var firstError: IOException? = null
-        for (zip in openZips.values) {
-            try {
-                zip.close()
-            } catch (failure: IOException) {
-                if (firstError == null) firstError = failure else firstError.addSuppressed(failure)
-            }
-        }
-        openZips.clear()
         cache.clear()
-        if (firstError != null) throw firstError
     }
 
     private fun lookupLine(
@@ -98,7 +88,7 @@ internal class StackSlotClassFileLineResolver(
     }
 
     private fun parseClass(bytes: ByteArray): ParsedClass? =
-        runCatching {
+        try {
             val model = classFileParser.parse(bytes)
             val sourceFile = model.findAttribute(Attributes.sourceFile()).map { it.sourceFile().stringValue() }.orElse(null)
             val lineTables = mutableMapOf<MethodKey, List<LineEntry>>()
@@ -111,34 +101,51 @@ internal class StackSlotClassFileLineResolver(
                 }
             }
             ParsedClass(sourceFile, lineTables)
-        }.getOrNull()
+        } catch (_: IllegalArgumentException) {
+            null
+        }
 
     private fun readClassBytes(className: String): ByteArray? {
         val resourcePath = className.replace('.', '/') + ".class"
         for (entry in entries) {
             val bytes =
                 when {
-                    Files.isDirectory(entry) -> {
-                        val candidate = entry.resolve(resourcePath).normalize()
-                        if (candidate.startsWith(entry.normalize()) && Files.isRegularFile(candidate)) {
-                            runCatching { Files.readAllBytes(candidate) }.getOrNull()
-                        } else {
-                            null
-                        }
-                    }
-                    Files.isRegularFile(entry) -> {
-                        runCatching {
-                            val zip = openZips.getOrPut(entry) { ZipFile(entry.toFile()) }
-                            val zipEntry = zip.getEntry(resourcePath) ?: return@runCatching null
-                            zip.getInputStream(zipEntry).use { it.readAllBytes() }
-                        }.getOrNull()
-                    }
+                    Files.isDirectory(entry) -> readDirectoryClassBytes(entry, resourcePath)
+                    Files.isRegularFile(entry) -> readJarClassBytes(entry, resourcePath)
                     else -> null
                 }
             if (bytes != null) return bytes
         }
         return null
     }
+
+    private fun readDirectoryClassBytes(
+        entry: Path,
+        resourcePath: String,
+    ): ByteArray? {
+        val candidate = entry.resolve(resourcePath).normalize()
+        if (!candidate.startsWith(entry.normalize()) || !Files.isRegularFile(candidate)) return null
+        return try {
+            Files.readAllBytes(candidate)
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    private fun readJarClassBytes(
+        entry: Path,
+        resourcePath: String,
+    ): ByteArray? =
+        try {
+            ZipFile(entry.toFile()).use { zip ->
+                val zipEntry = zip.getEntry(resourcePath) ?: return null
+                zip.getInputStream(zipEntry).use { it.readAllBytes() }
+            }
+        } catch (_: ZipException) {
+            null
+        } catch (_: IOException) {
+            null
+        }
 
     companion object {
         private const val NATIVE_LINE_NUMBER = -2
