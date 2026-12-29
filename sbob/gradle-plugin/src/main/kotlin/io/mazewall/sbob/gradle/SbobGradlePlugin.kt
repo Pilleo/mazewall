@@ -5,6 +5,7 @@ import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.SbobSealManifest
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.logging.Logging
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import java.io.File
 import java.io.IOException
@@ -67,16 +68,18 @@ public class SbobGradlePlugin : Plugin<Project> {
         ext.libraryCapabilities.overrideSpecs.convention(emptyList())
 
         target.plugins.withId("java") { _ ->
-            ext.inputJar.convention(
-                target.tasks
-                    .named("jar", AbstractArchiveTask::class.java)
-                    .flatMap { jarTask -> jarTask.archiveFile },
-            )
+            if (!target.plugins.hasPlugin("org.springframework.boot")) {
+                ext.inputJar.convention(
+                    target.tasks
+                        .named("jar", AbstractArchiveTask::class.java)
+                        .flatMap { jarTask -> jarTask.archiveFile },
+                )
+            }
             ext.adapterClasspath.from(
                 target.configurations
                     .named("runtimeClasspath")
                     .flatMap { cfg -> cfg.elements }
-                    .map { elems -> elems.map { loc -> loc.asFile }.filter(::containsSbobFrameworkAdapterService) },
+                    .map { elems -> elems.map { loc -> loc.asFile }.filter { file -> containsSbobFrameworkAdapterService(file) } },
             )
         }
         target.plugins.withId("org.springframework.boot") { _ ->
@@ -239,8 +242,11 @@ public class SbobGradlePlugin : Plugin<Project> {
             task.sbobDir.set(ext.outputDir)
             task.detached.set(ext.nativeSealDetached)
             task.objcopyExecutable.set(ext.objcopyExecutable)
-            task.outputBinary.set(ext.sealedNativeBinary)
-            task.detachedSealFile.set(ext.detachedNativeSeal)
+            val embeddedOutput = ext.sealedNativeBinary
+            val detachedOutput = ext.detachedNativeSeal
+            val unsetFile = target.objects.fileProperty()
+            task.outputBinary.set(task.detached.flatMap { isDetached -> if (isDetached) unsetFile else embeddedOutput })
+            task.detachedSealFile.set(task.detached.flatMap { isDetached -> if (isDetached) detachedOutput else unsetFile })
         }
 
         target.tasks.register("printJlinkCommand", PrintJlinkCommandTask::class.java) { task ->
@@ -318,27 +324,34 @@ public class SbobGradlePlugin : Plugin<Project> {
         targetSpec.overrideSpecs.set(sourceSpec.overrideSpecs)
     }
 
-    private fun containsSbobFrameworkAdapterService(file: File): Boolean {
-        if (file.isDirectory) {
-            return file
-                .toPath()
-                .resolve(ADAPTER_SERVICE_RESOURCE)
-                .toFile()
-                .isFile
-        }
-        if (!file.isFile || !file.name.endsWith(".jar")) {
-            return false
-        }
-        return try {
-            ZipFile(file).use { zip -> zip.getEntry(ADAPTER_SERVICE_RESOURCE) != null }
-        } catch (_: IOException) {
-            false
-        }
-    }
-
     private companion object {
         const val TASK_GROUP = "verification"
         const val ADAPTER_CONFIGURATION_NAME = "sbobAdapter"
-        const val ADAPTER_SERVICE_RESOURCE = "META-INF/services/io.mazewall.sbob.core.SbobFrameworkAdapter"
+    }
+}
+
+private const val ADAPTER_SERVICE_RESOURCE = "META-INF/services/io.mazewall.sbob.core.SbobFrameworkAdapter"
+private val sbobPluginLogger = Logging.getLogger(SbobGradlePlugin::class.java)
+
+private fun containsSbobFrameworkAdapterService(file: File): Boolean {
+    if (file.isDirectory) {
+        return file
+            .toPath()
+            .resolve(ADAPTER_SERVICE_RESOURCE)
+            .toFile()
+            .isFile
+    }
+    if (!file.isFile || !file.name.endsWith(".jar")) {
+        return false
+    }
+    return try {
+        ZipFile(file).use { zip -> zip.getEntry(ADAPTER_SERVICE_RESOURCE) != null }
+    } catch (ex: IOException) {
+        sbobPluginLogger.warn(
+            "Skipping unreadable or corrupt JAR while discovering SbobFrameworkAdapter providers on runtimeClasspath: {} ({})",
+            file,
+            ex.message.orEmpty(),
+        )
+        false
     }
 }

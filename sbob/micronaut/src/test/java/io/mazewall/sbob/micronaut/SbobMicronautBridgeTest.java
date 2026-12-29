@@ -137,8 +137,154 @@ class SbobMicronautBridgeTest {
         }
     }
 
+    @Test
+    void enforcesLoggingOverridesPropagatesErrorsValidatesBackendAndNormalizesBlankScopeId() {
+        SbobJvmProfile profile = sampleProfile();
+        SbobJvmProfile writeDeniedProfile = sampleProfile(true);
+        assertThrows(
+                NullPointerException.class,
+                () -> new SbobMicronautRuntimeContext(profile, null, Set.of(), null, false, null, null));
+
+        for (String key :
+                List.of(
+                        "logger.config",
+                        "logging.config",
+                        "LOGGING_CONFIG",
+                        "logback.configurationFile",
+                        "log4j2.configurationFile",
+                        "log4j.configurationFile",
+                        "java.util.logging.config.file")) {
+            SbobMicronautRuntimeContext ctx =
+                    new SbobMicronautRuntimeContext(
+                            writeDeniedProfile,
+                            null,
+                            Set.of(),
+                            null,
+                            false,
+                            new DryRunMicronautKernelBackend(),
+                            null);
+            SbobMicronautStageK1Listener listener = new SbobMicronautStageK1Listener(ctx);
+            try (ApplicationContext appCtx =
+                    ApplicationContext.builder()
+                            .deduceEnvironment(false)
+                            .properties(java.util.Map.of(key, "file:///tmp/evil-logback.xml"))
+                            .start()) {
+                SbobFailureException ex =
+                        assertThrows(SbobFailureException.class, () -> listener.engageSteadyState(appCtx));
+                assertEquals(ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG, ex.getExitCode());
+            }
+        }
+
+        // Unresolved placeholder on logger.config must fail closed instead of being silently ignored.
+        SbobMicronautRuntimeContext placeholderCtx =
+                new SbobMicronautRuntimeContext(
+                        writeDeniedProfile,
+                        null,
+                        Set.of(),
+                        null,
+                        false,
+                        new DryRunMicronautKernelBackend(),
+                        null);
+        SbobMicronautStageK1Listener placeholderListener = new SbobMicronautStageK1Listener(placeholderCtx);
+        try (ApplicationContext appCtx =
+                ApplicationContext.builder()
+                        .deduceEnvironment(false)
+                        .properties(java.util.Map.of("logger.config", "${MISSING_SBOB_LOG_CFG}"))
+                        .start()) {
+            SbobFailureException ex =
+                    assertThrows(SbobFailureException.class, () -> placeholderListener.engageSteadyState(appCtx));
+            assertEquals(ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG, ex.getExitCode());
+        }
+
+        // Fatal Error must propagate directly when haltOnFailure=false.
+        io.mazewall.sbob.runtime.KernelEnforcementBackend failingBackend =
+                new io.mazewall.sbob.runtime.KernelEnforcementBackend() {
+                    @Override
+                    public io.mazewall.enforcer.api.KernelFeatureMatrix probeCapabilities() {
+                        throw new AssertionError("fatal-probe-error");
+                    }
+
+                    @Override
+                    public void installProcessSeccomp(
+                            io.mazewall.enforcer.api.Policy<
+                                            ? extends io.mazewall.enforcer.api.PolicyScope.ProcessWideSafe,
+                                            ? extends io.mazewall.enforcer.api.PolicyState.Uncompiled>
+                                    policy) {}
+
+                    @Override
+                    public void applyProcessLandlockWriteAllowlist(
+                            Set<? extends Path> writablePaths, boolean tsync) {}
+
+                    @Override
+                    public void applyPerTaskIoUringRestriction(boolean allowConnect) {}
+
+                    @Override
+                    public boolean hasActiveIoUringSqPollThread() {
+                        return false;
+                    }
+                };
+        SbobMicronautRuntimeContext errCtx =
+                new SbobMicronautRuntimeContext(profile, null, Set.of(Path.of("/tmp")), null, false, failingBackend, null);
+        assertThrows(
+                UnsupportedOperationException.class,
+                () -> errCtx.writableOverridePaths().add(Path.of("/")));
+        SbobMicronautStageK1Listener errListener = new SbobMicronautStageK1Listener(errCtx);
+        try (ApplicationContext appCtx =
+                ApplicationContext.builder()
+                        .deduceEnvironment(false)
+                        .start()) {
+            AssertionError propagated =
+                    assertThrows(AssertionError.class, () -> errListener.engageSteadyState(appCtx));
+            assertEquals("fatal-probe-error", propagated.getMessage());
+        }
+
+        // Blank @SbobScope id falls back consistently to the JVM method signature descriptor.
+        SbobMicronautRuntimeContext blankCtx =
+                new SbobMicronautRuntimeContext(
+                        profile,
+                        null,
+                        Set.of(),
+                        null,
+                        false,
+                        new DryRunMicronautKernelBackend(),
+                        null);
+        ExplicitContextHolder.current = blankCtx;
+        try (ApplicationContext appCtx =
+                ApplicationContext.builder()
+                        .deduceEnvironment(false)
+                        .properties(java.util.Map.of("sbob.test.mode", "explicit"))
+                        .start()) {
+            appCtx.getBean(SbobMicronautStageK1Listener.class).engageSteadyState(appCtx);
+            WhitespaceScopeTarget blankTarget = appCtx.getBean(WhitespaceScopeTarget.class);
+            SbobFailureException undeclared =
+                    assertThrows(SbobFailureException.class, () -> blankTarget.computeBlank("x"));
+            assertEquals(ExitCode.ERR_INVALID_CONFIGURATION, undeclared.getExitCode());
+            assertTrue(
+                    undeclared.getMessage().contains(
+                            "WhitespaceScopeTarget#computeBlank(Ljava/lang/String;)Ljava/lang/String;"));
+        } finally {
+            ExplicitContextHolder.current = null;
+        }
+    }
+
+    @Singleton
+    static class WhitespaceScopeTarget {
+        @SbobScope(id = "   ")
+        public String computeBlank(String input) {
+            return input;
+        }
+    }
+
     private static SbobJvmProfile sampleProfile() {
+        return sampleProfile(false);
+    }
+
+    private static SbobJvmProfile sampleProfile(boolean denyWrite) {
         String denied = JvmEffect.JVM_EFFECT_FS_READ.name();
+        String absentEffects =
+                denyWrite
+                        ? "    - JVM_EFFECT_PROCESS_EXEC\n    - JVM_EFFECT_FS_WRITE_MUTATE"
+                        : "    - JVM_EFFECT_PROCESS_EXEC";
         String yaml =
                 """
                 schemaVersion: "%s"
@@ -170,7 +316,7 @@ class SbobMicronautBridgeTest {
                   required:
                     - %s
                   absentAndDenied:
-                    - JVM_EFFECT_PROCESS_EXEC
+                %s
                   steadyStatePostStartupDrop: []
                 scopedEntrypoints:
                   - id: custom-enclave
@@ -196,6 +342,7 @@ class SbobMicronautBridgeTest {
                                 ZERO_SHA256,
                                 ZERO_SHA256,
                                 denied,
+                                absentEffects,
                                 denied,
                                 DEFAULT_SIG_ID,
                                 denied);

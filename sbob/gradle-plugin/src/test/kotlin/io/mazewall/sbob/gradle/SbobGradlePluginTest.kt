@@ -223,7 +223,7 @@ class SbobGradlePluginTest {
             StandardCharsets.UTF_8,
         )
         assertTrue(jlinkOut.startsWith("jlink --add-modules "))
-        assertTrue(jlinkOut.contains("--output /opt/jre-minimal"))
+        assertTrue(jlinkOut.contains("--output '/opt/jre-minimal'"))
 
         val explainTask = project.tasks.getByName("explainSbob") as ExplainSbobTask
         explainTask.explain()

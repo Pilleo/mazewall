@@ -26,7 +26,13 @@ internal class NativeLibraryStager(
         bytes: ByteArray,
     ): Path {
         val fileName = safeStagedFileName(sourcePath, sha)
-        return stagedByDigest.computeIfAbsent(sha) { stageVerifiedBytes(sha, fileName, bytes) }
+        stagedByDigest[sha]?.let { existing ->
+            if (Files.isRegularFile(existing)) {
+                return existing
+            }
+        }
+        val staged = stageVerifiedBytes(sha, fileName, bytes)
+        return stagedByDigest.putIfAbsent(sha, staged) ?: staged
     }
 
     private fun safeStagedFileName(

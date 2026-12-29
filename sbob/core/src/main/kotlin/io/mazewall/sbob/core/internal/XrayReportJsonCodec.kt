@@ -78,6 +78,7 @@ internal object XrayReportJsonCodec {
         val imageContext = optObject(obj, "imageContext", "report")?.let(::decodeImageContext)
         val gaps = reqArray(obj, "guaranteeGaps", "report").mapIndexed { idx, el -> decodeGap(asObj(el, "guaranteeGaps[$idx]"), "guaranteeGaps[$idx]") }
         val artifacts = reqArray(obj, "artifacts", "report").mapIndexed { idx, el -> decodeArtifact(asObj(el, "artifacts[$idx]"), "artifacts[$idx]") }
+        validateEnforcementReadiness(obj)
         val seenIds = HashSet<String>(artifacts.size)
         for (artifact in artifacts) {
             if (!seenIds.add(artifact.id)) {
@@ -92,6 +93,50 @@ internal object XrayReportJsonCodec {
             unanalyzedArtifactCount = unanalyzedCount,
             guaranteeGaps = gaps,
         )
+    }
+
+    private fun validateEnforcementReadiness(obj: JsonObject) {
+        if ("enforcementReadiness" !in obj) return
+        val raw = obj["enforcementReadiness"]
+        if (raw is JsonNull || raw !is JsonObject) {
+            invalidInput("Field 'report.enforcementReadiness' must be a JSON object (null is not permitted)")
+        }
+        validateRunsAsRootAdvisory(raw)
+        if ("controls" in raw) {
+            val controls = raw["controls"] as? JsonArray ?: invalidInput("Expected JSON array at 'report.enforcementReadiness.controls'")
+            controls.forEachIndexed { idx, el ->
+                validateReadinessControl(asObj(el, "report.enforcementReadiness.controls[$idx]"), "report.enforcementReadiness.controls[$idx]")
+            }
+        }
+    }
+
+    private fun validateRunsAsRootAdvisory(readinessObj: JsonObject) {
+        if ("runsAsRootAdvisory" !in readinessObj) return
+        val adv = readinessObj["runsAsRootAdvisory"]
+        if (adv is JsonNull) return
+        val prim = adv as? JsonPrimitive ?: invalidInput("Expected JSON boolean or null at 'report.enforcementReadiness.runsAsRootAdvisory'")
+        if (prim.isString || prim.booleanOrNull == null) {
+            invalidInput("Expected JSON boolean or null at 'report.enforcementReadiness.runsAsRootAdvisory'")
+        }
+    }
+
+    private fun validateReadinessControl(
+        ctrl: JsonObject,
+        ctx: String,
+    ) {
+        val _ = reqEnum<io.mazewall.sbob.core.EnforcementControl>(ctrl, "control", ctx)
+        val tier = reqEnum<io.mazewall.sbob.core.ControlReadinessTier>(ctrl, "tier", ctx)
+        if ("rank" in ctrl) {
+            val rank = optNonNegativeIntOrDefault(ctrl, "rank", ctx, tier.rank)
+            if (rank != tier.rank) {
+                invalidInput("Mismatched readiness rank $rank for tier ${tier.name} (expected ${tier.rank}) at '$ctx.rank'")
+            }
+        }
+        val _ = optStringList(ctrl, "blockingArtifacts", ctx)
+        val _ = optNonNegativeIntOrDefault(ctrl, "clinitBlockerCount", ctx, 0)
+        val _ = optNonNegativeIntOrDefault(ctrl, "nonClinitBlockerCount", ctx, 0)
+        val _ = optStringList(ctrl, "caveats", ctx)
+        val _ = optString(ctrl, "rationale", ctx)
     }
 
     private fun decodeImageContext(obj: JsonObject): XrayImageContext =

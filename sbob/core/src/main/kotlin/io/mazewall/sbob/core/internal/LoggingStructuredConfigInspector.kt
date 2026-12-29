@@ -100,6 +100,7 @@ internal object LoggingStructuredConfigInspector {
             LoadSettings
                 .builder()
                 .setAllowDuplicateKeys(false)
+                .setAllowRecursiveKeys(false)
                 .setCodePointLimit(LoggingConfigAnalyzer.MAX_CONFIG_BYTES)
                 .setMaxAliasesForCollections(LoggingConfigAnalyzer.MAX_YAML_ALIASES)
                 .build()

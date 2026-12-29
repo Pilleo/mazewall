@@ -1,0 +1,410 @@
+package io.mazewall.sbob.core
+
+import io.mazewall.sbob.schema.ExitCode
+import io.mazewall.sbob.schema.JvmEffect
+import io.mazewall.sbob.schema.SbobFailureException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class EnforcementReadinessAnalyzerTest {
+    @Test
+    fun `classifies rank 0 statically clean and keeps runsAsRoot purely advisory`() {
+        val clean =
+            XrayReport(
+                subjectName = "clean-lib",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                imageContext = null,
+                artifacts =
+                    listOf(
+                        artifact(id = "com.acme:pure", effects = listOf(JvmEffect.JVM_EFFECT_FS_READ)),
+                    ),
+                unanalyzedArtifactCount = 0,
+                guaranteeGaps = emptyList(),
+            )
+        val readiness = clean.enforcementReadiness()
+        assertNull(readiness.runsAsRootAdvisory)
+        assertEquals(4, readiness.controls.size)
+        for (control in EnforcementControl.entries) {
+            val status = readiness.statusFor(control)
+            assertEquals(ControlReadinessTier.STATICALLY_CLEAN, status.tier)
+            assertEquals(0, status.tier.rank)
+            assertTrue(status.blockingArtifacts.isEmpty())
+            assertTrue(status.caveats.isEmpty())
+            assertEquals(0, status.clinitBlockerCount)
+            assertEquals(0, status.nonClinitBlockerCount)
+        }
+
+        val rootClean =
+            clean.copy(
+                imageContext = XrayImageContext(imageFormat = "oci-layout", user = "root", runsAsRoot = true, nonJvmFileCount = 0),
+                guaranteeGaps =
+                    listOf(
+                        XrayGuaranteeGap(
+                            XrayGuaranteeGapCode.NON_JVM_IMAGE_CONTENT_UNSCANNED,
+                            XrayGuaranteeGapSeverity.LIMITATION,
+                            "<image>",
+                            "0 non-JVM files",
+                            "none",
+                        ),
+                    ),
+            )
+        val rootReadiness = rootClean.enforcementReadiness()
+        assertEquals(true, rootReadiness.runsAsRootAdvisory)
+        for (control in EnforcementControl.entries) {
+            assertEquals(ControlReadinessTier.STATICALLY_CLEAN, rootReadiness.statusFor(control).tier)
+        }
+    }
+
+    @Test
+    fun `covers rank 1 caveats rank 2 opaque native rank 3 library counts and all five net effects`() {
+        val caveatsReport =
+            XrayReport(
+                subjectName = "caveats",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                imageContext = XrayImageContext(imageFormat = "oci-layout", nonJvmFileCount = 3),
+                artifacts = listOf(artifact(id = "jar:xmlpull", guaranteeGapCodes = listOf(XrayGuaranteeGapCode.SHADED_OR_UNIDENTIFIED_ARTIFACT))),
+                guaranteeGaps =
+                    listOf(
+                        XrayGuaranteeGap(XrayGuaranteeGapCode.ISOLATED_PER_JAR_ANALYSIS, XrayGuaranteeGapSeverity.LIMITATION, "<scan>", "iso", "x"),
+                        XrayGuaranteeGap(XrayGuaranteeGapCode.REFLECTION_OR_DYNAMIC_DISPATCH, XrayGuaranteeGapSeverity.LIMITATION, "a", "ref", "x"),
+                        XrayGuaranteeGap(XrayGuaranteeGapCode.UNRESOLVED_ENV_OR_SYSPROP, XrayGuaranteeGapSeverity.LIMITATION, "a", "env", "x"),
+                        XrayGuaranteeGap(XrayGuaranteeGapCode.NON_JVM_IMAGE_CONTENT_UNSCANNED, XrayGuaranteeGapSeverity.LIMITATION, "<image>", "3", "x"),
+                        XrayGuaranteeGap(XrayGuaranteeGapCode.ZIP_HYGIENE_FALLBACK, XrayGuaranteeGapSeverity.WARNING, "a", "zip", "x"),
+                        XrayGuaranteeGap(XrayGuaranteeGapCode.DUPLICATE_COORDINATE_IN_SCAN, XrayGuaranteeGapSeverity.WARNING, "a", "dup", "x"),
+                        XrayGuaranteeGap(XrayGuaranteeGapCode.SHADED_OR_UNIDENTIFIED_ARTIFACT, XrayGuaranteeGapSeverity.WARNING, "jar:xmlpull", "id", "x"),
+                    ),
+            )
+        val caveReadiness = caveatsReport.enforcementReadiness()
+        for (control in EnforcementControl.entries) {
+            assertEquals(ControlReadinessTier.CANDIDATE_WITH_STATIC_CAVEATS, caveReadiness.statusFor(control).tier)
+            assertTrue("NON_JVM_IMAGE_CONTENT_UNSCANNED" in caveReadiness.statusFor(control).caveats)
+        }
+
+        // NON_JVM gap with subject != "<image>" stays Rank 1 even without imageContext.
+        val jarNonJvm =
+            XrayReport(
+                subjectName = "app.jar",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                guaranteeGaps =
+                    listOf(
+                        XrayGuaranteeGap(XrayGuaranteeGapCode.NON_JVM_IMAGE_CONTENT_UNSCANNED, XrayGuaranteeGapSeverity.LIMITATION, "app.jar", "non-jvm", "x"),
+                    ),
+            )
+        val jarNonJvmStatus = jarNonJvm.enforcementReadiness().statusFor(EnforcementControl.NO_EXEC)
+        assertEquals(ControlReadinessTier.CANDIDATE_WITH_STATIC_CAVEATS, jarNonJvmStatus.tier)
+
+        // All 5 NET_* effects independently trigger NO_NETWORK Rank 3; NATIVE_CODE_OPAQUE yields Rank 2 on non-native controls.
+        for (netEffect in listOf(
+            JvmEffect.JVM_EFFECT_NET_CONNECT_TCP,
+            JvmEffect.JVM_EFFECT_NET_BIND_LISTEN,
+            JvmEffect.JVM_EFFECT_NET_ACCEPT,
+            JvmEffect.JVM_EFFECT_NET_DATAGRAM,
+            JvmEffect.JVM_EFFECT_NET_UNIX_SOCKET,
+        )) {
+            val report =
+                XrayReport(
+                    subjectName = "net-$netEffect",
+                    completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                    artifacts =
+                        listOf(
+                            artifact(id = "com.net:a", effects = listOf(netEffect), clinitEffects = listOf(netEffect)),
+                            artifact(id = "com.net:b", effects = listOf(netEffect)),
+                        ),
+                    guaranteeGaps =
+                        listOf(
+                            XrayGuaranteeGap(XrayGuaranteeGapCode.NATIVE_CODE_OPAQUE, XrayGuaranteeGapSeverity.LIMITATION, "com.nat:c", "jni", "opaque"),
+                        ),
+                )
+            val r = report.enforcementReadiness()
+            val net = r.statusFor(EnforcementControl.NO_NETWORK)
+            assertEquals(ControlReadinessTier.LIBRARY_ONLY_BLOCKED, net.tier, netEffect.name)
+            assertEquals(listOf("com.net:a", "com.net:b"), net.blockingArtifacts)
+            assertEquals(1, net.clinitBlockerCount)
+            assertEquals(1, net.nonClinitBlockerCount)
+            assertEquals(ControlReadinessTier.OPAQUE_NATIVE_UNVERIFIED, r.statusFor(EnforcementControl.NO_EXEC).tier)
+            assertEquals(ControlReadinessTier.OPAQUE_NATIVE_UNVERIFIED, r.statusFor(EnforcementControl.READ_ONLY_FS).tier)
+            assertEquals(ControlReadinessTier.OPAQUE_NATIVE_UNVERIFIED, r.statusFor(EnforcementControl.NO_NATIVE_FFI).tier)
+        }
+
+        // Bundled native libs / requiresNativeAccess / NATIVE_OR_FFI_CODE / FFI_DOWNCALL / NATIVE_LIB_LOAD all block NO_NATIVE_FFI.
+        val nativeVariants =
+            listOf(
+                artifact(id = "n:1", effects = listOf(JvmEffect.JVM_EFFECT_FFI_DOWNCALL), clinitEffects = listOf(JvmEffect.JVM_EFFECT_FFI_DOWNCALL)),
+                artifact(id = "n:2", effects = listOf(JvmEffect.JVM_EFFECT_NATIVE_LIB_LOAD)),
+                artifact(id = "n:3", riskFlags = listOf(XrayRiskFlag.NATIVE_OR_FFI_CODE)),
+                artifact(id = "n:4", requiresNativeAccess = true),
+                artifact(id = "n:5", bundledNativeLibraries = listOf("META-INF/native/libx.so")),
+            )
+        nativeVariants.forEach { art ->
+            val r = XrayReport("nat", XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS, artifacts = listOf(art)).enforcementReadiness()
+            assertEquals(ControlReadinessTier.LIBRARY_ONLY_BLOCKED, r.statusFor(EnforcementControl.NO_NATIVE_FFI).tier, art.id)
+        }
+        val ffiClinit =
+            XrayReport("nat-clinit", XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS, artifacts = listOf(nativeVariants.first()))
+                .enforcementReadiness()
+                .statusFor(EnforcementControl.NO_NATIVE_FFI)
+        assertEquals(1, ffiClinit.clinitBlockerCount)
+        assertEquals(0, ffiClinit.nonClinitBlockerCount)
+    }
+
+    @Test
+    fun `distinguishes shaded rank 4 app archive rank 5 shell posture and agentlib vs javaagent routing`() {
+        val shaded =
+            XrayReport(
+                subjectName = "shaded",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                artifacts =
+                    listOf(
+                        artifact(
+                            id = "com.shade:uber",
+                            embeddedCoordinates = listOf("a:a:1", "b:b:2"),
+                            effects = listOf(JvmEffect.JVM_EFFECT_PROCESS_EXEC),
+                        ),
+                        artifact(
+                            id = "jar:unknown",
+                            effects = listOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+                            clinitEffects = listOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+                            guaranteeGapCodes = listOf(XrayGuaranteeGapCode.SHADED_OR_UNIDENTIFIED_ARTIFACT),
+                        ),
+                    ),
+            ).enforcementReadiness()
+        assertEquals(ControlReadinessTier.SHADED_OR_UNATTRIBUTED_BLOCKED, shaded.statusFor(EnforcementControl.NO_EXEC).tier)
+        assertEquals(ControlReadinessTier.SHADED_OR_UNATTRIBUTED_BLOCKED, shaded.statusFor(EnforcementControl.READ_ONLY_FS).tier)
+        assertEquals(1, shaded.statusFor(EnforcementControl.READ_ONLY_FS).clinitBlockerCount)
+
+        val appAndShell =
+            XrayReport(
+                subjectName = "boot-app",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                imageContext = XrayImageContext(imageFormat = "oci-layout", shellWrappedEntrypoint = true),
+                artifacts =
+                    listOf(
+                        artifact(
+                            id = "app:boot!/BOOT-INF/classes",
+                            roles = listOf(XrayArtifactRole.APP_ARCHIVE),
+                            effects = listOf(JvmEffect.JVM_EFFECT_FS_WRITE_MUTATE),
+                            embeddedCoordinates = listOf("a:a:1", "b:b:2"),
+                        ),
+                    ),
+            ).enforcementReadiness()
+        assertEquals(ControlReadinessTier.APP_OR_POSTURE_BLOCKED, appAndShell.statusFor(EnforcementControl.READ_ONLY_FS).tier)
+        assertEquals(ControlReadinessTier.APP_OR_POSTURE_BLOCKED, appAndShell.statusFor(EnforcementControl.NO_EXEC).tier)
+        assertTrue("<image>:shell-entrypoint" in appAndShell.statusFor(EnforcementControl.NO_EXEC).blockingArtifacts)
+
+        val agentLib =
+            XrayReport(
+                subjectName = "native-agent",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                guaranteeGaps =
+                    listOf(
+                        XrayGuaranteeGap(
+                            XrayGuaranteeGapCode.UNRESOLVED_IMAGE_JVM_PATH,
+                            XrayGuaranteeGapSeverity.WARNING,
+                            "-agentlib:jdwp",
+                            "Container JVM options attach native agent '-agentlib:jdwp'.",
+                            "opaque",
+                        ),
+                    ),
+            ).enforcementReadiness()
+        assertEquals(ControlReadinessTier.APP_OR_POSTURE_BLOCKED, agentLib.statusFor(EnforcementControl.NO_NATIVE_FFI).tier)
+        assertTrue("-agentlib:jdwp" in agentLib.statusFor(EnforcementControl.NO_NATIVE_FFI).blockingArtifacts)
+        assertEquals(ControlReadinessTier.OPAQUE_NATIVE_UNVERIFIED, agentLib.statusFor(EnforcementControl.NO_EXEC).tier)
+        assertEquals(ControlReadinessTier.OPAQUE_NATIVE_UNVERIFIED, agentLib.statusFor(EnforcementControl.NO_NETWORK).tier)
+        assertEquals(ControlReadinessTier.OPAQUE_NATIVE_UNVERIFIED, agentLib.statusFor(EnforcementControl.READ_ONLY_FS).tier)
+
+        val agentPath =
+            XrayReport(
+                subjectName = "native-agentpath",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                guaranteeGaps =
+                    listOf(
+                        XrayGuaranteeGap(
+                            XrayGuaranteeGapCode.UNRESOLVED_IMAGE_JVM_PATH,
+                            XrayGuaranteeGapSeverity.WARNING,
+                            "-agentpath:/opt/libprof.so",
+                            "missing",
+                            "opaque",
+                        ),
+                    ),
+            ).enforcementReadiness()
+        assertEquals(ControlReadinessTier.APP_OR_POSTURE_BLOCKED, agentPath.statusFor(EnforcementControl.NO_NATIVE_FFI).tier)
+        assertEquals(ControlReadinessTier.OPAQUE_NATIVE_UNVERIFIED, agentPath.statusFor(EnforcementControl.NO_EXEC).tier)
+
+        val javaAgent =
+            XrayReport(
+                subjectName = "javaagent",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                guaranteeGaps =
+                    listOf(
+                        XrayGuaranteeGap(
+                            XrayGuaranteeGapCode.UNRESOLVED_IMAGE_JVM_PATH,
+                            XrayGuaranteeGapSeverity.WARNING,
+                            "-javaagent:/opt/agent.jar",
+                            "Path not found in image.",
+                            "unscanned",
+                        ),
+                    ),
+            ).enforcementReadiness()
+        for (control in EnforcementControl.entries) {
+            assertEquals(ControlReadinessTier.INCOMPLETE_SCAN, javaAgent.statusFor(control).tier)
+        }
+
+        val partial =
+            XrayReport(
+                subjectName = "partial",
+                completeness = XrayCompleteness.PARTIAL_UNVERIFIED,
+                unanalyzedArtifactCount = 2,
+                guaranteeGaps =
+                    listOf(
+                        XrayGuaranteeGap(XrayGuaranteeGapCode.UNANALYZED_CLASSFILE, XrayGuaranteeGapSeverity.INCOMPLETE, "x.class", "bad", "bad"),
+                        XrayGuaranteeGap(XrayGuaranteeGapCode.UNANALYZED_ARTIFACT, XrayGuaranteeGapSeverity.INCOMPLETE, "x.jar", "bad", "bad"),
+                    ),
+            ).enforcementReadiness()
+        for (control in EnforcementControl.entries) {
+            assertEquals(ControlReadinessTier.INCOMPLETE_SCAN, partial.statusFor(control).tier)
+            assertTrue("PARTIAL_UNVERIFIED" in partial.statusFor(control).caveats)
+            assertTrue("UNANALYZED_ARTIFACTS:2" in partial.statusFor(control).caveats)
+        }
+    }
+
+    @Test
+    fun `json codec rejects JsonNull and non-object enforcementReadiness while accepting legacy reports`() {
+        val legacyJson =
+            """{"subjectName":"legacy","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","guaranteeGaps":[],"artifacts":[]}"""
+        val legacy = XrayReport.fromJson(legacyJson)
+        assertEquals("legacy", legacy.subjectName)
+        val legacyExecStatus = legacy.enforcementReadiness().statusFor(EnforcementControl.NO_EXEC)
+        assertEquals(ControlReadinessTier.STATICALLY_CLEAN, legacyExecStatus.tier)
+
+        val roundTripped = XrayReport.fromJson(legacy.toJson())
+        assertEquals(legacy, roundTripped)
+
+        val validWithReadiness =
+            """{"subjectName":"ok","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS","enforcementReadiness":{"runsAsRootAdvisory":null,"controls":[{"control":"NO_EXEC","tier":"STATICALLY_CLEAN","rank":0,"blockingArtifacts":[],"clinitBlockerCount":0,"nonClinitBlockerCount":0,"caveats":[],"rationale":"ok"}]},"guaranteeGaps":[],"artifacts":[]}"""
+        assertEquals("ok", XrayReport.fromJson(validWithReadiness).subjectName)
+
+        for (badField in listOf(
+            """"enforcementReadiness":null""",
+            """"enforcementReadiness":"bad"""",
+            """"enforcementReadiness":[]""",
+            """"enforcementReadiness":123""",
+            """"enforcementReadiness":{"controls":null}""",
+            """"enforcementReadiness":{"controls":"bad"}""",
+            """"enforcementReadiness":{"runsAsRootAdvisory":"true"}""",
+            """"enforcementReadiness":{"runsAsRootAdvisory":1}""",
+            """"enforcementReadiness":{"controls":[{"control":"NO_EXEC","tier":"STATICALLY_CLEAN","rank":3}]}""",
+            """"enforcementReadiness":{"controls":[{"control":"NO_EXEC","tier":"STATICALLY_CLEAN","clinitBlockerCount":-1}]}""",
+        )) {
+            val ex =
+                assertThrows(SbobFailureException::class.java) {
+                    XrayReport.fromJson("""{"subjectName":"bad","completeness":"COMPLETE_WITH_STATIC_LIMITATIONS",$badField,"guaranteeGaps":[],"artifacts":[]}""")
+                }
+            assertEquals(ExitCode.ERR_INVALID_INPUT, ex.exitCode, badField)
+        }
+    }
+
+    @Test
+    fun `diff detects nonJvmFileCount 0 to gt0 readiness regression and emits SARIF rule`() {
+        val base =
+            XrayReport(
+                subjectName = "base",
+                completeness = XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS,
+                imageContext = XrayImageContext(imageFormat = "oci-layout", nonJvmFileCount = 0),
+                artifacts = listOf(artifact(id = "com.a:lib")),
+            )
+        val candNonJvm =
+            base.copy(
+                subjectName = "cand",
+                imageContext = XrayImageContext(imageFormat = "oci-layout", nonJvmFileCount = 5),
+                guaranteeGaps =
+                    listOf(
+                        XrayGuaranteeGap(
+                            XrayGuaranteeGapCode.NON_JVM_IMAGE_CONTENT_UNSCANNED,
+                            XrayGuaranteeGapSeverity.LIMITATION,
+                            "<image>",
+                            "5 non-JVM files",
+                            "opaque",
+                        ),
+                    ),
+            )
+        val diff = XrayReportDiffer.diff(base, candNonJvm)
+        assertTrue(diff.nonJvmFileCountEscalated)
+        assertTrue(diff.hasReadinessRegression)
+        assertTrue(diff.hasEscalation)
+        assertTrue(diff.readinessDiffs.all { it.regressed })
+        assertTrue(diff.toText().contains("ENFORCEMENT READINESS CHANGES (regressed=true)"))
+        assertTrue(diff.toText().contains("nonJvmFileCount escalated (0 -> >0)"))
+        assertTrue(diff.toMarkdown().contains("## Enforcement Readiness Changes"))
+        val diffJson = Json.parseToJsonElement(diff.toJson()).jsonObject
+        assertTrue(diffJson["hasReadinessRegression"]!!.jsonPrimitive.boolean)
+        assertTrue(diffJson["nonJvmFileCountEscalated"]!!.jsonPrimitive.boolean)
+        assertEquals(4, diffJson["readinessDiffs"]!!.jsonArray.size)
+        val sarif = Json.parseToJsonElement(diff.toSarif()).jsonObject
+        val results =
+            sarif["runs"]!!
+                .jsonArray[0]
+                .jsonObject["results"]!!
+                .jsonArray
+                .map { it.jsonObject }
+        assertTrue(results.any { it["ruleId"]!!.jsonPrimitive.content == "SBOB_XRAY_READINESS_REGRESSION" })
+        assertEquals(
+            0,
+            diffJson["readinessDiffs"]!!
+                .jsonArray[0]
+                .jsonObject["baselineRank"]!!
+                .jsonPrimitive.int,
+        )
+
+        // nonJvmFileCount > 0 -> > 0 without rank jump must NOT flag nonJvmFileCountEscalated.
+        val sameNonJvm =
+            XrayReportDiffer.diff(
+                candNonJvm,
+                candNonJvm.copy(imageContext = XrayImageContext(imageFormat = "oci-layout", nonJvmFileCount = 8)),
+            )
+        assertFalse(sameNonJvm.nonJvmFileCountEscalated)
+        assertFalse(sameNonJvm.hasReadinessRegression)
+        assertFalse(sameNonJvm.hasEscalation)
+
+        // Html includes compact readiness pills and advisory root pill.
+        val html = base.copy(imageContext = XrayImageContext(imageFormat = "oci-layout", runsAsRoot = true)).toHtml()
+        assertTrue(html.contains("renderReadinessStrip()"))
+        assertTrue(html.contains("readiness-pill readiness-tier-"))
+        assertTrue(html.contains("ADVISORY: runsAsRoot=true"))
+        assertFalse(html.contains("innerHTML"))
+    }
+
+    private fun artifact(
+        id: String,
+        roles: List<XrayArtifactRole> = listOf(XrayArtifactRole.LIBRARY),
+        effects: List<JvmEffect> = emptyList(),
+        clinitEffects: List<JvmEffect> = emptyList(),
+        riskFlags: List<XrayRiskFlag> = emptyList(),
+        embeddedCoordinates: List<String> = emptyList(),
+        requiresNativeAccess: Boolean = false,
+        bundledNativeLibraries: List<String> = emptyList(),
+        guaranteeGapCodes: List<XrayGuaranteeGapCode> = emptyList(),
+    ): XrayArtifactReport =
+        XrayArtifactReport(
+            id = id,
+            sha256 = "0".repeat(64),
+            location = "$id.jar",
+            embeddedCoordinates = embeddedCoordinates,
+            roles = roles,
+            effects = effects,
+            clinitEffects = clinitEffects,
+            requiresNativeAccess = requiresNativeAccess,
+            bundledNativeLibraries = bundledNativeLibraries,
+            riskFlags = riskFlags,
+            guaranteeGapCodes = guaranteeGapCodes,
+        )
+}

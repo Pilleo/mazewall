@@ -4,6 +4,7 @@ import io.mazewall.sbob.core.ExplodedAotUniverse
 import io.mazewall.sbob.core.SbobGenerator
 import io.mazewall.sbob.graalvm.MazewallDowncallCatalog
 import io.mazewall.sbob.graalvm.SbobArtifactWriter
+import io.mazewall.sbob.gradle.internal.GradleTaskIoSupport
 import io.mazewall.sbob.gradle.internal.TaskOptionsMapper
 import io.mazewall.sbob.schema.PackagingLayout
 import org.gradle.api.DefaultTask
@@ -22,8 +23,6 @@ import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import java.io.File
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
 
 // @ref: docs/architecture/proposal-sbob-graalvm-native.md
 
@@ -87,8 +86,8 @@ public abstract class GenerateGraalvmSbobTask : DefaultTask() {
     public fun generateNative() {
         val universe =
             ExplodedAotUniverse.openPreNativeClasspath(
-                classesDirs = classesDirs.files.map(File::toPath),
-                dependencyJars = dependencyJars.files.map(File::toPath),
+                classesDirs = classesDirs.files.map(File::toPath).sorted(),
+                dependencyJars = dependencyJars.files.map(File::toPath).sorted(),
                 entryClass = entryClass.get(),
             )
         val options =
@@ -114,7 +113,6 @@ public abstract class GenerateGraalvmSbobTask : DefaultTask() {
         val outRoot = outputDir.get().asFile.toPath()
         val _ = SbobArtifactWriter.emitArtifacts(result, outRoot)
         val foreignMetadataPath = outRoot.resolve("META-INF/native-image/io.mazewall.platform/reachability-metadata.json")
-        Files.createDirectories(foreignMetadataPath.parent)
-        Files.writeString(foreignMetadataPath, MazewallDowncallCatalog.renderForeignReachabilityMetadataJson(), StandardCharsets.UTF_8)
+        GradleTaskIoSupport.writeTextAtomicallyNoSymlink(foreignMetadataPath, MazewallDowncallCatalog.renderForeignReachabilityMetadataJson())
     }
 }

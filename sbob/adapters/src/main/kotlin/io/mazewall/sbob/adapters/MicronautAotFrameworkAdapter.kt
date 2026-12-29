@@ -20,7 +20,7 @@ public class MicronautAotFrameworkAdapter : SbobFrameworkAdapter {
     override fun matches(
         universe: ClasspathUniverse,
         options: GeneratorOptions,
-    ): Boolean = DETECTION_PREFIXES.any { prefix -> universe.listResources(prefix).isNotEmpty() }
+    ): Boolean = DETECTION_PREFIXES.any { prefix -> matchingDescriptorResources(universe, prefix).isNotEmpty() }
 
     override fun extract(
         universe: ClasspathUniverse,
@@ -62,41 +62,70 @@ public class MicronautAotFrameworkAdapter : SbobFrameworkAdapter {
     ): Boolean = isMicronautGenerated(internalName)
 
     private fun isMicronautGenerated(internalName: String): Boolean =
-        GENERATED_MARKERS.any { internalName.contains(it) } ||
-            internalName.startsWith(AOT_GENERATED_PREFIX)
+        internalName.startsWith(AOT_GENERATED_PREFIX) ||
+            GENERATED_CLASS_PATTERN.matches(internalName)
+
+    private fun matchingDescriptorResources(
+        universe: ClasspathUniverse,
+        prefix: String,
+    ): List<String> =
+        universe.listResources(prefix).filter { path ->
+            path == prefix || path.startsWith("$prefix/")
+        }
 
     private fun collectAotDescriptorClasses(universe: ClasspathUniverse): Set<String> {
         val discovered = sortedSetOf<String>()
         for (prefix in DESCRIPTOR_PREFIXES) {
-            for (path in universe.listResources(prefix)) {
+            for (path in matchingDescriptorResources(universe, prefix)) {
                 collectFromDirectorySuffix(prefix, path, discovered)
-                for (raw in universe.readAllResources(path)) {
-                    val isServicesList = path == prefix
-                    String(raw, StandardCharsets.UTF_8)
-                        .lineSequence()
-                        .map { it.substringBefore('#').trim() }
-                        .filter { line ->
-                            line.isNotEmpty() &&
-                                ((isServicesList && !line.contains(' ')) || isJavaClassName(line))
-                        }.forEach { discovered.add(it.replace('.', '/')) }
-                }
+                readDescriptorLines(universe, path, isServicesList = path == prefix, discovered)
             }
         }
         val resolved = sortedSetOf<String>()
         for (internal in discovered) {
-            val baseGenerated = internal.removeSuffix("\$Reference").removeSuffix("Ref")
-            addIfPresent(universe, internal, resolved)
-            addIfPresent(universe, "$internal\$Exec", resolved)
-            if (baseGenerated != internal) {
-                addIfPresent(universe, baseGenerated, resolved)
-                addIfPresent(universe, "$baseGenerated\$Exec", resolved)
-            }
-            val targetBean = stripGeneratedSuffix(internal)
-            if (targetBean != null) {
-                addIfPresent(universe, targetBean, resolved)
-            }
+            addDescriptorAndCompanions(universe, internal, resolved)
         }
         return resolved
+    }
+
+    private fun readDescriptorLines(
+        universe: ClasspathUniverse,
+        path: String,
+        isServicesList: Boolean,
+        out: MutableSet<String>,
+    ) {
+        for (raw in universe.readAllResources(path)) {
+            String(raw, StandardCharsets.UTF_8)
+                .lineSequence()
+                .map { it.substringBefore('#').trim() }
+                .filter { line ->
+                    line.isNotEmpty() &&
+                        ((isServicesList && !line.contains(' ')) || AdapterEntrypointSupport.isValidJavaClassName(line))
+                }.forEach { out.add(it.replace('.', '/')) }
+        }
+    }
+
+    private fun addDescriptorAndCompanions(
+        universe: ClasspathUniverse,
+        internal: String,
+        resolved: MutableSet<String>,
+    ) {
+        val baseGenerated = internal.removeSuffix("\$Reference").removeSuffix("Ref")
+        addIfPresent(universe, internal, resolved)
+        addIfPresent(universe, "$internal\$Exec", resolved)
+        if (baseGenerated != internal) {
+            addIfPresent(universe, baseGenerated, resolved)
+            addIfPresent(universe, "$baseGenerated\$Exec", resolved)
+        }
+        addIfPresent(universe, "$baseGenerated\$Intercepted", resolved)
+        addIfPresent(universe, "$baseGenerated\$Intercepted\$Definition", resolved)
+        val targetBean = stripGeneratedSuffix(baseGenerated)
+        if (targetBean != null) {
+            addIfPresent(universe, targetBean, resolved)
+            addIfPresent(universe, "$targetBean\$Intercepted", resolved)
+            addIfPresent(universe, "$targetBean\$Intercepted\$Definition", resolved)
+            addIfPresent(universe, "$targetBean\$Intercepted\$Definition\$Exec", resolved)
+        }
     }
 
     private fun addIfPresent(
@@ -109,8 +138,6 @@ public class MicronautAotFrameworkAdapter : SbobFrameworkAdapter {
         }
     }
 
-    private fun isJavaClassName(candidate: String): Boolean = candidate.isNotEmpty() && candidate.all { ch -> ch.isJavaIdentifierPart() || ch == '.' || ch == '$' }
-
     private fun collectFromDirectorySuffix(
         prefix: String,
         path: String,
@@ -119,16 +146,18 @@ public class MicronautAotFrameworkAdapter : SbobFrameworkAdapter {
         val marker = "$prefix/"
         if (path.startsWith(marker)) {
             val className = path.removePrefix(marker).trim()
-            if (className.isNotEmpty() && !className.contains('/')) {
+            if (AdapterEntrypointSupport.isValidJavaClassName(className)) {
                 out.add(className.replace('.', '/'))
             }
         }
     }
 
     private fun stripGeneratedSuffix(internalName: String): String? {
-        val suffix = STRIPPABLE_SUFFIXES.firstOrNull { internalName.contains(it) } ?: return null
-        val idx = internalName.indexOf(suffix)
-        val raw = if (idx > 0) internalName.substring(0, idx) else return null
+        val suffix = STRIPPABLE_SUFFIXES.firstOrNull { internalName.endsWith(it) } ?: return null
+        val raw = internalName.removeSuffix(suffix)
+        if (raw.isEmpty()) {
+            return null
+        }
         val slash = raw.lastIndexOf('/')
         val simple = if (slash >= 0) raw.substring(slash + 1) else raw
         val cleanSimple = simple.removePrefix("$")
@@ -146,13 +175,13 @@ public class MicronautAotFrameworkAdapter : SbobFrameworkAdapter {
         const val BEAN_CONFIG_SPI = "io.micronaut.inject.BeanConfiguration"
         const val GRAAL_REFLECT_SPI = "io.micronaut.core.graal.GraalReflectionConfigurer"
         const val CONFIGURER_SPI = "io.micronaut.context.ApplicationContextConfigurer"
+
+        // Verified via javap on micronaut-core-5.2.30: only these two service loaders call Class.forName / Lookup directly.
+        // ReflectionUtils and ServiceScanner make zero such calls; InstantiationUtils routes through ClassUtils (modeled above).
         val EXEMPT_BOOTSTRAP_OWNERS =
             setOf(
                 "io/micronaut/core/io/service/SoftServiceLoader",
                 "io/micronaut/core/io/service/MicronautMetaServiceLoaderUtils",
-                "io/micronaut/core/io/service/ServiceScanner",
-                "io/micronaut/core/reflect/ReflectionUtils",
-                "io/micronaut/core/reflect/InstantiationUtils",
             )
         val DETECTION_PREFIXES =
             listOf(
@@ -174,16 +203,20 @@ public class MicronautAotFrameworkAdapter : SbobFrameworkAdapter {
                 "META-INF/services/$GRAAL_REFLECT_SPI",
                 "META-INF/services/$CONFIGURER_SPI",
             )
-        val GENERATED_MARKERS =
-            listOf(
-                "\$Definition",
-                "\$Introspection",
-                "\$Intercepted",
-                "\$ReflectConfig",
-                "\$BeanConfiguration",
+        val GENERATED_CLASS_PATTERN =
+            Regex(
+                "^(?:.*/)?(?:[^/]+\\$(?:Definition(?:\\\$Exec|\\\$Intercepted(?:\\\$Definition(?:\\\$Exec)?)?)?" +
+                    "|Introspection|Intercepted(?:\\\$Definition(?:\\\$Exec)?)?|ReflectConfig)(?:\\\$Reference)?" +
+                    "|[^/]*\\\$BeanConfiguration)$",
             )
         val STRIPPABLE_SUFFIXES =
             listOf(
+                "\$Definition\$Intercepted\$Definition\$Exec",
+                "\$Definition\$Intercepted\$Definition",
+                "\$Definition\$Intercepted",
+                "\$Definition\$Exec",
+                "\$Intercepted\$Definition\$Exec",
+                "\$Intercepted\$Definition",
                 "\$Definition",
                 "\$Introspection",
                 "\$ReflectConfig",

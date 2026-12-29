@@ -103,9 +103,25 @@ class XrayLoaderAndRendererPitestTest {
             "art.requiresNativeAccess",
             "--enable-native-access",
             "Container Runtime Posture",
+            "gap-summary-counts",
+            "details.gap-disclosure",
+            "el(\"details\", \"gap-disclosure\")",
+            "disclosure.open = (report.completeness === \"PARTIAL_UNVERIFIED\" || (report.artifacts || []).length === 0)",
+            "callout",
+            "riskStripHost.appendChild(renderRiskStrip(rerender))",
+            "root.appendChild(riskStripHost)",
+            "readiness-strip",
+            "renderReadinessStrip()",
+            "report.enforcementReadiness",
+            "readiness.runsAsRootAdvisory === true",
+            "ADVISORY: runsAsRoot=true",
         )) {
             assertTrue(html.contains(snippet), "Missing HTML DOM hook: $snippet")
         }
+        assertTrue(json.contains("\"enforcementReadiness\""))
+        assertTrue(json.contains("\"runsAsRootAdvisory\":true"))
+        assertTrue(text.contains("ENFORCEMENT READINESS (advisory: runsAsRoot=true)"))
+        assertTrue(md.contains("## Enforcement Readiness _(advisory: `runsAsRoot=true`)_"))
 
         assertEquals("\\u003c\\u003e\\u0026\\u2028\\u2029abc", XrayReportRenderer.escapeJsonForInlineScript("<>&\u2028\u2029abc"))
 

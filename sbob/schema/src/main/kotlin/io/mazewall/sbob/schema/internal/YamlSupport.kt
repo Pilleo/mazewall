@@ -18,13 +18,21 @@ import org.snakeyaml.engine.v2.api.LoadSettings
 import org.snakeyaml.engine.v2.api.RepresentToNode
 import org.snakeyaml.engine.v2.common.FlowStyle
 import org.snakeyaml.engine.v2.common.ScalarStyle
+import org.snakeyaml.engine.v2.events.MappingEndEvent
+import org.snakeyaml.engine.v2.events.MappingStartEvent
+import org.snakeyaml.engine.v2.events.SequenceEndEvent
+import org.snakeyaml.engine.v2.events.SequenceStartEvent
 import org.snakeyaml.engine.v2.exceptions.YamlEngineException
 import org.snakeyaml.engine.v2.nodes.Tag
+import org.snakeyaml.engine.v2.parser.ParserImpl
 import org.snakeyaml.engine.v2.representer.StandardRepresenter
+import org.snakeyaml.engine.v2.scanner.StreamReader
 import java.util.Locale
 
 internal object YamlSupport {
     private const val MAX_YAML_CODE_POINTS = 4 * 1024 * 1024
+    private const val MAX_YAML_DEPTH = 256
+    private const val MAX_YAML_EVENTS = 250_000
     private const val DUMP_WIDTH = 120
 
     private val jsonFormat = Json {
@@ -32,17 +40,59 @@ internal object YamlSupport {
         encodeDefaults = true
     }
 
-    private fun newLoader(): Load {
-        val settings =
-            LoadSettings
-                .builder()
-                .setAllowDuplicateKeys(false)
-                .setAllowRecursiveKeys(false)
-                .setMaxAliasesForCollections(0)
-                .setCodePointLimit(MAX_YAML_CODE_POINTS)
-                .build()
-        return Load(settings)
+    private fun newLoadSettings(): LoadSettings =
+        LoadSettings
+            .builder()
+            .setAllowDuplicateKeys(false)
+            .setAllowRecursiveKeys(false)
+            .setMaxAliasesForCollections(0)
+            .setCodePointLimit(MAX_YAML_CODE_POINTS)
+            .build()
+
+    private fun verifyYamlEventLimits(
+        yaml: String,
+        sourceName: String,
+        settings: LoadSettings,
+    ) {
+        var depth = 0
+        var eventCount = 0
+        try {
+            val parser = ParserImpl(settings, StreamReader(settings, yaml))
+            while (parser.hasNext()) {
+                val event = parser.next()
+                eventCount++
+                if (eventCount > MAX_YAML_EVENTS) {
+                    throwInvalidConfig("$sourceName YAML event count exceeds maximum limit of $MAX_YAML_EVENTS")
+                }
+                when (event) {
+                    is MappingStartEvent, is SequenceStartEvent -> {
+                        depth++
+                        if (depth > MAX_YAML_DEPTH) {
+                            throwInvalidConfig("$sourceName YAML nesting depth exceeds maximum limit of $MAX_YAML_DEPTH")
+                        }
+                    }
+                    is MappingEndEvent, is SequenceEndEvent -> depth = (depth - 1).coerceAtLeast(0)
+                    else -> Unit
+                }
+            }
+        } catch (ex: YamlEngineException) {
+            throwParseFailure(sourceName, ex)
+        } catch (ex: IllegalArgumentException) {
+            throwParseFailure(sourceName, ex)
+        }
     }
+
+    private fun throwInvalidConfig(message: String): Nothing = throw invalidConfig(message)
+
+    private fun throwParseFailure(
+        sourceName: String,
+        ex: Throwable,
+    ): Nothing =
+        throw SbobFailureException(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            "Failed to parse $sourceName YAML: ${ex.message.orEmpty()}",
+            cause = ex,
+        )
 
     private fun newDumper(): Dump {
         val settings =
@@ -63,19 +113,18 @@ internal object YamlSupport {
         yaml: String,
         sourceName: String,
     ): Map<String, Any?> {
+        val settings = newLoadSettings()
+        verifyYamlEventLimits(yaml, sourceName, settings)
         val parsed =
             try {
-                newLoader().loadFromString(yaml)
+                Load(settings).loadFromString(yaml)
             } catch (ex: YamlEngineException) {
-                val detail = ex.message.orEmpty()
-                throw SbobFailureException(
-                    ExitCode.ERR_INVALID_CONFIGURATION,
-                    "Failed to parse $sourceName YAML: $detail",
-                    cause = ex,
-                )
+                throwParseFailure(sourceName, ex)
+            } catch (ex: IllegalArgumentException) {
+                throwParseFailure(sourceName, ex)
             }
         return toStringKeyMap(parsed)
-            ?: throw invalidConfig("$sourceName must decode to a YAML mapping")
+            ?: throwInvalidConfig("$sourceName must decode to a YAML mapping")
     }
 
     fun dumpYaml(model: Map<String, Any?>): String {

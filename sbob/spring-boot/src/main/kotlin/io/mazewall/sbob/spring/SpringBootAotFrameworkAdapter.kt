@@ -1,32 +1,20 @@
 package io.mazewall.sbob.spring
 
 import io.mazewall.sbob.core.ClasspathUniverse
-import io.mazewall.sbob.core.DiscoveredHttpEndpoint
 import io.mazewall.sbob.core.FrameworkContribution
 import io.mazewall.sbob.core.GeneratorOptions
-import io.mazewall.sbob.core.MethodSignature
 import io.mazewall.sbob.core.ReflectiveLookupWrapper
 import io.mazewall.sbob.core.SbobFrameworkAdapter
-import io.mazewall.sbob.core.ScopedEntrypointCandidate
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.JvmEffect
 import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.SbobFailureException
-import io.mazewall.sbob.schema.SbobPatternRenderer
-import io.mazewall.sbob.schema.TriggerType
+import io.mazewall.sbob.spring.internal.SpringBootAnnotationExtractor
 import io.mazewall.sbob.spring.internal.SpringLoggingConfigAnalyzer
-import java.io.ByteArrayInputStream
-import java.io.StringReader
-import java.lang.classfile.Annotation
-import java.lang.classfile.AnnotationValue
-import java.lang.classfile.Attributes
+import io.mazewall.sbob.spring.internal.SpringPropertiesMergeSupport
 import java.lang.classfile.ClassFile
 import java.lang.classfile.ClassModel
-import java.lang.classfile.MethodModel
 import java.nio.charset.StandardCharsets
-import java.util.Locale
-import java.util.Properties
-import java.util.jar.Manifest
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -60,8 +48,9 @@ public class SpringBootAotFrameworkAdapter : SbobFrameworkAdapter {
         if (!options.embedFrameworkProperties || !isSpringArchiveEntries(entries)) {
             return
         }
-        val existing = entries[SPRING_PROPS_PATH]
-        entries[SPRING_PROPS_PATH] = mergeSpringAotProperty(existing)
+        val springPropsPath = "${SpringPropertiesMergeSupport.detectClassesPrefix(entries)}spring.properties"
+        val existing = entries[springPropsPath]
+        entries[springPropsPath] = SpringPropertiesMergeSupport.mergeSpringAotProperty(existing)
     }
 
     override fun isFrameworkGeneratedAppClass(
@@ -69,14 +58,7 @@ public class SpringBootAotFrameworkAdapter : SbobFrameworkAdapter {
         classfileMajor: Int,
         classBytes: ByteArray,
     ): Boolean {
-        val hasGeneratedMarker =
-            "\$\$SpringCGLIB\$\$" in internalName ||
-                "\$\$FastClassBySpringCGLIB\$\$" in internalName ||
-                "__Accessor_" in internalName ||
-                "__Instantiator_" in internalName ||
-                "__BeanDefinitions" in internalName ||
-                "__Autowiring" in internalName
-        if (hasGeneratedMarker) {
+        if (SpringBootAnnotationExtractor.isSpringAotGeneratedClassName(internalName)) {
             return true
         }
         if (classfileMajor !in MIN_CGLIB_CLASSFILE_MAJOR until MIN_APP_CLASSFILE_MAJOR) {
@@ -100,19 +82,15 @@ public class SpringBootAotFrameworkAdapter : SbobFrameworkAdapter {
         val (launcherMain, bootVersion) = validatePackagingAndManifest(universe, options)
         val startClassInternal = resolveStartClass(universe, options)
         val aotInitializerInternal = resolveAotInitializer(universe, startClassInternal)
-        checkSpringPropertiesFlag(universe)
+        SpringPropertiesMergeSupport.checkSpringPropertiesFlag(universe)
 
         val phaseAClasses = sortedSetOf(startClassInternal, aotInitializerInternal)
         val phaseAInstantiated = sortedSetOf<String>()
         addAotGeneratedCompanionClasses(universe, startClassInternal, phaseAClasses)
         addSpringResourceClasses(universe, phaseAClasses, phaseAInstantiated)
 
-        val scanState = ScanState()
-        val cf = ClassFile.of()
-        for (className in universe.appClassNames) {
-            val bytes = universe.findClassBytes(className) ?: continue
-            scanClass(cf.parse(bytes), className, scanState)
-        }
+        val parsedClasses = parseAppClasses(universe)
+        val scanState = SpringBootAnnotationExtractor.scanAll(parsedClasses)
 
         val extraEffects =
             if (SpringLoggingConfigAnalyzer.writesLogFile(universe)) {
@@ -120,7 +98,10 @@ public class SpringBootAotFrameworkAdapter : SbobFrameworkAdapter {
             } else {
                 emptySet()
             }
-        val syntheticGlue = universe.appClassNames.filter(::isSpringAotGeneratedOwner).toSortedSet()
+        val syntheticGlue =
+            universe.appClassNames
+                .filter(SpringBootAnnotationExtractor::isSpringAotGeneratedClassName)
+                .toSortedSet()
 
         return FrameworkContribution(
             entryClassInternal = startClassInternal,
@@ -133,7 +114,7 @@ public class SpringBootAotFrameworkAdapter : SbobFrameworkAdapter {
                     "frameworkVersion" to bootVersion,
                 ),
             requiredRuntimeProperties = mapOf("spring.aot.enabled" to "true"),
-            runtimePropertiesResourcePaths = listOf(SPRING_PROPS_PATH, "spring.properties"),
+            runtimePropertiesResourcePaths = SpringPropertiesMergeSupport.allSpringPropsPaths,
             forbiddenJvmArgs = listOf("-Dspring.aot.enabled=false"),
             phaseARootClasses = phaseAClasses,
             phaseAInstantiatedClasses = phaseAInstantiated,
@@ -142,15 +123,7 @@ public class SpringBootAotFrameworkAdapter : SbobFrameworkAdapter {
             scheduledMethods = scanState.scheduledMethods,
             discoveredEndpoints = scanState.endpoints,
             additionalEffects = extraEffects,
-            additionalLoggingXmlPaths =
-                listOf(
-                    "BOOT-INF/classes/logback-spring.xml",
-                    "BOOT-INF/classes/logback.xml",
-                    "BOOT-INF/classes/log4j2-spring.xml",
-                    "BOOT-INF/classes/log4j2.xml",
-                    "logback-spring.xml",
-                    "log4j2-spring.xml",
-                ),
+            additionalLoggingXmlPaths = loggingXmlPaths,
             synthesizedAnnotationInterfaces = setOf(SYNTHESIZED_ANNOTATION),
             isolatedBuildToolClassPrefixes = isolatedBuildToolPrefixes,
             exemptReflectiveBootstrapOwners = setOf(RATCHET_LISTENER_OWNER),
@@ -166,10 +139,29 @@ public class SpringBootAotFrameworkAdapter : SbobFrameworkAdapter {
         )
     }
 
+    private fun parseAppClasses(universe: ClasspathUniverse): Map<String, ClassModel> {
+        val cf = ClassFile.of()
+        val parsed = LinkedHashMap<String, ClassModel>(universe.appClassNames.size)
+        for (className in universe.appClassNames) {
+            val bytes = universe.findClassBytes(className) ?: continue
+            parsed[className] =
+                try {
+                    cf.parse(bytes)
+                } catch (ex: IllegalArgumentException) {
+                    throw SbobFailureException(
+                        ExitCode.ERR_INVALID_INPUT,
+                        "Corrupt classfile '$className': ${ex.message.orEmpty()}",
+                        cause = ex,
+                    )
+                }
+        }
+        return parsed
+    }
+
     private fun isSpringArchiveEntries(entries: Map<String, ByteArray>): Boolean {
         val manifestBytes = entries["META-INF/MANIFEST.MF"]
         if (manifestBytes != null) {
-            val attrs = Manifest(ByteArrayInputStream(manifestBytes)).mainAttributes
+            val attrs = SpringPropertiesMergeSupport.parseManifestSafe(manifestBytes).mainAttributes
             if (attrs.getValue("Spring-Boot-Version") != null) {
                 return true
             }
@@ -177,23 +169,13 @@ public class SpringBootAotFrameworkAdapter : SbobFrameworkAdapter {
                 return true
             }
         }
-        return entries.keys.any { it.startsWith("BOOT-INF/classes/") && it.endsWith("$AOT_INITIALIZER_SUFFIX.class") }
-    }
-
-    private fun mergeSpringAotProperty(existing: ByteArray?): ByteArray {
-        val props = Properties()
-        if (existing != null) {
-            props.load(ByteArrayInputStream(existing))
+        return entries.keys.any { key ->
+            (
+                key.startsWith(SpringPropertiesMergeSupport.BOOT_INF_CLASSES) ||
+                    key.startsWith(SpringPropertiesMergeSupport.WEB_INF_CLASSES)
+            ) &&
+                key.endsWith("$AOT_INITIALIZER_SUFFIX.class")
         }
-        if (props.getProperty("spring.aot.enabled")?.trim()?.lowercase(Locale.ROOT) == "false") {
-            throw SbobFailureException(
-                ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT,
-                "Explicit spring.aot.enabled=false in archive spring.properties conflicts with SBoB sealing",
-            )
-        }
-        props.setProperty("spring.aot.enabled", "true")
-        val sortedLines = props.stringPropertyNames().sorted().map { key -> "$key=${props.getProperty(key)}" }
-        return sortedLines.joinToString("\n", postfix = "\n").toByteArray(StandardCharsets.UTF_8)
     }
 
     private fun validatePackagingAndManifest(
@@ -287,33 +269,17 @@ public class SpringBootAotFrameworkAdapter : SbobFrameworkAdapter {
         return aotName
     }
 
-    private fun checkSpringPropertiesFlag(universe: ClasspathUniverse) {
-        val bytes =
-            universe.readResource(SPRING_PROPS_PATH)
-                ?: universe.readResource("spring.properties")
-                ?: return
-        val props = Properties().apply { load(ByteArrayInputStream(bytes)) }
-        val raw = props.getProperty("spring.aot.enabled")?.trim()?.lowercase(Locale.ROOT)
-        if (raw == "false") {
-            throw SbobFailureException(
-                ExitCode.ERR_MISSING_ENTRYPOINT_CONTRACT,
-                "spring.aot.enabled=false is forbidden inside SBoB artifacts",
-            )
-        }
-    }
-
     private fun addAotGeneratedCompanionClasses(
         universe: ClasspathUniverse,
         startClassInternal: String,
         target: MutableSet<String>,
     ) {
-        val candidates = listOf("${startClassInternal}__BeanFactoryRegistrations")
-        candidates.filter { universe.findClassBytes(it) != null }.forEach(target::add)
+        val startRegistrations = "${startClassInternal}__BeanFactoryRegistrations"
+        if (universe.findClassBytes(startRegistrations) != null) {
+            target.add(startRegistrations)
+        }
         for (name in universe.appClassNames) {
-            if (name.endsWith("__BeanDefinitions") ||
-                name.endsWith("__BeanFactoryRegistrations") ||
-                name.endsWith("__Autowiring")
-            ) {
+            if (SpringBootAnnotationExtractor.isSpringAotCompanionClassName(name)) {
                 target.add(name)
             }
         }
@@ -324,37 +290,32 @@ public class SpringBootAotFrameworkAdapter : SbobFrameworkAdapter {
         target: MutableSet<String>,
         instantiated: MutableSet<String>,
     ) {
-        for (prefix in listOf("META-INF/spring/", "META-INF/spring.factories")) {
-            collectResourceClasses(universe, prefix, target, instantiated)
-        }
-    }
-
-    private fun collectResourceClasses(
-        universe: ClasspathUniverse,
-        prefix: String,
-        target: MutableSet<String>,
-        instantiated: MutableSet<String>,
-    ) {
-        for (path in universe.listResources(prefix)) {
+        for (path in universe.listResources(SPRING_DIR_PREFIX)) {
+            if (!path.startsWith(SPRING_DIR_PREFIX)) {
+                continue
+            }
             for (raw in universe.readAllResources(path)) {
                 val text = String(raw, StandardCharsets.UTF_8)
                 if (path.endsWith(".factories")) {
-                    parseFactoriesToClasses(universe, text, target, instantiated)
+                    parseFactoriesToClasses(universe, text, path, target, instantiated)
                 } else {
                     parseLinesToClasses(text, target)
                 }
             }
+        }
+        for (raw in universe.readAllResources(SPRING_FACTORIES_PATH)) {
+            parseFactoriesToClasses(universe, String(raw, StandardCharsets.UTF_8), SPRING_FACTORIES_PATH, target, instantiated)
         }
     }
 
     private fun parseFactoriesToClasses(
         universe: ClasspathUniverse,
         content: String,
+        sourcePath: String,
         target: MutableSet<String>,
         instantiated: MutableSet<String>,
     ) {
-        val props = Properties()
-        props.load(StringReader(content))
+        val props = SpringPropertiesMergeSupport.loadPropertiesFromString(content, sourcePath)
         for (key in props.stringPropertyNames()) {
             if (key in excludedAotFactoryKeys) {
                 continue
@@ -388,131 +349,6 @@ public class SpringBootAotFrameworkAdapter : SbobFrameworkAdapter {
         }
     }
 
-    private fun scanClass(
-        model: ClassModel,
-        className: String,
-        state: ScanState,
-    ) {
-        val classPrefixPaths = extractMappingPaths(readAnnotations(model))
-        for (method in model.methods()) {
-            val sig = MethodSignature(className, method.methodName().stringValue(), method.methodTypeSymbol().descriptorString())
-            inspectMethodAnnotations(sig, readAnnotations(method), classPrefixPaths, state)
-        }
-    }
-
-    private fun inspectMethodAnnotations(
-        sig: MethodSignature,
-        anns: List<Annotation>,
-        classPrefixPaths: List<String>,
-        state: ScanState,
-    ) {
-        for (ann in anns) {
-            val desc = ann.classSymbol().descriptorString()
-            when {
-                desc == DESC_SPRING_AI_TOOL -> {
-                    state.phaseBMethods.add(sig)
-                    state.scopedCandidates.add(ScopedEntrypointCandidate(sig.toString(), sig, TriggerType.AI_TOOL, null))
-                }
-                desc in requestMappingHttpMethods -> recordHttpHandler(sig, ann, desc, classPrefixPaths, state)
-                desc in messageListenerAnnotations -> {
-                    state.phaseBMethods.add(sig)
-                    state.scopedCandidates.add(ScopedEntrypointCandidate(sig.toString(), sig, TriggerType.MESSAGE_LISTENER, null))
-                }
-                desc == DESC_SCHEDULED -> {
-                    state.phaseBMethods.add(sig)
-                    state.scheduledMethods.add(sig)
-                }
-            }
-        }
-    }
-
-    private fun recordHttpHandler(
-        sig: MethodSignature,
-        ann: Annotation,
-        annDesc: String,
-        classPrefixes: List<String>,
-        state: ScanState,
-    ) {
-        state.phaseBMethods.add(sig)
-        val methodPaths = extractMappingPaths(listOf(ann)).ifEmpty { listOf("") }
-        val prefixes = classPrefixes.ifEmpty { listOf("") }
-        val httpMethods = resolveHttpMethods(ann, annDesc)
-        for (prefix in prefixes) {
-            for (suffix in methodPaths) {
-                val combined = "${prefix.trimEnd('/')}/${suffix.trimStart('/')}".trimEnd('/')
-                val pattern = SbobPatternRenderer.formatHttpEndpoint(0, combined.ifEmpty { "/" })
-                state.endpoints.add(DiscoveredHttpEndpoint(pattern, httpMethods, sig))
-            }
-        }
-        state.scopedCandidates.add(ScopedEntrypointCandidate(sig.toString(), sig, TriggerType.WEB_ENDPOINT, null))
-    }
-
-    private fun resolveHttpMethods(
-        ann: Annotation,
-        annDesc: String,
-    ): List<String> {
-        val fixed = requestMappingHttpMethods[annDesc].orEmpty()
-        if (fixed.isNotEmpty()) {
-            return fixed
-        }
-        return extractEnumArray(ann, "method").ifEmpty { listOf("GET") }
-    }
-
-    private fun extractMappingPaths(anns: List<Annotation>): List<String> {
-        val result = mutableListOf<String>()
-        for (ann in anns) {
-            if (ann.classSymbol().descriptorString() in requestMappingHttpMethods) {
-                result.addAll(extractStringArray(ann, "path"))
-                result.addAll(extractStringArray(ann, "value"))
-            }
-        }
-        return result.distinct()
-    }
-
-    private fun extractStringArray(
-        ann: Annotation,
-        key: String,
-    ): List<String> {
-        val elem = ann.elements().firstOrNull { it.name().equalsString(key) } ?: return emptyList()
-        val arr = elem.value() as? AnnotationValue.OfArray ?: return emptyList()
-        return arr.values().mapNotNull { (it as? AnnotationValue.OfString)?.stringValue() }
-    }
-
-    private fun extractEnumArray(
-        ann: Annotation,
-        key: String,
-    ): List<String> {
-        val elem = ann.elements().firstOrNull { it.name().equalsString(key) } ?: return emptyList()
-        val arr = elem.value() as? AnnotationValue.OfArray ?: return emptyList()
-        return arr.values().mapNotNull { (it as? AnnotationValue.OfEnum)?.constantName()?.stringValue() }
-    }
-
-    private fun readAnnotations(model: ClassModel): List<Annotation> {
-        val vis = model.findAttribute(Attributes.runtimeVisibleAnnotations()).map { it.annotations() }.orElse(emptyList())
-        val invis = model.findAttribute(Attributes.runtimeInvisibleAnnotations()).map { it.annotations() }.orElse(emptyList())
-        return vis + invis
-    }
-
-    private fun readAnnotations(method: MethodModel): List<Annotation> {
-        val vis = method.findAttribute(Attributes.runtimeVisibleAnnotations()).map { it.annotations() }.orElse(emptyList())
-        val invis = method.findAttribute(Attributes.runtimeInvisibleAnnotations()).map { it.annotations() }.orElse(emptyList())
-        return vis + invis
-    }
-
-    private fun isSpringAotGeneratedOwner(owner: String): Boolean =
-        owner.contains("__BeanDefinitions") ||
-            owner.contains("__Autowiring") ||
-            owner.contains("__BeanFactoryRegistrations") ||
-            owner.contains(AOT_INITIALIZER_SUFFIX) ||
-            owner.contains("\$\$SpringCGLIB\$\$")
-
-    private class ScanState {
-        val phaseBMethods = sortedSetOf<MethodSignature>()
-        val scopedCandidates = mutableListOf<ScopedEntrypointCandidate>()
-        val endpoints = mutableListOf<DiscoveredHttpEndpoint>()
-        val scheduledMethods = sortedSetOf<MethodSignature>()
-    }
-
     public companion object {
         public const val ADAPTER_ID: String = "spring-boot-aot"
         public const val ADAPTER_PRIORITY: Int = 100
@@ -521,7 +357,6 @@ public class SpringBootAotFrameworkAdapter : SbobFrameworkAdapter {
         private const val MIN_SPRING_BOOT_MAJOR = 4
         private const val MIN_APP_CLASSFILE_MAJOR = 65
         private const val MIN_CGLIB_CLASSFILE_MAJOR = 52
-        private const val SPRING_PROPS_PATH = "BOOT-INF/classes/spring.properties"
         private const val AOT_INITIALIZER_SUFFIX = "__ApplicationContextInitializer"
         private const val PROPERTIES_LAUNCHER = "org.springframework.boot.loader.launch.PropertiesLauncher"
         private const val LEGACY_PROPERTIES_LAUNCHER = "org.springframework.boot.loader.PropertiesLauncher"
@@ -529,8 +364,22 @@ public class SpringBootAotFrameworkAdapter : SbobFrameworkAdapter {
         private const val SYNTHESIZED_ANNOTATION = "org/springframework/core/annotation/SynthesizedAnnotation"
         private const val SPRING_CLASS_UTILS = "org/springframework/util/ClassUtils"
         private const val RATCHET_LISTENER_OWNER = "io/mazewall/sbob/spring/SbobStageK1RatchetListener"
-        private const val DESC_SPRING_AI_TOOL = "Lorg/springframework/ai/tool/annotation/Tool;"
-        private const val DESC_SCHEDULED = "Lorg/springframework/scheduling/annotation/Scheduled;"
+        private const val SPRING_DIR_PREFIX = "META-INF/spring/"
+        private const val SPRING_FACTORIES_PATH = "META-INF/spring.factories"
+
+        private val loggingXmlPaths =
+            listOf(
+                "BOOT-INF/classes/logback-spring.xml",
+                "BOOT-INF/classes/logback.xml",
+                "BOOT-INF/classes/log4j2-spring.xml",
+                "BOOT-INF/classes/log4j2.xml",
+                "WEB-INF/classes/logback-spring.xml",
+                "WEB-INF/classes/logback.xml",
+                "WEB-INF/classes/log4j2-spring.xml",
+                "WEB-INF/classes/log4j2.xml",
+                "logback-spring.xml",
+                "log4j2-spring.xml",
+            )
 
         private val allowedLaunchers =
             setOf(
@@ -550,24 +399,6 @@ public class SpringBootAotFrameworkAdapter : SbobFrameworkAdapter {
                 "org.springframework.beans.factory.aot.BeanFactoryInitializationAotProcessor",
                 "org.springframework.beans.factory.aot.BeanRegistrationAotProcessor",
                 "org.springframework.context.aot.ApplicationContextAotGenerator",
-            )
-
-        private val requestMappingHttpMethods =
-            mapOf(
-                "Lorg/springframework/web/bind/annotation/RequestMapping;" to emptyList(),
-                "Lorg/springframework/web/bind/annotation/GetMapping;" to listOf("GET"),
-                "Lorg/springframework/web/bind/annotation/PostMapping;" to listOf("POST"),
-                "Lorg/springframework/web/bind/annotation/PutMapping;" to listOf("PUT"),
-                "Lorg/springframework/web/bind/annotation/DeleteMapping;" to listOf("DELETE"),
-                "Lorg/springframework/web/bind/annotation/PatchMapping;" to listOf("PATCH"),
-            )
-
-        private val messageListenerAnnotations =
-            setOf(
-                "Lorg/springframework/kafka/annotation/KafkaListener;",
-                "Lorg/springframework/amqp/rabbit/annotation/RabbitListener;",
-                "Lorg/springframework/jms/annotation/JmsListener;",
-                "Lio/awspring/cloud/sqs/annotation/SqsListener;",
             )
     }
 }

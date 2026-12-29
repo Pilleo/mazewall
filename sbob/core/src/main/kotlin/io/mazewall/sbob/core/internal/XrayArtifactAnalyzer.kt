@@ -296,8 +296,8 @@ internal object XrayArtifactAnalyzer {
         val prefix = tagPrefix.orEmpty()
         val outcome = RtaCallGraphEngine.analyzeSinglePassRaw(sliceUniverse, jdkIndex)
         val envScan = EnvAndRuntimeContractScanner.scan(sliceUniverse, outcome)
+        val urlEvidenceMemo = HashMap<MethodSignature, Boolean>()
         acc.ownedClasses.addAll(sliceUniverse.allClassNames)
-        acc.effects.addAll(outcome.phaseAEffects)
         val contract = envScan.environmentContract
         acc.envVars.addAll(contract.appEnvVars)
         acc.envVars.addAll(contract.libraryEnvVars)
@@ -309,25 +309,32 @@ internal object XrayArtifactAnalyzer {
         acc.hasDynamicSysProp = acc.hasDynamicSysProp || contract.hasUnresolvedSystemPropertyLookup
         acc.requiresNativeAccess = acc.requiresNativeAccess || envScan.requiresNativeAccess
 
-        recordSliceFindings(outcome, prefix, acc)
+        recordSliceFindings(outcome, prefix, acc, urlEvidenceMemo)
         val clinitOutput = RtaCallGraphEngine.analyzeClinitRaw(outcome.classHierarchy, sliceUniverse, jdkIndex)
-        collectClinitEffects(clinitOutput, prefix, acc)
-        XrayBytecodeSweeper.sweepBytecodeSignals(outcome, sliceUniverse.allClassNames, jdkIndex, prefix, acc)
+        collectClinitEffects(clinitOutput, outcome.classHierarchy, prefix, acc, urlEvidenceMemo)
+        XrayBytecodeSweeper.sweepBytecodeSignals(outcome, sliceUniverse.allClassNames, jdkIndex, prefix, acc, urlEvidenceMemo)
     }
 
     private fun recordSliceFindings(
         outcome: RtaCallGraphEngine.AnalysisOutcome,
         prefix: String,
         acc: ArtifactAccumulator,
+        urlEvidenceMemo: MutableMap<MethodSignature, Boolean>,
     ) {
         outcome.callGraph.nativeMethods.forEach { nativeSig ->
             acc.nativeWitnesses.add(nativeSig.toString())
             acc.addWitness(XrayRiskFlag.NATIVE_OR_FFI_CODE.name, nativeSig.toString(), "Non-JDK ACC_NATIVE method", listOf(nativeSig.toString()), prefix)
         }
+        val rawSiteEffects = HashSet<JvmEffect>()
         outcome.phaseASinkSites.forEach { site ->
+            rawSiteEffects.addAll(site.effectiveEffects)
+            val filtered =
+                XrayUrlSinkClassifier.filterXrayEffects(site.caller, site.callee, site.effectiveEffects, outcome.classHierarchy, urlEvidenceMemo)
+            acc.effects.addAll(filtered)
             val chain = outcome.callGraph.witnessPath(site.caller)
-            site.effectiveEffects.forEach { fx -> acc.addWitness(fx.name, site.caller.toString(), site.callee.toString(), chain, prefix) }
+            filtered.forEach { fx -> acc.addWitness(fx.name, site.caller.toString(), site.callee.toString(), chain, prefix) }
         }
+        outcome.phaseAEffects.filterTo(acc.effects) { it !in rawSiteEffects }
         outcome.escapeFindings.forEach { finding -> recordEscapeFinding(finding, outcome, prefix, acc) }
     }
 
@@ -362,10 +369,13 @@ internal object XrayArtifactAnalyzer {
 
     private fun collectClinitEffects(
         clinitOutput: RtaPassOutput?,
+        hierarchy: HierarchyIndex,
         prefix: String,
         acc: ArtifactAccumulator,
+        urlEvidenceMemo: MutableMap<MethodSignature, Boolean>,
     ) {
         if (clinitOutput == null) return
+        val filteredMethodEffects = filterClinitMethodEffects(clinitOutput, hierarchy, urlEvidenceMemo)
         val parents = HashMap<MethodSignature, MethodSignature?>()
         val queue = ArrayDeque<MethodSignature>()
         clinitOutput.visitedMethods
@@ -376,7 +386,7 @@ internal object XrayArtifactAnalyzer {
             }
         while (queue.isNotEmpty()) {
             val cur = queue.removeFirst()
-            recordClinitMethodEffects(cur, clinitOutput.methodEffects, parents, prefix, acc)
+            recordClinitMethodEffects(cur, filteredMethodEffects, parents, prefix, acc)
             for (callee in clinitOutput.callEdges[cur].orEmpty()) {
                 if (!parents.containsKey(callee)) {
                     parents[callee] = cur
@@ -385,11 +395,36 @@ internal object XrayArtifactAnalyzer {
             }
         }
         // Fallback for methods enqueued with caller = null during <clinit> pass (e.g., JBoss Logging companions).
-        for (sig in clinitOutput.methodEffects.keys) {
+        for (sig in filteredMethodEffects.keys) {
             if (!parents.containsKey(sig)) {
-                recordClinitMethodEffects(sig, clinitOutput.methodEffects, parents, prefix, acc)
+                recordClinitMethodEffects(sig, filteredMethodEffects, parents, prefix, acc)
             }
         }
+    }
+
+    private fun filterClinitMethodEffects(
+        clinitOutput: RtaPassOutput,
+        hierarchy: HierarchyIndex,
+        urlEvidenceMemo: MutableMap<MethodSignature, Boolean>,
+    ): Map<MethodSignature, Set<JvmEffect>> {
+        val rawByCaller = HashMap<MethodSignature, MutableSet<JvmEffect>>()
+        val filteredByCaller = HashMap<MethodSignature, MutableSet<JvmEffect>>()
+        for (site in clinitOutput.rawSinkSites) {
+            rawByCaller.computeIfAbsent(site.caller) { HashSet() }.addAll(site.effectiveEffects)
+            val filtered =
+                XrayUrlSinkClassifier.filterXrayEffects(site.caller, site.callee, site.effectiveEffects, hierarchy, urlEvidenceMemo)
+            if (filtered.isNotEmpty()) {
+                filteredByCaller.computeIfAbsent(site.caller) { sortedSetOf() }.addAll(filtered)
+            }
+        }
+        for ((caller, effects) in clinitOutput.methodEffects) {
+            val rawSiteEffects = rawByCaller[caller].orEmpty()
+            val nonSite = effects.filter { it !in rawSiteEffects }
+            if (nonSite.isNotEmpty()) {
+                filteredByCaller.computeIfAbsent(caller) { sortedSetOf() }.addAll(nonSite)
+            }
+        }
+        return filteredByCaller
     }
 
     private fun recordClinitMethodEffects(

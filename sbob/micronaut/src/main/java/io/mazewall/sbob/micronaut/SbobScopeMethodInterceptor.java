@@ -32,10 +32,16 @@ public class SbobScopeMethodInterceptor implements MethodInterceptor<Object, Obj
 
     private static String resolveEntrypointId(MethodInvocationContext<Object, Object> context) {
         String declaredId =
-                context.stringValue(SbobScopeMetadata.class, "id")
-                        .or(() -> context.stringValue(SbobScope.class, "id"))
+                context.stringValue(SbobScope.class, "id")
+                        .map(String::trim)
+                        .filter(id -> !id.isEmpty())
+                        .or(
+                                () ->
+                                        context.stringValue(SbobScopeMetadata.class, "id")
+                                                .map(String::trim)
+                                                .filter(id -> !id.isEmpty()))
                         .orElse("");
-        if (!declaredId.isBlank()) {
+        if (!declaredId.isEmpty()) {
             return declaredId;
         }
         String ownerInternal = context.getDeclaringType().getName().replace('.', '/');

@@ -30,6 +30,7 @@ internal object XrayBytecodeSweeper {
         val prefix: String,
         val outcome: RtaCallGraphEngine.AnalysisOutcome,
         val acc: XrayArtifactAnalyzer.ArtifactAccumulator,
+        val urlEvidenceMemo: MutableMap<MethodSignature, Boolean> = HashMap(),
     )
 
     fun sweepBytecodeSignals(
@@ -38,8 +39,9 @@ internal object XrayBytecodeSweeper {
         jdkIndex: JdkRuntimeIndex,
         prefix: String,
         acc: XrayArtifactAnalyzer.ArtifactAccumulator,
+        urlEvidenceMemo: MutableMap<MethodSignature, Boolean> = HashMap(),
     ) {
-        val ctx = SweepContext(ownedClasses, jdkIndex, outcome.classHierarchy, prefix, outcome, acc)
+        val ctx = SweepContext(ownedClasses, jdkIndex, outcome.classHierarchy, prefix, outcome, acc, urlEvidenceMemo)
         for (caller in outcome.callGraph.phaseAMethods) {
             val elements = ctx.hierarchy
                 .findMethod(caller)
@@ -199,7 +201,14 @@ internal object XrayBytecodeSweeper {
         ctx: SweepContext,
     ) {
         val sig = MethodSignature(owner, name, lookupDesc)
-        val effects = SinkCatalog.effectsForExactCall(sig)
+        val effects =
+            XrayUrlSinkClassifier.filterXrayEffects(
+                caller = caller,
+                sinkCallee = sig,
+                rawEffects = SinkCatalog.effectsForExactCall(sig),
+                hierarchy = ctx.hierarchy,
+                memo = ctx.urlEvidenceMemo,
+            )
         if (effects.isEmpty()) return
         val chain = ctx.outcome.callGraph.witnessPath(caller)
         for (fx in effects) {

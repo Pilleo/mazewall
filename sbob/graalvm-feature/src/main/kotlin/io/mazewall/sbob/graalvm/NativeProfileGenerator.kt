@@ -152,7 +152,20 @@ internal object NativeProfileGenerator {
                     allowedJdkHiddenClassCallers = emptyList(),
                 ),
             jdkModules = SbobJvmProfile.JdkModules(listOf("java.base"), listOf("java.base")),
-            nativeLibraries = SbobJvmProfile.NativeLibraries(startupScratchUnpack = false, bundledLoadAllowed = emptyList()),
+            nativeLibraries =
+                SbobJvmProfile.NativeLibraries(
+                    startupScratchUnpack = false,
+                    bundledLoadAllowed =
+                        ctx.classpathUniverse.nativeLibraryEntries
+                            .sortedBy { it.entryPath }
+                            .map { entry ->
+                                SbobJvmProfile.BundledLibrary(
+                                    entryPath = entry.entryPath,
+                                    sha256 = entry.sha256,
+                                    jniSummaryCatalogId = "graalvm-native-bundled",
+                                )
+                            },
+                ),
             processEffects =
                 SbobJvmProfile.ProcessEffects(
                     required = ctx.processEffects.sortedBy { it.ordinal },

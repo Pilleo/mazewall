@@ -78,6 +78,9 @@ public object XrayReportDiffer {
         val completenessRegressed =
             baseline.completeness == XrayCompleteness.COMPLETE_WITH_STATIC_LIMITATIONS &&
                 candidate.completeness == XrayCompleteness.PARTIAL_UNVERIFIED
+        val (readinessDiffs, nonJvmFileCountEscalated) =
+            io.mazewall.sbob.core.internal.XrayReadinessRendererSupport
+                .diffReadiness(baseline, candidate)
         return XrayDiffReport(
             baselineSubject = baseline.subjectName,
             candidateSubject = candidate.subjectName,
@@ -91,6 +94,8 @@ public object XrayReportDiffer {
             candidateGuaranteeGaps = candidate.guaranteeGaps,
             artifactDiffs = sortedDiffs,
             unchangedArtifactCount = unchanged,
+            readinessDiffs = readinessDiffs,
+            nonJvmFileCountEscalated = nonJvmFileCountEscalated,
         )
     }
 

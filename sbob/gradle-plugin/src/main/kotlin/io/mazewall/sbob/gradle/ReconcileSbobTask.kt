@@ -5,6 +5,7 @@ import io.mazewall.sbob.core.SbobGenerator
 import io.mazewall.sbob.core.SinkSiteManifest
 import io.mazewall.sbob.core.SinkSiteReconciler
 import io.mazewall.sbob.core.SinkSiteReconciliationReport
+import io.mazewall.sbob.gradle.internal.GradleTaskIoSupport
 import io.mazewall.sbob.gradle.internal.TaskOptionsMapper
 import io.mazewall.sbob.schema.ExitCode
 import io.mazewall.sbob.schema.PackagingLayout
@@ -25,8 +26,6 @@ import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import java.io.File
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
 import java.util.Locale
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -129,26 +128,28 @@ public abstract class ReconcileSbobTask : DefaultTask() {
 
     @TaskAction
     public fun reconcile() {
+        val fmt = validateFormat(format.getOrElse("text"))
+        val minPrimary = validateThreshold(minCoverage.orNull, "minCoverage")
+        val minSteady = validateThreshold(minSteadyStateCoverage.orNull, "minSteadyStateCoverage")
         val manifest = resolveManifest()
-        val traceJson = Files.readString(traceFile.get().asFile.toPath(), StandardCharsets.UTF_8)
+        val traceJson = GradleTaskIoSupport.readRegularTextFile(traceFile.get().asFile.toPath(), "trace file")
         val report = SinkSiteReconciler.reconcileTraceJson(manifest, traceJson, containerName.orNull)
-        val rendered = renderReport(report)
+        val rendered = if (fmt == "json") report.toJson() else report.toText()
         val dest = reportFile.get().asFile.toPath()
-        dest.parent?.let { Files.createDirectories(it) }
-        Files.writeString(dest, rendered, StandardCharsets.UTF_8)
+        GradleTaskIoSupport.writeTextAtomicallyNoSymlink(dest, rendered)
         admissionDraftFile.orNull?.asFile?.toPath()?.let { draftDest ->
-            draftDest.parent?.let { Files.createDirectories(it) }
-            val draftName = profileName.orNull ?: sanitizeDraftProfileName(manifest.jarName)
-            Files.writeString(draftDest, SinkSiteReconciler.synthesizeAdmissionDraftYaml(report, draftName), StandardCharsets.UTF_8)
+            val rawDraftName = profileName.orNull?.takeIf { it.isNotBlank() } ?: manifest.jarName
+            val draftName = GradleTaskIoSupport.sanitizeDraftProfileName(rawDraftName)
+            GradleTaskIoSupport.writeTextAtomicallyNoSymlink(draftDest, SinkSiteReconciler.synthesizeAdmissionDraftYaml(report, draftName))
         }
         logger.lifecycle("Wrote SBoB reconciliation report to {}", dest)
-        enforceGates(report)
+        enforceGates(report, minPrimary, minSteady)
     }
 
     private fun resolveManifest(): SinkSiteManifest {
         val manifestFile = sinkSitesFile.orNull?.asFile
         if (manifestFile != null) {
-            return SinkSiteManifest.fromJson(Files.readString(manifestFile.toPath(), StandardCharsets.UTF_8))
+            return SinkSiteManifest.fromJson(GradleTaskIoSupport.readRegularTextFile(manifestFile.toPath(), "sinkSitesFile"))
         }
         val jar =
             inputJar.orNull?.asFile
@@ -182,31 +183,44 @@ public abstract class ReconcileSbobTask : DefaultTask() {
         return SbobGenerator.sinkSites(universe = universe, options = options)
     }
 
-    private fun renderReport(report: SinkSiteReconciliationReport): String =
-        when (val fmt = format.getOrElse("text").lowercase(Locale.ROOT)) {
-            "text" -> report.toText()
-            "json" -> report.toJson()
-            else ->
-                throw SbobFailureException(
-                    ExitCode.ERR_INVALID_CONFIGURATION,
-                    "Unsupported reconcileSbob format '$fmt'; expected text | json",
-                )
+    private fun validateFormat(rawFormat: String): String {
+        val fmt = rawFormat.lowercase(Locale.ROOT)
+        if (fmt != "text" && fmt != "json") {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_CONFIGURATION,
+                "Unsupported reconcileSbob format '$fmt'; expected text | json",
+            )
         }
+        return fmt
+    }
 
-    private fun enforceGates(report: SinkSiteReconciliationReport) {
+    private fun validateThreshold(
+        threshold: Double?,
+        propertyName: String,
+    ): Double? {
+        if (threshold == null) return null
+        if (!threshold.isFinite() || threshold < 0.0 || threshold > MAX_COVERAGE_PERCENT) {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_CONFIGURATION,
+                "Invalid $propertyName '$threshold'; expected finite number in [0, 100]",
+            )
+        }
+        return threshold
+    }
+
+    private fun enforceGates(
+        report: SinkSiteReconciliationReport,
+        minPrimary: Double?,
+        minSteady: Double?,
+    ) {
         if (failOnEscape.getOrElse(false) && report.outOfModelEscapes.isNotEmpty()) {
             throw SbobFailureException(
                 ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
                 "Reconciliation found ${report.outOfModelEscapes.size} out-of-model escape(s)",
             )
         }
-        enforceThreshold(report.primaryObservedCoveragePercent, minCoverage.orNull, "Primary observed", "minCoverage")
-        enforceThreshold(
-            report.steadyStateObservedCoveragePercent,
-            minSteadyStateCoverage.orNull,
-            "Steady-state observed",
-            "minSteadyStateCoverage",
-        )
+        enforceThreshold(report.primaryObservedCoveragePercent, minPrimary, "Primary observed", "minCoverage")
+        enforceThreshold(report.steadyStateObservedCoveragePercent, minSteady, "Steady-state observed", "minSteadyStateCoverage")
     }
 
     private fun enforceThreshold(
@@ -215,31 +229,12 @@ public abstract class ReconcileSbobTask : DefaultTask() {
         label: String,
         propertyName: String,
     ) {
-        if (threshold == null) return
-        if (!threshold.isFinite() || threshold < 0.0 || threshold > MAX_COVERAGE_PERCENT) {
-            throw SbobFailureException(
-                ExitCode.ERR_INVALID_CONFIGURATION,
-                "Invalid $propertyName '$threshold'; expected finite number in [0, 100]",
-            )
-        }
-        if (actual < threshold) {
+        if (threshold != null && actual < threshold) {
             throw SbobFailureException(
                 ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
                 "$label coverage ${"%.1f".format(Locale.ROOT, actual)}% is below $propertyName $threshold%",
             )
         }
-    }
-
-    private fun sanitizeDraftProfileName(jarName: String): String {
-        val base =
-            jarName
-                .removeSuffix(".jar")
-                .lowercase(Locale.ROOT)
-                .replace(Regex("[^a-z0-9-]"), "-")
-                .replace(Regex("-+"), "-")
-                .trim('-')
-                .ifEmpty { "sbob" }
-        return "$base-admission-draft"
     }
 
     private companion object {

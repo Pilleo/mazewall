@@ -42,7 +42,8 @@ public final class SbobScopeAnnotationMapper implements NamedAnnotationMapper {
                         .build());
         annotation
                 .stringValue("id")
-                .filter(id -> !id.isBlank())
+                .map(String::trim)
+                .filter(id -> !id.isEmpty())
                 .ifPresent(
                         id ->
                                 mapped.add(

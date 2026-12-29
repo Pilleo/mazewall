@@ -226,6 +226,29 @@ class JvmRuntimeFlagValidatorTest {
                 )
             }
         assertEquals(ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG, logEnvFail.exitCode)
+
+        for (overrideKey in listOf(
+            "logger.config",
+            "LOGGER_CONFIG",
+            "logging.config",
+            "LOGGING_CONFIG",
+            "logging-file-name",
+            "logback.configurationFile",
+            "LOGBACK_CONFIGURATION_FILE",
+            "log4j2.configurationFile",
+            "log4j.configurationFile",
+            "java.util.logging.config.file",
+        )) {
+            val ex =
+                assertThrows<SbobFailureException> {
+                    JvmRuntimeFlagValidator.validateEnvironment(
+                        profile = strictProfile,
+                        activeProfiles = listOf("prod"),
+                        properties = mapOf(overrideKey to "file:///tmp/evil-logging.xml"),
+                    )
+                }
+            assertEquals(ExitCode.ERR_UNSUPPORTED_JVM_FILE_WRITER_FLAG, ex.exitCode)
+        }
     }
 
     @Test

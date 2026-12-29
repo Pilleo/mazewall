@@ -9,6 +9,7 @@ import io.mazewall.sbob.schema.SbobFailureException;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.context.env.Environment;
 import io.micronaut.context.event.ApplicationEventListener;
+import io.micronaut.core.annotation.Nullable;
 import io.micronaut.core.order.Ordered;
 import io.micronaut.runtime.server.event.ServerStartupEvent;
 import jakarta.inject.Singleton;
@@ -23,10 +24,29 @@ import java.util.Map;
  * Compile-time-DI Micronaut {@link ApplicationEventListener} running at {@link Ordered#HIGHEST_PRECEDENCE}
  * on {@link ServerStartupEvent} so server socket binding finishes under Stage K0 and Stage K1 locks down
  * strictly before application startup listeners complete.
+ *
+ * <p><strong>Accept-window note:</strong> {@link ServerStartupEvent} fires after the HTTP server socket
+ * binds and may already accept connections; requests arriving before Stage K1 Seccomp/Landlock TSYNC
+ * finishes execute under Stage K0 privileges. Non-server agent-instrumented Micronaut contexts trigger
+ * Stage K1 on {@code StartupEvent} via {@code NonServerStartupStageK1Listener} when no
+ * {@code EmbeddedServer} bean is registered.
  */
 @Singleton
 public class SbobMicronautStageK1Listener implements ApplicationEventListener<ServerStartupEvent>, Ordered {
     private static final String REQUIRE_AGENT_PROPERTY = "sbob.micronaut.requireAgent";
+    private static final List<String> LOGGING_OVERRIDE_KEYS =
+            List.of(
+                    "logging.file.name",
+                    "logging.file.path",
+                    "LOGGING_FILE_NAME",
+                    "LOGGING_FILE_PATH",
+                    "logger.config",
+                    "logging.config",
+                    "LOGGING_CONFIG",
+                    "logback.configurationFile",
+                    "log4j2.configurationFile",
+                    "log4j.configurationFile",
+                    "java.util.logging.config.file");
 
     private final SbobMicronautRuntimeContext runtimeContext;
 
@@ -46,6 +66,7 @@ public class SbobMicronautStageK1Listener implements ApplicationEventListener<Se
     }
 
     /** Executes idempotent Stage K1 steady-state lockdown against {@code context}. */
+    @Nullable
     public StageK1Receipt engageSteadyState(ApplicationContext context) {
         if (!runtimeContext.isActive()) {
             if (Boolean.getBoolean(REQUIRE_AGENT_PROPERTY)) {
@@ -59,20 +80,19 @@ public class SbobMicronautStageK1Listener implements ApplicationEventListener<Se
             }
             return null;
         }
+        boolean delegatedToAgent = false;
         try {
             Environment env = context.getEnvironment();
             List<String> activeProfiles = new ArrayList<>(env.getActiveNames());
             Map<String, String> envProps = extractLoggingOverrideProperties(env);
-            ClassLoader classLoader =
-                    context.getClassLoader() != null
-                            ? context.getClassLoader()
-                            : Thread.currentThread().getContextClassLoader();
+            ClassLoader classLoader = resolveClassLoader(context);
             if (runtimeContext.isBackedByAgent()) {
+                delegatedToAgent = true;
                 return SbobAgent.engageSteadyState(activeProfiles, envProps, classLoader);
             }
             return runtimeContext.getOrEngageStageK1(
                     () ->
-                            SbobKernelLockdown.INSTANCE.engageStageK1(
+                            SbobKernelLockdown.engageStageK1(
                                     new StageK1Request(
                                             runtimeContext.profile(),
                                             activeProfiles,
@@ -86,8 +106,18 @@ public class SbobMicronautStageK1Listener implements ApplicationEventListener<Se
                                             }),
                                     runtimeContext.backend()));
         } catch (SbobFailureException ex) {
+            if (delegatedToAgent && !runtimeContext.haltOnFailure()) {
+                // SbobAgent.engageSteadyState already logged the failure to System.err.
+                throw ex;
+            }
             return handleRatchetFailure(ex);
         } catch (Throwable ex) {
+            if (ex instanceof Error err) {
+                if (runtimeContext.haltOnFailure()) {
+                    Runtime.getRuntime().halt(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE.getCode());
+                }
+                throw err;
+            }
             return handleRatchetFailure(
                     new SbobFailureException(
                             ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE,
@@ -96,6 +126,14 @@ public class SbobMicronautStageK1Listener implements ApplicationEventListener<Se
                             List.of(),
                             ex));
         }
+    }
+
+    private static ClassLoader resolveClassLoader(ApplicationContext context) {
+        if (context.getClassLoader() != null) {
+            return context.getClassLoader();
+        }
+        ClassLoader tccl = Thread.currentThread().getContextClassLoader();
+        return tccl != null ? tccl : ClassLoader.getSystemClassLoader();
     }
 
     private static Class<?> loadPhase0Class(String internalName, ClassLoader classLoader) {
@@ -112,8 +150,16 @@ public class SbobMicronautStageK1Listener implements ApplicationEventListener<Se
 
     private static Map<String, String> extractLoggingOverrideProperties(Environment env) {
         Map<String, String> collected = new LinkedHashMap<>();
-        for (String key : List.of("logger.config", "logging.config")) {
-            env.getProperty(key, String.class).ifPresent(value -> collected.put(key, value));
+        for (String key : LOGGING_OVERRIDE_KEYS) {
+            try {
+                env.getProperty(key, String.class)
+                        .filter(value -> !value.isBlank())
+                        .ifPresent(value -> collected.put(key, value));
+            } catch (RuntimeException ignored) {
+                if (env.containsProperty(key)) {
+                    collected.put(key, "<unresolved-placeholder:" + key + ">");
+                }
+            }
         }
         return collected;
     }

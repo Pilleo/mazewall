@@ -25,8 +25,6 @@ import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.options.Option
 import java.io.File
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 // @ref: docs/architecture/proposal-sbob-scope-suitability.md
@@ -121,6 +119,13 @@ public abstract class ExplainSbobTask : DefaultTask() {
 
     @TaskAction
     public fun explain() {
+        val fmt = format.getOrElse("text").lowercase(java.util.Locale.ROOT)
+        if (fmt != "text" && fmt != "json") {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_CONFIGURATION,
+                "Unsupported explainSbob format '$fmt'; expected text | json",
+            )
+        }
         val layout = packagingLayout.getOrElse(PackagingLayout.FAT_JAR)
         val universe = FatJarUniverse.open(inputJar.get().asFile.toPath(), layout)
         val options =
@@ -159,19 +164,10 @@ public abstract class ExplainSbobTask : DefaultTask() {
                 maxWitnessesPerEffect = maxWitnessesPerEffect.getOrElse(SbobGenerator.DEFAULT_MAX_WITNESSES_PER_EFFECT),
                 targets = mergedTargets,
             )
-        val rendered =
-            when (val fmt = format.getOrElse("text").lowercase(java.util.Locale.ROOT)) {
-                "text" -> report.toText()
-                "json" -> report.toJson()
-                else ->
-                    throw SbobFailureException(
-                        ExitCode.ERR_INVALID_CONFIGURATION,
-                        "Unsupported explainSbob format '$fmt'; expected text | json",
-                    )
-            }
+        val rendered = if (fmt == "json") report.toJson() else report.toText()
         val dest = reportFile.get().asFile.toPath()
-        dest.parent?.let { Files.createDirectories(it) }
-        Files.writeString(dest, rendered, StandardCharsets.UTF_8)
+        io.mazewall.sbob.gradle.internal.GradleTaskIoSupport
+            .writeTextAtomicallyNoSymlink(dest, rendered)
         val hasErrorOrWarning =
             report.scopeSuitability.any { assessment ->
                 assessment.findings.any { f -> f.severity == ScopeFindingSeverity.ERROR || f.severity == ScopeFindingSeverity.WARNING }

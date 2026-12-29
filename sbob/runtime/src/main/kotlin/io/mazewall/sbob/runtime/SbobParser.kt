@@ -53,6 +53,7 @@ public object SbobParser {
     /**
      * Parses and validates an SBOB v0.4.0 `RuntimeProfile` YAML or JSON manifest.
      */
+    @JvmStatic
     public fun parseRuntimeProfile(yaml: String): RuntimeProfileDocument {
         val doc = RuntimeProfileCodec.fromYaml(yaml)
         SbobProjector.validateEnvelope(doc)
@@ -62,21 +63,25 @@ public object SbobParser {
     /**
      * Parses and validates an SBOB v0.4.0 `RuntimeProfile` YAML or JSON file.
      */
+    @JvmStatic
     public fun parseRuntimeProfile(path: Path): RuntimeProfileDocument = parseRuntimeProfile(Files.readString(path, StandardCharsets.UTF_8))
 
     /**
      * Parses and validates an SBOB v0.4.0 `RuntimeProfile` YAML or JSON stream.
      */
+    @JvmStatic
     public fun parseRuntimeProfile(stream: InputStream): RuntimeProfileDocument = parseRuntimeProfile(stream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() })
 
     /**
      * Serializes [document] into deterministic SBOB v0.4.0 YAML while preserving extra fields.
      */
+    @JvmStatic
     public fun toYaml(document: RuntimeProfileDocument): String = RuntimeProfileCodec.toYaml(document)
 
     /**
      * Serializes [document] into canonical compact SBOB v0.4.0 JSON while preserving extra fields.
      */
+    @JvmStatic
     public fun toJson(document: RuntimeProfileDocument): String = RuntimeProfileCodec.toJson(document)
 
     private fun defaultBasePolicy(): Policy<PolicyScope.ProcessWideSafe, Uncompiled> =
@@ -90,6 +95,7 @@ public object SbobParser {
      * Projects a validated SBOB v0.4.0 [document] onto [base] using best-effort kernel enforcement
      * and returns both the resulting [Policy] and the explicit [SbobFidelityReport].
      */
+    @JvmStatic
     @JvmOverloads
     public fun project(
         document: RuntimeProfileDocument,
@@ -102,6 +108,7 @@ public object SbobParser {
     /**
      * Parses an SBOB v0.4.0 `RuntimeProfile` YAML or JSON string and projects it onto [base].
      */
+    @JvmStatic
     @JvmOverloads
     public fun projectYaml(
         yaml: String,
@@ -116,6 +123,7 @@ public object SbobParser {
      * This is policy learning: observed calls may unblock the starting [base].
      * An approval ceiling must be reapplied with [Policy.restrictFurtherWith].
      */
+    @JvmStatic
     @JvmOverloads
     public fun parseToPolicy(
         path: Path,
@@ -128,6 +136,7 @@ public object SbobParser {
      * This is policy learning: observed calls may unblock the starting [base].
      * An approval ceiling must be reapplied with [Policy.restrictFurtherWith].
      */
+    @JvmStatic
     @JvmOverloads
     public fun parseToPolicy(
         stream: InputStream,
@@ -143,6 +152,7 @@ public object SbobParser {
      * This is policy learning: observed calls may unblock the starting [base].
      * An approval ceiling must be reapplied with [Policy.restrictFurtherWith].
      */
+    @JvmStatic
     @JvmOverloads
     public fun parseToPolicy(
         content: String,

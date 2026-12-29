@@ -22,6 +22,7 @@ public data class DowncallRegistrationSpec(
  * Registry of all `:platform` Linux FFM downcall descriptors pre-registered by [MazewallForeignAccessFeature].
  */
 public object MazewallDowncallCatalog {
+    private const val LAYOUT_SHORT = "JAVA_SHORT"
     private const val LAYOUT_INT = "JAVA_INT"
     private const val LAYOUT_LONG = "JAVA_LONG"
     private const val LAYOUT_ADDR = "ADDRESS"
@@ -96,7 +97,48 @@ public object MazewallDowncallCatalog {
             DowncallRegistrationSpec("kill", LAYOUT_INT, listOf(LAYOUT_INT, LAYOUT_INT)),
             DowncallRegistrationSpec("getpgid", LAYOUT_INT, listOf(LAYOUT_INT)),
             DowncallRegistrationSpec("getpgrp", LAYOUT_INT, emptyList()),
-            DowncallRegistrationSpec("posix_spawn", LAYOUT_INT, listOf(LAYOUT_ADDR, LAYOUT_ADDR, LAYOUT_ADDR, LAYOUT_ADDR, LAYOUT_ADDR, LAYOUT_ADDR)),
+            DowncallRegistrationSpec("getppid", LAYOUT_INT, emptyList()),
+            DowncallRegistrationSpec("setrlimit", LAYOUT_INT, listOf(LAYOUT_INT, LAYOUT_ADDR)),
+            DowncallRegistrationSpec("getrlimit", LAYOUT_INT, listOf(LAYOUT_INT, LAYOUT_ADDR)),
+            DowncallRegistrationSpec("lgetxattr", LAYOUT_LONG, listOf(LAYOUT_ADDR, LAYOUT_ADDR, LAYOUT_ADDR, LAYOUT_LONG)),
+            DowncallRegistrationSpec("process_vm_readv", LAYOUT_LONG, listOf(LAYOUT_INT, LAYOUT_ADDR, LAYOUT_LONG, LAYOUT_ADDR, LAYOUT_LONG, LAYOUT_LONG)),
+            DowncallRegistrationSpec("process_vm_writev", LAYOUT_LONG, listOf(LAYOUT_INT, LAYOUT_ADDR, LAYOUT_LONG, LAYOUT_ADDR, LAYOUT_LONG, LAYOUT_LONG)),
+            DowncallRegistrationSpec("read", LAYOUT_LONG, listOf(LAYOUT_INT, LAYOUT_ADDR, LAYOUT_LONG)),
+            DowncallRegistrationSpec("write", LAYOUT_LONG, listOf(LAYOUT_INT, LAYOUT_ADDR, LAYOUT_LONG)),
+            DowncallRegistrationSpec("writev", LAYOUT_LONG, listOf(LAYOUT_INT, LAYOUT_ADDR, LAYOUT_INT)),
+            DowncallRegistrationSpec("posix_spawnattr_init", LAYOUT_INT, listOf(LAYOUT_ADDR), capturesErrno = false),
+            DowncallRegistrationSpec("posix_spawnattr_destroy", LAYOUT_INT, listOf(LAYOUT_ADDR), capturesErrno = false),
+            DowncallRegistrationSpec("posix_spawnattr_setflags", LAYOUT_INT, listOf(LAYOUT_ADDR, LAYOUT_SHORT), capturesErrno = false),
+            DowncallRegistrationSpec("posix_spawnattr_setpgroup", LAYOUT_INT, listOf(LAYOUT_ADDR, LAYOUT_INT), capturesErrno = false),
+            DowncallRegistrationSpec("posix_spawnattr_setsigmask", LAYOUT_INT, listOf(LAYOUT_ADDR, LAYOUT_ADDR), capturesErrno = false),
+            DowncallRegistrationSpec("posix_spawnattr_setsigdefault", LAYOUT_INT, listOf(LAYOUT_ADDR, LAYOUT_ADDR), capturesErrno = false),
+            DowncallRegistrationSpec("posix_spawn_file_actions_init", LAYOUT_INT, listOf(LAYOUT_ADDR), capturesErrno = false),
+            DowncallRegistrationSpec("posix_spawn_file_actions_destroy", LAYOUT_INT, listOf(LAYOUT_ADDR), capturesErrno = false),
+            DowncallRegistrationSpec("posix_spawn_file_actions_adddup2", LAYOUT_INT, listOf(LAYOUT_ADDR, LAYOUT_INT, LAYOUT_INT), capturesErrno = false),
+            DowncallRegistrationSpec("posix_spawn_file_actions_addclose", LAYOUT_INT, listOf(LAYOUT_ADDR, LAYOUT_INT), capturesErrno = false),
+            DowncallRegistrationSpec(
+                "posix_spawn_file_actions_addchdir_np",
+                LAYOUT_INT,
+                listOf(LAYOUT_ADDR, LAYOUT_ADDR),
+                capturesErrno = false,
+                optionalOnHost = true,
+            ),
+            DowncallRegistrationSpec(
+                "posix_spawn_file_actions_addclosefrom_np",
+                LAYOUT_INT,
+                listOf(LAYOUT_ADDR, LAYOUT_INT),
+                capturesErrno = false,
+                optionalOnHost = true,
+            ),
+            DowncallRegistrationSpec(
+                "posix_spawn",
+                LAYOUT_INT,
+                listOf(LAYOUT_ADDR, LAYOUT_ADDR, LAYOUT_ADDR, LAYOUT_ADDR, LAYOUT_ADDR, LAYOUT_ADDR),
+                capturesErrno = false,
+            ),
+            DowncallRegistrationSpec("sigemptyset", LAYOUT_INT, listOf(LAYOUT_ADDR)),
+            DowncallRegistrationSpec("sigaddset", LAYOUT_INT, listOf(LAYOUT_ADDR, LAYOUT_INT)),
+            DowncallRegistrationSpec("pipe2", LAYOUT_INT, listOf(LAYOUT_ADDR, LAYOUT_INT)),
             DowncallRegistrationSpec("epoll_create1", LAYOUT_INT, listOf(LAYOUT_INT)),
             DowncallRegistrationSpec("epoll_ctl", LAYOUT_INT, listOf(LAYOUT_INT, LAYOUT_INT, LAYOUT_INT, LAYOUT_ADDR)),
             DowncallRegistrationSpec("epoll_wait", LAYOUT_INT, listOf(LAYOUT_INT, LAYOUT_ADDR, LAYOUT_INT, LAYOUT_INT)),
@@ -109,9 +151,16 @@ public object MazewallDowncallCatalog {
             DowncallRegistrationSpec("connect", LAYOUT_INT, listOf(LAYOUT_INT, LAYOUT_ADDR, LAYOUT_INT)),
             DowncallRegistrationSpec("bind", LAYOUT_INT, listOf(LAYOUT_INT, LAYOUT_ADDR, LAYOUT_INT)),
             DowncallRegistrationSpec("listen", LAYOUT_INT, listOf(LAYOUT_INT, LAYOUT_INT)),
+            DowncallRegistrationSpec("accept", LAYOUT_INT, listOf(LAYOUT_INT, LAYOUT_ADDR, LAYOUT_ADDR)),
+            DowncallRegistrationSpec("accept4", LAYOUT_INT, listOf(LAYOUT_INT, LAYOUT_ADDR, LAYOUT_ADDR, LAYOUT_INT)),
             DowncallRegistrationSpec("sendto", LAYOUT_LONG, listOf(LAYOUT_INT, LAYOUT_ADDR, LAYOUT_LONG, LAYOUT_INT, LAYOUT_ADDR, LAYOUT_INT)),
             DowncallRegistrationSpec("recvmsg", LAYOUT_LONG, listOf(LAYOUT_INT, LAYOUT_ADDR, LAYOUT_INT)),
             DowncallRegistrationSpec("sendmsg", LAYOUT_LONG, listOf(LAYOUT_INT, LAYOUT_ADDR, LAYOUT_INT)),
+            DowncallRegistrationSpec("recv", LAYOUT_LONG, listOf(LAYOUT_INT, LAYOUT_ADDR, LAYOUT_LONG, LAYOUT_INT)),
+            DowncallRegistrationSpec("getsockopt", LAYOUT_INT, listOf(LAYOUT_INT, LAYOUT_INT, LAYOUT_INT, LAYOUT_ADDR, LAYOUT_ADDR)),
+            DowncallRegistrationSpec("getpeername", LAYOUT_INT, listOf(LAYOUT_INT, LAYOUT_ADDR, LAYOUT_ADDR)),
+            DowncallRegistrationSpec("getsockname", LAYOUT_INT, listOf(LAYOUT_INT, LAYOUT_ADDR, LAYOUT_ADDR)),
+            DowncallRegistrationSpec("shutdown", LAYOUT_INT, listOf(LAYOUT_INT, LAYOUT_INT)),
             DowncallRegistrationSpec("statfs", LAYOUT_INT, listOf(LAYOUT_ADDR, LAYOUT_ADDR)),
             DowncallRegistrationSpec("strerror_r", LAYOUT_INT, listOf(LAYOUT_INT, LAYOUT_ADDR, LAYOUT_LONG), capturesErrno = false),
             DowncallRegistrationSpec("landlock_create_ruleset", LAYOUT_INT, listOf(LAYOUT_ADDR, LAYOUT_LONG, LAYOUT_INT)),
@@ -135,7 +184,7 @@ public object MazewallDowncallCatalog {
                 optionalOnHost = true,
             ),
             DowncallRegistrationSpec(
-                "mazewall_live_match_v1",
+                "mazewall_live_match_arguments_v1",
                 LAYOUT_INT,
                 listOf(LAYOUT_ADDR, LAYOUT_INT, LAYOUT_ADDR, LAYOUT_INT),
                 capturesErrno = false,
@@ -164,8 +213,9 @@ public object MazewallDowncallCatalog {
 
     private fun toCTypeName(layoutToken: String): String =
         when (layoutToken) {
-            LAYOUT_INT -> "jint"
-            LAYOUT_LONG -> "jlong"
+            LAYOUT_SHORT, "SHORT" -> "jshort"
+            LAYOUT_INT, "INT" -> "jint"
+            LAYOUT_LONG, "LONG" -> "jlong"
             LAYOUT_ADDR -> "void*"
             else -> layoutToken.lowercase(java.util.Locale.ROOT)
         }

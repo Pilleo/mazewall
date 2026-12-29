@@ -148,6 +148,12 @@ Pointing `sbob xray` at any ready Docker/OCI container image, unpacked rootfs, f
   - `unanalyzedArtifactCount: Int` (derived count of `UNANALYZED_ARTIFACT` gaps for header summaries)
   - `guaranteeGaps: List<XrayGuaranteeGap>` (sorted by severity descending: `INCOMPLETE` -> `WARNING` -> `LIMITATION`, then `code`, `subject`)
   - `render(format: XrayOutputFormat): String` (`toText()`, `toMarkdown()`, `toJson()`, `toHtml()`)
+  - `enforcementReadiness(): XrayEnforcementReadiness` (pure derived, zero cached mutable state)
+- **Per-Process Enforcement Readiness (`io.mazewall.sbob.core.EnforcementReadinessModels.kt`, `internal object EnforcementReadinessAnalyzer`):**
+  - Closed `EnforcementControl`: `NO_EXEC`, `NO_NETWORK` (all 5 `JVM_EFFECT_NET_*` effects), `READ_ONLY_FS` (`JVM_EFFECT_FS_WRITE_MUTATE`), and `NO_NATIVE_FFI` (`FFI_DOWNCALL`, `NATIVE_LIB_LOAD`, `NATIVE_OR_FFI_CODE`, `requiresNativeAccess`, `bundledNativeLibraries`).
+  - Ordered 7-tier fail-closed `ControlReadinessTier(rank)`: `STATICALLY_CLEAN (0)`, `CANDIDATE_WITH_STATIC_CAVEATS (1)`, `OPAQUE_NATIVE_UNVERIFIED (2)`, `LIBRARY_ONLY_BLOCKED (3)`, `SHADED_OR_UNATTRIBUTED_BLOCKED (4)`, `APP_OR_POSTURE_BLOCKED (5)`, `INCOMPLETE_SCAN (6)`.
+  - `SHADED_OR_UNIDENTIFIED_ARTIFACT` escalates to Rank 4 only when the artifact actually blocks the control; non-blocking unidentified JARs record a Rank 1 caveat. `shellWrappedEntrypoint` blocks `NO_EXEC` at Rank 5; `-agentlib:` / `-agentpath:` `UNRESOLVED_IMAGE_JVM_PATH` routes to Rank 5 on `NO_NATIVE_FFI` and Rank 2 on the other controls, while unresolved `-javaagent:` / `-Xbootclasspath:` JAR gaps route to Rank 6. `runsAsRootAdvisory` is surfaced separately from static blockers.
+  - X-Ray-only `XrayUrlSinkClassifier` suppresses `JVM_EFFECT_NET_CONNECT_TCP` on ambiguous `java.net.URL` read calls lacking concrete network URL evidence (without weakening `SbobGenerator` or `jdk-sink-catalog.tsv`).
 
 ### 5.2 Pure-JDK OCI / Docker Image & Rootfs Reader (`:sbob:core:internal`)
 

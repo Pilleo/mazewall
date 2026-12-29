@@ -14,8 +14,6 @@ import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
 import java.util.Locale
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
@@ -62,8 +60,8 @@ public abstract class DiffSbobTask : DefaultTask() {
             )
         val rendered = diff.render(parsedFormat)
         val dest = reportFile.get().asFile.toPath()
-        dest.parent?.let { Files.createDirectories(it) }
-        Files.writeString(dest, rendered, StandardCharsets.UTF_8)
+        io.mazewall.sbob.gradle.internal.GradleTaskIoSupport
+            .writeTextAtomicallyNoSymlink(dest, rendered)
         if (failOnEscalation.getOrElse(false) && diff.hasEscalation) {
             throw SbobFailureException(
                 ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,

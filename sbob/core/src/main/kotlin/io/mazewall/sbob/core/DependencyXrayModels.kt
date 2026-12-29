@@ -1,5 +1,6 @@
 package io.mazewall.sbob.core
 
+import io.mazewall.sbob.core.internal.EnforcementReadinessAnalyzer
 import io.mazewall.sbob.core.internal.XrayReportJsonCodec
 import io.mazewall.sbob.core.internal.XrayReportRenderer
 import io.mazewall.sbob.schema.JvmEffect
@@ -154,6 +155,9 @@ public data class XrayReport(
 
     /** Renders a self-contained offline HTML X-Ray Card with strict CSP and safe text DOM rendering. */
     public fun toHtml(): String = XrayReportRenderer.renderHtml(this)
+
+    /** Derives fail-closed per-process enforcement readiness triage from this report's fields. */
+    public fun enforcementReadiness(): XrayEnforcementReadiness = EnforcementReadinessAnalyzer.analyze(this)
 
     public companion object {
         /** Parses a strict lockfile JSON payload into an [XrayReport], failing closed on invalid input. */

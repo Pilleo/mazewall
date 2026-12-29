@@ -20,6 +20,7 @@ import java.lang.classfile.instruction.InvokeDynamicInstruction
 import java.lang.classfile.instruction.InvokeInstruction
 import java.lang.constant.DirectMethodHandleDesc
 import java.lang.constant.DirectMethodHandleDesc.Kind
+import java.lang.constant.DynamicConstantDesc
 import java.nio.charset.StandardCharsets
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -34,6 +35,7 @@ internal object GraalBytecodeSinkLookup {
     private const val SINK_TABLE_RESOURCE = "/io/mazewall/sbob/core/jdk-sink-catalog.tsv"
     private const val SINK_TABLE_COLUMNS = 3
     private const val EFFECT_PREFIX = "JVM_EFFECT_"
+    private const val MAX_CONDY_DEPTH = 16
 
     /** Sink data shared byte-for-byte with Path A (`:sbob:core` `SinkCatalog`) via [SINK_TABLE_RESOURCE]. */
     private class SharedSinkTable(
@@ -205,14 +207,35 @@ internal object GraalBytecodeSinkLookup {
                 inspectInvoke(ctx, elements, idx, el, jumpTargets)
             } else if (el is InvokeDynamicInstruction) {
                 for (arg in el.bootstrapArgs()) {
-                    if (arg is DirectMethodHandleDesc) {
-                        inspectDirectMethodHandle(ctx, arg)
-                    }
+                    inspectConstantDesc(ctx, arg, depth = 0, visited = HashSet())
                 }
             } else if (el is ConstantInstruction) {
-                val value = el.constantValue()
-                if (value is DirectMethodHandleDesc) {
-                    inspectDirectMethodHandle(ctx, value)
+                inspectConstantDesc(ctx, el.constantValue(), depth = 0, visited = HashSet())
+            }
+        }
+    }
+
+    private fun inspectConstantDesc(
+        ctx: ScanContext,
+        value: Any?,
+        depth: Int,
+        visited: MutableSet<DynamicConstantDesc<*>>,
+    ) {
+        if (value == null) return
+        if (depth > MAX_CONDY_DEPTH) {
+            throw SbobFailureException(
+                ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
+                "DynamicConstantDesc nesting exceeds limit ($MAX_CONDY_DEPTH) in ${ctx.caller}",
+            )
+        }
+        when (value) {
+            is DirectMethodHandleDesc -> inspectDirectMethodHandle(ctx, value)
+            is DynamicConstantDesc<*> -> {
+                if (visited.add(value)) {
+                    inspectConstantDesc(ctx, value.bootstrapMethod(), depth + 1, visited)
+                    for (arg in value.bootstrapArgsList()) {
+                        inspectConstantDesc(ctx, arg, depth + 1, visited)
+                    }
                 }
             }
         }
@@ -227,7 +250,7 @@ internal object GraalBytecodeSinkLookup {
     ) {
         val callee = MethodSignature(invoke.owner().asInternalName(), invoke.name().stringValue(), invoke.typeSymbol().descriptorString())
         val key = callee.toString()
-        if (!isExemptBuiltinFfiCall(ctx.caller, callee)) {
+        if (!isExemptBuiltinFfiCall(ctx.caller, callee, ctx.universe)) {
             recordBaseCalleeEffects(ctx, callee)
         }
         if (key in sinkTable.openOptions) {
@@ -258,7 +281,7 @@ internal object GraalBytecodeSinkLookup {
         val owner = BytecodeLookupShared.descriptorToInternal(arg.owner().descriptorString())
         val target = MethodSignature(owner, arg.methodName(), arg.lookupDescriptor())
         val key = target.toString()
-        if (!isExemptBuiltinFfiCall(ctx.caller, target)) {
+        if (!isExemptBuiltinFfiCall(ctx.caller, target, ctx.universe)) {
             recordBaseCalleeEffects(ctx, target)
         }
         if (key in sinkTable.openOptions || key in sinkTable.randomAccessModes) {
@@ -271,10 +294,11 @@ internal object GraalBytecodeSinkLookup {
     private fun isExemptBuiltinFfiCall(
         caller: MethodSignature,
         callee: MethodSignature,
+        universe: ClasspathUniverse?,
     ): Boolean =
         callee.owner == "java/lang/foreign/Linker" &&
             callee.name == "downcallHandle" &&
-            GraalNativeCatalog.isBuiltinFfiCaller(caller.toString())
+            GraalNativeCatalog.isBuiltinFfiCaller(caller.toString(), universe)
 
     private fun recordBaseCalleeEffects(
         ctx: ScanContext,
@@ -294,19 +318,21 @@ internal object GraalBytecodeSinkLookup {
         ctx: ScanContext,
         callee: MethodSignature,
     ) {
-        if (callee.owner != "java/lang/foreign/Linker" || callee.name != "downcallHandle") {
+        if (callee.owner != "java/lang/foreign/Linker" || (callee.name != "downcallHandle" && callee.name != "upcallStub")) {
             return
         }
         val callerSig = ctx.caller.toString()
-        if (GraalNativeCatalog.isBuiltinFfiCaller(callerSig)) {
+        if (callee.name == "downcallHandle" && GraalNativeCatalog.isBuiltinFfiCaller(callerSig, ctx.universe)) {
             return
         }
-        val ffiWaiver = ctx.waivers.waivers.firstOrNull {
-            it.escapeKind == EscapeKind.FFI_DOWNCALL && it.caller == callerSig
-        } ?: throw SbobFailureException(
-            ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
-            "Unwaived FFI downcallHandle in GraalVM points-to graph: ${ctx.caller}",
-        )
+        val ffiWaiver =
+            ctx.waivers.waivers
+                .filter { it.escapeKind == EscapeKind.FFI_DOWNCALL && it.matchesCaller(callerSig) }
+                .maxByOrNull { if (it.isWildcard) it.caller.length else Int.MAX_VALUE }
+                ?: throw SbobFailureException(
+                    ExitCode.ERR_UNBOUND_REFLECTION_OR_ESCAPE,
+                    "Unwaived FFI ${callee.name} in GraalVM points-to graph: ${ctx.caller}",
+                )
         ctx.waiverRecorder?.recordFfi(ffiWaiver)
         ctx.outEffects.addAll(ffiWaiver.declaredEffects)
     }

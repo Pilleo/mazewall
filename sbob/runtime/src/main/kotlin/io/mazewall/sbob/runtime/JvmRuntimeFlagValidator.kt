@@ -32,8 +32,15 @@ public object JvmRuntimeFlagValidator {
         setOf(
             "logging.file.name",
             "logging.file.path",
-            "LOGGING_FILE_NAME",
-            "LOGGING_FILE_PATH",
+            "logger.config",
+            "logging.config",
+            "logback.configurationfile",
+            "logback.configuration.file",
+            "log4j2.configurationfile",
+            "log4j2.configuration.file",
+            "log4j.configurationfile",
+            "log4j.configuration.file",
+            "java.util.logging.config.file",
         )
 
     private val externalLoaderProperties = setOf("loader.path", "loader.home", "loader.config.location")
@@ -202,5 +209,15 @@ public object JvmRuntimeFlagValidator {
         }
     }
 
-    private fun findLoggingOverride(source: Map<String, String>): String? = loggingOverrideKeys.firstOrNull { key -> !source[key].isNullOrBlank() }
+    private fun normalizePropertyKey(raw: String): String =
+        raw
+            .trim()
+            .lowercase(Locale.ROOT)
+            .replace('_', '.')
+            .replace('-', '.')
+
+    private fun findLoggingOverride(source: Map<String, String>): String? =
+        source.entries
+            .firstOrNull { (key, value) -> value.isNotBlank() && normalizePropertyKey(key) in loggingOverrideKeys }
+            ?.key
 }

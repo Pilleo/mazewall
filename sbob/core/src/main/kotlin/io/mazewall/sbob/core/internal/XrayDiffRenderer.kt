@@ -56,6 +56,7 @@ internal object XrayDiffRenderer {
             RULE_GAP_CODE to "Artifact introduced a new static guarantee gap code.",
             RULE_HIGH_IMPACT_REF to "Modified artifact added direct reference(s) to high-impact I/O artifact(s).",
             RULE_ADDED_HIGH_IMPACT to "Newly added artifact carries high-impact OS, native, env, or privileged capabilities.",
+            XrayReadinessRendererSupport.RULE_READINESS_REGRESSION to XrayReadinessRendererSupport.RULE_READINESS_DESCRIPTION,
         )
 
     private data class SarifFinding(
@@ -76,6 +77,7 @@ internal object XrayDiffRenderer {
             )
             appendTextGuaranteeNote(this, diff)
             diff.imagePostureDiff?.takeIf { it.hasAnyChange }?.let { appendTextPosture(this, it) }
+            XrayReadinessRendererSupport.appendTextReadinessDiffs(this, diff)
             if (diff.addedGlobalGaps.isNotEmpty()) {
                 appendLine("ADDED GLOBAL GAPS (${diff.addedGlobalGaps.size})")
                 diff.addedGlobalGaps.forEach { gap ->
@@ -111,6 +113,7 @@ internal object XrayDiffRenderer {
             )
             appendMarkdownGuaranteeNote(this, diff)
             diff.imagePostureDiff?.takeIf { it.hasAnyChange }?.let { appendMarkdownPosture(this, it) }
+            XrayReadinessRendererSupport.appendMarkdownReadinessDiffs(this, diff)
             if (diff.addedGlobalGaps.isNotEmpty()) {
                 appendLine()
                 appendLine("## Added Global Gaps (${diff.addedGlobalGaps.size})")
@@ -143,6 +146,8 @@ internal object XrayDiffRenderer {
             put("baselineSubject", diff.baselineSubject)
             put("candidateSubject", diff.candidateSubject)
             put("hasEscalation", diff.hasEscalation)
+            put("hasReadinessRegression", diff.hasReadinessRegression)
+            put("nonJvmFileCountEscalated", diff.nonJvmFileCountEscalated)
             put("escalatedArtifactCount", diff.escalatedArtifactCount)
             put("unchangedArtifactCount", diff.unchangedArtifactCount)
             put("baselineCompleteness", diff.baselineCompleteness.name)
@@ -151,6 +156,7 @@ internal object XrayDiffRenderer {
             put("baselineUnanalyzedCount", diff.baselineUnanalyzedCount)
             put("candidateUnanalyzedCount", diff.candidateUnanalyzedCount)
             diff.imagePostureDiff?.let { put("imagePostureDiff", postureJson(it)) }
+            put("readinessDiffs", XrayReadinessRendererSupport.readinessDiffsJson(diff.readinessDiffs))
             put("guaranteeLimitations", guaranteeLimitationsJson(diff))
             put("addedGlobalGaps", buildJsonArray { diff.addedGlobalGaps.forEach { add(gapJson(it)) } })
             put("candidateGuaranteeGapCount", diff.candidateGuaranteeGaps.size)
@@ -375,6 +381,9 @@ internal object XrayDiffRenderer {
                         "Container posture regressed (root=${p.runsAsRootEscalated}, shell=${p.shellWrappedEntrypointEscalated}, addedFlags=${p.addedJvmFlags})",
                     ),
                 )
+            }
+            XrayReadinessRendererSupport.collectSarifReadinessMessages(diff).forEach { (subject, message) ->
+                add(SarifFinding(XrayReadinessRendererSupport.RULE_READINESS_REGRESSION, "error", subject, message))
             }
             diff.artifactDiffs.filter { it.isEscalated }.forEach { addArtifactSarifFindings(it, this) }
         }

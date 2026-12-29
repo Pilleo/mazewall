@@ -189,7 +189,7 @@ internal object UniversalEntrypointExtractor {
             when (ann.classSymbol().descriptorString()) {
                 DESC_SBOB_REFLECTIVE -> state.reflectiveBindings[sig] = extractAllowedTargets(ann)
                 DESC_SBOB_SCOPE -> {
-                    val customId = extractStringElement(ann, "id")?.takeIf { it.isNotEmpty() } ?: sig.toString()
+                    val customId = extractStringElement(ann, "id")?.trim()?.takeIf { it.isNotEmpty() } ?: sig.toString()
                     val effects = extractEffectArray(ann, "allowedEffects")
                     state.scopedOwnerClasses.add(sig.owner)
                     state.universalScopedMethods.add(sig)

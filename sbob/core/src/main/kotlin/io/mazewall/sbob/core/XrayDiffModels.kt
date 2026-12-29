@@ -82,6 +82,16 @@ public data class XrayImagePostureDiff(
                 cmdChanged
 }
 
+/** Per-control enforcement readiness transition computed by [XrayReportDiffer]. */
+public data class XrayControlReadinessDiff(
+    public val control: EnforcementControl,
+    public val baselineTier: ControlReadinessTier,
+    public val candidateTier: ControlReadinessTier,
+    public val addedBlockers: List<String> = emptyList(),
+    public val removedBlockers: List<String> = emptyList(),
+    public val regressed: Boolean = false,
+)
+
 /** Complete capability lockfile diff between a baseline and candidate [XrayReport]. */
 public data class XrayDiffReport(
     public val baselineSubject: String,
@@ -96,13 +106,20 @@ public data class XrayDiffReport(
     public val candidateGuaranteeGaps: List<XrayGuaranteeGap> = emptyList(),
     public val artifactDiffs: List<XrayArtifactDiff> = emptyList(),
     public val unchangedArtifactCount: Int = 0,
+    public val readinessDiffs: List<XrayControlReadinessDiff> = emptyList(),
+    public val nonJvmFileCountEscalated: Boolean = false,
 ) {
-    /** True when any completeness, posture, global-gap, or artifact escalation was detected. */
+    /** True when any enforcement control regressed to a higher risk rank or non-JVM image content crossed `0 -> >0`. */
+    public val hasReadinessRegression: Boolean
+        get() = nonJvmFileCountEscalated || readinessDiffs.any { it.regressed }
+
+    /** True when any completeness, posture, readiness, global-gap, or artifact escalation was detected. */
     public val hasEscalation: Boolean
         get() =
             completenessRegressed ||
                 candidateUnanalyzedCount > baselineUnanalyzedCount ||
                 imagePostureDiff?.hasEscalation == true ||
+                hasReadinessRegression ||
                 addedGlobalGaps.any { it.severity != XrayGuaranteeGapSeverity.LIMITATION } ||
                 artifactDiffs.any { it.isEscalated }
 

@@ -48,6 +48,7 @@ internal object ForeignDowncallRegistrar {
 
     private fun toLayout(token: String): MemoryLayout =
         when (token) {
+            "JAVA_SHORT", "SHORT" -> ValueLayout.JAVA_SHORT
             "JAVA_INT", "INT" -> ValueLayout.JAVA_INT
             "JAVA_LONG", "LONG" -> ValueLayout.JAVA_LONG
             "ADDRESS" -> ValueLayout.ADDRESS

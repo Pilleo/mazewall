@@ -20,6 +20,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -109,6 +111,65 @@ class SbobEnclaveExecutorTest {
         assertEquals("com/acme/ai/SanitizerTool#clean", record.entrypointId)
         assertEquals(TriggerType.AI_TOOL, record.triggerType)
         assertEquals(listOf(JvmEffect.JVM_EFFECT_FS_READ, JvmEffect.JVM_EFFECT_PROCESS_EXEC), record.deniedEffects)
+    }
+
+    @Test
+    fun `ContainedThreadEnclaveExecutor performs bounded join and preserves caller interrupt status`() {
+        val profile = sampleProfile()
+        val entrypoint = profile.scopedEntrypoints.single()
+        val executor = ContainedThreadEnclaveExecutor(threadInstaller = {}, threadNamePrefix = "sbob-interrupt-")
+        val policy = SbobEnclaveRunner(profile, DryRunEnclaveExecutor()).policyFor(entrypoint.id)
+        val workerStarted = CountDownLatch(1)
+        val releaseWorker = CountDownLatch(1)
+        val workerInterrupted = AtomicBoolean(false)
+        val workerRef = AtomicReference<Thread>()
+        val caller = Thread.currentThread()
+
+        val interrupter =
+            Thread.ofPlatform().daemon(true).name("sbob-test-interrupter").start {
+                if (workerStarted.await(5, TimeUnit.SECONDS)) {
+                    Thread.sleep(25L)
+                    caller.interrupt()
+                }
+            }
+
+        try {
+            val startedNanos = System.nanoTime()
+            val ex =
+                assertThrows(SbobFailureException::class.java) {
+                    executor.executeWithInstallers(
+                        entrypoint = entrypoint,
+                        policy = policy,
+                        action =
+                            Callable {
+                                workerRef.set(Thread.currentThread())
+                                workerStarted.countDown()
+                                val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                                while (releaseWorker.count > 0L && System.nanoTime() < deadlineNanos) {
+                                    try {
+                                        releaseWorker.await(500, TimeUnit.MILLISECONDS)
+                                    } catch (_: InterruptedException) {
+                                        workerInterrupted.set(true)
+                                    }
+                                }
+                                "done"
+                            },
+                        landlockInstaller = null,
+                        seccompInstaller = {},
+                        interruptJoinTimeoutMillis = 100L,
+                    )
+                }
+            val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos)
+            assertEquals(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE, ex.exitCode)
+            assertTrue(Thread.currentThread().isInterrupted, "Caller interrupt status must be preserved")
+            assertTrue(workerInterrupted.get(), "Worker thread must be interrupted when caller is interrupted")
+            assertTrue(elapsedMillis < 2_000L, "Bounded join must return promptly instead of hanging ($elapsedMillis ms)")
+        } finally {
+            Thread.interrupted()
+            releaseWorker.countDown()
+            workerRef.get()?.join(2_000L)
+            interrupter.join(2_000L)
+        }
     }
 
     private fun sampleProfile(): SbobJvmProfile {

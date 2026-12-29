@@ -22,8 +22,6 @@ import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import java.io.File
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -92,6 +90,13 @@ public abstract class SinkSitesSbobTask : DefaultTask() {
 
     @TaskAction
     public fun emitSinkSites() {
+        val fmt = format.getOrElse("json").lowercase(java.util.Locale.ROOT)
+        if (fmt != "json" && fmt != "text") {
+            throw SbobFailureException(
+                ExitCode.ERR_INVALID_CONFIGURATION,
+                "Unsupported sinkSitesSbob format '$fmt'; expected json | text",
+            )
+        }
         val layout = packagingLayout.getOrElse(PackagingLayout.FAT_JAR)
         val universe = FatJarUniverse.open(inputJar.get().asFile.toPath(), layout)
         val options =
@@ -116,19 +121,10 @@ public abstract class SinkSitesSbobTask : DefaultTask() {
                 ),
             )
         val manifest = SbobGenerator.sinkSites(universe = universe, options = options)
-        val rendered =
-            when (val fmt = format.getOrElse("json").lowercase(java.util.Locale.ROOT)) {
-                "json" -> manifest.toJson()
-                "text" -> manifest.toText()
-                else ->
-                    throw SbobFailureException(
-                        ExitCode.ERR_INVALID_CONFIGURATION,
-                        "Unsupported sinkSitesSbob format '$fmt'; expected json | text",
-                    )
-            }
+        val rendered = if (fmt == "json") manifest.toJson() else manifest.toText()
         val dest = reportFile.get().asFile.toPath()
-        dest.parent?.let { Files.createDirectories(it) }
-        Files.writeString(dest, rendered, StandardCharsets.UTF_8)
+        io.mazewall.sbob.gradle.internal.GradleTaskIoSupport
+            .writeTextAtomicallyNoSymlink(dest, rendered)
         logger.lifecycle("Wrote SBoB sink-site manifest to {}", dest)
     }
 }

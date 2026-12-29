@@ -1,5 +1,6 @@
 package io.mazewall.sbob.gradle
 
+import io.mazewall.sbob.gradle.internal.GradleTaskIoSupport
 import io.mazewall.sbob.schema.JvmEffect
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
@@ -32,6 +33,7 @@ public abstract class LibraryCapabilitiesSpec {
         module: String,
         vararg effects: JvmEffect,
     ) {
+        GradleTaskIoSupport.validateModuleSpec(module)
         overrideSpecs.add("ALLOW|$module|${effects.joinToString(",") { it.name }}")
     }
 
@@ -40,11 +42,13 @@ public abstract class LibraryCapabilitiesSpec {
         module: String,
         vararg effects: JvmEffect,
     ) {
+        GradleTaskIoSupport.validateModuleSpec(module)
         overrideSpecs.add("ALLOW_STARTUP|$module|${effects.joinToString(",") { it.name }}")
     }
 
     /** Disables summary capping for [module], falling back to raw bytecode effect analysis. */
     public fun disable(module: String) {
+        GradleTaskIoSupport.validateModuleSpec(module)
         overrideSpecs.add("DISABLE|$module|")
     }
 }

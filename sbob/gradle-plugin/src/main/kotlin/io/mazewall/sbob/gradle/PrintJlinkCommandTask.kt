@@ -1,5 +1,6 @@
 package io.mazewall.sbob.gradle
 
+import io.mazewall.sbob.gradle.internal.GradleTaskIoSupport
 import io.mazewall.sbob.schema.SbobJvmProfile
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.RegularFileProperty
@@ -11,8 +12,6 @@ import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
 
 // @ref: docs/architecture/proposal-sbob-static-generator.md
 
@@ -31,12 +30,11 @@ public abstract class PrintJlinkCommandTask : DefaultTask() {
 
     @TaskAction
     public fun printCommand() {
-        val jvm = SbobJvmProfile.fromYaml(Files.readString(sbobJvmFile.get().asFile.toPath(), StandardCharsets.UTF_8))
-        val modules = jvm.jdkModules.jlinkModules.joinToString(",")
-        val cmd = "jlink --add-modules $modules --strip-debug --no-man-pages --no-header-files --output ${jlinkOutputDir.get()}"
+        val yaml = GradleTaskIoSupport.readRegularTextFile(sbobJvmFile.get().asFile.toPath(), "sbob-jvm.yaml")
+        val jvm = SbobJvmProfile.fromYaml(yaml)
+        val cmd = GradleTaskIoSupport.buildJlinkCommand(jvm.jdkModules.jlinkModules, jlinkOutputDir.get())
         val dest = jlinkCommandFile.get().asFile.toPath()
-        Files.createDirectories(dest.parent)
-        Files.writeString(dest, "$cmd\n", StandardCharsets.UTF_8)
+        GradleTaskIoSupport.writeTextAtomicallyNoSymlink(dest, "$cmd\n")
         logger.lifecycle(cmd)
     }
 }

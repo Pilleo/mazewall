@@ -42,7 +42,7 @@ dependencies {
     api(project(":sbob:annotations"))
     api(project(":sbob:schema"))
     api(project(":sbob:core"))
-    api(project(":sbob:graalvm-feature"))
+    implementation(project(":sbob:graalvm-feature"))
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

@@ -9,7 +9,6 @@ import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.SbobFailureException
 import io.mazewall.sbob.schema.SbobWaivers
 import java.io.File
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
@@ -38,17 +37,10 @@ internal object TaskOptionsMapper {
     )
 
     fun buildOptions(request: OptionsRequest): GeneratorOptions {
-        val waiversFile = request.waiversFile
         val waivers =
-            if (waiversFile != null) {
-                val waiversPath = waiversFile.toPath()
-                if (!Files.isRegularFile(waiversPath)) {
-                    throw invalidSpec("Missing waivers file: $waiversPath")
-                }
-                SbobWaivers.fromYaml(Files.readString(waiversPath))
-            } else {
-                SbobWaivers()
-            }
+            request.waiversFile?.toPath()?.let { waiversPath ->
+                SbobWaivers.fromYaml(GradleTaskIoSupport.readRegularTextFile(waiversPath, "waivers file"))
+            } ?: SbobWaivers()
         val refDate = request.referenceDateRaw?.takeIf { it.isNotBlank() }?.let(::parseReferenceDate)
         return GeneratorOptions(
             packagingLayout = request.layout,
@@ -73,20 +65,14 @@ internal object TaskOptionsMapper {
         try {
             LocalDate.parse(raw)
         } catch (ex: DateTimeParseException) {
-            throw invalidSpec("Invalid ISO-8601 reference date '$raw': ${ex.message.orEmpty()}")
+            invalidSpec("Invalid ISO-8601 reference date '$raw': ${ex.message.orEmpty()}")
         }
 
     private fun buildLibraryPolicy(request: OptionsRequest): LibraryCapabilityPolicy {
-        val policyPath = request.libraryCapabilitiesFile?.toPath()
         val base =
-            if (policyPath != null) {
-                if (!Files.isRegularFile(policyPath)) {
-                    throw invalidSpec("Missing library capabilities file: $policyPath")
-                }
-                LibraryCapabilityPolicy.fromYaml(Files.readString(policyPath))
-            } else {
-                LibraryCapabilityPolicy()
-            }
+            request.libraryCapabilitiesFile?.toPath()?.let { policyPath ->
+                LibraryCapabilityPolicy.fromYaml(GradleTaskIoSupport.readRegularTextFile(policyPath, "library capabilities file"))
+            } ?: LibraryCapabilityPolicy()
         val mergedOverrides = base.overrides + request.libraryCapabilityOverrides.map(::parseOverrideSpec)
         return base.copy(
             useBuiltinCatalog = base.useBuiltinCatalog && request.useBuiltinLibrarySummaries,
@@ -97,16 +83,25 @@ internal object TaskOptionsMapper {
     private fun parseOverrideSpec(raw: String): LibraryCapabilityOverride {
         val parts = raw.split('|', limit = OVERRIDE_SPEC_PARTS)
         if (parts.size != OVERRIDE_SPEC_PARTS) {
-            throw invalidSpec("Malformed library capability override '$raw'")
+            invalidSpec("Malformed library capability override '$raw'")
         }
         val action = parts[0]
         val module = parts[1]
+        GradleTaskIoSupport.validateModuleSpec(module)
+        if ('|' in parts[2]) {
+            invalidSpec("Malformed library capability override '$raw'; unexpected '|' in effects payload")
+        }
         val effects = parseEffects(parts[2], raw)
         return when (action) {
             "ALLOW" -> LibraryCapabilityOverride(module = module, allowEffects = effects)
             "ALLOW_STARTUP" -> LibraryCapabilityOverride(module = module, allowStartupOnlyEffects = effects)
-            "DISABLE" -> LibraryCapabilityOverride(module = module, disableSummary = true)
-            else -> throw invalidSpec("Unknown library capability override action '$action'")
+            "DISABLE" -> {
+                if (parts[2].isNotBlank()) {
+                    invalidSpec("DISABLE library capability override '$raw' must have an empty effects payload")
+                }
+                LibraryCapabilityOverride(module = module, disableSummary = true)
+            }
+            else -> invalidSpec("Unknown library capability override action '$action'")
         }
     }
 
@@ -119,10 +114,10 @@ internal object TaskOptionsMapper {
             .filter(String::isNotBlank)
             .map { name ->
                 JvmEffect.entries.firstOrNull { it.name == name }
-                    ?: throw invalidSpec("Unsupported JvmEffect '$name' in library capability override '$fullSpec'")
+                    ?: invalidSpec("Unsupported JvmEffect '$name' in library capability override '$fullSpec'")
             }.toSet()
 
-    private fun invalidSpec(message: String): SbobFailureException = SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, message)
+    private fun invalidSpec(message: String): Nothing = throw SbobFailureException(ExitCode.ERR_INVALID_CONFIGURATION, message)
 
     private const val OVERRIDE_SPEC_PARTS = 3
 }

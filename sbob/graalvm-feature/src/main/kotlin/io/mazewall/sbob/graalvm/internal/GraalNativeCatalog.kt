@@ -70,14 +70,30 @@ internal object GraalNativeCatalog {
             "org/apache/tomcat/jni/" to jniTomcatAprEffects,
         )
 
-    private val builtinFfiCallers: Set<String> =
-        setOf(
-            "io/netty/util/internal/CleanerJava24Linker\$Holder#<clinit>()V",
+    private val builtinFfiModels: Map<String, List<String>> =
+        mapOf(
+            "io/netty/util/internal/CleanerJava24Linker\$Holder#<clinit>()V" to listOf("netty-common"),
         )
 
     fun builtinJniForClass(owner: String): Set<JvmEffect> = builtinJniPrefixes.firstOrNull { (prefix, _) -> owner.startsWith(prefix) }?.second.orEmpty()
 
-    fun isBuiltinFfiCaller(callerSignature: String): Boolean = callerSignature in builtinFfiCallers
+    fun isBuiltinFfiCaller(
+        callerSignature: String,
+        universe: ClasspathUniverse?,
+    ): Boolean {
+        val expectedTokens = builtinFfiModels[callerSignature] ?: return false
+        val owner = callerSignature.substringBefore('#')
+        if (universe == null || owner in universe.appClassNames || owner !in universe.libraryClassNames) {
+            return false
+        }
+        val jarBase = universe.jarName.lowercase(java.util.Locale.ROOT).substringAfterLast('/')
+        val jarMatches =
+            expectedTokens.any { token ->
+                jarBase == "$token.jar" || jarBase.startsWith("$token-") || jarBase.startsWith("$token.")
+            }
+        val mavenMatches = universe.listResources("META-INF/maven/io.netty/netty-common/").isNotEmpty()
+        return jarMatches || mavenMatches
+    }
 
     fun isJdkOrSvmOwner(owner: String): Boolean =
         owner.startsWith("java/") ||

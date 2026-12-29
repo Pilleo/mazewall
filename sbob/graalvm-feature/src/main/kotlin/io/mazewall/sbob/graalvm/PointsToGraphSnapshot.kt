@@ -12,6 +12,7 @@ import io.mazewall.sbob.schema.PackagingLayout
 import io.mazewall.sbob.schema.SbobJvmProfile
 import io.mazewall.sbob.schema.SbobWaivers
 import java.lang.classfile.ClassModel
+import java.time.LocalDate
 
 // @ref: docs/architecture/proposal-sbob-graalvm-native.md
 
@@ -125,10 +126,24 @@ public object PointsToUniverseExtractor {
         classpathUniverse: ClasspathUniverse? = null,
         waivers: SbobWaivers = SbobWaivers(),
     ): PointsToGraphSnapshot =
-        fromUniverseData(
+        fromAnalysisUniverseWithOptions(
+            universe = universe,
+            classpathUniverse = classpathUniverse,
+            waivers = waivers,
+            referenceDate = null,
+        )
+
+    internal fun fromAnalysisUniverseWithOptions(
+        universe: AnalysisUniverse,
+        classpathUniverse: ClasspathUniverse? = null,
+        waivers: SbobWaivers = SbobWaivers(),
+        referenceDate: LocalDate? = null,
+    ): PointsToGraphSnapshot =
+        fromUniverseDataWithReferenceDate(
             data = AnalysisUniverseAdapter.convert(universe),
             classpathUniverse = classpathUniverse,
             waivers = waivers,
+            referenceDate = referenceDate,
         )
 
     /** Resolves effects, call edges, and witness parents from [data] under fail-closed checks. */
@@ -136,24 +151,32 @@ public object PointsToUniverseExtractor {
         data: PointsToUniverseData,
         classpathUniverse: ClasspathUniverse? = null,
         waivers: SbobWaivers = SbobWaivers(),
+    ): PointsToGraphSnapshot =
+        fromUniverseDataWithReferenceDate(
+            data = data,
+            classpathUniverse = classpathUniverse,
+            waivers = waivers,
+            referenceDate = null,
+        )
+
+    internal fun fromUniverseDataWithReferenceDate(
+        data: PointsToUniverseData,
+        classpathUniverse: ClasspathUniverse? = null,
+        waivers: SbobWaivers = SbobWaivers(),
+        referenceDate: LocalDate? = null,
     ): PointsToGraphSnapshot {
-        val _ = GraalBytecodeSinkLookup.validateWaiverDates(waivers, referenceDate = null)
+        val _ = GraalBytecodeSinkLookup.validateWaiverDates(waivers, referenceDate = referenceDate)
         val cache = HashMap<String, ClassModel>()
         val waiverRecorder = GraalBytecodeSinkLookup.AppliedWaiverRecorder()
-        val phaseA = data.invokedMethods
-            .filter { it.isReachable }
-            .map { it.signature }
-            .toSortedSet()
+        val reachableNodes = data.invokedMethods.filter { it.isReachable }
+        val phaseA = reachableNodes.map { it.signature }.toSortedSet()
         val callEdges = linkedMapOf<MethodSignature, MutableSet<MethodSignature>>()
         val methodEffects = linkedMapOf<MethodSignature, MutableSet<JvmEffect>>()
-        val roots = HashSet<MethodSignature>()
+        val hasAnyCaller = HashSet<MethodSignature>()
 
-        for (node in data.invokedMethods) {
-            if (!node.isReachable) {
-                continue
-            }
-            if (node.callers.isEmpty()) {
-                roots.add(node.signature)
+        for (node in reachableNodes) {
+            if (node.callers.isNotEmpty()) {
+                hasAnyCaller.add(node.signature)
             }
             for (caller in node.callers) {
                 callEdges.computeIfAbsent(caller) { sortedSetOf() }.add(node.signature)
@@ -172,6 +195,7 @@ public object PointsToUniverseExtractor {
                 methodEffects.computeIfAbsent(node.signature) { sortedSetOf() }.addAll(combined)
             }
         }
+        val roots = phaseA.filterTo(HashSet()) { it !in hasAnyCaller }
 
         val phaseB = AnalysisUniverseAdapter.computeReachableFrom(data.steadyStateEntrypoints, callEdges)
         val witnessParents = AnalysisUniverseAdapter.computeWitnessParents(roots, callEdges)

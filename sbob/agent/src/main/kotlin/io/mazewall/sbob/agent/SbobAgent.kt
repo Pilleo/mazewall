@@ -46,11 +46,20 @@ public data class AgentRuntimeState(
     private val stageK1ReceiptRef = AtomicReference<StageK1Receipt?>(null)
     private val stageK1Lock = Any()
     private val enclaveRunnerRef = AtomicReference<SbobEnclaveRunner?>(null)
+    private val detachActionRef = AtomicReference<(() -> Unit)?>(null)
 
     internal fun backend(): KernelEnforcementBackend = backendRef.get()
 
     internal fun setBackend(effectiveBackend: KernelEnforcementBackend) {
         backendRef.set(effectiveBackend)
+    }
+
+    internal fun setDetachAction(action: () -> Unit) {
+        detachActionRef.set(action)
+    }
+
+    internal fun detach() {
+        detachActionRef.getAndSet(null)?.invoke()
     }
 
     /** Returns the completed Stage K1 steady-state receipt, or `null` if Stage K1 has not run. */
@@ -101,6 +110,7 @@ public object SbobAgent {
     private val activeStateRef = AtomicReference<AgentRuntimeState?>(null)
     private val premainLocked = AtomicBoolean(false)
     private val observeShutdownHookRef = AtomicReference<Thread?>(null)
+    private val initializing = AtomicBoolean(false)
 
     /** Returns the initialized [AgentRuntimeState], or `null` if the agent is not active. */
     public fun activeState(): AgentRuntimeState? = activeStateRef.get()
@@ -131,9 +141,7 @@ public object SbobAgent {
                         environmentProperties = environmentProperties,
                         envVars = System.getenv(),
                         writableOverridePaths = state.options.writableOverridePaths,
-                        phase0ClassInitializer = { internalName ->
-                            Class.forName(internalName.replace('/', '.'), true, loader)
-                        },
+                        phase0ClassInitializer = { internalName -> loadPhase0Class(internalName, loader) },
                     ),
                     state.backend(),
                 )
@@ -142,10 +150,33 @@ public object SbobAgent {
             handleFailure(ex, state.options.haltOnFailure)
             throw ex
         } catch (
-            // SUPPRESSION-RATIONALE: [host-boundary] Fail-closed Stage K1 boundary must catch Errors and unexpected Throwables to halt JVM when haltOnFailure is true.
+            // SUPPRESSION-RATIONALE: [host-boundary] Fail-closed Stage K1 boundary must halt JVM on fatal Errors when haltOnFailure is true and propagate them otherwise.
+            @Suppress("TooGenericExceptionCaught") ex: Error,
+        ) {
+            if (state.options.haltOnFailure) {
+                Runtime.getRuntime().halt(ExitCode.ERR_KERNEL_CONFINEMENT_UNAVAILABLE.code)
+            }
+            throw ex
+        } catch (
+            // SUPPRESSION-RATIONALE: [host-boundary] Fail-closed Stage K1 boundary wraps unexpected non-Error Throwables and halts JVM when haltOnFailure is true.
             @Suppress("TooGenericExceptionCaught") ex: Throwable,
         ) {
             wrapAndHandleUnexpectedSteadyStateFailure(ex, state.options.haltOnFailure)
+        }
+    }
+
+    private fun loadPhase0Class(
+        internalName: String,
+        loader: ClassLoader,
+    ) {
+        try {
+            val _ = Class.forName(internalName.replace('/', '.'), true, loader)
+        } catch (ex: ClassNotFoundException) {
+            throw SbobFailureException(
+                ExitCode.ERR_SBOB_INTEGRITY_VERIFICATION_FAILED,
+                "Missing Phase-0 pre-init class '$internalName'",
+                cause = ex,
+            )
         }
     }
 
@@ -203,9 +234,10 @@ public object SbobAgent {
 
     /** Clears held agent state cleanly for isolated unit testing. */
     internal fun resetForTesting() {
+        activeStateRef.getAndSet(null)?.detach()
         removeRegisteredObserveHook()
-        activeStateRef.set(null)
         premainLocked.set(false)
+        initializing.set(false)
     }
 
     internal fun currentObserveShutdownHookForTesting(): Thread? = observeShutdownHookRef.get()
@@ -227,28 +259,22 @@ public object SbobAgent {
                 envVars = System.getenv(),
             )
         try {
-            if (premainLocked.get() || activeStateRef.get() != null) {
-                throw SbobFailureException(
-                    ExitCode.ERR_INVALID_CONFIGURATION,
-                    "SbobAgent is already initialized",
-                )
+            withInitializationClaim {
+                val isBootstrapLoaded = SbobAgent::class.java.classLoader == null
+                val state =
+                    bootstrapState(
+                        options = options,
+                        instrumentation = instrumentation,
+                        flagInput = earlyInput,
+                        backend = null,
+                        installNativeLibraryGuard = isBootstrapLoaded,
+                    )
+                if (!activeStateRef.compareAndSet(null, state)) {
+                    state.detach()
+                    throw alreadyInitializedException()
+                }
+                premainLocked.set(true)
             }
-            val isBootstrapLoaded = SbobAgent::class.java.classLoader == null
-            val state =
-                bootstrapState(
-                    options = options,
-                    instrumentation = instrumentation,
-                    flagInput = earlyInput,
-                    backend = null,
-                    installNativeLibraryGuard = isBootstrapLoaded,
-                )
-            if (!activeStateRef.compareAndSet(null, state)) {
-                throw SbobFailureException(
-                    ExitCode.ERR_INVALID_CONFIGURATION,
-                    "SbobAgent is already initialized; refusing to overwrite active state",
-                )
-            }
-            premainLocked.set(true)
         } catch (ex: SbobFailureException) {
             handleFailure(ex, options.haltOnFailure)
         }
@@ -264,29 +290,42 @@ public object SbobAgent {
         flagInput: StartupFlagCheckInput,
         backend: KernelEnforcementBackend? = null,
         installNativeLibraryGuard: Boolean = false,
-    ): AgentRuntimeState {
-        if (premainLocked.get() || activeStateRef.get() != null) {
-            throw SbobFailureException(
-                ExitCode.ERR_INVALID_CONFIGURATION,
-                "SbobAgent is already initialized; refusing to overwrite active state",
-            )
+    ): AgentRuntimeState =
+        withInitializationClaim {
+            val runtimeState =
+                bootstrapState(
+                    options = options,
+                    instrumentation = instrumentation,
+                    flagInput = flagInput,
+                    backend = backend,
+                    installNativeLibraryGuard = installNativeLibraryGuard,
+                )
+            if (!activeStateRef.compareAndSet(null, runtimeState)) {
+                runtimeState.detach()
+                throw alreadyInitializedException()
+            }
+            runtimeState
         }
-        val runtimeState =
-            bootstrapState(
-                options = options,
-                instrumentation = instrumentation,
-                flagInput = flagInput,
-                backend = backend,
-                installNativeLibraryGuard = installNativeLibraryGuard,
-            )
-        if (!activeStateRef.compareAndSet(null, runtimeState)) {
-            throw SbobFailureException(
-                ExitCode.ERR_INVALID_CONFIGURATION,
-                "SbobAgent is already initialized; refusing to overwrite active state",
-            )
+
+    private fun <T> withInitializationClaim(block: () -> T): T {
+        if (premainLocked.get() || activeStateRef.get() != null || !initializing.compareAndSet(false, true)) {
+            throw alreadyInitializedException()
         }
-        return runtimeState
+        return try {
+            if (premainLocked.get() || activeStateRef.get() != null) {
+                throw alreadyInitializedException()
+            }
+            block()
+        } finally {
+            initializing.set(false)
+        }
     }
+
+    private fun alreadyInitializedException(): SbobFailureException =
+        SbobFailureException(
+            ExitCode.ERR_INVALID_CONFIGURATION,
+            "SbobAgent is already initialized; refusing to overwrite active state",
+        )
 
     /**
      * Runs [block] with a scoped in-process [AgentRuntimeState] and clears only that exact state
@@ -312,6 +351,7 @@ public object SbobAgent {
             block(state)
         } finally {
             if (activeStateRef.compareAndSet(state, null)) {
+                state.detach()
                 removeRegisteredObserveHook()
             }
         }
@@ -378,7 +418,16 @@ public object SbobAgent {
                 sealedRootPath = detectedRoot,
             )
         instrumentation.addTransformer(transformer, true)
-        registerObserveShutdownHook(options.observeReportPath, observeRecorder)
+        val observeHook =
+            try {
+                registerObserveShutdownHook(options.observeReportPath, observeRecorder)
+            } catch (
+                // SUPPRESSION-RATIONALE: [host-boundary] Roll back registered transformer on any failure, including Errors, before rethrowing.
+                @Suppress("TooGenericExceptionCaught") ex: Throwable,
+            ) {
+                instrumentation.removeTransformer(transformer)
+                throw ex
+            }
 
         return AgentRuntimeState(
             bundle = bundle,
@@ -387,6 +436,12 @@ public object SbobAgent {
             observationRecorder = observeRecorder,
         ).also { state ->
             state.setBackend(effectiveBackend)
+            state.setDetachAction {
+                instrumentation.removeTransformer(transformer)
+                if (observeHook != null && observeShutdownHookRef.compareAndSet(observeHook, null)) {
+                    removeShutdownHookSafely(observeHook)
+                }
+            }
         }
     }
 
@@ -421,9 +476,9 @@ public object SbobAgent {
     private fun registerObserveShutdownHook(
         reportPath: Path?,
         recorder: SbobObservationRecorder?,
-    ) {
+    ): Thread? {
         if (reportPath == null || recorder == null) {
-            return
+            return null
         }
         val hook =
             Thread.ofPlatform().name("sbob-observe-report-writer").unstarted {
@@ -437,10 +492,15 @@ public object SbobAgent {
         removeRegisteredObserveHook()
         Runtime.getRuntime().addShutdownHook(hook)
         observeShutdownHookRef.set(hook)
+        return hook
     }
 
     private fun removeRegisteredObserveHook() {
         val hook = observeShutdownHookRef.getAndSet(null) ?: return
+        removeShutdownHookSafely(hook)
+    }
+
+    private fun removeShutdownHookSafely(hook: Thread) {
         try {
             Runtime.getRuntime().removeShutdownHook(hook)
         } catch (_: IllegalStateException) {
