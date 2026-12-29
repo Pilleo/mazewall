@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit
  * Zero-privilege (`RuntimeDefault`-safe) Layer 1 hermeticity tests verifying Mazewall's
  * offline compilation, simulation, and SBOB export paths never emit TCP traffic or touch `io_uring`.
  */
-@ResourceLock("mazewall-scoped-sbob")
+@ResourceLock("mazewall-profiler")
 class ScopedOfflineHermeticityTest {
     @Test
     fun `BPF and daemon seccomp compilation and simulation stay offline with zero io_uring`() {

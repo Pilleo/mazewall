@@ -1,12 +1,143 @@
 package consumer
 
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.Policy
 import io.mazewall.enforcer.api.PolicyScope
 import io.mazewall.enforcer.api.Uncompiled
 import io.mazewall.platform.syscall.Syscall
+import io.mazewall.profiler.api.BarrierTimeoutException
+import io.mazewall.profiler.api.ContentionBudgetResult
+import io.mazewall.profiler.api.ContentionBudgetSpec
+import io.mazewall.profiler.api.FaultInjectionArrival
+import io.mazewall.profiler.api.FaultInjectionResult
+import io.mazewall.profiler.api.FaultNotTriggeredException
+import io.mazewall.profiler.api.IoBoundarySpec
+import io.mazewall.profiler.api.KernelFaultErrno
+import io.mazewall.profiler.api.MazewallAssertionError
+import io.mazewall.profiler.api.NonBlockingSpec
+import io.mazewall.profiler.api.OnUnsupportedPlatform
+import io.mazewall.profiler.api.ProfilerAssertionError
 import io.mazewall.profiler.api.ProfilingResult
+import io.mazewall.profiler.api.SbobAssertionError
+import io.mazewall.profiler.api.SyscallBarrier
+import io.mazewall.profiler.api.SyscallFault
+import io.mazewall.profiler.api.SyscallMatchers
+import io.mazewall.profiler.api.TestProfiler
+import java.time.Duration
+import java.util.concurrent.Callable
+import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.ThreadFactory
 
 internal fun candidate(result: ProfilingResult<*>): Policy<PolicyScope.ThreadLocalOnly, Uncompiled> =
     result.toPolicy()
 
 internal fun observedSyscalls(result: ProfilingResult<*>): Set<Syscall> = result.behavior.syscalls
+
+@OptIn(MazewallExperimental::class)
+internal fun classifyAssertionError(error: ProfilerAssertionError): String =
+    when (error) {
+        is SbobAssertionError -> "sbob"
+        is MazewallAssertionError -> "mazewall"
+        is BarrierTimeoutException -> "barrier-timeout"
+        is FaultNotTriggeredException -> "fault-not-triggered"
+    }
+
+@OptIn(MazewallExperimental::class)
+internal fun probeIoBoundaryAndNonBlocking(): Boolean {
+    val ioSpec =
+        IoBoundarySpec
+            .builder()
+            .scopeName("consumer-io")
+            .maxActiveDbSockets(2)
+            .allowFileBackedMmap(false)
+            .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
+            .build()
+    TestProfiler.assertIoBoundary(ioSpec) {}
+    val ioValue: String? = TestProfiler.assertIoBoundaryValue(ioSpec) { "ok" }
+
+    val nbSpec =
+        NonBlockingSpec
+            .builder()
+            .scopeName("consumer-nb")
+            .includeUnboundMatchingThreads(true)
+            .allowBlockingCallsInside(String::class.java, "toString")
+            .allowBlockingCallsInside("consumer.KotlinProfilerApi", "probeIoBoundaryAndNonBlocking")
+            .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
+            .build()
+    TestProfiler.assertNonBlockingThreads(nbSpec) {}
+    val nbValue: String? = TestProfiler.assertNonBlockingThreadsValue(nbSpec) { "ok" }
+    return ioValue == nbValue
+}
+
+@OptIn(MazewallExperimental::class)
+internal fun probeBarrierAndFault(): Boolean {
+    val barrier =
+        SyscallBarrier.create(
+            parties = 2,
+            timeout = Duration.ofSeconds(1),
+            matcher = SyscallMatchers.socketWriteFromStack(5432, "consumer.KotlinProfilerApi", "probeBarrierAndFault"),
+        )
+    val barrierValue: String? = TestProfiler.withBarrier(barrier) { "ok" }
+    TestProfiler.withBarrierVoid(barrier) {}
+
+    val fileFault =
+        SyscallFault
+            .builder()
+            .matcher(SyscallMatchers.fileWriteFromStack("consumer.KotlinProfilerApi", "probeBarrierAndFault"))
+            .errno(KernelFaultErrno.ENOSPC)
+            .maxInjections(1)
+            .build()
+    val openFault =
+        SyscallFault.create(
+            matcher = SyscallMatchers.openFromStack("consumer.KotlinProfilerApi"),
+            errno = KernelFaultErrno.EMFILE,
+        )
+    val result: FaultInjectionResult<String>? = TestProfiler.withFault(fileFault) { "ok" }
+    val arrivals: List<FaultInjectionArrival>? = TestProfiler.withFaultVoid(openFault) {}
+    return barrierValue != null && result != null && arrivals != null
+}
+
+@OptIn(MazewallExperimental::class)
+internal fun probeContentionAndWrappers(
+    executor: Executor,
+    executorService: ExecutorService,
+    threadFactory: ThreadFactory,
+    runnable: Runnable,
+    callable: Callable<String>,
+): Boolean {
+    val spec =
+        ContentionBudgetSpec
+            .builder()
+            .scopeName("consumer-contention")
+            .workers(2)
+            .warmupIterations(1)
+            .measuredIterations(1)
+            .maxFutexWaits(2L)
+            .build()
+    val r1: ContentionBudgetResult? = TestProfiler.assertContentionBudget(spec) { _ -> }
+    val r2: ContentionBudgetResult? =
+        TestProfiler.assertContentionBudget(
+            workers = 2,
+            warmupIterations = 1,
+            measuredIterations = 1,
+            maxFutexWaits = 2L,
+            onUnsupportedPlatform = OnUnsupportedPlatform.SKIP_ALWAYS,
+        ) { _ -> }
+    val wrappedExec: Executor = TestProfiler.wrap(executor)
+    val pinnedExec: Executor = TestProfiler.wrap(executor, 1L)
+    val wrappedSvc: ExecutorService = TestProfiler.wrap(executorService)
+    val pinnedSvc: ExecutorService = TestProfiler.wrap(executorService, 1L)
+    val wrappedFactory: ThreadFactory = TestProfiler.wrapThreadFactory(threadFactory)
+    val pinnedFactory: ThreadFactory = TestProfiler.wrapThreadFactory(threadFactory, 1L)
+    val wrappedRunnable: Runnable = TestProfiler.wrapRunnable(runnable)
+    val pinnedRunnable: Runnable = TestProfiler.wrapRunnable(runnable, 1L)
+    val wrappedCallable: Callable<String> = TestProfiler.wrapCallable(callable)
+    val pinnedCallable: Callable<String> = TestProfiler.wrapCallable(callable, 1L)
+    return r1 == r2 &&
+        wrappedExec !== pinnedExec &&
+        wrappedSvc !== pinnedSvc &&
+        wrappedFactory !== pinnedFactory &&
+        wrappedRunnable !== pinnedRunnable &&
+        wrappedCallable !== pinnedCallable
+}

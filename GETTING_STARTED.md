@@ -43,7 +43,7 @@ packaged consumer checks use stable Kotlin **2.4.21** (matching
 ### Option 1: Build locally (recommended for evaluation)
 
 With JDK 25 selected through `JAVA_HOME`, clone the repository and publish the
-Platform, Enforcer, and Profiler artifacts to your local Maven repository:
+Platform, Enforcer, SBoB Schema, and Profiler artifacts to your local Maven repository:
 
 ```bash
 git clone https://github.com/Pilleo/mazewall.git
@@ -51,11 +51,11 @@ cd mazewall
 ```
 
 No Clang, LLVM, or native C toolchain is required to build `:platform`, `:enforcer`,
-`:profiler`, or `:portals:*` (only the opt-in `-PincludeJvmtiEbpfProfiler=true`
+`:sbob:schema`, `:profiler`, or `:portals:*` (only the opt-in `-PincludeJvmtiEbpfProfiler=true`
 module uses Clang to compile BTF). Publish the artifacts locally:
 
 ```bash
-./gradlew :platform:publishToMavenLocal :enforcer:publishToMavenLocal :profiler:publishToMavenLocal
+./gradlew :platform:publishToMavenLocal :enforcer:publishToMavenLocal :sbob:schema:publishToMavenLocal :profiler:publishToMavenLocal
 ```
 
 This builds the library artifacts without installing containment in your application

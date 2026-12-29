@@ -4,15 +4,37 @@ import io.mazewall.enforcer.api.Policy;
 import io.mazewall.enforcer.api.PolicyScope;
 import io.mazewall.enforcer.api.PolicyState.Uncompiled;
 import io.mazewall.platform.syscall.Syscall;
+import io.mazewall.profiler.api.BarrierTimeoutException;
+import io.mazewall.profiler.api.ContentionBudgetResult;
+import io.mazewall.profiler.api.ContentionBudgetSpec;
+import io.mazewall.profiler.api.FaultInjectionArrival;
+import io.mazewall.profiler.api.FaultInjectionResult;
+import io.mazewall.profiler.api.FaultNotTriggeredException;
+import io.mazewall.profiler.api.IoBoundarySpec;
+import io.mazewall.profiler.api.KernelFaultErrno;
+import io.mazewall.profiler.api.MazewallAssertionError;
 import io.mazewall.profiler.api.MazewallProfiler;
+import io.mazewall.profiler.api.NonBlockingSpec;
+import io.mazewall.profiler.api.OnUnsupportedPlatform;
 import io.mazewall.profiler.api.ProfiledExecutor;
+import io.mazewall.profiler.api.ProfilerAssertionError;
 import io.mazewall.profiler.api.ProfilingResult;
+import io.mazewall.profiler.api.SbobAssertionError;
 import io.mazewall.profiler.api.ScopedBillOfBehavior;
 import io.mazewall.profiler.api.ScopedCaptureResult;
 import io.mazewall.profiler.api.ScopedProfiler;
+import io.mazewall.profiler.api.SyscallBarrier;
+import io.mazewall.profiler.api.SyscallFault;
+import io.mazewall.profiler.api.SyscallMatchers;
+import io.mazewall.profiler.api.TestProfiler;
 import java.io.IOException;
+import java.time.Duration;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ThreadFactory;
 
 final class JavaProfilerApi {
     static Policy<PolicyScope.ThreadLocalOnly, Uncompiled> candidate(ProfilingResult<?> result) {
@@ -59,5 +81,112 @@ final class JavaProfilerApi {
 
     static ProfiledExecutor wrapExecutor(ExecutorService delegate) {
         return MazewallProfiler.wrapExecutor(delegate);
+    }
+
+    static String classifyAssertionError(ProfilerAssertionError error) {
+        return switch (error) {
+            case SbobAssertionError ignored -> "sbob";
+            case MazewallAssertionError ignored -> "mazewall";
+            case BarrierTimeoutException ignored -> "barrier-timeout";
+            case FaultNotTriggeredException ignored -> "fault-not-triggered";
+        };
+    }
+
+    static String probeIoBoundary() throws Exception {
+        IoBoundarySpec spec = IoBoundarySpec.builder()
+                .scopeName("consumer-io")
+                .maxActiveDbSockets(2)
+                .allowFileBackedMmap(false)
+                .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
+                .build();
+        TestProfiler.assertIoBoundary(spec, () -> {
+            if (Boolean.FALSE) {
+                throw new IOException("checked");
+            }
+        });
+        return TestProfiler.assertIoBoundaryValue(spec, () -> "ok");
+    }
+
+    static String probeNonBlocking() throws Exception {
+        NonBlockingSpec spec = NonBlockingSpec.builder()
+                .scopeName("consumer-nb")
+                .includeUnboundMatchingThreads(true)
+                .allowBlockingCallsInside(JavaProfilerApi.class, "probeNonBlocking")
+                .allowBlockingCallsInside("consumer.JavaProfilerApi", "probeNonBlocking")
+                .onUnsupportedPlatform(OnUnsupportedPlatform.SKIP_ALWAYS)
+                .build();
+        TestProfiler.assertNonBlockingThreads(spec, () -> {
+            if (Boolean.FALSE) {
+                throw new IOException("checked");
+            }
+        });
+        return TestProfiler.assertNonBlockingThreadsValue(spec, () -> "ok");
+    }
+
+    static boolean probeBarrierAndFault() throws Exception {
+        SyscallBarrier barrier = SyscallBarrier.create(
+                2,
+                Duration.ofSeconds(1),
+                SyscallMatchers.socketWriteFromStack(5432, "consumer.JavaProfilerApi", "probeBarrierAndFault"));
+        String barrierValue = TestProfiler.withBarrier(barrier, () -> "ok");
+        TestProfiler.withBarrierVoid(barrier, () -> {
+            if (Boolean.FALSE) {
+                throw new IOException("checked");
+            }
+        });
+
+        SyscallFault fileFault = SyscallFault.builder()
+                .matcher(SyscallMatchers.fileWriteFromStack("consumer.JavaProfilerApi", "probeBarrierAndFault"))
+                .errno(KernelFaultErrno.ENOSPC)
+                .maxInjections(1)
+                .build();
+        SyscallFault openFault = SyscallFault.create(
+                SyscallMatchers.openFromStack("consumer.JavaProfilerApi"),
+                KernelFaultErrno.EMFILE);
+        FaultInjectionResult<String> result = TestProfiler.withFault(fileFault, () -> "ok");
+        List<FaultInjectionArrival> arrivals = TestProfiler.withFaultVoid(openFault, () -> {
+            if (Boolean.FALSE) {
+                throw new IOException("checked");
+            }
+        });
+        return barrierValue != null && result != null && arrivals != null;
+    }
+
+    static boolean probeContentionAndWrappers(
+            Executor executor,
+            ExecutorService executorService,
+            ThreadFactory threadFactory,
+            Runnable runnable,
+            Callable<String> callable) throws Exception {
+        ContentionBudgetSpec spec = ContentionBudgetSpec.builder()
+                .scopeName("consumer-contention")
+                .workers(2)
+                .warmupIterations(1)
+                .measuredIterations(1)
+                .maxFutexWaits(2L)
+                .build();
+        ContentionBudgetResult r1 = TestProfiler.assertContentionBudget(spec, workerIndex -> {
+            if (workerIndex < 0) {
+                throw new IOException("checked");
+            }
+        });
+        ContentionBudgetResult r2 = TestProfiler.assertContentionBudget(2, 1, 1, 2L, OnUnsupportedPlatform.SKIP_ALWAYS, workerIndex -> {
+            if (workerIndex < 0) {
+                throw new IOException("checked");
+            }
+        });
+        Executor wrappedExec = TestProfiler.wrap(executor);
+        Executor pinnedExec = TestProfiler.wrap(executor, 1L);
+        ExecutorService wrappedSvc = TestProfiler.wrap(executorService);
+        ExecutorService pinnedSvc = TestProfiler.wrap(executorService, 1L);
+        ThreadFactory wrappedFactory = TestProfiler.wrapThreadFactory(threadFactory);
+        ThreadFactory pinnedFactory = TestProfiler.wrapThreadFactory(threadFactory, 1L);
+        Runnable wrappedRunnable = TestProfiler.wrapRunnable(runnable);
+        Runnable pinnedRunnable = TestProfiler.wrapRunnable(runnable, 1L);
+        Callable<String> wrappedCallable = TestProfiler.wrapCallable(callable);
+        Callable<String> pinnedCallable = TestProfiler.wrapCallable(callable, 1L);
+        return r1 == r2 && wrappedExec != pinnedExec && wrappedSvc != pinnedSvc
+                && wrappedFactory != pinnedFactory && wrappedRunnable != pinnedRunnable
+                && wrappedCallable != pinnedCallable;
     }
 }

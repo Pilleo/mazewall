@@ -11,9 +11,9 @@ For design specs, liveness proofs, and runnable tour sources, see [proposal-test
 | Dimension | Layer 1: `ScopedProfiler` | Layer 2: `TestProfiler` |
 | --- | --- | --- |
 | **Mechanism** | `/proc/self/fd` + `SO_COOKIE` + 216-byte `TCP_INFO` byte conservation (optional `jdk.jfr` on transfer) | Install-once Two-Step `TSYNC` `seccomp_unotify` + out-of-process `--test-supervisor --fd3` daemon (pre-exec read-only Landlock ABI v1+ over inherited FD 3) |
-| **Docker/K8s `RuntimeDefault`** | **Compatible** (zero `seccomp(2)` / `ptrace(2)`) | **Blocked by `RuntimeDefault`** (works on host Linux CI like `ubuntu-latest` or custom seccomp / privileged containers) |
+| **Docker/K8s `RuntimeDefault`** | **Compatible** (zero `seccomp(2)` / `ptrace(2)` / `process_vm_readv`) | **Typically blocked in unprivileged containers** (modern Docker `moby`, `containerd >= 1.6`, and CRI-O/Podman defaults allow `seccomp(2)`, `landlock_*`, and `close_range`; blocks usually come from `CAP_SYS_PTRACE`-gated `process_vm_readv`, outer `USER_NOTIF` `EBUSY` on `NEW_LISTENER`, or hardened K8s profiles) |
 | **Overhead** | Microseconds per window; zero JFR temp dumps on clean zero-delta scopes | One-time daemon + filter install per JVM fork; idle notifications fast-path `CONTINUE` |
-| **Bug classes caught** | Mid-TX HTTP/gRPC leaks, cache-miss TCP regressions, `REQUIRES_NEW` 2nd-socket checkouts, pre-existing `io_uring` FDs | External network/DNS/disk leaks, DB roundtrip/byte budgets, FD leaks, cross-thread FD sharing, orphaned async I/O, JNI/FFM carrier/event-loop blocking, deterministic I/O races, native `futex` contention |
+| **Bug classes caught** | Mid-TX HTTP/gRPC leaks, cache-miss TCP regressions, `REQUIRES_NEW` 2nd-socket checkouts, pre-existing `io_uring` FDs | External network/DNS/disk leaks, DB roundtrip/byte/socket budgets, FD leaks, cross-thread FD sharing, orphaned async I/O, JNI/FFM carrier/event-loop blocking, deterministic I/O races, native `futex` contention, deterministic syscall fault injection |
 | **Non-Linux behavior** | Guard with `ScopedProfiler.isSupported()` | Configurable via `OnUnsupportedPlatform` (default `SKIP_NON_LINUX_FAIL_LINUX`) |
 
 ## Honest Comparison vs JVM Testing Tools
@@ -151,11 +151,11 @@ public final class MazewallTxGuard implements TransactionExecutionListener {
 - **`detectEphemeralViaJfr(true)`:** Opt-in JFR check for short-lived intra-scope `connect -> write -> close` TCP sockets; writes and deletes a temp `.jfr` file in `java.io.tmpdir` even on zero-delta scopes.
 - **Explicit Layer 1 blind spots:** Layer 1 does **not** observe UDP (`DatagramSocket`/`DatagramChannel` — OpenJDK 25 has no `jdk.DatagramChannelWrite` event), `AF_UNIX` sockets, filesystem I/O, `execve`, ephemeral FFM/JNI or `AsynchronousSocketChannel` sockets, or async/buffered writes flushing after `end()` (pre-existing `anon_inode:[io_uring]` FDs fail closed as `SbobEffect.IoUringActivity`).
 
-## Layer 2 (`TestProfiler`): Five Kernel-Level Testing Capabilities
+## Layer 2 (`TestProfiler`): Six Kernel-Level Testing Capabilities
 
 ### Capability 1 — Transaction & I/O Boundary Hygiene (`assertIoBoundary`)
 
-Assert that a Spring `TransactionTemplate` + HikariCP + H2 TCP (or Postgres/MySQL) scope talks only to declared DB ports, obeys roundtrip/byte budgets, performs no DNS or disk I/O, and leaks zero FDs:
+Assert that a Spring `TransactionTemplate` + HikariCP + H2 TCP (or Postgres/MySQL) scope talks only to declared DB ports, obeys roundtrip/byte/socket budgets, performs no DNS or disk I/O, and leaks zero FDs:
 
 ```java
 IoBoundarySpec spec = IoBoundarySpec.builder()
@@ -166,6 +166,7 @@ IoBoundarySpec spec = IoBoundarySpec.builder()
         .forbidDiskIo(true, true) // enabled = true, ignoreClasspathJars = true
         .maxDbRoundtrips(12)
         .maxDbBytesTransferred(64 * 1024L)
+        .maxActiveDbSockets(1) // catches PROPAGATION_REQUIRES_NEW 2nd-socket checkouts
         .forbidFdLeaks()
         .build();
 
@@ -173,11 +174,17 @@ TestProfiler.assertIoBoundary(spec, () ->
         txTemplate.executeWithoutResult(st -> jdbc.update("INSERT INTO orders(id, item) VALUES (?, ?)", 1, "book")));
 ```
 
-With `ignoreClasspathJars = true` (default), read-only and `stat` syscalls on `.jar`/`.jmod`/`.class` files, `/lib/modules`, and exploded read-only `java.class.path` directory roots (`target/classes`, `target/test-classes`, excluding `user.dir` such as `-cp .`) are exempted; `/dev/{null,urandom,random}` are always classified as `FdKind.OTHER` and excluded regardless of `ignoreClasspathJars`. File writes, `fsync`, `unlink`, and write-intent opens stay flagged.
+- **Classpath & pseudo-device exemptions:** With `ignoreClasspathJars = true` (default), read-only and `stat` syscalls on `.jar`/`.jmod`/`.class` files, `/lib/modules`, and exploded read-only `java.class.path` directory roots (`target/classes`, `target/test-classes`, excluding `user.dir` such as `-cp .`) are exempted; `/dev/{null,urandom,random}` are always classified as `FdKind.OTHER` and excluded regardless of `ignoreClasspathJars`. File writes, `fsync`, `unlink`, and write-intent opens stay flagged.
+- **Socket budget (`maxActiveDbSockets`):** Caps distinct committed `DB_SOCKET` identities touched inside the scope (`ViolationRule.MAX_ACTIVE_DB_SOCKETS_EXCEEDED`), matching Layer 1 `ScopedProfiler` distinct-touched semantics and catching hidden `PROPAGATION_REQUIRES_NEW` 2nd-socket checkouts.
+- **Zero-copy & filesystem mutation coverage:** Monitors zero-copy transfers (`sendfile`, `copy_file_range`, `splice`, `vmsplice`) plus filesystem mutations and directory scans (`rename`, `renameat`, `renameat2`, `mkdir`, `mkdirat`, `rmdir`, `truncate`, `ftruncate`, `fallocate`, `getdents64`) under `forbidDiskIo` / `forbidExternalNetwork` (inspecting both `inFd`/`outFd` and `rename*` destination paths).
+- **Fail-closed blind-spot defaults & `Tooling:` routing hints:** `IoBoundarySpec` defaults to `allowIoUring(false)` (`UNOBSERVABLE_IO_URING_BYPASS`, including a scope-entry `/proc/self/fd` scan for pre-existing `anon_inode:[io_uring]` / `SQPOLL` descriptors) and `allowFileBackedMmap(false)` (`UNOBSERVABLE_FILE_BACKED_MMAP`; exempts `/tmp/hsperfdata_*` and non-shared-write `${java.home}/**`, `/etc/ld.so.cache`, `*.so`/`*.so.*`, `/usr/lib/locale/**`, and `/usr/share/zoneinfo/**`). Opt in explicitly via `.allowIoUring(true)` / `.allowFileBackedMmap(true)` when testing `io_uring` or mmap-backed engines. Violations for `UNOBSERVABLE_IO_URING_BYPASS` and `UNOBSERVABLE_FILE_BACKED_MMAP` include a `Tooling:` line routing to eBPF tracepoints / Layer 1 `ScopedProfiler` / `epoll` or `perf`/eBPF page-fault tracing.
 
 ### Capability 2 — Cross-Thread FD Sharing, Orphaned Async I/O & Async Attribution
 
 Enable `.forbidConcurrentFdSharing()` to flag simultaneous or multi-thread sharing of one `DB_SOCKET` (without false positives on sequential Virtual Thread carrier switches) and `.forbidOrphanedAsyncIo()` + `.orphanWindow(Duration.ofMillis(200))` (default `50ms`) to catch child tasks writing after scope return.
+
+- **Sequential pool-reuse preconditions (`forbidConcurrentFdSharing`):** Sequential handoff of a pooled `DB_SOCKET` across logical threads is allowed only when all three hold: `phase == READ_PHASE`, `observedInFlight <= 1` (`inFlightCount == 0` at commit-time rotation; rollback-safe on stale commits), and the previous owner logical thread is no longer active in `ActiveTaskRegistry`. **Scope-opener caveat:** the thread that enters `assertIoBoundary` stays active for the entire scope window, so dispatch sequential pooled queries from wrapped worker tasks (e.g., `TestProfiler.wrap(pool)`), not from the scope-opening thread.
+- **`orphanWindow` `io_uring` checks:** During `orphanWindow`, `TestProfiler` also inspects `io_uring` submissions — emitting `UNOBSERVABLE_IO_URING_BYPASS` when `allowIoUring` is `false`, or `ORPHANED_ASYNC_IO` when `allowIoUring && forbidOrphanedAsyncIo` (both with `afterScopeClose = true`).
 
 Propagate scope attribution across async hops with three built-in JDK 25 adapters:
 
@@ -227,7 +234,9 @@ TestProfiler.assertNonBlockingThreads(spec, () -> {
 });
 ```
 
-`NonBlockingSpec.DEFAULT_THREAD_NAME_REGEX` matches `reactor-http-.*`, `epollEventLoopGroup-.*`/`epollEventLoopG`, `nioEventLoopGroup-.*`/`nioEventLoopGro`, `vert.x-eventloop.*`/`vert.x-eventloo`, `ForkJoinPool-\d+-worker-\d+`/`ForkJoinPool-\d+-`, and `DefaultDispatcher-worker-\d+`/`DefaultDispatch` while excluding JDK `Poller`, GC, and JIT threads. On unbound event-loop threads whose Linux `comm` truncates to 15 chars (`reactor-http-ep`), Mazewall recovers the full thread name and live JNI/Java stack automatically.
+`NonBlockingSpec.DEFAULT_THREAD_NAME_REGEX` matches `ForkJoinPool-\d+-worker-\d+`/`ForkJoinPool-\d+-`, `reactor-http-.*`, `nioEventLoopGroup-.*`/`nioEventLoopGro`, `epollEventLoopGroup-.*`/`epollEventLoopG`, `ioUringEventLoopGroup-.*`/`ioUringEventLoop`, `iou-wrk-.*`, `vert.x-eventloop.*`/`vert.x-eventloo`, and `DefaultDispatcher-worker-\d+`/`DefaultDispatch` while excluding JDK `Poller`, GC, and JIT threads. On unbound event-loop threads whose Linux `comm` truncates to 15 chars (`reactor-http-ep`), Mazewall recovers the full thread name and live JNI/Java stack automatically.
+
+Like `IoBoundarySpec`, `NonBlockingSpec` defaults to `allowIoUring(false)` (including scope-entry `anon_inode:[io_uring]` / `SQPOLL` scanning) and `allowFileBackedMmap(false)`. Violations for `CONTENDED_FUTEX_ON_NONBLOCKING_THREAD`, `FUTEX_CONTENTION_BUDGET_EXCEEDED`, `UNOBSERVABLE_IO_URING_BYPASS`, and `UNOBSERVABLE_FILE_BACKED_MMAP` print a `Tooling:` line pointing to complementary profilers (async-profiler / JFR `jdk.JavaMonitorEnter` / `jdk.VirtualThreadPinned`, eBPF tracepoints / `ScopedProfiler` / `epoll`, or `perf`/eBPF page-fault tracing).
 
 Use `.allowBlockingCallsInside(className, methodName)` (or the `Class<?>` overload) to exempt known intentional non-futex blocking call sites, matching BlockHound's API shape:
 
@@ -297,7 +306,107 @@ ContentionBudgetResult result = TestProfiler.assertContentionBudget(spec, worker
 // Inspect result.getFutexWaitCount(), result.getEstimatedOffCpuNanos(), result.getPerWorkerFutexWaits()
 ```
 
-If skipped on an unsupported platform without `org.opentest4j` on the classpath (e.g., a non-JUnit runner), `assertContentionBudget` (as well as `withBarrier` and `*Value` helpers) returns `null`.
+If skipped on an unsupported platform without `org.opentest4j` on the classpath (e.g., a non-JUnit runner), `assertContentionBudget` (as well as `withBarrier`, `withFault`, `withFaultVoid`, and `*Value` helpers) returns `null`.
+
+### Capability 6 — Deterministic Syscall Fault Injection (`withFault` / `SyscallFault`)
+
+Selectively reply to matched `seccomp_unotify` notifications with negative Linux `errno` values (`KernelFaultErrno`: `EIO`, `EAGAIN`, `EACCES`, `EBUSY`, `EMFILE`, `ENOSPC`, `EPIPE`, `ECONNRESET`, `ETIMEDOUT`, `ECONNREFUSED`, or `rawPositiveErrno(1..4095)` excluding `ENOSYS = 38`) to verify retry, rollback, and crash-consistency paths without mocks or production hooks.
+
+Key options on `SyscallFault.builder()`:
+
+- **`ignoreJvmAndClasspathReads(true)` (default):** Skips non-write-intent operations (reads, stats, and non-shared-write `mmap`) on `REGULAR_FILE_CLASSPATH` and safe runtime library paths (rejecting `..` traversal) so lazy classloading keeps working under `openFromStack` + `EMFILE`.
+- **`skipOccurrences(n)` (default `0`) & `maxInjections(n)` (default `1`):** Let the first `n` matching syscalls proceed before injecting up to `n` faults; reservations roll back automatically on `CommitStale`, `InspectionExpired`, or nested preemption.
+- **`requireMatched(true)` (default):** Throws `FaultNotTriggeredException` (pure-ASCII near-miss and `io_uring` diagnostics) if zero faults commit by scope exit (after `drainSync()`). Any exception thrown by the test block propagates **unmasked**; daemon expiry fails closed with `MazewallAssertionError` (`ViolationRule.INSPECTION_TIMEOUT`).
+- **`onlyWithinScopeTasks` (default `true`):** Restricts fault injection to tasks bound to the scope (`enterTask` / `wrap*` / `coroutineContext`). Call `.includeUnboundThreads(true)` to match unbound OS threads as well.
+- **Composition:** Inside `assertIoBoundary`, fault-aborted syscalls still commit staged `FORBID_*` violations and `touchedFdKeys` while **not** advancing DB roundtrips or socket ownership. Inside `withBarrier`, fault-aborted syscalls never count as committed barrier arrivals.
+
+**(a) Mid-transaction `KernelFaultErrno.ECONNRESET` retry + zero-FD-leak check (Java 25):**
+
+Pre-warm the connection pool so `ECONNRESET` hits the transactional write syscall instead of TCP connect/handshake:
+
+```java
+IoBoundarySpec ioSpec = IoBoundarySpec.builder()
+        .scopeName("tx-econnreset-retry")
+        .dbPorts(dbPort)
+        .forbidFdLeaks()
+        .forbidOrphanedAsyncIo()
+        .build();
+
+SyscallFault fault = SyscallFault.builder()
+        .matcher(SyscallMatchers.socketWriteFromStack(dbPort, "com.example.wallet.", "withdraw"))
+        .errno(KernelFaultErrno.ECONNRESET)
+        .skipOccurrences(0)
+        .maxInjections(1)
+        .requireMatched(true)
+        .build();
+
+TestProfiler.assertIoBoundary(ioSpec, () -> {
+    FaultInjectionResult<Boolean> result = TestProfiler.withFault(fault, () -> {
+        try {
+            return walletService.withdraw(1L, 80); // Attempt 1 fails with IOException / DataAccessException
+        } catch (RuntimeException firstFailure) {
+            return walletService.withdraw(1L, 80); // Attempt 2 succeeds cleanly
+        }
+    });
+    if (result != null) {
+        assertEquals(1, result.getInjected().size());
+        assertEquals(KernelFaultErrno.ECONNRESET.getErrno(), result.getInjected().get(0).getErrno());
+    }
+});
+```
+
+**(b) Atomic `.tmp` write -> `fdatasync` -> `rename` crash-consistency test under `ENOSPC` (Kotlin):**
+
+Open the `.tmp` `FileChannel` **outside** the matched frame if targeting `write`/`fdatasync` rather than `openat` (use `SyscallMatchers.openFromStack(...)` when injecting `EMFILE`/`EACCES` on descriptor creation):
+
+```kotlin
+val fault = SyscallFault.builder()
+    .matcher(SyscallMatchers.fileWriteFromStack(AtomicWriter::class.java.name, "writeAndSync"))
+    .errno(KernelFaultErrno.ENOSPC)
+    .skipOccurrences(0)
+    .maxInjections(1)
+    .requireMatched(true)
+    .ignoreJvmAndClasspathReads(true)
+    .build()
+
+// Open the FD outside writeAndSync so ENOSPC hits write/pwrite64/fdatasync instead of openat.
+FileChannel.open(tmpPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
+    .use { channel ->
+        val arrivals = TestProfiler.withFaultVoid(fault) {
+            assertThrows<IOException> { AtomicWriter.writeAndSync(channel, payload) }
+        }
+        assertEquals(1, arrivals?.size)
+    }
+Files.deleteIfExists(tmpPath)
+assertArrayEquals(previousBytes, Files.readAllBytes(targetPath))
+```
+
+## Handling `ProfilerAssertionError` Exhaustively
+
+All assertion failures from Layer 1 and Layer 2 extend `sealed class ProfilerAssertionError : AssertionError` with four closed subclasses (`NoElseOnSealedWhen` / zero `default:` branch):
+
+- `SbobAssertionError` — Layer 1 `ScopedProfiler` assertions
+- `MazewallAssertionError` — Layer 2 `assertIoBoundary`, `assertNonBlockingThreads`, `assertContentionBudget`, and fail-closed `INSPECTION_TIMEOUT`
+- `BarrierTimeoutException` — `withBarrier` / `withBarrierVoid` timeout or early block return
+- `FaultNotTriggeredException` — `withFault` / `withFaultVoid` when `requireMatched = true` and zero faults commit
+
+```kotlin
+fun describeFailure(err: ProfilerAssertionError): String = when (err) {
+    is SbobAssertionError -> "Layer 1 TCP violation: ${err.message}"
+    is MazewallAssertionError -> "Layer 2 boundary violation: ${err.primaryViolation.rule}"
+    is BarrierTimeoutException -> "Barrier timed out: ${err.arrivedParties}/${err.expectedParties}"
+    is FaultNotTriggeredException -> "Fault missed (skipped=${err.skippedOccurrences}, stale=${err.staleDrops})"
+}
+```
+
+```java
+String summary = switch (err) {
+    case SbobAssertionError e -> "Layer 1 TCP violation: " + e.getMessage();
+    case MazewallAssertionError e -> "Layer 2 boundary violation: " + e.getPrimaryViolation().getRule();
+    case BarrierTimeoutException e -> "Barrier timed out: " + e.getArrivedParties() + "/" + e.getExpectedParties();
+    case FaultNotTriggeredException e -> "Fault missed (skipped=" + e.getSkippedOccurrences() + ", stale=" + e.getStaleDrops() + ")";
+};
+```
 
 ## Real-World OSS Verification Highlights
 
@@ -316,10 +425,10 @@ Verified on Linux `6.18.65 x86_64` with OpenJDK `25.0.5.1` against unmodified up
 
 | Environment | Layer 1 (`ScopedProfiler`) | Layer 2 (`TestProfiler`) | Notes |
 | --- | --- | --- | --- |
-| **Linux `x86_64` host / GHA `ubuntu-latest` (+ Testcontainers)** | Supported | Supported | Works with zero `--privileged` |
-| **Docker / K8s `RuntimeDefault` seccomp container** | Supported | Blocked | `RuntimeDefault` denies `seccomp(2)`; use Layer 1 or custom seccomp |
-| **Custom seccomp / privileged Linux `x86_64` container** | Supported | Supported | Requires `SECCOMP_RET_USER_NOTIF` (Linux 5.15+ recommended) |
-| **macOS / Windows developer machines** | Auto-skip via `assumeTrue(isSupported())` | Auto-skip (default) | Default `OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX` throws `TestAbortedException` (or returns `null` from `assertContentionBudget` / `withBarrier` / `*Value` if `org.opentest4j` is absent) |
+| **Linux `x86_64` host / GHA `ubuntu-latest` (+ Testcontainers)** | Supported | Supported | Works with zero `--privileged` when `process_vm_readv` is allowed |
+| **Docker / K8s `RuntimeDefault` seccomp container** | Supported | Often blocked (unprivileged) | Modern Docker `moby`, `containerd >= 1.6`, and CRI-O/Podman default seccomp profiles permit `seccomp(2)`, `landlock_*`, and `close_range`; unprivileged containers instead typically block `TestProfiler` via `process_vm_readv` (`CAP_SYS_PTRACE`-gated), outer `USER_NOTIF` `EBUSY` on `NEW_LISTENER`, or hardened K8s profiles — use Layer 1 or grant required privileges |
+| **Custom seccomp / privileged Linux `x86_64` container** | Supported | Supported | Requires Linux 5.13+ (`x86_64` + JDK 25+; Landlock ABI v1+, `SECCOMP_RET_USER_NOTIF`, and glibc `addchdir_np`) |
+| **macOS / Windows developer machines** | Auto-skip via `assumeTrue(isSupported())` | Auto-skip (default) | Default `OnUnsupportedPlatform.SKIP_NON_LINUX_FAIL_LINUX` throws `TestAbortedException` (or returns `null` from `assertContentionBudget` / `withBarrier` / `withFault` / `withFaultVoid` / `*Value` if `org.opentest4j` is absent) |
 | **Linux `aarch64`** | Not yet CI-qualified | Not yet CI-qualified | Qualified envelope is currently Linux `x86_64` + JDK 25+ |
 
 ### Troubleshooting
@@ -330,18 +439,18 @@ Verified on Linux `6.18.65 x86_64` with OpenJDK `25.0.5.1` against unmodified up
 - **`IllegalStateException` after `TestProfiler.shutdown()`:** Call `TestProfiler.shutdown()` once in `@AfterAll` per JVM fork, never per `@Test` method.
 - **Mixing `TestProfiler` and `ProcessLockdown.install(...)`:** Isolate them in separate JVM forks so process-wide seccomp filters do not collide.
 - **Spring MVC `MockServletContext` disk probes:** `forbidDiskIo(true, true)` exempts read-only classpath JARs and exploded `java.class.path` roots (`0` violations on service/repository/REST calls), while full MockMvc Thymeleaf renders still emit relative `src/main/webapp/*` `stat` probes outside `java.class.path`.
-- **Fail-closed blind-spot defaults (`io_uring`, file-backed `mmap`):** Both `IoBoundarySpec` and `NonBlockingSpec` now default to `allowIoUring(false)` (`UNOBSERVABLE_IO_URING_BYPASS`) and `allowFileBackedMmap(false)` (`UNOBSERVABLE_FILE_BACKED_MMAP`) because `seccomp_unotify` cannot inspect SQE/CQE ring buffers or page-fault I/O. Opt in explicitly when testing `io_uring` or mmap-backed engines; read-only JDK/shared-library/locale/zoneinfo and `/tmp/hsperfdata_*` mappings are exempted automatically.
-- **Pool reuse, `maxActiveDbSockets`, and `INSPECTION_TIMEOUT`:** `forbidConcurrentFdSharing` allows sequential pool handoff only when the prior task exited, `phase == READ_PHASE`, and `observedInFlight <= 1` (rollback-safe on stale commits). `maxActiveDbSockets(n)` caps distinct committed `DB_SOCKET` identities touched within a scope. `INSPECTION_TIMEOUT` fires fail-closed only when a non-futex notification exceeds the 5 s daemon deadline. See [testing-profiler-target-strategy.md](../internals/research/testing-profiler-target-strategy.md) for peer tool routing.
+- **`INSPECTION_TIMEOUT` and peer-tool routing:** `INSPECTION_TIMEOUT` fires fail-closed only when a non-futex notification exceeds the 5 s daemon deadline (futex liveness keeps a 25 ms non-failing valve). See [testing-profiler-target-strategy.md](../internals/research/testing-profiler-target-strategy.md) for peer tool routing when `Tooling:` hints fire.
 
 ### Runnable Repository Demos
 
-Run directly from a Mazewall checkout on Linux `x86_64` + JDK 25:
+Run directly from a Mazewall checkout on Linux 5.13+ `x86_64` + JDK 25:
 
 ```bash
 ./gradlew :demos:cli-demo:runConcurrencyRaceExample --console=plain
+./gradlew :demos:cli-demo:runTrickyKernelTestingExample --console=plain
 ./gradlew :demos:vulnerable-web-app:test --tests '*JdbcTestProfilerExampleTest' --console=plain
 ./gradlew :demos:vulnerable-web-app:test --tests '*ScopedTransactionGuardIntegrationTest' --console=plain
 ./gradlew :demos:cli-demo:presentationTest --tests '*TestingProfilerPresentationTest' --console=plain
 ```
 
-Sources: [ConcurrencyRaceExample.kt](../../demos/cli-demo/src/main/kotlin/demo/ConcurrencyRaceExample.kt), [JdbcTestProfilerExampleTest.kt](../../demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/JdbcTestProfilerExampleTest.kt), [ScopedTransactionGuardIntegrationTest.kt](../../demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/ScopedTransactionGuardIntegrationTest.kt), and [TestingProfilerPresentationTest.kt](../../demos/cli-demo/src/test/kotlin/demo/TestingProfilerPresentationTest.kt).
+Sources: [ConcurrencyRaceExample.kt](../../demos/cli-demo/src/main/kotlin/demo/ConcurrencyRaceExample.kt), [TrickyKernelTestingExample.kt](../../demos/cli-demo/src/main/kotlin/demo/TrickyKernelTestingExample.kt), [JdbcTestProfilerExampleTest.kt](../../demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/JdbcTestProfilerExampleTest.kt), [ScopedTransactionGuardIntegrationTest.kt](../../demos/vulnerable-web-app/src/test/kotlin/demo/vulnapp/ScopedTransactionGuardIntegrationTest.kt), and [TestingProfilerPresentationTest.kt](../../demos/cli-demo/src/test/kotlin/demo/TestingProfilerPresentationTest.kt).

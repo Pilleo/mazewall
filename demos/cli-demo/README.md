@@ -80,6 +80,40 @@ three kernel boundaries against a real child binary under `@OptIn(MazewallExperi
 For executable JUnit assertions, run
 [SubprocessWedgeExampleTest](src/test/kotlin/demo/SubprocessWedgeExampleTest.kt).
 
+## Experimental: kernel-level testing profiler (`TestProfiler`)
+
+Run the two standalone `TestProfiler` CLI demos in fresh JVMs (requires Linux 5.13+
+`x86_64` with `SECCOMP_RET_USER_NOTIF`, `SECCOMP_FILTER_FLAG_TSYNC`, Landlock ABI v1+,
+and `process_vm_readv` permitted; see [Testing with Mazewall](../../docs/guides/testing-with-mazewall.md)):
+
+```bash
+./gradlew :demos:cli-demo:runConcurrencyRaceExample --console=plain
+./gradlew :demos:cli-demo:runTrickyKernelTestingExample --console=plain
+```
+
+- **[ConcurrencyRaceExample.kt](src/main/kotlin/demo/ConcurrencyRaceExample.kt)**
+  (`runConcurrencyRaceExample`): reproduces 5/5 lost updates via `SyscallBarrier`, catches
+  native FFM `usleep` on a Virtual Thread carrier, and catches mid-transaction external
+  network + orphaned async I/O leaks.
+- **[TrickyKernelTestingExample.kt](src/main/kotlin/demo/TrickyKernelTestingExample.kt)**
+  (`runTrickyKernelTestingExample`): demonstrates four subtle OS-boundary checks —
+  unbound 15-char event-loop blocking (`reactor-http-ep`) with `allowBlockingCallsInside`,
+  FFM `pthread_mutex_lock` contention under `assertContentionBudget` (contrasted with
+  uncontended per-worker mutexes), zero-copy `sendfile` + default fail-closed file-backed
+  `mmap` blind-spot guards (`Tooling:` hints), and atomic `.tmp` writer crash consistency
+  under injected `KernelFaultErrno.ENOSPC`.
+
+For executable JUnit presentation assertions covering both stage `09.1`
+(`ConcurrencyRaceExample`) and stage `09.2` (`TrickyKernelTestingExample`), run
+[TestingProfilerPresentationTest](src/test/kotlin/demo/TestingProfilerPresentationTest.kt):
+
+```bash
+./gradlew :demos:cli-demo:presentationTest --tests '*TestingProfilerPresentationTest' --console=plain
+```
+
+For host-safe API/matcher verification without installing seccomp, see
+`TrickyKernelTestingExampleTest` (`src/test/kotlin/demo/TrickyKernelTestingExampleTest.kt`).
+
 ## Modes
 
 - `unsafe` expects the simulated JNDI exploit to create a marker inside an owned private temporary directory.

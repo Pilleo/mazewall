@@ -32,7 +32,7 @@ Key invariants:
 ## Operational Caveats
 
 - **Cooperative sensor boundary (not an ACE boundary):** Layer 1 is a cooperative TCP egress test sensor; use `:enforcer` Seccomp-BPF/Landlock for adversarial containment.
-- **JVM-wide capture (serialize parallel tests):** `/proc/self/fd` observes the entire JVM process. Concurrent tests running in the same JVM will cross-contaminate scopes; serialize them (e.g., JUnit `@ResourceLock("mazewall-scoped-sbob")`).
+- **JVM-wide capture (serialize parallel tests):** `/proc/self/fd` observes the entire JVM process. Concurrent tests running in the same JVM will cross-contaminate scopes; serialize them (e.g., JUnit `@ResourceLock("mazewall-profiler")`).
 - **Async / buffered dual-writes:** Only OS socket activity occurring between `begin()` and `end()` is observed. Buffered async producers (e.g., `KafkaProducer.send()` flushing after `linger.ms` or background executors running after `end()`) escape a window that closes before the write hits the socket.
 - **Non-TCP effects out of scope in Layer 1:** File writes/deletes, `execve`, UDP (`DatagramSocket`/`DatagramChannel` — OpenJDK 25 emits only `jdk.SocketWrite` and has **no** `jdk.DatagramChannelWrite` JFR event), `AsynchronousSocketChannel` ephemeral writes, and `AF_UNIX` sockets are not observed by `TCP_INFO` (existing `anon_inode:[io_uring]` FDs are flagged as `SbobEffect.IoUringActivity` because `io_uring` bypasses TCP counters).
 - **Numeric IP / loopback matching:** `assertOnlyTcpTo(host, port)` matches numeric IP literals and loopback names; non-loopback DNS hostnames are not resolved.
