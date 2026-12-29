@@ -143,11 +143,11 @@ class ProcessBrokerIntegrationTest {
 
     @Test
     @OptIn(io.mazewall.platform.lifecycle.MazewallInternal::class)
-    fun `reply reservation outlives worker checkout and retires when materialization unwinds`() {
+    fun `reply reservation stays active through materialization and retires when materialization unwinds`() {
         assumeTrue(System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("linux"))
         // Fits one frame-sized empty decoded reply (256 KiB structure charge) but not two concurrently.
         val budget = PortalReplyBudget(groupLimit = 300L * 1024L).group()
-        ProcessBroker(limits = PortalRuntimeLimits(callTimeout = java.time.Duration.ofMillis(200L)), policy = PortalBrokerPolicy(replyBytes = budget)).use { broker ->
+        ProcessBroker(limits = PortalRuntimeLimits(workers = 2, callTimeout = java.time.Duration.ofMillis(200L)), policy = PortalBrokerPolicy(replyBytes = budget)).use { broker ->
             broker.start()
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
@@ -173,7 +173,7 @@ class ProcessBrokerIntegrationTest {
                 release.countDown()
             }
             assertSame(failure, assertThrows(java.util.concurrent.ExecutionException::class.java) { call.get(5, TimeUnit.SECONDS) }.cause)
-            awaitCondition(java.time.Duration.ofSeconds(10), "replacement worker after reply-budget timeout") { broker.idleSize() == 1 }
+            awaitCondition(java.time.Duration.ofSeconds(10), "replacement worker after reply-budget timeout") { broker.idleSize() == 2 }
             assertEquals("released", broker.echo("released"))
         }
     }

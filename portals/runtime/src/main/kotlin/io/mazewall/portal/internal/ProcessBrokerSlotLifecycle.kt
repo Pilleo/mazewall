@@ -311,17 +311,6 @@ internal class WorkerOwnership(
     private val isolationGroup: String = "default",
     private val onDeathObserved: (PortalDeathEvent) -> Unit = {},
 ) {
-    private sealed interface ReplacementGateResult {
-        data object Proceed : ReplacementGateResult
-
-        data class Cooldown(
-            val untilNanos: Long,
-            val delayNanos: Long,
-        ) : ReplacementGateResult
-
-        data object Stop : ReplacementGateResult
-    }
-
     val maintenance: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor(
         Thread.ofVirtual().name("portal-broker-maintenance", 0).factory(),
     )
@@ -374,8 +363,10 @@ internal class WorkerOwnership(
         } else if (policy.instanceMode == PortalInstanceMode.STATEFUL_SINGLETON) {
             stopAdmissionAfterWorkerLoss("stateful portal worker lost; guest state cannot be recreated")
         }
+        val tenantId = PortalTenantContext.currentTenant()
+        val crashKind = RestartCrashKind.CALL
         try {
-            maintenance.execute { replenishWorker(dead, reason) }
+            maintenance.execute { replenishWorker(dead, reason, tenantId, crashKind) }
         } catch (closed: RejectedExecutionException) {
             logger.log(Level.WARNING, "portal worker retirement rejected during shutdown", closed)
             try {
@@ -425,65 +416,116 @@ internal class WorkerOwnership(
     private fun replenishWorker(
         dead: WorkerSlot,
         reason: RecycleReason,
+        tenantId: String?,
+        crashKind: RestartCrashKind,
     ) {
         if (!retireWithBoundedRetry(dead)) {
             logger.log(Level.WARNING, "proceeding with worker replacement while dead slot awaits close retirement")
         }
-        spawnReplacement(reason)
+        spawnReplacement(reason, tenantId, crashKind)
     }
 
-    private fun replenishAfterCooldown() {
-        spawnReplacement(RecycleReason.WORKER_FAILURE)
+    private fun replenishAfterCooldown(
+        tenantId: String?,
+        crashKind: RestartCrashKind,
+    ) {
+        spawnReplacement(RecycleReason.WORKER_FAILURE, tenantId, crashKind)
     }
 
     // SUPPRESSION-RATIONALE: [worker-boundary] Serial maintenance executor logs replenishment Exceptions instead of terminating the pool while letting fatal Errors propagate.
     @Suppress("TooGenericExceptionCaught")
-    private fun spawnReplacement(reason: RecycleReason) {
-        if (!tryReserveReplacement(reason)) return
+    private fun spawnReplacement(
+        reason: RecycleReason,
+        tenantId: String?,
+        crashKind: RestartCrashKind,
+    ) {
+        val reservation = tryReserveReplacement(reason, tenantId, crashKind)
+        val isProbe =
+            when (reservation) {
+                is ReplacementReservation.Reserved -> reservation.isProbe
+                is ReplacementReservation.Cooldown,
+                ReplacementReservation.Exhausted,
+                ReplacementReservation.Skip,
+                -> return
+            }
+        val probeTenantId = if (crashKind == RestartCrashKind.CALL) tenantId else null
+        var probeResolved = !isProbe
         try {
             val coordinator = recycleCoordinator
             val fresh = spawnWorkerFn()
-            publishReplacement(fresh, reason, coordinator)
+            val _ = publishReplacement(fresh, reason, coordinator, probeTenantId, isProbe)
+            probeResolved = true
         } catch (refused: io.mazewall.enforcer.api.ContainmentChildLaunchRefusedException) {
+            if (isProbe) {
+                failHalfOpenProbe(probeTenantId, crashKind, scheduleRetry = false)
+                probeResolved = true
+            }
             stopAdmissionAfterWorkerLoss(requireNotNull(refused.message))
             logger.log(Level.WARNING, "failed to replenish portal worker", refused)
         } catch (failure: Exception) {
             logger.log(Level.WARNING, "failed to replenish portal worker", failure)
-            val depleted = synchronized(registries.lifecycleGate) {
-                getLifecycle() == ProcessBrokerLifecycle.Running &&
-                    registries.trackedSlots.isEmpty() &&
-                    registries.provisionalSlots.isEmpty()
+            if (isProbe) {
+                failHalfOpenProbe(probeTenantId, crashKind, scheduleRetry = true)
+                probeResolved = true
+            } else {
+                handleReplenishmentSpawnFailure(failure, tenantId, crashKind)
             }
-            if (depleted) handleDepletedReplenishmentFailure(failure)
         } finally {
+            if (isProbe && !probeResolved) {
+                cancelHalfOpenProbe(probeTenantId)
+            }
             inFlightSpawns.decrementAndGet()
         }
     }
 
-    private fun tryReserveReplacement(reason: RecycleReason): Boolean {
-        if (getLifecycle() != ProcessBrokerLifecycle.Running) return false
-        val proceed =
-            when (val gate = consumeReplacementAttempt(reason)) {
-                ReplacementGateResult.Proceed -> true
-                is ReplacementGateResult.Cooldown -> {
-                    enterCooldown(gate.untilNanos, gate.delayNanos)
-                    false
-                }
-                ReplacementGateResult.Stop -> false
-            }
-        if (!proceed) return false
+    private fun tryReserveReplacement(
+        reason: RecycleReason,
+        tenantId: String?,
+        crashKind: RestartCrashKind,
+    ): ReplacementReservation {
         val coordinator = recycleCoordinator
-        return synchronized(registries.lifecycleGate) {
-            if (getLifecycle() != ProcessBrokerLifecycle.Running) return@synchronized false
-            val needed =
-                if (reason == RecycleReason.DETERMINISTIC_RECYCLE) {
-                    coordinator == null || coordinator.needsReplacementLocked()
-                } else {
-                    coordinator == null || coordinator.hasWorkerCapacityLocked()
-                }
-            if (!needed) return@synchronized false
+        val budget = policy.restartBudget
+        val nowNanos = System.nanoTime()
+        val reservation =
+            synchronized(registries.lifecycleGate) {
+                tryReserveReplacementLocked(reason, coordinator, budget, tenantId, crashKind, nowNanos)
+            }
+        when (reservation) {
+            is ReplacementReservation.Reserved,
+            ReplacementReservation.Skip,
+            -> Unit
+            is ReplacementReservation.Cooldown ->
+                enterCooldown(reservation.untilNanos, reservation.delayNanos, tenantId, crashKind)
+            ReplacementReservation.Exhausted ->
+                stopAdmissionAfterWorkerLoss("Portal worker restart budget exhausted")
+        }
+        return reservation
+    }
+
+    private fun tryReserveReplacementLocked(
+        reason: RecycleReason,
+        coordinator: PortalRecycleCoordinator?,
+        budget: io.mazewall.portal.PortalRestartBudget?,
+        tenantId: String?,
+        crashKind: RestartCrashKind,
+        nowNanos: Long,
+    ): ReplacementReservation {
+        if (getLifecycle() != ProcessBrokerLifecycle.Running) return ReplacementReservation.Skip
+        val needed =
+            if (reason == RecycleReason.DETERMINISTIC_RECYCLE) {
+                coordinator == null || coordinator.needsReplacementLocked()
+            } else {
+                coordinator == null || coordinator.hasWorkerCapacityLocked()
+            }
+        if (!needed) return ReplacementReservation.Skip
+        val bypassBudget = reason == RecycleReason.CALLER_TIMEOUT || reason == RecycleReason.DETERMINISTIC_RECYCLE || budget == null
+        return if (bypassBudget) {
             inFlightSpawns.incrementAndGet()
-            true
+            ReplacementReservation.Reserved(isProbe = false)
+        } else {
+            replacement.reserveAttemptLocked(budget, tenantId, crashKind, nowNanos).also {
+                if (it is ReplacementReservation.Reserved) inFlightSpawns.incrementAndGet()
+            }
         }
     }
 
@@ -491,71 +533,94 @@ internal class WorkerOwnership(
         fresh: AcquiredWorker,
         reason: RecycleReason,
         coordinator: PortalRecycleCoordinator?,
-    ) {
+        probeTenantId: String?,
+        isProbe: Boolean,
+    ): Boolean {
         if (reason == RecycleReason.DETERMINISTIC_RECYCLE && coordinator != null) {
-            if (coordinator.placeReplacement(fresh)) {
-                notifyWorkerStarted(fresh.startedLifecycle)
-            } else {
-                val _ = destroyer.destroySlot(fresh.slot)
-            }
+            val placed = coordinator.placeReplacement(fresh)
+            if (placed) notifyWorkerStarted(fresh.startedLifecycle) else destroyer.destroySlot(fresh.slot)
             coordinator.refillStandby()
-        } else {
-            // On shutdown rejection the provisional owner stays registered for close to retire.
-            var destroyOverflow = false
-            synchronized(registries.lifecycleGate) {
-                if (getLifecycle() == ProcessBrokerLifecycle.Running) {
-                    destroyOverflow = !publishSlot(fresh)
-                }
+            return placed
+        }
+        // On shutdown rejection the provisional owner stays registered for close to retire.
+        var published = false
+        var destroyOverflow = false
+        synchronized(registries.lifecycleGate) {
+            if (getLifecycle() == ProcessBrokerLifecycle.Running) {
+                published = publishSlot(fresh, probeTenantId)
+                destroyOverflow = !published
             }
-            if (destroyOverflow) {
-                val _ = destroyer.destroySlot(fresh.slot)
+            if (isProbe && !published) {
+                replacement.budgetState = RestartBudgetWindow.onProbeCancelled(replacement.budgetState, probeTenantId)
             }
+        }
+        if (destroyOverflow) {
+            val _ = destroyer.destroySlot(fresh.slot)
+        }
+        return published
+    }
+
+    private fun failHalfOpenProbe(
+        probeTenantId: String?,
+        crashKind: RestartCrashKind,
+        scheduleRetry: Boolean,
+    ) {
+        val budget = policy.restartBudget ?: return
+        val nowNanos = System.nanoTime()
+        val untilNanos = synchronized(registries.lifecycleGate) { replacement.recordProbeFailureLocked(budget, probeTenantId, nowNanos) }
+        if (scheduleRetry) enterCooldown(untilNanos, (untilNanos - nowNanos).coerceAtLeast(1L), probeTenantId, crashKind)
+    }
+
+    private fun cancelHalfOpenProbe(probeTenantId: String?) {
+        synchronized(registries.lifecycleGate) {
+            replacement.budgetState = RestartBudgetWindow.onProbeCancelled(replacement.budgetState, probeTenantId)
         }
     }
 
-    private fun handleDepletedReplenishmentFailure(failure: Exception) {
+    private fun handleReplenishmentSpawnFailure(
+        failure: Exception,
+        tenantId: String?,
+        crashKind: RestartCrashKind,
+    ) {
         val reason = "portal worker pool depleted after replenishment failure: ${failure.message ?: failure.javaClass.simpleName}"
         val budget = policy.restartBudget
-        if (budget == null) {
-            stopAdmissionAfterWorkerLoss(reason)
-            return
-        }
         val nowNanos = System.nanoTime()
-        val cooledIfProbe = synchronized(registries.lifecycleGate) {
-            if (!replacement.lastSpawnWasProbe) return@synchronized null
-            replacement.lastSpawnWasProbe = false
-            RestartBudgetWindow.onProbeFailed(budget, replacement.budgetState, nowNanos).also { replacement.budgetState = it }
-        }
-        if (cooledIfProbe != null) {
-            val until = (cooledIfProbe.phase as? RestartCircuitPhase.Cooldown)?.untilNanos ?: (nowNanos + budget.windowNanos)
-            enterCooldown(until, (until - nowNanos).coerceAtLeast(1L))
-            return
-        }
-        val step = synchronized(registries.lifecycleGate) {
-            RestartBudgetWindow.request(budget, replacement.budgetState, RestartCrashKind.CALL, nowNanos).also { replacement.budgetState = it.state }
-        }
-        when (val decision = step.decision) {
-            is RestartBudgetDecision.CooldownUntil ->
-                enterCooldown(decision.untilNanos, (decision.untilNanos - nowNanos).coerceAtLeast(1L))
-            RestartBudgetDecision.Exhausted ->
-                stopAdmissionAfterWorkerLoss("Portal worker restart budget exhausted")
-            is RestartBudgetDecision.Allowed ->
-                stopAdmissionAfterWorkerLoss(reason)
+        val action =
+            synchronized(registries.lifecycleGate) {
+                val depleted =
+                    getLifecycle() == ProcessBrokerLifecycle.Running &&
+                        registries.trackedSlots.isEmpty() &&
+                        registries.provisionalSlots.isEmpty()
+                if (budget == null) {
+                    if (depleted) SpawnFailureAction.StopAdmission(reason) else SpawnFailureAction.None
+                } else {
+                    replacement.recordSpawnFailureLocked(budget, depleted, tenantId, crashKind, nowNanos, reason)
+                }
+            }
+        when (action) {
+            SpawnFailureAction.None -> Unit
+            is SpawnFailureAction.EnterCooldown ->
+                enterCooldown(action.untilNanos, action.delayNanos, action.tenantId, action.crashKind)
+            is SpawnFailureAction.StopAdmission ->
+                stopAdmissionAfterWorkerLoss(action.reason)
         }
     }
 
     private fun enterCooldown(
         untilNanos: Long,
         delayNanos: Long,
+        tenantId: String? = null,
+        crashKind: RestartCrashKind = RestartCrashKind.CALL,
     ) {
+        val tenantScope = if (crashKind == RestartCrashKind.CALL) tenantId else null
         val shouldSchedule = synchronized(registries.lifecycleGate) {
             if (getLifecycle() != ProcessBrokerLifecycle.Running) return
-            val previous = replacement.cooldownUntilNanos
-            replacement.cooldownUntilNanos = untilNanos
-            previous != untilNanos
+            replacement.recordCooldownScheduleLocked(tenantScope, untilNanos)
         }
-        if (shouldSchedule) scheduleAfterCooldown(delayNanos)
+        if (shouldSchedule) scheduleAfterCooldown(delayNanos, tenantScope, crashKind)
     }
+
+    internal fun budgetStateSnapshot(): RestartBudgetState = synchronized(registries.lifecycleGate) { replacement.budgetState }
 
     fun isRestartCooldownActive(nowNanos: Long = System.nanoTime()): Boolean =
         synchronized(registries.lifecycleGate) {
@@ -571,60 +636,33 @@ internal class WorkerOwnership(
     fun isPoolDepletedInCooldown(
         deadline: Deadline,
         nowNanos: Long = System.nanoTime(),
-    ): Boolean =
-        synchronized(registries.lifecycleGate) {
-            if (getLifecycle() != ProcessBrokerLifecycle.Running) return false
-            if (!registries.idle.isEmpty() || registries.trackedSlots.isNotEmpty() || registries.provisionalSlots.isNotEmpty()) {
-                return false
-            }
-            val until = replacement.cooldownUntilNanos ?: return false
-            if (until - nowNanos <= 0L) {
-                replacement.cooldownUntilNanos = null
-                return false
-            }
-            until - deadline.nanoTime >= 0L
-        }
-
-    private fun scheduleAfterCooldown(delayNanos: Long) {
-        try {
-            val _ = maintenance.schedule(::replenishAfterCooldown, delayNanos, TimeUnit.NANOSECONDS)
-        } catch (closed: RejectedExecutionException) {
-            logger.log(Level.FINE, "portal worker cooldown retry skipped during shutdown", closed)
+    ): Boolean {
+        val tenantId = PortalTenantContext.currentTenant()
+        return synchronized(registries.lifecycleGate) {
+            getLifecycle() == ProcessBrokerLifecycle.Running &&
+                registries.idle.isEmpty() &&
+                registries.trackedSlots.isEmpty() &&
+                registries.provisionalSlots.isEmpty() &&
+                replacement.isDepletedInCooldownLocked(deadline.nanoTime, nowNanos, tenantId)
         }
     }
 
-    private fun consumeReplacementAttempt(reason: RecycleReason): ReplacementGateResult {
-        if (reason == RecycleReason.CALLER_TIMEOUT || reason == RecycleReason.DETERMINISTIC_RECYCLE) return ReplacementGateResult.Proceed
-        val budget = policy.restartBudget ?: return ReplacementGateResult.Proceed
-        val nowNanos = System.nanoTime()
-        val tenantId = PortalTenantContext.currentTenant()
-        val decision = synchronized(registries.lifecycleGate) {
-            val step = RestartBudgetWindow.request(budget, replacement.budgetState, RestartCrashKind.CALL, nowNanos, tenantId = tenantId)
-            replacement.budgetState = step.state
-            when (val d = step.decision) {
-                is RestartBudgetDecision.Allowed -> {
-                    replacement.lastSpawnWasProbe = d.isHalfOpenProbe
-                    replacement.cooldownUntilNanos = null
-                }
-                is RestartBudgetDecision.CooldownUntil,
-                RestartBudgetDecision.Exhausted,
-                -> replacement.lastSpawnWasProbe = false
-            }
-            step.decision
-        }
-        return when (decision) {
-            is RestartBudgetDecision.Allowed -> ReplacementGateResult.Proceed
-            is RestartBudgetDecision.CooldownUntil -> ReplacementGateResult.Cooldown(decision.untilNanos, (decision.untilNanos - nowNanos).coerceAtLeast(1L))
-            RestartBudgetDecision.Exhausted -> {
-                stopAdmissionAfterWorkerLoss("Portal worker restart budget exhausted")
-                ReplacementGateResult.Stop
-            }
+    private fun scheduleAfterCooldown(
+        delayNanos: Long,
+        tenantId: String?,
+        crashKind: RestartCrashKind,
+    ) {
+        try {
+            val _ = maintenance.schedule({ replenishAfterCooldown(tenantId, crashKind) }, delayNanos, TimeUnit.NANOSECONDS)
+        } catch (closed: RejectedExecutionException) {
+            logger.log(Level.FINE, "portal worker cooldown retry skipped during shutdown", closed)
         }
     }
 
     internal fun stopAdmissionAfterWorkerLoss(reason: String) {
         synchronized(registries.lifecycleGate) {
             replacement.cooldownUntilNanos = null
+            replacement.scheduledTenantCooldowns.clear()
             val current = getLifecycle()
             if (current == ProcessBrokerLifecycle.Running) {
                 setLifecycle(ProcessBrokerLifecycleMachine.evaluate(current, ProcessBrokerLifecycleEvent.WorkerLost(reason)).state)
@@ -633,11 +671,17 @@ internal class WorkerOwnership(
     }
 
     /** Moves a ready slot into the live pool while the caller holds the lifecycle gate. */
-    fun publishSlot(acquired: AcquiredWorker): Boolean {
+    fun publishSlot(
+        acquired: AcquiredWorker,
+        tenantId: String? = null,
+    ): Boolean {
         if (registries.idle.remainingCapacity() == 0) return false
-        replacement.cooldownUntilNanos = null
-        replacement.budgetState = RestartBudgetWindow.onWorkerReady(replacement.budgetState)
-        replacement.lastSpawnWasProbe = false
+        if (tenantId == null) {
+            replacement.cooldownUntilNanos = null
+        } else {
+            replacement.scheduledTenantCooldowns.remove(tenantId)
+        }
+        replacement.budgetState = RestartBudgetWindow.onWorkerReady(replacement.budgetState, tenantId)
         registries.trackedSlots.add(acquired.slot)
         check(registries.provisionalSlots.remove(acquired.slot)) { "portal worker was not registered before publication" }
         acquired.slot.direct

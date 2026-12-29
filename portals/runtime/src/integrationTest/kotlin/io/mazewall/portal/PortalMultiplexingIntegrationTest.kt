@@ -7,6 +7,7 @@ import io.mazewall.portal.spi.WorkerBundleMaterializer
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.testing.awaitCondition
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -184,7 +185,7 @@ class PortalMultiplexingIntegrationTest {
     }
 
     @Test
-    fun `multiplexed slot permit is released before slow decodeReply runs`(
+    fun `multiplexed slot permit is held through reply validation until decodeReply finishes`(
         @TempDir directory: Path,
     ) {
         assumeTrue(System.getProperty("os.name").lowercase(Locale.ROOT).contains("linux"))
@@ -214,20 +215,100 @@ class PortalMultiplexingIntegrationTest {
                             },
                         )
                     }
-                try {
-                    assertTrue(decodeEntered.await(5, TimeUnit.SECONDS))
-                    val thirdReply =
-                        broker.invokeValidated(method, "third:0".toByteArray(StandardCharsets.UTF_8)) { bytes ->
-                            String(bytes, StandardCharsets.UTF_8)
+                val thirdFuture =
+                    try {
+                        assertTrue(decodeEntered.await(5, TimeUnit.SECONDS))
+                        val third =
+                            executor.submit(
+                                Callable {
+                                    broker.invokeValidated(method, "third:0".toByteArray(StandardCharsets.UTF_8)) { bytes ->
+                                        String(bytes, StandardCharsets.UTF_8)
+                                    }
+                                },
+                            )
+                        assertThrows(java.util.concurrent.TimeoutException::class.java) {
+                            third.get(100, TimeUnit.MILLISECONDS)
                         }
-                    assertEquals("third:pid=$workerPid", thirdReply)
-                } finally {
-                    releaseDecode.countDown()
-                }
+                        assertFalse(third.isDone, "third call must wait while both permits are held inside reply validation")
+                        third
+                    } finally {
+                        releaseDecode.countDown()
+                    }
+                assertEquals("third:pid=$workerPid", thirdFuture.get(10, TimeUnit.SECONDS))
                 assertEquals("slow-0:pid=$workerPid", slowDecodes[0].get(10, TimeUnit.SECONDS))
                 assertEquals("slow-1:pid=$workerPid", slowDecodes[1].get(10, TimeUnit.SECONDS))
             }
             assertEquals(1, broker.spawnedWorkers())
+        }
+    }
+
+    @Test
+    @OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
+    fun `multiplexed invokeReconstructed quarantines worker on PortalProtocolViolation report and keeps healthy worker on ordinary HostFailure`(
+        @TempDir directory: Path,
+    ) {
+        assumeTrue(System.getProperty("os.name").lowercase(Locale.ROOT).contains("linux"))
+        val fixture = muxEchoFixture(directory)
+        val method = PortalMethod.Generated(MUX_METHOD_ID)
+
+        ProcessBroker(
+            limits = PortalRuntimeLimits(workers = 1, maxAdmissions = 16, callTimeout = java.time.Duration.ofMillis(10_000L)),
+            workerClasspath = fixture.brokerClasspath,
+            workerProfile = PortalWorkerProfile(maxConcurrencyPerWorker = 4),
+            workerLaunch = fixture.workerLaunch,
+        ).use { broker ->
+            broker.start()
+            val originalPid = broker.workerPids.single()
+
+            // Ordinary host exception in deferred DTO constructor without report() keeps healthy worker alive.
+            val hostFailure =
+                assertThrows(IllegalStateException::class.java) {
+                    broker.invokeReconstructed<String>(
+                        method = method,
+                        encode = { writer -> "ok:0".toByteArray(StandardCharsets.UTF_8).forEach(writer::byte) },
+                        decodeReply = { _ -> { throw IllegalStateException("ordinary dto validation") } },
+                    )
+                }
+            assertEquals("ordinary dto validation", hostFailure.message)
+            assertEquals(1, broker.spawnedWorkers())
+            assertEquals(listOf(originalPid), broker.workerPids)
+            val afterHostFailure =
+                broker.invokeValidated(method, "still-healthy:0".toByteArray(StandardCharsets.UTF_8)) {
+                    String(it, StandardCharsets.UTF_8)
+                }
+            assertEquals("still-healthy:pid=$originalPid", afterHostFailure)
+
+            // Semantic PortalProtocolViolation.report(...) inside deferred DTO constructor quarantines and kills worker.
+            val violation =
+                assertThrows(PortalMalformedPayloadException::class.java) {
+                    broker.invokeReconstructed<String>(
+                        method = method,
+                        encode = { writer -> "suspect:0".toByteArray(StandardCharsets.UTF_8).forEach(writer::byte) },
+                        decodeReply = { bytes ->
+                            val wireText = String(bytes, StandardCharsets.UTF_8)
+                            val reconstruct: () -> String = {
+                                PortalProtocolViolation.report("semantic violation on $wireText")
+                                wireText
+                            }
+                            reconstruct
+                        },
+                    )
+                }
+            assertTrue(violation.message.orEmpty().contains("semantic violation on suspect:pid=$originalPid"))
+
+            awaitCondition(java.time.Duration.ofSeconds(10), "replacement worker after multiplexed protocol violation") {
+                broker.spawnedWorkers() == 2 && broker.idleSize() == 1
+            }
+            val replacementPid = broker.workerPids.single()
+            assertNotEquals(originalPid, replacementPid)
+            val baselineHealth = PortalServiceHealth("mux-echo", PortalInstanceMode.STATELESS, PortalServiceHealthState.AVAILABLE)
+            assertEquals(1L, broker.health(baselineHealth).protocolViolationCount)
+
+            val recovered =
+                broker.invokeValidated(method, "after-quarantine:0".toByteArray(StandardCharsets.UTF_8)) {
+                    String(it, StandardCharsets.UTF_8)
+                }
+            assertEquals("after-quarantine:pid=$replacementPid", recovered)
         }
     }
 

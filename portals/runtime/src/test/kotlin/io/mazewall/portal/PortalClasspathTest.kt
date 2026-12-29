@@ -2,8 +2,13 @@
 
 package io.mazewall.portal
 
+import io.mazewall.portal.spi.ClasspathTrustContext
 import io.mazewall.portal.spi.FileIdentity
+import io.mazewall.portal.spi.LazyPortalCacheRoot
+import io.mazewall.portal.spi.PortalClasspathResolutionState
+import io.mazewall.portal.spi.PortalClasspathSnapshots
 import io.mazewall.portal.spi.PosixPathTrust
+import io.mazewall.portal.spi.SpringBootArchiveExtractor
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -18,6 +23,8 @@ import java.lang.classfile.attribute.ModuleAttribute
 import java.lang.constant.ClassDesc
 import java.lang.constant.ModuleDesc
 import java.net.URI
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -26,7 +33,9 @@ import java.util.jar.Attributes
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import java.util.jar.Manifest
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 internal interface SamplePortalContract {
@@ -352,6 +361,336 @@ internal class PortalClasspathTest {
                 .build()
         assertEquals(cache, config.cacheDirectory)
         assertEquals(setOf("impl-1.0.jar"), config.guestJarAllowlist)
+    }
+
+    @Test
+    fun `SpringBootArchiveExtractor fails closed on duplicate BOOT-INF lib entry names`(
+        @TempDir tempDir: Path,
+    ) {
+        val dupFatJar = tempDir.resolve("dup-boot.jar")
+        val jarA = buildPlainJarBytes("com/example/A.txt", "first")
+        val jarB = buildPlainJarBytes("com/example/B.txt", "second")
+        writeStoredZipWithDuplicates(
+            dupFatJar,
+            listOf(
+                "META-INF/MANIFEST.MF" to "Manifest-Version: 1.0\r\n\r\n".toByteArray(Charsets.UTF_8),
+                "BOOT-INF/lib/dup-dep-1.0.jar" to jarA,
+                "BOOT-INF/lib/dup-dep-1.0.jar" to jarB,
+            ),
+        )
+        val failure =
+            assertThrows(IllegalArgumentException::class.java) {
+                PortalClasspath.resolve(
+                    contract = SamplePortalContract::class.java,
+                    configured = listOf(dupFatJar),
+                    cacheDirectory = tempDir.resolve("cache"),
+                    guestJarAllowlist = setOf("dup-dep-1.0.jar"),
+                )
+            }
+        assertTrue(failure.message.orEmpty().contains("duplicate", ignoreCase = true), failure.message)
+    }
+
+    @Test
+    fun `SpringBootArchiveExtractor scans modules in-stream within MAX_NESTED_SCAN_BYTES without writing non-Mazewall modular JARs`(
+        @TempDir tempDir: Path,
+    ) {
+        val fatJar = tempDir.resolve("stream-scan-boot.jar")
+        val cache = tempDir.resolve("cache")
+        val nonMazewallMod = buildNamedModuleJarBytes("com.example.thirdparty")
+        val versionedKotlinStdlib = buildVersionedNamedModuleJarBytes("kotlin.stdlib", release = 9)
+        val paddedTrustedMod = buildPaddedModuleJarBytes("io.mazewall.platform", paddingBytes = 8_192)
+        ZipOutputStream(Files.newOutputStream(fatJar)).use { out ->
+            val manifest = Manifest().apply { mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0" }
+            out.putNextEntry(ZipEntry("META-INF/MANIFEST.MF"))
+            manifest.write(out)
+            out.closeEntry()
+            out.putNextEntry(ZipEntry("BOOT-INF/lib/thirdparty-1.0.jar"))
+            out.write(nonMazewallMod)
+            out.closeEntry()
+            out.putNextEntry(ZipEntry("BOOT-INF/lib/kotlin-stdlib-2.3.jar"))
+            out.write(versionedKotlinStdlib)
+            out.closeEntry()
+            out.putNextEntry(ZipEntry("BOOT-INF/lib/padded-platform.jar"))
+            out.write(paddedTrustedMod)
+            out.closeEntry()
+        }
+
+        // In-stream reader rejects non-Mazewall module, discovers versioned kotlin.stdlib, and stops when scan limit exceeded.
+        ZipFile(fatJar.toFile()).use { zip ->
+            assertNull(SpringBootArchiveExtractor.readTrustedModuleNameInStream(zip, zip.getEntry("BOOT-INF/lib/thirdparty-1.0.jar")))
+            assertEquals(
+                "kotlin.stdlib",
+                SpringBootArchiveExtractor.readTrustedModuleNameInStream(zip, zip.getEntry("BOOT-INF/lib/kotlin-stdlib-2.3.jar")),
+            )
+            assertNull(
+                SpringBootArchiveExtractor.readTrustedModuleNameInStream(
+                    zip,
+                    zip.getEntry("BOOT-INF/lib/padded-platform.jar"),
+                    maxScanBytes = 2_048L,
+                ),
+            )
+            assertEquals(
+                "io.mazewall.platform",
+                SpringBootArchiveExtractor.readTrustedModuleNameInStream(
+                    zip,
+                    zip.getEntry("BOOT-INF/lib/padded-platform.jar"),
+                    maxScanBytes = 64_000L,
+                ),
+            )
+        }
+
+        // Extracting with a small nested scan limit skips both thirdparty-1.0.jar and padded-platform.jar without writing them to disk.
+        val uid = PosixPathTrust.currentUid()
+        val state =
+            PortalClasspathResolutionState(
+                strictMode = true,
+                trust = ClasspathTrustContext.currentProcess(),
+                currentUid = uid,
+                cache = LazyPortalCacheRoot(cache),
+                explicitAllowlist = emptySet(),
+                contractClassLoader = SamplePortalContract::class.java.classLoader,
+            )
+        SpringBootArchiveExtractor.extract(
+            archivePath = fatJar,
+            state = state,
+            includeGuests = true,
+            maxNestedScanBytes = 2_048L,
+        )
+        assertEquals(setOf("kotlin.stdlib"), state.trustedByModule.keys)
+        val extracted = Files.list(cache.resolve("boot-inf")).use { it.toList() }
+        assertEquals(1, extracted.size, "non-Mazewall and over-scan-limit modular JARs must not be written to disk")
+    }
+
+    @Test
+    fun `SpringBootArchiveExtractor enforces cumulative MAX_TOTAL_EXTRACTED_BYTES across BOOT-INF lib entries`(
+        @TempDir tempDir: Path,
+    ) {
+        val fatJar = tempDir.resolve("cumul-boot.jar")
+        val cache = tempDir.resolve("cache")
+        val jar1 = buildPlainJarBytes("data1.bin", "a".repeat(3_000))
+        val jar2 = buildPlainJarBytes("data2.bin", "b".repeat(3_000))
+        createSyntheticSpringBootFatJar(
+            target = fatJar,
+            moduleJars = emptyMap(),
+            guestJars = mapOf("g1.jar" to jar1, "g2.jar" to jar2),
+            workerDepsTxt = "g1.jar\ng2.jar\n",
+        )
+        val state =
+            PortalClasspathResolutionState(
+                strictMode = true,
+                trust = ClasspathTrustContext.currentProcess(),
+                currentUid = PosixPathTrust.currentUid(),
+                cache = LazyPortalCacheRoot(cache),
+                explicitAllowlist = emptySet(),
+                contractClassLoader = SamplePortalContract::class.java.classLoader,
+            )
+        val maxTotal = (jar1.size + jar2.size - 10).toLong()
+        val failure =
+            assertThrows(IllegalArgumentException::class.java) {
+                SpringBootArchiveExtractor.extract(
+                    archivePath = fatJar,
+                    state = state,
+                    includeGuests = true,
+                    maxTotalExtractedBytes = maxTotal,
+                )
+            }
+        assertTrue(failure.message.orEmpty().contains("exceed"), failure.message)
+    }
+
+    @Test
+    fun `moveWithoutReplacing uses createLink and preserves pinned destination inode without overwriting`(
+        @TempDir tempDir: Path,
+    ) {
+        val dest = tempDir.resolve("pinned.jar")
+        Files.writeString(dest, "pinned-v1")
+        Files.setPosixFilePermissions(dest, PosixPathTrust.READ_ONLY_OWNER_FILE_PERMISSIONS)
+        val pinnedIdentity = requireNotNull(FileIdentity.read(dest))
+
+        val staging = tempDir.resolve(".staging.jar")
+        Files.writeString(staging, "replacement-v2")
+        Files.setPosixFilePermissions(staging, PosixPathTrust.READ_ONLY_OWNER_FILE_PERMISSIONS)
+
+        val moved = PortalClasspathSnapshots.moveWithoutReplacing(staging, dest)
+        assertFalse(moved, "existing destination must not be replaced")
+        assertFalse(Files.exists(staging, NOFOLLOW_LINKS), "staging file must be cleaned up on collision")
+        assertEquals(pinnedIdentity, FileIdentity.read(dest), "pinned destination inode must remain unchanged")
+        assertEquals("pinned-v1", Files.readString(dest))
+    }
+
+    @Test
+    fun `resolveDefaultCacheDirectory verifies tmp fallback ancestor chain and 0700 non-symlink owner dir`(
+        @TempDir tempDir: Path,
+    ) {
+        val uid = PosixPathTrust.currentUid()
+        val trustedTmp = Files.createDirectory(tempDir.resolve("trusted-tmp"), PosixPathTrust.privateDirectoryAttributes())
+
+        // Non-existent fallback under trusted tmpDir succeeds.
+        val resolved =
+            PortalClasspath.resolveDefaultCacheDirectory(
+                configuredProperty = null,
+                xdgCacheHome = null,
+                userHome = null,
+                tmpDir = trustedTmp.toString(),
+                uid = uid,
+            )
+        assertEquals(trustedTmp.resolve("mazewall-portal-classpath-$uid"), resolved)
+
+        // Pre-existing valid 0700 owner directory succeeds.
+        Files.createDirectory(resolved, PosixPathTrust.privateDirectoryAttributes())
+        assertEquals(
+            resolved,
+            PortalClasspath.resolveDefaultCacheDirectory(null, null, null, trustedTmp.toString(), uid),
+        )
+
+        // Pre-existing 0755 fallback dir fails closed.
+        Files.setPosixFilePermissions(resolved, PosixFilePermissions.fromString("rwxr-xr-x"))
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalClasspath.resolveDefaultCacheDirectory(null, null, null, trustedTmp.toString(), uid)
+        }
+
+        // Pre-existing symlink fallback fails closed.
+        Files.delete(resolved)
+        val decoy = Files.createDirectory(tempDir.resolve("decoy"), PosixPathTrust.privateDirectoryAttributes())
+        Files.createSymbolicLink(resolved, decoy)
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalClasspath.resolveDefaultCacheDirectory(null, null, null, trustedTmp.toString(), uid)
+        }
+
+        // Untrusted group-writable tmpDir ancestor fails closed.
+        val untrustedTmp = Files.createDirectory(tempDir.resolve("untrusted-tmp"))
+        Files.setPosixFilePermissions(untrustedTmp, PosixFilePermissions.fromString("rwxrwx---"))
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalClasspath.resolveDefaultCacheDirectory(null, null, null, untrustedTmp.toString(), uid)
+        }
+    }
+
+    private fun buildVersionedNamedModuleJarBytes(
+        moduleName: String,
+        release: Int,
+    ): ByteArray {
+        val moduleInfoBytes =
+            ClassFile.of().build(ClassDesc.ofInternalName("module-info")) { cb ->
+                cb.withFlags(ClassFile.ACC_MODULE)
+                cb.with(
+                    ModuleAttribute.of(ModuleDesc.of(moduleName)) { mb ->
+                        mb.requires(ModuleDesc.of("java.base"), ClassFile.ACC_MANDATED, null)
+                    },
+                )
+            }
+        val out = ByteArrayOutputStream()
+        JarOutputStream(out).use { jar ->
+            val manifest =
+                Manifest().apply {
+                    mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
+                    mainAttributes.putValue("Multi-Release", "true")
+                }
+            jar.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            manifest.write(jar)
+            jar.closeEntry()
+            jar.putNextEntry(JarEntry("META-INF/versions/$release/module-info.class"))
+            jar.write(moduleInfoBytes)
+            jar.closeEntry()
+        }
+        return out.toByteArray()
+    }
+
+    private fun buildPaddedModuleJarBytes(
+        moduleName: String,
+        paddingBytes: Int,
+    ): ByteArray {
+        val moduleInfoBytes =
+            ClassFile.of().build(ClassDesc.ofInternalName("module-info")) { cb ->
+                cb.withFlags(ClassFile.ACC_MODULE)
+                cb.with(
+                    ModuleAttribute.of(ModuleDesc.of(moduleName)) { mb ->
+                        mb.requires(ModuleDesc.of("java.base"), ClassFile.ACC_MANDATED, null)
+                    },
+                )
+            }
+        val out = ByteArrayOutputStream()
+        JarOutputStream(out).use { jar ->
+            val manifest = Manifest().apply { mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0" }
+            jar.putNextEntry(JarEntry("META-INF/MANIFEST.MF"))
+            manifest.write(jar)
+            jar.closeEntry()
+            jar.putNextEntry(JarEntry("padding.bin"))
+            jar.write(ByteArray(paddingBytes) { (it and 0x7F).toByte() })
+            jar.closeEntry()
+            jar.putNextEntry(JarEntry("module-info.class"))
+            jar.write(moduleInfoBytes)
+            jar.closeEntry()
+        }
+        return out.toByteArray()
+    }
+
+    private fun writeStoredZipWithDuplicates(
+        zipPath: Path,
+        entries: List<Pair<String, ByteArray>>,
+    ) {
+        val localOut = ByteArrayOutputStream()
+        val centralOut = ByteArrayOutputStream()
+        for ((name, data) in entries) {
+            val nameBytes = name.toByteArray(Charsets.UTF_8)
+            val crc = CRC32().apply { update(data) }.value.toInt()
+            val localOffset = localOut.size()
+            val lfh =
+                ByteBuffer.allocate(30).order(ByteOrder.LITTLE_ENDIAN).apply {
+                    putInt(0x04034b50)
+                    putShort(20)
+                    putShort(0)
+                    putShort(0)
+                    putShort(0)
+                    putShort(0)
+                    putInt(crc)
+                    putInt(data.size)
+                    putInt(data.size)
+                    putShort(nameBytes.size.toShort())
+                    putShort(0)
+                }
+            localOut.write(lfh.array())
+            localOut.write(nameBytes)
+            localOut.write(data)
+            val cdh =
+                ByteBuffer.allocate(46).order(ByteOrder.LITTLE_ENDIAN).apply {
+                    putInt(0x02014b50)
+                    putShort(20)
+                    putShort(20)
+                    putShort(0)
+                    putShort(0)
+                    putShort(0)
+                    putShort(0)
+                    putInt(crc)
+                    putInt(data.size)
+                    putInt(data.size)
+                    putShort(nameBytes.size.toShort())
+                    putShort(0)
+                    putShort(0)
+                    putShort(0)
+                    putShort(0)
+                    putInt(0)
+                    putInt(localOffset)
+                }
+            centralOut.write(cdh.array())
+            centralOut.write(nameBytes)
+        }
+        val cdOffset = localOut.size()
+        val cdBytes = centralOut.toByteArray()
+        val eocd =
+            ByteBuffer.allocate(22).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putInt(0x06054b50)
+                putShort(0)
+                putShort(0)
+                putShort(entries.size.toShort())
+                putShort(entries.size.toShort())
+                putInt(cdBytes.size)
+                putInt(cdOffset)
+                putShort(0)
+            }
+        val full = ByteArrayOutputStream()
+        full.write(localOut.toByteArray())
+        full.write(cdBytes)
+        full.write(eocd.array())
+        Files.write(zipPath, full.toByteArray())
     }
 
     private fun createSyntheticSpringBootFatJar(
