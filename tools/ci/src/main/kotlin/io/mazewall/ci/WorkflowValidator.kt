@@ -1033,7 +1033,14 @@ internal object WorkflowValidator {
                 violations.add("nightly-ecosystem.yml: ecosystem-checks must use ./.github/actions/setup-jdk-gradle with cache-read-only: true")
             }
             val demoRun = steps["Run Demo Checks"]?.get("run") as? String ?: ""
-            for (demoTask in listOf(":demos:cli-demo:check", ":demos:agent-sandbox-demo:check", ":demos:vulnerable-web-app:check", ":demos:sbob-demo:check", ":demos:portal-document-parser:check")) {
+            for (demoTask in listOf(
+                ":demos:cli-demo:check",
+                ":demos:agent-sandbox-demo:check",
+                ":demos:vulnerable-web-app:check",
+                ":demos:sbob-demo:check",
+                ":demos:portal-document-parser:check",
+                ":demos:live-corridor-demo:check",
+            )) {
                 if (demoTask !in demoRun) {
                     violations.add("nightly-ecosystem.yml: Run Demo Checks missing task $demoTask")
                 }
