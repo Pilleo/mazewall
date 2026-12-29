@@ -664,13 +664,11 @@ internal class ProfilerTraceListener(
         )
     }
 
-    private fun isStackCaptureEnabled(): Boolean = if (evidence != null) evidence.captureStackTraces else stackTracesMap != null
-
     private fun processAndQueueEvent(
         event: TraceEvent,
         diagnosticRecord: BenchmarkRawSyscallDiagnostics.Record?,
     ) {
-        val stackCaptureEnabled = isStackCaptureEnabled()
+        val stackCaptureEnabled = if (evidence != null) evidence.captureStackTraces else stackTracesMap != null
         val dedupEnabled = BenchmarkRawSyscallDiagnostics.activeCapture() == null
         var stackCaptureNanos = 0L
 
@@ -720,7 +718,8 @@ internal class ProfilerTraceListener(
     }
 
     private fun captureStackTrace(event: TraceEvent): Array<StackTraceElement>? {
-        if (!isStackCaptureEnabled() || event.tid.value == 0) {
+        val stackCaptureEnabled = if (evidence != null) evidence.captureStackTraces else stackTracesMap != null
+        if (!stackCaptureEnabled || event.tid.value == 0) {
             return null
         }
         val tracked = threadFor(event.tid)

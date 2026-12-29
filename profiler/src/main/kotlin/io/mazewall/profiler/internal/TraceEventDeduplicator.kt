@@ -12,6 +12,12 @@ import java.util.logging.Logger
 private const val DEDUPLICATION_WINDOW_MS = 500L
 private const val FNV1A_64_OFFSET_BASIS = -0x340d631b7bdddcdbL
 private const val FNV1A_64_PRIME = 0x100000001b3L
+private const val HEX_RADIX = 16
+private const val BYTE_MASK = 0xff
+private const val NULL_STRING_MARKER = 0xffL
+private const val SHIFT_BYTE_1 = 8
+private const val SHIFT_BYTE_2 = 16
+private const val SHIFT_BYTE_3 = 24
 
 internal fun shouldDeduplicateTraceEvent(
     event: TraceEvent,
@@ -81,7 +87,7 @@ private fun appendStackFingerprint(
     builder.append(":stack:")
     builder.append(stack.size)
     builder.append(':')
-    builder.append(java.lang.Long.toUnsignedString(hash, 16))
+    builder.append(java.lang.Long.toUnsignedString(hash, HEX_RADIX))
     val top = stack.firstOrNull()
     if (top != null) {
         builder.append(':')
@@ -101,13 +107,13 @@ private fun fnv1aString(
 ): Long {
     var hash = initial
     if (value == null) {
-        return (hash xor 0xffL) * FNV1A_64_PRIME
+        return (hash xor NULL_STRING_MARKER) * FNV1A_64_PRIME
     }
     hash = fnv1aInt(hash, value.length)
     for (i in 0 until value.length) {
         val ch = value[i].code
-        hash = (hash xor (ch and 0xff).toLong()) * FNV1A_64_PRIME
-        hash = (hash xor ((ch ushr 8) and 0xff).toLong()) * FNV1A_64_PRIME
+        hash = (hash xor (ch and BYTE_MASK).toLong()) * FNV1A_64_PRIME
+        hash = (hash xor ((ch ushr SHIFT_BYTE_1) and BYTE_MASK).toLong()) * FNV1A_64_PRIME
     }
     return hash
 }
@@ -117,10 +123,10 @@ private fun fnv1aInt(
     value: Int,
 ): Long {
     var hash = initial
-    hash = (hash xor (value and 0xff).toLong()) * FNV1A_64_PRIME
-    hash = (hash xor ((value ushr 8) and 0xff).toLong()) * FNV1A_64_PRIME
-    hash = (hash xor ((value ushr 16) and 0xff).toLong()) * FNV1A_64_PRIME
-    hash = (hash xor ((value ushr 24) and 0xff).toLong()) * FNV1A_64_PRIME
+    hash = (hash xor (value and BYTE_MASK).toLong()) * FNV1A_64_PRIME
+    hash = (hash xor ((value ushr SHIFT_BYTE_1) and BYTE_MASK).toLong()) * FNV1A_64_PRIME
+    hash = (hash xor ((value ushr SHIFT_BYTE_2) and BYTE_MASK).toLong()) * FNV1A_64_PRIME
+    hash = (hash xor ((value ushr SHIFT_BYTE_3) and BYTE_MASK).toLong()) * FNV1A_64_PRIME
     return hash
 }
 
