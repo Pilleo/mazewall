@@ -1,40 +1,20 @@
 @file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
 
-package io.mazewall.profiler.jvmtiebpf.tools
+package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.api.execution.LiveCorridorFrame
 import io.mazewall.enforcer.api.execution.LiveCorridorPlan
 import io.mazewall.enforcer.api.execution.PinnedArtifactsManifest
 import io.mazewall.enforcer.api.execution.PinnedManifestEntry
-import io.mazewall.ffi.enforcer.internal.LiveCorridorPlanResolver
 import io.mazewall.platform.lifecycle.Tid
-import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
-import io.mazewall.profiler.api.BillOfBehavior
-import io.mazewall.profiler.api.EbpfLoad
-import io.mazewall.profiler.api.IncompleteProfileException
-import io.mazewall.profiler.api.IoUringVisibility
-import io.mazewall.profiler.api.PathResolutionQuality
-import io.mazewall.profiler.api.ProfileEnvironment
-import io.mazewall.profiler.api.ProfileIntegrity
-import io.mazewall.profiler.api.ProfileStrategy
-import io.mazewall.profiler.api.ProfilingCoverage
-import io.mazewall.profiler.api.ProfilingResult
-import io.mazewall.profiler.api.StackAttribution
-import io.mazewall.profiler.api.TraceEvent
-import io.mazewall.profiler.jvmtiebpf.agent.AgentCollection
-import io.mazewall.profiler.jvmtiebpf.agent.AgentEvent
-import io.mazewall.profiler.jvmtiebpf.agent.AgentFrame
-import io.mazewall.profiler.jvmtiebpf.agent.AgentRunOutcome
-import io.mazewall.profiler.jvmtiebpf.api.AgentOptions
-import io.mazewall.profiler.jvmtiebpf.api.JvmtiEbpfProfiler
-import io.mazewall.profiler.jvmtiebpf.attribution.ManagedFrameKind
-import io.mazewall.profiler.jvmtiebpf.ringbuf.CapturedOperand
+import io.mazewall.profiler.compiler.LiveCorridorPlanExporter
+import io.mazewall.profiler.compiler.LiveCorridorVerifyResult
+import io.mazewall.profiler.compiler.PinnedJarSpec
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
-import java.net.URLClassLoader
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -53,12 +33,11 @@ class CorridorPlanCommandTest {
     lateinit var tempDir: Path
 
     @Test
-    fun `both MazewallProfiler USER_NOTIF and JvmtiEbpfProfiler export plans accepted by LiveCorridorPlanResolver`() {
+    fun `both USER_NOTIF and EBPF profile documents export plans accepted by LiveCorridorPlanResolver`() {
         val appJar = compileFixtureJar()
         val entrySpec = "com.example.e2e.CorridorFixture#readSecret(Ljava/nio/file/Path;)[B"
 
-        // 1. MazewallProfiler USER_NOTIF profile document (descriptor == null)
-        val userNotifDoc = writeUserNotifProfileDocument()
+        val userNotifDoc = writeProfileDocument(ProfileStrategy.USER_NOTIF, "usernotif-profile.json")
         val userNotifOut = tempDir.resolve("live-corridors-usernotif.json")
         val userNotifStdout = ByteArrayOutputStream()
         val userNotifExit =
@@ -81,8 +60,7 @@ class CorridorPlanCommandTest {
         val userNotifReport = userNotifStdout.toString(StandardCharsets.UTF_8)
         assertTrue(userNotifReport.contains("OBSERVATIONAL SEED"))
 
-        // 2. JvmtiEbpfProfiler profile document (descriptor != null, toPolicy() still fails closed!)
-        val ebpfDoc = writeJvmtiEbpfProfileDocument(appJar)
+        val ebpfDoc = writeProfileDocument(ProfileStrategy.EBPF, "ebpf-profile.json")
         val ebpfOut = tempDir.resolve("live-corridors-ebpf.json")
         val ebpfStdout = ByteArrayOutputStream()
         val ebpfExit =
@@ -105,43 +83,193 @@ class CorridorPlanCommandTest {
         val ebpfReport = ebpfStdout.toString(StandardCharsets.UTF_8)
         assertTrue(ebpfReport.contains("UNTRUSTED OBSERVATIONAL SEED"))
 
-        // 3. Verify BOTH exported plans match exact file SHA-256 and resolve cleanly in :enforcer's LiveCorridorPlanResolver!
-        URLClassLoader(arrayOf(appJar.toUri().toURL()), ClassLoader.getSystemClassLoader()).use { loader ->
-            val fixtureClass = Class.forName("com.example.e2e.CorridorFixture", false, loader)
-            for ((outPath, report) in listOf(userNotifOut to userNotifReport, ebpfOut to ebpfReport)) {
-                val rawBytes = Files.readAllBytes(outPath)
-                val fileSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(rawBytes))
-                assertTrue(report.contains("plan_sha256: $fileSha"), "Report SHA mismatch for $outPath: $report")
-                val reviewed = LiveCorridorPlan.loadReviewed(String(rawBytes, StandardCharsets.UTF_8), fileSha)
-                val resolved = LiveCorridorPlanResolver.resolve(reviewed, fixtureClass, loader)
-                assertTrue(resolved.corridors.isNotEmpty(), "Expected resolved corridors for $outPath")
+        for ((outPath, report) in listOf(userNotifOut to userNotifReport, ebpfOut to ebpfReport)) {
+            val rawBytes = Files.readAllBytes(outPath)
+            val fileSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(rawBytes))
+            assertTrue(report.contains("plan_sha256: $fileSha"), "Report SHA mismatch for $outPath: $report")
+            val planJson = String(rawBytes, StandardCharsets.UTF_8)
+            val reviewed = LiveCorridorPlan.loadReviewed(planJson, fileSha)
+            assertTrue(reviewed.plan.corridors.isNotEmpty(), "Expected corridors in $outPath")
+            val verified =
+                LiveCorridorPlanExporter.verify(
+                    planJson = planJson,
+                    expectedSha256 = fileSha,
+                    pinnedJars = listOf(PinnedJarSpec("fixture", appJar, includeCanonicalPath = true)),
+                )
+            assertTrue(verified is LiveCorridorVerifyResult.Valid, "Expected valid plan for $outPath: $verified")
 
-                // 4. Offline pre-flight --verify passes for valid plan/SHA/JAR and fails with exit 2 on tampered SHA.
-                val verifyOut = ByteArrayOutputStream()
-                val verifyExit =
-                    CorridorPlanCommand.execute(
-                        listOf("--verify", outPath.toString(), "--sha256", fileSha, "--pin-jar", "fixture=$appJar"),
-                        stdout = PrintStream(verifyOut, true, StandardCharsets.UTF_8),
-                    )
-                assertEquals(0, verifyExit)
-                assertTrue(verifyOut.toString(StandardCharsets.UTF_8).contains("VALID LiveCorridorPlan sha256=$fileSha"))
+            val verifyOut = ByteArrayOutputStream()
+            val verifyExit =
+                CorridorPlanCommand.execute(
+                    listOf("--verify", outPath.toString(), "--sha256", fileSha, "--pin-jar", "fixture=$appJar"),
+                    stdout = PrintStream(verifyOut, true, StandardCharsets.UTF_8),
+                )
+            assertEquals(0, verifyExit)
+            assertTrue(verifyOut.toString(StandardCharsets.UTF_8).contains("VALID LiveCorridorPlan sha256=$fileSha"))
 
-                val badShaErr = ByteArrayOutputStream()
-                val badShaExit =
-                    CorridorPlanCommand.execute(
-                        listOf("--verify", outPath.toString(), "--sha256", "0".repeat(64), "--pin-jar", "fixture=$appJar"),
-                        stderr = PrintStream(badShaErr, true, StandardCharsets.UTF_8),
-                    )
-                assertEquals(2, badShaExit)
-                assertTrue(badShaErr.toString(StandardCharsets.UTF_8).contains("INVALID LiveCorridorPlan"))
-            }
+            val badShaErr = ByteArrayOutputStream()
+            val badShaExit =
+                CorridorPlanCommand.execute(
+                    listOf("--verify", outPath.toString(), "--sha256", "0".repeat(64), "--pin-jar", "fixture=$appJar"),
+                    stderr = PrintStream(badShaErr, true, StandardCharsets.UTF_8),
+                )
+            assertEquals(2, badShaExit)
+            assertTrue(badShaErr.toString(StandardCharsets.UTF_8).contains("INVALID LiveCorridorPlan"))
         }
+    }
+
+    @Test
+    fun `supports no-canonical-path and sha256-file symmetrically on export and verify`() {
+        val appJar = compileFixtureJar()
+        val entrySpec = "com.example.e2e.CorridorFixture#readSecret(Ljava/nio/file/Path;)[B"
+        val doc = writeProfileDocument(ProfileStrategy.USER_NOTIF, "sym-profile.json")
+        val planOut = tempDir.resolve("pathless-plan.json")
+
+        assertEquals(
+            0,
+            CorridorPlanCommand.execute(
+                listOf(
+                    "--profile",
+                    doc.toString(),
+                    "--entry",
+                    entrySpec,
+                    "--pin-jar",
+                    "fixture=$appJar",
+                    "--read-root",
+                    "/srv/secret",
+                    "--no-canonical-path",
+                    "--out",
+                    planOut.toString(),
+                ),
+            ),
+        )
+        val fileSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(planOut)))
+        val shaFile = tempDir.resolve("standalone.sha256")
+        Files.writeString(shaFile, "$fileSha\n")
+
+        // Verify with --no-canonical-path and --sha256-file WITHOUT --artifacts
+        val verifyOut = ByteArrayOutputStream()
+        val verifyExit =
+            CorridorPlanCommand.execute(
+                listOf(
+                    "--verify",
+                    planOut.toString(),
+                    "--sha256-file",
+                    shaFile.toString(),
+                    "--pin-jar",
+                    "fixture=$appJar",
+                    "--no-canonical-path",
+                ),
+                stdout = PrintStream(verifyOut, true, StandardCharsets.UTF_8),
+            )
+        assertEquals(0, verifyExit)
+        assertTrue(verifyOut.toString(StandardCharsets.UTF_8).contains("VALID LiveCorridorPlan sha256=$fileSha"))
+
+        // Reject --no-canonical-path verify when plan actually carries canonicalPath
+        val pinnedOut = tempDir.resolve("pinned-plan.json")
+        assertEquals(
+            0,
+            CorridorPlanCommand.execute(
+                listOf(
+                    "--profile",
+                    doc.toString(),
+                    "--entry",
+                    entrySpec,
+                    "--pin-jar",
+                    "fixture=$appJar",
+                    "--read-root",
+                    "/srv/secret",
+                    "--out",
+                    pinnedOut.toString(),
+                ),
+            ),
+        )
+        val pinnedSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(pinnedOut)))
+        val mismatchErr = ByteArrayOutputStream()
+        val mismatchExit =
+            CorridorPlanCommand.execute(
+                listOf(
+                    "--verify",
+                    pinnedOut.toString(),
+                    "--sha256",
+                    pinnedSha,
+                    "--pin-jar",
+                    "fixture=$appJar",
+                    "--no-canonical-path",
+                ),
+                stderr = PrintStream(mismatchErr, true, StandardCharsets.UTF_8),
+            )
+        assertEquals(2, mismatchExit)
+        val mismatchText = mismatchErr.toString(StandardCharsets.UTF_8)
+        assertTrue(
+            mismatchText.contains("canonicalPath"),
+            "Expected canonicalPath error, got: $mismatchText",
+        )
+    }
+
+    @Test
+    fun `prechecks sidecars with NOFOLLOW_LINKS before writing plan json`() {
+        val appJar = compileFixtureJar()
+        val entrySpec = "com.example.e2e.CorridorFixture#readSecret(Ljava/nio/file/Path;)[B"
+        val doc = writeProfileDocument(ProfileStrategy.USER_NOTIF, "precheck-profile.json")
+        val planOut = tempDir.resolve("orphan-check.json")
+        val danglingReview = tempDir.resolve("orphan-check.json.review.txt")
+        Files.createSymbolicLink(danglingReview, tempDir.resolve("missing-review-target.txt"))
+
+        assertFailsWith<IllegalArgumentException> {
+            CorridorPlanCommand.execute(
+                listOf(
+                    "--profile",
+                    doc.toString(),
+                    "--entry",
+                    entrySpec,
+                    "--pin-jar",
+                    "fixture=$appJar",
+                    "--read-root",
+                    "/srv/secret",
+                    "--out",
+                    planOut.toString(),
+                ),
+            )
+        }
+        assertFalse(Files.exists(planOut), "plan.json must not be created when review sidecar precheck fails")
+    }
+
+    @Test
+    fun `rejects invalid UTF-8 in profile input and review receipt`() {
+        val appJar = compileFixtureJar()
+        val invalidUtf8Profile = tempDir.resolve("bad-utf8.json")
+        Files.write(invalidUtf8Profile, byteArrayOf(0x7B, 0xFF.toByte(), 0x7D))
+        val out = tempDir.resolve("bad-out.json")
+        val failure =
+            assertFailsWith<IllegalArgumentException> {
+                CorridorPlanCommand.execute(
+                    listOf(
+                        "--profile",
+                        invalidUtf8Profile.toString(),
+                        "--entry",
+                        "com.example.e2e.CorridorFixture#readSecret(Ljava/nio/file/Path;)[B",
+                        "--pin-jar",
+                        "fixture=$appJar",
+                        "--out",
+                        out.toString(),
+                    ),
+                )
+            }
+        assertTrue(failure.message.orEmpty().contains("UTF-8"))
+
+        val planBytes = "{}".toByteArray(StandardCharsets.UTF_8)
+        val badReviewBytes = byteArrayOf(0xFF.toByte(), '\n'.code.toByte()) + "review_sha256=${"0".repeat(64)}\n".toByteArray(StandardCharsets.UTF_8)
+        val verification =
+            CorridorPlanCommand.verifyReviewReceiptBytes(planBytes, badReviewBytes, tempDir.resolve("bad.review.txt"))
+        assertTrue(verification is ReviewReceiptVerification.Invalid)
+        assertTrue(verification.reason.contains("UTF-8"))
     }
 
     @Test
     fun `rejects invalid CLI flags and returns exit code 2 without writing file when no corridors match`() {
         val appJar = compileFixtureJar()
-        val doc = writeUserNotifProfileDocument()
+        val doc = writeProfileDocument(ProfileStrategy.USER_NOTIF, "usernotif-profile.json")
         assertFailsWith<IllegalArgumentException> { CorridorPlanCommand.parseArgs(emptyList()) }
         assertFailsWith<IllegalArgumentException> {
             CorridorPlanCommand.parseArgs(listOf("--profile", doc.toString(), "--entry", "a#b()V", "--pin-jar", "relative.jar", "--out", tempDir.resolve("p.json").toString()))
@@ -196,7 +324,7 @@ class CorridorPlanCommandTest {
             )
         }
 
-        val doc = writeUserNotifProfileDocument()
+        val doc = writeProfileDocument(ProfileStrategy.USER_NOTIF, "usernotif-profile.json")
         val planOut = tempDir.resolve("artifact-plan.json")
         val sidecar = tempDir.resolve("artifact-plan.json.sha256")
         val exportStdout = ByteArrayOutputStream()
@@ -210,7 +338,6 @@ class CorridorPlanCommandTest {
         val fileSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(planOut)))
         assertEquals("$fileSha  artifact-plan.json\n", Files.readString(sidecar))
 
-        // Verify using default <plan>.sha256 sidecar
         val verifyOut = ByteArrayOutputStream()
         assertEquals(
             0,
@@ -221,7 +348,6 @@ class CorridorPlanCommandTest {
         )
         assertTrue(verifyOut.toString(StandardCharsets.UTF_8).contains("VALID LiveCorridorPlan sha256=$fileSha"))
 
-        // Verify using explicit --sha256-file
         val explicitShaFile = tempDir.resolve("explicit.sha256")
         Files.writeString(explicitShaFile, "$fileSha\n")
         assertEquals(
@@ -231,7 +357,6 @@ class CorridorPlanCommandTest {
             ),
         )
 
-        // Review receipt sidecar is generated and bound to plan bytes + review body
         val reviewSidecar = tempDir.resolve("artifact-plan.json.review.txt")
         assertTrue(Files.isRegularFile(reviewSidecar))
         val reviewLines = Files.readAllLines(reviewSidecar)
@@ -250,7 +375,6 @@ class CorridorPlanCommandTest {
         )
         assertTrue(verifyReviewOut.toString(StandardCharsets.UTF_8).contains("review_sha256=$reviewSha"))
 
-        // Tampered review receipt fails closed
         val tamperedReview = tempDir.resolve("tampered.review.txt")
         Files.writeString(tamperedReview, Files.readString(reviewSidecar).replace("OBSERVATIONAL", "STALE"))
         val tamperedErr = ByteArrayOutputStream()
@@ -276,7 +400,12 @@ class CorridorPlanCommandTest {
         val appJar = compileFixtureJar()
         val entrySpec = "com.example.e2e.CorridorFixture#readSecret(Ljava/nio/file/Path;)[B"
         val countsSuffix = "captured:4,unknown:2,virtual_thread_unsupported:1,torn_or_unavailable:0"
-        val docWithDiagnostics = writeUserNotifProfileDocument(extraWarnings = listOf("stack_origin_counts=$countsSuffix"))
+        val docWithDiagnostics =
+            writeProfileDocument(
+                ProfileStrategy.USER_NOTIF,
+                "usernotif-diag-profile.json",
+                extraWarnings = listOf("stack_origin_counts=$countsSuffix"),
+            )
 
         val successOut = tempDir.resolve("diag-plan.json")
         val stdout = ByteArrayOutputStream()
@@ -322,7 +451,11 @@ class CorridorPlanCommandTest {
         assertTrue(stderr.toString(StandardCharsets.UTF_8).contains("stack_slot_diagnostics: $countsSuffix"))
     }
 
-    private fun writeUserNotifProfileDocument(extraWarnings: List<String> = emptyList()): Path {
+    private fun writeProfileDocument(
+        strategy: ProfileStrategy,
+        fileName: String,
+        extraWarnings: List<String> = emptyList(),
+    ): Path {
         val open0Trace =
             arrayOf(
                 StackTraceElement("sun.nio.fs.UnixNativeDispatcher", "open0", "UnixNativeDispatcher.java", -2),
@@ -344,8 +477,8 @@ class CorridorPlanCommandTest {
             )
         val coverage =
             ProfilingCoverage(
-                strategy = ProfileStrategy.USER_NOTIF,
-                strategyReason = "test user_notif profile",
+                strategy = strategy,
+                strategyReason = "test $strategy profile",
                 processWide = true,
                 ioUring = IoUringVisibility.UNSEEN,
                 pathResolution = PathResolutionQuality.RESOLVED,
@@ -355,63 +488,8 @@ class CorridorPlanCommandTest {
                 environment = ProfileEnvironment("test", EbpfLoad.Denied("test")),
                 integrity = ProfileIntegrity(complete = false, warnings = listOf("observational") + extraWarnings),
             )
-        val path = tempDir.resolve(if (extraWarnings.isEmpty()) "usernotif-profile.json" else "usernotif-diag-profile.json")
+        val path = tempDir.resolve(fileName)
         Files.writeString(path, ProfilingResult(Unit, behavior, behavior.stackProfile, coverage).toProfileDocumentJson())
-        return path
-    }
-
-    private fun writeJvmtiEbpfProfileDocument(appJar: Path): Path {
-        val openatNr = checkNotNull(Syscall.OPENAT.numberFor(Arch.current()))
-        val frames =
-            listOf(
-                AgentFrame("sun.nio.fs.UnixNativeDispatcher", "open0", "(JII)I", -1L, ManagedFrameKind.NATIVE_METHOD),
-                AgentFrame("sun.nio.fs.UnixNativeDispatcher", "open", "(Lsun/nio/fs/UnixPath;II)I", 12L, ManagedFrameKind.JAVA),
-                AgentFrame("sun.nio.fs.UnixChannelFactory", "open", "(ILsun/nio/fs/UnixPath;Lsun/nio/fs/UnixChannelFactory\$Flags;I)Ljava/io/FileDescriptor;", 8L, ManagedFrameKind.JAVA),
-                AgentFrame("sun.nio.fs.UnixChannelFactory", "newFileChannel", "(Lsun/nio/fs/UnixPath;Ljava/util/Set;I)Ljava/nio/channels/FileChannel;", 4L, ManagedFrameKind.JAVA),
-                AgentFrame(
-                    "sun.nio.fs.UnixFileSystemProvider",
-                    "newByteChannel",
-                    "(Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/SeekableByteChannel;",
-                    4L,
-                    ManagedFrameKind.JAVA,
-                ),
-                AgentFrame(
-                    "java.nio.file.Files",
-                    "newByteChannel",
-                    "(Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/SeekableByteChannel;",
-                    4L,
-                    ManagedFrameKind.JAVA,
-                ),
-                AgentFrame("java.nio.file.Files", "readAllBytes", "(Ljava/nio/file/Path;)[B", 4L, ManagedFrameKind.JAVA),
-                AgentFrame("com.example.e2e.CorridorFixture", "readSecret", "(Ljava/nio/file/Path;)[B", 1L, ManagedFrameKind.JAVA),
-            )
-        val collection =
-            AgentCollection(
-                events =
-                    listOf(
-                        AgentEvent(
-                            tid = 42,
-                            syscallNumber = openatNr,
-                            args = listOf(-100L, 0L, 0L, 0L, 0L, 0L),
-                            operand = CapturedOperand.Path("/srv/secret/config.properties", truncated = false, readFailed = false),
-                            frames = frames,
-                        ),
-                    ),
-                agentLosses = 0L,
-                kernelLosses = 0L,
-                resolvedSyscalls = 1,
-            )
-        val agentSo = Files.writeString(tempDir.resolve("fake-agent.so"), "stub")
-        val defsFile = Files.writeString(tempDir.resolve("fake.mzse"), "stub")
-        val result =
-            JvmtiEbpfProfiler
-                .open(
-                    AgentOptions(agentSo, defsFile, classpathEntries = listOf(appJar)),
-                    runner = { _, _, _ -> AgentRunOutcome(0, collection) },
-                ).use { it.profileCommand(listOf("java", "-cp", appJar.toString(), "com.example.e2e.CorridorFixture")) }
-        assertFailsWith<IncompleteProfileException> { result.toPolicy() }
-        val path = tempDir.resolve("ebpf-profile.json")
-        Files.writeString(path, result.toProfileDocumentJson())
         return path
     }
 

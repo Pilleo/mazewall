@@ -1,3 +1,9 @@
+public final class io/mazewall/profiler/api/ArtifactsLockCommand {
+	public static final field INSTANCE Lio/mazewall/profiler/api/ArtifactsLockCommand;
+	public final fun execute (Ljava/util/List;Ljava/io/PrintStream;)I
+	public static synthetic fun execute$default (Lio/mazewall/profiler/api/ArtifactsLockCommand;Ljava/util/List;Ljava/io/PrintStream;ILjava/lang/Object;)I
+}
+
 public final class io/mazewall/profiler/api/BarrierArrival {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getElapsedMillis ()J
@@ -158,6 +164,18 @@ public final class io/mazewall/profiler/api/ContentionBudgetSpec$Companion {
 	public final fun create (IJ)Lio/mazewall/profiler/api/ContentionBudgetSpec;
 	public final fun create (J)Lio/mazewall/profiler/api/ContentionBudgetSpec;
 	public static synthetic fun create$default (Lio/mazewall/profiler/api/ContentionBudgetSpec$Companion;IIIJLjava/lang/String;Lio/mazewall/profiler/api/OnUnsupportedPlatform;ILjava/lang/Object;)Lio/mazewall/profiler/api/ContentionBudgetSpec;
+}
+
+public final class io/mazewall/profiler/api/CorridorPlanCommand {
+	public static final field INSTANCE Lio/mazewall/profiler/api/CorridorPlanCommand;
+	public final fun execute (Ljava/util/List;Ljava/io/PrintStream;Ljava/io/PrintStream;)I
+	public static synthetic fun execute$default (Lio/mazewall/profiler/api/CorridorPlanCommand;Ljava/util/List;Ljava/io/PrintStream;Ljava/io/PrintStream;ILjava/lang/Object;)I
+}
+
+public final class io/mazewall/profiler/api/CorridorSealCommand {
+	public static final field INSTANCE Lio/mazewall/profiler/api/CorridorSealCommand;
+	public final fun execute (Ljava/util/List;Ljava/io/PrintStream;Ljava/io/PrintStream;)I
+	public static synthetic fun execute$default (Lio/mazewall/profiler/api/CorridorSealCommand;Ljava/util/List;Ljava/io/PrintStream;Ljava/io/PrintStream;ILjava/lang/Object;)I
 }
 
 public abstract interface class io/mazewall/profiler/api/EbpfLoad {
@@ -434,6 +452,11 @@ public final class io/mazewall/profiler/api/KernelViolation {
 	public fun hashCode ()I
 	public final fun isVirtualThread ()Z
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/mazewall/profiler/api/LiveCorridorCli {
+	public static final field INSTANCE Lio/mazewall/profiler/api/LiveCorridorCli;
+	public static final fun main ([Ljava/lang/String;)V
 }
 
 public final class io/mazewall/profiler/api/MazewallAssertionError : io/mazewall/profiler/api/ProfilerAssertionError {

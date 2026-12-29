@@ -1,6 +1,6 @@
 @file:OptIn(io.mazewall.enforcer.api.MazewallExperimental::class)
 
-package io.mazewall.profiler.jvmtiebpf.tools
+package io.mazewall.profiler.api
 
 import io.mazewall.enforcer.api.execution.PinnedArtifactsManifest
 import org.junit.jupiter.api.Test
@@ -132,7 +132,43 @@ class ArtifactsLockCommandTest {
     }
 
     @Test
-    fun `rejects missing file and invalid flags`() {
+    fun `eagerly rejects abstract native forbidden owner and reflection entry methods`() {
+        val appJar = compileFixtureJar("app-ineligible.jar")
+        val outManifest = tempDir.resolve("ineligible.json")
+
+        val reflectMethodClass = listOf("java", "lang", "reflect", "Method").joinToString(".")
+        val ineligibleEntries =
+            listOf(
+                "com.example.lock.LockFixture#nativeMethod()V" to "native",
+                "com.example.lock.AbstractLockFixture#abstractMethod()V" to "abstract",
+                "java.lang.Class#forName(Ljava/lang/String;)Ljava/lang/Class;" to "forbidden",
+                "$reflectMethodClass#invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;" to "Forbidden",
+            )
+        for ((entry, expectedFragment) in ineligibleEntries) {
+            val failure =
+                assertFailsWith<IllegalArgumentException> {
+                    ArtifactsLockCommand.execute(
+                        listOf(
+                            "--entry",
+                            entry,
+                            "--class-jar",
+                            "app=$appJar",
+                            "--out",
+                            outManifest.toString(),
+                        ),
+                    )
+                }
+            assertTrue(
+                failure.message.orEmpty().contains(expectedFragment, ignoreCase = true),
+                "Expected '$expectedFragment' in failure message for $entry, got: ${failure.message}",
+            )
+            assertFalse(Files.exists(outManifest))
+        }
+    }
+
+    @Test
+    fun `rejects missing file invalid flags and dangling symlink output`() {
+        val appJar = compileFixtureJar("app-symlink.jar")
         val outManifest = tempDir.resolve("missing.json")
         assertFailsWith<IllegalArgumentException> {
             ArtifactsLockCommand.execute(
@@ -151,6 +187,21 @@ class ArtifactsLockCommandTest {
         }
         assertFailsWith<IllegalArgumentException> {
             ArtifactsLockCommand.parseArgs(listOf("--entry", "a#b()V", "--out", outManifest.toString()))
+        }
+
+        val dangling = tempDir.resolve("dangling-manifest.json")
+        Files.createSymbolicLink(dangling, tempDir.resolve("never-created.json"))
+        assertFailsWith<IllegalArgumentException> {
+            ArtifactsLockCommand.execute(
+                listOf(
+                    "--entry",
+                    "com.example.lock.LockFixture#readFile(Ljava/nio/file/Path;)[B",
+                    "--class-jar",
+                    "app=$appJar",
+                    "--out",
+                    dangling.toString(),
+                ),
+            )
         }
     }
 
@@ -177,18 +228,40 @@ class ArtifactsLockCommandTest {
                 public byte[] readFile(Path p) throws IOException {
                     return Files.readAllBytes(p);
                 }
+                public native void nativeMethod();
+            }
+            """.trimIndent(),
+        )
+        val abstractFile = pkgDir.resolve("AbstractLockFixture.java")
+        Files.writeString(
+            abstractFile,
+            """
+            package com.example.lock;
+            public abstract class AbstractLockFixture {
+                public abstract void abstractMethod();
             }
             """.trimIndent(),
         )
         val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler()) { "JDK compiler required" }
-        val exitCode = compiler.run(null, null, null, "-g", "-d", classesRoot.toString(), sourceFile.toString())
+        val exitCode =
+            compiler.run(
+                null,
+                null,
+                null,
+                "-g",
+                "-d",
+                classesRoot.toString(),
+                sourceFile.toString(),
+                abstractFile.toString(),
+            )
         assertEquals(0, exitCode, "Fixture compilation failed")
         val jarPath = tempDir.resolve(name)
         JarOutputStream(Files.newOutputStream(jarPath)).use { jar ->
-            val classRel = "com/example/lock/LockFixture.class"
-            jar.putNextEntry(JarEntry(classRel))
-            jar.write(Files.readAllBytes(classesRoot.resolve(classRel)))
-            jar.closeEntry()
+            for (classRel in listOf("com/example/lock/LockFixture.class", "com/example/lock/AbstractLockFixture.class")) {
+                jar.putNextEntry(JarEntry(classRel))
+                jar.write(Files.readAllBytes(classesRoot.resolve(classRel)))
+                jar.closeEntry()
+            }
         }
         return jarPath
     }
