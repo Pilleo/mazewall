@@ -154,6 +154,81 @@ class PortalAuditMonitorAndSessionTest {
         }
     }
 
+    @Test
+    fun `PortalAuditSession rejects DENIED_SECCOMP before BOUND and accepts deduplicated DENIED_SECCOMP after BOUND`() {
+        val dir = Files.createTempDirectory("mw-audit-seccomp-")
+        val socketPath = dir.resolve("s.sock")
+        val executor = Executors.newSingleThreadExecutor()
+        val connections = AtomicInteger(0)
+        val allowReconnect = CountDownLatch(1)
+        val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
+        try {
+            server.bind(UnixDomainSocketAddress.of(socketPath))
+            val thirdConnRead = CompletableFuture<String>()
+            executor.execute {
+                try {
+                    // First connection violates protocol by sending DENIED_SECCOMP before BOUND.
+                    server.accept().use { client ->
+                        connections.incrementAndGet()
+                        readLine(client)
+                        writeAll(client, "WATCHING\nDENIED_SECCOMP 1 1700000000000 1700000000.001:10 syscall=59 arch=c000003e code=0x50001 ip=0x1000\n")
+                    }
+                    // Second connection sends BOUND properly, followed by DENIED_SECCOMP + duplicate seq + sentinel seq.
+                    server.accept().use { client ->
+                        connections.incrementAndGet()
+                        readLine(client)
+                        writeAll(client, "WATCHING\nBOUND\n")
+                        writeAll(client, "DENIED_SECCOMP 2 1700000000100 1700000000.100:11 syscall=59 arch=c000003e code=0x50001 ip=0x2000\n")
+                        writeAll(client, "DENIED_SECCOMP 2 1700000000101 1700000000.101:12 syscall=59 arch=c000003e code=0x50001 ip=0x2000\n")
+                        writeAll(client, "DENIED_SECCOMP 3 1700000000102 1700000000.102:13 syscall=41 arch=c000003e code=0x50001 ip=0x3000\n")
+                        allowReconnect.await(5, TimeUnit.SECONDS)
+                        // Invalid frame after all denials guarantees they were processed before reconnect.
+                        writeAll(client, "INVALID FRAME\n")
+                    }
+                    server.accept().use { client ->
+                        connections.incrementAndGet()
+                        thirdConnRead.complete(readLine(client))
+                        writeAll(client, "WATCHING\nBOUND\nLIVE\n")
+                    }
+                } catch (e: Throwable) {
+                    thirdConnRead.completeExceptionally(e)
+                }
+            }
+
+            val reader = PortalDenialReader(enabled = true)
+            val currentUser = System.getProperty("user.name")
+            val config = PortalDenialObservation(socketPath, collectorUser = currentUser, required = true)
+            val monitor = PortalAuditMonitor(config, reader)
+            val workerId = UUID.randomUUID()
+            val cursor = reader.cursor()
+            val session = monitor.watch(workerId, pid = ProcessHandle.current().pid(), group = "seccomp-grp", canary = dir.resolve("canary"))
+            session.retireAfter {
+                session.awaitWatch(Deadline.afterMillis(5_000))
+                session.awaitIdentification(Deadline.afterMillis(5_000))
+                session.markPublished()
+                allowReconnect.countDown()
+
+                val resumeHeader = thirdConnRead.get(5, TimeUnit.SECONDS)
+                assertTrue(resumeHeader.startsWith("PORTAL-LANDLOCK-1 RESUME $workerId "), "Unexpected RESUME header: $resumeHeader")
+                assertEquals(3, connections.get(), "Session must reject pre-BOUND DENIED_SECCOMP, process denials, then reconnect")
+                val observed = reader.read(cursor).records.filterIsInstance<PortalDenialRecord.Observed>()
+                assertEquals(2, observed.size, "Expected duplicate seq 2 to be dropped before sentinel seq 3, got $observed")
+                assertEquals(PortalDenialSource.SECCOMP, observed[0].denial.source)
+                assertEquals("seccomp.syscall=59,arch=c000003e,code=0x50001,ip=0x2000", observed[0].denial.operation)
+                assertEquals(PortalDenialSource.SECCOMP, observed[1].denial.source)
+                assertEquals("seccomp.syscall=41,arch=c000003e,code=0x50001,ip=0x3000", observed[1].denial.operation)
+            }
+        } finally {
+            allowReconnect.countDown()
+            server.close()
+            executor.shutdownNow()
+            executor.awaitTermination(5, TimeUnit.SECONDS)
+            Files.walk(dir).use { stream ->
+                stream.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+            }
+        }
+    }
+
     private fun readLine(channel: java.nio.channels.SocketChannel): String {
         val out = StringBuilder()
         val buf = ByteBuffer.allocate(1)

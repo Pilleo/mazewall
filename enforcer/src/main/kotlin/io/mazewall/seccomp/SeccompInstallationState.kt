@@ -61,14 +61,11 @@ public sealed interface SeccompInstallationState {
     ) : SeccompInstallationState {
         override val rank: Int = 3
 
-        public fun applyFilter(
+        internal fun applyFilter(
             arch: Arch,
-            useTsync: Boolean,
+            mode: SeccompInstallMode,
             native: NativeEngine = LinuxNative.snapshot(),
-        ): FilterApplied {
-            val mode = if (useTsync) SeccompInstallMode.ProcessWideTsync else SeccompInstallMode.ThreadLocal
-            return PureJavaBpfEngine.installFilter(arch, program, mode, native)
-        }
+        ): FilterApplied = PureJavaBpfEngine.installFilter(arch, program, mode, native)
     }
 
     /** Common interface for applied filter states. */

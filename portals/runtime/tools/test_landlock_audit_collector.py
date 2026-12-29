@@ -56,7 +56,21 @@ class CollectorTest(unittest.TestCase):
         self.collector.register(WORKER, b"RESUME", self.identity, CANARY, new_subscriber)
         self.assertEqual(new_subscriber.get_nowait(), b"BOUND\n")
 
-    def test_emits_seccomp_denial_record_for_watched_pid(self):
+    def test_ignores_seccomp_denial_before_bound_and_emits_after_bound(self):
+        # Before domain binding (BOUND), AUDIT_SECCOMP must never precede BOUND in the subscriber queue.
+        self.collector.receive(
+            AUDIT_SECCOMP,
+            b"audit(15.200:98): auid=1000 uid=1000 pid=%d syscall=59 arch=c000003e code=0x50001 ip=0x7f123400"
+            % self.identity.pid,
+        )
+        self.assertIsNone(self.watch.domain)
+        self.assertTrue(self.subscriber.empty())
+
+        self.allocation(b"ccc", self.identity.pid)
+        self.denied(b"ccc", 10, CANARY)
+        self.assertEqual(self.subscriber.get_nowait(), b"BOUND\n")
+        self.assertTrue(self.subscriber.empty())
+
         self.collector.receive(
             AUDIT_SECCOMP,
             b"audit(15.250:99): auid=1000 uid=1000 pid=%d syscall=59 arch=c000003e code=0x50001 ip=0x7f123456"
