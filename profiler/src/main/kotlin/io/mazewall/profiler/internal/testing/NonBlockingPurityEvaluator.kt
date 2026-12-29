@@ -259,6 +259,8 @@ internal class NonBlockingPurityEvaluator(
                 Syscall.RECVFROM,
                 Syscall.SENDMSG,
                 Syscall.RECVMSG,
+                Syscall.SENDMMSG,
+                Syscall.RECVMMSG,
                 Syscall.READ,
                 Syscall.WRITE,
                 Syscall.READV,

@@ -71,7 +71,8 @@ internal object ActiveTaskRegistry {
     fun openScope(): ScopeRegistration {
         val parentScopeId = currentThreadEnclosingScopeId() ?: NO_SCOPE_ID
         val scopeId = nextScopeId.getAndIncrement()
-        val state = ScopeState(parentScopeId)
+        val openerId = Thread.currentThread().threadId()
+        val state = ScopeState(parentScopeId, openerId)
         synchronized(scopeStackLock) {
             scopes[scopeId] = state
             if (parentScopeId != NO_SCOPE_ID) {
@@ -167,6 +168,19 @@ internal object ActiveTaskRegistry {
         return logicalThreadId in state.affiliatedThreads || (tid > 0 && tid in state.affiliatedPlatformTids)
     }
 
+    fun isLogicalThreadActiveInScope(
+        scopeId: Long,
+        logicalThreadId: Long,
+    ): Boolean =
+        logicalThreadId > 0L &&
+            (
+                scopes[scopeId]?.let { it.active && it.openerLogicalThreadId == logicalThreadId } == true ||
+                    virtualBindings[logicalThreadId]?.anyUnclosedInScope(scopeId, ::isWithinScope) == true ||
+                    platformBindings.values.any { entry ->
+                        entry.binding.logicalThreadId == logicalThreadId && entry.anyUnclosedInScope(scopeId, ::isWithinScope)
+                    }
+            )
+
     fun removeScope(scopeId: Long) {
         synchronized(scopeStackLock) {
             activeScopeStack.removeLastOccurrence(scopeId)
@@ -200,7 +214,7 @@ internal object ActiveTaskRegistry {
             recordVirtualCarrier(thread)
         }
         val stack = localStack.get()
-        val previous = pruneAndPeekHead(stack)
+        val previous = ThreadEntry.pruneAndPeekHead(stack)
         val binding = ActiveTaskBinding(scopeId, logicalId, thread.name, thread.isVirtual)
         val entry = ThreadEntry(WeakReference(thread), binding, previous)
         stack.addFirst(entry)
@@ -275,7 +289,7 @@ internal object ActiveTaskRegistry {
     }
 
     private fun currentThreadEnclosingScopeId(): Long? =
-        pruneAndPeekHead(localStack.get())?.binding?.scopeId
+        ThreadEntry.pruneAndPeekHead(localStack.get())?.binding?.scopeId
             ?: if (CURRENT_SCOPE_ID.isBound) CURRENT_SCOPE_ID.get() else null
 
     private fun latestActiveScopeId(): Long = synchronized(scopeStackLock) { activeScopeStack.peekLast() ?: NO_SCOPE_ID }
@@ -304,14 +318,6 @@ internal object ActiveTaskRegistry {
             scopes.remove(rootId)
         }
         return removed
-    }
-
-    private fun pruneAndPeekHead(stack: ArrayDeque<ThreadEntry>): ThreadEntry? {
-        while (true) {
-            val head = stack.peekFirst() ?: return null
-            if (!head.binding.closed.get()) return head
-            stack.removeFirst()
-        }
     }
 
     private fun lookupAlivePlatformBinding(tid: Int): MatchedThread? {
@@ -411,7 +417,7 @@ internal object ActiveTaskRegistry {
                 recordVirtualCarrier(thread)
             }
             stack.remove(entry)
-            val _ = pruneAndPeekHead(stack)
+            val _ = ThreadEntry.pruneAndPeekHead(stack)
         }
         if (platformTid != null) {
             platformBindings.compute(platformTid) { _, current -> current?.firstUnclosed() }
@@ -656,6 +662,30 @@ internal object ActiveTaskRegistry {
             }
             return cur
         }
+
+        fun anyUnclosedInScope(
+            targetScopeId: Long,
+            isWithin: (Long, Long) -> Boolean,
+        ): Boolean {
+            var cur: ThreadEntry? = this
+            while (cur != null) {
+                if (!cur.binding.closed.get() && isWithin(cur.binding.scopeId, targetScopeId)) {
+                    return true
+                }
+                cur = cur.previous
+            }
+            return false
+        }
+
+        companion object {
+            fun pruneAndPeekHead(stack: ArrayDeque<ThreadEntry>): ThreadEntry? {
+                while (true) {
+                    val head = stack.peekFirst() ?: return null
+                    if (!head.binding.closed.get()) return head
+                    stack.removeFirst()
+                }
+            }
+        }
     }
 
     private class VirtualCandidate(
@@ -675,6 +705,7 @@ internal object ActiveTaskRegistry {
 
     private class ScopeState(
         val parentScopeId: Long = NO_SCOPE_ID,
+        val openerLogicalThreadId: Long = -1L,
     ) {
         val affiliatedThreads: MutableSet<Long> = ConcurrentHashMap.newKeySet()
         val affiliatedPlatformTids: MutableSet<Int> = ConcurrentHashMap.newKeySet()

@@ -20,6 +20,7 @@ internal data class IoBoundaryRules(
 internal data class IoBoundaryBudgets(
     val maxDbRoundtrips: Int?,
     val maxDbBytesTransferred: Long?,
+    val maxActiveDbSockets: Int? = null,
 )
 
 /** Immutable configuration for [TestProfiler.assertIoBoundary]. */
@@ -50,6 +51,7 @@ public class IoBoundarySpec private constructor(
     public val forbidFdLeaks: Boolean get() = rules.forbidFdLeaks
     public val maxDbRoundtrips: Int? get() = budgets.maxDbRoundtrips
     public val maxDbBytesTransferred: Long? get() = budgets.maxDbBytesTransferred
+    public val maxActiveDbSockets: Int? get() = budgets.maxActiveDbSockets
 
     @MazewallExperimental
     @ApiStatus.Experimental
@@ -68,6 +70,7 @@ public class IoBoundarySpec private constructor(
         private var forbidFdLeaks: Boolean = false
         private var maxDbRoundtrips: Int? = null
         private var maxDbBytesTransferred: Long? = null
+        private var maxActiveDbSockets: Int? = null
         private var captureStackTraces: Boolean = true
 
         public fun scopeName(name: String): Builder =
@@ -145,6 +148,16 @@ public class IoBoundarySpec private constructor(
                 this.maxDbBytesTransferred = limitBytes
             }
 
+        /**
+         * Caps distinct committed `DB_SOCKET` identities touched within this scope (same distinct-touched
+         * semantics as Layer 1 `ScopedProfiler`). Throws [IllegalArgumentException] if [limit] is negative.
+         */
+        public fun maxActiveDbSockets(limit: Int): Builder =
+            apply {
+                require(limit >= 0) { "maxActiveDbSockets must be non-negative" }
+                this.maxActiveDbSockets = limit
+            }
+
         @JvmOverloads
         public fun captureStackTraces(enabled: Boolean = true): Builder = apply { this.captureStackTraces = enabled }
 
@@ -165,7 +178,7 @@ public class IoBoundarySpec private constructor(
                         forbidOrphanedAsyncIo = forbidOrphanedAsyncIo,
                         forbidFdLeaks = forbidFdLeaks,
                     ),
-                budgets = IoBoundaryBudgets(maxDbRoundtrips, maxDbBytesTransferred),
+                budgets = IoBoundaryBudgets(maxDbRoundtrips, maxDbBytesTransferred, maxActiveDbSockets),
                 captureStackTraces = captureStackTraces,
             )
     }

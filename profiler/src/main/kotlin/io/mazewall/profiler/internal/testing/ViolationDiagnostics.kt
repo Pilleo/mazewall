@@ -45,6 +45,8 @@ internal object ViolationDiagnostics {
                 "Eliminate N+1 queries by batching statements, joining tables, or eager-fetching associations.",
             ViolationRule.MAX_DB_BYTES_EXCEEDED to
                 "Select only needed columns/rows (add LIMIT or projection) and keep DB sockets open across the scope.",
+            ViolationRule.MAX_ACTIVE_DB_SOCKETS_EXCEEDED to
+                "Reduce distinct DB sockets touched in this scope or adjust connection pool sizing to match the limit.",
             ViolationRule.CONCURRENT_FD_SHARING to
                 "Acquire a dedicated connection per logical/virtual thread instead of sharing one socket across tasks.",
             ViolationRule.ORPHANED_ASYNC_IO to

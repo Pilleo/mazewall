@@ -83,6 +83,12 @@ internal class PayloadMemoryReader(
                 Syscall.PWRITEV2,
                 -> readIovecArray(tid, args.getOrElse(1) { 0L }, args.getOrElse(2) { 0L }, limit)
                 Syscall.SENDMSG -> readSendmsgPayload(tid, args.getOrElse(1) { 0L }, limit)
+            Syscall.SENDMMSG ->
+                if (args.getOrElse(2) { 0L }.toInt() != 0) {
+                    readSendmsgPayload(tid, args.getOrElse(1) { 0L }, limit)
+                } else {
+                    null
+                }
                 else -> null
             } ?: return null
         return PayloadSample(raw, looksLikeTlsAppData(raw))
@@ -136,6 +142,12 @@ internal class PayloadMemoryReader(
             Syscall.SENDTO ->
                 args.getOrElse(SENDTO_ADDR_ARG_INDEX) { 0L } to args.getOrElse(SENDTO_ADDRLEN_ARG_INDEX) { 0L }.toInt()
             Syscall.SENDMSG -> readSendmsgTargetPointer(tid, args.getOrElse(1) { 0L })
+            Syscall.SENDMMSG ->
+                if (args.getOrElse(2) { 0L }.toInt() != 0) {
+                    readSendmsgTargetPointer(tid, args.getOrElse(1) { 0L })
+                } else {
+                    null
+                }
             else -> null
         }
 
@@ -363,7 +375,7 @@ internal class PayloadMemoryReader(
         private const val OPENAT2_HOW_ARG_INDEX = 2
         private const val OPENAT2_SIZE_ARG_INDEX = 3
         private const val HARD_MAX_PAYLOAD_BYTES = 4096
-        private const val MAX_IOV_SEGMENTS = 8
+        private const val MAX_IOV_SEGMENTS = 64
         private const val MIN_SOCKADDR_LEN = 2
         private const val TIMESPEC_SIZE_BYTES = 16
         private const val SENDTO_ADDR_ARG_INDEX = 4

@@ -30,6 +30,8 @@ internal object TestSyscallCatalog {
             Syscall.RECVFROM to TestSyscallCategory.NETWORK_SOCKET,
             Syscall.SENDMSG to TestSyscallCategory.NETWORK_SOCKET,
             Syscall.RECVMSG to TestSyscallCategory.NETWORK_SOCKET,
+            Syscall.SENDMMSG to TestSyscallCategory.NETWORK_SOCKET,
+            Syscall.RECVMMSG to TestSyscallCategory.NETWORK_SOCKET,
             Syscall.READ to TestSyscallCategory.FILESYSTEM,
             Syscall.WRITE to TestSyscallCategory.FILESYSTEM,
             Syscall.READV to TestSyscallCategory.FILESYSTEM,
@@ -71,6 +73,7 @@ internal object TestSyscallCatalog {
             Syscall.PWRITEV2,
             Syscall.SENDTO,
             Syscall.SENDMSG,
+            Syscall.SENDMMSG,
         )
 
     private val READ_LIKE: Set<Syscall> =
@@ -82,6 +85,7 @@ internal object TestSyscallCatalog {
             Syscall.PREADV2,
             Syscall.RECVFROM,
             Syscall.RECVMSG,
+            Syscall.RECVMMSG,
         )
 
     val monitored: Set<Syscall> = categories.keys
