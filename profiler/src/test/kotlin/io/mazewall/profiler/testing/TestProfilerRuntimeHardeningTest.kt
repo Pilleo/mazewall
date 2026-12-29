@@ -21,6 +21,7 @@ import io.mazewall.platform.fd.close
 import io.mazewall.platform.syscall.Arch
 import io.mazewall.platform.syscall.Syscall
 import io.mazewall.profiler.api.BarrierTimeoutException
+import io.mazewall.profiler.api.FaultNotTriggeredException
 import io.mazewall.profiler.api.MazewallAssertionError
 import io.mazewall.profiler.api.ProfilerAssertionError
 import io.mazewall.profiler.api.SbobAssertionError
@@ -385,6 +386,7 @@ class TestProfilerRuntimeHardeningTest {
             is SbobAssertionError -> "sbob"
             is MazewallAssertionError -> "mazewall"
             is BarrierTimeoutException -> "barrier"
+            is FaultNotTriggeredException -> "fault"
         }
 
     private fun expiryRecordingHandler(

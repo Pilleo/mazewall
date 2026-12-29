@@ -146,6 +146,7 @@ internal class IoBoundaryEvaluator(
     fun onCommit(
         notifId: Long,
         valid: Boolean,
+        abortedByFault: Boolean = false,
     ) {
         val staged = pendingByNotif.remove(notifId) ?: return
         for (commit in staged.dbCommits.values) {
@@ -153,7 +154,7 @@ internal class IoBoundaryEvaluator(
             if (commit.trackedInFlight) {
                 state.decrementInFlight()
             }
-            if (valid) {
+            if (valid && !abortedByFault) {
                 committedDbSocketKeys.add(commit.fdKey)
                 state.commitAccess(
                     logicalThreadId = commit.logicalThreadId,
@@ -586,9 +587,13 @@ internal class IoBoundaryEvaluator(
                 override fun onCommit(
                     notifId: Long,
                     valid: Boolean,
-                ) {
-                    evaluator.onCommit(notifId, valid)
-                }
+                ) = onCommit(notifId, valid, abortedByFault = false)
+
+                override fun onCommit(
+                    notifId: Long,
+                    valid: Boolean,
+                    abortedByFault: Boolean,
+                ) = evaluator.onCommit(notifId, valid, abortedByFault)
 
                 override fun onInspectionExpired(notifId: Long) {
                     evaluator.onInspectionExpired(notifId)

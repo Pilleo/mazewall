@@ -9,6 +9,7 @@ import io.mazewall.profiler.internal.testing.ContentionBudgetRunner
 import io.mazewall.profiler.internal.testing.IoBoundaryEvaluator
 import io.mazewall.profiler.internal.testing.NonBlockingPurityEvaluator
 import io.mazewall.profiler.internal.testing.SyscallBarrierCoordinator
+import io.mazewall.profiler.internal.testing.SyscallFaultCoordinator
 import io.mazewall.profiler.internal.testing.TestProfilerRuntime
 import org.jetbrains.annotations.ApiStatus
 import java.util.concurrent.Callable
@@ -370,6 +371,42 @@ public object TestProfiler {
         if (!TestProfilerRuntime.checkPlatformGate(barrier.onUnsupportedPlatform)) return
         SyscallBarrierCoordinator.execute(barrier) { block.run() }
     }
+
+    /**
+     * Executes [block] under selective negative-`errno` `seccomp_unotify` syscall fault injection (Feature 6);
+     * returns `null` only if skipped via [OnUnsupportedPlatform].
+     */
+    @JvmStatic
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    @Throws(Exception::class)
+    public fun <T> withFault(
+        fault: SyscallFault,
+        block: Callable<T>,
+    ): FaultInjectionResult<T>? =
+        if (!TestProfilerRuntime.checkPlatformGate(fault.onUnsupportedPlatform)) {
+            null
+        } else {
+            SyscallFaultCoordinator.execute(fault) { block.call() }
+        }
+
+    /**
+     * Void counterpart to [withFault]; returns the committed [FaultInjectionArrival] list,
+     * or `null` only if skipped via [OnUnsupportedPlatform].
+     */
+    @JvmStatic
+    @MazewallExperimental
+    @ApiStatus.Experimental
+    @Throws(Exception::class)
+    public fun withFaultVoid(
+        fault: SyscallFault,
+        block: ThrowingRunnable,
+    ): List<FaultInjectionArrival>? =
+        if (!TestProfilerRuntime.checkPlatformGate(fault.onUnsupportedPlatform)) {
+            null
+        } else {
+            SyscallFaultCoordinator.execute(fault) { block.run() }.injected
+        }
 
     /** Measures BPF-filtered `futex` wait contention across a warmed worker burst (Feature 5); returns `null` only if skipped. */
     @JvmStatic

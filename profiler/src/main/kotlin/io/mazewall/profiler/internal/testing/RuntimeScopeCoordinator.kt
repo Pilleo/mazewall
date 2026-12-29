@@ -212,6 +212,8 @@ private class CompositeInspectedNotifHandler(
     private val handlers: List<InspectedNotifHandler>,
 ) : InspectedNotifHandler {
     override fun handle(ctx: InspectedNotifContext): NotifDecision {
+        var failDecision: NotifDecision.FailWithErrno? = null
+        var losingFaultHandlers: List<InspectedNotifHandler> = emptyList()
         var holdTimeoutMs = 0
         var anyContinue = false
         for (handler in handlers) {
@@ -223,9 +225,21 @@ private class CompositeInspectedNotifHandler(
                         holdTimeoutMs = decision.timeoutMs
                     }
                 }
+                is NotifDecision.FailWithErrno -> {
+                    if (failDecision == null) {
+                        failDecision = decision
+                    } else {
+                        losingFaultHandlers = losingFaultHandlers + handler
+                    }
+                }
             }
         }
+        losingFaultHandlers.forEach { loser ->
+            // Release preempted nested fault reservations immediately so only the winning fault records an arrival.
+            loser.onCommit(ctx.notifId, valid = true, abortedByFault = false)
+        }
         return when {
+            failDecision != null -> failDecision
             holdTimeoutMs > 0 -> NotifDecision.HoldBarrier(holdTimeoutMs)
             anyContinue -> NotifDecision.Continue
             else -> NotifDecision.ContinueUnstaged
@@ -236,8 +250,16 @@ private class CompositeInspectedNotifHandler(
         notifId: Long,
         valid: Boolean,
     ) {
+        onCommit(notifId, valid, abortedByFault = false)
+    }
+
+    override fun onCommit(
+        notifId: Long,
+        valid: Boolean,
+        abortedByFault: Boolean,
+    ) {
         for (handler in handlers) {
-            handler.onCommit(notifId, valid)
+            handler.onCommit(notifId, valid, abortedByFault)
         }
     }
 

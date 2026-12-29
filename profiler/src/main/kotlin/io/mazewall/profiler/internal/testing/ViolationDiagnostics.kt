@@ -449,6 +449,11 @@ internal object ViolationDiagnostics {
         val nonPrintableCount: Int,
     )
 
+    internal fun sanitizeAsciiText(raw: String): String {
+        val bytes = raw.toByteArray(Charsets.UTF_8)
+        return sanitizeAscii(bytes, bytes.size).text
+    }
+
     private fun sanitizeAscii(
         bytes: ByteArray,
         length: Int,

@@ -24,15 +24,21 @@ import io.mazewall.profiler.api.BarrierArrival
 import io.mazewall.profiler.api.BarrierTimeoutDiagnostics
 import io.mazewall.profiler.api.BarrierTimeoutException
 import io.mazewall.profiler.api.ConnectResolution
+import io.mazewall.profiler.api.FaultInjectionArrival
+import io.mazewall.profiler.api.FaultInjectionResult
+import io.mazewall.profiler.api.FaultNotTriggeredException
 import io.mazewall.profiler.api.FdKind
 import io.mazewall.profiler.api.IoBoundarySpec
+import io.mazewall.profiler.api.KernelFaultErrno
 import io.mazewall.profiler.api.KernelViolation
 import io.mazewall.profiler.api.MazewallAssertionError
 import io.mazewall.profiler.api.NetworkEndpoint
 import io.mazewall.profiler.api.NonBlockingSpec
 import io.mazewall.profiler.api.ObservedFdMetadata
 import io.mazewall.profiler.api.ProfilerAssertionError
+import io.mazewall.profiler.api.SyscallFault
 import io.mazewall.profiler.api.SyscallMatchContext
+import io.mazewall.profiler.api.SyscallMatchers
 import io.mazewall.profiler.api.ViolationRule
 import io.mazewall.profiler.api.ViolationThread
 import io.mazewall.profiler.api.ViolationTiming
@@ -73,6 +79,7 @@ private const val PREWARM_MMAP_SHARED = 0x1
 private const val PREWARM_MMAP_WRITE = 0x2
 private const val PREWARM_MMAP_READ = 0x1
 private const val ERRNO_EBUSY = 16
+private const val PREWARM_FAULT_ERRNO = 5
 
 private val PRELOAD_PACKAGE_PREFIXES =
     listOf(
@@ -110,6 +117,7 @@ internal fun prewarmInspectorRuntime(
     prewarmSocketAndMemoryPaths(native, arch, fdTable, payloadReader, selfTid)
     prewarmIoEvaluatorPaths()
     prewarmNonBlockingEvaluatorPaths(native, arch, fdTable, payloadReader, selfTid)
+    prewarmFaultCoordinatorPaths()
     for (cls in PREWARM_CLASSES) {
         val _ = Class.forName(cls.name, true, cls.classLoader)
     }
@@ -246,6 +254,15 @@ private fun prewarmProtocolPaths() {
     val _ = TestSupervisorProtocol.encodeCommand(SupervisorCommand.ValidateAndCommit(1L, CommitDecision.CONTINUE_NO_ACK, 0))
     val _ = TestSupervisorProtocol.encodeCommand(SupervisorCommand.ValidateAndCommit(1L, CommitDecision.CONTINUE, 0))
     val _ = TestSupervisorProtocol.encodeCommand(SupervisorCommand.ValidateAndCommit(1L, CommitDecision.HOLD_BARRIER, 0))
+    val encodedFail =
+        TestSupervisorProtocol.encodeCommand(
+            SupervisorCommand.ValidateAndCommit(1L, CommitDecision.FAIL_ERRNO, PREWARM_FAULT_ERRNO),
+        )
+    val _ =
+        TestSupervisorProtocol.decodeCommand(
+            encodedFail[0],
+            encodedFail.copyOfRange(TestSupervisorProtocol.HEADER_SIZE_BYTES, encodedFail.size),
+        )
     val syntheticEvents =
         listOf(
             SupervisorEvent.Notification(1L, 0, 0, LongArray(TestSupervisorProtocol.SYSCALL_ARGS_COUNT)),
@@ -431,6 +448,20 @@ private fun prewarmIoSocketRotation() {
     val _ = PendingDbCommit(1L, 1L, "t1", isWriteLike = true, isReadLike = false, trackedInFlight = true)
 }
 
+private fun prewarmFaultCoordinatorPaths() {
+    val _ = NotifDecision.FailWithErrno(PREWARM_FAULT_ERRNO)
+    val _ = KernelFaultErrno.EIO
+    val fault = SyscallFault.create(SyscallMatchers.writeFromStack("prewarm"), KernelFaultErrno.EIO)
+    val coordinator = SyscallFaultCoordinator(fault)
+    val candidate = PendingFaultCandidate(0, "prewarm", false, "write", null, null)
+    val _ = coordinator.tryReserveInjection(1L, candidate)
+    coordinator.onCommit(1L, valid = true, abortedByFault = true)
+    val _ = coordinator.resultOrThrow(Unit)
+    val _ = FaultInjectionArrival(1, 0L, 0, "prewarm", false, "write", PREWARM_FAULT_ERRNO, "EIO", null, null)
+    val _ = FaultInjectionResult(Unit, emptyList(), 0, 0)
+    val _ = FaultNotTriggeredException(0, 0, "prewarm")
+}
+
 private val PREWARM_NONBLOCKING_SYSCALLS: List<Syscall> =
     listOf(
         Syscall.PREAD64,
@@ -464,12 +495,18 @@ private val PREWARM_CLASSES: List<Class<*>> =
         BarrierArrival::class.java,
         BarrierTimeoutDiagnostics::class.java,
         BarrierTimeoutException::class.java,
+        KernelFaultErrno::class.java,
+        SyscallFault::class.java,
+        FaultInjectionArrival::class.java,
+        FaultInjectionResult::class.java,
+        FaultNotTriggeredException::class.java,
         SyscallMatchContext::class.java,
         StackTraceFormatter::class.java,
         ViolationDiagnostics::class.java,
         NotifDecision.Continue::class.java,
         NotifDecision.ContinueUnstaged::class.java,
         NotifDecision.HoldBarrier::class.java,
+        NotifDecision.FailWithErrno::class.java,
         SupervisorCommand.ValidateAndCommit::class.java,
         SupervisorEvent.Notification::class.java,
         SupervisorEvent.CommitOk::class.java,
@@ -486,6 +523,8 @@ private val PREWARM_CLASSES: List<Class<*>> =
         NonBlockingPurityEvaluator::class.java,
         NonBlockingObservation::class.java,
         NonBlockingEventMeta::class.java,
+        SyscallFaultCoordinator::class.java,
+        PendingFaultCandidate::class.java,
         InternalSnapshotGuard::class.java,
         OpenHowFlagDecoder::class.java,
     )

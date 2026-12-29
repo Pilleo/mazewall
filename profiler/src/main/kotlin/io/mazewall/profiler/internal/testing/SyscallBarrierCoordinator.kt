@@ -344,6 +344,13 @@ internal class SyscallBarrierCoordinator(
                 Syscall.TRUNCATE,
             )
 
+        private val OPEN_AND_SYNC_SYSCALLS =
+            setOf(
+                Syscall.SOCKET,
+                Syscall.FSYNC,
+                Syscall.FDATASYNC,
+            )
+
         private val FD_ARG_SYSCALLS =
             setOf(
                 Syscall.CONNECT,
@@ -462,7 +469,7 @@ internal class SyscallBarrierCoordinator(
         ): Boolean =
             when (matcher) {
                 is WriteOnlySyscallMatcher -> syscall in WRITE_LIKE_SYSCALLS
-                is PathOpenSyscallMatcher -> syscall in WRITE_LIKE_SYSCALLS || syscall in PATH_SYSCALLS
+                is PathOpenSyscallMatcher -> syscall in WRITE_LIKE_SYSCALLS || syscall in PATH_SYSCALLS || syscall in OPEN_AND_SYNC_SYSCALLS
                 else -> true
             }
 
@@ -506,7 +513,15 @@ internal class SyscallBarrierCoordinator(
                     notifId: Long,
                     valid: Boolean,
                 ) {
-                    coordinator.onCommit(notifId, valid)
+                    onCommit(notifId, valid, abortedByFault = false)
+                }
+
+                override fun onCommit(
+                    notifId: Long,
+                    valid: Boolean,
+                    abortedByFault: Boolean,
+                ) {
+                    coordinator.onCommit(notifId, valid = valid && !abortedByFault)
                 }
 
                 override fun onInspectionExpired(notifId: Long) {
@@ -571,7 +586,7 @@ internal class SyscallBarrierCoordinator(
             if (!shouldInspectSyscall(barrier.matcher, ctx.syscall)) return NotifDecision.Continue
             coordinator.recordCandidateSyscall()
             val isWritePayload = ctx.syscall in WRITE_LIKE_SYSCALLS
-            val isWriteIntent = isWritePayload || hasOpenWriteIntent(ctx)
+            val isWriteIntent = isWritePayload || hasOpenWriteIntent(ctx) || ctx.syscall in ZeroCopySyscallInspector.DISK_WRITE_SYSCALLS
             val fdMeta = inspectFdMetadata(ctx, isWritePayload, config)
             val payload = readPayloadIfWrite(ctx, isWritePayload)
             val path = readPathIfPathSyscall(ctx)

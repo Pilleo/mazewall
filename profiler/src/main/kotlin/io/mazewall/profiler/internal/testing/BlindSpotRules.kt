@@ -45,13 +45,18 @@ internal object BlindSpotRules {
 
     fun mmapFlags(args: LongArray): Int = args.getOrElse(MMAP_FLAGS_ARG_INDEX) { 0L }.toInt()
 
+    fun isSharedWriteMmap(
+        flags: Int,
+        prot: Int,
+    ): Boolean = (flags and MAP_SHARED) != 0 && (prot and PROT_WRITE) != 0
+
     fun isExemptMmap(
         path: String?,
         flags: Int,
         prot: Int,
     ): Boolean {
         val anonOrExec = (flags and MAP_ANONYMOUS) != 0 || (prot and PROT_EXEC) != 0
-        val sharedWrite = (flags and MAP_SHARED) != 0 && (prot and PROT_WRITE) != 0
+        val sharedWrite = isSharedWriteMmap(flags, prot)
         return when {
             anonOrExec -> true
             path == null -> false

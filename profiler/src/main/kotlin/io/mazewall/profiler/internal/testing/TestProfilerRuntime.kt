@@ -40,38 +40,6 @@ import java.util.concurrent.atomic.AtomicReference
 
 // @ref: docs/architecture/proposal-testing-profiler.md
 
-internal sealed interface NotifDecision {
-    data object Continue : NotifDecision
-
-    data object ContinueUnstaged : NotifDecision
-
-    class HoldBarrier(
-        val timeoutMs: Int,
-    ) : NotifDecision
-}
-
-internal class InspectedNotifContext(
-    val notifId: Long,
-    val tid: Int,
-    val syscall: Syscall,
-    val syscallNumber: Int,
-    val args: LongArray,
-    val native: NativeEngine,
-    val fdTable: FdDescriptorTable,
-    val payloadReader: PayloadMemoryReader,
-)
-
-internal interface InspectedNotifHandler {
-    fun handle(ctx: InspectedNotifContext): NotifDecision
-
-    fun onCommit(
-        notifId: Long,
-        valid: Boolean,
-    ) {}
-
-    fun onInspectionExpired(notifId: Long)
-}
-
 internal object InternalSnapshotGuard {
     private val activeDepths = ConcurrentHashMap<Long, AtomicInteger>()
     private val activePlatformTids = ConcurrentHashMap<Int, AtomicInteger>()
