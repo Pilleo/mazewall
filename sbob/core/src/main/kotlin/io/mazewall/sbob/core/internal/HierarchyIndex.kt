@@ -18,6 +18,7 @@ import java.lang.classfile.MethodModel
 internal class HierarchyIndex(
     private val universe: ClasspathUniverse,
     private val jdkIndex: JdkRuntimeIndex,
+    val sinkCatalog: SinkCatalogTable = SinkCatalog.DEFAULT,
 ) {
     private val parsedModels = HashMap<String, ClassModel>()
     private val subtypesMap = HashMap<String, MutableSet<String>>()
@@ -29,7 +30,7 @@ internal class HierarchyIndex(
     private val methodSignaturesCache = HashMap<String, Set<MethodSignature>>()
     private val sourceFileCache = HashMap<String, String?>()
     private val sinkSubtypesCache: Set<String> by lazy(LazyThreadSafetyMode.NONE) {
-        SinkCatalog.knownSinkOwners
+        sinkCatalog.knownSinkOwners
             .flatMapTo(HashSet()) { owner -> subtypesOf(owner) }
             .filterTo(HashSet()) { it in parsedModels }
     }

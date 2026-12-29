@@ -148,6 +148,8 @@ pitest {
             "io.mazewall.sbob.core.XrayLoaderAndRendererPitestTest",
             "io.mazewall.sbob.core.XrayDiffAndCodecPitestTest",
             "io.mazewall.sbob.core.XrayProvenanceAndSarifPitestTest",
+            "io.mazewall.sbob.core.XrayPhase2ReachabilityAndSinksTest",
+            "io.mazewall.sbob.core.XrayPolicyAndComparePitestTest",
             "io.mazewall.sbob.core.DependencyXrayUrlSinkRegressionTest",
             "io.mazewall.sbob.core.DependencyXrayUrlSinkRound3Test",
             "io.mazewall.sbob.core.EnforcementReadinessAnalyzerTest",

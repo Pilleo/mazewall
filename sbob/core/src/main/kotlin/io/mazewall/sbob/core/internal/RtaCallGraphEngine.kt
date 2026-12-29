@@ -59,6 +59,7 @@ internal object RtaCallGraphEngine {
         private val witnessParents: Map<MethodSignature, MethodSignature?>,
         /** Visited non-JDK `ACC_NATIVE` methods across Pass A and Pass B. */
         val nativeMethods: Set<MethodSignature> = emptySet(),
+        val witnessParentLines: Map<MethodSignature, Int?> = emptyMap(),
     ) : CallGraphView {
         override fun methodEffects(method: MethodSignature): Set<JvmEffect> = methodEffectsMap[method].orEmpty()
 
@@ -71,6 +72,35 @@ internal object RtaCallGraphEngine {
                 current = witnessParents[current]
             }
             return chain.asReversed()
+        }
+
+        /**
+         * Returns per-hop `SourceFile:line` (or `SourceFile` / `null`) locations aligned 1:1 with
+         * [witnessPath] for [targetMethod]. Leaf hops emit only the validated `SourceFile` basename.
+         */
+        internal fun witnessHopLocations(
+            targetMethod: MethodSignature,
+            hierarchy: HierarchyIndex,
+        ): List<String?> {
+            val hops = mutableListOf<MethodSignature>()
+            var current: MethodSignature? = targetMethod
+            val visited = HashSet<MethodSignature>()
+            while (current != null && visited.add(current)) {
+                hops.add(current)
+                current = witnessParents[current]
+            }
+            val ordered = hops.asReversed()
+            return ordered.mapIndexed { idx, hop ->
+                val sourceFile = hierarchy.sourceFileOf(hop.owner)
+                if (sourceFile == null) {
+                    null
+                } else if (idx < ordered.lastIndex) {
+                    val callLine = witnessParentLines[ordered[idx + 1]]?.takeIf { it > 0 }
+                    if (callLine != null) "$sourceFile:$callLine" else sourceFile
+                } else {
+                    sourceFile
+                }
+            }
         }
     }
 
@@ -207,6 +237,7 @@ internal object RtaCallGraphEngine {
             methodEffectsMap = passA.methodEffects,
             witnessParents = passA.witnessParents,
             nativeMethods = nativeMethods,
+            witnessParentLines = passA.witnessParentLines,
         )
 
     data class SliceOptions(
@@ -303,12 +334,15 @@ internal object RtaCallGraphEngine {
         )
     }
 
-    /** Runs one raw uncapped RTA pass seeding every declared method with all built-in suppressions disabled. */
+    /** Runs one raw uncapped RTA pass with all built-in suppressions disabled (defaults to every declared method). */
     fun analyzeSinglePassRaw(
         universe: ClasspathUniverse,
         jdkIndex: JdkRuntimeIndex,
+        sinkCatalog: SinkCatalogTable = SinkCatalog.DEFAULT,
+        roots: Set<MethodSignature>? = null,
+        initialInstantiated: Set<String> = universe.allClassNames,
+        hierarchy: HierarchyIndex = HierarchyIndex(universe, jdkIndex, sinkCatalog),
     ): AnalysisOutcome {
-        val hierarchy = HierarchyIndex(universe, jdkIndex)
         val ctx =
             RtaPassContext(
                 hierarchy = hierarchy,
@@ -320,19 +354,23 @@ internal object RtaCallGraphEngine {
                 appClasses = universe.allClassNames,
                 librarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
                 disableBuiltinSuppressions = true,
+                sinkCatalog = sinkCatalog,
             )
-        val allRoots = sortedSetOf<MethodSignature>()
-        for (cls in universe.allClassNames) {
-            allRoots.addAll(hierarchy.methodSignaturesForClass(cls))
-        }
+        val effectiveRoots =
+            roots
+                ?: sortedSetOf<MethodSignature>().also { allRoots ->
+                    for (cls in universe.allClassNames) {
+                        allRoots.addAll(hierarchy.methodSignaturesForClass(cls))
+                    }
+                }
         val passOutput =
             RtaPassRunner(
                 ctx = ctx,
-                initialInstantiated = universe.allClassNames,
+                initialInstantiated = initialInstantiated,
                 steadyStateNativeOnly = false,
                 recordWitnessParents = true,
                 recordGraphDetails = true,
-            ).run(allRoots)
+            ).run(effectiveRoots)
         val view =
             RtaCallGraphView(
                 reachableClasses = passOutput.reachableClasses,
@@ -346,6 +384,7 @@ internal object RtaCallGraphEngine {
                 methodEffectsMap = passOutput.methodEffects,
                 witnessParents = passOutput.witnessParents,
                 nativeMethods = passOutput.nativeMethods,
+                witnessParentLines = passOutput.witnessParentLines,
             )
         return AnalysisOutcome(
             callGraph = view,
@@ -388,6 +427,7 @@ internal object RtaCallGraphEngine {
                 appClasses = universe.allClassNames,
                 librarySummaries = LibraryCapabilityResolver.ResolvedLibrarySummaries.EMPTY,
                 disableBuiltinSuppressions = true,
+                sinkCatalog = hierarchy.sinkCatalog,
             )
         return RtaPassRunner(
             ctx = ctx,

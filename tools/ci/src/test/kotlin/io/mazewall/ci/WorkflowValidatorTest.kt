@@ -573,6 +573,77 @@ class WorkflowValidatorTest {
         assertTrue(missingViolations.single().contains(stepNames[0]))
     }
 
+    @Test
+    fun `sbob-xray composite action passes inputs via env, pins upload-sarif, and forwards expected outputs`() {
+        val actionPath = repoRoot.resolve(".github/actions/sbob-xray/action.yml")
+        val doc = WorkflowValidator.loadSingleYamlMapping(actionPath, ".github/actions/sbob-xray/action.yml").getOrThrow()
+        val inputs = doc["inputs"] as Map<*, *>
+        val expectedInputs =
+            setOf(
+                "mode",
+                "cli-jar",
+                "cli-jar-sha256",
+                "target-jar",
+                "target-dir",
+                "baseline",
+                "policy",
+                "extra-sinks",
+                "entry-class",
+                "app-packages",
+                "fail-on-escalation",
+                "allow-partial",
+                "sarif-out",
+                "upload-sarif",
+                "sarif-category",
+                "write-summary",
+                "summary-out",
+            )
+        assertEquals(expectedInputs, inputs.keys)
+        assertEquals(true, (inputs["cli-jar"] as Map<*, *>)["required"])
+
+        val outputs = doc["outputs"] as Map<*, *>
+        assertEquals(setOf("exit-code", "sarif-file", "summary-file"), outputs.keys)
+        for (key in outputs.keys) {
+            assertEquals("\${{ steps.run-xray.outputs.$key }}", (outputs[key] as Map<*, *>)["value"])
+        }
+
+        val runs = doc["runs"] as Map<*, *>
+        assertEquals("composite", runs["using"])
+        val steps = (runs["steps"] as List<*>).map { it as Map<*, *> }
+        val runStep = steps.single { it["id"] == "run-xray" }
+        val runScript = runStep["run"] as String
+        val env = runStep["env"] as Map<*, *>
+        assertFalse(runScript.contains("\${{ inputs."))
+        assertFalse(runScript.contains("\${{ secrets."))
+        assertTrue(runScript.contains("set -euo pipefail"))
+        assertTrue(runScript.contains("sha256sum -c -"))
+        assertEquals(expectedInputs.size, env.size)
+        for (inputKey in expectedInputs) {
+            assertTrue(env.values.contains("\${{ inputs.$inputKey }}"), "Missing env mapping for inputs.$inputKey")
+        }
+
+        val uploadStep = steps.single { it["name"] == "Upload SARIF to GitHub Code Scanning" }
+        assertEquals(
+            "github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c",
+            uploadStep["uses"],
+        )
+        val uploadIf = uploadStep["if"] as String
+        assertTrue(uploadIf.contains("!cancelled()"))
+        assertTrue(uploadIf.contains("inputs.upload-sarif == 'true'"))
+        assertTrue(uploadIf.contains("inputs.mode == 'diff'"))
+        assertTrue(uploadIf.contains("steps.run-xray.outputs.has-sarif == 'true'"))
+
+        val policyDesc = (inputs["policy"] as Map<*, *>)["description"] as String
+        val uploadSarifDesc = (inputs["upload-sarif"] as Map<*, *>)["description"] as String
+        assertTrue(policyDesc.contains("diff mode only"), policyDesc)
+        assertTrue(uploadSarifDesc.contains("diff mode only"), uploadSarifDesc)
+        assertTrue(runScript.contains("! -L \"\$GITHUB_OUTPUT\""))
+        assertTrue(runScript.contains("policy input is only supported when mode is 'diff'"))
+        assertTrue(runScript.contains("upload-sarif is only supported when mode is 'diff'"))
+        assertTrue(runScript.contains("max_bytes=921600"))
+        assertTrue(runScript.contains("append_bounded_summary"))
+    }
+
     private fun findRepoRoot(): Path {
         var current = Path.of(".").toAbsolutePath().normalize()
         while (!Files.exists(current.resolve(".git"))) {

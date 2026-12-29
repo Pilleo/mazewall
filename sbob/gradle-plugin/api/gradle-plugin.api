@@ -281,6 +281,7 @@ public abstract class io/mazewall/sbob/gradle/XrayDiffSbobTask : org/gradle/api/
 	public fun <init> ()V
 	public final fun diffXray ()V
 	public abstract fun getAllowPartial ()Lorg/gradle/api/provider/Property;
+	public abstract fun getAppPackages ()Lorg/gradle/api/provider/ListProperty;
 	public abstract fun getBaselineFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getBaselineTargetPath ()Lorg/gradle/api/provider/Property;
 	public abstract fun getCandidateFile ()Lorg/gradle/api/file/RegularFileProperty;
@@ -290,6 +291,8 @@ public abstract class io/mazewall/sbob/gradle/XrayDiffSbobTask : org/gradle/api/
 	public abstract fun getDiffSarifFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getDiffTextFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getEffectiveBaselineFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getEntryClass ()Lorg/gradle/api/provider/Property;
+	public abstract fun getExtraSinksFiles ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getFailOnEscalation ()Lorg/gradle/api/provider/Property;
 	public abstract fun getGithubSummaryFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getImageArchive ()Lorg/gradle/api/file/RegularFileProperty;
@@ -298,6 +301,7 @@ public abstract class io/mazewall/sbob/gradle/XrayDiffSbobTask : org/gradle/api/
 	public abstract fun getMaxWitnessesPerCategory ()Lorg/gradle/api/provider/Property;
 	public abstract fun getOciLayoutDir ()Lorg/gradle/api/file/DirectoryProperty;
 	public abstract fun getPlatform ()Lorg/gradle/api/provider/Property;
+	public abstract fun getPolicyFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getRootfsDir ()Lorg/gradle/api/file/DirectoryProperty;
 	public abstract fun getScanDir ()Lorg/gradle/api/file/DirectoryProperty;
 	public abstract fun getSubjectName ()Lorg/gradle/api/provider/Property;
@@ -310,7 +314,10 @@ public abstract class io/mazewall/sbob/gradle/XrayDiffSbobTask : org/gradle/api/
 public abstract class io/mazewall/sbob/gradle/XraySbobTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	public abstract fun getAllowPartial ()Lorg/gradle/api/provider/Property;
+	public abstract fun getAppPackages ()Lorg/gradle/api/provider/ListProperty;
 	public abstract fun getClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getEntryClass ()Lorg/gradle/api/provider/Property;
+	public abstract fun getExtraSinksFiles ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getHtmlReportFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getImageArchive ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getImageTag ()Lorg/gradle/api/provider/Property;
@@ -332,6 +339,7 @@ public abstract class io/mazewall/sbob/gradle/XraySpec {
 	public fun <init> ()V
 	public final fun clearDefaultReports ()V
 	public abstract fun getAllowPartial ()Lorg/gradle/api/provider/Property;
+	public abstract fun getAppPackages ()Lorg/gradle/api/provider/ListProperty;
 	public abstract fun getBaselineFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getCandidateFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
@@ -339,6 +347,8 @@ public abstract class io/mazewall/sbob/gradle/XraySpec {
 	public abstract fun getDiffMarkdownFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getDiffSarifFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getDiffTextFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getEntryClass ()Lorg/gradle/api/provider/Property;
+	public abstract fun getExtraSinksFiles ()Lorg/gradle/api/file/ConfigurableFileCollection;
 	public abstract fun getFailOnEscalation ()Lorg/gradle/api/provider/Property;
 	public abstract fun getGithubSummaryFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getHtmlReportFile ()Lorg/gradle/api/file/RegularFileProperty;
@@ -352,6 +362,7 @@ public abstract class io/mazewall/sbob/gradle/XraySpec {
 	public abstract fun getMaxWitnessesPerCategory ()Lorg/gradle/api/provider/Property;
 	public abstract fun getOciLayoutDir ()Lorg/gradle/api/file/DirectoryProperty;
 	public abstract fun getPlatform ()Lorg/gradle/api/provider/Property;
+	public abstract fun getPolicyFile ()Lorg/gradle/api/file/RegularFileProperty;
 	public abstract fun getRootfsDir ()Lorg/gradle/api/file/DirectoryProperty;
 	public abstract fun getScanDir ()Lorg/gradle/api/file/DirectoryProperty;
 	public abstract fun getTargetJdkHome ()Lorg/gradle/api/file/DirectoryProperty;

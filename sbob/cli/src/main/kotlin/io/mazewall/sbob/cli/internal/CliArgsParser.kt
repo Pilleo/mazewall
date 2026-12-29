@@ -26,7 +26,22 @@ internal data class ParsedCliArgs(
 
 internal object CliArgsParser {
     private val repeatableFlags =
-        setOf("adapter-jar", "app-package", "classes-dir", "dependency-jar", "metadata-repo", "observe-report", "profile", "target")
+        setOf(
+            "adapter-jar",
+            "app-package",
+            "classes-dir",
+            "dependency-jar",
+            "extra-sinks",
+            "metadata-repo",
+            "observe-report",
+            "profile",
+            "report",
+            "target",
+        )
+    private val perCommandRepeatableFlags: Map<String, Set<String>> =
+        mapOf(
+            "xray-compare" to setOf("jar"),
+        )
     private val switchFlags =
         setOf(
             "allow-partial",
@@ -84,7 +99,10 @@ internal object CliArgsParser {
             ),
             "xray" to setOf(
                 "allow-partial",
+                "app-package",
                 "dir",
+                "entry-class",
+                "extra-sinks",
                 "format",
                 "html-out",
                 "image",
@@ -101,9 +119,12 @@ internal object CliArgsParser {
             ),
             "xray-diff" to setOf(
                 "allow-partial",
+                "app-package",
                 "baseline",
                 "candidate",
                 "dir",
+                "entry-class",
+                "extra-sinks",
                 "fail-on-escalation",
                 "format",
                 "github-summary",
@@ -115,12 +136,26 @@ internal object CliArgsParser {
                 "max-witnesses",
                 "output",
                 "platform",
+                "policy",
                 "rootfs-dir",
                 "sarif-out",
                 "target-jdk-home",
                 "text-out",
                 "update-baseline",
                 "write-candidate",
+            ),
+            "xray-compare" to setOf(
+                "allow-partial",
+                "extra-sinks",
+                "format",
+                "jar",
+                "json-out",
+                "markdown-out",
+                "max-witnesses",
+                "output",
+                "report",
+                "target-jdk-home",
+                "text-out",
             ),
             "seal-jar" to (generatorFlags + setOf("input-jar", "output-jar")),
             "seal-classpath-dir" to (generatorFlags + setOf("input-dir", "output-dir")),
@@ -268,7 +303,8 @@ internal object CliArgsParser {
         value: String,
         state: ParseState,
     ) {
-        if (name in repeatableFlags) {
+        val repeatable = name in repeatableFlags || name in perCommandRepeatableFlags[state.subcommand].orEmpty()
+        if (repeatable) {
             state.multis.computeIfAbsent(name) { mutableListOf() }.add(value)
         } else {
             require(name !in state.singles) {

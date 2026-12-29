@@ -32,6 +32,7 @@ internal object XrayBytecodeSweeper {
         val outcome: RtaCallGraphEngine.AnalysisOutcome,
         val acc: XrayArtifactAnalyzer.ArtifactAccumulator,
         val sliceUrlContext: XrayUrlSinkClassifier.SliceUrlContext? = null,
+        val sinkCatalog: SinkCatalogTable = hierarchy.sinkCatalog,
         var currentLine: Int? = null,
     )
 
@@ -42,8 +43,9 @@ internal object XrayBytecodeSweeper {
         prefix: String,
         acc: XrayArtifactAnalyzer.ArtifactAccumulator,
         sliceUrlContext: XrayUrlSinkClassifier.SliceUrlContext? = null,
+        sinkCatalog: SinkCatalogTable = outcome.classHierarchy.sinkCatalog,
     ) {
-        val ctx = SweepContext(ownedClasses, jdkIndex, outcome.classHierarchy, prefix, outcome, acc, sliceUrlContext)
+        val ctx = SweepContext(ownedClasses, jdkIndex, outcome.classHierarchy, prefix, outcome, acc, sliceUrlContext, sinkCatalog)
         for (caller in outcome.callGraph.phaseAMethods) {
             ctx.currentLine = null
             val elements = ctx.hierarchy
@@ -220,7 +222,7 @@ internal object XrayBytecodeSweeper {
             XrayUrlSinkClassifier.filterXrayEffects(
                 caller = caller,
                 sinkCallee = sig,
-                rawEffects = SinkCatalog.effectsForExactCall(sig),
+                rawEffects = ctx.sinkCatalog.effectsForExactCall(sig),
                 hierarchy = ctx.hierarchy,
                 sliceContext = ctx.sliceUrlContext,
                 isCondy = true,

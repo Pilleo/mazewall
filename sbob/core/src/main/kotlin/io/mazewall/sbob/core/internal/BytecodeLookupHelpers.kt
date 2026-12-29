@@ -134,21 +134,23 @@ internal object BytecodeLookupHelpers {
     fun walkSupertypesForSink(
         callee: MethodSignature,
         hierarchy: HierarchyIndex,
+        sinkCatalog: SinkCatalogTable = hierarchy.sinkCatalog,
     ): Set<JvmEffect> {
         val seen = HashSet<String>()
         val pending = ArrayDeque(hierarchy.directSupertypes(callee.owner))
+        val accumulated = sortedSetOf<JvmEffect>()
         while (pending.isNotEmpty()) {
             val cls = pending.removeFirst()
             if (!seen.add(cls)) {
                 continue
             }
-            val fx = SinkCatalog.effectsForExactCall(MethodSignature(cls, callee.name, callee.descriptor))
+            val fx = sinkCatalog.effectsForExactCall(MethodSignature(cls, callee.name, callee.descriptor))
             if (fx.isNotEmpty()) {
-                return fx
+                accumulated.addAll(fx)
             }
             pending.addAll(hierarchy.directSupertypes(cls))
         }
-        return emptySet()
+        return accumulated
     }
 
     /** `RandomAccessFile(path, mode)`: a constant `"r"` mode is read-only; anything else may write. */
@@ -160,20 +162,24 @@ internal object BytecodeLookupHelpers {
     fun classifyChannelOpenEffects(
         elements: List<CodeElement>,
         callIndex: Int,
+        sinkCatalog: SinkCatalogTable = SinkCatalog.DEFAULT,
     ): Set<JvmEffect> =
         BytecodeLookupShared.classifyChannelOpenEffects(
             elements = elements,
             callIndex = callIndex,
             isStatementBoundary = { el -> BytecodeLookupShared.isBaseStatementBoundary(el) },
-            isConfigurableChannelInvoke = ::isConfigurableChannelInvoke,
+            isConfigurableChannelInvoke = { el -> isConfigurableChannelInvoke(el, sinkCatalog) },
         )
 
     fun collectJumpTargets(elements: List<CodeElement>): Set<Label> = BytecodeLookupShared.collectJumpTargets(elements)
 
-    private fun isConfigurableChannelInvoke(el: CodeElement): Boolean {
+    private fun isConfigurableChannelInvoke(
+        el: CodeElement,
+        sinkCatalog: SinkCatalogTable,
+    ): Boolean {
         val invoke = el as? InvokeInstruction ?: return false
         val sig = MethodSignature(invoke.owner().asInternalName(), invoke.name().stringValue(), invoke.typeSymbol().descriptorString())
-        return SinkCatalog.isConfigurableOpenChannel(sig)
+        return sinkCatalog.isConfigurableOpenChannel(sig)
     }
 
     fun resolveForNameConstant(
@@ -474,8 +480,8 @@ internal object BytecodeLookupHelpers {
             internalName: String,
             hierarchy: HierarchyIndex,
         ): Boolean =
-            internalName in SinkCatalog.knownSinkOwners ||
-                hierarchy.supertypesPlusSelf(internalName).any { it in SinkCatalog.knownSinkOwners }
+            internalName in hierarchy.sinkCatalog.knownSinkOwners ||
+                hierarchy.supertypesPlusSelf(internalName).any { it in hierarchy.sinkCatalog.knownSinkOwners }
 
         private fun elementReferencesSink(
             el: CodeElement,
@@ -630,7 +636,7 @@ internal object BytecodeLookupHelpers {
             refc != null ->
                 refc.isPrimitive ||
                     hierarchy.supertypesPlusSelf(descriptorToInternal(refc.descriptorString())).any {
-                        it in SinkCatalog.knownSinkOwners ||
+                        it in hierarchy.sinkCatalog.knownSinkOwners ||
                             it in stage4RefClassEscapeOwners ||
                             EscapeCallClassifier.isJacksonDatabindOwner(it)
                     }
