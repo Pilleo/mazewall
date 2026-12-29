@@ -66,6 +66,10 @@ public interface LoopbackFidelityContract {
 
     fun measureBlob(blob: PortalBlob): Long
 
+    fun produceBlob(size: Int): PortalBlob
+
+    fun transformBlob(input: PortalBlob): PortalBlob
+
     fun checkValue(mode: String): LoopbackGuardedValue
 }
 
@@ -100,6 +104,17 @@ public class LoopbackFidelityImpl : LoopbackFidelityContract {
             }
         }
         return total
+    }
+
+    override fun produceBlob(size: Int): PortalBlob {
+        val bytes = ByteArray(size) { ((it * 31) xor (it ushr 8)).toByte() }
+        return PortalBlob.fromStream(java.io.ByteArrayInputStream(bytes), size.toLong())
+    }
+
+    override fun transformBlob(input: PortalBlob): PortalBlob {
+        val raw = input.asInputStream().use { it.readAllBytes() }
+        val inverted = ByteArray(raw.size) { index -> (raw[index].toInt() xor 0x5A).toByte() }
+        return PortalBlob.fromBytes(inverted)
     }
 
     override fun checkValue(mode: String): LoopbackGuardedValue = LoopbackGuardedValue.of(mode)

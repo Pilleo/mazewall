@@ -161,10 +161,6 @@ public class RawPortal private constructor(
 
         init {
             RawPortalProtocol.validateHandlerClassName(handlerClassName)
-            if (runtimePaths != null) {
-                val _ = RawPortalClasspathValidation.validateWorkerRuntimeClasspath(runtimePaths, containmentPolicy)
-            }
-            val _ = RawPortalClasspathValidation.validateHandlerClasspath(handlerPaths, containmentPolicy)
         }
 
         public fun limits(limits: PortalRuntimeLimits): Builder = apply { this.limits = limits }
@@ -199,7 +195,12 @@ public class RawPortal private constructor(
                 runtimePaths?.let { RawPortalClasspathValidation.validateWorkerRuntimeClasspath(it, containmentPolicy) }
                     ?: Portals.discoverValidatedRuntimeModules(containmentPolicy)
             val validatedHandlers = RawPortalClasspathValidation.validateHandlerClasspath(handlerPaths, containmentPolicy)
-            val effectiveLimits = if (grantRoots.isEmpty) limits.copy(maxCapabilities = 0) else limits
+            val effectiveLimits =
+                if (grantRoots.isEmpty || !containmentPolicy.osContainmentActive) {
+                    limits.copy(maxCapabilities = 0)
+                } else {
+                    limits
+                }
             val issuer = PortalGrantIssuer()
             val policy =
                 PortalBrokerPolicy(
@@ -207,6 +208,7 @@ public class RawPortal private constructor(
                     restartBudget = restartBudget,
                     grantIssuer = issuer,
                     rawLaunch = RawPortalLaunchSpec(handlerClassName, validatedHandlers),
+                    containmentPolicy = containmentPolicy,
                 )
 
             @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [ownership-transfer] Broker is rolled back on startup failure and otherwise owned by the returned RawPortal.

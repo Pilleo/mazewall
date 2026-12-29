@@ -1,3 +1,12 @@
+public abstract interface class io/mazewall/portal/worker/PortalNativeDispatcher {
+	public abstract fun dispatch (I[BLjava/util/List;)[B
+}
+
+public final class io/mazewall/portal/worker/PortalNativeWorker {
+	public static final field INSTANCE Lio/mazewall/portal/worker/PortalNativeWorker;
+	public static final fun run ([Ljava/lang/String;Lio/mazewall/portal/worker/PortalNativeDispatcher;)V
+}
+
 public final class io/mazewall/portal/worker/PortalWorkerConstructionContext {
 	public final fun construct (Ljava/lang/Class;)Ljava/lang/Object;
 	public final fun construct (Ljava/lang/String;)Ljava/lang/Object;

@@ -1,6 +1,7 @@
 package io.mazewall.portal.internal
 
 import io.mazewall.platform.fd.ResourceRetirement
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.platform.socket.SocketManager
@@ -21,6 +22,12 @@ internal data class WorkerRetirementSpec(
     val unstoppedMessage: String,
 )
 
+/** Broker-wide manager handles used during worker resource retirement. */
+internal class WorkerRetirementServices(
+    val sockets: SocketManager,
+    val cgroups: PortalCgroupController,
+)
+
 /**
  * Shared 6-resource retirement helper unifying [StartupRetirement] and [SlotDestroyer]
  * so worker channel, listener socket, OS process, cgroup, output pump, and endpoint/scratch
@@ -33,17 +40,17 @@ internal object WorkerResourceBundle {
     fun retireInto(
         tracker: WorkerRetirementTracker,
         cleanup: ResourceRetirement,
-        sockets: SocketManager,
-        cgroups: PortalCgroupController,
+        services: WorkerRetirementServices,
         deadline: Deadline?,
         spec: WorkerRetirementSpec,
         output: InputStream?,
         audit: PortalAuditSession?,
         endpoint: PrivateUnixEndpoint?,
+        devEndpoint: Retireable? = null,
         failures: MutableList<BrokerCleanupFailure>,
     ) {
-        tracker.retireChannel(cleanup, "${spec.labelPrefix} channel", sockets, deadline, spec.finalizeAbsent, failures)
-        tracker.retireServer(cleanup, "${spec.labelPrefix} listener socket", sockets, spec.finalizeAbsent, failures)
+        tracker.retireChannel(cleanup, "${spec.labelPrefix} channel", services.sockets, deadline, spec.finalizeAbsent, failures)
+        tracker.retireServer(cleanup, "${spec.labelPrefix} listener socket", services.sockets, spec.finalizeAbsent, failures)
         tracker.retireProcess(
             cleanup = cleanup,
             label = "${spec.labelPrefix} process",
@@ -52,7 +59,7 @@ internal object WorkerResourceBundle {
             finalizeAbsent = spec.finalizeAbsent,
             failures = failures,
         )
-        tracker.retireCgroup(cleanup, "${spec.labelPrefix} cgroup", cgroups, spec.finalizeAbsent, failures)
+        tracker.retireCgroup(cleanup, "${spec.labelPrefix} cgroup", services.cgroups, spec.finalizeAbsent, failures)
         tracker.retirePump(
             cleanup = cleanup,
             label = "${spec.labelPrefix} output",
@@ -64,14 +71,10 @@ internal object WorkerResourceBundle {
         )
         tracker.retireEndpoint(
             cleanup = cleanup,
-            label = spec.labelPrefix,
+            spec = spec,
             audit = audit,
-            auditCanary = spec.auditCanary,
-            landlockCanary = spec.landlockCanary,
             endpoint = endpoint,
-            finalizeAbsent = spec.finalizeAbsent,
-            scratchDir = spec.scratchDir,
-            nativeLibDir = spec.nativeLibDir,
+            devEndpoint = devEndpoint,
             failures = failures,
         )
     }

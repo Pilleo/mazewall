@@ -27,6 +27,7 @@ public class PortalRuntimeConfig private constructor(
     public val requiredLaunchProfiles: Set<String> = java.util.Set.copyOf(builder.requiredLaunchProfilesValue)
     public val nativeLibrary: PortalNativeLibrarySpec? = builder.nativeLibraryValue
     public val nativeLibraries: Map<String, PortalNativeLibrarySpec> = java.util.Map.copyOf(builder.nativeLibrariesValue)
+    public val containmentPolicy: PortalContainmentPolicy = builder.containmentPolicyValue
 
     public constructor(
         manifests: List<PortalServiceManifest>,
@@ -73,6 +74,7 @@ public class PortalRuntimeConfig private constructor(
             .requiredLaunchProfiles(requiredLaunchProfiles)
             .nativeLibrary(nativeLibrary)
             .nativeLibraries(nativeLibraries)
+            .containmentPolicy(containmentPolicy)
 
     /** Computes configured capacity without resolving artifacts or opening workers. */
     public fun capacityPlan(): PortalCapacityPlan = PortalCapacityPlan.from(this)
@@ -91,9 +93,23 @@ public class PortalRuntimeConfig private constructor(
     internal fun profile(manifest: PortalServiceManifest): PortalWorkerProfile = workerProfiles[manifest.policyProfile] ?: throw PortalWorkerProfileUnavailableException(manifest.policyProfile)
 
     internal fun validateProfiles() {
+        PortalContainmentPolicy.requireAllowed(containmentPolicy)
+        if (containmentPolicy == PortalContainmentPolicy.CrossPlatformDevOnly) {
+            require(grantRoots.isEmpty) {
+                "PortalContainmentPolicy.CrossPlatformDevOnly does not support non-empty PortalGrantRoots"
+            }
+            require(cgroupRoot == null) {
+                "PortalContainmentPolicy.CrossPlatformDevOnly does not support Linux cgroups"
+            }
+        }
         manifests.forEach { manifest ->
             val profile = profile(manifest)
             val _ = launchProfile(manifest).contract()
+            if (containmentPolicy == PortalContainmentPolicy.CrossPlatformDevOnly) {
+                require(!profile.requiresCgroup) {
+                    "PortalContainmentPolicy.CrossPlatformDevOnly does not support Linux cgroups (profile ${manifest.policyProfile})"
+                }
+            }
             if (profile.requiresCgroup && cgroupRoot == null && launchProfile(manifest).isolatedEndpoint == null) {
                 throw PortalCgroupUnavailableException("profile ${manifest.policyProfile} requires a delegated cgroup root")
             }
@@ -243,6 +259,7 @@ public class PortalRuntimeConfig private constructor(
         internal var requiredLaunchProfilesValue: Set<String> = emptySet()
         internal var nativeLibraryValue: PortalNativeLibrarySpec? = null
         internal var nativeLibrariesValue: Map<String, PortalNativeLibrarySpec> = emptyMap()
+        internal var containmentPolicyValue: PortalContainmentPolicy = PortalContainmentPolicy.LinuxKernelStrict
 
         public fun manifests(manifests: List<PortalServiceManifest>): Builder = apply { this.manifestsValue = java.util.List.copyOf(manifests) }
 
@@ -274,6 +291,8 @@ public class PortalRuntimeConfig private constructor(
                 require(isolationGroup.isNotBlank()) { "portal nativeLibraries isolation group must not be blank" }
                 this.nativeLibrariesValue = java.util.Map.copyOf(this.nativeLibrariesValue + (isolationGroup to nativeLibrary))
             }
+
+        public fun containmentPolicy(containmentPolicy: PortalContainmentPolicy): Builder = apply { this.containmentPolicyValue = containmentPolicy }
 
         public fun build(): PortalRuntimeConfig = PortalRuntimeConfig(this)
     }

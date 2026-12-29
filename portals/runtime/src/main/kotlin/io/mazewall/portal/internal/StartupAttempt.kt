@@ -4,6 +4,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.portal.PortalScratchPolicy
 import io.mazewall.portal.PortalWorkerProfile
@@ -26,6 +27,7 @@ internal sealed interface AttemptPhase {
 
 internal class StartupAttempt(
     val endpoint: PrivateUnixEndpoint?,
+    val devEndpoint: Retireable? = null,
 ) {
     private data class AttemptResources(
         val audit: PortalAuditSession? = null,
@@ -55,10 +57,14 @@ internal class StartupAttempt(
     val fullyRetired: Boolean
         get() = phase is AttemptPhase.Retiring && retirement.allRetired
 
-    fun attachServer(server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?) {
+    fun attachServer(server: BrokerServerTarget?) {
         retirementLock.withLock {
             if (server != null) retirement.attachServer(ResourceSlot.Live(server))
         }
+    }
+
+    fun attachServer(server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?) {
+        attachServer(server?.let(BrokerServerTarget::LinuxFfm))
     }
 
     fun attachProcess(process: PortalWorkerLaunchHandle) {
@@ -79,8 +85,12 @@ internal class StartupAttempt(
         retirementLock.withLock { retirement.attachChannel(ResourceSlot.Live(ChannelTarget.Peer(peer))) }
     }
 
+    fun upgradePeerToChannel(transport: PortalBrokerTransport) {
+        retirementLock.withLock { retirement.attachChannel(ResourceSlot.Live(ChannelTarget.Bound(transport))) }
+    }
+
     fun upgradePeerToChannel(channel: PortalChannel) {
-        retirementLock.withLock { retirement.attachChannel(ResourceSlot.Live(ChannelTarget.Bound(channel))) }
+        upgradePeerToChannel(PortalBrokerTransport.LinuxFfm(channel))
     }
 
     fun attachAudit(session: PortalAuditSession) {

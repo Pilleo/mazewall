@@ -214,7 +214,7 @@ public final class GraalNativeIsolateExecutor implements NativeIsolateExecutor {
             return new NativeIsolateOutcome.GuestFailure("isolate response exceeded maxResponseBytes");
         }
         if (status == STATUS_UNKNOWN_METHOD) {
-            return new NativeIsolateOutcome.GuestFailure("unknown portal method " + methodWire);
+            return new NativeIsolateOutcome.UnknownMethod(methodWire);
         }
         return new NativeIsolateOutcome.GuestFailure("unexpected isolate status " + status);
     }

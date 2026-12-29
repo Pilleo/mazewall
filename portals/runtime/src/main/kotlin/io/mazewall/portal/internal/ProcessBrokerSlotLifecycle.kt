@@ -15,13 +15,11 @@ import io.mazewall.portal.PortalInstanceMode
 import io.mazewall.portal.PortalTenantContext
 import io.mazewall.portal.PortalWorkerLifecycle
 import io.mazewall.portal.SlotRetirementReason
-import io.mazewall.portal.spi.PortalChannel
 import io.mazewall.portal.spi.ProcessBrokerLifecycle
 import io.mazewall.portal.spi.ProcessBrokerLifecycleEvent
 import io.mazewall.portal.spi.ProcessBrokerLifecycleMachine
 import io.mazewall.portal.spi.retirementWaitMillis
 import java.io.InputStream
-import java.nio.file.Path
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ArrayBlockingQueue
@@ -76,13 +74,13 @@ internal sealed interface ChannelTarget {
     ) : ChannelTarget
 
     data class Bound(
-        val channel: PortalChannel,
+        val channel: PortalBrokerTransport,
     ) : ChannelTarget
 }
 
 internal class WorkerRetirementTracker(
     channel: ResourceSlot<ChannelTarget> = ResourceSlot.Pending,
-    server: ResourceSlot<UnixSocketFd> = ResourceSlot.Pending,
+    server: ResourceSlot<BrokerServerTarget> = ResourceSlot.Pending,
     process: ProcessLifecycle = ProcessLifecycle.Pending,
     cgroup: ResourceSlot<PortalCgroupHandle> = ResourceSlot.Pending,
     pump: ResourceSlot<PortalWorkerOutput> = ResourceSlot.Pending,
@@ -90,7 +88,7 @@ internal class WorkerRetirementTracker(
 ) {
     private data class TrackerState(
         val channel: ResourceSlot<ChannelTarget>,
-        val server: ResourceSlot<UnixSocketFd>,
+        val server: ResourceSlot<BrokerServerTarget>,
         val process: ProcessLifecycle,
         val cgroup: ResourceSlot<PortalCgroupHandle>,
         val pump: ResourceSlot<PortalWorkerOutput>,
@@ -101,7 +99,7 @@ internal class WorkerRetirementTracker(
     private var state = TrackerState(channel, server, process, cgroup, pump, endpointRetired)
 
     val channel: ResourceSlot<ChannelTarget> get() = state.channel
-    val server: ResourceSlot<UnixSocketFd> get() = state.server
+    val server: ResourceSlot<BrokerServerTarget> get() = state.server
     val process: ProcessLifecycle get() = state.process
     val cgroup: ResourceSlot<PortalCgroupHandle> get() = state.cgroup
     val pump: ResourceSlot<PortalWorkerOutput> get() = state.pump
@@ -111,7 +109,7 @@ internal class WorkerRetirementTracker(
         state = state.copy(channel = slot)
     }
 
-    fun attachServer(slot: ResourceSlot<UnixSocketFd>) {
+    fun attachServer(slot: ResourceSlot<BrokerServerTarget>) {
         state = state.copy(server = slot)
     }
 
@@ -252,31 +250,28 @@ internal class WorkerRetirementTracker(
 
     fun retireEndpoint(
         cleanup: ResourceRetirement,
-        label: String,
+        spec: WorkerRetirementSpec,
         audit: Retireable?,
-        auditCanary: Path?,
-        landlockCanary: Path?,
         endpoint: PrivateUnixEndpoint?,
-        finalizeAbsent: Boolean,
-        scratchDir: Path? = null,
-        nativeLibDir: Path? = null,
+        devEndpoint: Retireable? = null,
         failures: MutableList<BrokerCleanupFailure>? = null,
     ) {
         if (endpointRetired) return
-        if (!finalizeAbsent) {
-            audit?.let { session -> cleanup.attemptStep("$label audit session", failures) { session.retire() } }
+        if (!spec.finalizeAbsent) {
+            audit?.let { session -> cleanup.attemptStep("${spec.labelPrefix} audit session", failures) { session.retire() } }
             return
         }
         if (
             WorkerResourceRetirement.retireEndpointResources(
                 cleanup = cleanup,
-                label = label,
+                label = spec.labelPrefix,
                 audit = audit,
-                auditCanary = auditCanary,
-                landlockCanary = landlockCanary,
+                auditCanary = spec.auditCanary,
+                landlockCanary = spec.landlockCanary,
                 endpoint = endpoint,
-                scratchDir = scratchDir,
-                nativeLibDir = nativeLibDir,
+                scratchDir = spec.scratchDir,
+                nativeLibDir = spec.nativeLibDir,
+                devEndpoint = devEndpoint,
                 failures = failures,
             )
         ) {

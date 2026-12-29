@@ -5,7 +5,6 @@ package io.mazewall.portal
 import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.enforcer.api.execution.ExecutionDiagnosticState
 import io.mazewall.enforcer.api.execution.ExecutionDiagnostics
-import io.mazewall.platform.MazewallException
 import io.mazewall.platform.fd.CleanupFailures
 import io.mazewall.platform.fd.ResourceRetirement
 import io.mazewall.platform.fd.retireAfter
@@ -13,7 +12,6 @@ import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.platform.process.ProcessLauncher
 import io.mazewall.platform.process.RealProcessLauncher
-import io.mazewall.platform.socket.RealSocketManager
 import io.mazewall.platform.socket.SocketManager
 import io.mazewall.portal.internal.AcquiredWorker
 import io.mazewall.portal.internal.BrokerCleanupFailure
@@ -28,7 +26,9 @@ import io.mazewall.portal.internal.CloseOperation
 import io.mazewall.portal.internal.ClosePreparation
 import io.mazewall.portal.internal.EncodedCallEnv
 import io.mazewall.portal.internal.IncompleteBrokerCleanupException
+import io.mazewall.portal.internal.LazyLinuxSocketManager
 import io.mazewall.portal.internal.MultiplexedPool
+import io.mazewall.portal.internal.OutboundBlobRequest
 import io.mazewall.portal.internal.PortalBrokerPolicy
 import io.mazewall.portal.internal.PortalCallAdmission
 import io.mazewall.portal.internal.PortalCgroupController
@@ -44,6 +44,7 @@ import io.mazewall.portal.internal.RealPortalCgroupController
 import io.mazewall.portal.internal.SlotDestroyer
 import io.mazewall.portal.internal.StartupHandshake
 import io.mazewall.portal.internal.StartupRetirement
+import io.mazewall.portal.internal.UnsupportedDevSocketManager
 import io.mazewall.portal.internal.WorkerLaunchPreparer
 import io.mazewall.portal.internal.WorkerOwnership
 import io.mazewall.portal.internal.WorkerSlot
@@ -53,22 +54,24 @@ import io.mazewall.portal.internal.awaitBrokerStartup
 import io.mazewall.portal.internal.awaitMaintenance
 import io.mazewall.portal.internal.callAdmittedFlow
 import io.mazewall.portal.internal.invokeEncodedWithAuxiliary
+import io.mazewall.portal.internal.invokeOutboundBlobFlow
 import io.mazewall.portal.internal.markSlotProtocolViolation
 import io.mazewall.portal.internal.newBrokerCallContext
 import io.mazewall.portal.internal.raiseBrokerFailure
 import io.mazewall.portal.internal.resolveBrokerIsolationGroup
 import io.mazewall.portal.internal.spawnWorkerFlow
 import io.mazewall.portal.internal.spawnWorkerWithJfr
+import io.mazewall.portal.internal.validateBrokerConfiguration
 import io.mazewall.portal.spi.PortalGenerationCaptures
 import io.mazewall.portal.spi.PortalGrantProvenance
 import io.mazewall.portal.spi.PortalInternalMethods
-import io.mazewall.portal.spi.PortalLaunchPreparationMode
 import io.mazewall.portal.spi.PortalWorkerLaunch
 import io.mazewall.portal.spi.ProcessBrokerLifecycle
 import io.mazewall.portal.spi.ProcessBrokerLifecycleEvent
 import io.mazewall.portal.spi.ProcessBrokerLifecycleMachine
 import io.mazewall.portal.spi.ProcessBrokerLifecycleTransition
 import io.mazewall.portal.spi.openGrantedRead
+import io.mazewall.portal.wire.PortalAuxiliaryDescriptors
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
 import io.mazewall.portal.wire.PortalWireBroker
@@ -99,7 +102,7 @@ import java.util.logging.Logger
 @MazewallInternal
 public class ProcessBroker internal constructor(
     private val limits: PortalRuntimeLimits = PortalRuntimeLimits(),
-    sockets: SocketManager = RealSocketManager,
+    sockets: SocketManager = LazyLinuxSocketManager,
     launcher: ProcessLauncher = RealProcessLauncher,
     workerClasspath: String = defaultWorkerClasspath(),
     private val workerProfile: PortalWorkerProfile = PortalWorkerProfile(),
@@ -113,7 +116,7 @@ public class ProcessBroker internal constructor(
     @MazewallInternal
     public constructor(
         limits: PortalRuntimeLimits = PortalRuntimeLimits(),
-        sockets: SocketManager = RealSocketManager,
+        sockets: SocketManager = LazyLinuxSocketManager,
         launcher: ProcessLauncher = RealProcessLauncher,
         workerClasspath: String = defaultWorkerClasspath(),
         workerProfile: PortalWorkerProfile = PortalWorkerProfile(),
@@ -138,32 +141,15 @@ public class ProcessBroker internal constructor(
     private val launchContract = launchProfile.contract()
 
     init {
-        require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.workers == 1) { "stateful Portal groups require exactly one worker" }
-        require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || workerProfile.maxConcurrencyPerWorker == 1) { "stateful Portal groups do not support maxConcurrencyPerWorker > 1" }
-        require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.recyclePolicy is PortalRecyclePolicy.Reuse) { "stateful Portal groups do not support non-Reuse recyclePolicy" }
-        require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.standbyWorkers == 0) { "stateful Portal groups do not support standbyWorkers > 0" }
-        require(policy.instanceMode != PortalInstanceMode.STATEFUL_SINGLETON || limits.minWorkers > 0) { "stateful Portal groups do not support minWorkers == 0" }
-        require(workerProfile.maxConcurrencyPerWorker == 1 || limits.recyclePolicy is PortalRecyclePolicy.Reuse) { "maxConcurrencyPerWorker > 1 does not support non-Reuse recyclePolicy" }
-        require(workerProfile.maxConcurrencyPerWorker == 1 || limits.minWorkers == limits.workers) { "multiplexed portal workers do not support elastic minWorkers < workers" }
-        require(policy.nativeImage == null || workerProfile.maxConcurrencyPerWorker == 1) { "native image portal workers do not support maxConcurrencyPerWorker > 1" }
-        require(!workerProfile.requiresCgroup || cgroupRoot != null || launchProfile.isolatedEndpoint != null) {
-            "limited portal worker profile requires a delegated cgroup root"
-        }
-        require(launchProfile.isolatedEndpoint == null || policy.audit == null) {
-            "isolated portal launch does not support a broker-owned denial collector"
-        }
-        require(launchProfile.isolatedEndpoint == null || policy.scratchPolicy is PortalScratchPolicy.Disabled) {
-            "isolated portal launch does not support ephemeral scratch directories"
-        }
-        require(launchProfile.sealedSpawnerOverride == null || policy.audit == null) { "sealed spawner does not support a denial collector" }
-        require(launchProfile.sealedSpawnerOverride == null || policy.scratchPolicy is PortalScratchPolicy.Disabled) {
-            "sealed spawner does not support broker ephemeral scratch"
-        }
-        policy.validateLaunchPolicy(
-            hasWorkerLaunch = workerLaunch != null,
-            hasIsolatedEndpoint = launchProfile.isolatedEndpoint != null,
-            isStrictLaunch = launchContract.preparationMode == PortalLaunchPreparationMode.STRICT,
-            hasScopedGrantRoots = grantRoots.isScoped,
+        validateBrokerConfiguration(
+            limits = limits,
+            workerProfile = workerProfile,
+            cgroupRoot = cgroupRoot,
+            grantRoots = grantRoots,
+            policy = policy,
+            workerLaunch = workerLaunch,
+            launchProfile = launchProfile,
+            preparationMode = launchContract.preparationMode,
         )
     }
 
@@ -209,12 +195,18 @@ public class ProcessBroker internal constructor(
         acceptedHandoffs = Collections.newSetFromMap(ConcurrentHashMap()),
         lifecycleGate = Any(),
     )
+    private val effectiveSockets: SocketManager =
+        if (sockets === LazyLinuxSocketManager && policy.containmentPolicy == PortalContainmentPolicy.CrossPlatformDevOnly) {
+            UnsupportedDevSocketManager
+        } else {
+            sockets
+        }
     private val isolationGroup = resolveBrokerIsolationGroup(workerLaunch, policy)
     private val deathDispatcher = PortalDeathDispatcher(logger)
     private val lifecycleCounters = PortalLifecycleCounters()
-    private val startupRetirement = StartupRetirement(sockets, cgroupController, logger)
+    private val startupRetirement = StartupRetirement(effectiveSockets, cgroupController, logger)
     private val slotDestroyer = SlotDestroyer(
-        sockets,
+        effectiveSockets,
         cgroupController,
         registries,
         logger,
@@ -242,7 +234,7 @@ public class ProcessBroker internal constructor(
         workerProfile = workerProfile,
         launchContract = launchContract,
         limits = limits,
-        sockets = sockets,
+        sockets = effectiveSockets,
         acceptedHandoffs = registries.acceptedHandoffs,
         retireHandoff = workerOwnership::retireHandoff,
     )
@@ -261,7 +253,7 @@ public class ProcessBroker internal constructor(
     )
     private val spawnContext = BrokerSpawnContext(
         limits = limits,
-        sockets = sockets,
+        sockets = effectiveSockets,
         policy = policy,
         launchProfile = launchProfile,
         workerProfile = workerProfile,
@@ -311,6 +303,7 @@ public class ProcessBroker internal constructor(
             }
 
     public fun start() {
+        PortalContainmentPolicy.requireAllowed(policy.containmentPolicy)
         synchronized(registries.lifecycleGate) {
             val current = runtimeState
             val next = ProcessBrokerLifecycleMachine.evaluate(current.lifecycle, ProcessBrokerLifecycleEvent.StartRequested)
@@ -434,6 +427,26 @@ public class ProcessBroker internal constructor(
             replies.encoded(method, granted, encode, { decodeReply(it)() }) { it }
         }
 
+    /** Generated entry for outbound PortalBlob returns (memfd on Linux, inline fallback on CrossPlatformDevOnly). */
+    @MazewallInternal
+    @MazewallExperimental
+    public override fun invokeOutboundBlob(
+        method: PortalMethod,
+        vararg granted: Capability.ReadFd,
+        encode: ((PortalRequestWriter) -> Unit)?,
+        maxBulkOutputBytes: Long,
+    ): PortalBlob =
+        invokeOutboundBlobFlow(
+            callContext,
+            policy,
+            limits,
+            admission,
+            OWNED_WIRE_COPIES,
+            ::newRequestWriter,
+            { runtimeState.lifecycle == ProcessBrokerLifecycle.Running },
+            OutboundBlobRequest(method, granted, encode, maxBulkOutputBytes),
+        )
+
     /** Creates a bounded request writer honoring this broker's configured request payload limit. */
     public fun newRequestWriter(): PortalRequestWriter = PortalRequestWriter(maxBytes = limits.maxRequestBytes)
 
@@ -550,7 +563,17 @@ public class ProcessBroker internal constructor(
             decodeReply: (ByteArray) -> D,
             finish: (D) -> T,
         ): T {
-            val env = EncodedCallEnv(admission, policy.requestBytes, OWNED_WIRE_COPIES, limits.maxCapabilities, ::newRequestWriter) { runtimeState.lifecycle == ProcessBrokerLifecycle.Running }
+            val allowAuxFds = policy.containmentPolicy.osContainmentActive && PortalAuxiliaryDescriptors.isLinuxHost
+            val env =
+                EncodedCallEnv(
+                    admission = admission,
+                    requestBytes = policy.requestBytes,
+                    ownedWireCopies = OWNED_WIRE_COPIES,
+                    maxCapabilities = limits.maxCapabilities,
+                    newWriter = ::newRequestWriter,
+                    allowAuxiliaryFds = allowAuxFds,
+                    isBrokerRunning = { runtimeState.lifecycle == ProcessBrokerLifecycle.Running },
+                )
             val deadline = PortalInvocationRetirement.deadline(this@ProcessBroker)
             return invokeEncodedWithAuxiliary(env, granted, deadline, encode, { p, f, a, d, l -> callAdmitted(method, p, f, { finish(decodeReply(it)) }, d, l, a) }) { it }
         }
@@ -604,11 +627,16 @@ public class ProcessBroker internal constructor(
             grants: List<Capability.ReadFd>,
             encode: () -> ByteArray,
         ): ByteArray {
-            rejectDuplicateGrants(grants)
+            io.mazewall.portal.internal
+                .rejectDuplicatePortalGrants(grants)
             return admission.withAdmission(exactWireBytes, grants.size, PortalInvocationRetirement.deadline(this@ProcessBroker)) { deadline ->
                 policy.requestBytes.reserve(OWNED_WIRE_COPIES * exactWireBytes.toLong()).retireAfter { reservation ->
                     val resources = PortalSnapshotResources(reservation, deadline)
-                    executeWithSnapshotResources(resources, grants) {
+                    io.mazewall.portal.internal.executeWithPortalSnapshotResources(
+                        resources = resources,
+                        grants = grants,
+                        aborted = { runtimeState.lifecycle != ProcessBrokerLifecycle.Running },
+                    ) {
                         admission.withReplyLease(raw = true, deadline = deadline) { replyLease ->
                             val payload = encode()
                             check(payload.size == exactWireBytes) {
@@ -621,68 +649,17 @@ public class ProcessBroker internal constructor(
             }
         }
 
-        private fun rejectDuplicateGrants(grants: List<Capability.ReadFd>) {
-            if (grants.size <= 1) return
-            val seen = Collections.newSetFromMap(java.util.IdentityHashMap<Capability.ReadFd, Boolean>())
-            for (grant in grants) {
-                if (!seen.add(grant)) {
-                    throw PortalCallException("duplicate Capability.ReadFd in portal call", PortalInvocationEvidence.NOT_STARTED)
-                }
-            }
-        }
-
-        private fun executeWithSnapshotResources(
-            resources: PortalSnapshotResources,
-            grants: List<Capability.ReadFd>,
-            action: () -> ByteArray,
-        ): ByteArray =
-            io.mazewall.platform.fd.ResourceRetirement.runWithCleanup(
-                action = {
-                    duplicateGrantsOrFailClosed(resources, grants)
-                    action()
-                },
-                cleanup = {
-                    attempt {
-                        val retirement = resources.retire()
-                        retirement.failure?.let { throw it }
-                        check(retirement.complete) { "failed to retire portal request grants" }
-                    }
-                },
-            )
-
-        private fun duplicateGrantsOrFailClosed(
-            resources: PortalSnapshotResources,
-            grants: List<Capability.ReadFd>,
-        ) {
-            try {
-                resources.duplicate(grants) { runtimeState.lifecycle != ProcessBrokerLifecycle.Running }
-            } catch (unavailable: IllegalStateException) {
-                throwGrantNotStarted(unavailable, "portal capability is unavailable")
-            } catch (unavailable: MazewallException) {
-                throwGrantNotStarted(unavailable, "portal capability is unavailable")
-            } catch (io: java.io.IOException) {
-                throwGrantNotStarted(io, "portal capability admission failed")
-            }
-        }
-
-        private fun throwGrantNotStarted(
-            cause: Throwable,
-            fallbackMessage: String,
-        ): Nothing {
-            throw PortalCallException(cause.message ?: fallbackMessage, PortalInvocationEvidence.NOT_STARTED, cause)
-        }
+        @OptIn(MazewallExperimental::class)
+        private fun <T> callAdmitted(
+            method: PortalMethod,
+            payload: ByteArray,
+            fds: List<Capability.ReadFd>,
+            decodeReply: (ByteArray) -> T,
+            deadline: Deadline,
+            replyLease: io.mazewall.portal.wire.PortalReplyBudget.ReplyLease? = null,
+            auxiliary: List<PortalBlob> = emptyList(),
+        ): T = callAdmittedFlow(callContext, method, payload, fds, decodeReply, deadline, replyLease, auxiliary)
     }
-
-    @OptIn(MazewallExperimental::class)
-    private fun <T> callAdmitted(
-        method: PortalMethod,
-        payload: ByteArray,
-        fds: List<Capability.ReadFd>,
-        decodeReply: (ByteArray) -> T,
-        deadline: Deadline,
-        replyLease: io.mazewall.portal.wire.PortalReplyBudget.ReplyLease? = null,
-        auxiliary: List<PortalBlob> = emptyList(),
-    ): T = callAdmittedFlow(callContext, method, payload, fds, decodeReply, deadline, replyLease, auxiliary)
 
     // SUPPRESSION-RATIONALE: [cleanup-boundary] Capture any teardown Throwable without clearing interrupts so lifecycle and close waiters settle.
     @Suppress("TooGenericExceptionCaught")

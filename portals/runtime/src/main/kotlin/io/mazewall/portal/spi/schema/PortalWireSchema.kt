@@ -161,6 +161,9 @@ public object PortalWireSchema {
                     shape(parameter.kind)
                 }
                 token(method.reply.nullable.toString())
+                if (method.reply.kind is Kind.Blob) {
+                    token("OUTBOUND_BLOB")
+                }
                 shape(method.reply.kind)
                 val exceptions = method.exceptionTypeNames.sorted()
                 token(exceptions.size.toString())

@@ -17,7 +17,7 @@ internal data class PortalServiceSchema(
     val methods: List<PortalMethodSchema>,
 ) {
     val hasBlobParameters: Boolean
-        get() = methods.any { it.request.blobCount > 0 }
+        get() = methods.any { it.request.blobCount > 0 || it.reply.kind is Kind.Blob }
 
     init {
         require(service.isInterface)
@@ -84,14 +84,19 @@ internal data class PortalServiceSchema(
                 ) { "scoped Portal methods require directly declared ReadFd slots: ${service.name}.${method.name}" }
             }
             val request = PortalRequestSchema(java.util.List.copyOf(parameters))
-            require(request.capabilityCount + request.blobCount <= io.mazewall.portal.spi.PortalFrame.MAX_FDS) {
-                "portal method ${service.name}.${method.name} declares ${request.capabilityCount + request.blobCount} FD parameters " +
-                    "(${request.capabilityCount} ReadFd, ${request.blobCount} PortalBlob), exceeding limit ${io.mazewall.portal.spi.PortalFrame.MAX_FDS}"
+            val outboundBlobCount = if (returnKind is Kind.Blob) 1 else 0
+            require(request.capabilityCount + request.blobCount + outboundBlobCount <= io.mazewall.portal.spi.PortalFrame.MAX_FDS) {
+                "portal method ${service.name}.${method.name} declares ${request.capabilityCount + request.blobCount + outboundBlobCount} FD slots " +
+                    "(${request.capabilityCount} ReadFd, ${request.blobCount} inbound PortalBlob, $outboundBlobCount outbound PortalBlob), " +
+                    "exceeding limit ${io.mazewall.portal.spi.PortalFrame.MAX_FDS}"
             }
             val returnNullable =
                 (nullability?.returnNullable ?: false) ||
                     io.mazewall.portal.spi.schema.BoundaryTypes
                         .isMethodReturnNullable(method)
+            require(returnKind !is Kind.Blob || !returnNullable) {
+                "portal PortalBlob return type must be non-null: ${service.name}.${method.name}"
+            }
             return PortalMethodSchema(
                 method = method,
                 id = id,
@@ -221,7 +226,10 @@ internal data class PortalMethodSchema(
     val id: Int,
     val request: PortalRequestSchema,
     val reply: PortalReplySchema,
-)
+) {
+    val hasAuxiliaryDescriptors: Boolean
+        get() = request.hasAuxiliaryDescriptors || reply.kind is Kind.Blob
+}
 
 internal data class PortalRequestSchema(
     val parameters: List<PortalParameterSchema>,

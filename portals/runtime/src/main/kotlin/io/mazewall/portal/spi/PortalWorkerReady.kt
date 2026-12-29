@@ -33,9 +33,11 @@ public data class PortalWorkerReady(
             AsciiRecordCodec.appendField(this, "launch", launch)
             AsciiRecordCodec.appendField(this, "resources", resources)
             AsciiRecordCodec.appendField(this, "policy", policyBaseline)
-            AsciiRecordCodec.appendField(this, "processWide", 1)
-            AsciiRecordCodec.appendField(this, "seccomp", 1)
-            AsciiRecordCodec.appendField(this, "filesystem", 1)
+            val isDevUncontained = policyBaseline == BASELINE_DEV_UNCONTAINED
+            val isSeccompOnly = policyBaseline == BASELINE_SECCOMP_ONLY
+            AsciiRecordCodec.appendField(this, "processWide", if (isDevUncontained) 0 else 1)
+            AsciiRecordCodec.appendField(this, "seccomp", if (isDevUncontained) 0 else 1)
+            AsciiRecordCodec.appendField(this, "filesystem", if (isDevUncontained || isSeccompOnly) 0 else 1)
         }
 
     @MazewallInternal
@@ -45,6 +47,8 @@ public data class PortalWorkerReady(
         public const val BASELINE_PRE_EXEC_ABI1: String = "hotspot-jit-pre-exec-landlock-seccomp-signal-v4"
         public const val BASELINE_PRE_EXEC_SCRATCH_ABI6: String = "hotspot-jit-pre-exec-landlock-scratch-signal-scope-v4"
         public const val BASELINE_PRE_EXEC_SCRATCH_ABI1: String = "hotspot-jit-pre-exec-landlock-scratch-seccomp-signal-v4"
+        public const val BASELINE_SECCOMP_ONLY: String = "hotspot-jit-seccomp-only-v4"
+        public const val BASELINE_DEV_UNCONTAINED: String = "cross-platform-dev-uncontained-v4"
         private const val ABI_IPC_SCOPING = 6
         private val ALLOWED_BASELINES =
             setOf(
@@ -53,6 +57,8 @@ public data class PortalWorkerReady(
                 BASELINE_PRE_EXEC_ABI1,
                 BASELINE_PRE_EXEC_SCRATCH_ABI6,
                 BASELINE_PRE_EXEC_SCRATCH_ABI1,
+                BASELINE_SECCOMP_ONLY,
+                BASELINE_DEV_UNCONTAINED,
             )
         public val METHOD: PortalMethod.Generated = PortalInternalMethods.WORKER_READY
 

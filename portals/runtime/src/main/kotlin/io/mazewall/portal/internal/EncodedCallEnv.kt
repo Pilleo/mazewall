@@ -24,6 +24,8 @@ internal class EncodedCallEnv(
     val maxCapabilities: Int,
     val newWriter: () -> PortalRequestWriter,
     val reservedBlobSlots: Int = 0,
+    val allowAuxiliaryFds: Boolean = PortalAuxiliaryDescriptors.isLinuxHost,
+    val extraReservedFds: Int = 0,
     val isBrokerRunning: () -> Boolean,
 )
 
@@ -36,11 +38,11 @@ internal fun <D, T> invokeEncodedWithAuxiliary(
     callAdmitted: (ByteArray, List<Capability.ReadFd>, List<PortalBlob>, Deadline, PortalReplyBudget.ReplyLease) -> D,
     finish: (D) -> T,
 ): T =
-    env.admission.withAdmission(0, granted.size, ownedDeadline) { deadline ->
+    env.admission.withAdmission(0, granted.size + env.extraReservedFds, ownedDeadline) { deadline ->
         env.requestBytes.reserve(0L).retireAfter { reservation ->
             val maxAuxFds =
-                if (PortalAuxiliaryDescriptors.isLinuxHost) {
-                    maxOf(0, minOf(env.maxCapabilities, PortalFrame.MAX_FDS) - granted.size)
+                if (env.allowAuxiliaryFds) {
+                    maxOf(0, minOf(env.maxCapabilities, PortalFrame.MAX_FDS) - granted.size - env.extraReservedFds)
                 } else {
                     0
                 }
@@ -54,7 +56,16 @@ internal fun <D, T> invokeEncodedWithAuxiliary(
                             val _ = reserveBlobSlots(env.reservedBlobSlots)
                         }
                     }
-            val auxiliary = encodeAndValidateAuxiliary(writer, granted.size, env.maxCapabilities, deadline, env.isBrokerRunning, encode)
+            val auxiliary =
+                encodeAndValidateAuxiliary(
+                    writer = writer,
+                    grantedCount = granted.size,
+                    extraReservedFds = env.extraReservedFds,
+                    maxCapabilities = env.maxCapabilities,
+                    deadline = deadline,
+                    isBrokerRunning = env.isBrokerRunning,
+                    encode = encode,
+                )
             dispatchWithTemporaryAuxiliary(writer, auxiliary, reservation, env.ownedWireCopies, env.admission, granted, deadline, callAdmitted, finish)
         }
     }
@@ -64,6 +75,7 @@ internal fun <D, T> invokeEncodedWithAuxiliary(
 private fun encodeAndValidateAuxiliary(
     writer: PortalRequestWriter,
     grantedCount: Int,
+    extraReservedFds: Int,
     maxCapabilities: Int,
     deadline: Deadline,
     isBrokerRunning: () -> Boolean,
@@ -75,11 +87,11 @@ private fun encodeAndValidateAuxiliary(
             throw PortalCallException("Portal request expired or broker stopped during encoding", PortalInvocationEvidence.NOT_STARTED)
         }
         val aux = writer.drainAuxiliaryDescriptors()
-        val totalFds = grantedCount + aux.size
+        val totalFds = grantedCount + aux.size + extraReservedFds
         if (totalFds > maxCapabilities || totalFds > PortalFrame.MAX_FDS) {
             PortalAuxiliaryDescriptors.closeTemporary(aux)
             throw PortalCallException(
-                "Portal request requires $totalFds descriptors (grants=$grantedCount, auxiliary=${aux.size}), exceeding limit $maxCapabilities",
+                "Portal request requires $totalFds descriptors (grants=$grantedCount, auxiliary=${aux.size}, reserved=$extraReservedFds), exceeding limit $maxCapabilities",
                 PortalInvocationEvidence.NOT_STARTED,
             )
         }

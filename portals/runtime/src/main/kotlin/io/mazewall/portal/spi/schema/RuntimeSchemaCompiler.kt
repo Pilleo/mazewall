@@ -149,6 +149,11 @@ internal object RuntimeSchemaCompiler {
                 BoundaryTypes.kindOfResult(replyType, returnContext, adapters = adapterSpecs)
             }
         val returnNullable = BoundaryTypes.isMethodReturnNullable(method)
+        if (returnKind is BoundaryTypes.Kind.Blob) {
+            require(!returnNullable) {
+                "portal PortalBlob return type must be non-null: ${service.name}.${method.name}"
+            }
+        }
         val parameters =
             resolvedTypes.parameters.mapIndexed { index, paramType ->
                 compileParameter(service, method, index, method.parameters[index], paramType, adapterSpecs)
@@ -156,9 +161,11 @@ internal object RuntimeSchemaCompiler {
         validateScopedReadFdSlots(service, method, parameters)
         val capabilityCount = parameters.count { it.kind is BoundaryTypes.Kind.ReadFd }
         val blobCount = parameters.count { it.kind is BoundaryTypes.Kind.Blob }
-        require(capabilityCount + blobCount <= PortalFrame.MAX_FDS) {
-            "portal method ${service.name}.${method.name} declares ${capabilityCount + blobCount} FD parameters " +
-                "($capabilityCount ReadFd, $blobCount PortalBlob), exceeding limit ${PortalFrame.MAX_FDS}"
+        val outboundBlobCount = if (returnKind is BoundaryTypes.Kind.Blob) 1 else 0
+        require(capabilityCount + blobCount + outboundBlobCount <= PortalFrame.MAX_FDS) {
+            "portal method ${service.name}.${method.name} declares ${capabilityCount + blobCount + outboundBlobCount} FD slots " +
+                "($capabilityCount ReadFd, $blobCount inbound PortalBlob, $outboundBlobCount outbound PortalBlob), " +
+                "exceeding limit ${PortalFrame.MAX_FDS}"
         }
         val declaredExceptions = method.exceptionTypes.map { it.asSubclass(Throwable::class.java) }.sortedBy { it.name }
         return RuntimeMethodSchema(

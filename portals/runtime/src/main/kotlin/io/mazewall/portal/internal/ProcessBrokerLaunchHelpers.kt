@@ -80,6 +80,15 @@ internal sealed interface LaunchMode {
         val preExec: PreExecLaunchMetadata,
         val audit: AuditRegistration?,
     ) : LaunchMode
+
+    data class DirectSeccompOnly(
+        val process: PortalWorkerLaunchHandle,
+        val audit: AuditRegistration?,
+    ) : LaunchMode
+
+    data class DirectDevUncontained(
+        val process: PortalWorkerLaunchHandle,
+    ) : LaunchMode
 }
 
 internal data class PreparedWorkerLaunch(
@@ -95,6 +104,8 @@ internal data class PreparedWorkerLaunch(
             is LaunchMode.DirectLegacy -> mode.process
             is LaunchMode.DirectPreExec -> mode.process
             is LaunchMode.NativeImageFd3 -> mode.process
+            is LaunchMode.DirectSeccompOnly -> mode.process
+            is LaunchMode.DirectDevUncontained -> mode.process
         }
 }
 
@@ -107,10 +118,71 @@ internal fun attachPreparedProcess(
         is LaunchMode.Isolated -> attempt.attachPeer(mode.claim.workerSocket)
         is LaunchMode.SealedSpawnerFd3 -> attempt.attachPeer(mode.claim.workerSocket)
         is LaunchMode.NativeImageFd3 -> attempt.attachPeer(mode.brokerSocket)
-        is LaunchMode.DirectLegacy, is LaunchMode.DirectPreExec -> Unit
+        is LaunchMode.DirectLegacy,
+        is LaunchMode.DirectPreExec,
+        is LaunchMode.DirectSeccompOnly,
+        is LaunchMode.DirectDevUncontained,
+        -> Unit
     }
     attempt.attachProcess(process)
 }
+
+// SUPPRESSION-RATIONALE: [ownership-transfer] Accepted dev socket ownership transfers into PortalBrokerTransport.JdkUnixDev and StartupAttempt.
+@Suppress("MissingUseCall")
+internal fun acquireWorkerTransport(
+    context: BrokerSpawnContext,
+    attempt: StartupAttempt,
+    server: BrokerServerTarget?,
+    process: PortalWorkerLaunchHandle,
+    ep: PrivateUnixEndpoint?,
+    mode: LaunchMode,
+    deadline: Deadline,
+    active: () -> Boolean,
+): Pair<PortalBrokerTransport, PreExecLaunchMetadata?> =
+    when (mode) {
+        is LaunchMode.DirectDevUncontained -> {
+            val devServer =
+                (server as? BrokerServerTarget.JdkUnixDev)?.server
+                    ?: error("CrossPlatformDevOnly launch requires a JdkUnixDomainPortalChannel server")
+            val accepted =
+                devServer.accept(
+                    deadline = deadline,
+                    isAlive = { process.isAlive },
+                    active = active,
+                    sendPayloadLimit = context.limits.maxRequestBytes,
+                    receivePayloadLimit = context.limits.maxResponseBytes,
+                )
+            val transport = PortalBrokerTransport.JdkUnixDev(accepted)
+            attempt.upgradePeerToChannel(transport)
+            check(process.isAlive) { "portal worker exited during handshake" }
+            check(active()) { "portal worker acquisition cancelled" }
+            transport to null
+        }
+        is LaunchMode.Isolated,
+        is LaunchMode.SealedSpawnerFd3,
+        is LaunchMode.NativeImageFd3,
+        is LaunchMode.DirectLegacy,
+        is LaunchMode.DirectPreExec,
+        is LaunchMode.DirectSeccompOnly,
+        -> {
+            val ffmServer = (server as? BrokerServerTarget.LinuxFfm)?.socket
+            val peer = acquireWorkerPeer(context, attempt, ffmServer, process, ep, mode, deadline, active)
+            check(process.isAlive) { "portal worker exited during handshake" }
+            check(active()) { "portal worker acquisition cancelled" }
+            val preExec = verifyPeerAndPreExecMetadata(mode, peer, process.brokerPid)
+            val channel =
+                PortalChannel(
+                    peer,
+                    context.sockets,
+                    context.limits.maxRequestBytes,
+                    context.limits.maxResponseBytes,
+                    context.limits.maxCapabilities,
+                )
+            val transport = PortalBrokerTransport.LinuxFfm(channel)
+            attempt.upgradePeerToChannel(transport)
+            transport to preExec
+        }
+    }
 
 internal fun acquireWorkerPeer(
     context: BrokerSpawnContext,
@@ -126,12 +198,13 @@ internal fun acquireWorkerPeer(
         is LaunchMode.Isolated -> mode.claim.workerSocket
         is LaunchMode.SealedSpawnerFd3 -> mode.claim.workerSocket
         is LaunchMode.NativeImageFd3 -> mode.brokerSocket
-        is LaunchMode.DirectLegacy, is LaunchMode.DirectPreExec -> {
+        is LaunchMode.DirectLegacy, is LaunchMode.DirectPreExec, is LaunchMode.DirectSeccompOnly -> {
             val endpoint = checkNotNull(ep) { "portal worker endpoint missing for non-isolated launch" }
             val accepted = context.handshake.acceptWithin(checkNotNull(server), process, endpoint.path, deadline, active)
             attempt.attachPeer(accepted)
             accepted
         }
+        is LaunchMode.DirectDevUncontained -> error("CrossPlatformDevOnly does not use Linux FFM peer sockets")
     }
 
 internal fun verifyPeerAndPreExecMetadata(
@@ -141,6 +214,10 @@ internal fun verifyPeerAndPreExecMetadata(
 ): PreExecLaunchMetadata? =
     when (mode) {
         is LaunchMode.Isolated, is LaunchMode.DirectLegacy -> null
+        is LaunchMode.DirectSeccompOnly -> {
+            PortalPreExecLauncher.verifyDirectWorkerPeerCredentials(peer, workerPid)
+            null
+        }
         is LaunchMode.DirectPreExec -> {
             PortalPreExecLauncher.verifyDirectWorkerPeerCredentials(peer, workerPid)
             mode.preExec
@@ -158,6 +235,7 @@ internal fun verifyPeerAndPreExecMetadata(
             verifySealedSpawnerPeerCredentials(peer, ProcessHandle.current().pid())
             mode.preExec
         }
+        is LaunchMode.DirectDevUncontained -> error("CrossPlatformDevOnly does not use SO_PEERCRED verification")
     }
 
 internal fun verifySealedSpawnerPeerCredentials(
@@ -227,6 +305,29 @@ internal class StartupHandshake(
         deadline: Deadline,
         active: () -> Boolean,
         awaitInheritedFdBoot: Boolean = false,
+    ): Unit =
+        authorizeAndAwaitReady(
+            process = process,
+            channel = PortalBrokerTransport.LinuxFfm(channel),
+            parentSession = parentSession,
+            generation = generation,
+            preExec = preExec,
+            deadline = deadline,
+            active = active,
+            awaitInheritedFdBoot = awaitInheritedFdBoot,
+        )
+
+    fun authorizeAndAwaitReady(
+        process: PortalWorkerLaunchHandle,
+        channel: PortalBrokerTransport,
+        parentSession: String,
+        generation: PortalWorkerGeneration,
+        preExec: PreExecLaunchMetadata?,
+        deadline: Deadline,
+        active: () -> Boolean,
+        awaitInheritedFdBoot: Boolean = false,
+        policyBaselineOverride: String? = null,
+        devUncontained: Boolean = false,
     ) {
         check(active()) { "portal worker acquisition cancelled before parent authorization" }
         if (awaitInheritedFdBoot) {
@@ -236,7 +337,7 @@ internal class StartupHandshake(
                 expectedPid = process.workerPid,
             )
         }
-        val resources = measureAuthorizationResources(process, preExec)
+        val resources = measureAuthorizationResources(process, preExec, devUncontained)
         PortalMeasurementBudget(deadline, active).check()
         channel.sendControl(
             PortalParentAuthorization(
@@ -262,7 +363,7 @@ internal class StartupHandshake(
             limits.maxResponseBytes,
             limits.maxCapabilities,
         )
-        val policyBaseline = preExec?.policyBaseline ?: PortalWorkerReady.BASELINE
+        val policyBaseline = policyBaselineOverride ?: preExec?.policyBaseline ?: PortalWorkerReady.BASELINE
         val _ = PortalWorkerReady.accept(
             channel.receiveControl(deadline),
             PortalWorkerReady(parentSession, process.workerPid, generation, launchContract.identity, resources, process.isolatedIdentity, policyBaseline),
@@ -277,7 +378,14 @@ internal class StartupHandshake(
     private fun measureAuthorizationResources(
         process: PortalWorkerLaunchHandle,
         preExec: PreExecLaunchMetadata?,
+        devUncontained: Boolean,
     ): String {
+        if (devUncontained) {
+            require(!workerProfile.requiresCgroup && workerProfile.resources.maxOpenFiles == null) {
+                "CrossPlatformDevOnly does not support cgroups or RLIMIT_NOFILE"
+            }
+            return "none"
+        }
         if (process.isolatedIdentity == null) {
             launchContract.checkDescriptors(process.brokerPid)
             launchContract.checkStdio(process.brokerPid)
@@ -355,8 +463,7 @@ internal class StartupRetirement(
             WorkerResourceBundle.retireInto(
                 tracker = attempt.retirement,
                 cleanup = cleanup,
-                sockets = sockets,
-                cgroups = cgroups,
+                services = WorkerRetirementServices(sockets, cgroups),
                 deadline = deadline,
                 spec =
                     WorkerRetirementSpec(
@@ -372,6 +479,7 @@ internal class StartupRetirement(
                 output = attempt.processOutput,
                 audit = attempt.audit,
                 endpoint = attempt.endpoint,
+                devEndpoint = attempt.devEndpoint,
                 failures = failures,
             )
             WorkerResourceBundle.logFailures(logger, failures)
@@ -388,17 +496,18 @@ internal fun attachWorkerCgroupIfDirect(
     brokerPid: Long,
 ): PortalCgroupHandle? =
     when (mode) {
-        is LaunchMode.Isolated, is LaunchMode.SealedSpawnerFd3 -> null
-        is LaunchMode.DirectLegacy, is LaunchMode.DirectPreExec, is LaunchMode.NativeImageFd3 ->
+        is LaunchMode.Isolated, is LaunchMode.SealedSpawnerFd3, is LaunchMode.DirectDevUncontained -> null
+        is LaunchMode.DirectLegacy, is LaunchMode.DirectPreExec, is LaunchMode.NativeImageFd3, is LaunchMode.DirectSeccompOnly ->
             attempt.attachCgroup(context.cgroupController, context.cgroupRoot, brokerPid, context.workerProfile)
     }
 
 internal fun auditRegistrationFor(mode: LaunchMode): AuditRegistration? =
     when (mode) {
-        is LaunchMode.Isolated, is LaunchMode.SealedSpawnerFd3 -> null
+        is LaunchMode.Isolated, is LaunchMode.SealedSpawnerFd3, is LaunchMode.DirectDevUncontained -> null
         is LaunchMode.DirectLegacy -> mode.audit
         is LaunchMode.DirectPreExec -> mode.audit
         is LaunchMode.NativeImageFd3 -> mode.audit
+        is LaunchMode.DirectSeccompOnly -> mode.audit
     }
 
 internal fun startAuditWatchIfRegistered(
@@ -424,24 +533,55 @@ internal fun awaitWorkerReady(
     mode: LaunchMode,
     pump: PortalWorkerOutput,
     process: PortalWorkerLaunchHandle,
-    channel: PortalChannel,
+    channel: PortalBrokerTransport,
     prepared: PreparedWorkerLaunch,
     preExec: PreExecLaunchMetadata?,
     deadline: Deadline,
     active: () -> Boolean,
 ) {
-    if (mode is LaunchMode.NativeImageFd3) {
-        PortalNativeImageAttestation.awaitStdoutReady(pump, process, deadline, active)
-    } else {
-        context.handshake.authorizeAndAwaitReady(
-            process,
-            channel,
-            prepared.parentSession,
-            prepared.expectedGeneration,
-            preExec,
-            deadline,
-            active,
-            awaitInheritedFdBoot = mode is LaunchMode.SealedSpawnerFd3,
-        )
+    when (mode) {
+        is LaunchMode.NativeImageFd3 ->
+            PortalNativeImageAttestation.awaitStdoutReady(pump, process, deadline, active)
+        is LaunchMode.DirectDevUncontained ->
+            context.handshake.authorizeAndAwaitReady(
+                process = process,
+                channel = channel,
+                parentSession = prepared.parentSession,
+                generation = prepared.expectedGeneration,
+                preExec = null,
+                deadline = deadline,
+                active = active,
+                awaitInheritedFdBoot = false,
+                policyBaselineOverride = PortalWorkerReady.BASELINE_DEV_UNCONTAINED,
+                devUncontained = true,
+            )
+        is LaunchMode.DirectSeccompOnly ->
+            context.handshake.authorizeAndAwaitReady(
+                process = process,
+                channel = channel,
+                parentSession = prepared.parentSession,
+                generation = prepared.expectedGeneration,
+                preExec = null,
+                deadline = deadline,
+                active = active,
+                awaitInheritedFdBoot = false,
+                policyBaselineOverride = PortalWorkerReady.BASELINE_SECCOMP_ONLY,
+                devUncontained = false,
+            )
+        is LaunchMode.Isolated,
+        is LaunchMode.SealedSpawnerFd3,
+        is LaunchMode.DirectLegacy,
+        is LaunchMode.DirectPreExec,
+        ->
+            context.handshake.authorizeAndAwaitReady(
+                process = process,
+                channel = channel,
+                parentSession = prepared.parentSession,
+                generation = prepared.expectedGeneration,
+                preExec = preExec,
+                deadline = deadline,
+                active = active,
+                awaitInheritedFdBoot = mode is LaunchMode.SealedSpawnerFd3,
+            )
     }
 }

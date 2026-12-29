@@ -5,6 +5,7 @@ import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.Capability
+import io.mazewall.portal.PortalBlob
 import io.mazewall.portal.PortalCallException
 import io.mazewall.portal.PortalHandlePin
 import io.mazewall.portal.PortalHandleToken
@@ -217,6 +218,38 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                 executeEncoded(method, granted.toList(), encode, decodeReply) { it() }
             }
 
+        // SUPPRESSION-RATIONALE: [ownership-transfer] Returned PortalBlob transfers ownership to the caller.
+        @Suppress("MissingUseCall")
+        @MazewallExperimental
+        override fun invokeOutboundBlob(
+            method: PortalMethod,
+            vararg granted: Capability.ReadFd,
+            encode: ((PortalRequestWriter) -> Unit)?,
+            maxBulkOutputBytes: Long,
+        ): PortalBlob {
+            require(maxBulkOutputBytes >= 0L) { "maxBulkOutputBytes must not be negative: $maxBulkOutputBytes" }
+            if (!IS_LINUX_HOST) {
+                return executeEncoded(
+                    method = method,
+                    granted = granted.toList(),
+                    encode = encode ?: {},
+                    decodeReply = { replyBytes -> RuntimePortalSynthesizer.wrapInlineBlobForLoopback(replyBytes, maxBulkOutputBytes) },
+                    outboundMemfd = null,
+                    finish = { it },
+                )
+            }
+            return RuntimePortalSynthesizer.openOutboundMemfdForLoopback().use { outbound ->
+                executeEncoded(
+                    method = method,
+                    granted = granted.toList(),
+                    encode = encode ?: {},
+                    decodeReply = { replyBytes -> outbound.seal(replyBytes, maxBulkOutputBytes) },
+                    outboundMemfd = outbound,
+                    finish = { it },
+                )
+            }
+        }
+
         // SUPPRESSION-RATIONALE: [cleanup-boundary] Ensure temporary auxiliary memfds close on any encoding failure without masking the primary Throwable.
         @Suppress("TooGenericExceptionCaught")
         private fun <D, T> executeEncoded(
@@ -224,11 +257,13 @@ public class PortalLoopbackHarness<S : Any> private constructor(
             granted: List<Capability.ReadFd>,
             encode: (PortalRequestWriter) -> Unit,
             decodeReply: (ByteArray) -> D,
+            outboundMemfd: RuntimePortalSynthesizer.LoopbackOutboundMemfd? = null,
             finish: (D) -> T,
         ): T {
+            val outboundReserved = if (outboundMemfd != null) 1 else 0
             val maxAuxFds =
                 if (IS_LINUX_HOST) {
-                    maxOf(0, PortalFrame.MAX_FDS - granted.size)
+                    maxOf(0, PortalFrame.MAX_FDS - granted.size - outboundReserved)
                 } else {
                     0
                 }
@@ -237,10 +272,10 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                 try {
                     encode(writer)
                     val aux = writer.drainAuxiliaryDescriptors()
-                    if (granted.size + aux.size > PortalFrame.MAX_FDS) {
+                    if (granted.size + aux.size + outboundReserved > PortalFrame.MAX_FDS) {
                         PortalAuxiliaryDescriptors.closeTemporary(aux)
                         throw PortalCallException(
-                            "Portal request requires ${granted.size + aux.size} descriptors, exceeding limit ${PortalFrame.MAX_FDS}",
+                            "Portal request requires ${granted.size + aux.size + outboundReserved} descriptors, exceeding limit ${PortalFrame.MAX_FDS}",
                             PortalInvocationEvidence.NOT_STARTED,
                         )
                     }
@@ -249,7 +284,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                     PortalAuxiliaryDescriptors.closeTemporarySafely(writer.drainAuxiliaryDescriptors(), failure)
                     throw failure
                 }
-            return executeWithDuplicatedGrants(method, writer.toByteArray(), granted, auxiliary, decodeReply, finish)
+            return executeWithDuplicatedGrants(method, writer.toByteArray(), granted, auxiliary, decodeReply, outboundMemfd, finish)
         }
 
         // SUPPRESSION-RATIONALE: [cleanup-boundary] Close duplicated worker FDs and temporary auxiliary blobs deterministically while preserving primary failure.
@@ -260,9 +295,10 @@ public class PortalLoopbackHarness<S : Any> private constructor(
             granted: List<Capability.ReadFd>,
             auxiliary: List<PortalAuxiliaryEntry>,
             decodeReply: (ByteArray) -> D,
+            outboundMemfd: RuntimePortalSynthesizer.LoopbackOutboundMemfd? = null,
             finish: (D) -> T,
         ): T {
-            val workerGrants = ArrayList<Capability.ReadFd>(granted.size + auxiliary.size)
+            val workerGrants = ArrayList<Capability.ReadFd>(granted.size + auxiliary.size + if (outboundMemfd != null) 1 else 0)
             return AutoCloseable {
                 if (auxiliary.isNotEmpty()) {
                     PortalAuxiliaryDescriptors.closeTemporary(auxiliary)
@@ -273,15 +309,27 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                         Capability.closeAll(workerGrants)
                     }
                 }.use {
-                    val deadline = Deadline.afterMillis(DEFAULT_DEADLINE_MS)
-                    for (grant in granted) {
-                        workerGrants.add(RuntimePortalSynthesizer.duplicateReadFdForLoopback(grant, deadline) { closed.get() })
-                    }
-                    for (entry in auxiliary) {
-                        workerGrants.add(RuntimePortalSynthesizer.duplicateBlobForLoopback(entry.blob))
-                    }
+                    duplicateGrantsInto(workerGrants, granted, auxiliary, outboundMemfd)
                     executeCall(method, payload, workerGrants, decodeReply, finish)
                 }
+            }
+        }
+
+        private fun duplicateGrantsInto(
+            workerGrants: MutableList<Capability.ReadFd>,
+            granted: List<Capability.ReadFd>,
+            auxiliary: List<PortalAuxiliaryEntry>,
+            outboundMemfd: RuntimePortalSynthesizer.LoopbackOutboundMemfd?,
+        ) {
+            val deadline = Deadline.afterMillis(DEFAULT_DEADLINE_MS)
+            for (grant in granted) {
+                workerGrants.add(RuntimePortalSynthesizer.duplicateReadFdForLoopback(grant, deadline) { closed.get() })
+            }
+            for (entry in auxiliary) {
+                workerGrants.add(RuntimePortalSynthesizer.duplicateBlobForLoopback(entry.blob))
+            }
+            if (outboundMemfd != null) {
+                workerGrants.add(outboundMemfd.duplicateWorkerSlot())
             }
         }
 
@@ -393,7 +441,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                 }
             }
 
-        private companion object {
+        internal companion object {
             const val DEFAULT_DEADLINE_MS = 5_000L
             val IS_LINUX_HOST: Boolean =
                 System.getProperty("os.name").lowercase(Locale.ROOT).contains("linux")
@@ -523,7 +571,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
             payload: ByteArray,
             grants: List<Capability.ReadFd>,
         ): LoopbackWorkerResult {
-            val auxScope = PortalAuxiliaryDescriptors.openWorkerScope()
+            val auxScope = PortalAuxiliaryDescriptors.openWorkerScope(supportsFdTransfer = LoopbackWireBroker.IS_LINUX_HOST)
             return try {
                 val reply =
                     PortalAuxiliaryDescriptors.withScope(auxScope) {

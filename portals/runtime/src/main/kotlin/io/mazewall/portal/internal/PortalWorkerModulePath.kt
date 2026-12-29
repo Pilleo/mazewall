@@ -178,6 +178,7 @@ internal object PortalWorkerModulePath {
         moduleSplit: WorkerClasspathSplit?,
         extraJvmArgs: List<String>,
         nativeAdapterModule: VerifiedAdapterModule? = null,
+        grantNativeAccess: Boolean = true,
     ): JvmChildSpec {
         val effectiveModulePath =
             if (moduleSplit != null && nativeAdapterModule != null) {
@@ -186,7 +187,7 @@ internal object PortalWorkerModulePath {
                 moduleSplit?.modulePath.orEmpty()
             }
         val effectiveNativeAccess =
-            if (moduleSplit != null) {
+            if (grantNativeAccess && moduleSplit != null) {
                 if (nativeAdapterModule != null) {
                     require(nativeAdapterModule.moduleName != "ALL-UNNAMED") {
                         "native adapter module name must never be ALL-UNNAMED"
@@ -203,11 +204,12 @@ internal object PortalWorkerModulePath {
             mainArgs = mainArgs,
             maxHeap = maxHeap,
             javaAgents = JavaAgentSelection.None,
+            enableNativeAccess = grantNativeAccess,
             classpath = if (moduleSplit == null) classpath else null,
             modulePath = effectiveModulePath,
             nativeAccessModules = effectiveNativeAccess,
             mainModule = if (moduleSplit != null) WORKER_MODULE else null,
-            extraJvmArgs = extraJvmArgs,
+            extraJvmArgs = if (grantNativeAccess) extraJvmArgs else extraJvmArgs + listOf("--illegal-native-access=deny"),
         )
     }
 

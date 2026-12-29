@@ -4,6 +4,7 @@ import io.mazewall.platform.fd.FdOwnership
 import io.mazewall.platform.fd.FdState
 import io.mazewall.platform.fd.FileDescriptor
 import io.mazewall.platform.fd.FileDescriptorRole
+import io.mazewall.platform.fd.Retireable
 import io.mazewall.platform.socket.PrivateUnixEndpoint
 import io.mazewall.portal.PortalWorkerLifecycle
 import io.mazewall.portal.spi.PortalChannel
@@ -19,21 +20,38 @@ internal data class AcquiredWorker(
 )
 
 internal data class DirectWorkerResources(
-    val endpoint: PrivateUnixEndpoint,
+    val endpoint: PrivateUnixEndpoint?,
     val cgroup: PortalCgroupHandle?,
     val audit: PortalAuditSession?,
     val scratchDir: Path? = null,
     val nativeLibDir: Path? = null,
+    val devEndpoint: Retireable? = null,
 )
 
 internal class WorkerSlot(
     val process: PortalWorkerLaunchHandle,
-    val channel: PortalChannel,
-    server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?,
+    val channel: PortalBrokerTransport,
+    server: BrokerServerTarget?,
     val pump: PortalWorkerOutput,
     val direct: DirectWorkerResources?,
     val workerEpoch: Long = nextWorkerEpoch.getAndIncrement(),
 ) {
+    internal constructor(
+        process: PortalWorkerLaunchHandle,
+        channel: PortalChannel,
+        server: FileDescriptor<FileDescriptorRole.UnixSocket, FdState.Open, FdOwnership.Owned>?,
+        pump: PortalWorkerOutput,
+        direct: DirectWorkerResources?,
+        workerEpoch: Long = nextWorkerEpoch.getAndIncrement(),
+    ) : this(
+        process = process,
+        channel = PortalBrokerTransport.LinuxFfm(channel),
+        server = server?.let(BrokerServerTarget::LinuxFfm),
+        pump = pump,
+        direct = direct,
+        workerEpoch = workerEpoch,
+    )
+
     val retirementLock = ReentrantLock()
     val retired = java.util.concurrent.CompletableFuture<Unit>()
 

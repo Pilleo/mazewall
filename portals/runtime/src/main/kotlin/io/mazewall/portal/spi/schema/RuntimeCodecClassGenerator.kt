@@ -23,6 +23,7 @@ import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_UNIT
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_VOID
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.CD_WRITER
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_BROKER_ENCODED
+import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_BROKER_OUTBOUND_BLOB
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_BROKER_RECONSTRUCTED
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_BROKER_VALIDATED
 import io.mazewall.portal.spi.schema.RuntimeClassfileDescs.MTD_FN0_SAM
@@ -244,6 +245,7 @@ internal object RuntimeCodecClassGenerator {
         val encodedIndices: List<Int>,
         val grantedIndices: List<Int>,
         val reconstruct: Boolean,
+        val isOutboundBlob: Boolean,
         val hasAdapters: Boolean,
     )
 
@@ -259,7 +261,8 @@ internal object RuntimeCodecClassGenerator {
         val decodeName = "decodeMethod_$methodIndex"
         val encodedParams = method.parameters.withIndex().filter { it.value.kind !is Kind.ReadFd }
         val grantedParams = method.parameters.withIndex().filter { it.value.kind is Kind.ReadFd }
-        val reconstruct = containsRecord(method.replyKind)
+        val isOutboundBlob = method.replyKind is Kind.Blob
+        val reconstruct = !isOutboundBlob && containsRecord(method.replyKind)
         val adapterPrefix = if (adapterCtx.hasAdapters) listOf(CD_ADAPTER_ARRAY) else emptyList()
         val capturedDescs = adapterPrefix + encodedParams.map { classDescOf(method.method.parameterTypes[it.index]) }
         val encodeImplType = MethodTypeDesc.of(CD_OBJECT, capturedDescs + CD_WRITER)
@@ -267,7 +270,9 @@ internal object RuntimeCodecClassGenerator {
         if (encodedParams.isNotEmpty()) {
             emitStubEncodeHelper(clb, encodeName, encodeImplType, method, encodedParams, adapterCtx, helpers)
         }
-        emitStubDecodeHelper(clb, stubDesc, decodeName, method, reconstruct, adapterCtx, helpers)
+        if (!isOutboundBlob) {
+            emitStubDecodeHelper(clb, stubDesc, decodeName, method, reconstruct, adapterCtx, helpers)
+        }
         val spec =
             StubCallSpec(
                 stubDesc = stubDesc,
@@ -278,6 +283,7 @@ internal object RuntimeCodecClassGenerator {
                 encodedIndices = encodedParams.map { it.index },
                 grantedIndices = grantedParams.map { it.index },
                 reconstruct = reconstruct,
+                isOutboundBlob = isOutboundBlob,
                 hasAdapters = adapterCtx.hasAdapters,
             )
         if (method.isSuspend) {
@@ -349,6 +355,7 @@ internal object RuntimeCodecClassGenerator {
                     cb.getstatic(CD_UNIT, "INSTANCE", CD_UNIT)
                     cb.areturn()
                 }
+                Kind.Blob -> error("outbound PortalBlob uses invokeOutboundBlob")
                 is Kind.Value -> emitStubDecodeValue(cb, stubDesc, adaptersSlot, readerSlot, kind, method.replyNullable, reconstruct, adapterCtx, helpers)
             }
         }
@@ -487,6 +494,13 @@ internal object RuntimeCodecClassGenerator {
         cb.dup()
         cb.loadConstant(spec.method.id)
         cb.invokespecial(CD_GENERATED_METHOD, ConstantDescs.INIT_NAME, MethodTypeDesc.of(CD_VOID, CD_INT))
+        if (spec.isOutboundBlob) {
+            emitGrantedArray(cb, spec.grantedIndices, loadParam)
+            emitOptionalEncodeArg(cb, spec, hasEncoded, loadAdapters, loadParam)
+            cb.loadConstant(PortalWireBroker.DEFAULT_MAX_BULK_OUTPUT_BYTES)
+            cb.invokeinterface(CD_BROKER, "invokeOutboundBlob", MTD_BROKER_OUTBOUND_BLOB)
+            return
+        }
         if (!spec.reconstruct && !hasEncoded) {
             cb.iconst_0()
             cb.newarray(TypeKind.BYTE)

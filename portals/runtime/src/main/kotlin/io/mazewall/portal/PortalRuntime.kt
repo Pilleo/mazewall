@@ -35,6 +35,7 @@ public class PortalRuntime private constructor(
     options: PortalRuntimeOptions = PortalRuntimeOptions(),
 ) : AutoCloseable {
     init {
+        PortalContainmentPolicy.requireAllowed(config.containmentPolicy)
         config.validateProfiles()
         config.grantRoots.validateRecipients(config.manifests)
     }
@@ -305,6 +306,7 @@ public class PortalRuntime private constructor(
                             replyBytes = replyBytes.group(),
                             logSink = logSink,
                             nativeLibrary = config.nativeLibrary(manifest),
+                            containmentPolicy = config.containmentPolicy,
                         ),
                         workerLaunch = PortalWorkerLaunch(config.manifests.filter { it.isolationGroup == manifest.isolationGroup }, config.workerArtifacts.getValue(manifest.workerArtifact)),
                         limits = config.limits.withWorkerBounds(

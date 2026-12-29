@@ -188,6 +188,126 @@ internal class PortalOutboundMemfdAndPipeIntegrationTest {
         }
     }
 
+    @Test
+    fun `Portals isolate returns over 8 MiB outbound PortalBlob via memfd and supports inbound plus outbound echo`(
+        @TempDir tempDir: Path,
+    ) {
+        assumeTrue(isLinux)
+        val runtimeCp = workerRuntimeClasspath()
+        val contractJar = compileSourcesJar(tempDir, "outbound-contract.jar", PortalOutboundBulkFixtures.isolateContractSources(), runtimeCp)
+        val implJar = compileSourcesJar(tempDir, "outbound-impl.jar", PortalOutboundBulkFixtures.isolateImplSources(), runtimeCp + listOf(contractJar))
+
+        Portals
+            .isolate(
+                contract = test.outbound.OutboundBlobService::class.java,
+                implementationClassName = PortalOutboundBulkFixtures.ISOLATE_IMPL_CLASS_NAME,
+                config =
+                    PortalIsolateConfig(
+                        workerClasspath = runtimeCp + listOf(contractJar, implJar),
+                        limits = PortalRuntimeLimits(workers = 1, maxRequestBytes = PortalFrame.MAX_PAYLOAD),
+                    ),
+            ).use { portal ->
+                portal.warmUp()
+                val tenMiB = 10 * 1024 * 1024
+
+                // Returned via PortalBlob.fromBytes inside hardened worker (>8 MiB, zero worker memfd_create).
+                portal.service.produceBytes(tenMiB, 17).use { blob ->
+                    assertEquals(tenMiB.toLong(), blob.sizeBytes)
+                    val ro = blob.asReadOnlyByteBuffer()
+                    assertTrue(ro.isReadOnly)
+                    assertTrue(ro.isDirect)
+                    assertArrayEquals(expectedPatternSha256(tenMiB, seed = 17), sha256(ro))
+                }
+
+                // Returned via PortalBlob.fromStream streaming directly into the claimed outbound memfd slot.
+                portal.service.produceStream(tenMiB, 41).use { blob ->
+                    assertEquals(tenMiB.toLong(), blob.sizeBytes)
+                    val ro = blob.asReadOnlyByteBuffer()
+                    assertTrue(ro.isReadOnly)
+                    assertTrue(ro.isDirect)
+                    assertArrayEquals(expectedPatternSha256(tenMiB, seed = 41), sha256(ro))
+                }
+
+                // Inbound + outbound PortalBlob round-trip in a single RPC.
+                val inputBytes = ByteArray(512 * 1024) { ((it * 13) xor 0x2F).toByte() }
+                PortalBlob.fromBytes(inputBytes).use { inputBlob ->
+                    portal.service.echoBlob(inputBlob).use { outputBlob ->
+                        assertEquals(inputBytes.size.toLong(), outputBlob.sizeBytes)
+                        val actual = outputBlob.asInputStream().use { it.readAllBytes() }
+                        val expected = ByteArray(inputBytes.size) { i -> (inputBytes[i].toInt() xor 0x5A).toByte() }
+                        assertArrayEquals(expected, actual)
+                    }
+                }
+            }
+    }
+
+    @Test
+    fun `Portals isolate under CrossPlatformDevOnly returns inline PortalBlob fallback and rejects nested PortalBlob contracts`(
+        @TempDir tempDir: Path,
+    ) {
+        val runtimeCp = workerRuntimeClasspath()
+        val contractJar = compileSourcesJar(tempDir, "outbound-dev-contract.jar", PortalOutboundBulkFixtures.isolateContractSources(), runtimeCp)
+        val implJar = compileSourcesJar(tempDir, "outbound-dev-impl.jar", PortalOutboundBulkFixtures.isolateImplSources(), runtimeCp + listOf(contractJar))
+
+        Portals
+            .isolate(
+                contract = test.outbound.OutboundBlobService::class.java,
+                implementationClassName = PortalOutboundBulkFixtures.ISOLATE_IMPL_CLASS_NAME,
+                config =
+                    PortalIsolateConfig(
+                        workerClasspath = runtimeCp + listOf(contractJar, implJar),
+                        limits = PortalRuntimeLimits(workers = 1),
+                        containmentPolicy = PortalContainmentPolicy.CrossPlatformDevOnly,
+                    ),
+            ).use { portal ->
+                val size = 512 * 1024
+                portal.service.produceBytes(size, 29).use { blob ->
+                    assertEquals(size.toLong(), blob.sizeBytes)
+                    assertArrayEquals(expectedPatternSha256(size, seed = 29), sha256(blob.asReadOnlyByteBuffer()))
+                }
+                portal.service.produceStream(size, 37).use { blob ->
+                    assertEquals(size.toLong(), blob.sizeBytes)
+                    assertArrayEquals(expectedPatternSha256(size, seed = 37), sha256(blob.asReadOnlyByteBuffer()))
+                }
+            }
+
+        // Negative: nested PortalBlob in DTO or collection stays rejected by Portals.isolate.
+        assertFailsWith<IllegalArgumentException> {
+            Portals.isolate(
+                contract = BadNestedBlobDtoContract::class.java,
+                implementationClassName = "test.outbound.UnusedBadImpl",
+                config =
+                    PortalIsolateConfig(
+                        workerClasspath = runtimeCp + listOf(contractJar, implJar),
+                        containmentPolicy = PortalContainmentPolicy.CrossPlatformDevOnly,
+                    ),
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            Portals.isolate(
+                contract = BadListBlobContract::class.java,
+                implementationClassName = "test.outbound.UnusedBadImpl",
+                config =
+                    PortalIsolateConfig(
+                        workerClasspath = runtimeCp + listOf(contractJar, implJar),
+                        containmentPolicy = PortalContainmentPolicy.CrossPlatformDevOnly,
+                    ),
+            )
+        }
+    }
+
+    public data class BadBlobWrapper(
+        public val blob: PortalBlob,
+    )
+
+    public interface BadNestedBlobDtoContract {
+        public fun bad(): BadBlobWrapper
+    }
+
+    public interface BadListBlobContract {
+        public fun bad(): List<PortalBlob>
+    }
+
     private class WorkerHarness(
         val context: BrokerCallContext,
         val lastRecycleReason: AtomicReference<RecycleReason?>,
@@ -410,23 +530,40 @@ internal class PortalOutboundMemfdAndPipeIntegrationTest {
     private fun compileHandlerJar(
         tempDir: Path,
         runtimeCp: List<Path>,
+    ): Path =
+        compileSourcesJar(
+            tempDir = tempDir,
+            jarName = "outbound-handler.jar",
+            sources = mapOf(PortalOutboundBulkFixtures.RAW_HANDLER_CLASS_NAME to PortalOutboundBulkFixtures.rawHandlerSource()),
+            classpath = runtimeCp,
+        )
+
+    private fun compileSourcesJar(
+        tempDir: Path,
+        jarName: String,
+        sources: Map<String, String>,
+        classpath: List<Path>,
     ): Path {
         val work = Files.createTempDirectory(tempDir, "outbound-compile-")
         val srcDir = Files.createDirectory(work.resolve("src"))
         val outDir = Files.createDirectory(work.resolve("out"))
-        val srcFile = srcDir.resolve("test/outbound/OutboundBulkHandler.java")
-        Files.createDirectories(srcFile.parent)
-        Files.writeString(srcFile, handlerSource())
+        val srcFiles =
+            sources.map { (fqn, content) ->
+                val file = srcDir.resolve(fqn.replace('.', File.separatorChar) + ".java")
+                Files.createDirectories(file.parent)
+                Files.writeString(file, content)
+                file
+            }
 
         val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler()) { "JDK javac is required" }
         compiler.getStandardFileManager(null, null, null).use { fm ->
-            val options = listOf("-d", outDir.toString(), "-classpath", runtimeCp.joinToString(File.pathSeparator))
+            val options = listOf("-d", outDir.toString(), "-classpath", classpath.joinToString(File.pathSeparator))
             val errors = java.io.StringWriter()
-            val ok = compiler.getTask(errors, fm, null, options, null, fm.getJavaFileObjectsFromPaths(listOf(srcFile))).call()
-            assertTrue(ok, "javac failed for outbound-handler.jar:\n$errors")
+            val ok = compiler.getTask(errors, fm, null, options, null, fm.getJavaFileObjectsFromPaths(srcFiles)).call()
+            assertTrue(ok, "javac failed for $jarName:\n$errors")
         }
 
-        val jarPath = tempDir.resolve("outbound-handler.jar")
+        val jarPath = tempDir.resolve(jarName)
         JarOutputStream(Files.newOutputStream(jarPath)).use { out ->
             Files.walk(outDir).use { stream ->
                 stream.filter { Files.isRegularFile(it) }.forEach { file ->
@@ -441,188 +578,6 @@ internal class PortalOutboundMemfdAndPipeIntegrationTest {
         return jarPath
     }
 
-    private fun handlerSource(): String = handlerHeader() + "\n" + handlerMethods()
-
-    private fun handlerHeader(): String =
-        """
-        package test.outbound;
-
-        import io.mazewall.ffi.Layouts;
-        import io.mazewall.ffi.NativeConstants;
-        import io.mazewall.ffi.memory.ManagedSegment;
-        import io.mazewall.ffi.memory.NativeArena;
-        import io.mazewall.platform.engine.LinuxNative;
-        import io.mazewall.platform.fd.FdOwnership;
-        import io.mazewall.platform.fd.FdState;
-        import io.mazewall.platform.fd.FileDescriptor;
-        import io.mazewall.portal.Capability;
-        import io.mazewall.portal.RawPortalHandler;
-        import java.lang.foreign.Arena;
-        import java.lang.foreign.FunctionDescriptor;
-        import java.lang.foreign.Linker;
-        import java.lang.foreign.MemorySegment;
-        import java.lang.foreign.StructLayout;
-        import java.lang.foreign.ValueLayout;
-        import java.lang.invoke.MethodHandle;
-        import java.lang.invoke.VarHandle;
-        import java.nio.ByteBuffer;
-        import java.nio.charset.StandardCharsets;
-        import java.util.List;
-
-        public final class OutboundBulkHandler implements RawPortalHandler {
-            private static final int MAP_SHARED = 1;
-            private static final int CHUNK_BYTES = 256 * 1024;
-            private static final Linker LINKER = Linker.nativeLinker();
-            private static final StructLayout ERRNO_LAYOUT = Linker.Option.captureStateLayout();
-            private static final VarHandle ERRNO_HANDLE = ERRNO_LAYOUT.varHandle(java.lang.foreign.MemoryLayout.PathElement.groupElement("errno"));
-            private static final Linker.Option CAPTURE_ERRNO = Linker.Option.captureCallState("errno");
-            private static final MethodHandle MMAP =
-                LINKER.downcallHandle(
-                    LINKER.defaultLookup().findOrThrow("mmap"),
-                    FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG),
-                    CAPTURE_ERRNO
-                );
-            private static final MethodHandle VMSPLICE =
-                LINKER.downcallHandle(
-                    LINKER.defaultLookup().findOrThrow("vmsplice"),
-                    FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
-                    CAPTURE_ERRNO
-                );
-            private static final MethodHandle MEMFD_CREATE =
-                LINKER.downcallHandle(
-                    LINKER.defaultLookup().findOrThrow("memfd_create"),
-                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
-                    CAPTURE_ERRNO
-                );
-            private static final MethodHandle SENDMSG =
-                LINKER.downcallHandle(
-                    LINKER.defaultLookup().findOrThrow("sendmsg"),
-                    FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
-                    CAPTURE_ERRNO
-                );
-            private static volatile long leakedMmapAddr = 0L;
-
-            @Override
-            public byte[] handle(String toolId, byte[] payload, List<Capability.ReadFd> capabilities) {
-                return switch (toolId) {
-                    case "memfd-write-64m" -> writePattern(capabilities.get(0), 64L * 1024L * 1024L, 23);
-                    case "memfd-write-small" -> writePattern(capabilities.get(0), 4096L, 23);
-                    case "memfd-leak-writable-mmap" -> writeAndLeakWritableMmap(capabilities.get(0));
-                    case "pipe-write-1m" -> writePattern(capabilities.get(0), 1024L * 1024L, 53);
-                    case "pipe-vmsplice" -> attemptVmsplice(capabilities.get(0));
-                    case "check-worker-denials" -> checkWorkerDenials();
-                    default -> throw new IllegalArgumentException("Unknown toolId: " + toolId);
-                };
-            }
-        """.trimIndent()
-
-    private fun handlerMethods(): String =
-        """
-            private static byte[] writePattern(Capability.ReadFd target, long totalBytes, int seed) {
-                return target.borrow(fd -> {
-                    byte[] chunk = new byte[CHUNK_BYTES];
-                    try (NativeArena arena = NativeArena.Companion.ofConfined()) {
-                        ManagedSegment scratch = arena.allocate(CHUNK_BYTES, 8L);
-                        long offset = 0L;
-                        while (offset < totalBytes) {
-                            int count = (int) Math.min(CHUNK_BYTES, totalBytes - offset);
-                            for (int i = 0; i < count; i++) {
-                                int pos = (int) (offset + i);
-                                chunk[i] = (byte) ((pos * 31 + seed) ^ (pos >>> 12));
-                            }
-                            ManagedSegment.Companion.copy(chunk, 0, scratch, 0L, count);
-                            writeFully(fd, scratch, count);
-                            offset += count;
-                        }
-                    }
-                    return ByteBuffer.allocate(Long.BYTES).putLong(totalBytes).array();
-                });
-            }
-
-            private static byte[] writeAndLeakWritableMmap(Capability.ReadFd target) {
-                return target.borrow(fd -> {
-                    int length = 4096;
-                    try (NativeArena arena = NativeArena.Companion.ofConfined()) {
-                        ManagedSegment scratch = arena.allocate(length, 8L);
-                        writeFully(fd, scratch, length);
-                    }
-                    try (Arena arena = Arena.ofConfined()) {
-                        MemorySegment err = arena.allocate(ERRNO_LAYOUT);
-                        MemorySegment mapped = (MemorySegment) MMAP.invokeExact(
-                            err,
-                            MemorySegment.NULL,
-                            (long) length,
-                            NativeConstants.PROT_READ | NativeConstants.PROT_WRITE,
-                            MAP_SHARED,
-                            fd.getValue(),
-                            0L
-                        );
-                        if (mapped.address() == -1L) {
-                            throw new IllegalStateException("Expected writable MAP_SHARED mmap to succeed before sealing, errno=" + ERRNO_HANDLE.get(err, 0L));
-                        }
-                        leakedMmapAddr = mapped.address();
-                        return ByteBuffer.allocate(Long.BYTES).putLong(length).array();
-                    } catch (Throwable t) {
-                        throw new IllegalStateException("mmap failed", t);
-                    }
-                });
-            }
-
-            private static byte[] attemptVmsplice(Capability.ReadFd pipeWriteEnd) {
-                return pipeWriteEnd.borrow(fd -> {
-                    try (Arena arena = Arena.ofConfined()) {
-                        MemorySegment err = arena.allocate(ERRNO_LAYOUT);
-                        MemorySegment page = arena.allocate(4096L, 4096L);
-                        MemorySegment iov = arena.allocate(Layouts.INSTANCE.getIOVEC().byteSize(), 8L);
-                        iov.set(ValueLayout.JAVA_LONG, Layouts.INSTANCE.getIOVEC_BASE_OFFSET(), page.address());
-                        iov.set(ValueLayout.JAVA_LONG, Layouts.INSTANCE.getIOVEC_LEN_OFFSET(), 4096L);
-                        long rc = (long) VMSPLICE.invokeExact(err, fd.getValue(), iov, 1L, 0);
-                        if (rc < 0L) {
-                            return ("vmsplice=" + (int) ERRNO_HANDLE.get(err, 0L)).getBytes(StandardCharsets.UTF_8);
-                        }
-                        return ("vmsplice=OK:" + rc).getBytes(StandardCharsets.UTF_8);
-                    } catch (Throwable t) {
-                        throw new IllegalStateException("vmsplice invocation failed", t);
-                    }
-                });
-            }
-
-            private static byte[] checkWorkerDenials() {
-                try (Arena arena = Arena.ofConfined()) {
-                    MemorySegment err = arena.allocate(ERRNO_LAYOUT);
-                    MemorySegment name = arena.allocateFrom("denied");
-                    int memfdRc = (int) MEMFD_CREATE.invokeExact(err, name, NativeConstants.MFD_CLOEXEC);
-                    int memfdErrno = memfdRc < 0 ? (int) ERRNO_HANDLE.get(err, 0L) : -1;
-                    ERRNO_HANDLE.set(err, 0L, 0);
-                    long sendmsgRc = (long) SENDMSG.invokeExact(err, -1, MemorySegment.NULL, 0);
-                    int sendmsgErrno = sendmsgRc < 0L ? (int) ERRNO_HANDLE.get(err, 0L) : -1;
-                    return ("memfd=" + memfdErrno + ";sendmsg=" + sendmsgErrno).getBytes(StandardCharsets.UTF_8);
-                } catch (Throwable t) {
-                    throw new IllegalStateException("denial check failed", t);
-                }
-            }
-
-            private static void writeFully(FileDescriptor<?, ? extends FdState.Open, ? extends FdOwnership> fd, ManagedSegment scratch, int totalBytes) {
-                int written = 0;
-                while (written < totalBytes) {
-                    long remaining = totalBytes - written;
-                    ManagedSegment slice = (written == 0) ? scratch : scratch.asSlice(written, remaining);
-                    LinuxNative.SyscallResult<Long, ?> res = LinuxNative.INSTANCE.getMemory().write(fd, slice, remaining);
-                    if (res instanceof LinuxNative.SyscallResult.Success<?, ?> ok) {
-                        int count = ((Number) ok.getValue()).intValue();
-                        if (count <= 0 || count > remaining) {
-                            throw new IllegalStateException("Unexpected write count: " + count);
-                        }
-                        written += count;
-                    } else if (res instanceof LinuxNative.SyscallResult.Error<?> err) {
-                        if (err.getErrno() == NativeConstants.EINTR) continue;
-                        throw new IllegalStateException("write failed errno=" + err.getErrno());
-                    }
-                }
-            }
-        }
-        """.trimIndent()
-
     private fun workerRuntimeClasspath(): List<Path> =
         System
             .getProperty("io.mazewall.portal.worker.classpath")
@@ -631,6 +586,6 @@ internal class PortalOutboundMemfdAndPipeIntegrationTest {
             .map(Path::of)
 
     private companion object {
-        const val HANDLER_CLASS_NAME = "test.outbound.OutboundBulkHandler"
+        const val HANDLER_CLASS_NAME = PortalOutboundBulkFixtures.RAW_HANDLER_CLASS_NAME
     }
 }

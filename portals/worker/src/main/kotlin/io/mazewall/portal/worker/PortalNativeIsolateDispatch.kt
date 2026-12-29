@@ -33,6 +33,19 @@ public class PortalNativeIsolateDispatch internal constructor(
             }
             is NativeIsolateOutcome.GuestFailure -> error(outcome.message)
             is NativeIsolateOutcome.Unsupported -> throw UnsupportedOperationException(outcome.reason)
+            is NativeIsolateOutcome.UnknownMethod ->
+                when (method) {
+                    is PortalMethod.Generated ->
+                        throw UnsupportedOperationException(
+                            "generated portal method id=${outcome.methodWire} cannot run under --isolate-per-call " +
+                                "without a registered NativeIsolateExecutor handling that method ID " +
+                                "(outer-isolate PortalNativeDispatcher is never used as a fallback)",
+                        )
+                    PortalMethod.Echo,
+                    PortalMethod.Checksum,
+                    PortalMethod.Sleep,
+                    -> error("unknown portal method ${outcome.methodWire}")
+                }
         }
     }
 
