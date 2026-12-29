@@ -173,9 +173,7 @@ public fun verifyLegacyIo(
     when (contract.legacyIoContract) {
         LegacyIoContract.ALL_KERNEL,
         LegacyIoContract.FIS_FOS_RAF,
-        -> verifyLegacyIoPresent(contract, paths, opens, writes, expectRaf = true)
-        LegacyIoContract.FIS_FOS_ONLY -> verifyLegacyIoPresent(contract, paths, opens, writes, expectRaf = false)
-        LegacyIoContract.BLIND_ABSENT -> verifyLegacyIoAbsent(contract, paths, opens, writes)
+        -> verifyLegacyIoPresent(contract, paths, opens, writes)
     }
 }
 
@@ -184,7 +182,6 @@ private fun verifyLegacyIoPresent(
     paths: CoreScenarioPaths,
     opens: Set<String>,
     writes: Set<String>,
-    expectRaf: Boolean,
 ) {
     paths.fisFile?.let { assertPathIn(contract, it, opens, "FIS", "opens") }
     paths.fosFile?.let { fosPath ->
@@ -193,28 +190,8 @@ private fun verifyLegacyIoPresent(
         }
     }
     paths.rafFile?.let { rafPath ->
-        if (expectRaf) {
-            assertPathIn(contract, rafPath, opens, "RAF", "opens")
-        } else {
-            assertPathAbsent(contract, rafPath, opens, "RAF", "opens")
-        }
+        assertPathIn(contract, rafPath, opens, "RAF", "opens")
     }
-}
-
-private fun verifyLegacyIoAbsent(
-    contract: ProfilerFlavourContract,
-    paths: CoreScenarioPaths,
-    opens: Set<String>,
-    writes: Set<String>,
-) {
-    paths.fisFile?.let { assertPathAbsent(contract, it, opens, "FIS", "opens") }
-    paths.fosFile?.let { fosPath ->
-        requireInvariant(fosPath !in opens && fosPath !in writes) {
-            "Flavour ${contract.flavourId} must be honestly blind to FOS path '$fosPath', " +
-                "but found it in opens or fsWritePaths"
-        }
-    }
-    paths.rafFile?.let { assertPathAbsent(contract, it, opens, "RAF", "opens") }
 }
 
 /** Verifies virtual-thread stack attribution invariants promised by [contract]. */
@@ -379,18 +356,6 @@ private fun assertPathIn(
 ) {
     requireInvariant(path in set) {
         "Flavour ${contract.flavourId} expected $kind path '$path' in $field=$set"
-    }
-}
-
-private fun assertPathAbsent(
-    contract: ProfilerFlavourContract,
-    path: String,
-    set: Set<String>,
-    kind: String,
-    field: String,
-) {
-    requireInvariant(path !in set) {
-        "Flavour ${contract.flavourId} expected $kind path '$path' absent from $field"
     }
 }
 

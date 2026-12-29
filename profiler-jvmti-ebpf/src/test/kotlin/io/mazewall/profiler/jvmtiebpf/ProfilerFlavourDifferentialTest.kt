@@ -124,7 +124,7 @@ class ProfilerFlavourDifferentialTest {
                         rafFile = legacyReadFile.toString(),
                     ),
                 )
-                recordMatrix("S3", ProfilerFlavourContract.JvmtiOnly, evidence = "legacy-io blind absent")
+                recordMatrix("S3", ProfilerFlavourContract.JvmtiOnly, evidence = "legacy-io fis+fos+raf")
 
                 // S4a: overload-distinct
                 val distinctResult =

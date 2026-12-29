@@ -22,7 +22,19 @@ int main() {
     if (BindingManifest::classify("Lsun/nio/ch/DatagramChannelImpl;", "send0", "(Ljava/io/FileDescriptor;JIJI)I") != BindingKind::datagram_send0) return 16;
     if (BindingManifest::classify("Ljava/io/FileInputStream;", "open0", "(Ljava/lang/String;)V") != BindingKind::fis_open0) return 17;
     if (BindingManifest::classify("Ljava/io/FileOutputStream;", "open0", "(Ljava/lang/String;Z)V") != BindingKind::fos_open0) return 18;
-    if (BindingManifest::classify("Ljava/lang/ProcessImpl;", "forkAndExec", "(I[B[B[BI[BI[B[IZ)I") != BindingKind::process_fork_and_exec) return 19;
-    if (BindingManifest::supported_bindings.size() != 26) return 20;
-    if (BindingManifest::classify("Ljava/io/FileInputStream;", "open0", "(Ljava/lang/String;Z)V") != BindingKind::unsupported) return 21;
+    if (BindingManifest::classify("Ljava/io/RandomAccessFile;", "open0", "(Ljava/lang/String;I)V") != BindingKind::raf_open0) return 19;
+    if (BindingManifest::classify("Lsun/nio/ch/UnixDomainSockets;", "connect0", "(Ljava/io/FileDescriptor;[B)I") != BindingKind::unix_domain_connect0) return 20;
+    if (BindingManifest::classify("Lsun/nio/ch/UnixDomainSockets;", "bind0", "(Ljava/io/FileDescriptor;[B)V") != BindingKind::unix_domain_bind0) return 21;
+    if (BindingManifest::classify("Ljava/lang/ProcessImpl;", "forkAndExec", "(I[B[B[BI[BI[B[IZ)I") != BindingKind::process_fork_and_exec) return 22;
+    if (BindingManifest::supported_bindings.size() != 29) return 23;
+    if (BindingManifest::classify("Ljava/io/FileInputStream;", "open0", "(Ljava/lang/String;Z)V") != BindingKind::unsupported) return 24;
+    if (BindingManifest::classify("Ljava/io/RandomAccessFile;", "open0", "(Ljava/lang/String;Z)V") != BindingKind::unsupported) return 25;
+    if (BindingManifest::classify("Lsun/nio/ch/UnixDomainSockets;", "connect0", "(Ljava/io/FileDescriptor;[B)V") != BindingKind::unsupported) return 26;
+    if (BindingManifest::classify("Lsun/nio/ch/UnixDomainSockets;", "bind0", "(Ljava/io/FileDescriptor;[B)I") != BindingKind::unsupported) return 27;
+    if (BindingManifest::name(BindingKind::raf_open0) != "raf-open0") return 28;
+    if (BindingManifest::name(BindingKind::unix_domain_connect0) != "unix-domain-connect0") return 29;
+    if (BindingManifest::name(BindingKind::unix_domain_bind0) != "unix-domain-bind0") return 30;
+    if (BindingManifest::from_name("raf-open0") != BindingKind::raf_open0) return 31;
+    if (BindingManifest::from_name("unix-domain-connect0") != BindingKind::unix_domain_connect0) return 32;
+    if (BindingManifest::from_name("unix-domain-bind0") != BindingKind::unix_domain_bind0) return 33;
 }

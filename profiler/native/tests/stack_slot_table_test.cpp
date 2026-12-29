@@ -72,6 +72,8 @@ void test_abi_layout() {
     assert(MW_BINDING_FIS_OPEN0 == 13u);
     assert(MW_BINDING_FOS_OPEN0 == 14u);
     assert(MW_BINDING_RAF_OPEN0 == 15u);
+    assert(MW_BINDING_UNIX_DOMAIN_CONNECT0 == 16u);
+    assert(MW_BINDING_UNIX_DOMAIN_BIND0 == 17u);
 }
 
 void test_slot_acquire_publish_clear_release() {

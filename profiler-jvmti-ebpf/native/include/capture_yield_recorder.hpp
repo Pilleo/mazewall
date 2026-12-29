@@ -156,6 +156,12 @@ public:
             return 25;
         case BindingKind::process_fork_and_exec:
             return 26;
+        case BindingKind::raf_open0:
+            return 27;
+        case BindingKind::unix_domain_connect0:
+            return 28;
+        case BindingKind::unix_domain_bind0:
+            return 29;
         }
         return 0;
     }

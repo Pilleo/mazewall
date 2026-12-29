@@ -639,11 +639,25 @@ internal class SubprocessUserNotifCollector(
         private val OPEN_AT_SYSCALLS: Set<Syscall> = setOf(Syscall.OPENAT, Syscall.OPENAT2)
         private val OPEN_FAMILY_SYSCALLS: Set<Syscall> = setOf(Syscall.OPEN, Syscall.OPENAT, Syscall.OPENAT2)
         private val UNLINK_SYSCALLS: Set<Syscall> = setOf(Syscall.UNLINK, Syscall.UNLINKAT)
-        private val MKDIR_SYSCALLS: Set<Syscall> = setOf(Syscall.MKDIR, Syscall.MKDIRAT)
-        private val RMDIR_SYSCALLS: Set<Syscall> = setOf(Syscall.RMDIR, Syscall.UNLINKAT)
         private val RENAME_SYSCALLS: Set<Syscall> = setOf(Syscall.RENAME, Syscall.RENAMEAT, Syscall.RENAMEAT2)
-        private val CHMOD_SYSCALLS: Set<Syscall> = setOf(Syscall.CHMOD, Syscall.FCHMODAT, Syscall.FCHMODAT2)
-        private val EXEC_SYSCALLS: Set<Syscall> = setOf(Syscall.EXECVE, Syscall.EXECVEAT)
+        private val COMPATIBLE_SYSCALLS_BY_BINDING: Map<SlotBindingKind, Set<Syscall>> =
+            mapOf(
+                SlotBindingKind.FisOpen0 to OPEN_FAMILY_SYSCALLS,
+                SlotBindingKind.FosOpen0 to OPEN_FAMILY_SYSCALLS,
+                SlotBindingKind.RafOpen0 to OPEN_FAMILY_SYSCALLS,
+                SlotBindingKind.Unlink0 to UNLINK_SYSCALLS,
+                SlotBindingKind.Unlinkat0 to UNLINK_SYSCALLS,
+                SlotBindingKind.Mkdir0 to setOf(Syscall.MKDIR, Syscall.MKDIRAT),
+                SlotBindingKind.Rmdir0 to setOf(Syscall.RMDIR, Syscall.UNLINKAT),
+                SlotBindingKind.Rename0 to RENAME_SYSCALLS,
+                SlotBindingKind.Renameat0 to RENAME_SYSCALLS,
+                SlotBindingKind.Chmod0 to setOf(Syscall.CHMOD, Syscall.FCHMODAT, Syscall.FCHMODAT2),
+                SlotBindingKind.Connect0 to setOf(Syscall.CONNECT),
+                SlotBindingKind.UnixDomainConnect0 to setOf(Syscall.CONNECT),
+                SlotBindingKind.Bind0 to setOf(Syscall.BIND),
+                SlotBindingKind.UnixDomainBind0 to setOf(Syscall.BIND),
+                SlotBindingKind.ForkAndExec to setOf(Syscall.EXECVE, Syscall.EXECVEAT),
+            )
 
         internal fun isBindingCompatibleWithSyscall(
             bindingKind: SlotBindingKind,
@@ -651,26 +665,14 @@ internal class SubprocessUserNotifCollector(
             notif: SeccompNotification,
         ): Boolean =
             when (bindingKind) {
-                SlotBindingKind.Open0,
-                SlotBindingKind.Openat0,
-                -> isOpenBindingCompatible(bindingKind, syscall, notif)
-                SlotBindingKind.FisOpen0,
-                SlotBindingKind.FosOpen0,
-                SlotBindingKind.RafOpen0,
-                -> syscall in OPEN_FAMILY_SYSCALLS
-                SlotBindingKind.Unlink0,
-                SlotBindingKind.Unlinkat0,
-                -> syscall in UNLINK_SYSCALLS
-                SlotBindingKind.Mkdir0 -> syscall in MKDIR_SYSCALLS
-                SlotBindingKind.Rmdir0 -> syscall in RMDIR_SYSCALLS
-                SlotBindingKind.Rename0,
-                SlotBindingKind.Renameat0,
-                -> syscall in RENAME_SYSCALLS
-                SlotBindingKind.Chmod0 -> syscall in CHMOD_SYSCALLS
-                SlotBindingKind.Connect0 -> syscall == Syscall.CONNECT
-                SlotBindingKind.Bind0 -> syscall == Syscall.BIND
-                SlotBindingKind.ForkAndExec -> syscall in EXEC_SYSCALLS
+                SlotBindingKind.Open0, SlotBindingKind.Openat0 -> isOpenBindingCompatible(bindingKind, syscall, notif)
                 is SlotBindingKind.Unknown -> false
+                SlotBindingKind.FisOpen0, SlotBindingKind.FosOpen0, SlotBindingKind.RafOpen0,
+                SlotBindingKind.Unlink0, SlotBindingKind.Unlinkat0, SlotBindingKind.Mkdir0,
+                SlotBindingKind.Rmdir0, SlotBindingKind.Rename0, SlotBindingKind.Renameat0,
+                SlotBindingKind.Chmod0, SlotBindingKind.Connect0, SlotBindingKind.UnixDomainConnect0,
+                SlotBindingKind.Bind0, SlotBindingKind.UnixDomainBind0, SlotBindingKind.ForkAndExec,
+                -> COMPATIBLE_SYSCALLS_BY_BINDING[bindingKind]?.contains(syscall) == true
             }
 
         private fun openPathArgIndex(
@@ -678,18 +680,18 @@ internal class SubprocessUserNotifCollector(
             syscall: Syscall,
         ): Int? =
             when (bindingKind) {
-                SlotBindingKind.Open0 ->
-                    when (syscall) {
-                        Syscall.OPEN -> 0
-                        Syscall.OPENAT, Syscall.OPENAT2 -> 1
-                        else -> null
-                    }
+                SlotBindingKind.Open0 -> when (syscall) {
+                    Syscall.OPEN -> 0
+                    Syscall.OPENAT, Syscall.OPENAT2 -> 1
+                    else -> null
+                }
                 SlotBindingKind.Openat0 -> if (syscall in OPEN_AT_SYSCALLS) 1 else null
                 SlotBindingKind.FisOpen0, SlotBindingKind.FosOpen0, SlotBindingKind.RafOpen0,
                 SlotBindingKind.Unlink0, SlotBindingKind.Unlinkat0, SlotBindingKind.Mkdir0,
                 SlotBindingKind.Rmdir0, SlotBindingKind.Rename0, SlotBindingKind.Renameat0,
-                SlotBindingKind.Chmod0, SlotBindingKind.Connect0, SlotBindingKind.Bind0,
-                SlotBindingKind.ForkAndExec, is SlotBindingKind.Unknown,
+                SlotBindingKind.Chmod0, SlotBindingKind.Connect0, SlotBindingKind.UnixDomainConnect0,
+                SlotBindingKind.Bind0, SlotBindingKind.UnixDomainBind0, SlotBindingKind.ForkAndExec,
+                is SlotBindingKind.Unknown,
                 -> null
             }
 
@@ -701,9 +703,7 @@ internal class SubprocessUserNotifCollector(
             val pathArgIndex = openPathArgIndex(bindingKind, syscall)
             val pathValid = pathArgIndex != null && (notif.args.getOrNull(pathArgIndex) ?: 0L) != 0L
             val dirfd = notif.args.getOrNull(0)?.toInt()
-            val dirfdValid =
-                syscall !in OPEN_AT_SYSCALLS ||
-                    (dirfd != null && isDirfdCompatible(bindingKind, dirfd))
+            val dirfdValid = syscall !in OPEN_AT_SYSCALLS || (dirfd != null && isDirfdCompatible(bindingKind, dirfd))
             return pathValid && dirfdValid
         }
 
@@ -717,8 +717,9 @@ internal class SubprocessUserNotifCollector(
                 SlotBindingKind.FisOpen0, SlotBindingKind.FosOpen0, SlotBindingKind.RafOpen0,
                 SlotBindingKind.Unlink0, SlotBindingKind.Unlinkat0, SlotBindingKind.Mkdir0,
                 SlotBindingKind.Rmdir0, SlotBindingKind.Rename0, SlotBindingKind.Renameat0,
-                SlotBindingKind.Chmod0, SlotBindingKind.Connect0, SlotBindingKind.Bind0,
-                SlotBindingKind.ForkAndExec, is SlotBindingKind.Unknown,
+                SlotBindingKind.Chmod0, SlotBindingKind.Connect0, SlotBindingKind.UnixDomainConnect0,
+                SlotBindingKind.Bind0, SlotBindingKind.UnixDomainBind0, SlotBindingKind.ForkAndExec,
+                is SlotBindingKind.Unknown,
                 -> false
             }
 
@@ -733,11 +734,12 @@ internal class SubprocessUserNotifCollector(
                     val idx = openPathArgIndex(bindingKind, syscall)
                     idx != null && primaryOperand != 0L && primaryOperand == notif.args.getOrNull(idx)
                 }
+                SlotBindingKind.FisOpen0, SlotBindingKind.FosOpen0, SlotBindingKind.RafOpen0,
                 SlotBindingKind.Unlink0, SlotBindingKind.Unlinkat0, SlotBindingKind.Mkdir0,
                 SlotBindingKind.Rmdir0, SlotBindingKind.Rename0, SlotBindingKind.Renameat0,
-                SlotBindingKind.Chmod0, SlotBindingKind.Connect0, SlotBindingKind.Bind0,
-                SlotBindingKind.ForkAndExec, SlotBindingKind.FisOpen0, SlotBindingKind.FosOpen0,
-                SlotBindingKind.RafOpen0, is SlotBindingKind.Unknown,
+                SlotBindingKind.Chmod0, SlotBindingKind.Connect0, SlotBindingKind.UnixDomainConnect0,
+                SlotBindingKind.Bind0, SlotBindingKind.UnixDomainBind0, SlotBindingKind.ForkAndExec,
+                is SlotBindingKind.Unknown,
                 -> true
             }
 

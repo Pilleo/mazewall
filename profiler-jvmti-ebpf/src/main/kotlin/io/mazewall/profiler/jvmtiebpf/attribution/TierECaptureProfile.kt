@@ -34,6 +34,9 @@ internal enum class TierECaptureBinding(
     DATAGRAM_SEND0("datagram-send0", "sun.nio.ch.DatagramChannelImpl", "send0", "(Ljava/io/FileDescriptor;JIJI)I"),
     FIS_OPEN0("fis-open0", "java.io.FileInputStream", "open0", "(Ljava/lang/String;)V"),
     FOS_OPEN0("fos-open0", "java.io.FileOutputStream", "open0", "(Ljava/lang/String;Z)V"),
+    RAF_OPEN0("raf-open0", "java.io.RandomAccessFile", "open0", "(Ljava/lang/String;I)V"),
+    UNIX_DOMAIN_CONNECT0("unix-domain-connect0", "sun.nio.ch.UnixDomainSockets", "connect0", "(Ljava/io/FileDescriptor;[B)I"),
+    UNIX_DOMAIN_BIND0("unix-domain-bind0", "sun.nio.ch.UnixDomainSockets", "bind0", "(Ljava/io/FileDescriptor;[B)V"),
     PROCESS_FORK_AND_EXEC("process-fork-and-exec", "java.lang.ProcessImpl", "forkAndExec", "(I[B[B[BI[BI[B[IZ)I"),
     ;
 
@@ -161,6 +164,8 @@ internal enum class TierECaptureProfilePreset(
             TierECaptureBinding.NET_SOCKET0,
             TierECaptureBinding.NET_CONNECT0,
             TierECaptureBinding.NET_ACCEPT,
+            TierECaptureBinding.UNIX_DOMAIN_CONNECT0,
+            TierECaptureBinding.UNIX_DOMAIN_BIND0,
         ),
     ),
     FILES(
@@ -180,6 +185,7 @@ internal enum class TierECaptureProfilePreset(
             TierECaptureBinding.UNIX_ACCESS0,
             TierECaptureBinding.FIS_OPEN0,
             TierECaptureBinding.FOS_OPEN0,
+            TierECaptureBinding.RAF_OPEN0,
             TierECaptureBinding.FILE_CLOSE_INT_FD,
         ),
     ),
@@ -190,6 +196,8 @@ internal enum class TierECaptureProfilePreset(
             TierECaptureBinding.NET_CONNECT0,
             TierECaptureBinding.NET_ACCEPT,
             TierECaptureBinding.DATAGRAM_SEND0,
+            TierECaptureBinding.UNIX_DOMAIN_CONNECT0,
+            TierECaptureBinding.UNIX_DOMAIN_BIND0,
         ),
     ),
     PROCESS(

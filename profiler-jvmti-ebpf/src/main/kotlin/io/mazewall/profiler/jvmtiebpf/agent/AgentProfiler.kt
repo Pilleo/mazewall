@@ -3,6 +3,7 @@ package io.mazewall.profiler.jvmtiebpf.agent
 import io.mazewall.ffi.internal.RealNativeEngine
 import io.mazewall.profiler.api.EbpfCapability
 import io.mazewall.profiler.api.EbpfLoad
+import io.mazewall.profiler.compiler.ObservedTransportProtocol
 import io.mazewall.profiler.jvmtiebpf.attribution.AgentDefinitionFile
 import io.mazewall.profiler.jvmtiebpf.attribution.ManagedFrameKind
 import io.mazewall.profiler.jvmtiebpf.attribution.PidNamespaceIdentity
@@ -218,6 +219,8 @@ internal data class AgentEvent(
     val args: List<Long> = emptyList(),
     val frames: List<AgentFrame>,
     val operand: CapturedOperand = CapturedOperand.None,
+    val transportProtocol: ObservedTransportProtocol? = null,
+    val execArgv: List<String>? = null,
 )
 
 internal data class AgentCollection(

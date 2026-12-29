@@ -35,6 +35,7 @@ public:
                     bit(BindingKind::unix_access0) |
                     bit(BindingKind::fis_open0) |
                     bit(BindingKind::fos_open0) |
+                    bit(BindingKind::raf_open0) |
                     bit(BindingKind::file_close_int_fd));
         }
         if (specification == "network") {
@@ -44,7 +45,9 @@ public:
                     bit(BindingKind::net_bind0) |
                     bit(BindingKind::net_connect0) |
                     bit(BindingKind::net_accept) |
-                    bit(BindingKind::datagram_send0));
+                    bit(BindingKind::datagram_send0) |
+                    bit(BindingKind::unix_domain_connect0) |
+                    bit(BindingKind::unix_domain_bind0));
         }
         if (specification == "process") {
             return CaptureProfile(false, bit(BindingKind::process_fork_and_exec));

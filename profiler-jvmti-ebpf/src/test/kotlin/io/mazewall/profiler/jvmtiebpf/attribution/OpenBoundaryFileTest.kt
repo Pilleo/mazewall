@@ -136,7 +136,7 @@ class OpenBoundaryFileTest {
         assertThrows(IllegalArgumentException::class.java) { OpenBoundaryFile.decode(mismatchedSize) }
 
         val badBinding =
-            encodeFile(records = listOf(encodeRecord(binding = 3, dirfd = -1)))
+            encodeFile(records = listOf(encodeRecord(binding = 6, dirfd = -1)))
         assertThrows(IllegalArgumentException::class.java) { OpenBoundaryFile.decode(badBinding) }
 
         val open0WithDirfd =
@@ -154,6 +154,24 @@ class OpenBoundaryFileTest {
         val nonZeroTail =
             encodeFile(records = listOf(encodeRecord().also { it[370] = 1 }))
         assertThrows(IllegalArgumentException::class.java) { OpenBoundaryFile.decode(nonZeroTail) }
+    }
+
+    @Test
+    fun `decodes fis, fos, and raf bindings with -1 or AT_FDCWD dirfd`() {
+        val bytes =
+            encodeFile(
+                records =
+                    listOf(
+                        encodeRecord(invocationId = 20L, ordinal = 1L, path = "/tmp/fis", binding = 3, dirfd = -100, flags = 0, mode = 0),
+                        encodeRecord(invocationId = 21L, ordinal = 2L, path = "/tmp/fos", binding = 4, dirfd = -1, flags = 0x241, mode = 0x1b6),
+                        encodeRecord(invocationId = 22L, ordinal = 3L, path = "/tmp/raf", binding = 5, dirfd = -100, flags = 0x42, mode = 0x1b6),
+                    ),
+            )
+        val contents = OpenBoundaryFile.decode(bytes)
+        assertEquals(3, contents.records.size)
+        assertEquals(OpenBoundaryFile.Binding.FIS_OPEN0, contents.records[0].binding)
+        assertEquals(OpenBoundaryFile.Binding.FOS_OPEN0, contents.records[1].binding)
+        assertEquals(OpenBoundaryFile.Binding.RAF_OPEN0, contents.records[2].binding)
     }
 
     @Test

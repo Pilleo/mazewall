@@ -31,6 +31,8 @@ enum class BoundaryEventKind : std::uint32_t {
     net_connect0 = 8,
     net_bind0 = 9,
     process_fork_and_exec = 10,
+    unix_domain_connect0 = 11,
+    unix_domain_bind0 = 12,
 };
 
 struct BoundaryEventInput {
@@ -85,6 +87,7 @@ public:
     static constexpr std::uint32_t input_failure = 2;
     static constexpr std::uint32_t identity_failure = 4;
     static constexpr std::uint32_t original_absent = 8;
+    static constexpr std::uint32_t family_unix = 1;
     static constexpr std::uint32_t family_ipv4 = 2;
     static constexpr std::uint32_t family_ipv6 = 10;
 
@@ -196,6 +199,41 @@ public:
         input.addr_len = len;
         input.addr_bytes.fill(0);
         std::memcpy(input.addr_bytes.data(), bytes, len);
+    }
+
+    void set_unix_addr(BoundaryEventInput& input, const char* data, std::size_t length) noexcept {
+        input.addr_family = family_unix;
+        if (length == 0) {
+            input.addr_len = 0;
+            input.path1.fill(0);
+            input.path1_length = 0;
+            return;
+        }
+        if (data == nullptr || length >= input.path1.size() || std::memchr(data, '\0', length) != nullptr) {
+            input.addr_len = 0;
+            input.failures |= input_failure;
+            input.path1_length = 0;
+            input.path1.fill(0);
+            return;
+        }
+        input.addr_len = static_cast<std::uint32_t>(length);
+        std::memcpy(input.path1.data(), data, length);
+        input.path1[length] = '\0';
+        input.path1_length = static_cast<std::uint32_t>(length + 1);
+    }
+
+    void set_exec_arg_block(BoundaryEventInput& input, const char* block, std::size_t block_len, std::int32_t argc) noexcept {
+        input.arg1 = (argc > 0) ? static_cast<std::uint32_t>(argc) : 0U;
+        if (block == nullptr || block_len == 0) {
+            input.path2.fill(0);
+            input.path2_length = 0;
+            input.dirfd2 = 0;
+            return;
+        }
+        const std::size_t copied_len = block_len < input.path2.size() ? block_len : input.path2.size();
+        std::memcpy(input.path2.data(), block, copied_len);
+        input.path2_length = static_cast<std::uint32_t>(copied_len);
+        input.dirfd2 = (block_len > input.path2.size()) ? 1 : 0;
     }
 
     BoundaryEventToken begin(const BoundaryEventInput& input, std::uint64_t id,
