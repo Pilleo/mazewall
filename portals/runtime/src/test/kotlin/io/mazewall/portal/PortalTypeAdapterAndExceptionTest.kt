@@ -395,6 +395,89 @@ internal class PortalTypeAdapterAndExceptionTest {
         }
     }
 
+    public class ValidTopLevelStaticAdapter : PortalTypeAdapter<ThirdPartyValue, WireRecord> {
+        override val id: String = "valid-static-v1"
+        override val externalType: Class<ThirdPartyValue> = ThirdPartyValue::class.java
+        override val wireType: Class<WireRecord> = WireRecord::class.java
+
+        override fun toWire(value: ThirdPartyValue): WireRecord = WireRecord(value.rawToken, value.version)
+
+        override fun fromWire(wire: WireRecord): ThirdPartyValue = ThirdPartyValue.of(wire.token, wire.version)
+    }
+
+    public inner class NonStaticInnerAdapter : PortalTypeAdapter<ThirdPartyValue, WireRecord> {
+        override val id: String = "inner-v1"
+        override val externalType: Class<ThirdPartyValue> = ThirdPartyValue::class.java
+        override val wireType: Class<WireRecord> = WireRecord::class.java
+
+        override fun toWire(value: ThirdPartyValue): WireRecord = WireRecord(value.rawToken, value.version)
+
+        override fun fromWire(wire: WireRecord): ThirdPartyValue = ThirdPartyValue.of(wire.token, wire.version)
+    }
+
+    public class MissingNoArgAdapter(
+        private val prefix: String,
+    ) : PortalTypeAdapter<ThirdPartyValue, WireRecord> {
+        override val id: String = "no-default-ctor-v1"
+        override val externalType: Class<ThirdPartyValue> = ThirdPartyValue::class.java
+        override val wireType: Class<WireRecord> = WireRecord::class.java
+
+        override fun toWire(value: ThirdPartyValue): WireRecord = WireRecord(prefix + value.rawToken, value.version)
+
+        override fun fromWire(wire: WireRecord): ThirdPartyValue = ThirdPartyValue.of(wire.token, wire.version)
+    }
+
+    private class PrivateAdapter : PortalTypeAdapter<ThirdPartyValue, WireRecord> {
+        override val id: String = "private-v1"
+        override val externalType: Class<ThirdPartyValue> = ThirdPartyValue::class.java
+        override val wireType: Class<WireRecord> = WireRecord::class.java
+
+        override fun toWire(value: ThirdPartyValue): WireRecord = WireRecord(value.rawToken, value.version)
+
+        override fun fromWire(wire: WireRecord): ThirdPartyValue = ThirdPartyValue.of(wire.token, wire.version)
+    }
+
+    @Test
+    fun `validateLaunchableAdapterClasses requires public concrete top-level or static class with public no-arg constructor`() {
+        val valid = unit.adapter.PublicThirdPartyAdapter()
+        assertEquals(
+            listOf(unit.adapter.PublicThirdPartyAdapter::class.java.name),
+            PortalTypeAdapterRegistry.validateLaunchableAdapterClasses(listOf(valid)),
+        )
+
+        val anonymous =
+            object : PortalTypeAdapter<ThirdPartyValue, WireRecord> {
+                override val id: String = "anon-v1"
+                override val externalType: Class<ThirdPartyValue> = ThirdPartyValue::class.java
+                override val wireType: Class<WireRecord> = WireRecord::class.java
+
+                override fun toWire(value: ThirdPartyValue): WireRecord = WireRecord(value.rawToken, value.version)
+
+                override fun fromWire(wire: WireRecord): ThirdPartyValue = ThirdPartyValue.of(wire.token, wire.version)
+            }
+
+        class LocalAdapter : PortalTypeAdapter<ThirdPartyValue, WireRecord> {
+            override val id: String = "local-v1"
+            override val externalType: Class<ThirdPartyValue> = ThirdPartyValue::class.java
+            override val wireType: Class<WireRecord> = WireRecord::class.java
+
+            override fun toWire(value: ThirdPartyValue): WireRecord = WireRecord(value.rawToken, value.version)
+
+            override fun fromWire(wire: WireRecord): ThirdPartyValue = ThirdPartyValue.of(wire.token, wire.version)
+        }
+
+        // Non-public enclosing class (PortalTypeAdapterAndExceptionTest is internal) fails closed.
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalTypeAdapterRegistry.validateLaunchableAdapterClasses(listOf(ValidTopLevelStaticAdapter()))
+        }
+        // Anonymous, local, non-static inner, private, and missing-no-arg adapters all fail closed.
+        for (bad in listOf(anonymous, LocalAdapter(), NonStaticInnerAdapter(), MissingNoArgAdapter("p:"), PrivateAdapter())) {
+            assertThrows(IllegalArgumentException::class.java, {
+                PortalTypeAdapterRegistry.validateLaunchableAdapterClasses(listOf(bad))
+            }, "expected launchable adapter validation failure for ${bad.javaClass.name}")
+        }
+    }
+
     private fun <T> runBlockingSimple(block: suspend () -> T): T {
         val future = CompletableFuture<T>()
         block.startCoroutine(

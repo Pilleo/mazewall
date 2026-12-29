@@ -3,6 +3,7 @@ package io.mazewall.portal
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -10,19 +11,36 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.parallel.Execution
 import org.junit.jupiter.api.parallel.ExecutionMode
+import test.isolate.AdaptedParityService
+import test.isolate.GrantAndLogParityService
 import test.isolate.Mode
+import test.isolate.StatefulParityService
 import test.isolate.Summary
+import test.isolate.TokenTypeAdapter
+import test.isolate.TokenValue
+import test.isolate.TokenWire
 import test.isolate.TypedService
 import test.mismatch.EchoService
 import java.io.File
 import java.lang.module.FindException
 import java.lang.module.ModuleFinder
 import java.math.BigDecimal
+import java.net.StandardProtocolFamily
+import java.net.UnixDomainSocketAddress
+import java.nio.ByteBuffer
+import java.nio.channels.ServerSocketChannel
+import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.LockSupport
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import javax.tools.ToolProvider
@@ -202,6 +220,338 @@ internal class PortalsIsolateIntegrationTest {
             } else {
                 System.setProperty("io.mazewall.test", previousTestFlag)
             }
+        }
+    }
+
+    @Test
+    fun `wires PortalTypeAdapter end to end across multi-process worker and rejects non-instantiable adapters`(
+        @TempDir tempDir: Path,
+    ) {
+        assumeTrue(isLinux())
+        val runtimeCp = workerRuntimeClasspath()
+        val implJar =
+            compileJar(
+                tempDir,
+                "adapted-impl.jar",
+                mapOf(
+                    "test.isolate.AdaptedParityServiceImpl" to
+                        """
+                        package test.isolate;
+                        import java.util.List;
+                        public final class AdaptedParityServiceImpl implements AdaptedParityService {
+                            @Override public TokenValue transform(TokenValue input) {
+                                return TokenValue.of("worker:" + input.label(), input.sequence() + 10);
+                            }
+                            @Override public List<TokenValue> transformAll(List<TokenValue> values) {
+                                return values.stream().map(this::transform).toList();
+                            }
+                        }
+                        """.trimIndent(),
+                ),
+                classpath = System.getProperty("java.class.path"),
+            )
+
+        // Anonymous adapter fails closed on the host before launching any worker.
+        val anonymousAdapter =
+            object : PortalTypeAdapter<TokenValue, TokenWire> {
+                override val id: String = "anon-token-v1"
+                override val externalType: Class<TokenValue> = TokenValue::class.java
+                override val wireType: Class<TokenWire> = TokenWire::class.java
+
+                override fun toWire(value: TokenValue): TokenWire = TokenWire(value.label(), value.sequence())
+
+                override fun fromWire(wire: TokenWire): TokenValue = TokenValue.of(wire.label, wire.sequence)
+            }
+        assertThrows(IllegalArgumentException::class.java) {
+            Portals.isolate(
+                contract = AdaptedParityService::class.java,
+                implementationClassName = "test.isolate.AdaptedParityServiceImpl",
+                config =
+                    PortalIsolateConfig
+                        .builder()
+                        .workerClasspath(runtimeCp + listOf(implJar))
+                        .typeAdapters(listOf(anonymousAdapter))
+                        .build(),
+            )
+        }
+
+        Portals
+            .isolate(
+                contract = AdaptedParityService::class.java,
+                implementationClassName = "test.isolate.AdaptedParityServiceImpl",
+                config =
+                    PortalIsolateConfig
+                        .builder()
+                        .workerClasspath(runtimeCp + listOf(implJar))
+                        .typeAdapters(listOf(TokenTypeAdapter()))
+                        .limits(PortalRuntimeLimits(workers = 1))
+                        .build(),
+            ).use { portal ->
+                assertEquals(TokenValue.of("worker:alpha", 17), portal.service.transform(TokenValue.of("alpha", 7)))
+                assertEquals(
+                    listOf(TokenValue.of("worker:a", 11), TokenValue.of("worker:b", 12)),
+                    portal.service.transformAll(listOf(TokenValue.of("a", 1), TokenValue.of("b", 2))),
+                )
+            }
+    }
+
+    @Test
+    fun `wires logSink with non-empty group, capacityBudget, openReadOnly, and denial observation in Portals isolate`(
+        @TempDir tempDir: Path,
+    ) {
+        assumeTrue(isLinux())
+        val runtimeCp = workerRuntimeClasspath()
+        val implJar =
+            compileJar(
+                tempDir,
+                "grant-log-impl.jar",
+                mapOf(
+                    "test.isolate.GrantAndLogParityServiceImpl" to
+                        """
+                        package test.isolate;
+                        import io.mazewall.portal.Capability;
+                        import java.io.IOException;
+                        import java.io.InputStream;
+                        import java.nio.charset.StandardCharsets;
+                        public final class GrantAndLogParityServiceImpl implements GrantAndLogParityService {
+                            @Override public String readGrantAndLog(Capability.ReadFd fd, String tag) {
+                                System.err.println("worker-log-marker:" + tag);
+                                System.err.flush();
+                                try (InputStream in = fd.asInputStream()) {
+                                    return tag + ":" + new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                                } catch (IOException e) {
+                                    throw new IllegalStateException(e);
+                                }
+                            }
+                        }
+                        """.trimIndent(),
+                ),
+                classpath = System.getProperty("java.class.path"),
+            )
+
+        // capacityBudget fails closed before spawning workers when exceeded.
+        assertThrows(IllegalArgumentException::class.java) {
+            Portals.isolate(
+                contract = GrantAndLogParityService::class.java,
+                implementationClassName = "test.isolate.GrantAndLogParityServiceImpl",
+                config =
+                    PortalIsolateConfig
+                        .builder()
+                        .workerClasspath(runtimeCp + listOf(implJar))
+                        .limits(PortalRuntimeLimits(workers = 2))
+                        .options(PortalRuntimeOptions.builder().capacityBudget(PortalCapacityBudget(maxWorkerProcesses = 1)).build())
+                        .build(),
+            )
+        }
+
+        val docsDir = Files.createDirectory(tempDir.resolve("docs"))
+        val grantedFile = Files.writeString(docsDir.resolve("hello.txt"), "secret-granted-content")
+        val outsideFile = Files.writeString(tempDir.resolve("outside.txt"), "outside")
+        val symlinkEscape = Files.createSymbolicLink(docsDir.resolve("escape.txt"), outsideFile)
+        val receivedLogs = CopyOnWriteArrayList<PortalWorkerLogEntry>()
+
+        // Mock audit collector Unix socket proving observation lifecycle + denial delivery.
+        val auditDir = Files.createTempDirectory("mw-iso-audit-")
+        val auditSocket = auditDir.resolve("audit.sock")
+        val executor = Executors.newSingleThreadExecutor()
+        val collectorDone = CountDownLatch(1)
+        val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
+        try {
+            server.bind(UnixDomainSocketAddress.of(auditSocket))
+            executor.execute {
+                try {
+                    server.accept().use { client ->
+                        readAuditLine(client)
+                        writeAuditText(client, "WATCHING\nBOUND\nDENIED 1 1700000000000 1700000000.001:99 fs.open\n")
+                        while (!collectorDone.await(200, TimeUnit.MILLISECONDS)) {
+                            writeAuditText(client, "LIVE\n")
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Closed during teardown.
+                }
+            }
+
+            val options =
+                PortalRuntimeOptions
+                    .builder()
+                    .capacityBudget(PortalCapacityBudget(maxWorkerProcesses = 1))
+                    .logSink(PortalWorkerLogSink { entry -> receivedLogs.add(entry) })
+                    .observation(PortalDenialObservation(auditSocket, collectorUser = System.getProperty("user.name"), required = true))
+                    .build()
+
+            val portal =
+                Portals.isolate(
+                    contract = GrantAndLogParityService::class.java,
+                    implementationClassName = "test.isolate.GrantAndLogParityServiceImpl",
+                    config =
+                        PortalIsolateConfig
+                            .builder()
+                            .workerClasspath(runtimeCp + listOf(implJar))
+                            .grantRoots(PortalGrantRoots.of(PortalGrantRoot(PortalGrantRootId("docs"), docsDir)))
+                            .limits(PortalRuntimeLimits(workers = 1))
+                            .options(options)
+                            .build(),
+                )
+            portal.use { isolated ->
+                assertTrue(isolated.denials.coverage is PortalDenialCoverage.Active, "expected Active coverage, got ${isolated.denials.coverage}")
+                val cursor = isolated.denials.cursor()
+                awaitUntil("denial record delivery") {
+                    isolated.denials
+                        .read(cursor)
+                        .records
+                        .filterIsInstance<PortalDenialRecord.Observed>()
+                        .any { it.denial.isolationGroup == GrantAndLogParityService::class.java.name && it.denial.operation == "fs.open" }
+                }
+
+                // openReadOnly succeeds under grantRoots and round-trips Capability.ReadFd to worker.
+                isolated.openReadOnly(grantedFile).use { fd ->
+                    assertEquals("t1:secret-granted-content", isolated.service.readGrantAndLog(fd, "t1"))
+                }
+                // Outside path, traversal, and symlink escape fail closed.
+                assertThrows(IllegalArgumentException::class.java) { isolated.openReadOnly(outsideFile).close() }
+                assertThrows(IllegalArgumentException::class.java) { isolated.openReadOnly(docsDir.resolve("../outside.txt")).close() }
+                assertThrows(Exception::class.java) { isolated.openReadOnly(symlinkEscape).close() }
+
+                // logSink receives worker stderr with non-empty group == contract.name.
+                awaitUntil("logSink delivery") {
+                    receivedLogs.any { it.message.contains("worker-log-marker:t1") }
+                }
+                val markerEntry = receivedLogs.first { it.message.contains("worker-log-marker:t1") }
+                assertEquals(GrantAndLogParityService::class.java.name, markerEntry.group)
+                assertTrue(markerEntry.workerPid > 0L)
+            }
+            assertEquals(
+                PortalDenialCoverage.Unavailable(PortalDenialCoverageFailure.CLOSED),
+                portal.denials.coverage,
+            )
+        } finally {
+            collectorDone.countDown()
+            server.close()
+            executor.shutdownNow()
+            executor.awaitTermination(5, TimeUnit.SECONDS)
+            Files.walk(auditDir).use { stream -> stream.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+        }
+
+        // Empty grantRoots fails closed on openReadOnly.
+        Portals
+            .isolate(
+                contract = GrantAndLogParityService::class.java,
+                implementationClassName = "test.isolate.GrantAndLogParityServiceImpl",
+                config = PortalIsolateConfig
+                    .builder()
+                    .workerClasspath(runtimeCp + listOf(implJar))
+                    .limits(PortalRuntimeLimits(workers = 1))
+                    .build(),
+            ).use { noGrants ->
+                assertThrows(IllegalArgumentException::class.java) { noGrants.openReadOnly(grantedFile).close() }
+            }
+    }
+
+    @Test
+    fun `supports STATEFUL_SINGLETON mode, STATE_LOST on crash, and resetStatefulGroup recovery`(
+        @TempDir tempDir: Path,
+    ) {
+        assumeTrue(isLinux())
+        val runtimeCp = workerRuntimeClasspath()
+        val implJar =
+            compileJar(
+                tempDir,
+                "stateful-impl.jar",
+                mapOf(
+                    "test.isolate.StatefulParityServiceImpl" to
+                        """
+                        package test.isolate;
+                        public final class StatefulParityServiceImpl implements StatefulParityService {
+                            private int count = 0;
+                            @Override public int increment() { return ++count; }
+                            @Override public void crashNow() { Runtime.getRuntime().halt(137); }
+                        }
+                        """.trimIndent(),
+                ),
+                classpath = System.getProperty("java.class.path"),
+            )
+
+        // Stateless portal rejects resetStatefulGroup().
+        Portals
+            .isolate(
+                contract = StatefulParityService::class.java,
+                implementationClassName = "test.isolate.StatefulParityServiceImpl",
+                config = PortalIsolateConfig
+                    .builder()
+                    .workerClasspath(runtimeCp + listOf(implJar))
+                    .limits(PortalRuntimeLimits(workers = 1))
+                    .build(),
+            ).use { stateless ->
+                assertThrows(IllegalArgumentException::class.java) { stateless.resetStatefulGroup() }
+            }
+
+        Portals
+            .isolate(
+                contract = StatefulParityService::class.java,
+                implementationClassName = "test.isolate.StatefulParityServiceImpl",
+                config =
+                    PortalIsolateConfig
+                        .builder()
+                        .workerClasspath(runtimeCp + listOf(implJar))
+                        .instanceMode(PortalInstanceMode.STATEFUL_SINGLETON)
+                        .limits(PortalRuntimeLimits(workers = 1))
+                        .build(),
+            ).use { portal ->
+                assertEquals(PortalInstanceMode.STATEFUL_SINGLETON, portal.health().instanceMode)
+                val firstPid = portal.health().workerPids.single()
+                assertEquals(1, portal.service.increment())
+                assertEquals(2, portal.service.increment())
+
+                // Crash mid-call transitions to STATE_LOST without silent replay.
+                assertThrows(PortalCallException::class.java) { portal.service.crashNow() }
+                assertEquals(PortalServiceHealthState.STATE_LOST, portal.health().state)
+                assertThrows(PortalStateLostException::class.java) { portal.service.increment() }
+
+                // resetStatefulGroup retires old broker and recovers cleanly on next call with a fresh worker PID.
+                portal.resetStatefulGroup()
+                assertEquals(PortalServiceHealthState.AVAILABLE, portal.health().state)
+                assertEquals(1, portal.service.increment())
+                val secondPid = portal.health().workerPids.single()
+                assertNotEquals(firstPid, secondPid)
+                assertFalse(ProcessHandle.of(firstPid).map(ProcessHandle::isAlive).orElse(false))
+            }
+    }
+
+    private fun awaitUntil(
+        description: String,
+        timeoutMs: Long = 10_000L,
+        predicate: () -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + Duration.ofMillis(timeoutMs).toNanos()
+        while (System.nanoTime() < deadline) {
+            if (predicate()) return
+            LockSupport.parkNanos(Duration.ofMillis(20).toNanos())
+        }
+        assertTrue(predicate(), "Timed out waiting for $description")
+    }
+
+    private fun readAuditLine(channel: SocketChannel): String {
+        val sb = StringBuilder()
+        val one = ByteBuffer.allocate(1)
+        while (true) {
+            one.clear()
+            if (channel.read(one) <= 0) break
+            one.flip()
+            val ch = one.get().toInt().toChar()
+            if (ch == '\n') break
+            sb.append(ch)
+        }
+        return sb.toString()
+    }
+
+    private fun writeAuditText(
+        channel: SocketChannel,
+        text: String,
+    ) {
+        val buf = ByteBuffer.wrap(text.toByteArray(Charsets.UTF_8))
+        while (buf.hasRemaining()) {
+            channel.write(buf)
         }
     }
 

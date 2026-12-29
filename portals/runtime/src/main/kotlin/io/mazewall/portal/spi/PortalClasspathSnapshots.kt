@@ -56,6 +56,7 @@ internal class PortalClasspathResolutionState(
     val trustedByModule: LinkedHashMap<String, Path> = LinkedHashMap()
     val guestEntries: ArrayList<Path> = ArrayList()
     val pinned: LinkedHashMap<Path, FileIdentity> = LinkedHashMap()
+    val processedSpringBootArchives: LinkedHashMap<Path, Boolean> = LinkedHashMap()
 
     fun addTrustedModule(
         moduleName: String,
@@ -91,8 +92,9 @@ internal object PortalClasspathSnapshots {
     private const val STRICT_READ_ONLY_MODE: Int = 0b100_000_000 // 0400
     private const val OCTAL_RADIX: Int = 8
     private const val MODE_OCTAL_WIDTH: Int = 4
-    private val DETERMINISTIC_FILE_TIME: FileTime = FileTime.from(Instant.EPOCH)
-    private val DETERMINISTIC_LOCAL_TIME: LocalDateTime = LocalDateTime.of(1980, 1, 1, 0, 0, 0)
+    private const val JAR_EXTENSION_LENGTH: Int = 4
+    internal val DETERMINISTIC_FILE_TIME: FileTime = FileTime.from(Instant.EPOCH)
+    internal val DETERMINISTIC_LOCAL_TIME: LocalDateTime = LocalDateTime.of(1980, 1, 1, 0, 0, 0)
     private val DETERMINISTIC_LOCAL_TIME_UTC: FileTime = FileTime.from(DETERMINISTIC_LOCAL_TIME.toInstant(ZoneOffset.UTC))
 
     private val MERGED_RUNTIME_MARKERS: Map<String, String> =
@@ -159,20 +161,28 @@ internal object PortalClasspathSnapshots {
         source: String,
     ): String {
         val entry = raw.trim()
-        require(
-            entry.isNotEmpty() &&
-                entry.endsWith(".jar", ignoreCase = true) &&
-                '/' !in entry &&
-                '\\' !in entry &&
-                ".." !in entry &&
-                '*' !in entry &&
-                File.pathSeparatorChar !in entry &&
-                entry.none { it == '\u0000' || it == '\r' || it == '\n' || it.isISOControl() },
-        ) {
-            "invalid allowlist entry in $source (expected a plain .jar filename): '$raw'"
+        val validLeadingChar = hasSafeAllowlistChars(entry) && (entry[0].isLetterOrDigit() || entry[0] == '_')
+        val isExactJar = validLeadingChar && entry.endsWith(".jar", ignoreCase = true) && entry.length > JAR_EXTENSION_LENGTH
+        val isArtifactPrefix = validLeadingChar && entry.endsWith('-') && entry.length >= 2
+        require(isExactJar || isArtifactPrefix) {
+            "invalid allowlist entry in $source (expected a plain .jar filename or artifact prefix ending with '-'): '$raw'"
         }
         return entry
     }
+
+    fun matchesAllowlist(
+        fileName: String,
+        allowlist: Set<String>,
+    ): Boolean =
+        allowlist.any { pattern ->
+            if (pattern.endsWith('-')) {
+                fileName.endsWith(".jar", ignoreCase = true) &&
+                    fileName.startsWith(pattern) &&
+                    fileName.length > pattern.length + JAR_EXTENSION_LENGTH
+            } else {
+                fileName == pattern
+            }
+        }
 
     fun validateRawEntryChars(
         entry: Path,
@@ -357,7 +367,7 @@ internal object PortalClasspathSnapshots {
         }
     }
 
-    private fun writeDeterministicManifest(jarOut: JarOutputStream) {
+    internal fun writeDeterministicManifest(jarOut: JarOutputStream) {
         val manifest = Manifest().apply { mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0" }
         val entry = JarEntry("META-INF/MANIFEST.MF").apply { lastModifiedTime = DETERMINISTIC_LOCAL_TIME_UTC }
         jarOut.putNextEntry(entry)
@@ -582,4 +592,11 @@ internal object PortalClasspathSnapshots {
         }
         return HexFormat.of().formatHex(digest.digest())
     }
+}
+
+private fun hasSafeAllowlistChars(entry: String): Boolean {
+    val forbidden = charArrayOf('/', '\\', '*', '?', File.pathSeparatorChar)
+    return entry.isNotEmpty() &&
+        ".." !in entry &&
+        entry.none { ch -> ch in forbidden || ch == '\u0000' || ch.isISOControl() || ch.isWhitespace() }
 }

@@ -23,7 +23,7 @@ internal data class PortalGrantProvenance(
 
 internal class PortalGrantTransfer(
     private val issuer: PortalGrantIssuer,
-    private val recipient: PortalServiceId,
+    private val recipient: PortalServiceId?,
     private val method: PortalMethod.Generated,
     private val scopedSlots: List<PortalGrantRootId?>,
     private val requireProvenance: Boolean = false,
@@ -72,6 +72,12 @@ internal class PortalGrantTransfer(
             recipient: PortalServiceId,
             method: PortalMethod.Generated,
         ): PortalGrantTransfer = PortalGrantTransfer(issuer, recipient, method, emptyList(), requireProvenance = true, requireScopedRecipient = true)
+
+        fun forIsolatedMethod(
+            issuer: PortalGrantIssuer,
+            method: PortalMethod.Generated,
+            scopedSlots: List<PortalGrantRootId?>,
+        ): PortalGrantTransfer = PortalGrantTransfer(issuer, recipient = null, method = method, scopedSlots = scopedSlots, requireProvenance = true, requireScopedRecipient = false)
 
         fun forMethod(
             issuer: PortalGrantIssuer,

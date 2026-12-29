@@ -84,6 +84,60 @@ class PortalRuntimeTest {
     }
 
     @Test
+    fun `PortalRuntimeConfig toBuilder preserves fields and resolves per-group nativeLibraries with global fallback`() {
+        val validSha = "a".repeat(64)
+        val globalNative =
+            PortalNativeLibrarySpec
+                .builder("com.example.globalmod", Path.of("/tmp/global-adapter.jar"), validSha)
+                .addLibrary(PortalNativeLibraryArtifact("libglobal.so", Path.of("/tmp/libglobal.so"), validSha))
+                .build()
+        val groupNative =
+            PortalNativeLibrarySpec
+                .builder("com.example.groupmod", Path.of("/tmp/group-adapter.jar"), validSha)
+                .addLibrary(PortalNativeLibraryArtifact("libgroup.so", Path.of("/tmp/libgroup.so"), validSha))
+                .build()
+        val manifestGroupA = sampleManifest("worker").copy(isolationGroup = "group-a")
+        val manifestGroupB = sampleManifest("worker").copy(serviceId = PortalServiceId("second"), isolationGroup = "group-b")
+        val original =
+            PortalRuntimeConfig
+                .builder()
+                .manifests(listOf(manifestGroupA, manifestGroupB))
+                .workerProfiles(mapOf("restricted" to PortalWorkerProfile()))
+                .launchProfiles(mapOf("restricted" to PortalLaunchProfile.strict()))
+                .requiredLaunchProfiles(setOf("restricted"))
+                .nativeLibrary(globalNative)
+                .nativeLibrary("group-a", groupNative)
+                .build()
+
+        assertEquals(groupNative, original.nativeLibrary(manifestGroupA))
+        assertEquals(globalNative, original.nativeLibrary(manifestGroupB))
+        assertEquals(mapOf("group-a" to groupNative), original.nativeLibraries)
+
+        val rebuilt =
+            original
+                .toBuilder()
+                .nativeLibraries(mapOf("group-b" to groupNative))
+                .nativeLibrary(null)
+                .build()
+        assertEquals(null, rebuilt.nativeLibrary(manifestGroupA))
+        assertEquals(groupNative, rebuilt.nativeLibrary(manifestGroupB))
+        assertEquals(original.manifests, rebuilt.manifests)
+        assertEquals(original.workerProfiles, rebuilt.workerProfiles)
+        assertEquals(original.launchProfiles, rebuilt.launchProfiles)
+        assertEquals(original.requiredLaunchProfiles, rebuilt.requiredLaunchProfiles)
+        // Original config remains immutable.
+        assertEquals(groupNative, original.nativeLibrary(manifestGroupA))
+        assertEquals(globalNative, original.nativeLibrary(manifestGroupB))
+
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalRuntimeConfig.builder().nativeLibrary("   ", groupNative)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PortalRuntimeConfig.builder().nativeLibraries(mapOf("" to groupNative)).build()
+        }
+    }
+
+    @Test
     fun `stateful admission and terminal loss apply across services in the same group`() {
         val gate = PortalStatefulInvocationGate()
         val manifest = sampleManifest("worker")

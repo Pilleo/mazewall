@@ -1,9 +1,13 @@
 package io.mazewall.portal.spi.schema
 
+import io.mazewall.enforcer.api.MazewallExperimental
 import io.mazewall.platform.lifecycle.Deadline
 import io.mazewall.platform.lifecycle.MazewallInternal
 import io.mazewall.portal.Capability
+import io.mazewall.portal.PortalBlob
+import io.mazewall.portal.PortalMalformedPayloadException
 import io.mazewall.portal.PortalTypeAdapter
+import io.mazewall.portal.spi.PortalProtocolViolationScope
 import io.mazewall.portal.wire.PortalReplyBudget
 import io.mazewall.portal.wire.PortalWireBroker
 import java.lang.invoke.MethodHandle
@@ -82,6 +86,36 @@ public object RuntimePortalSynthesizer {
             lease.retire()
         }
     }
+
+    // SUPPRESSION-RATIONALE: [host-boundary] Isolate host decode Exceptions so PortalProtocolViolation.report() always escalates to PortalMalformedPayloadException while ordinary host exceptions propagate.
+    @Suppress("TooGenericExceptionCaught")
+    public fun <T> withProtocolViolationFrame(
+        workerEpoch: Long,
+        onViolation: (String) -> Unit,
+        action: () -> T,
+    ): T {
+        val frame = PortalProtocolViolationScope.Frame(workerEpoch = workerEpoch, quarantineHook = onViolation)
+        val outcome =
+            try {
+                Result.success(PortalProtocolViolationScope.withFrame(frame, action))
+            } catch (hostFailure: Exception) {
+                Result.failure(hostFailure)
+            }
+        val reported = frame.reportedReason.get()
+        if (reported != null) {
+            throw PortalMalformedPayloadException(reported, cause = outcome.exceptionOrNull())
+        }
+        return outcome.getOrThrow()
+    }
+
+    @OptIn(MazewallExperimental::class)
+    public fun duplicateBlobForLoopback(blob: PortalBlob): Capability.ReadFd = blob.duplicateAsGrantedReadFd()
+
+    public fun duplicateReadFdForLoopback(
+        readFd: Capability.ReadFd,
+        deadline: Deadline,
+        cancelled: () -> Boolean,
+    ): Capability.ReadFd = readFd.duplicateUntil(deadline, cancelled)
 
     public const val DEFAULT_REPLY_GROUP_BYTES: Long = PortalReplyBudget.DEFAULT_GROUP_BYTES
     public const val DEFAULT_REPLY_RUNTIME_BYTES: Long = PortalReplyBudget.DEFAULT_RUNTIME_BYTES

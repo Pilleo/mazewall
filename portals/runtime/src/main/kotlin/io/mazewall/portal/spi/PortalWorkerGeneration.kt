@@ -101,6 +101,7 @@ public data class PortalWorkerGeneration(
             return PortalWorkerGeneration(inputs, manifests, runtimeDigest())
         }
 
+        @JvmOverloads
         public fun captureRuntime(
             workerClasspath: String,
             contractClassName: String,
@@ -108,12 +109,14 @@ public data class PortalWorkerGeneration(
             schemaFingerprint: String,
             guestClasspath: List<Path>,
             budget: PortalMeasurementBudget = PortalMeasurementBudget(),
+            typeAdapterClassNames: List<String> = emptyList(),
         ): PortalWorkerGeneration {
             val attestation =
                 RuntimePortalProtocol.runtimeManifestAttestationRecord(
                     contractClassName,
                     implementationClassName,
                     schemaFingerprint,
+                    typeAdapterClassNames,
                 )
             require(guestClasspath.isNotEmpty() && guestClasspath.size <= PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES) {
                 "runtime portal requires 1..${PortalMeasurementBudget.MAX_CLASSPATH_ENTRIES} guest jars"

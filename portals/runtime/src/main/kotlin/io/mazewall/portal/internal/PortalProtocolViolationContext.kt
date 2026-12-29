@@ -1,40 +1,28 @@
 // @ref: docs/architecture/portals.md
 package io.mazewall.portal.internal
 
-import java.util.concurrent.atomic.AtomicReference
+import io.mazewall.portal.spi.PortalProtocolViolationScope
 
 /**
- * `ScopedValue`-backed carrier binding the active broker call's `(slot, workerEpoch, quarantineHook)`
- * frame during reply decoding/validation and `CallbackYield` handling.
+ * Broker-specific specialization of [PortalProtocolViolationScope] binding the active broker
+ * call's `(slot, workerEpoch, quarantineHook)` frame during reply decoding/validation and
+ * `CallbackYield` handling.
  */
 internal object PortalProtocolViolationContext {
     internal class ActiveFrame(
         val slot: WorkerSlot,
-        val workerEpoch: Long,
-        private val quarantineHook: (String) -> Unit,
-    ) {
-        val reportedReason = AtomicReference<String?>()
+        workerEpoch: Long,
+        quarantineHook: (String) -> Unit,
+    ) : PortalProtocolViolationScope.Frame(workerEpoch, quarantineHook)
 
-        fun markReported(reason: String) {
-            if (reportedReason.compareAndSet(null, reason)) {
-                quarantineHook(reason)
-            }
-        }
-    }
-
-    private val activeFrame: ScopedValue<ActiveFrame> = ScopedValue.newInstance()
-
-    fun currentOrNull(): ActiveFrame? = if (activeFrame.isBound) activeFrame.get() else null
+    fun currentOrNull(): ActiveFrame? = PortalProtocolViolationScope.currentOrNull() as? ActiveFrame
 
     fun report(reason: String) {
-        check(activeFrame.isBound) {
-            "PortalProtocolViolation.report() called outside an active broker verification or callback frame"
-        }
-        activeFrame.get().markReported(reason)
+        PortalProtocolViolationScope.report(reason)
     }
 
     fun <T> withFrame(
         frame: ActiveFrame,
         action: () -> T,
-    ): T = ScopedValue.where(activeFrame, frame).call<T, Throwable>(action)
+    ): T = PortalProtocolViolationScope.withFrame(frame, action)
 }

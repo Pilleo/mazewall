@@ -2,7 +2,7 @@
 package io.mazewall.portal
 
 import io.mazewall.enforcer.api.MazewallExperimental
-import io.mazewall.portal.internal.PortalProtocolViolationContext
+import io.mazewall.portal.spi.PortalProtocolViolationScope
 
 /**
  * Reports a host-detected semantic protocol violation inside an active broker decode/verification
@@ -15,6 +15,6 @@ public object PortalProtocolViolation {
     @JvmStatic
     public fun report(reason: String) {
         require(reason.isNotBlank()) { "protocol violation reason must not be blank" }
-        PortalProtocolViolationContext.report(reason)
+        PortalProtocolViolationScope.report(reason)
     }
 }

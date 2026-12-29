@@ -223,6 +223,17 @@ public class PortalBlob private constructor(
             }
         }
 
+    // SUPPRESSION-RATIONALE: [ownership-transfer] Returned Capability.ReadFd owns the duplicated FD and is closed by the caller.
+    @Suppress("MissingUseCall")
+    internal fun duplicateAsGrantedReadFd(): Capability.ReadFd =
+        borrow { source ->
+            val duplicate =
+                engine.raw
+                    .fcntl(source, NativeConstants.F_DUPFD_CLOEXEC, 0)
+                    .getFdOrThrow("duplicate portal blob memfd", FileDescriptorRole.Granted)
+            Capability.readFd(duplicate)
+        }
+
     private fun preadWithRetry(
         source: FileDescriptor<*, FdState.Open, FdOwnership>,
         scratch: ManagedSegment,

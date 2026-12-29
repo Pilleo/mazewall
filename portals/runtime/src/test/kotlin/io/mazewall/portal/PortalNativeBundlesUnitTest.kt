@@ -446,20 +446,22 @@ class PortalNativeBundlesUnitTest {
             )
         }
 
-        val groupWritable = Files.write(tempDir.resolve("libgw.so"), ByteArray(64))
+        val worldWritable = Files.write(tempDir.resolve("libww.so"), ByteArray(64))
         Files.setPosixFilePermissions(
-            groupWritable,
-            EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.GROUP_WRITE),
+            worldWritable,
+            EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OTHERS_WRITE),
         )
-        val sha = PortalNativeImageAttestation.computeSha256(groupWritable)
-        assertFailsWith<IllegalArgumentException> {
-            PortalNativeLibraryBundle.stageAndVerifyLibrary(
-                stagingDir = stageDir,
-                artifact = PortalNativeLibraryArtifact("libgw.so", groupWritable, sha),
-                allowedDependencies = emptySet(),
-                expectedMachine = ElfDynamicDependencyParser.EM_X86_64,
-            )
-        }
+        val sha = PortalNativeImageAttestation.computeSha256(worldWritable)
+        val err =
+            assertFailsWith<IllegalArgumentException> {
+                PortalNativeLibraryBundle.stageAndVerifyLibrary(
+                    stagingDir = stageDir,
+                    artifact = PortalNativeLibraryArtifact("libww.so", worldWritable, sha),
+                    allowedDependencies = emptySet(),
+                    expectedMachine = ElfDynamicDependencyParser.EM_X86_64,
+                )
+            }
+        assertTrue(err.message.orEmpty().contains("world-writable"), err.message)
     }
 
     @Test

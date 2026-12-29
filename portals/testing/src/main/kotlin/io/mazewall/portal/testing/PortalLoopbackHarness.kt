@@ -13,18 +13,27 @@ import io.mazewall.portal.PortalMalformedPayloadException
 import io.mazewall.portal.PortalRemoteCallException
 import io.mazewall.portal.PortalStateLostException
 import io.mazewall.portal.PortalTypeAdapter
+import io.mazewall.portal.spi.PortalFrame
 import io.mazewall.portal.spi.PortalKind
 import io.mazewall.portal.spi.PortalRemoteFailure
 import io.mazewall.portal.spi.PortalRemoteFailureCodec
+import io.mazewall.portal.spi.openGrantedRead
 import io.mazewall.portal.spi.schema.RuntimePortalSynthesizer
+import io.mazewall.portal.wire.PortalAuxiliaryDescriptors
+import io.mazewall.portal.wire.PortalAuxiliaryEntry
+import io.mazewall.portal.wire.PortalDeclaredExceptionMapper
 import io.mazewall.portal.wire.PortalMethod
 import io.mazewall.portal.wire.PortalRequestWriter
 import io.mazewall.portal.wire.PortalWireBroker
+import io.mazewall.portal.wire.drainAuxiliaryDescriptors
+import io.mazewall.portal.wire.withAuxiliaryFdBudget
 import java.net.URLClassLoader
 import java.nio.file.Path
 import java.util.ArrayDeque
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -76,8 +85,9 @@ public data class PortalLoopbackFrameRecord(
 
 /**
  * Test-only in-memory loopback harness executing real runtime-synthesized host stubs,
- * `PortalCodec`, `PortalReplyBudget`, `PortalDeclaredExceptionMapper`, and `PortalHandlePin`
- * over an in-memory frame queue to an isolated child [URLClassLoader].
+ * `PortalCodec`, `PortalReplyBudget`, `PortalDeclaredExceptionMapper`, `PortalProtocolViolation`,
+ * and `PortalHandlePin` over an in-memory frame queue to an isolated child [URLClassLoader]
+ * or an in-process test fake/mock instance.
  *
  * This harness is strictly for tests and MUST NEVER be depended upon by `:portals:runtime`
  * or exposed as a production containment policy.
@@ -97,6 +107,9 @@ public class PortalLoopbackHarness<S : Any> private constructor(
 
     public val isStateLost: Boolean
         get() = broker.stateLost.get()
+
+    public val protocolViolationCount: Long
+        get() = broker.protocolViolations.get()
 
     public val recordedFrames: List<PortalLoopbackFrameRecord>
         get() = broker.snapshotFrames()
@@ -119,6 +132,16 @@ public class PortalLoopbackHarness<S : Any> private constructor(
 
     /** Advances [workerEpoch], causing any previously minted [PortalHandlePin] to fail closed as stale. */
     public fun simulateWorkerRestart(): Int = broker.epoch.incrementAndGet()
+
+    /** Opens a read-only regular file capability for passing into loopback contract calls. */
+    public fun openReadOnly(path: Path): Capability.ReadFd {
+        check(!broker.closed.get()) { "loopback portal harness is closed" }
+        require('\u0000' !in path.toString()) { "NUL in path" }
+        val normalized = path.toAbsolutePath().normalize()
+        val parent = requireNotNull(normalized.parent) { "cannot open filesystem root as read-only capability: $path" }
+        val fileName = requireNotNull(normalized.fileName) { "missing file name: $path" }.toString()
+        return openGrantedRead(parent, fileName)
+    }
 
     /** Mints a [PortalHandlePin] bound to the current [workerEpoch]. */
     public fun createHandlePin(
@@ -150,6 +173,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
         val epoch = AtomicInteger(1)
         val stateLost = AtomicBoolean(false)
         val closed = AtomicBoolean(false)
+        val protocolViolations = AtomicLong(0L)
         val pendingFault = AtomicReference<PortalLoopbackFault?>()
         val activeCallback = AtomicBoolean(false)
         private val frameQueue = ArrayDeque<PortalLoopbackFrameRecord>()
@@ -172,34 +196,93 @@ public class PortalLoopbackHarness<S : Any> private constructor(
             payload: ByteArray,
             vararg granted: Capability.ReadFd,
             decodeReply: (ByteArray) -> T,
-        ): T = executeCall(method, payload, granted.toList(), decodeReply) { it }
+        ): T = executeWithDuplicatedGrants(method, payload, granted.toList(), emptyList(), decodeReply) { it }
 
         override fun <T> invokeEncoded(
             method: PortalMethod,
             vararg granted: Capability.ReadFd,
             encode: (PortalRequestWriter) -> Unit,
             decodeReply: (ByteArray) -> T,
-        ): T {
-            val writer = PortalRequestWriter(maxBytes = maxRequestBytes)
-            encode(writer)
-            return executeCall(method, writer.toByteArray(), granted.toList(), decodeReply) { it }
-        }
+        ): T = executeEncoded(method, granted.toList(), encode, decodeReply) { it }
 
         override fun <T> invokeReconstructed(
             method: PortalMethod,
             vararg granted: Capability.ReadFd,
             encode: ((PortalRequestWriter) -> Unit)?,
             decodeReply: (ByteArray) -> (() -> T),
+        ): T =
+            if (encode == null) {
+                executeWithDuplicatedGrants(method, ByteArray(0), granted.toList(), emptyList(), decodeReply) { it() }
+            } else {
+                executeEncoded(method, granted.toList(), encode, decodeReply) { it() }
+            }
+
+        // SUPPRESSION-RATIONALE: [cleanup-boundary] Ensure temporary auxiliary memfds close on any encoding failure without masking the primary Throwable.
+        @Suppress("TooGenericExceptionCaught")
+        private fun <D, T> executeEncoded(
+            method: PortalMethod,
+            granted: List<Capability.ReadFd>,
+            encode: (PortalRequestWriter) -> Unit,
+            decodeReply: (ByteArray) -> D,
+            finish: (D) -> T,
         ): T {
-            val payload =
-                if (encode == null) {
-                    ByteArray(0)
+            val maxAuxFds =
+                if (IS_LINUX_HOST) {
+                    maxOf(0, PortalFrame.MAX_FDS - granted.size)
                 } else {
-                    val writer = PortalRequestWriter(maxBytes = maxRequestBytes)
-                    encode(writer)
-                    writer.toByteArray()
+                    0
                 }
-            return executeCall(method, payload, granted.toList(), decodeReply) { it() }
+            val writer = PortalRequestWriter(maxBytes = maxRequestBytes).withAuxiliaryFdBudget(maxAuxFds)
+            val auxiliary =
+                try {
+                    encode(writer)
+                    val aux = writer.drainAuxiliaryDescriptors()
+                    if (granted.size + aux.size > PortalFrame.MAX_FDS) {
+                        PortalAuxiliaryDescriptors.closeTemporary(aux)
+                        throw PortalCallException(
+                            "Portal request requires ${granted.size + aux.size} descriptors, exceeding limit ${PortalFrame.MAX_FDS}",
+                            PortalInvocationEvidence.NOT_STARTED,
+                        )
+                    }
+                    aux
+                } catch (failure: Throwable) {
+                    PortalAuxiliaryDescriptors.closeTemporarySafely(writer.drainAuxiliaryDescriptors(), failure)
+                    throw failure
+                }
+            return executeWithDuplicatedGrants(method, writer.toByteArray(), granted, auxiliary, decodeReply, finish)
+        }
+
+        // SUPPRESSION-RATIONALE: [cleanup-boundary] Close duplicated worker FDs and temporary auxiliary blobs deterministically while preserving primary failure.
+        @Suppress("TooGenericExceptionCaught")
+        private fun <D, T> executeWithDuplicatedGrants(
+            method: PortalMethod,
+            payload: ByteArray,
+            granted: List<Capability.ReadFd>,
+            auxiliary: List<PortalAuxiliaryEntry>,
+            decodeReply: (ByteArray) -> D,
+            finish: (D) -> T,
+        ): T {
+            val workerGrants = ArrayList<Capability.ReadFd>(granted.size + auxiliary.size)
+            return AutoCloseable {
+                if (auxiliary.isNotEmpty()) {
+                    PortalAuxiliaryDescriptors.closeTemporary(auxiliary)
+                }
+            }.use {
+                AutoCloseable {
+                    if (workerGrants.isNotEmpty()) {
+                        Capability.closeAll(workerGrants)
+                    }
+                }.use {
+                    val deadline = Deadline.afterMillis(DEFAULT_DEADLINE_MS)
+                    for (grant in granted) {
+                        workerGrants.add(RuntimePortalSynthesizer.duplicateReadFdForLoopback(grant, deadline) { closed.get() })
+                    }
+                    for (entry in auxiliary) {
+                        workerGrants.add(RuntimePortalSynthesizer.duplicateBlobForLoopback(entry.blob))
+                    }
+                    executeCall(method, payload, workerGrants, decodeReply, finish)
+                }
+            }
         }
 
         private fun checkCallAllowed() {
@@ -238,7 +321,7 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                     decodeWithBudget(workerResult.payload, decodeReply, finish)
                 }
                 is LoopbackWorkerResult.Error -> {
-                    val encodedError = PortalRemoteFailureCodec.encode(workerResult.failure)
+                    val encodedError = encodeBoundedFailure(workerResult.failure, maxRequestBytes)
                     recordFrame(requestId, method, PortalKind.Error, encodedError.size)
                     val decoded = PortalRemoteFailureCodec.decode(encodedError)
                     throw PortalRemoteCallException(decoded.type, decoded.message, decoded.stackSummary, decoded.declaredIndex)
@@ -291,19 +374,29 @@ public class PortalLoopbackHarness<S : Any> private constructor(
             decodeReply: (ByteArray) -> D,
             finish: (D) -> T,
         ): T =
-            RuntimePortalSynthesizer.withReplyBudget(
-                groupLimit = replyGroupBytes,
-                runtimeLimit = replyRuntimeBytes,
-                payloadBytes = replyBytes.size,
-                deadline = Deadline.afterMillis(DEFAULT_DEADLINE_MS),
-                aborted = { closed.get() },
+            RuntimePortalSynthesizer.withProtocolViolationFrame(
+                workerEpoch = epoch.get().toLong(),
+                onViolation = {
+                    protocolViolations.incrementAndGet()
+                    epoch.incrementAndGet()
+                },
             ) {
-                val decoded = decodeReply(replyBytes)
-                finish(decoded)
+                RuntimePortalSynthesizer.withReplyBudget(
+                    groupLimit = replyGroupBytes,
+                    runtimeLimit = replyRuntimeBytes,
+                    payloadBytes = replyBytes.size,
+                    deadline = Deadline.afterMillis(DEFAULT_DEADLINE_MS),
+                    aborted = { closed.get() },
+                ) {
+                    val decoded = decodeReply(replyBytes)
+                    finish(decoded)
+                }
             }
 
         private companion object {
             const val DEFAULT_DEADLINE_MS = 5_000L
+            val IS_LINUX_HOST: Boolean =
+                System.getProperty("os.name").lowercase(Locale.ROOT).contains("linux")
         }
     }
 
@@ -319,14 +412,12 @@ public class PortalLoopbackHarness<S : Any> private constructor(
 
     public companion object {
         private const val DEFAULT_MAX_REQUEST_BYTES: Int = 8 * 1024 * 1024
-
-        // SUPPRESSION-RATIONALE: [worker-boundary] Marshal any worker implementation Throwable into PortalRemoteFailure across the loopback wire.
+        private const val MAX_ERROR_MESSAGE_LENGTH: Int = 4_096
 
         /**
          * Opens a loopback harness instantiating [implementationClassName] inside an isolated child
          * [URLClassLoader] parented on [contract]'s class loader.
          */
-        @Suppress("TooGenericExceptionCaught")
         @JvmStatic
         @JvmOverloads
         public fun <S : Any> open(
@@ -350,9 +441,54 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                         parentLoader,
                     )
                 }
-            val effectiveLoader = workerLoader ?: parentLoader
-            val implClass = Class.forName(implementationClassName, true, effectiveLoader)
-            val impl = implClass.getDeclaredConstructor().newInstance()
+            var transferred = false
+            return AutoCloseable {
+                if (!transferred) {
+                    workerLoader?.close()
+                }
+            }.use {
+                val effectiveLoader = workerLoader ?: parentLoader
+                val implClass = Class.forName(implementationClassName, true, effectiveLoader)
+                val impl = implClass.getDeclaredConstructor().newInstance()
+
+                @Suppress("MissingUseCall") // SUPPRESSION-RATIONALE: [ownership-transfer] Ownership of the returned PortalLoopbackHarness transfers to the caller of open().
+                val harness = createHarness(contract, impl, synthesized, workerLoader, replyGroupBytes, replyRuntimeBytes)
+                transferred = true
+                harness
+            }
+        }
+
+        /**
+         * Opens a loopback harness backed directly by an existing [implementation] instance
+         * (such as a test fake or mock), still exercising the real synthesized host stub, wire
+         * codec, reply budget, protocol-violation frame, and declared exception mapping.
+         */
+        @JvmStatic
+        @JvmOverloads
+        public fun <S : Any> open(
+            contract: Class<S>,
+            implementation: S,
+            typeAdapters: List<PortalTypeAdapter<*, *>> = emptyList(),
+            replyGroupBytes: Long = RuntimePortalSynthesizer.DEFAULT_REPLY_GROUP_BYTES,
+            replyRuntimeBytes: Long = RuntimePortalSynthesizer.DEFAULT_REPLY_RUNTIME_BYTES,
+        ): PortalLoopbackHarness<S> {
+            require(contract.isInstance(implementation)) {
+                "loopback implementation ${implementation.javaClass.name} does not implement ${contract.name}"
+            }
+            val synthesized = RuntimePortalSynthesizer.synthesizeLoopback(contract, typeAdapters)
+            return createHarness(contract, implementation, synthesized, workerLoader = null, replyGroupBytes, replyRuntimeBytes)
+        }
+
+        // SUPPRESSION-RATIONALE: [worker-boundary] Marshal worker implementation Exceptions and DeclaredFailure into PortalRemoteFailure across the loopback wire while propagating fatal Errors.
+        @Suppress("TooGenericExceptionCaught")
+        private fun <S : Any> createHarness(
+            contract: Class<S>,
+            impl: Any,
+            synthesized: RuntimePortalSynthesizer.SynthesizedLoopback<S>,
+            workerLoader: URLClassLoader?,
+            replyGroupBytes: Long,
+            replyRuntimeBytes: Long,
+        ): PortalLoopbackHarness<S> {
             val knownMethods = synthesized.dispatcher.methodIds.toSet()
             val broker =
                 LoopbackWireBroker(
@@ -363,25 +499,11 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                                 PortalRemoteFailure(
                                     type = IllegalArgumentException::class.java.name,
                                     message = "unknown loopback method id: $methodWire",
-                                    declaredIndex = -1,
+                                    declaredIndex = PortalDeclaredExceptionMapper.UNDECLARED_INDEX,
                                 ),
                             )
                         } else {
-                            try {
-                                val reply = synthesized.dispatcher.dispatch(impl, methodWire, payload, grants)
-                                LoopbackWorkerResult.Ok(reply)
-                            } catch (failure: Error) {
-                                throw failure
-                            } catch (failure: Exception) {
-                                LoopbackWorkerResult.Error(
-                                    PortalRemoteFailure(
-                                        type = failure.javaClass.name,
-                                        message = failure.message.orEmpty(),
-                                        stackSummary = emptyList(),
-                                        declaredIndex = -1,
-                                    ),
-                                )
-                            }
+                            dispatchLoopbackCall(synthesized.dispatcher, impl, methodWire, payload, grants)
                         }
                     },
                     replyGroupBytes = replyGroupBytes,
@@ -390,6 +512,97 @@ public class PortalLoopbackHarness<S : Any> private constructor(
                 )
             val stub = synthesized.instantiateStub(broker)
             return PortalLoopbackHarness(stub, workerLoader, broker)
+        }
+
+        // SUPPRESSION-RATIONALE: [worker-boundary] Marshal worker Exceptions/DeclaredFailure into PortalRemoteFailure while unmapping worker auxiliary blobs cleanly and propagating fatal Errors.
+        @Suppress("TooGenericExceptionCaught")
+        private fun dispatchLoopbackCall(
+            dispatcher: RuntimePortalSynthesizer.SynthesizedDispatcher,
+            impl: Any,
+            methodWire: Int,
+            payload: ByteArray,
+            grants: List<Capability.ReadFd>,
+        ): LoopbackWorkerResult {
+            val auxScope = PortalAuxiliaryDescriptors.openWorkerScope()
+            return try {
+                val reply =
+                    PortalAuxiliaryDescriptors.withScope(auxScope) {
+                        dispatcher.dispatch(impl, methodWire, payload, grants)
+                    }
+                LoopbackWorkerResult.Ok(reply)
+            } catch (failure: Error) {
+                throw failure
+            } catch (failure: Exception) {
+                mapWorkerException(failure)
+            } finally {
+                auxScope.close()
+            }
+        }
+
+        private fun mapWorkerException(failure: Exception): LoopbackWorkerResult.Error {
+            val declaredFailure = failure as? PortalDeclaredExceptionMapper.DeclaredFailure
+            val actual = declaredFailure?.cause ?: failure
+            if (actual is Error) throw actual
+            if (actual !is Exception || actual is PortalMalformedPayloadException) {
+                throw actual
+            }
+            val declaredIndex = declaredFailure?.declaredIndex ?: PortalDeclaredExceptionMapper.UNDECLARED_INDEX
+            val rawMessage = actual.message ?: actual::class.java.simpleName
+            return LoopbackWorkerResult.Error(
+                PortalRemoteFailure(
+                    type = actual::class.java.name,
+                    message = rawMessage.take(MAX_ERROR_MESSAGE_LENGTH),
+                    stackSummary = sanitizeStackSummary(actual),
+                    declaredIndex = declaredIndex,
+                ),
+            )
+        }
+
+        private fun sanitizeStackSummary(failure: Throwable): List<String> =
+            failure.stackTrace
+                .take(PortalRemoteFailureCodec.MAX_STACK_FRAMES)
+                .map { frame ->
+                    val className = sanitizeFrameToken(frame.className)
+                    val methodName = sanitizeFrameToken(frame.methodName)
+                    val fileName = sanitizeFrameToken(frame.fileName ?: "Unknown Source")
+                    val line = if (frame.lineNumber >= 0) frame.lineNumber.toString() else "unknown"
+                    "$className.$methodName($fileName:$line)"
+                        .ifBlank { "unknown" }
+                        .take(PortalRemoteFailureCodec.MAX_FRAME_LENGTH)
+                }
+
+        private fun sanitizeFrameToken(raw: String): String =
+            buildString(raw.length) {
+                for (ch in raw) {
+                    append(if (ch.isISOControl()) '?' else ch)
+                }
+            }
+
+        private fun encodeBoundedFailure(
+            failure: PortalRemoteFailure,
+            maxBytes: Int,
+        ): ByteArray {
+            var encoded = PortalRemoteFailureCodec.encode(failure)
+            var frameCount = failure.stackSummary.size - 1
+            while (encoded.size > maxBytes && frameCount >= 0) {
+                encoded =
+                    PortalRemoteFailureCodec.encode(
+                        failure.copy(stackSummary = failure.stackSummary.take(frameCount)),
+                    )
+                frameCount--
+            }
+            var msgLen = failure.message.length
+            while (encoded.size > maxBytes && msgLen > 0) {
+                msgLen /= 2
+                if (msgLen > 0 && Character.isHighSurrogate(failure.message[msgLen - 1])) {
+                    msgLen--
+                }
+                encoded =
+                    PortalRemoteFailureCodec.encode(
+                        failure.copy(message = failure.message.take(msgLen), stackSummary = emptyList()),
+                    )
+            }
+            return encoded
         }
     }
 }

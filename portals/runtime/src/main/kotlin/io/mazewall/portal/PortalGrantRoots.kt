@@ -37,6 +37,7 @@ public data class PortalGrantRecipient(
 internal data class PinnedPortalGrantRoot(
     val directory: Path,
     val identity: PortalDescriptorIdentity,
+    val declaredDirectory: Path = directory,
 )
 
 /** Immutable, validated grant authority supplied once at portal runtime startup. */
@@ -51,6 +52,45 @@ public class PortalGrantRoots private constructor(
     internal fun directory(id: PortalGrantRootId): Path = pinnedRoot(id).directory
 
     internal fun pinnedRoot(id: PortalGrantRootId): PinnedPortalGrantRoot = directories[id] ?: throw IllegalArgumentException("unknown portal grant root: ${id.value}")
+
+    internal fun resolveUnderRoot(path: Path): Pair<PortalGrantRootId, String> {
+        require(!isEmpty) { "portal has no configured grantRoots" }
+        val rawString = path.toString()
+        require('\u0000' !in rawString) { "NUL in path" }
+        val rawAbsolute = path.toAbsolutePath()
+        require(rawAbsolute.none { it.toString() == ".." }) {
+            "portal grant path must not contain '..' traversal segments: $path"
+        }
+        val normalized = rawAbsolute.normalize()
+        var bestRoot: PortalGrantRootId? = null
+        var bestRelative: Path? = null
+        var bestBaseDepth = -1
+        for ((rootId, pinned) in directories) {
+            val matchedBase =
+                when {
+                    normalized != pinned.directory && normalized.startsWith(pinned.directory) -> pinned.directory
+                    normalized != pinned.declaredDirectory && normalized.startsWith(pinned.declaredDirectory) -> pinned.declaredDirectory
+                    else -> null
+                }
+            if (matchedBase != null && matchedBase.nameCount > bestBaseDepth) {
+                bestRoot = rootId
+                bestRelative = matchedBase.relativize(normalized)
+                bestBaseDepth = matchedBase.nameCount
+            }
+        }
+        val matchedRoot =
+            requireNotNull(bestRoot) {
+                "path is outside configured portal grantRoots: $path"
+            }
+        val relative =
+            checkNotNull(bestRelative)
+                .toString()
+                .replace(java.io.File.separatorChar, '/')
+        require(relative.isNotEmpty() && !relative.startsWith('/')) {
+            "path is outside configured portal grantRoots: $path"
+        }
+        return matchedRoot to relative
+    }
 
     internal fun validateRecipients(manifests: List<PortalServiceManifest>) {
         val configured = recipients ?: return
@@ -96,8 +136,9 @@ public class PortalGrantRoots private constructor(
 
         private fun validate(root: PortalGrantRoot): PinnedPortalGrantRoot {
             require(Files.isDirectory(root.directory)) { "portal grant root is not a directory: ${root.directory}" }
+            val declared = root.directory.toAbsolutePath().normalize()
             val resolved = root.directory.toRealPath()
-            return PinnedPortalGrantRoot(resolved, PortalDescriptorIdentity.measure(resolved))
+            return PinnedPortalGrantRoot(resolved, PortalDescriptorIdentity.measure(resolved), declared)
         }
     }
 }

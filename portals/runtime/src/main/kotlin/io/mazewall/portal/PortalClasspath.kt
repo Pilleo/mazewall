@@ -11,6 +11,7 @@ import io.mazewall.portal.spi.PortalClasspathResolutionState
 import io.mazewall.portal.spi.PortalClasspathSnapshots
 import io.mazewall.portal.spi.PosixPathTrust
 import io.mazewall.portal.spi.RawPortalClasspathValidation
+import io.mazewall.portal.spi.UserPrivateGroupTrust
 import io.mazewall.portal.spi.VerifiedWorkerCache
 import java.io.File
 import java.io.InputStream
@@ -334,6 +335,7 @@ public object PortalClasspath {
         if (Files.isDirectory(path, NOFOLLOW_LINKS)) {
             val snapshot = PortalClasspathSnapshots.snapshotDirectory(path, state.cache.requireDir(), state.strictMode, state.trust, state.currentUid)
             addGuestIfAbsent(state, snapshot.path, snapshot.identity)
+            snapshotSiblingBuildDirectories(path, state)
         } else if (Files.isRegularFile(path, NOFOLLOW_LINKS) && PortalClasspathSnapshots.isJarFileName(path)) {
             if (PortalClasspathSnapshots.isSpringBootArchive(path)) {
                 PortalClasspathSnapshots.extractFromSpringBootArchive(path, state, includeGuests = true)
@@ -342,6 +344,70 @@ public object PortalClasspath {
                 addGuestIfAbsent(state, path, identity = null)
             }
         }
+    }
+
+    internal fun candidateBuildSiblingDirectories(contractOutputDir: Path): List<Path> {
+        val normalized = contractOutputDir.toAbsolutePath().normalize()
+        val sourceSet = normalized.fileName?.toString()?.takeIf(String::isNotBlank)
+        val langDir = normalized.parent
+        val lang = langDir?.fileName?.toString()
+        val classesDir = langDir?.parent
+        val buildRoot = classesDir?.parent
+        val isStandardLayout =
+            sourceSet != null &&
+                (lang == "java" || lang == "kotlin") &&
+                classesDir?.fileName?.toString() == "classes" &&
+                buildRoot != null
+        return if (!isStandardLayout) {
+            emptyList()
+        } else {
+            listOf(
+                buildRoot.resolve("classes").resolve("kotlin").resolve(sourceSet),
+                buildRoot.resolve("classes").resolve("java").resolve(sourceSet),
+                buildRoot.resolve("resources").resolve(sourceSet),
+            ).filter { it != normalized }
+        }
+    }
+
+    private fun snapshotSiblingBuildDirectories(
+        contractOutputDir: Path,
+        state: PortalClasspathResolutionState,
+    ) {
+        val siblings = candidateBuildSiblingDirectories(contractOutputDir)
+        if (siblings.isEmpty()) return
+        val normalized = contractOutputDir.toAbsolutePath().normalize()
+        val buildRoot = normalized.parent?.parent?.parent ?: return
+        if (!isTrustedExistingDirectory(buildRoot, state)) return
+        for (sibling in siblings) {
+            if (!isTrustedExistingDirectory(sibling, state)) continue
+            val snapshot = PortalClasspathSnapshots.snapshotDirectory(sibling, state.cache.requireDir(), state.strictMode, state.trust, state.currentUid)
+            addGuestIfAbsent(state, snapshot.path, snapshot.identity)
+        }
+    }
+
+    private fun isTrustedExistingDirectory(
+        dir: Path,
+        state: PortalClasspathResolutionState,
+    ): Boolean {
+        val rawAbsolute = dir.toAbsolutePath()
+        val normalized = rawAbsolute.normalize()
+        val basicOk =
+            Files.isDirectory(dir, NOFOLLOW_LINKS) &&
+                !hasSymlinkInChain(rawAbsolute) &&
+                !hasSymlinkInChain(normalized)
+        val strictOk =
+            !state.strictMode ||
+                (state.trust != null && UserPrivateGroupTrust.isTrustedClasspathAncestorChain(normalized, state.trust))
+        return basicOk && strictOk
+    }
+
+    private fun hasSymlinkInChain(path: Path): Boolean {
+        var current: Path? = path
+        while (current != null) {
+            if (Files.isSymbolicLink(current)) return true
+            current = current.parent
+        }
+        return false
     }
 
     private fun addGuestIfAbsent(

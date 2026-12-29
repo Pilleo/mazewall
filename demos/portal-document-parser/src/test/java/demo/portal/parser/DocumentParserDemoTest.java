@@ -36,11 +36,7 @@ class DocumentParserDemoTest {
         List<Long> pidsAfterClose;
 
         try (DocumentParserServer server =
-                new DocumentParserServer(
-                        0,
-                        DocumentParserServer.resolveWorkerClasspath(),
-                        64 * 1024,
-                        2);
+                new DocumentParserServer(0, 64 * 1024, 2);
                 HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
             // 1. Valid PNG succeeds using ephemeral scratch dir and PortalBlob.
             HttpResponse<String> ok = post(client, server, png);
@@ -100,11 +96,7 @@ class DocumentParserDemoTest {
     @Test
     void enforcesHttpConcurrencyCapWith429() throws Exception {
         try (DocumentParserServer server =
-                new DocumentParserServer(
-                        0,
-                        DocumentParserServer.resolveWorkerClasspath(),
-                        64 * 1024,
-                        1);
+                new DocumentParserServer(0, 64 * 1024, 1);
                 HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
             CompletableFuture<HttpResponse<String>> hanging =
                     client.sendAsync(
@@ -137,11 +129,7 @@ class DocumentParserDemoTest {
                             IOException.class,
                             () -> {
                                 try (DocumentParserServer unexpected =
-                                        new DocumentParserServer(
-                                                occupiedPort,
-                                                DocumentParserServer.resolveWorkerClasspath(),
-                                                64 * 1024,
-                                                2)) {
+                                        new DocumentParserServer(occupiedPort, 64 * 1024, 2)) {
                                     throw new AssertionError(
                                             "expected HttpServer bind failure on port " + unexpected.port());
                                 }

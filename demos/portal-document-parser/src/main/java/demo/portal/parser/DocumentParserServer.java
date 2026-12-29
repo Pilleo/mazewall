@@ -20,7 +20,6 @@ import io.mazewall.portal.PortalTimeoutException;
 import io.mazewall.portal.PortalWorkerProfile;
 import io.mazewall.portal.Portals;
 import java.io.ByteArrayOutputStream;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -30,10 +29,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.time.Duration;
-import java.util.Arrays;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -59,7 +55,6 @@ public final class DocumentParserServer implements AutoCloseable {
 
     public DocumentParserServer(
             int port,
-            List<Path> workerClasspath,
             int maxBodyBytes,
             int maxConcurrentRequests)
             throws IOException {
@@ -84,7 +79,6 @@ public final class DocumentParserServer implements AutoCloseable {
                         .build();
         PortalIsolateConfig config =
                 PortalIsolateConfig.builder()
-                        .workerClasspath(workerClasspath)
                         .workerProfile(PortalWorkerProfile.builder().maxHeapBytes(64L * 1024 * 1024).build())
                         .limits(limits)
                         .options(options)
@@ -315,17 +309,6 @@ public final class DocumentParserServer implements AutoCloseable {
         return sb.toString();
     }
 
-    public static List<Path> resolveWorkerClasspath() {
-        String prop = System.getProperty("demo.portal.workerClasspath", "");
-        if (prop.isBlank()) {
-            throw new IllegalStateException("Missing -Ddemo.portal.workerClasspath");
-        }
-        return Arrays.stream(prop.split(File.pathSeparator))
-                .filter(s -> !s.isBlank())
-                .map(Path::of)
-                .toList();
-    }
-
     @Override
     public void close() {
         server.stop(0);
@@ -359,7 +342,6 @@ public final class DocumentParserServer implements AutoCloseable {
         try (DocumentParserServer server =
                 new DocumentParserServer(
                         port,
-                        resolveWorkerClasspath(),
                         DEFAULT_MAX_BODY_BYTES,
                         DEFAULT_MAX_CONCURRENT_REQUESTS)) {
             if (demoOnce) {
